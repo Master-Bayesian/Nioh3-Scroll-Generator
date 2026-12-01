@@ -501,6 +501,56 @@
           "type": "boolean",
           "description": "A soul core, whose random effects are re-rolled keeping each slot's star marker."
         },
+        "affix_context": {
+          "description": "Missing skill-state requirement and eligible runtime environment bits by drawn effect ID.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "skill_state_required": { "type": "boolean" },
+            "environment_by_effect": {
+              "type": "object",
+              "patternProperties": {
+                "^[0-9]+$": { "type": "integer", "minimum": 1, "maximum": 3 }
+              },
+              "additionalProperties": false
+            }
+          },
+          "required": ["skill_state_required", "environment_by_effect"]
+        },
+        "category_limits": {
+          "description": "Equipment generation capacity by category, category by effect ID, and fixed-effect exclusion keys.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "limits": {
+              "type": "object",
+              "patternProperties": {
+                "^[0-9]+$": { "type": "integer", "minimum": 0, "maximum": 65535 }
+              },
+              "additionalProperties": false
+            },
+            "effects": {
+              "type": "object",
+              "patternProperties": {
+                "^[0-9]+$": { "type": "integer", "minimum": 0, "maximum": 65535 }
+              },
+              "additionalProperties": false
+            },
+            "fixed_keys": {
+              "type": "object",
+              "patternProperties": {
+                "^[0-9]+$": {
+                  "type": "array",
+                  "items": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+                  "minItems": 3,
+                  "maxItems": 3
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "required": ["limits", "effects"]
+        },
         "roles": {
           "anyOf": [
             {

@@ -56,6 +56,26 @@ checks pass 43/43 across three locales, including conflict refusal before any
 write dispatch. Matching-package and live-game acceptance remain separately
 recorded in the current candidate delivery report.
 
+Issue [#57](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/issues/57)
+prompted a cross-equipment validity pass for PC v2.02. Generation and auditing
+share slot exclusion and capacity transitions across weapons, armor,
+accessories, and soul cores. Item and rarity drive category limits and effect
+values. The editor rejects wrong-role and conflicting drafts in natural mode
+and keeps alternate routes pending without a positive witness. The
+[affix legality model](../../spec/equipment_affix_legality/README.md) maps
+the verified guards, negative controls, and supported context. The follow-up
+uses the original PC v2.02 forge and enemy-drop paths and independently checks
+the soul-core candidate and marker transitions. Ordinary slots use their own
+item column. Legal-mode apply checks that drawn effects share a runtime
+environment and requires player skill evidence for skill-restricted slots.
+Stored equipment is marked natural only when a supported replay matches its
+saved affixes. Compatible slots with missing replay evidence display pending.
+The ordinary and hell-conversion replays include the native source bonus
+and difficulty multiplier. Ordinary drop replay includes version-bound
+same-playthrough scroll grace rules. An unbound forced threshold leaves the
+record pending. The offline encrypted-save path checks the verdict without a
+write. Gameplay and packaged acceptance remain open.
+
 ### In progress: equipment legality generation and inventory audit
 
 October 2 admission follow-up affects `GAME-INSTALLATION`, `SCROLL-ADD`,

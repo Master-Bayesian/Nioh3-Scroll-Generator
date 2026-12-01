@@ -1233,6 +1233,48 @@ export interface EquipmentRules {
    * A soul core, whose random effects are re-rolled keeping each slot's star marker.
    */
   soul_core?: boolean;
+  /**
+   * Missing skill-state requirement and eligible runtime environment bits by drawn effect ID.
+   */
+  affix_context?: {
+    skill_state_required: boolean;
+    environment_by_effect: {
+      /**
+       * This interface was referenced by `undefined`'s JSON-Schema definition
+       * via the `patternProperty` "^[0-9]+$".
+       */
+      [k: string]: number;
+    };
+  };
+  /**
+   * Equipment generation capacity by category, category by effect ID, and fixed-effect exclusion keys.
+   */
+  category_limits?: {
+    limits: {
+      /**
+       * This interface was referenced by `undefined`'s JSON-Schema definition
+       * via the `patternProperty` "^[0-9]+$".
+       */
+      [k: string]: number;
+    };
+    effects: {
+      /**
+       * This interface was referenced by `undefined`'s JSON-Schema definition
+       * via the `patternProperty` "^[0-9]+$".
+       */
+      [k: string]: number;
+    };
+    fixed_keys?: {
+      /**
+       * @minItems 3
+       * @maxItems 3
+       *
+       * This interface was referenced by `undefined`'s JSON-Schema definition
+       * via the `patternProperty` "^[0-9]+$".
+       */
+      [k: string]: [number, number, number];
+    };
+  };
   roles?:
     | []
     | ["innate" | "hell" | "random" | "set" | "grace"]

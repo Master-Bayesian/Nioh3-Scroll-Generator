@@ -129,6 +129,305 @@ fn retained_native_hell_records_match_the_supported_conversion() {
 }
 
 #[test]
+fn forge_and_drop_share_the_lottery_with_explicit_source_inputs() {
+    use nioh3_domain::equipment_generation::{
+        DropAffixContext, DropPromotion, EffectEnvironment, GenerationError,
+    };
+
+    let resource =
+        nioh3_data::load_effect_resource_for_file_version(&data_root(), (2, 0, 2, 0)).unwrap();
+    let index = EffectTableIndex::from_resource(&resource).unwrap();
+    let generator = EquipmentGenerator::new(&resource, &index);
+    let state = PlayerState {
+        type_class: 3,
+        progress: index.playthrough_progress(3).unwrap(),
+    };
+    let forged = generator.prepare_forge(0x8D5B, 3, state).unwrap();
+    // Retained PC v2.02 blacksmith record, captured at the forge call shown
+    // in V082_LIVE_CHARACTER_EQUIPMENT_RESEARCH_20260926.md.
+    let capture = unhex(include_str!("fixtures/equipment_forged_v202.hex").trim());
+    let rules =
+        nioh3_domain::equipment::EquipmentRules::new(&index, &resource.item, std::iter::empty());
+    let audit = rules.audit(&capture);
+    assert!(audit.natural(), "{audit:?}");
+    let seed = u16::from_le_bytes(capture[0x22..0x24].try_into().unwrap());
+    let effects = |record: &[u8]| -> Vec<_> {
+        record[0x34..]
+            .as_chunks::<0x18>()
+            .0
+            .iter()
+            .filter_map(|entry| {
+                let id = u32::from_le_bytes(entry[4..8].try_into().unwrap());
+                (id != EMPTY_ENTRY).then_some((
+                    id,
+                    u32::from_le_bytes(entry[8..12].try_into().unwrap()),
+                    entry[0xc],
+                ))
+            })
+            .collect()
+    };
+    let mut matched_profiles = Vec::new();
+    for type_class in 1..=5 {
+        let candidate = generator
+            .prepare_forge(
+                0x8D5B,
+                3,
+                PlayerState {
+                    type_class,
+                    progress: index.playthrough_progress(type_class).unwrap(),
+                },
+            )
+            .unwrap();
+        let built = candidate
+            .build_record(&candidate.generate(seed), seed, 175, 0)
+            .unwrap();
+        if effects(&built) == effects(&capture) {
+            matched_profiles.push(type_class);
+        }
+    }
+    assert_eq!(matched_profiles, vec![1, 2, 3, 4, 5]);
+    let reward = generator.prepare(0x8D5B, 3, state).unwrap();
+    let drop = |promotion| {
+        generator
+            .prepare_drop(
+                0x8D5B,
+                3,
+                state,
+                DropAffixContext {
+                    area_selector: 0,
+                    environment: EffectEnvironment::Standard,
+                    promotion,
+                },
+            )
+            .unwrap()
+    };
+    let default_drop = drop(DropPromotion::RarityDefault);
+    let no_promotion = drop(DropPromotion::Override(0));
+    let guaranteed_promotion = drop(DropPromotion::Override(10_000));
+    assert_eq!(
+        DropPromotion::from_native_flags(5, 2_000, None),
+        Some(DropPromotion::Override(2_000))
+    );
+    assert_eq!(DropPromotion::from_native_flags(1, 0, None), None);
+    assert_eq!(
+        DropPromotion::from_native_flags(3, 0, Some(1.5)),
+        Some(DropPromotion::Adjusted {
+            add_source_bonus: true,
+            playthrough_multiplier: 1.5,
+        })
+    );
+    let mut threshold_changes = 0;
+    for seed in 0..128 {
+        assert_eq!(default_drop.generate(seed), reward.generate(seed));
+        assert_eq!(forged.generate(seed), reward.generate(seed));
+        let ordinary = no_promotion.generate(seed);
+        let promoted = guaranteed_promotion.generate(seed);
+        assert!(ordinary.iter().all(|entry| entry.flags & 4 == 0));
+        threshold_changes += usize::from(ordinary != promoted);
+    }
+    assert!(threshold_changes > 0);
+    // Original RVA 0x1114750, rarity 3 equipment, flag 3 with multiplier
+    // 1.5: (1 + 10) * 1.5 * 100 = 1650 before the RNG draw.
+    let adjusted = drop(DropPromotion::from_native_flags(3, 2_000, Some(1.5)).unwrap());
+    let native_threshold = drop(DropPromotion::Override(1_650));
+    for seed in 0..128 {
+        assert_eq!(adjusted.generate(seed), native_threshold.generate(seed));
+    }
+    assert!(matches!(
+        generator.prepare_forge(31705, 3, state),
+        Err(GenerationError::NotForgeable(31705))
+    ));
+    assert!(matches!(
+        generator.prepare(1642, 3, state),
+        Err(GenerationError::RestrictedSkillPool(1642))
+    ));
+}
+
+#[test]
+fn traced_drop_source_shapes_replay_retained_drop_records() {
+    use std::collections::BTreeMap;
+
+    use nioh3_domain::equipment_generation::{DropAffixContext, DropPromotion, EffectEnvironment};
+
+    let resource =
+        nioh3_data::load_effect_resource_for_file_version(&data_root(), (2, 0, 2, 0)).unwrap();
+    let index = EffectTableIndex::from_resource(&resource).unwrap();
+    let generator = EquipmentGenerator::new(&resource, &index);
+    let captures: serde_json::Value =
+        serde_json::from_str(include_str!("fixtures/equipment_natural_v202.json")).unwrap();
+    let mut by_source = BTreeMap::<&str, (usize, usize, usize)>::new();
+    let mut comparisons = Vec::new();
+    for row in captures["records"].as_array().unwrap() {
+        let source = row["source"].as_str().unwrap();
+        let record = unhex(row["record"].as_str().unwrap());
+        if record[0x1A] & 0x10 != 0 {
+            continue;
+        }
+        let word = |offset| u16::from_le_bytes(record[offset..offset + 2].try_into().unwrap());
+        let item_id = word(0);
+        let seed = word(0x22);
+        let rarity = record[0x30];
+        let mut default_matches = Vec::new();
+        let mut override_matches = Vec::new();
+        for difficulty in 1..=5 {
+            let state = PlayerState {
+                type_class: difficulty,
+                progress: index.playthrough_progress(difficulty).unwrap(),
+            };
+            for promotion in [
+                DropPromotion::RarityDefault,
+                DropPromotion::Override(2_000),
+                DropPromotion::Override(10_000),
+            ] {
+                let prepared = generator
+                    .prepare_drop(
+                        item_id,
+                        rarity,
+                        state,
+                        DropAffixContext {
+                            area_selector: 0,
+                            environment: EffectEnvironment::Standard,
+                            promotion,
+                        },
+                    )
+                    .unwrap();
+                let built = prepared
+                    .build_record(&prepared.generate(seed), seed, word(8), word(0xA))
+                    .unwrap();
+                let matches = (0..7).all(|slot| {
+                    let at = 0x34 + slot * 0x18;
+                    built[at + 4..at + 0x0D] == record[at + 4..at + 0x0D]
+                        && built[at + 0x0D] & 0x3F == record[at + 0x0D] & 0x3F
+                        && built[at + 0x0E] & 7 == record[at + 0x0E] & 7
+                });
+                if matches {
+                    match promotion {
+                        DropPromotion::RarityDefault => default_matches.push(difficulty),
+                        DropPromotion::Override(threshold) => {
+                            override_matches.push((difficulty, threshold))
+                        }
+                        DropPromotion::Adjusted { .. } => unreachable!(),
+                    }
+                }
+            }
+        }
+        let counts = by_source.entry(source).or_default();
+        counts.0 += 1;
+        counts.1 += usize::from(!default_matches.is_empty());
+        counts.2 += usize::from(default_matches.is_empty() && !override_matches.is_empty());
+        comparisons.push(serde_json::json!({
+            "source": source, "item_id": item_id, "seed": seed,
+            "default_difficulty_matches": default_matches, "override_difficulty_matches": override_matches,
+        }));
+    }
+    if let Some(path) = std::env::var_os("NIOH3_EQUIPMENT_ROUTE_EVIDENCE") {
+        let evidence = PathBuf::from(path);
+        std::fs::create_dir_all(&evidence).unwrap();
+        std::fs::write(evidence.join("DROP_REPLAY.json"), serde_json::to_vec_pretty(&serde_json::json!({
+            "game_version": "2.0.2.0",
+            "claim": "Matching reconstructed inputs prove a replay. A missing match cannot identify original context or invalidate a record.",
+            "counts_by_source_total_default_override_only": by_source,
+            "comparisons": comparisons,
+        })).unwrap()).unwrap();
+    }
+    println!("Retained drop profiles (total, default, override only): {by_source:?}");
+    assert_eq!(comparisons.len(), 99);
+    assert_eq!(by_source["normal1"], (5, 5, 0));
+    assert_eq!(by_source["hell3"], (20, 20, 0));
+    assert_eq!(by_source["hell1"], (45, 37, 4));
+    assert_eq!(by_source["hell2"], (28, 21, 1));
+}
+
+#[test]
+fn retained_three_playthrough_drop_records_match_the_native_grace_preference_path() {
+    use nioh3_domain::equipment_generation::{
+        DropAffixContext, DropGracePreference, DropPromotion, EffectEnvironment,
+    };
+
+    let resource =
+        nioh3_data::load_effect_resource_for_file_version(&data_root(), (2, 0, 2, 0)).unwrap();
+    let index = EffectTableIndex::from_resource(&resource).unwrap();
+    let generator = EquipmentGenerator::new(&resource, &index);
+    let captures: serde_json::Value =
+        serde_json::from_str(include_str!("fixtures/equipment_natural_v202.json")).unwrap();
+    let player = PlayerState {
+        type_class: 3,
+        progress: index.playthrough_progress(3).unwrap(),
+    };
+    // This preference and threshold reproduce all ten retained records. The
+    // fixture does not retain the historical player preference or exact stat.
+    let preference = DropGracePreference {
+        effect_id: 18412,
+        threshold: 1500,
+    };
+    for (item, seed, override_promotion) in [
+        (19447, 1214, false),
+        (39996, 5430, false),
+        (26616, 18338, false),
+        (62755, 34500, false),
+        (20629, 64500, false),
+        (6927, 43177, false),
+        (39862, 26671, true),
+        (58910, 10859, false),
+        (58011, 28331, true),
+        (424, 55668, false),
+    ] {
+        let word =
+            |record: &[u8], at: usize| u16::from_le_bytes(record[at..at + 2].try_into().unwrap());
+        let native = captures["records"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| unhex(row["record"].as_str().unwrap()))
+            .find(|record| word(record, 0) == item && word(record, 0x22) == seed)
+            .unwrap();
+        let context = DropAffixContext {
+            area_selector: 0,
+            environment: EffectEnvironment::Standard,
+            promotion: if override_promotion {
+                DropPromotion::Override(10_000)
+            } else {
+                DropPromotion::RarityDefault
+            },
+        };
+        let matches = |prepared: nioh3_domain::equipment_generation::PreparedItem<'_, '_>| {
+            let entries = prepared.generate(seed);
+            let built = prepared
+                .build_record(&entries, seed, word(&native, 8), word(&native, 10))
+                .unwrap();
+            (0..7).all(|slot| {
+                let at = 0x34 + slot * 0x18;
+                built[at + 4..at + 0x0D] == native[at + 4..at + 0x0D]
+                    && built[at + 0x0D] & 0x3F == native[at + 0x0D] & 0x3F
+                    && built[at + 0x0E] & 7 == native[at + 0x0E] & 7
+            })
+        };
+        assert!(
+            matches(
+                generator
+                    .prepare_drop_with_grace_preference(
+                        item,
+                        native[0x30],
+                        player,
+                        context,
+                        preference
+                    )
+                    .unwrap(),
+            ),
+            "item {item}, seed {seed}"
+        );
+        assert!(
+            !matches(
+                generator
+                    .prepare_drop(item, native[0x30], player, context)
+                    .unwrap()
+            ),
+            "ignoring the preference must break replay for item {item}, seed {seed}"
+        );
+    }
+}
+
+#[test]
 fn generated_records_match_the_game_byte_for_byte() {
     let resource = nioh3_data::load_effect_resource_for_file_version(&data_root(), (2, 0, 2, 0))
         .expect("v2.02 resource");

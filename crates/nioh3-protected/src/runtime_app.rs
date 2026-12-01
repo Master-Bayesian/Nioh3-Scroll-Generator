@@ -1122,7 +1122,8 @@ mod imp {
                 let class = crate::item_kinds::type_class(&self.data_root, fields.item_id);
                 let mut row = crate::save_app::equipment_json(slot_index, &fields, class);
                 row["record_sha256"] = json!(format!("{:x}", Sha256::digest(record)));
-                row["audit"] = crate::equipment_rules::audit_json(&self.data_root, record);
+                row["audit"] =
+                    crate::equipment_rules::audit_json_replayed(&self.data_root, record, None);
                 row["hell"] = json!(record.get(0x1A).is_some_and(|flags| flags & 0x10 != 0));
                 equipment.push(row);
             }

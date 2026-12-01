@@ -1004,7 +1004,7 @@ fn character_edits_commit_through_the_save_transaction() {
 }
 
 #[test]
-fn seeded_replay_audit_preserves_natural_and_replaced_group_key_verdicts() {
+fn seeded_replay_audit_distinguishes_native_sources_and_group_conflicts() {
     let root = build_root()
         .join("tmp")
         .join(format!("nioh3-seed-group-audit-{}", std::process::id()));
@@ -1106,15 +1106,67 @@ fn seeded_replay_audit_preserves_natural_and_replaced_group_key_verdicts() {
 
     let natural_audit = host_character_audit(&mut exchange, &save_id);
 
+    // The affix layout is identical after changing only the saved seed.
+    // An unbound historical route makes the record pending, not natural.
+    let mut changed_seed = natural_record.clone();
+    changed_seed[0x23] ^= 0x40;
+    let mut plain = decrypt_container(&std::fs::read(&save_path).unwrap()).unwrap();
+    plain[record_offset..record_offset + EQUIPMENT_RECORD_BYTES].copy_from_slice(&changed_seed);
+    nioh3_save::patch_user_checksum(&mut plain).unwrap();
+    let pending_save = encrypt_container(&plain).unwrap();
+    std::fs::write(&save_path, &pending_save).unwrap();
+    let pending_audit = host_character_audit(&mut exchange, &save_id);
+    assert_eq!(std::fs::read(&save_path).unwrap(), pending_save);
+    assert_eq!(pending_audit["verdict"], "unverified", "{pending_audit}");
+    assert_eq!(
+        pending_audit["unverified"][0]["code"], "unverified_route",
+        "{pending_audit}"
+    );
+
     // Change only one occupied entry's two-byte group key, then rewrite the
     // synthetic encrypted save through its normal checksum/encryption format.
     let mut plain = decrypt_container(&std::fs::read(&save_path).unwrap()).unwrap();
+    plain[record_offset..record_offset + EQUIPMENT_RECORD_BYTES].copy_from_slice(&natural_record);
     plain[record_offset + group_offset..record_offset + group_offset + 2]
         .copy_from_slice(&mutated_group.to_le_bytes());
     nioh3_save::patch_user_checksum(&mut plain).unwrap();
     std::fs::write(&save_path, encrypt_container(&plain).unwrap()).unwrap();
 
     let mutated_audit = host_character_audit(&mut exchange, &save_id);
+
+    // Re-read two original drops through the same encrypted-save endpoint.
+    // One replays with the scroll rule and flags 3. The other needs an unbound override.
+    let captured: Value = serde_json::from_str(include_str!(
+        "../../nioh3-data/tests/fixtures/equipment_natural_v202.json"
+    ))
+    .unwrap();
+    for (item, seed, verdict) in [
+        (0xE29Bu16, 0x6EABu16, "natural"),
+        (0x9BB6, 0x682F, "unverified"),
+    ] {
+        let record = captured["records"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find_map(|entry| {
+                let hex = entry["record"].as_str()?;
+                let data = (0..hex.len())
+                    .step_by(2)
+                    .map(|at| u8::from_str_radix(&hex[at..at + 2], 16).ok())
+                    .collect::<Option<Vec<_>>>()?;
+                (data[..2] == item.to_le_bytes() && data[0x22..0x24] == seed.to_le_bytes())
+                    .then_some(data)
+            })
+            .unwrap();
+        let mut plain = decrypt_container(&std::fs::read(&save_path).unwrap()).unwrap();
+        plain[record_offset..record_offset + EQUIPMENT_RECORD_BYTES].copy_from_slice(&record);
+        nioh3_save::patch_user_checksum(&mut plain).unwrap();
+        let saved = encrypt_container(&plain).unwrap();
+        std::fs::write(&save_path, &saved).unwrap();
+        let audit = host_character_audit(&mut exchange, &save_id);
+        assert_eq!(audit["verdict"], verdict, "item {item:#06x}: {audit}");
+        assert_eq!(std::fs::read(&save_path).unwrap(), saved);
+    }
 
     let shutdown = exchange("shutdown", json!({}));
     assert_eq!(shutdown["result"]["safe_to_shutdown"], true, "{shutdown}");
@@ -1282,4 +1334,159 @@ fn packaged_fault_environment_is_inert_and_cached_warning_releases_the_fence() {
     )
     .unwrap();
     println!("Recovery evidence: {}", root.display());
+}
+
+#[test]
+fn accessory_category_limit_is_reported_after_edit_and_reload() {
+    use nioh3_domain::equipment_generation::{EquipmentGenerator, PlayerState};
+
+    const ITEM: u16 = 0x8E02; // Yatate
+    const DURATION: u16 = 0xAAA9; // Innate Effect Duration
+    const WATER_DAMAGE: u16 = 0xE6FD;
+    const LEVEL: u16 = 170;
+    const RARITY: u8 = 4;
+
+    let root = build_root().join(format!(
+        "tmp/accessory-category-limit-{}",
+        std::process::id()
+    ));
+    let save_path = fixture_save(&root);
+    let data = repo_root().join("data");
+    let contracts = repo_root().join("packages/contracts");
+    let engine = Engine::load(
+        &data,
+        &contracts,
+        None,
+        ContextSelection::Production(GameFileVersion(2, 0, 2, 0)),
+    )
+    .unwrap();
+    let resource = nioh3_data::load_effect_resource_for_file_version(&data, (2, 0, 2, 0)).unwrap();
+    let index = nioh3_domain::effect::EffectTableIndex::from_resource(&resource).unwrap();
+    assert!(index
+        .is_compatible(WATER_DAMAGE, &[u32::from(DURATION)], None)
+        .unwrap());
+    let generator = EquipmentGenerator::new(&resource, &index);
+    let prepared = generator
+        .prepare(
+            ITEM,
+            RARITY,
+            PlayerState {
+                type_class: 3,
+                progress: [6510, 7710, 0, 7710],
+            },
+        )
+        .unwrap();
+    let seed = 0;
+    let generated = prepared
+        .build_record(&prepared.generate(seed), seed, LEVEL, 0)
+        .unwrap();
+    let record = nioh3_save::character::build_generated_equipment_record(
+        &[0; EQUIPMENT_RECORD_BYTES],
+        &generated,
+        0xC7D7,
+        0x26_8017,
+    )
+    .unwrap();
+    let mut plain = decrypt_container(&std::fs::read(&save_path).unwrap()).unwrap();
+    let offset = equipment_offset(SLOT).unwrap();
+    plain[offset..offset + EQUIPMENT_RECORD_BYTES].copy_from_slice(&record);
+    nioh3_save::patch_user_checksum(&mut plain).unwrap();
+    let original = encrypt_container(&plain).unwrap();
+    std::fs::write(&save_path, &original).unwrap();
+
+    let mut runtime = AcceptanceHost::new(Box::new(
+        RuntimeApplication::new(root.join("runtime-state"), &data, engine.context().clone())
+            .unwrap(),
+    ));
+    assert_eq!(runtime.exchange("handshake", json!({}))["ok"], true);
+    let rules = runtime.exchange(
+        "runtime.equipment_rules",
+        json!({"item_id":ITEM,"rarity":RARITY,"level":LEVEL}),
+    );
+    assert_eq!(rules["ok"], true, "{rules}");
+    let context = &rules["result"]["affix_context"];
+    assert_eq!(context["skill_state_required"], false);
+    assert_eq!(
+        context["environment_by_effect"][WATER_DAMAGE.to_string()],
+        1
+    );
+    let limits = &rules["result"]["category_limits"];
+    assert_eq!(limits["effects"][DURATION.to_string()], 0x1F);
+    assert_eq!(limits["effects"][WATER_DAMAGE.to_string()], 0x1F);
+    assert_eq!(limits["limits"]["31"], 1);
+    assert_eq!(
+        limits["fixed_keys"][DURATION.to_string()],
+        json!([0x766B, 0, 0])
+    );
+    let values = runtime.exchange(
+        "runtime.effect_values",
+        json!({"item_id":ITEM,"effect_id":WATER_DAMAGE,"rarity":RARITY,"level":LEVEL}),
+    );
+    assert_eq!(values["ok"], true, "{values}");
+    let best = values["result"]["values"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap();
+    assert_eq!(best["roll_max"], 100);
+    let value = best["value"].clone();
+    runtime.close();
+
+    let mut host = AcceptanceHost::new(Box::new(
+        SaveApplication::new(root.join("state"), &data, engine.context().clone()).unwrap(),
+    ));
+    assert_eq!(host.exchange("handshake", json!({}))["ok"], true);
+    let registered = host.job("save.register", json!({"path":save_path}));
+    let save_id = registered["result"]["save_id"].as_str().unwrap();
+    let character = host.job("save.character", json!({"save_id":save_id}));
+    assert_eq!(character["state"], "completed", "{character}");
+    let row = &character["result"]["equipment"][0];
+    assert_eq!(row["item_id"], ITEM);
+    assert_eq!(row["effects"][0]["effect_id"], DURATION);
+    let before = &row["audit"];
+    assert_eq!(before["verdict"], "natural", "{before}");
+
+    let plan = host.job(
+        "save.prepare_character_edit",
+        json!({
+            "save_id": save_id,
+            "source_sha256": character["result"]["source_sha256"],
+            "equipment": [{
+                "slot_index": SLOT,
+                "patch": {
+                    "effects": [{"index":1,"effect_id":WATER_DAMAGE,"value":value,"roll":100,"star":false}],
+                },
+            }],
+        }),
+    );
+    assert_eq!(plan["state"], "completed", "{plan}");
+    assert_eq!(std::fs::read(&save_path).unwrap(), original);
+    let commit = host.job("save.commit", json!({"plan_id":plan["result"]["plan_id"]}));
+    assert_eq!(commit["state"], "completed", "{commit}");
+    let after = host_character_audit(&mut |method, params| host.exchange(method, params), save_id);
+    assert_eq!(after["verdict"], "unnatural", "{after}");
+    assert_eq!(
+        after["findings"],
+        json!([{"code":"category_capacity","slot":1,"other":0,"expected":1}]),
+        "{after}",
+    );
+    host.close();
+
+    let evidence = std::env::var_os("NIOH3_EQUIPMENT_ROUTE_EVIDENCE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| build_root().join("deliverables/accessory-legality-57"));
+    std::fs::create_dir_all(&evidence).unwrap();
+    std::fs::write(
+        evidence.join("save-edit-reload.json"),
+        serde_json::to_vec_pretty(&json!({
+            "issue":57,"game_version":"2.0.2.0","synthetic_save":true,
+            "item_id":ITEM,"seed":seed,"effect_ids":[DURATION,WATER_DAMAGE],
+            "passes_group_mask_only":true,"category":31,"category_capacity":limits["limits"]["31"],
+            "affix_context":context,
+            "before":before,"after":after,"original_sha256":digest(&original),
+            "repeat":"cargo test --locked --offline --manifest-path crates/nioh3-protected/Cargo.toml --test host_character_edit accessory_category_limit_is_reported_after_edit_and_reload",
+        }))
+        .unwrap(),
+    )
+    .unwrap();
 }

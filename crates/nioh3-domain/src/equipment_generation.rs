@@ -19,7 +19,9 @@
 
 use std::collections::HashMap;
 
-use crate::effect::{EffectError, EffectResourceBytes, EffectTableIndex};
+use crate::effect::{EffectError, EffectResourceBytes, EffectTableIndex, WeightedEffectCandidate};
+pub use crate::equipment_constraints::EffectEnvironment;
+use crate::equipment_constraints::{replacement_flags_allow, AffixState, Placement, RandomSlot};
 use crate::rng::LcgStream;
 use crate::sequence::random_int;
 
@@ -31,6 +33,14 @@ pub const SEED_COUNT: u32 = 0x1_0000;
 pub const GENERATED_RECORD_BYTES: usize = 0xF0;
 /// Game param `0x98FE`: rarity 5 values use the level plus this.
 pub const RARITY5_VALUE_LEVEL_BONUS: u16 = 10;
+
+pub(crate) fn equipment_value_level(stored_level: u16, rarity: u8) -> u16 {
+    if rarity >= 5 {
+        stored_level.saturating_add(RARITY5_VALUE_LEVEL_BONUS)
+    } else {
+        stored_level
+    }
+}
 /// The highest stored level (+0x5515AC).
 pub const STORED_LEVEL_CAP: u16 = 180;
 /// Game param `0xA6D1`: difficulty 5 weight of an effect bound to another area.
@@ -38,6 +48,7 @@ const AREA_OTHER_MULTIPLIER: f32 = 0.5;
 /// Item `+0x60` of the accessory kind whose values add `+0x550484`.
 const SECONDARY_VALUE_KIND: u32 = 0x2D32;
 const SOUL_CORE_MODE: u8 = 9;
+const MAX_SOUL_CORE_OFFERS: usize = 5;
 const SCROLL_MODE: u8 = 0x12;
 /// Effect-row flag (`+0x1C`) of the effects the hell conversion draws.
 const HELL_EFFECT_FLAG: u32 = 0x10;
@@ -46,10 +57,6 @@ const HELL_RARITY: u8 = 4;
 
 fn u16_at(row: &[u8], offset: usize) -> u16 {
     u16::from_le_bytes([row[offset], row[offset + 1]])
-}
-
-fn i16_at(row: &[u8], offset: usize) -> i16 {
-    i16::from_le_bytes([row[offset], row[offset + 1]])
 }
 
 fn u32_at(row: &[u8], offset: usize) -> u32 {
@@ -72,6 +79,137 @@ pub struct PlayerState {
     pub type_class: u8,
     /// Progress of that difficulty: three counters and their maximum.
     pub progress: [u32; 4],
+}
+
+/// Affix inputs passed by an enemy/drop caller after decoding its source.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DropAffixContext {
+    /// Context +0x18, compared to effect row +0x56 at difficulty 5.
+    pub area_selector: u32,
+    /// The effect flag lane selected by the runtime predicates.
+    pub environment: EffectEnvironment,
+    pub promotion: DropPromotion,
+}
+
+/// The player's preferred grace and the adjusted chance from the native stat.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DropGracePreference {
+    pub effect_id: u16,
+    pub threshold: u32,
+}
+
+/// The three branches of the native promotion threshold at RVA 0x1114750.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum DropPromotion {
+    RarityDefault,
+    Adjusted {
+        add_source_bonus: bool,
+        playthrough_multiplier: f32,
+    },
+    Override(u32),
+}
+
+impl DropPromotion {
+    /// Decode the drop context's flags (+0x08) and override (+0x0C). The
+    /// multiplier is required when the original reads the difficulty table.
+    pub fn from_native_flags(
+        flags: u32,
+        override_threshold: u32,
+        playthrough_multiplier: Option<f32>,
+    ) -> Option<Self> {
+        if flags & !7 != 0 {
+            return None;
+        }
+        if flags & 4 != 0 {
+            return Some(Self::Override(override_threshold));
+        }
+        if flags == 0 {
+            return Some(Self::RarityDefault);
+        }
+        let multiplier = if flags & 1 != 0 {
+            playthrough_multiplier.filter(|value| value.is_finite() && *value >= 0.0)?
+        } else {
+            1.0
+        };
+        Some(Self::Adjusted {
+            add_source_bonus: flags & 2 != 0,
+            playthrough_multiplier: multiplier,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum AffixSource {
+    AwardOrForge,
+    Drop(DropAffixContext),
+}
+
+impl AffixSource {
+    fn environment(self) -> EffectEnvironment {
+        match self {
+            Self::AwardOrForge => EffectEnvironment::Standard,
+            Self::Drop(context) => context.environment,
+        }
+    }
+
+    fn area_selector(self) -> u32 {
+        match self {
+            Self::AwardOrForge => 0,
+            Self::Drop(context) => context.area_selector,
+        }
+    }
+
+    fn promotion_threshold(
+        self,
+        default_percent: f32,
+        index: &EffectTableIndex,
+    ) -> Result<u32, EffectError> {
+        let promotion = match self {
+            Self::AwardOrForge => DropPromotion::RarityDefault,
+            Self::Drop(context) => context.promotion,
+        };
+        let adjusted_percent = match promotion {
+            DropPromotion::RarityDefault => default_percent,
+            DropPromotion::Adjusted {
+                add_source_bonus,
+                playthrough_multiplier,
+            } => {
+                let bonus = if add_source_bonus {
+                    let row = index.optional_multiplier_row(0xA0D5)?;
+                    row.base_value as f32 * row.multiplier
+                } else {
+                    0.0
+                };
+                (default_percent + bonus) * playthrough_multiplier
+            }
+            DropPromotion::Override(threshold) => return Ok(threshold),
+        };
+        Ok((adjusted_percent * 100.0) as u32)
+    }
+}
+
+/// Confirmed inputs to the native soul-core replacement candidate pool.
+/// The candidate lottery runs against the record before the replacement.
+pub struct SoulCoreReplacement<'a> {
+    pub record: &'a [u8],
+    pub slot: usize,
+    pub player: PlayerState,
+    pub environment: EffectEnvironment,
+    /// Groups whose player entries pass RVA 0x216F320.
+    pub unlocked_groups: &'a [u16],
+}
+
+/// A reroll candidate in the order in which the original game offers it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SoulCoreOffer {
+    pub effect_id: u16,
+    pub roll: u8,
+}
+
+struct SoulCoreOfferCandidate {
+    effect_id: u16,
+    group: u16,
+    weight: u32,
 }
 
 /// One entry the generator leaves in the item descriptor.
@@ -105,6 +243,10 @@ pub enum GenerationError {
     NotEquipment(u16),
     UnsupportedRarity(u8),
     UnsupportedDifficulty(u8),
+    /// A restricted accessory requires live skill inputs.
+    RestrictedSkillPool(u16),
+    /// Only weapon and armor item modes enter the smith's forge generator.
+    NotForgeable(u16),
     /// The hell conversion never picks this item.
     NotHellCapable(u16),
     /// The hell conversion gives this player state another rarity.
@@ -128,15 +270,19 @@ struct Group {
 }
 
 impl Group {
-    fn conflicts(&self, other: &Group) -> bool {
-        self.key == other.key
-            || self.masks[0] & other.masks[0] != 0
-            || self.masks[1] & other.masks[1] != 0
+    fn affix(self) -> crate::equipment_constraints::AffixKey {
+        crate::equipment_constraints::AffixKey {
+            group: self.key,
+            category: self.category,
+            masks: self.masks,
+        }
     }
+}
 
-    fn masks_overlap(&self, other: &Group) -> bool {
-        self.masks[0] & other.masks[0] != 0 || self.masks[1] & other.masks[1] != 0
-    }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RandomDrawPhase {
+    PreferredCategory,
+    Fallback,
 }
 
 /// The tables the generator reads, indexed once.
@@ -260,7 +406,49 @@ impl<'a> EquipmentGenerator<'a> {
         rarity: u8,
         state: PlayerState,
     ) -> Result<PreparedItem<'_, 'a>, GenerationError> {
-        self.prepare_with(item_id, rarity, state, false)
+        self.prepare_with(item_id, rarity, state, AffixSource::AwardOrForge, false)
+    }
+
+    /// The smith calls the same lottery with default affix inputs, for modes 1 through 3.
+    pub fn prepare_forge(
+        &self,
+        item_id: u16,
+        rarity: u8,
+        state: PlayerState,
+    ) -> Result<PreparedItem<'_, 'a>, GenerationError> {
+        if self
+            .item_row(item_id)
+            .is_some_and(|row| !matches!(row[0x182], 1..=3))
+        {
+            return Err(GenerationError::NotForgeable(item_id));
+        }
+        self.prepare(item_id, rarity, state)
+    }
+
+    /// Replay the lottery for a drop whose source inputs are known.
+    /// This does not infer the source or runtime state from an owned record.
+    pub fn prepare_drop(
+        &self,
+        item_id: u16,
+        rarity: u8,
+        state: PlayerState,
+        context: DropAffixContext,
+    ) -> Result<PreparedItem<'_, 'a>, GenerationError> {
+        self.prepare_with(item_id, rarity, state, AffixSource::Drop(context), false)
+    }
+
+    /// Replay the drop with a known player grace preference at RVA 0x5577BC.
+    pub fn prepare_drop_with_grace_preference(
+        &self,
+        item_id: u16,
+        rarity: u8,
+        state: PlayerState,
+        context: DropAffixContext,
+        preference: DropGracePreference,
+    ) -> Result<PreparedItem<'_, 'a>, GenerationError> {
+        let mut prepared = self.prepare_drop(item_id, rarity, state, context)?;
+        prepared.bind_drop_grace(preference);
+        Ok(prepared)
     }
 
     /// The same for a hell weapon: what `convert_to_hell` regenerates from
@@ -271,13 +459,152 @@ impl<'a> EquipmentGenerator<'a> {
         rarity: u8,
         state: PlayerState,
     ) -> Result<PreparedItem<'_, 'a>, GenerationError> {
+        self.prepare_hell_with(item_id, rarity, state, AffixSource::AwardOrForge)
+    }
+
+    /// Replay a conversion with source flags supplied by its caller.
+    pub fn prepare_hell_drop(
+        &self,
+        item_id: u16,
+        rarity: u8,
+        state: PlayerState,
+        environment: EffectEnvironment,
+        promotion: DropPromotion,
+    ) -> Result<PreparedItem<'_, 'a>, GenerationError> {
+        let context = DropAffixContext {
+            area_selector: 0,
+            environment,
+            promotion,
+        };
+        self.prepare_hell_with(item_id, rarity, state, AffixSource::Drop(context))
+    }
+
+    fn prepare_hell_with(
+        &self,
+        item_id: u16,
+        rarity: u8,
+        state: PlayerState,
+        source: AffixSource,
+    ) -> Result<PreparedItem<'_, 'a>, GenerationError> {
         if self.item_row(item_id).is_some() && !self.hell_capable(item_id) {
             return Err(GenerationError::NotHellCapable(item_id));
         }
         if (1..=5).contains(&state.type_class) && !self.hell_rarities(state).contains(&rarity) {
             return Err(GenerationError::UnsupportedHellRarity(rarity));
         }
-        self.prepare_with(item_id, rarity, state, true)
+        self.prepare_with(item_id, rarity, state, source, true)
+    }
+
+    /// Eligible rows before the five-option weighted draw at RVA 0x20CC724.
+    /// Returns None when the source slot or original record cannot be bound.
+    pub fn soul_core_replacement_pool(
+        &self,
+        request: SoulCoreReplacement<'_>,
+    ) -> Option<Vec<WeightedEffectCandidate>> {
+        Some(
+            self.build_soul_core_offer_pool(request)?
+                .into_iter()
+                .map(|candidate| WeightedEffectCandidate {
+                    effect_id: candidate.effect_id,
+                    weight: i64::from(candidate.weight),
+                })
+                .collect(),
+        )
+    }
+
+    /// Replay the original weighted draw from the pre-reroll record.
+    pub fn soul_core_replacement_offers(
+        &self,
+        request: SoulCoreReplacement<'_>,
+    ) -> Option<Vec<SoulCoreOffer>> {
+        let record: &[u8; GENERATED_RECORD_BYTES] = request.record.try_into().ok()?;
+        let rarity = self.resource.rarity_roll.row(usize::from(record[0x30]))?;
+        let pool = self.build_soul_core_offer_pool(request)?;
+        Some(draw_soul_core_offers(
+            pool,
+            u32_at(record, 0x20),
+            u16_at(record, 0x0C),
+            rarity,
+        ))
+    }
+
+    fn build_soul_core_offer_pool(
+        &self,
+        request: SoulCoreReplacement<'_>,
+    ) -> Option<Vec<SoulCoreOfferCandidate>> {
+        let record: &[u8; GENERATED_RECORD_BYTES] = request.record.try_into().ok()?;
+        if request.slot >= 7 {
+            return None;
+        }
+        let item_id = u16_at(record, 0);
+        let item = self.item_row(item_id)?;
+        if item[0x182] != SOUL_CORE_MODE {
+            return None;
+        }
+        let rarity = record[0x30];
+        let prepared = self.prepare(item_id, rarity, request.player).ok()?;
+        let effect_ids = std::array::from_fn::<_, 7, _>(|slot| u32_at(record, 0x38 + slot * 0x18));
+        let old_id = effect_ids[request.slot];
+        if old_id == EMPTY_ENTRY
+            || [0x158, 0x15A]
+                .into_iter()
+                .any(|offset| u32::from(u16_at(item, offset)) == old_id)
+        {
+            return None;
+        }
+        let old_group = self.group_of(self.effect_row(old_id)?)?.key;
+        let mut state = AffixState::new(prepared.caps.map(|cap| Some(u16::from(cap))));
+        for (slot, id) in effect_ids.into_iter().enumerate() {
+            if slot == request.slot || id == EMPTY_ENTRY {
+                continue;
+            }
+            let group = self.group_of(self.effect_row(id)?)?;
+            if group.key != 0 {
+                state.observe_group(slot, Placement::Random, group.affix());
+                state.consume_category(slot, Placement::Random, group.category);
+            }
+        }
+        let column = usize::from(u16_at(item, 0x15C));
+        let item_flags = u32_at(item, 0xB0);
+        let mut candidates = Vec::new();
+        for row in self
+            .resource
+            .effect
+            .rows
+            .chunks(self.resource.effect.row_size)
+            .skip(1)
+        {
+            let flags = u32_at(row, 0x1C);
+            if !request.environment.allows(flags, item_flags) {
+                continue;
+            }
+            let Some(group) = self.group_of(row) else {
+                continue;
+            };
+            if group.key == 0
+                || group.key == old_group
+                || !replacement_flags_allow(flags, request.unlocked_groups.contains(&group.key))
+                || !state.check(Placement::Random, group.affix()).allowed()
+            {
+                continue;
+            }
+            let slot_weight = if column < 0x40 {
+                u16_at(row, 0x58 + 2 * column)
+            } else {
+                0
+            };
+            let weight = (f32::from(slot_weight)
+                * 100.0
+                * base_weight(row, request.player, rarity, 0)) as u32;
+            if weight != 0 {
+                candidates.push(SoulCoreOfferCandidate {
+                    effect_id: u16_at(row, 0),
+                    group: group.key,
+                    weight,
+                });
+            }
+        }
+        Some(candidates)
     }
 
     fn prepare_with(
@@ -285,6 +612,7 @@ impl<'a> EquipmentGenerator<'a> {
         item_id: u16,
         rarity: u8,
         state: PlayerState,
+        source: AffixSource,
         hell: bool,
     ) -> Result<PreparedItem<'_, 'a>, GenerationError> {
         let item = self
@@ -317,11 +645,8 @@ impl<'a> EquipmentGenerator<'a> {
             let column_cap = u16_at(raw, 0x24 + 6 * column + 2);
             let cap = rarity_cap.min(column_cap);
             if usize::from(key) < caps.len() {
-                caps[usize::from(key)] = if key == 0x1A {
-                    rarity_cap as u8
-                } else {
-                    cap as u8
-                };
+                caps[usize::from(key)] =
+                    crate::effect::effective_category_capacity(key, rarity_cap, column_cap) as u8;
             }
             max_key = max_key.max(usize::from(key));
             let multipliers = self
@@ -336,15 +661,22 @@ impl<'a> EquipmentGenerator<'a> {
                 multipliers,
             });
         }
-        let weight_column = usize::from(u16_at(item, 0x15C));
+        let item_flags = u32_at(item, 0xB0);
+        let slot = RandomSlot::for_item(u32_at(item, 0x60), item_flags, u16_at(item, 0x15C));
+        if slot == RandomSlot::SkillRestricted {
+            return Err(GenerationError::RestrictedSkillPool(item_id));
+        }
+        let weight_column = slot.weight_column();
+        let environment = source.environment();
+        let source_weight = |row: &[u8]| base_weight(row, state, rarity, source.area_selector());
         let mut pool = Vec::new();
         let mut graces = Vec::new();
         let mut hell_pool = Vec::new();
         for row in 1..self.resource.effect.row_count() {
             let raw = self.resource.effect.row(row).unwrap_or_default();
             let flags = u32_at(raw, 0x1C);
-            if flags & 2 != 0 {
-                let weight = (base_weight(raw, state, rarity) * 1000.0) as u32;
+            if flags & crate::effect::GRACE_EFFECT_FLAG != 0 {
+                let weight = (base_weight(raw, state, rarity, 0) * 1000.0) as u32;
                 if weight != 0 {
                     graces.push((u32::from(u16_at(raw, 0)), weight));
                 }
@@ -353,8 +685,8 @@ impl<'a> EquipmentGenerator<'a> {
                 continue;
             };
             // +0x5582EB: no category cap or weight column, only the base weight.
-            if hell && flags & HELL_EFFECT_FLAG != 0 && context_allowed(raw, item) {
-                let weight = (base_weight(raw, state, rarity) * 100.0) as u32;
+            if hell && flags & HELL_EFFECT_FLAG != 0 && environment.allows(flags, item_flags) {
+                let weight = (source_weight(raw) * 100.0) as u32;
                 if weight != 0 {
                     hell_pool.push(Candidate {
                         effect_id: u16_at(raw, 0),
@@ -364,7 +696,7 @@ impl<'a> EquipmentGenerator<'a> {
                     });
                 }
             }
-            if group.category >= 32 || !context_allowed(raw, item) {
+            if group.category >= 32 || !environment.allows(flags, item_flags) {
                 continue;
             }
             let slot = if weight_column < 0x40 {
@@ -372,7 +704,7 @@ impl<'a> EquipmentGenerator<'a> {
             } else {
                 0
             };
-            let weight = (f32::from(slot) * 100.0 * base_weight(raw, state, rarity)) as u32;
+            let weight = (f32::from(slot) * 100.0 * source_weight(raw)) as u32;
             if weight == 0 {
                 continue;
             }
@@ -430,12 +762,16 @@ impl<'a> EquipmentGenerator<'a> {
             },
             marker_percent: u32_at(rarity_row, 0x5C),
             promotion_trials: u32_at(rarity_row, promotion.0),
-            promotion_threshold: (f32_at(rarity_row, promotion.1) * 100.0) as i32,
+            promotion_threshold: source
+                .promotion_threshold(f32_at(rarity_row, promotion.1), self.index)?,
+            environment,
             categories,
             count_slots: max_key + 1,
             caps,
             pool,
             graces,
+            grace_preference: None,
+            area_selector: source.area_selector(),
             innates,
             set_effect,
             special_group,
@@ -455,7 +791,7 @@ fn progress_bucket(gate: u32) -> usize {
 }
 
 /// +0x2FAB8C: the category-table column of the item's kind.
-fn capacity_column(item: &[u8]) -> usize {
+pub(crate) fn capacity_column(item: &[u8]) -> usize {
     match item[0x182] {
         1 => 0,
         2 => 1,
@@ -464,7 +800,7 @@ fn capacity_column(item: &[u8]) -> usize {
             0x9A9 => 6,
             0xDF9 => 2,
             0x2B2F => 3,
-            0x2D32 => 7,
+            0x2D32 => crate::effect::ACCESSORY_CATEGORY_COLUMN,
             0x403B => 5,
             _ => 0,
         },
@@ -474,18 +810,9 @@ fn capacity_column(item: &[u8]) -> usize {
     }
 }
 
-/// +0x558ECC with both runtime predicates false.
-fn context_allowed(effect: &[u8], item: &[u8]) -> bool {
-    let flags = u32_at(effect, 0x1C);
-    let item_flags = u32_at(item, 0xB0);
-    flags & 0x40 != 0
-        && (flags & 4 == 0 || item_flags & 0x800 != 0)
-        && (flags & 8 == 0 || item_flags & 0x1000 != 0)
-}
-
 /// The float +0x558F3C and +0x5590E0 share: progress gate x difficulty x
 /// rarity x (difficulty 5 only) area multiplier, in the game's order.
-fn base_weight(effect: &[u8], state: PlayerState, rarity: u8) -> f32 {
+fn base_weight(effect: &[u8], state: PlayerState, rarity: u8, area: u32) -> f32 {
     let gate = u16_at(effect, 0x54);
     let bucket = progress_bucket(u32::from(gate));
     let mut weight = if state.progress[bucket] >= u32::from(gate) {
@@ -502,9 +829,12 @@ fn base_weight(effect: &[u8], state: PlayerState, rarity: u8) -> f32 {
     weight *= f32_at(effect, kind);
     weight *= f32_at(effect, 0x28 + 4 * usize::from(rarity));
     if state.type_class >= 5 && u16_at(effect, 0x56) != 0 {
-        // Game param 0x415 (2.0) when the drop area is the effect's own, else
-        // 0xA6D1; the reward route has no drop area, so it is never its own.
-        weight *= AREA_OTHER_MULTIPLIER;
+        // Game params 0x415 and 0xA6D1.
+        weight *= if area == u32::from(u16_at(effect, 0x56)) {
+            2.0
+        } else {
+            AREA_OTHER_MULTIPLIER
+        };
     }
     weight
 }
@@ -549,6 +879,43 @@ fn lottery(rng: &mut LcgStream, weights: impl Iterator<Item = u32> + Clone) -> O
     None
 }
 
+fn roll_for_rarity(rarity_row: &[u8], rng: &mut LcgStream) -> u8 {
+    let low = u32_at(rarity_row, 0x1C);
+    let high = u32_at(rarity_row, 0x20);
+    if low >= high {
+        return high as u8;
+    }
+    let first = draw(rng, 46);
+    let second = draw(rng, 46);
+    let lottery = first + second + if first == second { 10 } else { 0 };
+    ((high - low) as f32 * lottery as f32 / 100.0 + low as f32) as u32 as u8
+}
+
+fn draw_soul_core_offers(
+    mut remaining: Vec<SoulCoreOfferCandidate>,
+    seed_word: u32,
+    reroll_count: u16,
+    rarity: &[u8],
+) -> Vec<SoulCoreOffer> {
+    let mut rng = LcgStream::new(seed_word.wrapping_add(u32::from(reroll_count)));
+    // The native routine advances once before drawing the first offer.
+    draw(&mut rng, SEED_COUNT);
+    let mut offers = Vec::with_capacity(MAX_SOUL_CORE_OFFERS);
+    for _ in 0..MAX_SOUL_CORE_OFFERS {
+        let Some(position) = lottery(&mut rng, remaining.iter().map(|row| row.weight)) else {
+            break;
+        };
+        let selected = &remaining[position];
+        offers.push(SoulCoreOffer {
+            effect_id: selected.effect_id,
+            roll: roll_for_rarity(rarity, &mut rng),
+        });
+        let group = selected.group;
+        remaining.retain(|candidate| candidate.group != group);
+    }
+    offers
+}
+
 /// One item at one rarity for one player state.
 pub struct PreparedItem<'g, 'a> {
     generator: &'g EquipmentGenerator<'a>,
@@ -563,12 +930,15 @@ pub struct PreparedItem<'g, 'a> {
     maybe_marked: u32,
     marker_percent: u32,
     promotion_trials: u32,
-    promotion_threshold: i32,
+    promotion_threshold: u32,
+    environment: EffectEnvironment,
     categories: Vec<CategoryChoice>,
     count_slots: usize,
     caps: [u8; 32],
     pool: Vec<Candidate>,
     graces: Vec<(u32, u32)>,
+    grace_preference: Option<DropGracePreference>,
+    area_selector: u32,
     /// `(position, effect id, row's group)` of item `+0x158` (0) and `+0x15A` (1).
     innates: Vec<(usize, u16, Option<Option<Group>>)>,
     set_effect: u16,
@@ -646,11 +1016,11 @@ impl PreparedItem<'_, '_> {
         }
     }
 
-    /// +0x1114750 on the reward route.
+    /// +0x1114750, with the caller's effective promotion threshold.
     fn promote(&self, rng: &mut LcgStream, entries: &mut [GeneratedEntry; 7], count: usize) {
         let mut promoted = 0u32;
         for _ in 0..self.promotion_trials {
-            let ticket = ((next_float(rng) * 10000.0) as i32).min(9999);
+            let ticket = ((next_float(rng) * 10000.0) as u32).min(9999);
             if ticket < self.promotion_threshold {
                 promoted += 1;
             }
@@ -680,17 +1050,30 @@ impl PreparedItem<'_, '_> {
         }
     }
 
-    /// +0x983E28.
-    fn roll(&self, rng: &mut LcgStream) -> u8 {
-        let low = u32_at(self.rarity_row, 0x1C);
-        let high = u32_at(self.rarity_row, 0x20);
-        if low >= high {
-            return high as u8;
+    /// Bind a reachable preference from the source before the first grace draw.
+    /// Returns false when the native positive-weight gate skips that draw.
+    pub fn bind_drop_grace(&mut self, preference: DropGracePreference) -> bool {
+        let eligible = self.rarity >= 4
+            && !self.soul_core
+            && self.set_effect == 0
+            && self
+                .generator
+                .effect_row(u32::from(preference.effect_id))
+                .is_some_and(|row| {
+                    base_weight(row, self.state, self.rarity, self.area_selector) > 0.0
+                });
+        self.grace_preference = eligible.then_some(preference);
+        eligible
+    }
+
+    fn choose_grace(&self, rng: &mut LcgStream) -> Option<u32> {
+        if let Some(preference) = self.grace_preference {
+            if draw(rng, 10_000) < preference.threshold {
+                return Some(u32::from(preference.effect_id));
+            }
         }
-        let first = draw(rng, 46);
-        let second = draw(rng, 46);
-        let lottery = first + second + if first == second { 10 } else { 0 };
-        ((high - low) as f32 * lottery as f32 / 100.0 + low as f32) as u32 as u8
+        lottery(rng, self.graces.iter().map(|grace| grace.1))
+            .map(|position| self.graces[position].0)
     }
 
     /// The seven entries the game generates from `seed` (record `+0x22`).
@@ -700,6 +1083,7 @@ impl PreparedItem<'_, '_> {
         let mut counts = Vec::new();
         let mut next = 0usize;
         let mut slot_count = self.slot_count as usize;
+        let mut affixes = AffixState::new(self.caps.map(|cap| Some(u16::from(cap))));
         let mut special = None;
         if self.set_effect != 0 {
             entries[next] = GeneratedEntry {
@@ -712,8 +1096,7 @@ impl PreparedItem<'_, '_> {
             slot_count += 1;
             special = self.special_group;
         } else if self.rarity >= 4 && !self.soul_core {
-            if let Some(position) = lottery(&mut rng, self.graces.iter().map(|grace| grace.1)) {
-                let grace = self.graces[position].0;
+            if let Some(grace) = self.choose_grace(&mut rng) {
                 entries[next] = GeneratedEntry {
                     effect_id: grace,
                     roll: 0,
@@ -727,18 +1110,18 @@ impl PreparedItem<'_, '_> {
                     .and_then(|row| self.generator.group_of(row));
             }
         }
-        let mut accepted: Vec<Group> = Vec::with_capacity(8);
+        if let Some(group) = special {
+            affixes.observe_group(0, Placement::SetOrGrace, group.affix());
+        }
         for (position, id, row) in &self.innates {
             if let (0, Some(hell_pool)) = (position, &self.hell_pool) {
                 // +0x558275: a hell-only effect with a drawn roll, not fixed.
                 let picks: Vec<&Candidate> = hell_pool
                     .iter()
                     .filter(|candidate| {
-                        !accepted
-                            .iter()
-                            .any(|other| other.conflicts(&candidate.group))
-                            && !special
-                                .is_some_and(|group: Group| group.masks_overlap(&candidate.group))
+                        affixes
+                            .check(Placement::Hell, candidate.group.affix())
+                            .allowed()
                     })
                     .collect();
                 if !picks.is_empty() {
@@ -748,12 +1131,12 @@ impl PreparedItem<'_, '_> {
                         let candidate = picks[position];
                         entries[next] = GeneratedEntry {
                             effect_id: u32::from(candidate.effect_id),
-                            roll: self.roll(&mut rng),
+                            roll: roll_for_rarity(self.rarity_row, &mut rng),
                             marker: candidate.group.category as u8 & 0x3F,
                             flags: 0,
                         };
+                        affixes.observe_group(next, Placement::Hell, candidate.group.affix());
                         next += 1;
-                        accepted.push(candidate.group);
                     }
                 }
             } else if let Some(group) = row {
@@ -763,8 +1146,10 @@ impl PreparedItem<'_, '_> {
                     marker: 0x40,
                     flags: 0,
                 };
+                if let Some(group) = group {
+                    affixes.observe_group(next, Placement::Innate, group.affix());
+                }
                 next += 1;
-                accepted.extend(*group);
             }
             if !self.soul_core {
                 slot_count += 1;
@@ -786,11 +1171,15 @@ impl PreparedItem<'_, '_> {
             }
             next += 1;
         }
+        if self.environment == EffectEnvironment::Alternate {
+            for entry in &mut entries {
+                entry.marker &= !0x80;
+            }
+        }
         let slot_count = slot_count.min(7);
         self.allocate_categories(&mut rng, &mut entries, slot_count, &mut counts);
         self.promote(&mut rng, &mut entries, slot_count);
-        let mut caps = self.caps;
-        let mut retry = false;
+        let mut draw_phase = RandomDrawPhase::PreferredCategory;
         let mut wiped = false;
         let mut picks: Vec<usize> = Vec::with_capacity(self.pool.len());
         let mut index = 0;
@@ -800,25 +1189,21 @@ impl PreparedItem<'_, '_> {
                 picks.clear();
                 for (position, candidate) in self.pool.iter().enumerate() {
                     let category = candidate.group.category;
-                    if caps[usize::from(category)] == 0 {
-                        continue;
-                    }
                     if entry.flags & 4 != 0 {
                         if !candidate.star {
                             continue;
                         }
-                    } else if (!retry && entry.category() != 0 && entry.category() != category)
+                    } else if (draw_phase == RandomDrawPhase::PreferredCategory
+                        && entry.category() != 0
+                        && entry.category() != category)
                         || candidate.star
                     {
                         continue;
                     }
-                    if accepted
-                        .iter()
-                        .any(|other| other.conflicts(&candidate.group))
+                    if !affixes
+                        .check(Placement::Random, candidate.group.affix())
+                        .allowed()
                     {
-                        continue;
-                    }
-                    if special.is_some_and(|group: Group| group.masks_overlap(&candidate.group)) {
                         continue;
                     }
                     picks.push(position);
@@ -829,9 +1214,9 @@ impl PreparedItem<'_, '_> {
                 )
                 .map(|position| self.pool[picks[position]]);
                 match chosen {
-                    None if !retry => {
+                    None if draw_phase == RandomDrawPhase::PreferredCategory => {
                         entries[index].flags &= !4;
-                        retry = true;
+                        draw_phase = RandomDrawPhase::Fallback;
                         continue;
                     }
                     None => {
@@ -842,11 +1227,11 @@ impl PreparedItem<'_, '_> {
                         wiped = true;
                     }
                     Some(candidate) => {
-                        let roll = self.roll(&mut rng);
+                        let roll = roll_for_rarity(self.rarity_row, &mut rng);
                         let entry = &mut entries[index];
                         entry.roll = roll;
                         entry.effect_id = u32::from(candidate.effect_id);
-                        accepted.push(candidate.group);
+                        affixes.observe_group(index, Placement::Random, candidate.group.affix());
                         let category = candidate.group.category;
                         if entry.category() != category {
                             entry.marker = (entry.marker & 0xC0) | (category as u8 & 0x3F);
@@ -866,11 +1251,10 @@ impl PreparedItem<'_, '_> {
                 }
             }
             let entry = entries[index];
-            let category = usize::from(entry.category());
-            if category < 0x20 && caps[category] != 0 && entry.flags & 3 == 0 {
-                caps[category] -= 1;
+            if entry.flags & 3 == 0 {
+                affixes.consume_category(index, Placement::Random, entry.category());
             }
-            retry = false;
+            draw_phase = RandomDrawPhase::PreferredCategory;
             index += 1;
         }
         if wiped {
@@ -960,12 +1344,7 @@ impl PreparedItem<'_, '_> {
         record[0x20..0x24].copy_from_slice(&(u32::from(seed) << 16 | 1).to_le_bytes());
         record[0x28..0x30].fill(0xFF);
         record[0x30] = self.rarity;
-        let value_level = stored_level
-            + if self.rarity >= 5 {
-                RARITY5_VALUE_LEVEL_BONUS
-            } else {
-                0
-            };
+        let value_level = equipment_value_level(stored_level, self.rarity);
         let secondary = mode == 3 && u32_at(item, 0x60) == SECONDARY_VALUE_KIND;
         let mut built: Vec<([u8; 0x18], u32)> = Vec::with_capacity(7);
         for entry in entries {
@@ -986,14 +1365,14 @@ impl PreparedItem<'_, '_> {
                 if let Some(group) = generator.group_of(row) {
                     raw[0x0D] = (raw[0x0D] & 0xC0) | (group.category as u8 & 0x3F);
                 }
-                let mut value =
-                    generator
-                        .index
-                        .resolved_effect_value(entry.effect_id, roll, value_level)?;
+                let value = crate::equipment::equipment_effect_value(
+                    generator.index,
+                    entry.effect_id,
+                    roll,
+                    value_level,
+                    secondary,
+                )?;
                 raw[0x0E] &= 0xEF;
-                if secondary {
-                    value += self.secondary_value(row, roll, value_level)?;
-                }
                 raw[8..0x0C].copy_from_slice(&value.to_le_bytes());
                 raw[0x0E] = (raw[0x0E] & !4) | ((u32_at(row, 0x20) >> 1) as u8 & 4);
             }
@@ -1036,20 +1415,6 @@ impl PreparedItem<'_, '_> {
         Ok(record)
     }
 
-    /// +0x550484.
-    fn secondary_value(&self, row: &[u8], roll: u8, level: u16) -> Result<i32, GenerationError> {
-        let scale = self
-            .generator
-            .index
-            .curve_scale(level.min(500), u16_at(row, 0x14))?;
-        let low = i32::from(i16_at(row, 0x18));
-        let high = i32::from(i16_at(row, 0x1A));
-        let base = i32::from(i16_at(row, 0x16));
-        let t = f32::from(roll) * 0.01;
-        let span = (high - low) as f32 * t + low as f32;
-        Ok((scale as f32 * 0.001 * span + base as f32) as i32)
-    }
-
     /// Keys of +0x551C54: innate first, random next, grace and set after,
     /// empty last.
     fn sort_key(&self, effect_id: u32) -> u32 {
@@ -1075,6 +1440,64 @@ impl PreparedItem<'_, '_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn soul_core_offers_match_the_original_seeded_loop() {
+        let catalog = [
+            (101, 11, 10),
+            (102, 12, 20),
+            (103, 11, 5),
+            (104, 13, 7),
+            (105, 14, 9),
+            (106, 15, 6),
+            (107, 16, 25),
+        ];
+        let mut rarity = [0; 0x24];
+        rarity[0x1C] = 40;
+        rarity[0x20] = 90;
+        let cases = [
+            (
+                1,
+                0,
+                [(101, 61), (107, 68), (102, 64), (105, 51), (104, 62)],
+            ),
+            (
+                1,
+                10,
+                [(102, 54), (101, 65), (106, 66), (104, 53), (105, 72)],
+            ),
+            (
+                0x1234_0001,
+                7,
+                [(107, 60), (101, 80), (102, 55), (106, 57), (105, 54)],
+            ),
+            (
+                0xFFFF_FFFE,
+                0xFFFF,
+                [(101, 67), (107, 74), (102, 65), (106, 69), (104, 49)],
+            ),
+            (
+                0,
+                0,
+                [(101, 60), (102, 80), (106, 70), (104, 60), (105, 47)],
+            ),
+        ];
+        for (seed, counter, expected) in cases {
+            let pool = catalog
+                .into_iter()
+                .map(|(effect_id, group, weight)| SoulCoreOfferCandidate {
+                    effect_id,
+                    group,
+                    weight,
+                })
+                .collect();
+            let actual: Vec<_> = draw_soul_core_offers(pool, seed, counter, &rarity)
+                .into_iter()
+                .map(|offer| (offer.effect_id, offer.roll))
+                .collect();
+            assert_eq!(actual, expected, "seed {seed:#x}, refresh count {counter}");
+        }
+    }
 
     #[test]
     fn empty_entries_sort_last() {

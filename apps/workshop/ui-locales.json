@@ -3416,6 +3416,26 @@
       "Conflicts with another effect",
       "他の効果と排他"
     ],
+    "同类词条超过自然生成上限": [
+      "Too many effects in this category for a natural drop",
+      "同じカテゴリの特殊効果が自然生成の上限を超えています"
+    ],
+    "这件装备的获得或加工方式需要进一步验证": [
+      "This item's acquisition or reforging route needs verification",
+      "この装備の入手または加工経路は追加確認が必要です"
+    ],
+    "需要角色的技能状态才能确认这些词条": [
+      "The character's skill state is required to verify these effects",
+      "これらの特殊効果を確認するにはキャラクターのスキル状態が必要です"
+    ],
+    "该词条与已有词条需要不同的生成情境": [
+      "This effect and an existing effect require different generation contexts",
+      "この特殊効果と既存の特殊効果では生成条件が異なります"
+    ],
+    "装备规则尚未确认，无法按合法模式写入。": [
+      "Equipment rules are unverified. Writing in legal mode is unavailable.",
+      "装備ルールが未確認のため、合法モードでは書き込めません。"
+    ],
     "数值不是自然生成能出现的值": [
       "Value cannot occur naturally",
       "自然には出ない数値"

@@ -104,9 +104,25 @@ const equipment = (slot) => ({
   effects: [{ index: 0, effect_id: 15, value: 100, star: false }, { index: 1, effect_id: 540, value: 100, star: false }],
 });
 window.__seed.cursor = { menu_open: true, container: 'equipment', slot_index: 42, item_id: 171 };
+const accessory = {
+  ...equipment(46), item_id: 0x8e02, appearance_id: 0x8e02,
+  effects: [
+    { index: 0, effect_id: 0xaaa9, value: 100, star: false },
+    { index: 1, effect_id: 0x5b82, value: 100, star: false },
+  ],
+  audit: { natural: true, verdict: 'natural', findings: [] },
+};
+const conflictingAccessory = {
+  ...accessory, slot_index: 47, inventory_key: 47,
+  effects: [accessory.effects[0], { index: 1, effect_id: 0xe6fd, value: 100, star: false }],
+  audit: { natural: false, verdict: 'unnatural', findings: [{ code: 'category_capacity', slot: 1, other: 0, expected: 1 }] },
+};
+const mixedEnvironment = { ...equipment(48), item_id: 0x27bf, appearance_id: 0x27bf };
+const restrictedSkill = { ...equipment(49), item_id: 0x066a, appearance_id: 0x066a };
 const liveCharacter = {
   source: 'runtime', game_version: '2.0.2.0', process_id: 4242,
-  currencies: { amrita: 0, gold: 0 }, equipment_slots: 4, equipment: [equipment(42), equipment(43), { ...equipment(44), item_id: 0xbd6b, type_class: 54 }, { ...equipment(45), item_id: 0xfffe, type_class: 54 }],
+  currencies: { amrita: 0, gold: 0 }, equipment_slots: 8,
+  equipment: [equipment(42), equipment(43), { ...equipment(44), item_id: 0xbd6b, type_class: 54 }, { ...equipment(45), item_id: 0xfffe, type_class: 54 }, accessory, conflictingAccessory, mixedEnvironment, restrictedSkill],
   items: [{ container: 'held', slot_index: 3, item_id: 8001, quantity: 5, limit: 99, record_sha256: 'c'.repeat(64) }],
 };
 const saveCharacter = {
@@ -114,7 +130,7 @@ const saveCharacter = {
   equipment_slots: 0, equipment: [], items: [], generation,
 };
 const rules = (itemId) => ({
-  item_id: itemId, known: true, roles: ['random'],
+  item_id: itemId, known: true, roles: ['random', 'random'],
   random_pool: [
     { effect_id: 15, star: false, min: 1, max: 100, group: 1, masks: [0, 0] },
     { effect_id: 540, star: false, min: 1, max: 100, group: 2, masks: [0, 0] },
@@ -142,7 +158,30 @@ window.__seed.execute = async (command) => {
   if (method === 'save.inventory') return structuredClone(emptyInventory);
   if (method === 'save.operations') return { operations: [] };
   if (method === 'save.character') return structuredClone(saveCharacter);
-  if (method === 'runtime.equipment_rules') return { ...rules(params.item_id), roles: ['random', 'random'] };
+  if (method === 'runtime.equipment_rules') {
+    if (params.item_id === 0xfffe) return { item_id: params.item_id, known: false };
+    if (params.item_id === 0x27bf || params.item_id === 0x066a) {
+      const skillRestricted = params.item_id === 0x066a;
+      return {
+        ...rules(params.item_id),
+        affix_context: { skill_state_required: skillRestricted, environment_by_effect: { 15: 1, 540: skillRestricted ? 1 : 2 } },
+      };
+    }
+    if (params.item_id !== 0x8e02) return rules(params.item_id);
+    return {
+      item_id: params.item_id, known: true, roles: ['innate', 'random'], innate: [0xaaa9],
+      category_limits: {
+        limits: { 31: 1, 27: 1 },
+        effects: { [0xaaa9]: 31, [0xe6fd]: 31, [0x5b82]: 27, [0xd4f0]: 31 },
+        fixed_keys: { [0xaaa9]: [0x766b, 0, 0] },
+      },
+      random_pool: [
+        { effect_id: 0xe6fd, star: false, min: 1, max: 100, group: 0x4dcb, masks: [128, 0] },
+        { effect_id: 0x5b82, star: false, min: 1, max: 100, group: 0x0f5d, masks: [4096, 0] },
+        { effect_id: 0xd4f0, star: true, min: 1, max: 100, group: 0x766b, masks: [0, 0] },
+      ],
+    };
+  }
   if (method === 'runtime.effect_values') return { effect_id: params.effect_id, rarity: params.rarity, level: params.level, star: false, values: [{ value: 50, roll_min: 1, roll_max: 1, top_fraction: 1 }, { value: 100, roll_min: 2, roll_max: 2, top_fraction: 0.5 }] };
   if (method === 'runtime.equipment_seeds') {
     const mode = window.__seed.nextMode;
@@ -361,7 +400,85 @@ try {
       await page.evaluate(() => { window.__seed.cursor = { menu_open: true, container: 'equipment', slot_index: 45, item_id: 0xfffe }; }); await move(page, 45);
       record(locale + ': unlisted soul core keeps the exact ID and can be selected', await page.locator('[data-row="equipment-45"]').getAttribute('class') === 'selected' && (await page.locator('[data-row="equipment-45"]').innerText()).includes('0xFFFE'));
       record(locale + ': unknown name does not block existing-record fields', await page.locator('.character-value input').first().isEnabled());
+      await page.locator('.character-value input').first().fill('50');
+      await page.locator('.character-detail .character-actions button.primary').click();
+      record(locale + ': unverified equipment rules refuse a natural write',
+        await page.evaluate(() => window.__seed.calls.every(call => call.method !== 'runtime.character_edit')));
+      await revert.click();
       const unknownShot = join(output, 'unknown-soul-core-' + runLabel + '-' + locale + '.png'); await page.screenshot({ path: unknownShot }); evidence.screenshots.push(unknownShot);
+      await page.evaluate(() => { window.__seed.cursor = { menu_open: true, container: 'equipment', slot_index: 46, item_id: 0x8e02 }; });
+      await move(page, 46);
+      const accessoryPicker = page.locator('.character-effects .effect-picker input').nth(1);
+      const effectOptions = page.locator('.character-effects .effect-picker-list button');
+      const categoryWords = {
+        'zh-CN': ['同类词条超过自然生成上限', '效果持续力', '水属性伤害'],
+        'en-US': ['Too many effects in this category for a natural drop', 'Effect Duration', 'Water Damage'],
+        'ja-JP': ['同じカテゴリの特殊効果が自然生成の上限を超えています', '効果持続力', '水ダメージ'],
+      }[locale];
+      const showsPair = text => categoryWords.every(word => text.includes(word));
+      await accessoryPicker.focus();
+      await accessoryPicker.fill('0xE6FD');
+      requireCheck(locale + ': natural accessory picker excludes the filled category', await effectOptions.count() === 1);
+      await accessoryPicker.fill('0x5B82');
+      requireCheck(locale + ': natural accessory picker retains another category', await effectOptions.count() === 2);
+      record(locale + ': allowed accessory has no draft findings', await page.locator('.character-findings li').count() === 0);
+      await accessoryPicker.press('Escape');
+      await page.locator('.character-edit-modes button').nth(1).click();
+      await accessoryPicker.focus();
+      await accessoryPicker.fill('0xE6FD');
+      await effectOptions.nth(1).click();
+      const capacityExplanation = await page.locator('.character-findings').innerText();
+      record(locale + ': accessory capacity warning names both effects', showsPair(capacityExplanation), capacityExplanation);
+      const draftVerdict = page.locator('.character-detail .character-verdict');
+      record(locale + ': editor shows the draft conflict verdict with both effects',
+        await draftVerdict.evaluate(element => element.classList.contains('unnatural')) && showsPair(await draftVerdict.getAttribute('title') ?? ''));
+      record(locale + ': unapplied edits leave the saved verdict in the list',
+        await page.locator('[data-row="equipment-46"] .character-verdict.natural').count() === 1);
+      const savedExplanation = await page.locator('[data-row="equipment-47"] .character-verdict').getAttribute('title');
+      record(locale + ': stored accessory verdict displays the same category conflict', showsPair(savedExplanation ?? ''), savedExplanation);
+      await page.locator('.character-edit-modes button').nth(0).click();
+      await page.locator('.character-detail .character-actions button.primary').click();
+      record(locale + ': accessory capacity conflict refuses a natural write',
+        await page.evaluate(() => window.__seed.calls.every(call => call.method !== 'runtime.character_edit')));
+      const conflictShot = join(output, 'accessory-category-conflict-' + locale + '.png');
+      await page.screenshot({ path: conflictShot });
+      evidence.screenshots.push(conflictShot);
+      await revert.click();
+      record(locale + ': reverting the draft restores its stored verdict',
+        await page.locator('.character-detail .character-verdict.natural').count() === 1);
+      await page.locator('.character-edit-modes button').nth(1).click();
+      await accessoryPicker.focus();
+      await accessoryPicker.fill('0xD4F0');
+      await effectOptions.nth(1).click();
+      record(locale + ': editor detects an ordinary draw repeating an innate group',
+        await page.locator('.character-findings li').filter({ hasText: /#2.*#1/ }).count() === 2);
+      await revert.click();
+      await page.locator('.character-edit-modes button').nth(1).click();
+      await accessoryPicker.focus();
+      await accessoryPicker.fill('0xDCA9');
+      await effectOptions.nth(1).click();
+      record(locale + ': a weapon effect in an accessory slot receives a draft failure',
+        await page.locator('.character-findings li').count() === 1
+        && await page.locator('.character-detail .character-verdict.unnatural').count() === 1);
+      await revert.click();
+      await page.evaluate(() => { window.__seed.cursor = { menu_open: true, container: 'equipment', slot_index: 42, item_id: 171 }; }); await move(page, 42);
+      for (const { slot, itemId, verdict, name } of [
+        { slot: 48, itemId: 0x27bf, verdict: 'unnatural', name: 'incompatible runtime environments' },
+        { slot: 49, itemId: 0x066a, verdict: 'unverified', name: 'missing restricted-slot skills' },
+      ]) {
+        await page.evaluate(({ slot, itemId }) => {
+          window.__seed.cursor = { menu_open: true, container: 'equipment', slot_index: slot, item_id: itemId };
+        }, { slot, itemId });
+        await move(page, slot);
+        await page.locator('.character-edit-modes button').nth(0).click();
+        await page.locator('.character-value input').first().fill('50');
+        await page.locator('.character-detail .character-verdict.' + verdict).waitFor();
+        requireCheck(locale + ': ' + name + ' is shown in the draft', await page.locator('.character-findings li').count() === 1);
+        await page.locator('.character-detail .character-actions button.primary').click();
+        requireCheck(locale + ': ' + name + ' blocks the live write',
+          await page.evaluate(() => window.__seed.calls.every(call => call.method !== 'runtime.character_edit')));
+        await revert.click();
+      }
       await page.evaluate(() => { window.__seed.cursor = { menu_open: true, container: 'equipment', slot_index: 42, item_id: 171 }; }); await move(page, 42);
       // Quantity edits share the same explicit status, while currencies remain independent.
       await page.evaluate(() => { window.__seed.cursor.menu_open = false; });

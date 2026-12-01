@@ -330,6 +330,16 @@ pub fn r4_resource_dir_for_file_version(
     }
 }
 
+/// Load the hash-checked special rules shared by supported generations.
+pub fn load_special_rule_tables_for_file_version(
+    data_root: &Path,
+    file_version: (u16, u16, u16, u16),
+) -> Result<SpecialRuleTables, Box<dyn Error>> {
+    r4_resource_dir_for_file_version(file_version)?;
+    let root = canonical_dir(data_root, "product data directory")?;
+    load_rule_tables(&declared_resource_root(&root, AUXILIARY_RESOURCE_DIR)?)
+}
+
 /// Load the preview resources bound to one exact executable version.
 pub fn load_preview_resources_for_file_version(
     data_root: &Path,

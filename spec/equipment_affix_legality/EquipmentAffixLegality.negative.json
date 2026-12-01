@@ -1,0 +1,149 @@
+[
+  {
+    "name": "accept-wrong-position",
+    "overrides": {
+      "AllowWrongPosition": true
+    },
+    "expected": "Invariant SlotPlacementIsEligible is violated"
+  },
+  {
+    "name": "repeat-drawn-group",
+    "overrides": {
+      "IgnoreGroup": true
+    },
+    "expected": "Invariant DrawnGroupsDoNotRepeat is violated"
+  },
+  {
+    "name": "ignore-fixed-or-drawn-mask",
+    "overrides": {
+      "IgnoreMasks": true
+    },
+    "expected": "Invariant DrawnMasksDoNotOverlap is violated"
+  },
+  {
+    "name": "ignore-spent-capacity",
+    "overrides": {
+      "IgnoreCapacity": true
+    },
+    "expected": "Invariant RandomDrawsRespectCapacity is violated"
+  },
+  {
+    "name": "charge-a-set-or-grace",
+    "overrides": {
+      "ChargeSpecial": true
+    },
+    "expected": "Invariant SpecialNeverConsumesCapacity is violated"
+  },
+  {
+    "name": "ignore-preferred-category",
+    "overrides": {
+      "SkipPreferredCategory": true
+    },
+    "expected": "Invariant PreferredDrawRespectsSlotCategory is violated"
+  },
+  {
+    "name": "approve-uncertain-record",
+    "overrides": {
+      "ApproveUncertain": true
+    },
+    "expected": "Invariant UncertainRecordIsNeverNatural is violated"
+  },
+  {
+    "name": "use-foreign-weight-column",
+    "overrides": {
+      "IgnoreWeightColumn": true
+    },
+    "expected": "Invariant WeightColumnMatchesSlot is violated"
+  },
+  {
+    "name": "approve-without-skill-context",
+    "overrides": {
+      "ApproveMissingSkills": true
+    },
+    "expected": "Invariant MissingSkillStateIsNeverNatural is violated"
+  },
+  {
+    "name": "ignore-drop-environment",
+    "overrides": {
+      "IgnoreEnvironment": true
+    },
+    "expected": "Invariant EnvironmentMatchesCandidate is violated"
+  },
+  {
+    "name": "recompute-visible-marker-on-soul-replacement",
+    "overrides": {
+      "RewriteReplacementMarker": true
+    },
+    "expected": "Invariant ReplacementPreservesSlotMarker is violated"
+  },
+  {
+    "name": "permit-old-group-on-soul-replacement",
+    "overrides": {
+      "KeepOldReplacementGroup": true
+    },
+    "expected": "Invariant ReplacementChangesGroup is violated"
+  },
+  {
+    "name": "offer-locked-soul-replacement-group",
+    "overrides": {
+      "AllowLockedReplacement": true
+    },
+    "expected": "Invariant ReplacementGroupIsUnlocked is violated"
+  },
+  {
+    "name": "retain-offered-soul-group",
+    "overrides": {
+      "KeepDrawnOfferGroup": true
+    },
+    "expected": "Invariant SoulOfferGroupsAreUnique is violated"
+  },
+  {
+    "name": "offer-a-sixth-soul-candidate",
+    "overrides": {
+      "AllowSixthOffer": true
+    },
+    "expected": "Invariant SoulOffersRespectLimit is violated"
+  },
+  {
+    "name": "skip-grace-preference-draw-on-miss",
+    "overrides": {
+      "SkipPreferenceDrawOnMiss": true
+    },
+    "expected": "Invariant GracePreferenceConsumesOneDraw is violated"
+  },
+  {
+    "name": "approve-compatible-without-replay",
+    "overrides": {
+      "ApproveWithoutReplay": true
+    },
+    "expected": "Invariant NaturalRequiresReplay is violated"
+  },
+  {
+    "name": "allow-difficulty-promotion-for-awards",
+    "overrides": {
+      "AllowDifficultyPromotionOutsideDrop": true
+    },
+    "expected": "Invariant DifficultyPromotionRequiresDrop is violated"
+  },
+  {
+    "name": "allow-scroll-replay-without-grace-draw",
+    "overrides": {
+      "AllowScrollReplayWithoutGraceEvidence": true
+    },
+    "expected": "Invariant ScrollPreferenceRequiresEligibleDraw is violated"
+  },
+  {
+    "name": "approve-unbound-promotion-override",
+    "overrides": {
+      "ApproveUnboundOverride": true
+    },
+    "expected": "Invariant UnboundOverrideIsPending is violated"
+  },
+  {
+    "name": "replace-affix-on-refresh",
+    "overrides": {
+      "ChangeAffixOnRefresh": true
+    },
+    "expected": "Invariant RefreshKeepsAffix is violated"
+  }
+]

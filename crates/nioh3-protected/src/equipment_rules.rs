@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::OnceLock;
 
 use nioh3_domain::effect::EffectTableIndex;
-use nioh3_domain::equipment::{EquipmentRules, Finding, SlotRole};
+use nioh3_domain::equipment::{EquipmentRules, Finding, RecordAudit, SlotRole};
 use serde_json::{json, Value};
 
 use crate::HostError;
@@ -63,6 +63,7 @@ fn finding_json(finding: &Finding) -> Value {
     match finding {
         Finding::UnknownItem => json!({ "code": "unknown_item" }),
         Finding::UnsupportedRarity => json!({ "code": "unsupported_rarity" }),
+        Finding::UnverifiedRoute => json!({ "code": "unverified_route" }),
         Finding::EffectCount { expected, actual } => {
             json!({ "code": "effect_count", "expected": expected, "actual": actual })
         }
@@ -83,6 +84,14 @@ fn finding_json(finding: &Finding) -> Value {
         Finding::GroupConflict { slot, other } => {
             json!({ "code": "group_conflict", "slot": slot, "other": other })
         }
+        Finding::CategoryCapacity { slot, other, limit } => {
+            let mut finding =
+                json!({ "code": "category_capacity", "slot": slot, "expected": limit });
+            if let Some(other) = other {
+                finding["other"] = json!(other);
+            }
+            finding
+        }
         Finding::ValueNotNatural { slot, .. } => {
             json!({ "code": "value_not_natural", "slot": slot })
         }
@@ -97,12 +106,15 @@ fn finding_json(finding: &Finding) -> Value {
         }
     }
 }
-/// The audit a character row carries, or `null` when the tables are missing.
+/// Static layout diagnostics, or `null` when the tables are missing.
 pub fn audit_json(data_root: &Path, record: &[u8]) -> Value {
     let Some(rules) = rules(data_root) else {
         return Value::Null;
     };
-    let audit = rules.audit(record);
+    record_audit_json(&rules.audit(record))
+}
+
+fn record_audit_json(audit: &RecordAudit) -> Value {
     json!({
         "natural": audit.natural(),
         "verdict": audit.verdict(),
@@ -111,27 +123,38 @@ pub fn audit_json(data_root: &Path, record: &[u8]) -> Value {
     })
 }
 
-/// The audit of a saved record, natural when the game's generator reproduces
-/// it from its own seed on a difficulty the character played (`replayed`).
-/// The slot-layout rules cannot see every natural layout; the replay can.
+/// Inventory verdict. Static compatibility is necessary for an ordinary
+/// layout, but it cannot prove the item's exact seed or modification path.
 pub fn audit_json_replayed(
     data_root: &Path,
     record: &[u8],
     progress: Option<&nioh3_save::character::GenerationProgress>,
 ) -> Value {
-    let audit = audit_json(data_root, record);
-    if audit["natural"] == Value::Bool(true)
-        || !crate::equipment_seeds::replays_from_seed(data_root, record, progress)
+    let Some(rules) = rules(data_root) else {
+        return Value::Null;
+    };
+    let mut audit = rules.audit(record);
+    // Every known writer normalizes the occupied entry markers.
+    if audit
+        .findings
+        .iter()
+        .any(|finding| matches!(finding, Finding::ReplacedEffect { .. }))
     {
-        return audit;
+        return record_audit_json(&audit);
     }
-    json!({
-        "natural": true,
-        "verdict": "natural",
-        "findings": [],
-        "unverified": [],
-        "replayed": true,
-    })
+    if crate::equipment_seeds::replays_from_seed(data_root, record, progress) {
+        return json!({
+            "natural": true,
+            "verdict": "natural",
+            "findings": [],
+            "unverified": [],
+            "replayed": true,
+        });
+    }
+    if audit.findings.is_empty() && !audit.unverified.contains(&Finding::UnverifiedRoute) {
+        audit.unverified.push(Finding::UnverifiedRoute);
+    }
+    record_audit_json(&audit)
 }
 
 /// A new equipment record's content from an editor request.
@@ -207,7 +230,7 @@ pub fn new_equipment(
         let roll = match role {
             NewEntryRole::Grace | NewEntryRole::Set => 0,
             NewEntryRole::Innate | NewEntryRole::Hell | NewEntryRole::Random => rules
-                .legal_values(effect_id, rarity, level)
+                .legal_values_for_item(Some(&item), effect_id, rarity, level)
                 .ok()
                 .and_then(|values| {
                     values
@@ -276,7 +299,7 @@ pub fn equipment_rules_json(data_root: &Path, params: &Value) -> Result<Value, H
     // same-named variants can be told apart.
     let range = |effect_id: u16| {
         rules
-            .legal_values(effect_id, rarity.min(5), level)
+            .legal_values_for_item(Some(&item), effect_id, rarity.min(5), level)
             .ok()
             .and_then(|values| {
                 let min = values.iter().map(|value| value.value).min()?;
@@ -298,17 +321,23 @@ pub fn equipment_rules_json(data_root: &Path, params: &Value) -> Result<Value, H
             "masks": masks,
         })
     };
-    let random = rules
-        .random_pool(&item, rarity)
-        .into_iter()
+    let random_pool = rules.random_pool(&item, rarity);
+    let random = random_pool
+        .iter()
         .map(|effect| candidate(effect.effect_id, effect.star))
         .collect::<Vec<_>>();
-    let hell_pool = rules
-        .hell_pool(&item)
-        .into_iter()
-        .map(|effect_id| candidate(effect_id, false))
+    let hell_ids = rules.hell_pool(&item);
+    let hell_pool = hell_ids
+        .iter()
+        .map(|&effect_id| candidate(effect_id, false))
         .collect::<Vec<_>>();
-    Ok(json!({
+    let environment_by_effect: std::collections::BTreeMap<_, _> = random_pool
+        .iter()
+        .map(|entry| entry.effect_id)
+        .chain(hell_ids.iter().copied())
+        .filter_map(|id| rules.effect(id).map(|effect| (id, (effect.flags >> 6) & 3)))
+        .collect();
+    let mut response = json!({
         "item_id": item_id,
         "known": true,
         "rarity": rarity,
@@ -316,6 +345,11 @@ pub fn equipment_rules_json(data_root: &Path, params: &Value) -> Result<Value, H
         "hell": hell,
         "hell_capable": item.hell_capable(),
         "soul_core": item.soul_core(),
+        "affix_context": {
+            "skill_state_required": item.needs_random_slot_skill_state()
+                && roles.as_ref().is_some_and(|roles| roles.contains(&"random")),
+            "environment_by_effect": environment_by_effect,
+        },
         "roles": roles,
         "innate": item.innate_effects.iter().flatten().collect::<Vec<_>>(),
         "set_effect": item.set_effect,
@@ -323,7 +357,28 @@ pub fn equipment_rules_json(data_root: &Path, params: &Value) -> Result<Value, H
         "random_pool": random,
         "hell_pool": hell_pool,
         "hell_skills": rules.hell_skills(&item, level),
-    }))
+    });
+    if let Some(limits) = rules.category_limits(&item, rarity) {
+        let innates = item.innate_effects.into_iter().flatten();
+        let effects: std::collections::BTreeMap<_, _> = innates
+            .clone()
+            .chain(random_pool.iter().map(|effect| effect.effect_id))
+            .chain(hell_ids)
+            .filter_map(|id| rules.effect_category(id).map(|category| (id, category)))
+            .collect();
+        let fixed_keys: std::collections::BTreeMap<_, _> = innates
+            .chain(item.set_effect)
+            .chain(rules.graces())
+            .filter_map(|id| {
+                rules
+                    .conflict_key(id)
+                    .map(|(group, masks)| (id, [u32::from(group), masks[0], masks[1]]))
+            })
+            .collect();
+        response["category_limits"] =
+            json!({ "limits": limits, "effects": effects, "fixed_keys": fixed_keys });
+    }
+    Ok(response)
 }
 
 /// `save.effect_values`: every raw value an effect naturally takes, worst first.
@@ -335,8 +390,18 @@ pub fn effect_values_json(data_root: &Path, params: &Value) -> Result<Value, Hos
     let star = rules
         .effect(effect_id)
         .map(|effect| effect.normalization_flags & 0x08 != 0);
+    let item = if params.get("item_id").is_some() {
+        let id = param_u64(params, "item_id", u64::from(u16::MAX))? as u16;
+        Some(
+            rules
+                .item(id)
+                .ok_or_else(|| HostError::rejected("Unknown equipment item"))?,
+        )
+    } else {
+        None
+    };
     let values = rules
-        .legal_values(effect_id, rarity, level)
+        .legal_values_for_item(item, effect_id, rarity, level)
         .map_err(|error| HostError::rejected(format!("{error:?}")))?;
     Ok(json!({
         "effect_id": effect_id,
@@ -435,6 +500,31 @@ mod tests {
         assert!(pool
             .iter()
             .any(|entry| entry["effect_id"] == 0x31D0 && entry["group"] == 0x9AE9));
+    }
+
+    #[test]
+    fn restricted_skill_state_and_runtime_lanes_are_projected_to_the_editor() {
+        let rules = equipment_rules_json(
+            &data(),
+            &json!({ "item_id": 0x066A, "rarity": 4, "level": 170 }),
+        )
+        .unwrap();
+        let context = &rules["affix_context"];
+        assert_eq!(context["skill_state_required"], true);
+        assert!(context["environment_by_effect"]
+            .as_object()
+            .unwrap()
+            .values()
+            .all(|mask| matches!(mask.as_u64(), Some(1..=3))));
+
+        let ordinary_rules = equipment_rules_json(
+            &data(),
+            &json!({ "item_id": 0x8E02, "rarity": 4, "level": 170 }),
+        )
+        .unwrap();
+        let context = &ordinary_rules["affix_context"];
+        assert_eq!(context["skill_state_required"], false);
+        assert_eq!(context["environment_by_effect"][0xE6FD.to_string()], 1);
     }
 
     #[test]

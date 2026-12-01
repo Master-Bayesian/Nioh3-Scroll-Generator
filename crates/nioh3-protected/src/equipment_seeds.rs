@@ -10,7 +10,8 @@ use std::sync::OnceLock;
 
 use nioh3_domain::effect::{EffectResourceBytes, EffectTableIndex};
 use nioh3_domain::equipment_generation::{
-    EquipmentGenerator, GeneratedEntry, GenerationError, PlayerState, PreparedItem, EMPTY_ENTRY,
+    DropAffixContext, DropGracePreference, DropPromotion, EffectEnvironment, EquipmentGenerator,
+    GeneratedEntry, GenerationError, PlayerState, PreparedItem, EMPTY_ENTRY,
     GENERATED_RECORD_BYTES, SEED_COUNT,
 };
 use nioh3_save::character::GenerationProgress;
@@ -20,6 +21,7 @@ use sha2::{Digest, Sha256};
 use crate::HostError;
 
 static GENERATOR: OnceLock<Option<EquipmentGenerator<'static>>> = OnceLock::new();
+static SCROLL_GRACE_PROFILES: OnceLock<Option<[Vec<DropGracePreference>; 5]>> = OnceLock::new();
 
 /// Outcomes listed for one search, best first.
 const DEFAULT_LIMIT: usize = 40;
@@ -152,6 +154,12 @@ fn generation_error(error: GenerationError) -> HostError {
         }
         GenerationError::UnsupportedDifficulty(_) => {
             HostError::rejected("The difficulty must be 1 to 5")
+        }
+        GenerationError::RestrictedSkillPool(_) => {
+            HostError::rejected("This accessory's effect pool needs the character's skill state")
+        }
+        GenerationError::NotForgeable(_) => {
+            HostError::rejected("This item is outside the blacksmith's forge item modes")
         }
         GenerationError::NotHellCapable(_) => {
             HostError::rejected("This item never becomes a hell weapon")
@@ -550,64 +558,195 @@ fn natural_hell_skills(data_root: &Path, item_id: u16, level: u16) -> Vec<u16> {
         .unwrap_or_default()
 }
 
-/// Whether the record is exactly what the game generates from its own seed
-/// (`+0x22`) for this item and rarity on a difficulty the character played:
-/// every entry's group key, effect, roll, category and set/grace/star flags
-/// in the stored order. Values follow the level at generation time and the marker
-/// bits change with use, so neither is compared.
+/// Promotion bits passed by native ordinary drops and hell conversion.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u32)]
+enum NativeDropPromotion {
+    Default = 0,
+    DifficultyMultiplier = 1,
+    SourceBonus = 2,
+    SourceBonusAndDifficultyMultiplier = 3,
+}
+
+impl NativeDropPromotion {
+    fn for_difficulty(self, difficulty: u8) -> Result<DropPromotion, GenerationError> {
+        // PC v2.02 archive_03 entry 351, resource key 0x3EF8.
+        // The native promotion reader indexes the six rows by type class.
+        const MULTIPLIERS: [f32; 6] = [1.0, 1.0, 1.0, 2.0, 2.0, 2.0];
+        let multiplier = MULTIPLIERS.get(usize::from(difficulty)).copied();
+        DropPromotion::from_native_flags(self as u32, 0, multiplier)
+            .ok_or(GenerationError::UnsupportedDifficulty(difficulty))
+    }
+}
+
+/// A version-bound route whose affix inputs can be reconstructed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NativeAffixRoute {
+    Standard,
+    Drop(NativeDropPromotion),
+    ScrollDrop(NativeDropPromotion, DropGracePreference),
+    HellConversion(NativeDropPromotion),
+}
+
+impl NativeAffixRoute {
+    fn prepare<'g, 'a>(
+        self,
+        generator: &'g EquipmentGenerator<'a>,
+        item_id: u16,
+        rarity: u8,
+        player: PlayerState,
+    ) -> Result<PreparedItem<'g, 'a>, GenerationError> {
+        let environment = EffectEnvironment::Standard;
+        let (promotion, preference) = match self {
+            Self::Standard => return generator.prepare(item_id, rarity, player),
+            Self::Drop(promotion) => (promotion, None),
+            Self::ScrollDrop(promotion, preference) => (promotion, Some(preference)),
+            Self::HellConversion(promotion) => {
+                return generator.prepare_hell_drop(
+                    item_id,
+                    rarity,
+                    player,
+                    environment,
+                    promotion.for_difficulty(player.type_class)?,
+                );
+            }
+        };
+        let mut prepared = generator.prepare_drop(
+            item_id,
+            rarity,
+            player,
+            DropAffixContext {
+                area_selector: 0,
+                environment,
+                promotion: promotion.for_difficulty(player.type_class)?,
+            },
+        )?;
+        if let Some(preference) = preference {
+            prepared.bind_drop_grace(preference);
+        }
+        Ok(prepared)
+    }
+}
+
+fn scroll_grace_profiles(data_root: &Path, difficulty: u8) -> &[DropGracePreference] {
+    SCROLL_GRACE_PROFILES
+        .get_or_init(|| {
+            let rules =
+                nioh3_data::load_special_rule_tables_for_file_version(data_root, (2, 0, 2, 0))
+                    .ok()?;
+            (1..=5)
+                .map(|class| {
+                    nioh3_domain::auxiliary::scroll_drop_grace_preferences(class, &rules).ok()
+                })
+                .collect::<Option<Vec<_>>>()?
+                .try_into()
+                .ok()
+        })
+        .as_ref()
+        .and_then(|profiles| {
+            difficulty
+                .checked_sub(1)
+                .and_then(|index| profiles.get(usize::from(index)))
+        })
+        .map_or(&[], Vec::as_slice)
+}
+
+/// Positive affix evidence for the saved seed. A miss leaves open original
+/// progression, other source contexts and later affix-changing operations.
 pub fn replays_from_seed(
     data_root: &Path,
     record: &[u8],
     progress: Option<&GenerationProgress>,
 ) -> bool {
-    let (Ok(generator), Some(progress)) = (generator(data_root), progress) else {
-        return false;
-    };
-    if record.len() != GENERATED_RECORD_BYTES {
-        return false;
-    }
-    let item_id = u16::from_le_bytes([record[0], record[1]]);
-    let seed = u16::from_le_bytes([record[0x22], record[0x23]]);
+    native_affix_route(data_root, record, progress).is_some()
+}
+
+fn native_affix_route(
+    data_root: &Path,
+    record: &[u8],
+    progress: Option<&GenerationProgress>,
+) -> Option<NativeAffixRoute> {
+    let generator = generator(data_root).ok()?;
+    let progress = progress?;
+    let record: &[u8; GENERATED_RECORD_BYTES] = record.try_into().ok()?;
+    let word = |at: usize| u16::from_le_bytes([record[at], record[at + 1]]);
+    let item_id = word(0);
+    let seed = word(0x22);
+    let level = word(6);
     let rarity = record[0x30];
-    let level = u16::from_le_bytes([record[6], record[7]]);
-    // A hell weapon is regenerated by the conversion; its skill is drawn
-    // from the weapon's rows at the converted level.
-    let hell = record[0x1A] & 0x10 != 0;
-    if hell
-        && !natural_hell_skills(data_root, item_id, level)
-            .contains(&u16::from_le_bytes([record[0x10], record[0x11]]))
-    {
-        return false;
+    let flags = u32::from_le_bytes(record[0x18..0x1C].try_into().ok()?);
+    if flags & nioh3_domain::equipment::SPECIAL_RECORD_FLAGS != 0 {
+        return None;
     }
-    let same = |built: &[u8; GENERATED_RECORD_BYTES]| {
-        (0..7).all(|index| {
-            let at = 0x34 + index * 0x18;
-            built[at..at + 2] == record[at..at + 2]
-                && built[at + 4..at + 8] == record[at + 4..at + 8]
-                && built[at + 0x0C] == record[at + 0x0C]
-                && built[at + 0x0D] & 0x3F == record[at + 0x0D] & 0x3F
-                && built[at + 0x0E] & 7 == record[at + 0x0E] & 7
-        })
+    let hell = record[0x1A] & 0x10 != 0;
+    if hell && !natural_hell_skills(data_root, item_id, level).contains(&word(0x10)) {
+        return None;
+    }
+    use NativeDropPromotion::{
+        Default, DifficultyMultiplier, SourceBonus, SourceBonusAndDifficultyMultiplier,
     };
-    progress.difficulties().into_iter().any(|difficulty| {
-        let state = PlayerState {
+    let routes = if hell {
+        [
+            Default,
+            SourceBonus,
+            DifficultyMultiplier,
+            SourceBonusAndDifficultyMultiplier,
+        ]
+        .map(NativeAffixRoute::HellConversion)
+    } else {
+        [
+            NativeAffixRoute::Standard,
+            NativeAffixRoute::Drop(SourceBonus),
+            NativeAffixRoute::Drop(DifficultyMultiplier),
+            NativeAffixRoute::Drop(SourceBonusAndDifficultyMultiplier),
+        ]
+    };
+    let replay_matches = |prepared: &PreparedItem<'_, '_>| {
+        let entries = prepared.generate(seed);
+        entries.iter().any(|entry| entry.effect_id != EMPTY_ENTRY)
+            && prepared
+                .build_record(&entries, seed, level, word(0x0A))
+                .is_ok_and(|built| same_affixes(&built, record))
+    };
+    let can_use_scroll_grace =
+        !hell && rarity >= 4 && (0..7).any(|slot| record[0x34 + slot * 0x18 + 0x0E] & 2 != 0);
+    for difficulty in progress.difficulties() {
+        let player = PlayerState {
             type_class: difficulty,
             progress: progress.progress(difficulty),
         };
-        let Ok(prepared) = prepare(
-            generator,
-            item_id,
-            rarity,
-            state,
-            EquipmentGenerationContext::for_hell(hell),
-        ) else {
-            return false;
-        };
-        let entries = prepared.generate(seed);
-        !entries.iter().all(|entry| entry.effect_id == EMPTY_ENTRY)
-            && prepared
-                .build_record(&entries, seed, level, 0)
-                .is_ok_and(|built| same(&built))
+        for route in routes {
+            let Ok(mut prepared) = route.prepare(generator, item_id, rarity, player) else {
+                continue;
+            };
+            if replay_matches(&prepared) {
+                return Some(route);
+            }
+            if !can_use_scroll_grace {
+                continue;
+            }
+            let promotion = match route {
+                NativeAffixRoute::Standard => Default,
+                NativeAffixRoute::Drop(promotion) => promotion,
+                NativeAffixRoute::ScrollDrop(..) | NativeAffixRoute::HellConversion(_) => continue,
+            };
+            for &preference in scroll_grace_profiles(data_root, difficulty) {
+                if prepared.bind_drop_grace(preference) && replay_matches(&prepared) {
+                    return Some(NativeAffixRoute::ScrollDrop(promotion, preference));
+                }
+            }
+        }
+    }
+    None
+}
+
+fn same_affixes(left: &[u8; GENERATED_RECORD_BYTES], right: &[u8; GENERATED_RECORD_BYTES]) -> bool {
+    (0..7).all(|index| {
+        let at = 0x34 + index * 0x18;
+        left[at..at + 2] == right[at..at + 2]
+            && left[at + 4..at + 0x0D] == right[at + 4..at + 0x0D]
+            && left[at + 0x0D] & 0x3F == right[at + 0x0D] & 0x3F
+            && left[at + 0x0E] & 7 == right[at + 0x0E] & 7
     })
 }
 
@@ -726,6 +865,187 @@ mod tests {
         }
         assert!(checked > 1000, "{checked}");
         assert!(replayed > 0);
+    }
+
+    #[test]
+    fn inventory_replays_scroll_grace_with_archive_bound_promotions() {
+        let root = data_root();
+        let progress = GenerationProgress {
+            difficulty: 3,
+            counters: [
+                [0, 0, 0, 6510, 0, 0, 0, 0],
+                [0, 0, 0, 7710, 0, 0, 0, 0],
+                [0; 8],
+            ],
+        };
+        let profiles = scroll_grace_profiles(&root, 3);
+        assert_eq!(profiles.len(), 60);
+        assert!(profiles.contains(&DropGracePreference {
+            effect_id: 0x47EC,
+            threshold: 1500
+        }));
+
+        let inventory: Value = serde_json::from_str(include_str!(
+            "../../nioh3-data/tests/fixtures/equipment_natural_v202.json"
+        ))
+        .unwrap();
+        let cases = [
+            (0x4BF7, 0x04BE),
+            (0x9C3C, 0x1536),
+            (0x67F8, 0x47A2),
+            (0xF523, 0x86C4),
+            (0x5095, 0xFBF4),
+            (0x1B0F, 0xA8A9),
+            (0x9BB6, 0x682F),
+            (0xE61E, 0x2A6B),
+            (0xE29B, 0x6EAB),
+            (0x01A8, 0xD974),
+        ];
+        for (item, seed) in cases {
+            let record = inventory["records"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find_map(|entry| {
+                    let raw = entry["record"].as_str()?;
+                    let record = (0..raw.len())
+                        .step_by(2)
+                        .map(|offset| u8::from_str_radix(&raw[offset..offset + 2], 16).ok())
+                        .collect::<Option<Vec<_>>>()?;
+                    (u16::from_le_bytes([record[0], record[1]]) == item
+                        && u16::from_le_bytes([record[0x22], record[0x23]]) == seed)
+                        .then_some(record)
+                })
+                .unwrap();
+            let witness = native_affix_route(&root, &record, Some(&progress));
+            match item {
+                0x9BB6 => assert_eq!(witness, None),
+                0xE29B => assert!(matches!(
+                    witness,
+                    Some(NativeAffixRoute::ScrollDrop(
+                        NativeDropPromotion::SourceBonusAndDifficultyMultiplier,
+                        _
+                    ))
+                )),
+                _ => assert!(
+                    matches!(witness, Some(NativeAffixRoute::ScrollDrop(..))),
+                    "{item:#06x}: {witness:?}"
+                ),
+            }
+            let audit =
+                crate::equipment_rules::audit_json_replayed(&root, &record, Some(&progress));
+            assert_eq!(
+                audit["verdict"],
+                if item == 0x9BB6 {
+                    "unverified"
+                } else {
+                    "natural"
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn inventory_audit_proves_difficulty_adjusted_drops() {
+        let root = data_root();
+        let generator = generator(&root).unwrap();
+        let progress = GenerationProgress {
+            difficulty: 3,
+            counters: [[0; 8]; 3],
+        };
+        let player = PlayerState {
+            type_class: 3,
+            progress: progress.progress(3),
+        };
+        let routes = [
+            NativeAffixRoute::Standard,
+            NativeAffixRoute::Drop(NativeDropPromotion::SourceBonus),
+            NativeAffixRoute::Drop(NativeDropPromotion::DifficultyMultiplier),
+            NativeAffixRoute::Drop(NativeDropPromotion::SourceBonusAndDifficultyMultiplier),
+        ];
+        let prepared = routes.map(|route| route.prepare(generator, 0x3DA6, 3, player).unwrap());
+        for index in 2..prepared.len() {
+            let expected = &prepared[index];
+            let (seed, affixes) = (0..=u16::MAX)
+                .map(|seed| (seed, expected.generate(seed)))
+                .find(|(seed, affixes)| {
+                    affixes.iter().any(|entry| entry.effect_id != EMPTY_ENTRY)
+                        && prepared[..index]
+                            .iter()
+                            .all(|other| other.generate(*seed) != *affixes)
+                })
+                .unwrap();
+            let record = expected.build_record(&affixes, seed, 170, 0).unwrap();
+            assert_eq!(
+                native_affix_route(&root, &record, Some(&progress)),
+                Some(routes[index])
+            );
+        }
+    }
+
+    #[test]
+    fn inventory_audit_accepts_the_source_bonus_and_keeps_misses_pending() {
+        let root = data_root();
+        let generator = generator(&root).unwrap();
+        let progress = GenerationProgress {
+            difficulty: 3,
+            counters: [
+                [0, 0, 0, 6510, 0, 0, 0, 0],
+                [0, 0, 0, 7710, 0, 0, 0, 0],
+                [0; 8],
+            ],
+        };
+        let player = PlayerState {
+            type_class: 3,
+            progress: progress.progress(3),
+        };
+        let item = 0x4BF7;
+        let rarity = 3;
+        let ordinary = NativeAffixRoute::Standard
+            .prepare(generator, item, rarity, player)
+            .unwrap();
+        let bonus = NativeAffixRoute::Drop(NativeDropPromotion::SourceBonus)
+            .prepare(generator, item, rarity, player)
+            .unwrap();
+        let seed = (0..=u16::MAX)
+            .find(|&seed| ordinary.generate(seed) != bonus.generate(seed))
+            .unwrap();
+        let record = bonus
+            .build_record(&bonus.generate(seed), seed, 170, 0)
+            .unwrap();
+        assert_eq!(
+            native_affix_route(&root, &record, Some(&progress)),
+            Some(NativeAffixRoute::Drop(NativeDropPromotion::SourceBonus))
+        );
+        let audit = crate::equipment_rules::audit_json_replayed(&root, &record, Some(&progress));
+        assert_eq!(audit["replayed"], true, "{audit}");
+        assert_eq!(audit["verdict"], "natural", "{audit}");
+
+        let mut changed = record;
+        let different_seed = (0..=u16::MAX)
+            .find(|&other| {
+                let expected = bonus.generate(seed);
+                ordinary.generate(other) != expected && bonus.generate(other) != expected
+            })
+            .unwrap();
+        changed[0x22..0x24].copy_from_slice(&different_seed.to_le_bytes());
+        let audit = crate::equipment_rules::audit_json_replayed(&root, &changed, Some(&progress));
+        assert_eq!(audit["verdict"], "unverified", "{audit}");
+        assert_eq!(audit["natural"], false, "{audit}");
+        assert_eq!(
+            audit["unverified"][0]["code"], "unverified_route",
+            "{audit}"
+        );
+        let no_progress = crate::equipment_rules::audit_json_replayed(&root, &record, None);
+        assert_eq!(no_progress["verdict"], "unverified", "{no_progress}");
+
+        let at = (0..7)
+            .map(|index| 0x34 + index * 0x18)
+            .find(|&at| record[at + 4..at + 8] != EMPTY_ENTRY.to_le_bytes())
+            .unwrap();
+        changed = record;
+        changed[at + 8] ^= 1;
+        assert!(!replays_from_seed(&root, &changed, Some(&progress)));
     }
 
     /// Natural hell weapons from the owner's saves (2026-10-11/13): item, seed,

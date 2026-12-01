@@ -18,6 +18,9 @@ pub const ITEM_ROW_BYTES: usize = 0x1A0;
 pub const EFFECT_ROW_BYTES: usize = 0xD8;
 pub const EFFECT_GROUP_ROW_BYTES: usize = 0x70;
 pub const CATEGORY_ROW_BYTES: usize = 0x6C;
+pub(crate) const ACCESSORY_CATEGORY_COLUMN: usize = 7;
+pub(crate) const EQUIPMENT_CATEGORY_COLUMNS: usize = 10;
+pub(crate) const GRACE_EFFECT_FLAG: u32 = 0x02;
 pub const CATEGORY_COUNT_MULTIPLIER_ROW_BYTES: usize = 0x20;
 pub const OPTIONAL_MULTIPLIER_ROW_BYTES: usize = 0x20;
 pub const RARITY_ROLL_ROW_BYTES: usize = 248;
@@ -559,6 +562,7 @@ pub struct CategoryDefinition {
     pub row_index: usize,
     pub category_key: u16,
     pub rarity_capacities: [u16; 6],
+    pub equipment_capacities: [u16; EQUIPMENT_CATEGORY_COLUMNS],
     pub mode12_lottery_weight: u16,
     pub mode12_capacity: u16,
     pub mode12_count_multiplier_key: u16,
@@ -871,6 +875,9 @@ impl EffectTableIndex {
                     row_index: index,
                     category_key: u16_at(row, 0x08),
                     rarity_capacities,
+                    equipment_capacities: std::array::from_fn(|column| {
+                        u16_at(row, 0x26 + 6 * column)
+                    }),
                     mode12_lottery_weight: u16_at(row, 0x5A),
                     mode12_capacity: u16_at(row, 0x5C),
                     mode12_count_multiplier_key: u16_at(row, 0x5E),
@@ -1704,6 +1711,15 @@ pub fn type_class_for_record_type(record_type: u16, rarity: u8, rarity5_floor: u
 
 fn progress_value_for(progress: &[u32; 4], threshold: u16) -> u32 {
     progress[progress_bucket(threshold)]
+}
+
+/// Category 0x1A uses the rarity cap even when the item column says zero.
+pub(crate) fn effective_category_capacity(category: u16, rarity: u16, item: u16) -> u16 {
+    if category == 0x1A {
+        rarity
+    } else {
+        rarity.min(item)
+    }
 }
 
 pub(crate) fn groups_conflict(

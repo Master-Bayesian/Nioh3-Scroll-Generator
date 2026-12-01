@@ -25,6 +25,13 @@ fn graces(resource: &EffectResourceBytes) -> Vec<u32> {
         .collect()
 }
 
+fn unhex(hex: &str) -> Vec<u8> {
+    (0..hex.len())
+        .step_by(2)
+        .map(|index| u8::from_str_radix(&hex[index..index + 2], 16).unwrap())
+        .collect()
+}
+
 fn records() -> Vec<(String, Vec<u8>)> {
     let path =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/equipment_natural_v202.json");
@@ -35,11 +42,7 @@ fn records() -> Vec<(String, Vec<u8>)> {
         .unwrap()
         .iter()
         .map(|record| {
-            let hex = record["record"].as_str().unwrap();
-            let bytes = (0..hex.len())
-                .step_by(2)
-                .map(|index| u8::from_str_radix(&hex[index..index + 2], 16).unwrap())
-                .collect();
+            let bytes = unhex(record["record"].as_str().unwrap());
             (
                 record["name"].as_str().unwrap_or_default().to_string(),
                 bytes,
@@ -77,6 +80,295 @@ fn every_captured_natural_record_audits_natural() {
         failures.len(),
         failures.join("\n")
     );
+}
+
+#[test]
+fn equipment_capacity_matches_the_native_table_and_generated_records() {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    use nioh3_domain::equipment::EFFECT_ENTRY_COUNT;
+    use nioh3_domain::equipment_generation::{EquipmentGenerator, PlayerState, EMPTY_ENTRY};
+
+    const LEVEL: u16 = 170;
+    const DIFFICULTIES: [u8; 2] = [3, 5];
+
+    let resource = resource();
+    let index = EffectTableIndex::from_resource(&resource).unwrap();
+    let rules = EquipmentRules::new(&index, &resource.item, graces(&resource));
+    let generator = EquipmentGenerator::new(&resource, &index);
+
+    // Read the native rows independently of EquipmentRules. Category 0x1A
+    // keeps the rarity-only budget.
+    let word = |bytes: &[u8], at| u16::from_le_bytes([bytes[at], bytes[at + 1]]);
+    let items: BTreeMap<_, _> = resource
+        .item
+        .rows
+        .chunks_exact(resource.item.row_size)
+        .filter_map(|row| {
+            let column = match row[0x182] {
+                1 => 0,
+                2 => 1,
+                3 => match word(row, 0x60) {
+                    0xDF9 => 2,
+                    0x2B2F => 3,
+                    0x7B7 => 4,
+                    0x403B => 5,
+                    0x9A9 => 6,
+                    0x2D32 => 7,
+                    _ => return None,
+                },
+                9 => 8,
+                _ => return None,
+            };
+            Some((word(row, 0x152), column))
+        })
+        .collect();
+    let native_categories: Vec<_> = resource
+        .category
+        .rows
+        .chunks_exact(resource.category.row_size)
+        .filter(|row| word(row, 8) < 32)
+        .collect();
+
+    let mut generated = 0;
+    let mut empty = 0;
+    let mut at_limit = 0;
+    let mut over_limit = 0;
+    let mut categories_tested = BTreeSet::new();
+    let mut boundary_cases = BTreeSet::new();
+    let mut position_cases = BTreeSet::new();
+    let grace_ids: BTreeSet<_> = rules.graces().collect();
+    let mut discrepancy_examples = BTreeMap::new();
+    let mut other_verdicts = BTreeMap::new();
+    let mut other_findings = BTreeMap::new();
+    for (&item_id, &column) in &items {
+        let item = rules.item(item_id).unwrap();
+        for rarity in 0..=5 {
+            let native: BTreeMap<_, _> = native_categories
+                .iter()
+                .map(|row| {
+                    let category = word(row, 8);
+                    let rarity_limit = word(row, 0x18 + 2 * usize::from(rarity));
+                    let item_limit = word(row, 0x26 + 6 * column);
+                    (
+                        category,
+                        if category == 0x1A {
+                            rarity_limit
+                        } else {
+                            rarity_limit.min(item_limit)
+                        },
+                    )
+                })
+                .collect();
+            assert_eq!(
+                rules.category_limits(item, rarity).as_ref(),
+                Some(&native),
+                "item {item_id:#06x}, rarity {rarity}"
+            );
+
+            for difficulty in DIFFICULTIES {
+                let prepared = generator.prepare(
+                    item_id,
+                    rarity,
+                    PlayerState {
+                        type_class: difficulty,
+                        progress: index.playthrough_progress(difficulty).unwrap(),
+                    },
+                );
+                if matches!(
+                    prepared,
+                    Err(
+                        nioh3_domain::equipment_generation::GenerationError::RestrictedSkillPool(_)
+                    )
+                ) {
+                    continue;
+                }
+                let prepared = prepared.unwrap();
+                for seed in [item_id ^ (u16::from(rarity) << 12) ^ (u16::from(difficulty) << 8)] {
+                    let entries = prepared.generate(seed);
+                    if entries.iter().all(|entry| entry.effect_id == EMPTY_ENTRY) {
+                        empty += 1;
+                        continue;
+                    }
+                    generated += 1;
+                    let record = prepared.build_record(&entries, seed, LEVEL, 0).unwrap();
+                    let audit = rules.audit(&record);
+                    for finding in audit.findings.iter().chain(&audit.unverified) {
+                        assert!(!matches!(finding, Finding::CategoryCapacity { .. } | Finding::GroupConflict { .. }),
+                            "generated item {item_id:#06x}, rarity {rarity}, difficulty {difficulty}, seed {seed:#06x}: {finding:?}\n{entries:?}\n{audit:?}");
+                        // Summarize gaps in the other audit rules without
+                        // treating the generator's bounded route as drop proof.
+                        let label = format!("{finding:?}");
+                        let key = label.split(" {").next().unwrap();
+                        *other_findings.entry(key.to_owned()).or_insert(0) += 1;
+                        discrepancy_examples.entry(key.to_owned()).or_insert_with(|| serde_json::json!({
+                            "item_id": item_id, "rarity": rarity, "difficulty": difficulty, "seed": seed,
+                            "finding": label,
+                        }));
+                    }
+                    *other_verdicts.entry(audit.verdict()).or_insert(0) += 1;
+                    if difficulty == DIFFICULTIES[0] && !position_cases.contains(&(column, rarity))
+                    {
+                        let pool = rules.random_pool(item, rarity);
+                        let foreign = index.effects_in_row_order.iter().find(|effect| {
+                            effect.effect_id != 0
+                                && effect.flags & 0x40 != 0
+                                && effect.flags & 0x12 == 0
+                                && effect.slot_weight(usize::from(item.weight_slot)) == 0
+                                && (0..39).any(|column| effect.slot_weight(column) > 0)
+                                && !item.innate_effects.contains(&Some(effect.effect_id))
+                                && item.set_effect != Some(effect.effect_id)
+                                && !grace_ids.contains(&effect.effect_id)
+                                && !pool.iter().any(|entry| entry.effect_id == effect.effect_id)
+                        });
+                        if let (Some(foreign), Some(slot)) = (
+                            foreign,
+                            audit
+                                .roles
+                                .iter()
+                                .position(|role| *role == Some(SlotRole::Random)),
+                        ) {
+                            let mut wrong_slot = record;
+                            set_u32(
+                                entry_mut(&mut wrong_slot, slot),
+                                4,
+                                u32::from(foreign.effect_id),
+                            );
+                            assert!(rules.audit(&wrong_slot).findings.contains(&Finding::NotInPool { slot }),
+                                "foreign effect {:#06x} in item {item_id:#06x}, rarity {rarity}, slot {slot}", foreign.effect_id);
+                            position_cases.insert((column, rarity));
+                        }
+                    }
+                }
+            }
+
+            let roles = rules.slot_roles(item, rarity, false).unwrap();
+            let random_slots = roles
+                .iter()
+                .filter(|role| **role == SlotRole::Random)
+                .count();
+            let innate: Vec<_> = item
+                .innate_effects
+                .iter()
+                .flatten()
+                .take(
+                    roles
+                        .iter()
+                        .filter(|role| **role == SlotRole::Innate)
+                        .count(),
+                )
+                .copied()
+                .collect();
+            let mut by_category = BTreeMap::new();
+            for effect in rules.random_pool(item, rarity) {
+                if !innate.contains(&effect.effect_id) {
+                    let category = rules.effect_category(effect.effect_id).unwrap();
+                    by_category.entry(category).or_insert(effect.effect_id);
+                }
+            }
+            for (&category, &effect_id) in &by_category {
+                let Some(&limit) = native.get(&category) else {
+                    continue;
+                };
+                let used = innate
+                    .iter()
+                    .filter(|id| rules.effect_category(**id) == Some(category))
+                    .count();
+                let available = usize::from(limit).saturating_sub(used);
+                if available >= random_slots
+                    || !boundary_cases.insert((column, rarity, category, used))
+                {
+                    continue;
+                }
+                // Isolate this predicate. Repeated draws can also trigger a
+                // group conflict, but they must still trigger the capacity rule.
+                let mut record = [0u8; 0xF0];
+                record[0..2].copy_from_slice(&item_id.to_le_bytes());
+                record[6..8].copy_from_slice(&LEVEL.to_le_bytes());
+                record[0x30] = rarity;
+                for slot in 0..EFFECT_ENTRY_COUNT {
+                    set_u32(entry_mut(&mut record, slot), 4, EMPTY_ENTRY);
+                }
+                for (slot, id) in innate
+                    .iter()
+                    .copied()
+                    .chain(std::iter::repeat_n(effect_id, available))
+                    .enumerate()
+                {
+                    set_u32(entry_mut(&mut record, slot), 4, u32::from(id));
+                }
+                let count = innate.len() + available;
+                assert!(!rules.audit(&record).findings.iter().any(|finding| matches!(finding, Finding::CategoryCapacity { .. })),
+                    "at capacity for item {item_id:#06x}, rarity {rarity}, category {category:#04x}");
+                at_limit += 1;
+                set_u32(entry_mut(&mut record, count), 4, u32::from(effect_id));
+                assert!(rules.audit(&record).findings.iter().any(|finding|
+                    matches!(finding, Finding::CategoryCapacity { slot, limit: actual, .. } if *slot == count && *actual == limit)),
+                    "one over capacity for item {item_id:#06x}, rarity {rarity}, category {category:#04x}");
+                over_limit += 1;
+                categories_tested.insert(category);
+            }
+        }
+    }
+
+    assert!(items.len() >= 1_600 && generated >= 15_000);
+    assert!(categories_tested.len() >= 10 && over_limit >= 450);
+    assert_eq!(position_cases.len(), 9 * 6);
+    let evidence = std::env::var_os("NIOH3_BUILD_ROOT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("D:/Nioh3_v080_deliverables"))
+        .join("deliverables/accessory-legality-57");
+    std::fs::create_dir_all(&evidence).unwrap();
+    let receipt = serde_json::json!({
+        "game_file_version": "2.0.2.0",
+        "item_count": items.len(),
+        "rarities": [0, 1, 2, 3, 4, 5],
+        "native_categories": native_categories.len(),
+        "table_cells_compared": items.len() * 6 * native_categories.len(),
+        "difficulties": DIFFICULTIES,
+        "seed_formula": "item_id XOR (rarity << 12) XOR (difficulty << 8)",
+        "position_rejection_cases": position_cases.len(),
+        "nonempty_generated_controls": generated,
+        "empty_generations": empty,
+        "synthetic_cases_at_limit": at_limit,
+        "synthetic_cases_over_limit": over_limit,
+        "synthetic_categories": categories_tested,
+        "other_rule_verdicts_on_generated_controls": other_verdicts,
+        "other_rule_findings_on_generated_controls": other_findings,
+        "other_rule_discrepancy_examples": discrepancy_examples,
+        "repeat": "cargo test --locked --offline --manifest-path crates/nioh3-data/Cargo.toml --test equipment_legality equipment_capacity_matches_the_native_table_and_generated_records",
+    });
+    std::fs::write(
+        evidence.join("equipment-rule-matrix.json"),
+        serde_json::to_vec_pretty(&receipt).unwrap(),
+    )
+    .unwrap();
+    println!("{receipt}");
+    assert!(
+        other_findings.is_empty(),
+        "generated records and audit disagree: {discrepancy_examples:?}"
+    );
+}
+
+#[test]
+fn unsupported_equipment_context_needs_positive_evidence() {
+    let resource = resource();
+    let index = EffectTableIndex::from_resource(&resource).unwrap();
+    let rules = EquipmentRules::new(&index, &resource.item, graces(&resource));
+    let (_, mut record) = records()
+        .into_iter()
+        .find(|(_, record)| rules.audit(record).natural())
+        .unwrap();
+    record[0x1A] |= 0x02;
+    let audit = rules.audit(&record);
+    assert_eq!(audit.verdict(), "unverified");
+    assert!(audit.findings.is_empty());
+    assert!(audit.unverified.contains(&Finding::UnverifiedRoute));
+
+    record[0x30] = 255;
+    let audit = rules.audit(&record);
+    assert_eq!(audit.verdict(), "unverified");
+    assert_eq!(audit.unverified, vec![Finding::UnsupportedRarity]);
 }
 
 #[test]
@@ -157,6 +449,54 @@ fn edits_that_natural_generation_cannot_produce_are_reported() {
 }
 
 #[test]
+fn live_soul_core_offers_replay_in_original_draw_order() {
+    use nioh3_domain::equipment_generation::{
+        EffectEnvironment, EquipmentGenerator, PlayerState, SoulCoreOffer, SoulCoreReplacement,
+    };
+
+    let capture: serde_json::Value =
+        serde_json::from_str(include_str!("fixtures/soul_core_offers_v202.json")).unwrap();
+    assert_eq!(capture["game_version"], "2.0.2.0");
+    let number = |value: &serde_json::Value| value.as_u64().unwrap();
+    let before = unhex(capture["before"].as_str().unwrap());
+    let slot = number(&capture["slot"]) as usize;
+    let expected: Vec<_> = capture["ordered_offers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| SoulCoreOffer {
+            effect_id: number(&row["effect_id"]) as u16,
+            roll: number(&row["roll"]) as u8,
+        })
+        .collect();
+    let versioned_resource = resource();
+    let index = EffectTableIndex::from_resource(&versioned_resource).unwrap();
+    let generator = EquipmentGenerator::new(&versioned_resource, &index);
+    let unlocked_groups: Vec<_> = capture["unlocked_groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|value| number(value) as u16)
+        .collect();
+    let environment = match capture["runtime_lanes"].as_str().unwrap() {
+        "000000" => EffectEnvironment::Standard,
+        _ => EffectEnvironment::Alternate,
+    };
+    let actual = generator.soul_core_replacement_offers(SoulCoreReplacement {
+        record: &before,
+        slot,
+        player: PlayerState {
+            type_class: number(&capture["player_difficulty"]) as u8,
+            progress: std::array::from_fn(|i| number(&capture["progress"][i]) as u32),
+        },
+        environment,
+        unlocked_groups: &unlocked_groups,
+    });
+    assert_eq!(expected.len(), 5);
+    assert_eq!(actual, Some(expected));
+}
+
+#[test]
 fn a_re_rolled_soul_core_effect_keeps_the_slot_star_marker() {
     let resource = resource();
     let index = EffectTableIndex::from_resource(&resource).unwrap();
@@ -220,6 +560,71 @@ fn a_re_rolled_soul_core_effect_keeps_the_slot_star_marker() {
         audit.findings,
         audit.unverified
     );
+
+    // An old random row is required by the native menu. The captures contain
+    // the result, so the candidate checks reconstruct controlled prior rows.
+    use nioh3_domain::equipment_generation::{
+        EffectEnvironment, EquipmentGenerator, PlayerState, SoulCoreReplacement,
+    };
+    let generator = EquipmentGenerator::new(&resource, &index);
+    let player = PlayerState {
+        type_class: 3,
+        progress: index.playthrough_progress(3).unwrap(),
+    };
+    let candidates = |before: &[u8], slot, unlocked_groups: &[u16]| {
+        generator.soul_core_replacement_pool(SoulCoreReplacement {
+            record: before,
+            slot,
+            player,
+            environment: EffectEnvironment::Standard,
+            unlocked_groups,
+        })
+    };
+    let unlocked_groups = &[0x4DCB, 0x2D55];
+    let mut before_water = record.clone();
+    set_u32(entry_mut(&mut before_water, 2), 4, 0x8ABB);
+    let menu = candidates(&before_water, 2, unlocked_groups).unwrap();
+    // Replay the five original offers from the pre-reroll fixture and the
+    // pinned v2.02 pool. The native oracle executes the seed, weight, roll,
+    // append, and exclusion code against this 24-row candidate pool.
+    let offers = generator
+        .soul_core_replacement_offers(SoulCoreReplacement {
+            record: &before_water,
+            slot: 2,
+            player,
+            environment: EffectEnvironment::Standard,
+            unlocked_groups,
+        })
+        .unwrap();
+    let actual: Vec<_> = offers
+        .iter()
+        .map(|offer| (offer.effect_id, offer.roll))
+        .collect();
+    assert_eq!(menu.len(), 24);
+    assert_eq!(
+        actual,
+        [
+            (48443, 76),
+            (34183, 92),
+            (39516, 84),
+            (15574, 76),
+            (44455, 65)
+        ]
+    );
+    assert!(menu.iter().any(|entry| entry.effect_id == 0x4AE3));
+    assert!(!menu
+        .iter()
+        .any(|entry| matches!(entry.effect_id, 0x8ABB | 0xE021)));
+    assert!(candidates(&before_water, 0, unlocked_groups).is_none());
+    assert!(!candidates(&before_water, 2, &[0x2D55])
+        .unwrap()
+        .iter()
+        .any(|entry| entry.effect_id == 0x4AE3));
+    let reverse = candidates(&record, 3, unlocked_groups).unwrap();
+    assert!(reverse.iter().any(|entry| entry.effect_id == 0x8ABB));
+    assert!(!reverse
+        .iter()
+        .any(|entry| matches!(entry.effect_id, 0x4AE3 | 0xE021)));
 
     // Marked as well, it would be a second star, which no core carries.
     let mut two_stars = record.clone();
