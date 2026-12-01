@@ -196,6 +196,11 @@ const FINDING_LABEL: Record<string, string> = {
   replaced_effect: "词条被替换过，游戏自己生成不会留下这种痕迹",
 };
 const VERDICT_LABEL: Record<string, string> = { natural: "自然", unverified: "待确认", unnatural: "非自然" };
+const VERDICT_SUMMARY: Record<string, string> = {
+  natural: "，判定为自然",
+  unverified: "，判定为待确认",
+  unnatural: "，判定为非自然",
+};
 const VERDICT_ORDER = ["unnatural", "unverified", "natural"];
 type SortKey = "level" | "rarity";
 
@@ -1472,7 +1477,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       lines.push("新增 " + itemText(item.item_id) + "（Lv." + item.level + (item.plus ? " +" + item.plus : "") +
         "，稀有度 " + item.rarity + (item.hell ? "，地狱武器" : "") + "）" +
         (change.seeded ? "，按游戏发放物品的规则生成" : "") +
-        (change.audit ? "，判定为" + VERDICT_LABEL[verdictOf(change) ?? "unverified"] : ""));
+        (change.audit ? (VERDICT_SUMMARY[verdictOf(change) ?? "unverified"] ?? VERDICT_SUMMARY.unverified) : ""));
       if (item.hell) lines.push("地狱武技：" + skillText(item.hell_skill ?? 0));
       item.effects.forEach((effect, index) => {
         if (effect.effect_id !== EMPTY_EFFECT)
