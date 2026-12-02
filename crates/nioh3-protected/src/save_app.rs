@@ -2361,12 +2361,16 @@ pub(crate) fn equipment_json(
         .iter()
         .enumerate()
         .map(|(index, (effect_id, value))| {
-            json!({
+            let mut effect = json!({
                 "index": index,
                 "effect_id": effect_id,
                 "value": value,
                 "star": fields.stars.get(index).copied().unwrap_or(false),
-            })
+            });
+            if fields.skill_slots.get(index) == Some(&true) {
+                effect["skill_slot"] = json!(true);
+            }
+            effect
         })
         .collect();
     json!({

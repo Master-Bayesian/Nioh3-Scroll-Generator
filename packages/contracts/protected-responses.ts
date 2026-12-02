@@ -70,6 +70,27 @@ export type EnemyStatePreviews = {
   solo: EnemyStatePreview;
   expedition: EnemyStatePreview;
 } | null;
+/**
+ * Weighted candidates for the marked skill slot, before checking the character's skills.
+ *
+ * @maxItems 4096
+ */
+export type RandomPool = {
+  effect_id: number;
+  star: boolean;
+  min?: number;
+  max?: number;
+  best?: {
+    value: number;
+    roll: number;
+  };
+  group?: number;
+  /**
+   * @minItems 2
+   * @maxItems 2
+   */
+  masks?: [number, number];
+}[];
 
 export interface ProtectedJob {
   job_id: string;
@@ -397,6 +418,10 @@ export interface CharacterEquipmentEffect {
    * The entry's star marker, as the game shows it.
    */
   star?: boolean;
+  /**
+   * The physical entry uses the restricted skill lottery.
+   */
+  skill_slot?: boolean;
 }
 export interface LiveCharacterEdit {
   character_edit: {
@@ -1340,6 +1365,10 @@ export interface EquipmentRules {
     star: boolean;
     min?: number;
     max?: number;
+    best?: {
+      value: number;
+      roll: number;
+    };
     group?: number;
     /**
      * @minItems 2
@@ -1347,6 +1376,7 @@ export interface EquipmentRules {
      */
     masks?: [number, number];
   }[];
+  skill_pool?: RandomPool;
   /**
    * @maxItems 4096
    */
@@ -1355,6 +1385,10 @@ export interface EquipmentRules {
     star: boolean;
     min?: number;
     max?: number;
+    best?: {
+      value: number;
+      roll: number;
+    };
     group?: number;
     /**
      * @minItems 2

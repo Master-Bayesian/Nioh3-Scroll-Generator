@@ -6467,6 +6467,14 @@
     "无法核对已保存的词条条件。请取消本次添加，然后重新准备。": [
       "The saved effect requirements cannot be verified. Cancel this addition and prepare it again.",
       "保存済みの特殊効果条件を確認できません。今回の追加をキャンセルして、もう一度準備してください。"
+    ],
+    "技能限定词条位置超过一个": [
+      "More than one skill-restricted effect slot",
+      "スキル限定の特殊効果枠が複数あります"
+    ],
+    "词条数值尚未确认，请从合法范围选择数值。": [
+      "The effect value is unverified. Choose a value from the legal range.",
+      "特殊効果の数値を確認できません。適正な範囲から選んでください。"
     ]
   },
   "game": {

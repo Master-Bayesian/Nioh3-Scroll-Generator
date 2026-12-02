@@ -40,7 +40,7 @@ existing save protocol.
 | `RandomDrawsRespectCapacity`, `SpecialNeverConsumesCapacity` | `AffixState::consume_category` accounts for innate, hell, and random entries. Set and grace skip the category budget. Normal generation and record audit use the same checks. The matrix probes exact capacity and one over it. |
 | `Fallback`, `PreferredDrawRespectsSlotCategory` | `PreparedItem::generate` applies `RandomDrawPhase::PreferredCategory` for ordinary draws, and moves to `Fallback` after an empty candidate list. The shared exclusion and capacity guards apply in both draws. |
 | `Refuse`, `Finish`, `UncertainRecordIsNeverNatural` | `AuditRoute` and `RecordVerdict` distinguish proved conflicts, unsupported tables or alternate routes, and agreement with standard-route rules. The protected save path can report a separate positive exact-replay witness. The alternate-route fixture checks pending without a witness. |
-| `WeightColumnMatchesSlot`, `MissingSkillStateIsNeverNatural` | `RandomSlot::for_item` picks the item's column or the skill-restricted column. The audit keeps candidates with missing skill state pending and the seed generator refuses unsupported restricted pools. |
+| `WeightColumnMatchesSlot`, `MissingSkillStateIsNeverNatural` | The native marker selects the restricted column for one slot. An ordinary slot on the same item retains its template column. The injected fault applies skill weights to both random positions. The audit reports missing skill evidence for the affected slot and the seed generator refuses unsupported restricted pools. |
 | `EnvironmentMatchesCandidate` | `EffectEnvironment::allows` chooses a single runtime lane. The audit intersects `PossibleEnvironments` across generated random and hell slots. |
 | `ReplaceSoulAffix`, `ReplacementPreservesSlotMarker`, `ReplacementChangesGroup`, `ReplacementGroupIsUnlocked` | `soul_core_replacement_pool` removes the target before charging category budgets, excludes its old group, and checks each group's unlock. `StarPolicy` uses the persisted marker on soul-core random slots. The original guard, writer and normalizer exercise the corresponding boundaries. |
 | `StartSoulOffers`, `DrawSoulOffer`, `FinishSoulOffers`, `SoulOfferGroupsAreUnique`, `SoulOffersRespectLimit` | `EquipmentGenerator::soul_core_replacement_offers` replays the original seed plus counter, removes the selected group after each draw, and stops at five offers or pool exhaustion. The model explores arbitrary draw order and empty, short, and longer pools. The resource-backed oracle compares effect IDs and rolls against the original instructions. The live fixture checks the five ordered pairs recorded in the game menu. |
@@ -115,8 +115,8 @@ still determines the core's generated level. `CoreMenusRequireCumulativeFunds`
 charges each refresh and commit against what remains in the wallet.
 The Rust replay and the original traces use the actual monetary values.
 
-The current normal run reached 1,759,659 distinct states at depth 20. Each of the
-60 controls produced its named invariant violation. The capacity counterexample placed a
+The current normal run reached 1,759,686 distinct states at depth 20. Each of the
+61 controls produced its named invariant violation. The capacity counterexample placed a
 set, a hell effect, and an innate effect, then accepted a draw in an already
 spent category. The canonical configuration and the traces are in the
 retained model receipts. `ConstructorOnlyIsPending` rejects an explicit replay

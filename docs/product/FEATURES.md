@@ -65,9 +65,12 @@ and keeps alternate routes pending without a positive witness. The
 [affix legality model](../../spec/equipment_affix_legality/README.md) maps
 the verified guards, negative controls, and supported context. The follow-up
 uses the original PC v2.02 forge and enemy-drop paths and independently checks
-the soul-core candidate and marker transitions. Ordinary slots use their own
-item column. Legal-mode apply checks that drawn effects share a runtime
-environment and requires player skill evidence for skill-restricted slots.
+the soul-core candidate and marker transitions. Ordinary accessory slots use
+the item's own column. A saved entry marked for the skill lottery uses its
+separate pool. Legal-mode apply checks a shared runtime environment and can
+edit ordinary slots while retaining a skill entry. A change to the skill
+entry requires skill evidence. Selecting the highest value sends its
+matching roll, using only responses for the current equipment and draft.
 On PC v2.02 the inventory and edit preview first check slot eligibility,
 group and category occupancy, and the normalized value for each stored roll.
 An ordinary record that passes these checks can receive a natural verdict

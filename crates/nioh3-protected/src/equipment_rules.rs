@@ -64,6 +64,10 @@ fn finding_json(finding: &Finding) -> Value {
         Finding::UnknownItem => json!({ "code": "unknown_item" }),
         Finding::UnsupportedRarity => json!({ "code": "unsupported_rarity" }),
         Finding::UnverifiedRoute => json!({ "code": "unverified_route" }),
+        Finding::SkillStateRequired { slot } => {
+            json!({ "code": "skill_state_required", "slot": slot })
+        }
+        Finding::MultipleSkillSlots => json!({ "code": "multiple_skill_slots" }),
         Finding::UnverifiedAcquisition => json!({"code":"unverified_acquisition"}),
         Finding::RewardRequiresContent => json!({ "code": "reward_requires_dlc" }),
         Finding::EffectCount { expected, actual } => {
@@ -189,7 +193,13 @@ fn audit_with_policy(
     {
         return record_audit_json(&audit);
     }
-    if policy == AuditPolicy::Constraints && audit.natural() {
+    if policy == AuditPolicy::Constraints
+        && audit.findings.is_empty()
+        && audit
+            .unverified
+            .iter()
+            .all(|finding| matches!(finding, Finding::SkillStateRequired { .. }))
+    {
         match crate::equipment_seeds::equipment_content_available(data_root, record, unlocks) {
             Some(true) => {}
             Some(false) => audit.unverified.push(Finding::RewardRequiresContent),
@@ -246,10 +256,16 @@ fn audit_with_policy(
                     .and_then(|raw| u16::try_from(u32::from_le_bytes(raw.try_into().ok()?)).ok());
                 effect.is_some_and(|id| {
                     (0..record[0x30]).any(|rarity| {
-                        rules
-                            .random_pool(item, rarity)
-                            .iter()
-                            .any(|row| row.effect_id == id)
+                        let entry_flags = record[at + 0x0A];
+                        let pool = if entry_flags
+                            & nioh3_domain::equipment::SKILL_RESTRICTED_ENTRY_FLAG
+                            != 0
+                        {
+                            rules.skill_pool(item, rarity)
+                        } else {
+                            rules.random_pool(item, rarity)
+                        };
+                        pool.iter().any(|row| row.effect_id == id)
                     })
                 })
             } else {
@@ -416,34 +432,35 @@ pub fn equipment_rules_json(data_root: &Path, params: &Value) -> Result<Value, H
     let roles = rules
         .slot_roles(&item, rarity, hell)
         .map(|roles| roles.into_iter().map(role_name).collect::<Vec<_>>());
-    // The natural value range of each candidate at this rarity and level, so
-    // same-named variants can be told apart.
-    let range = |effect_id: u16| {
-        rules
-            .legal_values_for_item(Some(&item), effect_id, rarity.min(5), level)
-            .ok()
-            .and_then(|values| {
-                let min = values.iter().map(|value| value.value).min()?;
-                let max = values.iter().map(|value| value.value).max()?;
-                Some((min, max))
-            })
-    };
-    // Each drawn candidate carries its exclusion key so the editor can apply
-    // the generator's group exclusion between slots.
+    // Keep the best value and its roll together. The greatest raw value is
+    // not necessarily best for effects whose value decreases with the roll.
     let candidate = |effect_id: u16, star: bool| {
-        let (min, max) = range(effect_id).unwrap_or((0, 0));
+        let values = rules
+            .legal_values_for_item(Some(&item), effect_id, rarity.min(5), level)
+            .unwrap_or_default();
+        let min = values.iter().map(|value| value.value).min().unwrap_or(0);
+        let max = values.iter().map(|value| value.value).max().unwrap_or(0);
         let (group, masks) = rules.conflict_key(effect_id).unwrap_or((0, [0, 0]));
-        json!({
+        let mut entry = json!({
             "effect_id": effect_id,
             "star": star,
             "min": min,
             "max": max,
             "group": group,
             "masks": masks,
-        })
+        });
+        if let Some(best) = values.last() {
+            entry["best"] = json!({ "value": best.value, "roll": best.roll_max });
+        }
+        entry
     };
     let random_pool = rules.random_pool(&item, rarity);
     let random = random_pool
+        .iter()
+        .map(|effect| candidate(effect.effect_id, effect.star))
+        .collect::<Vec<_>>();
+    let skill_pool = rules.skill_pool(&item, rarity);
+    let skill_random = skill_pool
         .iter()
         .map(|effect| candidate(effect.effect_id, effect.star))
         .collect::<Vec<_>>();
@@ -454,6 +471,7 @@ pub fn equipment_rules_json(data_root: &Path, params: &Value) -> Result<Value, H
         .collect::<Vec<_>>();
     let environment_by_effect: std::collections::BTreeMap<_, _> = random_pool
         .iter()
+        .chain(&skill_pool)
         .map(|entry| entry.effect_id)
         .chain(hell_ids.iter().copied())
         .filter_map(|id| rules.effect(id).map(|effect| (id, (effect.flags >> 6) & 3)))
@@ -476,6 +494,7 @@ pub fn equipment_rules_json(data_root: &Path, params: &Value) -> Result<Value, H
         "set_effect": item.set_effect,
         "graces": rules.graces().collect::<Vec<_>>(),
         "random_pool": random,
+        "skill_pool": skill_random,
         "hell_pool": hell_pool,
         "hell_skills": rules.hell_skills(&item, level),
     });
@@ -483,7 +502,12 @@ pub fn equipment_rules_json(data_root: &Path, params: &Value) -> Result<Value, H
         let innates = item.innate_effects.into_iter().flatten();
         let effects: std::collections::BTreeMap<_, _> = innates
             .clone()
-            .chain(random_pool.iter().map(|effect| effect.effect_id))
+            .chain(
+                random_pool
+                    .iter()
+                    .chain(&skill_pool)
+                    .map(|effect| effect.effect_id),
+            )
             .chain(hell_ids)
             .filter_map(|id| rules.effect_category(id).map(|category| (id, category)))
             .collect();
