@@ -119,10 +119,19 @@ const conflictingAccessory = {
 };
 const mixedEnvironment = { ...equipment(48), item_id: 0x27bf, appearance_id: 0x27bf };
 const restrictedSkill = { ...equipment(49), item_id: 0x066a, appearance_id: 0x066a };
+const dlcReward = { ...equipment(50), item_id: 0xc928, appearance_id: 0xc928,
+  audit: { natural: false, verdict: 'unverified', findings: [], unverified: [{ code: 'reward_requires_dlc' }] },
+};
+const originPending = { ...equipment(51), item_id: 0x8ec8, appearance_id: 0x8ec8,
+  audit: { natural: false, verdict: 'unverified', affixes_replayed: true, findings: [], unverified: [{ code: 'unverified_acquisition' }] },
+};
+const pendingAccessory = {
+  ...accessory, slot_index: 52, inventory_key: 52, audit: originPending.audit,
+};
 const liveCharacter = {
   source: 'runtime', game_version: '2.0.2.0', process_id: 4242,
-  currencies: { amrita: 0, gold: 0 }, equipment_slots: 8,
-  equipment: [equipment(42), equipment(43), { ...equipment(44), item_id: 0xbd6b, type_class: 54 }, { ...equipment(45), item_id: 0xfffe, type_class: 54 }, accessory, conflictingAccessory, mixedEnvironment, restrictedSkill],
+  currencies: { amrita: 0, gold: 0 }, equipment_slots: 11,
+  equipment: [equipment(42), equipment(43), { ...equipment(44), item_id: 0xbd6b, type_class: 54 }, { ...equipment(45), item_id: 0xfffe, type_class: 54 }, accessory, conflictingAccessory, mixedEnvironment, restrictedSkill, dlcReward, originPending, pendingAccessory],
   items: [{ container: 'held', slot_index: 3, item_id: 8001, quantity: 5, limit: 99, record_sha256: 'c'.repeat(64) }],
 };
 const saveCharacter = {
@@ -408,6 +417,16 @@ try {
       const unknownShot = join(output, 'unknown-soul-core-' + runLabel + '-' + locale + '.png'); await page.screenshot({ path: unknownShot }); evidence.screenshots.push(unknownShot);
       await page.evaluate(() => { window.__seed.cursor = { menu_open: true, container: 'equipment', slot_index: 46, item_id: 0x8e02 }; });
       await move(page, 46);
+      const dlcReason = { 'zh-CN': '当时的授权记录', 'en-US': 'entitlement', 'ja-JP': '入手時の利用権' }[locale];
+      const dlcBadge = page.locator('[data-row="equipment-50"] .character-verdict.unverified');
+      await dlcBadge.waitFor();
+      requireCheck(locale + ': a conditional native DLC drop keeps its reason and pending verdict',
+        (await dlcBadge.getAttribute('title')).includes(dlcReason));
+      const originReason = { 'zh-CN': '原件的取得条件', 'en-US': 'acquisition conditions', 'ja-JP': '元の装備の入手条件' }[locale];
+      const originBadge = page.locator('[data-row="equipment-51"] .character-verdict.unverified');
+      await originBadge.waitFor();
+      requireCheck(locale + ': reproduced affixes alone retain the pending acquisition reason',
+        (await originBadge.getAttribute('title')).includes(originReason));
       const accessoryPicker = page.locator('.character-effects .effect-picker input').nth(1);
       const effectOptions = page.locator('.character-effects .effect-picker-list button');
       const categoryWords = {
@@ -461,6 +480,17 @@ try {
         await page.locator('.character-findings li').count() === 1
         && await page.locator('.character-detail .character-verdict.unnatural').count() === 1);
       await revert.click();
+      await page.evaluate(() => { window.__seed.cursor = { menu_open: true, container: 'equipment', slot_index: 52, item_id: 0x8e02 }; });
+      await move(page, 52);
+      await page.locator('.character-detail .character-verdict.unverified').waitFor();
+      await page.locator('.character-edit-modes button').nth(1).click();
+      await accessoryPicker.focus();
+      await accessoryPicker.fill('0xE6FD');
+      await effectOptions.nth(1).click();
+      requireCheck(locale + ': a definite draft violation overrides the stored pending badge',
+        await page.locator('.character-detail .character-verdict.unnatural').count() === 1);
+      await revert.click();
+      await page.locator('.character-detail .character-verdict.unverified').waitFor();
       await page.evaluate(() => { window.__seed.cursor = { menu_open: true, container: 'equipment', slot_index: 42, item_id: 171 }; }); await move(page, 42);
       for (const { slot, itemId, verdict, name } of [
         { slot: 48, itemId: 0x27bf, verdict: 'unnatural', name: 'incompatible runtime environments' },

@@ -26,6 +26,11 @@ use sha2::{Digest, Sha256};
 mod effect_resource;
 /// Offline, read-only normalization of the v0.8.1 equipment catalog artifacts.
 pub mod equipment_catalog;
+pub mod equipment_core_drop;
+mod equipment_drop_rng;
+pub mod equipment_forge;
+pub mod equipment_reward;
+pub mod equipment_temper;
 #[cfg(test)]
 mod install_materialize_parity;
 mod selected_bundle;

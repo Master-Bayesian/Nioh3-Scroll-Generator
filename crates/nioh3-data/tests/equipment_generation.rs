@@ -18,6 +18,514 @@ fn unhex(text: &str) -> Vec<u8> {
 }
 
 #[test]
+fn every_drop_grace_has_a_joint_crucible_scroll_and_enemy_witness() {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    use nioh3_domain::auxiliary::{scroll_drop_grace_preferences, TERRAIN_DISPLAY_CRUCIBLE_KEY};
+    use nioh3_domain::preview::{compose_auxiliary_preview, PreviewTables};
+
+    let resources =
+        nioh3_data::load_preview_resources_for_file_version(&data_root(), (2, 0, 2, 0)).unwrap();
+    let tables = PreviewTables {
+        roster: &resources.roster,
+        context: &resources.context,
+        rules: &resources.rules,
+        states: &resources.states,
+    };
+    let seeds: BTreeMap<u8, Vec<(u16, u32, u32)>> = serde_json::from_str(include_str!(
+        "fixtures/equipment_crucible_scroll_seeds_v202.json"
+    ))
+    .unwrap();
+    let rows: BTreeMap<_, _> = tables
+        .rules
+        .rule_keys
+        .iter()
+        .copied()
+        .zip(&tables.rules.rules)
+        .collect();
+    let word = |row: &[u8], offset: usize| u16::from_le_bytes([row[offset], row[offset + 1]]);
+    for difficulty in 1..=5 {
+        let mut witnessed = BTreeSet::new();
+        for &(rule, ambient, seed) in &seeds[&difficulty] {
+            assert_eq!(nioh3_domain::sequence::acquired_scroll_seed(ambient), seed);
+            assert!(seed <= 0x0fff_ffff && seed & 0xffff != 0);
+            let scroll = compose_auxiliary_preview(seed, difficulty, &tables).unwrap();
+            let terrain = &tables.roster.terrains[scroll.terrain.selected_row_index];
+            assert_eq!(word(terrain, 0x2c), 200);
+            assert!(scroll
+                .terrain
+                .display_effect_keys
+                .contains(&TERRAIN_DISPLAY_CRUCIBLE_KEY));
+            assert!(scroll
+                .enemy_groups
+                .iter()
+                .any(|wave| !wave.entries.is_empty()));
+            let active: Vec<_> = scroll
+                .special_rules
+                .keys
+                .iter()
+                .copied()
+                .filter(|key| rows.get(key).is_some_and(|row| word(*row, 0x2c) == 0xb11a))
+                .collect();
+            assert_eq!(active, [rule], "seed {seed:#010x}, difficulty {difficulty}");
+            let row = rows[&rule];
+            let magnitude = f32::from_le_bytes(row[0x18..0x1c].try_into().unwrap());
+            witnessed.insert((word(row, 0x32), magnitude as u32 * 10));
+        }
+        let searchable = scroll_drop_grace_preferences(difficulty, tables.rules)
+            .unwrap()
+            .into_iter()
+            .map(|p| (p.effect_id, p.threshold))
+            .collect::<BTreeSet<_>>();
+        assert_eq!(witnessed, searchable, "difficulty {difficulty}");
+    }
+}
+
+#[test]
+fn reward_item_preference_and_grace_are_reachable_on_the_same_scroll() {
+    use nioh3_domain::auxiliary::legal_special_rule_keys;
+    use nioh3_domain::preview::{compose_auxiliary_preview, PreviewTables};
+    use std::collections::{BTreeMap, BTreeSet};
+
+    let resources =
+        nioh3_data::load_preview_resources_for_file_version(&data_root(), (2, 0, 2, 0)).unwrap();
+    let tables = PreviewTables {
+        roster: &resources.roster,
+        context: &resources.context,
+        rules: &resources.rules,
+        states: &resources.states,
+    };
+    let seeds: BTreeMap<u8, Vec<u32>> = serde_json::from_str(include_str!(
+        "fixtures/equipment_reward_scroll_seeds_v202.json"
+    ))
+    .unwrap();
+    let word = |row: &[u8], offset: usize| u16::from_le_bytes([row[offset], row[offset + 1]]);
+    for difficulty in [3, 4] {
+        let legal = legal_special_rule_keys(difficulty, tables.rules).unwrap();
+        let mut subtypes = BTreeMap::new();
+        let mut graces = BTreeSet::new();
+        for (&key, row) in tables.rules.rule_keys.iter().zip(&tables.rules.rules) {
+            if !legal.contains(&key) {
+                continue;
+            }
+            if word(row, 0x2c) == 0xb11a {
+                graces.insert(key);
+            }
+            if word(row, 0x2e) == 0xf985
+                && f32::from_le_bytes(row[0x1c..0x20].try_into().unwrap()) > 0.0
+            {
+                subtypes.insert(key, word(row, 0x34));
+            }
+        }
+        let required = subtypes
+            .values()
+            .flat_map(|&kind| {
+                graces
+                    .iter()
+                    .copied()
+                    .map(Some)
+                    .chain([None])
+                    .map(move |grace| (kind, grace))
+            })
+            .collect::<BTreeSet<_>>();
+        let mut found = BTreeSet::new();
+        for &seed in &seeds[&difficulty] {
+            let scroll = compose_auxiliary_preview(seed, difficulty, &tables).unwrap();
+            let terrain = &tables.roster.terrains[scroll.terrain.selected_row_index];
+            assert_eq!(word(terrain, 0x2c), 200);
+            assert!(scroll
+                .enemy_groups
+                .iter()
+                .any(|wave| !wave.entries.is_empty()));
+            let keys = &scroll.special_rules.keys;
+            let mut kinds = keys.iter().filter_map(|key| subtypes.get(key));
+            let kind = *kinds.next().expect("a positive type preference");
+            assert!(kinds.next().is_none());
+            let mut active_graces = keys.iter().copied().filter(|key| graces.contains(key));
+            let grace = active_graces.next();
+            assert!(active_graces.next().is_none());
+            assert!(found.insert((kind, grace)));
+        }
+        assert_eq!(found, required, "difficulty {difficulty}");
+    }
+}
+
+#[test]
+fn reward_sources_bind_the_same_actor_item_preference_and_grace() {
+    use nioh3_domain::enemy::MissionVariant;
+    use nioh3_domain::equipment_generation::EquipmentRewardAttempt;
+    use nioh3_domain::preview::{
+        compose_auxiliary_preview, compose_enemy_state_preview, CurseConditional,
+        OccurrenceAvailability, PreviewTables,
+    };
+    use std::collections::{BTreeMap, BTreeSet};
+
+    let resources =
+        nioh3_data::load_preview_resources_for_file_version(&data_root(), (2, 0, 2, 0)).unwrap();
+    let tables = PreviewTables {
+        roster: &resources.roster,
+        context: &resources.context,
+        rules: &resources.rules,
+        states: &resources.states,
+    };
+    let rules: BTreeMap<_, _> = tables
+        .rules
+        .rule_keys
+        .iter()
+        .copied()
+        .zip(&tables.rules.rules)
+        .collect();
+    let enemies: BTreeMap<u32, (u32, i32)> = serde_json::from_str(include_str!(
+        "fixtures/equipment_reward_enemy_rows_v202.json"
+    ))
+    .unwrap();
+    let word = |r: &[u8], at: usize| u16::from_le_bytes([r[at], r[at + 1]]);
+    let mut seen = BTreeSet::new();
+    let witnesses = nioh3_data::equipment_reward::scrolls();
+    for row in witnesses {
+        assert_eq!(
+            nioh3_domain::sequence::acquired_scroll_seed(row.ambient_seed),
+            row.seed
+        );
+        let scroll = compose_auxiliary_preview(row.seed, row.class, &tables).unwrap();
+        assert_eq!(
+            word(
+                &tables.roster.terrains[scroll.terrain.selected_row_index],
+                0x2c
+            ),
+            200
+        );
+        let mut subtype = None;
+        let mut grace = None;
+        for key in &scroll.special_rules.keys {
+            let r = rules[key];
+            if word(r, 0x2e) == 0xf985 {
+                assert!(f32::from_le_bytes(r[0x1c..0x20].try_into().unwrap()) > 0.);
+                assert!(subtype.replace(word(r, 0x34)).is_none());
+            }
+            if word(r, 0x2c) == 0xb11a {
+                assert!(grace
+                    .replace((
+                        word(r, 0x32),
+                        f32::from_le_bytes(r[0x18..0x1c].try_into().unwrap()) as u32 * 10
+                    ))
+                    .is_none());
+            }
+        }
+        assert_eq!(subtype, Some(u16::from(row.subtype)));
+        assert_eq!(grace.unwrap_or_default(), (row.effect, row.threshold));
+        let actors =
+            compose_enemy_state_preview(row.seed, row.class, MissionVariant::Solo, &tables)
+                .unwrap();
+        assert!(actors
+            .occurrences
+            .iter()
+            .any(|a| a.lookup_key == row.enemy_key
+                && a.availability == OccurrenceAvailability::Base
+                && a.curse_if_fresh_null_source_selector_runs == CurseConditional::Guaranteed));
+        let &(kind, weight) = &enemies[&row.enemy_key];
+        assert_eq!(row.enemy_kind, kind);
+        assert!(weight > 0);
+        assert!(EquipmentRewardAttempt::Guaranteed.available_for_kind(kind));
+        assert!(EquipmentRewardAttempt::DifficultyThreshold.available_for_kind(kind));
+        let preference =
+            (row.effect != 0).then_some(nioh3_domain::equipment_generation::DropGracePreference {
+                effect_id: row.effect,
+                threshold: row.threshold,
+            });
+        for attempt in [
+            EquipmentRewardAttempt::Guaranteed,
+            EquipmentRewardAttempt::DifficultyThreshold,
+        ] {
+            assert_eq!(
+                nioh3_data::equipment_reward::witness(row.class, row.subtype, preference, attempt)
+                    .map(|s| s.seed),
+                Some(row.seed)
+            );
+        }
+        assert!(seen.insert((row.class, row.subtype, row.effect, row.threshold)));
+    }
+    // Each positive-weight F985 subtype has a fresh source with no preferred grace,
+    // and with each same-class preferred grace at each native magnitude.
+    let mut required = BTreeSet::new();
+    for class in [3, 4] {
+        let graces =
+            nioh3_domain::auxiliary::scroll_drop_grace_preferences(class, tables.rules).unwrap();
+        for subtype in 1..=23 {
+            for &(effect, threshold) in &graces
+                .iter()
+                .map(|g| (g.effect_id, g.threshold))
+                .chain([(0, 0)])
+                .collect::<Vec<_>>()
+            {
+                required.insert((class, subtype, effect, threshold));
+            }
+        }
+    }
+    assert_eq!(seen, required);
+    assert!(!EquipmentRewardAttempt::Guaranteed.available_for_kind(4));
+    assert!(!EquipmentRewardAttempt::DifficultyThreshold.available_for_kind(2));
+}
+
+#[test]
+fn positive_reward_pool_matches_original_selector_for_every_item() {
+    use nioh3_domain::equipment_generation::RewardEdition;
+    use sha2::{Digest, Sha256};
+    let resources =
+        nioh3_data::load_effect_resource_for_file_version(&data_root(), (2, 0, 2, 0)).unwrap();
+    let index = EffectTableIndex::from_resource(&resources).unwrap();
+    let generator = EquipmentGenerator::new(&resources, &index);
+    let player = PlayerState {
+        type_class: 3,
+        progress: [6510, 7710, 0, 7710],
+    };
+    // Each digest covers (subtype:u8, item:u16 LE) sorted by subtype and ID.
+    // Expected vectors came from 0x1112400 over all 3362 installed rows.
+    for (acquired, dlc, count, digest) in [
+        (
+            false,
+            false,
+            566,
+            "cd5ae743621042b8be100ea6a653e21faa8dfc623860c02b63c58cb44ae68dfa",
+        ),
+        (
+            true,
+            false,
+            858,
+            "25b3be4518e3eb317038657a3b4a3479be3697338897eec66c3ee9156e48198b",
+        ),
+        (
+            false,
+            true,
+            605,
+            "c73887c62b9c3d4352ea0865d534325782bebc717ad9d0acec3166a4ebe324a1",
+        ),
+        (
+            true,
+            true,
+            957,
+            "f8280c70560a3d4cd66ec784d7c0fb31b962ee417f6f3a80be11c42cb9d03d2b",
+        ),
+    ] {
+        let mut pool = Vec::new();
+        for item in 0..=u16::MAX {
+            if let Some((kind, edition)) =
+                generator.scroll_reward_candidate(item, player, 170, acquired)
+            {
+                if edition.is_available(|id| id == 8 && dlc) {
+                    pool.push((kind, item));
+                }
+            }
+        }
+        pool.sort_unstable();
+        assert_eq!(pool.len(), count);
+        let mut hash = Sha256::new();
+        for (kind, item) in pool {
+            hash.update([kind]);
+            hash.update(item.to_le_bytes());
+        }
+        assert_eq!(format!("{:x}", hash.finalize()), digest);
+    }
+    let at_progress = |p| PlayerState {
+        type_class: 3,
+        progress: [p, 0, 0, p],
+    };
+    assert_eq!(
+        generator.scroll_reward_candidate(0xC928, at_progress(7000), 155, true),
+        Some((1, RewardEdition::DLC8))
+    );
+    assert_eq!(
+        generator.scroll_reward_candidate(0xC928, at_progress(6999), 155, true),
+        None
+    );
+    assert_eq!(
+        generator.scroll_reward_candidate(0xC928, player, 154, true),
+        None
+    );
+    assert_eq!(
+        generator.scroll_reward_candidate(0xC928, player, 155, false),
+        None
+    );
+}
+
+#[test]
+fn selecting_the_type_and_item_can_reach_every_stored_seed() {
+    use std::collections::BTreeMap;
+    // Fix the high word of draw 3. Other high words translate the coordinates
+    // of both preceding draws on the same 16-bit torus.
+    const SIZE: usize = 1 << 16;
+    let inverse = 0xA5E2_A705u32;
+    assert_eq!(69_069u32.wrapping_mul(inverse), 1);
+    let prior = |state: u32| state.wrapping_sub(1).wrapping_mul(inverse);
+    let mut buckets = vec![Vec::new(); SIZE];
+    for low in 0..SIZE as u32 {
+        let second = prior(low);
+        buckets[(second >> 16) as usize].push((prior(second) >> 16) as usize);
+    }
+    let mut greatest_gap = 0;
+    for first in 0..SIZE {
+        let mut points: Vec<_> = (0..4)
+            .flat_map(|k| buckets[(first + k) % SIZE].iter().copied())
+            .collect();
+        points.sort_unstable();
+        assert!(!points.is_empty());
+        let wrap = SIZE + points[0] - points[points.len() - 1];
+        let gap = points
+            .windows(2)
+            .map(|w| w[1] - w[0])
+            .max()
+            .unwrap_or(0)
+            .max(wrap);
+        greatest_gap = greatest_gap.max(gap);
+    }
+    assert_eq!(greatest_gap, 30_543);
+    assert!(greatest_gap < SIZE / 2);
+    let resources =
+        nioh3_data::load_effect_resource_for_file_version(&data_root(), (2, 0, 2, 0)).unwrap();
+    let mut bounds = BTreeMap::new();
+    for row in resources.item.rows.chunks(resources.item.row_size) {
+        if row[0xB0] & 1 == 0 || row[0x174..0x176] == [0, 0] {
+            continue;
+        }
+        let key = match row[0x182] {
+            1 => (1, u32::from_le_bytes(row[0x58..0x5C].try_into().unwrap())),
+            2 => (2, 0),
+            3 => (3, u32::from_le_bytes(row[0x60..0x64].try_into().unwrap())),
+            _ => continue,
+        };
+        *bounds.entry(key).or_insert(0usize) += 70;
+    }
+    let bound = *bounds.values().max().unwrap();
+    assert_eq!(bound, 12_320);
+    // The largest ticket span is bounded by 12,321 and f32 rounding by one
+    // ulp at that magnitude. Every unit-weight ticket has at least five cells.
+    assert!((SIZE as f64 / (bound + 1) as f64) * (1.0 - 1.0 / 512.0) > 5.0);
+}
+
+#[test]
+fn recovered_drop_routes_match_the_original_lottery_and_writer() {
+    use nioh3_domain::equipment_generation::{
+        DropAffixContext, DropGracePreference, DropPromotion, EffectEnvironment,
+    };
+    use serde_json::Value;
+    use sha2::{Digest, Sha256};
+    let resource =
+        nioh3_data::load_effect_resource_for_file_version(&data_root(), (2, 0, 2, 0)).unwrap();
+    let index = EffectTableIndex::from_resource(&resource).unwrap();
+    let generator = EquipmentGenerator::new(&resource, &index);
+    let oracle: Value = serde_json::from_str(include_str!(
+        "fixtures/equipment_native_route_replay_v202.json"
+    ))
+    .unwrap();
+    let capture: Value =
+        serde_json::from_str(include_str!("fixtures/equipment_natural_v202.json")).unwrap();
+    let records: Vec<_> = capture["records"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| unhex(r["record"].as_str().unwrap()))
+        .collect();
+    let mask: Vec<_> = oracle["slot_preserved_input_bits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| !(v.as_u64().unwrap() as u8))
+        .collect();
+    let semantic =
+        |slot: &[u8]| -> Vec<u8> { slot.iter().zip(&mask).map(|(b, m)| b & m).collect() };
+    let numeric = |v: &Value, field: &str| {
+        u16::from_str_radix(v[field].as_str().unwrap().trim_start_matches("0x"), 16).unwrap()
+    };
+    let player = PlayerState {
+        type_class: 3,
+        progress: [6510, 7710, 0, 7710],
+    };
+    for (set, positive, size) in [
+        ("positives", true, 19),
+        ("negative_source_controls", false, 5),
+    ] {
+        let cases = oracle[set].as_array().unwrap();
+        assert_eq!(cases.len(), size);
+        for case in cases {
+            let item = numeric(case, "item");
+            let seed = numeric(case, "seed");
+            let saved = records
+                .iter()
+                .find(|r| r[..2] == item.to_le_bytes() && r[0x22..0x24] == seed.to_le_bytes())
+                .expect("retained native record");
+            let value = |key: &str| case[key].as_u64().unwrap() as u32;
+            let promotion =
+                DropPromotion::from_native_flags(value("flags"), value("threshold"), Some(2.0))
+                    .unwrap();
+            let environment = EffectEnvironment::Standard;
+            let mut prepared = if value("mode") == 3 {
+                generator.prepare_hell_drop(item, saved[0x30], player, environment, promotion)
+            } else {
+                generator.prepare_drop(
+                    item,
+                    saved[0x30],
+                    player,
+                    DropAffixContext {
+                        area_selector: 0,
+                        environment,
+                        promotion,
+                    },
+                )
+            }
+            .unwrap();
+            if value("preferred_effect") != 0 {
+                assert!(prepared.bind_drop_grace(DropGracePreference {
+                    effect_id: value("preferred_effect") as u16,
+                    threshold: 1500
+                }));
+            }
+            let word = |at: usize| u16::from_le_bytes([saved[at], saved[at + 1]]);
+            let built = prepared
+                .build_record(&prepared.generate(seed), seed, word(6), word(10))
+                .unwrap();
+            let slots = |r: &[u8]| {
+                r[0x34..0x34 + 7 * 0x18]
+                    .as_chunks::<0x18>()
+                    .0
+                    .iter()
+                    .map(|slot| semantic(slot))
+                    .collect::<Vec<_>>()
+            };
+            let observed = slots(saved);
+            let actual = slots(&built);
+            if positive {
+                let digest = case["expected_native_written_168bitset_sha256"]
+                    .as_str()
+                    .unwrap();
+                assert_eq!(format!("{:x}", Sha256::digest(observed.concat())), digest);
+                assert_eq!(
+                    format!("{:x}", Sha256::digest(actual.concat())),
+                    digest,
+                    "{item:04x}/{seed:04x}"
+                );
+            } else {
+                let different: Vec<_> = (0..7)
+                    .filter(|&slot| actual[slot] != observed[slot])
+                    .collect();
+                assert_eq!(
+                    format!("{:x}", Sha256::digest(actual.concat())),
+                    case["original_fault_native_written_digest"]
+                        .as_str()
+                        .unwrap()
+                );
+                let expected: Vec<_> = case["differ_at_native_written_bits"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|n| n.as_u64().unwrap() as usize)
+                    .collect();
+                assert_eq!(different, expected, "{}", case["change"]);
+            }
+        }
+    }
+}
+
+#[test]
 fn retained_native_hell_records_match_the_supported_conversion() {
     let resource =
         nioh3_data::load_effect_resource_for_file_version(&data_root(), (2, 0, 2, 0)).unwrap();

@@ -354,9 +354,17 @@ export interface CharacterEquipment {
     verdict?: "natural" | "unverified" | "unnatural";
     natural: boolean;
     /**
-     * Natural because the game's generator reproduces the record from its own seed.
+     * A supported native source and any recorded transformation reproduce all seven affixes.
      */
     replayed?: boolean;
+    /**
+     * The seven native affix slots match, with the initial acquisition still unverified.
+     */
+    affixes_replayed?: boolean;
+    /**
+     * Post-generation writer in the replay witness.
+     */
+    native_operation?: "soul_core_commit" | "blacksmith_commit" | "penance_return";
     /**
      * @maxItems 64
      */

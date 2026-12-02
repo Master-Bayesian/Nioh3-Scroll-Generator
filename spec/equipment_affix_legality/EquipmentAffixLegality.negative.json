@@ -116,7 +116,12 @@
     "overrides": {
       "ApproveWithoutReplay": true
     },
-    "expected": "Invariant NaturalRequiresReplay is violated"
+    "expected": "Invariant NaturalRequiresValidReview is violated"
+  },
+  {
+    "name": "accept-value-unavailable-at-recorded-roll",
+    "overrides": {"IgnoreStaticValue": true},
+    "expected": "Invariant StaticApprovalRequiresMatchingValue is violated"
   },
   {
     "name": "allow-difficulty-promotion-for-awards",
@@ -138,6 +143,176 @@
       "ApproveUnboundOverride": true
     },
     "expected": "Invariant UnboundOverrideIsPending is violated"
+  },
+  {
+    "name": "accept-crucible-scroll-in-another-region",
+    "overrides": {"IgnoreCrucibleRegion": true},
+    "expected": "Invariant CrucibleScrollRequiresJointRegion is violated"
+  },
+  {
+    "name": "accept-reward-without-native-eligibility",
+    "overrides": {"IgnoreRewardEligibility": true},
+    "expected": "Invariant RewardRequiresReachableInputs is violated"
+  },
+  {
+    "name": "accept-reward-on-ordinary-actor",
+    "overrides": {"IgnoreRewardActor": true},
+    "expected": "Invariant RewardRequiresReachableInputs is violated"
+  },
+  {
+    "name": "accept-reward-below-source-level",
+    "overrides": {"IgnoreRewardLevel": true},
+    "expected": "Invariant RewardRequiresReachableInputs is violated"
+  },
+  {
+    "name": "accept-reward-without-dlc-entitlement",
+    "overrides": {"AssumeRewardLicense": true},
+    "expected": "Invariant RewardRequiresReachableInputs is violated"
+  },
+  {
+    "name": "accept-guaranteed-reward-on-wrong-enemy-kind",
+    "overrides": {"IgnoreRewardKind": true},
+    "expected": "Invariant RewardRequiresReachableInputs is violated"
+  },
+  {
+    "name": "deposit-armor-in-accessory-menu",
+    "overrides": {"StoneIgnorePicker": true},
+    "expected": "Invariant StoneAdmissionBound is violated"
+  },
+  {
+    "name": "deposit-above-available-stage",
+    "overrides": {"StoneIgnoreStage": true},
+    "expected": "Invariant StoneAdmissionBound is violated"
+  },
+  {
+    "name": "penance-forget-old-category-usage",
+    "overrides": {"StoneIgnoreCapacity": true},
+    "expected": "Invariant StoneChargesOldCategories is violated"
+  },
+  {
+    "name": "penance-share-group-within-new-pass",
+    "overrides": {"StoneForgetNewGroups": true},
+    "expected": "Invariant StoneNewGroupsUnique is violated"
+  },
+  {
+    "name": "penance-reroll-original-slot",
+    "overrides": {"StoneRewriteOld": true},
+    "expected": "Invariant StoneRetainsPrecursor is violated"
+  },
+  {
+    "name": "penance-overwrite-full-equipment",
+    "overrides": {"StoneWritePastEnd": true},
+    "expected": "Invariant StoneNeverOverwritesFullRecord is violated"
+  },
+  {
+    "name": "return-before-the-stone-matures",
+    "overrides": {"StoneSkipMaturity": true},
+    "expected": "Invariant StoneReturnIsMature is violated"
+  },
+  {
+    "name": "approve-native-affixes-without-acquisition",
+    "overrides": {"ApproveConstructorOnly": true},
+    "expected": "Invariant ConstructorOnlyIsPending is violated"
+  },
+  {
+    "name": "accept-impossible-source-header",
+    "overrides": {"ApproveUnboundHeader": true},
+    "expected": "Invariant SourceHeaderIsBound is violated"
+  },
+  {
+    "name": "reward-on-unacquirable-scroll",
+    "overrides": {"AcceptUnacquiredScroll": true},
+    "expected": "Invariant RewardRequiresReachableInputs is violated"
+  },
+  {
+    "name": "accept-replacement-without-predecessor",
+    "overrides": {"AssumePostPredecessor": true},
+    "expected": "Invariant PostRequiresVerifiedTransition is violated"
+  },
+  {
+    "name": "accept-unoffered-replacement",
+    "overrides": {"AcceptUnavailablePostOffer": true},
+    "expected": "Invariant PostRequiresVerifiedTransition is violated"
+  },
+  {
+    "name": "accept-incorrect-replacement-counter",
+    "overrides": {"IgnorePostCounter": true},
+    "expected": "Invariant PostRequiresVerifiedTransition is violated"
+  },
+  {
+    "name": "replace-locked-slot",
+    "overrides": {"IgnorePostSlotLock": true},
+    "expected": "Invariant PostRequiresVerifiedTransition is violated"
+  },
+  {
+    "name": "issue-scroll-on-failed-native-rank-or-chance",
+    "overrides": {"IgnoreOrdinaryRankOrChance": true},
+    "expected": "Invariant OrdinaryIssuanceRequiresBothRolls is violated"
+  },
+  {
+    "name": "promote-challenge-without-same-tier-owned-donor",
+    "overrides": {"IgnoreChallengeDonor": true},
+    "expected": "Invariant ChallengeMergeRequiresDonor is violated"
+  },
+  {
+    "name": "discard-the-linked-ordinary-rarity-roll",
+    "overrides": {"DecoupleOrdinaryRarityTrial": true},
+    "expected": "Invariant OrdinaryClockUsesCoupledRarity is violated"
+  },
+  {
+    "name": "forge-without-menu-admission",
+    "overrides": {"IgnoreForgeAdmission": true},
+    "expected": "Invariant ForgeRequiresMenuAdmission is violated"
+  },
+  {
+    "name": "forge-with-an-incompatible-native-header",
+    "overrides": {"IgnoreForgeHeader": true},
+    "expected": "Invariant ForgeRequiresNativeHeader is violated"
+  },
+  {"name":"issue-scroll-with-unsettled-or-unavailable-mission","overrides":{"SkipCampaignAccess":true},"expected":"Invariant IssuedMissionWasAccessible is violated"},
+  {"name":"omit-two-saved-rank-progress-draws","overrides":{"IgnoreSavedRankClock":true},"expected":"Invariant SavedRankControlsReinforcement is violated"},
+  {"name":"jump-directly-into-the-core-slot","overrides":{"SkipCoreSlotPrefix":true},"expected":"Invariant CoreOriginOwnsItsPrefix is violated"},
+  {"name":"use-provisional-rarity-as-final-core-grade","overrides":{"UseProvisionalCoreGrade":true},"expected":"Invariant CoreGradeComesFromCollection is violated"},
+  {"name":"pay-each-menu-from-the-original-balance","overrides":{"IgnoreCoreWallet":true},"expected":"Invariant CoreMenusRequireCumulativeFunds is violated"},
+  {
+    "name": "approve-before-the-last-sibling",
+    "overrides": {"SkipSiblingSlots": true},
+    "expected": "Invariant PublicUsesAllSiblingSlots is violated"
+  },
+  {
+    "name": "keep-the-selected-weapon-as-a-second-item",
+    "overrides": {"KeepConvertedPrecursor": true},
+    "expected": "Invariant PublicSurvivorMatchesSelection is violated"
+  },
+  {
+    "name": "treat-selected-elite-as-ordinary",
+    "overrides": {"AssumeNormalPlacement": true},
+    "expected": "Invariant CoreRequiresNormalPlacement is violated"
+  },
+  {
+    "name": "skip-materials-for-the-old-slot",
+    "overrides": {"SkipTemperGuard": true},
+    "expected": "Invariant TemperChecksOriginalSlot is violated"
+  },
+  {
+    "name": "debit-the-old-slot-after-normalization",
+    "overrides": {"SkipTemperDebit": true},
+    "expected": "Invariant TemperFundsNormalizedSlot is violated"
+  },
+  {
+    "name": "reuse-funds-spent-on-the-predecessor",
+    "overrides": {"ReuseWorkshopFunds": true},
+    "expected": "Invariant WorkshopSpendingIsCumulative is violated"
+  },
+  {
+    "name": "restart-parent-rng-for-second-reward",
+    "overrides": {"RestartSecondReward": true},
+    "expected": "Invariant RewardClockIsContinuous is violated"
+  },
+  {
+    "name": "accept-incomplete-native-slot-or-seed",
+    "overrides": {"IgnoreReplayFieldMismatch": true},
+    "expected": "Invariant ReplayChecksNativeFields is violated"
   },
   {
     "name": "replace-affix-on-refresh",

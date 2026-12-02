@@ -21,9 +21,15 @@ use std::collections::HashMap;
 
 use crate::effect::{EffectError, EffectResourceBytes, EffectTableIndex, WeightedEffectCandidate};
 pub use crate::equipment_constraints::EffectEnvironment;
+#[path = "equipment_blacksmith.rs"]
+mod blacksmith;
+#[path = "equipment_penance.rs"]
+mod penance;
 use crate::equipment_constraints::{replacement_flags_allow, AffixState, Placement, RandomSlot};
 use crate::rng::LcgStream;
 use crate::sequence::random_int;
+pub use blacksmith::BlacksmithChoice;
+pub use penance::PenanceDeposit;
 
 /// Effect id of an empty entry.
 pub const EMPTY_ENTRY: u32 = 0xFFFF_FFFF;
@@ -96,6 +102,43 @@ pub struct DropAffixContext {
 pub struct DropGracePreference {
     pub effect_id: u16,
     pub threshold: u32,
+}
+
+/// Entitlement checked by the PC v2.02 reward selector for a candidate item.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RewardEdition(u16);
+
+impl RewardEdition {
+    pub const BASE: Self = Self(0);
+    pub const DLC8: Self = Self(1 << 8);
+
+    pub fn is_available(self, mut granted: impl FnMut(u8) -> bool) -> bool {
+        (0..12).all(|id| self.0 & (1 << id) == 0 || granted(id))
+    }
+}
+
+/// Regular attempts dispatched by 0x626AF4 for class 3/4. The emergency
+/// retry after failed appends has different prerequisites and is excluded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EquipmentRewardAttempt {
+    Guaranteed,
+    DifficultyThreshold,
+}
+
+impl EquipmentRewardAttempt {
+    pub fn threshold(self) -> u32 {
+        match self {
+            Self::Guaranteed => 10_000,
+            Self::DifficultyThreshold => 2_000,
+        }
+    }
+
+    pub fn available_for_kind(self, kind: u32) -> bool {
+        match self {
+            Self::Guaranteed => matches!(kind, 2 | 3),
+            Self::DifficultyThreshold => kind != 2,
+        }
+    }
 }
 
 /// The three branches of the native promotion threshold at RVA 0x1114750.
@@ -190,6 +233,7 @@ impl AffixSource {
 
 /// Confirmed inputs to the native soul-core replacement candidate pool.
 /// The candidate lottery runs against the record before the replacement.
+#[derive(Clone, Copy)]
 pub struct SoulCoreReplacement<'a> {
     pub record: &'a [u8],
     pub slot: usize,
@@ -267,6 +311,8 @@ struct Group {
     masks: [u32; 2],
     /// Group `+0x08`: sorts the entry after random ones (grace, set).
     trailing: bool,
+    smith_disabled: bool,
+    smith_manual_cost: u32,
 }
 
 impl Group {
@@ -283,6 +329,13 @@ impl Group {
 enum RandomDrawPhase {
     PreferredCategory,
     Fallback,
+}
+
+/// The append call reuses the existing physical entries. The local group list
+/// starts empty for both passes, while category budgets charge every old entry.
+enum AffixPass {
+    Fresh,
+    Append([GeneratedEntry; 7]),
 }
 
 /// The tables the generator reads, indexed once.
@@ -316,6 +369,8 @@ impl<'a> EquipmentGenerator<'a> {
                 category: u16_at(raw, 0x24),
                 masks: [u32_at(raw, 0x54), u32_at(raw, 0x58)],
                 trailing: u32_at(raw, 0x08) != 0,
+                smith_disabled: raw[0x6D] == 1,
+                smith_manual_cost: u32_at(raw, 0x68),
             });
         }
         let mut count_multipliers = HashMap::new();
@@ -340,6 +395,143 @@ impl<'a> EquipmentGenerator<'a> {
         self.items
             .get(&item_id)
             .and_then(|row| self.resource.item.row(*row))
+    }
+
+    /// Content required by the installed item row, including the two expansion
+    /// weapon families. An unmapped index cannot witness an equipment origin.
+    pub fn content_requirement(&self, item_id: u16) -> Option<RewardEdition> {
+        let row = self.item_row(item_id)?;
+        let mut edition = match row[0x185] {
+            0x40 => RewardEdition::BASE,
+            id @ (0..=5 | 7..=11) => RewardEdition(1 << id),
+            _ => return None,
+        };
+        let expansion_weapon = row[0x182] == 1 && matches!(u32_at(row, 0x58), 0x1302 | 0x33C9);
+        if row[0x186] != 0 || row[0x189] != 0 || expansion_weapon {
+            edition.0 |= RewardEdition::DLC8.0;
+        }
+        Some(edition)
+    }
+
+    /// Positive-weight candidates of the standard 0x3D99 selector with an
+    /// active F985 weapon or armor preference. Selection level belongs to
+    /// the source actor or mission, independently of the stored item level.
+    pub fn scroll_reward_candidate(
+        &self,
+        item_id: u16,
+        player: PlayerState,
+        selection_level: i32,
+        acquired: bool,
+    ) -> Option<(u8, RewardEdition)> {
+        self.enemy_pool_candidate(item_id, player, selection_level, acquired, 4)
+    }
+
+    pub fn enemy_pool_candidate(
+        &self,
+        item_id: u16,
+        player: PlayerState,
+        selection_level: i32,
+        acquired: bool,
+        rarity: u8,
+    ) -> Option<(u8, RewardEdition)> {
+        let row = self.item_row(item_id)?;
+        let item_flags = u32_at(row, 0xB0);
+        let world_flags = u32_at(row, 0x84);
+        // 0x9FDBF0 shares a level range for R4 and R5.
+        let column = 0x164 + 4 * usize::from(rarity.min(4));
+        let minimum_level = i32::from(i16::from_le_bytes([row[column], row[column + 1]]));
+        let minimum_progress = i32::from_le_bytes(row[0x104..0x108].try_into().ok()?);
+        // The optional node+0x12 and extra content-count guards do not occur
+        // on the 1,501 equipment rows. Four named campaign items use other modes.
+        if !matches!(player.type_class, 3 | 4)
+            || rarity > 5
+            || item_flags & 1 == 0
+            || world_flags & 0xC0 != 0x80
+            || (item_flags & 0x20 != 0 && !acquired)
+            || row[0x108] & 0x80 != 0
+            || minimum_progress > 0 && minimum_progress as u32 > player.progress[3]
+            || minimum_level == 0
+            || minimum_level > selection_level
+            || row[0x187] != 0
+            || row[0x188] != 0
+            || row[0x18A] != 0
+        {
+            return None;
+        }
+        // Original manager+0x300 (member 992) and 0x1112400 use the
+        // indices below as the F985 subtype, with a separate DLC test for 15/16.
+        const MELEE: [u32; 16] = [
+            0x1909, 0x6E73, 0x5095, 0x1C17, 0x2D3F, 0x72B1, 0x5E1B, 0x027C, 0x0D2F, 0x17D6, 0x04E6,
+            0x5FFF, 0x5455, 0x2552, 0x1302, 0x33C9,
+        ];
+        const ARMOR: [u32; 5] = [0x0DF9, 0x2B2F, 0x07B7, 0x403B, 0x09A9];
+        let subtype = match row[0x182] {
+            1 => 1 + MELEE.iter().position(|&key| key == u32_at(row, 0x58))? as u8,
+            // Ranged manager+0x340/member 57 has three enabled type keys.
+            2 if matches!(u32_at(row, 0x5C), 0xE9EE | 0xC048 | 0xC745) => 17,
+            3 if u32_at(row, 0x60) == 0x2D32 => 23,
+            3 => 18 + ARMOR.iter().position(|&key| key == u32_at(row, 0x60))? as u8,
+            _ => return None,
+        };
+        Some((subtype, self.content_requirement(item_id)?))
+    }
+
+    /// Ordered inclusive item ticket for the level-561 secondary reward.
+    /// At this curve point every admitted R4 row is above both its ideal
+    /// and upper endpoint and has unit weight. The native first row owns 0.
+    pub fn reward_ticket_561(
+        &self,
+        item_id: u16,
+        subtype: u8,
+        player: PlayerState,
+        rarity: u8,
+        acquired: impl Fn(u16) -> bool,
+        licensed: impl Fn(RewardEdition) -> bool,
+    ) -> Option<(u32, u32, u32)> {
+        let pool = self.reward_pool_561(subtype, player, rarity, acquired, licensed)?;
+        let i = u32::try_from(pool.iter().position(|&(key, _)| key == item_id)?).ok()?;
+        let total = u32::try_from(pool.len()).ok()?;
+        Some((if i == 0 { 0 } else { i + 1 }, i + 1, total))
+    }
+
+    /// Physical 0x3D99 order. The whole queue must see the same character
+    /// discoveries and content permissions, including weapons other than the target.
+    pub fn reward_pool_561(
+        &self,
+        subtype: u8,
+        player: PlayerState,
+        rarity: u8,
+        acquired: impl Fn(u16) -> bool,
+        licensed: impl Fn(RewardEdition) -> bool,
+    ) -> Option<Vec<(u16, bool)>> {
+        let mut pool = Vec::new();
+        for row in self
+            .resource
+            .item
+            .rows
+            .chunks_exact(self.resource.item.row_size)
+        {
+            let key = u16_at(row, 0x152);
+            let Some((kind, edition)) =
+                self.enemy_pool_candidate(key, player, 561, acquired(key), rarity)
+            else {
+                continue;
+            };
+            if kind != subtype || !licensed(edition) {
+                continue;
+            }
+            let lane = usize::from(rarity.min(4)) * 4;
+            if i16::from_le_bytes([row[0x166 + lane], row[0x167 + lane]]) >= 561
+                || i32::from_le_bytes(row[0x9c + lane..0xa0 + lane].try_into().ok()?) > 561
+            {
+                return None;
+            }
+            pool.push((
+                key,
+                matches!(row[0x182], 1 | 2) && u32_at(row, 0xb0) & 2 != 0,
+            ));
+        }
+        (!pool.is_empty()).then_some(pool)
     }
 
     fn effect_row(&self, effect_id: u32) -> Option<&'a [u8]> {
@@ -526,6 +718,82 @@ impl<'a> EquipmentGenerator<'a> {
             u16_at(record, 0x0C),
             rarity,
         ))
+    }
+
+    /// Apply a paid 0x20C92B8 commit to the selected physical slot. Its group,
+    /// category and displayed value are normalized. The slot's star marker survives.
+    pub fn soul_core_commit(
+        &self,
+        request: SoulCoreReplacement<'_>,
+        choice: SoulCoreOffer,
+    ) -> Option<[u8; GENERATED_RECORD_BYTES]> {
+        if request.slot >= 7 {
+            return None;
+        }
+        let at = 0x34 + request.slot * 0x18;
+        self.soul_core_successors(request)
+            .into_iter()
+            .find(|record| {
+                u32_at(record, at + 4) == u32::from(choice.effect_id)
+                    && record[at + 12] == choice.roll
+            })
+    }
+
+    /// All outgoing paid-commit transitions from the actual ordered menu.
+    pub fn soul_core_successors(
+        &self,
+        request: SoulCoreReplacement<'_>,
+    ) -> Vec<[u8; GENERATED_RECORD_BYTES]> {
+        let Ok(before) = <&[u8; GENERATED_RECORD_BYTES]>::try_from(request.record) else {
+            return vec![];
+        };
+        let Some(offers) = self.soul_core_replacement_offers(request) else {
+            return vec![];
+        };
+        offers
+            .into_iter()
+            .filter_map(|choice| {
+                let mut after = *before;
+                self.normalize_replacement(
+                    &mut after,
+                    request.slot,
+                    choice.effect_id,
+                    choice.roll,
+                )?;
+                let count = u16_at(before, 12).wrapping_add(1);
+                after[12..14].copy_from_slice(&count.to_le_bytes());
+                Some(after)
+            })
+            .collect()
+    }
+
+    /// Writer 0x5515D4 normalizes the selected affix while preserving its role.
+    fn normalize_replacement(
+        &self,
+        after: &mut [u8; GENERATED_RECORD_BYTES],
+        slot: usize,
+        id: u16,
+        roll: u8,
+    ) -> Option<()> {
+        let row = self.effect_row(u32::from(id))?;
+        let group = self.group_of(row)?;
+        let item = self.item_row(u16_at(after, 0))?;
+        let secondary = item[0x182] == 3 && u32_at(item, 0x60) == SECONDARY_VALUE_KIND;
+        let value = crate::equipment::equipment_effect_value(
+            self.index,
+            u32::from(id),
+            roll,
+            equipment_value_level(u16_at(after, 6), after[0x30]),
+            secondary,
+        )
+        .ok()?;
+        let at = 0x34 + 0x18 * slot;
+        after[at..at + 2].copy_from_slice(&group.key.to_le_bytes());
+        after[at + 4..at + 8].copy_from_slice(&u32::from(id).to_le_bytes());
+        after[at + 8..at + 12].copy_from_slice(&value.to_le_bytes());
+        after[at + 12] = roll;
+        after[at + 13] = (after[at + 13] & 0xC0) | (group.category as u8 & 0x3F);
+        Some(())
     }
 
     fn build_soul_core_offer_pool(
@@ -1078,14 +1346,32 @@ impl PreparedItem<'_, '_> {
 
     /// The seven entries the game generates from `seed` (record `+0x22`).
     pub fn generate(&self, seed: u16) -> [GeneratedEntry; 7] {
+        self.roll_entries(seed, AffixPass::Fresh)
+    }
+
+    fn roll_entries(&self, seed: u16, pass: AffixPass) -> [GeneratedEntry; 7] {
         let mut rng = LcgStream::new(u32::from(seed) << 16 | 1);
-        let mut entries = [GeneratedEntry::EMPTY; 7];
+        let (mut entries, append) = match pass {
+            AffixPass::Fresh => ([GeneratedEntry::EMPTY; 7], false),
+            AffixPass::Append(entries) => (entries, true),
+        };
+        let occupied = entries
+            .iter()
+            .filter(|entry| entry.effect_id != EMPTY_ENTRY)
+            .count();
+        let fixed = entries
+            .iter()
+            .filter(|e| e.effect_id != EMPTY_ENTRY && e.marker & 0x40 != 0)
+            .count();
+        let already_marked = entries
+            .iter()
+            .any(|e| e.effect_id != EMPTY_ENTRY && e.marker & 0x80 != 0);
         let mut counts = Vec::new();
-        let mut next = 0usize;
-        let mut slot_count = self.slot_count as usize;
+        let mut next = occupied;
+        let mut slot_count = self.slot_count as usize + fixed;
         let mut affixes = AffixState::new(self.caps.map(|cap| Some(u16::from(cap))));
         let mut special = None;
-        if self.set_effect != 0 {
+        if self.set_effect != 0 && !append {
             entries[next] = GeneratedEntry {
                 effect_id: u32::from(self.set_effect),
                 roll: 0,
@@ -1095,15 +1381,17 @@ impl PreparedItem<'_, '_> {
             next += 1;
             slot_count += 1;
             special = self.special_group;
-        } else if self.rarity >= 4 && !self.soul_core {
+        } else if self.set_effect == 0 && self.rarity >= 4 && !self.soul_core {
             if let Some(grace) = self.choose_grace(&mut rng) {
-                entries[next] = GeneratedEntry {
-                    effect_id: grace,
-                    roll: 0,
-                    marker: 0,
-                    flags: 2,
-                };
-                next += 1;
+                if let Some(entry) = entries.get_mut(next) {
+                    *entry = GeneratedEntry {
+                        effect_id: grace,
+                        roll: 0,
+                        marker: entry.marker,
+                        flags: entry.flags | 2,
+                    };
+                    next += 1;
+                }
                 special = self
                     .generator
                     .effect_row(grace)
@@ -1113,7 +1401,7 @@ impl PreparedItem<'_, '_> {
         if let Some(group) = special {
             affixes.observe_group(0, Placement::SetOrGrace, group.affix());
         }
-        for (position, id, row) in &self.innates {
+        for (position, id, row) in self.innates.iter().filter(|_| !append) {
             if let (0, Some(hell_pool)) = (position, &self.hell_pool) {
                 // +0x558275: a hell-only effect with a drawn roll, not fixed.
                 let picks: Vec<&Candidate> = hell_pool
@@ -1156,7 +1444,7 @@ impl PreparedItem<'_, '_> {
             }
         }
         for _ in 0..self.marked {
-            if next >= 7 {
+            if next >= 7 || already_marked {
                 break;
             }
             entries[next].marker |= 0x80;
@@ -1258,10 +1546,9 @@ impl PreparedItem<'_, '_> {
             index += 1;
         }
         if wiped {
-            // The game means to drop the emptied entries, but its test
-            // (+0x558B80) keeps entries whose first word is nonzero, and that
-            // word is always zero here: one failed slot empties the item.
-            entries = [GeneratedEntry::EMPTY; 7];
+            // 0x558B80 compacts entries whose first word (normalized group) is
+            // nonzero. Only entries carried in from a previous pass have one.
+            entries[occupied..].fill(GeneratedEntry::EMPTY);
         }
         // +0x627ADC: mark one unfixed entry. The game marks entry `pick`
         // itself, not the pick-th eligible entry.
@@ -1306,6 +1593,49 @@ impl PreparedItem<'_, '_> {
             }
         }
         entries
+    }
+
+    /// Run the append-mode lottery (0x557F34, R9B=1) on an existing accessory,
+    /// then rebuild its physical slots at the level chosen by the deposit.
+    /// The caller must witness the menu, return header and original precursor.
+    pub fn stone_append(
+        &self,
+        before: &[u8; GENERATED_RECORD_BYTES],
+        level: u16,
+        plus: u16,
+    ) -> Option<[u8; GENERATED_RECORD_BYTES]> {
+        if self.item[0x182] != 3
+            || u32_at(self.item, 0x60) != SECONDARY_VALUE_KIND
+            || self.item_id != u16_at(before, 0)
+            || u16_at(before, 0x20) != 1
+            || self.rarity < 4
+            || (self.rarity <= before[0x30] && before[0x30] != 5)
+        {
+            return None;
+        }
+        let mut entries = [GeneratedEntry::EMPTY; 7];
+        let mut empty = false;
+        for (index, entry) in entries.iter_mut().enumerate() {
+            let at = 0x34 + 0x18 * index;
+            if u16_at(before, at) == 0 {
+                empty = true;
+                if u32_at(before, at + 4) != EMPTY_ENTRY {
+                    return None;
+                }
+            } else if empty {
+                return None;
+            }
+            // Even an empty old slot can carry the native 0x627ADC mark.
+            *entry = GeneratedEntry {
+                effect_id: u32_at(before, at + 4),
+                roll: before[at + 12],
+                marker: before[at + 13],
+                flags: before[at + 14],
+            };
+        }
+        let seed = u16_at(before, 0x22);
+        let result = self.roll_entries(seed, AffixPass::Append(entries));
+        self.build_record(&result, seed, level, plus).ok()
     }
 
     /// +0x5515FC without a serial: the in-memory record of a generated item.
@@ -1396,6 +1726,37 @@ impl PreparedItem<'_, '_> {
             record[at..at + 0x18].copy_from_slice(raw);
         }
         Ok(record)
+    }
+
+    /// The class-three shrine level-only transaction (0x1D8575C -> 0x20C8630).
+    /// Owning the source already supplies its group level. The selector adds
+    /// ten and caps at 170. A higher saved group or player stat can extend
+    /// other cases; this witness uses no such assumption.
+    pub fn shrine_level_after(
+        &self,
+        entries: &[GeneratedEntry; 7],
+        original: &[u8; GENERATED_RECORD_BYTES],
+        wanted: u16,
+    ) -> Option<[u8; GENERATED_RECORD_BYTES]> {
+        let old = u16_at(original, 6);
+        if !self.soul_core
+            || self.state.type_class != 3
+            || wanted <= old
+            || wanted > old.saturating_add(10).min(170)
+            || u32_at(original, 0x18) & 0x20_0000 != 0
+        {
+            return None;
+        }
+        let mut after = self
+            .build_record(
+                entries,
+                u16_at(original, 0x22),
+                wanted,
+                u16_at(original, 10),
+            )
+            .ok()?;
+        after[8..10].copy_from_slice(&original[8..10]);
+        Some(after)
     }
 
     /// The record `convert_to_hell` leaves: [`Self::build_record`], then the

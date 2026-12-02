@@ -175,6 +175,8 @@ const FINDING_LABEL: Record<string, string> = {
   unknown_item: "物品不在当前版本的物品表中",
   unsupported_rarity: "稀有度超出自然范围",
   unverified_route: "这件装备的获得或加工方式需要进一步验证",
+  unverified_acquisition: "游戏能重现这组词条，原件的取得条件还未证实。",
+  reward_requires_dlc: "词条与原生掉落一致。这条途径需要对应 DLC，存档中没有当时的授权记录。",
   effect_count: "词条数量与该稀有度不符",
   unknown_effect: "词条 ID 不存在",
   missing_innate: "缺少该物品自带的固有词条",
@@ -1493,6 +1495,8 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       lines.push(itemText(change.item_id) + " " + CONTAINER_LABEL[change.container] + "数量：" + change.before + " → " + change.after);
     for (const change of equipment) {
       const prefix = itemText(change.before.item_id);
+      const verdict = verdictOf(change.after);
+      if (verdict) lines.push(prefix + (VERDICT_SUMMARY[verdict] ?? VERDICT_SUMMARY.unverified));
       if ((change.before.hell ?? false) !== (change.after.hell ?? false))
         lines.push(prefix + " 地狱武器：" + (change.before.hell ? "是" : "否") + " → " + (change.after.hell ? "是" : "否"));
       if ((change.before.hell_skill ?? 0) !== (change.after.hell_skill ?? 0))
@@ -1531,8 +1535,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   function verdictCell(entry: CharacterEquipment, showDraft = false) {
     if (showDraft && dirty && (rules?.category_limits || rules?.affix_context)) {
       if (!draftNotes.length) return null;
-      const verdict = (draftNeedsSkillState && !draftStaticNotes.length) || verdictOf(entry) === "unverified"
-        ? "unverified" : "unnatural";
+      const verdict = draftStaticNotes.length ? "unnatural" : "unverified";
       return <span className={"character-verdict " + verdict} title={draftNotes.join("\n")}>{VERDICT_LABEL[verdict]}</span>;
     }
     const audit = entry.audit;

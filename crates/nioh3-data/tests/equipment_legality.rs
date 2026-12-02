@@ -482,7 +482,7 @@ fn live_soul_core_offers_replay_in_original_draw_order() {
         "000000" => EffectEnvironment::Standard,
         _ => EffectEnvironment::Alternate,
     };
-    let actual = generator.soul_core_replacement_offers(SoulCoreReplacement {
+    let request = || SoulCoreReplacement {
         record: &before,
         slot,
         player: PlayerState {
@@ -491,9 +491,200 @@ fn live_soul_core_offers_replay_in_original_draw_order() {
         },
         environment,
         unlocked_groups: &unlocked_groups,
-    });
+    };
+    let actual = generator.soul_core_replacement_offers(request()).unwrap();
     assert_eq!(expected.len(), 5);
-    assert_eq!(actual, Some(expected));
+    assert_eq!(actual, expected);
+    let oracle: serde_json::Value =
+        serde_json::from_str(include_str!("fixtures/equipment_post_writers_v202.json")).unwrap();
+    for (choice, row) in actual.into_iter().zip(oracle["soul"].as_array().unwrap()) {
+        assert_eq!(
+            generator
+                .soul_core_commit(request(), choice)
+                .unwrap()
+                .as_slice(),
+            unhex(row["record"].as_str().unwrap()),
+            "native commit {choice:?}"
+        );
+        let wrong = SoulCoreOffer {
+            roll: choice.roll.wrapping_add(1),
+            ..choice
+        };
+        assert!(generator.soul_core_commit(request(), wrong).is_none());
+    }
+}
+
+#[test]
+fn stone_appends_match_the_original_deposit_descriptors() {
+    use nioh3_domain::equipment_generation::{
+        EquipmentGenerator, PlayerState, GENERATED_RECORD_BYTES,
+    };
+    let resources = resource();
+    let index = EffectTableIndex::from_resource(&resources).unwrap();
+    let generator = EquipmentGenerator::new(&resources, &index);
+    let corpus: serde_json::Value =
+        serde_json::from_str(include_str!("fixtures/equipment_penance_v202.json")).unwrap();
+    for case in corpus["cases"].as_array().unwrap() {
+        let before: [u8; GENERATED_RECORD_BYTES] =
+            unhex(case["before"].as_str().unwrap()).try_into().unwrap();
+        let expected = unhex(case["after"].as_str().unwrap());
+        let word = |raw: &[u8], at: usize| u16::from_le_bytes([raw[at], raw[at + 1]]);
+        let player = PlayerState {
+            type_class: 3,
+            progress: [6510, 7710, 0, 7710],
+        };
+        let deposit = nioh3_domain::equipment_generation::PenanceDeposit {
+            cycle: case["class"].as_u64().unwrap() as u8,
+            stage: case["stage"].as_u64().unwrap() as u8,
+            ambient_seed: case["ambient"].as_u64().unwrap() as u32,
+        };
+        assert_eq!(
+            deposit.return_header(&before, 3),
+            Some((expected[48], word(&expected, 8), word(&expected, 10)))
+        );
+        let after = deposit
+            .append_return(&generator, player, 3, &before)
+            .unwrap();
+        assert!(deposit
+            .append_return(&generator, player, 2, &before)
+            .is_none());
+        assert_eq!(
+            &after[0x34..0xDC],
+            &expected[0x34..0xDC],
+            "{}",
+            case["item"]
+        );
+        assert_eq!(&after[6..12], &expected[6..12]);
+        assert_eq!(&after[32..36], &expected[32..36]);
+    }
+    for chain in corpus["repeat_chains"].as_array().unwrap() {
+        let mut before: [u8; GENERATED_RECORD_BYTES] =
+            unhex(chain["before"].as_str().unwrap()).try_into().unwrap();
+        let player = PlayerState {
+            type_class: 4,
+            progress: [0; 4],
+        };
+        let steps = chain["stored"].as_array().unwrap();
+        assert_eq!(steps.len(), 9);
+        for (i, row) in steps.iter().enumerate() {
+            let deposit = nioh3_domain::equipment_generation::PenanceDeposit {
+                cycle: 4,
+                stage: 0,
+                ambient_seed: chain["ambient"][i].as_u64().unwrap() as u32,
+            };
+            let actual = deposit
+                .append_return(&generator, player, 4, &before)
+                .unwrap();
+            let expected = unhex(row.as_str().unwrap());
+            assert_eq!(
+                &actual[0x34..0xdc],
+                &expected[0x34..0xdc],
+                "{} return {}",
+                chain["origin"],
+                i + 1
+            );
+            assert_eq!(&actual[6..12], &expected[6..12]);
+            before = expected.try_into().unwrap();
+        }
+    }
+    let shrine = &corpus["shrine_level"];
+    let old = unhex(shrine["before"].as_str().unwrap());
+    let expected = unhex(shrine["after"].as_str().unwrap());
+    let word = |raw: &[u8], at: usize| u16::from_le_bytes([raw[at], raw[at + 1]]);
+    let source = generator
+        .prepare(
+            word(&old, 0),
+            old[48],
+            PlayerState {
+                type_class: 3,
+                progress: [6510, 7710, 0, 7710],
+            },
+        )
+        .unwrap();
+    let entries = source.generate(word(&old, 34));
+    let initial = source
+        .build_record(&entries, word(&old, 34), word(&old, 8), word(&old, 10))
+        .unwrap();
+    let raised = source.shrine_level_after(&entries, &initial, 170).unwrap();
+    assert_eq!(&raised[6..12], &expected[6..12]);
+    assert!(source.shrine_level_after(&entries, &initial, 171).is_none());
+}
+
+#[test]
+fn blacksmith_commits_replay_the_original_menus_and_writers() {
+    use nioh3_domain::equipment_generation::{
+        EquipmentGenerator, PlayerState, GENERATED_RECORD_BYTES,
+    };
+    let corpus: serde_json::Value =
+        serde_json::from_str(include_str!("fixtures/equipment_post_writers_v202.json")).unwrap();
+    let resources = resource();
+    let table = EffectTableIndex::from_resource(&resources).unwrap();
+    let generator = EquipmentGenerator::new(&resources, &table);
+    let player = PlayerState {
+        type_class: 3,
+        progress: [6510, 7710, 0, 7710],
+    };
+    let decode = |v: &serde_json::Value| -> [u8; GENERATED_RECORD_BYTES] {
+        unhex(v.as_str().unwrap()).try_into().unwrap()
+    };
+    for route in ["smith", "smith_grace"] {
+        let row = &corpus[route];
+        let before = decode(&row["before"]);
+        let expected = decode(&row["after"]);
+        let slot = row["slot"].as_u64().unwrap() as usize;
+        let offered = unhex(row["offer"].as_str().unwrap());
+        let wanted = u16::from_le_bytes([offered[4], offered[5]]);
+        let actual = generator
+            .blacksmith_commit(&before, slot, wanted, player, Some(3), &[])
+            .unwrap();
+        assert_eq!(actual, expected, "{route}");
+        let mut locked = before;
+        locked[0x34 + 24 * slot + 13] |= 0x40;
+        assert!(generator
+            .blacksmith_commit(&locked, slot, wanted, player, Some(3), &[])
+            .is_none());
+        if route == "smith" {
+            let expected_ids: std::collections::BTreeMap<_, _> = corpus["ordinary_offers"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| {
+                    let raw = unhex(v.as_str().unwrap());
+                    (u16::from_le_bytes([raw[4], raw[5]]), raw[12])
+                })
+                .collect();
+            let actual_ids: std::collections::BTreeMap<_, _> = resources
+                .effect
+                .rows
+                .chunks(resources.effect.row_size)
+                .map(|r| u16::from_le_bytes([r[0], r[1]]))
+                .filter_map(|id| {
+                    generator
+                        .blacksmith_option(&before, slot, id, player, None)
+                        .map(|c| (id, c.roll))
+                })
+                .collect();
+            assert_eq!(actual_ids, expected_ids);
+        } else {
+            for run in corpus["grace_runs"].as_array().unwrap() {
+                let mut ongoing = before;
+                ongoing[12..14]
+                    .copy_from_slice(&(run["counter"].as_u64().unwrap() as u16).to_le_bytes());
+                let choice = u16::from_str_radix(
+                    run["offers"][0].as_str().unwrap().trim_start_matches("0x"),
+                    16,
+                )
+                .unwrap();
+                let access = run["progress"].as_u64().unwrap() as u8;
+                assert!(
+                    generator
+                        .blacksmith_option(&ongoing, slot, choice, player, Some(access))
+                        .is_some(),
+                    "{run}"
+                );
+            }
+        }
+    }
 }
 
 #[test]

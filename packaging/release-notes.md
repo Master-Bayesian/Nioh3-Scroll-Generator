@@ -6,8 +6,7 @@ Download Nioh3Studio-0.8.14-win-x64.exe and run it directly, or update from the 
 - Search uses the selected save's difficulty and progress. After saving at a shrine, click Reload on the live equipment page before searching again. Live addition can proceed after you confirm a game-generated preview that contains every selected effect.
 - A recovered operation with unreadable effect requirements remains available for status checks and cancellation. Prepare a fresh operation to continue.
 
-- Fixed a legality check that allowed Effect Duration and Elemental Damage on the same accessory. The editor names the conflicting effects and prevents the combination from being saved as legal.
-- Equipment validity checks now replay supported PC v2.02 generation routes. A compatible item whose generation route remains unknown is shown as Unverified.
+- Fixed a legality check that allowed Effect Duration and Elemental Damage on the same accessory. The editor names the conflicting effects and prevents the combination from being saved as legal. The inventory checks each effect's slot, coexistence rules, and value for the saved roll. It shows Unverified when a special rule or required character state still needs evidence.
 
 ## Supported scope
 

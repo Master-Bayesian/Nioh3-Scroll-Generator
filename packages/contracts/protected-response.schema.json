@@ -350,7 +350,15 @@
                 },
                 "replayed": {
                   "type": "boolean",
-                  "description": "Natural because the game's generator reproduces the record from its own seed."
+                  "description": "A supported native source and any recorded transformation reproduce all seven affixes."
+                },
+                "affixes_replayed": {
+                  "type": "boolean",
+                  "description": "The seven native affix slots match, with the initial acquisition still unverified."
+                },
+                "native_operation": {
+                  "enum": ["soul_core_commit", "blacksmith_commit", "penance_return"],
+                  "description": "Post-generation writer in the replay witness."
                 },
                 "findings": {
                   "type": "array",

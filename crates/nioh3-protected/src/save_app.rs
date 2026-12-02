@@ -463,6 +463,7 @@ impl SaveApplication {
             currencies.insert(currency.label().to_string(), value);
         }
         let progress = nioh3_save::character::generation_progress(plain);
+        let unlocks = nioh3_save::character::EquipmentDropHistory::from_plain(plain);
         let mut equipment = Vec::new();
         for slot_index in 0..EQUIPMENT_SLOT_COUNT {
             let record = equipment_record(plain, slot_index).map_err(HostError::from_save)?;
@@ -472,10 +473,11 @@ impl SaveApplication {
             let fields = equipment_fields(record).map_err(HostError::from_save)?;
             let class = crate::item_kinds::type_class(&self.data_root, fields.item_id);
             let mut row = equipment_json(slot_index, &fields, class);
-            row["audit"] = crate::equipment_rules::audit_json_replayed(
+            row["audit"] = crate::equipment_rules::audit_with_drop_history(
                 &self.data_root,
                 record,
                 progress.as_ref(),
+                Some(&unlocks),
             );
             row["hell"] = json!(record.get(0x1A).is_some_and(|flags| flags & 0x10 != 0));
             equipment.push(row);
@@ -530,6 +532,12 @@ impl SaveApplication {
                 });
             }
         }
+        let audit_context = std::cell::LazyCell::new(|| {
+            (
+                nioh3_save::character::generation_progress(plain),
+                nioh3_save::character::EquipmentDropHistory::from_plain(plain),
+            )
+        });
         let mut equipment_changes = Vec::new();
         for requested in params
             .get("equipment")
@@ -563,10 +571,18 @@ impl SaveApplication {
             }
             let before = equipment_fields(&original).map_err(HostError::from_save)?;
             let after = equipment_fields(&replacement).map_err(HostError::from_save)?;
+            let (progress, history) = &*audit_context;
+            let mut reviewed = equipment_json(slot_index, &after, None);
+            reviewed["audit"] = crate::equipment_rules::audit_with_drop_history(
+                &self.data_root,
+                &replacement,
+                progress.as_ref(),
+                Some(history),
+            );
             equipment_changes.push(json!({
                 "slot_index": slot_index,
                 "before": equipment_json(slot_index, &before, None),
-                "after": equipment_json(slot_index, &after, None),
+                "after": reviewed,
             }));
             edits.push(CharacterEdit::Equipment {
                 slot_index,
@@ -690,7 +706,7 @@ impl SaveApplication {
             }
             // Seeded adds use the character's own difficulty and progress,
             // read from this save, whatever the request carried.
-            let progress = nioh3_save::character::generation_progress(plain);
+            let (progress, unlocks) = &*audit_context;
             for requested in &requested_adds {
                 let seeded = requested.get("seed").is_some();
                 let new = if seeded {
@@ -729,14 +745,25 @@ impl SaveApplication {
                 }
                 .map_err(HostError::from_save)?;
                 let after = equipment_fields(&record).map_err(HostError::from_save)?;
-                added.push(json!({
-                    "slot_index": slot_index,
-                    "after": equipment_json(slot_index, &after, None),
-                    "audit": crate::equipment_rules::audit_json_replayed(
+                let audit = if seeded {
+                    crate::equipment_rules::audit_with_seed_replay(
                         &self.data_root,
                         &record,
                         progress.as_ref(),
-                    ),
+                        Some(unlocks),
+                    )
+                } else {
+                    crate::equipment_rules::audit_with_drop_history(
+                        &self.data_root,
+                        &record,
+                        progress.as_ref(),
+                        Some(unlocks),
+                    )
+                };
+                added.push(json!({
+                    "slot_index": slot_index,
+                    "after": equipment_json(slot_index, &after, None),
+                    "audit": audit,
                     "seeded": seeded,
                 }));
                 edits.push(CharacterEdit::AddEquipment {

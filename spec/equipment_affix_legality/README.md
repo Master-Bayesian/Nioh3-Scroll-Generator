@@ -44,7 +44,8 @@ existing save protocol.
 | `EnvironmentMatchesCandidate` | `EffectEnvironment::allows` chooses a single runtime lane. The audit intersects `PossibleEnvironments` across generated random and hell slots. |
 | `ReplaceSoulAffix`, `ReplacementPreservesSlotMarker`, `ReplacementChangesGroup`, `ReplacementGroupIsUnlocked` | `soul_core_replacement_pool` removes the target before charging category budgets, excludes its old group, and checks each group's unlock. `StarPolicy` uses the persisted marker on soul-core random slots. The original guard, writer and normalizer exercise the corresponding boundaries. |
 | `StartSoulOffers`, `DrawSoulOffer`, `FinishSoulOffers`, `SoulOfferGroupsAreUnique`, `SoulOffersRespectLimit` | `EquipmentGenerator::soul_core_replacement_offers` replays the original seed plus counter, removes the selected group after each draw, and stops at five offers or pool exhaustion. The model explores arbitrary draw order and empty, short, and longer pools. The resource-backed oracle compares effect IDs and rolls against the original instructions. The live fixture checks the five ordered pairs recorded in the game menu. |
-| `ReplayAffixes`, `NaturalRequiresReplay`, `SourceBonusRequiresDrop`, `DifficultyPromotionRequiresDrop` | `audit_json_replayed` requires a positive result from `native_affix_route` for a natural verdict. Drop and conversion can use either or both low promotion bits. The version-bound difficulty table is used only on those routes. The deliberate fault applies the multiplier to an award. The stored-seed mutation keeps the layout constant and the inventory returns pending. |
+| `ReviewStaticAffixes`, `StaticApprovalRequiresMatchingValue` | The inventory review accepts supported slot and coexistence constraints without requiring the acquisition seed. The saved value must be the normalized value for its saved roll. The model tests two valid roll/value pairs, a swapped pair, and a value inside the numerical range that neither roll can produce. |
+| `ReplayAffixes`, `NaturalRequiresValidReview`, `SourceBonusRequiresDrop`, `DifficultyPromotionRequiresDrop` | Explicit generation replay checks the exact candidate and its context. Drop and conversion can use either or both low promotion bits. Faults try to approve a failed replay and apply the difficulty multiplier to an award. |
 | `RefreshSoulOffers`, `SoulCounterTracksActions`, `RefreshKeepsAffix` | Native menu commands `0x20C926C` and `0x20C92B8` were run on the captured before-record under controlled currency and storage inputs. Refresh changes only the counter. Commit changes the target and advances the same counter. The deliberate fault writes an affix during refresh. |
 | `ResolveDropGrace`, `GracePreferenceConsumesOneDraw` | `prepare_drop_with_grace_preference` and `choose_grace` keep the extra draw when the preferred row is eligible and the roll misses. The raw native preference gate and ten retained drops cover the eligible branches, while the deliberate model fault omits the draw on a miss. |
 | `ScrollPreferenceRequiresEligibleDraw`, `UnboundOverrideIsPending` | Ordinary enemy replay checks the hash-verified same-class scroll rule table, the prepared grace-row weight and the complete draw result. The applied stat is version-bound, with the original additional draw on a miss. A forced threshold without a proven caller remains pending. Faults try accepting the scroll route without that draw and accepting the unbound override. |
@@ -74,33 +75,27 @@ preview. `live_soul_core_offers_replay_in_original_draw_order` in the
 `equipment_legality` test target replays that capture from
 `crates/nioh3-data/tests/fixtures/soul_core_offers_v202.json`.
 
-The inventory starts with the static slot audit and then attempts a
-positive replay before returning a natural verdict. It compares seven
-physical slots, including group, effect, value, roll, category and the low
-three generation flags. Record flags for known alternate writers prevent
-a default-route replay claim. A mismatched group marker is a conflict
-because the native writers normalize it. A compatible layout without a
-positive replay returns unverified. Draft validation still checks static
-slot admission and preserves the explicit modded edit path.
+The inventory compares every bit owned by the original initializer in all
+seven physical slots, and checks the full stored seed. Uninitialized
+padding is masked. Ordinary and mode-3 sources, reachable scroll rule
+combinations, equipped item discovery and character content grants enter
+the same replay. The two secondary enemy reward thresholds require the
+correct kind of independently spawned enemy and a positive-weight
+candidate in its original item pool. The region check on a hell conversion
+and the separate reward eligibility guards are both explicit.
 
-The production replay binds the zero-context lottery and the observed
-source-bonus and difficulty-multiplier branches for normal generation and
-mode-3 hell conversion. Requests for a multiplier use the version-bound
-difficulty table. Relative source provenance, nonzero area,
-preference inputs and historical context are unavailable on some records.
-Nine retained drops have exact reachable witnesses through the scroll rule
-table and the ordinary promotion flags. The remaining forced-threshold
-control stays pending until its original source path is established.
-
-REA identifies post-generation writes that can change the original
-affix result. A level-only update normalizes values. Raising rarity can
-regenerate the full list, and an append call can preserve occupied slots.
-Grace replacement, blacksmith replacement, and soul-core replacement have
-different writer boundaries. A missed replay cannot determine the missing
-history. Refreshing soul offers advances the counter without changing a
-slot. Committing an offer advances the same counter and preserves the
-slot marker. The finite model bounds refresh to one cycle; native
-instruction evidence also verifies a 16-bit counter wrap.
+`PostRequiresVerifiedTransition` binds a reproduced predecessor, writable
+slot, actual offer and writer counter. The regular smith list picks a
+group winner without using the initial rarity weight. Grace tempering
+uses a separate scoped draw and the saved grace-access tier. Tempering
+keeps the counter. A paid soul refresh keeps the slots and advances the
+counter. Committing changes one offered slot and advances the counter.
+Stored soul histories can be replayed over multiple commits. A search
+miss keeps a compatible final item pending. The encrypted endpoint is
+covered for the acquired/unacquired and content-granted/ungranted states,
+as well as original ordinary, grace and soul-core writer outputs.
+The retained historical soul fixture also has two distinct operation
+sequences that produce the same final 240 bytes.
 
 ## Verification
 
@@ -110,11 +105,22 @@ Run the model and its declared faults with the repository runner.
 pwsh -NoProfile -File tools/check_models.ps1 -Model EquipmentAffixLegality -Java 'D:/Nioh3_v080_deliverables/tools/java/jdk-21.0.13+9-jre/bin/java.exe' -Evidence 'D:/Nioh3_v080_deliverables/deliverables/equipment-route-live-pc202-20261129/drop-call-graph/audit-model-repeat'
 ```
 
-The normal run reached 116,623 distinct states at depth 20. Each of eighteen
+The saved campaign and both regular/forced reward streams share
+`PickOrdinaryScroll`, `MergeToChallenge` and `AdmitMissionEnemy`.
+`SavedRankControlsReinforcement` binds the two progress rolls to
+the character high-water rank and the original +3 branch.
+`StartCampaignCore` and `IssueCampaignCore` require the preceding
+slots and the final collection-group grade. The provisional rarity
+still determines the core's generated level. `CoreMenusRequireCumulativeFunds`
+charges each refresh and commit against what remains in the wallet.
+The Rust replay and the original traces use the actual monetary values.
+
+The current normal run reached 879,926 distinct states at depth 20. Each of 53
 controls produced its named invariant violation. The capacity counterexample placed a
 set, a hell effect, and an innate effect, then accepted a draw in an already
 spent category. The canonical configuration and the traces are in the
-retained model receipts.
+retained model receipts. `ConstructorOnlyIsPending` rejects a natural
+verdict when the item builder matches and the initial acquisition is unknown.
 
 The Rust matrix reads 165,240 native capacity cells across 1,620 item IDs
 and six rarities, checks 54 foreign-pool placements, and requires the

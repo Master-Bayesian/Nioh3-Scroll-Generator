@@ -3424,6 +3424,14 @@
       "This item's acquisition or reforging route needs verification",
       "この装備の入手または加工経路は追加確認が必要です"
     ],
+    "游戏能重现这组词条，原件的取得条件还未证实。": [
+      "The game reproduces these effects. The original item's acquisition conditions are still unverified.",
+      "特殊効果を再現できました。元の装備の入手条件は未確認です。"
+    ],
+    "词条与原生掉落一致。这条途径需要对应 DLC，存档中没有当时的授权记录。": [
+      "The effects match a native drop that requires DLC. The save does not record the entitlement at the time of acquisition.",
+      "特殊効果はゲーム内のドロップ結果と一致します。この経路には対応するDLCが必要ですが、入手時の利用権はセーブデータに記録されません。"
+    ],
     "需要角色的技能状态才能确认这些词条": [
       "The character's skill state is required to verify these effects",
       "これらの特殊効果を確認するにはキャラクターのスキル状態が必要です"

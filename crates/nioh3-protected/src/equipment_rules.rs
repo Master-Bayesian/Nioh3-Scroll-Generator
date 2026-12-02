@@ -64,6 +64,8 @@ fn finding_json(finding: &Finding) -> Value {
         Finding::UnknownItem => json!({ "code": "unknown_item" }),
         Finding::UnsupportedRarity => json!({ "code": "unsupported_rarity" }),
         Finding::UnverifiedRoute => json!({ "code": "unverified_route" }),
+        Finding::UnverifiedAcquisition => json!({"code":"unverified_acquisition"}),
+        Finding::RewardRequiresContent => json!({ "code": "reward_requires_dlc" }),
         Finding::EffectCount { expected, actual } => {
             json!({ "code": "effect_count", "expected": expected, "actual": actual })
         }
@@ -106,12 +108,9 @@ fn finding_json(finding: &Finding) -> Value {
         }
     }
 }
-/// Static layout diagnostics, or `null` when the tables are missing.
+/// Check the installed affix constraints without requiring an acquisition witness.
 pub fn audit_json(data_root: &Path, record: &[u8]) -> Value {
-    let Some(rules) = rules(data_root) else {
-        return Value::Null;
-    };
-    record_audit_json(&rules.audit(record))
+    audit_with_drop_history(data_root, record, None, None)
 }
 
 fn record_audit_json(audit: &RecordAudit) -> Value {
@@ -130,26 +129,148 @@ pub fn audit_json_replayed(
     record: &[u8],
     progress: Option<&nioh3_save::character::GenerationProgress>,
 ) -> Value {
+    audit_with_seed_replay(data_root, record, progress, None)
+}
+
+/// Use the original birth and mutation rules for exceptional layouts. Ordinary
+/// records can pass the installed constraints without a saved acquisition witness.
+pub fn audit_with_drop_history(
+    data_root: &Path,
+    record: &[u8],
+    progress: Option<&nioh3_save::character::GenerationProgress>,
+    unlocks: Option<&nioh3_save::character::EquipmentDropHistory>,
+) -> Value {
+    audit_with_policy(
+        data_root,
+        record,
+        progress,
+        unlocks,
+        AuditPolicy::Constraints,
+    )
+}
+
+/// An explicitly generated candidate still requires its full native replay evidence.
+pub fn audit_with_seed_replay(
+    data_root: &Path,
+    record: &[u8],
+    progress: Option<&nioh3_save::character::GenerationProgress>,
+    unlocks: Option<&nioh3_save::character::EquipmentDropHistory>,
+) -> Value {
+    audit_with_policy(
+        data_root,
+        record,
+        progress,
+        unlocks,
+        AuditPolicy::SeedReplay,
+    )
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AuditPolicy {
+    Constraints,
+    SeedReplay,
+}
+
+fn audit_with_policy(
+    data_root: &Path,
+    record: &[u8],
+    progress: Option<&nioh3_save::character::GenerationProgress>,
+    unlocks: Option<&nioh3_save::character::EquipmentDropHistory>,
+    policy: AuditPolicy,
+) -> Value {
     let Some(rules) = rules(data_root) else {
         return Value::Null;
     };
     let mut audit = rules.audit(record);
-    // Every known writer normalizes the occupied entry markers.
     if audit
         .findings
         .iter()
-        .any(|finding| matches!(finding, Finding::ReplacedEffect { .. }))
+        .any(|finding| rules.is_invariant_violation(record, finding))
     {
         return record_audit_json(&audit);
     }
-    if crate::equipment_seeds::replays_from_seed(data_root, record, progress) {
-        return json!({
-            "natural": true,
-            "verdict": "natural",
-            "findings": [],
-            "unverified": [],
-            "replayed": true,
+    if policy == AuditPolicy::Constraints && audit.natural() {
+        match crate::equipment_seeds::equipment_content_available(data_root, record, unlocks) {
+            Some(true) => {}
+            Some(false) => audit.unverified.push(Finding::RewardRequiresContent),
+            None => audit.unverified.push(Finding::UnverifiedRoute),
+        }
+        return record_audit_json(&audit);
+    }
+    use crate::equipment_seeds::{affix_reachability, AffixReachability};
+    let writer = match affix_reachability(data_root, record, progress, unlocks) {
+        AffixReachability::Verified(writer) => Some(writer.operation()),
+        AffixReachability::AcquisitionPending(writer) => {
+            let mut result = record_audit_json(&RecordAudit {
+                findings: vec![],
+                unverified: vec![Finding::UnverifiedAcquisition],
+                roles: audit.roles,
+            });
+            result["affixes_replayed"] = json!(true);
+            if let Some(name) = writer.operation() {
+                result["native_operation"] = json!(name);
+            }
+            return result;
+        }
+        AffixReachability::RequiresContent => {
+            let mut result = record_audit_json(&RecordAudit {
+                findings: vec![],
+                unverified: vec![Finding::RewardRequiresContent],
+                roles: audit.roles,
+            });
+            result["affixes_replayed"] = json!(true);
+            return result;
+        }
+        AffixReachability::Unverified => None,
+    };
+    if let Some(operation) = writer {
+        let mut result = json!({"natural":true, "verdict":"natural", "findings":[],
+            "unverified":[], "replayed":true});
+        if let Some(name) = operation {
+            result["native_operation"] = json!(name);
+        }
+        return result;
+    }
+    let deposit_item = record
+        .first_chunk::<2>()
+        .and_then(|id| rules.item(u16::from_le_bytes(*id)))
+        .filter(|item| item.accessory() && matches!(record.get(0x30), Some(4 | 5)));
+    // A smith option may have zero initial rarity weight. Without a replay
+    // the drop-only diagnostic cannot establish a hard inventory conflict.
+    for finding in std::mem::take(&mut audit.findings) {
+        let depends_on_old_rarity = deposit_item.is_some_and(|item| {
+            if let Finding::NotInPool { slot } = finding {
+                let at = 0x38 + slot * 24;
+                let effect = record
+                    .get(at..at + 4)
+                    .and_then(|raw| u16::try_from(u32::from_le_bytes(raw.try_into().ok()?)).ok());
+                effect.is_some_and(|id| {
+                    (0..record[0x30]).any(|rarity| {
+                        rules
+                            .random_pool(item, rarity)
+                            .iter()
+                            .any(|row| row.effect_id == id)
+                    })
+                })
+            } else {
+                matches!(
+                    finding,
+                    Finding::GroupConflict { .. }
+                        | Finding::RollOutOfRange { .. }
+                        | Finding::MultipleStars
+                        | Finding::EffectCount { .. }
+                        | Finding::UnexpectedFixed { .. }
+                )
+            }
         });
+        if depends_on_old_rarity
+            || matches!(finding, Finding::NotInPool { slot }
+            if crate::equipment_seeds::may_be_blacksmith_result(data_root, record, slot))
+        {
+            audit.unverified.push(finding);
+        } else {
+            audit.findings.push(finding);
+        }
     }
     if audit.findings.is_empty() && !audit.unverified.contains(&Finding::UnverifiedRoute) {
         audit.unverified.push(Finding::UnverifiedRoute);

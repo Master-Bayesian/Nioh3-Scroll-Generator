@@ -45,6 +45,7 @@ pub const RANDOM_EFFECT_COUNT: [usize; 6] = [1, 2, 2, 3, 3, 4];
 pub const RESTRICTED_WEIGHT_SLOT: usize = 0x29;
 /// Lowest rarity whose items without a set carry a grace (恩宠) in the last slot.
 pub const GRACE_MIN_RARITY: u8 = 4;
+const ACCESSORY_ELEMENTAL_CATEGORY: u16 = 31;
 /// Draws per roll lottery operand (RVA 0x110A275: two `draw_int(46)` draws).
 const ROLL_DRAW_SPAN: u32 = 46;
 const MAX_ROLL_LOTTERY: usize = 101;
@@ -99,6 +100,11 @@ impl EquipmentItem {
 
     fn has_secondary_value(&self) -> bool {
         self.category_column == crate::effect::ACCESSORY_CATEGORY_COLUMN
+    }
+
+    /// The public Stone of Penance picker checks both mode and equipment subtype.
+    pub fn accessory(&self) -> bool {
+        self.hell_class == 3 && self.has_secondary_value()
     }
 
     /// The native item mode selects the soul-core slot layout and lottery.
@@ -184,6 +190,8 @@ pub enum Finding {
     UnknownItem,
     UnsupportedRarity,
     UnverifiedRoute,
+    RewardRequiresContent,
+    UnverifiedAcquisition,
     EffectCount {
         expected: usize,
         actual: usize,
@@ -743,6 +751,58 @@ impl<'a> EquipmentRules<'a> {
 
     /// Audit one 0xF0 record against natural drop generation.
     ///
+    /// Necessary constraints that remain valid after supported equipment writes.
+    pub fn is_invariant_violation(&self, record: &[u8], finding: &Finding) -> bool {
+        match finding {
+            Finding::ReplacedEffect { .. } => true,
+            // An accessory with a native locked ordinary effect in category 31
+            // cannot acquire a further ordinary effect in that category. Both
+            // smith pickers and Stone append preserve the charge. Ordinary
+            // authored rows only exceed the budget via template-fixed roles.
+            Finding::CategoryCapacity {
+                slot,
+                other: Some(other),
+                limit: 1,
+            } => {
+                self.has_locked_accessory_category(record, *other)
+                    && self.category_at(record, *slot) == Some(ACCESSORY_ELEMENTAL_CATEGORY)
+            }
+            _ => false,
+        }
+    }
+
+    fn category_at(&self, record: &[u8], slot: usize) -> Option<u16> {
+        let entry = record
+            .get(EFFECT_ENTRY_OFFSET..)?
+            .as_chunks::<EFFECT_ENTRY_BYTES>()
+            .0
+            .get(slot)?;
+        let id = u16::try_from(u32::from_le_bytes(entry.get(4..8)?.try_into().ok()?)).ok()?;
+        self.effect_category(id)
+    }
+
+    fn has_locked_accessory_category(&self, record: &[u8], slot: usize) -> bool {
+        let Some(item) = record
+            .first_chunk::<2>()
+            .and_then(|id| self.item(u16::from_le_bytes(*id)))
+        else {
+            return false;
+        };
+        let Some(entry) = record
+            .get(EFFECT_ENTRY_OFFSET..)
+            .and_then(|entries| entries.as_chunks::<EFFECT_ENTRY_BYTES>().0.get(slot))
+        else {
+            return false;
+        };
+        let id = u16::try_from(u32::from_le_bytes([entry[4], entry[5], entry[6], entry[7]])).ok();
+        item.accessory()
+            && id.is_some()
+            && item.innate_effects.contains(&id)
+            && entry[0xD] & 0x40 != 0
+            && entry[0xE] & 3 == 0
+            && self.category_at(record, slot) == Some(ACCESSORY_ELEMENTAL_CATEGORY)
+    }
+
     /// Slots are classified by content, not position: the game keeps every
     /// effect when a record is reordered, so only the counts of innate, hell,
     /// set, grace and random effects and each effect's pool and value matter.
@@ -912,19 +972,15 @@ impl<'a> EquipmentRules<'a> {
             if !matches!(self.roll_reachable(rarity, roll), Ok(true)) {
                 values.push(Finding::RollOutOfRange { slot, roll });
             }
-            let legal = self
-                .legal_values_for_item(Some(&item), id, rarity, level)
-                .unwrap_or_default();
-            if !legal
-                .iter()
-                .any(|entry| i64::from(entry.value) == i64::from(value))
-            {
-                let above = legal
-                    .iter()
-                    .map(|entry| i64::from(entry.value))
-                    .max()
-                    .is_some_and(|max| i64::from(value) > max);
-                // Only an effect with optional addition fields can exceed the base formula.
+            let normalized = equipment_effect_value(
+                self.index,
+                effect_id,
+                roll,
+                crate::equipment_generation::equipment_value_level(level, rarity),
+                item.has_secondary_value(),
+            );
+            if !matches!(normalized, Ok(expected) if expected as u32 == value) {
+                let above = normalized.is_ok_and(|expected| (value as i32) > expected);
                 if is_star && above && effect.addition_fields.iter().any(|field| *field != 0) {
                     unverified.push(Finding::ValueAboveFormula { slot, value });
                 } else {
@@ -1000,11 +1056,16 @@ impl<'a> EquipmentRules<'a> {
                     structural.push(Finding::GroupConflict { slot: *slot, other });
                 }
                 if let Some(capacity) = admission.capacity {
-                    structural.push(Finding::CategoryCapacity {
+                    let finding = Finding::CategoryCapacity {
                         slot: *slot,
                         other: capacity.first_slot,
                         limit: capacity.limit,
-                    });
+                    };
+                    if self.is_invariant_violation(record, &finding) {
+                        definite.push(finding);
+                    } else {
+                        structural.push(finding);
+                    }
                 }
                 affixes.observe_group(*slot, placement, key);
                 affixes.consume_category(*slot, placement, key.category);
