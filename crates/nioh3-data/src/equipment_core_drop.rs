@@ -392,7 +392,7 @@ mod tests {
             "../tests/fixtures/equipment_campaign_elite_v202.json"
         ))
         .unwrap();
-        let source = sources(0x6403, 3).next().unwrap();
+        let source = sources(0x3da6, 3).next().unwrap();
         for (seed, selected, normal) in examples {
             assert_eq!(campaign_elites(seed), Some(selected));
             assert_eq!(source.normal_placement(Some(seed)), normal);
