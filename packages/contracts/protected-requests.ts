@@ -3967,6 +3967,7 @@ export type ProtectedRequest =
       id: string;
       method: "runtime.effect_values";
       params: {
+        item_id?: number;
         effect_id: number;
         rarity: number;
         level: number;

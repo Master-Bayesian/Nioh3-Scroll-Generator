@@ -111,6 +111,15 @@ pub fn random_int(rng: &mut LcgStream, count: u32) -> Option<u32> {
     Some(result.min(count - 1))
 }
 
+/// Natural scroll acquisition at 0x2282050 uses two draws from the same
+/// ambient stream. Only the low 28 bits enter the stored scroll seed.
+pub fn acquired_scroll_seed(ambient: u32) -> u32 {
+    let mut rng = LcgStream::new(ambient);
+    let upper = u32::from(rng.u16());
+    let lower = random_int(&mut rng, 0xffff).unwrap_or(0) + 1;
+    ((upper << 16) | lower) & 0x0fff_ffff
+}
+
 /// Record byte +0x33 through native RVAs 0x10283F0/0x227FB10.
 pub fn generate_challenge_attempt_count(displayed_seed: u32) -> i32 {
     let mut rng = LcgStream::new(derive_challenge_count_seed(displayed_seed));

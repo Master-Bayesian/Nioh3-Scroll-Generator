@@ -13,8 +13,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::effect::{
-    f32_add, f32_div, f32_mul, trunc_f32, EffectDefinition, EffectError, EffectTableBytes,
-    EffectTableIndex, ITEM_ROW_BYTES,
+    effective_category_capacity, f32_add, f32_div, f32_mul, trunc_f32, EffectDefinition,
+    EffectError, EffectTableBytes, EffectTableIndex, CATEGORY_CAPACITY_SLOTS, GRACE_EFFECT_FLAG,
+    ITEM_ROW_BYTES,
+};
+use crate::equipment_constraints::{
+    item_flags_allow, replacement_flags_allow, AffixKey, AffixState, Placement,
+    PossibleEnvironments, RandomSlot, StarPolicy,
 };
 
 /// One owned-equipment record.
@@ -40,6 +45,7 @@ pub const RANDOM_EFFECT_COUNT: [usize; 6] = [1, 2, 2, 3, 3, 4];
 pub const RESTRICTED_WEIGHT_SLOT: usize = 0x29;
 /// Lowest rarity whose items without a set carry a grace (恩宠) in the last slot.
 pub const GRACE_MIN_RARITY: u8 = 4;
+const ACCESSORY_ELEMENTAL_CATEGORY: u16 = 31;
 /// Draws per roll lottery operand (RVA 0x110A275: two `draw_int(46)` draws).
 const ROLL_DRAW_SPAN: u32 = 46;
 const MAX_ROLL_LOTTERY: usize = 101;
@@ -60,6 +66,8 @@ pub struct EquipmentItem {
     pub weapon_type_key: u16,
     /// `+0x182`: 1 or 2 for weapons the hell conversion may pick.
     pub hell_class: u8,
+    category_column: usize,
+    random_slot: RandomSlot,
 }
 
 impl EquipmentItem {
@@ -85,12 +93,27 @@ impl EquipmentItem {
             innate_effects: [nonzero(u16_at(0x158)), nonzero(u16_at(0x15A))],
             weapon_type_key: u16_at(0x58),
             hell_class: row[0x182],
+            category_column: crate::equipment_generation::capacity_column(row),
+            random_slot: RandomSlot::for_item(u32_at(0x60), u32_at(0xB0), u16_at(0x15C)),
         })
     }
 
-    /// Soul cores (weight columns 54..=57) follow their own slot layout.
+    fn has_secondary_value(&self) -> bool {
+        self.category_column == crate::effect::ACCESSORY_CATEGORY_COLUMN
+    }
+
+    /// The public Stone of Penance picker checks both mode and equipment subtype.
+    pub fn accessory(&self) -> bool {
+        self.hell_class == 3 && self.has_secondary_value()
+    }
+
+    /// The native item mode selects the soul-core slot layout and lottery.
     pub fn soul_core(&self) -> bool {
-        (54..=57).contains(&self.weight_slot)
+        self.hell_class == 9
+    }
+
+    pub fn needs_random_slot_skill_state(&self) -> bool {
+        self.random_slot == RandomSlot::SkillRestricted
     }
 
     /// Whether the hell conversion (`+0x2285E58`) may pick this item.
@@ -103,7 +126,7 @@ impl EquipmentItem {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PoolEffect {
     pub effect_id: u16,
-    /// A star row, reached by same-group promotion of a direct candidate.
+    /// A star row drawn in a slot promoted before the effect lottery.
     pub star: bool,
 }
 
@@ -129,12 +152,46 @@ pub enum SlotRole {
     Grace,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SlotEligibility {
+    Eligible,
+    OutsideRandomPool,
+    OutsideHellRoute,
+}
+
+fn slot_eligibility(
+    role: SlotRole,
+    effect_id: u16,
+    hell: bool,
+    random_pool: &[PoolEffect],
+    hell_pool: &[u16],
+) -> SlotEligibility {
+    match role {
+        SlotRole::Hell if !hell || !hell_pool.contains(&effect_id) => {
+            SlotEligibility::OutsideHellRoute
+        }
+        SlotRole::Random
+            if !random_pool
+                .iter()
+                .any(|effect| effect.effect_id == effect_id) =>
+        {
+            SlotEligibility::OutsideRandomPool
+        }
+        SlotRole::Innate | SlotRole::Set | SlotRole::Grace | SlotRole::Hell | SlotRole::Random => {
+            SlotEligibility::Eligible
+        }
+    }
+}
+
 /// One finding about a record. A finding means "natural drop generation does
 /// not produce this"; none of them blocks an edit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Finding {
     UnknownItem,
     UnsupportedRarity,
+    UnverifiedRoute,
+    RewardRequiresContent,
+    UnverifiedAcquisition,
     EffectCount {
         expected: usize,
         actual: usize,
@@ -173,6 +230,11 @@ pub enum Finding {
         slot: usize,
         other: usize,
     },
+    CategoryCapacity {
+        slot: usize,
+        other: Option<usize>,
+        limit: u16,
+    },
     ValueNotNatural {
         slot: usize,
         value: u32,
@@ -202,6 +264,22 @@ pub enum Finding {
 /// the hell conversion also skips).
 pub const SPECIAL_RECORD_FLAGS: u32 = 0x0002_0000 | 0x0040_0000;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AuditRoute {
+    Standard,
+    Alternate,
+}
+
+impl AuditRoute {
+    fn from_flags(flags: u32) -> Self {
+        if flags & SPECIAL_RECORD_FLAGS != 0 {
+            Self::Alternate
+        } else {
+            Self::Standard
+        }
+    }
+}
+
 /// The audit of one record against natural drop generation.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct RecordAudit {
@@ -214,19 +292,31 @@ pub struct RecordAudit {
     pub roles: Vec<Option<SlotRole>>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecordVerdict {
+    Natural,
+    Unverified,
+    Unnatural,
+}
+
 impl RecordAudit {
     pub fn natural(&self) -> bool {
-        self.findings.is_empty() && self.unverified.is_empty()
+        self.classify() == RecordVerdict::Natural
     }
 
-    /// `natural`, `unverified` or `unnatural`.
+    pub fn classify(&self) -> RecordVerdict {
+        match (self.findings.is_empty(), self.unverified.is_empty()) {
+            (false, _) => RecordVerdict::Unnatural,
+            (true, false) => RecordVerdict::Unverified,
+            (true, true) => RecordVerdict::Natural,
+        }
+    }
+
     pub fn verdict(&self) -> &'static str {
-        if !self.findings.is_empty() {
-            "unnatural"
-        } else if !self.unverified.is_empty() {
-            "unverified"
-        } else {
-            "natural"
+        match self.classify() {
+            RecordVerdict::Natural => "natural",
+            RecordVerdict::Unverified => "unverified",
+            RecordVerdict::Unnatural => "unnatural",
         }
     }
 }
@@ -277,6 +367,25 @@ pub const HELL_SKILLS_V202: [(u16, u16, u16); 43] = [
     (0x490D, 4866, 1),
     (0x35C5, 13257, 1),
 ];
+
+/// The value formula shared by audit, legal-value choices, and record building.
+pub(crate) fn equipment_effect_value(
+    index: &EffectTableIndex,
+    effect_id: u32,
+    roll: u8,
+    value_level: u16,
+    secondary: bool,
+) -> Result<i32, EffectError> {
+    let value = index.resolved_effect_value(effect_id, roll, value_level)?;
+    if !secondary {
+        return Ok(value);
+    }
+    let [_, _, _, selector, base, low, high] = index.effect_u32(effect_id)?.addition_fields;
+    let scale = index.curve_scale(value_level.min(500), selector as u16)?;
+    let t = f32::from(roll) * 0.01;
+    let span = (i32::from(high) - i32::from(low)) as f32 * t + f32::from(low);
+    Ok(value + (scale as f32 * 0.001 * span + f32::from(base)) as i32)
+}
 
 /// Equipment rules over one exact table bundle.
 #[derive(Debug, Clone)]
@@ -361,6 +470,13 @@ impl<'a> EquipmentRules<'a> {
             graces: grace_effects
                 .into_iter()
                 .filter_map(|id| u16::try_from(id).ok())
+                .chain(
+                    index
+                        .effects_in_row_order
+                        .iter()
+                        .filter(|effect| effect.flags & GRACE_EFFECT_FLAG != 0)
+                        .map(|effect| effect.effect_id),
+                )
                 .collect(),
             effects_by_group,
             lottery: lottery_distribution(),
@@ -391,14 +507,7 @@ impl<'a> EquipmentRules<'a> {
     }
 
     fn weighted_for(&self, effect: &EffectDefinition, item: &EquipmentItem) -> bool {
-        if effect.flags & 0x04 != 0 && item.item_flags & 0x0800 == 0 {
-            return false;
-        }
-        if effect.flags & 0x08 != 0 && item.item_flags & 0x1000 == 0 {
-            return false;
-        }
-        (effect.slot_weight(usize::from(item.weight_slot)) != 0
-            || effect.slot_weight(RESTRICTED_WEIGHT_SLOT) != 0)
+        item_flags_allow(effect.flags, item.item_flags)
             && effect.type_multipliers.iter().any(|value| *value > 0.0)
             && self.progress_reachable(effect)
     }
@@ -406,37 +515,24 @@ impl<'a> EquipmentRules<'a> {
     fn direct_candidate(&self, effect: &EffectDefinition, item: &EquipmentItem) -> bool {
         effect.effect_id != 0
             && effect.flags & (0x40 | 0x80) != 0
-            && effect.flags & HELL_EFFECT_FLAG == 0
+            // Some hell-flagged effects also have a weight in a random draw.
+            && effect.slot_weight(item.random_slot.weight_column()) != 0
             && self.weighted_for(effect, item)
     }
 
     /// Effects a random slot of this item may hold at this rarity.
     pub fn random_pool(&self, item: &EquipmentItem, rarity: u8) -> Vec<PoolEffect> {
-        let mut pool = Vec::new();
-        let mut direct_groups = BTreeSet::new();
-        for effect in &self.index.effects_in_row_order {
-            if self.direct_candidate(effect, item) && effect.rarity_weight(rarity) != 0.0 {
-                direct_groups.insert(effect.group_key);
-                pool.push(PoolEffect {
-                    effect_id: effect.effect_id,
-                    star: effect.normalization_flags & STAR_NORMALIZATION_FLAG != 0,
-                });
-            }
-        }
-        for effect in &self.index.effects_in_row_order {
-            if effect.normalization_flags & STAR_NORMALIZATION_FLAG == 0
-                || effect.rarity_weight(rarity) == 0.0
-                || !direct_groups.contains(&effect.group_key)
-                || pool.iter().any(|entry| entry.effect_id == effect.effect_id)
-            {
-                continue;
-            }
-            pool.push(PoolEffect {
+        self.index
+            .effects_in_row_order
+            .iter()
+            .filter(|effect| {
+                self.direct_candidate(effect, item) && effect.rarity_weight(rarity) > 0.0
+            })
+            .map(|effect| PoolEffect {
                 effect_id: effect.effect_id,
-                star: true,
-            });
-        }
-        pool
+                star: effect.normalization_flags & STAR_NORMALIZATION_FLAG != 0,
+            })
+            .collect()
     }
 
     /// Hell-only effects the conversion may place in a hell weapon's first slot.
@@ -520,7 +616,18 @@ impl<'a> EquipmentRules<'a> {
         rarity: u8,
         level: u16,
     ) -> Result<Vec<LegalValue>, EffectError> {
+        self.legal_values_for_item(None, effect_id, rarity, level)
+    }
+
+    pub fn legal_values_for_item(
+        &self,
+        item: Option<&EquipmentItem>,
+        effect_id: u16,
+        rarity: u8,
+        level: u16,
+    ) -> Result<Vec<LegalValue>, EffectError> {
         let row = self.index.rarity_generation(rarity)?;
+        let level = crate::equipment_generation::equipment_value_level(level, rarity);
         let mut by_value: BTreeMap<i32, (u8, u8, f64)> = BTreeMap::new();
         for (lottery, probability) in self.lottery.iter().enumerate() {
             if *probability == 0.0 {
@@ -531,9 +638,13 @@ impl<'a> EquipmentRules<'a> {
                 row.maximum_roll_percent,
                 lottery as u32,
             )?;
-            let value = self
-                .index
-                .resolved_effect_value(u32::from(effect_id), roll, level)?;
+            let value = equipment_effect_value(
+                self.index,
+                u32::from(effect_id),
+                roll,
+                level,
+                item.is_some_and(EquipmentItem::has_secondary_value),
+            )?;
             let entry = by_value.entry(value).or_insert((roll, roll, 0.0));
             entry.0 = entry.0.min(roll);
             entry.1 = entry.1.max(roll);
@@ -593,6 +704,35 @@ impl<'a> EquipmentRules<'a> {
         ))
     }
 
+    /// The same per-rarity and item-column limits used by the native draw.
+    pub fn category_limits(&self, item: &EquipmentItem, rarity: u8) -> Option<BTreeMap<u16, u16>> {
+        if usize::from(rarity) >= RANDOM_EFFECT_COUNT.len() {
+            return None;
+        }
+        Some(
+            self.index
+                .categories_by_key
+                .values()
+                .filter(|category| usize::from(category.category_key) < CATEGORY_CAPACITY_SLOTS)
+                .map(|category| {
+                    let key = category.category_key;
+                    (
+                        key,
+                        effective_category_capacity(
+                            key,
+                            category.rarity_capacities[usize::from(rarity)],
+                            category.equipment_capacities[item.category_column],
+                        ),
+                    )
+                })
+                .collect(),
+        )
+    }
+
+    pub fn effect_category(&self, effect_id: u16) -> Option<u16> {
+        Some(self.index.group_for_effect(effect_id)?.category_key)
+    }
+
     /// The group and category bits slot normalization writes for an effect
     /// (entry `+0x00` and the low six bits of `+0x0D`).
     pub fn effect_marker(&self, effect_id: u16) -> Option<(u16, u8)> {
@@ -611,6 +751,58 @@ impl<'a> EquipmentRules<'a> {
 
     /// Audit one 0xF0 record against natural drop generation.
     ///
+    /// Necessary constraints that remain valid after supported equipment writes.
+    pub fn is_invariant_violation(&self, record: &[u8], finding: &Finding) -> bool {
+        match finding {
+            Finding::ReplacedEffect { .. } => true,
+            // An accessory with a native locked ordinary effect in category 31
+            // cannot acquire a further ordinary effect in that category. Both
+            // smith pickers and Stone append preserve the charge. Ordinary
+            // authored rows only exceed the budget via template-fixed roles.
+            Finding::CategoryCapacity {
+                slot,
+                other: Some(other),
+                limit: 1,
+            } => {
+                self.has_locked_accessory_category(record, *other)
+                    && self.category_at(record, *slot) == Some(ACCESSORY_ELEMENTAL_CATEGORY)
+            }
+            _ => false,
+        }
+    }
+
+    fn category_at(&self, record: &[u8], slot: usize) -> Option<u16> {
+        let entry = record
+            .get(EFFECT_ENTRY_OFFSET..)?
+            .as_chunks::<EFFECT_ENTRY_BYTES>()
+            .0
+            .get(slot)?;
+        let id = u16::try_from(u32::from_le_bytes(entry.get(4..8)?.try_into().ok()?)).ok()?;
+        self.effect_category(id)
+    }
+
+    fn has_locked_accessory_category(&self, record: &[u8], slot: usize) -> bool {
+        let Some(item) = record
+            .first_chunk::<2>()
+            .and_then(|id| self.item(u16::from_le_bytes(*id)))
+        else {
+            return false;
+        };
+        let Some(entry) = record
+            .get(EFFECT_ENTRY_OFFSET..)
+            .and_then(|entries| entries.as_chunks::<EFFECT_ENTRY_BYTES>().0.get(slot))
+        else {
+            return false;
+        };
+        let id = u16::try_from(u32::from_le_bytes([entry[4], entry[5], entry[6], entry[7]])).ok();
+        item.accessory()
+            && id.is_some()
+            && item.innate_effects.contains(&id)
+            && entry[0xD] & 0x40 != 0
+            && entry[0xE] & 3 == 0
+            && self.category_at(record, slot) == Some(ACCESSORY_ELEMENTAL_CATEGORY)
+    }
+
     /// Slots are classified by content, not position: the game keeps every
     /// effect when a record is reordered, so only the counts of innate, hell,
     /// set, grace and random effects and each effect's pool and value matter.
@@ -625,13 +817,13 @@ impl<'a> EquipmentRules<'a> {
         let rarity = record[0x30];
         let flags = u32::from_le_bytes([record[0x18], record[0x19], record[0x1A], record[0x1B]]);
         let hell = record[0x1A] & HELL_RECORD_FLAG != 0;
-        let special = flags & SPECIAL_RECORD_FLAGS != 0;
+        let route = AuditRoute::from_flags(flags);
         let Some(item) = self.item(item_id).copied() else {
-            audit.findings.push(Finding::UnknownItem);
+            audit.unverified.push(Finding::UnknownItem);
             return audit;
         };
         let Some(expected_roles) = self.slot_roles(&item, rarity, hell) else {
-            audit.findings.push(Finding::UnsupportedRarity);
+            audit.unverified.push(Finding::UnsupportedRarity);
             return audit;
         };
         let mut structural: Vec<Finding> = Vec::new();
@@ -640,6 +832,11 @@ impl<'a> EquipmentRules<'a> {
         // Findings no special route explains: the game rewrites an entry's group
         // marker whenever it writes the entry, blacksmith replacements included.
         let mut definite: Vec<Finding> = Vec::new();
+        if item.needs_random_slot_skill_state() && expected_roles.contains(&SlotRole::Random) {
+            // Candidate weights are necessary. The original also checks
+            // the subject against the player's learned/equipped skills.
+            unverified.push(Finding::UnverifiedRoute);
+        }
         if hell && !item.hell_capable() {
             structural.push(Finding::HellOnIneligibleItem);
         }
@@ -671,6 +868,7 @@ impl<'a> EquipmentRules<'a> {
         let pool = self.random_pool(&item, rarity);
         let hell_pool = self.hell_pool(&item);
         let mut innate_seen: Vec<u16> = Vec::new();
+        let mut environments = PossibleEnvironments::unknown();
         let (mut hell_seen, mut set_seen, mut grace_seen, mut stars) = (0, 0, 0, 0);
         for (slot, effect_id, value, roll, entry_flags) in entries.iter().copied() {
             let Some(effect) = u16::try_from(effect_id).ok().and_then(|id| self.effect(id)) else {
@@ -688,7 +886,10 @@ impl<'a> EquipmentRules<'a> {
             } else if self.graces.contains(&id) {
                 grace_seen += 1;
                 SlotRole::Grace
-            } else if effect.flags & HELL_EFFECT_FLAG != 0 {
+            } else if effect.flags & HELL_EFFECT_FLAG != 0
+                && ((hell && hell_seen < count(SlotRole::Hell))
+                    || !pool.iter().any(|entry| entry.effect_id == id))
+            {
                 hell_seen += 1;
                 SlotRole::Hell
             } else {
@@ -717,33 +918,53 @@ impl<'a> EquipmentRules<'a> {
             }
             let marked = entry_flags & STAR_ENTRY_FLAG != 0;
             let star_row = effect.normalization_flags & STAR_NORMALIZATION_FLAG != 0;
-            // Re-rolling a soul core's random effect replaces the id and value
-            // but keeps the slot's star marker, so the marker may disagree with
-            // the effect either way and the game shows the marker (a game bug;
-            // a player's PC v2.02 save has three re-rolled 水属性伤害 0x4AE3
-            // left unmarked). A core still carries at most one marker.
-            let re_rolled = item.soul_core() && role == SlotRole::Random;
-            if star_row != marked && !re_rolled {
+            let star_policy = if item.soul_core() && role == SlotRole::Random {
+                StarPolicy::PreserveSlotMarker
+            } else {
+                StarPolicy::Generated
+            };
+            if !star_policy.marker_matches(star_row, marked) {
                 structural.push(Finding::StarFlagMismatch { slot });
             }
-            if if re_rolled { marked } else { star_row } {
-                stars += 1;
+            if star_policy == StarPolicy::PreserveSlotMarker
+                && marked != star_row
+                && !replacement_flags_allow(effect.flags, true)
+            {
+                structural.push(Finding::NotInPool { slot });
             }
-            if star_row && (marked || !re_rolled) && effect.rarity_weight(rarity) == 0.0 {
+            let counts_as_star = star_policy.counts_as_star(star_row, marked);
+            stars += usize::from(counts_as_star);
+            if star_row && counts_as_star && effect.rarity_weight(rarity) == 0.0 {
                 structural.push(Finding::StarBelowRarity { slot });
             }
             let is_star = star_row;
-            match role {
-                SlotRole::Hell if !hell || !hell_pool.contains(&id) => {
+            match slot_eligibility(role, id, hell, &pool, &hell_pool) {
+                SlotEligibility::Eligible => {
+                    // A generated record has one runtime lane. Soul-core
+                    // replacements can happen later with a different lane.
+                    if !item.soul_core()
+                        && matches!(role, SlotRole::Hell | SlotRole::Random)
+                        && !environments.narrow(effect.flags)
+                    {
+                        structural.push(Finding::NotInPool { slot });
+                    }
+                }
+                SlotEligibility::OutsideHellRoute => {
                     structural.push(Finding::HellEffectOnNormal { slot });
                 }
-                SlotRole::Random if !pool.iter().any(|entry| entry.effect_id == id) => {
+                SlotEligibility::OutsideRandomPool => {
                     structural.push(Finding::NotInPool { slot });
                 }
-                _ => {}
             }
             if matches!(role, SlotRole::Set | SlotRole::Grace) {
-                if value != 0 {
+                let expected = equipment_effect_value(
+                    self.index,
+                    effect_id,
+                    0,
+                    crate::equipment_generation::equipment_value_level(level, rarity),
+                    item.has_secondary_value(),
+                );
+                if !matches!(expected, Ok(expected) if expected as u32 == value) {
                     values.push(Finding::ValueNotNatural { slot, value });
                 }
                 continue;
@@ -751,17 +972,15 @@ impl<'a> EquipmentRules<'a> {
             if !matches!(self.roll_reachable(rarity, roll), Ok(true)) {
                 values.push(Finding::RollOutOfRange { slot, roll });
             }
-            let legal = self.legal_values(id, rarity, level).unwrap_or_default();
-            if !legal
-                .iter()
-                .any(|entry| i64::from(entry.value) == i64::from(value))
-            {
-                let above = legal
-                    .iter()
-                    .map(|entry| i64::from(entry.value))
-                    .max()
-                    .is_some_and(|max| i64::from(value) > max);
-                // Only an effect with optional addition fields can exceed the base formula.
+            let normalized = equipment_effect_value(
+                self.index,
+                effect_id,
+                roll,
+                crate::equipment_generation::equipment_value_level(level, rarity),
+                item.has_secondary_value(),
+            );
+            if !matches!(normalized, Ok(expected) if expected as u32 == value) {
+                let above = normalized.is_ok_and(|expected| (value as i32) > expected);
                 if is_star && above && effect.addition_fields.iter().any(|field| *field != 0) {
                     unverified.push(Finding::ValueAboveFormula { slot, value });
                 } else {
@@ -802,35 +1021,69 @@ impl<'a> EquipmentRules<'a> {
         if stars > 1 {
             structural.push(Finding::MultipleStars);
         }
-        // Innate, set and grace effects are fixed by the item; only drawn
-        // effects are subject to group exclusion.
-        let drawn: Vec<(usize, u16)> = entries
-            .iter()
-            .zip(&audit.roles)
-            .filter(|(_, role)| matches!(role, Some(SlotRole::Random | SlotRole::Hell)))
-            .filter_map(|((slot, id, ..), _)| u16::try_from(*id).ok().map(|id| (*slot, id)))
-            .collect();
-        for (position, (left_slot, left)) in drawn.iter().enumerate() {
-            for (right_slot, right) in drawn.iter().skip(position + 1) {
-                if !self
-                    .index
-                    .is_compatible(*left, &[u32::from(*right)], None)
-                    .unwrap_or(true)
-                {
-                    structural.push(Finding::GroupConflict {
-                        slot: *right_slot,
-                        other: *left_slot,
-                    });
+        // Apply the same transitions as the generator. Physical slots may
+        // be reordered, so replay the role order and keep original slot IDs.
+        let limits = self.category_limits(&item, rarity).unwrap_or_default();
+        let mut affixes = AffixState::new(std::array::from_fn(|key| {
+            limits.get(&(key as u16)).copied()
+        }));
+        for placement in [
+            Placement::SetOrGrace,
+            Placement::Hell,
+            Placement::Innate,
+            Placement::Random,
+        ] {
+            for ((slot, id, ..), role) in entries.iter().zip(&audit.roles) {
+                let actual = match role {
+                    Some(SlotRole::Innate) => Placement::Innate,
+                    Some(SlotRole::Set | SlotRole::Grace) => Placement::SetOrGrace,
+                    Some(SlotRole::Hell) => Placement::Hell,
+                    Some(SlotRole::Random) => Placement::Random,
+                    None => continue,
+                };
+                if actual != placement {
+                    continue;
                 }
+                let Some(group) = u16::try_from(*id)
+                    .ok()
+                    .and_then(|id| self.index.group_for_effect(id))
+                else {
+                    continue;
+                };
+                let key = AffixKey::from(group);
+                let admission = affixes.check(placement, key);
+                if let Some(other) = admission.conflict {
+                    structural.push(Finding::GroupConflict { slot: *slot, other });
+                }
+                if let Some(capacity) = admission.capacity {
+                    let finding = Finding::CategoryCapacity {
+                        slot: *slot,
+                        other: capacity.first_slot,
+                        limit: capacity.limit,
+                    };
+                    if self.is_invariant_violation(record, &finding) {
+                        definite.push(finding);
+                    } else {
+                        structural.push(finding);
+                    }
+                }
+                affixes.observe_group(*slot, placement, key);
+                affixes.consume_category(*slot, placement, key.category);
             }
         }
         audit.findings.extend(definite);
-        if special {
-            unverified.extend(structural);
-            unverified.extend(values);
-        } else {
-            audit.findings.extend(structural);
-            audit.findings.extend(values);
+        match route {
+            AuditRoute::Standard => {
+                audit.findings.extend(structural);
+                audit.findings.extend(values);
+            }
+            AuditRoute::Alternate => {
+                if !unverified.contains(&Finding::UnverifiedRoute) {
+                    unverified.push(Finding::UnverifiedRoute);
+                }
+                unverified.extend(structural);
+                unverified.extend(values);
+            }
         }
         audit.unverified = unverified;
         audit

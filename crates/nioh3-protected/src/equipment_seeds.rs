@@ -10,16 +10,18 @@ use std::sync::OnceLock;
 
 use nioh3_domain::effect::{EffectResourceBytes, EffectTableIndex};
 use nioh3_domain::equipment_generation::{
-    EquipmentGenerator, GeneratedEntry, GenerationError, PlayerState, PreparedItem, EMPTY_ENTRY,
-    GENERATED_RECORD_BYTES, SEED_COUNT,
+    DropAffixContext, DropGracePreference, DropPromotion, EffectEnvironment, EquipmentGenerator,
+    EquipmentRewardAttempt, GeneratedEntry, GenerationError, PlayerState, PreparedItem,
+    RewardEdition, EMPTY_ENTRY, GENERATED_RECORD_BYTES, SEED_COUNT,
 };
-use nioh3_save::character::GenerationProgress;
+use nioh3_save::character::{EquipmentDropHistory, GenerationProgress};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 use crate::HostError;
 
 static GENERATOR: OnceLock<Option<EquipmentGenerator<'static>>> = OnceLock::new();
+static SCROLL_GRACE_PROFILES: OnceLock<Option<[Vec<DropGracePreference>; 5]>> = OnceLock::new();
 
 /// Outcomes listed for one search, best first.
 const DEFAULT_LIMIT: usize = 40;
@@ -152,6 +154,12 @@ fn generation_error(error: GenerationError) -> HostError {
         }
         GenerationError::UnsupportedDifficulty(_) => {
             HostError::rejected("The difficulty must be 1 to 5")
+        }
+        GenerationError::RestrictedSkillPool(_) => {
+            HostError::rejected("This accessory's effect pool needs the character's skill state")
+        }
+        GenerationError::NotForgeable(_) => {
+            HostError::rejected("This item is outside the blacksmith's forge item modes")
         }
         GenerationError::NotHellCapable(_) => {
             HostError::rejected("This item never becomes a hell weapon")
@@ -550,65 +558,1108 @@ fn natural_hell_skills(data_root: &Path, item_id: u16, level: u16) -> Vec<u16> {
         .unwrap_or_default()
 }
 
-/// Whether the record is exactly what the game generates from its own seed
-/// (`+0x22`) for this item and rarity on a difficulty the character played:
-/// every entry's group key, effect, roll, category and set/grace/star flags
-/// in the stored order. Values follow the level at generation time and the marker
-/// bits change with use, so neither is compared.
+/// Promotion bits passed by native ordinary drops and hell conversion.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u32)]
+enum NativeDropPromotion {
+    Default = 0,
+    DifficultyMultiplier = 1,
+    SourceBonus = 2,
+    SourceBonusAndDifficultyMultiplier = 3,
+}
+
+impl NativeDropPromotion {
+    fn for_difficulty(self, difficulty: u8) -> Result<DropPromotion, GenerationError> {
+        // PC v2.02 archive_03 entry 351, resource key 0x3EF8.
+        // The native promotion reader indexes the six rows by type class.
+        const MULTIPLIERS: [f32; 6] = [1.0, 1.0, 1.0, 2.0, 2.0, 2.0];
+        let multiplier = MULTIPLIERS.get(usize::from(difficulty)).copied();
+        DropPromotion::from_native_flags(self as u32, 0, multiplier)
+            .ok_or(GenerationError::UnsupportedDifficulty(difficulty))
+    }
+}
+
+/// A native source and the player stat actually consumed by the affix lottery.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct NativeAffixRoute {
+    source: NativeAffixSource,
+    preference: Option<DropGracePreference>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NativeAffixSource {
+    Forge,
+    CampaignSoul,
+    Drop(NativeDropPromotion),
+    HellConversion(NativeDropPromotion),
+    ScrollReward {
+        attempt: EquipmentRewardAttempt,
+        subtype: u8,
+        edition: RewardEdition,
+    },
+}
+
+impl NativeAffixSource {
+    fn supports_preference(self, class: u8, preference: Option<DropGracePreference>) -> bool {
+        match self {
+            Self::ScrollReward {
+                attempt, subtype, ..
+            } => {
+                nioh3_data::equipment_reward::witness(class, subtype, preference, attempt).is_some()
+            }
+            Self::Forge | Self::CampaignSoul => preference.is_none(),
+            Self::Drop(_) | Self::HellConversion(_) => true,
+        }
+    }
+
+    fn lacks_content_grant(self, history: Option<&EquipmentDropHistory>) -> bool {
+        match self {
+            Self::ScrollReward { edition, .. } => !edition
+                .is_available(|id| history.is_some_and(|snapshot| snapshot.previously_granted(id))),
+            Self::Forge | Self::CampaignSoul | Self::HellConversion(_) | Self::Drop(_) => false,
+        }
+    }
+
+    fn prepare<'g, 'a>(
+        self,
+        generator: &'g EquipmentGenerator<'a>,
+        item_id: u16,
+        rarity: u8,
+        player: PlayerState,
+    ) -> Result<PreparedItem<'g, 'a>, GenerationError> {
+        let environment = EffectEnvironment::Standard;
+        match self {
+            Self::Forge => generator.prepare_forge(item_id, rarity, player),
+            Self::CampaignSoul => generator.prepare_drop(
+                item_id,
+                rarity,
+                player,
+                DropAffixContext {
+                    area_selector: 0,
+                    environment,
+                    promotion: NativeDropPromotion::Default.for_difficulty(player.type_class)?,
+                },
+            ),
+            Self::Drop(promotion) => generator.prepare_drop(
+                item_id,
+                rarity,
+                player,
+                DropAffixContext {
+                    area_selector: 0,
+                    environment,
+                    promotion: promotion.for_difficulty(player.type_class)?,
+                },
+            ),
+            Self::ScrollReward { attempt, .. } => generator.prepare_drop(
+                item_id,
+                rarity,
+                player,
+                DropAffixContext {
+                    area_selector: 0,
+                    environment,
+                    promotion: DropPromotion::Override(attempt.threshold()),
+                },
+            ),
+            Self::HellConversion(promotion) => generator.prepare_hell_drop(
+                item_id,
+                rarity,
+                player,
+                environment,
+                promotion.for_difficulty(player.type_class)?,
+            ),
+        }
+    }
+}
+
+fn scroll_grace_profiles(data_root: &Path, difficulty: u8) -> &[DropGracePreference] {
+    SCROLL_GRACE_PROFILES
+        .get_or_init(|| {
+            let rules =
+                nioh3_data::load_special_rule_tables_for_file_version(data_root, (2, 0, 2, 0))
+                    .ok()?;
+            (1..=5)
+                .map(|class| {
+                    nioh3_domain::auxiliary::scroll_drop_grace_preferences(class, &rules).ok()
+                })
+                .collect::<Option<Vec<_>>>()?
+                .try_into()
+                .ok()
+        })
+        .as_ref()
+        .and_then(|profiles| {
+            difficulty
+                .checked_sub(1)
+                .and_then(|index| profiles.get(usize::from(index)))
+        })
+        .map_or(&[], Vec::as_slice)
+}
+
+pub(crate) fn equipment_content_available(
+    data_root: &Path,
+    record: &[u8],
+    unlocks: Option<&EquipmentDropHistory>,
+) -> Option<bool> {
+    let item = u16::from_le_bytes(*record.first_chunk::<2>()?);
+    let edition = generator(data_root).ok()?.content_requirement(item)?;
+    Some(edition.is_available(|id| unlocks.is_some_and(|h| h.previously_granted(id))))
+}
+
+pub(crate) fn may_be_blacksmith_result(data_root: &Path, record: &[u8], slot: usize) -> bool {
+    generator(data_root).is_ok_and(|g| g.may_be_blacksmith_result(record, slot))
+}
+
+/// Positive affix evidence for the saved seed. A miss leaves open original
+/// progression, other source contexts and later affix-changing operations.
 pub fn replays_from_seed(
     data_root: &Path,
     record: &[u8],
     progress: Option<&GenerationProgress>,
 ) -> bool {
-    let (Ok(generator), Some(progress)) = (generator(data_root), progress) else {
-        return false;
+    replay_native_source(data_root, record, progress, None, ReplayStep::Generated).is_some()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NativeWriter {
+    Generated,
+    SoulCoreCommit,
+    BlacksmithCommit,
+    PenanceReturn,
+}
+
+impl NativeWriter {
+    pub(crate) fn operation(self) -> Option<&'static str> {
+        match self {
+            Self::Generated => None,
+            Self::SoulCoreCommit => Some("soul_core_commit"),
+            Self::BlacksmithCommit => Some("blacksmith_commit"),
+            Self::PenanceReturn => Some("penance_return"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AffixReachability {
+    Verified(NativeWriter),
+    AcquisitionPending(NativeWriter),
+    RequiresContent,
+    Unverified,
+}
+
+struct LocatedRoute {
+    route: NativeAffixRoute,
+    acquisition: bool,
+}
+
+pub(crate) fn affix_reachability(
+    data_root: &Path,
+    record: &[u8],
+    progress: Option<&GenerationProgress>,
+    unlocks: Option<&EquipmentDropHistory>,
+) -> AffixReachability {
+    let Some(item_id) = record.first_chunk::<2>().map(|id| u16::from_le_bytes(*id)) else {
+        return AffixReachability::Unverified;
     };
-    if record.len() != GENERATED_RECORD_BYTES {
-        return false;
+    let Some(item) = crate::equipment_rules::rules(data_root).and_then(|r| r.item(item_id)) else {
+        return AffixReachability::Unverified;
+    };
+    let Some(edition) = generator(data_root)
+        .ok()
+        .and_then(|g| g.content_requirement(item_id))
+    else {
+        return AffixReachability::Unverified;
+    };
+    let needs_grant = !edition.is_available(|id| unlocks.is_some_and(|h| h.previously_granted(id)));
+    let mut best = AffixReachability::Unverified;
+    let mut consider = |located: Option<LocatedRoute>, writer| {
+        if let Some(found) = located {
+            if needs_grant || found.route.source.lacks_content_grant(unlocks) {
+                best = AffixReachability::RequiresContent;
+            } else if found.acquisition {
+                best = AffixReachability::Verified(writer);
+                return true;
+            } else if best == AffixReachability::Unverified {
+                best = AffixReachability::AcquisitionPending(writer);
+            }
+        }
+        false
+    };
+    let direct = replay_native_source(data_root, record, progress, unlocks, ReplayStep::Generated);
+    let only_suffix = direct.is_some()
+        && unlocks.is_none_or(|h| !h.can_reach_reward_mission(3) && h.forge_inventory().is_none());
+    if consider(direct, NativeWriter::Generated) || only_suffix {
+        return best;
     }
-    let item_id = u16::from_le_bytes([record[0], record[1]]);
-    let seed = u16::from_le_bytes([record[0x22], record[0x23]]);
-    let rarity = record[0x30];
-    let level = u16::from_le_bytes([record[6], record[7]]);
-    // A hell weapon is regenerated by the conversion; its skill is drawn
-    // from the weapon's rows at the converted level.
-    let hell = record[0x1A] & 0x10 != 0;
-    if hell
-        && !natural_hell_skills(data_root, item_id, level)
-            .contains(&u16::from_le_bytes([record[0x10], record[0x11]]))
+    if item.accessory()
+        && matches!(record.get(0x30), Some(4 | 5))
+        && consider(
+            penance_route(data_root, record, progress, unlocks),
+            NativeWriter::PenanceReturn,
+        )
     {
+        return best;
+    }
+    let (step, writer) = if item.soul_core() {
+        (ReplayStep::SoulCoreCommit, NativeWriter::SoulCoreCommit)
+    } else {
+        (ReplayStep::BlacksmithCommit, NativeWriter::BlacksmithCommit)
+    };
+    consider(
+        replay_native_source(data_root, record, progress, unlocks, step),
+        writer,
+    );
+    best
+}
+
+#[derive(Clone, Copy)]
+enum ReplayStep {
+    Generated,
+    SoulCoreCommit,
+    BlacksmithCommit,
+    Penance(PenancePrecursor),
+}
+
+#[derive(Clone, Copy)]
+struct PenancePrecursor {
+    rarity: u8,
+    level: u16,
+    plus: u16,
+}
+
+fn penance_route(
+    data_root: &Path,
+    record: &[u8],
+    progress: Option<&GenerationProgress>,
+    history: Option<&EquipmentDropHistory>,
+) -> Option<LocatedRoute> {
+    let r: &[u8; GENERATED_RECORD_BYTES] = record.try_into().ok()?;
+    let rarity = r[0x30];
+    let stages = history?.stone_stages(progress?.difficulty);
+    if !stages
+        .iter()
+        .any(|&(c, _)| if c <= 3 { rarity == 4 } else { rarity == 5 })
+    {
+        return None;
+    }
+    let target_plus = u16::from_le_bytes([r[10], r[11]]);
+    let max_plus = [0, 5, 15, 30, 45, 120]
+        .get(usize::from(progress?.difficulty))
+        .copied()?;
+    if target_plus > max_plus || r[0x20..0x22] != 1u16.to_le_bytes() {
+        return None;
+    }
+    // The return takes max(old level, cycle floor) before the builder clips
+    // the displayed level. A source at the ordinary floor gives a concrete
+    // preimage without inferring the actual lost level from a high return.
+    let source_level = u16::from_le_bytes([r[6], r[7]]).min(170);
+    let mut partial = None;
+    for prior in 0..=rarity.min(4) {
+        let high = if prior < 3 { 0 } else { target_plus };
+        for plus in (0..=high).rev() {
+            let source = PenancePrecursor {
+                rarity: prior,
+                level: source_level,
+                plus,
+            };
+            if let Some(route) = replay_native_source(
+                data_root,
+                record,
+                progress,
+                history,
+                ReplayStep::Penance(source),
+            ) {
+                if route.acquisition
+                    || history.is_none_or(|h| {
+                        !h.can_reach_reward_mission(3) && h.forge_inventory().is_none()
+                    })
+                {
+                    return Some(route);
+                }
+                if partial.is_none() {
+                    partial = Some(route);
+                }
+            }
+        }
+    }
+    partial
+}
+
+/// A path retains each paid smith choice in actual menu order. A soul path
+/// records its own counter; the shrine's refresh and commit pricing is separate.
+#[derive(Default)]
+struct MenuPath {
+    commits: u16,
+    smith: Vec<nioh3_data::equipment_temper::SlotChange>,
+}
+
+impl ReplayStep {
+    fn matches(
+        self,
+        generator: &EquipmentGenerator<'_>,
+        before: [u8; GENERATED_RECORD_BYTES],
+        target: &[u8; GENERATED_RECORD_BYTES],
+        player: PlayerState,
+        history: Option<&EquipmentDropHistory>,
+        progress: &GenerationProgress,
+    ) -> Option<MenuPath> {
+        let smith_access = progress.difficulty;
+        match self {
+            Self::Generated => return same_affixes(&before, target).then(MenuPath::default),
+            Self::Penance(_) => {
+                return history
+                    .is_some_and(|h| penance_returns_match(generator, before, target, h, progress))
+                    .then(MenuPath::default)
+            }
+            Self::BlacksmithCommit | Self::SoulCoreCommit => {}
+        }
+        let search = PostReplay {
+            step: self,
+            generator,
+            target,
+            player,
+            history,
+            smith_access,
+        };
+        search.matches_generated_predecessor(before)
+    }
+}
+
+/// A deposit preserves the multiset of occupied effect IDs, roles and rolls.
+/// This prunes only histories that cannot reach these particular saved slots.
+fn retained_by_stone(
+    before: &[u8; GENERATED_RECORD_BYTES],
+    target: &[u8; GENERATED_RECORD_BYTES],
+) -> bool {
+    let mut claimed = [false; 7];
+    for old in before[0x34..0xdc]
+        .as_chunks::<24>()
+        .0
+        .iter()
+        .filter(|e| e[4..8] != EMPTY_ENTRY.to_le_bytes())
+    {
+        let Some(i) = target[0x34..0xdc]
+            .as_chunks::<24>()
+            .0
+            .iter()
+            .enumerate()
+            .position(|(i, e)| {
+                !claimed[i] && old[4..8] == e[4..8] && old[12] == e[12] && old[14] & 3 == e[14] & 3
+            })
+        else {
+            return false;
+        };
+        claimed[i] = true;
+    }
+    true
+}
+
+fn penance_returns_match(
+    generator: &EquipmentGenerator<'_>,
+    before: [u8; GENERATED_RECORD_BYTES],
+    target: &[u8; GENERATED_RECORD_BYTES],
+    history: &EquipmentDropHistory,
+    progress: &GenerationProgress,
+) -> bool {
+    use nioh3_domain::equipment_generation::PenanceDeposit;
+    use std::collections::{HashMap, HashSet, VecDeque};
+    if !retained_by_stone(&before, target) {
         return false;
     }
-    let same = |built: &[u8; GENERATED_RECORD_BYTES]| {
-        (0..7).all(|index| {
-            let at = 0x34 + index * 0x18;
-            built[at..at + 2] == record[at..at + 2]
-                && built[at + 4..at + 8] == record[at + 4..at + 8]
-                && built[at + 0x0C] == record[at + 0x0C]
-                && built[at + 0x0D] & 0x3F == record[at + 0x0D] & 0x3F
-                && built[at + 0x0E] & 7 == record[at + 0x0E] & 7
+    let max_plus = u16::from_le_bytes([target[10], target[11]]);
+    let max_level = u16::from_le_bytes([target[8], target[9]]);
+    let item = u16::from_le_bytes([target[0], target[1]]);
+    let stages = history.stone_stages(progress.difficulty);
+    let mut tables = HashMap::new();
+    for class in progress.difficulties() {
+        let world = PlayerState {
+            type_class: class,
+            progress: progress.progress(class),
+        };
+        for rarity in 4..=target[48] {
+            if let Ok(prepared) = generator.prepare(item, rarity, world) {
+                tables.insert((class, rarity), prepared);
+            }
+        }
+    }
+    let mut visited = HashSet::from([before]);
+    let mut queue = VecDeque::from([before]);
+    while let Some(old) = queue.pop_front() {
+        for &(cycle, stage) in &stages {
+            let mut headers = HashSet::new();
+            for ambient_seed in [1, 0x1234_5678, 0xDEAD_BEEF, 0x8000_0000] {
+                let deposit = PenanceDeposit {
+                    cycle,
+                    stage,
+                    ambient_seed,
+                };
+                let Some(header @ (rarity, level, plus)) =
+                    deposit.return_header(&old, progress.difficulty)
+                else {
+                    continue;
+                };
+                if rarity > target[48]
+                    || level > max_level
+                    || plus > max_plus
+                    || !headers.insert(header)
+                {
+                    continue;
+                }
+                let Some(prepared) = tables.get(&(cycle, rarity)) else {
+                    continue;
+                };
+                let Some(out) = prepared.stone_append(&old, level, plus) else {
+                    continue;
+                };
+                if out[6..12] == target[6..12]
+                    && out[48] == target[48]
+                    && same_affixes(&out, target)
+                {
+                    return true;
+                }
+                if retained_by_stone(&out, target) && visited.insert(out) {
+                    queue.push_back(out);
+                }
+            }
+        }
+    }
+    false
+}
+
+struct PostReplay<'a, 'data> {
+    step: ReplayStep,
+    generator: &'a EquipmentGenerator<'data>,
+    target: &'a [u8; GENERATED_RECORD_BYTES],
+    player: PlayerState,
+    history: Option<&'a EquipmentDropHistory>,
+    smith_access: u8,
+}
+
+impl PostReplay<'_, '_> {
+    fn matches_generated_predecessor(
+        &self,
+        mut before: [u8; GENERATED_RECORD_BYTES],
+    ) -> Option<MenuPath> {
+        let mut difference = 0;
+        for slot in 0..7 {
+            if same_slot(&before, self.target, slot) {
+                continue;
+            }
+            let at = 0x34 + 24 * slot;
+            if before[at + 13] & 0x40 != 0
+                || before[at + 13] & 0xC0 != self.target[at + 13] & 0xC0
+                || before[at + 14] != self.target[at + 14]
+                || before[at + 4..at + 8] == EMPTY_ENTRY.to_le_bytes()
+                || self.target[at + 4..at + 8] == EMPTY_ENTRY.to_le_bytes()
+            {
+                return None;
+            }
+            difference += 1;
+        }
+        if difference == 0 {
+            return None;
+        }
+        // The scope has at least one commit per changed slot. Soul-core menus
+        // may pass through one intermediate option on a slot. A search miss
+        // never proves an unavailable, longer or differently refreshed history.
+        match self.step {
+            ReplayStep::Generated | ReplayStep::Penance(_) => None,
+            ReplayStep::BlacksmithCommit => {
+                if before[12..14] != self.target[12..14] {
+                    return None;
+                }
+                self.follow(&before, difference)
+            }
+            ReplayStep::SoulCoreCommit => {
+                self.history.and_then(EquipmentDropHistory::soul_groups)?;
+                let count = u16::from_le_bytes([self.target[12], self.target[13]]);
+                (difference..=difference + 1).find_map(|steps| {
+                    before[12..14].copy_from_slice(&count.wrapping_sub(steps as u16).to_le_bytes());
+                    self.follow(&before, steps)
+                })
+            }
+        }
+    }
+
+    fn follow(&self, before: &[u8; GENERATED_RECORD_BYTES], remaining: usize) -> Option<MenuPath> {
+        if remaining == 0 {
+            return same_affixes(before, self.target).then(MenuPath::default);
+        }
+        let changed: Vec<_> = (0..7)
+            .filter(|&s| !same_slot(before, self.target, s))
+            .collect();
+        if changed.len() > remaining || changed.is_empty() {
+            return None;
+        }
+        // All native options are physical single-slot writes. When every next
+        // step is needed, the selected slot must reach its final value now.
+        let must_finish_slot = changed.len() == remaining;
+        for slot in changed {
+            let at = 0x34 + slot * 0x18;
+            let wanted = u16::from_le_bytes([self.target[at + 4], self.target[at + 5]]);
+            let accepts = |after: &[u8; GENERATED_RECORD_BYTES]| {
+                if must_finish_slot && !same_slot(after, self.target, slot) {
+                    return None;
+                }
+                let mut path = self.follow(after, remaining - 1)?;
+                path.commits += 1;
+                Some(path)
+            };
+            match self.step {
+                ReplayStep::Generated | ReplayStep::Penance(_) => return None,
+                ReplayStep::BlacksmithCommit => {
+                    if let Some(after) = self.generator.blacksmith_commit(
+                        before,
+                        slot,
+                        wanted,
+                        self.player,
+                        Some(self.smith_access),
+                        self.history
+                            .map_or(&[], EquipmentDropHistory::smith_manuals),
+                    ) {
+                        if let Some(mut path) = accepts(&after) {
+                            let change = nioh3_data::equipment_temper::SlotChange::from_records(
+                                before, &after, slot,
+                            )?;
+                            path.smith.insert(0, change);
+                            return Some(path);
+                        }
+                    }
+                }
+                ReplayStep::SoulCoreCommit => {
+                    let groups = self.history.and_then(EquipmentDropHistory::soul_groups)?;
+                    let request = nioh3_domain::equipment_generation::SoulCoreReplacement {
+                        record: before,
+                        slot,
+                        player: self.player,
+                        environment: EffectEnvironment::Standard,
+                        unlocked_groups: groups,
+                    };
+                    if let Some(path) = self
+                        .generator
+                        .soul_core_successors(request)
+                        .iter()
+                        .find_map(accepts)
+                    {
+                        return Some(path);
+                    }
+                }
+            }
+        }
+        None
+    }
+}
+
+#[cfg(test)]
+fn native_affix_route(
+    data_root: &Path,
+    record: &[u8],
+    progress: Option<&GenerationProgress>,
+    unlocks: Option<&EquipmentDropHistory>,
+) -> Option<NativeAffixRoute> {
+    replay_native_source(data_root, record, progress, unlocks, ReplayStep::Generated)
+        .map(|matched| matched.route)
+}
+
+fn replay_native_source(
+    data_root: &Path,
+    record: &[u8],
+    progress: Option<&GenerationProgress>,
+    unlocks: Option<&EquipmentDropHistory>,
+    step: ReplayStep,
+) -> Option<LocatedRoute> {
+    let generator = generator(data_root).ok()?;
+    let progress = progress?;
+    let record: &[u8; GENERATED_RECORD_BYTES] = record.try_into().ok()?;
+    let word = |at: usize| u16::from_le_bytes([record[at], record[at + 1]]);
+    let item_id = word(0);
+    // These native item builders store the full RNG seed as (draw << 16) | 1.
+    if word(0x20) != 1 {
+        return None;
+    }
+    let seed = word(0x22);
+    let (level, raw_level, plus, rarity) = match step {
+        ReplayStep::Penance(source) => (source.level, source.level, source.plus, source.rarity),
+        ReplayStep::Generated | ReplayStep::BlacksmithCommit | ReplayStep::SoulCoreCommit => {
+            (word(6), word(8), word(10), record[0x30])
+        }
+    };
+    let flags = u32::from_le_bytes(record[0x18..0x1C].try_into().ok()?);
+    if flags & nioh3_domain::equipment::SPECIAL_RECORD_FLAGS != 0 {
+        return None;
+    }
+    let hell = record[0x1A] & 0x10 != 0;
+    let forged = flags & 0x100 != 0;
+    if !hell && word(0x10) != 0 {
+        return None;
+    }
+    if hell && !natural_hell_skills(data_root, item_id, level).contains(&word(0x10)) {
+        return None;
+    }
+    use NativeDropPromotion::{
+        Default, DifficultyMultiplier, SourceBonus, SourceBonusAndDifficultyMultiplier,
+    };
+    let sources = [
+        Default,
+        SourceBonus,
+        DifficultyMultiplier,
+        SourceBonusAndDifficultyMultiplier,
+    ]
+    .map(|promotion| {
+        if hell {
+            NativeAffixSource::HellConversion(promotion)
+        } else {
+            NativeAffixSource::Drop(promotion)
+        }
+    });
+    let replay_matches = |prepared: &PreparedItem<'_, '_>, player: PlayerState| {
+        let entries = prepared.generate(seed);
+        if !entries.iter().any(|entry| entry.effect_id != EMPTY_ENTRY) {
+            return None;
+        }
+        let original = prepared
+            .build_record(&entries, seed, raw_level, plus)
+            .ok()?;
+        let birth_level = u16::from_le_bytes([original[6], original[7]]);
+        let built = if birth_level == level {
+            original
+        } else {
+            prepared.shrine_level_after(&entries, &original, level)?
+        };
+        if built[10..12] != plus.to_le_bytes() {
+            return None;
+        }
+        let path = step.matches(generator, built, record, player, unlocks, progress)?;
+        Some(ReplayedWriter {
+            birth_level,
+            path,
+            same_template: built[2..4] == record[2..4],
         })
     };
-    progress.difficulties().into_iter().any(|difficulty| {
-        let state = PlayerState {
+    let can_use_scroll_grace =
+        rarity >= 4 && (0..7).any(|slot| record[0x34 + slot * 0x18 + 0x0E] & 2 != 0);
+    let mut conditional = None;
+    let mut partial = None;
+    for difficulty in progress.difficulties() {
+        // 0x550A18 and 0x9E689B bound this source's raw level before
+        // 0x5515FC clips the displayed level. A later independent level
+        // writer needs its own witness when those two fields diverge.
+        let direct_level_cap = [0, 160, 170, 180, 190, 210][usize::from(difficulty)];
+        let allowed_plus = [0, 5, 15, 30, 45, 120][usize::from(difficulty)];
+        // Forge levels follow the smith's menu rank. Crucible conversion can
+        // raise a predecessor beyond the usual drop level of that journey.
+        // Their acquisition witnesses validate their own final headers.
+        if raw_level == 0
+            || (!hell && !forged && raw_level > direct_level_cap)
+            || plus > allowed_plus
+        {
+            continue;
+        }
+        let player = PlayerState {
             type_class: difficulty,
             progress: progress.progress(difficulty),
         };
-        let Ok(prepared) = prepare(
-            generator,
-            item_id,
-            rarity,
-            state,
-            EquipmentGenerationContext::for_hell(hell),
-        ) else {
+        // The actual challenge-561 source emits 2000 on the weighted attempt.
+        // Its clock, level and reinforcement must also allow this exact seed.
+        let reward_candidate = (!hell && !forged && rarity == 4)
+            .then(|| {
+                generator.scroll_reward_candidate(
+                    item_id,
+                    player,
+                    561,
+                    unlocks.is_some_and(|history| history.acquired(item_id)),
+                )
+            })
+            .flatten();
+        let rewards = reward_candidate.into_iter().flat_map(|(subtype, edition)| {
+            [
+                EquipmentRewardAttempt::Guaranteed,
+                EquipmentRewardAttempt::DifficultyThreshold,
+            ]
+            .map(|attempt| NativeAffixSource::ScrollReward {
+                attempt,
+                subtype,
+                edition,
+            })
+        });
+        let forged_source = (forged && !hell).then_some(NativeAffixSource::Forge);
+        let campaign_core = (!hell
+            && !forged
+            && unlocks.is_some()
+            && nioh3_data::equipment_core_drop::sources(item_id, difficulty)
+                .next()
+                .is_some())
+        .then_some(NativeAffixSource::CampaignSoul);
+        let drops = sources.iter().copied().filter(|_| !forged);
+        for source in forged_source
+            .into_iter()
+            .chain(campaign_core)
+            .chain(drops)
+            .chain(rewards)
+        {
+            let Ok(mut prepared) = source.prepare(generator, item_id, rarity, player) else {
+                continue;
+            };
+            let may_witness_acquisition = unlocks.is_some_and(|h| match source {
+                NativeAffixSource::Forge => h.forge_inventory().is_some(),
+                NativeAffixSource::CampaignSoul => h.core_drop_enabled(difficulty),
+                NativeAffixSource::ScrollReward { .. }
+                | NativeAffixSource::Drop(NativeDropPromotion::DifficultyMultiplier) => {
+                    h.can_reach_reward_mission(difficulty)
+                }
+                NativeAffixSource::HellConversion(_) | NativeAffixSource::Drop(_) => false,
+            });
+            // A scroll can carry B11A when the item has no grace slot. It
+            // still selects the encounter, actor and source clock for that item.
+            let search_scene_preferences = may_witness_acquisition
+                && matches!(
+                    source,
+                    NativeAffixSource::ScrollReward { .. }
+                        | NativeAffixSource::Drop(NativeDropPromotion::DifficultyMultiplier)
+                );
+            let graces = if can_use_scroll_grace || search_scene_preferences {
+                scroll_grace_profiles(data_root, difficulty)
+            } else {
+                &[]
+            };
+            let mut eligible_header = None;
+            for preference in std::iter::once(None).chain(graces.iter().copied().map(Some)) {
+                if !source.supports_preference(difficulty, preference)
+                    || preference
+                        .is_some_and(|p| !prepared.bind_drop_grace(p) && can_use_scroll_grace)
+                {
+                    continue;
+                }
+                let Some(writer) = replay_matches(&prepared, player) else {
+                    continue;
+                };
+                if let NativeAffixSource::ScrollReward {
+                    attempt,
+                    subtype,
+                    edition,
+                } = source
+                {
+                    let found = *eligible_header.get_or_insert_with(|| {
+                        generator
+                            .reward_ticket_561(
+                                item_id,
+                                subtype,
+                                player,
+                                rarity,
+                                |id| unlocks.is_some_and(|h| h.acquired(id)),
+                                |e| {
+                                    e == edition
+                                        || e.is_available(|id| {
+                                            unlocks.is_some_and(|h| h.previously_granted(id))
+                                        })
+                                },
+                            )
+                            .and_then(|t| {
+                                nioh3_data::equipment_reward::reward_header_preimage(
+                                    difficulty,
+                                    attempt,
+                                    nioh3_data::equipment_reward::DropHeader {
+                                        seed,
+                                        rarity,
+                                        level: raw_level,
+                                        plus,
+                                    },
+                                    t,
+                                    8000,
+                                )
+                            })
+                            .is_some()
+                    });
+                    // A complete saved-state search uses the actual high-water
+                    // rank, which can supply a different plus and seed.
+                    if !found && !may_witness_acquisition {
+                        break;
+                    }
+                }
+                let route = NativeAffixRoute { source, preference };
+                let header = nioh3_data::equipment_reward::DropHeader {
+                    seed,
+                    rarity,
+                    level: raw_level,
+                    plus,
+                };
+                let reserve =
+                    nioh3_data::equipment_temper::WorkshopReserve::for_path(&writer.path.smith);
+                let acquisition = may_witness_acquisition
+                    && word(4) == 1
+                    && writer.same_template
+                    && post_admitted(
+                        step,
+                        source,
+                        record,
+                        player.type_class,
+                        progress.difficulty,
+                        &writer,
+                        unlocks,
+                    )
+                    && reserve.as_ref().is_some_and(|reserve| {
+                        verified_pickup(
+                            data_root,
+                            generator,
+                            route,
+                            (item_id, header),
+                            player,
+                            unlocks,
+                            reserve,
+                        )
+                    });
+                let located = LocatedRoute { route, acquisition };
+                if source.lacks_content_grant(unlocks) {
+                    conditional = Some(located);
+                    break;
+                }
+                if acquisition {
+                    return Some(located);
+                }
+                if partial.is_none() {
+                    partial = Some(located);
+                }
+                if !may_witness_acquisition {
+                    break;
+                }
+            }
+        }
+    }
+    conditional.or(partial)
+}
+
+struct ReplayedWriter {
+    birth_level: u16,
+    path: MenuPath,
+    same_template: bool,
+}
+
+/// The slot writer and the acquisition witness must share one affordable history.
+fn post_admitted(
+    step: ReplayStep,
+    source: NativeAffixSource,
+    record: &[u8; GENERATED_RECORD_BYTES],
+    class: u8,
+    menu_journey: u8,
+    writer: &ReplayedWriter,
+    history: Option<&EquipmentDropHistory>,
+) -> bool {
+    let word = |at| u16::from_le_bytes([record[at], record[at + 1]]);
+    let count = word(12);
+    if source != NativeAffixSource::CampaignSoul {
+        return count == 0
+            && !matches!(step, ReplayStep::SoulCoreCommit)
+            && (!matches!(step, ReplayStep::BlacksmithCommit) || !writer.path.smith.is_empty());
+    }
+    if !matches!(step, ReplayStep::SoulCoreCommit | ReplayStep::Generated) {
+        return false;
+    }
+    if writer.birth_level == word(6) && count == 0 && writer.path.commits == 0 {
+        return true;
+    }
+    let Some(history) = history else {
+        return false;
+    };
+    let (Some(funds), Some(stats)) = (history.soul_funds(), history.equipment_stats()) else {
+        return false;
+    };
+    nioh3_data::equipment_core_drop::sources(word(0), class).any(|s| {
+        let Some(group) = history.soul_group_history(s.group()) else {
             return false;
         };
-        let entries = prepared.generate(seed);
-        !entries.iter().all(|entry| entry.effect_id == EMPTY_ENTRY)
-            && prepared
-                .build_record(&entries, seed, level, 0)
-                .is_ok_and(|built| same(&built))
+        let covered = group.level.max(stats.core_level.saturating_sub(10));
+        let header = nioh3_data::equipment_reward::DropHeader {
+            seed: word(0x22),
+            rarity: record[0x30],
+            level: word(6),
+            plus: word(10),
+        };
+        nioh3_data::equipment_core_drop::menu_cost(
+            s.group(),
+            covered,
+            writer.birth_level,
+            header,
+            menu_journey,
+            count,
+            writer.path.commits,
+        )
+        .is_some_and(|fee| u64::from(funds) >= fee)
     })
+}
+
+fn verified_pickup(
+    data_root: &Path,
+    generator: &EquipmentGenerator<'_>,
+    route: NativeAffixRoute,
+    pickup: (u16, nioh3_data::equipment_reward::DropHeader),
+    player: PlayerState,
+    history: Option<&EquipmentDropHistory>,
+    reserve: &nioh3_data::equipment_temper::WorkshopReserve,
+) -> bool {
+    let (item, header) = pickup;
+    let Some(history) = history else {
+        return false;
+    };
+    let stock = history.forge_inventory();
+    if !reserve.funded(stock.map_or(0, |s| s.gold), |id| {
+        stock.map_or(0, |s| s.quantity(id))
+    }) {
+        return false;
+    }
+    if route.source == NativeAffixSource::Forge {
+        return stock.is_some_and(|stock| {
+            nioh3_data::equipment_forge::admits(
+                item,
+                header,
+                stock.maximum_challenge,
+                stock.gold - reserve.gold,
+                |key| stock.campaign_count(key),
+                |key| stock.learned(key),
+                |id| stock.quantity(id).saturating_sub(reserve.material(id)),
+            )
+        });
+    }
+    if route.source == NativeAffixSource::CampaignSoul {
+        let class = player.type_class;
+        let (Some(rank), Some(stats)) = (history.reinforcement_rank(), history.equipment_stats())
+        else {
+            return false;
+        };
+        return history.core_drop_enabled(class)
+            && nioh3_data::equipment_core_drop::sources(item, class)
+                .filter(|s| {
+                    history.completed_mission(s.mission(), class)
+                        && s.normal_placement(history.mission_world_seed(class))
+                        && s.required_content()
+                            .is_none_or(|id| history.previously_granted(id))
+                })
+                .any(|s| {
+                    let Some(collected) = history.soul_group_history(s.group()) else {
+                        return false;
+                    };
+                    let inputs = nioh3_data::equipment_core_drop::CoreDropState {
+                        rank,
+                        max_plus: stats.core_plus,
+                        divine: history.divine_drops(class),
+                        highest_grade: collected.rarity,
+                        seen: collected.counts,
+                    };
+                    std::iter::once(0)
+                        .chain(
+                            history
+                                .stone_stages(class)
+                                .into_iter()
+                                .filter(|s| s.0 == class)
+                                .map(|(_, stage)| 100 * (u32::from(stage) + 1)),
+                        )
+                        .any(|bonus| s.admits(header, inputs, bonus))
+                });
+    }
+    let Some((subtype, edition)) =
+        generator.enemy_pool_candidate(item, player, 561, history.acquired(item), header.rarity)
+    else {
+        return false;
+    };
+    if !edition.is_available(|id| history.previously_granted(id)) {
+        return false;
+    }
+    let attempt = match route.source {
+        NativeAffixSource::ScrollReward { attempt, .. } => Some(attempt),
+        NativeAffixSource::Drop(NativeDropPromotion::DifficultyMultiplier)
+            if player.type_class == 3 =>
+        {
+            None
+        }
+        NativeAffixSource::Forge
+        | NativeAffixSource::CampaignSoul
+        | NativeAffixSource::Drop(_)
+        | NativeAffixSource::HellConversion(_) => return false,
+    };
+    let Some(ticket) = generator.reward_ticket_561(
+        item,
+        subtype,
+        player,
+        header.rarity,
+        |id| history.acquired(id),
+        |e| e.is_available(|id| history.previously_granted(id)),
+    ) else {
+        return false;
+    };
+    let class = player.type_class;
+    if !history.can_reach_reward_mission(class) {
+        return false;
+    }
+    let (Some(highest_journey), Some(stats)) =
+        (history.reinforcement_rank(), history.equipment_stats())
+    else {
+        return false;
+    };
+    let rank = nioh3_data::equipment_reward::EquipmentRank {
+        highest_journey,
+        maximum_plus: stats.equipment_plus,
+    };
+    nioh3_data::equipment_reward::ordinary_mission_sources(
+        data_root,
+        class,
+        subtype,
+        route.preference,
+        history.completed_mission(0x0034, class),
+    )
+    .iter()
+    .any(|mission| match attempt {
+        Some(attempt) => nioh3_data::equipment_reward::ranked_reward_preimage(
+            attempt,
+            header,
+            ticket,
+            mission.preference_rate,
+            rank,
+        )
+        .is_some(),
+        None => {
+            let stages = history.stone_stages(class);
+            std::iter::once(0)
+                .chain(
+                    stages
+                        .iter()
+                        .filter(|(tier, _)| *tier == class)
+                        .map(|&(_, stage)| 100 * (u32::from(stage) + 1)),
+                )
+                .any(|stone_bonus| {
+                    let settings = nioh3_data::equipment_reward::OrdinaryDropSettings {
+                        divine: history.divine_drops(class),
+                        stone_bonus,
+                        rank,
+                    };
+                    mission.actors.iter().any(|&actor| {
+                        nioh3_data::equipment_reward::ordinary_header_preimage(
+                            actor,
+                            header,
+                            ticket,
+                            settings,
+                            mission.preference_rate,
+                        )
+                        .is_some()
+                    })
+                })
+        }
+    })
+}
+
+fn same_affixes(left: &[u8; GENERATED_RECORD_BYTES], right: &[u8; GENERATED_RECORD_BYTES]) -> bool {
+    (0..7).all(|index| same_slot(left, right, index))
+}
+
+fn same_slot(
+    left: &[u8; GENERATED_RECORD_BYTES],
+    right: &[u8; GENERATED_RECORD_BYTES],
+    index: usize,
+) -> bool {
+    let at = 0x34 + index * 0x18;
+    // Original initializer 0x551314 / 0x551340 preserves the caller's
+    // padding at 2..4, 0x0F, 0x13 and the high seven bits of 0x12.
+    left[at..at + 2] == right[at..at + 2]
+        && left[at + 4..at + 0x0F] == right[at + 4..at + 0x0F]
+        && left[at + 0x10..at + 0x12] == right[at + 0x10..at + 0x12]
+        && (left[at + 0x12] ^ right[at + 0x12]) & 1 == 0
+        && left[at + 0x14..at + 0x18] == right[at + 0x14..at + 0x18]
 }
 
 #[cfg(test)]
@@ -663,10 +1714,10 @@ mod tests {
         }
     }
 
-    /// Every item a seed gives, stored the way the inventory stores it,
-    /// audits natural; one changed roll does not replay.
+    /// An isolated builder reproduces its slots, and a changed roll fails.
+    /// A positive inventory verdict additionally needs a public acquisition.
     #[test]
-    fn seeded_records_audit_natural() {
+    fn seeded_records_replay_affixes_and_require_a_public_source() {
         let root = data_root();
         let generator = generator(&root).unwrap();
         let progress = owner_progress();
@@ -707,11 +1758,12 @@ mod tests {
                 let audit =
                     crate::equipment_rules::audit_json_replayed(&root, &record, Some(&progress));
                 assert_eq!(
-                    audit["natural"], true,
+                    audit["verdict"], "unverified",
                     "item {item:#x} rarity {rarity} seed {seed:#x}: {audit}"
                 );
+                assert_eq!(audit["natural"], false);
                 checked += 1;
-                if audit.get("replayed").is_some() {
+                if audit["affixes_replayed"] == true {
                     replayed += 1;
                 }
                 if let Some(slot) = (0..7).find(|slot| {
@@ -725,7 +1777,238 @@ mod tests {
             }
         }
         assert!(checked > 1000, "{checked}");
-        assert!(replayed > 0);
+        assert_eq!(replayed, checked);
+    }
+
+    #[test]
+    fn inventory_replays_scroll_grace_with_archive_bound_promotions() {
+        let root = data_root();
+        let progress = GenerationProgress {
+            difficulty: 3,
+            counters: [
+                [0, 0, 0, 6510, 0, 0, 0, 0],
+                [0, 0, 0, 7710, 0, 0, 0, 0],
+                [0; 8],
+            ],
+        };
+        let profiles = scroll_grace_profiles(&root, 3);
+        assert_eq!(profiles.len(), 60);
+        assert!(profiles.contains(&DropGracePreference {
+            effect_id: 0x47EC,
+            threshold: 1500
+        }));
+
+        let inventory: Value = serde_json::from_str(include_str!(
+            "../../nioh3-data/tests/fixtures/equipment_natural_v202.json"
+        ))
+        .unwrap();
+        let cases = [
+            (0x4BF7, 0x04BE),
+            (0x9C3C, 0x1536),
+            (0x67F8, 0x47A2),
+            (0xF523, 0x86C4),
+            (0x5095, 0xFBF4),
+            (0x1B0F, 0xA8A9),
+            (0x9BB6, 0x682F),
+            (0xE61E, 0x2A6B),
+            (0xE29B, 0x6EAB),
+            (0x01A8, 0xD974),
+        ];
+        for (item, seed) in cases {
+            let record = inventory["records"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find_map(|entry| {
+                    let raw = entry["record"].as_str()?;
+                    let record = (0..raw.len())
+                        .step_by(2)
+                        .map(|offset| u8::from_str_radix(&raw[offset..offset + 2], 16).ok())
+                        .collect::<Option<Vec<_>>>()?;
+                    (u16::from_le_bytes([record[0], record[1]]) == item
+                        && u16::from_le_bytes([record[0x22], record[0x23]]) == seed)
+                        .then_some(record)
+                })
+                .unwrap();
+            let witness = native_affix_route(&root, &record, Some(&progress), None);
+            match item {
+                0x9BB6 => assert!(
+                    matches!(
+                        witness,
+                        Some(NativeAffixRoute {
+                            source: NativeAffixSource::ScrollReward {
+                                attempt: EquipmentRewardAttempt::Guaranteed,
+                                subtype: 22,
+                                edition: RewardEdition::BASE
+                            },
+                            preference: Some(_)
+                        })
+                    ),
+                    "{witness:?}"
+                ),
+                0xE29B => assert!(matches!(
+                    witness,
+                    Some(NativeAffixRoute {
+                        source: NativeAffixSource::Drop(
+                            NativeDropPromotion::SourceBonusAndDifficultyMultiplier
+                        ),
+                        preference: Some(_)
+                    })
+                )),
+                _ => assert!(
+                    matches!(
+                        witness,
+                        Some(NativeAffixRoute {
+                            preference: Some(_),
+                            ..
+                        })
+                    ),
+                    "{item:#06x}: {witness:?}"
+                ),
+            }
+            let audit =
+                crate::equipment_rules::audit_json_replayed(&root, &record, Some(&progress));
+            assert_eq!(audit["verdict"], "unverified", "{item:04x} {audit}");
+            assert_eq!(audit["affixes_replayed"], true, "{audit}");
+        }
+    }
+
+    #[test]
+    fn replay_checks_every_native_owned_affix_bit() {
+        // Derived by running the original initializer on opposite scratch patterns.
+        const WRITTEN: [u8; 24] = [
+            255, 255, 0, 0, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 0, 255, 255, 1,
+            0, 255, 255, 255, 255,
+        ];
+        let generated = [0u8; GENERATED_RECORD_BYTES];
+        for slot in 0..7 {
+            for (field, written) in WRITTEN.iter().enumerate() {
+                for bit in 0..8 {
+                    let mask = 1 << bit;
+                    let mut changed = generated;
+                    changed[0x34 + slot * 24 + field] ^= mask;
+                    assert_eq!(
+                        same_affixes(&generated, &changed),
+                        written & mask == 0,
+                        "slot {slot}, byte {field:#04x}, bit {bit}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn inventory_audit_proves_difficulty_adjusted_drops() {
+        let root = data_root();
+        let generator = generator(&root).unwrap();
+        let progress = GenerationProgress {
+            difficulty: 3,
+            counters: [[0; 8]; 3],
+        };
+        let player = PlayerState {
+            type_class: 3,
+            progress: progress.progress(3),
+        };
+        let routes = [
+            NativeAffixSource::Drop(NativeDropPromotion::Default),
+            NativeAffixSource::Drop(NativeDropPromotion::SourceBonus),
+            NativeAffixSource::Drop(NativeDropPromotion::DifficultyMultiplier),
+            NativeAffixSource::Drop(NativeDropPromotion::SourceBonusAndDifficultyMultiplier),
+        ];
+        let prepared = routes.map(|route| route.prepare(generator, 0x3DA6, 3, player).unwrap());
+        for index in 2..prepared.len() {
+            let expected = &prepared[index];
+            let (seed, affixes) = (0..=u16::MAX)
+                .map(|seed| (seed, expected.generate(seed)))
+                .find(|(seed, affixes)| {
+                    affixes.iter().any(|entry| entry.effect_id != EMPTY_ENTRY)
+                        && prepared[..index]
+                            .iter()
+                            .all(|other| other.generate(*seed) != *affixes)
+                })
+                .unwrap();
+            let record = expected.build_record(&affixes, seed, 170, 0).unwrap();
+            assert_eq!(
+                native_affix_route(&root, &record, Some(&progress), None),
+                Some(NativeAffixRoute {
+                    source: routes[index],
+                    preference: None
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn inventory_audit_accepts_the_source_bonus_and_keeps_misses_pending() {
+        let root = data_root();
+        let generator = generator(&root).unwrap();
+        let progress = GenerationProgress {
+            difficulty: 3,
+            counters: [
+                [0, 0, 0, 6510, 0, 0, 0, 0],
+                [0, 0, 0, 7710, 0, 0, 0, 0],
+                [0; 8],
+            ],
+        };
+        let player = PlayerState {
+            type_class: 3,
+            progress: progress.progress(3),
+        };
+        let item = 0x4BF7;
+        let rarity = 3;
+        let ordinary = NativeAffixSource::Drop(NativeDropPromotion::Default)
+            .prepare(generator, item, rarity, player)
+            .unwrap();
+        let bonus = NativeAffixSource::Drop(NativeDropPromotion::SourceBonus)
+            .prepare(generator, item, rarity, player)
+            .unwrap();
+        let seed = (0..=u16::MAX)
+            .find(|&seed| ordinary.generate(seed) != bonus.generate(seed))
+            .unwrap();
+        let record = bonus
+            .build_record(&bonus.generate(seed), seed, 170, 0)
+            .unwrap();
+        assert_eq!(
+            native_affix_route(&root, &record, Some(&progress), None),
+            Some(NativeAffixRoute {
+                source: NativeAffixSource::Drop(NativeDropPromotion::SourceBonus),
+                preference: None
+            })
+        );
+        let audit = crate::equipment_rules::audit_json_replayed(&root, &record, Some(&progress));
+        assert_eq!(audit["affixes_replayed"], true, "{audit}");
+        assert_eq!(audit["verdict"], "unverified", "{audit}");
+
+        let mut changed = record;
+        let different_seed = (0..=u16::MAX)
+            .find(|&other| {
+                let expected = bonus.generate(seed);
+                ordinary.generate(other) != expected && bonus.generate(other) != expected
+            })
+            .unwrap();
+        changed[0x22..0x24].copy_from_slice(&different_seed.to_le_bytes());
+        let audit = crate::equipment_rules::audit_json_replayed(&root, &changed, Some(&progress));
+        assert_eq!(audit["verdict"], "unverified", "{audit}");
+        assert_eq!(audit["natural"], false, "{audit}");
+        assert_eq!(
+            audit["unverified"][0]["code"], "unverified_route",
+            "{audit}"
+        );
+        let no_progress = crate::equipment_rules::audit_json_replayed(&root, &record, None);
+        assert_eq!(no_progress["verdict"], "unverified", "{no_progress}");
+
+        let at = (0..7)
+            .map(|index| 0x34 + index * 0x18)
+            .find(|&at| record[at + 4..at + 8] != EMPTY_ENTRY.to_le_bytes())
+            .unwrap();
+        for (field, mask) in [(8, 1), (0x0D, 0x40), (0x0E, 0x80), (0x14, 1)] {
+            changed = record;
+            changed[at + field] ^= mask;
+            assert!(!replays_from_seed(&root, &changed, Some(&progress)));
+        }
+        changed = record;
+        changed[0x20] ^= 2;
+        assert!(!replays_from_seed(&root, &changed, Some(&progress)));
     }
 
     /// Natural hell weapons from the owner's saves (2026-10-11/13): item, seed,
@@ -937,7 +2220,10 @@ mod tests {
             assert!(generator.is_hell_effect(stored[0].0));
             assert_eq!(u16::from_le_bytes([record[0x10], record[0x11]]), skill);
             assert_eq!(record[0x1A] & 0x10, 0x10);
-            assert!(replays_from_seed(&root, &record, Some(&progress)));
+            assert!(
+                replays_from_seed(&root, &record, Some(&progress)),
+                "item {item:04X} seed {seed:04X} level {level} skill {skill:04X}"
+            );
             let normal = generator.prepare(item, 4, state).unwrap();
             let built = normal
                 .build_record(&normal.generate(seed), seed, level, 0)

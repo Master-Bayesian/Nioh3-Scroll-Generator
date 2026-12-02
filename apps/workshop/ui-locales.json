@@ -3416,6 +3416,34 @@
       "Conflicts with another effect",
       "他の効果と排他"
     ],
+    "同类词条超过自然生成上限": [
+      "Too many effects in this category for a natural drop",
+      "同じカテゴリの特殊効果が自然生成の上限を超えています"
+    ],
+    "这件装备的获得或加工方式需要进一步验证": [
+      "This item's acquisition or reforging route needs verification",
+      "この装備の入手または加工経路は追加確認が必要です"
+    ],
+    "游戏能重现这组词条，原件的取得条件还未证实。": [
+      "The game reproduces these effects. The original item's acquisition conditions are still unverified.",
+      "特殊効果を再現できました。元の装備の入手条件は未確認です。"
+    ],
+    "词条与原生掉落一致。这条途径需要对应 DLC，存档中没有当时的授权记录。": [
+      "The effects match a native drop that requires DLC. The save does not record the entitlement at the time of acquisition.",
+      "特殊効果はゲーム内のドロップ結果と一致します。この経路には対応するDLCが必要ですが、入手時の利用権はセーブデータに記録されません。"
+    ],
+    "需要角色的技能状态才能确认这些词条": [
+      "The character's skill state is required to verify these effects",
+      "これらの特殊効果を確認するにはキャラクターのスキル状態が必要です"
+    ],
+    "该词条与已有词条需要不同的生成情境": [
+      "This effect and an existing effect require different generation contexts",
+      "この特殊効果と既存の特殊効果では生成条件が異なります"
+    ],
+    "装备规则尚未确认，无法按合法模式写入。": [
+      "Equipment rules are unverified. Writing in legal mode is unavailable.",
+      "装備ルールが未確認のため、合法モードでは書き込めません。"
+    ],
     "数值不是自然生成能出现的值": [
       "Value cannot occur naturally",
       "自然には出ない数値"
@@ -4155,6 +4183,10 @@
     "，判定为自然": [
       ", audited as natural",
       "、判定：自然"
+    ],
+    "，判定为待确认": [
+      ", audited as unverified",
+      "、判定：未確認"
     ],
     "，判定为非自然": [
       ", audited as unnatural",
@@ -6412,9 +6444,13 @@
       "Matching seeds",
       "一致したシード数"
     ],
-    "目标存档的生成条件下没有匹配结果。可减少所选词条，或到神社保存当前进度后重新查找。": [
-      "No matches under the target save's generation conditions. Select fewer effects, or save your progress at a shrine and search again.",
-      "対象セーブの生成条件では一致する結果がありません。選択する特殊効果を減らすか、社で現在の進行状況を保存してから再検索してください。"
+    "目标存档已变化。请在上方点“重新读取”，再查找。": [
+      "The target save has changed. Click Reload above, then search again.",
+      "対象セーブが更新されました。上の「再読み込み」を押してから再検索してください。"
+    ],
+    "目标存档的生成条件下没有匹配结果。可减少所选词条，或到神社保存当前进度后点“重新读取”，再查找。": [
+      "No matches under the target save's generation conditions. Select fewer effects, or save at a shrine, click Reload above, and search again.",
+      "対象セーブの生成条件では一致する結果がありません。特殊効果を減らすか、社で進行状況を保存してから上の「再読み込み」を押し、再検索してください。"
     ],
     "本次要求的词条": [
       "Required effects for this addition",

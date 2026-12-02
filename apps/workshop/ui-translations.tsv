@@ -852,6 +852,13 @@ Windows 拒绝把备份移入回收站，备份没有被删除。	Windows refuse
 星号词条超过一条	More than one star effect	★効果が2つ以上
 星号标记与词条不一致	Star marker does not match the effect	★マークが効果と一致しない
 与另一条词条互斥	Conflicts with another effect	他の効果と排他
+同类词条超过自然生成上限	Too many effects in this category for a natural drop	同じカテゴリの特殊効果が自然生成の上限を超えています
+这件装备的获得或加工方式需要进一步验证	This item's acquisition or reforging route needs verification	この装備の入手または加工経路は追加確認が必要です
+游戏能重现这组词条，原件的取得条件还未证实。	The game reproduces these effects. The original item's acquisition conditions are still unverified.	特殊効果を再現できました。元の装備の入手条件は未確認です。
+词条与原生掉落一致。这条途径需要对应 DLC，存档中没有当时的授权记录。	The effects match a native drop that requires DLC. The save does not record the entitlement at the time of acquisition.	特殊効果はゲーム内のドロップ結果と一致します。この経路には対応するDLCが必要ですが、入手時の利用権はセーブデータに記録されません。
+需要角色的技能状态才能确认这些词条	The character's skill state is required to verify these effects	これらの特殊効果を確認するにはキャラクターのスキル状態が必要です
+该词条与已有词条需要不同的生成情境	This effect and an existing effect require different generation contexts	この特殊効果と既存の特殊効果では生成条件が異なります
+装备规则尚未确认，无法按合法模式写入。	Equipment rules are unverified. Writing in legal mode is unavailable.	装備ルールが未確認のため、合法モードでは書き込めません。
 数值不是自然生成能出现的值	Value cannot occur naturally	自然には出ない数値
 分位超出该稀有度范围	Roll is outside this rarity's range	ロールがこのレア度の範囲外
 地狱武技不属于该武器	These Crucible Arts do not belong to this weapon	地獄武技がこの武器のものではない
@@ -1037,6 +1044,7 @@ Windows 拒绝把备份移入回收站，备份没有被删除。	Windows refuse
 ，稀有度	, rarity	、レア度
 ，地狱武器	, Crucible weapon	、地獄武器
 ，判定为自然	, audited as natural	、判定：自然
+，判定为待确认	, audited as unverified	、判定：未確認
 ，判定为非自然	, audited as unnatural	、判定：非自然
 添加装备	Add equipment	装備を追加
 选择要添加的装备。之后可以设置等级、稀有度和词条；“合法修改”只列出这件装备能自然出现的词条。添加会生成修改计划，核对后写入存档，写入前自动备份。游戏必须回到标题界面或关闭。	Choose the equipment to add. You can then set its level, rarity and effects; "Legal edit" lists only effects this equipment can have naturally. Adding creates a change plan; review it, then write the save. The original save is backed up first. The game must be at the title screen or closed.	追加する装備を選んでください。その後、レベル・レア度・特殊効果を設定できます。「正規の編集」ではこの装備に自然に付く効果だけを表示します。追加すると変更計画が作成され、確認後にセーブへ書き込みます。書き込み前に元のセーブを自動でバックアップします。ゲームはタイトル画面に戻すか終了してください。
@@ -1602,7 +1610,8 @@ ID 或生成设置已变化，请重新查看；当前预览仍使用先前设�
 无法读取目标存档的难度和进度，请重新读取后再查找。	Could not read the target save's difficulty and progress. Reload it and search again.	対象セーブの難易度と進行状況を読み取れませんでした。再読み込みしてから検索してください。
 目标存档难度	Target save difficulty	対象セーブの難易度
 匹配种子数	Matching seeds	一致したシード数
-目标存档的生成条件下没有匹配结果。可减少所选词条，或到神社保存当前进度后重新查找。	No matches under the target save's generation conditions. Select fewer effects, or save your progress at a shrine and search again.	対象セーブの生成条件では一致する結果がありません。選択する特殊効果を減らすか、社で現在の進行状況を保存してから再検索してください。
+目标存档已变化。请在上方点“重新读取”，再查找。	The target save has changed. Click Reload above, then search again.	対象セーブが更新されました。上の「再読み込み」を押してから再検索してください。
+目标存档的生成条件下没有匹配结果。可减少所选词条，或到神社保存当前进度后点“重新读取”，再查找。	No matches under the target save's generation conditions. Select fewer effects, or save at a shrine, click Reload above, and search again.	対象セーブの生成条件では一致する結果がありません。特殊効果を減らすか、社で進行状況を保存してから上の「再読み込み」を押し、再検索してください。
 本次要求的词条	Required effects for this addition	今回の追加で必要な特殊効果
 游戏预览未包含全部所选词条，不能确认添加。请取消本次添加，核对目标存档与当前角色及进度后重新查找。	The game's preview is missing selected effects, so addition cannot be confirmed. Cancel, check the target save against the current character and progress, then search again.	ゲームのプレビューに選択した特殊効果が揃っていないため、追加を確定できません。今回の追加をキャンセルし、対象セーブと現在のキャラクター・進行状況を確認してから再検索してください。
 查找中…	Searching…	検索中…

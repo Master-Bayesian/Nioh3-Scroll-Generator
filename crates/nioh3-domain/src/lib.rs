@@ -9,6 +9,7 @@ pub mod context;
 pub mod effect;
 pub mod enemy;
 pub mod equipment;
+mod equipment_constraints;
 pub mod equipment_generation;
 pub mod install_materialize;
 pub mod preview;

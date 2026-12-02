@@ -460,6 +460,632 @@ fn find_unique(plain: &[u8], tag: &[u8]) -> Option<usize> {
     found.next().is_none().then_some(at + tag.len())
 }
 
+/// Independent character-local inputs consulted by equipment source witnesses.
+pub struct EquipmentDropHistory {
+    items: Option<EquipmentDropUnlocks>,
+    grants: Option<[u8; 64]>,
+    soul_groups: Option<Vec<u16>>,
+    core_history: std::collections::BTreeMap<u16, SoulGroupHistory>,
+    equipment_stats: Option<EquipmentStatistics>,
+    soul_funds: Option<u32>,
+    smith_manuals: Option<Vec<u16>>,
+    active_stone: Option<(u8, u8)>,
+    completed_stones: Option<[u32; 6]>,
+    drop_settings: Option<[[bool; 3]; 8]>,
+    reinforcement_rank: Option<u8>,
+    world_seeds: Option<[u32; 8]>,
+    completed_missions: std::collections::BTreeMap<u16, [bool; 8]>,
+    maximum_challenge: Option<u16>,
+    forge: Option<ForgeInventory>,
+}
+
+impl EquipmentDropHistory {
+    pub fn from_plain(plain: &[u8]) -> Self {
+        Self {
+            active_stone: active_stone_stage(plain),
+            completed_stones: completed_stone_stages(plain),
+            drop_settings: world_drop_settings(plain),
+            world_seeds: saved_world_seeds(plain),
+            reinforcement_rank: tagged_value_offset(plain, 0x382D_9CE4, 1)
+                .ok()
+                .and_then(|at| plain.get(at).copied())
+                .filter(|rank| (1..=5).contains(rank)),
+            completed_missions: completed_missions(plain).unwrap_or_default(),
+            maximum_challenge: saved_maximum_challenge(plain),
+            forge: ForgeInventory::from_plain(plain),
+            core_history: soul_group_history(plain).unwrap_or_default(),
+            equipment_stats: EquipmentStatistics::from_plain(plain),
+            soul_funds: tagged_value_offset(plain, 0x571E_4459, 4)
+                .ok()
+                .and_then(|at| plain.get(at..at + 4)?.try_into().ok())
+                .map(u32::from_le_bytes)
+                .filter(|value| *value <= 999_999_999),
+            items: equipment_drop_unlocks(plain),
+            grants: historical_content_grants(plain),
+            soul_groups: group_permissions::<28, 2>(
+                plain,
+                0x1798_DF25,
+                0xED43_7257,
+                [0x7B34_5BC8, 0x664B_1257],
+                1,
+            ),
+            smith_manuals: group_permissions::<37, 3>(
+                plain,
+                0x341E_223E,
+                0x96AC_D7CC,
+                [0xEE2C_C422, 0x8589_DF24, 0x0933_6595],
+                0,
+            ),
+        }
+    }
+    /// Class-three ordinary R4 drops consult the installed world's setting 0x7F.
+    pub fn divine_drops(&self, class: u8) -> bool {
+        self.drop_settings
+            .and_then(|v| v.get(usize::from(class)).map(|page| page[0]))
+            == Some(true)
+    }
+
+    pub fn completed_mission(&self, mission: u16, class: u8) -> bool {
+        self.completed_missions
+            .get(&mission)
+            .and_then(|page| page.get(usize::from(class)))
+            .copied()
+            == Some(true)
+    }
+
+    /// Both normal missions can be replayed, and 19EA can supply its own
+    /// independent 561 donor even after the character consumes an older one.
+    pub fn can_reach_reward_mission(&self, class: u8) -> bool {
+        class == 3
+            && self.completed_mission(0x19EA, class)
+            && self.previously_granted(8)
+            && self
+                .drop_settings
+                .is_some_and(|pages| pages[usize::from(class)][1])
+            && self
+                .maximum_challenge
+                .is_some_and(|level| level.saturating_add(30) >= 561)
+    }
+
+    pub fn mission_world_seed(&self, class: u8) -> Option<u32> {
+        self.world_seeds?.get(usize::from(class)).copied()
+    }
+
+    pub fn reinforcement_rank(&self) -> Option<u8> {
+        self.reinforcement_rank
+    }
+
+    pub fn core_drop_enabled(&self, class: u8) -> bool {
+        self.drop_settings
+            .and_then(|pages| pages.get(usize::from(class)).map(|p| p[2]))
+            == Some(true)
+    }
+
+    pub fn equipment_stats(&self) -> Option<EquipmentStatistics> {
+        self.equipment_stats
+    }
+
+    pub fn soul_group_history(&self, group: u16) -> Option<SoulGroupHistory> {
+        self.core_history.get(&group).copied()
+    }
+
+    pub fn soul_funds(&self) -> Option<u32> {
+        self.soul_funds
+    }
+
+    pub fn forge_inventory(&self) -> Option<&ForgeInventory> {
+        self.forge.as_ref()
+    }
+
+    /// The stone cycle and stage the player has actually been allowed to select.
+    pub fn stone_stages(&self, access: u8) -> Vec<(u8, u8)> {
+        let mut stages = Vec::new();
+        for cycle in 2..=access.min(5) {
+            let cleared = self
+                .completed_stones
+                .as_ref()
+                .map(|saved| saved[usize::from(cycle - 2)] as u8);
+            let active = self
+                .active_stone
+                .filter(|&(c, _)| c == cycle)
+                .map(|(_, s)| s);
+            if let Some(max) = active.into_iter().chain(cleared).max() {
+                stages.push((cycle, 0));
+                if max > 0 {
+                    stages.push((cycle, max));
+                }
+            }
+        }
+        stages
+    }
+
+    /// Current replacement permissions. Pickup can both set and clear these bits.
+    pub fn soul_groups(&self) -> Option<&[u16]> {
+        self.soul_groups.as_deref()
+    }
+
+    pub fn smith_manuals(&self) -> &[u16] {
+        self.smith_manuals.as_deref().unwrap_or_default()
+    }
+
+    pub fn acquired(&self, id: u16) -> bool {
+        self.items
+            .as_ref()
+            .is_some_and(|items| items.item_flags(id)[1])
+    }
+    /// Original setters can activate this character bit only after the native
+    /// platform entitlement and installation check succeeds for the same ID.
+    pub fn previously_granted(&self, id: u8) -> bool {
+        self.grants.as_ref().and_then(|g| g.get(usize::from(id))) == Some(&1)
+    }
+}
+
+/// Original stat array readers 0x606260 and 0x9EBDD7. A missing or malformed
+/// table cannot authorize progression-dependent equipment generation.
+#[derive(Clone, Copy, Debug)]
+pub struct EquipmentStatistics {
+    pub core_level: u16,
+    pub equipment_plus: u16,
+    pub core_plus: u16,
+}
+
+impl EquipmentStatistics {
+    fn from_plain(plain: &[u8]) -> Option<Self> {
+        const COUNT: usize = 900;
+        let header = [0x36F6_C11Eu32, 4 + 8 * COUNT as u32, COUNT as u32]
+            .map(u32::to_le_bytes)
+            .concat();
+        let at = find_unique(plain, &header)?;
+        let values = plain.get(at..at + 8 * COUNT)?.as_chunks::<8>().0;
+        let value = |index: usize| u16::try_from(u64::from_le_bytes(values[index])).ok();
+        Some(Self {
+            core_level: value(0xDA)?,
+            equipment_plus: value(0xDB)?,
+            core_plus: value(0xDC)?,
+        })
+    }
+}
+
+/// The native soul core group record is independent of replacement permissions.
+#[derive(Clone, Copy, Debug)]
+pub struct SoulGroupHistory {
+    pub rarity: u8,
+    pub counts: [u8; 4],
+    pub level: u16,
+    pub plus: u16,
+}
+
+fn soul_group_history(plain: &[u8]) -> Option<std::collections::BTreeMap<u16, SoulGroupHistory>> {
+    const COUNT: usize = 256;
+    const STRIDE: usize = 84;
+    const FIELDS: [(u32, usize); 9] = [
+        (0x8D6A_93F7, 2),
+        (0x1196_9EEB, 1),
+        (0xBF1B_89DC, 1),
+        (0x59BC_4C5D, 1),
+        (0xF45D_0EDE, 1),
+        (0x8EFD_D15F, 1),
+        (0xB3B2_C7DE, 1),
+        (0xAA49_90C1, 2),
+        (0x5629_771C, 2),
+    ];
+    let header = [0x5368_AEC5u32, (4 + COUNT * STRIDE) as u32, COUNT as u32]
+        .map(u32::to_le_bytes)
+        .concat();
+    let at = find_unique(plain, &header)?;
+    let mut groups = std::collections::BTreeMap::new();
+    for row in plain.get(at..at + COUNT * STRIDE)?.as_chunks::<STRIDE>().0 {
+        let mut values = [0u16; 9];
+        let mut offset = 0;
+        for (i, (tag, width)) in FIELDS.into_iter().enumerate() {
+            if row[offset..offset + 4] != tag.to_le_bytes()
+                || row[offset + 4..offset + 8] != (width as u32).to_le_bytes()
+            {
+                return None;
+            }
+            let data = &row[offset + 8..offset + 8 + width];
+            values[i] = if width == 1 {
+                u16::from(data[0])
+            } else {
+                u16::from_le_bytes(data.try_into().ok()?)
+            };
+            offset += 8 + width;
+        }
+        if values[0] == 0 {
+            continue;
+        }
+        let group = SoulGroupHistory {
+            rarity: u8::try_from(values[6]).ok()?,
+            counts: [
+                values[2] as u8,
+                values[3] as u8,
+                values[4] as u8,
+                values[5] as u8,
+            ],
+            level: values[7],
+            plus: values[8],
+        };
+        if groups.insert(values[0], group).is_some() {
+            return None;
+        }
+    }
+    Some(groups)
+}
+
+/// Inputs read by the original forge admission and price functions.
+#[derive(Debug, Clone)]
+pub struct ForgeInventory {
+    pub maximum_challenge: u16,
+    pub gold: u64,
+    recipes: std::collections::BTreeSet<u32>,
+    campaign_counts: Option<std::collections::BTreeMap<u16, u32>>,
+    materials: std::collections::BTreeMap<u16, u32>,
+}
+
+impl ForgeInventory {
+    fn from_plain(plain: &[u8]) -> Option<Self> {
+        let maximum_challenge = saved_maximum_challenge(plain)?;
+        let gold = read_currency(plain, Currency::Gold).ok()?;
+        let header = [0x82D5_47D1u32, 96004, 2000].map(u32::to_le_bytes).concat();
+        let start = find_unique(plain, &header)?;
+        let end = start.checked_add(96000)?;
+        if plain.get(end..end + 4)? != 0x122C_2F69u32.to_le_bytes() {
+            return None;
+        }
+        let mut recipes = std::collections::BTreeSet::new();
+        let mut keys = std::collections::BTreeSet::new();
+        for row in plain.get(start..end)?.as_chunks::<48>().0 {
+            for (offset, tag, width) in [
+                (0, 0xBCD7_2D03u32, 4u32),
+                (12, 0x4CE8_906D, 1),
+                (21, 0x0B2F_24AB, 1),
+                (30, 0x0F33_9BDA, 1),
+                (39, 0x86FA_E6EA, 1),
+            ] {
+                if row[offset..offset + 4] != tag.to_le_bytes()
+                    || row[offset + 4..offset + 8] != width.to_le_bytes()
+                {
+                    return None;
+                }
+            }
+            let id = u32::from_le_bytes(row[8..12].try_into().ok()?);
+            if row[20] > 1 || (id != 0 && !keys.insert(id)) {
+                return None;
+            }
+            if id != 0 && row[20] == 1 {
+                recipes.insert(id);
+            }
+        }
+        let mut materials = std::collections::BTreeMap::<u16, u32>::new();
+        for container in ItemContainer::ALL {
+            for record in item_region(plain, container)
+                .ok()?
+                .as_chunks::<ITEM_RECORD_BYTES>()
+                .0
+            {
+                let id = u16::from_le_bytes([record[0], record[1]]);
+                if id == 0 {
+                    continue;
+                }
+                let total = materials.entry(id).or_default();
+                *total = total.saturating_add(item_quantity(record).unwrap_or(1));
+            }
+        }
+        Some(Self {
+            maximum_challenge,
+            gold,
+            recipes,
+            campaign_counts: forge_campaign_counts(plain),
+            materials,
+        })
+    }
+
+    pub fn learned(&self, recipe: u32) -> bool {
+        self.recipes.contains(&recipe)
+    }
+    pub fn quantity(&self, material: u16) -> u32 {
+        self.materials.get(&material).copied().unwrap_or_default()
+    }
+
+    pub fn campaign_count(&self, key: u16) -> Option<u32> {
+        self.campaign_counts
+            .as_ref()
+            .map(|counts| counts.get(&key).copied().unwrap_or(0))
+    }
+}
+
+/// The map serialized by 0x1054721 and restored by 0x103CEDB feeds
+/// 0x3A1D04. A complete empty map is distinct from a missing one.
+fn forge_campaign_counts(plain: &[u8]) -> Option<std::collections::BTreeMap<u16, u32>> {
+    const COUNT: usize = 64;
+    const STRIDE: usize = 46;
+    let outer = [0x42FF_28A9u32, (4 + COUNT * STRIDE) as u32, COUNT as u32]
+        .map(u32::to_le_bytes)
+        .concat();
+    let at = find_unique(plain, &outer)?;
+    let mut result = std::collections::BTreeMap::new();
+    for row in plain.get(at..at + COUNT * STRIDE)?.as_chunks::<STRIDE>().0 {
+        for (offset, tag, width) in [
+            (0, 0x4939_E9B7u32, 4u32),
+            (12, 0xAC75_34D2, 4),
+            (24, 0x76C4_A15C, 4),
+            (36, 0x3E67_BFD5, 2),
+        ] {
+            if row[offset..offset + 4] != tag.to_le_bytes()
+                || row[offset + 4..offset + 8] != width.to_le_bytes()
+            {
+                return None;
+            }
+        }
+        let key = u16::try_from(u32::from_le_bytes(row[8..12].try_into().ok()?)).ok()?;
+        let count = u32::from_le_bytes(row[20..24].try_into().ok()?);
+        if key != 0 && result.insert(key, count).is_some() {
+            return None;
+        }
+    }
+    Some(result)
+}
+
+/// Character +0x5F68, the source-level cap used in 0x623458 and the forge.
+fn saved_maximum_challenge(plain: &[u8]) -> Option<u16> {
+    let header = [0x122C_2F69u32, 4].map(u32::to_le_bytes).concat();
+    let at = find_unique(plain, &header)?;
+    let following = [0x2F08_129Cu32, 4].map(u32::to_le_bytes).concat();
+    if plain.get(at + 4..at + 12)? != following {
+        return None;
+    }
+    u16::try_from(u32::from_le_bytes(plain.get(at..at + 4)?.try_into().ok()?)).ok()
+}
+
+/// The native mission selector writes the persistent visited byte. The
+/// separate reward entry checks the per-journey settled array.
+fn completed_missions(plain: &[u8]) -> Option<std::collections::BTreeMap<u16, [bool; 8]>> {
+    const COUNT: usize = 1048;
+    const STRIDE: usize = 0x181;
+    let tag = [0x5E2C_51C8u32, (4 + COUNT * STRIDE) as u32, COUNT as u32]
+        .map(u32::to_le_bytes)
+        .concat();
+    let at = find_unique(plain, &tag)?;
+    let mut completed = std::collections::BTreeMap::new();
+    let fields = [
+        (0x1F49_B27Au32, 4usize),
+        (0xE2B8_A671, 1),
+        (0xEE07_BA9E, 1),
+        (0x87E1_45B9, 1),
+        (0xEF22_6FA4, 1),
+        (0x6510_2CF5, 1),
+        (0x9C9B_B6AA, 12),
+        (0x2810_52AD, 12),
+        (0xDB92_1C28, 12),
+    ];
+    for row in plain.get(at..at + COUNT * STRIDE)?.as_chunks::<STRIDE>().0 {
+        let mut offset = 0;
+        for (tag, width) in fields {
+            if row[offset..offset + 4] != tag.to_le_bytes()
+                || row[offset + 4..offset + 8] != (width as u32).to_le_bytes()
+            {
+                return None;
+            }
+            if width == 12 && row[offset + 8..offset + 12] != 8u32.to_le_bytes() {
+                return None;
+            }
+            offset += 8 + width;
+        }
+        let key = u32::from_le_bytes(row[8..12].try_into().ok()?);
+        if key == 0 || key > u32::from(u16::MAX) || row[56] != 1 {
+            continue;
+        }
+        let flags: [u8; 8] = row[69..77].try_into().ok()?;
+        if flags.iter().any(|&flag| flag > 1)
+            || completed
+                .insert(key as u16, flags.map(|f| f == 1))
+                .is_some()
+        {
+            return None;
+        }
+    }
+    Some(completed)
+}
+
+/// 0x10419AE restores all eight seeds before the next field at world+0x1C0.
+fn saved_world_seeds(plain: &[u8]) -> Option<[u32; 8]> {
+    let header = [0xBBB9_D5A5u32, 36, 8].map(u32::to_le_bytes).concat();
+    let at = find_unique(plain, &header)?;
+    if plain.get(at + 32..at + 36)? != 0x6E81_AEBDu32.to_le_bytes() {
+        return None;
+    }
+    let mut seeds = [0; 8];
+    for (seed, bytes) in seeds
+        .iter_mut()
+        .zip(plain.get(at..at + 32)?.as_chunks::<4>().0)
+    {
+        *seed = u32::from_le_bytes(*bytes);
+    }
+    Some(seeds)
+}
+
+fn world_drop_settings(plain: &[u8]) -> Option<[[bool; 3]; 8]> {
+    let header = [0x2785_33CBu32, 8292, 8].map(u32::to_le_bytes).concat();
+    let at = find_unique(plain, &header)?;
+    let page_header = [0xD198_5692u32, 1028, 1024].map(u32::to_le_bytes).concat();
+    let pages = plain.get(at..at + 8 * 1036)?.as_chunks::<1036>().0;
+    let mut result = [[false; 3]; 8];
+    for (i, p) in pages.iter().enumerate() {
+        if p[..12] != page_header {
+            return None;
+        }
+        result[i] = [p[12 + 126] == 1, p[12 + 534] == 1, p[12 + 117] == 1];
+    }
+    Some(result)
+}
+
+/// 0x217E7EC updates the per-cycle maximum only when a stone matures.
+fn completed_stone_stages(plain: &[u8]) -> Option<[u32; 6]> {
+    let header = [0xFF63_8AE9u32, 28, 6].map(u32::to_le_bytes).concat();
+    let at = find_unique(plain, &header)?;
+    let bytes = plain.get(at..at + 24)?;
+    let mut values = [0u32; 6];
+    for (i, raw) in bytes.as_chunks::<4>().0.iter().enumerate() {
+        values[i] = u32::from_le_bytes(*raw);
+        if i < 4
+            && values[i]
+                > u32::from(
+                    nioh3_domain::equipment_generation::PenanceDeposit::max_stage(i as u8 + 2)?,
+                )
+        {
+            return None;
+        }
+    }
+    Some(values)
+}
+
+/// The three tags can also occur outside the deposit. Read them only inside
+/// the single versioned player deposit object and reject malformed fields.
+fn active_stone_stage(plain: &[u8]) -> Option<(u8, u8)> {
+    let header = [0x6812_BF0Eu32, 545, 1].map(u32::to_le_bytes).concat();
+    let at = find_unique(plain, &header)?;
+    let mut payload = plain.get(at..at + 541)?;
+    let (mut active, mut cycle, mut stage, mut meter) = (None, None, None, None);
+    while !payload.is_empty() {
+        let tag = u32::from_le_bytes(payload.get(..4)?.try_into().ok()?);
+        let size = u32::from_le_bytes(payload.get(4..8)?.try_into().ok()?) as usize;
+        let (field, rest) = payload.get(8..)?.split_at_checked(size)?;
+        match tag {
+            0xE881_36AC if active.is_none() && size == 1 => active = field.first().copied(),
+            0x59BE_5208 if cycle.is_none() && size == 1 => cycle = field.first().copied(),
+            0x8EDF_983F if stage.is_none() => {
+                stage = Some(u32::from_le_bytes(field.try_into().ok()?))
+            }
+            0x0973_C954 if meter.is_none() => {
+                meter = Some(u32::from_le_bytes(field.try_into().ok()?))
+            }
+            0xE881_36AC | 0x59BE_5208 | 0x8EDF_983F | 0x0973_C954 => return None,
+            _ => {}
+        }
+        payload = rest;
+    }
+    if active != Some(1) || meter? > 1_000_000 {
+        return None;
+    }
+    let cycle = cycle?;
+    let max_stage = nioh3_domain::equipment_generation::PenanceDeposit::max_stage(cycle)?;
+    let stage = u8::try_from(stage?).ok()?;
+    (stage <= max_stage).then_some((cycle, stage))
+}
+
+/// Both player group dictionaries use 2000 fixed-width tagged records. Their
+/// keys and permission fields belong to different maps in the native player.
+fn group_permissions<const ROW: usize, const N: usize>(
+    plain: &[u8],
+    outer: u32,
+    id_tag: u32,
+    field_tags: [u32; N],
+    permission: usize,
+) -> Option<Vec<u16>> {
+    let header = [outer, (2000 * ROW + 4) as u32, 2000]
+        .map(u32::to_le_bytes)
+        .concat();
+    let at = find_unique(plain, &header)?;
+    let mut groups = std::collections::BTreeMap::new();
+    for entry in plain.get(at..at + 2000 * ROW)?.as_chunks::<ROW>().0 {
+        if entry[..4] != id_tag.to_le_bytes() || entry[4..8] != 2u32.to_le_bytes() {
+            return None;
+        }
+        let group = u16::from_le_bytes([entry[8], entry[9]]);
+        for (field, tag) in entry[10..].as_chunks::<9>().0.iter().zip(field_tags) {
+            if field[..4] != tag.to_le_bytes()
+                || field[4..8] != 1u32.to_le_bytes()
+                || field[8] > 1
+                || group == 0 && field[8] != 0
+            {
+                return None;
+            }
+        }
+        if group != 0
+            && groups
+                .insert(group, entry[18 + 9 * permission] == 1)
+                .is_some()
+        {
+            return None;
+        }
+    }
+    Some(
+        groups
+            .into_iter()
+            .filter_map(|(id, enabled)| enabled.then_some(id))
+            .collect(),
+    )
+}
+
+fn historical_content_grants(plain: &[u8]) -> Option<[u8; 64]> {
+    let tag = [0xAD02_9E66u32, 68, 64].map(u32::to_le_bytes).concat();
+    let at = find_unique(plain, &tag)?;
+    let values: [u8; 64] = plain.get(at..at + 64)?.try_into().ok()?;
+    (plain.get(at + 64..at + 68)? == 0x710F_8D76u32.to_le_bytes()
+        && values.iter().all(|&value| value <= 1))
+    .then_some(values)
+}
+
+/// Item discovery bits consulted by the PC v2.02 native drop selector.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct EquipmentDropUnlocks(std::collections::BTreeMap<u16, [u8; 2]>);
+
+impl EquipmentDropUnlocks {
+    /// The native node +0x12 and +0x13 tests use separate serialized bytes.
+    pub fn item_flags(&self, item_id: u16) -> [bool; 2] {
+        self.0
+            .get(&item_id)
+            .copied()
+            .unwrap_or_default()
+            .map(|value| value != 0)
+    }
+}
+
+/// Original 0x105F2D7 stages 4096 nodes. Read the unique tagged collection
+/// as a unit so a duplicate key or partial snapshot cannot grant an unlock.
+pub fn equipment_drop_unlocks(plain: &[u8]) -> Option<EquipmentDropUnlocks> {
+    const COUNT: usize = 4096;
+    const TAGS: [u32; 6] = [
+        0xD2E0_9428,
+        0xACAC_991F,
+        0xE765_F774,
+        0x30DE_B57F,
+        0x6294_717A,
+        0x386E_76A3,
+    ];
+    let header = [0xB480_1375u32, 0x40004, COUNT as u32]
+        .map(u32::to_le_bytes)
+        .concat();
+    let start = find_unique(plain, &header)?;
+    let bytes = plain.get(start..)?.get(..COUNT * 64)?;
+    let id_tag = [0x08F3_C003u32, 2].map(u32::to_le_bytes).concat();
+    let mut result = EquipmentDropUnlocks::default();
+    for entry in bytes.as_chunks::<64>().0 {
+        if entry[..8] != id_tag {
+            return None;
+        }
+        let id = u16::from_le_bytes([entry[8], entry[9]]);
+        let mut values = [0; 6];
+        for (i, (field, tag)) in entry[10..].as_chunks::<9>().0.iter().zip(TAGS).enumerate() {
+            if field[..4] != tag.to_le_bytes() || field[4..8] != 1u32.to_le_bytes() {
+                return None;
+            }
+            values[i] = field[8];
+        }
+        if values[0] > 1 || values[1] > 1 {
+            return None;
+        }
+        if id == 0 {
+            if values != [0, 0, 0, 0, 0, 0x40] {
+                return None;
+            }
+        } else if result.0.insert(id, [values[0], values[1]]).is_some() {
+            return None;
+        }
+    }
+    Some(result)
+}
+
 /// Read the generator's player state from a decrypted save (PC v2.02). `None`
 /// when any field is missing, repeated or out of range.
 pub fn generation_progress(plain: &[u8]) -> Option<GenerationProgress> {
