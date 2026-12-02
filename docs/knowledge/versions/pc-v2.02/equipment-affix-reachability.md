@@ -714,7 +714,7 @@ and `rework-provenance/PC202_FORGE_PRICE_DOMAIN_CHECKS.json`.
 | Positive selector pools | All 23 types and 3,362 rows. Base yields 566/858 with no/all discovery. DLC8 yields 605/957. The verified character's historical grants and discovery admit 958. |
 | Encrypted inventory | The normal save job reads all 18 cases together, repeats with the prior discovery map removed and checks that both encrypted files keep their bytes. |
 | Historical affix replay | 110 of 110 retained records reproduce their seven slots. This measures the affix writer. Individual complete acquisition witnesses are tracked separately. Removing only the DLC8 grant keeps C928 pending. Removing discovery independently keeps the acquisition-gated weapons pending. |
-| Model | TLC explores 879,926 distinct states with the recurring stone protocol, saved reinforcement clocks and core payments. Negative controls include receipt of unavailable content, an impossible source header, a non-acquirable scroll seed, discarding retained slots, skipping maturity and writing past a full record. |
+| Model | TLC explored 1,759,659 distinct states at depth 20 and detected all 60 injected faults. The model covers stored-roll values, the recurring stone protocol, saved reinforcement clocks and core payments. Negative controls include receipt of unavailable content, an impossible source header, a non-acquirable scroll seed, discarding retained slots, skipping maturity and writing past a full record. |
 | Native inputs and outputs | 19 positive complete-token comparisons, five parameter faults, full 110-case original replay and independent 900-case original snapshot comparison. |
 
 The source-backed regression is in

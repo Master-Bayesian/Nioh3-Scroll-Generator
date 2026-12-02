@@ -115,12 +115,13 @@ still determines the core's generated level. `CoreMenusRequireCumulativeFunds`
 charges each refresh and commit against what remains in the wallet.
 The Rust replay and the original traces use the actual monetary values.
 
-The current normal run reached 879,926 distinct states at depth 20. Each of 53
-controls produced its named invariant violation. The capacity counterexample placed a
+The current normal run reached 1,759,659 distinct states at depth 20. Each of the
+60 controls produced its named invariant violation. The capacity counterexample placed a
 set, a hell effect, and an innate effect, then accepted a draw in an already
 spent category. The canonical configuration and the traces are in the
-retained model receipts. `ConstructorOnlyIsPending` rejects a natural
-verdict when the item builder matches and the initial acquisition is unknown.
+retained model receipts. `ConstructorOnlyIsPending` rejects an explicit replay
+verdict when only the item builder matches. `StaticApprovalRequiresMatchingValue`
+rejects a value that cannot come from the stored roll.
 
 The Rust matrix reads 165,240 native capacity cells across 1,620 item IDs
 and six rarities, checks 54 foreign-pool placements, and requires the
