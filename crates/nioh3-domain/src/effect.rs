@@ -529,6 +529,10 @@ impl<'a> GroupRow<'a> {
         u16_at(self.raw, 0x24)
     }
 
+    fn skill_key(&self) -> u16 {
+        u16_at(self.raw, 0x14)
+    }
+
     pub fn conflict_mask_0(&self) -> u32 {
         u32_at(self.raw, 0x54)
     }
@@ -551,6 +555,8 @@ pub struct ScrollItemDefinition {
 pub struct EffectGroupDefinition {
     pub group_key: u16,
     pub category_key: u16,
+    /// Installed skill selected by the marked accessory lottery, or zero.
+    pub skill_key: u16,
     pub conflict_mask_0: u32,
     pub conflict_mask_1: u32,
 }
@@ -854,6 +860,7 @@ impl EffectTableIndex {
                 EffectGroupDefinition {
                     group_key: group.group_key(),
                     category_key: group.category_key(),
+                    skill_key: group.skill_key(),
                     conflict_mask_0: group.conflict_mask_0(),
                     conflict_mask_1: group.conflict_mask_1(),
                 },

@@ -3,7 +3,7 @@ EXTENDS Naturals, FiniteSets, Sequences
 
 CONSTANTS AllowWrongPosition, IgnoreGroup, IgnoreMasks, IgnoreCapacity,
           ChargeSpecial, ApproveUncertain, SkipPreferredCategory,
-          IgnoreWeightColumn, ApproveMissingSkills, IgnoreEnvironment, RewriteReplacementMarker,
+          IgnoreWeightColumn, CollapseSkillSlots, ApproveMissingSkills, IgnoreEnvironment, RewriteReplacementMarker,
           KeepOldReplacementGroup, AllowLockedReplacement,
           KeepDrawnOfferGroup, AllowSixthOffer, SkipPreferenceDrawOnMiss,
           ApproveWithoutReplay, IgnoreStaticValue, ChangeAffixOnRefresh, AllowDifficultyPromotionOutsideDrop,
@@ -82,9 +82,11 @@ RewardGuard(p, ignoreActor, ignoreLevel, assumeLicense, ignoreKind) ==
 
 EligibleReward(p) == p.acquiredScroll /\ RewardGuard(p, FALSE, FALSE, FALSE, FALSE)
 
-WeightColumn(slot) == IF source = "restricted" /\ Positions[slot] = "random"
-                       THEN "skill"
-                       ELSE "item"
+NativeWeightColumn(slot) == IF source = "restricted" /\ slot = 4 THEN "skill" ELSE "item"
+WeightColumn(slot) ==
+    IF CollapseSkillSlots /\ source = "restricted" /\ Positions[slot] = "random"
+    THEN "skill"
+    ELSE NativeWeightColumn(slot)
 
 InWeightColumn(e, slot) ==
     /\ (e \notin {"skill", "rain"} \/ WeightColumn(slot) = "skill")
@@ -611,7 +613,9 @@ UncertainRecordIsNeverNatural ==
     verdict = "natural" =>
         IF replay = "constraints" THEN context = "supported" ELSE HasRouteEvidence
 MissingSkillStateIsNeverNatural == verdict = "natural" => HasSkillEvidence
-WeightColumnMatchesSlot == \A i \in DOMAIN entries : InWeightColumn(entries[i], i)
+WeightColumnMatchesSlot ==
+    /\ \A i \in DOMAIN entries : WeightColumn(i) = NativeWeightColumn(i)
+    /\ \A i \in DOMAIN entries : InWeightColumn(entries[i], i)
 EnvironmentMatchesCandidate == \A i \in DOMAIN entries : InEnvironment(entries[i])
 ReplacementPreservesSlotMarker == markers = placedMarkers
 ReplacementChangesGroup == replaced # "none" => Group(entries[5]) # Group(replaced)

@@ -34,6 +34,8 @@ pub const HELL_EFFECT_FLAG: u32 = 0x10;
 pub const STAR_NORMALIZATION_FLAG: u32 = 0x08;
 /// Entry byte `+0xE` bit the builder sets for a star effect.
 pub const STAR_ENTRY_FLAG: u8 = 0x04;
+/// Entry byte +0xE bit choosing the skill-restricted lottery for this slot.
+pub const SKILL_RESTRICTED_ENTRY_FLAG: u8 = 0x40;
 /// Record byte `+0x1A` marking a hell weapon.
 pub const HELL_RECORD_FLAG: u8 = 0x10;
 /// Random effects per natural record, by rarity 0..=5 (innate, set and grace excluded).
@@ -190,6 +192,10 @@ pub enum Finding {
     UnknownItem,
     UnsupportedRarity,
     UnverifiedRoute,
+    SkillStateRequired {
+        slot: usize,
+    },
+    MultipleSkillSlots,
     RewardRequiresContent,
     UnverifiedAcquisition,
     EffectCount {
@@ -512,21 +518,40 @@ impl<'a> EquipmentRules<'a> {
             && self.progress_reachable(effect)
     }
 
-    fn direct_candidate(&self, effect: &EffectDefinition, item: &EquipmentItem) -> bool {
-        effect.effect_id != 0
-            && effect.flags & (0x40 | 0x80) != 0
-            // Some hell-flagged effects also have a weight in a random draw.
-            && effect.slot_weight(item.random_slot.weight_column()) != 0
-            && self.weighted_for(effect, item)
+    /// Effects an ordinary (unmarked) random slot can hold.
+    pub fn random_pool(&self, item: &EquipmentItem, rarity: u8) -> Vec<PoolEffect> {
+        self.random_pool_in(item, rarity, RandomSlot::ItemColumn(item.weight_slot))
     }
 
-    /// Effects a random slot of this item may hold at this rarity.
-    pub fn random_pool(&self, item: &EquipmentItem, rarity: u8) -> Vec<PoolEffect> {
+    /// Effects with weight in the one marked slot, before filtering by skills.
+    pub fn skill_pool(&self, item: &EquipmentItem, rarity: u8) -> Vec<PoolEffect> {
+        if !item.needs_random_slot_skill_state() {
+            return Vec::new();
+        }
+        self.random_pool_in(item, rarity, RandomSlot::SkillRestricted)
+    }
+
+    fn random_pool_in(
+        &self,
+        item: &EquipmentItem,
+        rarity: u8,
+        slot: RandomSlot,
+    ) -> Vec<PoolEffect> {
         self.index
             .effects_in_row_order
             .iter()
             .filter(|effect| {
-                self.direct_candidate(effect, item) && effect.rarity_weight(rarity) > 0.0
+                effect.effect_id != 0
+                    && effect.flags & (0x40 | 0x80) != 0
+                    && effect.slot_weight(slot.weight_column()) != 0
+                    && (slot != RandomSlot::SkillRestricted
+                        || self
+                            .index
+                            .groups_by_key
+                            .get(&effect.group_key)
+                            .is_some_and(|group| group.skill_key != 0))
+                    && self.weighted_for(effect, item)
+                    && effect.rarity_weight(rarity) > 0.0
             })
             .map(|effect| PoolEffect {
                 effect_id: effect.effect_id,
@@ -832,11 +857,7 @@ impl<'a> EquipmentRules<'a> {
         // Findings no special route explains: the game rewrites an entry's group
         // marker whenever it writes the entry, blacksmith replacements included.
         let mut definite: Vec<Finding> = Vec::new();
-        if item.needs_random_slot_skill_state() && expected_roles.contains(&SlotRole::Random) {
-            // Candidate weights are necessary. The original also checks
-            // the subject against the player's learned/equipped skills.
-            unverified.push(Finding::UnverifiedRoute);
-        }
+
         if hell && !item.hell_capable() {
             structural.push(Finding::HellOnIneligibleItem);
         }
@@ -852,10 +873,22 @@ impl<'a> EquipmentRules<'a> {
             })
             .collect();
         if expected_roles.len() != entries.len() {
-            structural.push(Finding::EffectCount {
+            let count = Finding::EffectCount {
                 expected: expected_roles.len(),
                 actual: entries.len(),
-            });
+            };
+            // With no eligible skill, the second lottery miss clears the
+            // marked destination before the original normalizer compacts it.
+            if item.needs_random_slot_skill_state()
+                && entries.len() + 1 == expected_roles.len()
+                && entries
+                    .iter()
+                    .all(|entry| entry.4 & SKILL_RESTRICTED_ENTRY_FLAG == 0)
+            {
+                unverified.push(count);
+            } else {
+                structural.push(count);
+            }
         }
         let count = |role: SlotRole| expected_roles.iter().filter(|r| **r == role).count();
         let innate: Vec<u16> = item.innate_effects.iter().flatten().copied().collect();
@@ -865,8 +898,10 @@ impl<'a> EquipmentRules<'a> {
             .skip(count(SlotRole::Hell))
             .take(count(SlotRole::Innate))
             .collect();
-        let pool = self.random_pool(&item, rarity);
+        let ordinary_pool = self.random_pool(&item, rarity);
+        let skill_pool = self.skill_pool(&item, rarity);
         let hell_pool = self.hell_pool(&item);
+        let mut skill_slots = 0;
         let mut innate_seen: Vec<u16> = Vec::new();
         let mut environments = PossibleEnvironments::unknown();
         let (mut hell_seen, mut set_seen, mut grace_seen, mut stars) = (0, 0, 0, 0);
@@ -877,6 +912,13 @@ impl<'a> EquipmentRules<'a> {
                 continue;
             };
             let id = effect.effect_id;
+            let skill_slot = item.needs_random_slot_skill_state()
+                && entry_flags & SKILL_RESTRICTED_ENTRY_FLAG != 0;
+            let pool = if skill_slot {
+                &skill_pool
+            } else {
+                &ordinary_pool
+            };
             let role = if expected_innate.contains(&id) && !innate_seen.contains(&id) {
                 innate_seen.push(id);
                 SlotRole::Innate
@@ -896,6 +938,12 @@ impl<'a> EquipmentRules<'a> {
                 SlotRole::Random
             };
             audit.roles.push(Some(role));
+            if skill_slot && role == SlotRole::Random {
+                skill_slots += 1;
+                if pool.iter().any(|entry| entry.effect_id == id) {
+                    unverified.push(Finding::SkillStateRequired { slot });
+                }
+            }
             let entry =
                 &record[EFFECT_ENTRY_OFFSET + slot * EFFECT_ENTRY_BYTES..][..EFFECT_ENTRY_BYTES];
             let recorded_group = u16::from_le_bytes([entry[0], entry[1]]);
@@ -938,7 +986,7 @@ impl<'a> EquipmentRules<'a> {
                 structural.push(Finding::StarBelowRarity { slot });
             }
             let is_star = star_row;
-            match slot_eligibility(role, id, hell, &pool, &hell_pool) {
+            match slot_eligibility(role, id, hell, pool, &hell_pool) {
                 SlotEligibility::Eligible => {
                     // A generated record has one runtime lane. Soul-core
                     // replacements can happen later with a different lane.
@@ -987,6 +1035,12 @@ impl<'a> EquipmentRules<'a> {
                     values.push(Finding::ValueNotNatural { slot, value });
                 }
             }
+        }
+        if skill_slots > 1 {
+            structural.push(Finding::MultipleSkillSlots);
+        } else if skill_slots == 0 && item.needs_random_slot_skill_state() {
+            // The lottery can clear a marked entry when no skill qualifies.
+            unverified.push(Finding::UnverifiedRoute);
         }
         for expected in &expected_innate {
             if !innate_seen.contains(expected) {

@@ -1616,3 +1616,5 @@ ID 或生成设置已变化，请重新查看；当前预览仍使用先前设�
 游戏预览未包含全部所选词条，不能确认添加。请取消本次添加，核对目标存档与当前角色及进度后重新查找。	The game's preview is missing selected effects, so addition cannot be confirmed. Cancel, check the target save against the current character and progress, then search again.	ゲームのプレビューに選択した特殊効果が揃っていないため、追加を確定できません。今回の追加をキャンセルし、対象セーブと現在のキャラクター・進行状況を確認してから再検索してください。
 查找中…	Searching…	検索中…
 无法核对已保存的词条条件。请取消本次添加，然后重新准备。	The saved effect requirements cannot be verified. Cancel this addition and prepare it again.	保存済みの特殊効果条件を確認できません。今回の追加をキャンセルして、もう一度準備してください。
+技能限定词条位置超过一个	More than one skill-restricted effect slot	スキル限定の特殊効果枠が複数あります
+词条数值尚未确认，请从合法范围选择数值。	The effect value is unverified. Choose a value from the legal range.	特殊効果の数値を確認できません。適正な範囲から選んでください。

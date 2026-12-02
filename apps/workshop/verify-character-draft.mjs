@@ -46,7 +46,7 @@ const evidence = {
   pass: false,
   boundary: {
     browser: options.exe ? 'native WebView2 against the actual candidate frontend' : 'headless Chromium against the production workshop bundle',
-    bridge: 'scripted read-only runtime snapshot, legal values, and inventory cursor; all writes forbidden',
+    bridge: 'scripted runtime snapshot, legal values, and cursor; inspect selected write requests without performing a write',
     nativeHost: Boolean(options.exe),
     packaged: options.onefile,
     gameProcess: false,
@@ -118,7 +118,24 @@ const conflictingAccessory = {
   audit: { natural: false, verdict: 'unnatural', findings: [{ code: 'category_capacity', slot: 1, other: 0, expected: 1 }] },
 };
 const mixedEnvironment = { ...equipment(48), item_id: 0x27bf, appearance_id: 0x27bf };
-const restrictedSkill = { ...equipment(49), item_id: 0x066a, appearance_id: 0x066a };
+const restrictedSkill = {
+  ...equipment(49), item_id: 0x066a, appearance_id: 0x066a,
+  effects: [{ ...equipment(49).effects[0], skill_slot: true }, equipment(49).effects[1]],
+};
+const ninjaMixed = {
+  ...equipment(53), item_id: 0xa05e, appearance_id: 0xa05e,
+  effects: [0x53d4, 0x3da6, 0x64aa, 0x9ccf, 0xbabd].map((effect_id, index) => ({
+    index, effect_id, value: index === 0 || index === 1 ? 1 : index === 4 ? 0 : 100, star: false,
+    ...(index === 1 ? { skill_slot: true } : {}),
+  })),
+  audit: { natural: false, verdict: 'unverified', findings: [], unverified: [{ code: 'skill_state_required', slot: 1 }] },
+};
+const starMaximum = { ...equipment(54), item_id: 0xf5ca, appearance_id: 0xf5ca };
+const storedWrongRoll = {
+  ...starMaximum, slot_index: 55, inventory_key: 55,
+  effects: [starMaximum.effects[0], { index: 1, effect_id: 0xcdcc, value: 240, star: true }],
+  audit: { natural: false, verdict: 'unnatural', findings: [{ code: 'value_not_natural', slot: 1 }] },
+};
 const dlcReward = { ...equipment(50), item_id: 0xc928, appearance_id: 0xc928,
   audit: { natural: false, verdict: 'unverified', findings: [], unverified: [{ code: 'reward_requires_dlc' }] },
 };
@@ -130,19 +147,21 @@ const pendingAccessory = {
 };
 const liveCharacter = {
   source: 'runtime', game_version: '2.0.2.0', process_id: 4242,
-  currencies: { amrita: 0, gold: 0 }, equipment_slots: 11,
-  equipment: [equipment(42), equipment(43), { ...equipment(44), item_id: 0xbd6b, type_class: 54 }, { ...equipment(45), item_id: 0xfffe, type_class: 54 }, accessory, conflictingAccessory, mixedEnvironment, restrictedSkill, dlcReward, originPending, pendingAccessory],
+  currencies: { amrita: 0, gold: 0 }, equipment_slots: 14,
+  equipment: [equipment(42), equipment(43), { ...equipment(44), item_id: 0xbd6b, type_class: 54 }, { ...equipment(45), item_id: 0xfffe, type_class: 54 }, accessory, conflictingAccessory, mixedEnvironment, restrictedSkill, dlcReward, originPending, pendingAccessory, ninjaMixed, starMaximum, storedWrongRoll],
   items: [{ container: 'held', slot_index: 3, item_id: 8001, quantity: 5, limit: 99, record_sha256: 'c'.repeat(64) }],
 };
 const saveCharacter = {
   save_id: saveId, source_sha256: sourceSha, currencies: { amrita: 0, gold: 0 },
   equipment_slots: 0, equipment: [], items: [], generation,
 };
+const candidate = (effect_id, group, best = { value: 100, roll: 2 }, star = false) =>
+  ({ effect_id, star, min: best.value, max: best.value, best, group, masks: [0, 0] });
 const rules = (itemId) => ({
   item_id: itemId, known: true, roles: ['random', 'random'],
   random_pool: [
-    { effect_id: 15, star: false, min: 1, max: 100, group: 1, masks: [0, 0] },
-    { effect_id: 540, star: false, min: 1, max: 100, group: 2, masks: [0, 0] },
+    candidate(15, 1),
+    candidate(540, 2),
   ],
 });
 const previewItem = {
@@ -169,10 +188,23 @@ window.__seed.execute = async (command) => {
   if (method === 'save.character') return structuredClone(saveCharacter);
   if (method === 'runtime.equipment_rules') {
     if (params.item_id === 0xfffe) return { item_id: params.item_id, known: false };
+    if (params.item_id === 0xf5ca) return {
+      ...rules(params.item_id), random_pool: [...rules(params.item_id).random_pool,
+        candidate(0xcdcc, 3, { value: 240, roll: 100 }, true)],
+    };
+    if (params.item_id === 0xa05e) return {
+      item_id: params.item_id, known: true, roles: ['innate', 'random', 'random', 'random', 'grace'],
+      innate: [0x53d4], graces: [0xbabd],
+      affix_context: { skill_state_required: true, environment_by_effect: { [0x3da6]: 1, [0x64aa]: 1, [0x9ccf]: 1, [0xe6fd]: 1 } },
+      category_limits: { limits: { 26: 1, 31: 1 }, effects: { [0x3da6]: 26, [0xf0fb]: 26, [0xe6fd]: 31 } },
+      random_pool: [candidate(0x64aa, 1), candidate(0x9ccf, 2), candidate(0xe6fd, 3)],
+      skill_pool: [candidate(0x3da6, 4, { value: 1, roll: 2 }), candidate(0xf0fb, 5, { value: 1, roll: 2 })],
+    };
     if (params.item_id === 0x27bf || params.item_id === 0x066a) {
       const skillRestricted = params.item_id === 0x066a;
       return {
         ...rules(params.item_id),
+        ...(skillRestricted ? { skill_pool: [candidate(15, 1)] } : {}),
         affix_context: { skill_state_required: skillRestricted, environment_by_effect: { 15: 1, 540: skillRestricted ? 1 : 2 } },
       };
     }
@@ -191,7 +223,20 @@ window.__seed.execute = async (command) => {
       ],
     };
   }
-  if (method === 'runtime.effect_values') return { effect_id: params.effect_id, rarity: params.rarity, level: params.level, star: false, values: [{ value: 50, roll_min: 1, roll_max: 1, top_fraction: 1 }, { value: 100, roll_min: 2, roll_max: 2, top_fraction: 0.5 }] };
+  if (method === 'runtime.effect_values') {
+    const header = { effect_id: params.effect_id, rarity: params.rarity, level: params.level };
+    if (params.effect_id === 0xcdcc) {
+      const response = { ...header, star: true, values: [{ value: 232, roll_min: 96, roll_max: 96, top_fraction: 1 }, { value: 240, roll_min: 100, roll_max: 100, top_fraction: 0.5 }] };
+      if (window.__seed.holdStarValues) return new Promise(resolve => {
+        window.__seed.releaseStarValues = () => resolve(response);
+      });
+      return response;
+    }
+    const values = [0x53d4, 0x3da6, 0xf0fb].includes(params.effect_id)
+      ? [{ value: 1, roll_min: 1, roll_max: 2, top_fraction: 1 }]
+      : [{ value: 50, roll_min: 1, roll_max: 1, top_fraction: 1 }, { value: 100, roll_min: 2, roll_max: 2, top_fraction: 0.5 }];
+    return { ...header, star: false, values };
+  }
   if (method === 'runtime.equipment_seeds') {
     const mode = window.__seed.nextMode;
     window.__seed.nextMode = 'success';
@@ -203,7 +248,14 @@ window.__seed.execute = async (command) => {
   }
   if (method === 'save.discard') return { discarded: true };
   if (method === 'save.commit') throw new Error('E2E_BOUNDARY: save.commit must not be called');
-  if (method === 'runtime.character_edit') throw new Error('E2E_BOUNDARY: live writes are forbidden');
+  if (method === 'runtime.character_edit') {
+    if (window.__seed.inspectEdit) {
+      window.__seed.inspectEdit = false;
+      window.__seed.calls.at(-1).inspection = true;
+      return { character_edit: { state: 'rejected', error: 'No live write in the test' } };
+    }
+    throw new Error('E2E_BOUNDARY: live writes are forbidden');
+  }
   return {};
 };
 window.nioh = {
@@ -510,6 +562,65 @@ try {
         await revert.click();
       }
       await page.evaluate(() => { window.__seed.cursor = { menu_open: true, container: 'equipment', slot_index: 42, item_id: 171 }; }); await move(page, 42);
+      await page.evaluate(() => { window.__seed.cursor = { menu_open: true, container: 'equipment', slot_index: 53, item_id: 0xa05e }; });
+      await move(page, 53);
+      await page.locator('.character-detail .character-verdict.unverified').waitFor();
+      const ordinaryPicker = page.locator('.character-effects .effect-picker input').nth(2);
+      await ordinaryPicker.focus();
+      await ordinaryPicker.fill('0x3DA6');
+      requireCheck(locale + ': ordinary picker does not offer the retained skill effect', await effectOptions.count() === 1);
+      await ordinaryPicker.fill('0xE6FD');
+      requireCheck(locale + ': ordinary picker offers water damage beside the existing skill effect', await effectOptions.count() === 2);
+      await effectOptions.nth(1).click();
+      await page.evaluate(() => { window.__seed.inspectEdit = true; });
+      await page.locator('.character-detail .character-actions button.primary').click();
+      await page.waitForFunction(() => window.__seed.calls.some(call => call.inspection));
+      const ordinaryEdit = await page.evaluate(() => window.__seed.calls.at(-1)?.inspection
+        ? window.__seed.calls.at(-1).params : window.__seed.calls.find(call => call.inspection).params);
+      requireCheck(locale + ': editing an ordinary slot keeps the restricted entry byte-for-byte unrequested',
+        ordinaryEdit.equipment[0].patch.effects.length === 1
+          && ordinaryEdit.equipment[0].patch.effects[0].index === 2
+          && ordinaryEdit.equipment[0].patch.effects[0].effect_id === 0xe6fd, ordinaryEdit);
+      await page.locator('[data-draft-state="unchanged"]').waitFor();
+
+      await page.evaluate(() => {
+        window.__seed.holdStarValues = true;
+        window.__seed.cursor = { menu_open: true, container: 'equipment', slot_index: 54, item_id: 0xf5ca };
+      });
+      await page.locator('[data-row="equipment-54"]').click();
+      await page.locator('[data-row="equipment-54"].selected').waitFor();
+      const starEditor = page.locator('.character-effects tbody tr').nth(1);
+      const starPicker = starEditor.locator('.effect-picker input');
+      const highest = starEditor.locator('.character-value button');
+      await highest.waitFor();
+      await starPicker.focus();
+      await starPicker.fill('0xCDCC');
+      await effectOptions.nth(1).click();
+      await page.waitForFunction(() => !!window.__seed.releaseStarValues);
+      requireCheck(locale + ': selected star shows its own maximum immediately', await starEditor.locator('.character-value input').inputValue() === '240');
+      requireCheck(locale + ': previous effect maximum is unavailable during the range load', await highest.count() === 0);
+      await page.evaluate(() => window.__seed.releaseStarValues());
+      await highest.click();
+      await page.evaluate(() => { window.__seed.inspectEdit = true; });
+      await page.locator('.character-detail .character-actions button.primary').click();
+      await page.waitForFunction(() => window.__seed.calls.filter(call => call.inspection).length === 2);
+      const starEdit = await page.evaluate(() => window.__seed.calls.filter(call => call.inspection).at(-1).params.equipment[0].patch.effects[0]);
+      requireCheck(locale + ': highest star value and its original roll are sent together',
+        starEdit.effect_id === 0xcdcc && starEdit.value === 240 && starEdit.roll === 100 && starEdit.star === true, starEdit);
+      await page.locator('[data-draft-state="unchanged"]').waitFor();
+
+      await page.evaluate(() => { window.__seed.cursor = { menu_open: true, container: 'equipment', slot_index: 55, item_id: 0xf5ca }; });
+      await page.locator('[data-row="equipment-55"]').click();
+      await page.locator('[data-row="equipment-55"].selected').waitFor();
+      await highest.click();
+      await page.evaluate(() => { window.__seed.inspectEdit = true; });
+      await page.locator('.character-detail .character-actions button.primary').click();
+      await page.waitForFunction(() => window.__seed.calls.filter(call => call.inspection).length === 3);
+      const repairedEdit = await page.evaluate(() => window.__seed.calls.filter(call => call.inspection).at(-1).params.equipment[0].patch.effects[0]);
+      requireCheck(locale + ': highest repairs a diagnosed stored roll even at the same displayed value',
+        repairedEdit.effect_id === 0xcdcc && repairedEdit.value === 240 && repairedEdit.roll === 100, repairedEdit);
+      await page.locator('[data-draft-state="unchanged"]').waitFor();
+
       // Quantity edits share the same explicit status, while currencies remain independent.
       await page.evaluate(() => { window.__seed.cursor.menu_open = false; });
       await page.locator('.character-tabs button').nth(1).click();
@@ -519,8 +630,8 @@ try {
       await revert.click();
       record(locale + ': quantity revert clears the status', await page.locator('[data-draft-state="unchanged"]').innerText() === w.unchanged);
     }
-    const mutations = await page.evaluate(() => window.__seed.calls.filter(call => /commit|prepare_character_edit|character_edit|add_equipment/.test(call.method)));
-    record(locale + ': no mutation requested', mutations.length === 0, mutations, 'harness');
+    const mutations = await page.evaluate(() => window.__seed.calls.filter(call => !call.inspection && /commit|prepare_character_edit|character_edit|add_equipment/.test(call.method)));
+    record(locale + ': no unapproved mutation requested', mutations.length === 0, mutations, 'harness');
     if (!nativePage) await page.close();
   }
   if (nativePage && runLabel !== 'before') {

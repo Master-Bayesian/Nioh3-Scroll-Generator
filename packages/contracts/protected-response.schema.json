@@ -222,6 +222,10 @@
         "star": {
           "type": "boolean",
           "description": "The entry's star marker, as the game shows it."
+        },
+        "skill_slot": {
+          "type": "boolean",
+          "description": "The physical entry uses the restricted skill lottery."
         }
       },
       "required": [
@@ -634,6 +638,15 @@
                 "minimum": -2147483648,
                 "maximum": 2147483647
               },
+              "best": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "value": { "type": "integer", "minimum": -2147483648, "maximum": 2147483647 },
+                  "roll": { "type": "integer", "minimum": 0, "maximum": 255 }
+                },
+                "required": ["value", "roll"]
+              },
               "group": {
                 "type": "integer",
                 "minimum": 0,
@@ -655,6 +668,10 @@
               "star"
             ]
           }
+        },
+        "skill_pool": {
+          "description": "Weighted candidates for the marked skill slot, before checking the character's skills.",
+          "$ref": "#/definitions/EquipmentRules/properties/random_pool"
         },
         "hell_pool": {
           "type": "array",
@@ -680,6 +697,15 @@
                 "type": "integer",
                 "minimum": -2147483648,
                 "maximum": 2147483647
+              },
+              "best": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "value": { "type": "integer", "minimum": -2147483648, "maximum": 2147483647 },
+                  "roll": { "type": "integer", "minimum": 0, "maximum": 255 }
+                },
+                "required": ["value", "roll"]
               },
               "group": {
                 "type": "integer",

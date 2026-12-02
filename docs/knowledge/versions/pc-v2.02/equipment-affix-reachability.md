@@ -69,8 +69,10 @@ unresolved code ranges remain open.
 
 - **Progression and environment.** Item, rarity, playthrough, the progression
   vector and the three runtime lane predicates feed the lottery. Random
-  slots use the item's weight column. Native restricted items use column
-  `0x29` and require the player's eligible skills. The area selector at
+  slots normally use the item's weight column. On qualifying accessories
+  the single entry marked with `+0x0E & 0x40` uses column `0x29` and
+  requires the player's eligible skills. The rest retain the item column.
+  The area selector at
   `+0x18` is a full-width comparison in the class-5 weight branch.
 - **Promotion.** In `0x1114750`, context bit `0x02` adds the source bonus
   from resource row `0xA0D5`, bit `0x01` multiplies by a difficulty-table
@@ -607,6 +609,40 @@ native queue contents, headers and all seven slots are recorded in
 `rework-promotion/ALL_SEVEN_FIXED_SOURCE_AUTHENTIC_RANK3.json`.
 The fixed ordinary slot also issued 9C3C/1536 at +24 and E61E/2A6B at
 +21 on separate 13-draw streams.
+
+### Mixed random slots on skill-capable accessories
+
+In PC 2.02, `0x9DEC1C` requires item kind `0x2D32` and item flag
+`0x1000`. The six rarity rows each reserve one slot at `+0x28`.
+The original lottery at `0x557F34` marks that entry with `+0x0E`
+bit `0x40` and dispatches only that entry to weight column `0x29`.
+The other random entries use item `+0x15C`, usually `0x28` and
+occasionally `0x27`. The normalizer carries the full entry through the
+sort, including the bit. The category writer at `0x921120` uses rarity
+capacity one for category 26. All weighted skill-slot rows use that
+category, including the Scampuss capacity row `0x3DA6`. The ordinary
+rows for Glory, Wind Resistance, Poison Damage Taken over Time and
+Ranged Damage on the reported templates have weight only in `0x28`.
+
+The original skill filter at `0x5531F0` reads the effect group's
+`+0x14` skill key, checks kind two in the installed skill table, and
+requires either a learned flag or membership in the runtime eligibility
+tree. Scampuss capacity maps to group `0x7490` and skill `0x9B3B`.
+After a second miss, the lottery may remove the marked entry entirely.
+A current save snapshot does not reconstruct the runtime tree at
+acquisition. The checker keeps a compatible marked entry pending with a
+slot-specific reason. The editor lets ordinary entries change while
+preserving the marked entry. A new marked selection still requires
+skill evidence.
+
+The regression uses the [mixed-slot archive controls](../../../../crates/nioh3-data/tests/fixtures/equipment_mixed_skill_slots_v202.json).
+The two matching item templates verify the independent pools and
+preservation of the original slot bytes. The archived `04B0` record
+has inconsistent group markers and remains a negative control.
+The [protected save test](../../../../crates/nioh3-protected/tests/host_character_edit.rs)
+also verifies that Archer Waistguard star row `0xCDCC` at level 170
+and rarity four takes its highest value 240 at roll 100. The
+old slot's roll 96 instead yields 232.
 
 ### Fixed soul-core drops and replacement
 

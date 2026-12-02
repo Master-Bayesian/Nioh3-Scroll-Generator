@@ -2299,3 +2299,246 @@ fn accessory_category_limit_is_reported_after_edit_and_reload() {
     )
     .unwrap();
 }
+
+#[test]
+fn mixed_skill_slots_and_star_maximum_survive_saved_edits() {
+    const WATER_DAMAGE: u16 = 0xE6FD;
+    const STAR_EFFECT: u16 = 0xCDCC;
+    let data = repo_root().join("data");
+    let rules = nioh3_protected::equipment_rules::rules(&data).unwrap();
+    let capture: Value = serde_json::from_str(include_str!(
+        "../../nioh3-data/tests/fixtures/equipment_mixed_skill_slots_v202.json"
+    ))
+    .unwrap();
+    let archived = capture["records"].as_array().unwrap();
+    let natural: Value = serde_json::from_str(include_str!(
+        "../../nioh3-data/tests/fixtures/equipment_natural_v202.json"
+    ))
+    .unwrap();
+    let star_base = natural["records"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| decode_hex(row["record"].as_str().unwrap()))
+        .find(|raw| {
+            equipment_fields(raw).is_ok_and(|fields| {
+                fields.item_id == 0xF5CA
+                    && fields.level == 170
+                    && fields.rarity == 4
+                    && fields.effects[1].0 == 0x7803
+                    && raw[0x58] == 96
+            })
+        })
+        .expect("the original Archer Waistguard");
+    let star_slot = archived.len();
+    let mixed_slot = archived
+        .iter()
+        .position(|row| row["item"] == 0xA05E && row["seed"] == 0x579B)
+        .unwrap();
+    let mixed_raw = decode_hex(archived[mixed_slot]["record"].as_str().unwrap());
+    let mixed_fields = equipment_fields(&mixed_raw).unwrap();
+    let restricted = archived[mixed_slot]["skill_slot"].as_u64().unwrap() as usize;
+    let water_slot = mixed_fields
+        .effects
+        .iter()
+        .position(|entry| entry.0 == u32::from(WATER_DAMAGE))
+        .unwrap();
+    assert_ne!(water_slot, restricted);
+    let water_best = rules
+        .legal_values_for_item(
+            rules.item(mixed_fields.item_id),
+            WATER_DAMAGE,
+            mixed_fields.rarity,
+            mixed_fields.level,
+        )
+        .unwrap()
+        .last()
+        .copied()
+        .unwrap();
+    let star_best = rules
+        .legal_values_for_item(rules.item(0xF5CA), STAR_EFFECT, 4, 170)
+        .unwrap()
+        .last()
+        .copied()
+        .unwrap();
+    assert_eq!((star_best.value, star_best.roll_max), (240, 100));
+
+    let root = build_root().join(format!("tmp/skill-slot-and-star-{}", std::process::id()));
+    let path = fixture_save(&root);
+    let mut plain = decrypt_container(&std::fs::read(&path).unwrap()).unwrap();
+    use nioh3_save::character::{EQUIPMENT_GROUP_OFFSET, EQUIPMENT_REGION_END};
+    plain[EQUIPMENT_GROUP_OFFSET..EQUIPMENT_REGION_END].fill(0);
+    for (slot, raw) in archived
+        .iter()
+        .map(|row| decode_hex(row["record"].as_str().unwrap()))
+        .chain(std::iter::once(star_base))
+        .enumerate()
+    {
+        let at = equipment_offset(slot).unwrap();
+        plain[at..at + EQUIPMENT_RECORD_BYTES].copy_from_slice(&raw);
+    }
+    nioh3_save::patch_user_checksum(&mut plain).unwrap();
+    let original = encrypt_container(&plain).unwrap();
+    std::fs::write(&path, &original).unwrap();
+    let engine = Engine::load(
+        &data,
+        &repo_root().join("packages/contracts"),
+        None,
+        ContextSelection::Production(GameFileVersion(2, 0, 2, 0)),
+    )
+    .unwrap();
+    let mut runtime = AcceptanceHost::new(Box::new(
+        RuntimeApplication::new(root.join("runtime-state"), &data, engine.context().clone())
+            .unwrap(),
+    ));
+    assert_eq!(runtime.exchange("handshake", json!({}))["ok"], true);
+    let projected = runtime.exchange(
+        "runtime.equipment_rules",
+        json!({"item_id":0xA05E,"rarity":4,"level":170}),
+    );
+    let projected = &projected["result"];
+    let contains = |pool: &str, id: u16| {
+        projected[pool]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["effect_id"] == id)
+    };
+    assert!(contains("random_pool", WATER_DAMAGE));
+    assert!(contains("random_pool", 0x64AA) && contains("random_pool", 0x9CCF));
+    assert!(!contains("skill_pool", WATER_DAMAGE));
+    assert!(contains("skill_pool", 0x3DA6));
+    assert!(!contains("random_pool", 0x3DA6));
+    assert!(!contains("skill_pool", 0x3DF6));
+    assert_eq!(projected["category_limits"]["limits"]["26"], 1);
+    let star_rules = runtime.exchange(
+        "runtime.equipment_rules",
+        json!({"item_id":0xF5CA,"rarity":4,"level":170}),
+    );
+    let candidate = star_rules["result"]["random_pool"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["effect_id"] == STAR_EFFECT)
+        .unwrap();
+    assert_eq!(candidate["best"], json!({"value":240,"roll":100}));
+    runtime.close();
+
+    let mut host = AcceptanceHost::new(Box::new(
+        SaveApplication::new(root.join("state"), &data, engine.context().clone()).unwrap(),
+    ));
+    assert_eq!(host.exchange("handshake", json!({}))["ok"], true);
+    let registered = host.job("save.register", json!({"path":path}));
+    let save_id = registered["result"]["save_id"].as_str().unwrap();
+    let before = host.job("save.character", json!({"save_id":save_id}));
+    let rows = before["result"]["equipment"].as_array().unwrap();
+    assert_eq!(rows.len(), archived.len() + 1);
+    for (index, input) in archived.iter().enumerate() {
+        let row = &rows[index];
+        assert_eq!(row["item_id"], input["item"]);
+        assert_eq!(
+            row["effects"][input["skill_slot"].as_u64().unwrap() as usize]["skill_slot"],
+            true
+        );
+        if input["seed"] == 0x04B0 {
+            // This separate archival control already contains inconsistent markers.
+            assert_eq!(row["audit"]["verdict"], "unnatural", "{row}");
+            assert!(row["audit"]["findings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|finding| finding["code"] == "replaced_effect"));
+            continue;
+        }
+        assert_eq!(row["audit"]["findings"], json!([]), "{row}");
+        assert_eq!(row["audit"]["verdict"], "unverified", "{row}");
+        assert_eq!(
+            row["audit"]["unverified"],
+            json!([{"code":"skill_state_required","slot":input["skill_slot"]}]),
+            "{row}"
+        );
+    }
+    assert_eq!(rows[star_slot]["audit"]["verdict"], "natural");
+    let unpaired = host.job(
+        "save.prepare_character_edit",
+        json!({
+            "save_id":save_id,"source_sha256":before["result"]["source_sha256"],
+            "equipment":[{"slot_index":star_slot,"patch":{"effects":[
+                {"index":1,"effect_id":STAR_EFFECT,"value":star_best.value,"star":true}
+            ]}}],
+        }),
+    );
+    assert_eq!(unpaired["state"], "completed", "{unpaired}");
+    let unpaired_verdict = &unpaired["result"]["preview"]["equipment"][0]["after"]["audit"];
+    assert_eq!(
+        unpaired_verdict["verdict"], "unnatural",
+        "{unpaired_verdict}"
+    );
+    assert!(unpaired_verdict["findings"]
+        .as_array()
+        .unwrap()
+        .contains(&json!({"code":"value_not_natural","slot":1})));
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+    let _ = host.job(
+        "save.discard",
+        json!({"plan_id":unpaired["result"]["plan_id"]}),
+    );
+
+    let plan = host.job("save.prepare_character_edit", json!({
+        "save_id":save_id,"source_sha256":before["result"]["source_sha256"],
+        "equipment":[
+            {"slot_index":mixed_slot,"patch":{"effects":[
+                {"index":water_slot,"effect_id":WATER_DAMAGE,"value":water_best.value,"roll":water_best.roll_max}
+            ]}},
+            {"slot_index":star_slot,"patch":{"effects":[
+                {"index":1,"effect_id":STAR_EFFECT,"value":star_best.value,"roll":star_best.roll_max,"star":true}
+            ]}},
+        ],
+    }));
+    assert_eq!(plan["state"], "completed", "{plan}");
+    let previews = plan["result"]["preview"]["equipment"].as_array().unwrap();
+    assert_eq!(previews[0]["after"]["audit"], rows[mixed_slot]["audit"]);
+    assert_eq!(
+        previews[1]["after"]["audit"]["verdict"], "natural",
+        "{plan}"
+    );
+    let commit = host.job("save.commit", json!({"plan_id":plan["result"]["plan_id"]}));
+    assert_eq!(commit["state"], "completed", "{commit}");
+    let after = host.job("save.character", json!({"save_id":save_id}));
+    let refreshed = &after["result"]["equipment"];
+    assert_eq!(refreshed[mixed_slot]["audit"], rows[mixed_slot]["audit"]);
+    assert_eq!(refreshed[star_slot]["audit"]["verdict"], "natural");
+    let decrypted = decrypt_container(&std::fs::read(&path).unwrap()).unwrap();
+    let mixed_after = equipment_record(&decrypted, mixed_slot).unwrap();
+    let skill_entry = 0x34 + restricted * 24;
+    assert_eq!(
+        &mixed_after[skill_entry..skill_entry + 24],
+        &mixed_raw[skill_entry..skill_entry + 24]
+    );
+    let star_after = equipment_record(&decrypted, star_slot).unwrap();
+    assert_eq!(star_after[0x58], 100);
+    assert_eq!(
+        equipment_fields(star_after).unwrap().effects[1],
+        (u32::from(STAR_EFFECT), 240)
+    );
+    host.close();
+
+    let report = json!({
+        "game_version":"2.0.2.0","native_input_archive_sha256":capture["source_sha256"],
+        "native_records":rows[..archived.len()].iter().map(|row| json!({
+            "item":row["item_id"],"seed":row["seed"],"audit":row["audit"]
+        })).collect::<Vec<_>>(),
+        "retained_skill_entry_unchanged":true,"unpaired_star":unpaired_verdict,
+        "paired_star_preview":previews[1]["after"]["audit"],
+        "paired_star_reloaded":refreshed[star_slot]["audit"],"paired_value":240,"paired_roll":100
+    });
+    if let Some(evidence) = std::env::var_os("NIOH3_EQUIPMENT_ROUTE_EVIDENCE") {
+        let evidence = PathBuf::from(evidence);
+        std::fs::create_dir_all(&evidence).unwrap();
+        std::fs::write(
+            evidence.join("mixed-skill-and-star-save-roundtrip.json"),
+            serde_json::to_vec_pretty(&report).unwrap(),
+        )
+        .unwrap();
+    }
+}

@@ -56,6 +56,13 @@
     "expected": "Invariant WeightColumnMatchesSlot is violated"
   },
   {
+    "name": "apply-skill-weights-to-ordinary-slot",
+    "overrides": {
+      "CollapseSkillSlots": true
+    },
+    "expected": "Invariant WeightColumnMatchesSlot is violated"
+  },
+  {
     "name": "approve-without-skill-context",
     "overrides": {
       "ApproveMissingSkills": true

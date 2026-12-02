@@ -50,12 +50,14 @@ interface ItemRow {
 const HELL_SKILL_NAMES: Record<string, string> = hellSkillNames.skills;
 const CONTAINER_LABEL: Record<Container, string> = { held: "持有", storage: "仓库" };
 type LegalValue = EffectValues["values"][number];
+const NO_EFFECT_VALUES: (EffectValues | null)[] = [];
 type Finding = NonNullable<CharacterEquipment["audit"]>["findings"][number];
 interface Candidate {
   id: number;
   star?: boolean;
   min?: number;
   max?: number;
+  best?: NonNullable<EquipmentRules["random_pool"]>[number]["best"];
   /** Group and conflict masks of a drawn (random or hell) candidate. */
   group?: number;
   masks?: number[];
@@ -175,6 +177,8 @@ const FINDING_LABEL: Record<string, string> = {
   unknown_item: "物品不在当前版本的物品表中",
   unsupported_rarity: "稀有度超出自然范围",
   unverified_route: "这件装备的获得或加工方式需要进一步验证",
+  skill_state_required: "需要角色的技能状态才能确认这些词条",
+  multiple_skill_slots: "技能限定词条位置超过一个",
   unverified_acquisition: "游戏能重现这组词条，原件的取得条件还未证实。",
   reward_requires_dlc: "词条与原生掉落一致。这条途径需要对应 DLC，存档中没有当时的授权记录。",
   effect_count: "词条数量与该稀有度不符",
@@ -358,8 +362,18 @@ function legalValues(effectId: number, rarity: number, level: number, itemId: nu
   if (!pending) {
     pending = window.operations
       .execute({ method: "runtime.effect_values", params: { effect_id: effectId, rarity, level, item_id: itemId } })
-      .then(result => (result && "values" in result ? (result as EffectValues) : null))
-      .catch(() => null);
+      .then(result => {
+        if (result && "values" in result && "effect_id" in result && "rarity" in result && "level" in result
+          && result.effect_id === effectId && result.rarity === rarity && result.level === level) {
+          return result;
+        }
+        valueCache.delete(key);
+        return null;
+      })
+      .catch(() => {
+        valueCache.delete(key);
+        return null;
+      });
     valueCache.set(key, pending);
   }
   return pending;
@@ -379,7 +393,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [modded, setModded] = useState(false);
   const [ruleState, setRuleState] = useState<DraftRulesState>({ kind: "idle" });
-  const [values, setValues] = useState<(EffectValues | null)[]>([]);
+  const [valueState, setValueState] = useState<{ identity: string; entries: (EffectValues | null)[] } | null>(null);
   const [plan, setPlan] = useState<{ plan_id: string; preview: Record<string, unknown> } | null>(null);
   // A new plan is shown where the player is looking, not above a scrolled side panel (UI-026).
   const planRef = useRef<HTMLElement | null>(null);
@@ -742,15 +756,18 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
 
   // Legal values of every chosen effect.
   const effectKey = draft?.effects.map(effect => effect.id).join(",") ?? "";
+  const valueIdentity = JSON.stringify([row?.item_id, rarity, level, effectKey]);
+  const values = valueState?.identity === valueIdentity ? valueState.entries : NO_EFFECT_VALUES;
   useEffect(() => {
-    if (!draft || rarity === null || level === null || rarity > 5) { setValues([]); return; }
+    if (!draft || rarity === null || level === null || rarity > 5) return;
     let live = true;
     Promise.all(draft.effects.map(effect => {
       const id = parseEffectId(effect.id);
       return id === null || id === EMPTY_EFFECT || id > 0xffff ? Promise.resolve(null) : legalValues(id, rarity, level, row?.item_id);
-    })).then(list => { if (live) setValues(list); }).catch(() => { if (live) setValues([]); });
+    })).then(entries => { if (live) setValueState({ identity: valueIdentity, entries }); })
+      .catch(() => { if (live) setValueState(null); });
     return () => { live = false; };
-  }, [effectKey, rarity, level, row?.item_id]);
+  }, [valueIdentity]);
 
   // A new item's effects start at their best natural value.
   useEffect(() => {
@@ -861,6 +878,9 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     }
   }
 
+  const skillSlot = (index: number) => rules?.affix_context?.skill_state_required === true
+    && row?.effects[index]?.skill_slot === true;
+
   /** Natural candidates for one slot, or every effect in modded mode. */
   function candidatesFor(index: number, natural = false): Candidate[] {
     if (!rules?.known || !rules.roles) return natural ? [] : ALL_EFFECTS;
@@ -876,9 +896,11 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     else if (role === "set") list = rules.set_effect == null ? [] : [{ id: rules.set_effect }];
     else if (role === "grace") list = (rules.graces ?? []).map(id => ({ id }));
     else if (role === "hell")
-      list = (rules.hell_pool ?? []).map(entry => ({ id: entry.effect_id, min: entry.min, max: entry.max, group: entry.group, masks: entry.masks }));
+      list = (rules.hell_pool ?? []).map(entry => ({ id: entry.effect_id, min: entry.min, max: entry.max, best: entry.best, group: entry.group, masks: entry.masks }));
     else if (role === "random")
-      list = (rules.random_pool ?? []).map(entry => ({ id: entry.effect_id, star: entry.star, min: entry.min, max: entry.max, group: entry.group, masks: entry.masks }));
+      list = ((skillSlot(index) ? rules.skill_pool : rules.random_pool) ?? []).map(entry => ({
+        id: entry.effect_id, star: entry.star, min: entry.min, max: entry.max, best: entry.best, group: entry.group, masks: entry.masks,
+      }));
     if (natural) return list;
     // Drop candidates the other drawn slots exclude.
     list = list.filter(candidate => draftGroupConflict(index, candidate.id) === undefined
@@ -917,7 +939,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   }
 
   const drawKeys = useMemo(() => new Map(
-    [...(rules?.random_pool ?? []), ...(rules?.hell_pool ?? [])].map(entry => [entry.effect_id, entry]),
+    [...(rules?.random_pool ?? []), ...(rules?.skill_pool ?? []), ...(rules?.hell_pool ?? [])].map(entry => [entry.effect_id, entry]),
   ), [rules]);
 
   function draftGroupConflict(index: number, id: number, earlierOnly = false) {
@@ -965,8 +987,8 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     const id = candidate.id;
     setEffect(index, {
       id: id === EMPTY_EFFECT ? "" : hex(id),
-      value: candidate.max != null && !modded ? String(candidate.max) : draft?.effects[index].value ?? "",
-      roll: null,
+      value: !modded && candidate.best ? String(candidate.best.value) : draft?.effects[index].value ?? "",
+      roll: !modded ? candidate.best?.roll ?? null : null,
       star: id === EMPTY_EFFECT ? null : candidate.star ?? null,
     });
   }
@@ -974,14 +996,20 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   /** Match a changed value to its roll; restoring the source value clears the edit. */
   function valueFields(index: number, text: string): Partial<DraftEffect> {
     const before = row?.effects[index];
-    const restored = before?.effect_id === parseEffectId(draft?.effects[index].id ?? "") && String(before?.value) === text;
+    const audit = row?.audit;
+    const wrongRoll = [...(audit?.findings ?? []), ...(audit?.unverified ?? [])].some(finding =>
+      finding.slot === index && (finding.code === "value_not_natural" || finding.code === "roll_out_of_range"));
+    const restored = !wrongRoll && before?.effect_id === parseEffectId(draft?.effects[index].id ?? "")
+      && String(before?.value) === text;
     const match = values[index]?.values.find(entry => String(entry.value) === text.trim());
     return { value: text, roll: restored ? null : match?.roll_max ?? null, star: restored ? null : values[index]?.star ?? null };
   }
 
   function chooseValue(index: number, text: string) {
-    if (draft?.effects[index].value === text) return;
-    setEffect(index, valueFields(index, text));
+    const current = draft?.effects[index];
+    const next = valueFields(index, text);
+    if (current && current.value === next.value && current.roll === next.roll) return;
+    setEffect(index, next);
   }
 
   function best(index: number): LegalValue | undefined {
@@ -994,7 +1022,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     const effects = draft.effects.map((effect, index) => {
       const role = rules?.roles?.[index];
       const top = best(index);
-      if (!top || role === "set" || role === "grace" || effect.value === String(top.value)) return effect;
+      if (!top || role === "set" || role === "grace") return effect;
       return { ...effect, ...valueFields(index, String(top.value)) };
     });
     setDraft({ ...draft, effects });
@@ -1074,8 +1102,21 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       other !== undefined && otherId !== null ? { slot: other, effectId: otherId } : undefined)];
   }) ?? [];
   const affixContext = rules?.affix_context;
-  const draftNeedsSkillState = affixContext?.skill_state_required === true;
-  const skillStateNote = "需要角色的技能状态才能确认这些词条";
+  const templateNeedsSkillState = affixContext?.skill_state_required === true;
+  const draftNeedsSkillState = templateNeedsSkillState && (adding || !!draft?.effects.some((effect, index) => {
+    const original = row?.effects[index];
+    return skillSlot(index) && original !== undefined
+      && (parseEffectId(effect.id) !== original.effect_id || effect.value.trim() !== String(original.value)
+        || effect.roll !== null || level !== row?.level || rarity !== row?.rarity);
+  }));
+  const skillStateNote = FINDING_LABEL.skill_state_required;
+  const draftNeedsRoll = !adding && !!draft?.effects.some((effect, index) => {
+    const id = parseEffectId(effect.id);
+    const role = rules?.roles?.[index];
+    const original = row?.effects[index];
+    return id !== null && id !== EMPTY_EFFECT && role !== "set" && role !== "grace"
+      && effect.roll === null && (id !== original?.effect_id || effect.value.trim() !== String(original?.value));
+  });
   const draftEnvironmentNotes: string[] = [];
   if (draft && affixContext && !rules?.soul_core) {
     let possible = 3;
@@ -1273,6 +1314,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       if (!modded && !rules?.roles) throw new Error("装备规则尚未确认，无法按合法模式写入。");
       if (draftStaticNotes.length && !modded) throw new Error("当前修改不符合自然规则。如需保留，请切换到“魔改”。");
       if (draftNeedsSkillState && !modded) throw new Error(skillStateNote);
+      if (draftNeedsRoll && !modded) throw new Error("词条数值尚未确认，请从合法范围选择数值。");
       if (row.slot_index === NEW_SLOT) {
         const level = parseAmount(draft.level, 65535);
         const plus = parseAmount(draft.plus, 65535);
@@ -1316,7 +1358,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     dispatchSeed({ type: "start", identity: requestIdentity, requestId });
     setMessage("");
     try {
-      if (draftNeedsSkillState) throw new Error(skillStateNote);
+      if (templateNeedsSkillState) throw new Error(skillStateNote);
       if (!generation) throw new Error("没有从存档里读到难度和进度，不能按游戏规则生成。请点“重新读取”后再试；仍然不行的话，可以改用“魔改”添加。");
       const level = parseAmount(draft.level, 180);
       const plus = parseAmount(draft.plus, 65535);
