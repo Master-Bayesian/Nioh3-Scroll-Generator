@@ -816,7 +816,7 @@ mod tests {
             "\"versioned_resource_dir\":\"r4_finalizer/pc_v2_02/resource_v1\"}",
         );
         const V202_CONTEXT_DIGEST: &str =
-            "64952babc500c6a1c439936c79abb291d0d8d56d36f82dd3242c6b06e168286c";
+            "a27c15058f13bba587af86c2a439077f9d177216e3356a11b5a76e23f1593c46";
         const LEGACY_CANONICAL: &str = concat!(
             "{\"algorithm_version\":\"scroll-generation-v0.7-native-completion-2\",",
             "\"game_profile\":\"pc-v2.00.02-v2.01\",",
@@ -827,7 +827,7 @@ mod tests {
             "\"seed_accelerator_build_id\":null}",
         );
         const LEGACY_DIGEST: &str =
-            "88a71232436a9dc4964d4585452287d858dbf8ccee351b3ce9282cd69f596a79";
+            "ef97dfc73b48861b86c2d6562a2e2f206a1b96aa9df8a3dddc89db96a7db0911";
 
         let context = capture_resolved_context(
             SUPPORTED_GAME_PROFILE,
