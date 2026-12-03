@@ -661,6 +661,9 @@ pub fn equipment_rules_json(data_root: &Path, params: &Value) -> Result<Value, H
         if let Some(best) = values.last() {
             entry["best"] = json!({ "value": best.value, "roll": best.roll_max });
         }
+        if let Some(skill_key) = rules.effect_skill_key(effect_id) {
+            entry["skill_key"] = json!(skill_key);
+        }
         entry
     };
     let random_pool = rules.random_pool(&item, rarity);
@@ -963,6 +966,13 @@ mod tests {
         )
         .unwrap();
         assert_eq!(acc_rules["familiarity_cap"], 0);
+        let skill_3da6 = acc_rules["skill_pool"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["effect_id"] == 0x3DA6)
+            .expect("0x3DA6 present in Yasakani skill_pool");
+        assert_eq!(skill_3da6["skill_key"], 0x9B3B);
         let acc_base = effect_values_json(
             &data(),
             &json!({ "item_id": 0xA05E, "effect_id": 0x6EFD, "rarity": 4, "level": 180 }),

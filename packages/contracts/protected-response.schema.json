@@ -671,6 +671,11 @@
                   "minimum": 0,
                   "maximum": 4294967295
                 }
+              },
+              "skill_key": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 65535
               }
             },
             "required": [
@@ -731,6 +736,11 @@
                   "minimum": 0,
                   "maximum": 4294967295
                 }
+              },
+              "skill_key": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 65535
               }
             },
             "required": [

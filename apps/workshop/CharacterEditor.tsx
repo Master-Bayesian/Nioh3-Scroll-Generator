@@ -870,7 +870,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     }));
     const skillPool: Candidate[] = rules.affix_context?.skill_state_required && Array.isArray(admittedSkills)
       ? (rules.skill_pool ?? [])
-        .filter(entry => admittedSkills.includes(entry.effect_id))
+        .filter(entry => entry.skill_key == null || admittedSkills.includes(entry.skill_key))
         .map(entry => ({
           id: entry.effect_id, star: entry.star, min: entry.min, max: entry.max, group: entry.group, masks: entry.masks,
         }))

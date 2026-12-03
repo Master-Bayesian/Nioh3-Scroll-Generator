@@ -91,6 +91,7 @@ export type RandomPool = {
    * @maxItems 2
    */
   masks?: [number, number];
+  skill_key?: number;
 }[];
 
 export interface ProtectedJob {
@@ -1388,6 +1389,7 @@ export interface EquipmentRules {
      * @maxItems 2
      */
     masks?: [number, number];
+    skill_key?: number;
   }[];
   skill_pool?: RandomPool;
   /**
@@ -1408,6 +1410,7 @@ export interface EquipmentRules {
      * @maxItems 2
      */
     masks?: [number, number];
+    skill_key?: number;
   }[];
   /**
    * @maxItems 4096

@@ -859,6 +859,12 @@ impl<'a> EquipmentRules<'a> {
         Some(self.index.group_for_effect(effect_id)?.category_key)
     }
 
+    /// Associated skill key for a skill-restricted effect group, if any.
+    pub fn effect_skill_key(&self, effect_id: u16) -> Option<u16> {
+        let key = self.index.group_for_effect(effect_id)?.skill_key;
+        (key != 0).then_some(key)
+    }
+
     /// The group and category bits slot normalization writes for an effect
     /// (entry `+0x00` and the low six bits of `+0x0D`).
     pub fn effect_marker(&self, effect_id: u16) -> Option<(u16, u8)> {
