@@ -439,6 +439,7 @@ async function runLocale(page, locale) {
   check(locale + ': restricted accessory reaches save review with the entered effect and no seed search',
     manualPlan.searches === searchesBeforeManual && manualPlan.add.length === 1 &&
     manualPlan.add[0].item_id === 41054 && manualPlan.add[0].seed === undefined &&
+    manualPlan.add[0].effects[0].index === 0 &&
     manualPlan.add[0].effects[0].effect_id === 15 && manualPlan.add[0].effects[0].value === 123, manualPlan);
   await editor(page).locator('[data-action="discard-character-plan"]').click();
   const bridge = await page.evaluate(() => ({ calls: window.__hell.calls, searches: window.__hell.searches,

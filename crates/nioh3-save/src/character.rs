@@ -268,7 +268,7 @@ pub struct NewEquipment {
     pub rarity: u8,
     pub hell: bool,
     pub hell_skill: u16,
-    pub effects: Vec<NewEquipmentEffect>,
+    pub effects: [Option<NewEquipmentEffect>; EQUIPMENT_EFFECT_COUNT],
 }
 
 /// Build a new equipment record over the free slot it will occupy.
@@ -296,9 +296,9 @@ pub fn build_equipment_record(
             message: "a new item needs a free equipment slot".to_string(),
         });
     }
-    if new.item_id == 0 || new.effects.len() > EQUIPMENT_EFFECT_COUNT {
+    if new.item_id == 0 {
         return Err(SaveReadError::InvalidTransform {
-            message: "a new item needs an item id and at most seven effects".to_string(),
+            message: "a new item needs an item id".to_string(),
         });
     }
     let mut record = free.to_vec();
@@ -338,14 +338,14 @@ pub fn build_equipment_record(
     put32(&mut record, 0x2C, 0);
     record[0x30] = new.rarity;
     record[0x31..0x34].fill(0);
-    for index in 0..EQUIPMENT_EFFECT_COUNT {
+    for (index, effect) in new.effects.iter().enumerate() {
         let entry = EQUIPMENT_EFFECT_ID_OFFSET - 4 + index * EQUIPMENT_EFFECT_STRIDE;
         put32(&mut record, entry, 0);
         put32(&mut record, entry + 4, EMPTY_EFFECT_ID);
         put32(&mut record, entry + 8, 0);
         record[entry + 0x0C..entry + 0x0F].fill(0);
         record[entry + 0x10..entry + EQUIPMENT_EFFECT_STRIDE].fill(0);
-        let Some(effect) = new.effects.get(index) else {
+        let Some(effect) = effect else {
             continue;
         };
         put16(&mut record, entry, effect.group);
@@ -2293,10 +2293,14 @@ mod free_slot_tests {
             rarity: 3,
             hell: false,
             hell_skill: 0,
-            effects: vec![
-                random(0x3C09, 0x68F1, 42, 79, 0x03),
-                random(0xA7D0, 0x1589, 80, 65, 0x1F),
-                random(0x61A9, 0x16E5, 11, 83, 0x09),
+            effects: [
+                Some(random(0x3C09, 0x68F1, 42, 79, 0x03)),
+                Some(random(0xA7D0, 0x1589, 80, 65, 0x1F)),
+                Some(random(0x61A9, 0x16E5, 11, 83, 0x09)),
+                None,
+                None,
+                None,
+                None,
             ],
         }
     }

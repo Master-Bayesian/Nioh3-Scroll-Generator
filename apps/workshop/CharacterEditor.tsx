@@ -80,8 +80,8 @@ interface NewEquipmentRequest {
   rarity: number;
   hell?: boolean;
   hell_skill?: number;
-  effects?: { effect_id: number; value: number; star?: boolean }[];
-  /** Generate the item as the game does from this seed (legal adds). */
+  effects?: { index: number; effect_id: number; value: number; star?: boolean }[];
+  /** Generate the item as the game does from this seed. */
   seed?: number;
   seeded?: boolean;
   difficulty?: number;
@@ -1306,12 +1306,12 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
         const rarity = parseAmount(draft.rarity, 5);
         if (level === null || level < 1 || plus === null || rarity === null) throw new Error("请输入有效的数值。");
         const effects: NewEquipmentRequest["effects"] = [];
-        for (const effect of draft.effects) {
+        for (const [index, effect] of draft.effects.entries()) {
           const id = parseEffectId(effect.id);
           if (id === EMPTY_EFFECT) continue;
           const value = parseAmount(effect.value || "0", 4294967295);
           if (id === null || id > 0xffff || value === null) throw new Error("请输入有效的词条和数值。");
-          effects.push({ effect_id: id, value, ...(effect.star !== null ? { star: effect.star } : {}) });
+          effects.push({ index, effect_id: id, value, ...(effect.star !== null ? { star: effect.star } : {}) });
         }
         if (queue.length >= ADD_LIMIT) throw new Error("待添加清单最多 " + ADD_LIMIT + " 件。请先写入存档，再继续添加。");
         const request: NewEquipmentRequest = {
@@ -1659,7 +1659,8 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       if (queue.length + favorites.length > ADD_LIMIT)
         throw new Error("待添加清单最多 " + ADD_LIMIT + " 件，现在还能加入 " + Math.max(0, ADD_LIMIT - queue.length) + " 件。请用搜索缩小范围，或先写入存档再继续。");
       const entries = favorites.map(favorite => {
-        const effects = favorite.effects.filter(effect => effect.effect_id !== EMPTY_EFFECT);
+        const effects = favorite.effects.map((effect, index) => ({ ...effect, index }))
+          .filter(effect => effect.effect_id !== EMPTY_EFFECT);
         if (favorite.rarity > 5 || effects.some(effect => effect.effect_id > 0xffff))
           throw new Error(itemCatalog[String(favorite.item_id)]?.[0] + " 的数值无法写入存档，请点它在右侧检查。");
         const request: NewEquipmentRequest = {
@@ -1668,7 +1669,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
           plus: favorite.plus,
           rarity: favorite.rarity,
           ...(favorite.hell ? { hell: true, hell_skill: favorite.hell_skill } : {}),
-          effects: effects.map(effect => ({ effect_id: effect.effect_id, value: effect.value, ...(effect.star != null ? { star: effect.star } : {}) })),
+          effects: effects.map(effect => ({ index: effect.index, effect_id: effect.effect_id, value: effect.value, ...(effect.star != null ? { star: effect.star } : {}) })),
         };
         return { key: ++queueKey.current, request };
       });

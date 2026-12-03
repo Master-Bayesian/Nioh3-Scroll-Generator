@@ -296,7 +296,8 @@ fn audit_with_policy(
 
 /// A new equipment record's content from an editor request.
 ///
-/// Each requested effect takes the role natural generation gives its entry
+/// Explicit slot indexes preserve gaps in manual drafts. Older requests use the
+/// array position. Each effect takes the role natural generation gives its entry
 /// (innate, random, grace, set, or the hell entry), its group marker and
 /// category, and the roll its value comes from (the highest roll giving that
 /// value, or 100 for a value natural generation never gives). The request is
@@ -339,8 +340,21 @@ pub fn new_equipment(
     if requested.len() > nioh3_save::character::EQUIPMENT_EFFECT_COUNT {
         return Err(HostError::invalid_request());
     }
-    let mut effects = Vec::new();
-    for (index, effect) in requested.iter().enumerate() {
+    let mut effects = std::array::from_fn(|_| None);
+    for (position, effect) in requested.iter().enumerate() {
+        let index = match effect.get("index") {
+            Some(index) => index
+                .as_u64()
+                .and_then(|index| usize::try_from(index).ok())
+                .ok_or_else(HostError::invalid_request)?,
+            None => position,
+        };
+        let slot = effects
+            .get_mut(index)
+            .ok_or_else(HostError::invalid_request)?;
+        if slot.is_some() {
+            return Err(HostError::invalid_request());
+        }
         let effect_id = effect
             .get("effect_id")
             .and_then(Value::as_u64)
@@ -385,7 +399,7 @@ pub fn new_equipment(
                     .effect(effect_id)
                     .is_some_and(|definition| definition.normalization_flags & 0x08 != 0)
             });
-        effects.push(NewEquipmentEffect {
+        *slot = Some(NewEquipmentEffect {
             role,
             effect_id: u32::from(effect_id),
             value,

@@ -3764,6 +3764,12 @@
                       "type": "object",
                       "additionalProperties": false,
                       "properties": {
+                        "index": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 6,
+                          "description": "The equipment effect slot. Legacy requests use the array position when omitted."
+                        },
                         "effect_id": {
                           "type": "integer",
                           "minimum": 0,

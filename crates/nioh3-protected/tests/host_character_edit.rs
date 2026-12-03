@@ -2542,3 +2542,81 @@ fn mixed_skill_slots_and_star_maximum_survive_saved_edits() {
         .unwrap();
     }
 }
+
+#[test]
+fn manual_yasakani_addition_commits_and_reloads_without_seed_search() {
+    const YASAKANI: u16 = 0xA05E;
+    const TSUKUYOMI: u32 = 0xBABD;
+    let root = build_root().join(format!("tmp/manual-yasakani-add-{}", std::process::id()));
+    let path = fixture_save(&root);
+    let original = std::fs::read(&path).unwrap();
+    let data = repo_root().join("data");
+    let engine = Engine::load(
+        &data,
+        &repo_root().join("packages/contracts"),
+        None,
+        ContextSelection::Production(GameFileVersion(2, 0, 2, 0)),
+    )
+    .unwrap();
+    let mut host = AcceptanceHost::new(Box::new(
+        SaveApplication::new(root.join("save-state"), &data, engine.context().clone()).unwrap(),
+    ));
+    assert_eq!(host.exchange("handshake", json!({}))["ok"], true);
+    let registered = host.job("save.register", json!({"path":path}));
+    assert_eq!(registered["state"], "completed", "{registered}");
+    let save_id = &registered["result"]["save_id"];
+    let before = host.job("save.character", json!({"save_id":save_id}));
+    assert_eq!(before["state"], "completed", "{before}");
+    let addition = json!({
+        "item_id":YASAKANI,"level":180,"plus":30,"rarity":4,
+        "effects":[{"index":0,"effect_id":0x53D4,"value":1},{"index":4,"effect_id":TSUKUYOMI,"value":0}]
+    });
+    let plan = host.job(
+        "save.prepare_character_edit",
+        json!({"save_id":save_id,"source_sha256":before["result"]["source_sha256"],"add":[addition]}),
+    );
+    assert_eq!(plan["state"], "completed", "{plan}");
+    let preview = &plan["result"]["preview"]["added"][0];
+    assert_eq!(preview["seeded"], false, "{preview}");
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+    let commit = host.job("save.commit", json!({"plan_id":plan["result"]["plan_id"]}));
+    assert_eq!(commit["state"], "completed", "{commit}");
+    assert_eq!(commit["result"]["commit_status"], "committed", "{commit}");
+    let after = host.job("save.character", json!({"save_id":save_id}));
+    assert_eq!(after["state"], "completed", "{after}");
+    let added = after["result"]["equipment"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["slot_index"] == preview["slot_index"])
+        .unwrap();
+    assert_eq!(added["item_id"], YASAKANI);
+    assert_eq!(added["level"], 180);
+    assert_eq!(added["plus"], 30);
+    assert_eq!(added["rarity"], 4);
+    assert_eq!(added["effects"][1]["effect_id"], u32::MAX);
+    assert_eq!(added["effects"][4]["effect_id"], TSUKUYOMI);
+    let updated = std::fs::read(&path).unwrap();
+    let clear = decrypt_container(&updated).unwrap();
+    let slot = preview["slot_index"].as_u64().unwrap() as usize;
+    let record = equipment_record(&clear, slot).unwrap();
+    let grace_marker = record[0x34 + 4 * 24 + 0x0E];
+    assert_eq!(grace_marker & 0x02, 0x02);
+    host.close();
+
+    if let Some(evidence) = std::env::var_os("NIOH3_EQUIPMENT_ROUTE_EVIDENCE") {
+        let evidence = PathBuf::from(evidence);
+        std::fs::create_dir_all(&evidence).unwrap();
+        let report = json!({
+            "synthetic_save": true, "game_version": "2.0.2.0",
+            "input":addition,"review":preview,"commit_status":commit["result"]["commit_status"],
+            "reloaded_equipment":added, "original_sha256":digest(&original),
+            "committed_sha256":digest(&std::fs::read(&path).unwrap()),
+        });
+        std::fs::write(
+            evidence.join("manual-yasakani-save-roundtrip.json"),
+            serde_json::to_vec_pretty(&report).unwrap(),
+        )
+        .unwrap();
+    }
+}
