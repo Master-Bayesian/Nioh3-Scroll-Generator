@@ -2375,6 +2375,9 @@ pub(crate) fn equipment_json(
                 "value": value,
                 "star": fields.stars.get(index).copied().unwrap_or(false),
             });
+            if fields.familiarity_slots.get(index) == Some(&true) {
+                effect["familiarity_applied"] = json!(true);
+            }
             if fields.skill_slots.get(index) == Some(&true) {
                 effect["skill_slot"] = json!(true);
             }

@@ -403,9 +403,11 @@ async function runLocale(page, locale) {
   const refreshedSourceSearch = await page.evaluate(() => window.__hell.searches.at(-1));
   check(`${locale}: manual refresh after a source read failure restores current-save progress`,
     JSON.stringify(refreshedSourceSearch.params.progress) === JSON.stringify([13, 12, 11, 10]), refreshedSourceSearch);
-  check(locale + ': manual queueing and seed search share the add editor',
-    await editor(page).locator('[data-action="queue-manual-equipment"]').isEnabled() &&
-    await panel(page).locator('[data-action="find-equipment-seeds"]').isEnabled());
+  await search(page, "hold");
+  await editor(page).locator(".character-edit-modes button").nth(1).click();
+  await page.evaluate(() => window.__hell.release());
+  await editor(page).locator(".character-edit-modes button").first().click();
+  await assertInvalidated(page, `${locale}: legal/modded mode invalidates pending results`);
   await search(page, "hold");
   await editor(page).locator(".character-modes button").first().click();
   await page.evaluate(() => window.__hell.release("reject"));
@@ -421,13 +423,15 @@ async function runLocale(page, locale) {
   }
   await editor(page).locator('.character-search input').fill('0xA05E');
   await editor(page).locator('[data-row="add-41054"]').click();
-  const manual = editor(page).locator('[data-action="queue-manual-equipment"]');
   const findRestricted = panel(page).locator('[data-action="find-equipment-seeds"]');
   await panel(page).locator('.equipment-notes').waitFor();
   const searchesBeforeManual = await page.evaluate(() => window.__hell.searches.length);
   await findRestricted.evaluate(button => button.click());
-  check(locale + ': restricted accessory disables unavailable search and leaves manual addition enabled',
-    await findRestricted.isDisabled() && await manual.isEnabled());
+  check(locale + ': restricted accessory without admitted skills disables legal seed search',
+    await findRestricted.isDisabled() && await editor(page).locator('[data-action="queue-manual-equipment"]').count() === 0);
+  await editor(page).locator('.character-edit-modes button').nth(1).click();
+  const manual = editor(page).locator('[data-action="queue-manual-equipment"]');
+  await manual.waitFor();
   const manualPicker = editor(page).locator('.character-effects .effect-picker input').first();
   await manualPicker.fill('0x000F');
   await editor(page).locator('.character-effects .effect-picker-list button').nth(1).click();
@@ -436,7 +440,7 @@ async function runLocale(page, locale) {
   await editor(page).locator('.character-queue button.primary').click();
   await editor(page).locator('[data-action="discard-character-plan"]').waitFor();
   const manualPlan = await page.evaluate(() => ({ add: window.__hell.prepared.add, searches: window.__hell.searches.length }));
-  check(locale + ': restricted accessory reaches save review with the entered effect and no seed search',
+  check(locale + ': modded mode queues restricted accessory with the entered effect and no seed search',
     manualPlan.searches === searchesBeforeManual && manualPlan.add.length === 1 &&
     manualPlan.add[0].item_id === 41054 && manualPlan.add[0].seed === undefined &&
     manualPlan.add[0].effects[0].index === 0 &&

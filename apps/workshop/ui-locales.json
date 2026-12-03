@@ -6528,6 +6528,10 @@
       "Skill state could not be read from the save. Seed search for this accessory is unavailable; you can enter effects directly.",
       "セーブからスキル状態を読み取れなかったため、この小物のシード検索はできません。特殊効果は直接入力できます。"
     ],
+    "没有从存档里读到技能状态，暂无法按词条查找这件饰品。可以重新读取存档，或切换到“魔改”添加。": [
+      "Skill state could not be read from the save. Seed search for this accessory is unavailable; reload the save or switch to Modded to add it.",
+      "セーブからスキル状態を読み取れなかったため、この小物のシード検索はできません。セーブを再読み込みするか、「改造」に切り替えて追加してください。"
+    ],
     "无法从目标存档读取技能状态，当前仅支持选择单个恩宠查找，或先在神社保存后再重新读取。": [
       "Skill state could not be read from the target save. Choose a single grace to search, or save at a shrine and reload.",
       "対象セーブからスキル状態を読み取れませんでした。恩寵を1つ選んで検索するか、社でセーブ後に再読み込みしてください。"

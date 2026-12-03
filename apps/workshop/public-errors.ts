@@ -380,7 +380,7 @@ export function publicError(message: string): string {
     ],
     [
       /The save's difficulty and progress could not be read/,
-      "没有从存档里读到难度和进度。可以重新读取存档，或直接填写词条。",
+      "没有从存档里读到难度和进度，不能按游戏规则生成。请点“重新读取”后再试；仍然不行的话，可以改用“魔改”添加。",
     ],
     [
       /The character has not played this difficulty/,

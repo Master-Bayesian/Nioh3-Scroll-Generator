@@ -125,11 +125,22 @@ impl EquipmentItem {
         matches!(self.hell_class, 1 | 2) && self.item_flags & 0x02 != 0
     }
 
-    /// Whether `0x552668` gives this item a nonzero familiarity cap at `rarity`.
+    /// Raw hundredths cap returned by `0x552668` for this item and rarity.
     /// Weapons carry familiarity at all rarities; non-accessory armor only at R4/R5.
+    pub fn familiarity_cap(&self, rarity: u8) -> u32 {
+        const WEAPON_CAPS: [u32; 6] = [30_000, 55_000, 75_000, 90_000, 99_900, 99_900];
+        if matches!(self.hell_class, 1 | 2) {
+            WEAPON_CAPS.get(usize::from(rarity)).copied().unwrap_or(0)
+        } else if self.hell_class == 3 && !self.has_secondary_value() && matches!(rarity, 4 | 5) {
+            99_900
+        } else {
+            0
+        }
+    }
+
+    /// Whether `0x552668` gives this item a nonzero familiarity cap at `rarity`.
     pub fn can_carry_familiarity(&self, rarity: u8) -> bool {
-        matches!(self.hell_class, 1 | 2)
-            || (self.hell_class == 3 && !self.has_secondary_value() && matches!(rarity, 4 | 5))
+        self.familiarity_cap(rarity) > 0
     }
 }
 
@@ -731,13 +742,18 @@ impl<'a> EquipmentRules<'a> {
         rarity: u8,
         level: u16,
     ) -> Result<Vec<LegalValue>, EffectError> {
+        self.legal_values_for_item_with_familiarity(item, effect_id, rarity, level, false)
+    }
+
+    pub fn legal_values_for_item_with_familiarity(
+        &self,
+        item: Option<&EquipmentItem>,
+        effect_id: u16,
+        rarity: u8,
+        level: u16,
+        familiarity_active: bool,
+    ) -> Result<Vec<LegalValue>, EffectError> {
         let row = self.index.rarity_generation(rarity)?;
-        let canonical_level = if item.is_some_and(EquipmentItem::soul_core) {
-            level
-        } else {
-            level.min(crate::equipment_generation::STORED_LEVEL_CAP)
-        };
-        let level = crate::equipment_generation::equipment_value_level(canonical_level, rarity);
         let mut by_value: BTreeMap<i32, (u8, u8, f64)> = BTreeMap::new();
         for (lottery, probability) in self.lottery.iter().enumerate() {
             if *probability == 0.0 {
@@ -748,12 +764,13 @@ impl<'a> EquipmentRules<'a> {
                 row.maximum_roll_percent,
                 lottery as u32,
             )?;
-            let value = equipment_effect_value(
-                self.index,
-                u32::from(effect_id),
+            let (value, _) = self.normalized_value_for_item(
+                item,
+                effect_id,
                 roll,
+                rarity,
                 level,
-                item.is_some_and(EquipmentItem::has_secondary_value),
+                familiarity_active,
             )?;
             let entry = by_value.entry(value).or_insert((roll, roll, 0.0));
             entry.0 = entry.0.min(roll);

@@ -615,6 +615,10 @@ pub fn equipment_rules_json(data_root: &Path, params: &Value) -> Result<Value, H
     let rarity = param_u64(params, "rarity", 255)? as u8;
     let level = param_u64(params, "level", u64::from(u16::MAX))? as u16;
     let hell = params.get("hell").and_then(Value::as_bool).unwrap_or(false);
+    let familiarity_active = params
+        .get("familiarity_active")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     let Some(item) = rules.item(item_id).copied() else {
         return Ok(json!({ "item_id": item_id, "known": false }));
     };
@@ -625,7 +629,13 @@ pub fn equipment_rules_json(data_root: &Path, params: &Value) -> Result<Value, H
     // not necessarily best for effects whose value decreases with the roll.
     let candidate = |effect_id: u16, star: bool| {
         let values = rules
-            .legal_values_for_item(Some(&item), effect_id, rarity.min(5), level)
+            .legal_values_for_item_with_familiarity(
+                Some(&item),
+                effect_id,
+                rarity.min(5),
+                level,
+                familiarity_active,
+            )
             .unwrap_or_default();
         let min = values.iter().map(|value| value.value).min().unwrap_or(0);
         let max = values.iter().map(|value| value.value).max().unwrap_or(0);
@@ -673,6 +683,7 @@ pub fn equipment_rules_json(data_root: &Path, params: &Value) -> Result<Value, H
         "hell": hell,
         "hell_capable": item.hell_capable(),
         "soul_core": item.soul_core(),
+        "familiarity_cap": item.familiarity_cap(rarity),
         "affix_context": {
             "skill_state_required": item.needs_random_slot_skill_state()
                 && roles.as_ref().is_some_and(|roles| roles.contains(&"random")),
@@ -734,8 +745,12 @@ pub fn effect_values_json(data_root: &Path, params: &Value) -> Result<Value, Hos
     } else {
         None
     };
+    let familiarity_active = params
+        .get("familiarity_active")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     let values = rules
-        .legal_values_for_item(item, effect_id, rarity, level)
+        .legal_values_for_item_with_familiarity(item, effect_id, rarity, level, familiarity_active)
         .map_err(|error| HostError::rejected(format!("{error:?}")))?;
     Ok(json!({
         "effect_id": effect_id,
@@ -895,5 +910,59 @@ mod tests {
         let list = values["values"].as_array().unwrap();
         assert_eq!(list.last().unwrap()["roll_max"], 100);
         assert!(list.iter().any(|value| value["value"] == 180));
+    }
+
+    #[test]
+    fn familiarity_active_scales_weapon_values_and_leaves_accessories_unchanged() {
+        let base = effect_values_json(
+            &data(),
+            &json!({ "item_id": 0x67AB, "effect_id": 0x6EFD, "rarity": 5, "level": 180 }),
+        )
+        .unwrap();
+        let fam = effect_values_json(
+            &data(),
+            &json!({
+                "item_id": 0x67AB,
+                "effect_id": 0x6EFD,
+                "rarity": 5,
+                "level": 180,
+                "familiarity_active": true
+            }),
+        )
+        .unwrap();
+        assert_eq!(base["values"].as_array().unwrap().last().unwrap()["value"], 40);
+        assert_eq!(fam["values"].as_array().unwrap().last().unwrap()["value"], 44);
+
+        let weapon_rules = equipment_rules_json(
+            &data(),
+            &json!({ "item_id": 0x67AB, "rarity": 5, "level": 180, "familiarity_active": true }),
+        )
+        .unwrap();
+        assert_eq!(weapon_rules["familiarity_cap"], 99_900);
+
+        // Accessories cannot carry familiarity: familiarity_cap is 0 and values stay base.
+        let acc_rules = equipment_rules_json(
+            &data(),
+            &json!({ "item_id": 0xA05E, "rarity": 4, "level": 180, "familiarity_active": true }),
+        )
+        .unwrap();
+        assert_eq!(acc_rules["familiarity_cap"], 0);
+        let acc_base = effect_values_json(
+            &data(),
+            &json!({ "item_id": 0xA05E, "effect_id": 0x6EFD, "rarity": 4, "level": 180 }),
+        )
+        .unwrap();
+        let acc_fam = effect_values_json(
+            &data(),
+            &json!({
+                "item_id": 0xA05E,
+                "effect_id": 0x6EFD,
+                "rarity": 4,
+                "level": 180,
+                "familiarity_active": true
+            }),
+        )
+        .unwrap();
+        assert_eq!(acc_base["values"], acc_fam["values"]);
     }
 }

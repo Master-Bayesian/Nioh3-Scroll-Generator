@@ -3876,6 +3876,9 @@
             },
             "hell": {
               "type": "boolean"
+            },
+            "familiarity_active": {
+              "type": "boolean"
             }
           },
           "required": [
@@ -3930,6 +3933,9 @@
               "type": "integer",
               "minimum": 0,
               "maximum": 65535
+            },
+            "familiarity_active": {
+              "type": "boolean"
             }
           },
           "required": [

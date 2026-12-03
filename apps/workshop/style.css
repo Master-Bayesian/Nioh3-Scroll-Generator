@@ -989,6 +989,11 @@ dialog:has(.favorites-review) > header { flex: 0 0 auto; }
 .character-currencies label{flex-direction:row;align-items:flex-end;gap:8px}
 .character-currencies label>span{align-self:center;min-width:52px}
 .character-currencies label>button{width:auto}
+.character-edit-modes{display:inline-flex;width:max-content;margin:4px 0 6px;border:1px solid #c5d1e0;border-radius:6px;overflow:hidden}
+.character-edit-modes>button{width:auto;margin:0;padding:5px 14px;border:0;border-radius:0;background:#f8fafc;color:#214d63}
+.character-edit-modes>button+button{border-left:1px solid #c5d1e0}
+.character-edit-modes>button.active{background:#3c745f;color:#fff}
+.character-edit-modes>button.active:last-child{background:#a0612a}
 .character-findings{margin:6px 0;padding:6px 10px 6px 26px;border:1px dashed #c08a2c;border-radius:6px;background:#fcf7ec;color:#5b4a2c;font-size:12px;line-height:1.6}
 .character-marker-notes{margin:6px 0;padding:6px 10px 6px 26px;border:1px dashed #6f8fb3;border-radius:6px;background:#eef4fb;color:#2f4661;font-size:12px;line-height:1.6}
 .character-unnatural{color:#a0402a;font-weight:600}
@@ -1033,6 +1038,7 @@ dialog:has(.favorites-review) > header { flex: 0 0 auto; }
 .character-pager>button{width:auto}
 .character-detail-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px}
 .character-detail-head>h3{margin:0}
+.character-detail-head .character-edit-modes{margin:0 0 0 auto}
 .character-effects td{vertical-align:middle}
 .character-effects td:first-child{width:44px;color:#58717b;white-space:nowrap}
 .character-value{display:flex;gap:6px;align-items:center}

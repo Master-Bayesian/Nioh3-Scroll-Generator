@@ -449,16 +449,23 @@ try {
         await page.locator('[data-draft-state="unchanged"]').waitFor();
         return edit;
       };
-      requireCheck(locale + ': editor has one write action and no legality mode switch',
-        await page.locator('.character-edit-modes').count() === 0
+      requireCheck(locale + ': editor restores legal and modded mode switch',
+        await page.locator('.character-edit-modes button').count() === 2
           && await page.locator('.character-detail .character-actions button.primary').count() === 1);
+      await page.locator('.character-edit-modes button').nth(1).click();
       await page.locator('.character-effects .effect-picker input').nth(1).focus();
       await page.locator('.character-effects .effect-picker-list button').nth(1).click();
+      await page.locator('.character-edit-modes button').nth(0).click();
       record(locale + ': conflicting draft is explained before writing', await page.locator('.character-findings li').count() > 0, await page.locator('.character-findings').innerText());
+      await page.locator('.character-detail .character-actions button.primary').click();
+      const refused = await page.evaluate(() => window.__seed.calls.every(call => call.method !== 'runtime.character_edit'));
+      record(locale + ': legal conflict refusal does not dispatch a write', refused);
+      await page.locator('.character-edit-modes button').nth(1).click();
       const conflictEdit = await inspectEdit();
-      record(locale + ': conflicting draft reaches the existing record-checked write',
+      record(locale + ': modded mode dispatches the conflicting record-checked write',
         conflictEdit.slot_index === 43 && /^[a-f\d]{64}$/.test(conflictEdit.expected_record_sha256)
           && conflictEdit.patch.effects[0].index === 1);
+      await page.locator('.character-edit-modes button').nth(0).click();
       // Verified open state with a temporarily absent cursor must not claim a closed menu.
       const selectionBeforeWaiting = await page.locator('[data-row^="equipment-"].selected').getAttribute('data-row');
       await page.evaluate(() => { window.__seed.cursor = { menu_open: true, slot_index: null }; });
@@ -474,8 +481,13 @@ try {
       record(locale + ': unlisted soul core keeps the exact ID and can be selected', await page.locator('[data-row="equipment-45"]').getAttribute('class') === 'selected' && (await page.locator('[data-row="equipment-45"]').innerText()).includes('0xFFFE'));
       record(locale + ': unknown name does not block existing-record fields', await page.locator('.character-value input').first().isEnabled());
       await page.locator('.character-value input').first().fill('50');
+      const callsBeforeUnknown = await page.evaluate(() => window.__seed.calls.filter(call => call.method === 'runtime.character_edit').length);
+      await page.locator('.character-detail .character-actions button.primary').click();
+      record(locale + ': unverified equipment rules refuse a legal write',
+        await page.evaluate(() => window.__seed.calls.filter(call => call.method === 'runtime.character_edit').length) === callsBeforeUnknown);
+      await page.locator('.character-edit-modes button').nth(1).click();
       const unknownEdit = await inspectEdit();
-      record(locale + ': unverified rules permit editing an existing record',
+      record(locale + ': modded mode permits editing an unverified record',
         unknownEdit.slot_index === 45 && unknownEdit.patch.effects[0].value === 50);
       const unknownShot = join(output, 'unknown-soul-core-' + runLabel + '-' + locale + '.png'); await page.screenshot({ path: unknownShot }); evidence.screenshots.push(unknownShot);
       await page.evaluate(() => { window.__seed.cursor = { menu_open: true, container: 'equipment', slot_index: 46, item_id: 0x8e02 }; });
@@ -500,11 +512,12 @@ try {
       const showsPair = text => categoryWords.every(word => text.includes(word));
       await accessoryPicker.focus();
       await accessoryPicker.fill('0xE6FD');
-      requireCheck(locale + ': accessory picker exposes the conflicting effect for editing', await effectOptions.count() === 2);
+      requireCheck(locale + ': legal accessory picker hides the conflicting category effect', await effectOptions.count() === 1);
       await accessoryPicker.fill('0x5B82');
-      requireCheck(locale + ': accessory picker retains another category', await effectOptions.count() === 2);
+      requireCheck(locale + ': legal accessory picker retains another category', await effectOptions.count() === 2);
       record(locale + ': allowed accessory has no draft findings', await page.locator('.character-findings li').count() === 0);
       await accessoryPicker.press('Escape');
+      await page.locator('.character-edit-modes button').nth(1).click();
       await accessoryPicker.focus();
       await accessoryPicker.fill('0xE6FD');
       await effectOptions.nth(1).click();
@@ -521,7 +534,7 @@ try {
       await page.screenshot({ path: conflictShot });
       evidence.screenshots.push(conflictShot);
       const capacityEdit = await inspectEdit();
-      record(locale + ': category warning leaves the confirmed edit available',
+      record(locale + ': modded mode allows writing a category-conflicting accessory edit',
         capacityEdit.slot_index === 46 && capacityEdit.patch.effects[0].effect_id === 0xe6fd);
       record(locale + ': the post-edit refresh restores the stored fixture verdict',
         await page.locator('.character-detail .character-verdict.natural').count() === 1);
@@ -541,6 +554,7 @@ try {
       await page.evaluate(() => { window.__seed.cursor = { menu_open: true, container: 'equipment', slot_index: 52, item_id: 0x8e02 }; });
       await move(page, 52);
       await page.locator('.character-detail .character-verdict.unverified').waitFor();
+      await page.locator('.character-edit-modes button').nth(1).click();
       await accessoryPicker.focus();
       await accessoryPicker.fill('0xE6FD');
       await effectOptions.nth(1).click();
@@ -554,15 +568,20 @@ try {
       await page.locator('.character-value input').first().fill('50');
       await page.locator('.character-detail .character-verdict.unnatural').waitFor();
       requireCheck(locale + ': incompatible runtime environments is shown in the draft', await page.locator('.character-findings li').count() === 1);
+      const callsBeforeEnv = await page.evaluate(() => window.__seed.calls.filter(call => call.method === 'runtime.character_edit').length);
+      await page.locator('.character-detail .character-actions button.primary').click();
+      requireCheck(locale + ': legal mode refuses incompatible runtime environments',
+        await page.evaluate(() => window.__seed.calls.filter(call => call.method === 'runtime.character_edit').length) === callsBeforeEnv);
+      await page.locator('.character-edit-modes button').nth(1).click();
       const envEdit = await inspectEdit();
-      requireCheck(locale + ': incompatible runtime environments remains advisory', envEdit.slot_index === 48 && envEdit.patch.effects[0].value === 50);
+      requireCheck(locale + ': modded mode dispatches incompatible runtime environments', envEdit.slot_index === 48 && envEdit.patch.effects[0].value === 50);
 
       await page.evaluate(() => { window.__seed.cursor = { menu_open: true, container: 'equipment', slot_index: 49, item_id: 0x066a }; });
       await move(page, 49);
       await page.locator('.character-value input').first().fill('50');
       requireCheck(locale + ': skill-restricted accessory edit produces no bogus pending warning', await page.locator('.character-findings li').count() === 0);
       const skillEdit = await inspectEdit();
-      requireCheck(locale + ': skill-restricted accessory edit dispatches cleanly', skillEdit.slot_index === 49 && skillEdit.patch.effects[0].value === 50);
+      requireCheck(locale + ': legal skill-restricted accessory edit dispatches cleanly', skillEdit.slot_index === 49 && skillEdit.patch.effects[0].value === 50);
       await page.evaluate(() => { window.__seed.cursor = { menu_open: true, container: 'equipment', slot_index: 42, item_id: 171 }; }); await move(page, 42);
       await page.evaluate(() => { window.__seed.cursor = { menu_open: true, container: 'equipment', slot_index: 53, item_id: 0xa05e }; });
       await move(page, 53);
@@ -570,7 +589,7 @@ try {
       const ordinaryPicker = page.locator('.character-effects .effect-picker input').nth(2);
       await ordinaryPicker.focus();
       await ordinaryPicker.fill('0x3DA6');
-      requireCheck(locale + ': ordinary picker allows selecting the skill effect as a custom change', await effectOptions.count() === 2);
+      requireCheck(locale + ': legal ordinary picker excludes the skill-only effect', await effectOptions.count() === 1);
       await ordinaryPicker.fill('0xE6FD');
       requireCheck(locale + ': ordinary picker offers water damage beside the existing skill effect', await effectOptions.count() === 2);
       await effectOptions.nth(1).click();

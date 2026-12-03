@@ -1304,6 +1304,8 @@ pub struct EquipmentFields {
     pub effects: Vec<(u32, u32)>,
     /// The star (✦) marker of each entry, as the game shows it.
     pub stars: Vec<bool>,
+    /// The native per-entry marker (`+0x0E` bit `0x10`) for an applied familiarity bonus.
+    pub familiarity_slots: Vec<bool>,
     /// The native per-entry marker for the restricted skill lottery.
     pub skill_slots: Vec<bool>,
     /// The hell-weapon marker (`+0x1A` bit `0x10`).
@@ -1368,6 +1370,9 @@ pub fn equipment_fields(record: &[u8]) -> Result<EquipmentFields, SaveReadError>
             .collect(),
         stars: (0..EQUIPMENT_EFFECT_COUNT)
             .map(|index| record[effect_offset(index) + 0xA] & 0x04 != 0)
+            .collect(),
+        familiarity_slots: (0..EQUIPMENT_EFFECT_COUNT)
+            .map(|index| record[effect_offset(index) + 0xA] & 0x10 != 0)
             .collect(),
         skill_slots: (0..EQUIPMENT_EFFECT_COUNT)
             .map(|index| record[effect_offset(index) + 0xA] & 0x40 != 0)

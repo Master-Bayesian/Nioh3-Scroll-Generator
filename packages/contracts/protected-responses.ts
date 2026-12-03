@@ -420,6 +420,10 @@ export interface CharacterEquipmentEffect {
    */
   star?: boolean;
   /**
+   * The physical entry carries a nonzero familiarity bonus (+0x0E bit 0x10).
+   */
+  familiarity_applied?: boolean;
+  /**
    * The physical entry uses the restricted skill lottery.
    */
   skill_slot?: boolean;
@@ -1271,6 +1275,10 @@ export interface EquipmentRules {
    * A soul core, whose random effects are re-rolled keeping each slot's star marker.
    */
   soul_core?: boolean;
+  /**
+   * Maximum stored familiarity in hundredths for this item and rarity (0 when the item cannot carry familiarity).
+   */
+  familiarity_cap?: number;
   /**
    * Missing skill-state requirement and eligible runtime environment bits by drawn effect ID.
    */

@@ -4072,6 +4072,7 @@ export type ProtectedRequest =
         rarity: number;
         level: number;
         hell?: boolean;
+        familiarity_active?: boolean;
       };
     }
   | {
@@ -4083,6 +4084,7 @@ export type ProtectedRequest =
         effect_id: number;
         rarity: number;
         level: number;
+        familiarity_active?: boolean;
       };
     }
   | {
