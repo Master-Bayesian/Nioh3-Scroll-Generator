@@ -162,10 +162,57 @@ fn live_accessory_grace_seed_search_uses_the_reported_save_progress() {
         .as_str()
         .unwrap()
         .contains("skill state"));
+
+    // With save-derived admitted_skills supplied, full seven-slot seed search succeeds.
+    let full = runtime.exchange(
+        "runtime.equipment_seeds",
+        json!({
+            "item_id": 41054,
+            "rarity": 4,
+            "level": 180,
+            "plus": 30,
+            "difficulty": 3,
+            "progress": [6510, 7710, 0, 7710],
+            "want": [[47805]],
+            "admitted_skills": [0x1A53, 0x805C, 0x9B3B, 0xB84C, 0xFA50],
+            "limit": 10,
+        }),
+    );
+    assert_eq!(full["ok"], true, "{full}");
+    assert!(full["result"]["matches"].as_u64().unwrap() > 0, "{full}");
+    let first = &full["result"]["outcomes"][0];
+    assert_eq!(first["effects"].as_array().unwrap().len(), 5, "{first}");
+    assert!(first["effects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|e| e["effect_id"] == 47805));
+    assert_eq!(first["candidate_digest"].as_str().unwrap().len(), 64);
+
+    // Negative control: empty admitted_skills wipes all seven slots in native generation.
+    let empty_skills = runtime.exchange(
+        "runtime.equipment_seeds",
+        json!({
+            "item_id": 41054,
+            "rarity": 4,
+            "level": 180,
+            "plus": 30,
+            "difficulty": 3,
+            "progress": [6510, 7710, 0, 7710],
+            "want": [[47805]],
+            "admitted_skills": [],
+            "limit": 10,
+        }),
+    );
+    assert_eq!(empty_skills["ok"], true, "{empty_skills}");
+    assert_eq!(empty_skills["result"]["matches"], 0, "{empty_skills}");
+    assert_eq!(empty_skills["result"]["empty"], 65536, "{empty_skills}");
+
     std::fs::write(
         root.join("framed-search.json"),
         serde_json::to_vec_pretty(&json!({"request": request, "search": found,
-            "non_grace": empty, "full_record_control": exact}))
+            "non_grace": empty, "full_record_control": exact,
+            "full_admitted_search": full, "empty_skills_control": empty_skills}))
         .unwrap(),
     )
     .unwrap();
@@ -2529,12 +2576,8 @@ fn mixed_skill_slots_and_star_maximum_survive_saved_edits() {
             continue;
         }
         assert_eq!(row["audit"]["findings"], json!([]), "{row}");
-        assert_eq!(row["audit"]["verdict"], "unverified", "{row}");
-        assert_eq!(
-            row["audit"]["unverified"],
-            json!([{"code":"skill_state_required","slot":input["skill_slot"]}]),
-            "{row}"
-        );
+        assert_eq!(row["audit"]["unverified"], json!([]), "{row}");
+        assert_eq!(row["audit"]["verdict"], "natural", "{row}");
     }
     assert_eq!(rows[star_slot]["audit"]["verdict"], "natural");
     let unpaired = host.job(

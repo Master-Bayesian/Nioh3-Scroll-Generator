@@ -593,6 +593,10 @@ export interface SaveCharacter {
             progress: [number, number, number, number];
           }
         ];
+    /**
+     * @maxItems 64
+     */
+    admitted_skills?: number[];
   } | null;
 }
 export interface CharacterCurrencies {

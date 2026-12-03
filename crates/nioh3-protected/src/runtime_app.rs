@@ -1340,11 +1340,15 @@ mod imp {
                         .ok_or_else(HostError::invalid_request)?,
                 )
                 .map_err(|_| HostError::invalid_request())?;
-                crate::equipment_rules::fill_effect_markers(&self.data_root, &mut patch);
                 let original = read
                     .record(slot_index)
                     .ok_or_else(HostError::invalid_request)?
                     .to_vec();
+                crate::equipment_rules::fill_effect_markers_for_record(
+                    &self.data_root,
+                    &original,
+                    &mut patch,
+                );
                 if !format!("{:x}", Sha256::digest(&original)).eq_ignore_ascii_case(reviewed_sha) {
                     return Err(HostError::rejected(
                         "The equipment changed in game since it was read; reload and try again",

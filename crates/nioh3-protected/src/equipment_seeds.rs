@@ -201,12 +201,16 @@ fn requested_state(params: &Value) -> Result<PlayerState, HostError> {
 }
 
 /// The `generation` block of `save.character`: the difficulty the character
-/// is on and the progress of each difficulty an item could have dropped on.
-pub fn generation_json(progress: Option<&GenerationProgress>) -> Value {
+/// is on, the progress of each difficulty an item could have dropped on, and
+/// the admitted kind-2 skill keys for skill-restricted accessories.
+pub fn generation_json(
+    progress: Option<&GenerationProgress>,
+    admitted_skills: Option<&std::collections::BTreeSet<u16>>,
+) -> Value {
     let Some(progress) = progress else {
         return Value::Null;
     };
-    json!({
+    let mut object = json!({
         "difficulty": progress.difficulty,
         "difficulties": progress
             .difficulties()
@@ -216,7 +220,32 @@ pub fn generation_json(progress: Option<&GenerationProgress>) -> Value {
                 "progress": progress.progress(difficulty),
             }))
             .collect::<Vec<_>>(),
-    })
+    });
+    if let Some(skills) = admitted_skills {
+        object["admitted_skills"] = json!(skills.iter().copied().collect::<Vec<_>>());
+    }
+    object
+}
+
+fn requested_admitted_skills(
+    params: &Value,
+) -> Result<Option<std::collections::BTreeSet<u16>>, HostError> {
+    let Some(values) = params.get("admitted_skills") else {
+        return Ok(None);
+    };
+    let array = values.as_array().ok_or_else(HostError::invalid_request)?;
+    if array.len() > 64 {
+        return Err(HostError::invalid_request());
+    }
+    let mut skills = std::collections::BTreeSet::new();
+    for value in array {
+        let skill = value
+            .as_u64()
+            .and_then(|v| u16::try_from(v).ok())
+            .ok_or_else(HostError::invalid_request)?;
+        skills.insert(skill);
+    }
+    Ok(Some(skills))
 }
 
 /// The state a saved add uses, re-read from the save itself: the requested
@@ -423,8 +452,16 @@ pub fn equipment_seeds_json(data_root: &Path, params: &Value) -> Result<Value, H
         return Err(HostError::rejected("Ask for at most seven effects"));
     }
     let hell = params.get("hell").and_then(Value::as_bool) == Some(true);
+    let admitted_skills = requested_admitted_skills(params)?;
     let context = EquipmentGenerationContext::for_hell(hell);
-    let prepared = prepare(generator, item_id, rarity, state, context)?;
+    let prepared = prepare_with_skills(
+        generator,
+        item_id,
+        rarity,
+        state,
+        context,
+        admitted_skills.as_ref(),
+    )?;
     let header = prepared
         .build_record(&[GeneratedEntry::EMPTY; 7], 0, level, plus)
         .map_err(generation_error)?;
@@ -501,6 +538,17 @@ pub fn generated_record(
     requested: &Value,
     state: PlayerState,
 ) -> Result<[u8; GENERATED_RECORD_BYTES], HostError> {
+    generated_record_with_skills(data_root, requested, state, None)
+}
+
+/// The in-memory record the game builds for one seed, using the save's
+/// reconstructed admitted skill keys when generating a skill-restricted accessory.
+pub fn generated_record_with_skills(
+    data_root: &Path,
+    requested: &Value,
+    state: PlayerState,
+    admitted_skills: Option<&std::collections::BTreeSet<u16>>,
+) -> Result<[u8; GENERATED_RECORD_BYTES], HostError> {
     let generator = generator(data_root)?;
     let item_id = param_u64(requested, "item_id", u64::from(u16::MAX))? as u16;
     let rarity = param_u64(requested, "rarity", 5)? as u8;
@@ -520,7 +568,8 @@ pub fn generated_record(
             generation_level, ..
         } => generation_level,
     };
-    let prepared = prepare(generator, item_id, rarity, state, context)?;
+    let prepared =
+        prepare_with_skills(generator, item_id, rarity, state, context, admitted_skills)?;
     let entries = prepared.generate(seed);
     if entries.iter().all(|entry| entry.effect_id == EMPTY_ENTRY) {
         return Err(HostError::rejected(
@@ -566,16 +615,22 @@ pub fn generated_record(
         .map_err(generation_error)
 }
 
-fn prepare<'g, 'a>(
+fn prepare_with_skills<'g, 'a>(
     generator: &'g EquipmentGenerator<'a>,
     item_id: u16,
     rarity: u8,
     state: PlayerState,
     context: EquipmentGenerationContext,
+    admitted_skills: Option<&std::collections::BTreeSet<u16>>,
 ) -> Result<PreparedItem<'g, 'a>, HostError> {
-    match context {
-        EquipmentGenerationContext::RewardZeroFlags => generator.prepare(item_id, rarity, state),
-        EquipmentGenerationContext::HellConversionZeroFlags => {
+    match (context, admitted_skills) {
+        (EquipmentGenerationContext::RewardZeroFlags, Some(skills)) => {
+            generator.prepare_reward_with_skills(item_id, rarity, state, skills)
+        }
+        (EquipmentGenerationContext::RewardZeroFlags, None) => {
+            generator.prepare(item_id, rarity, state)
+        }
+        (EquipmentGenerationContext::HellConversionZeroFlags, _) => {
             generator.prepare_hell(item_id, rarity, state)
         }
     }
@@ -1329,9 +1384,24 @@ fn replay_native_source(
             .chain(drops)
             .chain(rewards)
         {
-            let Ok(mut prepared) = source.prepare(generator, item_id, rarity, player) else {
-                continue;
+            let prepared = match source.prepare(generator, item_id, rarity, player) {
+                Ok(prepared) => prepared,
+                Err(GenerationError::RestrictedSkillPool(_))
+                    if matches!(source, NativeAffixSource::Drop(NativeDropPromotion::Default)) =>
+                {
+                    let Some(skills) = unlocks.and_then(|h| h.admitted_accessory_skills()) else {
+                        continue;
+                    };
+                    let Ok(prepared) =
+                        generator.prepare_reward_with_skills(item_id, rarity, player, skills)
+                    else {
+                        continue;
+                    };
+                    prepared
+                }
+                Err(_) => continue,
             };
+            let mut prepared = prepared;
             let may_witness_acquisition = unlocks.is_some_and(|h| match source {
                 NativeAffixSource::Forge => h.forge_inventory().is_some(),
                 NativeAffixSource::CampaignSoul => h.core_drop_enabled(difficulty),

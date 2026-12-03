@@ -741,8 +741,8 @@ pub struct EffectTableIndex {
     /// Playthrough selectors 1..=5 as four `u32` progress values each; the
     /// vector index is `selector - 1`.
     pub playthrough_progress: Vec<[u32; 4]>,
-    /// Level-curve rows: three `u16` selectors per curve level.
-    pub level_curve: Vec<[u16; 3]>,
+    /// Level-curve rows: five `u16` selectors per curve level (PC v2.02 RVA 0x551B40 + 0x19D1CBA).
+    pub level_curve: Vec<[u16; 5]>,
     base_pools: BasePoolCache,
     /// Seed-independent rarity-4 finalizer rows (see `crate::r4_finalizer`).
     pub(crate) finalizer_pools: crate::r4_finalizer::FinalizerPoolCache,
@@ -1041,7 +1041,13 @@ impl EffectTableIndex {
         let mut level_curve = Vec::with_capacity(resource.level_curve.row_count());
         for index in 0..resource.level_curve.row_count() {
             let row = resource.level_curve.row(index).expect("row in range");
-            level_curve.push([u16_at(row, 0), u16_at(row, 2), u16_at(row, 4)]);
+            level_curve.push([
+                u16_at(row, 0),
+                u16_at(row, 2),
+                u16_at(row, 4),
+                u16_at(row, 6),
+                u16_at(row, 8),
+            ]);
         }
 
         Ok(Self {
@@ -1229,7 +1235,8 @@ impl EffectTableIndex {
             .ok_or(EffectError::UnsupportedRarity { rarity })
     }
 
-    /// Level-curve lookup at RVA 0x571570, on header-stripped 10-byte rows.
+    /// Level-curve lookup at RVA 0x551B40 (cold branch 0x19D1CBA for selectors 3 and 4),
+    /// on header-stripped 10-byte rows.
     pub fn curve_scale(&self, level: u16, selector: u16) -> Result<i32, EffectError> {
         let Some(row) = self.level_curve.get(usize::from(level)) else {
             return Ok(0);
@@ -2148,9 +2155,11 @@ pub(crate) mod test_support {
         let mut resource = synthetic_resource_with(0.007);
         resource.effect = effect_table(3, 0x40);
         let index = EffectTableIndex::from_resource(&resource).expect("indexes");
+        assert_eq!(index.curve_scale(0, 3), Ok(0));
+        assert_eq!(index.curve_scale(0, 4), Ok(0));
         assert_eq!(
-            index.curve_scale(0, 3),
-            Err(EffectError::CurveSelector { selector: 3 })
+            index.curve_scale(0, 5),
+            Err(EffectError::CurveSelector { selector: 5 })
         );
         assert_eq!(index.curve_scale(400, 0), Ok(0));
     }

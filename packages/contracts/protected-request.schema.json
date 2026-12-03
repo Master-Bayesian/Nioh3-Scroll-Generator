@@ -4032,6 +4032,16 @@
             "hell": {
               "type": "boolean",
               "description": "Search the hell conversion of the item: the rarity must be one the character's progress gives a hell weapon."
+            },
+            "admitted_skills": {
+              "type": "array",
+              "maxItems": 64,
+              "description": "Admitted kind-2 skill keys from the character save for skill-restricted accessories.",
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 65535
+              }
             }
           },
           "required": [

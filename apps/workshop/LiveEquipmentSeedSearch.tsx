@@ -54,11 +54,10 @@ export function LiveEquipmentSeedSearch({context, selectedSeed, locked, onWanted
   }, [rulesIdentity]);
   useEffect(() => {setSearch(null); setMessage("");}, [context]);
   const skillStateRequired = rules?.affix_context?.skill_state_required === true;
-  const options = useMemo(() => seedOptions(rules, rarity, effectName, skillStateRequired ? "grace" : "all"), [rules, rarity, effectName, skillStateRequired]);
-  const searchSupported = rules?.known === true && (!skillStateRequired || options.size > 0);
-  const maxWanted = skillStateRequired ? 1 : 7;
-  const graceId = wanted.length === 1 ? options.get(wanted[0].key)?.candidate.id : undefined;
-  const canSearch = searchSupported && (!skillStateRequired || graceId !== undefined);
+  const options = useMemo(() => seedOptions(rules, rarity, effectName, "all"), [rules, rarity, effectName]);
+  const searchSupported = rules?.known === true;
+  const maxWanted = 7;
+  const canSearch = searchSupported;
   const candidates = [...options.entries()].filter(([key, option]) =>
     !wanted.some(entry => entry.key === key) &&
     !wanted.some(entry => {const other = options.get(entry.key); return other && excludes(option.candidate, other.candidate);}),
@@ -94,17 +93,28 @@ export function LiveEquipmentSeedSearch({context, selectedSeed, locked, onWanted
       }
       const state = saved.generation?.difficulties.find(entry => entry.difficulty === saved.generation?.difficulty);
       if (!state) throw Error("无法读取目标存档的难度和进度，请重新读取后再查找。");
+      const admittedSkills = saved.generation?.admitted_skills;
       const seedParams = {item_id: item, rarity, difficulty: state.difficulty, progress: state.progress, limit: 40};
-      const command: PublicOperation = skillStateRequired && graceId !== undefined
-        ? {method: "runtime.equipment_grace_seeds", params: {...seedParams, grace_id: graceId}}
-        : {method: "runtime.equipment_seeds", params: {...seedParams, level, plus, want: wanted.map(entry => entry.ids) as never}};
+      const graces = new Set(rules?.graces ?? []);
+      const graceOnlyId = wanted.length === 1 && wanted[0].ids.length === 1 && graces.has(wanted[0].ids[0])
+        ? wanted[0].ids[0] : undefined;
+      const useGraceFallback = skillStateRequired && !Array.isArray(admittedSkills);
+      if (useGraceFallback && graceOnlyId === undefined) {
+        throw Error("无法从目标存档读取技能状态，当前仅支持选择单个恩宠查找，或先在神社保存后再重新读取。");
+      }
+      const command: PublicOperation = useGraceFallback && graceOnlyId !== undefined
+        ? {method: "runtime.equipment_grace_seeds", params: {...seedParams, grace_id: graceOnlyId}}
+        : {method: "runtime.equipment_seeds", params: {
+            ...seedParams, level, plus, want: wanted.map(entry => entry.ids) as never,
+            ...(skillStateRequired && Array.isArray(admittedSkills) ? {admitted_skills: admittedSkills} : {}),
+          }};
       const submit = () => window.operations.execute(command);
       const reply = runtimeObserver ? await runtimeObserver.run(submit) : await submit();
       if (!isCurrent()) return;
       if (!reply) throw Error("EQUIPMENT_SEEDS_EXPECTED");
-      if (skillStateRequired && "candidate_seeds" in reply && reply.grace_id === graceId) {
+      if (useGraceFallback && "candidate_seeds" in reply && reply.grace_id === graceOnlyId) {
         setSearch({context: requested, result: reply});
-      } else if (!skillStateRequired && "outcomes" in reply && "matches" in reply) {
+      } else if (!useGraceFallback && "outcomes" in reply && "matches" in reply) {
         setSearch({context: requested, result: reply});
       } else {
         throw Error("EQUIPMENT_SEEDS_EXPECTED");
@@ -126,15 +136,14 @@ export function LiveEquipmentSeedSearch({context, selectedSeed, locked, onWanted
     <p className="equipment-notes">搜索使用目标存档的难度和进度，不包含敌人或地区掉落加成；实际词条以游戏生成的预览为准。</p>
     {!saveId && <p className="equipment-notes">请先选择当前角色的目标存档，再按词条查找。</p>}
     {rules && !searchSupported && <p className="equipment-notes">这件物品暂不支持按词条查找，可手动填写种子后生成实时预览。</p>}
-    {skillStateRequired && searchSupported && <p className="equipment-notes">这件饰品可按恩宠查找种子，其他词条在游戏预览中显示。</p>}
     <div className="seed-want">
-      <span className="seed-want-label">{skillStateRequired ? "想要的恩宠" : "想要的词条（可不选，最多 7 个）"}</span>
+      <span className="seed-want-label">想要的词条（可不选，最多 7 个）</span>
       <div className="seed-want-chips">
         {wanted.map(entry => <span key={entry.key} className="seed-chip">
           {label(options.get(entry.key)?.candidate ?? {id: entry.ids[0]})}
           <button type="button" aria-label="移除" onClick={() => onWanted(wanted.filter(other => other.key !== entry.key))}>×</button>
         </span>)}
-        {searchSupported && wanted.length < maxWanted && <EffectPicker value="" candidates={candidates} label={label} onPick={pick} accessibleName={skillStateRequired ? "选择恩宠" : "点这里添加想要的词条"} placeholder={skillStateRequired ? "选择恩宠" : "点这里添加想要的词条"}/>}
+        {searchSupported && wanted.length < maxWanted && <EffectPicker value="" candidates={candidates} label={label} onPick={pick} accessibleName="点这里添加想要的词条" placeholder="点这里添加想要的词条"/>}
       </div>
     </div>
     <button type="button" data-action="find-equipment-seeds" onClick={() => void find()} disabled={locked || !saveId || !source || !canSearch || plus === null}>{searching ? "查找中…" : "查找"}</button>

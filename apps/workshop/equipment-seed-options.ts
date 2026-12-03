@@ -20,7 +20,7 @@ export function excludes(a: SeedCandidate, b: SeedCandidate) {
 export function seedOptions(rules: EquipmentRules | null, rarity: number | null, name: (id: number) => string | undefined, scope: 'all' | 'grace' = 'all') {
   const options = new Map<string, {candidate: SeedCandidate; ids: number[]}>();
   if (!rules?.known) return options;
-  const pool: SeedCandidate[] = (scope === 'all' ? rules.random_pool ?? [] : []).map(entry => ({
+  const pool: SeedCandidate[] = (scope === 'all' ? [...(rules.random_pool ?? []), ...(rules.skill_pool ?? [])] : []).map(entry => ({
     id: entry.effect_id, star: entry.star, min: entry.min, max: entry.max, group: entry.group, masks: entry.masks,
   }));
   const graces: SeedCandidate[] = rarity !== null && rarity >= 4 && rules.set_effect == null && !rules.soul_core

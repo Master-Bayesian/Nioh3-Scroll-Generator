@@ -1089,14 +1089,10 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   }) ?? [];
   const affixContext = rules?.affix_context;
   const templateNeedsSkillState = affixContext?.skill_state_required === true;
-  const draftNeedsSkillState = templateNeedsSkillState && (adding || !!draft?.effects.some((effect, index) => {
-    const original = row?.effects[index];
-    return skillSlot(index) && original !== undefined
-      && (parseEffectId(effect.id) !== original.effect_id || effect.value.trim() !== String(original.value)
-        || effect.roll !== null || level !== row?.level || rarity !== row?.rarity);
-  }));
-  const skillStateNote = FINDING_LABEL.skill_state_required;
-  const seedSearchSupported = rules?.known === true && !templateNeedsSkillState && (!draftHell || rules.hell_capable);
+  const admittedSkills = generation?.admitted_skills;
+  const seedSearchSupported = rules?.known === true
+    && (!templateNeedsSkillState || Array.isArray(admittedSkills))
+    && (!draftHell || rules.hell_capable);
   const draftNeedsRoll = !adding && !!draft?.effects.some((effect, index) => {
     const id = parseEffectId(effect.id);
     const role = rules?.roles?.[index];
@@ -1122,7 +1118,6 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   const draftStaticNotes = [...generalDraftNotes, ...draftCategoryNotes, ...draftEnvironmentNotes];
   const draftNotes = [
     ...draftStaticNotes,
-    ...(draftNeedsSkillState ? [skillStateNote] : []),
     ...(draftNeedsRoll && !draftStaticNotes.length ? ["词条数值尚未确认"] : []),
   ];
 
@@ -1356,6 +1351,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
         hell: draft.hell,
         want: wanted.map(entry => entry.ids) as never,
         limit: 40,
+        ...(templateNeedsSkillState && Array.isArray(admittedSkills) ? { admitted_skills: admittedSkills } : {}),
       };
       const result = await window.operations.execute({ method: "runtime.equipment_seeds", params });
       if (!current()) return;
@@ -1937,8 +1933,8 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   const seedPanel = (
     <div className="seed-panel" data-seed-phase={currentSeedState?.phase ?? "idle"} aria-busy={currentSeedState?.phase === "searching"}>
       <h4>按词条查找种子</h4>
-      {templateNeedsSkillState ? (
-        <p className="equipment-notes">当前版本无法按词条查找这件饰品。可以直接填写词条。</p>
+      {templateNeedsSkillState && !Array.isArray(admittedSkills) ? (
+        <p className="equipment-notes">没有从存档里读到技能状态，暂无法按词条查找这件饰品。可以直接填写词条。</p>
       ) : !generation ? (
         <p className="character-remove-note">没有从存档里读到难度和进度。可以重新读取存档，或直接填写词条。</p>
       ) : null}

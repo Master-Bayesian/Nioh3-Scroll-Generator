@@ -1630,3 +1630,5 @@ ID 或生成设置已变化，请重新查看；当前预览仍使用先前设�
 件装备加入待添加清单。确认无误后点“生成修改计划”。	 items to the queue. Review them, then select “Create plan”.	件を追加リストに入れました。確認後に「変更プランを作成」を選択してください。
 按种子生成	Generated from seed	シードから生成
 当前版本无法按词条查找这件饰品。可以直接填写词条。	This version cannot search seeds by effect for this accessory. You can enter effects directly.	このバージョンでは、この小物を特殊効果から検索できません。特殊効果は直接入力できます。
+没有从存档里读到技能状态，暂无法按词条查找这件饰品。可以直接填写词条。	Skill state could not be read from the save. Seed search for this accessory is unavailable; you can enter effects directly.	セーブからスキル状態を読み取れなかったため、この小物のシード検索はできません。特殊効果は直接入力できます。
+无法从目标存档读取技能状态，当前仅支持选择单个恩宠查找，或先在神社保存后再重新读取。	Skill state could not be read from the target save. Choose a single grace to search, or save at a shrine and reload.	対象セーブからスキル状態を読み取れませんでした。恩寵を1つ選んで検索するか、社でセーブ後に再読み込みしてください。

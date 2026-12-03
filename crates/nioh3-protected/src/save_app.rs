@@ -489,7 +489,10 @@ impl SaveApplication {
             "equipment_slots": EQUIPMENT_SLOT_COUNT,
             "equipment": equipment,
             "items": save_items_json(plain),
-            "generation": crate::equipment_seeds::generation_json(progress.as_ref()),
+            "generation": crate::equipment_seeds::generation_json(
+                progress.as_ref(),
+                unlocks.admitted_accessory_skills(),
+            ),
         }))
     }
 
@@ -556,7 +559,6 @@ impl SaveApplication {
                     .ok_or_else(HostError::invalid_request)?,
             )
             .map_err(|_| HostError::invalid_request())?;
-            crate::equipment_rules::fill_effect_markers(&self.data_root, &mut patch);
             let original = equipment_record(plain, slot_index)
                 .map_err(HostError::from_save)?
                 .to_vec();
@@ -565,6 +567,11 @@ impl SaveApplication {
                     "Only occupied equipment slots may be edited",
                 ));
             }
+            crate::equipment_rules::fill_effect_markers_for_record(
+                &self.data_root,
+                &original,
+                &mut patch,
+            );
             let replacement = patch_equipment(&original, &patch).map_err(HostError::from_save)?;
             if replacement == original {
                 continue;
@@ -720,10 +727,11 @@ impl SaveApplication {
                 let generated = if seeded {
                     let state =
                         crate::equipment_seeds::state_from_save(progress.as_ref(), requested)?;
-                    Some(crate::equipment_seeds::generated_record(
+                    Some(crate::equipment_seeds::generated_record_with_skills(
                         &self.data_root,
                         requested,
                         state,
+                        unlocks.admitted_accessory_skills(),
                     )?)
                 } else {
                     None

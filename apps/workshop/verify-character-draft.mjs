@@ -549,20 +549,20 @@ try {
       await revert.click();
       await page.locator('.character-detail .character-verdict.unverified').waitFor();
       await page.evaluate(() => { window.__seed.cursor = { menu_open: true, container: 'equipment', slot_index: 42, item_id: 171 }; }); await move(page, 42);
-      for (const { slot, itemId, verdict, name } of [
-        { slot: 48, itemId: 0x27bf, verdict: 'unnatural', name: 'incompatible runtime environments' },
-        { slot: 49, itemId: 0x066a, verdict: 'unverified', name: 'missing restricted-slot skills' },
-      ]) {
-        await page.evaluate(({ slot, itemId }) => {
-          window.__seed.cursor = { menu_open: true, container: 'equipment', slot_index: slot, item_id: itemId };
-        }, { slot, itemId });
-        await move(page, slot);
-        await page.locator('.character-value input').first().fill('50');
-        await page.locator('.character-detail .character-verdict.' + verdict).waitFor();
-        requireCheck(locale + ': ' + name + ' is shown in the draft', await page.locator('.character-findings li').count() === 1);
-        const edit = await inspectEdit();
-        requireCheck(locale + ': ' + name + ' remains advisory', edit.slot_index === slot && edit.patch.effects[0].value === 50);
-      }
+      await page.evaluate(() => { window.__seed.cursor = { menu_open: true, container: 'equipment', slot_index: 48, item_id: 0x27bf }; });
+      await move(page, 48);
+      await page.locator('.character-value input').first().fill('50');
+      await page.locator('.character-detail .character-verdict.unnatural').waitFor();
+      requireCheck(locale + ': incompatible runtime environments is shown in the draft', await page.locator('.character-findings li').count() === 1);
+      const envEdit = await inspectEdit();
+      requireCheck(locale + ': incompatible runtime environments remains advisory', envEdit.slot_index === 48 && envEdit.patch.effects[0].value === 50);
+
+      await page.evaluate(() => { window.__seed.cursor = { menu_open: true, container: 'equipment', slot_index: 49, item_id: 0x066a }; });
+      await move(page, 49);
+      await page.locator('.character-value input').first().fill('50');
+      requireCheck(locale + ': skill-restricted accessory edit produces no bogus pending warning', await page.locator('.character-findings li').count() === 0);
+      const skillEdit = await inspectEdit();
+      requireCheck(locale + ': skill-restricted accessory edit dispatches cleanly', skillEdit.slot_index === 49 && skillEdit.patch.effects[0].value === 50);
       await page.evaluate(() => { window.__seed.cursor = { menu_open: true, container: 'equipment', slot_index: 42, item_id: 171 }; }); await move(page, 42);
       await page.evaluate(() => { window.__seed.cursor = { menu_open: true, container: 'equipment', slot_index: 53, item_id: 0xa05e }; });
       await move(page, 53);

@@ -1262,6 +1262,15 @@
                       "progress"
                     ]
                   }
+                },
+                "admitted_skills": {
+                  "type": "array",
+                  "maxItems": 64,
+                  "items": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 65535
+                  }
                 }
               },
               "required": [
