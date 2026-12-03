@@ -351,7 +351,7 @@ fn equipment_capacity_matches_the_native_table_and_generated_records() {
 }
 
 #[test]
-fn unsupported_equipment_context_needs_positive_evidence() {
+fn favorite_flag_preserves_legality_and_authored_keeps_hard_invariants() {
     let resource = resource();
     let index = EffectTableIndex::from_resource(&resource).unwrap();
     let rules = EquipmentRules::new(&index, &resource.item, graces(&resource));
@@ -359,16 +359,125 @@ fn unsupported_equipment_context_needs_positive_evidence() {
         .into_iter()
         .find(|(_, record)| rules.audit(record).natural())
         .unwrap();
+    // 0x0002_0000 (byte +0x1A bit 0x02) is the inventory Favourite bit, never an affix route.
     record[0x1A] |= 0x02;
     let audit = rules.audit(&record);
-    assert_eq!(audit.verdict(), "unverified");
+    assert_eq!(audit.verdict(), "natural");
     assert!(audit.findings.is_empty());
-    assert!(audit.unverified.contains(&Finding::UnverifiedRoute));
+    assert!(audit.unverified.is_empty());
 
+    // 0x0040_0000 (authored reward) stays natural when obeying standard constraints,
+    // marks authored-only structural variance as unverified, and still catches hard value faults.
+    let mut authored = record.clone();
+    authored[0x1A] |= 0x40;
+    assert_eq!(rules.audit(&authored).verdict(), "natural");
+    set_u32(entry_mut(&mut authored, 0), 8, 9999);
+    assert_eq!(rules.audit(&authored).verdict(), "unnatural");
+
+    // Rarity above 5 is always unnatural in PC v2.02.
     record[0x30] = 255;
     let audit = rules.audit(&record);
-    assert_eq!(audit.verdict(), "unverified");
-    assert_eq!(audit.unverified, vec![Finding::UnsupportedRarity]);
+    assert_eq!(audit.verdict(), "unnatural");
+    assert_eq!(audit.findings, vec![Finding::UnsupportedRarity]);
+}
+
+#[test]
+fn five_column_level_curve_and_familiarity_bonus_match_native_5518a8() {
+    let resource = resource();
+    let index = EffectTableIndex::from_resource(&resource).unwrap();
+    let rules = EquipmentRules::new(&index, &resource.item, graces(&resource));
+
+    // Task B native witness: effect 0x5222 uses level-curve selector 3 (level 180, roll 100 => 23).
+    assert_eq!(index.resolved_effect_value(0x5222, 100, 180).unwrap(), 23);
+
+    // Task B native witness: melee weapon 0x67AB innate 0x6EFD at level 180, R5, roll 100:
+    // base = 40 without familiarity flag, 44 with familiarity flag (bit 0x10) and familiarity 99900.
+    let melee = rules.item(0x67AB).copied().expect("melee item 0x67AB");
+    assert_eq!(
+        rules
+            .normalized_value_for_item(Some(&melee), 0x6EFD, 100, 5, 180, false)
+            .unwrap(),
+        (40, false)
+    );
+    assert_eq!(
+        rules
+            .normalized_value_for_item(Some(&melee), 0x6EFD, 100, 5, 180, true)
+            .unwrap(),
+        (44, true)
+    );
+
+    // Audit positive & negative controls on a real familiarity-boosted weapon record.
+    let generator = nioh3_domain::equipment_generation::EquipmentGenerator::new(&resource, &index);
+    let state = nioh3_domain::equipment_generation::PlayerState {
+        type_class: 5,
+        progress: [6510, 7710, 8810, 9910],
+    };
+    let prepared = generator.prepare(0x67AB, 5, state).unwrap();
+    let entries = prepared.generate(1);
+    let mut record = prepared.build_record(&entries, 1, 180, 30).unwrap();
+    let innate_slot = (0..7)
+        .find(|&slot| {
+            let off = EFFECT_ENTRY_OFFSET + slot * EFFECT_ENTRY_BYTES;
+            u32::from_le_bytes(record[off + 4..off + 8].try_into().unwrap()) == 0x6EFD
+        })
+        .expect("innate 0x6EFD present");
+    let off = EFFECT_ENTRY_OFFSET + innate_slot * EFFECT_ENTRY_BYTES;
+    record[off + 0x0C] = 100;
+    record[off + 8..off + 12].copy_from_slice(&40u32.to_le_bytes());
+    assert_eq!(rules.audit(&record).verdict(), "natural");
+
+    // Applying full familiarity (99900) + bit 0x10 + value 44 must audit natural.
+    record[0x14..0x18].copy_from_slice(&99_900u32.to_le_bytes());
+    record[off + 0x0E] |= 0x10;
+    record[off + 8..off + 12].copy_from_slice(&44u32.to_le_bytes());
+    assert_eq!(rules.audit(&record).verdict(), "natural");
+
+    // Negative control 1: value 44 without bit 0x10 is unnatural.
+    let mut missing_flag = record;
+    missing_flag[off + 0x0E] &= !0x10;
+    assert_eq!(rules.audit(&missing_flag).verdict(), "unnatural");
+
+    // Negative control 2: bit 0x10 with zero familiarity and full bit clear is unnatural.
+    let mut zero_fam = record;
+    zero_fam[0x14..0x18].copy_from_slice(&0u32.to_le_bytes());
+    assert_eq!(rules.audit(&zero_fam).verdict(), "unnatural");
+
+    // Negative control 3: value 45 (1 above familiarity formula) is unnatural, NOT unverified.
+    let mut over_max = record;
+    over_max[off + 8..off + 12].copy_from_slice(&45u32.to_le_bytes());
+    assert_eq!(rules.audit(&over_max).verdict(), "unnatural");
+}
+
+#[test]
+fn accessory_skill_admission_matches_task_a_native_states() {
+    use nioh3_domain::equipment_generation::admitted_accessory_skills;
+    use std::collections::BTreeSet;
+
+    let empty = admitted_accessory_skills(&BTreeSet::new(), &BTreeSet::new(), false);
+    assert_eq!(
+        empty,
+        [0x1A53, 0x805C, 0xB84C, 0xFA50].into_iter().collect()
+    );
+
+    let root_learned =
+        admitted_accessory_skills(&[0x346D].into_iter().collect(), &BTreeSet::new(), false);
+    assert_eq!(root_learned.len(), 7);
+    assert!(root_learned.contains(&0x0E60));
+    assert!(root_learned.contains(&0x5D92));
+
+    // DLC8 gate flips 0x1F00 (parent 0x005F) and 0x86D2 (parent 0xEAFE).
+    let dlc_parents: BTreeSet<u16> = [0x005F, 0xEAFE].into_iter().collect();
+    let without_dlc8 = admitted_accessory_skills(&dlc_parents, &BTreeSet::new(), false);
+    let with_dlc8 = admitted_accessory_skills(&dlc_parents, &BTreeSet::new(), true);
+    assert!(!without_dlc8.contains(&0x1F00) && !without_dlc8.contains(&0x86D2));
+    assert!(with_dlc8.contains(&0x1F00) && with_dlc8.contains(&0x86D2));
+
+    // Mission gate 0x9BE4 flips 0x2B3E when DLC8 is present.
+    let without_mission = admitted_accessory_skills(&BTreeSet::new(), &BTreeSet::new(), true);
+    let with_mission =
+        admitted_accessory_skills(&BTreeSet::new(), &[0x9BE4].into_iter().collect(), true);
+    assert!(!without_mission.contains(&0x2B3E));
+    assert!(with_mission.contains(&0x2B3E));
 }
 
 #[test]

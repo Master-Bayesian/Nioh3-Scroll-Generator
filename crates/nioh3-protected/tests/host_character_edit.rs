@@ -93,6 +93,131 @@ impl Read for ChannelReader {
 
 struct SharedSink(Arc<Mutex<Vec<u8>>>);
 
+#[test]
+fn live_accessory_grace_seed_search_uses_the_reported_save_progress() {
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let evidence_base = std::env::var_os("NIOH3_CI_TASK_OUTPUT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| build_root().join("test-evidence"));
+    let root = evidence_base.join(format!("live-accessory-grace-{nonce}"));
+    std::fs::create_dir_all(&root).unwrap();
+    let data = repo_root().join("data");
+    let engine = Engine::load(
+        &data,
+        &repo_root().join("packages/contracts"),
+        None,
+        ContextSelection::Production(GameFileVersion(2, 0, 2, 0)),
+    )
+    .unwrap();
+    let mut runtime = AcceptanceHost::new(Box::new(
+        RuntimeApplication::new(root.join("runtime-state"), &data, engine.context().clone())
+            .unwrap(),
+    ));
+    assert_eq!(runtime.exchange("handshake", json!({}))["ok"], true);
+    let rules = runtime.exchange(
+        "runtime.equipment_rules",
+        json!({"item_id": 41054, "rarity": 4, "level": 180, "hell": false}),
+    );
+    assert_eq!(
+        rules["result"]["affix_context"]["skill_state_required"],
+        true
+    );
+    assert!(rules["result"]["graces"]
+        .as_array()
+        .unwrap()
+        .contains(&json!(47805)));
+
+    let request = json!({"item_id": 41054, "rarity": 4, "difficulty": 3,
+        "progress": [6510, 7710, 0, 7710], "grace_id": 47805, "limit": 40});
+    let found = runtime.exchange("runtime.equipment_grace_seeds", request.clone());
+    assert_eq!(found["ok"], true, "{found}");
+    let result = &found["result"];
+    assert_eq!(result["kind"], "live_grace_seeds");
+    assert_eq!(result["grace_id"], 47805);
+    assert_eq!(result["seeds"], 65536);
+    assert!(result["matches"].as_u64().unwrap() > 40);
+    let seeds = result["candidate_seeds"].as_array().unwrap();
+    assert_eq!(seeds.len(), 40);
+    assert!(seeds
+        .windows(2)
+        .all(|pair| pair[0].as_u64() < pair[1].as_u64()));
+    assert!(result.get("outcomes").is_none());
+
+    let mut non_grace = request.clone();
+    non_grace["grace_id"] = json!(44634);
+    let empty = runtime.exchange("runtime.equipment_grace_seeds", non_grace);
+    assert_eq!(empty["result"]["matches"], 0);
+    assert_eq!(empty["result"]["candidate_seeds"], json!([]));
+    let exact = runtime.exchange(
+        "runtime.equipment_seeds",
+        json!({"item_id": 41054,
+        "rarity": 4, "level": 180, "plus": 30, "difficulty": 3,
+        "progress": [6510, 7710, 0, 7710], "want": [[47805]], "limit": 40}),
+    );
+    assert_eq!(exact["error"]["code"], "OPERATION_REJECTED", "{exact}");
+    assert!(exact["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("skill state"));
+
+    // With save-derived admitted_skills supplied, full seven-slot seed search succeeds.
+    let full = runtime.exchange(
+        "runtime.equipment_seeds",
+        json!({
+            "item_id": 41054,
+            "rarity": 4,
+            "level": 180,
+            "plus": 30,
+            "difficulty": 3,
+            "progress": [6510, 7710, 0, 7710],
+            "want": [[47805]],
+            "admitted_skills": [0x1A53, 0x805C, 0x9B3B, 0xB84C, 0xFA50],
+            "limit": 10,
+        }),
+    );
+    assert_eq!(full["ok"], true, "{full}");
+    assert!(full["result"]["matches"].as_u64().unwrap() > 0, "{full}");
+    let first = &full["result"]["outcomes"][0];
+    assert_eq!(first["effects"].as_array().unwrap().len(), 5, "{first}");
+    assert!(first["effects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|e| e["effect_id"] == 47805));
+    assert_eq!(first["candidate_digest"].as_str().unwrap().len(), 64);
+
+    // Negative control: empty admitted_skills wipes all seven slots in native generation.
+    let empty_skills = runtime.exchange(
+        "runtime.equipment_seeds",
+        json!({
+            "item_id": 41054,
+            "rarity": 4,
+            "level": 180,
+            "plus": 30,
+            "difficulty": 3,
+            "progress": [6510, 7710, 0, 7710],
+            "want": [[47805]],
+            "admitted_skills": [],
+            "limit": 10,
+        }),
+    );
+    assert_eq!(empty_skills["ok"], true, "{empty_skills}");
+    assert_eq!(empty_skills["result"]["matches"], 0, "{empty_skills}");
+    assert_eq!(empty_skills["result"]["empty"], 65536, "{empty_skills}");
+
+    std::fs::write(
+        root.join("framed-search.json"),
+        serde_json::to_vec_pretty(&json!({"request": request, "search": found,
+            "non_grace": empty, "full_record_control": exact,
+            "full_admitted_search": full, "empty_skills_control": empty_skills}))
+        .unwrap(),
+    )
+    .unwrap();
+}
+
 impl std::io::Write for SharedSink {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
         self.0.lock().expect("sink lock").extend_from_slice(bytes);
@@ -2451,12 +2576,8 @@ fn mixed_skill_slots_and_star_maximum_survive_saved_edits() {
             continue;
         }
         assert_eq!(row["audit"]["findings"], json!([]), "{row}");
-        assert_eq!(row["audit"]["verdict"], "unverified", "{row}");
-        assert_eq!(
-            row["audit"]["unverified"],
-            json!([{"code":"skill_state_required","slot":input["skill_slot"]}]),
-            "{row}"
-        );
+        assert_eq!(row["audit"]["unverified"], json!([]), "{row}");
+        assert_eq!(row["audit"]["verdict"], "natural", "{row}");
     }
     assert_eq!(rows[star_slot]["audit"]["verdict"], "natural");
     let unpaired = host.job(
@@ -2537,6 +2658,84 @@ fn mixed_skill_slots_and_star_maximum_survive_saved_edits() {
         std::fs::create_dir_all(&evidence).unwrap();
         std::fs::write(
             evidence.join("mixed-skill-and-star-save-roundtrip.json"),
+            serde_json::to_vec_pretty(&report).unwrap(),
+        )
+        .unwrap();
+    }
+}
+
+#[test]
+fn manual_yasakani_addition_commits_and_reloads_without_seed_search() {
+    const YASAKANI: u16 = 0xA05E;
+    const TSUKUYOMI: u32 = 0xBABD;
+    let root = build_root().join(format!("tmp/manual-yasakani-add-{}", std::process::id()));
+    let path = fixture_save(&root);
+    let original = std::fs::read(&path).unwrap();
+    let data = repo_root().join("data");
+    let engine = Engine::load(
+        &data,
+        &repo_root().join("packages/contracts"),
+        None,
+        ContextSelection::Production(GameFileVersion(2, 0, 2, 0)),
+    )
+    .unwrap();
+    let mut host = AcceptanceHost::new(Box::new(
+        SaveApplication::new(root.join("save-state"), &data, engine.context().clone()).unwrap(),
+    ));
+    assert_eq!(host.exchange("handshake", json!({}))["ok"], true);
+    let registered = host.job("save.register", json!({"path":path}));
+    assert_eq!(registered["state"], "completed", "{registered}");
+    let save_id = &registered["result"]["save_id"];
+    let before = host.job("save.character", json!({"save_id":save_id}));
+    assert_eq!(before["state"], "completed", "{before}");
+    let addition = json!({
+        "item_id":YASAKANI,"level":180,"plus":30,"rarity":4,
+        "effects":[{"index":0,"effect_id":0x53D4,"value":1},{"index":4,"effect_id":TSUKUYOMI,"value":0}]
+    });
+    let plan = host.job(
+        "save.prepare_character_edit",
+        json!({"save_id":save_id,"source_sha256":before["result"]["source_sha256"],"add":[addition]}),
+    );
+    assert_eq!(plan["state"], "completed", "{plan}");
+    let preview = &plan["result"]["preview"]["added"][0];
+    assert_eq!(preview["seeded"], false, "{preview}");
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+    let commit = host.job("save.commit", json!({"plan_id":plan["result"]["plan_id"]}));
+    assert_eq!(commit["state"], "completed", "{commit}");
+    assert_eq!(commit["result"]["commit_status"], "committed", "{commit}");
+    let after = host.job("save.character", json!({"save_id":save_id}));
+    assert_eq!(after["state"], "completed", "{after}");
+    let added = after["result"]["equipment"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["slot_index"] == preview["slot_index"])
+        .unwrap();
+    assert_eq!(added["item_id"], YASAKANI);
+    assert_eq!(added["level"], 180);
+    assert_eq!(added["plus"], 30);
+    assert_eq!(added["rarity"], 4);
+    assert_eq!(added["effects"][1]["effect_id"], u32::MAX);
+    assert_eq!(added["effects"][4]["effect_id"], TSUKUYOMI);
+    let updated = std::fs::read(&path).unwrap();
+    let clear = decrypt_container(&updated).unwrap();
+    let slot = preview["slot_index"].as_u64().unwrap() as usize;
+    let record = equipment_record(&clear, slot).unwrap();
+    let grace_marker = record[0x34 + 4 * 24 + 0x0E];
+    assert_eq!(grace_marker & 0x02, 0x02);
+    host.close();
+
+    if let Some(evidence) = std::env::var_os("NIOH3_EQUIPMENT_ROUTE_EVIDENCE") {
+        let evidence = PathBuf::from(evidence);
+        std::fs::create_dir_all(&evidence).unwrap();
+        let report = json!({
+            "synthetic_save": true, "game_version": "2.0.2.0",
+            "input":addition,"review":preview,"commit_status":commit["result"]["commit_status"],
+            "reloaded_equipment":added, "original_sha256":digest(&original),
+            "committed_sha256":digest(&std::fs::read(&path).unwrap()),
+        });
+        std::fs::write(
+            evidence.join("manual-yasakani-save-roundtrip.json"),
             serde_json::to_vec_pretty(&report).unwrap(),
         )
         .unwrap();

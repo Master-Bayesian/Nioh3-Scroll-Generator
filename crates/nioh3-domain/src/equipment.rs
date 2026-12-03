@@ -34,6 +34,8 @@ pub const HELL_EFFECT_FLAG: u32 = 0x10;
 pub const STAR_NORMALIZATION_FLAG: u32 = 0x08;
 /// Entry byte `+0xE` bit the builder sets for a star effect.
 pub const STAR_ENTRY_FLAG: u8 = 0x04;
+/// Entry byte `+0xE` bit `0x5518A8` sets when a nonzero familiarity bonus was added.
+pub const FAMILIARITY_ENTRY_FLAG: u8 = 0x10;
 /// Entry byte +0xE bit choosing the skill-restricted lottery for this slot.
 pub const SKILL_RESTRICTED_ENTRY_FLAG: u8 = 0x40;
 /// Record byte `+0x1A` marking a hell weapon.
@@ -121,6 +123,24 @@ impl EquipmentItem {
     /// Whether the hell conversion (`+0x2285E58`) may pick this item.
     pub fn hell_capable(&self) -> bool {
         matches!(self.hell_class, 1 | 2) && self.item_flags & 0x02 != 0
+    }
+
+    /// Raw hundredths cap returned by `0x552668` for this item and rarity.
+    /// Weapons carry familiarity at all rarities; non-accessory armor only at R4/R5.
+    pub fn familiarity_cap(&self, rarity: u8) -> u32 {
+        const WEAPON_CAPS: [u32; 6] = [30_000, 55_000, 75_000, 90_000, 99_900, 99_900];
+        if matches!(self.hell_class, 1 | 2) {
+            WEAPON_CAPS.get(usize::from(rarity)).copied().unwrap_or(0)
+        } else if self.hell_class == 3 && !self.has_secondary_value() && matches!(rarity, 4 | 5) {
+            99_900
+        } else {
+            0
+        }
+    }
+
+    /// Whether `0x552668` gives this item a nonzero familiarity cap at `rarity`.
+    pub fn can_carry_familiarity(&self, rarity: u8) -> bool {
+        self.familiarity_cap(rarity) > 0
     }
 }
 
@@ -265,10 +285,10 @@ pub enum Finding {
     },
 }
 
-/// Record flag bits at `+0x18` whose items follow rules not modelled here:
-/// `0x20000` (processed at the blacksmith) and `0x400000` (unique items, which
-/// the hell conversion also skips).
-pub const SPECIAL_RECORD_FLAGS: u32 = 0x0002_0000 | 0x0040_0000;
+/// Record flag bits at `+0x18` whose items follow authored-constructor rules
+/// (`0x0040_0000`, set by `0xDE3358`, which the hell conversion also skips).
+/// Note: `0x0002_0000` (bit 17) is the inventory Favourite mark, NOT a smith flag.
+pub const SPECIAL_RECORD_FLAGS: u32 = 0x0040_0000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum AuditRoute {
@@ -374,6 +394,45 @@ pub const HELL_SKILLS_V202: [(u16, u16, u16); 43] = [
     (0x35C5, 13257, 1),
 ];
 
+/// Optional addition branch in native `0x5518A8` (`R8B` familiarity / `R9B` accessory).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EffectAddition {
+    None,
+    Familiarity,
+    Accessory,
+}
+
+/// Exact PC v2.02 entry normalizer value calculation (`0x5518A8`, `0x551A48`, `0x550484`, `0x551B40`).
+/// Returns `(stored_value, familiarity_flag_set)`.
+pub(crate) fn equipment_effect_value_with_addition(
+    index: &EffectTableIndex,
+    effect_id: u32,
+    roll: u8,
+    value_level: u16,
+    addition: EffectAddition,
+) -> Result<(i32, bool), EffectError> {
+    let clamped_roll = roll.min(100);
+    let base = index.resolved_effect_value(effect_id, clamped_roll, value_level)?;
+    let [fam_sel, fam_base, fam_slope, acc_sel, acc_base, acc_low, acc_high] =
+        index.effect_u32(effect_id)?.addition_fields;
+    match addition {
+        EffectAddition::None => Ok((base, false)),
+        EffectAddition::Familiarity => {
+            let scale = index.curve_scale(value_level.min(500), fam_sel as u16)?;
+            let bonus = i32::from(fam_base) + (scale * i32::from(fam_slope)) / 1000;
+            Ok((base.wrapping_add(bonus), bonus != 0))
+        }
+        EffectAddition::Accessory => {
+            let scale = index.curve_scale(value_level.min(500), acc_sel as u16)?;
+            let t = f32::from(clamped_roll) * f32::from_bits(0x3c23_d70a);
+            let span = (i32::from(acc_high) - i32::from(acc_low)) as f32 * t + f32::from(acc_low);
+            let bonus = (scale as f32 * f32::from_bits(0x3a83_126f) * span + f32::from(acc_base))
+                .trunc() as i32;
+            Ok((base.wrapping_add(bonus), false))
+        }
+    }
+}
+
 /// The value formula shared by audit, legal-value choices, and record building.
 pub(crate) fn equipment_effect_value(
     index: &EffectTableIndex,
@@ -382,15 +441,13 @@ pub(crate) fn equipment_effect_value(
     value_level: u16,
     secondary: bool,
 ) -> Result<i32, EffectError> {
-    let value = index.resolved_effect_value(effect_id, roll, value_level)?;
-    if !secondary {
-        return Ok(value);
-    }
-    let [_, _, _, selector, base, low, high] = index.effect_u32(effect_id)?.addition_fields;
-    let scale = index.curve_scale(value_level.min(500), selector as u16)?;
-    let t = f32::from(roll) * 0.01;
-    let span = (i32::from(high) - i32::from(low)) as f32 * t + f32::from(low);
-    Ok(value + (scale as f32 * 0.001 * span + f32::from(base)) as i32)
+    let addition = if secondary {
+        EffectAddition::Accessory
+    } else {
+        EffectAddition::None
+    };
+    equipment_effect_value_with_addition(index, effect_id, roll, value_level, addition)
+        .map(|(value, _)| value)
 }
 
 /// Equipment rules over one exact table bundle.
@@ -644,6 +701,39 @@ impl<'a> EquipmentRules<'a> {
         self.legal_values_for_item(None, effect_id, rarity, level)
     }
 
+    /// Value and familiarity-flag pair written by `0x5518A8` for an item record.
+    pub fn normalized_value_for_item(
+        &self,
+        item: Option<&EquipmentItem>,
+        effect_id: u16,
+        roll: u8,
+        rarity: u8,
+        level: u16,
+        familiarity_active: bool,
+    ) -> Result<(i32, bool), EffectError> {
+        let canonical_level = if item.is_some_and(EquipmentItem::soul_core) {
+            level
+        } else {
+            level.min(crate::equipment_generation::STORED_LEVEL_CAP)
+        };
+        let value_level =
+            crate::equipment_generation::equipment_value_level(canonical_level, rarity);
+        let addition = if item.is_some_and(EquipmentItem::has_secondary_value) {
+            EffectAddition::Accessory
+        } else if familiarity_active && item.is_some_and(|i| i.can_carry_familiarity(rarity)) {
+            EffectAddition::Familiarity
+        } else {
+            EffectAddition::None
+        };
+        equipment_effect_value_with_addition(
+            self.index,
+            u32::from(effect_id),
+            roll,
+            value_level,
+            addition,
+        )
+    }
+
     pub fn legal_values_for_item(
         &self,
         item: Option<&EquipmentItem>,
@@ -651,8 +741,18 @@ impl<'a> EquipmentRules<'a> {
         rarity: u8,
         level: u16,
     ) -> Result<Vec<LegalValue>, EffectError> {
+        self.legal_values_for_item_with_familiarity(item, effect_id, rarity, level, false)
+    }
+
+    pub fn legal_values_for_item_with_familiarity(
+        &self,
+        item: Option<&EquipmentItem>,
+        effect_id: u16,
+        rarity: u8,
+        level: u16,
+        familiarity_active: bool,
+    ) -> Result<Vec<LegalValue>, EffectError> {
         let row = self.index.rarity_generation(rarity)?;
-        let level = crate::equipment_generation::equipment_value_level(level, rarity);
         let mut by_value: BTreeMap<i32, (u8, u8, f64)> = BTreeMap::new();
         for (lottery, probability) in self.lottery.iter().enumerate() {
             if *probability == 0.0 {
@@ -663,12 +763,13 @@ impl<'a> EquipmentRules<'a> {
                 row.maximum_roll_percent,
                 lottery as u32,
             )?;
-            let value = equipment_effect_value(
-                self.index,
-                u32::from(effect_id),
+            let (value, _) = self.normalized_value_for_item(
+                item,
+                effect_id,
                 roll,
+                rarity,
                 level,
-                item.is_some_and(EquipmentItem::has_secondary_value),
+                familiarity_active,
             )?;
             let entry = by_value.entry(value).or_insert((roll, roll, 0.0));
             entry.0 = entry.0.min(roll);
@@ -758,6 +859,12 @@ impl<'a> EquipmentRules<'a> {
         Some(self.index.group_for_effect(effect_id)?.category_key)
     }
 
+    /// Associated skill key for a skill-restricted effect group, if any.
+    pub fn effect_skill_key(&self, effect_id: u16) -> Option<u16> {
+        let key = self.index.group_for_effect(effect_id)?.skill_key;
+        (key != 0).then_some(key)
+    }
+
     /// The group and category bits slot normalization writes for an effect
     /// (entry `+0x00` and the low six bits of `+0x0D`).
     pub fn effect_marker(&self, effect_id: u16) -> Option<(u16, u8)> {
@@ -778,20 +885,31 @@ impl<'a> EquipmentRules<'a> {
     ///
     /// Necessary constraints that remain valid after supported equipment writes.
     pub fn is_invariant_violation(&self, record: &[u8], finding: &Finding) -> bool {
+        let authored = record
+            .get(0x18..0x1C)
+            .and_then(|bytes| bytes.try_into().ok())
+            .is_some_and(|bytes| u32::from_le_bytes(bytes) & SPECIAL_RECORD_FLAGS != 0);
         match finding {
-            Finding::ReplacedEffect { .. } => true,
-            // An accessory with a native locked ordinary effect in category 31
-            // cannot acquire a further ordinary effect in that category. Both
-            // smith pickers and Stone append preserve the charge. Ordinary
-            // authored rows only exceed the budget via template-fixed roles.
+            Finding::ReplacedEffect { .. }
+            | Finding::UnknownEffect { .. }
+            | Finding::UnsupportedRarity
+            | Finding::StarFlagMismatch { .. }
+            | Finding::MultipleSkillSlots
+            | Finding::HellOnIneligibleItem
+            | Finding::ValueNotNatural { .. } => true,
+            // Category capacity is enforced by fresh generation, ordinary blacksmith
+            // tempering (0x20CBB0C), Stone of Penance (0x218ED9C), and soul-core replacement.
+            // Only authored fixed rewards (0x400000) can declare template categories outside budgets.
             Finding::CategoryCapacity {
                 slot,
                 other: Some(other),
                 limit: 1,
-            } => {
-                self.has_locked_accessory_category(record, *other)
-                    && self.category_at(record, *slot) == Some(ACCESSORY_ELEMENTAL_CATEGORY)
+            } if self.has_locked_accessory_category(record, *other)
+                && self.category_at(record, *slot) == Some(ACCESSORY_ELEMENTAL_CATEGORY) =>
+            {
+                true
             }
+            Finding::CategoryCapacity { .. } => !authored,
             _ => false,
         }
     }
@@ -839,6 +957,8 @@ impl<'a> EquipmentRules<'a> {
         }
         let item_id = u16::from_le_bytes([record[0], record[1]]);
         let level = u16::from_le_bytes([record[6], record[7]]);
+        let familiarity =
+            u32::from_le_bytes([record[0x14], record[0x15], record[0x16], record[0x17]]);
         let rarity = record[0x30];
         let flags = u32::from_le_bytes([record[0x18], record[0x19], record[0x1A], record[0x1B]]);
         let hell = record[0x1A] & HELL_RECORD_FLAG != 0;
@@ -848,8 +968,18 @@ impl<'a> EquipmentRules<'a> {
             return audit;
         };
         let Some(expected_roles) = self.slot_roles(&item, rarity, hell) else {
-            audit.unverified.push(Finding::UnsupportedRarity);
+            audit.findings.push(Finding::UnsupportedRarity);
             return audit;
+        };
+        let value_level = if item.soul_core() {
+            crate::equipment_generation::equipment_value_level(level, rarity)
+        } else if flags & 0x0020_0000 != 0 {
+            0
+        } else {
+            crate::equipment_generation::equipment_value_level(
+                level.min(crate::equipment_generation::STORED_LEVEL_CAP),
+                rarity,
+            )
         };
         let mut structural: Vec<Finding> = Vec::new();
         let mut values: Vec<Finding> = Vec::new();
@@ -907,7 +1037,7 @@ impl<'a> EquipmentRules<'a> {
         let (mut hell_seen, mut set_seen, mut grace_seen, mut stars) = (0, 0, 0, 0);
         for (slot, effect_id, value, roll, entry_flags) in entries.iter().copied() {
             let Some(effect) = u16::try_from(effect_id).ok().and_then(|id| self.effect(id)) else {
-                structural.push(Finding::UnknownEffect { slot, effect_id });
+                definite.push(Finding::UnknownEffect { slot, effect_id });
                 audit.roles.push(None);
                 continue;
             };
@@ -940,9 +1070,6 @@ impl<'a> EquipmentRules<'a> {
             audit.roles.push(Some(role));
             if skill_slot && role == SlotRole::Random {
                 skill_slots += 1;
-                if pool.iter().any(|entry| entry.effect_id == id) {
-                    unverified.push(Finding::SkillStateRequired { slot });
-                }
             }
             let entry =
                 &record[EFFECT_ENTRY_OFFSET + slot * EFFECT_ENTRY_BYTES..][..EFFECT_ENTRY_BYTES];
@@ -972,7 +1099,7 @@ impl<'a> EquipmentRules<'a> {
                 StarPolicy::Generated
             };
             if !star_policy.marker_matches(star_row, marked) {
-                structural.push(Finding::StarFlagMismatch { slot });
+                definite.push(Finding::StarFlagMismatch { slot });
             }
             if star_policy == StarPolicy::PreserveSlotMarker
                 && marked != star_row
@@ -985,7 +1112,6 @@ impl<'a> EquipmentRules<'a> {
             if star_row && counts_as_star && effect.rarity_weight(rarity) == 0.0 {
                 structural.push(Finding::StarBelowRarity { slot });
             }
-            let is_star = star_row;
             match slot_eligibility(role, id, hell, pool, &hell_pool) {
                 SlotEligibility::Eligible => {
                     // A generated record has one runtime lane. Soul-core
@@ -1004,43 +1130,51 @@ impl<'a> EquipmentRules<'a> {
                     structural.push(Finding::NotInPool { slot });
                 }
             }
+            let familiarity_marked = entry_flags & FAMILIARITY_ENTRY_FLAG != 0;
+            let slot_addition = if item.has_secondary_value() {
+                EffectAddition::Accessory
+            } else if familiarity_marked {
+                EffectAddition::Familiarity
+            } else {
+                EffectAddition::None
+            };
+            let familiarity_allowed = !familiarity_marked
+                || (!item.has_secondary_value()
+                    && item.can_carry_familiarity(rarity)
+                    && (familiarity > 0 || flags & 1 != 0));
             if matches!(role, SlotRole::Set | SlotRole::Grace) {
-                let expected = equipment_effect_value(
+                let expected = equipment_effect_value_with_addition(
                     self.index,
                     effect_id,
                     0,
-                    crate::equipment_generation::equipment_value_level(level, rarity),
-                    item.has_secondary_value(),
+                    value_level,
+                    slot_addition,
                 );
-                if !matches!(expected, Ok(expected) if expected as u32 == value) {
-                    values.push(Finding::ValueNotNatural { slot, value });
+                if !familiarity_allowed
+                    || !matches!(expected, Ok((expected, applied)) if expected as u32 == value && applied == familiarity_marked)
+                {
+                    definite.push(Finding::ValueNotNatural { slot, value });
                 }
                 continue;
             }
             if !matches!(self.roll_reachable(rarity, roll), Ok(true)) {
                 values.push(Finding::RollOutOfRange { slot, roll });
             }
-            let normalized = equipment_effect_value(
+            let normalized = equipment_effect_value_with_addition(
                 self.index,
                 effect_id,
                 roll,
-                crate::equipment_generation::equipment_value_level(level, rarity),
-                item.has_secondary_value(),
+                value_level,
+                slot_addition,
             );
-            if !matches!(normalized, Ok(expected) if expected as u32 == value) {
-                let above = normalized.is_ok_and(|expected| (value as i32) > expected);
-                if is_star && above && effect.addition_fields.iter().any(|field| *field != 0) {
-                    unverified.push(Finding::ValueAboveFormula { slot, value });
-                } else {
-                    values.push(Finding::ValueNotNatural { slot, value });
-                }
+            if !familiarity_allowed
+                || !matches!(normalized, Ok((expected, applied)) if expected as u32 == value && applied == familiarity_marked)
+            {
+                definite.push(Finding::ValueNotNatural { slot, value });
             }
         }
         if skill_slots > 1 {
-            structural.push(Finding::MultipleSkillSlots);
-        } else if skill_slots == 0 && item.needs_random_slot_skill_state() {
-            // The lottery can clear a marked entry when no skill qualifies.
-            unverified.push(Finding::UnverifiedRoute);
+            definite.push(Finding::MultipleSkillSlots);
         }
         for expected in &expected_innate {
             if !innate_seen.contains(expected) {
@@ -1132,11 +1266,17 @@ impl<'a> EquipmentRules<'a> {
                 audit.findings.extend(values);
             }
             AuditRoute::Alternate => {
-                if !unverified.contains(&Finding::UnverifiedRoute) {
-                    unverified.push(Finding::UnverifiedRoute);
+                // Authored fixed rewards (`0x0040_0000`) may carry authored slot counts,
+                // manual fixed effects, multiple stars, or authored rolls. When an authored
+                // item already obeys all standard constraints and values, do not manufacture
+                // a fake `UnverifiedRoute` warning.
+                if !structural.is_empty() || !values.is_empty() {
+                    if !unverified.contains(&Finding::UnverifiedRoute) {
+                        unverified.push(Finding::UnverifiedRoute);
+                    }
+                    unverified.extend(structural);
+                    unverified.extend(values);
                 }
-                unverified.extend(structural);
-                unverified.extend(values);
             }
         }
         audit.unverified = unverified;

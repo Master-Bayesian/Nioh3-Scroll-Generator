@@ -18,6 +18,41 @@ fn unhex(text: &str) -> Vec<u8> {
 }
 
 #[test]
+fn native_accessory_rewards_use_the_skill_pool_only_for_the_marked_slot() {
+    let resources =
+        nioh3_data::load_effect_resource_for_file_version(&data_root(), (2, 0, 2, 0)).unwrap();
+    let index = EffectTableIndex::from_resource(&resources).unwrap();
+    let generator = EquipmentGenerator::new(&resources, &index);
+    let state = PlayerState {
+        type_class: 3,
+        progress: [6510, 7710, 0, 7710],
+    };
+    let cases: Vec<serde_json::Value> = serde_json::from_str(include_str!(
+        "fixtures/equipment_accessory_skill_rewards_v202.json"
+    ))
+    .unwrap();
+    for case in cases {
+        let admitted_skills = serde_json::from_value(case["admitted_skills"].clone()).unwrap();
+        let seed = serde_json::from_value(case["seed"].clone()).unwrap();
+        let prepared = generator
+            .prepare_reward_with_skills(0xA05E, 4, state, &admitted_skills)
+            .unwrap();
+        let entries = prepared.generate(seed);
+        let record = prepared.build_record(&entries, seed, 180, 30).unwrap();
+        let native = unhex(case["record"].as_str().unwrap());
+        let app_slots = &record[0x34..0xDC];
+        let native_slots = &native[0x34..0xDC];
+        assert_eq!(
+            app_slots,
+            native_slots,
+            "seed {}, skill count {}",
+            seed,
+            admitted_skills.len()
+        );
+    }
+}
+
+#[test]
 fn every_drop_grace_has_a_joint_crucible_scroll_and_enemy_witness() {
     use std::collections::{BTreeMap, BTreeSet};
 

@@ -30,8 +30,8 @@ stateDiagram-v2
 
 The diagram collapses per-effect transitions into a placement decision and
 omits terminal self-loops. A failed random draw leaves no generated item.
-A conflicting edited record can still be reviewed in modded mode under the
-existing save protocol.
+A conflicting edited record can still be reviewed under the existing save
+protocol. The editor reports legality findings alongside the draft.
 
 | Action or invariant | Implementation and regression |
 | --- | --- |
@@ -49,7 +49,7 @@ existing save protocol.
 | `RefreshSoulOffers`, `SoulCounterTracksActions`, `RefreshKeepsAffix` | Native menu commands `0x20C926C` and `0x20C92B8` were run on the captured before-record under controlled currency and storage inputs. Refresh changes only the counter. Commit changes the target and advances the same counter. The deliberate fault writes an affix during refresh. |
 | `ResolveDropGrace`, `GracePreferenceConsumesOneDraw` | `prepare_drop_with_grace_preference` and `choose_grace` keep the extra draw when the preferred row is eligible and the roll misses. The raw native preference gate and ten retained drops cover the eligible branches, while the deliberate model fault omits the draw on a miss. |
 | `ScrollPreferenceRequiresEligibleDraw`, `UnboundOverrideIsPending` | Ordinary enemy replay checks the hash-verified same-class scroll rule table, the prepared grace-row weight and the complete draw result. The applied stat is version-bound, with the original additional draw on a miss. A forced threshold without a proven caller remains pending. Faults try accepting the scroll route without that draw and accepting the unbound override. |
-| Editor projection | `runtime.equipment_rules` supplies the same item-specific capacity, role pools, and fixed-effect keys. The editor binds the ready rules to the current draft identity and refuses legal-mode writes while that evidence is unavailable. The browser test exercises unavailable choices, a wrong-slot edit, conflicting groups, the draft verdict, review refusal, and revert. |
+| Editor projection | `runtime.equipment_rules` supplies the same item-specific capacity, role pools, and fixed-effect keys. The editor binds the ready rules to the current draft identity and displays conflicts and missing evidence as advisory findings. The browser test exercises a wrong-slot edit, conflicting groups, the draft verdict, dispatch through the existing write path, and revert. |
 
 The model uses one logical sequence with a fixed special slot, a hell slot,
 an innate slot, and two draws. Its synthetic effect names and slot constraints

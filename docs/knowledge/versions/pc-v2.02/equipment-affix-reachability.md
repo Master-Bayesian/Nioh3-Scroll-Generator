@@ -625,15 +625,45 @@ rows for Glory, Wind Resistance, Poison Damage Taken over Time and
 Ranged Damage on the reported templates have weight only in `0x28`.
 
 The original skill filter at `0x5531F0` reads the effect group's
-`+0x14` skill key, checks kind two in the installed skill table, and
-requires either a learned flag or membership in the runtime eligibility
-tree. Scampuss capacity maps to group `0x7490` and skill `0x9B3B`.
-After a second miss, the lottery may remove the marked entry entirely.
-A current save snapshot does not reconstruct the runtime tree at
-acquisition. The checker keeps a compatible marked entry pending with a
-slot-specific reason. The editor lets ordinary entries change while
-preserving the marked entry. A new marked selection still requires
-skill evidence.
+`+0x14` skill key, checks kind two (`+0xB9 == 2`) in `STONE_TABLE_130`,
+and admits the skill if either the learned bit (`0x555EB8` from save TLV
+`0x9BB231A2` tag `0xCC03F7B1`) is set or the unlearned candidate builder
+(`0x5549E8` -> `0x5545AC` -> `0x554E6C`) returns zero. All 44 restricted
+skills have `+0xA2 == 1`, `+0xB9 == 2`, and zero in the linked-skill,
+unlock-route, counter, playthrough-threshold, and explicit-unlock columns.
+The 17 rows with `+0x40 == 0` enter only when learned; the 27 rows with
+`+0x40 == 4` check mission journal flags (`0x5E2C51C8` tag `0xE2B8A671`
+for `0x9BE4`, `0xE18C`, `0xD759`), DLC grant 8 (`0xAD029E66` index 8),
+and primary skill-tree parent edges (`03.bin` assets `0x0113` and `0x23A1`).
+Four unlearned skills (`0x1A53`, `0x805C`, `0xB84C`, `0xFA50`) are open
+even on an empty retail save. Save-backed seed search and live search now
+reconstruct `admitted_skills` directly from the save and run the full
+seven-slot generator (`prepare_reward_with_skills`), while static rule
+auditing validates the marked `0x40` slot directly against `skill_pool`
+without flagging legal items as pending.
+
+### Entry value normalization (`0x5518A8`) and record flags (`0x20000` / `0x400000`)
+
+The PC v2.02 equipment entry normalizer is `0x5518A8` (17 direct call sites).
+It caps roll at 100, reads five `u16` columns from `level_curve` via `0x551B40`
+and its cold branch `0x19D1CBA` (covering 182 stock effects using selectors 3
+and 4), computes the base value via `0x551A48`, and then applies either the
+accessory interpolation (`0x550484`, when `item[+0x182] == 3 && item[+0x60] == 0x2D32`)
+or the inline familiarity bonus (`0x55196D..0x5519B9`: `fam_base + (scale * fam_slope) / 1000`,
+truncated toward zero, setting entry `+0x0E` bit `0x10` when nonzero).
+Weapons carry familiarity at rarities 0–5; non-accessory armor only at rarities 4–5;
+accessories and soul cores have cap zero.
+
+Record `+0x18` bit 17 (`0x0002_0000`) is the inventory Favourite mark
+("Add/Remove Favourite Item List", `0x1DE8DA8`), not a blacksmith flag, and
+is excluded from `SPECIAL_RECORD_FLAGS`. Bit 22 (`0x0040_0000`) is written by
+the authored reward constructor `0xDE3358` (archive 03 member 403, 997 rows).
+Ordinary blacksmith tempering (`0x20CBB0C`) strictly enforces group conflicts
+and category capacity while omitting initial rarity weight; Stone of Penance
+(`0x218ED9C`) preserves earlier-rarity rolls/pools on R4/R5 accessories,
+restarts the exclusion-mask list on append, and can add extra graces up to
+seven slots or carry authored two-star R3 pairs while still charging category
+budgets and rewriting consistent group/category markers.
 
 The regression uses the [mixed-slot archive controls](../../../../crates/nioh3-data/tests/fixtures/equipment_mixed_skill_slots_v202.json).
 The two matching item templates verify the independent pools and

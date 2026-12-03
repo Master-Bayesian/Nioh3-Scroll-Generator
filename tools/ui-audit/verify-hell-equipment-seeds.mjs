@@ -66,6 +66,7 @@ const fixtureBridge = String.raw`
     known: true, hell_capable: [171, 202, 457].includes(params.item_id), soul_core: false,
     roles: params.hell ? ['hell', 'random', 'random', 'random', 'random', 'random', 'grace']
       : ['random', 'random', 'random', 'random', 'random', 'random', params.item_id === 457 ? 'set' : 'grace'],
+    affix_context: { skill_state_required: params.item_id === 41054, environment_by_effect: {} },
     random_pool: [pool(15, 1), pool(540, 2, true), pool(1, 3)],
     hell_pool: params.hell ? [pool(8489, 4), pool(8659, 5)] : [],
     graces: [5858], hell_skills: [41288, 56714], innate: [], set_effect: params.item_id === 457 ? 36356 : null,
@@ -148,7 +149,7 @@ const fixtureBridge = String.raw`
         } };
       }) };
       return { plan_id: 'hell-plan-' + state.nextPlan++, save_id: params.save_id,
-        snapshot_id: params.snapshot_id, source_sha256: '1'.repeat(64), expires_in_seconds: 300,
+        snapshot_id: params.snapshot_id, source_sha256: String(state.sourceVersion).repeat(64).slice(0, 64), expires_in_seconds: 300,
         kind: 'character-edit', preview: clone(state.preview) };
     }
     if (/^(save.commit|runtime.character_edit|runtime.equipment_add_prepare|runtime.equipment_add_execute|runtime.live_batch_execute)$/.test(method))
@@ -176,7 +177,6 @@ const hellToggle = page => editor(page).locator('[data-action="toggle-hell-equip
 const skill = page => editor(page).locator(".character-hell-row select");
 async function chooseItem(page, id = 171) {
   await editor(page).locator(`.character-list [data-row="add-${id}"]`).click();
-  await editor(page).locator('.character-edit-modes button').first().click();
   await editor(page).locator('[data-action="find-equipment-seeds"]:enabled').waitFor();
 }
 async function search(page, behavior = "resolve") {
@@ -276,7 +276,7 @@ async function runLocale(page, locale) {
   await editor(page).locator(".character-table-wrap").waitFor();
   await editor(page).locator('.character-sections [role="tab"]').nth(1).click();
   await chooseItem(page);
-  check(`${locale}: legal add is the initial mode`, await panel(page).count() === 1);
+  check(`${locale}: seed search is available on the initial add screen`, await panel(page).count() === 1);
   const ordinaryPool = await pickerIds(page);
   check(`${locale}: ordinary, star and grace choices are offered`, ordinaryPool.length === 5 && ordinaryPool.some(text => text.includes("✦")), ordinaryPool);
   await search(page);
@@ -421,6 +421,31 @@ async function runLocale(page, locale) {
     check(`${locale}: ${behavior} never enables queueing`, await panel(page).locator('[data-action="queue-equipment-seed"]').count() === 0 ||
       await panel(page).locator('[data-action="queue-equipment-seed"]').isDisabled());
   }
+  await editor(page).locator('.character-search input').fill('0xA05E');
+  await editor(page).locator('[data-row="add-41054"]').click();
+  const findRestricted = panel(page).locator('[data-action="find-equipment-seeds"]');
+  await panel(page).locator('.equipment-notes').waitFor();
+  const searchesBeforeManual = await page.evaluate(() => window.__hell.searches.length);
+  await findRestricted.evaluate(button => button.click());
+  check(locale + ': restricted accessory without admitted skills disables legal seed search',
+    await findRestricted.isDisabled() && await editor(page).locator('[data-action="queue-manual-equipment"]').count() === 0);
+  await editor(page).locator('.character-edit-modes button').nth(1).click();
+  const manual = editor(page).locator('[data-action="queue-manual-equipment"]');
+  await manual.waitFor();
+  const manualPicker = editor(page).locator('.character-effects .effect-picker input').first();
+  await manualPicker.fill('0x000F');
+  await editor(page).locator('.character-effects .effect-picker-list button').nth(1).click();
+  await editor(page).locator('.character-value input').first().fill('123');
+  await manual.click();
+  await editor(page).locator('.character-queue button.primary').click();
+  await editor(page).locator('[data-action="discard-character-plan"]').waitFor();
+  const manualPlan = await page.evaluate(() => ({ add: window.__hell.prepared.add, searches: window.__hell.searches.length }));
+  check(locale + ': modded mode queues restricted accessory with the entered effect and no seed search',
+    manualPlan.searches === searchesBeforeManual && manualPlan.add.length === 1 &&
+    manualPlan.add[0].item_id === 41054 && manualPlan.add[0].seed === undefined &&
+    manualPlan.add[0].effects[0].index === 0 &&
+    manualPlan.add[0].effects[0].effect_id === 15 && manualPlan.add[0].effects[0].value === 123, manualPlan);
+  await editor(page).locator('[data-action="discard-character-plan"]').click();
   const bridge = await page.evaluate(() => ({ calls: window.__hell.calls, searches: window.__hell.searches,
     characterReads: window.__hell.characterReads, prepared: window.__hell.prepared,
     preview: window.__hell.preview, pending: window.__hell.pending.length }));

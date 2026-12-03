@@ -80,8 +80,8 @@ interface NewEquipmentRequest {
   rarity: number;
   hell?: boolean;
   hell_skill?: number;
-  effects?: { effect_id: number; value: number; star?: boolean }[];
-  /** Generate the item as the game does from this seed (legal adds). */
+  effects?: { index: number; effect_id: number; value: number; star?: boolean }[];
+  /** Generate the item as the game does from this seed. */
   seed?: number;
   seeded?: boolean;
   difficulty?: number;
@@ -356,12 +356,27 @@ const FIELD_LABEL: [keyof CharacterEquipment, string][] = [
 
 
 const valueCache = new Map<string, Promise<EffectValues | null>>();
-function legalValues(effectId: number, rarity: number, level: number, itemId: number | undefined): Promise<EffectValues | null> {
-  const key = [itemId, effectId, rarity, level].join(":");
+function legalValues(
+  effectId: number,
+  rarity: number,
+  level: number,
+  itemId: number | undefined,
+  familiarityActive = false,
+): Promise<EffectValues | null> {
+  const key = [itemId, effectId, rarity, level, familiarityActive ? 1 : 0].join(":");
   let pending = valueCache.get(key);
   if (!pending) {
     pending = window.operations
-      .execute({ method: "runtime.effect_values", params: { effect_id: effectId, rarity, level, item_id: itemId } })
+      .execute({
+        method: "runtime.effect_values",
+        params: {
+          effect_id: effectId,
+          rarity,
+          level,
+          item_id: itemId,
+          ...(familiarityActive ? { familiarity_active: true } : {}),
+        },
+      })
       .then(result => {
         if (result && "values" in result && "effect_id" in result && "rarity" in result && "level" in result
           && result.effect_id === effectId && result.rarity === rarity && result.level === level) {
@@ -709,8 +724,18 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   const rarity = draft ? parseAmount(draft.rarity, 255) : null;
   const level = draft ? parseAmount(draft.level, 65535) : null;
   const draftHell = draft?.hell ?? false;
+  const familiarityCapForRarity = rarity !== null ? ([30000, 55000, 75000, 90000, 99900, 99900][rarity] ?? 99900) : 99900;
+  const draftFamiliarity = draft ? parseFamiliarity(draft.familiarity) : null;
+  const fullFamiliarity = !adding && draftFamiliarity !== null && draftFamiliarity >= familiarityCapForRarity;
+  const slotFamiliarityActive = (index: number) => {
+    if (adding || !draftFamiliarity) return false;
+    if (fullFamiliarity) return true;
+    const original = row?.effects[index];
+    const currentId = draft ? parseEffectId(draft.effects[index]?.id ?? "") : null;
+    return original?.familiarity_applied === true && currentId === original.effect_id;
+  };
   const ruleIdentity = row && rarity !== null && level !== null
-    ? JSON.stringify([row.slot_index, row.item_id, rarity, level, draftHell])
+    ? JSON.stringify([row.slot_index, row.item_id, rarity, level, draftHell, fullFamiliarity])
     : null;
   const rules = ruleState.kind === "ready" && ruleState.identity === ruleIdentity ? ruleState.rules : null;
 
@@ -722,7 +747,16 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     let live = true;
     setRuleState({ kind: "checking", identity: ruleIdentity });
     window.operations
-      .execute({ method: "runtime.equipment_rules", params: { item_id: row.item_id, rarity, level, hell: draftHell } })
+      .execute({
+        method: "runtime.equipment_rules",
+        params: {
+          item_id: row.item_id,
+          rarity,
+          level,
+          hell: draftHell,
+          ...(fullFamiliarity ? { familiarity_active: true } : {}),
+        },
+      })
       .then(result => {
         if (!live) return;
         if (result && "known" in result && result.known && result.roles &&
@@ -755,15 +789,17 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   }, [adding, newItem, rolesKey, rules]);
 
   // Legal values of every chosen effect.
-  const effectKey = draft?.effects.map(effect => effect.id).join(",") ?? "";
+  const effectKey = draft?.effects.map((effect, index) => effect.id + (slotFamiliarityActive(index) ? ":f" : "")).join(",") ?? "";
   const valueIdentity = JSON.stringify([row?.item_id, rarity, level, effectKey]);
   const values = valueState?.identity === valueIdentity ? valueState.entries : NO_EFFECT_VALUES;
   useEffect(() => {
     if (!draft || rarity === null || level === null || rarity > 5) return;
     let live = true;
-    Promise.all(draft.effects.map(effect => {
+    Promise.all(draft.effects.map((effect, index) => {
       const id = parseEffectId(effect.id);
-      return id === null || id === EMPTY_EFFECT || id > 0xffff ? Promise.resolve(null) : legalValues(id, rarity, level, row?.item_id);
+      return id === null || id === EMPTY_EFFECT || id > 0xffff
+        ? Promise.resolve(null)
+        : legalValues(id, rarity, level, row?.item_id, slotFamiliarityActive(index));
     })).then(entries => { if (live) setValueState({ identity: valueIdentity, entries }); })
       .catch(() => { if (live) setValueState(null); });
     return () => { live = false; };
@@ -786,6 +822,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
 
   /** The generator's player state, read from the save. */
   const generation = characterMatchesSave && character && "generation" in character ? character.generation ?? null : null;
+  const admittedSkills = generation?.admitted_skills;
   /** A legal add is generated from a seed, as the game does. */
   const seedMode = adding && !modded && mode === "save" && character?.mode === "save";
   const draftPlus = draft ? parseAmount(draft.plus, 65535) : null;
@@ -806,6 +843,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     difficulty: seedDifficulty?.difficulty ?? null,
     progress: seedDifficulty?.progress ?? null,
     hell: draftHell,
+    admitted_skills: admittedSkills ?? null,
     want: wanted.map(entry => entry.ids),
     limit: 40,
   });
@@ -832,6 +870,13 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     const pool: Candidate[] = (rules.random_pool ?? []).map(entry => ({
       id: entry.effect_id, star: entry.star, min: entry.min, max: entry.max, group: entry.group, masks: entry.masks,
     }));
+    const skillPool: Candidate[] = rules.affix_context?.skill_state_required && Array.isArray(admittedSkills)
+      ? (rules.skill_pool ?? [])
+        .filter(entry => entry.skill_key == null || admittedSkills.includes(entry.skill_key))
+        .map(entry => ({
+          id: entry.effect_id, star: entry.star, min: entry.min, max: entry.max, group: entry.group, masks: entry.masks,
+        }))
+      : [];
     const hellPool: Candidate[] = draftHell ? (rules.hell_pool ?? []).map(entry => ({
       id: entry.effect_id, star: entry.star, min: entry.min, max: entry.max, group: entry.group, masks: entry.masks,
     })) : [];
@@ -839,14 +884,14 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       ? (rules.graces ?? []).map(id => ({ id }))
       : [];
     const fixedSet: Candidate[] = rules.set_effect == null || !rules.roles?.some(role => role === "set") ? [] : [{ id: rules.set_effect }];
-    for (const candidate of [...pool, ...hellPool, ...graces, ...fixedSet]) {
+    for (const candidate of [...pool, ...skillPool, ...hellPool, ...graces, ...fixedSet]) {
       const key = effectNames.get(candidate.id) + "|" + !!candidate.star + "|" + candidate.min + "|" + candidate.max;
       const option = options.get(key);
       if (option) option.ids.push(candidate.id);
       else options.set(key, { candidate, ids: [candidate.id] });
     }
     return options;
-  }, [rules, rarity, draftHell]);
+  }, [rules, rarity, draftHell, admittedSkills]);
   // Keep wanted effects that are still offered, including when their displayed range changes.
   // Rules are temporarily null while a different item or generation condition is loading.
   useEffect(() => {
@@ -1103,13 +1148,9 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   }) ?? [];
   const affixContext = rules?.affix_context;
   const templateNeedsSkillState = affixContext?.skill_state_required === true;
-  const draftNeedsSkillState = templateNeedsSkillState && (adding || !!draft?.effects.some((effect, index) => {
-    const original = row?.effects[index];
-    return skillSlot(index) && original !== undefined
-      && (parseEffectId(effect.id) !== original.effect_id || effect.value.trim() !== String(original.value)
-        || effect.roll !== null || level !== row?.level || rarity !== row?.rarity);
-  }));
-  const skillStateNote = FINDING_LABEL.skill_state_required;
+  const seedSearchSupported = rules?.known === true
+    && (!templateNeedsSkillState || Array.isArray(admittedSkills))
+    && (!draftHell || rules.hell_capable);
   const draftNeedsRoll = !adding && !!draft?.effects.some((effect, index) => {
     const id = parseEffectId(effect.id);
     const role = rules?.roles?.[index];
@@ -1133,9 +1174,10 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     });
   }
   const draftStaticNotes = [...generalDraftNotes, ...draftCategoryNotes, ...draftEnvironmentNotes];
-  const draftNotes = draftNeedsSkillState
-    ? [...draftStaticNotes, skillStateNote]
-    : draftStaticNotes;
+  const draftNotes = [
+    ...draftStaticNotes,
+    ...(draftNeedsRoll && !draftStaticNotes.length ? ["词条数值尚未确认"] : []),
+  ];
 
   /** Turn the draft into (or out of) a hell weapon, keeping a legal skill. */
   function setHell(on: boolean) {
@@ -1311,22 +1353,39 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   function applyEquipment() {
     return run(async () => {
       if (!row || !draft) return;
-      if (!modded && !rules?.roles) throw new Error("装备规则尚未确认，无法按合法模式写入。");
-      if (draftStaticNotes.length && !modded) throw new Error("当前修改不符合自然规则。如需保留，请切换到“魔改”。");
-      if (draftNeedsSkillState && !modded) throw new Error(skillStateNote);
-      if (draftNeedsRoll && !modded) throw new Error("词条数值尚未确认，请从合法范围选择数值。");
+      // Preserve metadata-only edits (lock/favorite/+value) on items the backend
+      // already audited natural (e.g. Stone of Penance or authored rewards).
+      const onlySafeMetaChanged = !adding && row.audit?.verdict === "natural"
+        && draft.level.trim() === String(row.level)
+        && draft.level_before_forge.trim() === String(row.level_before_forge)
+        && draft.rarity.trim() === String(row.rarity)
+        && parseFamiliarity(draft.familiarity) === row.familiarity
+        && draft.hell === (row.hell ?? false)
+        && draft.hell_skill === (row.hell_skill ?? 0)
+        && draft.effects.every((effect, index) => {
+          const before = row.effects[index];
+          const id = parseEffectId(effect.id);
+          return before && id === before.effect_id
+            && (id === EMPTY_EFFECT || effect.value.trim() === String(before.value))
+            && effect.roll === null;
+        });
+      if (!modded && !onlySafeMetaChanged) {
+        if (!rules?.roles) throw new Error("装备规则尚未确认，无法按合法模式写入。");
+        if (draftStaticNotes.length) throw new Error("当前修改不符合自然规则。如需保留，请切换到“魔改”。");
+        if (draftNeedsRoll) throw new Error("词条数值尚未确认，请从合法范围选择数值。");
+      }
       if (row.slot_index === NEW_SLOT) {
         const level = parseAmount(draft.level, 65535);
         const plus = parseAmount(draft.plus, 65535);
         const rarity = parseAmount(draft.rarity, 5);
         if (level === null || level < 1 || plus === null || rarity === null) throw new Error("请输入有效的数值。");
         const effects: NewEquipmentRequest["effects"] = [];
-        for (const effect of draft.effects) {
+        for (const [index, effect] of draft.effects.entries()) {
           const id = parseEffectId(effect.id);
           if (id === EMPTY_EFFECT) continue;
           const value = parseAmount(effect.value || "0", 4294967295);
           if (id === null || id > 0xffff || value === null) throw new Error("请输入有效的词条和数值。");
-          effects.push({ effect_id: id, value, ...(effect.star !== null ? { star: effect.star } : {}) });
+          effects.push({ index, effect_id: id, value, ...(effect.star !== null ? { star: effect.star } : {}) });
         }
         if (queue.length >= ADD_LIMIT) throw new Error("待添加清单最多 " + ADD_LIMIT + " 件。请先写入存档，再继续添加。");
         const request: NewEquipmentRequest = {
@@ -1351,15 +1410,13 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
 
   /** Run the game's generator over every seed and keep the ones with every wanted effect. */
   async function findSeeds() {
-    if (!row || !draft || !seedMode) return;
+    if (!row || !draft || !seedMode || !seedSearchSupported || !generation) return;
     const requestId = ++seedRequestId.current;
     const requestIdentity = seedSearchIdentity;
     const current = () => requestId === seedRequestId.current && requestIdentity === currentSeedSearchIdentity.current;
     dispatchSeed({ type: "start", identity: requestIdentity, requestId });
     setMessage("");
     try {
-      if (templateNeedsSkillState) throw new Error(skillStateNote);
-      if (!generation) throw new Error("没有从存档里读到难度和进度，不能按游戏规则生成。请点“重新读取”后再试；仍然不行的话，可以改用“魔改”添加。");
       const level = parseAmount(draft.level, 180);
       const plus = parseAmount(draft.plus, 65535);
       const rarity = parseAmount(draft.rarity, 5);
@@ -1373,6 +1430,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
         hell: draft.hell,
         want: wanted.map(entry => entry.ids) as never,
         limit: 40,
+        ...(templateNeedsSkillState && Array.isArray(admittedSkills) ? { admitted_skills: admittedSkills } : {}),
       };
       const result = await window.operations.execute({ method: "runtime.equipment_seeds", params });
       if (!current()) return;
@@ -1673,13 +1731,14 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       setMessage(errorText(error));
     }
   };
-  /** Queue every listed favorite as 魔改 additions, e.g. a whole imported loadout. */
+  /** Queue every listed favorite using its saved fields. */
   const queueFavorites = (favorites: EquipmentFavorite[]) => {
     try {
       if (queue.length + favorites.length > ADD_LIMIT)
         throw new Error("待添加清单最多 " + ADD_LIMIT + " 件，现在还能加入 " + Math.max(0, ADD_LIMIT - queue.length) + " 件。请用搜索缩小范围，或先写入存档再继续。");
       const entries = favorites.map(favorite => {
-        const effects = favorite.effects.filter(effect => effect.effect_id !== EMPTY_EFFECT);
+        const effects = favorite.effects.map((effect, index) => ({ ...effect, index }))
+          .filter(effect => effect.effect_id !== EMPTY_EFFECT);
         if (favorite.rarity > 5 || effects.some(effect => effect.effect_id > 0xffff))
           throw new Error(itemCatalog[String(favorite.item_id)]?.[0] + " 的数值无法写入存档，请点它在右侧检查。");
         const request: NewEquipmentRequest = {
@@ -1688,7 +1747,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
           plus: favorite.plus,
           rarity: favorite.rarity,
           ...(favorite.hell ? { hell: true, hell_skill: favorite.hell_skill } : {}),
-          effects: effects.map(effect => ({ effect_id: effect.effect_id, value: effect.value, ...(effect.star != null ? { star: effect.star } : {}) })),
+          effects: effects.map(effect => ({ index: effect.index, effect_id: effect.effect_id, value: effect.value, ...(effect.star != null ? { star: effect.star } : {}) })),
         };
         return { key: ++queueKey.current, request, modded: true };
       });
@@ -1956,10 +2015,12 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
           "下面按随机词条的分位和星级评分列出前 " + seedResult.outcomes.length + " 个，点选一个后加入清单。";
   const seedPanel = (
     <div className="seed-panel" data-seed-phase={currentSeedState?.phase ?? "idle"} aria-busy={currentSeedState?.phase === "searching"}>
-      {!generation ? (
+      {templateNeedsSkillState && !Array.isArray(admittedSkills) ? (
+        <p className="equipment-notes">没有从存档里读到技能状态，暂无法按词条查找这件饰品。可以重新读取存档，或切换到“魔改”添加。</p>
+      ) : !generation ? (
         <p className="character-remove-note">没有从存档里读到难度和进度，不能按游戏规则生成。请点“重新读取”后再试；仍然不行的话，可以改用“魔改”添加。</p>
       ) : null}
-      <div className="seed-want">
+      {seedSearchSupported && <div className="seed-want">
         <span className="seed-want-label">想要的词条（可不选，最多 7 个）</span>
         <div className="seed-want-chips">
           {wanted.map(entry => (
@@ -1972,10 +2033,10 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
             <EffectPicker value="" candidates={wantCandidates} label={candidateLabel} onPick={pickWanted} accessibleName="点这里添加想要的词条" placeholder="点这里添加想要的词条" />
           ) : null}
         </div>
-      </div>
+      </div>}
       <div className="character-actions">
         <button className="primary" data-action="find-equipment-seeds" onClick={() => void findSeeds()}
-          disabled={busy || currentSeedState?.phase === "searching" || !generation || !rules?.known}>查找</button>
+          disabled={busy || currentSeedState?.phase === "searching" || !generation || !seedSearchSupported}>查找</button>
         {seedResult ? (
           <button data-action="queue-equipment-seed" onClick={addSeeded} disabled={busy || !selectedOutcome || !validSeedSkill}>加入待添加清单</button>
         ) : null}
@@ -2054,7 +2115,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
             <input inputMode="numeric" value={draft[key as keyof Draft] as string} onChange={event => setDraft({ ...draft, [key]: event.target.value })} />
           </label>
         ))}
-        {seedMode && generation ? (
+        {seedMode && seedSearchSupported && generation ? (
           <label>
             <span>掉落难度</span>
             <select value={difficulty ?? generation.difficulty} onChange={event => setDifficulty(Number(event.target.value))}>
@@ -2159,7 +2220,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       {adding && !seedMode ? (
         <div className="character-actions">
           <button onClick={maximize} disabled={busy || !values.some(Boolean)}>全部取理论最高</button>
-          <button className="primary" onClick={applyEquipment} disabled={busy || !rules?.known}>
+          <button className="primary" data-action="queue-manual-equipment" onClick={applyEquipment} disabled={busy || !rules?.known}>
             {modded ? "加入待添加清单（魔改）" : "加入待添加清单"}
           </button>
         </div>

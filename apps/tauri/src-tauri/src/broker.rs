@@ -270,6 +270,7 @@ impl Broker {
                     "runtime.equipment_rules",
                     "runtime.effect_values",
                     "runtime.equipment_seeds",
+                    "runtime.equipment_grace_seeds",
                     "runtime.scroll_completion_predict",
                     "runtime.equipment_add_prepare",
                     "runtime.equipment_add_execute",

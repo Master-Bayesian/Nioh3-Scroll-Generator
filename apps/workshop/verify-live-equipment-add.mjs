@@ -37,13 +37,20 @@ const fixture=()=>{
   }
   if(command.method==='save.operations')return{operations:[]};
   if(command.method==='save.character'){
-   const difficulty=shrineSaved?4:3,progress=shrineSaved?[2,3,4,5]:[1,2,3,4];
-   return{save_id:p.save_id,source_sha256:source,currencies:{},equipment_slots:2500,equipment:[],generation:{difficulty,difficulties:[{difficulty,progress}]}};
+   const difficulty=window.__graceReport?3:shrineSaved?4:3;
+   const progress=window.__graceReport?[6510,7710,0,7710]:shrineSaved?[2,3,4,5]:[1,2,3,4];
+   const admitted_skills=window.__admittedSkills;
+   return{save_id:p.save_id,source_sha256:source,currencies:{},equipment_slots:2500,equipment:[],generation:{difficulty,difficulties:[{difficulty,progress}],...(admitted_skills?{admitted_skills}:{})}};
   }
-  if(command.method==='runtime.equipment_rules')return{item_id:p.item_id,known:true,rarity:p.rarity,level:p.level,random_pool:[{effect_id:44634,star:false,min:10,max:20,group:1,masks:[0,0]},{effect_id:44635,star:true,min:20,max:30,group:2,masks:[0,0]}]};
+  if(command.method==='runtime.equipment_rules')return{item_id:p.item_id,known:true,rarity:p.rarity,level:p.level,graces:p.item_id===0xa05e?[47805]:[],affix_context:{skill_state_required:p.item_id===0xa05e,environment_by_effect:{}},random_pool:[{effect_id:44634,star:false,min:10,max:20,group:1,masks:[0,0]},{effect_id:44635,star:true,min:20,max:30,group:2,masks:[0,0]}],skill_pool:p.item_id===0xa05e?[{effect_id:0x3da6,star:false,min:1,max:1,group:0x7490,masks:[0,0]}]:[]};
+  if(command.method==='runtime.equipment_grace_seeds'){
+   return{kind:'live_grace_seeds',grace_id:p.grace_id,difficulty:p.difficulty,seeds:65536,matches:3120,candidate_seeds:[2,21]};
+  }
   if(command.method==='runtime.equipment_seeds'){
    if(window.__holdSearch)await new Promise(resolve=>{window.__releaseSearch=resolve;});
-   return{item_id:p.item_id,rarity:p.rarity,level:p.level,difficulty:p.difficulty,seeds:65536,empty:0,matches:2,outcomes:[123,456].map(seed=>({seed,effects:[44634,44635].map(effect_id=>({effect_id,value:150,star:effect_id===44635,role:'random',roll:100}))}))};
+   const seeds=p.item_id===0xa05e?[2,21]:[123,456];
+   const fx=p.item_id===0xa05e?[47805,0x3da6,44634]:[44634,44635];
+   return{item_id:p.item_id,rarity:p.rarity,level:p.level,difficulty:p.difficulty,seeds:65536,empty:0,matches:2,outcomes:seeds.map(seed=>({seed,effects:fx.map(effect_id=>({effect_id,value:effect_id===47805?0:150,star:effect_id===44635,role:effect_id===47805?'grace':'random',roll:effect_id===47805?0:100}))}))};
   }
   if(command.method==='runtime.equipment_add_prepare'){
    if(!localStorage.getItem('nioh3-live-equipment-add'))throw Error('UUID_NOT_PERSISTED');
@@ -238,9 +245,47 @@ try{
   check(locale+' UUID-only legacy receipt restores without replay',await confirm.isEnabled()&&await execute.isDisabled()
    &&(await calls()).map(c=>c.method).join('|')==='runtime.equipment_add_status');
   await cancel.click();await settled('cancelled');
+  await next.click();
+  await page.locator('.live-equipment-picker > label input').fill('41054');
+  await page.locator('[data-action=pick-equipment]').first().click();
+  await page.locator('[data-field=rarity]').fill('4');
+  await page.locator('[data-field=plus]').fill('30');
+  // 1) Save WITH admitted_skills: full seed search passes admitted_skills and offers ordinary + skill + grace effects.
+  await page.evaluate(()=>{window.__graceReport=true; window.__admittedSkills=[0x1a53,0x805c,0x9b3b,0xb84c,0xfa50]; window.__previewEffects=[47805,0x3da6,44634];});
+  await selectSave('fixture');
+  await picker.click();
+  const fullOptions=page.locator('.live-equipment-seed-search .effect-picker-list [role=option]');
+  check(locale+' restricted accessory offers ordinary, skill, and grace options',await fullOptions.count()===5&&await find.isEnabled());
+  await fullOptions.nth(4).click();
+  await resetCalls();await find.click();await outcomes.first().click();
+  const fullSkillTrace=await page.evaluate(()=>window.__calls);
+  check(locale+' restricted accessory full seed search passes admitted_skills to runtime.equipment_seeds',
+   fullSkillTrace.map(c=>c.method).join('|')==='save.character|runtime.equipment_seeds');
+  assert.deepEqual(fullSkillTrace[1].params.admitted_skills,[0x1a53,0x805c,0x9b3b,0xb84c,0xfa50]);
+  await resetCalls();await prepare.click();await settled('prepared');
+  check(locale+' selected seed reaches the native preview at level 180 plus 30',await page.evaluate(()=>{
+   const p=window.__calls.find(c=>c.method==='runtime.equipment_add_prepare')?.params;
+   return p?.item_id===41054&&p?.level===180&&p?.plus===30&&p?.rarity===4&&p?.seed===2;
+  })&&await confirm.isEnabled()&&await execute.isDisabled());
+  const graceShot=join(output,'equipment-'+locale+'-grace-preview.png');
+  await page.screenshot({path:graceShot,fullPage:true});report.screenshots.push(graceShot);
+  await confirm.check();await execute.click();await settled('verified');
+  check(locale+' Moon Grace preview adds once after explicit confirmation',(await calls()).map(c=>c.method).join('|')===
+   'runtime.equipment_add_prepare|runtime.equipment_add_execute');
+  // 2) Legacy save WITHOUT admitted_skills: single-grace search falls back cleanly to runtime.equipment_grace_seeds.
+  await next.click();
+  await page.evaluate(()=>{window.__admittedSkills=undefined; window.__previewEffects=[44634,44635];});
+  await resetCalls();await find.click();await outcomes.first().click();
+  const graceTrace=await page.evaluate(()=>window.__calls);
+  check(locale+' legacy save without admitted_skills falls back to read-only grace operation',
+   graceTrace.map(c=>c.method).join('|')==='save.character|runtime.equipment_grace_seeds');
+  assert.deepEqual(graceTrace[1].params,{item_id:41054,rarity:4,difficulty:3,progress:[6510,7710,0,7710],limit:40,grace_id:47805});
+  await prepare.click();await settled('prepared');
+  check(locale+' mismatched native grace preview cannot be confirmed',await confirm.isDisabled()&&await execute.isDisabled());
+  await cancel.click();await settled('cancelled');
   const geometry=await page.locator('.live-equipment-add').evaluate(el=>({scroll:el.scrollWidth,width:el.clientWidth,dpr:devicePixelRatio}));
   check(locale+' no horizontal overflow',geometry.scroll<=geometry.width+2);
-  report.locales.push({locale,geometry,rejected,lost,unknown,failedStatus,shrineTrace});await page.close();
+  report.locales.push({locale,geometry,rejected,lost,unknown,failedStatus,shrineTrace,graceTrace});await page.close();
  }
  report.pass=true;
 }catch(error){report.error=error.stack||String(error);}

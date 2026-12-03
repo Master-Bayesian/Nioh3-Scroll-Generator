@@ -498,6 +498,7 @@ fn dispatch(
                     | "runtime.equipment_rules"
                     | "runtime.effect_values"
                     | "runtime.equipment_seeds"
+                    | "runtime.equipment_grace_seeds"
                     | "runtime.scroll_completion_predict"
             ) {
                 let mut guard = lock(application).map_err(HostError::rejected)?;

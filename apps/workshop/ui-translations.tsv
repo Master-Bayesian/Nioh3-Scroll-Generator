@@ -1607,6 +1607,9 @@ ID 或生成设置已变化，请重新查看；当前预览仍使用先前设�
 搜索使用目标存档的难度和进度，不包含敌人或地区掉落加成；实际词条以游戏生成的预览为准。	Search uses the target save's difficulty and progress, without enemy or region drop bonuses. Check the effects in the game's preview.	検索には対象セーブの難易度と進行状況を使用します。敵や地域のドロップ補正は含まれません。実際の特殊効果はゲームのプレビューで確認してください。
 请先选择当前角色的目标存档，再按词条查找。	Select the current character's target save to search by effects.	特殊効果から検索するには、現在のキャラクターの対象セーブを選択してください。
 这件物品暂不支持按词条查找，可手动填写种子后生成实时预览。	Effect search is unavailable for this item. Enter a seed manually to generate a live preview.	このアイテムは特殊効果から検索できません。シードを手入力するとリアルタイムプレビューを生成できます。
+这件饰品可按恩宠查找种子，其他词条在游戏预览中显示。	Search for a grace on this accessory. The game preview shows its other effects.	この装飾品は恩寵でシードを検索できます。他の特殊効果はゲームのプレビューで確認できます。
+想要的恩宠	Desired grace	欲しい恩寵
+目标存档的生成条件下没有这个恩宠。可以换个恩宠，或在神社保存进度后重新读取存档。	This grace is unavailable with the selected save's generation conditions. Choose another grace or save at a shrine and reload the save.	対象セーブの生成条件ではこの恩寵は出現しません。別の恩寵を選ぶか、社で保存してからセーブを再読み込みしてください。
 无法读取目标存档的难度和进度，请重新读取后再查找。	Could not read the target save's difficulty and progress. Reload it and search again.	対象セーブの難易度と進行状況を読み取れませんでした。再読み込みしてから検索してください。
 目标存档难度	Target save difficulty	対象セーブの難易度
 匹配种子数	Matching seeds	一致したシード数
@@ -1618,3 +1621,15 @@ ID 或生成设置已变化，请重新查看；当前预览仍使用先前设�
 无法核对已保存的词条条件。请取消本次添加，然后重新准备。	The saved effect requirements cannot be verified. Cancel this addition and prepare it again.	保存済みの特殊効果条件を確認できません。今回の追加をキャンセルして、もう一度準備してください。
 技能限定词条位置超过一个	More than one skill-restricted effect slot	スキル限定の特殊効果枠が複数あります
 词条数值尚未确认，请从合法范围选择数值。	The effect value is unverified. Choose a value from the legal range.	特殊効果の数値を確認できません。適正な範囲から選んでください。
+词条数值尚未确认	Effect value is unverified	特殊効果の値は未確認です
+没有从存档里读到难度和进度。可以重新读取存档，或直接填写词条。	Difficulty and progress could not be read. Reload the save or enter effects directly.	難易度と進行度を読み取れませんでした。「再読み込み」でセーブを読み直すか、特殊効果を直接入力してください。
+在左侧选择装备，填写词条或按词条查找种子，再加入待添加清单。	Select equipment on the left, enter effects or search seeds, then add it to the queue.	左側で装備を選び、特殊効果の入力かシード検索を行ってから追加リストに入れてください。
+把下面列出的收藏装备全部加入待添加清单	Queue all favorite equipment listed below	下に表示されたお気に入り装備をすべて追加リストに入れる
+填写词条或按种子生成	Enter effects or generate from a seed	特殊効果を入力するかシードから生成
+这件装备不会自然成为地狱武器。	This equipment does not naturally become a hell weapon.	この装備は自然に地獄武器になりません。
+件装备加入待添加清单。确认无误后点“生成修改计划”。	 items to the queue. Review them, then select “Create plan”.	件を追加リストに入れました。確認後に「変更プランを作成」を選択してください。
+按种子生成	Generated from seed	シードから生成
+当前版本无法按词条查找这件饰品。可以直接填写词条。	This version cannot search seeds by effect for this accessory. You can enter effects directly.	このバージョンでは、この小物を特殊効果から検索できません。特殊効果は直接入力できます。
+没有从存档里读到技能状态，暂无法按词条查找这件饰品。可以直接填写词条。	Skill state could not be read from the save. Seed search for this accessory is unavailable; you can enter effects directly.	セーブからスキル状態を読み取れなかったため、この小物のシード検索はできません。特殊効果は直接入力できます。
+没有从存档里读到技能状态，暂无法按词条查找这件饰品。可以重新读取存档，或切换到“魔改”添加。	Skill state could not be read from the save. Seed search for this accessory is unavailable; reload the save or switch to Modded to add it.	セーブからスキル状態を読み取れなかったため、この小物のシード検索はできません。セーブを再読み込みするか、「改造」に切り替えて追加してください。
+无法从目标存档读取技能状态，当前仅支持选择单个恩宠查找，或先在神社保存后再重新读取。	Skill state could not be read from the target save. Choose a single grace to search, or save at a shrine and reload.	対象セーブからスキル状態を読み取れませんでした。恩寵を1つ選んで検索するか、社でセーブ後に再読み込みしてください。

@@ -17,7 +17,7 @@
 //! (zero in the hell scrolls observed). Type 3 changes one thing: the first
 //! innate effect becomes a weighted draw over hell-only effects (+0x558275).
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use crate::effect::{EffectError, EffectResourceBytes, EffectTableIndex, WeightedEffectCandidate};
 pub use crate::equipment_constraints::EffectEnvironment;
@@ -58,6 +58,372 @@ const MAX_SOUL_CORE_OFFERS: usize = 5;
 const SCROLL_MODE: u8 = 0x12;
 /// Effect-row flag (`+0x1C`) of the effects the hell conversion draws.
 const HELL_EFFECT_FLAG: u32 = 0x10;
+/// Native entry +0x0E selects the accessory's skill-restricted pool.
+const SKILL_SLOT_FLAG: u8 = 0x40;
+const SKILL_SLOT_CATEGORY: u8 = 26;
+
+/// One PC v2.02 kind-2 skill referenced by the 52 skill-restricted accessories.
+///
+/// Reconstructed from `STONE_TABLE_130` (`+0x40`, `+0x54`, `+0x7C`) and primary
+/// skill-tree assets (`03.bin` `0x0113` and `0x23A1`), verified against native
+/// `0x5531F0` / `0x5549E8` / `0x5545AC` / `0x554E6C`.
+#[derive(Debug, Clone, Copy)]
+struct RestrictedAccessorySkillRule {
+    key: u16,
+    /// `STONE_TABLE_130 +0x40`: nonzero (4) allows unlearned candidate admission;
+    /// zero allows admission only when already learned.
+    candidate_eligible: bool,
+    /// `STONE_TABLE_130 +0x54`: required mission journal key (`0x5E2C_51C8` tag `0xE2B8_A671`).
+    mission_gate: u32,
+    /// `STONE_TABLE_130 +0x7C & 1`: requires DLC grant 8.
+    requires_dlc8: bool,
+    /// Primary skill-tree parent sets; any single set whose parents are all learned satisfies `0x554E6C`.
+    primary_parent_sets: &'static [&'static [u16]],
+}
+
+const RESTRICTED_ACCESSORY_SKILLS_V202: [RestrictedAccessorySkillRule; 44] = [
+    RestrictedAccessorySkillRule {
+        key: 0x0C56,
+        candidate_eligible: true,
+        mission_gate: 0,
+        requires_dlc8: false,
+        primary_parent_sets: &[&[0x5D92]],
+    },
+    RestrictedAccessorySkillRule {
+        key: 0x0E60,
+        candidate_eligible: true,
+        mission_gate: 0,
+        requires_dlc8: false,
+        primary_parent_sets: &[&[0x346D], &[0xFF57]],
+    },
+    RestrictedAccessorySkillRule {
+        key: 0x1A53,
+        candidate_eligible: true,
+        mission_gate: 0,
+        requires_dlc8: false,
+        primary_parent_sets: &[&[0xB84C], &[]],
+    },
+    RestrictedAccessorySkillRule {
+        key: 0x1C80,
+        candidate_eligible: true,
+        mission_gate: 0x9BE4,
+        requires_dlc8: false,
+        primary_parent_sets: &[&[0xF78B, 0xAE65]],
+    },
+    RestrictedAccessorySkillRule {
+        key: 0x1F00,
+        candidate_eligible: true,
+        mission_gate: 0,
+        requires_dlc8: true,
+        primary_parent_sets: &[&[0x005F]],
+    },
+    RestrictedAccessorySkillRule {
+        key: 0x29E3,
+        candidate_eligible: true,
+        mission_gate: 0,
+        requires_dlc8: false,
+        primary_parent_sets: &[&[0x805C], &[0xFF57]],
+    },
+    RestrictedAccessorySkillRule {
+        key: 0x2B3E,
+        candidate_eligible: true,
+        mission_gate: 0x9BE4,
+        requires_dlc8: true,
+        primary_parent_sets: &[&[]],
+    },
+    RestrictedAccessorySkillRule {
+        key: 0x2C06,
+        candidate_eligible: false,
+        mission_gate: 0,
+        requires_dlc8: false,
+        primary_parent_sets: &[&[]],
+    },
+    RestrictedAccessorySkillRule {
+        key: 0x2F53,
+        candidate_eligible: true,
+        mission_gate: 0x9BE4,
+        requires_dlc8: false,
+        primary_parent_sets: &[&[0x70E0, 0x3222]],
+    },
+    RestrictedAccessorySkillRule {
+        key: 0x3222,
+        candidate_eligible: true,
+        mission_gate: 0,
+        requires_dlc8: false,
+        primary_parent_sets: &[&[0x6C2F]],
+    },
+    RestrictedAccessorySkillRule {
+        key: 0x346D,
+        candidate_eligible: false,
+        mission_gate: 0,
+        requires_dlc8: false,
+        primary_parent_sets: &[&[]],
+    },
+    RestrictedAccessorySkillRule {
+        key: 0x3714,
+        candidate_eligible: true,
+        mission_gate: 0x9BE4,
+        requires_dlc8: false,
+        primary_parent_sets: &[&[0xAE65, 0x3222]],
+    },
+    RestrictedAccessorySkillRule {
+        key: 0x40EE,
+        candidate_eligible: false,
+        mission_gate: 0,
+        requires_dlc8: false,
+        primary_parent_sets: &[&[]],
+    },
+    RestrictedAccessorySkillRule {
+        key: 0x4632,
+        candidate_eligible: true,
+        mission_gate: 0xE18C,
+        requires_dlc8: false,
+        primary_parent_sets: &[&[0xA098]],
+    },
+    RestrictedAccessorySkillRule {
+        key: 0x4A65,
+        candidate_eligible: false,
+        mission_gate: 0,
+        requires_dlc8: false,
+        primary_parent_sets: &[&[]],
+    },
+    RestrictedAccessorySkillRule {
+        key: 0x5CA4,
+        candidate_eligible: true,
+        mission_gate: 0xE18C,
+        requires_dlc8: false,
+        primary_parent_sets: &[&[0xA098]],
+    },
+    RestrictedAccessorySkillRule {
+        key: 0x5D92,
+        candidate_eligible: true,
+        mission_gate: 0,
+        requires_dlc8: false,
+        primary_parent_sets: &[&[0x346D]],
+    },
+    RestrictedAccessorySkillRule {
+        key: 0x63D2,
+        candidate_eligible: false,
+        mission_gate: 0,
+        requires_dlc8: false,
+        primary_parent_sets: &[&[]],
+    },
+    RestrictedAccessorySkillRule {
+        key: 0x6C05,
+        candidate_eligible: true,
+        mission_gate: 0x9BE4,
+        requires_dlc8: false,
+        primary_parent_sets: &[&[0x3222]],
+    },
+    RestrictedAccessorySkillRule {
+        key: 0x6C2F,
+        candidate_eligible: false,
+        mission_gate: 0,
+        requires_dlc8: false,
+        primary_parent_sets: &[&[]],
+    },
+    RestrictedAccessorySkillRule {
+        key: 0x70E0,
+        candidate_eligible: true,
+        mission_gate: 0,
+        requires_dlc8: false,
+        primary_parent_sets: &[&[0x6C2F]],
+    },
+    RestrictedAccessorySkillRule {
+        key: 0x714C,
+        candidate_eligible: false,
+        mission_gate: 0,
+        requires_dlc8: false,
+        primary_parent_sets: &[&[]],
+    },
+    RestrictedAccessorySkillRule {
+        key: 0x805C,
+        candidate_eligible: true,
+        mission_gate: 0,
+        requires_dlc8: false,
+        primary_parent_sets: &[&[]],
+    },
+    RestrictedAccessorySkillRule {
+        key: 0x86D2,
+        candidate_eligible: true,
+        mission_gate: 0,
+        requires_dlc8: true,
+        primary_parent_sets: &[&[0xEAFE]],
+    },
+    RestrictedAccessorySkillRule {
+        key: 0x87A9,
+        candidate_eligible: false,
+        mission_gate: 0,
+        requires_dlc8: false,
+        primary_parent_sets: &[&[]],
+    },
+    RestrictedAccessorySkillRule {
+        key: 0x99D8,
+        candidate_eligible: true,
+        mission_gate: 0xE18C,
+        requires_dlc8: false,
+        primary_parent_sets: &[&[0x1A53]],
+    },
+    RestrictedAccessorySkillRule {
+        key: 0x9B3B,
+        candidate_eligible: false,
+        mission_gate: 0,
+        requires_dlc8: false,
+        primary_parent_sets: &[&[]],
+    },
+    RestrictedAccessorySkillRule {
+        key: 0xA098,
+        candidate_eligible: true,
+        mission_gate: 0,
+        requires_dlc8: false,
+        primary_parent_sets: &[&[0xFA50], &[0xFF57]],
+    },
+    RestrictedAccessorySkillRule {
+        key: 0xAE65,
+        candidate_eligible: true,
+        mission_gate: 0,
+        requires_dlc8: false,
+        primary_parent_sets: &[&[0x6C2F]],
+    },
+    RestrictedAccessorySkillRule {
+        key: 0xB236,
+        candidate_eligible: true,
+        mission_gate: 0,
+        requires_dlc8: false,
+        primary_parent_sets: &[&[0xDDD0], &[0xD48F]],
+    },
+    RestrictedAccessorySkillRule {
+        key: 0xB84C,
+        candidate_eligible: true,
+        mission_gate: 0,
+        requires_dlc8: false,
+        primary_parent_sets: &[&[0x805C], &[]],
+    },
+    RestrictedAccessorySkillRule {
+        key: 0xB9BB,
+        candidate_eligible: true,
+        mission_gate: 0,
+        requires_dlc8: false,
+        primary_parent_sets: &[&[0xFA50]],
+    },
+    RestrictedAccessorySkillRule {
+        key: 0xBE2E,
+        candidate_eligible: false,
+        mission_gate: 0,
+        requires_dlc8: false,
+        primary_parent_sets: &[&[]],
+    },
+    RestrictedAccessorySkillRule {
+        key: 0xC580,
+        candidate_eligible: false,
+        mission_gate: 0,
+        requires_dlc8: true,
+        primary_parent_sets: &[&[]],
+    },
+    RestrictedAccessorySkillRule {
+        key: 0xD48F,
+        candidate_eligible: true,
+        mission_gate: 0xD759,
+        requires_dlc8: false,
+        primary_parent_sets: &[&[0x346D, 0x5D92], &[0x346D]],
+    },
+    RestrictedAccessorySkillRule {
+        key: 0xDDD0,
+        candidate_eligible: true,
+        mission_gate: 0,
+        requires_dlc8: false,
+        primary_parent_sets: &[&[0xD48F]],
+    },
+    RestrictedAccessorySkillRule {
+        key: 0xE469,
+        candidate_eligible: false,
+        mission_gate: 0,
+        requires_dlc8: false,
+        primary_parent_sets: &[&[]],
+    },
+    RestrictedAccessorySkillRule {
+        key: 0xE7E2,
+        candidate_eligible: false,
+        mission_gate: 0,
+        requires_dlc8: true,
+        primary_parent_sets: &[&[]],
+    },
+    RestrictedAccessorySkillRule {
+        key: 0xE816,
+        candidate_eligible: false,
+        mission_gate: 0,
+        requires_dlc8: false,
+        primary_parent_sets: &[&[]],
+    },
+    RestrictedAccessorySkillRule {
+        key: 0xEAFE,
+        candidate_eligible: false,
+        mission_gate: 0,
+        requires_dlc8: false,
+        primary_parent_sets: &[&[]],
+    },
+    RestrictedAccessorySkillRule {
+        key: 0xF6C0,
+        candidate_eligible: false,
+        mission_gate: 0,
+        requires_dlc8: false,
+        primary_parent_sets: &[&[]],
+    },
+    RestrictedAccessorySkillRule {
+        key: 0xF6F8,
+        candidate_eligible: false,
+        mission_gate: 0,
+        requires_dlc8: true,
+        primary_parent_sets: &[&[]],
+    },
+    RestrictedAccessorySkillRule {
+        key: 0xF78B,
+        candidate_eligible: true,
+        mission_gate: 0,
+        requires_dlc8: false,
+        primary_parent_sets: &[&[0x6C2F]],
+    },
+    RestrictedAccessorySkillRule {
+        key: 0xFA50,
+        candidate_eligible: true,
+        mission_gate: 0,
+        requires_dlc8: false,
+        primary_parent_sets: &[&[], &[0x346D]],
+    },
+];
+
+/// Compute the exact set of kind-2 skill keys admitted by native `0x5531F0`
+/// for the marked slot of skill-restricted accessories (PC v2.02 retail primary trees).
+pub fn admitted_accessory_skills(
+    learned: &BTreeSet<u16>,
+    mission_journal: &BTreeSet<u32>,
+    has_dlc8: bool,
+) -> BTreeSet<u16> {
+    let mut admitted = BTreeSet::new();
+    for rule in RESTRICTED_ACCESSORY_SKILLS_V202 {
+        if learned.contains(&rule.key) {
+            admitted.insert(rule.key);
+            continue;
+        }
+        if !rule.candidate_eligible {
+            continue;
+        }
+        if rule.requires_dlc8 && !has_dlc8 {
+            continue;
+        }
+        if rule.mission_gate != 0 && !mission_journal.contains(&rule.mission_gate) {
+            continue;
+        }
+        if rule
+            .primary_parent_sets
+            .iter()
+            .any(|parents| parents.iter().all(|parent| learned.contains(parent)))
+        {
+            admitted.insert(rule.key);
+        }
+    }
+    admitted
+}
 /// The rarity `convert_to_hell` asks +0x9F070C for.
 const HELL_RARITY: u8 = 4;
 
@@ -307,6 +673,7 @@ impl From<EffectError> for GenerationError {
 #[derive(Debug, Clone, Copy)]
 struct Group {
     key: u16,
+    skill_key: u16,
     category: u16,
     masks: [u32; 2],
     /// Group `+0x08`: sorts the entry after random ones (grace, set).
@@ -366,6 +733,7 @@ impl<'a> EquipmentGenerator<'a> {
             let raw = resource.effect_group.row(row).unwrap_or_default();
             groups.entry(u16_at(raw, 0x0C)).or_insert(Group {
                 key: u16_at(raw, 0x0C),
+                skill_key: u16_at(raw, 0x14),
                 category: u16_at(raw, 0x24),
                 masks: [u32_at(raw, 0x54), u32_at(raw, 0x58)],
                 trailing: u32_at(raw, 0x08) != 0,
@@ -598,7 +966,65 @@ impl<'a> EquipmentGenerator<'a> {
         rarity: u8,
         state: PlayerState,
     ) -> Result<PreparedItem<'_, 'a>, GenerationError> {
-        self.prepare_with(item_id, rarity, state, AffixSource::AwardOrForge, false)
+        self.prepare_with(
+            item_id,
+            rarity,
+            state,
+            AffixSource::AwardOrForge,
+            false,
+            None,
+        )
+    }
+
+    /// Generate a fresh reward using the admitted installed kind-two skill keys
+    /// (the union of learned and eligible skills) for the marked accessory slot.
+    pub fn prepare_reward_with_skills(
+        &self,
+        item_id: u16,
+        rarity: u8,
+        state: PlayerState,
+        admitted_skills: &BTreeSet<u16>,
+    ) -> Result<PreparedItem<'_, 'a>, GenerationError> {
+        self.prepare_with(
+            item_id,
+            rarity,
+            state,
+            AffixSource::AwardOrForge,
+            false,
+            Some(admitted_skills),
+        )
+    }
+
+    /// Project the initial grace draw for a fresh skill-restricted accessory.
+    /// The later random slots need live inputs and are outside this projection.
+    pub fn restricted_accessory_grace_lottery(
+        &self,
+        item_id: u16,
+        rarity: u8,
+        state: PlayerState,
+    ) -> Option<RewardGraceLottery> {
+        let item = self.item_row(item_id)?;
+        let slot =
+            RandomSlot::for_item(u32_at(item, 0x60), u32_at(item, 0xB0), u16_at(item, 0x15C));
+        if slot != RandomSlot::SkillRestricted
+            || u16_at(item, 0x154) != 0
+            || !(4..=5).contains(&rarity)
+            || !(1..=5).contains(&state.type_class)
+        {
+            return None;
+        }
+        Some(RewardGraceLottery(self.grace_weights(state, rarity)))
+    }
+
+    fn grace_weights(&self, state: PlayerState, rarity: u8) -> Vec<(u32, u32)> {
+        (1..self.resource.effect.row_count())
+            .filter_map(|row| self.resource.effect.row(row))
+            .filter(|raw| u32_at(raw, 0x1C) & crate::effect::GRACE_EFFECT_FLAG != 0)
+            .filter_map(|raw| {
+                let weight = (base_weight(raw, state, rarity, 0) * 1000.0) as u32;
+                (weight != 0).then(|| (u32::from(u16_at(raw, 0)), weight))
+            })
+            .collect()
     }
 
     /// The smith calls the same lottery with default affix inputs, for modes 1 through 3.
@@ -626,7 +1052,14 @@ impl<'a> EquipmentGenerator<'a> {
         state: PlayerState,
         context: DropAffixContext,
     ) -> Result<PreparedItem<'_, 'a>, GenerationError> {
-        self.prepare_with(item_id, rarity, state, AffixSource::Drop(context), false)
+        self.prepare_with(
+            item_id,
+            rarity,
+            state,
+            AffixSource::Drop(context),
+            false,
+            None,
+        )
     }
 
     /// Replay the drop with a known player grace preference at RVA 0x5577BC.
@@ -684,7 +1117,7 @@ impl<'a> EquipmentGenerator<'a> {
         if (1..=5).contains(&state.type_class) && !self.hell_rarities(state).contains(&rarity) {
             return Err(GenerationError::UnsupportedHellRarity(rarity));
         }
-        self.prepare_with(item_id, rarity, state, source, true)
+        self.prepare_with(item_id, rarity, state, source, true, None)
     }
 
     /// Eligible rows before the five-option weighted draw at RVA 0x20CC724.
@@ -882,6 +1315,7 @@ impl<'a> EquipmentGenerator<'a> {
         state: PlayerState,
         source: AffixSource,
         hell: bool,
+        admitted_skills: Option<&BTreeSet<u16>>,
     ) -> Result<PreparedItem<'_, 'a>, GenerationError> {
         let item = self
             .item_row(item_id)
@@ -930,25 +1364,22 @@ impl<'a> EquipmentGenerator<'a> {
             });
         }
         let item_flags = u32_at(item, 0xB0);
-        let slot = RandomSlot::for_item(u32_at(item, 0x60), item_flags, u16_at(item, 0x15C));
-        if slot == RandomSlot::SkillRestricted {
+        let item_column = u16_at(item, 0x15C);
+        let skill_slot = RandomSlot::for_item(u32_at(item, 0x60), item_flags, item_column)
+            == RandomSlot::SkillRestricted;
+        if skill_slot && admitted_skills.is_none() {
             return Err(GenerationError::RestrictedSkillPool(item_id));
         }
-        let weight_column = slot.weight_column();
+        let admitted_skills = admitted_skills.filter(|_| skill_slot);
+        let weight_column = usize::from(item_column);
         let environment = source.environment();
         let source_weight = |row: &[u8]| base_weight(row, state, rarity, source.area_selector());
         let mut pool = Vec::new();
-        let mut graces = Vec::new();
+        let mut skill_pool = Vec::new();
         let mut hell_pool = Vec::new();
         for row in 1..self.resource.effect.row_count() {
             let raw = self.resource.effect.row(row).unwrap_or_default();
             let flags = u32_at(raw, 0x1C);
-            if flags & crate::effect::GRACE_EFFECT_FLAG != 0 {
-                let weight = (base_weight(raw, state, rarity, 0) * 1000.0) as u32;
-                if weight != 0 {
-                    graces.push((u32::from(u16_at(raw, 0)), weight));
-                }
-            }
             let Some(group) = self.group_of(raw) else {
                 continue;
             };
@@ -967,21 +1398,27 @@ impl<'a> EquipmentGenerator<'a> {
             if group.category >= 32 || !environment.allows(flags, item_flags) {
                 continue;
             }
-            let slot = if weight_column < 0x40 {
-                u16_at(raw, 0x58 + 2 * weight_column)
-            } else {
-                0
+            let base_weight = source_weight(raw);
+            let candidate = |column| {
+                let slot = if column < 0x40 {
+                    u16_at(raw, 0x58 + 2 * column)
+                } else {
+                    0
+                };
+                let weight = (f32::from(slot) * 100.0 * base_weight) as u32;
+                (weight != 0).then(|| Candidate {
+                    effect_id: u16_at(raw, 0),
+                    group,
+                    star: u32_at(raw, 0x20) & 8 != 0,
+                    weight,
+                })
             };
-            let weight = (f32::from(slot) * 100.0 * source_weight(raw)) as u32;
-            if weight == 0 {
-                continue;
+            pool.extend(candidate(weight_column));
+            if group.skill_key != 0
+                && admitted_skills.is_some_and(|keys| keys.contains(&group.skill_key))
+            {
+                skill_pool.extend(candidate(RandomSlot::SkillRestricted.weight_column()));
             }
-            pool.push(Candidate {
-                effect_id: u16_at(raw, 0),
-                group,
-                star: u32_at(raw, 0x20) & 8 != 0,
-                weight,
-            });
         }
         let mut innates = Vec::new();
         let innate_count = if soul_core {
@@ -1037,7 +1474,9 @@ impl<'a> EquipmentGenerator<'a> {
             count_slots: max_key + 1,
             caps,
             pool,
-            graces,
+            skill_slot,
+            skill_pool,
+            graces: RewardGraceLottery(self.grace_weights(state, rarity)),
             grace_preference: None,
             area_selector: source.area_selector(),
             innates,
@@ -1185,6 +1624,18 @@ fn draw_soul_core_offers(
 }
 
 /// One item at one rarity for one player state.
+pub struct RewardGraceLottery(Vec<(u32, u32)>);
+
+impl RewardGraceLottery {
+    pub fn draw_for_seed(&self, seed: u16) -> Option<u32> {
+        self.draw(&mut LcgStream::new(u32::from(seed) << 16 | 1))
+    }
+
+    fn draw(&self, rng: &mut LcgStream) -> Option<u32> {
+        lottery(rng, self.0.iter().map(|grace| grace.1)).map(|position| self.0[position].0)
+    }
+}
+
 pub struct PreparedItem<'g, 'a> {
     generator: &'g EquipmentGenerator<'a>,
     item_id: u16,
@@ -1204,7 +1655,9 @@ pub struct PreparedItem<'g, 'a> {
     count_slots: usize,
     caps: [u8; 32],
     pool: Vec<Candidate>,
-    graces: Vec<(u32, u32)>,
+    skill_slot: bool,
+    skill_pool: Vec<Candidate>,
+    graces: RewardGraceLottery,
     grace_preference: Option<DropGracePreference>,
     area_selector: u32,
     /// `(position, effect id, row's group)` of item `+0x158` (0) and `+0x15A` (1).
@@ -1259,6 +1712,11 @@ impl PreparedItem<'_, '_> {
         }
         for entry in entries.iter_mut().take(count) {
             if entry.effect_id != EMPTY_ENTRY {
+                continue;
+            }
+            if entry.flags & SKILL_SLOT_FLAG != 0 {
+                entry.marker = (entry.marker & 0xC0) | SKILL_SLOT_CATEGORY;
+                counts[usize::from(SKILL_SLOT_CATEGORY)] += 1;
                 continue;
             }
             let mut keys = Vec::with_capacity(self.categories.len());
@@ -1340,8 +1798,7 @@ impl PreparedItem<'_, '_> {
                 return Some(u32::from(preference.effect_id));
             }
         }
-        lottery(rng, self.graces.iter().map(|grace| grace.1))
-            .map(|position| self.graces[position].0)
+        self.graces.draw(rng)
     }
 
     /// The seven entries the game generates from `seed` (record `+0x22`).
@@ -1448,6 +1905,9 @@ impl PreparedItem<'_, '_> {
                 break;
             }
             entries[next].marker |= 0x80;
+            if self.skill_slot {
+                entries[next].flags |= SKILL_SLOT_FLAG;
+            }
             next += 1;
         }
         for _ in 0..self.maybe_marked {
@@ -1469,13 +1929,18 @@ impl PreparedItem<'_, '_> {
         self.promote(&mut rng, &mut entries, slot_count);
         let mut draw_phase = RandomDrawPhase::PreferredCategory;
         let mut wiped = false;
-        let mut picks: Vec<usize> = Vec::with_capacity(self.pool.len());
+        let mut picks: Vec<usize> = Vec::with_capacity(self.pool.len().max(self.skill_pool.len()));
         let mut index = 0;
         while index < slot_count {
             if entries[index].effect_id == EMPTY_ENTRY {
                 let entry = entries[index];
+                let pool = if entry.flags & SKILL_SLOT_FLAG != 0 {
+                    &self.skill_pool
+                } else {
+                    &self.pool
+                };
                 picks.clear();
-                for (position, candidate) in self.pool.iter().enumerate() {
+                for (position, candidate) in pool.iter().enumerate() {
                     let category = candidate.group.category;
                     if entry.flags & 4 != 0 {
                         if !candidate.star {
@@ -1498,9 +1963,9 @@ impl PreparedItem<'_, '_> {
                 }
                 let chosen = lottery(
                     &mut rng,
-                    picks.iter().map(|position| self.pool[*position].weight),
+                    picks.iter().map(|position| pool[*position].weight),
                 )
-                .map(|position| self.pool[picks[position]]);
+                .map(|position| pool[picks[position]]);
                 match chosen {
                     None if draw_phase == RandomDrawPhase::PreferredCategory => {
                         entries[index].flags &= !4;
@@ -1549,6 +2014,9 @@ impl PreparedItem<'_, '_> {
             // 0x558B80 compacts entries whose first word (normalized group) is
             // nonzero. Only entries carried in from a previous pass have one.
             entries[occupied..].fill(GeneratedEntry::EMPTY);
+            if self.skill_slot && !append {
+                return entries;
+            }
         }
         // +0x627ADC: mark one unfixed entry. The game marks entry `pick`
         // itself, not the pick-th eligible entry.

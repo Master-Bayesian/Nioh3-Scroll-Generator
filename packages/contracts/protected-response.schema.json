@@ -223,6 +223,10 @@
           "type": "boolean",
           "description": "The entry's star marker, as the game shows it."
         },
+        "familiarity_applied": {
+          "type": "boolean",
+          "description": "The physical entry carries a nonzero familiarity bonus (+0x0E bit 0x10)."
+        },
         "skill_slot": {
           "type": "boolean",
           "description": "The physical entry uses the restricted skill lottery."
@@ -513,6 +517,12 @@
           "type": "boolean",
           "description": "A soul core, whose random effects are re-rolled keeping each slot's star marker."
         },
+        "familiarity_cap": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 99900,
+          "description": "Maximum stored familiarity in hundredths for this item and rarity (0 when the item cannot carry familiarity)."
+        },
         "affix_context": {
           "description": "Missing skill-state requirement and eligible runtime environment bits by drawn effect ID.",
           "type": "object",
@@ -661,6 +671,11 @@
                   "minimum": 0,
                   "maximum": 4294967295
                 }
+              },
+              "skill_key": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 65535
               }
             },
             "required": [
@@ -721,6 +736,11 @@
                   "minimum": 0,
                   "maximum": 4294967295
                 }
+              },
+              "skill_key": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 65535
               }
             },
             "required": [
@@ -743,6 +763,51 @@
         "item_id",
         "known"
       ]
+    },
+    "EquipmentGraceSeeds": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Initial grace draw candidates for a live preview. Carries no generated item record.",
+      "required": [
+        "kind",
+        "grace_id",
+        "difficulty",
+        "seeds",
+        "matches",
+        "candidate_seeds"
+      ],
+      "properties": {
+        "kind": {
+          "const": "live_grace_seeds"
+        },
+        "grace_id": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "difficulty": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 5
+        },
+        "seeds": {
+          "const": 65536
+        },
+        "matches": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65536
+        },
+        "candidate_seeds": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 65535
+          }
+        }
+      }
     },
     "EquipmentSeeds": {
       "type": "object",
@@ -1216,6 +1281,15 @@
                       "difficulty",
                       "progress"
                     ]
+                  }
+                },
+                "admitted_skills": {
+                  "type": "array",
+                  "maxItems": 64,
+                  "items": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 65535
                   }
                 }
               },
@@ -5058,6 +5132,9 @@
             },
             {
               "$ref": "#/definitions/EquipmentSeeds"
+            },
+            {
+              "$ref": "#/definitions/EquipmentGraceSeeds"
             },
             {
               "$ref": "#/definitions/MenuSelection"

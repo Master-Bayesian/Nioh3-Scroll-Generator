@@ -35,6 +35,7 @@ export type PublicOperation =
   | { method: 'runtime.equipment_rules'; params: ProtectedParams<'runtime.equipment_rules'> }
   | { method: 'runtime.effect_values'; params: ProtectedParams<'runtime.effect_values'> }
   | { method: 'runtime.equipment_seeds'; params: ProtectedParams<'runtime.equipment_seeds'> }
+  | { method: 'runtime.equipment_grace_seeds'; params: ProtectedParams<'runtime.equipment_grace_seeds'> }
   | { method: 'runtime.scroll_completion_predict'; params: ProtectedParams<'runtime.scroll_completion_predict'> }
   | { method: 'runtime.equipment_add_prepare'; params: ProtectedParams<'runtime.equipment_add_prepare'> }
   | { method: 'runtime.equipment_add_execute'; params: ProtectedParams<'runtime.equipment_add_execute'> }

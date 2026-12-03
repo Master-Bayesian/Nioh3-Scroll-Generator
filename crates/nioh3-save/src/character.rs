@@ -255,6 +255,7 @@ pub struct NewEquipmentEffect {
     pub value: u32,
     pub roll: u8,
     pub star: bool,
+    pub skill_slot: bool,
     pub group: u16,
     pub category: u8,
 }
@@ -268,7 +269,7 @@ pub struct NewEquipment {
     pub rarity: u8,
     pub hell: bool,
     pub hell_skill: u16,
-    pub effects: Vec<NewEquipmentEffect>,
+    pub effects: [Option<NewEquipmentEffect>; EQUIPMENT_EFFECT_COUNT],
 }
 
 /// Build a new equipment record over the free slot it will occupy.
@@ -296,9 +297,9 @@ pub fn build_equipment_record(
             message: "a new item needs a free equipment slot".to_string(),
         });
     }
-    if new.item_id == 0 || new.effects.len() > EQUIPMENT_EFFECT_COUNT {
+    if new.item_id == 0 {
         return Err(SaveReadError::InvalidTransform {
-            message: "a new item needs an item id and at most seven effects".to_string(),
+            message: "a new item needs an item id".to_string(),
         });
     }
     let mut record = free.to_vec();
@@ -338,14 +339,14 @@ pub fn build_equipment_record(
     put32(&mut record, 0x2C, 0);
     record[0x30] = new.rarity;
     record[0x31..0x34].fill(0);
-    for index in 0..EQUIPMENT_EFFECT_COUNT {
+    for (index, effect) in new.effects.iter().enumerate() {
         let entry = EQUIPMENT_EFFECT_ID_OFFSET - 4 + index * EQUIPMENT_EFFECT_STRIDE;
         put32(&mut record, entry, 0);
         put32(&mut record, entry + 4, EMPTY_EFFECT_ID);
         put32(&mut record, entry + 8, 0);
         record[entry + 0x0C..entry + 0x0F].fill(0);
         record[entry + 0x10..entry + EQUIPMENT_EFFECT_STRIDE].fill(0);
-        let Some(effect) = new.effects.get(index) else {
+        let Some(effect) = effect else {
             continue;
         };
         put16(&mut record, entry, effect.group);
@@ -362,7 +363,8 @@ pub fn build_equipment_record(
             NewEntryRole::Set => 0x01,
             NewEntryRole::Grace => 0x02,
             NewEntryRole::Innate | NewEntryRole::Hell | NewEntryRole::Random => 0,
-        } | if effect.star { 0x04 } else { 0 };
+        } | if effect.star { 0x04 } else { 0 }
+            | if effect.skill_slot { 0x40 } else { 0 };
     }
     for offset in EQUIPMENT_SET_OFFSETS {
         put32(&mut record, offset, EQUIPMENT_NOT_WORN);
@@ -460,6 +462,89 @@ fn find_unique(plain: &[u8], tag: &[u8]) -> Option<usize> {
     found.next().is_none().then_some(at + tag.len())
 }
 
+/// Current learned skills from the PC 2.02 character save. The original
+/// loader copies the record's first flag into the map read by the skill lottery.
+pub fn learned_skill_keys(plain: &[u8]) -> Option<std::collections::BTreeSet<u16>> {
+    const COUNT: usize = 2000;
+    const STRIDE: usize = 64;
+    const FIELDS: [(u32, usize); 6] = [
+        (0xE6A3_A9B0, 2),
+        (0xCC03_F7B1, 1),
+        (0x5E29_6F9C, 1),
+        (0xC573_E184, 2),
+        (0x5EA8_3962, 2),
+        (0x0474_B37D, 8),
+    ];
+    let header = [0x9BB2_31A2, (4 + COUNT * STRIDE) as u32, COUNT as u32]
+        .map(u32::to_le_bytes)
+        .concat();
+    let at = find_unique(plain, &header)?;
+    let mut learned = std::collections::BTreeSet::new();
+    for row in plain.get(at..at + COUNT * STRIDE)?.as_chunks::<STRIDE>().0 {
+        let mut field = 0;
+        for (key, width) in FIELDS {
+            if row[field..field + 4] != key.to_le_bytes()
+                || row[field + 4..field + 8] != (width as u32).to_le_bytes()
+            {
+                return None;
+            }
+            field += 8 + width;
+        }
+        let key = u16::from_le_bytes(row[8..10].try_into().ok()?);
+        // The native loader skips key zero and replaces an existing node's value.
+        match (key, row[18]) {
+            (0, _) => {}
+            (_, 0) => {
+                learned.remove(&key);
+            }
+            (_, _) => {
+                learned.insert(key);
+            }
+        }
+    }
+    Some(learned)
+}
+
+/// Mission journal flags (`0x5E2C_51C8` -> `0xE2B8_A671`) consulted by native
+/// `0x622B58` (`0x5556E0`) when checking unlearned skill prerequisites.
+pub fn mission_journal_keys(plain: &[u8]) -> Option<std::collections::BTreeSet<u32>> {
+    const COUNT: usize = 1048;
+    const STRIDE: usize = 0x181;
+    let tag = [0x5E2C_51C8u32, (4 + COUNT * STRIDE) as u32, COUNT as u32]
+        .map(u32::to_le_bytes)
+        .concat();
+    let at = find_unique(plain, &tag)?;
+    let mut keys = std::collections::BTreeSet::new();
+    for row in plain.get(at..at + COUNT * STRIDE)?.as_chunks::<STRIDE>().0 {
+        if row[0..4] != 0x1F49_B27Au32.to_le_bytes()
+            || row[4..8] != 4u32.to_le_bytes()
+            || row[12..16] != 0xE2B8_A671u32.to_le_bytes()
+            || row[16..20] != 1u32.to_le_bytes()
+        {
+            return None;
+        }
+        let key = u32::from_le_bytes(row[8..12].try_into().ok()?);
+        if key != 0 && row[20] != 0 {
+            keys.insert(key);
+        }
+    }
+    Some(keys)
+}
+
+/// Exact PC v2.02 admitted kind-2 skill keys for the marked slot of skill-restricted
+/// accessories (`0x5531F0` / `0x5549E8` / `0x5545AC`), reconstructed from the save's
+/// learned skills, mission journal flags, and historical DLC grant 8.
+pub fn admitted_accessory_skills(plain: &[u8]) -> Option<std::collections::BTreeSet<u16>> {
+    let learned = learned_skill_keys(plain)?;
+    let missions = mission_journal_keys(plain).unwrap_or_default();
+    let has_dlc8 = historical_content_grants(plain).is_some_and(|grants| grants[8] != 0);
+    Some(
+        nioh3_domain::equipment_generation::admitted_accessory_skills(
+            &learned, &missions, has_dlc8,
+        ),
+    )
+}
+
 /// Independent character-local inputs consulted by equipment source witnesses.
 pub struct EquipmentDropHistory {
     items: Option<EquipmentDropUnlocks>,
@@ -477,6 +562,7 @@ pub struct EquipmentDropHistory {
     completed_missions: std::collections::BTreeMap<u16, [bool; 8]>,
     maximum_challenge: Option<u16>,
     forge: Option<ForgeInventory>,
+    admitted_skills: Option<std::collections::BTreeSet<u16>>,
 }
 
 impl EquipmentDropHistory {
@@ -493,6 +579,7 @@ impl EquipmentDropHistory {
             completed_missions: completed_missions(plain).unwrap_or_default(),
             maximum_challenge: saved_maximum_challenge(plain),
             forge: ForgeInventory::from_plain(plain),
+            admitted_skills: admitted_accessory_skills(plain),
             core_history: soul_group_history(plain).unwrap_or_default(),
             equipment_stats: EquipmentStatistics::from_plain(plain),
             soul_funds: tagged_value_offset(plain, 0x571E_4459, 4)
@@ -575,6 +662,10 @@ impl EquipmentDropHistory {
 
     pub fn forge_inventory(&self) -> Option<&ForgeInventory> {
         self.forge.as_ref()
+    }
+
+    pub fn admitted_accessory_skills(&self) -> Option<&std::collections::BTreeSet<u16>> {
+        self.admitted_skills.as_ref()
     }
 
     /// The stone cycle and stage the player has actually been allowed to select.
@@ -1213,6 +1304,8 @@ pub struct EquipmentFields {
     pub effects: Vec<(u32, u32)>,
     /// The star (✦) marker of each entry, as the game shows it.
     pub stars: Vec<bool>,
+    /// The native per-entry marker (`+0x0E` bit `0x10`) for an applied familiarity bonus.
+    pub familiarity_slots: Vec<bool>,
     /// The native per-entry marker for the restricted skill lottery.
     pub skill_slots: Vec<bool>,
     /// The hell-weapon marker (`+0x1A` bit `0x10`).
@@ -1278,6 +1371,9 @@ pub fn equipment_fields(record: &[u8]) -> Result<EquipmentFields, SaveReadError>
         stars: (0..EQUIPMENT_EFFECT_COUNT)
             .map(|index| record[effect_offset(index) + 0xA] & 0x04 != 0)
             .collect(),
+        familiarity_slots: (0..EQUIPMENT_EFFECT_COUNT)
+            .map(|index| record[effect_offset(index) + 0xA] & 0x10 != 0)
+            .collect(),
         skill_slots: (0..EQUIPMENT_EFFECT_COUNT)
             .map(|index| record[effect_offset(index) + 0xA] & 0x40 != 0)
             .collect(),
@@ -1303,6 +1399,12 @@ pub struct EquipmentEffectPatch {
     /// Entry byte `+0x0D` low six bits: the group's category.
     #[serde(skip)]
     pub category: Option<u8>,
+    /// Entry byte `+0x0E` bit `0x10`: whether a nonzero familiarity bonus is applied.
+    #[serde(skip)]
+    pub familiarity_applied: Option<bool>,
+    /// Entry byte `+0x0E` bit `0x40`: whether this slot is the marked skill slot.
+    #[serde(skip)]
+    pub skill_slot: Option<bool>,
 }
 
 /// Field overwrites for one equipment record. `None` leaves a field as stored.
@@ -1386,6 +1488,14 @@ pub fn patch_equipment(record: &[u8], patch: &EquipmentPatch) -> Result<Vec<u8>,
         }
         if let Some(star) = effect.star {
             patched[offset + 0xA] = (patched[offset + 0xA] & !0x04) | if star { 0x04 } else { 0 };
+        }
+        if let Some(familiarity_applied) = effect.familiarity_applied {
+            patched[offset + 0xA] =
+                (patched[offset + 0xA] & !0x10) | if familiarity_applied { 0x10 } else { 0 };
+        }
+        if let Some(skill_slot) = effect.skill_slot {
+            patched[offset + 0xA] =
+                (patched[offset + 0xA] & !0x40) | if skill_slot { 0x40 } else { 0 };
         }
         // Slot normalization clears the group of an unused entry.
         let group = if effect.effect_id == EMPTY_EFFECT_ID {
@@ -1878,6 +1988,8 @@ mod tests {
                     star: None,
                     group: None,
                     category: None,
+                    familiarity_applied: None,
+                    skill_slot: None,
                 },
                 EquipmentEffectPatch {
                     index: 3,
@@ -1887,6 +1999,8 @@ mod tests {
                     star: None,
                     group: None,
                     category: None,
+                    familiarity_applied: None,
+                    skill_slot: None,
                 },
             ],
             ..EquipmentPatch::default()
@@ -1952,6 +2066,8 @@ mod tests {
                 star: Some(star),
                 group: None,
                 category: None,
+                familiarity_applied: None,
+                skill_slot: None,
             }],
             ..EquipmentPatch::default()
         };
@@ -1976,6 +2092,8 @@ mod tests {
                 star: Some(true),
                 group: Some(0x766B),
                 category: Some(0x1F),
+                familiarity_applied: None,
+                skill_slot: None,
             }],
             ..EquipmentPatch::default()
         };
@@ -2283,6 +2401,7 @@ mod free_slot_tests {
                 value,
                 roll,
                 star: false,
+                skill_slot: false,
                 group,
                 category,
             };
@@ -2293,10 +2412,14 @@ mod free_slot_tests {
             rarity: 3,
             hell: false,
             hell_skill: 0,
-            effects: vec![
-                random(0x3C09, 0x68F1, 42, 79, 0x03),
-                random(0xA7D0, 0x1589, 80, 65, 0x1F),
-                random(0x61A9, 0x16E5, 11, 83, 0x09),
+            effects: [
+                Some(random(0x3C09, 0x68F1, 42, 79, 0x03)),
+                Some(random(0xA7D0, 0x1589, 80, 65, 0x1F)),
+                Some(random(0x61A9, 0x16E5, 11, 83, 0x09)),
+                None,
+                None,
+                None,
+                None,
             ],
         }
     }
@@ -2475,6 +2598,43 @@ mod generation_state_tests {
         assert!(generation_progress(&twice).is_none());
         assert!(generation_progress(&serialized(0, a, b)).is_none());
         assert!(generation_progress(&[0u8; 64]).is_none());
+    }
+
+    #[test]
+    fn the_native_skill_array_reads_the_learned_flag_and_skips_zero_keys() {
+        fn skill(key: u16, learned: u8, equipped: u8) -> Vec<u8> {
+            let mut row = Vec::new();
+            for (tag, value) in [
+                (0xE6A3_A9B0u32, key.to_le_bytes().to_vec()),
+                (0xCC03_F7B1, vec![learned]),
+                (0x5E29_6F9C, vec![equipped]),
+                (0xC573_E184, 1u16.to_le_bytes().to_vec()),
+                (0x5EA8_3962, 1u16.to_le_bytes().to_vec()),
+                (0x0474_B37D, 0u64.to_le_bytes().to_vec()),
+            ] {
+                row.extend(tag.to_le_bytes());
+                row.extend((value.len() as u32).to_le_bytes());
+                row.extend(value);
+            }
+            row
+        }
+
+        let mut plain = [0x9BB2_31A2u32, 128004, 2000]
+            .map(u32::to_le_bytes)
+            .concat();
+        plain.extend(skill(0x9B3B, 1, 0));
+        plain.extend(skill(0xA098, 0, 1));
+        plain.extend(skill(0xB9BB, 1, 1));
+        plain.extend(skill(0xB9BB, 0, 1));
+        plain.extend(skill(0, 1, 0));
+        plain.extend(skill(0, 0, 0).repeat(1995));
+        assert_eq!(
+            learned_skill_keys(&plain),
+            Some([0x9B3B].into_iter().collect())
+        );
+        assert_eq!(learned_skill_keys(&plain[..plain.len() - 1]), None);
+        plain[12 + 14] ^= 1;
+        assert_eq!(learned_skill_keys(&plain), None);
     }
 
     /// The load-menu block of the owner's level-364 save (2026-10-11 capture).

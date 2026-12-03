@@ -17,6 +17,7 @@ export type ProtectedResponse =
         | EquipmentRules
         | EffectValues
         | EquipmentSeeds
+        | EquipmentGraceSeeds
         | MenuSelection
         | LiveAddLockReset
         | InventorySnapshot
@@ -90,6 +91,7 @@ export type RandomPool = {
    * @maxItems 2
    */
   masks?: [number, number];
+  skill_key?: number;
 }[];
 
 export interface ProtectedJob {
@@ -419,6 +421,10 @@ export interface CharacterEquipmentEffect {
    */
   star?: boolean;
   /**
+   * The physical entry carries a nonzero familiarity bonus (+0x0E bit 0x10).
+   */
+  familiarity_applied?: boolean;
+  /**
    * The physical entry uses the restricted skill lottery.
    */
   skill_slot?: boolean;
@@ -592,6 +598,10 @@ export interface SaveCharacter {
             progress: [number, number, number, number];
           }
         ];
+    /**
+     * @maxItems 64
+     */
+    admitted_skills?: number[];
   } | null;
 }
 export interface CharacterCurrencies {
@@ -1267,6 +1277,10 @@ export interface EquipmentRules {
    */
   soul_core?: boolean;
   /**
+   * Maximum stored familiarity in hundredths for this item and rarity (0 when the item cannot carry familiarity).
+   */
+  familiarity_cap?: number;
+  /**
    * Missing skill-state requirement and eligible runtime environment bits by drawn effect ID.
    */
   affix_context?: {
@@ -1375,6 +1389,7 @@ export interface EquipmentRules {
      * @maxItems 2
      */
     masks?: [number, number];
+    skill_key?: number;
   }[];
   skill_pool?: RandomPool;
   /**
@@ -1395,6 +1410,7 @@ export interface EquipmentRules {
      * @maxItems 2
      */
     masks?: [number, number];
+    skill_key?: number;
   }[];
   /**
    * @maxItems 4096
@@ -1668,6 +1684,20 @@ export interface EquipmentSeeds {
    */
   generation_context: "reward_zero_flags" | "hell_conversion_zero_flags";
   generation_level: number;
+}
+/**
+ * Initial grace draw candidates for a live preview. Carries no generated item record.
+ */
+export interface EquipmentGraceSeeds {
+  kind: "live_grace_seeds";
+  grace_id: number;
+  difficulty: number;
+  seeds: 65536;
+  matches: number;
+  /**
+   * @maxItems 200
+   */
+  candidate_seeds: number[];
 }
 export interface MenuSelection {
   process_id: number;

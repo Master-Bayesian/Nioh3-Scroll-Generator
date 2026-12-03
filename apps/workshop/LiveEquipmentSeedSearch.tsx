@@ -1,5 +1,6 @@
 import React, {useEffect, useMemo, useRef, useState} from "react";
-import type {EquipmentRules, EquipmentSeeds} from "../../packages/contracts/protected-responses";
+import type {PublicOperation} from "../desktop/src/operations-api";
+import type {EquipmentGraceSeeds, EquipmentRules, EquipmentSeeds} from "../../packages/contracts/protected-responses";
 import {EMPTY_EFFECT, EffectPicker} from "./EffectPicker";
 import {excludes, seedOptions, type SeedCandidate, type WantedEffect} from "./equipment-seed-options";
 import {Notice} from "./Notice";
@@ -26,7 +27,7 @@ export function LiveEquipmentSeedSearch({context, selectedSeed, locked, onWanted
   const [rulesState, setRules] = useState<{identity: string; rules: EquipmentRules} | null>(null);
   const [message, setMessage] = useState("");
   const [searching, setSearching] = useState(false);
-  const [search, setSearch] = useState<{context: LiveEquipmentSearchContext; result: EquipmentSeeds} | null>(null);
+  const [search, setSearch] = useState<{context: LiveEquipmentSearchContext; result: EquipmentSeeds | EquipmentGraceSeeds} | null>(null);
   const running = useRef(false), mounted = useRef(false);
   const requestEpoch = useRef(0);
   const callbacks = useRef({onBusy, onWanted}); callbacks.current = {onBusy, onWanted};
@@ -52,7 +53,11 @@ export function LiveEquipmentSeedSearch({context, selectedSeed, locked, onWanted
     return () => {active = false;};
   }, [rulesIdentity]);
   useEffect(() => {setSearch(null); setMessage("");}, [context]);
-  const options = useMemo(() => seedOptions(rules, rarity, effectName), [rules, rarity, effectName]);
+  const skillStateRequired = rules?.affix_context?.skill_state_required === true;
+  const options = useMemo(() => seedOptions(rules, rarity, effectName, "all"), [rules, rarity, effectName]);
+  const searchSupported = rules?.known === true;
+  const maxWanted = 7;
+  const canSearch = searchSupported;
   const candidates = [...options.entries()].filter(([key, option]) =>
     !wanted.some(entry => entry.key === key) &&
     !wanted.some(entry => {const other = options.get(entry.key); return other && excludes(option.candidate, other.candidate);}),
@@ -60,7 +65,7 @@ export function LiveEquipmentSeedSearch({context, selectedSeed, locked, onWanted
   const label = (candidate: SeedCandidate) => (candidate.star ? "✦ " : "") + effectName(candidate.id) +
     (candidate.min == null || candidate.max == null ? "" : "（" + candidate.min + "–" + candidate.max + "）");
   function pick(candidate: {id: number}) {
-    if (locked || candidate.id === EMPTY_EFFECT || wanted.length >= 7) return;
+    if (locked || candidate.id === EMPTY_EFFECT || wanted.length >= maxWanted) return;
     for (const [key, option] of options) {
       if (option.candidate.id === candidate.id && candidates.includes(option.candidate)) {
         onWanted([...wanted, {key, ids: option.ids}]); return;
@@ -68,7 +73,7 @@ export function LiveEquipmentSeedSearch({context, selectedSeed, locked, onWanted
     }
   }
   async function find() {
-    if (locked || running.current || !saveId || !source || item === null || level === null || plus === null || rarity === null || !rules?.known) return;
+    if (locked || running.current || !saveId || !source || item === null || level === null || plus === null || rarity === null || !canSearch) return;
     const requested = context;
     const epoch = ++requestEpoch.current;
     const isCurrent = () => mounted.current && current.current === requested && requestEpoch.current === epoch;
@@ -88,15 +93,32 @@ export function LiveEquipmentSeedSearch({context, selectedSeed, locked, onWanted
       }
       const state = saved.generation?.difficulties.find(entry => entry.difficulty === saved.generation?.difficulty);
       if (!state) throw Error("无法读取目标存档的难度和进度，请重新读取后再查找。");
-      const submit = () => window.operations.execute({method: "runtime.equipment_seeds", params: {
-        item_id: item, level, plus, rarity, difficulty: state.difficulty, progress: state.progress,
-        want: wanted.map(entry => entry.ids) as never, limit: 40,
-      }});
+      const admittedSkills = saved.generation?.admitted_skills;
+      const seedParams = {item_id: item, rarity, difficulty: state.difficulty, progress: state.progress, limit: 40};
+      const graces = new Set(rules?.graces ?? []);
+      const graceOnlyId = wanted.length === 1 && wanted[0].ids.length === 1 && graces.has(wanted[0].ids[0])
+        ? wanted[0].ids[0] : undefined;
+      const useGraceFallback = skillStateRequired && !Array.isArray(admittedSkills);
+      if (useGraceFallback && graceOnlyId === undefined) {
+        throw Error("无法从目标存档读取技能状态，当前仅支持选择单个恩宠查找，或先在神社保存后再重新读取。");
+      }
+      const command: PublicOperation = useGraceFallback && graceOnlyId !== undefined
+        ? {method: "runtime.equipment_grace_seeds", params: {...seedParams, grace_id: graceOnlyId}}
+        : {method: "runtime.equipment_seeds", params: {
+            ...seedParams, level, plus, want: wanted.map(entry => entry.ids) as never,
+            ...(skillStateRequired && Array.isArray(admittedSkills) ? {admitted_skills: admittedSkills} : {}),
+          }};
+      const submit = () => window.operations.execute(command);
       const reply = runtimeObserver ? await runtimeObserver.run(submit) : await submit();
       if (!isCurrent()) return;
-      if (!reply || !("outcomes" in reply) || !("matches" in reply)) throw Error("EQUIPMENT_SEEDS_EXPECTED");
-      const result = reply as EquipmentSeeds;
-      setSearch({context: requested, result});
+      if (!reply) throw Error("EQUIPMENT_SEEDS_EXPECTED");
+      if (useGraceFallback && "candidate_seeds" in reply && reply.grace_id === graceOnlyId) {
+        setSearch({context: requested, result: reply});
+      } else if (!useGraceFallback && "outcomes" in reply && "matches" in reply) {
+        setSearch({context: requested, result: reply});
+      } else {
+        throw Error("EQUIPMENT_SEEDS_EXPECTED");
+      }
     } catch (error) {
       if (isCurrent()) setMessage(errorText(error));
     } finally {
@@ -105,12 +127,15 @@ export function LiveEquipmentSeedSearch({context, selectedSeed, locked, onWanted
     }
   }
   const result = search?.context === context ? search.result : null;
+  const outcomes = result && ("candidate_seeds" in result ? result.candidate_seeds.map(seed => ({
+    seed, effects: [{effect_id: result.grace_id, role: "grace", star: false, value: 0}],
+  })) : result.outcomes);
   return <fieldset className="live-equipment-seed-search" disabled={locked}>
     <legend>按词条查找种子</legend>
     <div className="live-equipment-seed-body">
     <p className="equipment-notes">搜索使用目标存档的难度和进度，不包含敌人或地区掉落加成；实际词条以游戏生成的预览为准。</p>
     {!saveId && <p className="equipment-notes">请先选择当前角色的目标存档，再按词条查找。</p>}
-    {rules && !rules.known && <p className="equipment-notes">这件物品暂不支持按词条查找，可手动填写种子后生成实时预览。</p>}
+    {rules && !searchSupported && <p className="equipment-notes">这件物品暂不支持按词条查找，可手动填写种子后生成实时预览。</p>}
     <div className="seed-want">
       <span className="seed-want-label">想要的词条（可不选，最多 7 个）</span>
       <div className="seed-want-chips">
@@ -118,16 +143,16 @@ export function LiveEquipmentSeedSearch({context, selectedSeed, locked, onWanted
           {label(options.get(entry.key)?.candidate ?? {id: entry.ids[0]})}
           <button type="button" aria-label="移除" onClick={() => onWanted(wanted.filter(other => other.key !== entry.key))}>×</button>
         </span>)}
-        {rules?.known && wanted.length < 7 && <EffectPicker value="" candidates={candidates} label={label} onPick={pick} accessibleName="点这里添加想要的词条" placeholder="点这里添加想要的词条"/>}
+        {searchSupported && wanted.length < maxWanted && <EffectPicker value="" candidates={candidates} label={label} onPick={pick} accessibleName="点这里添加想要的词条" placeholder="点这里添加想要的词条"/>}
       </div>
     </div>
-    <button type="button" data-action="find-equipment-seeds" onClick={() => void find()} disabled={locked || !saveId || !source || !rules?.known || plus === null}>{searching ? "查找中…" : "查找"}</button>
+    <button type="button" data-action="find-equipment-seeds" onClick={() => void find()} disabled={locked || !saveId || !source || !canSearch || plus === null}>{searching ? "查找中…" : "查找"}</button>
     <Notice text={message}/>
     {result && <>
       <p className="seed-summary"><span>目标存档难度</span> {result.difficulty} · <span>匹配种子数</span> {result.matches} / {result.seeds}</p>
-      {result.matches === 0 && <p className="equipment-notes">目标存档的生成条件下没有匹配结果。可减少所选词条，或到神社保存当前进度后点“重新读取”，再查找。</p>}
-      {result.outcomes.length > 0 && <ul className="seed-outcomes" role="listbox" aria-label="生成结果">
-        {result.outcomes.map(outcome => <li key={outcome.seed}>
+      {result.matches === 0 && <p className="equipment-notes">{"candidate_seeds" in result ? "目标存档的生成条件下没有这个恩宠。可以换个恩宠，或在神社保存进度后重新读取存档。" : "目标存档的生成条件下没有匹配结果。可减少所选词条，或到神社保存当前进度后点“重新读取”，再查找。"}</p>}
+      {outcomes && outcomes.length > 0 && <ul className="seed-outcomes" role="listbox" aria-label="生成结果">
+        {outcomes.map(outcome => <li key={outcome.seed}>
           <button type="button" role="option" aria-selected={selectedSeed === String(outcome.seed)} className={selectedSeed === String(outcome.seed) ? "chosen" : ""} onClick={() => onSelect(String(outcome.seed))}>
             <small className="seed-id"><span>生成种子</span> {outcome.seed}</small>
             {outcome.effects.map((effect, index) => <span key={index} className={"seed-effect" + (wanted.some(entry => entry.ids.includes(effect.effect_id)) ? " wanted" : "")}>
