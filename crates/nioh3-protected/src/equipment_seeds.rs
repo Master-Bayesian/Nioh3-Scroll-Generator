@@ -1387,7 +1387,10 @@ fn replay_native_source(
             let prepared = match source.prepare(generator, item_id, rarity, player) {
                 Ok(prepared) => prepared,
                 Err(GenerationError::RestrictedSkillPool(_))
-                    if matches!(source, NativeAffixSource::Drop(NativeDropPromotion::Default)) =>
+                    if matches!(
+                        source,
+                        NativeAffixSource::Drop(NativeDropPromotion::Default)
+                    ) =>
                 {
                     let Some(skills) = unlocks.and_then(|h| h.admitted_accessory_skills()) else {
                         continue;

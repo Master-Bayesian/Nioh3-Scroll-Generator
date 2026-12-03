@@ -426,8 +426,7 @@ pub(crate) fn equipment_effect_value_with_addition(
             let scale = index.curve_scale(value_level.min(500), acc_sel as u16)?;
             let t = f32::from(clamped_roll) * f32::from_bits(0x3c23_d70a);
             let span = (i32::from(acc_high) - i32::from(acc_low)) as f32 * t + f32::from(acc_low);
-            let bonus = (scale as f32 * f32::from_bits(0x3a83_126f) * span
-                + f32::from(acc_base))
+            let bonus = (scale as f32 * f32::from_bits(0x3a83_126f) * span + f32::from(acc_base))
                 .trunc() as i32;
             Ok((base.wrapping_add(bonus), false))
         }
@@ -952,7 +951,8 @@ impl<'a> EquipmentRules<'a> {
         }
         let item_id = u16::from_le_bytes([record[0], record[1]]);
         let level = u16::from_le_bytes([record[6], record[7]]);
-        let familiarity = u32::from_le_bytes([record[0x14], record[0x15], record[0x16], record[0x17]]);
+        let familiarity =
+            u32::from_le_bytes([record[0x14], record[0x15], record[0x16], record[0x17]]);
         let rarity = record[0x30];
         let flags = u32::from_le_bytes([record[0x18], record[0x19], record[0x1A], record[0x1B]]);
         let hell = record[0x1A] & HELL_RECORD_FLAG != 0;

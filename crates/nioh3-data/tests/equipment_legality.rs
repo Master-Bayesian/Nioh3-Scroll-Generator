@@ -459,11 +459,8 @@ fn accessory_skill_admission_matches_task_a_native_states() {
         [0x1A53, 0x805C, 0xB84C, 0xFA50].into_iter().collect()
     );
 
-    let root_learned = admitted_accessory_skills(
-        &[0x346D].into_iter().collect(),
-        &BTreeSet::new(),
-        false,
-    );
+    let root_learned =
+        admitted_accessory_skills(&[0x346D].into_iter().collect(), &BTreeSet::new(), false);
     assert_eq!(root_learned.len(), 7);
     assert!(root_learned.contains(&0x0E60));
     assert!(root_learned.contains(&0x5D92));

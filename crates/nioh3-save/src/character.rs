@@ -538,11 +538,11 @@ pub fn admitted_accessory_skills(plain: &[u8]) -> Option<std::collections::BTree
     let learned = learned_skill_keys(plain)?;
     let missions = mission_journal_keys(plain).unwrap_or_default();
     let has_dlc8 = historical_content_grants(plain).is_some_and(|grants| grants[8] != 0);
-    Some(nioh3_domain::equipment_generation::admitted_accessory_skills(
-        &learned,
-        &missions,
-        has_dlc8,
-    ))
+    Some(
+        nioh3_domain::equipment_generation::admitted_accessory_skills(
+            &learned, &missions, has_dlc8,
+        ),
+    )
 }
 
 /// Independent character-local inputs consulted by equipment source witnesses.

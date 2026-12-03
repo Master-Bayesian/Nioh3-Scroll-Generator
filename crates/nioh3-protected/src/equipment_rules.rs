@@ -72,9 +72,20 @@ pub fn fill_effect_markers_for_record(
         .unwrap_or_else(|| u16::from_le_bytes([original[6], original[7]]));
     let rarity = patch.rarity.unwrap_or(original[0x30]);
     let familiarity = patch.familiarity.unwrap_or_else(|| {
-        u32::from_le_bytes([original[0x14], original[0x15], original[0x16], original[0x17]])
+        u32::from_le_bytes([
+            original[0x14],
+            original[0x15],
+            original[0x16],
+            original[0x17],
+        ])
     });
-    let full_fam = u32::from_le_bytes([original[0x18], original[0x19], original[0x1A], original[0x1B]]) & 1 != 0;
+    let full_fam = u32::from_le_bytes([
+        original[0x18],
+        original[0x19],
+        original[0x1A],
+        original[0x1B],
+    ]) & 1
+        != 0;
     let can_fam = item.can_carry_familiarity(rarity) && (familiarity > 0 || full_fam);
     let random_pool = rules.random_pool(item, rarity);
     let skill_pool = rules.skill_pool(item, rarity);
@@ -105,8 +116,7 @@ pub fn fill_effect_markers_for_record(
         };
         if matches!(fam, Some((expected, true)) if expected as u32 == effect.value) {
             effect.familiarity_applied = Some(true);
-        } else if !can_fam
-            || matches!(base, Some((expected, _)) if expected as u32 == effect.value)
+        } else if !can_fam || matches!(base, Some((expected, _)) if expected as u32 == effect.value)
         {
             effect.familiarity_applied = Some(false);
         }
@@ -282,9 +292,9 @@ fn audit_with_policy(
             let penance_legal = deposit_item.is_some_and(|item| match &finding {
                 Finding::NotInPool { slot } => {
                     let at = 0x38 + slot * 24;
-                    let effect = record
-                        .get(at..at + 4)
-                        .and_then(|raw| u16::try_from(u32::from_le_bytes(raw.try_into().ok()?)).ok());
+                    let effect = record.get(at..at + 4).and_then(|raw| {
+                        u16::try_from(u32::from_le_bytes(raw.try_into().ok()?)).ok()
+                    });
                     effect.is_some_and(|id| {
                         (0..record[0x30]).any(|rarity| {
                             let entry_flags = record[at + 0x0A];
@@ -930,8 +940,14 @@ mod tests {
             }),
         )
         .unwrap();
-        assert_eq!(base["values"].as_array().unwrap().last().unwrap()["value"], 40);
-        assert_eq!(fam["values"].as_array().unwrap().last().unwrap()["value"], 44);
+        assert_eq!(
+            base["values"].as_array().unwrap().last().unwrap()["value"],
+            40
+        );
+        assert_eq!(
+            fam["values"].as_array().unwrap().last().unwrap()["value"],
+            44
+        );
 
         let weapon_rules = equipment_rules_json(
             &data(),
