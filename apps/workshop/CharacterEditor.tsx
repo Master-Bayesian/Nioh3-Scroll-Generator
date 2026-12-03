@@ -730,7 +730,9 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   const slotFamiliarityActive = (index: number) => {
     if (adding || !draftFamiliarity) return false;
     if (fullFamiliarity) return true;
-    return row?.effects[index]?.familiarity_applied === true;
+    const original = row?.effects[index];
+    const currentId = draft ? parseEffectId(draft.effects[index]?.id ?? "") : null;
+    return original?.familiarity_applied === true && currentId === original.effect_id;
   };
   const ruleIdentity = row && rarity !== null && level !== null
     ? JSON.stringify([row.slot_index, row.item_id, rarity, level, draftHell, fullFamiliarity])
