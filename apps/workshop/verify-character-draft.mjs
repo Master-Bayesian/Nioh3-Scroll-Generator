@@ -437,16 +437,27 @@ try {
       await revert.click();
       await move(page, 43);
       record(locale + ': revert clears status and resumes following', await page.locator('[data-row="equipment-43"]').getAttribute('class') === 'selected' && await page.locator('[data-draft-state="unchanged"]').count() === 1);
-      // Existing legal-write conflict handling is checked before any mock mutation.
-      await page.locator('.character-edit-modes button').nth(1).click();
+      const inspectEdit = async () => {
+        const count = await page.evaluate(() => {
+          window.__seed.inspectEdit = true;
+          return window.__seed.calls.filter(call => call.inspection).length;
+        });
+        await page.locator('.character-detail .character-actions button.primary').click();
+        await page.waitForFunction(before => window.__seed.calls.filter(call => call.inspection).length === before + 1, count);
+        const edit = await page.evaluate(() => window.__seed.calls.filter(call => call.inspection).at(-1).params.equipment[0]);
+        await page.locator('[data-draft-state="unchanged"]').waitFor();
+        return edit;
+      };
+      requireCheck(locale + ': editor has one write action and no legality mode switch',
+        await page.locator('.character-edit-modes').count() === 0
+          && await page.locator('.character-detail .character-actions button.primary').count() === 1);
       await page.locator('.character-effects .effect-picker input').nth(1).focus();
       await page.locator('.character-effects .effect-picker-list button').nth(1).click();
-      await page.locator('.character-edit-modes button').nth(0).click();
       record(locale + ': conflicting draft is explained before writing', await page.locator('.character-findings li').count() > 0, await page.locator('.character-findings').innerText());
-      await page.locator('.character-detail .character-actions button.primary').click();
-      const refused = await page.evaluate(() => window.__seed.calls.every(call => call.method !== 'runtime.character_edit'));
-      record(locale + ': legal conflict refusal does not dispatch a write', refused);
-      await revert.click();
+      const conflictEdit = await inspectEdit();
+      record(locale + ': conflicting draft reaches the existing record-checked write',
+        conflictEdit.slot_index === 43 && /^[a-f\d]{64}$/.test(conflictEdit.expected_record_sha256)
+          && conflictEdit.patch.effects[0].index === 1);
       // Verified open state with a temporarily absent cursor must not claim a closed menu.
       const selectionBeforeWaiting = await page.locator('[data-row^="equipment-"].selected').getAttribute('data-row');
       await page.evaluate(() => { window.__seed.cursor = { menu_open: true, slot_index: null }; });
@@ -462,10 +473,9 @@ try {
       record(locale + ': unlisted soul core keeps the exact ID and can be selected', await page.locator('[data-row="equipment-45"]').getAttribute('class') === 'selected' && (await page.locator('[data-row="equipment-45"]').innerText()).includes('0xFFFE'));
       record(locale + ': unknown name does not block existing-record fields', await page.locator('.character-value input').first().isEnabled());
       await page.locator('.character-value input').first().fill('50');
-      await page.locator('.character-detail .character-actions button.primary').click();
-      record(locale + ': unverified equipment rules refuse a natural write',
-        await page.evaluate(() => window.__seed.calls.every(call => call.method !== 'runtime.character_edit')));
-      await revert.click();
+      const unknownEdit = await inspectEdit();
+      record(locale + ': unverified rules permit editing an existing record',
+        unknownEdit.slot_index === 45 && unknownEdit.patch.effects[0].value === 50);
       const unknownShot = join(output, 'unknown-soul-core-' + runLabel + '-' + locale + '.png'); await page.screenshot({ path: unknownShot }); evidence.screenshots.push(unknownShot);
       await page.evaluate(() => { window.__seed.cursor = { menu_open: true, container: 'equipment', slot_index: 46, item_id: 0x8e02 }; });
       await move(page, 46);
@@ -489,12 +499,11 @@ try {
       const showsPair = text => categoryWords.every(word => text.includes(word));
       await accessoryPicker.focus();
       await accessoryPicker.fill('0xE6FD');
-      requireCheck(locale + ': natural accessory picker excludes the filled category', await effectOptions.count() === 1);
+      requireCheck(locale + ': accessory picker exposes the conflicting effect for editing', await effectOptions.count() === 2);
       await accessoryPicker.fill('0x5B82');
-      requireCheck(locale + ': natural accessory picker retains another category', await effectOptions.count() === 2);
+      requireCheck(locale + ': accessory picker retains another category', await effectOptions.count() === 2);
       record(locale + ': allowed accessory has no draft findings', await page.locator('.character-findings li').count() === 0);
       await accessoryPicker.press('Escape');
-      await page.locator('.character-edit-modes button').nth(1).click();
       await accessoryPicker.focus();
       await accessoryPicker.fill('0xE6FD');
       await effectOptions.nth(1).click();
@@ -507,24 +516,20 @@ try {
         await page.locator('[data-row="equipment-46"] .character-verdict.natural').count() === 1);
       const savedExplanation = await page.locator('[data-row="equipment-47"] .character-verdict').getAttribute('title');
       record(locale + ': stored accessory verdict displays the same category conflict', showsPair(savedExplanation ?? ''), savedExplanation);
-      await page.locator('.character-edit-modes button').nth(0).click();
-      await page.locator('.character-detail .character-actions button.primary').click();
-      record(locale + ': accessory capacity conflict refuses a natural write',
-        await page.evaluate(() => window.__seed.calls.every(call => call.method !== 'runtime.character_edit')));
       const conflictShot = join(output, 'accessory-category-conflict-' + locale + '.png');
       await page.screenshot({ path: conflictShot });
       evidence.screenshots.push(conflictShot);
-      await revert.click();
-      record(locale + ': reverting the draft restores its stored verdict',
+      const capacityEdit = await inspectEdit();
+      record(locale + ': category warning leaves the confirmed edit available',
+        capacityEdit.slot_index === 46 && capacityEdit.patch.effects[0].effect_id === 0xe6fd);
+      record(locale + ': the post-edit refresh restores the stored fixture verdict',
         await page.locator('.character-detail .character-verdict.natural').count() === 1);
-      await page.locator('.character-edit-modes button').nth(1).click();
       await accessoryPicker.focus();
       await accessoryPicker.fill('0xD4F0');
       await effectOptions.nth(1).click();
       record(locale + ': editor detects an ordinary draw repeating an innate group',
         await page.locator('.character-findings li').filter({ hasText: /#2.*#1/ }).count() === 2);
       await revert.click();
-      await page.locator('.character-edit-modes button').nth(1).click();
       await accessoryPicker.focus();
       await accessoryPicker.fill('0xDCA9');
       await effectOptions.nth(1).click();
@@ -535,7 +540,6 @@ try {
       await page.evaluate(() => { window.__seed.cursor = { menu_open: true, container: 'equipment', slot_index: 52, item_id: 0x8e02 }; });
       await move(page, 52);
       await page.locator('.character-detail .character-verdict.unverified').waitFor();
-      await page.locator('.character-edit-modes button').nth(1).click();
       await accessoryPicker.focus();
       await accessoryPicker.fill('0xE6FD');
       await effectOptions.nth(1).click();
@@ -552,14 +556,11 @@ try {
           window.__seed.cursor = { menu_open: true, container: 'equipment', slot_index: slot, item_id: itemId };
         }, { slot, itemId });
         await move(page, slot);
-        await page.locator('.character-edit-modes button').nth(0).click();
         await page.locator('.character-value input').first().fill('50');
         await page.locator('.character-detail .character-verdict.' + verdict).waitFor();
         requireCheck(locale + ': ' + name + ' is shown in the draft', await page.locator('.character-findings li').count() === 1);
-        await page.locator('.character-detail .character-actions button.primary').click();
-        requireCheck(locale + ': ' + name + ' blocks the live write',
-          await page.evaluate(() => window.__seed.calls.every(call => call.method !== 'runtime.character_edit')));
-        await revert.click();
+        const edit = await inspectEdit();
+        requireCheck(locale + ': ' + name + ' remains advisory', edit.slot_index === slot && edit.patch.effects[0].value === 50);
       }
       await page.evaluate(() => { window.__seed.cursor = { menu_open: true, container: 'equipment', slot_index: 42, item_id: 171 }; }); await move(page, 42);
       await page.evaluate(() => { window.__seed.cursor = { menu_open: true, container: 'equipment', slot_index: 53, item_id: 0xa05e }; });
@@ -568,19 +569,15 @@ try {
       const ordinaryPicker = page.locator('.character-effects .effect-picker input').nth(2);
       await ordinaryPicker.focus();
       await ordinaryPicker.fill('0x3DA6');
-      requireCheck(locale + ': ordinary picker does not offer the retained skill effect', await effectOptions.count() === 1);
+      requireCheck(locale + ': ordinary picker allows selecting the skill effect as a custom change', await effectOptions.count() === 2);
       await ordinaryPicker.fill('0xE6FD');
       requireCheck(locale + ': ordinary picker offers water damage beside the existing skill effect', await effectOptions.count() === 2);
       await effectOptions.nth(1).click();
-      await page.evaluate(() => { window.__seed.inspectEdit = true; });
-      await page.locator('.character-detail .character-actions button.primary').click();
-      await page.waitForFunction(() => window.__seed.calls.some(call => call.inspection));
-      const ordinaryEdit = await page.evaluate(() => window.__seed.calls.at(-1)?.inspection
-        ? window.__seed.calls.at(-1).params : window.__seed.calls.find(call => call.inspection).params);
+      const ordinaryEdit = await inspectEdit();
       requireCheck(locale + ': editing an ordinary slot keeps the restricted entry byte-for-byte unrequested',
-        ordinaryEdit.equipment[0].patch.effects.length === 1
-          && ordinaryEdit.equipment[0].patch.effects[0].index === 2
-          && ordinaryEdit.equipment[0].patch.effects[0].effect_id === 0xe6fd, ordinaryEdit);
+        ordinaryEdit.patch.effects.length === 1
+          && ordinaryEdit.patch.effects[0].index === 2
+          && ordinaryEdit.patch.effects[0].effect_id === 0xe6fd, ordinaryEdit);
       await page.locator('[data-draft-state="unchanged"]').waitFor();
 
       await page.evaluate(() => {
@@ -601,10 +598,7 @@ try {
       requireCheck(locale + ': previous effect maximum is unavailable during the range load', await highest.count() === 0);
       await page.evaluate(() => window.__seed.releaseStarValues());
       await highest.click();
-      await page.evaluate(() => { window.__seed.inspectEdit = true; });
-      await page.locator('.character-detail .character-actions button.primary').click();
-      await page.waitForFunction(() => window.__seed.calls.filter(call => call.inspection).length === 2);
-      const starEdit = await page.evaluate(() => window.__seed.calls.filter(call => call.inspection).at(-1).params.equipment[0].patch.effects[0]);
+      const starEdit = (await inspectEdit()).patch.effects[0];
       requireCheck(locale + ': highest star value and its original roll are sent together',
         starEdit.effect_id === 0xcdcc && starEdit.value === 240 && starEdit.roll === 100 && starEdit.star === true, starEdit);
       await page.locator('[data-draft-state="unchanged"]').waitFor();
@@ -613,10 +607,7 @@ try {
       await page.locator('[data-row="equipment-55"]').click();
       await page.locator('[data-row="equipment-55"].selected').waitFor();
       await highest.click();
-      await page.evaluate(() => { window.__seed.inspectEdit = true; });
-      await page.locator('.character-detail .character-actions button.primary').click();
-      await page.waitForFunction(() => window.__seed.calls.filter(call => call.inspection).length === 3);
-      const repairedEdit = await page.evaluate(() => window.__seed.calls.filter(call => call.inspection).at(-1).params.equipment[0].patch.effects[0]);
+      const repairedEdit = (await inspectEdit()).patch.effects[0];
       requireCheck(locale + ': highest repairs a diagnosed stored roll even at the same displayed value',
         repairedEdit.effect_id === 0xcdcc && repairedEdit.value === 240 && repairedEdit.roll === 100, repairedEdit);
       await page.locator('[data-draft-state="unchanged"]').waitFor();

@@ -40,7 +40,7 @@ const fixture=()=>{
    const difficulty=shrineSaved?4:3,progress=shrineSaved?[2,3,4,5]:[1,2,3,4];
    return{save_id:p.save_id,source_sha256:source,currencies:{},equipment_slots:2500,equipment:[],generation:{difficulty,difficulties:[{difficulty,progress}]}};
   }
-  if(command.method==='runtime.equipment_rules')return{item_id:p.item_id,known:true,rarity:p.rarity,level:p.level,random_pool:[{effect_id:44634,star:false,min:10,max:20,group:1,masks:[0,0]},{effect_id:44635,star:true,min:20,max:30,group:2,masks:[0,0]}]};
+  if(command.method==='runtime.equipment_rules')return{item_id:p.item_id,known:true,rarity:p.rarity,level:p.level,affix_context:{skill_state_required:p.item_id===0xa05e,environment_by_effect:{}},random_pool:[{effect_id:44634,star:false,min:10,max:20,group:1,masks:[0,0]},{effect_id:44635,star:true,min:20,max:30,group:2,masks:[0,0]}]};
   if(command.method==='runtime.equipment_seeds'){
    if(window.__holdSearch)await new Promise(resolve=>{window.__releaseSearch=resolve;});
    return{item_id:p.item_id,rarity:p.rarity,level:p.level,difficulty:p.difficulty,seeds:65536,empty:0,matches:2,outcomes:[123,456].map(seed=>({seed,effects:[44634,44635].map(effect_id=>({effect_id,value:150,star:effect_id===44635,role:'random',roll:100}))}))};
@@ -237,6 +237,23 @@ try{
   await resetCalls();await remount();
   check(locale+' UUID-only legacy receipt restores without replay',await confirm.isEnabled()&&await execute.isDisabled()
    &&(await calls()).map(c=>c.method).join('|')==='runtime.equipment_add_status');
+  await cancel.click();await settled('cancelled');
+  await next.click();
+  await page.locator('.live-equipment-picker > label input').fill('41054');
+  await page.locator('[data-action=pick-equipment]').first().click();
+  const restrictedNote = page.locator('.live-equipment-seed-search .equipment-notes').filter({hasText:{
+   'zh-CN':'这件物品暂不支持按词条查找','en-US':'Effect search is unavailable for this item','ja-JP':'このアイテムは特殊効果から検索できません',
+  }[locale]});
+  await restrictedNote.waitFor();
+  await resetCalls();
+  await find.evaluate(button=>button.click());
+  check(locale+' restricted accessory explains why search is disabled without dispatch',
+   await find.isDisabled()&&await picker.count()===0&&!(await page.evaluate(()=>window.__calls.some(c=>c.method==='runtime.equipment_seeds'))));
+  await backup.fill('321');await prepare.click();await settled('prepared');
+  check(locale+' restricted accessory still uses manual seed for reviewed preview',await page.evaluate(()=>{
+   const p=window.__calls.find(c=>c.method==='runtime.equipment_add_prepare')?.params;
+   return p?.item_id===0xa05e&&p?.seed===321&&!window.__calls.some(c=>c.method==='runtime.equipment_add_execute');
+  }));
   await cancel.click();await settled('cancelled');
   const geometry=await page.locator('.live-equipment-add').evaluate(el=>({scroll:el.scrollWidth,width:el.clientWidth,dpr:devicePixelRatio}));
   check(locale+' no horizontal overflow',geometry.scroll<=geometry.width+2);

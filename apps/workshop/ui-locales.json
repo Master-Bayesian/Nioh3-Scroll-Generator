@@ -6475,6 +6475,42 @@
     "词条数值尚未确认，请从合法范围选择数值。": [
       "The effect value is unverified. Choose a value from the legal range.",
       "特殊効果の数値を確認できません。適正な範囲から選んでください。"
+    ],
+    "词条数值尚未确认": [
+      "Effect value is unverified",
+      "特殊効果の値は未確認です"
+    ],
+    "没有从存档里读到难度和进度。可以重新读取存档，或直接填写词条。": [
+      "Difficulty and progress could not be read. Reload the save or enter effects directly.",
+      "難易度と進行度を読み取れませんでした。「再読み込み」でセーブを読み直すか、特殊効果を直接入力してください。"
+    ],
+    "在左侧选择装备，填写词条或按词条查找种子，再加入待添加清单。": [
+      "Select equipment on the left, enter effects or search seeds, then add it to the queue.",
+      "左側で装備を選び、特殊効果の入力かシード検索を行ってから追加リストに入れてください。"
+    ],
+    "把下面列出的收藏装备全部加入待添加清单": [
+      "Queue all favorite equipment listed below",
+      "下に表示されたお気に入り装備をすべて追加リストに入れる"
+    ],
+    "填写词条或按种子生成": [
+      "Enter effects or generate from a seed",
+      "特殊効果を入力するかシードから生成"
+    ],
+    "这件装备不会自然成为地狱武器。": [
+      "This equipment does not naturally become a hell weapon.",
+      "この装備は自然に地獄武器になりません。"
+    ],
+    "件装备加入待添加清单。确认无误后点“生成修改计划”。": [
+      " items to the queue. Review them, then select “Create plan”.",
+      "件を追加リストに入れました。確認後に「変更プランを作成」を選択してください。"
+    ],
+    "按种子生成": [
+      "Generated from seed",
+      "シードから生成"
+    ],
+    "当前版本无法按词条查找这件饰品。可以直接填写词条。": [
+      "This version cannot search seeds by effect for this accessory. You can enter effects directly.",
+      "このバージョンでは、この小物を特殊効果から検索できません。特殊効果は直接入力できます。"
     ]
   },
   "game": {

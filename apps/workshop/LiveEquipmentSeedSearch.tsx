@@ -52,6 +52,8 @@ export function LiveEquipmentSeedSearch({context, selectedSeed, locked, onWanted
     return () => {active = false;};
   }, [rulesIdentity]);
   useEffect(() => {setSearch(null); setMessage("");}, [context]);
+  const skillStateRequired = rules?.affix_context?.skill_state_required === true;
+  const searchSupported = rules?.known === true && !skillStateRequired;
   const options = useMemo(() => seedOptions(rules, rarity, effectName), [rules, rarity, effectName]);
   const candidates = [...options.entries()].filter(([key, option]) =>
     !wanted.some(entry => entry.key === key) &&
@@ -68,7 +70,7 @@ export function LiveEquipmentSeedSearch({context, selectedSeed, locked, onWanted
     }
   }
   async function find() {
-    if (locked || running.current || !saveId || !source || item === null || level === null || plus === null || rarity === null || !rules?.known) return;
+    if (locked || running.current || !saveId || !source || item === null || level === null || plus === null || rarity === null || !searchSupported) return;
     const requested = context;
     const epoch = ++requestEpoch.current;
     const isCurrent = () => mounted.current && current.current === requested && requestEpoch.current === epoch;
@@ -110,7 +112,7 @@ export function LiveEquipmentSeedSearch({context, selectedSeed, locked, onWanted
     <div className="live-equipment-seed-body">
     <p className="equipment-notes">搜索使用目标存档的难度和进度，不包含敌人或地区掉落加成；实际词条以游戏生成的预览为准。</p>
     {!saveId && <p className="equipment-notes">请先选择当前角色的目标存档，再按词条查找。</p>}
-    {rules && !rules.known && <p className="equipment-notes">这件物品暂不支持按词条查找，可手动填写种子后生成实时预览。</p>}
+    {rules && !searchSupported && <p className="equipment-notes">这件物品暂不支持按词条查找，可手动填写种子后生成实时预览。</p>}
     <div className="seed-want">
       <span className="seed-want-label">想要的词条（可不选，最多 7 个）</span>
       <div className="seed-want-chips">
@@ -118,10 +120,10 @@ export function LiveEquipmentSeedSearch({context, selectedSeed, locked, onWanted
           {label(options.get(entry.key)?.candidate ?? {id: entry.ids[0]})}
           <button type="button" aria-label="移除" onClick={() => onWanted(wanted.filter(other => other.key !== entry.key))}>×</button>
         </span>)}
-        {rules?.known && wanted.length < 7 && <EffectPicker value="" candidates={candidates} label={label} onPick={pick} accessibleName="点这里添加想要的词条" placeholder="点这里添加想要的词条"/>}
+        {searchSupported && wanted.length < 7 && <EffectPicker value="" candidates={candidates} label={label} onPick={pick} accessibleName="点这里添加想要的词条" placeholder="点这里添加想要的词条"/>}
       </div>
     </div>
-    <button type="button" data-action="find-equipment-seeds" onClick={() => void find()} disabled={locked || !saveId || !source || !rules?.known || plus === null}>{searching ? "查找中…" : "查找"}</button>
+    <button type="button" data-action="find-equipment-seeds" onClick={() => void find()} disabled={locked || !saveId || !source || !searchSupported || plus === null}>{searching ? "查找中…" : "查找"}</button>
     <Notice text={message}/>
     {result && <>
       <p className="seed-summary"><span>目标存档难度</span> {result.difficulty} · <span>匹配种子数</span> {result.matches} / {result.seeds}</p>
