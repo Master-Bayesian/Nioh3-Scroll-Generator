@@ -461,6 +461,40 @@ pub fn equipment_seeds_json(data_root: &Path, params: &Value) -> Result<Value, H
     }))
 }
 
+/// Grace candidates for live preview. These cannot be used as generated save records.
+pub fn equipment_grace_seeds_json(data_root: &Path, params: &Value) -> Result<Value, HostError> {
+    let generator = generator(data_root)?;
+    let item_id = param_u64(params, "item_id", u64::from(u16::MAX))? as u16;
+    let rarity = param_u64(params, "rarity", 5)? as u8;
+    let grace_id = param_u64(params, "grace_id", u64::from(u16::MAX))? as u32;
+    let state = requested_state(params)?;
+    let limit = params
+        .get("limit")
+        .and_then(Value::as_u64)
+        .map_or(DEFAULT_LIMIT, |value| (value as usize).clamp(1, MAX_LIMIT));
+    let lottery = generator
+        .restricted_accessory_grace_lottery(item_id, rarity, state)
+        .ok_or_else(|| HostError::rejected("This item has no skill-restricted grace draw"))?;
+    let mut matches = 0;
+    let mut candidate_seeds = Vec::new();
+    for seed in 0..=u16::MAX {
+        if lottery.draw_for_seed(seed) == Some(grace_id) {
+            matches += 1;
+            if candidate_seeds.len() < limit {
+                candidate_seeds.push(seed);
+            }
+        }
+    }
+    Ok(json!({
+        "kind": "live_grace_seeds",
+        "grace_id": grace_id,
+        "difficulty": state.type_class,
+        "seeds": SEED_COUNT,
+        "matches": matches,
+        "candidate_seeds": candidate_seeds,
+    }))
+}
+
 /// The in-memory record the game builds for one seed, for a saved add.
 pub fn generated_record(
     data_root: &Path,

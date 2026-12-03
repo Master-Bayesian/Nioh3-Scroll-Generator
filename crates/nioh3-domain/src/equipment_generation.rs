@@ -601,6 +601,38 @@ impl<'a> EquipmentGenerator<'a> {
         self.prepare_with(item_id, rarity, state, AffixSource::AwardOrForge, false)
     }
 
+    /// Project the initial grace draw for a fresh skill-restricted accessory.
+    /// The later random slots need live inputs and are outside this projection.
+    pub fn restricted_accessory_grace_lottery(
+        &self,
+        item_id: u16,
+        rarity: u8,
+        state: PlayerState,
+    ) -> Option<RewardGraceLottery> {
+        let item = self.item_row(item_id)?;
+        let slot =
+            RandomSlot::for_item(u32_at(item, 0x60), u32_at(item, 0xB0), u16_at(item, 0x15C));
+        if slot != RandomSlot::SkillRestricted
+            || u16_at(item, 0x154) != 0
+            || !(4..=5).contains(&rarity)
+            || !(1..=5).contains(&state.type_class)
+        {
+            return None;
+        }
+        Some(RewardGraceLottery(self.grace_weights(state, rarity)))
+    }
+
+    fn grace_weights(&self, state: PlayerState, rarity: u8) -> Vec<(u32, u32)> {
+        (1..self.resource.effect.row_count())
+            .filter_map(|row| self.resource.effect.row(row))
+            .filter(|raw| u32_at(raw, 0x1C) & crate::effect::GRACE_EFFECT_FLAG != 0)
+            .filter_map(|raw| {
+                let weight = (base_weight(raw, state, rarity, 0) * 1000.0) as u32;
+                (weight != 0).then(|| (u32::from(u16_at(raw, 0)), weight))
+            })
+            .collect()
+    }
+
     /// The smith calls the same lottery with default affix inputs, for modes 1 through 3.
     pub fn prepare_forge(
         &self,
@@ -938,17 +970,10 @@ impl<'a> EquipmentGenerator<'a> {
         let environment = source.environment();
         let source_weight = |row: &[u8]| base_weight(row, state, rarity, source.area_selector());
         let mut pool = Vec::new();
-        let mut graces = Vec::new();
         let mut hell_pool = Vec::new();
         for row in 1..self.resource.effect.row_count() {
             let raw = self.resource.effect.row(row).unwrap_or_default();
             let flags = u32_at(raw, 0x1C);
-            if flags & crate::effect::GRACE_EFFECT_FLAG != 0 {
-                let weight = (base_weight(raw, state, rarity, 0) * 1000.0) as u32;
-                if weight != 0 {
-                    graces.push((u32::from(u16_at(raw, 0)), weight));
-                }
-            }
             let Some(group) = self.group_of(raw) else {
                 continue;
             };
@@ -1037,7 +1062,7 @@ impl<'a> EquipmentGenerator<'a> {
             count_slots: max_key + 1,
             caps,
             pool,
-            graces,
+            graces: RewardGraceLottery(self.grace_weights(state, rarity)),
             grace_preference: None,
             area_selector: source.area_selector(),
             innates,
@@ -1185,6 +1210,18 @@ fn draw_soul_core_offers(
 }
 
 /// One item at one rarity for one player state.
+pub struct RewardGraceLottery(Vec<(u32, u32)>);
+
+impl RewardGraceLottery {
+    pub fn draw_for_seed(&self, seed: u16) -> Option<u32> {
+        self.draw(&mut LcgStream::new(u32::from(seed) << 16 | 1))
+    }
+
+    fn draw(&self, rng: &mut LcgStream) -> Option<u32> {
+        lottery(rng, self.0.iter().map(|grace| grace.1)).map(|position| self.0[position].0)
+    }
+}
+
 pub struct PreparedItem<'g, 'a> {
     generator: &'g EquipmentGenerator<'a>,
     item_id: u16,
@@ -1204,7 +1241,7 @@ pub struct PreparedItem<'g, 'a> {
     count_slots: usize,
     caps: [u8; 32],
     pool: Vec<Candidate>,
-    graces: Vec<(u32, u32)>,
+    graces: RewardGraceLottery,
     grace_preference: Option<DropGracePreference>,
     area_selector: u32,
     /// `(position, effect id, row's group)` of item `+0x158` (0) and `+0x15A` (1).
@@ -1340,8 +1377,7 @@ impl PreparedItem<'_, '_> {
                 return Some(u32::from(preference.effect_id));
             }
         }
-        lottery(rng, self.graces.iter().map(|grace| grace.1))
-            .map(|position| self.graces[position].0)
+        self.graces.draw(rng)
     }
 
     /// The seven entries the game generates from `seed` (record `+0x22`).

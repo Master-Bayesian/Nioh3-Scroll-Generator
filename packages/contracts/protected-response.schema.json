@@ -744,6 +744,51 @@
         "known"
       ]
     },
+    "EquipmentGraceSeeds": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Initial grace draw candidates for a live preview. Carries no generated item record.",
+      "required": [
+        "kind",
+        "grace_id",
+        "difficulty",
+        "seeds",
+        "matches",
+        "candidate_seeds"
+      ],
+      "properties": {
+        "kind": {
+          "const": "live_grace_seeds"
+        },
+        "grace_id": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "difficulty": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 5
+        },
+        "seeds": {
+          "const": 65536
+        },
+        "matches": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65536
+        },
+        "candidate_seeds": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 65535
+          }
+        }
+      }
+    },
     "EquipmentSeeds": {
       "type": "object",
       "additionalProperties": false,
@@ -5058,6 +5103,9 @@
             },
             {
               "$ref": "#/definitions/EquipmentSeeds"
+            },
+            {
+              "$ref": "#/definitions/EquipmentGraceSeeds"
             },
             {
               "$ref": "#/definitions/MenuSelection"

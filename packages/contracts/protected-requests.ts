@@ -6383,6 +6383,23 @@ export type ProtectedRequest =
   | {
       protocol: 1;
       id: string;
+      method: "runtime.equipment_grace_seeds";
+      params: {
+        item_id: number;
+        rarity: number;
+        difficulty: number;
+        /**
+         * @minItems 4
+         * @maxItems 4
+         */
+        progress: [number, number, number, number];
+        limit?: number;
+        grace_id: number;
+      };
+    }
+  | {
+      protocol: 1;
+      id: string;
       method: "runtime.menu_selection";
       params: {};
     }

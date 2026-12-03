@@ -17,16 +17,16 @@ export function excludes(a: SeedCandidate, b: SeedCandidate) {
 }
 
 /** Keep same-name table variants as alternatives, retaining star and value distinctions. */
-export function seedOptions(rules: EquipmentRules | null, rarity: number | null, name: (id: number) => string | undefined) {
+export function seedOptions(rules: EquipmentRules | null, rarity: number | null, name: (id: number) => string | undefined, scope: 'all' | 'grace' = 'all') {
   const options = new Map<string, {candidate: SeedCandidate; ids: number[]}>();
   if (!rules?.known) return options;
-  const pool: SeedCandidate[] = (rules.random_pool ?? []).map(entry => ({
+  const pool: SeedCandidate[] = (scope === 'all' ? rules.random_pool ?? [] : []).map(entry => ({
     id: entry.effect_id, star: entry.star, min: entry.min, max: entry.max, group: entry.group, masks: entry.masks,
   }));
   const graces: SeedCandidate[] = rarity !== null && rarity >= 4 && rules.set_effect == null && !rules.soul_core
     ? (rules.graces ?? []).map(id => ({id})) : [];
   for (const candidate of [...pool, ...graces]) {
-    const key = name(candidate.id) + "|" + !!candidate.star + "|" + candidate.min + "|" + candidate.max;
+    const key = scope === 'grace' ? String(candidate.id) : name(candidate.id) + "|" + !!candidate.star + "|" + candidate.min + "|" + candidate.max;
     const option = options.get(key);
     if (option) option.ids.push(candidate.id);
     else options.set(key, {candidate, ids: [candidate.id]});

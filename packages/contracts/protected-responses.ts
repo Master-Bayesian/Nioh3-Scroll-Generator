@@ -17,6 +17,7 @@ export type ProtectedResponse =
         | EquipmentRules
         | EffectValues
         | EquipmentSeeds
+        | EquipmentGraceSeeds
         | MenuSelection
         | LiveAddLockReset
         | InventorySnapshot
@@ -1668,6 +1669,20 @@ export interface EquipmentSeeds {
    */
   generation_context: "reward_zero_flags" | "hell_conversion_zero_flags";
   generation_level: number;
+}
+/**
+ * Initial grace draw candidates for a live preview. Carries no generated item record.
+ */
+export interface EquipmentGraceSeeds {
+  kind: "live_grace_seeds";
+  grace_id: number;
+  difficulty: number;
+  seeds: 65536;
+  matches: number;
+  /**
+   * @maxItems 200
+   */
+  candidate_seeds: number[];
 }
 export interface MenuSelection {
   process_id: number;

@@ -1607,6 +1607,9 @@ ID 或生成设置已变化，请重新查看；当前预览仍使用先前设�
 搜索使用目标存档的难度和进度，不包含敌人或地区掉落加成；实际词条以游戏生成的预览为准。	Search uses the target save's difficulty and progress, without enemy or region drop bonuses. Check the effects in the game's preview.	検索には対象セーブの難易度と進行状況を使用します。敵や地域のドロップ補正は含まれません。実際の特殊効果はゲームのプレビューで確認してください。
 请先选择当前角色的目标存档，再按词条查找。	Select the current character's target save to search by effects.	特殊効果から検索するには、現在のキャラクターの対象セーブを選択してください。
 这件物品暂不支持按词条查找，可手动填写种子后生成实时预览。	Effect search is unavailable for this item. Enter a seed manually to generate a live preview.	このアイテムは特殊効果から検索できません。シードを手入力するとリアルタイムプレビューを生成できます。
+这件饰品可按恩宠查找种子，其他词条在游戏预览中显示。	Search for a grace on this accessory. The game preview shows its other effects.	この装飾品は恩寵でシードを検索できます。他の特殊効果はゲームのプレビューで確認できます。
+想要的恩宠	Desired grace	欲しい恩寵
+目标存档的生成条件下没有这个恩宠。可以换个恩宠，或在神社保存进度后重新读取存档。	This grace is unavailable with the selected save's generation conditions. Choose another grace or save at a shrine and reload the save.	対象セーブの生成条件ではこの恩寵は出現しません。別の恩寵を選ぶか、社で保存してからセーブを再読み込みしてください。
 无法读取目标存档的难度和进度，请重新读取后再查找。	Could not read the target save's difficulty and progress. Reload it and search again.	対象セーブの難易度と進行状況を読み取れませんでした。再読み込みしてから検索してください。
 目标存档难度	Target save difficulty	対象セーブの難易度
 匹配种子数	Matching seeds	一致したシード数

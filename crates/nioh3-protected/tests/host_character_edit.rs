@@ -93,6 +93,84 @@ impl Read for ChannelReader {
 
 struct SharedSink(Arc<Mutex<Vec<u8>>>);
 
+#[test]
+fn live_accessory_grace_seed_search_uses_the_reported_save_progress() {
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let evidence_base = std::env::var_os("NIOH3_CI_TASK_OUTPUT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| build_root().join("test-evidence"));
+    let root = evidence_base.join(format!("live-accessory-grace-{nonce}"));
+    std::fs::create_dir_all(&root).unwrap();
+    let data = repo_root().join("data");
+    let engine = Engine::load(
+        &data,
+        &repo_root().join("packages/contracts"),
+        None,
+        ContextSelection::Production(GameFileVersion(2, 0, 2, 0)),
+    )
+    .unwrap();
+    let mut runtime = AcceptanceHost::new(Box::new(
+        RuntimeApplication::new(root.join("runtime-state"), &data, engine.context().clone())
+            .unwrap(),
+    ));
+    assert_eq!(runtime.exchange("handshake", json!({}))["ok"], true);
+    let rules = runtime.exchange(
+        "runtime.equipment_rules",
+        json!({"item_id": 41054, "rarity": 4, "level": 180, "hell": false}),
+    );
+    assert_eq!(
+        rules["result"]["affix_context"]["skill_state_required"],
+        true
+    );
+    assert!(rules["result"]["graces"]
+        .as_array()
+        .unwrap()
+        .contains(&json!(47805)));
+
+    let request = json!({"item_id": 41054, "rarity": 4, "difficulty": 3,
+        "progress": [6510, 7710, 0, 7710], "grace_id": 47805, "limit": 40});
+    let found = runtime.exchange("runtime.equipment_grace_seeds", request.clone());
+    assert_eq!(found["ok"], true, "{found}");
+    let result = &found["result"];
+    assert_eq!(result["kind"], "live_grace_seeds");
+    assert_eq!(result["grace_id"], 47805);
+    assert_eq!(result["seeds"], 65536);
+    assert!(result["matches"].as_u64().unwrap() > 40);
+    let seeds = result["candidate_seeds"].as_array().unwrap();
+    assert_eq!(seeds.len(), 40);
+    assert!(seeds
+        .windows(2)
+        .all(|pair| pair[0].as_u64() < pair[1].as_u64()));
+    assert!(result.get("outcomes").is_none());
+
+    let mut non_grace = request.clone();
+    non_grace["grace_id"] = json!(44634);
+    let empty = runtime.exchange("runtime.equipment_grace_seeds", non_grace);
+    assert_eq!(empty["result"]["matches"], 0);
+    assert_eq!(empty["result"]["candidate_seeds"], json!([]));
+    let exact = runtime.exchange(
+        "runtime.equipment_seeds",
+        json!({"item_id": 41054,
+        "rarity": 4, "level": 180, "plus": 30, "difficulty": 3,
+        "progress": [6510, 7710, 0, 7710], "want": [[47805]], "limit": 40}),
+    );
+    assert_eq!(exact["error"]["code"], "OPERATION_REJECTED", "{exact}");
+    assert!(exact["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("skill state"));
+    std::fs::write(
+        root.join("framed-search.json"),
+        serde_json::to_vec_pretty(&json!({"request": request, "search": found,
+            "non_grace": empty, "full_record_control": exact}))
+        .unwrap(),
+    )
+    .unwrap();
+}
+
 impl std::io::Write for SharedSink {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
         self.0.lock().expect("sink lock").extend_from_slice(bytes);

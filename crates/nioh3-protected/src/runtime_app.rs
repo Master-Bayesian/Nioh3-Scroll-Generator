@@ -2512,6 +2512,9 @@ mod imp {
             if method == "runtime.equipment_seeds" {
                 return crate::equipment_seeds::equipment_seeds_json(&self.data_root, params);
             }
+            if method == "runtime.equipment_grace_seeds" {
+                return crate::equipment_seeds::equipment_grace_seeds_json(&self.data_root, params);
+            }
             if method == "runtime.scroll_completion_predict" {
                 return self.completion_prediction(params);
             }
@@ -2914,6 +2917,9 @@ mod imp {
             }
             if method == "runtime.equipment_seeds" {
                 return crate::equipment_seeds::equipment_seeds_json(&self.data_root, params);
+            }
+            if method == "runtime.equipment_grace_seeds" {
+                return crate::equipment_seeds::equipment_grace_seeds_json(&self.data_root, params);
             }
             if method == "runtime.scroll_completion_predict" {
                 return self.completion_prediction(params);
