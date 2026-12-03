@@ -349,16 +349,17 @@ try {
     evidence.packageDiagnostics = await nativePage.evaluate(() => window.support.diagnostics());
     requireCheck('native manifest matches frozen source', evidence.packageDiagnostics.packageVerification.sourceCommit === execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repoRoot, encoding: 'utf8' }).trim(), evidence.packageDiagnostics.packageVerification.sourceCommit, 'harness');
     requireCheck('native package hashes verified', evidence.packageDiagnostics.packageVerification.ok, null, 'harness');
-    await nativePage.evaluate(() => { window.__nativeWindowAction = window.review.windowAction.bind(window.review); });
-    await nativePage.evaluate(bridge);
-    await nativePage.evaluate(() => { window.review.windowAction = window.__nativeWindowAction; });
   }
   const browserErrors = [];
   async function openEditor(locale, liveMode = 'ready') {
     const page = nativePage || await context.newPage();
     if (nativePage) {
-      await page.evaluate(() => { window.__seed.cursor = { menu_open: true, container: 'equipment', slot_index: 42, item_id: 171 }; });
-      await page.locator('nav.nav > button').nth(0).click();
+      // A fresh document gives each locale an independent effect-value cache and fixture.
+      await page.reload();
+      await page.locator('.shell').waitFor();
+      await page.evaluate(() => { window.__nativeWindowAction = window.review.windowAction.bind(window.review); });
+      await page.evaluate(bridge);
+      await page.evaluate(() => { window.review.windowAction = window.__nativeWindowAction; });
     }
     page.on('pageerror', (error) => browserErrors.push(`${locale}: ${error.message}`));
     await page.addInitScript(({ locale, liveMode }) => {
