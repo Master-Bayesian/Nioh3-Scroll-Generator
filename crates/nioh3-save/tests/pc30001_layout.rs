@@ -188,3 +188,91 @@ fn difficulty_is_not_the_legacy_category_index() {
     assert_eq!(UserLayout::Legacy.difficulty(0xd523), Some(5));
     assert_eq!(UserLayout::Pc30001.difficulty(0xabcd), None);
 }
+
+const SENDER: u64 = 0x0110_0001_0000_0031;
+const RECIPIENT: u64 = 0x0110_0001_0000_0042;
+const FRIEND: u64 = 0x0110_0001_0000_0053;
+
+fn put_owner(clear: &mut [u8], slot: usize, id: u64) {
+    let pos = 0x176f6e + 232 * slot;
+    clear[pos + 2..pos + 4].copy_from_slice(&((id >> 48) as u16).to_le_bytes());
+    clear[pos + 4..pos + 6].copy_from_slice(&((id >> 32) as u16).to_le_bytes());
+    put(clear, pos + 20, id as u32);
+}
+
+fn owned_fixture() -> Vec<u8> {
+    let mut data = fixture();
+    data[16..24].copy_from_slice(&SENDER.to_le_bytes());
+    for (slot, kind, owner, revision) in [
+        (0, 0xe604, SENDER, 1),
+        (1, 0xd523, FRIEND, 2),
+        (2, 0, SENDER, 0),
+        (399, 0xdd82, SENDER, 2),
+    ] {
+        let pos = 0x176f6e + 232 * slot;
+        put(&mut data, pos, kind);
+        data[pos + 15] = revision;
+        put_owner(&mut data, slot, owner);
+    }
+    patch_user_checksum(&mut data).unwrap();
+    data
+}
+
+#[test]
+fn resign_on_pc3_changes_only_owned_occupied_records_and_checksum() {
+    use nioh3_save::{decrypt_container, encrypt_container, resign::resign_for_layout};
+    let mut expected = owned_fixture();
+    let source = encrypt_container(&expected).unwrap();
+    let no_change = resign_for_layout(&source, SENDER, UserLayout::Pc30001).unwrap();
+    assert_eq!(no_change.rebound_scrolls, 0);
+    assert_eq!(decrypt_container(&no_change.container).unwrap(), expected);
+    let result = resign_for_layout(&source, RECIPIENT, UserLayout::Pc30001).unwrap();
+    assert_eq!(result.from_account, SENDER);
+    assert_eq!(result.rebound_scrolls, 2);
+    expected[16..24].copy_from_slice(&RECIPIENT.to_le_bytes());
+    for slot in [0, 399] {
+        put_owner(&mut expected, slot, RECIPIENT);
+    }
+    patch_user_checksum(&mut expected).unwrap();
+    let actual = DecryptedSave::from_container(&result.container).unwrap();
+    assert_eq!(actual.as_bytes(), expected);
+    let reverse = resign_for_layout(&result.container, SENDER, UserLayout::Pc30001).unwrap();
+    assert_eq!(
+        decrypt_container(&reverse.container).unwrap(),
+        owned_fixture()
+    );
+}
+
+#[test]
+fn resign_on_pc3_refuses_mismatched_layout_bad_owner_corruption_and_unknown_records() {
+    use nioh3_save::{encrypt_container, resign::resign_for_layout};
+    let mut data = owned_fixture();
+    let source = encrypt_container(&data).unwrap();
+    assert!(resign_for_layout(&source, RECIPIENT, UserLayout::Legacy).is_err());
+    assert!(resign_for_layout(&source, 42, UserLayout::Pc30001).is_err());
+    let mut bad = data.clone();
+    bad[0x2000] ^= 1;
+    assert!(resign_for_layout(
+        &encrypt_container(&bad).unwrap(),
+        RECIPIENT,
+        UserLayout::Pc30001
+    )
+    .is_err());
+    data[0x176f6e + 15] = 3;
+    patch_user_checksum(&mut data).unwrap();
+    assert!(resign_for_layout(
+        &encrypt_container(&data).unwrap(),
+        RECIPIENT,
+        UserLayout::Pc30001
+    )
+    .is_err());
+    data[0x176f6e + 15] = 1;
+    data[0x176f6e..0x176f70].copy_from_slice(&0xabcdu16.to_le_bytes());
+    patch_user_checksum(&mut data).unwrap();
+    assert!(resign_for_layout(
+        &encrypt_container(&data).unwrap(),
+        RECIPIENT,
+        UserLayout::Pc30001
+    )
+    .is_err());
+}

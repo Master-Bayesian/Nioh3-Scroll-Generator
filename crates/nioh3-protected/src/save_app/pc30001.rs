@@ -146,6 +146,7 @@ impl SaveSource {
             | "live_add_source" => Ok(()),
             "prepare_edit"
             | "prepare_character_edit"
+            | "prepare_resign"
             | "prepare_restore"
             | "prepare_delete"
             | "recycle_backups" => Ok(()),

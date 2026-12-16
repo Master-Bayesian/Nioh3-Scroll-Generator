@@ -82,10 +82,11 @@ pub fn allowed(channel: &str, value: &Value) -> bool {
         | "review:data-directory"
         | "review:update"
         | "review:link"
+        | "operations:resign"
         | "operations:select" => true,
         "operations:execute" => value["method"]
             .as_str()
-            .is_some_and(|m| m.starts_with("save.")),
+            .is_some_and(|m| m.starts_with("save.") && m != "save.prepare_resign"),
         "operations:current" => value == "save",
         "operations:snapshot" | "operations:cancel" => value["role"] == "save",
         _ => false,
@@ -97,6 +98,10 @@ mod tests {
     use super::*;
     #[test]
     fn only_save_operations_are_forwarded() {
+        assert!(allowed(
+            "operations:resign",
+            &json!({"save_id":"a","snapshot_id":"s"})
+        ));
         for method in [
             "save.inventory",
             "save.prepare_character_edit",
@@ -106,6 +111,7 @@ mod tests {
             assert!(allowed("operations:execute", &json!({"method":method})));
         }
         for method in [
+            "save.prepare_resign",
             "runtime.character_edit",
             "runtime.character_snapshot",
             "catalog.import_names",
@@ -116,7 +122,6 @@ mod tests {
             "core:start",
             "operations:live-add",
             "operations:install",
-            "operations:resign",
             "operations:prepare-count",
             "pc30001:request",
         ] {

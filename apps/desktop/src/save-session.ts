@@ -80,7 +80,13 @@ export class SaveSession {
     if (this.state.busy) throw new Error('BUSY: save workflow is already running');
     this.update({ busy: true, error: null });
     try { return await action(); }
-    catch (error) { this.update({ error: String(error) }); throw error; }
+    catch (error) {
+      // A native dialog cancellation is a terminal non-write, not an I/O failure.
+      if (!(error instanceof Error && error.message === 'RESIGN_CANCELLED')) {
+        this.update({ error: String(error) });
+      }
+      throw error;
+    }
     finally { this.update({ busy: false }); }
   }
   private snapshot() {

@@ -6536,9 +6536,29 @@
       "Skill state could not be read from the target save. Choose a single grace to search, or save at a shrine and reload.",
       "対象セーブからスキル状態を読み取れませんでした。恩寵を1つ選んで検索するか、社でセーブ後に再読み込みしてください。"
     ],
-    "存档改签 · 正在适配": [
-      "Re-sign save · In progress",
-      "セーブデータの再署名 · 対応中"
+    "游戏已关闭，确认用所选文件替换当前存档位": [
+      "The game is closed. Replace the selected slot with this save.",
+      "ゲームを終了しました。選択したセーブで現在のスロットを置き換えます。"
+    ],
+    "请使用与目标存档相同版本的角色存档。改签不会转换存档版本。": [
+      "Choose a character save in the same format as the destination. Re-signing cannot convert formats.",
+      "保存先と同じ形式のキャラクターデータを選択してください。再署名で形式は変換できません。"
+    ],
+    "账号目录或来源账号无效，请检查所选的存档文件和目标目录。": [
+      "Check the source save and the account folder of the destination.",
+      "読み込み元と保存先のアカウントフォルダーを確認してください。"
+    ],
+    "来源存档含有暂不支持的绘卷，未改签。": [
+      "An unsupported scroll in the source prevented re-signing.",
+      "読み込み元に未対応の絵巻があるため、再署名できませんでした。"
+    ],
+    "来源文件校验失败，未修改目标存档。": [
+      "The source file failed verification. The selected save is unchanged.",
+      "ファイルの検証に失敗しました。保存先は変更されていません。"
+    ],
+    "请先关闭游戏。来源和目标都需要是 PC 3.00.01 保存的角色存档，目标会自动备份。其他玩家分享的绘卷保留原主人。": [
+      "Close the game first. Both saves must be from PC 3.00.01. Studio backs up the destination and preserves the owners of shared scrolls.",
+      "ゲームを終了し、PC 3.00.01 で保存したデータ同士を使用してください。保存先は自動でバックアップされ、共有された絵巻の元の持ち主は変わりません。"
     ],
     "请核对修改计划，关闭游戏后再确认写入。": [
       "Review the changes and close the game before confirming.",

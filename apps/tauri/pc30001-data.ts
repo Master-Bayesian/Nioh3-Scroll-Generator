@@ -10,7 +10,7 @@ export let pc30001=false
 export let pc30001Problem=''
 export type GameLanguage='zh-CN'|'en-US'|'ja-JP'
 interface Entry {id:number; name:string; mode:number; category:number; subtype:number; school:number; set_id:number; core:boolean; placeholder:boolean}
-interface Effect {id:number; name:string; group:number; category:number;star:boolean}
+interface Effect {id:number; name:string; argument:string|null; group:number; category:number;star:boolean}
 export interface GameData {
   locale:GameLanguage
   items:Record<string,Entry>
@@ -50,8 +50,9 @@ function effectName(e:Effect,locale:GameLanguage){
   if(!e)return ''
   const words=locale==='en-US'?['Buff','Ailment']:locale==='ja-JP'?['強化効果','状態異常']:['增益效果','异常状态']
   const earlier=(args.names as Record<string,string>)[String(e.id)]
-  // Reuse the curated argument only for historical IDs with unchanged text bindings.
-  const raw=locale==='zh-CN'&&earlier?withTemplateArgument(e.name,earlier):e.name
+  // The status argument is localized separately from the effect template.
+  const argument=e.argument || (locale==='zh-CN'?earlier:undefined)
+  const raw=argument?withTemplateArgument(e.name,argument):e.name
   return clean(fillTemplateSlots(raw,words[0],words[1])).replaceAll('{}',subject(e.id))
 }
 export function scrollTitle(recordHex?:string):string|undefined {

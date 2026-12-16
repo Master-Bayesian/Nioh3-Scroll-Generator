@@ -126,6 +126,7 @@ pub struct Item {
 pub struct Effect {
     pub id: u16,
     pub name: String,
+    pub argument: Option<String>,
     pub group: u16,
     pub category: u16,
     pub scroll_weights: [u16; 4],
@@ -188,6 +189,10 @@ impl Catalog {
                 id,
                 group,
                 name,
+                argument: texts
+                    .get(&long(desc, 56))
+                    .cloned()
+                    .filter(|s| !s.is_empty()),
                 category: word(desc, 36),
                 mode_word: word(r, 80),
                 star: long(r, 32) & 8 != 0,

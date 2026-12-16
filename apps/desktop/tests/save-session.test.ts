@@ -53,6 +53,32 @@ function fixture() {
     setReceipt: (value: OperationReceipt) => { returnedReceipt = value; } };
 }
 
+test('closing the native re-sign picker releases the plan without showing a save failure', async () => {
+  const f = fixture();
+  const session = new SaveSession({...f.gateway, resign: async identity => {
+    assert.deepEqual(identity, {save_id: reference.save_id, snapshot_id: inventory.snapshot_id});
+    return null;
+  }});
+  await session.select(reference);
+  await session.prepareDelete([0]);
+  await assert.rejects(session.prepareResign(), /RESIGN_CANCELLED/);
+  assert.equal(session.getSnapshot().error, null);
+  assert.equal(session.getSnapshot().busy, false);
+  assert.equal(session.getSnapshot().plan, null);
+  assert.deepEqual(session.getSnapshot().inventory, inventory);
+  assert.equal(f.calls.filter(method => method === 'save.discard').length, 1);
+  assert(!f.calls.includes('save.commit'));
+});
+
+test('a re-sign review is bound to the selected recipient and exact source digest', async () => {
+  const f = fixture();
+  const session = new SaveSession({...f.gateway, resign: async () => ({...plan, source_sha256:'f'.repeat(64)})});
+  await session.select(reference);
+  await assert.rejects(session.prepareResign(), /SAVE_PLAN_IDENTITY_MISMATCH/);
+  assert.equal(session.getSnapshot().plan, null);
+  assert(!f.calls.includes('save.commit'));
+});
+
 test('a scroll audit payload cannot replace the inventory snapshot', async () => {
   const f = fixture(), session = new SaveSession(f.gateway);
   await session.select(reference);

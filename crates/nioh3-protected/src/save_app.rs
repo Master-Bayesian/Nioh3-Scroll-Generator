@@ -56,7 +56,7 @@ use nioh3_save::codec::prepare_candidate_for_install;
 use nioh3_save::crypto::{SYSTEM_CONTAINER_BYTES, USER_CONTAINER_BYTES};
 use nioh3_save::error::SaveReadError;
 use nioh3_save::inventory::{SaveInventory, ScrollInventoryEntry};
-use nioh3_save::resign::resign_user_save;
+use nioh3_save::resign::resign_for_layout;
 use nioh3_save::save::DecryptedSave;
 use nioh3_save::transaction::{
     PlanCommand, PlanKind, ReceiptOutcome, SavePlan, SaveTransactionHost,
@@ -1506,7 +1506,9 @@ impl SaveApplication {
         snapshot_id: &str,
         source_path: &str,
     ) -> Result<Value, HostError> {
-        let (source_hash, _inventory) = self.snapshot_copy(save_id, snapshot_id)?;
+        let (source_hash, inventory) = self.snapshot_copy(save_id, snapshot_id)?;
+        let target = inventory.decrypted().layout();
+        self.source.layout_gate(target, true)?;
         let save_path = self.save_path(save_id)?;
         let account = nioh3_save::paths::account_id_from_save_path(&save_path)
             .map_err(HostError::from_save)?;
@@ -1517,7 +1519,8 @@ impl SaveApplication {
                 "The chosen file is not a Nioh 3 character save (SAVEDATA.BIN)",
             ));
         }
-        let resigned = resign_user_save(&container, account).map_err(HostError::from_save)?;
+        let resigned =
+            resign_for_layout(&container, account, target).map_err(HostError::from_save)?;
         let plan = self
             .host()
             .plan(
