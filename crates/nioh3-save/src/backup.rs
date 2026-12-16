@@ -341,18 +341,9 @@ pub fn authenticate_restore_source(
                     message: "the backup revision disagrees with its declared layout".to_owned(),
                 });
             }
-            // A converted character may still have an older game BACKUP.BIN.
-            // The main file alone chooses the profile. Never mix main layouts.
-            let target = crate::transaction::read_save_bytes(SaveRole::Main, save_path, None)?;
-            if target.len() == crate::USER_CONTAINER_BYTES {
-                let target_layout = crate::save::DecryptedSave::from_container(&target)?.layout();
-                if target_layout != source.layout() {
-                    return Err(SaveReadError::InvalidTransform {
-                        message: "a backup cannot cross the PC 3.00.01 inventory revision"
-                            .to_owned(),
-                    });
-                }
-            }
+            // An import replaces the entire character. Restore the authenticated
+            // preimage using its own layout, even if the imported file is older.
+            // Account, slot, role, manifest, file hashes and revision are bound above.
         }
         files.push(AuthenticatedRestoreFile {
             identity: RestoreSourceFileIdentity {

@@ -403,8 +403,20 @@ impl SaveApplication {
         let mut entries = Vec::new();
         self.source
             .layout_gate(inventory.decrypted().layout(), false)?;
+        // An old save may be the source or destination of a pre-conversion
+        // import. Its scroll revision byte predates the PC3 generator profile.
+        let legacy_curve = if self.source.installed().is_some()
+            && inventory.decrypted().layout() == nioh3_save::UserLayout::Legacy
+        {
+            Some(
+                nioh3_worker::recommended_level::load(&self.data_root)
+                    .map_err(|e| HostError::coded("RESOURCE_MISMATCH", e.to_string()))?,
+            )
+        } else {
+            None
+        };
         for entry in inventory.scroll_entries(false) {
-            entries.push(self.entry_json(&entry)?);
+            entries.push(self.entry_json(&entry, legacy_curve.as_ref())?);
         }
         let response = json!({
             "save_id": save_id,
@@ -883,13 +895,30 @@ impl SaveApplication {
         }))
     }
 
-    fn entry_json(&self, entry: &ScrollInventoryEntry) -> Result<Value, HostError> {
+    fn entry_json(
+        &self,
+        entry: &ScrollInventoryEntry,
+        legacy: Option<&RecommendedLevelCurve>,
+    ) -> Result<Value, HostError> {
         let record = *entry.record_bytes();
-        let header = self.source.local_header(&record)?;
+        let header = if legacy.is_some() {
+            local_header(&record)?
+        } else {
+            self.source.local_header(&record)?
+        };
         let effects = read_local_effect_slots(&record).map_err(HostError::from_save)?;
         let seed = header["seed"].as_u64().unwrap_or(0) as u32;
         let recommended = header["recommended_level"].as_u64().unwrap_or(0) as i32;
-        let (canonical, displayed, attempts) = self.source.derived(&record, seed, recommended)?;
+        let (canonical, displayed, attempts) = if let Some(curve) = legacy {
+            let raw = curve.canonical_internal_level(recommended);
+            (
+                raw,
+                curve.displayed_level(raw),
+                generate_challenge_attempt_count(seed),
+            )
+        } else {
+            self.source.derived(&record, seed, recommended)?
+        };
         let derived = json!({
             "initial_challenge_capacity": attempts,
             "remaining_challenge_attempts": record[0x33],
@@ -1508,7 +1537,12 @@ impl SaveApplication {
     ) -> Result<Value, HostError> {
         let (source_hash, inventory) = self.snapshot_copy(save_id, snapshot_id)?;
         let target = inventory.decrypted().layout();
-        self.source.layout_gate(target, true)?;
+        self.source.layout_gate(target, false)?;
+        let game = if self.source.installed().is_some() {
+            nioh3_save::UserLayout::Pc30001
+        } else {
+            nioh3_save::UserLayout::Legacy
+        };
         let save_path = self.save_path(save_id)?;
         let account = nioh3_save::paths::account_id_from_save_path(&save_path)
             .map_err(HostError::from_save)?;
@@ -1520,7 +1554,7 @@ impl SaveApplication {
             ));
         }
         let resigned =
-            resign_for_layout(&container, account, target).map_err(HostError::from_save)?;
+            resign_for_layout(&container, account, game).map_err(HostError::from_save)?;
         let plan = self
             .host()
             .plan(
@@ -1554,7 +1588,7 @@ impl SaveApplication {
     ) -> Result<Value, HostError> {
         let (source_hash, inventory) = self.snapshot_copy(save_id, snapshot_id)?;
         self.source
-            .layout_gate(inventory.decrypted().layout(), true)?;
+            .layout_gate(inventory.decrypted().layout(), false)?;
         let allowed = self.backups(save_id)?;
         let permitted = allowed["backups"].as_array().is_some_and(|entries| {
             entries
@@ -1602,8 +1636,8 @@ impl SaveApplication {
             if let Ok(manifest) =
                 nioh3_save::read_backup_manifest(&self.state_root, &entry.backup_id)
             {
-                if (manifest.save_schema_profile == nioh3_save::backup::PC30001_SCHEMA_PROFILE)
-                    != self.source.installed().is_some()
+                if manifest.save_schema_profile == nioh3_save::backup::PC30001_SCHEMA_PROFILE
+                    && self.source.installed().is_none()
                 {
                     continue;
                 }

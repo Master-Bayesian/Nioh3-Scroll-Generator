@@ -87,7 +87,7 @@ export function publicError(message: string): string {
   if (infeasible) return infeasibleConditions(infeasible[1]);
   const cases: [RegExp, string][] = [
     [/EQUIPMENT_INVENTORY_FULL/, "背包里的装备已满（2000 件）。请先在游戏里分解、出售或存入仓库，空出位置后再添加。"],
-    [/RESIGN_LAYOUT_MISMATCH/, "请使用与目标存档相同版本的角色存档。改签不会转换存档版本。"],
+    [/RESIGN_LAYOUT_MISMATCH/, "当前游戏版本无法读取较新版本的存档。"],
     [/RESIGN_ACCOUNT_INVALID/, "账号目录或来源账号无效，请检查所选的存档文件和目标目录。"],
     [/RESIGN_UNKNOWN_RECORD/, "来源存档含有暂不支持的绘卷，未改签。"],
     [/RESIGN_VALIDATION_FAILED/, "来源文件校验失败，未修改目标存档。"],

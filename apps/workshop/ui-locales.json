@@ -6540,9 +6540,9 @@
       "The game is closed. Replace the selected slot with this save.",
       "ゲームを終了しました。選択したセーブで現在のスロットを置き換えます。"
     ],
-    "请使用与目标存档相同版本的角色存档。改签不会转换存档版本。": [
-      "Choose a character save in the same format as the destination. Re-signing cannot convert formats.",
-      "保存先と同じ形式のキャラクターデータを選択してください。再署名で形式は変換できません。"
+    "当前游戏版本无法读取较新版本的存档。": [
+      "The installed game cannot read a save from a newer version.",
+      "現在のゲームでは新しいバージョンのセーブを読み込めません。"
     ],
     "账号目录或来源账号无效，请检查所选的存档文件和目标目录。": [
       "Check the source save and the account folder of the destination.",
@@ -6556,9 +6556,9 @@
       "The source file failed verification. The selected save is unchanged.",
       "ファイルの検証に失敗しました。保存先は変更されていません。"
     ],
-    "请先关闭游戏。来源和目标都需要是 PC 3.00.01 保存的角色存档，目标会自动备份。其他玩家分享的绘卷保留原主人。": [
-      "Close the game first. Both saves must be from PC 3.00.01. Studio backs up the destination and preserves the owners of shared scrolls.",
-      "ゲームを終了し、PC 3.00.01 で保存したデータ同士を使用してください。保存先は自動でバックアップされ、共有された絵巻の元の持ち主は変わりません。"
+    "改签支持旧版和新版存档。请先关闭游戏，目标会自动备份。旧档保留原格式，由游戏读档时更新。其他玩家分享的绘卷保留原主人。": [
+      "Close the game first. Re-signing supports older and current saves and backs up the destination. The game upgrades older saves on load. Shared scrolls keep their owners.",
+      "ゲームを終了してください。新旧のセーブデータを再署名でき、保存先は自動でバックアップされます。旧形式はゲームで読み込むと更新されます。共有された絵巻の持ち主は変わりません。"
     ],
     "请核对修改计划，关闭游戏后再确认写入。": [
       "Review the changes and close the game before confirming.",

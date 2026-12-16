@@ -5,7 +5,8 @@ CONSTANTS CheckLayout, CheckGame, CheckCapability, CheckDonor
 VARIABLES layout, kind, binding, phase, process, exact, unchanged, donor
 vars == <<layout, kind, binding, phase, process, exact, unchanged, donor>>
 Supported == {"edit", "restore", "delete", "resign"}
-Eligible == /\ (CheckLayout => layout = "pc3")
+Compatible == layout = "pc3" \/ (layout = "legacy" /\ kind \in {"restore","resign"})
+Eligible == /\ (CheckLayout => Compatible)
             /\ binding = "verified"
             /\ (kind = "resign" => donor # "cancelled" /\ (CheckDonor => donor = "matched"))
             /\ (CheckCapability => kind \in Supported)
@@ -40,7 +41,7 @@ Dispatch ==
     /\ UNCHANGED <<donor, layout, kind, binding, process, exact, unchanged>>
 Next == Prepare \/ Discard \/ Confirm \/ Dispatch
 Spec == Init /\ [][Next]_vars
-OnlyMatchingSave == phase = "core" => layout = "pc3" /\ binding = "verified" /\ unchanged /\ exact
+OnlyMatchingSave == phase = "core" => Compatible /\ binding = "verified" /\ unchanged /\ exact
 OnlyMatchingDonor == (kind = "resign" /\ phase \in {"review", "claimed", "core"}) => donor = "matched"
 OnlyClosedGame == phase = "core" => process = "closed"
 ExistingRecordsOnly == phase = "core" => kind \in Supported

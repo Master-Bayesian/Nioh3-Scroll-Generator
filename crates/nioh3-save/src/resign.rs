@@ -47,14 +47,14 @@ pub fn resign_user_save(container: &[u8], to_account: u64) -> Result<Resigned, S
     resign_checked(container, to_account, None)
 }
 
-/// Character import replaces the main file. Keep its layout and backup policy
-/// bound to the selected target even when the donor has the same file size.
+/// The caller selects the newest format understood by the installed game.
+/// An import keeps the donor's native layout regardless of the previous slot.
 pub fn resign_for_layout(
     container: &[u8],
     to_account: u64,
-    target: UserLayout,
+    game: UserLayout,
 ) -> Result<Resigned, SaveReadError> {
-    resign_checked(container, to_account, Some(target))
+    resign_checked(container, to_account, Some(game))
 }
 
 fn refused(reason: &str) -> SaveReadError {
@@ -66,15 +66,21 @@ fn refused(reason: &str) -> SaveReadError {
 fn resign_checked(
     container: &[u8],
     to_account: u64,
-    target: Option<UserLayout>,
+    game: Option<UserLayout>,
 ) -> Result<Resigned, SaveReadError> {
     let source = DecryptedSave::from_container(container)?;
     let layout = source.layout();
-    if target.is_some_and(|required| required != layout) {
-        return Err(refused("RESIGN_LAYOUT_MISMATCH"));
+    match (game, layout) {
+        (Some(UserLayout::Legacy), UserLayout::Pc30001) => {
+            return Err(refused("RESIGN_LAYOUT_MISMATCH"))
+        }
+        (Some(UserLayout::Pc30001), UserLayout::Legacy) => {
+            crate::codec::verify_user_checksum(source.as_bytes())?;
+        }
+        _ => {}
     }
     let from_account = header_account(source.as_bytes())?;
-    if layout == UserLayout::Pc30001 {
+    if layout == UserLayout::Pc30001 || game == Some(UserLayout::Pc30001) {
         // The high word is the namespace of a desktop individual account.
         // A short account number must never erase the upper four bytes.
         for account in [from_account, to_account] {
