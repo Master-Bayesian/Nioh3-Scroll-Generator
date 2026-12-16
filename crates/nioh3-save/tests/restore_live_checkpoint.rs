@@ -64,6 +64,10 @@ fn generation(root: &Path) -> PathBuf {
 fn container(fill: u8) -> Vec<u8> {
     let mut plaintext = vec![fill; USER_SAVE_BYTES];
     plaintext[..USER_SAVE_MAGIC.len()].copy_from_slice(USER_SAVE_MAGIC);
+    // A restore fixture must identify a supported user-save revision.
+    for offset in [8, 0x15c] {
+        plaintext[offset..offset + 4].copy_from_slice(&0x0202_0000u32.to_le_bytes());
+    }
     nioh3_save::encrypt_container(&plaintext).unwrap()
 }
 

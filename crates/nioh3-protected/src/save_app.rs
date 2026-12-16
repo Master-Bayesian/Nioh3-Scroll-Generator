@@ -192,14 +192,16 @@ struct Plan {
     expires_at: Instant,
 }
 
+mod pc30001;
+use pc30001::SaveSource;
+
 /// The save role application.
 pub struct SaveApplication {
     fault_mode: SaveFaultMode,
     state_root: PathBuf,
     transaction_root: PathBuf,
     data_root: PathBuf,
-    context: EngineContext,
-    curve: RecommendedLevelCurve,
+    source: SaveSource,
     saves: HashMap<String, PathBuf>,
     snapshots: HashMap<String, Snapshot>,
     plans: HashMap<String, Plan>,
@@ -260,13 +262,20 @@ impl SaveApplication {
     ) -> Result<Self, HostError> {
         let curve = nioh3_worker::recommended_level::load(data_root)
             .map_err(|error| HostError::coded("RESOURCE_MISMATCH", error.to_string()))?;
-        Ok(Self {
+        Ok(Self::with_source(
+            state_root,
+            data_root,
+            SaveSource::Generation { context, curve },
+        ))
+    }
+
+    fn with_source(state_root: PathBuf, data_root: &Path, source: SaveSource) -> Self {
+        Self {
             fault_mode: SaveFaultMode::Disabled,
             transaction_root: state_root.join("protected-internal"),
             state_root,
             data_root: data_root.to_path_buf(),
-            context,
-            curve,
+            source,
             saves: HashMap::new(),
             snapshots: HashMap::new(),
             plans: HashMap::new(),
@@ -274,7 +283,7 @@ impl SaveApplication {
             inventory_cache: HashMap::new(),
             preview_resources: None,
             materialization: None,
-        })
+        }
     }
 
     /// Enable fault selectors for an explicitly acknowledged development launch.
@@ -392,6 +401,8 @@ impl SaveApplication {
         let (before, inventory) = self.current_inventory(save_id)?;
         let snapshot_id = new_snapshot_id();
         let mut entries = Vec::new();
+        self.source
+            .layout_gate(inventory.decrypted().layout(), false)?;
         for entry in inventory.scroll_entries(false) {
             entries.push(self.entry_json(&entry)?);
         }
@@ -454,6 +465,7 @@ impl SaveApplication {
                 "Save changed while reading the character",
             ));
         }
+        self.source.layout_gate(decrypted.layout(), false)?;
         let plain = decrypted.as_bytes();
         let mut currencies = serde_json::Map::new();
         for currency in Currency::ALL {
@@ -462,8 +474,12 @@ impl SaveApplication {
                 .unwrap_or(Value::Null);
             currencies.insert(currency.label().to_string(), value);
         }
-        let progress = nioh3_save::character::generation_progress(plain);
-        let unlocks = nioh3_save::character::EquipmentDropHistory::from_plain(plain);
+        let legacy = self.source.installed().is_none().then(|| {
+            (
+                nioh3_save::character::generation_progress(plain),
+                nioh3_save::character::EquipmentDropHistory::from_plain(plain),
+            )
+        });
         let mut equipment = Vec::new();
         for slot_index in 0..EQUIPMENT_SLOT_COUNT {
             let record = equipment_record(plain, slot_index).map_err(HostError::from_save)?;
@@ -471,14 +487,23 @@ impl SaveApplication {
                 continue;
             }
             let fields = equipment_fields(record).map_err(HostError::from_save)?;
-            let class = crate::item_kinds::type_class(&self.data_root, fields.item_id);
+            let class = match self.source.installed() {
+                Some(source) => source
+                    .catalog
+                    .items
+                    .get(&fields.item_id)
+                    .and_then(|item| item.class),
+                None => crate::item_kinds::type_class(&self.data_root, fields.item_id),
+            };
             let mut row = equipment_json(slot_index, &fields, class);
-            row["audit"] = crate::equipment_rules::audit_with_drop_history(
-                &self.data_root,
-                record,
-                progress.as_ref(),
-                Some(&unlocks),
-            );
+            if let Some((progress, unlocks)) = &legacy {
+                row["audit"] = crate::equipment_rules::audit_with_drop_history(
+                    &self.data_root,
+                    record,
+                    progress.as_ref(),
+                    Some(unlocks),
+                );
+            }
             row["hell"] = json!(record.get(0x1A).is_some_and(|flags| flags & 0x10 != 0));
             equipment.push(row);
         }
@@ -489,10 +514,9 @@ impl SaveApplication {
             "equipment_slots": EQUIPMENT_SLOT_COUNT,
             "equipment": equipment,
             "items": save_items_json(plain),
-            "generation": crate::equipment_seeds::generation_json(
-                progress.as_ref(),
-                unlocks.admitted_accessory_skills(),
-            ),
+            "generation": legacy.as_ref().map(|(progress,unlocks)|crate::equipment_seeds::generation_json(
+                progress.as_ref(),unlocks.admitted_accessory_skills(),
+            )),
         }))
     }
 
@@ -511,6 +535,7 @@ impl SaveApplication {
             ));
         }
         let decrypted = DecryptedSave::from_container(&bytes).map_err(HostError::from_save)?;
+        self.source.layout_gate(decrypted.layout(), true)?;
         let plain = decrypted.as_bytes();
         let mut edits = Vec::new();
         let mut currency_changes = Vec::new();
@@ -567,25 +592,31 @@ impl SaveApplication {
                     "Only occupied equipment slots may be edited",
                 ));
             }
-            crate::equipment_rules::fill_effect_markers_for_record(
-                &self.data_root,
-                &original,
-                &mut patch,
-            );
+            if let Some(install) = self.source.installed() {
+                install.gear_patch(&original, &mut patch)?;
+            } else {
+                crate::equipment_rules::fill_effect_markers_for_record(
+                    &self.data_root,
+                    &original,
+                    &mut patch,
+                );
+            }
             let replacement = patch_equipment(&original, &patch).map_err(HostError::from_save)?;
             if replacement == original {
                 continue;
             }
             let before = equipment_fields(&original).map_err(HostError::from_save)?;
             let after = equipment_fields(&replacement).map_err(HostError::from_save)?;
-            let (progress, history) = &*audit_context;
             let mut reviewed = equipment_json(slot_index, &after, None);
-            reviewed["audit"] = crate::equipment_rules::audit_with_drop_history(
-                &self.data_root,
-                &replacement,
-                progress.as_ref(),
-                Some(history),
-            );
+            if self.source.installed().is_none() {
+                let (progress, history) = &*audit_context;
+                reviewed["audit"] = crate::equipment_rules::audit_with_drop_history(
+                    &self.data_root,
+                    &replacement,
+                    progress.as_ref(),
+                    Some(history),
+                );
+            }
             equipment_changes.push(json!({
                 "slot_index": slot_index,
                 "before": equipment_json(slot_index, &before, None),
@@ -684,6 +715,11 @@ impl SaveApplication {
             .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default();
+        if !requested_adds.is_empty() && self.source.installed().is_some() {
+            return Err(HostError::rejected(
+                "UNVERIFIED_FOR_PC30001: equipment generation",
+            ));
+        }
         if requested_adds.len() > 16 {
             return Err(HostError::rejected("Add at most 16 items at a time"));
         }
@@ -824,8 +860,8 @@ impl SaveApplication {
             .current_snapshot_hash(save_id, snapshot_id)?
             .to_lowercase();
         let (_, inventory) = self.snapshot_copy(save_id, snapshot_id)?;
-        let context = audit_context_payload(&self.context);
-        let context_reason = audit_context_reason(&self.context);
+        let context = audit_context_payload(self.source.generation()?);
+        let context_reason = audit_context_reason(self.source.generation()?);
         let resources = if context_reason.is_none() {
             Some(self.materialization_resources()?)
         } else {
@@ -849,16 +885,15 @@ impl SaveApplication {
 
     fn entry_json(&self, entry: &ScrollInventoryEntry) -> Result<Value, HostError> {
         let record = *entry.record_bytes();
-        let header = local_header(&record)?;
+        let header = self.source.local_header(&record)?;
         let effects = read_local_effect_slots(&record).map_err(HostError::from_save)?;
         let seed = header["seed"].as_u64().unwrap_or(0) as u32;
         let recommended = header["recommended_level"].as_u64().unwrap_or(0) as i32;
-        let canonical = self.curve.canonical_internal_level(recommended);
+        let (canonical, displayed, attempts) = self.source.derived(&record, seed, recommended)?;
         let derived = json!({
-            "initial_challenge_capacity":
-                nioh3_domain::sequence::generate_challenge_attempt_count(seed),
+            "initial_challenge_capacity": attempts,
             "remaining_challenge_attempts": record[0x33],
-            "recommended_displayed_level": self.curve.displayed_level(canonical),
+            "recommended_displayed_level": displayed,
             "recommended_raw_was_clamped": recommended != canonical,
             // The stored raw value is reported unchanged so an editor can keep
             // it when nothing else changed instead of rewriting an over-cap record.
@@ -891,7 +926,7 @@ impl SaveApplication {
             "template_hex": hex(template.as_bytes()),
             "save_fingerprint": snapshot.inventory.decrypted().sha256(),
             "source_sha256": snapshot.source_sha256.to_lowercase(),
-            "context_digest": self.context.digest(),
+            "context_digest": self.source.generation()?.digest(),
         }))
     }
 
@@ -973,8 +1008,8 @@ impl SaveApplication {
     /// never inferred: the host resolved it through the same
     /// `ContextSelection::Production` path the worker uses, so an unregistered
     /// version already failed closed at startup.
-    fn resource_binding(&self) -> ResourceBinding {
-        let version = match &self.context {
+    fn resource_binding(&self) -> Result<ResourceBinding, HostError> {
+        let version = match self.source.generation()? {
             EngineContext::Production(context) => Some((
                 context.game_file_version.0,
                 context.game_file_version.1,
@@ -983,10 +1018,10 @@ impl SaveApplication {
             )),
             EngineContext::LegacyTest(_) => None,
         };
-        ResourceBinding {
-            cache_identity: self.context.digest().to_string(),
+        Ok(ResourceBinding {
+            cache_identity: self.source.generation()?.digest().to_string(),
             version,
-        }
+        })
     }
 
     /// `load_preview_resources`, loaded on first use like the shipped caches.
@@ -995,7 +1030,7 @@ impl SaveApplication {
     /// resource directory, so a production context must read the same versioned
     /// directory the worker's preview used instead of the shipped legacy one.
     fn preview_resources(&mut self) -> Result<&PreviewResources, HostError> {
-        let binding = self.resource_binding();
+        let binding = self.resource_binding()?;
         if !matches!(&self.preview_resources, Some(cache) if cache.binding == binding) {
             let loaded = match binding.version {
                 Some(version) => {
@@ -1022,7 +1057,7 @@ impl SaveApplication {
     /// production candidate is materialized from the tables its search-side
     /// preview was composed with.
     fn materialization_resources(&mut self) -> Result<&MaterializationResources, HostError> {
-        let binding = self.resource_binding();
+        let binding = self.resource_binding()?;
         if !matches!(&self.materialization, Some(cache) if cache.binding == binding) {
             let effect = match binding.version {
                 Some(version) => {
@@ -1121,7 +1156,7 @@ impl SaveApplication {
         self.current_snapshot_hash(save_id, snapshot_id)?;
         let (_source_hash, inventory) = self.snapshot_copy(save_id, snapshot_id)?;
         let fingerprint = inventory.decrypted().sha256();
-        let digest = self.context.digest().to_string();
+        let digest = self.source.generation()?.digest().to_string();
         let path =
             grace_map_cache_path(&self.state_root, &fingerprint, playthrough, rarity, &digest);
         let payload = read_json_file(&path)?;
@@ -1180,7 +1215,7 @@ impl SaveApplication {
         self.current_snapshot_hash(save_id, snapshot_id)?;
         let (_source_hash, inventory) = self.snapshot_copy(save_id, snapshot_id)?;
         let save_path = python_path_string(&self.save_path(save_id)?);
-        let context_digest = self.context.digest().to_string();
+        let context_digest = self.source.generation()?.digest().to_string();
 
         let mut exported = Vec::with_capacity(payloads.len());
         {
@@ -1245,6 +1280,8 @@ impl SaveApplication {
         edits: &Value,
     ) -> Result<Value, HostError> {
         let (source_hash, inventory) = self.snapshot_copy(save_id, snapshot_id)?;
+        self.source
+            .layout_gate(inventory.decrypted().layout(), true)?;
         let edits = edits
             .as_array()
             .ok_or_else(|| HostError::rejected("Expected an edit list"))?;
@@ -1266,11 +1303,11 @@ impl SaveApplication {
                 .entry(slot_index)
                 .map_err(|_| HostError::rejected("Only occupied scroll slots may be edited"))?;
             let original = *entry.record_bytes();
-            let after_header = header_json(&header_patch(edit)?);
-            let replacement = scroll_record_edit(&original, edit)?;
+            let replacement = self.source.edit_scroll(&original, edit)?;
+            let after_header = self.source.local_header(&replacement)?;
             changes.push(json!({
                 "slot_index": slot_index,
-                "before_header": local_header(&original)?,
+                "before_header": self.source.local_header(&original)?,
                 "after_header": after_header,
                 "changed_offsets": original
                     .iter()
@@ -1309,6 +1346,8 @@ impl SaveApplication {
         slots: &Value,
     ) -> Result<Value, HostError> {
         let (source_hash, inventory) = self.snapshot_copy(save_id, snapshot_id)?;
+        self.source
+            .layout_gate(inventory.decrypted().layout(), true)?;
         let slots = slots
             .as_array()
             .ok_or_else(|| HostError::rejected("Delete requires distinct occupied scroll slots"))?;
@@ -1357,7 +1396,7 @@ impl SaveApplication {
         recommended_level: u16,
         transfer_count: u32,
     ) -> Result<([u8; RECORD_BYTES], Value), HostError> {
-        let context_digest = self.context.digest().to_string();
+        let context_digest = self.source.generation()?.digest().to_string();
         let source = import_candidate(candidate, &context_digest)?;
         require_installable(&source)?;
         if can_materialize_for_install(&source) {
@@ -1510,7 +1549,9 @@ impl SaveApplication {
         snapshot_id: &str,
         backup_id: &str,
     ) -> Result<Value, HostError> {
-        let (source_hash, _inventory) = self.snapshot_copy(save_id, snapshot_id)?;
+        let (source_hash, inventory) = self.snapshot_copy(save_id, snapshot_id)?;
+        self.source
+            .layout_gate(inventory.decrypted().layout(), true)?;
         let allowed = self.backups(save_id)?;
         let permitted = allowed["backups"].as_array().is_some_and(|entries| {
             entries
@@ -1553,6 +1594,17 @@ impl SaveApplication {
         let mut backups = Vec::new();
         for entry in entries {
             if entry.account_id != Some(account) || entry.save_slot_index != Some(slot) {
+                continue;
+            }
+            if let Ok(manifest) =
+                nioh3_save::read_backup_manifest(&self.state_root, &entry.backup_id)
+            {
+                if (manifest.save_schema_profile == nioh3_save::backup::PC30001_SCHEMA_PROFILE)
+                    != self.source.installed().is_some()
+                {
+                    continue;
+                }
+            } else if self.source.installed().is_some() {
                 continue;
             }
             // The timestamp is the backup directory's modification time in Unix
@@ -1929,7 +1981,17 @@ impl SaveApplication {
         });
         self.write_ledger(plan_id, &intent, false)?;
         let core_started = std::time::Instant::now();
-        let core = self.host().commit(&save_plan);
+        let gate = self
+            .source
+            .installed()
+            .map(|pc| pc.check_write())
+            .transpose();
+        let core = match gate {
+            Ok(_) => self.host().commit(&save_plan),
+            Err(error) => Err(SaveReadError::InvalidTransform {
+                message: error.message,
+            }),
+        };
         if host_timing_enabled() {
             eprintln!(
                 "host-timing\tcore-commit\t{}",
@@ -2135,7 +2197,7 @@ impl RoleApplication for SaveApplication {
     }
 
     fn context_payload(&self) -> Value {
-        crate::app::protected_context_payload(&self.context)
+        self.source.handshake()
     }
 
     fn direct(&mut self, method: &str, _params: &Value) -> Result<Value, HostError> {
@@ -2172,6 +2234,7 @@ impl RoleApplication for SaveApplication {
 impl SaveApplication {
     /// One dispatched save operation, timed by [`RoleApplication::run`].
     fn dispatch(&mut self, operation: &str, params: Value) -> Result<Value, HostError> {
+        self.source.authorize_operation(operation)?;
         match operation {
             "register" => {
                 let path = param_str(&params, "path")?;

@@ -49,6 +49,11 @@ pub fn resign_user_save(container: &[u8], to_account: u64) -> Result<Resigned, S
             actual: clear.len(),
         });
     }
+    if crate::UserLayout::detect(&clear)? == crate::UserLayout::Pc30001 {
+        return Err(SaveReadError::InvalidTransform {
+            message: "Account migration has no verified PC 3.00.01 binding.".to_owned(),
+        });
+    }
     let from_account = header_account(&clear)?;
     clear[HEADER_ACCOUNT_OFFSET..HEADER_ACCOUNT_OFFSET + 8]
         .copy_from_slice(&to_account.to_le_bytes());

@@ -4,6 +4,7 @@ mod game_install;
 mod game_version;
 mod onefile;
 mod package;
+mod pc30001;
 mod storage;
 #[cfg(test)]
 mod tests;
@@ -61,6 +62,7 @@ async fn qq_protocol() -> Option<String> {
 }
 
 struct State {
+    pc30001: Option<Arc<pc30001::Binding>>,
     broker: Arc<Broker>,
     updater: Arc<update::Updater>,
     packaged: bool,
@@ -145,10 +147,25 @@ async fn desktop_request(
         return Err("APPLICATION_CLOSING".into());
     }
     let broker = &state.broker;
+    if channel == "pc30001:available" {
+        return Ok(Value::Bool(state.pc30001.is_some()));
+    }
+    if let Some(binding) = &state.pc30001 {
+        if channel == "pc30001:catalog" {
+            return binding.catalog(value).await;
+        }
+        if !pc30001::allowed(&channel, &value) {
+            return Err("PC30001_UNVERIFIED_OPERATION".to_owned());
+        }
+    }
     match channel.as_str() {
         "support:ready" => {
             if state.packaged && !state.update_ready.load(Ordering::SeqCst) {
-                broker.dispatch("core:handshake", Value::Null).await?;
+                if state.pc30001.is_some() {
+                    broker.host("save").await?.handshake().await?;
+                } else {
+                    broker.dispatch("core:handshake", Value::Null).await?;
+                }
                 if let Err(error) = state.updater.cleanup(&broker.root) {
                     storage::log(&broker.data, "update-cleanup-deferred", &error);
                 }
@@ -538,6 +555,7 @@ fn main() {
             }
             storage::log(&data, "startup", env!("CARGO_PKG_VERSION"));
             worker::initialize_game_install(&data);
+            let pc30001 = pc30001::Binding::for_install(&data);
             // Record the resolved worker graph at startup. A packaged acceptance
             // can then read the identity of the worker the *host* resolved
             // instead of inferring it from a separately spawned binary.
@@ -565,6 +583,7 @@ fn main() {
             let updater = update::Updater::new(data.join("updates"));
             let webview_data = data.join("webview");
             app.manage(State {
+                pc30001,
                 broker: Arc::new(Broker::new(root.clone(), data, packaged)),
                 updater,
                 packaged,

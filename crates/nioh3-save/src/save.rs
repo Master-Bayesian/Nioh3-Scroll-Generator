@@ -4,9 +4,7 @@ use sha2::{Digest, Sha256};
 
 use crate::crypto;
 use crate::error::SaveReadError;
-use crate::layout::{
-    slot_offset, SCROLL_RECORD_BYTES, SCROLL_REGION_END, USER_SAVE_BYTES, USER_SAVE_MAGIC,
-};
+use crate::layout::{SCROLL_RECORD_BYTES, USER_SAVE_BYTES, USER_SAVE_MAGIC};
 
 /// A decrypted user-save blob that passed the shipped size and magic checks.
 ///
@@ -15,6 +13,7 @@ use crate::layout::{
 #[derive(Debug, Clone)]
 pub struct DecryptedSave {
     bytes: Vec<u8>,
+    layout: crate::UserLayout,
 }
 
 impl DecryptedSave {
@@ -40,13 +39,16 @@ impl DecryptedSave {
         if !bytes.starts_with(USER_SAVE_MAGIC) {
             return Err(SaveReadError::SaveMagic);
         }
-        if bytes.len() < SCROLL_REGION_END {
-            return Err(SaveReadError::InventoryRegionTruncated {
-                needed: SCROLL_REGION_END,
-                actual: bytes.len(),
-            });
+        let layout = crate::UserLayout::detect(&bytes)?;
+        if layout == crate::UserLayout::Pc30001 {
+            crate::codec::verify_user_checksum(&bytes)?;
         }
-        Ok(Self { bytes })
+        Ok(Self { bytes, layout })
+    }
+
+    /// Includes the revision and framing checks from construction.
+    pub fn layout(&self) -> crate::UserLayout {
+        self.layout
     }
 
     /// Whole validated blob.
@@ -68,8 +70,10 @@ impl DecryptedSave {
     /// is present.
     #[allow(clippy::indexing_slicing)]
     pub fn raw_record(&self, slot_index: usize) -> Result<&[u8], SaveReadError> {
-        let offset =
-            slot_offset(slot_index).ok_or(SaveReadError::SlotIndex { index: slot_index })?;
+        let offset = self
+            .layout
+            .scroll(slot_index)
+            .ok_or(SaveReadError::SlotIndex { index: slot_index })?;
         Ok(&self.bytes[offset..offset + SCROLL_RECORD_BYTES])
     }
 }

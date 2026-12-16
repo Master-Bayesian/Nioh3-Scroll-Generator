@@ -1,3 +1,4 @@
+import { pc30001, pc30001Problem } from "../tauri/pc30001-data";
 import { useUiLocale, setUiLocale, localize } from "./presentation";
 import { ScrollCard } from "./ScrollCard";
 import {
@@ -439,7 +440,7 @@ function App() {
   const observedJob = useRef("");
   const sorting = useRef("primary");
   useEffect(() => {
-    if (!searchController) return;
+    if (!searchController || pc30001) return;
     const controller = searchController;
     let disposed = false;
     const update = () => {
@@ -581,7 +582,7 @@ function App() {
   function stepResult(delta: number) {
     setIndex((i) => Math.max(0, Math.min(results.length - 1, i + delta)));
   }
-  const [page, setPage] = useState("search"),
+  const [page, setPage] = useState(pc30001 ? "editor" : "search"),
     [sortMode, setSortMode] = useState("primary"),
     [popup, setPopup] = useState("");
   useEffect(() => setFeedbackState(""), [popup]);
@@ -1105,9 +1106,10 @@ function App() {
             className={page === "search" ? "active" : ""}
             onClick={() => setPage("search")}
             aria-label="绘卷搜索"
-            title="绘卷搜索"
+            disabled={pc30001}
+            title={pc30001 ? "正在适配" : "绘卷搜索"}
           >
-            <span>绘卷搜索</span>
+            <span>绘卷搜索</span>{pc30001 && <small>正在适配</small>}
           </button>
           <button
             className={page === "editor" ? "active" : ""}
@@ -1119,6 +1121,7 @@ function App() {
           </button>
           <button
             className={page === "backups" ? "active" : ""}
+            disabled={!!pc30001Problem}
             onClick={() => setPage("backups")}
             aria-label="存档管理"
           >
@@ -1127,13 +1130,14 @@ function App() {
           <button
             className={page === "favorites" ? "active" : ""}
             onClick={() => setPage("favorites")}
-            aria-label="收藏夹"
+            aria-label="收藏夹" disabled={pc30001} title={pc30001 ? "正在适配" : undefined}
           >
             <span>收藏夹</span>
-            <small className="nav-count">{favorites.length}</small>
+            <small className="nav-count">{pc30001 ? "正在适配" : favorites.length}</small>
           </button>
           <button
             className={page === "equipment" ? "active" : ""}
+            disabled={!!pc30001Problem}
             onClick={() => setPage("equipment")}
             aria-label="装备与道具"
             title="装备与道具"
@@ -1225,7 +1229,8 @@ function App() {
           </div>
         )}
       </header>
-      {desktop&&<RuntimeCompatibility/>}
+      {pc30001Problem && <Notice tone="error" text="游戏文件与 PC 3.00.01 不匹配，请检查游戏安装目录。" />}
+      {desktop&&!pc30001&&<RuntimeCompatibility/>}
       <div className="search-page" hidden={page !== "search"}>
           <PanelContext.Provider
             value={{
@@ -2458,7 +2463,7 @@ function App() {
         </aside>
       </div>
       <div className="editor-host" hidden={page !== "editor"}>
-        <Editor cart={cart} />
+        {!pc30001Problem && <Editor cart={cart} />}
       </div>
       {popup && (
         <>

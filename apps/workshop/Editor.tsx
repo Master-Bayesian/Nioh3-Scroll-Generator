@@ -1,3 +1,4 @@
+import { pc30001, scrollTitle } from "../tauri/pc30001-data";
 import { sameSnapshot } from "../desktop/src/save-session";
 import { Notice } from "./Notice";
 import {CountEditor} from "./CountEditor";
@@ -25,6 +26,7 @@ import type { CountEdit } from "../../packages/contracts/protected-responses";
 type WriteMode = "live" | "save";
 const WRITE_MODE_KEY = "nioh3-scroll-edit-mode";
 function storedWriteMode(): WriteMode {
+  if (pc30001) return "save";
   try {
     return localStorage.getItem(WRITE_MODE_KEY) === "save" ? "save" : "live";
   } catch {
@@ -46,6 +48,7 @@ function nativeValues(
   rarity: number,
   level: number,
 ): number[] | undefined {
+  if (pc30001) return;
   const pattern = rawData.effects[id];
   if (
     pattern === undefined ||
@@ -73,6 +76,7 @@ function nativeRange(id: string, rarity: number, level: number): string {
 type EffectScope = "context" | "scroll" | "all";
 const EFFECT_SCOPE_KEY = "nioh3-scroll-effect-scope";
 function storedEffectScope(): EffectScope {
+  if (pc30001) return "all";
   try {
     const stored = localStorage.getItem(EFFECT_SCOPE_KEY);
     return stored === "scroll" || stored === "all" ? stored : "context";
@@ -330,6 +334,9 @@ export function Editor({ cart }: { cart: Sample[] }) {
   useEffect(() => {
     if (!desktop) return;
     activeRead.current++;
+    // The editor stays mounted behind the other tabs. A refresh or restore
+    // by another view invalidates its previous change notice as well.
+    if (pc30001 && !backendBusy) setMessage("");
     records.current = {};
     displayedInventory.current = saveState?.inventory;
     setPending(null);
@@ -361,7 +368,7 @@ export function Editor({ cart }: { cart: Sample[] }) {
     const seed = Number(draft.seed),
       ng = Number(draft.ng);
     if (
-      !desktop ||
+      !desktop || pc30001 ||
       (draft.seed === current.seed && ng === (current.playthrough || 3)) ||
       !Number.isInteger(seed) ||
       seed < 0 ||
@@ -389,7 +396,7 @@ export function Editor({ cart }: { cart: Sample[] }) {
     desktop && seedChanged
       ? (previewSample ?? { ...current, enemies: [], rules: [], terrainKeys: [] })
       : current;
-  const contentPending = previewFailed
+  const contentPending = pc30001 ? "正在适配" : previewFailed
     ? "无法读取这个绘卷 ID 的副本内容。"
     : seedChanged && !previewSample
       ? "正在读取新绘卷 ID 的副本内容…"
@@ -420,7 +427,7 @@ export function Editor({ cart }: { cart: Sample[] }) {
     setTemporaryRaw(temporaryFromSample(s));
     setPending(null);
     setReview(false);
-    if (desktop) {
+    if (desktop && !pc30001) {
       const read = ++activeRead.current;
       void enrichEntry(s)
         .then((enriched) => {
@@ -449,8 +456,8 @@ export function Editor({ cart }: { cart: Sample[] }) {
         Number(draft.rarity) > 5
       )
         throw Error("请选择有效周目与稀有度");
-      if (Number(draft.level) < 0 || Number(draft.level) > 180)
-        throw Error("绘卷等级应为 0–180");
+      if (Number(draft.level) < 0 || Number(draft.level) > (pc30001 ? 200 : 180))
+        throw Error(pc30001 ? "绘卷等级应为 0–200" : "绘卷等级应为 0–180");
       if (!(draft.recommended in data.levels))
         throw Error("请填写有效的敌人等级");
       // A record stored above the current bound stays editable: when the
@@ -489,9 +496,9 @@ export function Editor({ cart }: { cart: Sample[] }) {
         let recommendedRaw = storedRaw;
         if (!preservingStoredRaw) {
           setMessage("正在转换推荐等级…");
-          const level = await window.nioh.resolveRecommendedLevel(
-            Number(draft.recommended),
-          );
+          const level = pc30001
+            ? {status: "exact", selected_internal_level: (data.levels as Record<string, number | null>)[draft.recommended] ?? null}
+            : await window.nioh.resolveRecommendedLevel(Number(draft.recommended));
           if (
             level.status !== "exact" ||
             level.selected_internal_level === null
@@ -954,8 +961,8 @@ export function Editor({ cart }: { cart: Sample[] }) {
         <SavePicker />
         <p>
           {saveState?.inventory && !saveState.inventory.entries.length
-            ? "当前存档没有绘卷，可以先从购物车添加。"
-            : "读取后可编辑词条和修改副本内容。"}
+            ? pc30001 ? "当前存档没有绘卷。" : "当前存档没有绘卷，可以先从购物车添加。"
+            : pc30001 ? "读取存档后可编辑已有绘卷。" : "读取后可编辑词条和修改副本内容。"}
         </p>
       </section>
     );
@@ -1090,8 +1097,8 @@ export function Editor({ cart }: { cart: Sample[] }) {
           )}
         </div>
         {desktop && (
-          <button onClick={() => void locateSelected()} disabled={backendBusy}>
-            定位游戏里选中的绘卷
+          <button onClick={() => void locateSelected()} disabled={backendBusy || pc30001}>
+            定位游戏里选中的绘卷{pc30001 && " · 正在适配"}
           </button>
         )}
         {deleteLockedPrompt > 0 && (
@@ -1123,7 +1130,7 @@ export function Editor({ cart }: { cart: Sample[] }) {
             重做
           </button>
           <button
-            disabled={!cart.length}
+            disabled={pc30001 || !cart.length} title={pc30001 ? "正在适配" : undefined}
             onClick={() => cartDialog.current?.showModal()}
           >
             选择购物车中绘卷种子
@@ -1132,8 +1139,8 @@ export function Editor({ cart }: { cart: Sample[] }) {
         {desktop && (
           <div className="editor-write-mode">
             <div className="character-modes" role="group" aria-label="修改方式">
-              <button className={writeMode === "live" ? "active" : ""} onClick={() => setWriteMode("live")}>
-                游戏内实时修改
+              <button className={writeMode === "live" ? "active" : ""} disabled={pc30001} onClick={() => setWriteMode("live")}>
+                游戏内实时修改{pc30001 && " · 正在适配"}
               </button>
               <button className={writeMode === "save" ? "active" : ""} onClick={() => setWriteMode("save")}>
                 修改存档文件
@@ -1142,12 +1149,14 @@ export function Editor({ cart }: { cart: Sample[] }) {
             <span>
               {writeMode === "live"
                 ? "直接改正在运行的游戏，改完在游戏里存档（例如在神社休息）即可保存。"
-                : "改存档文件，写入时让游戏停在标题界面。"}
+                : pc30001 ? "PC 3.00.01 测试版。写入前请关闭游戏，原存档会自动备份。" : "改存档文件，写入时让游戏停在标题界面。"}
             </span>
           </div>
         )}
         <p className="editor-info">
-          基础信息和主副词条会保存下来；副本内容只是临时改游戏，不会存进存档。传给其他玩家后，词条会按种子重新生成。
+          {pc30001
+            ? "可以修改等级、转手次数、保护和词条。种子、周目和稀有度正在适配。"
+            : "基础信息和主副词条会保存下来；副本内容只是临时改游戏，不会存进存档。传给其他玩家后，词条会按种子重新生成。"}
         </p>
         {pending && (
           <div className="editor-prompt">
@@ -1167,6 +1176,8 @@ export function Editor({ cart }: { cart: Sample[] }) {
                 <label key={k}>
                   {n}
                   <input
+                    disabled={pc30001 && (k === "ng" || k === "seed" || k === "rarity")}
+                    title={pc30001 && (k === "ng" || k === "seed" || k === "rarity") ? "正在适配" : undefined}
                     aria-label={"编辑" + n}
                     value={draft[k]}
                     onChange={(e) => {
@@ -1223,6 +1234,8 @@ export function Editor({ cart }: { cart: Sample[] }) {
                     <input
                       type="radio"
                       name="effect-scope"
+                      disabled={pc30001 && value !== "all"}
+                      title={pc30001 && value !== "all" ? "正在适配" : undefined}
                       checked={effectScope === value}
                       onChange={() => setEffectScope(value)}
                     />
@@ -1305,7 +1318,7 @@ export function Editor({ cart }: { cart: Sample[] }) {
                             )}
                           </>
                         ) : (
-                          <small>无可核对的范围</small>
+                          <small>{pc30001 ? "正在适配" : "无可核对的范围"}</small>
                         )}
                       </td>
                     </tr>
@@ -1348,14 +1361,15 @@ export function Editor({ cart }: { cart: Sample[] }) {
             </details>
           </div>
         </details>
-        {desktop && current.saveEntry && <CountEditor sample={current} />}
-        {desktop && <ScrollCompletion
+        {desktop && current.saveEntry && (pc30001 ? <button disabled>修改挑战次数 · 正在适配</button> : <CountEditor sample={current} />)}
+        {desktop && pc30001 && <button disabled>洗词条与添画预测 · 正在适配</button>}
+        {desktop && !pc30001 && <ScrollCompletion
           recordHex={current.saveEntry?.record_hex}
           identity={JSON.stringify([saveState?.inventory?.snapshot_id,current.saveEntry?.slot_index])}
           disabled={changed || backendBusy || !!saveState?.busy}
         />}
         <details className="module blue editor-section" name="editor-section">
-          <summary>副本内容 · 临时，不进存档</summary>
+          <summary aria-disabled={pc30001} onClick={event=>{if(pc30001)event.preventDefault()}}>副本内容 · 临时，不进存档{pc30001 && " · 正在适配"}</summary>
           <div className="editor-section-body">
             <p className="temporary-warning">
               只修改游戏内存，不保存进绘卷。停止修改后重新打开绘卷，或退出游戏即可恢复。
@@ -1606,6 +1620,7 @@ export function Editor({ cart }: { cart: Sample[] }) {
             disabled={!changed}
             onClick={() => {
               setDraft(structuredClone(saved));
+              if (pc30001) setMessage("");
               setReview(false);
             }}
           >
@@ -1624,7 +1639,7 @@ export function Editor({ cart }: { cart: Sample[] }) {
         <h2>修改预览</h2>
         <p>绘卷 ID {draft.seed}</p>
         <div className={"scroll rarity-" + draft.rarity}>
-          <h2>百境百怪绘卷</h2>
+          <h2>{scrollTitle(current.saveEntry?.record_hex) ?? "百境百怪绘卷"}</h2>
           <p>
             等级 {draft.level} · 敌人等级 {draft.recommended}
           </p>
@@ -1675,7 +1690,7 @@ export function Editor({ cart }: { cart: Sample[] }) {
             </p>
             <p className="scroll-rule">
               <span>可挑战次数上限</span>
-              <strong>{shown.enemies.length ? shown.capacity : "—"}</strong>
+              <strong>{pc30001 || shown.enemies.length ? shown.capacity : "—"}</strong>
             </p>
           </section>
         </div>
@@ -1705,7 +1720,7 @@ export function Editor({ cart }: { cart: Sample[] }) {
                     checked={saveStateConfirmed}
                     onChange={(e) => setSaveStateConfirmed(e.target.checked)}
                   />
-                  游戏已回到标题界面
+                  {pc30001 ? "游戏已关闭" : "游戏已回到标题界面"}
                 </label>
                 <button
                   disabled={!saveStateConfirmed || !reviewedPlan || backendBusy}

@@ -28,6 +28,7 @@ test-fake = []
 # the same transport and publishes the same identity.
 nioh3-worker = { path = "../nioh3-worker" }
 nioh3-save = { path = "../nioh3-save" }
+nioh3-pc30001 = { path = "../nioh3-pc30001" }
 nioh3-runtime = { path = "../nioh3-runtime" }
 nioh3-domain = { path = "../nioh3-domain" }
 nioh3-data = { path = "../nioh3-data" }

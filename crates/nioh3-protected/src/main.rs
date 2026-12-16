@@ -230,6 +230,28 @@ fn run(options: &Options) -> ExitCode {
                 return ExitCode::from(1);
             }
         },
+        Role::Save
+            if matches!(
+                options.selection,
+                Some(ContextSelection::Production(GameFileVersion(3, 0, 1, 0)))
+            ) =>
+        {
+            let Some(source) = env::var_os("NIOH3_PC30001_EXECUTABLE") else {
+                eprintln!("PC30001_SOURCE_MISSING");
+                return ExitCode::from(1);
+            };
+            match SaveApplication::from_pc30001(
+                options.state_root.clone(),
+                &options.data_root,
+                PathBuf::from(source),
+            ) {
+                Ok(application) => Box::new(application),
+                Err(error) => {
+                    eprintln!("PC 3.00.01 startup failed: {error}");
+                    return ExitCode::from(1);
+                }
+            }
+        }
         Role::Save => {
             let Some(selection) = options.selection else {
                 eprintln!("Save generation context is required");

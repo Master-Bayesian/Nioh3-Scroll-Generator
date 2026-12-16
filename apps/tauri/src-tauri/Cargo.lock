@@ -2519,6 +2519,16 @@ name = "nioh3-domain"
 version = "0.1.0"
 
 [[package]]
+name = "nioh3-pc30001"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "nioh3-save",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "nioh3-runtime"
 version = "0.1.0"
 dependencies = [
@@ -2528,14 +2538,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "nioh3-save"
+version = "0.1.0"
+dependencies = [
+ "nioh3-domain",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "nioh3-studio"
-version = "0.8.16"
+version = "0.8.17-beta.1"
 dependencies = [
  "base64 0.22.1",
  "chrono",
  "ed25519-dalek",
  "jsonschema",
  "nioh3-data",
+ "nioh3-pc30001",
  "nioh3-runtime",
  "reqwest 0.12.28",
  "serde",

@@ -119,8 +119,9 @@ pub const fn equipment_offset(slot_index: usize) -> Option<usize> {
 
 /// One equipment record.
 pub fn equipment_record(plain: &[u8], slot_index: usize) -> Result<&[u8], SaveReadError> {
-    let offset =
-        equipment_offset(slot_index).ok_or(SaveReadError::SlotIndex { index: slot_index })?;
+    let offset = crate::UserLayout::detect(plain)?
+        .equipment(slot_index)
+        .ok_or(SaveReadError::SlotIndex { index: slot_index })?;
     plain.get(offset..offset + EQUIPMENT_RECORD_BYTES).ok_or(
         SaveReadError::InventoryRegionTruncated {
             needed: offset + EQUIPMENT_RECORD_BYTES,
@@ -214,9 +215,10 @@ pub fn equipment_counters(plain: &[u8]) -> Result<(u32, u32), SaveReadError> {
                 actual: plain.len(),
             })
     };
+    let layout = crate::UserLayout::detect(plain)?;
     Ok((
-        read(NEXT_INVENTORY_KEY_OFFSET)?,
-        read(NEXT_GENERATION_SERIAL_OFFSET)?,
+        read(layout.inventory_key())?,
+        read(layout.generation_serial())?,
     ))
 }
 
@@ -1567,7 +1569,7 @@ impl ItemContainer {
 
 /// Check the size words in front of an item array, then return its bytes.
 pub fn item_region(plain: &[u8], container: ItemContainer) -> Result<&[u8], SaveReadError> {
-    let start = container.save_offset();
+    let start = crate::UserLayout::detect(plain)?.item_start(container);
     let size = container.slots() * ITEM_RECORD_BYTES;
     let region =
         plain
@@ -1727,6 +1729,7 @@ pub fn apply_character_edits(
             message: "at least one character edit is required".to_string(),
         });
     }
+    let layout = crate::UserLayout::detect(plain)?;
     let mut seen: Vec<String> = Vec::new();
     let mut edited = plain.to_vec();
     let mut slots = Vec::new();
@@ -1784,7 +1787,8 @@ pub fn apply_character_edits(
                 if equipment_slot_is_empty(replacement) {
                     return Err(SaveReadError::RecordTypeZero);
                 }
-                let offset = equipment_offset(*slot_index)
+                let offset = layout
+                    .equipment(*slot_index)
                     .ok_or(SaveReadError::SlotIndex { index: *slot_index })?;
                 edited[offset..offset + EQUIPMENT_RECORD_BYTES].copy_from_slice(replacement);
                 slots.push(*slot_index);
@@ -1807,7 +1811,8 @@ pub fn apply_character_edits(
                     });
                 }
                 let freed = free_equipment_slot_unequipping(current)?;
-                let offset = equipment_offset(*slot_index)
+                let offset = layout
+                    .equipment(*slot_index)
                     .ok_or(SaveReadError::SlotIndex { index: *slot_index })?;
                 edited[offset..offset + EQUIPMENT_RECORD_BYTES].copy_from_slice(&freed);
                 slots.push(*slot_index);
@@ -1873,12 +1878,13 @@ pub fn apply_character_edits(
                         .ok_or(SaveReadError::AllocationExhausted {
                             kind: "generation serial",
                         })?;
-                let offset = equipment_offset(*slot_index)
+                let offset = layout
+                    .equipment(*slot_index)
                     .ok_or(SaveReadError::SlotIndex { index: *slot_index })?;
                 edited[offset..offset + EQUIPMENT_RECORD_BYTES].copy_from_slice(record);
-                edited[NEXT_INVENTORY_KEY_OFFSET..NEXT_INVENTORY_KEY_OFFSET + 4]
+                edited[layout.inventory_key()..layout.inventory_key() + 4]
                     .copy_from_slice(&(key + 1).to_le_bytes());
-                edited[NEXT_GENERATION_SERIAL_OFFSET..NEXT_GENERATION_SERIAL_OFFSET + 4]
+                edited[layout.generation_serial()..layout.generation_serial() + 4]
                     .copy_from_slice(&next_serial.to_le_bytes());
                 slots.push(*slot_index);
             }
@@ -1906,7 +1912,7 @@ pub fn apply_character_edits(
                         message: format!("{target}: only the count may change"),
                     });
                 }
-                let offset = container.save_offset() + slot_index * ITEM_RECORD_BYTES;
+                let offset = layout.item_start(*container) + slot_index * ITEM_RECORD_BYTES;
                 edited[offset..offset + ITEM_RECORD_BYTES].copy_from_slice(replacement);
             }
         }

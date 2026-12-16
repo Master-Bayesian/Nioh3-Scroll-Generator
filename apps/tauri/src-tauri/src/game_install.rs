@@ -100,6 +100,22 @@ fn compatibility(version: Option<GameFileVersion>) -> Value {
             "The executable identity could not be read. The identity_error contains the exact discovery or version-resource failure.");
     };
     let tuple = version.tuple();
+    if tuple == (3, 0, 1, 0) {
+        return json!({
+            "status":"known",
+            "display_version":"PC v3.00.01",
+            "data_version":"PC v3.00.01",
+            "resource_directory":Value::Null,
+            "runtime_profile":Value::Null,
+            "features":{
+                "offline_scroll_generation":"unsupported",
+                "character_read_edit":"experimental",
+                "native_scroll_add":"unsupported",
+                "native_equipment_add":"unsupported",
+            },
+            "reason":"This beta uses the verified local PC 3.00.01 resources for saved inventory. Generation and live editing are being adapted.",
+        });
+    }
     let Ok(resource_directory) = nioh3_data::r4_resource_dir_for_file_version(tuple) else {
         return unavailable_compatibility("unknown", "unsupported",
             "No generation resource bundle or runtime layout/ABI profile is registered for this exact FILEVERSION. Inspection does not prove matching structure, and no other version's tables or native addresses are substituted.");
@@ -225,6 +241,23 @@ mod tests {
     impl FileVersionReader for Reader {
         fn read(&self, _path: &Path) -> Result<GameFileVersion, String> {
             self.0.clone()
+        }
+    }
+
+    #[test]
+    fn pc3_profile_only_advertises_saved_inventory() {
+        let info = compatibility(Some(GameFileVersion::parse("3.0.1.0").unwrap()));
+        assert_eq!(info["status"], "known");
+        assert_eq!(info["display_version"], "PC v3.00.01");
+        assert!(info["resource_directory"].is_null());
+        assert!(info["runtime_profile"].is_null());
+        assert_eq!(info["features"]["character_read_edit"], "experimental");
+        for key in [
+            "offline_scroll_generation",
+            "native_scroll_add",
+            "native_equipment_add",
+        ] {
+            assert_eq!(info["features"][key], "unsupported");
         }
     }
 

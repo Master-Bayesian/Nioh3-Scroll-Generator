@@ -87,6 +87,10 @@ export function publicError(message: string): string {
   if (infeasible) return infeasibleConditions(infeasible[1]);
   const cases: [RegExp, string][] = [
     [/EQUIPMENT_INVENTORY_FULL/, "背包里的装备已满（2000 件）。请先在游戏里分解、出售或存入仓库，空出位置后再添加。"],
+    [/PC30001_GAME_RUNNING/, "游戏仍在运行。请完全关闭游戏后再写入，存档没有改动。"],
+    [/PC30001_SAVE_REQUIRED/, "请先用 PC 3.00.01 载入这个角色并存档一次，然后重新读取。"],
+    [/UNVERIFIED_FOR_PC30001|PC30001_UNVERIFIED_OPERATION|GENERATION_UNVERIFIED/, "这项功能正在适配当前游戏版本。"],
+    [/PC30001_INVALID_DATA/, "游戏文件与 PC 3.00.01 不匹配，请检查游戏安装目录。"],
     [/RESET_GAME_RUNNING/, "游戏正在运行。请先关闭游戏，再点“确认重置”。"],
     [/RESET_WORKER_BUSY/, "工具还有操作没有结束。请等它完成，或关闭并重新打开工具后再重置。"],
     [/RESET_ARCHIVE_FAILED/, "有文件正被占用，无法移走。请关闭并重新打开工具后再重置；仍不行时请导出反馈文件发给开发者。"],

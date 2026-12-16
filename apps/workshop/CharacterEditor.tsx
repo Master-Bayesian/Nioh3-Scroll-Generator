@@ -1,3 +1,4 @@
+import { pc30001 } from "../tauri/pc30001-data";
 import React, { useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import type {
   CharacterEquipment,
@@ -120,7 +121,7 @@ for (const row of data.editorEffects as { id: string; name: string }[]) {
 const EFFECT_SOURCES: Record<string, string> = effectSources.sources;
 const NO_DROP = "非装备掉落";
 function sourceOf(id: number) {
-  return EFFECT_SOURCES[String(id)] ?? "";
+  return pc30001 ? "" : EFFECT_SOURCES[String(id)] ?? "";
 }
 /** Every effect, same names together and rows no drop can carry last. */
 const ALL_EFFECTS: Candidate[] = [...effectNames.keys()]
@@ -395,9 +396,9 @@ function legalValues(
 }
 
 export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
-  const [mode, setMode] = useState<Mode>("live");
+  const [mode, setMode] = useState<Mode>(pc30001 ? "save" : "live");
   const [character, setCharacter] = useState<Character | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [taskRunning, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [currencyDraft, setCurrencyDraft] = useState<Record<Currency, string>>({ amrita: "", gold: "" });
   const [query, setQuery] = useState("");
@@ -406,7 +407,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   const [school, setSchool] = useState("");
   const [selected, setSelected] = useState<number | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
-  const [modded, setModded] = useState(false);
+  const [modded, setModded] = useState(pc30001);
   const [ruleState, setRuleState] = useState<DraftRulesState>({ kind: "idle" });
   const [valueState, setValueState] = useState<{ identity: string; entries: (EffectValues | null)[] } | null>(null);
   const [plan, setPlan] = useState<{ plan_id: string; preview: Record<string, unknown> } | null>(null);
@@ -454,6 +455,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     saveSession ? saveSession.getSnapshot : () => null,
   );
 
+  const busy = taskRunning || (mode === "save" && !!save?.busy);
   const effectText = (id: number) => {
     if (id === EMPTY_EFFECT) return "（空）";
     const name = effectNames.get(id);
@@ -688,7 +690,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
         revealRef.current = { tab: "equipment", key: entry.slot_index };
         setSelected(entry.slot_index);
         setDraft(draftOf(entry));
-        setModded(false);
+        setModded(pc30001);
       } catch (error) {
         setFollow(false);
         setFollowNote("");
@@ -740,7 +742,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   const rules = ruleState.kind === "ready" && ruleState.identity === ruleIdentity ? ruleState.rules : null;
 
   useEffect(() => {
-    if (!row || rarity === null || level === null || ruleIdentity === null) {
+    if (pc30001 || !row || rarity === null || level === null || ruleIdentity === null) {
       setRuleState({ kind: "idle" });
       return;
     }
@@ -793,7 +795,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   const valueIdentity = JSON.stringify([row?.item_id, rarity, level, effectKey]);
   const values = valueState?.identity === valueIdentity ? valueState.entries : NO_EFFECT_VALUES;
   useEffect(() => {
-    if (!draft || rarity === null || level === null || rarity > 5) return;
+    if (pc30001 || !draft || rarity === null || level === null || rarity > 5) return;
     let live = true;
     Promise.all(draft.effects.map((effect, index) => {
       const id = parseEffectId(effect.id);
@@ -1336,7 +1338,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       });
       if (!("plan_id" in result)) throw new Error("UNEXPECTED_CHARACTER_PLAN");
       setPlan({ plan_id: result.plan_id, preview: result.preview as Record<string, unknown> });
-      setMessage("已生成修改计划。核对右侧内容，让游戏回到标题界面后勾选确认，再点“写入存档”。");
+      setMessage(pc30001 ? "请核对修改计划，关闭游戏后再确认写入。" : "已生成修改计划。核对右侧内容，让游戏回到标题界面后勾选确认，再点“写入存档”。");
     }
   }
 
@@ -1540,7 +1542,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   function commitPlan() {
     return run(async () => {
       if (!plan) return;
-      if (!titleConfirmed) throw new Error("请先让游戏回到标题界面，再勾选“游戏已回到标题界面”。");
+      if (!titleConfirmed) throw new Error(pc30001 ? "请关闭游戏后再写入存档。" : "请先让游戏回到标题界面，再勾选“游戏已回到标题界面”。");
       const added = (plan.preview.added ?? []) as { slot_index: number }[];
       let committed = false;
       let failure = "";
@@ -1640,7 +1642,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     }
     const audit = entry.audit;
     const verdict = verdictOf(entry);
-    if (!audit || !verdict) return <span title="规则未载入">—</span>;
+    if (!audit || !verdict) return <span title={pc30001 ? "正在适配" : "规则未载入"}>—</span>;
     const reasons = [...audit.findings, ...(audit.unverified ?? [])].map(finding => findingText(finding, entry)).join("\n");
     return <span className={"character-verdict " + verdict} title={reasons}>{VERDICT_LABEL[verdict]}</span>;
   }
@@ -1649,7 +1651,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   const selectEquipment = (entry: CharacterEquipment) => {
     setSelected(entry.slot_index);
     setDraft(draftOf(entry));
-    setModded(false);
+    setModded(pc30001);
     setNewItem(null);
   };
   /** Switch between changing what the character has and adding new equipment. */
@@ -1659,7 +1661,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     setSelected(next === "add" ? NEW_SLOT : null);
     setNewItem(null);
     setDraft(null);
-    setModded(false);
+    setModded(pc30001);
   };
   const chooseNewItem = (itemId: number) => {
     // Start at the highest level the character's equipment has reached.
@@ -1781,8 +1783,8 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
         />
         <div className="character-search">
           <input value={query} onChange={event => setQuery(event.target.value)} placeholder="搜索物品名称或词条" />
-          <select value={verdictFilter} onChange={event => setVerdictFilter(event.target.value)} aria-label="判定">
-            <option value="">全部判定</option>
+          <select disabled={pc30001} title={pc30001 ? "正在适配" : undefined} value={verdictFilter} onChange={event => setVerdictFilter(event.target.value)} aria-label="判定">
+            <option value="">{pc30001 ? "判定正在适配" : "全部判定"}</option>
             {VERDICT_ORDER.map(value => (
               <option key={value} value={value}>{VERDICT_LABEL[value]}（{verdictCounts[value] ?? 0}）</option>
             ))}
@@ -1834,7 +1836,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
                       if (dirty && entry.slot_index !== selected) { setMessage("右侧有未应用的修改，请先应用或放弃。"); return; }
                       const base = entry.slot_index === selected && draft ? draft : draftOf(entry);
                       setSelected(entry.slot_index);
-                      setModded(false);
+                      setModded(pc30001);
                       setNewItem(null);
                       setDraft({ ...base, favorite: !base.favorite, locked: base.favorite ? base.locked : true });
                     }}>
@@ -2094,12 +2096,12 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
           data-draft-state={dirty ? "changed" : "unchanged"}>{dirty ? "有未应用的修改" : "尚未修改"}</span>}
         {adding ? null : verdictCell(row, true)}
         <div className="character-edit-modes" role="tablist">
-          <button className={!modded ? "active" : ""} onClick={() => setModded(false)}>{adding ? "合法" : "合法修改"}</button>
+          <button className={!modded ? "active" : ""} disabled={pc30001} onClick={() => setModded(false)}>{pc30001 ? "合法修改 · 正在适配" : adding ? "合法" : "合法修改"}</button>
           <button className={modded ? "active" : ""} onClick={() => setModded(true)}>魔改</button>
         </div>
       </div>
       <p className="equipment-notes">
-        {modded
+        {pc30001 ? "此版本仅提供已持有装备的数值编辑，自然掉落判定正在适配。" : modded
           ? "魔改：任何词条、任何数值都可以填写，不受游戏生成规则约束，结果可能无法自然获得。同名词条后面的〔〕注明它会出现在哪类装备的哪种位置，以及它的数值（稀有度 4、等级 180 时）；“非装备掉落”表示掉落的装备上不会出现。"
           : adding
             ? "合法：按游戏发放物品的规则生成，不包含敌人或地区掉落加成。选好词条后搜索全部 65536 个种子；“无匹配”仅表示当前难度、进度和稀有度下，这条生成路线没有符合条件的结果。选中的装备会按种子生成后写入存档。"
@@ -2145,12 +2147,13 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
         <div className="character-hell-row">
           <label className="character-toggle">
             <input type="checkbox" checked={draft.hell} data-action="toggle-hell-equipment"
-              disabled={!draft.hell && !rules?.hell_capable && !modded}
+              disabled={pc30001 || (!draft.hell && !rules?.hell_capable && !modded)}
+              title={pc30001 ? "正在适配" : undefined}
               onChange={event => setHell(event.target.checked)} />
             地狱武器
           </label>
           {draft.hell && (
-            <select value={draft.hell_skill} aria-label="地狱武技"
+            <select disabled={pc30001} title={pc30001 ? "正在适配" : undefined} value={draft.hell_skill} aria-label="地狱武技"
               onChange={event => setDraft({ ...draft, hell_skill: Number(event.target.value) })}>
               {seedMode ? <option value={0}>{skillText(0)}</option> : null}
               {[...new Set([...(seedMode ? seedSkills : rules?.hell_skills ?? []), ...(!seedMode && draft.hell_skill ? [draft.hell_skill] : [])])].map(skill => (
@@ -2196,7 +2199,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
                   )}
                 </td>
                 <td className="character-range">
-                  {id === EMPTY_EFFECT || fixed || !legal.length ? null : (
+                  {pc30001 && id !== EMPTY_EFFECT ? <small>正在适配</small> : id === EMPTY_EFFECT || fixed || !legal.length ? null : (
                     <>
                       {rangeText(legal[0].value, legal[legal.length - 1].value)}
                       {chosen
@@ -2219,7 +2222,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       </>}
       {adding && !seedMode ? (
         <div className="character-actions">
-          <button onClick={maximize} disabled={busy || !values.some(Boolean)}>全部取理论最高</button>
+          <button onClick={maximize} disabled={pc30001 || busy || !values.some(Boolean)}>{pc30001 ? "理论最高 · 正在适配" : "全部取理论最高"}</button>
           <button className="primary" data-action="queue-manual-equipment" onClick={applyEquipment} disabled={busy || !rules?.known}>
             {modded ? "加入待添加清单（魔改）" : "加入待添加清单"}
           </button>
@@ -2232,7 +2235,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       ) : null}
       {adding ? null : <>
       <div className="character-actions">
-        <button onClick={maximize} disabled={busy || !values.some(Boolean)}>全部取理论最高</button>
+        <button onClick={maximize} disabled={pc30001 || busy || !values.some(Boolean)}>{pc30001 ? "理论最高 · 正在适配" : "全部取理论最高"}</button>
         <button className="primary" onClick={applyEquipment} disabled={busy}>{modded ? "写入魔改" : "写入"}</button>
         {dirty ? <button onClick={() => setDraft(draftOf(row))} disabled={busy}>还原</button> : null}
         <button className="danger" onClick={() => { setRemoveNote(""); removeDialog.current?.showModal(); }}
@@ -2259,7 +2262,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
             <>
               <p>确定要从存档里移除「{itemLabel(row.item_id)}」（Lv.{row.level}）吗？</p>
               {row.worn && <p>它正在装备中，移除时会一并从装备栏卸下。</p>}
-              <p>点“确认移除”后会先生成修改计划；核对后点“写入存档”才会真正写入。写入前会自动备份原存档，游戏停在标题界面即可，无需关闭。</p>
+              <p>点“确认移除”后会先生成修改计划；核对后点“写入存档”才会真正写入。{pc30001 ? "请关闭游戏后再写入存档。" : "写入前会自动备份原存档，游戏停在标题界面即可，无需关闭。"}</p>
             </>
           )}
           <div className="character-actions">
@@ -2322,12 +2325,16 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       <div className="character-plan-footer">
         <label className="character-toggle character-title-confirm">
           <input data-action="confirm-character-plan" type="checkbox" checked={titleConfirmed} disabled={busy || !!save?.busy} onChange={event => setTitleConfirmed(event.target.checked)} />
-          游戏已回到标题界面
+          {pc30001 ? "游戏已关闭" : "游戏已回到标题界面"}
         </label>
         <p className="equipment-notes">游戏在读档状态下会自己保存，写入的内容会被覆盖或被拒绝。写入后进游戏重新读取这个存档即可看到。</p>
         <div className="character-plan-actions">
           <button data-action="commit-character-plan" className="primary" onClick={commitPlan} disabled={busy || !!save?.busy || !titleConfirmed}>写入存档</button>
-          <button data-action="discard-character-plan" onClick={() => { setPlan(null); setTitleConfirmed(false); void saveSession!.discard(); }} disabled={busy || !!save?.busy}>放弃</button>
+          <button data-action="discard-character-plan" onClick={() => void run(async () => {
+            await saveSession!.discard();
+            setPlan(null);
+            setTitleConfirmed(false);
+          })} disabled={busy || !!save?.busy}>放弃</button>
         </div>
       </div>
     </section>
@@ -2341,13 +2348,13 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
           修改已有物品<small>装备的词条与数值、道具数量、精华与金钱</small>
         </button>
         <button role="tab" aria-selected={section === "add"} className={section === "add" ? "active" : ""}
-          onClick={() => openSection("add")} disabled={busy}>
-          添加新装备<small>像游戏掉落一样生成一件新装备，或自由魔改</small>
+          onClick={() => openSection("add")} disabled={busy || pc30001} title={pc30001 ? "正在适配" : undefined}>
+          添加新装备<small>{pc30001 ? "正在适配" : "像游戏掉落一样生成一件新装备，或自由魔改"}</small>
         </button>
       </div>
       <div className="character-toolbar">
         <div className="character-modes" role="tablist">
-          <button className={mode === "live" ? "active" : ""} onClick={() => switchMode("live")} disabled={busy}>游戏内实时修改</button>
+          <button className={mode === "live" ? "active" : ""} onClick={() => switchMode("live")} disabled={busy || pc30001}>游戏内实时修改{pc30001 && " · 正在适配"}</button>
           <button className={mode === "save" ? "active" : ""} onClick={() => switchMode("save")} disabled={busy}>修改存档文件</button>
         </div>
         <button onClick={() => load()} disabled={busy || (mode === "save" && !save?.selected)}>
@@ -2373,7 +2380,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       <p className="character-hint">
         {mode === "live"
           ? "直接修改正在运行的游戏，需要先读档进入游戏。修改后到神社存档即可保存。"
-          : "修改存档文件，写入时让游戏停在标题界面即可，无需关闭。写入前会自动备份原存档。"}
+          : pc30001 ? "PC 3.00.01 测试版。写入前请关闭游戏，原存档会自动备份。" : "修改存档文件，写入时让游戏停在标题界面即可，无需关闭。写入前会自动备份原存档。"}
         {follow && followNote ? <span className="character-follow-note">{followNote}</span> : null}
       </p>
       {mode === "save" && <SavePicker compact refresh={false} />}

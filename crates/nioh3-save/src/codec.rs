@@ -14,8 +14,8 @@
 
 use crate::error::SaveReadError;
 use crate::layout::{
-    slot_offset, RECORD_FLAG_WORD_OFFSET, RECORD_INVENTORY_KEY_OFFSET, SCROLL_RECORD_BYTES,
-    SCROLL_SLOT_COUNT, USER_SAVE_BYTES, USER_SAVE_MAGIC,
+    RECORD_FLAG_WORD_OFFSET, RECORD_INVENTORY_KEY_OFFSET, SCROLL_RECORD_BYTES, SCROLL_SLOT_COUNT,
+    USER_SAVE_BYTES, USER_SAVE_MAGIC,
 };
 
 /// Body window covered by the user-save checksum, mirroring
@@ -60,7 +60,9 @@ fn require_save_blob(decrypted: &[u8]) -> Result<(), SaveReadError> {
 }
 
 fn record_window(decrypted: &[u8], slot_index: usize) -> Result<&[u8], SaveReadError> {
-    let offset = slot_offset(slot_index).ok_or(SaveReadError::SlotIndex { index: slot_index })?;
+    let offset = crate::UserLayout::detect(decrypted)?
+        .scroll(slot_index)
+        .ok_or(SaveReadError::SlotIndex { index: slot_index })?;
     let end = offset + SCROLL_RECORD_BYTES;
     decrypted
         .get(offset..end)
@@ -71,7 +73,9 @@ fn record_window(decrypted: &[u8], slot_index: usize) -> Result<&[u8], SaveReadE
 }
 
 fn record_window_mut(decrypted: &mut [u8], slot_index: usize) -> Result<&mut [u8], SaveReadError> {
-    let offset = slot_offset(slot_index).ok_or(SaveReadError::SlotIndex { index: slot_index })?;
+    let offset = crate::UserLayout::detect(decrypted)?
+        .scroll(slot_index)
+        .ok_or(SaveReadError::SlotIndex { index: slot_index })?;
     let end = offset + SCROLL_RECORD_BYTES;
     let actual = decrypted.len();
     decrypted
@@ -145,6 +149,25 @@ pub fn compute_user_checksum(body: &[u8], seed: u32) -> u32 {
     }
     let folded = (total / 0xFFFF_FFFF).wrapping_add(total & 0xFFFF_FFFF);
     (folded & 0xFFFF_FFFF) as u32
+}
+
+/// Check the native checksum without normalizing or patching input.
+pub fn verify_user_checksum(decrypted: &[u8]) -> Result<(), SaveReadError> {
+    require_save_blob(decrypted)?;
+    let actual = read_u32(decrypted, USER_CHECKSUM_VALUE_OFFSET)?;
+    let seed = read_u32(decrypted, USER_CHECKSUM_SEED_OFFSET)?;
+    let expected = compute_user_checksum(
+        &decrypted[USER_CHECKSUM_BODY_START..USER_CHECKSUM_BODY_END],
+        seed,
+    );
+    if expected != actual {
+        return Err(SaveReadError::IntegrityMismatch {
+            path: "user checksum".to_owned(),
+            expected: format!("{expected:08x}"),
+            actual: format!("{actual:08x}"),
+        });
+    }
+    Ok(())
 }
 
 /// Rewrite the user checksum, returning `(old, new)` like `patch_user_checksum`.
@@ -487,7 +510,9 @@ pub fn insert_scroll_record(
     if read_u16(record, 0x00)? == 0 {
         return Err(SaveReadError::RecordTypeZero);
     }
-    let offset = slot_offset(slot_index).ok_or(SaveReadError::SlotIndex { index: slot_index })?;
+    let offset = crate::UserLayout::detect(decrypted)?
+        .scroll(slot_index)
+        .ok_or(SaveReadError::SlotIndex { index: slot_index })?;
     let existing = record_window(decrypted, slot_index)?;
     if existing.iter().any(|byte| *byte != 0) {
         return Err(SaveReadError::SlotNotZeroed { slot_index });
@@ -521,6 +546,7 @@ pub struct InsertReport {
 #[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 mod tests {
     use super::*;
+    use crate::layout::slot_offset;
 
     fn save_with(records: &[(usize, [u8; SCROLL_RECORD_BYTES])]) -> Vec<u8> {
         let mut save = vec![0u8; USER_SAVE_BYTES];

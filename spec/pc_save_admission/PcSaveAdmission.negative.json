@@ -1,0 +1,5 @@
+[
+  {"name":"mixed-layout","overrides":{"CheckLayout":false},"expected":"Invariant OnlyMatchingSave is violated"},
+  {"name":"game-state-skipped","overrides":{"CheckGame":false},"expected":"Invariant OnlyClosedGame is violated"},
+  {"name":"unverified-operation","overrides":{"CheckCapability":false},"expected":"Invariant ExistingRecordsOnly is violated"}
+]

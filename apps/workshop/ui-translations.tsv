@@ -1633,3 +1633,25 @@ ID 或生成设置已变化，请重新查看；当前预览仍使用先前设�
 没有从存档里读到技能状态，暂无法按词条查找这件饰品。可以直接填写词条。	Skill state could not be read from the save. Seed search for this accessory is unavailable; you can enter effects directly.	セーブからスキル状態を読み取れなかったため、この小物のシード検索はできません。特殊効果は直接入力できます。
 没有从存档里读到技能状态，暂无法按词条查找这件饰品。可以重新读取存档，或切换到“魔改”添加。	Skill state could not be read from the save. Seed search for this accessory is unavailable; reload the save or switch to Modded to add it.	セーブからスキル状態を読み取れなかったため、この小物のシード検索はできません。セーブを再読み込みするか、「改造」に切り替えて追加してください。
 无法从目标存档读取技能状态，当前仅支持选择单个恩宠查找，或先在神社保存后再重新读取。	Skill state could not be read from the target save. Choose a single grace to search, or save at a shrine and reload.	対象セーブからスキル状態を読み取れませんでした。恩寵を1つ選んで検索するか、社でセーブ後に再読み込みしてください。
+存档改签 · 正在适配	Re-sign save · In progress	セーブデータの再署名 · 対応中
+请核对修改计划，关闭游戏后再确认写入。	Review the changes and close the game before confirming.	変更内容を確認し、ゲームを終了してから書き込んでください。
+请关闭游戏后再写入存档。	Close the game before writing the save.	ゲームを終了してから書き込んでください。
+正在适配	In progress	対応中
+判定正在适配	Validation in progress	判定は対応中
+合法修改 · 正在适配	Legal edits · In progress	通常編集 · 対応中
+此版本仅提供已持有装备的数值编辑，自然掉落判定正在适配。	You can edit existing equipment. Natural drop validation is still in progress.	所持中の装備を編集できます。自然ドロップの判定は対応中です。
+理论最高 · 正在适配	Max values · In progress	理論値 · 対応中
+点“确认移除”后会先生成修改计划；核对后点“写入存档”才会真正写入。	Confirm removal to preview your changes. Review them before choosing Write save.	削除の確認で変更案を作成します。内容を確認してからセーブデータを書き込んでください。
+写入前会自动备份原存档，游戏停在标题界面即可，无需关闭。	Your save is backed up automatically. You can leave the game at the title screen.	書き込み前に自動でバックアップします。タイトル画面のままで構いません。
+· 正在适配	· In progress	· 対応中
+PC 3.00.01 测试版。写入前请关闭游戏，原存档会自动备份。	PC 3.00.01 beta. Close the game before writing. Your save is backed up automatically.	PC 3.00.01 ベータ版。書き込み前にゲームを終了してください。セーブデータは自動でバックアップされます。
+绘卷等级应为 0–200	Scroll level must be 0–200	絵巻のレベルは0～200で指定してください
+修改挑战次数 · 正在适配	Attempts · In progress	挑戦回数の変更 · 対応中
+游戏已关闭	Game closed	ゲームは終了しています
+读取存档后可编辑已有绘卷。	Load a save to edit your scrolls.	セーブを読み込むと、所持している絵巻を編集できます。
+可以修改等级、转手次数、保护和词条。种子、周目和稀有度正在适配。	You can edit levels, transfers, locks and effects. Seed, difficulty and rarity changes are still in progress.	レベル、譲渡回数、保護、特殊効果を編集できます。シード、周回、希少度の変更は対応中です。
+洗词条与添画预测 · 正在适配	Reroll & painting prediction · In progress	特殊効果の入れ替え・添画予測 · 対応中
+游戏仍在运行。请完全关闭游戏后再写入，存档没有改动。	The game is running. Close the game before writing. Your save was not changed.	ゲームを終了してから書き込んでください。セーブデータは変更されていません。
+请先用 PC 3.00.01 载入这个角色并存档一次，然后重新读取。	Load this character in PC 3.00.01, save once, then reload the save here.	PC 3.00.01 でこのキャラクターを読み込んで一度セーブし、再読み込みしてください。
+这项功能正在适配当前游戏版本。	This feature is being updated for your game version.	この機能は現在のゲームバージョンに対応中です。
+游戏文件与 PC 3.00.01 不匹配，请检查游戏安装目录。	These files do not match PC 3.00.01. Check the selected game folder.	ゲームファイルが PC 3.00.01 と一致しません。インストール先を確認してください。

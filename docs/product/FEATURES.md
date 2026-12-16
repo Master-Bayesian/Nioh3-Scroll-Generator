@@ -1,5 +1,13 @@
 # Product feature catalog
 
+## PC 3.00.01 beta
+
+The [0.8.17-beta.1 feature matrix](releases/v0.8.17-beta.1.md) takes precedence for this game build.
+The original Studio presents existing-record save editing and matching backups. Unsupported actions stay
+visible with an in-progress label. The PC 2 generation and live profiles remain isolated from this beta.
+
+## Historical catalog
+
 Status: **published baseline v0.8.2; v0.8.3 is an unpublished candidate with
 source/runtime/UI follow-up gates passed; final TypeScript/npm reruns passed.** See the
 publication record and

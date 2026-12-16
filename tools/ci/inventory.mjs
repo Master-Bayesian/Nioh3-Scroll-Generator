@@ -7,6 +7,7 @@ const rust = [
   ['data', 'crates/nioh3-data/Cargo.toml', []],
   ['worker', 'crates/nioh3-worker/Cargo.toml', []],
   ['save', 'crates/nioh3-save/Cargo.toml', []],
+  ['pc30001', 'crates/nioh3-pc30001/Cargo.toml', []],
   ['runtime', 'crates/nioh3-runtime/Cargo.toml', ['--features', 'test-helper']],
   ['protected', 'crates/nioh3-protected/Cargo.toml', []],
   ['tauri', 'apps/tauri/src-tauri/Cargo.toml', []],
@@ -23,6 +24,7 @@ const browser = [
 export const locales = ['zh-CN', 'en-US', 'ja-JP'];
 
 const nonNormalScripts = {
+  'apps/tauri/verify-pc30001.mjs':'Native acceptance requires a local PC 3.00.01 installation and two private save copies.',
   'tools/ui-audit/verify-scroll-editor-input.mjs':'Retained v0.8.13 manual maintenance acceptance for scroll entry and save identity; outside the current main CI profile.',
   'apps/workshop/verify-collection-layout.mjs':'Imported by the normal roster/recovery UI acceptance.',
   'apps/workshop/verify-model.ts':'Retained manual model probe; TypeScript source is typechecked.',

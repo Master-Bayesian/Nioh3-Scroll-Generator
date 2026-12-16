@@ -720,6 +720,27 @@ pub fn protected_backend_for_role(
     if !PROTECTED_ROLES.contains(&role) {
         return Err("INVALID_ROLE".into());
     }
+    if role == "save" && crate::pc30001::installed().is_some() {
+        if packaged {
+            let manifest = staged_backend_manifest(root)?.ok_or(MISSING_MANIFEST)?;
+            let (executable, launch) =
+                packaged_rust_launch(&manifest, role, nioh3_pc30001::VERSION)?;
+            verify_declared_binary(&manifest, role, &executable)?;
+            return Ok(RustProtectedLaunch {
+                mode: launch.mode,
+                executable,
+                data_root: launch.data_root,
+                contract_dir: launch.contract_dir,
+                accelerator: launch.accelerator,
+                game_file_version: launch.game_file_version,
+                legacy_test_context: false,
+            });
+        }
+        let mut launch = protected_backend(root, false, env)?;
+        launch.legacy_test_context = false;
+        launch.game_file_version = Some(nioh3_pc30001::VERSION.to_owned());
+        return Ok(launch);
+    }
     if role != "runtime" || !packaged {
         // Preserve explicit development version/legacy opt-ins and save's
         // existing resolver. Neither is an implicit production fallback.
@@ -1005,6 +1026,12 @@ impl Worker {
         let (executable, arguments) = launch_command(role, launch, &data);
         let mut command = Command::new(&executable);
         isolate_packaged_worker_environment(&mut command, packaged);
+        command.env_remove("NIOH3_PC30001_EXECUTABLE");
+        if role == "save" {
+            if let Some(path) = crate::pc30001::installed() {
+                command.env("NIOH3_PC30001_EXECUTABLE", path);
+            }
+        }
         command.args(&arguments);
         command
             .current_dir(root)

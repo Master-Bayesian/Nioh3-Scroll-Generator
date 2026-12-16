@@ -1,3 +1,4 @@
+import { pc30001 } from "../tauri/pc30001-data";
 import { Notice } from "./Notice";
 import React, {
   useEffect,
@@ -333,7 +334,7 @@ function ConnectedBackups() {
               checked={confirmed}
               onChange={(e) => setConfirmed(e.target.checked)}
             />
-            游戏已回到标题界面
+            {pc30001 ? "游戏已关闭" : "游戏已回到标题界面"}
           </label>
           <button
             disabled={!confirmed || locked}
@@ -349,8 +350,8 @@ function ConnectedBackups() {
           把其他账号（或朋友分享）的角色存档导入到上方选中的存档位，并改成当前账号的签名，之后就能在这个账号下读取。
           这个存档位原来的内容会先自动备份。别人分享给你的绘卷保持原主人不变。
         </p>
-        <button disabled={locked || !state.inventory} onClick={() => void prepareResign()}>
-          选择要导入的存档…
+        <button disabled={pc30001 || locked || !state.inventory} onClick={() => void prepareResign()}>
+          {pc30001 ? "存档改签 · 正在适配" : "选择要导入的存档…"}
         </button>
         {resign && (
           <div className="backup-confirm">

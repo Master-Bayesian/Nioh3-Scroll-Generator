@@ -1,10 +1,11 @@
-# Nioh 3 Studio 0.8.16
+# Nioh 3 Studio 0.8.17-beta.1
 
-Download Nioh3Studio-0.8.16-win-x64.exe and run it directly, or update from the app. Microsoft Edge WebView2 remains a Windows prerequisite.
+This Windows beta restores save editing for PC 3.00.01. Choose the Beta channel in Studio or run Nioh3Studio-0.8.17-beta.1-win-x64.exe with Microsoft Edge WebView2 installed.
 
-- Fixed false "Unverified" verdicts on favorited equipment: record flag `0x0002_0000` is now recognized as the in-game favourite mark rather than an alternate drop route, and authored reward / blacksmith / Stone of Penance rules now preserve hard invariants.
-- Fixed equipment effect value calculation to match PC v2.02 `0x5518A8` and `0x551B40`: added full 5-column level curves and weapon/armor familiarity scaling in both legality auditing and the editor's legal value ranges.
-- Restored full 7-affix (ordinary, skill, and grace) seed search for all 52 skill-restricted accessories (including Yasakani Magatama) using each save's admitted skill pool (`admitted_skills`), with automatic fallback when a save lacks skill state.
-- Restored the Legal (`合法` / `合法修改`) and Modded (`魔改`) editing modes in Character Editor: Legal mode filters candidates and enforces natural rules with familiarity-aware ranges while preserving metadata-only updates on natural items; Modded mode keeps full unrestricted editing and explicit slot preservation for manual additions.
+1. Keep an independent copy of your full save folder. Load the character in PC 3.00.01 and save once if it still uses the older layout.
+2. Close the game completely. Select the character in Studio and review each change before writing.
+3. Open Save Manager to restore a compatible automatic backup if needed.
 
-The primary target remains PC v2.02 (2.0.2.0); the supported game versions and platform are unchanged. Return to the title screen before editing a save file, then load it in game. Keep an independent full-account backup.
+The existing Studio interface now reads the local game catalog, shows scroll names and challenge capacity, and supports edits to existing scrolls, equipment, item stacks, gold and Amrita. Natural drop validation is unavailable on PC 3.00.01. Manual values can produce equipment that the game would never generate.
+
+Search, live edits, additions, scroll generation fields, attempt changes, reroll predictions and save re-signing remain marked as work in progress on PC 3.00.01. This release does not grant DLC access. The PC 2.02 path is still available for its matching game files. The stable channel remains on its own release.

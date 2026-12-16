@@ -3030,6 +3030,7 @@ impl SaveTransactionHost {
             path: directory.display().to_string(),
             message: error.to_string(),
         })?;
+        let mut profile = crate::backup::SAVE_SCHEMA_PROFILE;
         let mut copied: Vec<crate::backup::BackupFileEntry> = Vec::new();
         for entry in baseline {
             if !entry.exists {
@@ -3041,6 +3042,10 @@ impl SaveTransactionHost {
             let backup_file = crate::backup::role_backup_file(entry.role);
             let target = directory.join(backup_file);
             let bytes = read_save_bytes(entry.role, &entry.path, Some(entry.length))?;
+            if entry.role == SaveRole::Main && bytes.len() == crate::USER_CONTAINER_BYTES {
+                let source = crate::save::DecryptedSave::from_container(&bytes)?;
+                profile = crate::backup::schema_profile(source.layout());
+            }
             write_durable(&target, &bytes)?;
             let copied_sha256 = sha256_hex(&bytes);
             if !copied_sha256.eq_ignore_ascii_case(&entry.sha256) {
@@ -3067,7 +3072,7 @@ impl SaveTransactionHost {
             })?;
         let manifest = crate::backup::BackupManifest {
             backup_manifest_schema: crate::backup::BACKUP_MANIFEST_SCHEMA.to_string(),
-            save_schema_profile: crate::backup::SAVE_SCHEMA_PROFILE.to_string(),
+            save_schema_profile: profile.to_string(),
             operation_id: operation_id.to_string(),
             created_at_utc: timestamp_label(),
             action: action.to_string(),

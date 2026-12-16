@@ -10,7 +10,7 @@ Release preparation/promotion is unchanged.
 - `plan.mjs` discovers every Node test, formal model/control and required normal
   suite, then uses `timings.json` for deterministic longest-first balancing.
   Recorded suite costs and proportional bootstrap estimates are labelled.
-- The reference is always `Full`. Eight Rust manifests receive tests and
+- The reference is always `Full`. Nine Rust manifests receive tests and
   Clippy/format checks, including the launcher. Original feature combinations,
   workshop export verification, Python packaging/native provenance and actual
   read-only-worker UI acceptance remain required.

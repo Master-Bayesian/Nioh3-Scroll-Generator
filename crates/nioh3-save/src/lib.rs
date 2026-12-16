@@ -18,6 +18,8 @@ pub mod resign;
 pub mod save;
 pub mod transaction;
 pub mod transform;
+pub mod user_layout;
+pub use user_layout::UserLayout;
 
 pub use backup::{
     backups_root, list_backup_entries, list_backups_for, move_backup_to_recycle_bin,
