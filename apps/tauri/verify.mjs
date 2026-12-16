@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 import {syntheticSave} from './synthetic-save.mjs';
 const clipboardPrelude = 'Add-Type -AssemblyName System.Windows.Forms; $ErrorActionPreference="Stop"; ';
 function readClipboardText() {
-  return Buffer.from(execFileSync('powershell.exe',['-NoProfile','-STA','-Command',clipboardPrelude+'[Console]::Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([Windows.Forms.Clipboard]::GetText())))'],{windowsHide:true,encoding:'utf8',timeout:10000}),'base64').toString('utf8');
+  return Buffer.from(execFileSync('pwsh.exe',['-NoLogo','-NonInteractive','-NoProfile','-STA','-Command',clipboardPrelude+'[Console]::Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([Windows.Forms.Clipboard]::GetText())))'],{windowsHide:true,encoding:'utf8',timeout:45000}),'base64').toString('utf8');
 }
 async function preserveClipboard() {
   // Keep every available format in one STA process, including images and files.
@@ -29,22 +29,30 @@ async function preserveClipboard() {
       }
     }}
     [Console]::WriteLine('ready')
-    $null=[Console]::ReadLine()
+    [Console]::Out.Flush()
+    # A redirected console input can stall the host before it runs -Command.
+    # A private signal file carries no clipboard contents.
+    $watch=[Diagnostics.Stopwatch]::StartNew()
+    while(![IO.File]::Exists($env:NIOH3_RESTORE_SIGNAL)){
+      if($watch.Elapsed.TotalMinutes -gt 25){throw 'Restore signal not received'}
+      [Threading.Thread]::Sleep(100)
+    }
     if($count){[Windows.Forms.Clipboard]::SetDataObject($snapshot,$true)}else{[Windows.Forms.Clipboard]::Clear()}
     [Console]::WriteLine('restored')
   `;
-  const helper=spawn('powershell.exe',['-NoProfile','-STA','-Command',script],{windowsHide:true,stdio:['pipe','pipe','pipe']});
+  const signal=join(root,'restore-clipboard.signal');
+  const helper=spawn('pwsh.exe',['-NoLogo','-NonInteractive','-NoProfile','-STA','-Command',script],{windowsHide:true,env:{...process.env,NIOH3_RESTORE_SIGNAL:signal},stdio:['ignore','pipe','pipe']});
   let errors='';helper.stderr.on('data',data=>errors+=data);
   const lines=createInterface({input:helper.stdout})[Symbol.asyncIterator]();
   const next=async expected=>{
     let timer;
     try {
-      const result=await Promise.race([lines.next(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Clipboard preservation timed out')),10000);})]);
+      const result=await Promise.race([lines.next(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Clipboard helper timed out waiting for '+expected)),45000);})]);
       assert.equal(result.value,expected,`Clipboard preservation failed: ${errors}`);
     } finally {clearTimeout(timer);}
   };
   try {await next('ready');}catch(error){helper.kill();throw error;}
-  return async()=>{try{helper.stdin.end('restore\n');await next('restored');}finally{helper.kill();}};
+  return async()=>{try{await writeFile(signal,'restore',{flag:'wx'});await next('restored');}finally{helper.kill();}};
 }
 const root = await realpath(await mkdtemp(join(tmpdir(), 'nioh3-tauri-ui-')));
 const output = resolve('deliverables/frontend-v2/tauri-acceptance'); await mkdir(output, {recursive:true});
