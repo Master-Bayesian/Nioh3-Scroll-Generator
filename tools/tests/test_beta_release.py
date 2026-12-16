@@ -54,6 +54,9 @@ def test_public_channel_binding(tmp_path, version, channel, fault):
         urls[f"{base}/latest"] = {"id": 30, "tag_name": "v1.2.3", "draft": False, "prerelease": False}
         urls[f"{base}/tags/v{version}"] = release
         feed = verifier.tag_url(repo, version, "tauri-update.json")
+        for asset in release["assets"]:
+            asset["browser_download_url"] = verifier.tag_url(repo, version, asset["name"])
+        urls[f"{base}?per_page=20"] = [release]
     urls[feed] = {"version": version, "channel": channel if fault != "wrong-channel" else "other"}
     result = verifier.Report()
     with patch.object(verifier, "fetch_json", side_effect=urls.__getitem__) as get:

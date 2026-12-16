@@ -22,7 +22,6 @@ import argparse
 import base64
 import hashlib
 import json
-import os
 import re
 import struct
 import urllib.error
@@ -93,21 +92,14 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
-def _auth_headers() -> dict[str, str]:
-    headers = {"User-Agent": "nioh3-release-verify", "Accept": "application/vnd.github+json"}
-    token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
-    if token:
-        headers["Authorization"] = f"Bearer {token}"
-    return headers
-
-
 def fetch(url: str) -> bytes:
-    request = urllib.request.Request(url, headers=_auth_headers())
+    # Public verification must work with the same privileges as a player.
+    request = urllib.request.Request(url, headers={"User-Agent": "nioh3-release-verify"})
     with urllib.request.urlopen(request, timeout=120) as response:
         return response.read()
 
 
-def fetch_json(url: str) -> dict:
+def fetch_json(url: str) -> dict | list:
     return json.loads(fetch(url).decode("utf-8"))
 
 
@@ -353,6 +345,13 @@ def verify_public(directory: Path, version: str, expected_sha: str, repository: 
                           stable.get("tag_name"))
             summary["stable_id"] = stable.get("id")
             summary["stable_tag"] = stable.get("tag_name")
+            releases = fetch_json(f"{endpoint}?per_page=20")
+            listed = [entry for entry in releases[:20] if entry.get("tag_name") == f"v{version}"]
+            report.record("beta_client_discovery", len(listed) == 1
+                          and listed[0].get("prerelease") is True and listed[0].get("draft") is False
+                          and any(asset.get("name") == "tauri-update.json" and
+                                  asset.get("browser_download_url") == tag_url(repository, version, "tauri-update.json")
+                                  for asset in listed[0].get("assets", [])), f"{len(listed)} listed")
         latest = fetch_json(f"{endpoint}/tags/v{version}" if beta else f"{endpoint}/latest")
         report.record("latest_reachable", True, f"id={latest.get('id')}")
     except (urllib.error.URLError, urllib.error.HTTPError, json.JSONDecodeError) as error:

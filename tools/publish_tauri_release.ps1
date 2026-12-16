@@ -135,7 +135,7 @@ $channel = if ($isBeta) { 'beta' } else { 'stable' }
 $draftFlags = @()
 if ($isBeta) { $draftFlags = @('--prerelease', '--latest=false') }
 $publishFlags = if ($isBeta) { @('--prerelease', '--latest=false') } else { @('--latest') }
-if ($ExpectedSha -notmatch '^[0-9a-f]{40}$') { Fail 'invalid -ExpectedSha (expected a full lowercase commit)' }
+if ($ExpectedSha -cnotmatch '^[0-9a-f]{40}$') { Fail 'invalid -ExpectedSha (expected a full lowercase commit)' }
 if ($RunId -notmatch '^\d+$') { Fail "invalid -RunId '$RunId'" }
 if ([string]::IsNullOrWhiteSpace($Repository)) { Fail 'invalid -Repository' }
 if (-not (Test-Path -LiteralPath $verifier -PathType Leaf)) { Fail "verifier is missing: $verifier" }
@@ -202,6 +202,17 @@ if (-not $report.passed) { Fail "artifact verification reported failures; see $r
 $checks = $report.checks.Count
 $assetTable = @{}
 foreach ($property in $report.assets.PSObject.Properties) { $assetTable[$property.Name] = $property.Value }
+if ($isBeta) {
+    $inventory = Get-Content -LiteralPath (Join-Path $assetsDir 'test-inventory.json') -Raw | ConvertFrom-Json
+    $outerName = "Nioh3Studio-$Version-win-x64.exe"
+    if ($inventory.schema -cne 'nioh3-release-test-inventory/v1' -or
+        $inventory.workflowRunId -cne $RunId -or $inventory.sourceCommit -cne $ExpectedSha -or
+        $inventory.version -cne $Version -or $inventory.profile -cnotin @('release','extended') -or
+        $inventory.outer.name -cne $outerName -or $inventory.outer.sha256 -cne $assetTable[$outerName].sha256 -or
+        $inventory.outer.bytes -ne $assetTable[$outerName].bytes -or !$inventory.reports.Count) {
+        Fail 'The packaged acceptance inventory does not identify the selected run and executable.'
+    }
+}
 Write-Host "Verified $checks checks over the six assets"
 
 Write-Host 'Refreshing origin/main and the version tag'
