@@ -6600,9 +6600,9 @@
       "· In progress",
       "· 対応中"
     ],
-    "PC 3.00.01 测试版。写入前请关闭游戏，原存档会自动备份。": [
-      "PC 3.00.01 beta. Close the game before writing. Your save is backed up automatically.",
-      "PC 3.00.01 ベータ版。書き込み前にゲームを終了してください。セーブデータは自動でバックアップされます。"
+    "PC 3.00.01 部分功能正在适配。写入前请关闭游戏，原存档会自动备份。": [
+      "Some features are still in progress for PC 3.00.01. Close the game before writing. Your save is backed up automatically.",
+      "PC 3.00.01 の一部機能は対応中です。書き込み前にゲームを終了してください。セーブデータは自動でバックアップされます。"
     ],
     "绘卷等级应为 0–200": [
       "Scroll level must be 0–200",

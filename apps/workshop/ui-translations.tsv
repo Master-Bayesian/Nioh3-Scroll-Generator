@@ -1649,7 +1649,7 @@ ID 或生成设置已变化，请重新查看；当前预览仍使用先前设�
 点“确认移除”后会先生成修改计划；核对后点“写入存档”才会真正写入。	Confirm removal to preview your changes. Review them before choosing Write save.	削除の確認で変更案を作成します。内容を確認してからセーブデータを書き込んでください。
 写入前会自动备份原存档，游戏停在标题界面即可，无需关闭。	Your save is backed up automatically. You can leave the game at the title screen.	書き込み前に自動でバックアップします。タイトル画面のままで構いません。
 · 正在适配	· In progress	· 対応中
-PC 3.00.01 测试版。写入前请关闭游戏，原存档会自动备份。	PC 3.00.01 beta. Close the game before writing. Your save is backed up automatically.	PC 3.00.01 ベータ版。書き込み前にゲームを終了してください。セーブデータは自動でバックアップされます。
+PC 3.00.01 部分功能正在适配。写入前请关闭游戏，原存档会自动备份。	Some features are still in progress for PC 3.00.01. Close the game before writing. Your save is backed up automatically.	PC 3.00.01 の一部機能は対応中です。書き込み前にゲームを終了してください。セーブデータは自動でバックアップされます。
 绘卷等级应为 0–200	Scroll level must be 0–200	絵巻のレベルは0～200で指定してください
 修改挑战次数 · 正在适配	Attempts · In progress	挑戦回数の変更 · 対応中
 游戏已关闭	Game closed	ゲームは終了しています

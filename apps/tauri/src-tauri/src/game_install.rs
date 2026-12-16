@@ -113,7 +113,7 @@ fn compatibility(version: Option<GameFileVersion>) -> Value {
                 "native_scroll_add":"unsupported",
                 "native_equipment_add":"unsupported",
             },
-            "reason":"This beta uses the verified local PC 3.00.01 resources for saved inventory. Generation and live editing are being adapted.",
+            "reason":"Studio uses the verified local PC 3.00.01 resources for saved inventory. Generation and live editing are being adapted.",
         });
     }
     let Ok(resource_directory) = nioh3_data::r4_resource_dir_for_file_version(tuple) else {

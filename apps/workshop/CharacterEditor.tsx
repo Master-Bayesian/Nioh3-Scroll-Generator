@@ -2380,7 +2380,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       <p className="character-hint">
         {mode === "live"
           ? "直接修改正在运行的游戏，需要先读档进入游戏。修改后到神社存档即可保存。"
-          : pc30001 ? "PC 3.00.01 测试版。写入前请关闭游戏，原存档会自动备份。" : "修改存档文件，写入时让游戏停在标题界面即可，无需关闭。写入前会自动备份原存档。"}
+          : pc30001 ? "PC 3.00.01 部分功能正在适配。写入前请关闭游戏，原存档会自动备份。" : "修改存档文件，写入时让游戏停在标题界面即可，无需关闭。写入前会自动备份原存档。"}
         {follow && followNote ? <span className="character-follow-note">{followNote}</span> : null}
       </p>
       {mode === "save" && <SavePicker compact refresh={false} />}

@@ -1,10 +1,10 @@
 # Product feature catalog
 
-## PC 3.00.01 beta
+## PC 3.00.01 compatibility
 
-The [0.8.17-beta.1 feature matrix](releases/v0.8.17-beta.1.md) takes precedence for this game build.
+The [0.8.17 feature matrix](releases/v0.8.17.md) takes precedence for this game build.
 The original Studio presents existing-record save editing and matching backups. Unsupported actions stay
-visible with an in-progress label. The PC 2 generation and live profiles remain isolated from this beta.
+visible with an in-progress label. The PC 2 generation and live profiles remain isolated from the PC 3.00.01 profile.
 
 ## Historical catalog
 
