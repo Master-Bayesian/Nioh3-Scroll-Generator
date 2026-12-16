@@ -6556,9 +6556,33 @@
       "The source file failed verification. The selected save is unchanged.",
       "ファイルの検証に失敗しました。保存先は変更されていません。"
     ],
-    "改签支持旧版和新版存档。请先关闭游戏，目标会自动备份。旧档保留原格式，由游戏读档时更新。其他玩家分享的绘卷保留原主人。": [
-      "Close the game first. Re-signing supports older and current saves and backs up the destination. The game upgrades older saves on load. Shared scrolls keep their owners.",
-      "ゲームを終了してください。新旧のセーブデータを再署名でき、保存先は自動でバックアップされます。旧形式はゲームで読み込むと更新されます。共有された絵巻の持ち主は変わりません。"
+    "改签支持旧版和新版存档。请先回到标题界面，目标会自动备份。旧档保留原格式，由游戏读档时更新。其他玩家分享的绘卷保留原主人。": [
+      "Return to the title screen first. Re-signing supports older and current saves and backs up the destination. The game upgrades older saves on load. Shared scrolls keep their owners.",
+      "タイトル画面に戻ってください。新旧のセーブデータを再署名でき、保存先は自動でバックアップされます。旧形式はゲームで読み込むと更新されます。共有された絵巻の持ち主は変わりません。"
+    ],
+    "请先写入或放弃当前修改计划。": [
+      "Write or discard the current plan first.",
+      "現在の変更計画を書き込むか破棄してください。"
+    ],
+    "已加入修改计划。可继续选择其他装备，最后统一写入存档。": [
+      "Added to the plan. Select more equipment, then write all changes together.",
+      "変更計画に追加しました。他の装備も選んでから一括で書き込めます。"
+    ],
+    "已加入计划": [
+      "In plan",
+      "計画に追加済み"
+    ],
+    "更新计划": [
+      "Update plan",
+      "計画を更新"
+    ],
+    "加入修改计划": [
+      "Add to plan",
+      "変更計画に追加"
+    ],
+    "件装备": [
+      "equipment items",
+      "点の装備"
     ],
     "请核对修改计划，关闭游戏后再确认写入。": [
       "Review the changes and close the game before confirming.",

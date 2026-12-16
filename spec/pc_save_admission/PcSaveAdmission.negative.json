@@ -1,6 +1,6 @@
 [
   {"name":"cross-layout-import","overrides":{"CheckDonor":false},"expected":"Invariant OnlyMatchingDonor is violated"},
   {"name":"mixed-layout","overrides":{"CheckLayout":false},"expected":"Invariant OnlyMatchingSave is violated"},
-  {"name":"game-state-skipped","overrides":{"CheckGame":false},"expected":"Invariant OnlyClosedGame is violated"},
+  {"name":"confirmation-skipped","overrides":{"CheckConfirmation":false},"expected":"Invariant ConfirmedAtTitle is violated"},
   {"name":"unverified-operation","overrides":{"CheckCapability":false},"expected":"Invariant ExistingRecordsOnly is violated"}
 ]

@@ -40,14 +40,6 @@ impl Installed {
 
     pub(super) fn check_write(&self) -> Result<(), HostError> {
         nioh3_pc30001::verify_executable(&self.executable).map_err(HostError::rejected)?;
-        if !nioh3_runtime::discover_process_ids(nioh3_runtime::GAME_IMAGE_NAME)
-            .map_err(|e| HostError::rejected(e.to_string()))?
-            .is_empty()
-        {
-            return Err(HostError::rejected(
-                "PC30001_GAME_RUNNING: close Nioh 3 before writing a save",
-            ));
-        }
         Ok(())
     }
     pub(super) fn gear_patch(

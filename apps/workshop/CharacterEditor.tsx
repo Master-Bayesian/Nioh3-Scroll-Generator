@@ -410,7 +410,9 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   const [modded, setModded] = useState(pc30001);
   const [ruleState, setRuleState] = useState<DraftRulesState>({ kind: "idle" });
   const [valueState, setValueState] = useState<{ identity: string; entries: (EffectValues | null)[] } | null>(null);
-  const [plan, setPlan] = useState<{ plan_id: string; preview: Record<string, unknown> } | null>(null);
+  type StagedGear = { patch: Record<string, unknown>; draft: Draft; modded: boolean };
+  const [plan, setPlan] = useState<{ plan_id: string; preview: Record<string, unknown>; gear: Map<number, StagedGear> } | null>(null);
+  const staged = (slot: number) => plan?.gear.get(slot);
   // A new plan is shown where the player is looking, not above a scrolled side panel (UI-026).
   const planRef = useRef<HTMLElement | null>(null);
   useEffect(() => {
@@ -626,7 +628,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   const revealRef = useRef<{ tab: Tab; key: number } | null>(null);
   const missingRef = useRef<string | null>(null);
   const dirty =
-    !!(draft && row && JSON.stringify(draft) !== JSON.stringify(draftOf(row))) ||
+    !!(draft && row && JSON.stringify(draft) !== JSON.stringify(staged(row.slot_index)?.draft ?? draftOf(row))) ||
     !!(itemRow && JSON.stringify(itemDraft) !== JSON.stringify(itemDraftOf(itemRow)));
   const latest = useRef({ selected, selectedItem, dirty, character, busy, filtered, filteredItems, itemRows });
   latest.current = { selected, selectedItem, dirty, character, busy, filtered, filteredItems, itemRows };
@@ -1328,7 +1330,27 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       const refreshed = await window.operations.execute({ method: "runtime.character_snapshot", params: {} });
       if (refreshed && "source" in refreshed && refreshed.source === "runtime") adopt({ ...refreshed, mode: "live" });
     } else {
+      if (!characterMatchesSave) throw new Error("SAVE_VIEW_STALE");
       const { remove, add, ...rest } = edit;
+      const gear = new Map(plan?.gear);
+      if (edit.equipment && draft && row) {
+        if (plan && !gear.size) throw new Error("请先写入或放弃当前修改计划。");
+        const change = edit.equipment[0];
+        if (Object.keys(change.patch).length) {
+          gear.set(change.slot_index, {patch: change.patch, draft: structuredClone(draft), modded});
+        } else {
+          gear.delete(change.slot_index);
+        }
+        rest.equipment = Array.from(gear, ([slot_index, entry]) => ({slot_index, patch: entry.patch}));
+      } else if (gear.size) {
+        throw new Error("请先写入或放弃当前修改计划。");
+      }
+      setTitleConfirmed(false);
+      if (edit.equipment && !gear.size) {
+        await saveSession!.discard();
+        setPlan(null);
+        return;
+      }
       type SaveEdit = Parameters<NonNullable<typeof saveSession>["prepareCharacterEdit"]>[0];
       const result = await saveSession!.prepareCharacterEdit({
         ...rest,
@@ -1337,8 +1359,8 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
         ...(add?.length ? { add: add as unknown as NonNullable<SaveEdit["add"]> } : {}),
       });
       if (!("plan_id" in result)) throw new Error("UNEXPECTED_CHARACTER_PLAN");
-      setPlan({ plan_id: result.plan_id, preview: result.preview as Record<string, unknown> });
-      setMessage(pc30001 ? "请核对修改计划，关闭游戏后再确认写入。" : "已生成修改计划。核对右侧内容，让游戏回到标题界面后勾选确认，再点“写入存档”。");
+      setPlan({ gear, plan_id: result.plan_id, preview: result.preview as Record<string, unknown> });
+      setMessage(gear.size ? "已加入修改计划。可继续选择其他装备，最后统一写入存档。" : "已生成修改计划。核对右侧内容，让游戏回到标题界面后勾选确认，再点“写入存档”。");
     }
   }
 
@@ -1405,7 +1427,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       }
       const result = patchOf(row, draft, keepsMarker);
       if ("error" in result) throw new Error(result.error);
-      if (!Object.keys(result.patch).length) throw new Error("没有需要修改的内容。");
+      if (!Object.keys(result.patch).length && !staged(row.slot_index)) throw new Error("没有需要修改的内容。");
       await submit({ equipment: [{ slot_index: row.slot_index, patch: result.patch }] });
     });
   }
@@ -1542,7 +1564,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   function commitPlan() {
     return run(async () => {
       if (!plan) return;
-      if (!titleConfirmed) throw new Error(pc30001 ? "请关闭游戏后再写入存档。" : "请先让游戏回到标题界面，再勾选“游戏已回到标题界面”。");
+      if (!titleConfirmed) throw new Error("请先让游戏回到标题界面，再勾选“游戏已回到标题界面”。");
       const added = (plan.preview.added ?? []) as { slot_index: number }[];
       let committed = false;
       let failure = "";
@@ -1596,7 +1618,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     for (const change of items)
       lines.push(itemText(change.item_id) + " " + CONTAINER_LABEL[change.container] + "数量：" + change.before + " → " + change.after);
     for (const change of equipment) {
-      const prefix = itemText(change.before.item_id);
+      const prefix = itemText(change.before.item_id) + (equipment.length > 1 ? " [" + (change.slot_index + 1) + "]" : "");
       const verdict = verdictOf(change.after);
       if (verdict) lines.push(prefix + (VERDICT_SUMMARY[verdict] ?? VERDICT_SUMMARY.unverified));
       if ((change.before.hell ?? false) !== (change.after.hell ?? false))
@@ -1650,13 +1672,15 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   if (!desktop) return <main className="equipment-page"><Notice text="请在桌面版中使用此功能。" /></main>;
   const selectEquipment = (entry: CharacterEquipment) => {
     setSelected(entry.slot_index);
-    setDraft(draftOf(entry));
-    setModded(pc30001);
+    const pending = staged(entry.slot_index);
+    setDraft(pending ? structuredClone(pending.draft) : draftOf(entry));
+    setModded(pending?.modded ?? pc30001);
     setNewItem(null);
   };
   /** Switch between changing what the character has and adding new equipment. */
   const openSection = (next: Section) => {
     if (next === section) return;
+    if (plan?.gear.size) { setMessage("请先写入或放弃当前修改计划。"); return; }
     setSection(next);
     setSelected(next === "add" ? NEW_SLOT : null);
     setNewItem(null);
@@ -1817,6 +1841,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
                     {itemLabel(entry.item_id)}
                     {entry.hell ? <span className="character-hell">地狱</span> : null}
                     {entry.worn ? <span className="character-worn" title="正在装备中，不能移除">装备中</span> : null}
+                    {staged(entry.slot_index) && <span className="character-dirty">已加入计划</span>}
                     {entry.slot_index === selected && dirty ? <span className="character-dirty" title="右侧有未应用的修改">未应用</span> : null}
                     {showIds ? <small> #{entry.slot_index}</small> : null}
                   </span>
@@ -1834,7 +1859,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
                     onClick={event => {
                       event.stopPropagation();
                       if (dirty && entry.slot_index !== selected) { setMessage("右侧有未应用的修改，请先应用或放弃。"); return; }
-                      const base = entry.slot_index === selected && draft ? draft : draftOf(entry);
+                      const base = entry.slot_index === selected && draft ? draft : staged(entry.slot_index)?.draft ?? draftOf(entry);
                       setSelected(entry.slot_index);
                       setModded(pc30001);
                       setNewItem(null);
@@ -2236,8 +2261,8 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       {adding ? null : <>
       <div className="character-actions">
         <button onClick={maximize} disabled={pc30001 || busy || !values.some(Boolean)}>{pc30001 ? "理论最高 · 正在适配" : "全部取理论最高"}</button>
-        <button className="primary" onClick={applyEquipment} disabled={busy}>{modded ? "写入魔改" : "写入"}</button>
-        {dirty ? <button onClick={() => setDraft(draftOf(row))} disabled={busy}>还原</button> : null}
+        <button className="primary" onClick={applyEquipment} disabled={busy}>{mode === "save" ? staged(row.slot_index) ? "更新计划" : "加入修改计划" : modded ? "写入魔改" : "写入"}</button>
+        {dirty ? <button onClick={() => setDraft(structuredClone(staged(row.slot_index)?.draft ?? draftOf(row)))} disabled={busy}>还原</button> : null}
         <button className="danger" onClick={() => { setRemoveNote(""); removeDialog.current?.showModal(); }}
           disabled={busy || (character?.mode === "live" && !!row.worn)}
           title={character?.mode === "live" && row.worn ? "这件装备正在装备中，请先在游戏里卸下" : undefined}>移除</button>
@@ -2262,7 +2287,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
             <>
               <p>确定要从存档里移除「{itemLabel(row.item_id)}」（Lv.{row.level}）吗？</p>
               {row.worn && <p>它正在装备中，移除时会一并从装备栏卸下。</p>}
-              <p>点“确认移除”后会先生成修改计划；核对后点“写入存档”才会真正写入。{pc30001 ? "请关闭游戏后再写入存档。" : "写入前会自动备份原存档，游戏停在标题界面即可，无需关闭。"}</p>
+              <p>点“确认移除”后会先生成修改计划；核对后点“写入存档”才会真正写入。{"写入前会自动备份原存档，游戏停在标题界面即可，无需关闭。"}</p>
             </>
           )}
           <div className="character-actions">
@@ -2318,20 +2343,21 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
 
   const planPanel = plan ? (
     <section className="character-plan character-save-plan" ref={planRef}>
-      <h3>修改计划</h3>
+      <h3>修改计划{plan.gear.size > 0 && <small> · {plan.gear.size} 件装备</small>}</h3>
       <div className="character-plan-details">
         <ul className="character-plan-lines">{planLines(plan.preview).map((line, index) => <li key={index}>{line}</li>)}</ul>
       </div>
       <div className="character-plan-footer">
         <label className="character-toggle character-title-confirm">
           <input data-action="confirm-character-plan" type="checkbox" checked={titleConfirmed} disabled={busy || !!save?.busy} onChange={event => setTitleConfirmed(event.target.checked)} />
-          {pc30001 ? "游戏已关闭" : "游戏已回到标题界面"}
+          {"游戏已回到标题界面"}
         </label>
         <p className="equipment-notes">游戏在读档状态下会自己保存，写入的内容会被覆盖或被拒绝。写入后进游戏重新读取这个存档即可看到。</p>
         <div className="character-plan-actions">
-          <button data-action="commit-character-plan" className="primary" onClick={commitPlan} disabled={busy || !!save?.busy || !titleConfirmed}>写入存档</button>
+          <button data-action="commit-character-plan" className="primary" onClick={commitPlan} disabled={busy || !!save?.busy || !titleConfirmed || save?.plan?.plan_id !== plan.plan_id || (plan.gear.size > 0 && dirty)}>写入存档</button>
           <button data-action="discard-character-plan" onClick={() => void run(async () => {
             await saveSession!.discard();
+            if (row && plan.gear.size) setDraft(draftOf(row));
             setPlan(null);
             setTitleConfirmed(false);
           })} disabled={busy || !!save?.busy}>放弃</button>
@@ -2380,7 +2406,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       <p className="character-hint">
         {mode === "live"
           ? "直接修改正在运行的游戏，需要先读档进入游戏。修改后到神社存档即可保存。"
-          : pc30001 ? "PC 3.00.01 部分功能正在适配。写入前请关闭游戏，原存档会自动备份。" : "修改存档文件，写入时让游戏停在标题界面即可，无需关闭。写入前会自动备份原存档。"}
+          : "修改存档文件，写入时让游戏停在标题界面即可，无需关闭。写入前会自动备份原存档。"}
         {follow && followNote ? <span className="character-follow-note">{followNote}</span> : null}
       </p>
       {mode === "save" && <SavePicker compact refresh={false} />}

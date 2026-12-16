@@ -91,7 +91,6 @@ export function publicError(message: string): string {
     [/RESIGN_ACCOUNT_INVALID/, "账号目录或来源账号无效，请检查所选的存档文件和目标目录。"],
     [/RESIGN_UNKNOWN_RECORD/, "来源存档含有暂不支持的绘卷，未改签。"],
     [/RESIGN_VALIDATION_FAILED/, "来源文件校验失败，未修改目标存档。"],
-    [/PC30001_GAME_RUNNING/, "游戏仍在运行。请完全关闭游戏后再写入，存档没有改动。"],
     [/PC30001_SAVE_REQUIRED/, "请先用 PC 3.00.01 载入这个角色并存档一次，然后重新读取。"],
     [/UNVERIFIED_FOR_PC30001|PC30001_UNVERIFIED_OPERATION|GENERATION_UNVERIFIED/, "这项功能正在适配当前游戏版本。"],
     [/PC30001_INVALID_DATA/, "游戏文件与 PC 3.00.01 不匹配，请检查游戏安装目录。"],

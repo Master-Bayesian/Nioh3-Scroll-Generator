@@ -153,7 +153,7 @@ const liveCharacter = {
 };
 const saveCharacter = {
   save_id: saveId, source_sha256: sourceSha, currencies: { amrita: 0, gold: 0 },
-  equipment_slots: 0, equipment: [], items: [], generation,
+  equipment_slots: 2, equipment: [equipment(42), equipment(43)], items: [], generation,
 };
 const candidate = (effect_id, group, best = { value: 100, roll: 2 }, star = false) =>
   ({ effect_id, star, min: best.value, max: best.value, best, group, masks: [0, 0] });
@@ -245,6 +245,13 @@ window.__seed.execute = async (command) => {
     if (mode === 'no-match') return { ...seedResponse(params), empty: 0, matches: 0, outcomes: [] };
     if (mode === 'all-empty') return { ...seedResponse(params), empty: 65536, matches: 0, outcomes: [] };
     return seedResponse(params);
+  }
+  if (method === 'save.prepare_character_edit' && window.__seed.batch) {
+    const rows = params.equipment.map(change => {
+      const before = saveCharacter.equipment.find(row => row.slot_index === change.slot_index);
+      return {slot_index:change.slot_index,before,after:{...before,...change.patch}};
+    });
+    return {save_id:saveId,source_sha256:sourceSha,kind:'edit',plan_id:String(++window.__seed.batch),expires_in_seconds:600,preview:{equipment:rows}};
   }
   if (method === 'save.discard') return { discarded: true };
   if (method === 'save.commit') throw new Error('E2E_BOUNDARY: save.commit must not be called');
@@ -644,6 +651,36 @@ try {
     const mutations = await page.evaluate(() => window.__seed.calls.filter(call => !call.inspection && /commit|prepare_character_edit|character_edit|add_equipment/.test(call.method)));
     record(locale + ': no unapproved mutation requested', mutations.length === 0, mutations, 'harness');
     if (!nativePage) await page.close();
+  }
+  if (!nativePage && runLabel !== 'before') {
+    const page = await openEditor('zh-CN');
+    await page.evaluate(() => { window.__seed.batch = 1; });
+    await page.locator('.character-toolbar .character-modes button').nth(1).click();
+    await page.locator('.character-toolbar .character-modes button.active').filter({hasText:'修改存档文件'}).waitFor();
+    const confirm = page.locator('[data-action=confirm-character-plan]');
+    const plus = page.locator('.character-detail .character-fields input').nth(2);
+    const stage = async (slot, value, previous) => {
+      await page.locator('[data-row="equipment-'+slot+'"]').click();
+      await page.locator('.character-edit-modes button').nth(1).click();
+      assert.equal(await plus.inputValue(), String(previous));
+      await plus.fill(String(value));
+      await page.locator('.character-detail .character-actions button.primary').click();
+      await page.locator('.character-save-plan').getByText(new RegExp('→ '+value+'$')).first().waitFor();
+      assert.equal(await confirm.isChecked(),false);
+    };
+    await stage(42,11,0);
+    await confirm.check();
+    await stage(43,12,0);
+    await stage(42,13,11);
+    const batch = await page.evaluate(() => window.__seed.calls.filter(call=>call.method==='save.prepare_character_edit').at(-1).params.equipment);
+    assert.deepEqual(batch.map(entry=>[entry.slot_index,entry.patch.plus]),[[42,13],[43,12]]);
+    await confirm.check();
+    assert(await page.locator('[data-action=commit-character-plan]').isEnabled());
+    await page.locator('[data-action=discard-character-plan]').click();
+    await page.locator('.character-save-plan').waitFor({state:'hidden'});
+    assert.equal(await plus.inputValue(),'0');
+    record('Same-name gear retains separate slots, replaces one staged draft and discards together',true);
+    await page.close();
   }
   if (nativePage && runLabel !== 'before') {
     await nativePage.evaluate(() => window.review.windowAction('maximize'));

@@ -352,7 +352,7 @@ function ConnectedBackups() {
               checked={confirmed}
               onChange={(e) => setConfirmed(e.target.checked)}
             />
-            {pc30001 ? "游戏已关闭" : "游戏已回到标题界面"}
+            {"游戏已回到标题界面"}
           </label>
           <button
             disabled={!confirmed || locked}
@@ -364,7 +364,7 @@ function ConnectedBackups() {
       )}
       <section className="resign-panel">
         <h3>存档改签</h3>
-        {pc30001 ? <p>改签支持旧版和新版存档。请先关闭游戏，目标会自动备份。旧档保留原格式，由游戏读档时更新。其他玩家分享的绘卷保留原主人。</p> : (
+        {pc30001 ? <p>改签支持旧版和新版存档。请先回到标题界面，目标会自动备份。旧档保留原格式，由游戏读档时更新。其他玩家分享的绘卷保留原主人。</p> : (
           <p>
             把其他账号（或朋友分享）的角色存档导入到上方选中的存档位，并改成当前账号的签名，之后就能在这个账号下读取。
             这个存档位原来的内容会先自动备份。别人分享给你的绘卷保持原主人不变。
@@ -383,7 +383,7 @@ function ConnectedBackups() {
             </dl>
             <label>
               <input type="checkbox" checked={resignConfirmed} onChange={(e) => setResignConfirmed(e.target.checked)} />
-              {pc30001 ? "游戏已关闭，确认用所选文件替换当前存档位" : "游戏已回到标题界面，确认用这个存档替换上方选中的存档位"}
+              {"游戏已回到标题界面，确认用这个存档替换上方选中的存档位"}
             </label>
             <button className="primary" disabled={!resignConfirmed || locked} onClick={() => void commitResign()}>
               确认改签

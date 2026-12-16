@@ -1149,7 +1149,7 @@ export function Editor({ cart }: { cart: Sample[] }) {
             <span>
               {writeMode === "live"
                 ? "直接改正在运行的游戏，改完在游戏里存档（例如在神社休息）即可保存。"
-                : pc30001 ? "PC 3.00.01 部分功能正在适配。写入前请关闭游戏，原存档会自动备份。" : "改存档文件，写入时让游戏停在标题界面。"}
+                : "改存档文件，写入时让游戏停在标题界面。"}
             </span>
           </div>
         )}
@@ -1720,7 +1720,7 @@ export function Editor({ cart }: { cart: Sample[] }) {
                     checked={saveStateConfirmed}
                     onChange={(e) => setSaveStateConfirmed(e.target.checked)}
                   />
-                  {pc30001 ? "游戏已关闭" : "游戏已回到标题界面"}
+                  {"游戏已回到标题界面"}
                 </label>
                 <button
                   disabled={!saveStateConfirmed || !reviewedPlan || backendBusy}

@@ -23,7 +23,7 @@ if(fixture){
  assert.equal(fixture.schema,'nioh3-test-resign/v1')
  assert.match(fixture.target,/^[0-9]{17}$/)
  assert.equal(digest(native),fixture.targetHash)
- assert(!o.running,'Re-signing requires the game to be closed')
+ // Only an isolated target is registered.
 }
 const saveRoot=join(env.LOCALAPPDATA,'KoeiTecmo','NIOH3','Savedata',fixture?.target??'42')
 await mkdir(profile,{recursive:true})
@@ -191,13 +191,7 @@ try {
   await gold.locator('button').click()
   await plan.waitFor()
   check('money review before write',await commit.isDisabled() && digest(await readFile(main))===report.source)
-  if(o.running){
-   await el('[data-action=confirm-character-plan]').check()
-   await commit.click()
-   await page.getByText(/游戏仍在运行|GAME_RUNNING|存档没有改动/).first().waitFor()
-   check('active game rejected',digest(await readFile(main))===report.source)
-   if(await discard.isVisible())await discard.click()
-  }else{
+  {
    await el('[data-action=confirm-character-plan]').check()
    await commit.click()
    await plan.waitFor({state:'hidden'})
@@ -213,7 +207,7 @@ try {
   await el('.resign-panel > button:enabled').waitFor()
   check('original re-sign action available',await button('选择要导入的存档…').isEnabled())
   await shot('zh-CN-backups')
-  if(!o.running) {
+  {
    const backups=el('.backup-page tbody input[type=checkbox]')
    await backups.first().waitFor()
    check('one automatic backup',await backups.count()===1)
@@ -233,7 +227,7 @@ try {
    check('gold restores with the original file',Number(await gold.locator('input').inputValue())===money)
    await shot('zh-CN-restored')
   }
-  if(!o.running) {
+  {
    const previous=()=>el('.backup-page tbody input[type=checkbox]')
    const checkRestore=async(name,number)=>{
      const changed=digest(await readFile(main))
@@ -273,11 +267,21 @@ try {
    const afterPlus=String(before>0?before-1:1)
    await plus.fill(afterPlus)
    await el('.character-detail .character-actions button.primary').click()
+   await plan.waitFor()
+   const second=el('tr[data-row^="equipment-"]').nth(1)
+   await second.locator('td').first().click()
+   const secondPlus=String(Number(await plus.inputValue())+1)
+   await plus.fill(secondPlus)
+   await el('.character-detail .character-actions button.primary').click()
+   await plan.locator('h3 small').filter({hasText:'2'}).waitFor()
+   check('two slots await one confirmation',await commit.isDisabled())
    await el('[data-action=confirm-character-plan]').check()
    await commit.click()
    await page.getByText(/已写入存档，并已自动备份原存档/).first().waitFor()
    await gear.locator('td').first().click()
    check('equipment reread',await plus.inputValue()===afterPlus)
+   await second.locator('td').first().click()
+   check('second equipment reread',await plus.inputValue()===secondPlus)
    await checkRestore('equipment',5)
    await nav('装备与道具').click()
    await tabs.nth(1).click()

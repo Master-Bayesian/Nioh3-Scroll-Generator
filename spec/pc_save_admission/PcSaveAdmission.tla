@@ -1,9 +1,9 @@
 ------------------------ MODULE PcSaveAdmission ------------------------
 \* The version-specific front of SaveCommit. Terminal receipts, source
 \* replacement and recovery belong to SaveCommit and ScrollDraftOwner.
-CONSTANTS CheckLayout, CheckGame, CheckCapability, CheckDonor
-VARIABLES layout, kind, binding, phase, process, exact, unchanged, donor
-vars == <<layout, kind, binding, phase, process, exact, unchanged, donor>>
+CONSTANTS CheckLayout, CheckConfirmation, CheckCapability, CheckDonor
+VARIABLES layout, kind, binding, phase, confirmation, exact, unchanged, donor
+vars == <<layout, kind, binding, phase, confirmation, exact, unchanged, donor>>
 Supported == {"edit", "restore", "delete", "resign"}
 Compatible == layout = "pc3" \/ (layout = "legacy" /\ kind \in {"restore","resign"})
 Eligible == /\ (CheckLayout => Compatible)
@@ -16,33 +16,33 @@ Init ==
     /\ binding \in {"verified", "unsupported"}
     /\ donor \in IF kind = "resign" THEN {"cancelled", "mismatch", "matched"} ELSE {"none"}
     /\ phase = "open"
-    /\ process = "unchecked"
+    /\ confirmation = "unchecked"
     /\ exact = FALSE
     /\ unchanged = FALSE
 Prepare ==
     /\ phase = "open"
     /\ phase' = IF Eligible THEN "review" ELSE "refused"
-    /\ UNCHANGED <<donor, layout, kind, binding, process, exact, unchanged>>
+    /\ UNCHANGED <<donor, layout, kind, binding, confirmation, exact, unchanged>>
 Discard ==
     /\ phase = "review"
     /\ phase' = "discarded"
-    /\ UNCHANGED <<donor, layout, kind, binding, process, exact, unchanged>>
+    /\ UNCHANGED <<donor, layout, kind, binding, confirmation, exact, unchanged>>
 Confirm ==
     /\ phase = "review"
     /\ phase' = "claimed"
-    /\ process' \in {"closed", "running", "unknown"}
+    /\ confirmation' \in {"confirmed", "missing"}
     /\ unchanged' \in BOOLEAN
     /\ exact' \in BOOLEAN
     /\ UNCHANGED <<donor, layout, kind, binding>>
 Dispatch ==
     /\ phase = "claimed"
-    /\ phase' = IF exact /\ unchanged /\ (CheckGame => process = "closed")
+    /\ phase' = IF exact /\ unchanged /\ (CheckConfirmation => confirmation = "confirmed")
                 THEN "core" ELSE "refused"
-    /\ UNCHANGED <<donor, layout, kind, binding, process, exact, unchanged>>
+    /\ UNCHANGED <<donor, layout, kind, binding, confirmation, exact, unchanged>>
 Next == Prepare \/ Discard \/ Confirm \/ Dispatch
 Spec == Init /\ [][Next]_vars
 OnlyMatchingSave == phase = "core" => Compatible /\ binding = "verified" /\ unchanged /\ exact
 OnlyMatchingDonor == (kind = "resign" /\ phase \in {"review", "claimed", "core"}) => donor = "matched"
-OnlyClosedGame == phase = "core" => process = "closed"
+ConfirmedAtTitle == phase = "core" => confirmation = "confirmed"
 ExistingRecordsOnly == phase = "core" => kind \in Supported
 =======================================================================
