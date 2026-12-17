@@ -6771,6 +6771,50 @@
     "敌人分组来自当前绘卷目录。只有游戏规则允许的敌人才可选择地狱附身。": [
       "Enemy groups follow the current scroll catalog. Crucible Wraith is available for eligible enemies.",
       "敵の分類は現在の絵巻の一覧に基づきます。地獄憑きは対象の敵にのみ指定できます。"
+    ],
+    "上次有一笔实时添加尚未完成核对。请点下方“核对未确认操作”，确认后再点击“核对添加”。": [
+      "A previous live addition has not been reconciled yet. Click \"Reconcile unconfirmed action\" below before preparing a new addition.",
+      "前回のリアルタイム追加の確認が完了していません。下の「未確認の操作を確認」を押してから「追加内容を確認」をクリックしてください。"
+    ],
+    "未取得未确认操作的核对结果。": [
+      "Could not retrieve the reconciliation result for the unconfirmed action.",
+      "未確認の操作の確認結果を取得できませんでした。"
+    ],
+    "游戏已确认接收过上次那张绘卷，但核对前背包或游戏进程已经变化。请先在游戏背包里确认那张绘卷在不在，再点“核对添加”避免重复。": [
+      "The game acknowledged the previous scroll insertion, but the inventory or game process changed before verification. Check your in-game bag before clicking \"Review addition\" to avoid duplicates.",
+      "ゲーム側で前回の絵巻追加は受理されましたが、確認前に所持品またはゲームプロセスが変化しました。重複を防ぐため、ゲーム内の所持品を確認してから「追加内容を確認」を押してください。"
+    ],
+    "已核对确认上次那张绘卷已经进入背包。现在可以点“核对添加”继续。": [
+      "Confirmed that the previous scroll entered your bag. You can now click \"Review addition\".",
+      "前回の絵巻が所持品に追加されたことを確認しました。「追加内容を確認」をクリックして続行できます。"
+    ],
+    "上次操作未写入或已取消。现在可以点“核对添加”继续。": [
+      "The previous action did not write or was cancelled. You can now click \"Review addition\".",
+      "前回の操作は書き込まれなかったかキャンセルされました。「追加内容を確認」をクリックして続行できます。"
+    ],
+    "仍无法确认上次那笔实时添加的结果，请检查游戏是否仍在角色存档中并重试。": [
+      "Still unable to confirm the previous live addition. Check that the game is loaded into your character save and try again.",
+      "前回のリアルタイム追加の結果を確認できませんでした。ゲームがキャラクターセーブを読み込んでいることを確認して再試行してください。"
+    ],
+    "张；其余操作中游戏已执行添加，但核对期间背包或游戏进程发生了变化。请先在游戏背包里查看是否已经收到对应绘卷，避免重复添加。": [
+      "scrolls; the game acknowledged the remaining insertion, but the bag or process changed before verification. Check your in-game bag before adding again.",
+      "枚；残りの追加もゲーム側で実行されましたが、確認中に所持品またはプロセスが変化しました。重複を防ぐため、再追加前にゲーム内の所持品を確認してください。"
+    ],
+    "核对未确认操作": [
+      "Reconcile unconfirmed action",
+      "未確認の操作を確認"
+    ],
+    "这张绘卷的当前状态暂不支持实时修改。": [
+      "The current state of this scroll does not support live editing.",
+      "この絵巻の現在の状態はリアルタイム編集に対応していません。"
+    ],
+    "绘卷词条数据校验未通过，未写入修改。请重新读取存档后再试；若仍出现，请导出反馈文件发给开发者。": [
+      "Scroll effect validation failed; no changes were written. Reload the save and try again, or export the support file for the developer.",
+      "絵巻の効果データの検証に失敗したため変更を書き込みませんでした。セーブを再読み込みして再試行するか、サポートファイルを書き出して開発者に送ってください。"
+    ],
+    "写入期间游戏背包发生了变化，本次核对已中止。请先点“核对上次实时添加”，并在游戏背包里查看绘卷状态。": [
+      "Your in-game inventory changed during live verification. Click \"Check previous live addition\" and inspect the scroll in your bag first.",
+      "確認中にゲーム内の所持品が変化したため検証を中止しました。先に「前回のリアルタイム追加を確認」を押し、所持品内の絵巻を確認してください。"
     ]
   },
   "game": {

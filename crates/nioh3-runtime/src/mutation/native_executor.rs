@@ -993,6 +993,27 @@ impl<T: LiveAddTransport> LiveAddExecutor for NativeLiveAddExecutor<T> {
         Err(retained_owner_error(operation_id, &released))
     }
 
+    fn settled_receipt(&mut self, operation_id: &str) -> Result<Option<Value>, RuntimeError> {
+        self.refresh_pending();
+        if let Some(pending) = &self.pending {
+            if pending != operation_id {
+                return Err(rejected("Another native operation still owns the adapter"));
+            }
+        }
+        let receipt = self.transport.status(operation_id)?;
+        if self.owner_released(&receipt) {
+            if self.pending.as_deref() == Some(operation_id) {
+                self.clear_pending();
+            }
+            return Ok(Some(if settled(&receipt) {
+                normalize(receipt)
+            } else {
+                receipt
+            }));
+        }
+        Ok(None)
+    }
+
     fn require_process_instance(
         &mut self,
         pid: u32,

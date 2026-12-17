@@ -68,7 +68,11 @@ fn reads_and_reports_use_the_same_offsets() {
             .record_type(),
         0xdd82
     );
-    assert!(inv.template_record_for_playthrough(5).is_err());
+    let synth5 = inv.template_record_for_playthrough(5).unwrap();
+    assert_eq!(synth5.record_type(), 0xd523);
+    assert_eq!(synth5.as_bytes()[0x0E], 0);
+    assert_eq!(synth5.as_bytes()[0x18] & 0x04, 0);
+    assert_eq!(synth5.as_bytes()[0x1A] & 0x02, 0);
     let b = inv.decrypted().as_bytes();
     assert_eq!(
         character::equipment_fields(character::equipment_record(b, 2499).unwrap())
@@ -275,4 +279,46 @@ fn resign_on_pc3_refuses_mismatched_layout_bad_owner_corruption_and_unknown_reco
         UserLayout::Pc30001
     )
     .is_err());
+}
+
+#[test]
+fn empty_pc3_save_refuses_synthetic_playthrough_templates() {
+    let mut empty = fixture();
+    for slot in [0usize, 399] {
+        let start = 0x176f6e + slot * 232;
+        empty[start..start + 232].fill(0);
+    }
+    patch_user_checksum(&mut empty).unwrap();
+    let save = DecryptedSave::new(empty.clone()).unwrap();
+    assert!(matches!(
+        SaveInventory::load(Path::new("42/SAVEDATA01/SAVEDATA.BIN"), save, false),
+        Err(nioh3_save::SaveReadError::TemplateUnavailable { playthrough: 3 })
+    ));
+    let save = DecryptedSave::new(empty).unwrap();
+    let inv = SaveInventory::load(Path::new("42/SAVEDATA01/SAVEDATA.BIN"), save, true).unwrap();
+    assert!(matches!(
+        inv.template_record_for_playthrough(4),
+        Err(nioh3_save::SaveReadError::TemplateUnavailable { playthrough: 4 })
+    ));
+    assert!(matches!(
+        inv.template_record_for_playthrough(5),
+        Err(nioh3_save::SaveReadError::TemplateUnavailable { playthrough: 5 })
+    ));
+
+    // A locked/favorited base scroll with nonzero +0x0E synthesizes clean NG4/NG5 templates.
+    let mut locked_base = fixture();
+    locked_base[0x176f6e + 0x0E] = 0x10;
+    locked_base[0x176f6e + 0x18] |= 0x04;
+    locked_base[0x176f6e + 0x1A] |= 0x02;
+    locked_base[0x176f6e + 399 * 232..0x176f6e + 400 * 232].fill(0);
+    patch_user_checksum(&mut locked_base).unwrap();
+    let save = DecryptedSave::new(locked_base).unwrap();
+    let inv = SaveInventory::load(Path::new("42/SAVEDATA01/SAVEDATA.BIN"), save, false).unwrap();
+    for (ng, expected_type) in [(4u8, 0xdd82u16), (5u8, 0xd523u16)] {
+        let synth = inv.template_record_for_playthrough(ng).unwrap();
+        assert_eq!(synth.record_type(), expected_type);
+        assert_eq!(synth.as_bytes()[0x0E], 0);
+        assert_eq!(synth.as_bytes()[0x18] & 0x04, 0);
+        assert_eq!(synth.as_bytes()[0x1A] & 0x02, 0);
+    }
 }

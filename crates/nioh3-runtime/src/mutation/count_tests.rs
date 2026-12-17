@@ -274,6 +274,8 @@ fn checked_count_and_stable_identity_match_the_shipped_rules() -> Result<(), Run
 
     let mut changed = record();
     changed[0x18] &= !2; // viewing a scroll clears the new-item marker
+    changed[0x18] |= 0x04; // locking/protecting a scroll in-game
+    changed[0x1A] |= 0x02; // favoriting a scroll in-game
     changed[0x33] = 6; // the live count may differ from the checkpoint
     assert_eq!(
         stable_identity(&changed),
@@ -299,31 +301,103 @@ fn canonical_json_escapes_like_python() {
 }
 
 #[test]
-fn prepare_refuses_an_unsupported_current_state() -> Result<(), RuntimeError> {
-    let sandbox = Sandbox::new("unsupported")?;
+fn prepare_accepts_live_marks_and_nonzero_state_byte_while_preserving_them(
+) -> Result<(), RuntimeError> {
+    let sandbox = Sandbox::new("marks-and-state")?;
     let save = sandbox.file("SAVEDATA.BIN", b"synthetic-save")?;
     let backup = sandbox.file("SAVEDATA.backup.BIN", b"synthetic-save")?;
-    let mut bytes = record();
-    bytes[0x0E] = 1;
-    let mut editor =
-        CountEditor::new(&sandbox.root, Box::new(FakeCountMemory::new(bytes.clone())))?;
-    let error = editor
-        .prepare(
-            &save,
-            &sha256_hex(b"synthetic-save"),
-            &hex(&bytes),
-            &backup,
-            3,
-        )
-        .err()
-        .unwrap_or(RuntimeError::RuntimeBusy);
+    let mut saved = record();
+    saved[0x0E] = 0x10;
+    let mut live = saved.clone();
+    live[0x18] |= 0x04; // locked/protected in-game after save
+    live[0x1A] |= 0x02; // favorited in-game after save
+
+    // Genuinely altered defined bytes (e.g., mismatched +0x0E or effect bytes) still refuse.
+    let mut tampered_live = live.clone();
+    tampered_live[0x0E] = 0x01;
+    let mut tampered_editor = CountEditor::new(
+        &sandbox.root.join("tampered"),
+        Box::new(FakeCountMemory::new(tampered_live)),
+    )?;
     assert_eq!(
-        error,
+        tampered_editor
+            .prepare(&save, &sha256_hex(b"synthetic-save"), &hex(&saved), &backup, 3)
+            .expect_err("changed +0x0E between save and live must be refused"),
         RuntimeError::CountSourceChanged {
-            detail: "Current scroll state is not supported for count editing".to_string(),
+            detail: "Saved defined record fields differ".to_string(),
         }
     );
+
+    // Matching nonzero +0x0E with toggled lock/favorite bits is accepted for count editing.
+    let mut editor = CountEditor::new(
+        &sandbox.root.join("count"),
+        Box::new(FakeCountMemory::new(live.clone())),
+    )?;
+    let prepared = editor.prepare(&save, &sha256_hex(b"synthetic-save"), &hex(&saved), &backup, 5)?;
+    assert_eq!(prepared.state, CountState::Prepared);
+    let (digest, plan) = first_plan(&editor)?;
+    let status = editor.execute(&plan.operation_id, &digest)?;
+    assert_eq!(status.state, CountState::Verified);
+    let landed_json: serde_json::Value = serde_json::from_str(
+        &fs::read_to_string(
+            editor
+                .directory(&plan.operation_id)?
+                .join("verified-record.json"),
+        )
+        .map_err(|error| RuntimeError::Io {
+            path: "verified-record.json".into(),
+            detail: error.to_string(),
+        })?,
+    )
+    .map_err(|error| RuntimeError::Io {
+        path: "verified-record.json".into(),
+        detail: error.to_string(),
+    })?;
+    let landed = hex_decode_test(landed_json["record_hex"].as_str().expect("record_hex"))?;
+    assert_eq!(landed[0x0E], 0x10);
+    assert_eq!(landed[0x18] & 0x04, 0x04);
+    assert_eq!(landed[0x1A] & 0x02, 0x02);
+    assert_eq!(landed[0x33], 5);
+
+    // Live whole-record editing also accepts nonzero +0x0E and live lock/favorite marks.
+    let (_rec_sandbox, mut rec_editor) =
+        prepared_record("marks-record", Faults::default(), saved, live)?;
+    let (rec_digest, rec_plan) = first_plan(&rec_editor)?;
+    let rec_status = rec_editor.execute(&rec_plan.operation_id, &rec_digest)?;
+    assert_eq!(rec_status.state, CountState::Verified);
+    let rec_json: serde_json::Value = serde_json::from_str(
+        &fs::read_to_string(
+            rec_editor
+                .directory(&rec_plan.operation_id)?
+                .join("verified-record.json"),
+        )
+        .map_err(|error| RuntimeError::Io {
+            path: "verified-record.json".into(),
+            detail: error.to_string(),
+        })?,
+    )
+    .map_err(|error| RuntimeError::Io {
+        path: "verified-record.json".into(),
+        detail: error.to_string(),
+    })?;
+    let rec_landed = hex_decode_test(rec_json["record_hex"].as_str().expect("record_hex"))?;
+    assert_eq!(rec_landed[0x0E], 0x10);
+    assert_eq!(rec_landed[0x18] & 0x04, 0x04);
+    assert_eq!(rec_landed[0x1A] & 0x02, 0x02);
+    assert_eq!(rec_landed[0x20..0x24], 0x0123_4567u32.to_le_bytes());
     Ok(())
+}
+
+fn hex_decode_test(text: &str) -> Result<Vec<u8>, RuntimeError> {
+    (0..text.len())
+        .step_by(2)
+        .map(|i| {
+            u8::from_str_radix(&text[i..i + 2], 16).map_err(|detail| RuntimeError::Io {
+                path: "hex".into(),
+                detail: detail.to_string(),
+            })
+        })
+        .collect()
 }
 
 #[test]
@@ -760,5 +834,50 @@ fn a_scroll_this_editor_rewrote_stays_editable_until_the_game_saves() -> Result<
         editor.prepare(&save, &digest, &hex(&record()), &backup, 3),
         Err(RuntimeError::CountSourceChanged { .. })
     ));
+    Ok(())
+}
+
+#[test]
+fn mark_only_live_edit_recovery_requires_the_edited_mark_bit() -> Result<(), RuntimeError> {
+    let toggle_lock = |current: &[u8]| {
+        let mut desired = current.to_vec();
+        desired[0x18] ^= 0x04;
+        Ok(desired)
+    };
+    let sandbox = Sandbox::new("mark-only-recover")?;
+    let save = sandbox.file("SAVEDATA.BIN", b"synthetic-save")?;
+    let backup = sandbox.file("SAVEDATA.backup.BIN", b"synthetic-save")?;
+    let mut editor = CountEditor::new(
+        &sandbox.root,
+        Box::new(FakeCountMemory::with_faults(
+            record(),
+            Faults {
+                quiet_writes: true,
+                readback_after_write: Some(record()),
+                ..Faults::default()
+            },
+        )),
+    )?;
+    let prepared = editor.prepare_record(
+        &save,
+        &sha256_hex(b"synthetic-save"),
+        &hex(&record()),
+        &backup,
+        &toggle_lock,
+    )?;
+    let (digest, plan) = first_plan(&editor)?;
+    assert_eq!(prepared.state, CountState::Prepared);
+    let uncertain = editor.execute(&plan.operation_id, &digest)?;
+    assert_eq!(uncertain.state, CountState::Uncertain);
+
+    // Original memory still lacks the toggled lock bit, so recover keeps it uncertain.
+    let still_uncertain = editor.recover(&plan.operation_id)?;
+    assert_eq!(still_uncertain.state, CountState::Uncertain);
+
+    // Once readback observes the toggled lock bit, recover verifies the edit.
+    let locked_live = toggle_lock(&record()).expect("toggle");
+    let mut editor = replace_memory(editor, locked_live);
+    let recovered = editor.recover(&plan.operation_id)?;
+    assert_eq!(recovered.state, CountState::Verified);
     Ok(())
 }

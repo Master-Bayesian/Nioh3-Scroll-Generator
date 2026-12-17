@@ -31,6 +31,12 @@ pub const COUNT_OFFSET: usize = 0x33;
 pub const SERIAL_OFFSET: usize = 0x28;
 /// Highest accepted remaining count.
 pub const MAX_COUNT: u8 = 7;
+/// `+0x18` bit 1 (`0x0000_0002`): the in-game `NEW` indicator dot.
+const RECORD_NEW_FLAG_BIT: u8 = 0x02;
+/// `+0x18` bit 2 (`0x0000_0004`): the in-game protection/lock flag.
+const RECORD_LOCK_FLAG_BIT: u8 = 0x04;
+/// `+0x1A` bit 1 (`0x0002_0000`): the in-game favorite flag.
+const RECORD_FAVORITE_FLAG_BIT: u8 = 0x02;
 
 /// `checked_count`.
 pub fn checked_count(value: i64) -> Result<u8, RuntimeError> {
@@ -42,12 +48,15 @@ pub fn checked_count(value: i64) -> Result<u8, RuntimeError> {
 
 /// `stable_identity`: the defined fields that must not change.
 ///
-/// The new-item marker is masked because viewing a scroll can clear it, the
-/// live count byte is dropped because it can differ from the last checkpoint,
-/// and the undefined gap `0x24..0x28` is excluded.
+/// The new-item dot, lock (`+0x18` bit `0x04`), and favorite (`+0x1A` bit
+/// `0x02`) marks are masked because players can view, lock, or favorite a
+/// scroll in-game between save checkpoints; the live count byte is dropped
+/// because it can differ from the last checkpoint; and the undefined gap
+/// `0x24..0x28` is excluded.
 pub fn stable_identity(raw: &[u8]) -> Vec<u8> {
     let mut masked = raw.to_vec();
-    masked[0x18] &= !2;
+    masked[0x18] &= !(RECORD_NEW_FLAG_BIT | RECORD_LOCK_FLAG_BIT);
+    masked[0x1A] &= !RECORD_FAVORITE_FLAG_BIT;
     masked[COUNT_OFFSET] = 0;
     let mut identity = Vec::with_capacity(0xE0);
     identity.extend_from_slice(&masked[..0x24]);
@@ -708,11 +717,6 @@ impl CountEditor {
                 detail: "Saved defined record fields differ".to_string(),
             });
         }
-        if current[0x0E] != 0 {
-            return Err(RuntimeError::CountSourceChanged {
-                detail: "Current scroll state is not supported for count editing".to_string(),
-            });
-        }
         let raw = read_bytes(save_path)?;
         if sha256_hex(&raw).to_lowercase() != source_sha256.to_lowercase() {
             return Err(RuntimeError::CountSourceChanged {
@@ -828,11 +832,6 @@ impl CountEditor {
         {
             return Err(RuntimeError::CountSourceChanged {
                 detail: "Saved defined record fields differ".to_string(),
-            });
-        }
-        if current[0x0E] != 0 {
-            return Err(RuntimeError::CountSourceChanged {
-                detail: "Current scroll state is not supported for live editing".to_string(),
             });
         }
         let desired =
@@ -1096,14 +1095,29 @@ impl CountEditor {
             return Err(RuntimeError::CountInstanceChanged);
         }
         let raw = hex_decode(&current.record_hex)?;
+        let before = hex_decode(&plan.target.record_hex)?;
         let written = match &plan.desired_record_hex {
             // The game may change the count or the new-item mark afterwards;
-            // every other defined byte must be the reviewed record.
-            Some(desired) => stable_identity(&raw) == stable_identity(&hex_decode(desired)?),
+            // every other defined byte must be the reviewed record, plus any
+            // lock/favorite mark bit that this edit intentionally toggled.
+            Some(desired) => {
+                let desired_bytes = hex_decode(desired)?;
+                let lock_changed =
+                    (desired_bytes[0x18] & RECORD_LOCK_FLAG_BIT)
+                        != (before[0x18] & RECORD_LOCK_FLAG_BIT);
+                let favorite_changed =
+                    (desired_bytes[0x1A] & RECORD_FAVORITE_FLAG_BIT)
+                        != (before[0x1A] & RECORD_FAVORITE_FLAG_BIT);
+                stable_identity(&raw) == stable_identity(&desired_bytes)
+                    && (!lock_changed
+                        || (raw[0x18] & RECORD_LOCK_FLAG_BIT)
+                            == (desired_bytes[0x18] & RECORD_LOCK_FLAG_BIT))
+                    && (!favorite_changed
+                        || (raw[0x1A] & RECORD_FAVORITE_FLAG_BIT)
+                            == (desired_bytes[0x1A] & RECORD_FAVORITE_FLAG_BIT))
+            }
             None => {
-                raw[COUNT_OFFSET] == plan.new_count
-                    && stable_identity(&raw)
-                        == stable_identity(&hex_decode(&plan.target.record_hex)?)
+                raw[COUNT_OFFSET] == plan.new_count && stable_identity(&raw) == stable_identity(&before)
             }
         };
         if !written {

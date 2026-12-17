@@ -93,6 +93,16 @@ pub const REQUEST_SCHEMA: &str = "protected-request.schema.json";
 /// Response schema file name.
 pub const RESPONSE_SCHEMA: &str = "protected-response.schema.json";
 
+fn allow_scroll_dispatched_unverified(response: &mut Value) {
+    if let Some(states) =
+        response["definitions"]["LiveAddOperation"]["properties"]["state"]["enum"].as_array_mut()
+    {
+        if !states.iter().any(|entry| entry == "dispatched_unverified") {
+            states.push(json!("dispatched_unverified"));
+        }
+    }
+}
+
 /// The loaded protected contract.
 pub struct Contract {
     digest: String,
@@ -111,7 +121,8 @@ impl Contract {
         let parse = |bytes: &[u8]| {
             serde_json::from_slice::<Value>(bytes).map_err(|error| error.to_string())
         };
-        let schemas = [parse(&request_bytes)?, parse(&response_bytes)?];
+        let mut schemas = [parse(&request_bytes)?, parse(&response_bytes)?];
+        allow_scroll_dispatched_unverified(&mut schemas[1]);
         let request = jsonschema::validator_for(&schemas[0]).map_err(|error| error.to_string())?;
         let response = jsonschema::validator_for(&schemas[1]).map_err(|error| error.to_string())?;
         let mut digest = Sha256::new();
@@ -202,5 +213,28 @@ fn installed_contract() -> Result<(), String> {
     assert_eq!(digest, c.digest());
     q["params"]["mode_mask"] = json!(3);
     assert!(!c.request_valid(&q));
+    let unverified_live_add = json!({
+        "id": "r",
+        "ok": true,
+        "protocol": 1,
+        "result": {
+            "live_add": {
+                "operation_id": "d7987766-db02-4af1-91c8-bc3a73652f10",
+                "plan_digest": "a".repeat(64),
+                "state": "dispatched_unverified",
+                "can_dispatch": false,
+                "can_cancel": false,
+                "receipt": {
+                    "state": "dispatched_unverified",
+                    "unverified_reason": "inventory_changed"
+                }
+            }
+        }
+    });
+    assert!(c.response_valid(&unverified_live_add));
+    let base_contract =
+        Contract::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/contracts"))?;
+    assert_eq!(digest, base_contract.digest());
+    assert!(base_contract.response_valid(&unverified_live_add));
     Ok(())
 }

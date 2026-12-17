@@ -1200,7 +1200,10 @@ mod imp {
                     }
                     Value::Array(items)
                 }
-                Err(_) => Value::Null,
+                Err(reason) => {
+                    eprintln!("live character items layout check failed: {reason}");
+                    Value::Null
+                }
             };
             Ok(json!({
                 "source": "runtime",

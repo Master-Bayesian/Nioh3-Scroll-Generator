@@ -378,12 +378,12 @@ impl LiveAddOperations {
         }
         let state = receipt.get("state").and_then(Value::as_str);
         if receipt.get("operation_id").and_then(Value::as_str) != Some(operation_id)
-            || !(matches!(state, Some("verified") | Some("rejected_before_dispatch"))
-                || equipment
-                    && matches!(
-                        state,
-                        Some("rejected_before_insertion") | Some("dispatched_unverified")
-                    ))
+            || !(matches!(
+                state,
+                Some("verified")
+                    | Some("rejected_before_dispatch")
+                    | Some("dispatched_unverified")
+            ) || (equipment && state == Some("rejected_before_insertion")))
         {
             return Err(rejected("Receipt identity or terminal state differs"));
         }
@@ -563,7 +563,7 @@ fn classify(
         (Some(ClaimAction::Dispatch), Some("rejected_before_insertion")) if equipment => {
             Some(OperationState::RejectedBeforeInsertion)
         }
-        (Some(ClaimAction::Dispatch), Some("dispatched_unverified")) if equipment => {
+        (Some(ClaimAction::Dispatch), Some("dispatched_unverified")) => {
             Some(OperationState::DispatchedUnverified)
         }
         (_, Some(_)) => None,
@@ -611,5 +611,13 @@ mod model_tests {
                 );
             }
         }
+        assert_eq!(
+            classify(
+                Some(ClaimAction::Dispatch),
+                Some("dispatched_unverified"),
+                false
+            ),
+            Some(OperationState::DispatchedUnverified)
+        );
     }
 }

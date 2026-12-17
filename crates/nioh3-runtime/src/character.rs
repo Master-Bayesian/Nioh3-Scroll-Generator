@@ -72,8 +72,12 @@ pub const ITEM_RECORD_BYTES: usize = 0xE8;
 const ARRAY_COUNT_BYTES: u64 = 8;
 /// Storehouse equipment between the held and the stored items (0xE8 records).
 const STOREHOUSE_EQUIPMENT_SLOTS: usize = 4000;
-/// Item flags: a u32 count at `+4`, or a record always counted as one.
-const ITEM_COUNT_FLAGS: u32 = 0x20_0000 | 0x80_0000;
+/// Item flags recognized on occupied live item records:
+/// - `0x20_0000`: stackable item carrying a u32 count at `+0x04`
+/// - `0x80_0000`: record the game always counts as one
+/// - `0x00_0080`: standard owned non-stackable `0xE8` record in `Held`
+///   (observed live on PC 3.00.01 for class-6 items such as 0x2224/0x8DB5/0xD2A9)
+const ITEM_RECORD_FLAGS: u32 = 0x20_0000 | 0x80_0000 | 0x80;
 
 /// The held and stored item arrays inside the player object. Live order:
 /// equipment, held items, storehouse equipment (4000), stored items; the save
@@ -348,9 +352,9 @@ fn read_item_array(
     for record in array.as_chunks::<ITEM_RECORD_BYTES>().0 {
         let occupied = record[0] != 0 || record[1] != 0;
         let flags = u32::from_le_bytes([record[0x18], record[0x19], record[0x1A], record[0x1B]]);
-        if occupied && flags & ITEM_COUNT_FLAGS == 0 {
+        if occupied && flags & ITEM_RECORD_FLAGS == 0 {
             return Err(format!(
-                "the {} item array holds a record without item count flags",
+                "the {} item array holds a record without recognized item flags",
                 container.label()
             ));
         }
@@ -1483,6 +1487,50 @@ mod tests {
         );
         f.put(DATA + 0x23B4E0, &0u64.to_le_bytes());
         assert!(read_character_with_layout(&f, version).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn pc30001_held_items_accept_non_stackable_owned_records_and_reject_unknown_flags(
+    ) -> Result<(), RuntimeError> {
+        let f = pc30001_memory();
+        let version = character_layout("3.0.1.0").ok_or_else(|| layout("missing version"))?;
+        let held_base = DATA + 0x927D8;
+        let write_item = |slot: usize, item_id: u16, value_u32: u32, flags: u32| {
+            let addr = held_base + (slot * ITEM_RECORD_BYTES) as u64;
+            f.put(addr, &item_id.to_le_bytes());
+            f.put(addr + 0x04, &value_u32.to_le_bytes());
+            f.put(addr + 0x18, &flags.to_le_bytes());
+        };
+        write_item(0, 0x05E7, 15, 0x20_0000);
+        write_item(2, 0x2224, 0, 0x00_0081);
+        write_item(3, 0x8DB5, 0, 0x10_0080);
+        write_item(4, 0xD2A9, 9010, 0x00_0080);
+
+        let character = read_character_with_layout(&f, version)?;
+        assert!(character.items.is_ok(), "{:?}", character.items.err());
+        let slot0 = character.item(LiveItemContainer::Held, 0).expect("slot 0");
+        assert_eq!(&slot0[..2], &0x05E7u16.to_le_bytes());
+        assert_eq!(&slot0[0x18..0x1C], &0x20_0000u32.to_le_bytes());
+        for (slot, expected_id, expected_flags) in [
+            (2usize, 0x2224u16, 0x00_0081u32),
+            (3, 0x8DB5, 0x10_0080),
+            (4, 0xD2A9, 0x00_0080),
+        ] {
+            let record = character
+                .item(LiveItemContainer::Held, slot)
+                .expect("owned slot");
+            assert_eq!(&record[..2], &expected_id.to_le_bytes());
+            assert_eq!(&record[0x18..0x1C], &expected_flags.to_le_bytes());
+        }
+
+        // Unrecognized flags still fail closed so shifted memory cannot pass.
+        write_item(5, 0x9999, 1, 0x00_0001);
+        let rejected = read_character_with_layout(&f, version)?;
+        assert!(rejected.items.is_err());
+        write_item(5, 0x9999, 1, 0);
+        let rejected_zero = read_character_with_layout(&f, version)?;
+        assert!(rejected_zero.items.is_err());
         Ok(())
     }
 }

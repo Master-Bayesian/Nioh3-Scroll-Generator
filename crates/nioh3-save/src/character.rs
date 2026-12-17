@@ -1523,6 +1523,10 @@ pub const CONTAINER_HEADER_BYTES: usize = 0xC;
 pub const ITEM_WIDE_COUNT_FLAG: u32 = 0x20_0000;
 /// A record the game always counts as one.
 pub const ITEM_SINGLE_FLAG: u32 = 0x80_0000;
+/// Standard owned-record flag on non-stackable `0xE8` records in `Held`
+/// (observed live on PC 3.00.01 for unique class-6 records where `+0x04` holds
+/// metadata rather than a stack count).
+pub const ITEM_OWNED_FLAG: u32 = 0x00_0080;
 
 /// The two item arrays that follow the owned equipment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1604,13 +1608,15 @@ pub fn item_record(
     Ok(&item_region(plain, container)?[offset..offset + ITEM_RECORD_BYTES])
 }
 
-/// The count the game shows, or `None` for a record it always counts as one.
+/// The count the game shows, or `None` for non-stackable records.
 pub fn item_quantity(record: &[u8]) -> Option<u32> {
     let flags = u32_at(record, 0x18);
     if flags & ITEM_SINGLE_FLAG != 0 {
         None
     } else if flags & ITEM_WIDE_COUNT_FLAG != 0 {
         Some(u32_at(record, 0x04))
+    } else if flags & ITEM_OWNED_FLAG != 0 {
+        None
     } else {
         Some(u32::from(u16_at(record, 0x04)))
     }
@@ -2151,6 +2157,9 @@ mod tests {
             0x20_0002,
         );
         put(&mut plain, ItemContainer::Held, 5, 0x1234, 1, 0x80_0000);
+        put(&mut plain, ItemContainer::Held, 6, 0x2224, 0, 0x00_0081);
+        put(&mut plain, ItemContainer::Held, 7, 0x8DB5, 0, 0x10_0080);
+        put(&mut plain, ItemContainer::Held, 8, 0xD2A9, 9010, 0x00_0080);
         plain
     }
 
@@ -2163,9 +2172,11 @@ mod tests {
         assert_eq!(item_quantity(held), Some(623_127));
         let stored = item_record(&plain, ItemContainer::Storage, 2).unwrap();
         assert_eq!(item_quantity(stored), Some(6734));
-        let single = item_record(&plain, ItemContainer::Held, 5).unwrap();
-        assert_eq!(item_quantity(single), None);
-        assert!(patch_item_quantity(single, 3).is_err());
+        for slot in [5, 6, 7, 8] {
+            let single = item_record(&plain, ItemContainer::Held, slot).unwrap();
+            assert_eq!(item_quantity(single), None, "slot {slot}");
+            assert!(patch_item_quantity(single, 3).is_err(), "slot {slot}");
+        }
         let mut broken = plain.clone();
         let start = ItemContainer::Storage.save_offset();
         broken[start - 4] ^= 1;

@@ -440,6 +440,94 @@ fn installed_protected_workflow() {
         .unwrap();
     let edit = json!([{"slot_index":0,"header":{"playthrough":3,"rarity":4,"seed":0,"level":200,"recommended_level":recommended,"transfer_count":2}}]);
     app.prepare_edit(&id, snap, &edit).unwrap();
+    // Regression: protected scrolls in PC 3.00.01 often carry nonzero +0x0E and
+    // untouched slots (e.g. slot 5) with game-stored prefix 0x0000; editing
+    // other slots or keeping the original effect with prefix 0 must succeed,
+    // switching effect_id with a stale prefix canonicalizes the prefix, and an
+    // explicitly tampered prefix still fails closed.
+    {
+        let mut locked_raw = unhex(inv["entries"][4]["record_hex"].as_str().unwrap()).unwrap();
+        let locked_buf: &mut [u8; RECORD_BYTES] = locked_raw.as_mut_slice().try_into().unwrap();
+        locked_buf[0x0E] = 0x10;
+        locked_buf[0x18] |= 0x04;
+        let stored_effect_id = calamity["effects"][0]["effect_id"].as_u64().unwrap() as u32;
+        let slot5 = 52 + 24 * 5;
+        locked_buf[slot5..slot5 + 2].copy_from_slice(&0u16.to_le_bytes());
+        locked_buf[slot5 + 4..slot5 + 8].copy_from_slice(&stored_effect_id.to_le_bytes());
+        locked_buf[slot5 + 8..slot5 + 12].copy_from_slice(&100u32.to_le_bytes());
+        let header = local_header(locked_buf).unwrap();
+        let full_slots = |slot0_val: u32, slot5_val: u32| {
+            let mut list: Vec<Value> = (0..7)
+                .map(|slot| {
+                    let off = 52 + 24 * slot;
+                    json!({
+                        "slot_index": slot,
+                        "prefix": crate::pc30001::word(locked_buf, off),
+                        "effect_id": crate::pc30001::long(locked_buf, off + 4),
+                        "value": crate::pc30001::long(locked_buf, off + 8),
+                        "metadata": crate::pc30001::long(locked_buf, off + 12),
+                        "tail_0": crate::pc30001::long(locked_buf, off + 16),
+                        "tail_1": crate::pc30001::long(locked_buf, off + 20),
+                    })
+                })
+                .collect();
+            list[0]["effect_id"] = json!(stored_effect_id);
+            list[0]["prefix"] = calamity["effects"][0]["prefix"].clone();
+            list[0]["value"] = json!(slot0_val);
+            list[5]["value"] = json!(slot5_val);
+            list
+        };
+        let edited_slot0 = pc30001_edit_scroll(
+            e,
+            locked_buf,
+            &json!({"header": header, "effects": full_slots(222, 100)}),
+        )
+        .unwrap();
+        assert_eq!(edited_slot0[0x0E], 0x10);
+        assert_eq!(crate::pc30001::word(&edited_slot0, slot5), 0);
+        assert_eq!(crate::pc30001::long(&edited_slot0, 56 + 4), 222);
+
+        let edited_slot5 = pc30001_edit_scroll(
+            e,
+            locked_buf,
+            &json!({"header": header, "effects": full_slots(100, 333)}),
+        )
+        .unwrap();
+        assert_eq!(crate::pc30001::word(&edited_slot5, slot5), 0);
+        assert_eq!(crate::pc30001::long(&edited_slot5, slot5 + 8), 333);
+
+        let expected_slot5_prefix =
+            crate::pc30001::word(e.r.effect(stored_effect_id as u16).unwrap(), 2);
+        let alt_effect_id = shura["effects"][0]["effect_id"].as_u64().unwrap() as u32;
+        let expected_alt_prefix =
+            crate::pc30001::word(e.r.effect(alt_effect_id as u16).unwrap(), 2);
+        if alt_effect_id != stored_effect_id {
+            let mut switched = full_slots(100, 100);
+            switched[5]["effect_id"] = json!(alt_effect_id);
+            let canonicalized = pc30001_edit_scroll(
+                e,
+                locked_buf,
+                &json!({"header": header, "effects": switched}),
+            )
+            .unwrap();
+            assert_eq!(
+                crate::pc30001::word(&canonicalized, slot5),
+                expected_alt_prefix
+            );
+        }
+
+        let mut bad_prefix = full_slots(222, 100);
+        bad_prefix[0]["prefix"] = json!(expected_slot5_prefix ^ 1);
+        assert!(
+            pc30001_edit_scroll(
+                e,
+                locked_buf,
+                &json!({"header": header, "effects": bad_prefix}),
+            )
+            .is_err(),
+            "explicitly tampered prefix must fail closed"
+        );
+    }
     let p = json!({"item_id":0x8d5b,"level":200,"rarity":5,"mode_mask":4});
     let rules = app.direct("save.equipment_rules", &p).unwrap();
     assert_eq!(rules["familiarity_cap"], 99900);

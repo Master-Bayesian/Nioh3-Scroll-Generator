@@ -495,15 +495,42 @@ pub(crate) fn pc30001_edit_scroll(
         }
     }
     let edit = &normalized;
-    let result = edit_existing_scroll(original, edit, math.min_level..=math.max_level)?;
+    let mut result = edit_existing_scroll(original, edit, math.min_level..=math.max_level)?;
     for patch in effect_patches(edit)? {
         let offset = 52 + 24 * patch.slot_index;
+        // Untouched slots keep their authentic game-stored bytes verbatim:
+        // real PC 3.00.01 saves carry prefix 0x0000 or legacy non-table
+        // prefixes on genuine locked/Grace/growth slots.
+        if result[offset..offset + 24] == original[offset..offset + 24] {
+            continue;
+        }
         let id = crate::pc30001::long(&result, offset + 4);
         if id != u32::MAX {
             let key = u16::try_from(id).map_err(|_| HostError::invalid_request())?;
             let x = equipment.r.effect(key).map_err(HostError::rejected)?;
-            if key == 0 || crate::pc30001::word(x, 2) != crate::pc30001::word(&result, offset) {
+            if key == 0 {
                 return Err(HostError::rejected("Unknown or inconsistent scroll effect"));
+            }
+            let orig_id = crate::pc30001::long(original, offset + 4);
+            let orig_prefix = crate::pc30001::word(original, offset);
+            let new_prefix = crate::pc30001::word(&result, offset);
+            let expected_prefix = crate::pc30001::word(x, 2);
+            if new_prefix != expected_prefix {
+                if id == orig_id && new_prefix == orig_prefix {
+                    // Caller kept the original effect ID and its game-stored
+                    // prefix intact while editing value or metadata.
+                } else if id != orig_id && orig_id != u32::MAX && new_prefix == orig_prefix {
+                    // Caller switched effect_id without an identity-table
+                    // prefix (e.g., a PC 3.00.01-only effect absent from v2.02
+                    // static tables): canonicalize to the installed prefix.
+                    result[offset..offset + 2].copy_from_slice(&expected_prefix.to_le_bytes());
+                } else if orig_id == u32::MAX && new_prefix == 0 {
+                    // Filling an empty slot whose prefix defaulted to 0 when
+                    // the effect is absent from static v2.02 editorIdentities.
+                    result[offset..offset + 2].copy_from_slice(&expected_prefix.to_le_bytes());
+                } else {
+                    return Err(HostError::rejected("Unknown or inconsistent scroll effect"));
+                }
             }
         }
     }

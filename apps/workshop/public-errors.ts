@@ -280,7 +280,18 @@ export function publicError(message: string): string {
       "请让游戏回到标题界面后重试写入存档。本次没有修改存档。",
     ],
     [/Stop temporary overrides before editing remaining count/, "请先停止临时修改，再核对当前次数。"],
-    [/Current scroll state is not supported for count editing/, "这张绘卷的当前状态暂不支持修改次数。"],
+    [
+      /Current scroll state is not supported for (?:count|live) editing/i,
+      "这张绘卷的当前状态暂不支持实时修改。",
+    ],
+    [
+      /Unknown or inconsistent scroll effect/i,
+      "绘卷词条数据校验未通过，未写入修改。请重新读取存档后再试；若仍出现，请导出反馈文件发给开发者。",
+    ],
+    [
+      /An existing record changed|Another container byte changed/i,
+      "写入期间游戏背包发生了变化，本次核对已中止。请先点“核对上次实时添加”，并在游戏背包里查看绘卷状态。",
+    ],
     [/FAVORITES_CAPACITY_REACHED/, "收藏夹最多保存 50 张绘卷。"],
     [/CART_CAPACITY_REACHED/, "购物车最多保存 50 张绘卷。"],
     [

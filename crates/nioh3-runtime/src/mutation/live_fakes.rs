@@ -910,6 +910,10 @@ impl LiveAddExecutor for FakeLiveAddExecutor {
             })
     }
 
+    fn settled_receipt(&mut self, operation_id: &str) -> Result<Option<Value>, RuntimeError> {
+        Ok(self.receipts.get(operation_id).cloned())
+    }
+
     fn require_process_instance(
         &mut self,
         _pid: u32,

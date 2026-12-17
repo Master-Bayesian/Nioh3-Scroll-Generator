@@ -3,6 +3,16 @@
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
+fn allow_scroll_dispatched_unverified(response: &mut Value) {
+    if let Some(states) =
+        response["definitions"]["LiveAddOperation"]["properties"]["state"]["enum"].as_array_mut()
+    {
+        if !states.iter().any(|entry| entry == "dispatched_unverified") {
+            states.push(json!("dispatched_unverified"));
+        }
+    }
+}
+
 pub(super) struct Schemas {
     pub request: jsonschema::Validator,
     pub response: jsonschema::Validator,
@@ -20,6 +30,9 @@ pub(super) fn compile_schemas(
     let parse = |bytes: &[u8]| serde_json::from_slice::<Value>(bytes).map_err(|e| e.to_string());
     let mut request = parse(request_bytes)?;
     let mut response = parse(response_bytes)?;
+    if matches!(role, "save" | "runtime") {
+        allow_scroll_dispatched_unverified(&mut response);
+    }
     if pc30001 {
         match role {
             "offline_search" => extend_search(&mut request, &mut response)?,

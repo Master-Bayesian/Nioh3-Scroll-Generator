@@ -282,9 +282,14 @@ impl SaveInventory {
         {
             return Ok(found.record.clone());
         }
-        if playthrough >= 4 && self.save.layout() == crate::UserLayout::Legacy {
+        if playthrough >= 4 {
             let mut synthetic: [u8; SCROLL_RECORD_BYTES] = *base.as_bytes();
             synthetic[0..2].copy_from_slice(&record_type.to_le_bytes());
+            if self.save.layout() == crate::UserLayout::Pc30001 {
+                synthetic[0x0E] = 0;
+                synthetic[0x18] &= !0x04;
+                synthetic[0x1A] &= !0x02;
+            }
             return ScrollRecordBytes::from_slice(&synthetic).map_err(SaveReadError::from);
         }
         Err(SaveReadError::TemplateUnavailable { playthrough })
