@@ -1,3 +1,4 @@
+import {installedTitle,pc30001} from "../tauri/pc30001-data";
 import React from "react";
 import { data, type Sample } from "./model";
 import { copyText } from "./desktop-bridge";
@@ -57,9 +58,9 @@ export function ScrollCard({
   showIds?: boolean;
 }) {
   const scrollTitle =
-    (sample.playthrough || 3) === 3
+    installedTitle(sample.record_type) || ((sample.playthrough || 3) === 3
       ? "百境百怪绘卷 · 顿悟"
-      : `${sample.playthrough} 周目战绘卷`;
+      : `${sample.playthrough} 周目战绘卷`);
   const enemyDisplay = enemyDisplayState(sample);
   return (
     <article
@@ -109,7 +110,7 @@ export function ScrollCard({
                   ? "恩宠"
                   : e.role === "成长词条"
                     ? "成长"
-                    : sample.playthrough && sample.playthrough !== 3
+                    : !pc30001 && sample.playthrough && sample.playthrough !== 3
                       ? "原始数值 " + e.raw
                       : "评分 " + e.roll + "/100"}
               </strong>
@@ -148,7 +149,7 @@ export function ScrollCard({
         <span>地形影响</span>
         <strong>
           {data.terrains.find(
-            (t) =>
+            (t) => sample.terrainId ? sample.terrainId===t.option_id :
               !t.aggregate &&
               t.effect_keys.length === sample.terrainKeys.length &&
               t.effect_keys.every((k) => sample.terrainKeys.includes(k)),

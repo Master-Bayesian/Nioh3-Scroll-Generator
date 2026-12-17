@@ -4,9 +4,10 @@ import type {CandidateTransfer} from '../../../packages/contracts/responses';
 import type {Sample} from '../../workshop/model';
 
 export const COLLECTION_LIMIT = 50;
-export const sampleKey = (sample: Pick<Sample, 'seed' | 'rarity' | 'playthrough' | 'level'>) =>
-  `${sample.playthrough ?? 3}:${sample.rarity}:${sample.level ?? 180}:${sample.seed}`;
-type Entry = {sample: Sample; transfer: CandidateTransfer};
+import type {InstalledFields} from './worker-client';
+import {sampleKey, favoriteProfile} from './sample-key';
+export {sampleKey};
+type Entry = {sample: Sample; transfer: CandidateTransfer & InstalledFields};
 
 /** Private records stay in the broker. Public snapshots contain display data only. */
 export class FavoritesStore {
@@ -23,9 +24,10 @@ export class FavoritesStore {
     for (const entry of value.entries) this.validate(entry.sample, entry.transfer);
     return value.entries;
   }
-  private validate(sample: Sample, transfer: CandidateTransfer) {
+  private validate(sample: Sample, transfer: CandidateTransfer & InstalledFields) {
     if (!sample || !transfer || String(transfer.seed) !== sample.seed || transfer.rarity !== sample.rarity ||
         transfer.playthrough !== (sample.playthrough ?? 3) || transfer.level !== (sample.level ?? 180) ||
+        favoriteProfile(sample) !== favoriteProfile(transfer) || sample.record_type !== transfer.record_type ||
         typeof transfer.candidate_id !== 'string' || !Array.isArray(sample.effects) ||
         !Array.isArray(sample.rules) || !Array.isArray(sample.enemies) ||
         JSON.stringify({sample, transfer}).length > 70_000) throw Error('FAVORITE_INVALID');
@@ -44,7 +46,7 @@ export class FavoritesStore {
     this.queue = work.catch(() => {});
     return work;
   }
-  add(sample: Sample, transfer: CandidateTransfer) {
+  add(sample: Sample, transfer: CandidateTransfer & InstalledFields) {
     this.validate(sample, transfer);
     const publicSample = structuredClone(sample);
     delete publicSample.backend;

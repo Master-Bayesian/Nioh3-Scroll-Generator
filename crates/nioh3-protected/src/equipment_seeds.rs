@@ -409,7 +409,13 @@ fn search(
 
 /// `runtime.equipment_seeds`: which seeds give one item every wanted effect.
 pub fn equipment_seeds_json(data_root: &Path, params: &Value) -> Result<Value, HostError> {
-    let generator = generator(data_root)?;
+    equipment_seeds_json_for(data_root, params, None)
+}
+pub(crate) fn equipment_seeds_json_for(
+    data_root: &Path,
+    params: &Value,
+    pc: Option<&crate::pc30001::Equipment>,
+) -> Result<Value, HostError> {
     let item_id = param_u64(params, "item_id", u64::from(u16::MAX))? as u16;
     let rarity = param_u64(params, "rarity", 5)? as u8;
     let level = param_u64(params, "level", u64::from(u16::MAX))? as u16;
@@ -419,6 +425,15 @@ pub fn equipment_seeds_json(data_root: &Path, params: &Value) -> Result<Value, H
         .unwrap_or(0)
         .min(u64::from(u16::MAX)) as u16;
     let state = requested_state(params)?;
+    let projected;
+    let local;
+    let generator = if let Some(e) = pc {
+        projected = e.projected(params, state)?;
+        local = e.generator(&projected);
+        &local
+    } else {
+        generator(data_root)?
+    };
     let limit = params
         .get("limit")
         .and_then(Value::as_u64)
@@ -453,11 +468,23 @@ pub fn equipment_seeds_json(data_root: &Path, params: &Value) -> Result<Value, H
     }
     let hell = params.get("hell").and_then(Value::as_bool) == Some(true);
     let admitted_skills = requested_admitted_skills(params)?;
+    if let Some(e) = pc {
+        if admitted_skills
+            .as_ref()
+            .is_some_and(|keys| !keys.is_subset(&e.skills))
+        {
+            return Err(HostError::rejected("Unknown PC3 accessory skill"));
+        }
+    }
     let context = EquipmentGenerationContext::for_hell(hell);
     let prepared = prepare_with_skills(
         generator,
         item_id,
-        rarity,
+        if pc.is_some() && hell {
+            rarity.min(4)
+        } else {
+            rarity
+        },
         state,
         context,
         admitted_skills.as_ref(),
@@ -465,18 +492,26 @@ pub fn equipment_seeds_json(data_root: &Path, params: &Value) -> Result<Value, H
     let header = prepared
         .build_record(&[GeneratedEntry::EMPTY; 7], 0, level, plus)
         .map_err(generation_error)?;
-    let stored_level = u16::from_le_bytes([header[6], header[7]]);
+    let stored_level = if pc.is_some() {
+        level
+    } else {
+        u16::from_le_bytes([header[6], header[7]])
+    };
     let stored_plus = u16::from_le_bytes([header[0x0A], header[0x0B]]);
     let found = search(generator, &prepared, &wanted, limit);
     let mut outcomes = Vec::new();
     for (_, seed) in &found.best {
         let entries = prepared.generate(*seed);
-        let record = prepared
+        let mut record = prepared
             .build_record(&entries, *seed, level, plus)
             .map_err(generation_error)?;
+        if let Some(e) = pc {
+            e.normalize(&mut record, level, rarity)
+                .map_err(HostError::rejected)?;
+        }
         outcomes.push(json!({
             "seed": seed,
-            "candidate_digest": candidate_digest(context, state, &record),
+            "candidate_digest": bound_digest(pc,context,state,&record,params)?,
             "effects": record_effects(generator, &record),
         }));
     }
@@ -490,7 +525,7 @@ pub fn equipment_seeds_json(data_root: &Path, params: &Value) -> Result<Value, H
         "progress": state.progress,
         "hell": hell,
         "generation_context": context.name(),
-        "hell_skills": if hell { natural_hell_skills(data_root, item_id, stored_level) } else { Vec::new() },
+        "hell_skills": if hell {pc.map_or_else(||natural_hell_skills(data_root,item_id,stored_level),|e|e.hell_skills(item_id,stored_level))} else { Vec::new() },
         "seeds": SEED_COUNT,
         "empty": found.empty,
         "matches": found.matches,
@@ -500,11 +535,26 @@ pub fn equipment_seeds_json(data_root: &Path, params: &Value) -> Result<Value, H
 
 /// Grace candidates for live preview. These cannot be used as generated save records.
 pub fn equipment_grace_seeds_json(data_root: &Path, params: &Value) -> Result<Value, HostError> {
-    let generator = generator(data_root)?;
+    equipment_grace_seeds_json_for(data_root, params, None)
+}
+pub(crate) fn equipment_grace_seeds_json_for(
+    data_root: &Path,
+    params: &Value,
+    pc: Option<&crate::pc30001::Equipment>,
+) -> Result<Value, HostError> {
     let item_id = param_u64(params, "item_id", u64::from(u16::MAX))? as u16;
     let rarity = param_u64(params, "rarity", 5)? as u8;
     let grace_id = param_u64(params, "grace_id", u64::from(u16::MAX))? as u32;
     let state = requested_state(params)?;
+    let projected;
+    let local;
+    let generator = if let Some(e) = pc {
+        projected = e.projected(params, state)?;
+        local = e.generator(&projected);
+        &local
+    } else {
+        generator(data_root)?
+    };
     let limit = params
         .get("limit")
         .and_then(Value::as_u64)
@@ -549,8 +599,25 @@ pub fn generated_record_with_skills(
     state: PlayerState,
     admitted_skills: Option<&std::collections::BTreeSet<u16>>,
 ) -> Result<[u8; GENERATED_RECORD_BYTES], HostError> {
-    let generator = generator(data_root)?;
+    generated_record_with_skills_for(data_root, requested, state, admitted_skills, None)
+}
+pub(crate) fn generated_record_with_skills_for(
+    data_root: &Path,
+    requested: &Value,
+    state: PlayerState,
+    admitted_skills: Option<&std::collections::BTreeSet<u16>>,
+    pc: Option<&crate::pc30001::Equipment>,
+) -> Result<[u8; GENERATED_RECORD_BYTES], HostError> {
     let item_id = param_u64(requested, "item_id", u64::from(u16::MAX))? as u16;
+    let projected;
+    let local;
+    let generator = if let Some(e) = pc {
+        projected = e.projected(requested, state)?;
+        local = e.generator(&projected);
+        &local
+    } else {
+        generator(data_root)?
+    };
     let rarity = param_u64(requested, "rarity", 5)? as u8;
     let level = param_u64(requested, "level", u64::from(u16::MAX))? as u16;
     let plus = requested
@@ -568,23 +635,37 @@ pub fn generated_record_with_skills(
             generation_level, ..
         } => generation_level,
     };
-    let prepared =
-        prepare_with_skills(generator, item_id, rarity, state, context, admitted_skills)?;
+    let prepared = prepare_with_skills(
+        generator,
+        item_id,
+        if pc.is_some() && hell {
+            rarity.min(4)
+        } else {
+            rarity
+        },
+        state,
+        context,
+        admitted_skills,
+    )?;
     let entries = prepared.generate(seed);
     if entries.iter().all(|entry| entry.effect_id == EMPTY_ENTRY) {
         return Err(HostError::rejected(
             "This seed gives the item no effects; choose another",
         ));
     }
-    let record = prepared
+    let mut record = prepared
         .build_record(&entries, seed, generation_level, plus)
         .map_err(generation_error)?;
+    if let Some(e) = pc {
+        e.normalize(&mut record, generation_level, rarity)
+            .map_err(HostError::rejected)?;
+    }
     if let CandidateBinding::Reviewed { digest, .. } = binding {
         let stored_level = u16::from_le_bytes([record[6], record[7]]);
         let stored_plus = u16::from_le_bytes([record[0x0A], record[0x0B]]);
         if stored_level != level
             || stored_plus != plus
-            || candidate_digest(context, state, &record) != digest
+            || bound_digest(pc, context, state, &record, requested)? != digest
             || requested.get("effects").is_some()
         {
             return Err(HostError::rejected(
@@ -593,6 +674,13 @@ pub fn generated_record_with_skills(
         }
     }
     if !hell {
+        return Ok(record);
+    }
+    if let Some(e) = pc {
+        let skill = param_u64(requested, "hell_skill", 65535)? as u16;
+        e.check_hell(item_id, level, true, skill, 0)?;
+        record[16..18].copy_from_slice(&skill.to_le_bytes());
+        record[26] |= 16;
         return Ok(record);
     }
     let skill = requested
@@ -615,6 +703,22 @@ pub fn generated_record_with_skills(
         .map_err(generation_error)
 }
 
+fn bound_digest(
+    pc: Option<&crate::pc30001::Equipment>,
+    context: EquipmentGenerationContext,
+    state: PlayerState,
+    record: &[u8; GENERATED_RECORD_BYTES],
+    p: &Value,
+) -> Result<String, HostError> {
+    let base = candidate_digest(context, state, record);
+    if pc.is_none() {
+        return Ok(base);
+    }
+    Ok(format!(
+        "{:x}",
+        Sha256::digest(format!("pc30001:{}:{base}", crate::pc30001::mask(p)?))
+    ))
+}
 fn prepare_with_skills<'g, 'a>(
     generator: &'g EquipmentGenerator<'a>,
     item_id: u16,
@@ -1750,7 +1854,10 @@ fn verified_pickup(
     })
 }
 
-fn same_affixes(left: &[u8; GENERATED_RECORD_BYTES], right: &[u8; GENERATED_RECORD_BYTES]) -> bool {
+pub(crate) fn same_affixes(
+    left: &[u8; GENERATED_RECORD_BYTES],
+    right: &[u8; GENERATED_RECORD_BYTES],
+) -> bool {
     (0..7).all(|index| same_slot(left, right, index))
 }
 

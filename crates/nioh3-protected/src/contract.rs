@@ -9,7 +9,83 @@
 use std::fs;
 use std::path::Path;
 
-use serde_json::Value;
+use serde_json::{json, Value};
+
+const QUERIES: [&str; 5] = [
+    "equipment_rules",
+    "effect_values",
+    "equipment_seeds",
+    "equipment_grace_seeds",
+    "scroll_completion_predict",
+];
+
+fn extend(value: &mut Value) {
+    match value {
+        Value::Array(list) => list.iter_mut().for_each(extend),
+        Value::Object(map) => {
+            map.values_mut().for_each(extend);
+            if let Some(Value::Object(p)) = map.get_mut("properties") {
+                if let Some(report) = p.get_mut("compatibility") {
+                    *report = nioh3_pc30001::compatibility_schema();
+                }
+                if p.contains_key("seed_accelerator_abi") && p.contains_key("context_digest") {
+                    p.insert("game_file_version".into(), json!({"const":"3.0.1.0"}));
+                }
+                if p.contains_key("effect_id")
+                    && p.contains_key("tail_0")
+                    && p.contains_key("value")
+                {
+                    if let Some(v) = p.get_mut("value") {
+                        v["minimum"] = json!(i32::MIN);
+                    }
+                }
+                for key in ["level", "generation_level", "level_before_forge"] {
+                    if let Some(field) = p.get_mut(key) {
+                        if field["maximum"] == 180 {
+                            field["maximum"] = json!(200);
+                        }
+                    }
+                }
+                if let Some(field) = p.get_mut("playthrough") {
+                    if field["maximum"].as_u64().is_some_and(|x| x < 5) {
+                        field["maximum"] = json!(5);
+                    }
+                }
+                if p.contains_key("challenge_capacity") || p.contains_key("record_stage") {
+                    p.insert("revision".into(), json!({"enum":[1,2]}));
+                }
+                if p.contains_key("record_stage") {
+                    p.insert(
+                        "record_type".into(),
+                        json!({"enum":[0x1e82,0x516d,0xe604,0xdd82,0xd523]}),
+                    );
+                    p.insert("calamity_extra".into(), json!({"type":"boolean"}));
+                    p.insert("installable".into(), json!({"type":"boolean"}));
+                    if let Some(effects) = p.get("effects").cloned() {
+                        p.insert("stage_one_effects".into(), effects);
+                    }
+                }
+                if p.contains_key("record_stage")
+                    || p.contains_key("item_id") && p.contains_key("rarity")
+                {
+                    for k in ["mode_mask", "grace_mask"] {
+                        p.insert(k.into(), json!({"enum":[1,2,4]}));
+                    }
+                }
+                if p.contains_key("record_hex")
+                    && p.contains_key("context_digest")
+                    && !p.contains_key("record_stage")
+                {
+                    p.insert(
+                        "preservation_threshold".into(),
+                        json!({"type":"integer","minimum":0,"maximum":10000}),
+                    );
+                }
+            }
+        }
+        Value::Null | Value::Number(_) | Value::Bool(_) | Value::String(_) => {}
+    }
+}
 use sha2::{Digest, Sha256};
 
 /// Request schema file name.
@@ -20,6 +96,7 @@ pub const RESPONSE_SCHEMA: &str = "protected-response.schema.json";
 /// The loaded protected contract.
 pub struct Contract {
     digest: String,
+    schemas: [Value; 2],
     request: jsonschema::Validator,
     response: jsonschema::Validator,
 }
@@ -31,22 +108,70 @@ impl Contract {
             .map_err(|error| format!("cannot read the protected request schema: {error}"))?;
         let response_bytes = fs::read(contract_dir.join(RESPONSE_SCHEMA))
             .map_err(|error| format!("cannot read the protected response schema: {error}"))?;
-        let parse = |bytes: &[u8]| -> Result<jsonschema::Validator, String> {
-            jsonschema::validator_for(
-                &serde_json::from_slice::<Value>(bytes).map_err(|error| error.to_string())?,
-            )
-            .map_err(|error| error.to_string())
+        let parse = |bytes: &[u8]| {
+            serde_json::from_slice::<Value>(bytes).map_err(|error| error.to_string())
         };
-        let request = parse(&request_bytes)?;
-        let response = parse(&response_bytes)?;
+        let schemas = [parse(&request_bytes)?, parse(&response_bytes)?];
+        let request = jsonschema::validator_for(&schemas[0]).map_err(|error| error.to_string())?;
+        let response = jsonschema::validator_for(&schemas[1]).map_err(|error| error.to_string())?;
         let mut digest = Sha256::new();
         digest.update(&request_bytes);
         digest.update(&response_bytes);
         Ok(Self {
             digest: format!("{:x}", digest.finalize()),
+            schemas,
             request,
             response,
         })
+    }
+
+    /// Compile the installed profile without changing the wire digest.
+    pub fn enable_pc30001(&mut self) -> Result<(), String> {
+        let [mut request, mut response] = self.schemas.clone();
+        extend(&mut request);
+        extend(&mut response);
+        let variants = request["oneOf"]
+            .as_array_mut()
+            .ok_or("missing request variants")?;
+        for query in QUERIES {
+            let mut variant = variants
+                .iter()
+                .find(|v| v["properties"]["method"]["const"] == format!("runtime.{query}"))
+                .ok_or("missing query schema")?
+                .clone();
+            variant["properties"]["method"]["const"] = json!(format!("save.{query}"));
+            variants.push(variant);
+        }
+        for field in ["by_roll", "by_roll_familiar"] {
+            response["definitions"]["EffectValues"]["properties"][field] =
+                json!({"type":"array","minItems":101,"maxItems":101,"items":{"type":"integer"}});
+        }
+        let facts = &mut response["definitions"]["EquipmentRules"]["properties"]["installed_rules"];
+        *facts = json!({"type":"object","additionalProperties":false,"properties":{
+            "level_cap":{"const":200},"value_level":{"type":"integer","minimum":1,"maximum":210},
+            "soul_core":{"type":["array","null"],"maxItems":2},
+            "soul_price_base":{"type":"integer"},"soul_price_level":{"type":"integer"},
+            "forge_recipes":{"type":"array","items":{"type":"object","additionalProperties":false,"properties":{"key":{"type":"integer"},"level_override":{"type":"integer"},"materials":{"type":"array","maxItems":4}}}},
+            "temper_level":{"type":["integer","null"]},"temper_coefficient":{"type":"number"}
+        }});
+        for (key, n) in [
+            ("roll_window", 2),
+            ("plus_caps", 5),
+            ("shrine_increase_caps", 5),
+            ("direct_base", 6),
+            ("penance_floors", 6),
+            ("item_range", 2),
+            ("soul_plus_prices", 121),
+            ("restricted_skill_keys", 50),
+        ] {
+            facts["properties"][key] =
+                json!({"type":"array","maxItems":n,"items":{"type":"integer","minimum":0}});
+        }
+        let req = jsonschema::validator_for(&request).map_err(|e| e.to_string())?;
+        let res = jsonschema::validator_for(&response).map_err(|e| e.to_string())?;
+        self.request = req;
+        self.response = res;
+        Ok(())
     }
 
     /// The handshake `contract_digest`.
@@ -63,4 +188,19 @@ impl Contract {
     pub fn response_valid(&self, payload: &Value) -> bool {
         self.response.is_valid(payload)
     }
+}
+
+#[test]
+fn installed_contract() -> Result<(), String> {
+    let mut c =
+        Contract::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/contracts"))?;
+    let digest = c.digest().to_owned();
+    let mut q = json!({"protocol":1,"id":"q","method":"save.equipment_rules","params":{"item_id":1,"level":200,"rarity":5,"mode_mask":4}});
+    assert!(!c.request_valid(&q));
+    c.enable_pc30001()?;
+    assert!(c.request_valid(&q));
+    assert_eq!(digest, c.digest());
+    q["params"]["mode_mask"] = json!(3);
+    assert!(!c.request_valid(&q));
+    Ok(())
 }

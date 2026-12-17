@@ -1,7 +1,8 @@
 //! PC 3.00.01 inventory and catalog capabilities for the existing save worker.
-//! Generation-only calls cannot acquire an older materializer through this variant.
+//! The protected install path regenerates the transfer through the search engine.
 use super::*;
-use nioh3_pc30001::{Catalog, Locale, Revision};
+use nioh3_pc30001::Revision;
+use nioh3_worker::{engine::Outcome, ContextSelection, Engine, Request};
 
 pub(super) enum SaveSource {
     Generation {
@@ -11,30 +12,34 @@ pub(super) enum SaveSource {
     Pc30001(Box<Installed>),
 }
 pub(super) struct Installed {
-    pub catalog: Catalog,
+    pub equipment: &'static crate::pc30001::Equipment,
     executable: PathBuf,
-    identity: Value,
+    pub engine: Engine,
 }
 
 impl Installed {
-    fn open(executable: PathBuf) -> Result<Self, HostError> {
-        let catalog = Catalog::load(&executable, Locale::Chinese).map_err(HostError::rejected)?;
-        let resources = nioh3_pc30001::source_digest();
-        let mut identity = json!({
-            "product_version":nioh3_worker::context::PRODUCT_VERSION,
-            "game_profile":"pc-3.00.01-save",
-            "resources_digest":resources,
-            "algorithm_version":"inventory-pc30001-v1",
-            "policy_version":"existing-records-v1",
-            "seed_accelerator_abi":null,"seed_accelerator_build_id":null,
+    fn open(
+        executable: PathBuf,
+        data: &Path,
+        contracts: &Path,
+        accelerator: Option<PathBuf>,
+    ) -> Result<Self, HostError> {
+        nioh3_pc30001::verify_executable(&executable).map_err(HostError::rejected)?;
+        let equipment = crate::pc30001::installed()?;
+        let mut engine = Engine::load(
+            data,
+            contracts,
+            accelerator,
+            ContextSelection::Production(GameFileVersion(3, 0, 1, 0)),
+        )
+        .map_err(|e| HostError::rejected(e.message))?;
+        engine.dispatch(Request::Handshake {
+            id: "protected".into(),
         });
-        let canonical =
-            serde_json::to_vec(&identity).map_err(|e| HostError::rejected(e.to_string()))?;
-        identity["context_digest"] = json!(nioh3_save::sha256_hex(&canonical));
         Ok(Self {
-            catalog,
             executable,
-            identity,
+            equipment,
+            engine,
         })
     }
 
@@ -47,37 +52,300 @@ impl Installed {
         original: &[u8],
         patch: &mut EquipmentPatch,
     ) -> Result<(), HostError> {
-        let current = equipment_fields(original).map_err(HostError::from_save)?;
-        if patch.hell.is_some_and(|value| value != current.hell)
-            || patch
-                .hell_skill
-                .is_some_and(|value| value != current.hell_skill)
+        self.equipment.patch(original, patch)
+    }
+    fn preview_result(&mut self, candidate: &Value) -> Result<Value, HostError> {
+        let reply = self.engine.dispatch(Request::InstalledPreview {
+            id: "verify".into(),
+            params: candidate.clone(),
+        });
+        match reply {
+            Outcome::Reply(frame) if frame["ok"] == true => Ok(frame["result"].clone()),
+            Outcome::Reply(frame) => Err(HostError::rejected(format!(
+                "PC3 preview failed: {}",
+                frame["error"]
+            ))),
+            Outcome::Stop(_) => Err(HostError::rejected("Preview stopped")),
+        }
+    }
+
+    fn preview(&mut self, candidate: &Value) -> Result<Value, HostError> {
+        Ok(self.preview_result(candidate)?["transfer"].take())
+    }
+
+    pub(super) fn auxiliary_preview(
+        &mut self,
+        seed: u32,
+        playthrough: u8,
+    ) -> Result<Value, HostError> {
+        let result = self.preview_result(&json!({
+            "seed":seed, "playthrough":playthrough, "rarity":4, "level":200, "revision":2,
+            "calamity_extra":playthrough == 5 && seed & 0x2000_0000 != 0,
+        }))?;
+        let candidate = &result["candidate"];
+        let auxiliary = &candidate["auxiliary"];
+        let value = json!({
+            "terrain": auxiliary["terrain"],
+            "enemy_groups": auxiliary["enemy_groups"],
+            "special_rules": auxiliary["special_rules"],
+            "initial_challenge_capacity": candidate["initial_challenge_capacity"],
+        });
+        Ok(json!({"auxiliary_json": python_json(&value)}))
+    }
+
+    pub(super) fn install(
+        &mut self,
+        inventory: &SaveInventory,
+        candidate: &Value,
+        recommended: u16,
+        count: u32,
+    ) -> Result<([u8; RECORD_BYTES], Value), HostError> {
+        if candidate["context_digest"].as_str() != Some(self.engine.context().digest()) {
+            return Err(HostError::rejected("Candidate context mismatch"));
+        }
+        let math = &self.equipment.r.scroll_math;
+        if !(math.min_level..=math.max_level).contains(&i32::from(recommended)) {
+            return Err(HostError::rejected("Unsupported recommended level"));
+        }
+        if candidate["revision"]
+            .as_u64()
+            .is_none_or(|n| !matches!(n, 1 | 2))
+            || candidate["level"]
+                .as_u64()
+                .is_none_or(|n| !(1..=200).contains(&n))
         {
-            return Err(HostError::rejected(
-                "UNVERIFIED_FOR_PC30001: hell equipment conversion",
-            ));
+            return Err(HostError::invalid_request());
         }
-        if !self.catalog.items.contains_key(&current.item_id) {
-            return Err(HostError::rejected("Unknown PC 3 equipment record"));
-        }
-        for effect in &mut patch.effects {
-            let Some(&(id, _)) = current.effects.get(effect.index) else {
-                return Err(HostError::invalid_request());
-            };
-            if effect.effect_id == id || effect.effect_id == u32::MAX {
-                continue;
+        if let Some(extra) = candidate.get("calamity_extra") {
+            let expected =
+                candidate["playthrough"] == 5 && param_u64(candidate, "seed")? & 0x2000_0000 != 0;
+            if extra.as_bool() != Some(expected) {
+                return Err(HostError::rejected(
+                    "PC3 candidate mismatch: calamity_extra",
+                ));
             }
-            let key = u16::try_from(effect.effect_id).map_err(|_| HostError::invalid_request())?;
-            let r = self
-                .catalog
-                .effects
-                .get(&key)
-                .filter(|r| r.id != 0 && r.category < 64)
-                .ok_or_else(|| {
-                    HostError::rejected("Unknown effect or category in this game revision")
-                })?;
-            effect.group = Some(r.group);
-            effect.category = Some(r.category as u8);
+        }
+        let replay = self.preview(candidate)?;
+        for key in [
+            "candidate_id",
+            "seed",
+            "record_type",
+            "revision",
+            "rarity",
+            "level",
+            "playthrough",
+            "record_stage",
+            "record_hex",
+            "installation_record_hex",
+            "effects",
+            "stage_one_effects",
+            "mode_mask",
+            "installable",
+        ] {
+            if replay.get(key).is_none() || candidate.get(key) != replay.get(key) {
+                return Err(HostError::rejected(format!(
+                    "PC3 candidate mismatch: {key}"
+                )));
+            }
+        }
+        let ng = param_u64(&replay, "playthrough")? as u8;
+        let template = inventory
+            .template_record_for_playthrough(ng)
+            .map_err(HostError::from_save)?;
+        if nioh3_save::inventory::account_id_from_record(&template) != inventory.account_id {
+            return Err(HostError::rejected("Template account mismatch"));
+        }
+        let record = self.materialize(
+            template.into_bytes(),
+            &replay,
+            recommended,
+            count,
+            inventory.next_generation_serial(),
+        )?;
+        let source = json!({"record_stage":"final_record","installation_record_hex":hex(&record)});
+        install_record_from(candidate, &source, recommended, count)
+    }
+
+    pub(super) fn materialize_for_live(
+        &mut self,
+        inventory: &SaveInventory,
+        candidate: &Value,
+        recommended: u16,
+        count: u32,
+    ) -> Result<Value, HostError> {
+        // The single-add broker sends zero when no level was selected. Reuse
+        // the matching template's level and apply the same bounds as an install.
+        let recommended = if recommended == 0 {
+            let ng = u8::try_from(param_u64(candidate, "playthrough")?)
+                .map_err(|_| HostError::invalid_request())?;
+            inventory
+                .template_record_for_playthrough(ng)
+                .map_err(HostError::from_save)?
+                .recommended_level()
+        } else {
+            recommended
+        };
+        let (installation, _) = self.install(inventory, candidate, recommended, count)?;
+        let mut finalized = installation;
+        if installation[48] == 4 {
+            Self::write_effects(&mut finalized, &candidate["effects"])?;
+        }
+        let mut exported = export_candidate(
+            self.engine.context().digest(),
+            param_u64(candidate, "level")?,
+            param_u64(candidate, "seed")? as u32,
+            Some(param_u64(candidate, "playthrough")? as u8),
+            installation[48],
+            STAGE_FINAL_RECORD,
+            &finalized,
+            Some(&installation),
+            &transferred_effects(candidate)?,
+        );
+        for key in [
+            "revision",
+            "record_type",
+            "mode_mask",
+            "installable",
+            "stage_one_effects",
+        ] {
+            exported[key] = candidate[key].clone();
+        }
+        Ok(exported)
+    }
+
+    pub(super) fn audit_replay(
+        &mut self,
+        entry: &ScrollInventoryEntry,
+        observed: &Value,
+    ) -> Result<Vec<Value>, String> {
+        let record = entry.record_bytes();
+        let playthrough = entry.playthrough().ok_or("Unknown scroll type")?;
+        let seed = entry.seed();
+        let params = json!({
+            "record_type":entry.record_type(), "revision":record[15], "rarity":entry.rarity(),
+            "level":entry.record().level(), "seed":seed, "playthrough":playthrough,
+            "calamity_extra": playthrough == 5 && seed & 0x2000_0000 != 0,
+        });
+        let transfer = self.preview(&params).map_err(|e| e.message)?;
+        // A normalized seed, level or revision is not evidence for the saved input.
+        for key in [
+            "record_type",
+            "revision",
+            "rarity",
+            "level",
+            "seed",
+            "playthrough",
+        ] {
+            if params[key] != transfer[key] {
+                return Err(format!("Stored {key} changed during replay"));
+            }
+        }
+        let phase = |name: &str, effects: &Value| -> Result<Value, String> {
+            let mut expected = *record;
+            Self::write_effects(&mut expected, effects).map_err(|e| e.message)?;
+            let bytes = ScrollRecordBytes::from_slice(&expected).map_err(|e| format!("{e:?}"))?;
+            Ok(audit_phase_result(
+                name,
+                observed,
+                &audit_projection(&bytes, playthrough)?,
+            ))
+        };
+        let mut phases = Vec::new();
+        if entry.rarity() == 4 {
+            phases.push(phase("stage_one", &transfer["stage_one_effects"])?);
+        }
+        phases.push(phase(
+            if entry.rarity() == 3 { "R3" } else { "final" },
+            &transfer["effects"],
+        )?);
+        Ok(phases)
+    }
+
+    fn materialize(
+        &self,
+        mut record: [u8; RECORD_BYTES],
+        replay: &Value,
+        recommended: u16,
+        count: u32,
+        serial: u32,
+    ) -> Result<[u8; RECORD_BYTES], HostError> {
+        let seed = param_u64(replay, "seed")? as u32;
+        let g = param_u64(replay, "rarity")? as u8;
+        let level = param_u64(replay, "level")? as u16;
+        let revision = param_u64(replay, "revision")? as u8;
+        let rev = Revision::read(revision).map_err(HostError::rejected)?;
+        if param_u64(replay, "record_type")? != u64::from(crate::pc30001::word(&record, 0))
+            || !(1..=200).contains(&level)
+            || !(3..=5).contains(&g)
+        {
+            return Err(HostError::invalid_request());
+        }
+        Revision::read(record[15]).map_err(HostError::rejected)?;
+        for (at, v) in [
+            (6, level),
+            (8, level),
+            (12, 0),
+            (16, recommended),
+            (18, recommended),
+        ] {
+            record[at..at + 2].copy_from_slice(&v.to_le_bytes())
+        }
+        for (at, v) in [(32, seed), (40, serial), (220, count)] {
+            record[at..at + 4].copy_from_slice(&v.to_le_bytes())
+        }
+        record[15] = revision;
+        record[27] &= !0x20;
+        record[48..52].copy_from_slice(&[
+            g,
+            g,
+            0,
+            self.equipment.r.scroll_math.attempts(rev, seed),
+        ]);
+        let effects = &replay[if g == 4 {
+            "stage_one_effects"
+        } else {
+            "effects"
+        }];
+        Self::write_effects(&mut record, effects)?;
+        Ok(record)
+    }
+
+    fn write_effects(record: &mut [u8; RECORD_BYTES], effects: &Value) -> Result<(), HostError> {
+        let effects = effects
+            .as_array()
+            .filter(|a| (1..=7).contains(&a.len()))
+            .ok_or_else(HostError::invalid_request)?;
+        for (i, s) in record[52..220]
+            .as_chunks_mut::<24>()
+            .0
+            .iter_mut()
+            .enumerate()
+        {
+            s.fill(0);
+            s[4..8].fill(255);
+            if let Some(effect) = effects.get(i) {
+                if param_u64(effect, "slot")? != i as u64 + 1 {
+                    return Err(HostError::invalid_request());
+                }
+                for (chunk, k) in s.as_chunks_mut::<4>().0.iter_mut().zip([
+                    "prefix",
+                    "effect_id",
+                    "value",
+                    "metadata",
+                    "tail_0",
+                    "tail_1",
+                ]) {
+                    let v = effect[k]
+                        .as_i64()
+                        .filter(|n| {
+                            (if k == "value" { i64::from(i32::MIN) } else { 0 }
+                                ..=i64::from(u32::MAX))
+                                .contains(n)
+                        })
+                        .ok_or_else(HostError::invalid_request)? as u32;
+                    chunk.copy_from_slice(&v.to_le_bytes());
+                }
+            }
         }
         Ok(())
     }
@@ -86,7 +354,7 @@ impl SaveSource {
     pub(super) fn generation(&self) -> Result<&EngineContext, HostError> {
         match self {
             Self::Generation { context, .. } => Ok(context),
-            Self::Pc30001(_) => Err(HostError::rejected("GENERATION_UNVERIFIED: PC 3.00.01")),
+            Self::Pc30001(data) => Ok(data.engine.context()),
         }
     }
     pub(super) fn installed(&self) -> Option<&Installed> {
@@ -98,7 +366,11 @@ impl SaveSource {
     pub(super) fn handshake(&self) -> Value {
         match self {
             Self::Generation { context, .. } => crate::app::protected_context_payload(context),
-            Self::Pc30001(data) => data.identity.clone(),
+            Self::Pc30001(data) => {
+                let mut value = crate::app::protected_context_payload(data.engine.context());
+                value["game_file_version"] = json!("3.0.1.0");
+                value
+            }
         }
     }
     pub(super) fn derived(
@@ -117,8 +389,10 @@ impl SaveSource {
                 ))
             }
             Self::Pc30001(data) => {
-                let math = &data.catalog.scrolls;
-                let revision = Revision::read(record[15]).map_err(HostError::rejected)?;
+                let math = &data.equipment.r.scroll_math;
+                let revision =
+                    Revision::read(*record.get(15).ok_or_else(HostError::invalid_request)?)
+                        .map_err(HostError::rejected)?;
                 let canonical = level.clamp(math.min_level, math.max_level);
                 Ok((
                     canonical,
@@ -133,10 +407,31 @@ impl SaveSource {
             return Ok(());
         };
         match op {
-            "register" | "discover" | "inventory" | "character" | "backups" | "backup_location"
-            | "operation" | "operations" | "discard" | "commit" | "data_directory"
-            | "live_add_source" => Ok(()),
-            "prepare_edit"
+            "register"
+            | "discover"
+            | "inventory"
+            | "character"
+            | "backups"
+            | "backup_location"
+            | "operation"
+            | "operations"
+            | "discard"
+            | "commit"
+            | "data_directory"
+            | "live_add_source"
+            | "count_edit_source"
+            | "materialize_live_many"
+            | "auxiliary_preview"
+            | "audit_scrolls" => Ok(()),
+            "equipment_rules"
+            | "effect_values"
+            | "equipment_seeds"
+            | "equipment_grace_seeds"
+            | "scroll_completion_predict"
+            | "prepare_install"
+            | "prepare_install_many"
+            | "template"
+            | "prepare_edit"
             | "prepare_character_edit"
             | "prepare_resign"
             | "prepare_restore"
@@ -163,15 +458,7 @@ impl SaveSource {
         }
     }
     pub(super) fn local_header(&self, record: &[u8; RECORD_BYTES]) -> Result<Value, HostError> {
-        let mut header = super::local_header(record)?;
-        if self.installed().is_some() {
-            let kind = u16::from_le_bytes([record[0], record[1]]);
-            let ng = nioh3_save::UserLayout::Pc30001
-                .difficulty(kind)
-                .ok_or_else(HostError::invalid_request)?;
-            header["playthrough"] = json!(ng);
-        }
-        Ok(header)
+        super::local_header(record)
     }
     pub(super) fn edit_scroll(
         &self,
@@ -181,58 +468,76 @@ impl SaveSource {
         let Some(install) = self.installed() else {
             return scroll_record_edit(original, edit);
         };
-        let math = &install.catalog.scrolls;
-        let requested = header_patch(edit)?;
-        if edit["header"] != header_json(&requested) {
-            return Err(HostError::invalid_request());
-        }
-        let raw = i32::from(requested.recommended_level);
-        if original[16..18] != requested.recommended_level.to_le_bytes()
-            && !(math.min_level..=math.max_level).contains(&raw)
-        {
-            return Err(HostError::rejected("Unsupported recommended level"));
-        }
-        edit_existing_scroll(original, edit, &requested)
+        pc30001_edit_scroll(install.equipment, original, edit)
     }
 }
 
-/// Difficulty is a generator input, not a unique key for a stored scroll.
-/// Changing the seed, kind, or rarity would need a new generation contract.
+pub(crate) fn pc30001_edit_scroll(
+    equipment: &crate::pc30001::Equipment,
+    original: &[u8; RECORD_BYTES],
+    edit: &Value,
+) -> Result<[u8; RECORD_BYTES], HostError> {
+    let math = &equipment.r.scroll_math;
+    // The installed contract accepts both signed values and raw u32 words.
+    let mut normalized = edit.clone();
+    if let Some(effects) = normalized.get_mut("effects") {
+        for effect in effects
+            .as_array_mut()
+            .ok_or_else(HostError::invalid_request)?
+        {
+            if let Some(value) = effect.get_mut("value") {
+                let raw = value
+                    .as_i64()
+                    .filter(|n| (i64::from(i32::MIN)..=i64::from(u32::MAX)).contains(n))
+                    .ok_or_else(HostError::invalid_request)?;
+                *value = json!(raw as u32);
+            }
+        }
+    }
+    let edit = &normalized;
+    let result = edit_existing_scroll(original, edit, math.min_level..=math.max_level)?;
+    for patch in effect_patches(edit)? {
+        let offset = 52 + 24 * patch.slot_index;
+        let id = crate::pc30001::long(&result, offset + 4);
+        if id != u32::MAX {
+            let key = u16::try_from(id).map_err(|_| HostError::invalid_request())?;
+            let x = equipment.r.effect(key).map_err(HostError::rejected)?;
+            if key == 0 || crate::pc30001::word(x, 2) != crate::pc30001::word(&result, offset) {
+                return Err(HostError::rejected("Unknown or inconsistent scroll effect"));
+            }
+        }
+    }
+    Ok(result)
+}
+
 fn edit_existing_scroll(
     original: &[u8; RECORD_BYTES],
     edit: &Value,
-    requested: &HeaderPatch,
+    recommended: std::ops::RangeInclusive<i32>,
 ) -> Result<[u8; RECORD_BYTES], HostError> {
     Revision::read(original[15]).map_err(HostError::rejected)?;
-    let kind = u16::from_le_bytes([original[0], original[1]]);
-    let ng = nioh3_save::UserLayout::Pc30001
-        .difficulty(kind)
-        .ok_or_else(HostError::invalid_request)?;
-    if requested.playthrough != ng
-        || requested.seed.to_le_bytes() != original[32..36]
-        || requested.rarity != original[48]
+    let requested = header_patch(edit)?;
+    if edit["header"] != header_json(&requested)
+        || !(1..=5).contains(&requested.playthrough)
+        || !(3..=5).contains(&requested.rarity)
         || (requested.level > 200 && requested.level.to_le_bytes() != original[6..8])
+        || (requested.playthrough != 5 && requested.seed & 0x3000_0000 != 0)
     {
-        return Err(HostError::rejected(
-            "UNVERIFIED_FOR_PC30001: scroll generation fields",
-        ));
+        return Err(HostError::invalid_request());
     }
-    let mut normalized = edit.clone();
-    normalized["header"]["playthrough"] = json!(nioh3_save::playthrough_of(kind));
-    let mut result = scroll_record_edit(original, &normalized)?;
-    // Keep independent mirrored fields exactly as read, unless their own
-    // primary changed. In particular, never normalize a higher-kind ID.
+    if original[16..18] != requested.recommended_level.to_le_bytes()
+        && !recommended.contains(&i32::from(requested.recommended_level))
+    {
+        return Err(HostError::rejected("Unsupported recommended level"));
+    }
+    let mut result = scroll_record_edit(original, edit)?;
+    // Each mirror is independent until its own primary is changed.
     for (primary, mirror, size) in [(6, 8, 2), (16, 18, 2), (48, 49, 1)] {
         if original[primary..primary + size] == result[primary..primary + size] {
             result[mirror..mirror + size].copy_from_slice(&original[mirror..mirror + size]);
         }
     }
-    if result[..2] != original[..2]
-        || result[15] != original[15]
-        || result[32..36] != original[32..36]
-    {
-        return Err(HostError::rejected("Scroll identity changed"));
-    }
+    result[15] = original[15];
     Ok(result)
 }
 
@@ -242,7 +547,22 @@ impl SaveApplication {
         data_root: &Path,
         executable: PathBuf,
     ) -> Result<Self, HostError> {
-        let installed = Installed::open(executable)?;
+        Self::from_pc30001_with_contract(
+            state_root,
+            data_root,
+            executable,
+            &data_root.join("../packages/contracts"),
+            None,
+        )
+    }
+    pub fn from_pc30001_with_contract(
+        state_root: PathBuf,
+        data_root: &Path,
+        executable: PathBuf,
+        contracts: &Path,
+        accelerator: Option<PathBuf>,
+    ) -> Result<Self, HostError> {
+        let installed = Installed::open(executable, data_root, contracts, accelerator)?;
         Ok(Self::with_source(
             state_root,
             data_root,
@@ -263,14 +583,15 @@ mod tests {
         bytes[15] = revision;
         bytes[16] = 170;
         bytes[18] = 166;
-        bytes[32..36].copy_from_slice(&0x3000_002au32.to_le_bytes());
+        let seed: u32 = if kind == 0xd523 { 0x3000_002a } else { 42 };
+        bytes[32..36].copy_from_slice(&seed.to_le_bytes());
         bytes[48] = 4;
         bytes[49] = 3;
         let header = HeaderPatch {
-            playthrough: 4,
+            playthrough: if kind == 0xd523 { 5 } else { 4 },
             level: 180,
             recommended_level: 170,
-            seed: 0x3000_002a,
+            seed,
             rarity: 4,
             transfer_count: 0,
         };
@@ -278,7 +599,7 @@ mod tests {
     }
 
     #[test]
-    fn fourth_difficulty_preserves_both_kinds_revision_flags_and_unrelated_mirrors() {
+    fn edit_preserves_both_kinds_revision_flags_and_unrelated_mirrors() {
         for kind in [0xdd82, 0xd523] {
             for revision in [1, 2] {
                 let (bytes, mut header) = fixture(kind, revision);
@@ -287,7 +608,7 @@ mod tests {
                 let mut expected = bytes;
                 expected[0xdc] = 3;
                 assert_eq!(
-                    edit_existing_scroll(&bytes, &edit, &header).ok(),
+                    edit_existing_scroll(&bytes, &edit, 0..=200).ok(),
                     Some(expected)
                 );
                 header.level = 200;
@@ -295,7 +616,7 @@ mod tests {
                 expected[6] = 200;
                 expected[8] = 200;
                 assert_eq!(
-                    edit_existing_scroll(&bytes, &edit, &header).ok(),
+                    edit_existing_scroll(&bytes, &edit, 0..=200).ok(),
                     Some(expected)
                 );
             }
@@ -303,21 +624,54 @@ mod tests {
     }
 
     #[test]
+    fn change_kind_rarity_seed_and_level_in_both_directions() -> Result<(), HostError> {
+        for (from, to, ng, seed) in [
+            (0xdd82, 0xd523_u16, 5, 0x3000_002b),
+            (0xd523, 0xdd82, 4, 43),
+        ] {
+            let (bytes, mut header) = fixture(from, 1);
+            header.playthrough = ng;
+            header.rarity = 5;
+            header.level = 200;
+            header.seed = seed;
+            let edit = json!({"header":header_json(&header)});
+            let result = edit_existing_scroll(&bytes, &edit, 0..=200)?;
+            assert_eq!(result[..2], to.to_le_bytes());
+            assert_eq!(result[15], 1);
+            assert_eq!(result[48..50], [5, 5]);
+            assert_eq!(result[6..10], [200, 0, 200, 0]);
+            assert_eq!(result[32..36], seed.to_le_bytes());
+        }
+        Ok(())
+    }
+
+    #[test]
     fn unsupported_transitions_cannot_reach_the_header_codec() {
-        for field in ["playthrough", "rarity", "seed", "level", "revision"] {
+        for field in [
+            "playthrough",
+            "rarity",
+            "seed",
+            "level",
+            "revision",
+            "recommended",
+        ] {
             let (mut bytes, mut header) = fixture(0xd523, 2);
             match field {
-                "playthrough" => header.playthrough = 5,
-                "rarity" => header.rarity = 5,
-                "seed" => header.seed = 42,
+                "playthrough" => header.playthrough = 6,
+                "rarity" => header.rarity = 2,
+                "seed" => header.playthrough = 4,
+                "recommended" => header.recommended_level = 201,
                 "level" => header.level = 201,
                 _ => bytes[15] = 3,
             }
             let edit = json!({"header":header_json(&header)});
             assert!(
-                edit_existing_scroll(&bytes, &edit, &header).is_err(),
+                edit_existing_scroll(&bytes, &edit, 0..=200).is_err(),
                 "{field}"
             );
         }
     }
 }
+
+#[cfg(test)]
+mod installed_tests;

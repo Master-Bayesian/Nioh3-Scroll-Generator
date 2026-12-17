@@ -1,3 +1,4 @@
+import {installedPool} from "./installed-catalog";
 import { pc30001, scrollTitle } from "../tauri/pc30001-data";
 import { sameSnapshot } from "../desktop/src/save-session";
 import { Notice } from "./Notice";
@@ -43,21 +44,30 @@ const rawData = rawCatalog as {
   patterns: number[][];
   sets: number[][];
 };
+const installedValues = new Map<string,number[]>();
+async function readValues(id:number,rarity:number,level:number) {
+  const key=[id,rarity,level].join(":");
+  if(installedValues.has(key) || id===EMPTY_EFFECT || !Number.isInteger(id) ||
+    ![3,4,5].includes(rarity) || !Number.isInteger(level) || level<1 || level>200)return;
+  const result=await window.operations.execute({method:"save.effect_values",params:{effect_id:id,rarity,level}});
+  if(result && "values" in result && result.effect_id===id && result.level===level && result.rarity===rarity)
+    installedValues.set(key,result.values.map(v=>v.value).sort((a,b)=>a-b));
+}
 function nativeValues(
   id: string,
   rarity: number,
   level: number,
 ): number[] | undefined {
-  if (pc30001) return;
   const pattern = rawData.effects[id];
   if (
-    pattern === undefined ||
+    (!pc30001 && pattern === undefined) ||
     !Number.isInteger(level) ||
     level < 0 ||
-    level > 180 ||
+    level > (pc30001 ? 200 : 180) ||
     ![3, 4, 5].includes(rarity)
   )
     return;
+  if(pc30001)return installedValues.get([id,rarity,level].join(":"));
   return rawData.sets[rawData.patterns[pattern][level * 3 + rarity - 3]];
 }
 /** The natural "min–max" of one effect at this rarity and level, or "". */
@@ -76,7 +86,6 @@ function nativeRange(id: string, rarity: number, level: number): string {
 type EffectScope = "context" | "scroll" | "all";
 const EFFECT_SCOPE_KEY = "nioh3-scroll-effect-scope";
 function storedEffectScope(): EffectScope {
-  if (pc30001) return "all";
   try {
     const stored = localStorage.getItem(EFFECT_SCOPE_KEY);
     return stored === "scroll" || stored === "all" ? stored : "context";
@@ -86,7 +95,7 @@ function storedEffectScope(): EffectScope {
 }
 const effectNames = new Map(data.editorEffects.map((e) => [e.id, e.name]));
 /** Growth effects (R3 slot 5) are not part of the search contexts. */
-const growthIds = [
+const growthIds = pc30001 ? ["1"] : [
   ...new Set(
     data.samples.flatMap((s) =>
       s.effects.filter((e) => e.role === "成长词条").map((e) => e.id),
@@ -94,12 +103,12 @@ const growthIds = [
   ),
 ];
 type Contexts = Record<string, { effects: { id: string }[]; graces: { id: string }[] }>;
-function scopeCandidates(scope: EffectScope, ng: string, rarity: string): PickerCandidate[] {
+function scopeCandidates(scope: EffectScope, ng: string, rarity: string, pool?:Contexts[string]): PickerCandidate[] {
   if (scope === "all") return data.editorEffects.map((e) => ({ id: Number(e.id) }));
   const contexts = data.contexts as Contexts;
   const chosen =
     scope === "context"
-      ? [contexts[`${ng}-${rarity}`]].filter(Boolean)
+      ? [pool ?? contexts[`${ng}-${rarity}`]].filter(Boolean)
       : Object.values(contexts);
   const ids = new Set<string>();
   for (const context of chosen)
@@ -138,7 +147,7 @@ function temporaryFromSample(s: Sample): Temporary {
     enemies: [...s.enemySlotKeys],
     originalEnemies: [...s.enemySlotKeys],
     capacity: s.capacity,
-    terrain:
+    terrain:s.terrainId ||
       data.terrains.find(
         (t) =>
           !t.aggregate &&
@@ -368,8 +377,8 @@ export function Editor({ cart }: { cart: Sample[] }) {
     const seed = Number(draft.seed),
       ng = Number(draft.ng);
     if (
-      !desktop || pc30001 ||
-      (draft.seed === current.seed && ng === (current.playthrough || 3)) ||
+      !desktop ||
+      (draft.seed === current.seed && ng === (current.playthrough || 3) && (!pc30001 || Number(draft.rarity)===current.rarity)) ||
       !Number.isInteger(seed) ||
       seed < 0 ||
       seed > 0xffffffff ||
@@ -380,7 +389,7 @@ export function Editor({ cart }: { cart: Sample[] }) {
       return;
     let live = true;
     const timer = setTimeout(() => {
-      enrichEntry({ ...current, seed: String(seed), playthrough: ng })
+      enrichEntry({ ...current, seed: String(seed), playthrough: ng, rarity:pc30001 ? Number(draft.rarity) : current.rarity })
         .then((sample) => live && setPreviewSample(sample))
         .catch(() => live && setPreviewFailed(true));
     }, 400);
@@ -388,15 +397,15 @@ export function Editor({ cart }: { cart: Sample[] }) {
       live = false;
       clearTimeout(timer);
     };
-  }, [draft.seed, draft.ng, current]);
+  }, [draft.seed, draft.ng, draft.rarity, current]);
   const seedChanged =
-    draft.seed !== current.seed || Number(draft.ng) !== (current.playthrough || 3);
+    draft.seed !== current.seed || Number(draft.ng) !== (current.playthrough || 3) || (pc30001 && Number(draft.rarity)!==current.rarity);
   // Never show the old seed's content under a new seed.
   const shown =
     desktop && seedChanged
       ? (previewSample ?? { ...current, enemies: [], rules: [], terrainKeys: [] })
       : current;
-  const contentPending = pc30001 ? "正在适配" : previewFailed
+  const contentPending = previewFailed
     ? "无法读取这个绘卷 ID 的副本内容。"
     : seedChanged && !previewSample
       ? "正在读取新绘卷 ID 的副本内容…"
@@ -427,7 +436,7 @@ export function Editor({ cart }: { cart: Sample[] }) {
     setTemporaryRaw(temporaryFromSample(s));
     setPending(null);
     setReview(false);
-    if (desktop && !pc30001) {
+    if (desktop) {
       const read = ++activeRead.current;
       void enrichEntry(s)
         .then((enriched) => {
@@ -456,7 +465,8 @@ export function Editor({ cart }: { cart: Sample[] }) {
         Number(draft.rarity) > 5
       )
         throw Error("请选择有效周目与稀有度");
-      if (Number(draft.level) < 0 || Number(draft.level) > (pc30001 ? 200 : 180))
+      const keepStoredLevel = pc30001 && Number(draft.level) === current.saveEntry?.header.level;
+      if (!keepStoredLevel && (Number(draft.level) < 0 || Number(draft.level) > (pc30001 ? 200 : 180)))
         throw Error(pc30001 ? "绘卷等级应为 0–200" : "绘卷等级应为 0–180");
       if (!(draft.recommended in data.levels))
         throw Error("请填写有效的敌人等级");
@@ -482,7 +492,7 @@ export function Editor({ cart }: { cart: Sample[] }) {
           if (
             !slot[k].trim() ||
             !Number.isInteger(v) ||
-            v < 0 ||
+            v < (pc30001 && k==="raw" ? -0x80000000 : 0) ||
             v > 0xffffffff
           )
             throw Error("词条字段应为 0–4294967295 的整数");
@@ -519,7 +529,7 @@ export function Editor({ cart }: { cart: Sample[] }) {
           effects: draft.slots.map((slot, i) => ({
             slot_index: i,
             effect_id: Number(slot.id),
-            value: Number(slot.raw),
+            value: pc30001 ? Number(slot.raw) >>> 0 : Number(slot.raw),
             prefix: Number(slot.prefix),
             metadata: Number(slot.metadata),
             tail_0: Number(slot.tail0),
@@ -594,6 +604,7 @@ export function Editor({ cart }: { cart: Sample[] }) {
         ...current,
         seed: String(seed),
         playthrough: ng,
+        rarity:pc30001 ? Number(draft.rarity) : current.rarity,
       });
       setTemporary(temporaryFromSample(sample));
       setMessage("已预览当前种子的副本内容。");
@@ -617,6 +628,17 @@ export function Editor({ cart }: { cart: Sample[] }) {
       setMessage(errorText(e));
     }
   }
+  const [,refreshValues]=useState(0);
+  const ids=draft.slots.map(slot=>slot.id).join(",");
+  useEffect(()=>{
+    if(!pc30001 || !current.saveEntry)return;
+    let active=true;
+    void Promise.allSettled([...new Set(ids.split(","))].map(id=>readValues(Number(id),Number(draft.rarity),Number(draft.level))))
+      .then(()=>{if(active)refreshValues(v=>v+1);});
+    return ()=>{active=false;};
+  },[ids,draft.rarity,draft.level,current.saveEntry]);
+  const ng=Number(draft.ng);
+  const pool=pc30001 ? installedPool(ng,Number(draft.rarity),!!(Number(draft.seed)&0x20000000),current.revision) : undefined;
   const slotNative = (slot: Slot) =>
     slot.id === String(EMPTY_EFFECT)
       ? undefined
@@ -624,8 +646,8 @@ export function Editor({ cart }: { cart: Sample[] }) {
   const slotRange = (slot: Slot) =>
     slot.id === String(EMPTY_EFFECT) ? "" : nativeRange(slot.id, Number(draft.rarity), Number(draft.level));
   const candidates = React.useMemo(
-    () => scopeCandidates(effectScope, draft.ng, draft.rarity),
-    [effectScope, draft.ng, draft.rarity],
+    () => scopeCandidates(effectScope, draft.ng, draft.rarity, pool),
+    [effectScope, draft.ng, draft.rarity, pool],
   );
   const inScope = React.useMemo(
     () => new Set(candidates.map((c) => String(c.id))),
@@ -961,8 +983,8 @@ export function Editor({ cart }: { cart: Sample[] }) {
         <SavePicker />
         <p>
           {saveState?.inventory && !saveState.inventory.entries.length
-            ? pc30001 ? "当前存档没有绘卷。" : "当前存档没有绘卷，可以先从购物车添加。"
-            : pc30001 ? "读取存档后可编辑已有绘卷。" : "读取后可编辑词条和修改副本内容。"}
+            ? "当前存档没有绘卷，可以先从购物车添加。"
+            : "读取后可编辑词条和修改副本内容。"}
         </p>
       </section>
     );
@@ -1097,8 +1119,8 @@ export function Editor({ cart }: { cart: Sample[] }) {
           )}
         </div>
         {desktop && (
-          <button onClick={() => void locateSelected()} disabled={backendBusy || pc30001}>
-            定位游戏里选中的绘卷{pc30001 && " · 正在适配"}
+          <button onClick={() => void locateSelected()} disabled={backendBusy}>
+            定位游戏里选中的绘卷
           </button>
         )}
         {deleteLockedPrompt > 0 && (
@@ -1130,7 +1152,7 @@ export function Editor({ cart }: { cart: Sample[] }) {
             重做
           </button>
           <button
-            disabled={pc30001 || !cart.length} title={pc30001 ? "正在适配" : undefined}
+            disabled={!cart.length}
             onClick={() => cartDialog.current?.showModal()}
           >
             选择购物车中绘卷种子
@@ -1139,8 +1161,8 @@ export function Editor({ cart }: { cart: Sample[] }) {
         {desktop && (
           <div className="editor-write-mode">
             <div className="character-modes" role="group" aria-label="修改方式">
-              <button className={writeMode === "live" ? "active" : ""} disabled={pc30001} onClick={() => setWriteMode("live")}>
-                游戏内实时修改{pc30001 && " · 正在适配"}
+              <button className={writeMode === "live" ? "active" : ""} onClick={() => setWriteMode("live")}>
+                游戏内实时修改
               </button>
               <button className={writeMode === "save" ? "active" : ""} onClick={() => setWriteMode("save")}>
                 修改存档文件
@@ -1154,9 +1176,7 @@ export function Editor({ cart }: { cart: Sample[] }) {
           </div>
         )}
         <p className="editor-info">
-          {pc30001
-            ? "可以修改等级、转手次数、保护和词条。种子、周目和稀有度正在适配。"
-            : "基础信息和主副词条会保存下来；副本内容只是临时改游戏，不会存进存档。传给其他玩家后，词条会按种子重新生成。"}
+          基础信息和主副词条会保存下来；副本内容只是临时改游戏，不会存进存档。传给其他玩家后，词条会按种子重新生成。
         </p>
         {pending && (
           <div className="editor-prompt">
@@ -1176,8 +1196,6 @@ export function Editor({ cart }: { cart: Sample[] }) {
                 <label key={k}>
                   {n}
                   <input
-                    disabled={pc30001 && (k === "ng" || k === "seed" || k === "rarity")}
-                    title={pc30001 && (k === "ng" || k === "seed" || k === "rarity") ? "正在适配" : undefined}
                     aria-label={"编辑" + n}
                     value={draft[k]}
                     onChange={(e) => {
@@ -1234,8 +1252,6 @@ export function Editor({ cart }: { cart: Sample[] }) {
                     <input
                       type="radio"
                       name="effect-scope"
-                      disabled={pc30001 && value !== "all"}
-                      title={pc30001 && value !== "all" ? "正在适配" : undefined}
                       checked={effectScope === value}
                       onChange={() => setEffectScope(value)}
                     />
@@ -1318,7 +1334,7 @@ export function Editor({ cart }: { cart: Sample[] }) {
                             )}
                           </>
                         ) : (
-                          <small>{pc30001 ? "正在适配" : "无可核对的范围"}</small>
+                          <small>无可核对的范围</small>
                         )}
                       </td>
                     </tr>
@@ -1361,15 +1377,14 @@ export function Editor({ cart }: { cart: Sample[] }) {
             </details>
           </div>
         </details>
-        {desktop && current.saveEntry && (pc30001 ? <button disabled>修改挑战次数 · 正在适配</button> : <CountEditor sample={current} />)}
-        {desktop && pc30001 && <button disabled>洗词条与添画预测 · 正在适配</button>}
-        {desktop && !pc30001 && <ScrollCompletion
+        {desktop && current.saveEntry && <CountEditor sample={current} />}
+        {desktop && <ScrollCompletion
           recordHex={current.saveEntry?.record_hex}
           identity={JSON.stringify([saveState?.inventory?.snapshot_id,current.saveEntry?.slot_index])}
           disabled={changed || backendBusy || !!saveState?.busy}
         />}
         <details className="module blue editor-section" name="editor-section">
-          <summary aria-disabled={pc30001} onClick={event=>{if(pc30001)event.preventDefault()}}>副本内容 · 临时，不进存档{pc30001 && " · 正在适配"}</summary>
+          <summary>副本内容 · 临时，不进存档</summary>
           <div className="editor-section-body">
             <p className="temporary-warning">
               只修改游戏内存，不保存进绘卷。停止修改后重新打开绘卷，或退出游戏即可恢复。
@@ -1438,7 +1453,7 @@ export function Editor({ cart }: { cart: Sample[] }) {
                     Math.min(4, roles[String(key)]) === 4
                       ? roles[String(key)]
                       : 0;
-                  const allowed = data.enemies
+                  const allowed = (pool ?? data).enemies
                     .map((e) => ({
                       ...e,
                       key: e.keys.find(
@@ -1501,7 +1516,7 @@ export function Editor({ cart }: { cart: Sample[] }) {
                     setTemporary({ ...temporary, terrain: e.target.value })
                   }
                 >
-                  {data.terrains
+                  {(pool ?? data).terrains
                     .filter((t) => !t.aggregate)
                     .map((t) => (
                       <option key={t.option_id} value={t.option_id}>
@@ -1543,7 +1558,7 @@ export function Editor({ cart }: { cart: Sample[] }) {
                       }
                     >
                       <option value={0}>无</option>
-                      {data.rules.map((r) => (
+                      {(pool ?? data).rules.map((r) => (
                         <optgroup key={r.id} label={r.name}>
                           {r.variants.map((v) => (
                             <option key={v.key} value={v.key}>
@@ -1680,7 +1695,7 @@ export function Editor({ cart }: { cart: Sample[] }) {
               <strong>
                 {shown.enemies.length
                   ? data.terrains.find(
-                      (t) =>
+                      (t) => shown.terrainId ? t.option_id===shown.terrainId :
                         !t.aggregate &&
                         t.effect_keys.length === shown.terrainKeys.length &&
                         t.effect_keys.every((k) => shown.terrainKeys.includes(k)),

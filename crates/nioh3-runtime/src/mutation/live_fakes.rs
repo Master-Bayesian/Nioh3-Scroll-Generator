@@ -192,7 +192,11 @@ impl InventoryFixture {
             record[0x1C..0x20].copy_from_slice(&acquisition_order.to_le_bytes());
             memory.write(container + (*slot * RECORD_SIZE) as u64, &record);
         }
-        Self::seed_index(&mut memory, data + layout.serial_index_offset, records);
+        let mut index = records.to_vec();
+        if display_version == crate::pc30001::DISPLAY {
+            index.extend([(0, 0, 0), (399, u64::MAX, 0)]);
+        }
+        Self::seed_index(&mut memory, data + layout.serial_index_offset, &index);
         Self {
             layout,
             display_version,
@@ -318,6 +322,9 @@ impl InventoryFixture {
                     },
                 )?);
             records.push((slot, serial, 0u32));
+        }
+        if self.display_version == crate::pc30001::DISPLAY {
+            records.extend([(0, 0, 0), (399, u64::MAX, 0)]);
         }
         Self::seed_index(
             &mut self.memory,

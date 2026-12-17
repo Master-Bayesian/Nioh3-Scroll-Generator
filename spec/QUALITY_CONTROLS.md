@@ -1,5 +1,7 @@
 # Quality controls
 
+Follow the [engineering discipline](../docs/engineering/ENGINEERING_DISCIPLINE.md) when changing a guard or acceptance check.
+
 Use named states and exhaustive transitions for ownership, validation, retry, fallback and terminal outcomes. Keep the guard and its invariant visible in the implementation and the affected feature contract.
 
 - npm run lint uses typed promise rules and exhaustive finite union switches; a default arm cannot hide an omitted finite state. A deliberately partial strict test double has one documented local exception and still rejects all unexpected commands.

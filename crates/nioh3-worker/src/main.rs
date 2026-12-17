@@ -30,7 +30,7 @@ use nioh3_worker::GameFileVersion;
 const USAGE: &str = "\
 usage: nioh3-readonly-worker (--dev-preview-only | --packaged-worker) \
 --data-root <DIR> --contract-dir <DIR> --game-file-version <A.B.C.D> \
-[--accelerator <DLL>]
+[--accelerator <DLL>] [--pc30001-executable <Nioh3.exe>]
 
 Serves the offline search surface of the Nioh 3 search worker (handshake,
 search.catalog, recommended_level.resolve, cache.register, candidate.preview,
@@ -51,6 +51,7 @@ or resume reuse.";
 struct Options {
     data_root: PathBuf,
     contract_dir: PathBuf,
+    pc30001_executable: Option<PathBuf>,
     accelerator: Option<PathBuf>,
     selection: ContextSelection,
 }
@@ -73,6 +74,7 @@ fn parse_options(args: &[String]) -> Result<Option<Options>, String> {
     let mut packaged_worker = false;
     let mut data_root = None;
     let mut contract_dir = None;
+    let mut pc30001_executable = None;
     let mut accelerator = None;
     let mut game_file_version: Option<String> = None;
     let mut legacy_test_context = false;
@@ -96,6 +98,13 @@ fn parse_options(args: &[String]) -> Result<Option<Options>, String> {
                 index += 1;
                 contract_dir = Some(PathBuf::from(
                     args.get(index).ok_or("--contract-dir needs a value")?,
+                ));
+            }
+            "--pc30001-executable" => {
+                index += 1;
+                pc30001_executable = Some(PathBuf::from(
+                    args.get(index)
+                        .ok_or("--pc30001-executable needs a value")?,
                 ));
             }
             "--accelerator" => {
@@ -171,6 +180,7 @@ fn parse_options(args: &[String]) -> Result<Option<Options>, String> {
             .map(PathBuf::from)
     });
     Ok(Some(Options {
+        pc30001_executable,
         data_root,
         contract_dir,
         accelerator,
@@ -198,6 +208,10 @@ fn parse_game_file_version(raw: &str) -> Result<GameFileVersion, String> {
 }
 
 fn run(options: &Options) -> ExitCode {
+    // Process-local launch option, applied before starting worker threads.
+    if let Some(path) = &options.pc30001_executable {
+        env::set_var("NIOH3_PC30001_EXECUTABLE", path);
+    }
     let mut engine = match Engine::load(
         &options.data_root,
         &options.contract_dir,

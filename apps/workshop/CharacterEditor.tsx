@@ -1,3 +1,4 @@
+import {DropMode, type DropMask} from "./DropMode";
 import { pc30001 } from "../tauri/pc30001-data";
 import React, { useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import type {
@@ -75,6 +76,7 @@ const usesCapacity = (role: DraftRole | undefined) => role === "innate" || isDra
 
 /** One item to add to a save (`save.prepare_character_edit` `add`). */
 interface NewEquipmentRequest {
+  mode_mask?: DropMask;
   item_id: number;
   level: number;
   plus: number;
@@ -180,6 +182,10 @@ const FINDING_LABEL: Record<string, string> = {
   unverified_route: "这件装备的获得或加工方式需要进一步验证",
   skill_state_required: "需要角色的技能状态才能确认这些词条",
   multiple_skill_slots: "技能限定词条位置超过一个",
+  invalid_hell_skill: "地狱武技不适用于这件装备。",
+  invalid_level: "装备等级超出允许范围。",
+  invalid_plus: "装备的 + 值超出允许范围。",
+  invalid_familiarity: "爱用度超出允许范围。",
   unverified_acquisition: "游戏能重现这组词条，原件的取得条件还未证实。",
   reward_requires_dlc: "词条与原生掉落一致。这条途径需要对应 DLC，存档中没有当时的授权记录。",
   effect_count: "词条数量与该稀有度不符",
@@ -289,8 +295,8 @@ function markerOf(row: CharacterEquipment, draft: Draft, index: number, keepsMar
 function patchOf(row: CharacterEquipment, draft: Draft, keepsMarker: (index: number) => boolean = () => false) {
   const patch: Record<string, unknown> = {};
   const fields: [keyof Draft & keyof CharacterEquipment, number, number][] = [
-    ["level", 1, 65535],
-    ["level_before_forge", 1, 65535],
+    ["level", 1, pc30001 ? 200 : 65535],
+    ["level_before_forge", 1, pc30001 ? 200 : 65535],
     ["plus", 0, 65535],
     ["rarity", 0, 255],
   ];
@@ -369,7 +375,7 @@ function legalValues(
   if (!pending) {
     pending = window.operations
       .execute({
-        method: "runtime.effect_values",
+        method: pc30001 ? "save.effect_values" : "runtime.effect_values",
         params: {
           effect_id: effectId,
           rarity,
@@ -396,6 +402,7 @@ function legalValues(
 }
 
 export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
+  const [dropMask,setDropMask]=useState<DropMask>(1);
   const [mode, setMode] = useState<Mode>(pc30001 ? "save" : "live");
   const [character, setCharacter] = useState<Character | null>(null);
   const [taskRunning, setBusy] = useState(false);
@@ -407,7 +414,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   const [school, setSchool] = useState("");
   const [selected, setSelected] = useState<number | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
-  const [modded, setModded] = useState(pc30001);
+  const [modded, setModded] = useState(false);
   const [ruleState, setRuleState] = useState<DraftRulesState>({ kind: "idle" });
   const [valueState, setValueState] = useState<{ identity: string; entries: (EffectValues | null)[] } | null>(null);
   type StagedGear = { patch: Record<string, unknown>; draft: Draft; modded: boolean };
@@ -692,7 +699,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
         revealRef.current = { tab: "equipment", key: entry.slot_index };
         setSelected(entry.slot_index);
         setDraft(draftOf(entry));
-        setModded(pc30001);
+        setModded(false);
       } catch (error) {
         setFollow(false);
         setFollowNote("");
@@ -726,7 +733,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   }, [filtered, filteredItems, selected, selectedItem]);
 
   const rarity = draft ? parseAmount(draft.rarity, 255) : null;
-  const level = draft ? parseAmount(draft.level, 65535) : null;
+  const level = draft ? parseAmount(draft.level, pc30001 ? 200 : 65535) : null;
   const draftHell = draft?.hell ?? false;
   const familiarityCapForRarity = rarity !== null ? ([30000, 55000, 75000, 90000, 99900, 99900][rarity] ?? 99900) : 99900;
   const draftFamiliarity = draft ? parseFamiliarity(draft.familiarity) : null;
@@ -739,12 +746,12 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     return original?.familiarity_applied === true && currentId === original.effect_id;
   };
   const ruleIdentity = row && rarity !== null && level !== null
-    ? JSON.stringify([row.slot_index, row.item_id, rarity, level, draftHell, fullFamiliarity])
+    ? JSON.stringify([row.slot_index, row.item_id, rarity, level, draftHell, fullFamiliarity, dropMask, mode])
     : null;
   const rules = ruleState.kind === "ready" && ruleState.identity === ruleIdentity ? ruleState.rules : null;
 
   useEffect(() => {
-    if (pc30001 || !row || rarity === null || level === null || ruleIdentity === null) {
+    if (!row || rarity === null || level === null || ruleIdentity === null) {
       setRuleState({ kind: "idle" });
       return;
     }
@@ -752,9 +759,10 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     setRuleState({ kind: "checking", identity: ruleIdentity });
     window.operations
       .execute({
-        method: "runtime.equipment_rules",
+        method: pc30001 && mode==="save" ? "save.equipment_rules" : "runtime.equipment_rules",
         params: {
           item_id: row.item_id,
+          ...(pc30001 ? {mode_mask:dropMask} : {}),
           rarity,
           level,
           hell: draftHell,
@@ -797,7 +805,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   const valueIdentity = JSON.stringify([row?.item_id, rarity, level, effectKey]);
   const values = valueState?.identity === valueIdentity ? valueState.entries : NO_EFFECT_VALUES;
   useEffect(() => {
-    if (pc30001 || !draft || rarity === null || level === null || rarity > 5) return;
+    if (!draft || rarity === null || level === null || rarity > 5) return;
     let live = true;
     Promise.all(draft.effects.map((effect, index) => {
       const id = parseEffectId(effect.id);
@@ -836,13 +844,14 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     mode,
     section,
     legal: seedMode,
+    ...(pc30001 ? {mode_mask:dropMask} : {}),
     save_id: save?.selected?.save_id ?? null,
     source_sha256: character && "source_sha256" in character ? character.source_sha256 : null,
     snapshot_id: save?.inventory?.snapshot_id ?? null,
     snapshot_sha256: save?.inventory?.source_sha256 ?? null,
     item_id: newItem?.item_id ?? null,
     rarity: draft ? parseAmount(draft.rarity, 5) : null,
-    level: draft ? parseAmount(draft.level, 180) : null,
+    level: draft ? parseAmount(draft.level, pc30001 ? 200 : 180) : null,
     plus: draftPlus,
     difficulty: seedDifficulty?.difficulty ?? null,
     progress: seedDifficulty?.progress ?? null,
@@ -1399,7 +1408,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
         if (draftNeedsRoll) throw new Error("词条数值尚未确认，请从合法范围选择数值。");
       }
       if (row.slot_index === NEW_SLOT) {
-        const level = parseAmount(draft.level, 65535);
+        const level = parseAmount(draft.level, pc30001 ? 200 : 65535);
         const plus = parseAmount(draft.plus, 65535);
         const rarity = parseAmount(draft.rarity, 5);
         if (level === null || level < 1 || plus === null || rarity === null) throw new Error("请输入有效的数值。");
@@ -1441,14 +1450,15 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     dispatchSeed({ type: "start", identity: requestIdentity, requestId });
     setMessage("");
     try {
-      const level = parseAmount(draft.level, 180);
+      const level = parseAmount(draft.level, pc30001 ? 200 : 180);
       const plus = parseAmount(draft.plus, 65535);
       const rarity = parseAmount(draft.rarity, 5);
-      if (level === null || level < 1 || plus === null || rarity === null) throw new Error("请填写有效的等级（1–180）、+ 数值和稀有度（0–5）。");
+      if (level === null || level < 1 || plus === null || rarity === null) throw new Error(pc30001 ? "请填写有效的等级（1–200）、+ 数值和稀有度（0–5）。" : "请填写有效的等级（1–180）、+ 数值和稀有度（0–5）。");
       const chosen = generation.difficulties.find(entry => entry.difficulty === (difficulty ?? generation.difficulty));
       if (!chosen) throw new Error("存档里没有这个难度的进度。请换一个难度后重新查找。");
       const params = {
         item_id: row.item_id, rarity, level, plus,
+        ...(pc30001 ? {mode_mask:dropMask} : {}),
         difficulty: chosen.difficulty,
         progress: chosen.progress as [number, number, number, number],
         hell: draft.hell,
@@ -1456,7 +1466,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
         limit: 40,
         ...(templateNeedsSkillState && Array.isArray(admittedSkills) ? { admitted_skills: admittedSkills } : {}),
       };
-      const result = await window.operations.execute({ method: "runtime.equipment_seeds", params });
+      const result = await window.operations.execute({ method: pc30001 ? "save.equipment_seeds" : "runtime.equipment_seeds", params });
       if (!current()) return;
       if (!result || !("outcomes" in result) || !("matches" in result)) throw new Error("UNEXPECTED_SEED_SEARCH");
       const found = result as EquipmentSeeds;
@@ -1481,6 +1491,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       if (queue.length >= ADD_LIMIT) throw new Error("待添加清单最多 " + ADD_LIMIT + " 件。请先写入存档，再继续添加。");
       const request: NewEquipmentRequest = {
         item_id: seedResult.item_id,
+        ...(pc30001 ? {mode_mask:dropMask} : {}),
         level: seedResult.level,
         plus: seedResult.plus,
         rarity: seedResult.rarity,
@@ -1664,7 +1675,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     }
     const audit = entry.audit;
     const verdict = verdictOf(entry);
-    if (!audit || !verdict) return <span title={pc30001 ? "正在适配" : "规则未载入"}>—</span>;
+    if (!audit || !verdict) return <span title="规则未载入">—</span>;
     const reasons = [...audit.findings, ...(audit.unverified ?? [])].map(finding => findingText(finding, entry)).join("\n");
     return <span className={"character-verdict " + verdict} title={reasons}>{VERDICT_LABEL[verdict]}</span>;
   }
@@ -1674,7 +1685,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     setSelected(entry.slot_index);
     const pending = staged(entry.slot_index);
     setDraft(pending ? structuredClone(pending.draft) : draftOf(entry));
-    setModded(pending?.modded ?? pc30001);
+    setModded(pending?.modded ?? false);
     setNewItem(null);
   };
   /** Switch between changing what the character has and adding new equipment. */
@@ -1685,7 +1696,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     setSelected(next === "add" ? NEW_SLOT : null);
     setNewItem(null);
     setDraft(null);
-    setModded(pc30001);
+    setModded(false);
   };
   const chooseNewItem = (itemId: number) => {
     // Start at the highest level the character's equipment has reached.
@@ -1807,8 +1818,8 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
         />
         <div className="character-search">
           <input value={query} onChange={event => setQuery(event.target.value)} placeholder="搜索物品名称或词条" />
-          <select disabled={pc30001} title={pc30001 ? "正在适配" : undefined} value={verdictFilter} onChange={event => setVerdictFilter(event.target.value)} aria-label="判定">
-            <option value="">{pc30001 ? "判定正在适配" : "全部判定"}</option>
+          <select value={verdictFilter} onChange={event => setVerdictFilter(event.target.value)} aria-label="判定">
+            <option value="">全部判定</option>
             {VERDICT_ORDER.map(value => (
               <option key={value} value={value}>{VERDICT_LABEL[value]}（{verdictCounts[value] ?? 0}）</option>
             ))}
@@ -1861,7 +1872,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
                       if (dirty && entry.slot_index !== selected) { setMessage("右侧有未应用的修改，请先应用或放弃。"); return; }
                       const base = entry.slot_index === selected && draft ? draft : staged(entry.slot_index)?.draft ?? draftOf(entry);
                       setSelected(entry.slot_index);
-                      setModded(pc30001);
+                      setModded(false);
                       setNewItem(null);
                       setDraft({ ...base, favorite: !base.favorite, locked: base.favorite ? base.locked : true });
                     }}>
@@ -2120,13 +2131,14 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
         {adding ? null : <span className={"character-draft-state" + (dirty ? " changed" : "")}
           data-draft-state={dirty ? "changed" : "unchanged"}>{dirty ? "有未应用的修改" : "尚未修改"}</span>}
         {adding ? null : verdictCell(row, true)}
+        {pc30001 && <DropMode value={dropMask} onChange={setDropMask} disabled={busy} />}
         <div className="character-edit-modes" role="tablist">
-          <button className={!modded ? "active" : ""} disabled={pc30001} onClick={() => setModded(false)}>{pc30001 ? "合法修改 · 正在适配" : adding ? "合法" : "合法修改"}</button>
+          <button className={!modded ? "active" : ""} onClick={() => setModded(false)}>{adding ? "合法" : "合法修改"}</button>
           <button className={modded ? "active" : ""} onClick={() => setModded(true)}>魔改</button>
         </div>
       </div>
       <p className="equipment-notes">
-        {pc30001 ? "此版本仅提供已持有装备的数值编辑，自然掉落判定正在适配。" : modded
+        {pc30001 && modded ? "魔改允许自定义词条和数值，结果可能无法自然获得。" : modded
           ? "魔改：任何词条、任何数值都可以填写，不受游戏生成规则约束，结果可能无法自然获得。同名词条后面的〔〕注明它会出现在哪类装备的哪种位置，以及它的数值（稀有度 4、等级 180 时）；“非装备掉落”表示掉落的装备上不会出现。"
           : adding
             ? "合法：按游戏发放物品的规则生成，不包含敌人或地区掉落加成。选好词条后搜索全部 65536 个种子；“无匹配”仅表示当前难度、进度和稀有度下，这条生成路线没有符合条件的结果。选中的装备会按种子生成后写入存档。"
@@ -2172,13 +2184,12 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
         <div className="character-hell-row">
           <label className="character-toggle">
             <input type="checkbox" checked={draft.hell} data-action="toggle-hell-equipment"
-              disabled={pc30001 || (!draft.hell && !rules?.hell_capable && !modded)}
-              title={pc30001 ? "正在适配" : undefined}
+              disabled={!draft.hell && !rules?.hell_capable && !modded}
               onChange={event => setHell(event.target.checked)} />
             地狱武器
           </label>
           {draft.hell && (
-            <select disabled={pc30001} title={pc30001 ? "正在适配" : undefined} value={draft.hell_skill} aria-label="地狱武技"
+            <select value={draft.hell_skill} aria-label="地狱武技"
               onChange={event => setDraft({ ...draft, hell_skill: Number(event.target.value) })}>
               {seedMode ? <option value={0}>{skillText(0)}</option> : null}
               {[...new Set([...(seedMode ? seedSkills : rules?.hell_skills ?? []), ...(!seedMode && draft.hell_skill ? [draft.hell_skill] : [])])].map(skill => (
@@ -2224,7 +2235,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
                   )}
                 </td>
                 <td className="character-range">
-                  {pc30001 && id !== EMPTY_EFFECT ? <small>正在适配</small> : id === EMPTY_EFFECT || fixed || !legal.length ? null : (
+                  {id === EMPTY_EFFECT || fixed || !legal.length ? null : (
                     <>
                       {rangeText(legal[0].value, legal[legal.length - 1].value)}
                       {chosen
@@ -2247,7 +2258,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       </>}
       {adding && !seedMode ? (
         <div className="character-actions">
-          <button onClick={maximize} disabled={pc30001 || busy || !values.some(Boolean)}>{pc30001 ? "理论最高 · 正在适配" : "全部取理论最高"}</button>
+          <button onClick={maximize} disabled={busy || !values.some(Boolean)}>全部取理论最高</button>
           <button className="primary" data-action="queue-manual-equipment" onClick={applyEquipment} disabled={busy || !rules?.known}>
             {modded ? "加入待添加清单（魔改）" : "加入待添加清单"}
           </button>
@@ -2260,7 +2271,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       ) : null}
       {adding ? null : <>
       <div className="character-actions">
-        <button onClick={maximize} disabled={pc30001 || busy || !values.some(Boolean)}>{pc30001 ? "理论最高 · 正在适配" : "全部取理论最高"}</button>
+        <button onClick={maximize} disabled={busy || !values.some(Boolean)}>全部取理论最高</button>
         <button className="primary" onClick={applyEquipment} disabled={busy}>{mode === "save" ? staged(row.slot_index) ? "更新计划" : "加入修改计划" : modded ? "写入魔改" : "写入"}</button>
         {dirty ? <button onClick={() => setDraft(structuredClone(staged(row.slot_index)?.draft ?? draftOf(row)))} disabled={busy}>还原</button> : null}
         <button className="danger" onClick={() => { setRemoveNote(""); removeDialog.current?.showModal(); }}
@@ -2374,13 +2385,13 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
           修改已有物品<small>装备的词条与数值、道具数量、精华与金钱</small>
         </button>
         <button role="tab" aria-selected={section === "add"} className={section === "add" ? "active" : ""}
-          onClick={() => openSection("add")} disabled={busy || pc30001} title={pc30001 ? "正在适配" : undefined}>
-          添加新装备<small>{pc30001 ? "正在适配" : "像游戏掉落一样生成一件新装备，或自由魔改"}</small>
+          onClick={() => openSection("add")} disabled={busy}>
+          添加新装备<small>像游戏掉落一样生成一件新装备，或自由魔改</small>
         </button>
       </div>
       <div className="character-toolbar">
         <div className="character-modes" role="tablist">
-          <button className={mode === "live" ? "active" : ""} onClick={() => switchMode("live")} disabled={busy || pc30001}>游戏内实时修改{pc30001 && " · 正在适配"}</button>
+          <button className={mode === "live" ? "active" : ""} onClick={() => switchMode("live")} disabled={busy}>游戏内实时修改</button>
           <button className={mode === "save" ? "active" : ""} onClick={() => switchMode("save")} disabled={busy}>修改存档文件</button>
         </div>
         <button onClick={() => load()} disabled={busy || (mode === "save" && !save?.selected)}>

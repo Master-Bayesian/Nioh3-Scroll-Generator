@@ -97,6 +97,10 @@ pub struct EnemyOccurrenceItem {
 /// One validated, digest-bound search query.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SearchQuery {
+    pub record_type: Option<u16>,
+    pub revision: u8,
+    pub calamity_extra: bool,
+    pub installed: bool,
     pub playthrough: u8,
     pub rarity: u8,
     pub level: u16,
@@ -123,6 +127,9 @@ pub struct SearchQuery {
 impl SearchQuery {
     /// Validate one schema-checked `query` object.
     pub fn from_payload(payload: &Value) -> Result<Self, RequestError> {
+        Self::for_version(payload, false)
+    }
+    pub(crate) fn for_version(payload: &Value, installed: bool) -> Result<Self, RequestError> {
         let enemy_variant = match payload.get("enemy_variant").and_then(Value::as_str) {
             None | Some("solo") => EnemyVariant::Solo,
             Some("expedition") => EnemyVariant::Expedition,
@@ -156,7 +163,8 @@ impl SearchQuery {
         let playthrough = u8_value(payload, "playthrough")?;
         let rarity = u8_value(payload, "rarity")?;
         let level = u16_value(payload, "level")?;
-        if playthrough != 3
+        if !installed
+            && playthrough != 3
             && (enemy_variant != EnemyVariant::Solo || !enemy_occurrence_groups.is_empty())
         {
             return Err(RequestError::invalid_request_message(
@@ -235,6 +243,16 @@ impl SearchQuery {
             .unwrap_or_default();
 
         Ok(Self {
+            record_type: payload
+                .get("record_type")
+                .and_then(integral)
+                .map(|v| v as u16),
+            revision: payload.get("revision").and_then(integral).unwrap_or(2) as u8,
+            calamity_extra: payload
+                .get("calamity_extra")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            installed: false,
             playthrough,
             rarity,
             level,

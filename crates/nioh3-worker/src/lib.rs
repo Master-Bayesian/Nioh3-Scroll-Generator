@@ -20,6 +20,7 @@ pub mod model;
 pub mod native;
 pub mod native_search;
 pub mod payload;
+mod pc30001;
 pub mod preimage;
 pub mod protocol;
 pub mod query;
@@ -67,3 +68,7 @@ pub(crate) fn accelerator_test_lock() -> std::sync::MutexGuard<'static, ()> {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     LOCK.lock().unwrap_or_else(|error| error.into_inner())
 }
+
+#[cfg(test)]
+#[path = "../../../tools/pc30001_test_input.rs"]
+mod pc30001_test_input;

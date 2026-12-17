@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { desktop, retainSample } from "./desktop-bridge";
 import type { Sample } from "./model";
 
-export const collectionKey = (s: Sample) =>
-  `${s.playthrough ?? 3}:${s.rarity}:${s.level ?? 180}:${s.seed}`;
+import {sampleKey as collectionKey} from '../desktop/src/sample-key';
+export {collectionKey};
 export function useCollections(notify: (message: string) => void) {
   const [cart, setCart] = useState<Sample[]>([]);
   const [favorites, setFavorites] = useState<Sample[]>([]);

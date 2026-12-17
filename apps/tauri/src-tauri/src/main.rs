@@ -162,6 +162,7 @@ async fn desktop_request(
         "support:ready" => {
             if state.packaged && !state.update_ready.load(Ordering::SeqCst) {
                 if state.pc30001.is_some() {
+                    broker.dispatch("core:handshake", Value::Null).await?;
                     broker.host("save").await?.handshake().await?;
                 } else {
                     broker.dispatch("core:handshake", Value::Null).await?;
@@ -659,3 +660,7 @@ fn main() {
         .run(tauri::generate_context!())
         .expect("Tauri application startup failed");
 }
+
+#[cfg(test)]
+#[path = "../../../../tools/pc30001_test_input.rs"]
+mod pc30001_test_input;

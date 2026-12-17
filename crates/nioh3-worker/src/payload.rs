@@ -36,7 +36,7 @@ pub fn handshake_result(
     context: &EngineContext,
     capabilities: Capabilities,
 ) -> Value {
-    json!({
+    let mut result = json!({
         "protocol": crate::protocol::PROTOCOL_VERSION,
         "contract_digest": contract_digest,
         "role": "offline_search",
@@ -58,7 +58,23 @@ pub fn handshake_result(
             "save_write": false,
             "runtime_calls": false,
         },
-    })
+    });
+    if result["context"]["game_file_version"] == "3.0.1.0" {
+        let caps = &mut result["capabilities"];
+        caps["playthroughs"] = json!([1, 2, 3, 4, 5]);
+        caps["revisions"] = json!([1, 2]);
+        caps["max_effect_level"] = json!(200);
+        caps["cuda_pivot"] = json!(capabilities.cuda_pivot_and_auxiliary);
+        caps["directcompute_pivot"] = json!(capabilities.directcompute_pivot_and_auxiliary);
+        for key in [
+            "cuda_pivot_and_auxiliary",
+            "directcompute_pivot_and_auxiliary",
+            "directcompute_effect_filter",
+        ] {
+            caps[key] = json!(false);
+        }
+    }
+    result
 }
 
 /// A success frame: `{"protocol":1,"id":<id>,"ok":true,"result":<result>}`.
@@ -205,7 +221,7 @@ pub fn current_job_json(view: Option<&JobView>) -> Value {
     })
 }
 
-fn effect_json(effect: &CandidateEffect) -> Value {
+pub(crate) fn effect_json(effect: &CandidateEffect) -> Value {
     json!({
         "slot": effect.slot,
         "effect_id": effect.effect_id,

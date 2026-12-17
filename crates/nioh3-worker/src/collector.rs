@@ -155,6 +155,12 @@ pub struct MaterializedCandidate {
 /// `trial` is the 1-based solver trial the match came from; it becomes the
 /// candidate's `joint_search_trial`, which is the wire `cursor`.
 pub trait CandidateSource: Send + Sync {
+    fn installed(&self) -> bool {
+        false
+    }
+    fn check_map(&self, _: &crate::grace_map::GraceOutputMap, _: &Value) -> Result<(), String> {
+        Ok(())
+    }
     /// Compose one accepted match.
     ///
     /// `grace` is the registered save-bound Grace map of a cached NG4/NG5 job,
@@ -237,6 +243,18 @@ pub fn native_factory(
     data_root: &Path,
     resource_version: Option<(u16, u16, u16, u16)>,
 ) -> Option<Arc<dyn SearchFactory>> {
+    if resource_version == Some(nioh3_data::PC30001_VERSION) {
+        let source = Arc::new(crate::engine::Materializer::with_resource_version(
+            data_root,
+            "",
+            resource_version,
+        ));
+        return Some(Arc::new(crate::pc30001::Factory::new(
+            application_root,
+            accelerator_override,
+            source,
+        )));
+    }
     crate::query_compile::native_factory(
         application_root,
         accelerator_override,

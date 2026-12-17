@@ -1,12 +1,12 @@
 //! PC 3.00.01 scroll consumers. The record's generation revision and
 //! difficulty are separate inputs. Private fixtures exercise the original
 //! game instructions with controlled scratch keys and a scoped random stream.
+use crate::resources::{Resources, Table};
 use crate::{
     archive::Archive,
     catalog::{long, rows, word},
     check, Result,
 };
-use nioh3_save::sha256_hex;
 use serde::Serialize;
 use std::collections::BTreeMap;
 
@@ -31,26 +31,29 @@ impl Revision {
     }
 }
 #[derive(Debug)]
-struct Stream {
+pub struct Stream {
     state: u32,
     draws: u32,
 }
 impl Stream {
-    fn new(state: u32) -> Self {
+    pub fn new(state: u32) -> Self {
         Self { state, draws: 0 }
     }
-    fn next(&mut self) -> u32 {
+    pub fn high_word(&mut self) -> u32 {
         self.state = self.state.wrapping_mul(69069).wrapping_add(1);
-        self.draws += 1;
+        self.draws = self.draws.wrapping_add(1);
         self.state >> 16
     }
-    fn index(&mut self, len: u32) -> u32 {
-        ((self.next() as f32 * (1.0 / 65536.0) * len as f32) as u32).min(len - 1)
+    pub fn state(&self) -> u32 {
+        self.state
+    }
+    pub(crate) fn index(&mut self, len: u32) -> u32 {
+        ((self.high_word() as f32 * (1.0 / 65536.0) * len as f32) as u32).min(len - 1)
     }
     fn ticket(&mut self, revision: Revision, total: u32) -> u32 {
         match revision {
             Revision::Original => self.index(total),
-            Revision::Expanded => ((self.next() << 16) | self.next()) % total,
+            Revision::Expanded => ((self.high_word() << 16) | self.high_word()) % total,
         }
     }
 }
@@ -58,7 +61,7 @@ impl Stream {
 struct RuleRow {
     key: u16,
     cost: f32,
-    weights: [u16; 4],
+    weights: [u16; 5],
     groups: [u16; 2],
     flags: u8,
 }
@@ -86,42 +89,22 @@ pub struct Selection {
     pub keys: [u16; 3],
     pub draws: u32,
 }
-fn optional(archive: &Archive) -> Result<BTreeMap<u32, i32>> {
+fn optional(table: &Table<32>) -> Result<BTreeMap<u32, i32>> {
     let mut values = BTreeMap::new();
-    let mut retained = vec![0, 0x22, 4, 0x20];
-    retained.extend_from_slice(&3120u32.to_le_bytes());
-    for (i, count) in [
-        (1449, 1754),
-        (616, 153),
-        (1336, 185),
-        (934, 9),
-        (1484, 27),
-        (1022, 208),
-        (1079, 41),
-        (958, 7),
-        (1473, 736),
-    ] {
-        let part = rows(archive, i, count, 32, 0)?;
-        retained.extend_from_slice(&part);
-        for row in part.as_chunks::<32>().0.iter() {
-            let base = long(row, 16) as i32;
-            let factor = f32::from_bits(long(row, 24));
-            check(factor.is_finite(), "optional factor")?;
-            let value = if factor == 1.0 {
-                base
-            } else {
-                (base as f32 * factor) as i32
-            };
-            check(
-                values.insert(long(row, 20), value).is_none(),
-                "duplicate threshold",
-            )?;
-        }
+    for row in table.rows() {
+        let base = long(row, 16) as i32;
+        let factor = f32::from_bits(long(row, 24));
+        check(factor.is_finite(), "optional factor")?;
+        let value = if factor == 1.0 {
+            base
+        } else {
+            (base as f32 * factor) as i32
+        };
+        check(
+            values.insert(long(row, 20), value).is_none(),
+            "duplicate threshold",
+        )?;
     }
-    check(
-        sha256_hex(&retained) == "47bc6f8103e9b9dd372602a1de1f916e45a2d73cc942242c745b37c6c5a79338",
-        "optional live identity",
-    )?;
     Ok(values)
 }
 impl Pool {
@@ -180,6 +163,9 @@ impl Pool {
 
 impl ScrollMath {
     pub(crate) fn load(archive: &Archive) -> Result<Self> {
+        Self::from_options(archive, &Resources::read_options(archive)?)
+    }
+    pub(crate) fn from_options(archive: &Archive, table: &Table<32>) -> Result<Self> {
         let rows_data = rows(archive, 1346, 43, 144, 0)?;
         let levels = rows_data
             .as_chunks::<144>()
@@ -193,7 +179,7 @@ impl ScrollMath {
                 .all(|w| w[0].0 < w[1].0 && w[0].1 <= w[1].1),
             "level order",
         )?;
-        let values = optional(archive)?;
+        let values = optional(table)?;
         let min_level = *values.get(&0xd3c3).ok_or("no lower bound")?;
         let max_level = *values.get(&0xd7c3).ok_or("no upper bound")?;
         check((min_level, max_level) == (156, 2635), "level bounds")?;
@@ -235,6 +221,16 @@ impl ScrollMath {
     }
     pub fn mode_terrain(&self, revision: Revision, difficulty: u8, seed: u32) -> Result<(u8, u8)> {
         check((1..=4).contains(&difficulty), "unknown difficulty")?;
+        self.native_mode_terrain(revision, difficulty, seed)
+    }
+    /// Native probe accepts an extra column. Authored scroll types still map to 1..=4.
+    pub fn native_mode_terrain(
+        &self,
+        revision: Revision,
+        difficulty: u8,
+        seed: u32,
+    ) -> Result<(u8, u8)> {
+        check((1..=5).contains(&difficulty), "unknown difficulty")?;
         let pool = &self.pools[revision.index()];
         let mut modes = Stream::new(((seed & 0x01e3_c78f) << 3) | ((seed >> 4) & 0xe1c387));
         let class = if modes.index(10_000) < pool.mode_threshold {
@@ -271,7 +267,17 @@ impl ScrollMath {
         seed: u32,
         blocked: &[u16],
     ) -> Result<Selection> {
-        let (mode, terrain) = self.mode_terrain(revision, difficulty, seed)?;
+        check((1..=4).contains(&difficulty), "unknown difficulty")?;
+        self.native_select(revision, difficulty, seed, blocked)
+    }
+    pub fn native_select(
+        &self,
+        revision: Revision,
+        difficulty: u8,
+        seed: u32,
+        blocked: &[u16],
+    ) -> Result<Selection> {
+        let (mode, terrain) = self.native_mode_terrain(revision, difficulty, seed)?;
         let pool = &self.pools[revision.index()];
         let mut rng = Stream::new(seed & 0x0fff_ffff);
         let budget = (1 + rng.index(5)) as f32;

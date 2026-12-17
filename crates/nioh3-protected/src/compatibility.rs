@@ -35,7 +35,10 @@ impl ExecutableIdentity {
                 .eq_ignore_ascii_case(nioh3_runtime::INVENTORY_EXECUTABLE_SHA256)
     }
     pub fn supported(&self) -> bool {
-        matches!(self.version.as_str(), "2.0.0.2" | "2.0.1.0" | "2.0.2.0")
+        matches!(
+            self.version.as_str(),
+            "2.0.0.2" | "2.0.1.0" | "2.0.2.0" | "3.0.1.0"
+        )
     }
 }
 
@@ -47,20 +50,27 @@ struct Difference {
 }
 fn differences(identity: &ExecutableIdentity) -> Vec<Difference> {
     let mut result = Vec::new();
-    if identity.version != "2.0.2.0" {
+    let expected = if identity.version == "3.0.1.0" {
+        result.push(Difference {
+            code: "live_write_acceptance_pending",
+            expected: "verified_reference".into(),
+            actual: "pc_v3_00_01_live_write_unaccepted".into(),
+        });
+        nioh3_runtime::pc30001::SHA256
+    } else {
+        nioh3_runtime::INVENTORY_EXECUTABLE_SHA256
+    };
+    if !matches!(identity.version.as_str(), "2.0.2.0" | "3.0.1.0") {
         result.push(Difference {
             code: "game_version",
             expected: "2.0.2.0".into(),
             actual: identity.version.clone(),
         });
     }
-    if !identity
-        .sha256
-        .eq_ignore_ascii_case(nioh3_runtime::INVENTORY_EXECUTABLE_SHA256)
-    {
+    if !identity.sha256.eq_ignore_ascii_case(expected) {
         result.push(Difference {
             code: "executable_sha256",
-            expected: nioh3_runtime::INVENTORY_EXECUTABLE_SHA256.into(),
+            expected: expected.into(),
             actual: identity.sha256.clone(),
         });
     }
@@ -79,19 +89,25 @@ fn feature_flags(identity: &ExecutableIdentity) -> [(&'static str, bool); 9] {
         ("save_edit", identity.supported()),
         (
             "live_scroll_add",
-            matches!(identity.version.as_str(), "2.0.1.0" | "2.0.2.0"),
+            matches!(identity.version.as_str(), "2.0.1.0" | "2.0.2.0" | "3.0.1.0"),
         ),
         ("live_character", identity.supported()),
-        ("live_equipment_add", identity.version == "2.0.2.0"),
+        (
+            "live_equipment_add",
+            matches!(identity.version.as_str(), "2.0.2.0" | "3.0.1.0"),
+        ),
         (
             "live_count_edit",
-            matches!(identity.version.as_str(), "2.0.1.0" | "2.0.2.0"),
+            matches!(identity.version.as_str(), "2.0.1.0" | "2.0.2.0" | "3.0.1.0"),
         ),
-        ("native_generation", identity.supported()),
+        (
+            "native_generation",
+            identity.supported() && identity.version != "3.0.1.0",
+        ),
         ("temporary_override", identity.supported()),
         (
             "challenge_capacity_override",
-            matches!(identity.version.as_str(), "2.0.1.0" | "2.0.2.0"),
+            matches!(identity.version.as_str(), "2.0.1.0" | "2.0.2.0" | "3.0.1.0"),
         ),
     ]
 }
@@ -119,13 +135,18 @@ fn allowed_features(identity: &ExecutableIdentity) -> Vec<String> {
     feature_flags(identity)
         .into_iter()
         .filter(|(name, enabled)| {
-            *enabled && !matches!(*name, "offline_search" | "save_edit") && !operation_scoped(name)
+            *enabled
+                && !matches!(*name, "offline_search" | "save_edit")
+                && (identity.version == "3.0.1.0" || !operation_scoped(name))
         })
         .map(|(name, _)| name.to_string())
         .collect()
 }
 
 fn operation_scoped_features(identity: &ExecutableIdentity) -> Vec<String> {
+    if identity.version == "3.0.1.0" {
+        return Vec::new();
+    }
     feature_flags(identity)
         .into_iter()
         .filter(|(name, enabled)| *enabled && operation_scoped(name))
@@ -376,7 +397,7 @@ impl CompatibilitySession {
         feature: &str,
     ) -> Result<(), HostError> {
         validate_feature(identity, feature)?;
-        if operation_scoped(feature) {
+        if identity.version != "3.0.1.0" && operation_scoped(feature) {
             // This is capability admission only. These operations own their
             // verified backups and all native write checks independently of
             // global compatibility consent or its cancellation state.
@@ -631,4 +652,38 @@ mod prune_tests {
         last.unwrap().verify().unwrap();
         std::fs::remove_dir_all(&root).unwrap();
     }
+}
+
+#[test]
+fn pc30001_requires_a_reviewed_backup() {
+    let mut id = ExecutableIdentity {
+        pid: 41,
+        creation_filetime: 1,
+        path: "installed.exe".into(),
+        version: "3.0.1.0".into(),
+        sha256: nioh3_runtime::pc30001::SHA256.to_lowercase(),
+    };
+    assert!(id.supported() && !id.reference());
+    assert_eq!(
+        feature_flags(&id)
+            .iter()
+            .filter(|(_, enabled)| *enabled)
+            .count(),
+        8
+    );
+    assert!(validate_feature(&id, "native_generation").is_err());
+    assert!(validate_feature(&id, "unverified").is_err());
+    let mut session = CompatibilitySession::default();
+    assert_eq!(session.report(&id)["warning"], true);
+    assert_eq!(differences(&id).len(), 1);
+    assert_eq!(differences(&id)[0].code, "live_write_acceptance_pending");
+    assert!(session.require(&id).is_err());
+    for feature in ["live_scroll_add", "live_equipment_add", "live_character"] {
+        assert!(session.require_feature(&id, feature).is_err());
+    }
+    assert!(session.accept(&id, "unreviewed", true, true).is_err());
+    id.sha256 = "bad".into();
+    assert!(differences(&id)
+        .iter()
+        .any(|d| d.code == "executable_sha256" && d.expected == nioh3_runtime::pc30001::SHA256));
 }

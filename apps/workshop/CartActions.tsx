@@ -1,3 +1,4 @@
+import {pc30001} from "../tauri/pc30001-data";
 import {collectionKey} from "./collections";
 import { Notice } from "./Notice";
 import { isStaleSnapshotError } from "./public-errors";
@@ -297,7 +298,7 @@ export function DesktopCartActions({
     setMessage("");
     try {
       if (uncertain) throw Error("请先核对上次添加结果。");
-      if (mode === "live" && samples.some((s) => (s.playthrough || 3) > 3))
+      if (!pc30001 && mode === "live" && samples.some((s) => (s.playthrough || 3) > 3))
         throw Error("四、五周目的研究候选不能添加。");
       let inventory = state.inventory;
       if (!inventory) throw Error("请先选择并读取存档。");

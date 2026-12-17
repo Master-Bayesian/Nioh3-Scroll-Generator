@@ -166,7 +166,18 @@ impl JobStore {
     pub fn register_cache(&self, cache_json: &str) -> Result<Value, RequestError> {
         let payload: Value = serde_json::from_str(cache_json)
             .map_err(|error| RequestError::invalid_request_message(error.to_string()))?;
-        let mapping = grace_map::from_cache_payload(&payload, Some(&self.context_digest))
+        let mapping = grace_map::parse_version(
+            &payload,
+            Some(&self.context_digest),
+            if self.source.installed() {
+                nioh3_pc30001::VERSION
+            } else {
+                grace_map::EXPECTED_GAME_VERSION
+            },
+        )
+        .map_err(RequestError::invalid_request_message)?;
+        self.source
+            .check_map(&mapping, &payload)
             .map_err(RequestError::invalid_request_message)?;
         let cache_id = hex_lower(&Sha256::digest(cache_json.as_bytes()));
         let mut inner = self.inner.lock().expect("job store");
@@ -186,7 +197,7 @@ impl JobStore {
     /// save-bound NG4/NG5 route, or tables that failed to load) answers
     /// `checked: false` rather than a guess.
     pub fn feasibility(&self, query_payload: &Value) -> Result<Value, RequestError> {
-        let mut query = SearchQuery::from_payload(query_payload)?;
+        let mut query = SearchQuery::for_version(query_payload, self.source.installed())?;
         let unchecked = serde_json::json!({ "checked": false, "feasible": true, "reason": null });
         if query.playthrough > 3 || self.source.resolve_query(&mut query).is_err() {
             return Ok(unchecked);
@@ -238,7 +249,7 @@ impl JobStore {
                 "Refresh the worker handshake before searching",
             ));
         }
-        let mut query = match SearchQuery::from_payload(query_payload) {
+        let mut query = match SearchQuery::for_version(query_payload, self.source.installed()) {
             Ok(query) => query,
             Err(error) => {
                 self.alive.store(false, Ordering::Release);
@@ -265,7 +276,18 @@ impl JobStore {
                 .as_ref()
                 .and_then(|cache_id| inner.maps.get(cache_id).cloned())
         };
-        if query.playthrough > 3 {
+        if query.installed {
+            if params.cache_id.is_some()
+                && !mapping
+                    .as_ref()
+                    .is_some_and(|m| crate::pc30001::cache_matches(m, &query))
+            {
+                self.alive.store(false, Ordering::Release);
+                return Err(RequestError::invalid_request_message(
+                    "Cache does not match installed scroll mode",
+                ));
+            }
+        } else if query.playthrough > 3 {
             let expected_record_type = CATEGORY_TO_TYPE
                 .get(usize::from(query.playthrough))
                 .copied();
@@ -305,7 +327,9 @@ impl JobStore {
         let collector = match &self.factory {
             Some(factory) => {
                 let compiled = match (&mapping, query.playthrough) {
-                    (Some(cache), 4 | 5) => factory.cached_collector(&query, cache),
+                    (Some(cache), 4 | 5) if !query.installed => {
+                        factory.cached_collector(&query, cache)
+                    }
                     _ => factory.collector(&query),
                 }
                 .map_err(|error| match error.code.as_str() {
@@ -390,11 +414,28 @@ impl JobStore {
                 "Candidate is no longer retained by this search job",
             ));
         };
-        Ok(payload::transfer_json(
-            candidate,
-            &self.context_digest,
-            inner.level,
-        ))
+        let mut transfer = payload::transfer_json(candidate, &self.context_digest, inner.level);
+        if self.source.installed() {
+            let stored = inner
+                .job
+                .as_ref()
+                .and_then(|job| {
+                    job.candidates
+                        .iter()
+                        .find(|v| v["candidate_id"] == candidate_id)
+                })
+                .ok_or_else(RequestError::job_not_found)?;
+            for key in [
+                "revision",
+                "record_type",
+                "mode_mask",
+                "stage_one_effects",
+                "installable",
+            ] {
+                transfer[key] = stored[key].clone();
+            }
+        }
+        Ok(transfer)
     }
 
     /// `SearchJobs.cancel`.
@@ -750,7 +791,7 @@ fn candidate_ready(candidate: &Candidate) -> bool {
 ///
 /// These are enforced here and never assumed to be native-filtered, because the
 /// compiled pivot deliberately does not narrow on them.
-fn accepts(query: &SearchQuery, materialized: &MaterializedCandidate) -> bool {
+pub(crate) fn accepts(query: &SearchQuery, materialized: &MaterializedCandidate) -> bool {
     if materialized.auxiliary_match != Some(true) {
         return false;
     }
@@ -758,7 +799,8 @@ fn accepts(query: &SearchQuery, materialized: &MaterializedCandidate) -> bool {
         return false;
     }
     let candidate = &materialized.candidate;
-    if !query.initial_challenge_counts.is_empty()
+    if !query.installed
+        && !query.initial_challenge_counts.is_empty()
         && !query.initial_challenge_counts.contains(
             &(nioh3_domain::sequence::generate_challenge_attempt_count(candidate.seed) as u8),
         )
@@ -774,9 +816,16 @@ fn accepts(query: &SearchQuery, materialized: &MaterializedCandidate) -> bool {
     } else {
         query.grace_effect_ids.clone()
     };
-    if !graces.is_empty()
-        && !candidate_grace(candidate).is_some_and(|effect_id| graces.contains(&effect_id))
-    {
+    let grace = if query.installed {
+        candidate
+            .effects
+            .iter()
+            .find(|e| e.metadata & 0x20000 != 0)
+            .map(|e| e.effect_id)
+    } else {
+        candidate_grace(candidate)
+    };
+    if !graces.is_empty() && !grace.is_some_and(|effect_id| graces.contains(&effect_id)) {
         return false;
     }
     if !query.grouped_rolls.is_empty() {

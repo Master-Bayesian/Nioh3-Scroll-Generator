@@ -1,3 +1,5 @@
+import {pc30001} from "../tauri/pc30001-data";
+import type {InstalledFields} from "../desktop/src/worker-client";
 import catalog from "./catalog.json";
 import itemNames from "./item-names.json";
 import effectArguments from "./effect-arguments.json";
@@ -9,7 +11,7 @@ export const data = catalog;
 // those are sentence templates ("...赋予^09~BUFF~{}^09~~") whose argument the
 // game fills from another row. Where the search catalog carries the curated
 // name for the same effect (the reference's player-ready overlay), use it.
-{
+if(!pc30001){
   const curated = new Map<string, string>();
   for (const context of Object.values(data.contexts))
     for (const effect of [...context.effects, ...context.graces])
@@ -59,7 +61,8 @@ export function toRecordTransferCount(value: number): number {
     throw new RangeError("Invalid transfer count");
   return value === -1 ? 0xffffffff : value;
 }
-export type Sample = (typeof catalog.samples)[number] & {
+export type Sample = InstalledFields & (typeof catalog.samples)[number] & {
+  terrainId?: string;
   level?: number;
   playthrough?: number;
   backend?: {
@@ -149,6 +152,7 @@ export type EnemyCondition = {
   availability: "any" | "base" | "expedition_only";
 };
 export function enemyCanBePossessed(enemy: Pick<EnemyCondition, "id" | "keys">): boolean {
+  if(pc30001 && "possessedKeys" in enemy && Array.isArray(enemy.possessedKeys))return enemy.possessedKeys.length>0;
   const catalogEnemy = data.enemies.find(
     (candidate) =>
       candidate.id === enemy.id ||
@@ -193,6 +197,9 @@ export function ruleFamilyKeys(category: string, value = ANY_RULE_VALUE): number
   ];
 }
 export type Query = {
+  revision?: 1 | 2;
+  calamityExtra?: boolean;
+  record_type?: number;
   effects: SelectedEffect[];
   enemies: EnemyCondition[];
   enemyVariant: "solo" | "expedition";
@@ -223,7 +230,8 @@ export function initialQuery(): Query {
     primaryCount: 1,
     ng: 3,
     rarity: 4,
-    level: 180,
+    level: pc30001 ? 200 : 180,
+    ...(pc30001 ? {revision: 2 as const, calamityExtra: false} : {}),
     recommended: 350,
     transfers: -1,
     count: 25,
@@ -374,9 +382,9 @@ export function queryProblem(q: Query, realBackend = false): string {
     !Number.isInteger(q.recommended) ||
     !(String(q.recommended) in data.levels)
   )
-    return "推荐等级应为 142–356 内可转换的整数。";
-  if (!Number.isInteger(q.level) || q.level < 0 || q.level > 180)
-    return "绘卷等级应为 0–180。";
+    return pc30001 ? "请选择可转换的推荐等级。" : "推荐等级应为 142–356 内可转换的整数。";
+  if (!Number.isInteger(q.level) || q.level < (pc30001 ? 1 : 0) || q.level > (pc30001 ? 200 : 180))
+    return pc30001 ? "绘卷等级应为 1–200。" : "绘卷等级应为 0–180。";
   if (
     !Number.isInteger(q.transfers) ||
     q.transfers < -1 ||
@@ -387,7 +395,7 @@ export function queryProblem(q: Query, realBackend = false): string {
     return "最多保留 24 个词条选项，任一组按一项逻辑要求计算。";
   if (q.enemies.some((enemy) => enemy.state === "curse"))
     return "一难状态会在每次进入时变化，无法按绘卷 ID 精确筛选。";
-  const enemyProblem = enemyCombinationProblem(q);
+  const enemyProblem = pc30001 ? "" : enemyCombinationProblem(q);
   if (enemyProblem) return "这组必含敌人不可能同时出现：" + enemyProblem;
   if (
     q.enemies.some(
@@ -401,7 +409,7 @@ export function queryProblem(q: Query, realBackend = false): string {
   )
     return "仅常世同行追加的敌人需要使用常世同行预览。";
   if (
-    q.ng !== 3 &&
+    !pc30001 && q.ng !== 3 &&
     (q.enemyVariant === "expedition" ||
       q.enemies.some(
         (enemy) => enemy.state !== "any" || enemy.availability !== "any",

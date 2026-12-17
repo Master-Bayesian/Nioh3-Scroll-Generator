@@ -18,6 +18,7 @@ pub enum RecordStage {
     FinalRecord,
     NativeStageOne,
     EffectSequenceOnly,
+    InstalledPreview { revision: u8, level: u16 },
 }
 
 impl RecordStage {
@@ -26,7 +27,9 @@ impl RecordStage {
         match self {
             RecordStage::FinalRecord => "final_record",
             RecordStage::NativeStageOne => "native_stage_one",
-            RecordStage::EffectSequenceOnly => "effect_sequence_only",
+            RecordStage::InstalledPreview { .. } | RecordStage::EffectSequenceOnly => {
+                "effect_sequence_only"
+            }
         }
     }
 }
@@ -111,6 +114,9 @@ impl Candidate {
 
     /// Exact port of `ScrollCandidate.install_blocker`.
     pub fn install_blocker(&self) -> Option<String> {
+        if matches!(self.record_stage, RecordStage::InstalledPreview { .. }) {
+            return None;
+        }
         if matches!(self.playthrough, Some(4) | Some(5)) {
             return Some("四、五周目候选仅供研究预览，禁止通过生成候选安装写入存档。".to_string());
         }
@@ -172,6 +178,10 @@ pub fn candidate_identity(candidate: &Candidate, context_digest: &str) -> String
     digest.update(i32::from(candidate.playthrough.unwrap_or(0)).to_le_bytes());
     digest.update(i32::from(candidate.rarity).to_le_bytes());
     digest.update(candidate.record_stage.as_str().as_bytes());
+    if let RecordStage::InstalledPreview { revision, level } = candidate.record_stage {
+        digest.update([revision]);
+        digest.update(level.to_le_bytes());
+    }
     digest.update(&candidate.record);
     digest.update(candidate.installation_record.as_deref().unwrap_or(&[]));
     for effect in &candidate.effects {

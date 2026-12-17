@@ -44,6 +44,11 @@ pub fn type_class(data_root: &Path, item_id: u16) -> Option<u32> {
         .copied()
 }
 
+pub(crate) fn installed_class(e: &crate::pc30001::Equipment, item_id: u16) -> Option<u32> {
+    let row = e.r.item(item_id).ok()?;
+    let class = crate::pc30001::long(row, 0x15c);
+    (item_id != 0 && class <= MAX_TYPE_CLASS).then_some(class)
+}
 #[cfg(test)]
 mod tests {
     use super::*;

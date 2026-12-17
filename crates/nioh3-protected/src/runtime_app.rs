@@ -270,12 +270,26 @@ impl RuntimeApplication {
         )
     }
 
+    fn uses_pc30001(&self) -> bool {
+        if let Some(ctx) = self.context.as_ref() {
+            return matches!(ctx,EngineContext::Production(c) if c.game_file_version==nioh3_worker::GameFileVersion(3,0,1,0));
+        }
+        match self.context_loader.as_ref().and_then(|l| l.selection) {
+            Some(selection) => matches!(
+                selection,
+                nioh3_worker::ContextSelection::Production(nioh3_worker::GameFileVersion(
+                    3, 0, 1, 0
+                ))
+            ),
+            None => std::env::var_os("NIOH3_PC30001_EXECUTABLE").is_some(),
+        }
+    }
     fn generation_context(&self) -> Result<&EngineContext, HostError> {
         self.context.as_ref().ok_or_else(|| HostError::rejected(
             "Generation resources are not loaded for this operation; prepare it again after selecting a supported game"))
     }
 
-    /// Ordinary completion is a read-only PC 2.02 resource operation. It must
+    /// Ordinary completion is a read-only version-bound resource operation. It must
     /// work with the game closed and must not replace a live target's context.
     fn completion_prediction(&self, params: &Value) -> Result<Value, HostError> {
         if let Some(loader) = &self.context_loader {
@@ -283,7 +297,11 @@ impl RuntimeApplication {
                 loader
                     .selection
                     .unwrap_or(nioh3_worker::engine::ContextSelection::Production(
-                        nioh3_worker::GameFileVersion(2, 0, 2, 0),
+                        if self.uses_pc30001() {
+                            nioh3_worker::GameFileVersion(3, 0, 1, 0)
+                        } else {
+                            nioh3_worker::GameFileVersion(2, 0, 2, 0)
+                        },
                     ));
             let engine = nioh3_worker::engine::Engine::load(
                 &self.data_root,
@@ -593,9 +611,20 @@ impl RuntimeApplication {
             .get("record_hex")
             .and_then(Value::as_str)
             .ok_or_else(HostError::invalid_request)?;
-        // Malformed edits are refused before any backup is taken.
-        crate::save_app::header_patch(edit)?;
-        crate::save_app::effect_patches(edit)?;
+        // Check against the saved record before checkpointing. Reapply to the
+        // captured live record below so unrelated live changes are retained.
+        let installed = (approved.version == "3.0.1.0")
+            .then(crate::pc30001::installed)
+            .transpose()?;
+        if let Some(equipment) = installed {
+            let record = crate::save_app::unhex(record_hex)?
+                .try_into()
+                .map_err(|_| HostError::invalid_request())?;
+            crate::save_app::pc30001_edit_scroll(equipment, &record, edit)?;
+        } else {
+            crate::save_app::header_patch(edit)?;
+            crate::save_app::effect_patches(edit)?;
+        }
         let raw = std::fs::read(save_path).map_err(|error| {
             HostError::from_runtime(nioh3_runtime::RuntimeError::Io {
                 path: save_path.to_string(),
@@ -630,9 +659,12 @@ impl RuntimeApplication {
             let record: [u8; 0xE8] = current
                 .try_into()
                 .map_err(|_| "Expected a full scroll record".to_string())?;
-            crate::save_app::scroll_record_edit(&record, edit)
-                .map(|record| record.to_vec())
-                .map_err(|error| error.message)
+            match installed {
+                Some(equipment) => crate::save_app::pc30001_edit_scroll(equipment, &record, edit),
+                None => crate::save_app::scroll_record_edit(&record, edit),
+            }
+            .map(|record| record.to_vec())
+            .map_err(|error| error.message)
         };
         let status = self
             .count_editor_for_game(&approved)
@@ -957,13 +989,24 @@ mod imp {
         /// The client can choose only `start` and `limit`: the process, the
         /// module, the digest, the profile and the slot domain are fixed here.
         fn inventory_snapshot(&self, params: &Value) -> Result<Value, HostError> {
-            use nioh3_runtime::inventory::{snapshot, InventoryRequest, ProcessInventoryMemory};
+            use nioh3_runtime::inventory::{
+                snapshot_for_version, InventoryRequest, ProcessInventoryMemory,
+            };
 
             // A malformed request must never open a handle.
             let request = InventoryRequest::from_json(params).map_err(HostError::from_runtime)?;
             let process = Self::open_supported_reader()?;
             let memory = ProcessInventoryMemory::new(&process);
-            snapshot(&memory, &request).map_err(HostError::from_runtime)
+            snapshot_for_version(
+                &memory,
+                &request,
+                &nioh3_runtime::file_version(
+                    &process.image_path().map_err(HostError::from_runtime)?,
+                )
+                .map_err(HostError::from_runtime)?
+                .display(),
+            )
+            .map_err(HostError::from_runtime)
         }
 
         /// Admit only the requested capability. Live addition keeps its own
@@ -1119,10 +1162,19 @@ mod imp {
                 }
                 let fields = nioh3_save::character::equipment_fields(record)
                     .map_err(HostError::from_save)?;
-                let class = crate::item_kinds::type_class(&self.data_root, fields.item_id);
+                let pc = (executable.version == "3.0.1.0")
+                    .then(crate::pc30001::installed)
+                    .transpose()?;
+                let class = match pc {
+                    Some(e) => crate::item_kinds::installed_class(e, fields.item_id),
+                    None => crate::item_kinds::type_class(&self.data_root, fields.item_id),
+                };
                 let mut row = crate::save_app::equipment_json(slot_index, &fields, class);
                 row["record_sha256"] = json!(format!("{:x}", Sha256::digest(record)));
-                row["audit"] = crate::equipment_rules::audit_json(&self.data_root, record);
+                row["audit"] = match pc {
+                    Some(e) => e.audit(record, false),
+                    None => crate::equipment_rules::audit_json(&self.data_root, record),
+                };
                 row["hell"] = json!(record.get(0x1A).is_some_and(|flags| flags & 0x10 != 0));
                 equipment.push(row);
             }
@@ -1166,7 +1218,7 @@ mod imp {
         /// cursor, read-only, so the editor can follow the player's selection.
         fn menu_selection(&self) -> Result<Value, HostError> {
             use nioh3_runtime::character::{
-                read_menu_selection, ClosedMenuReason, MenuSelection, CHARACTER_GAME_VERSION,
+                character_layout, read_menu_selection_with_layout, ClosedMenuReason, MenuSelection,
                 DETAIL_READ_SITE_RVA, INVENTORY_MENU_RVA, INVENTORY_MENU_VTABLE_RVA,
                 MENU_CLOSED_FLAG_OFFSET, MENU_OPEN_FLAG_OFFSET,
             };
@@ -1180,15 +1232,15 @@ mod imp {
             )
             .map_err(HostError::from_runtime)?
             .display();
-            if game_file_version != CHARACTER_GAME_VERSION {
-                return Err(HostError::from_runtime(
-                    nioh3_runtime::RuntimeError::UnsupportedGameVersion {
-                        display: game_file_version,
-                    },
-                ));
-            }
+            let layout = character_layout(&game_file_version).ok_or_else(|| {
+                HostError::from_runtime(nioh3_runtime::RuntimeError::UnsupportedGameVersion {
+                    display: game_file_version.clone(),
+                })
+            })?;
+            let pc = game_file_version == "3.0.1.0";
             let memory = ProcessInventoryMemory::new(&process);
-            let selection = read_menu_selection(&memory).map_err(HostError::from_runtime)?;
+            let selection = read_menu_selection_with_layout(&memory, layout)
+                .map_err(HostError::from_runtime)?;
             let process_id = memory.process().pid;
             Ok(match selection {
                 MenuSelection::Closed { reason } => {
@@ -1205,11 +1257,11 @@ mod imp {
                     json!({
                         "process_id": process_id, "menu_open": false,
                         "diagnostics": {
-                            "game_file_version": game_file_version, "menu_profile": "pc_v2_02",
-                            "detail_signature_rva": DETAIL_READ_SITE_RVA, "detail_signature_verified": true,
-                            "player_roots_verified": true, "menu_pointer_rva": INVENTORY_MENU_RVA,
-                            "menu_vtable_rva": INVENTORY_MENU_VTABLE_RVA,
-                            "closed_flag_offset": MENU_CLOSED_FLAG_OFFSET, "open_flag_offset": MENU_OPEN_FLAG_OFFSET,
+                            "game_file_version": game_file_version, "menu_profile": if pc{"pc_v3_00_01"}else{"pc_v2_02"},
+                            "detail_signature_rva": if pc{0x2525DC7}else{DETAIL_READ_SITE_RVA}, "detail_signature_verified": true,
+                            "player_roots_verified": true, "menu_pointer_rva": if pc{0x48FAC90}else{INVENTORY_MENU_RVA},
+                            "menu_vtable_rva": if pc{0x4336230}else{INVENTORY_MENU_VTABLE_RVA},
+                            "closed_flag_offset": if pc{28}else{MENU_CLOSED_FLAG_OFFSET}, "open_flag_offset": if pc{29}else{MENU_OPEN_FLAG_OFFSET},
                             "expected_closed_flag": 0, "expected_open_flag": 1,
                             "observation": observation,
                         },
@@ -1344,11 +1396,15 @@ mod imp {
                     .record(slot_index)
                     .ok_or_else(HostError::invalid_request)?
                     .to_vec();
-                crate::equipment_rules::fill_effect_markers_for_record(
-                    &self.data_root,
-                    &original,
-                    &mut patch,
-                );
+                if executable.version == "3.0.1.0" {
+                    crate::pc30001::installed()?.patch(&original, &mut patch)?;
+                } else {
+                    crate::equipment_rules::fill_effect_markers_for_record(
+                        &self.data_root,
+                        &original,
+                        &mut patch,
+                    );
+                }
                 if !format!("{:x}", Sha256::digest(&original)).eq_ignore_ascii_case(reviewed_sha) {
                     return Err(HostError::rejected(
                         "The equipment changed in game since it was read; reload and try again",
@@ -1363,10 +1419,17 @@ mod imp {
                     .map_err(HostError::from_save)?;
                 let after = nioh3_save::character::equipment_fields(&replacement)
                     .map_err(HostError::from_save)?;
+                let mut reviewed = crate::save_app::equipment_json(slot_index, &after, None);
+                if executable.version == "3.0.1.0" {
+                    let installed = crate::pc30001::installed()?;
+                    reviewed["type_class"] =
+                        json!(crate::item_kinds::installed_class(installed, after.item_id));
+                    reviewed["audit"] = installed.audit(&replacement, false);
+                }
                 equipment_changes.push(json!({
                     "slot_index": slot_index,
                     "before": crate::save_app::equipment_json(slot_index, &before, None),
-                    "after": crate::save_app::equipment_json(slot_index, &after, None),
+                    "after": reviewed,
                 }));
                 edits.push(LiveEdit::Equipment {
                     slot_index,
@@ -1616,6 +1679,16 @@ mod imp {
             Ok(status.to_json())
         }
 
+        pub(crate) fn capacity_selector(profile: &Value) -> Result<u8, HostError> {
+            match profile.get("revision") {
+                None => Ok(2),
+                Some(v) => v
+                    .as_u64()
+                    .filter(|n| matches!(n, 1 | 2))
+                    .map(|n| n as u8)
+                    .ok_or_else(HostError::invalid_request),
+            }
+        }
         /// The shipped session list for one `runtime.start_override` profile.
         ///
         /// The auxiliary session is created when the profile changes any
@@ -1681,7 +1754,30 @@ mod imp {
 
             let mut sessions = Vec::new();
             if !enemy_keys.is_empty() || special_rule_keys.is_some() || terrain_value.is_some() {
-                let roles = self.roster_roles()?;
+                let installed;
+                let roles = if runtime_profile.display_version == nioh3_runtime::pc30001::DISPLAY {
+                    let r = &crate::pc30001::installed()?.r;
+                    let mut map = BTreeMap::new();
+                    for row in r
+                        .roster_original
+                        .rows()
+                        .iter()
+                        .chain(r.roster_expanded.rows())
+                    {
+                        let key = crate::pc30001::long(row, 4);
+                        if key != 0
+                            && map
+                                .insert(key, row[21])
+                                .is_some_and(|prior| prior != row[21])
+                        {
+                            return Err(HostError::rejected("Ambiguous enemy role"));
+                        }
+                    }
+                    installed = map;
+                    &installed
+                } else {
+                    self.roster_roles()?
+                };
                 let mut groups = Vec::with_capacity(enemy_keys.len());
                 for key in &enemy_keys {
                     let role = roles.get(key).copied().ok_or_else(|| {
@@ -1711,12 +1807,23 @@ mod imp {
             }
             if let Some(capacity) = challenge_capacity {
                 sessions.push(
-                    OverrideSession::challenge(
-                        ChallengeOverrideProfile { seed, capacity },
-                        pid,
-                        runtime_profile,
-                        WindowsSessionMemory,
-                    )
+                    if runtime_profile.display_version == nioh3_runtime::pc30001::DISPLAY {
+                        let selector = Self::capacity_selector(profile)?;
+                        OverrideSession::challenge_with_selector(
+                            ChallengeOverrideProfile { seed, capacity },
+                            selector,
+                            pid,
+                            runtime_profile,
+                            WindowsSessionMemory,
+                        )
+                    } else {
+                        OverrideSession::challenge(
+                            ChallengeOverrideProfile { seed, capacity },
+                            pid,
+                            runtime_profile,
+                            WindowsSessionMemory,
+                        )
+                    }
                     .map_err(HostError::from_runtime)?,
                 );
             }
@@ -1844,6 +1951,16 @@ mod imp {
                 .ok_or_else(|| HostError::rejected("live-add application unavailable"))
         }
 
+        pub(crate) fn equipment_abi(
+            version: &str,
+        ) -> Result<nioh3_runtime::mutation::native_abi::EquipmentAbi, HostError> {
+            use nioh3_runtime::mutation::native_abi::EquipmentAbi;
+            match version {
+                "3.0.1.0" => Ok(EquipmentAbi::Pc30001),
+                "2.0.2.0" => Ok(EquipmentAbi::Pc202),
+                _ => Err(HostError::rejected("Unsupported equipment ABI")),
+            }
+        }
         fn equipment_application(
             &mut self,
             operation: Option<&str>,
@@ -1886,7 +2003,29 @@ mod imp {
                         "Equipment native owner is still retained",
                     ));
                 }
-                let application = EquipmentAddition::new(pid, &self.state_root)
+                let abi = if let Some(identity) = approved {
+                    Self::equipment_abi(&identity.version)?
+                } else if let Some(reader) = Self::open_supported_reader()
+                    .ok()
+                    .filter(|r| r.identity().pid == pid)
+                {
+                    Self::equipment_abi(
+                        &nioh3_runtime::file_version(
+                            &reader.image_path().map_err(HostError::from_runtime)?,
+                        )
+                        .map_err(HostError::from_runtime)?
+                        .display(),
+                    )?
+                } else {
+                    // Receipt-only operations remain accessible after process exit.
+                    // Every new prepare/execute still requires a reviewed live identity.
+                    Self::equipment_abi(if self.uses_pc30001() {
+                        "3.0.1.0"
+                    } else {
+                        "2.0.2.0"
+                    })?
+                };
+                let application = EquipmentAddition::new_for_abi(pid, &self.state_root, abi)
                     .map_err(HostError::from_runtime)?
                     .with_compatible_executable();
                 self.equipment_add = Some(match approved {
@@ -2507,6 +2646,21 @@ mod imp {
             if method == "runtime.reset_live_add_lock" {
                 return self.reset_live_add_lock();
             }
+            if self.uses_pc30001()
+                && matches!(
+                    method,
+                    "runtime.equipment_rules"
+                        | "runtime.effect_values"
+                        | "runtime.equipment_seeds"
+                        | "runtime.equipment_grace_seeds"
+                )
+            {
+                return crate::pc30001::query(
+                    &self.data_root,
+                    method.trim_start_matches("runtime."),
+                    params,
+                );
+            }
             if method == "runtime.equipment_rules" {
                 return crate::equipment_rules::equipment_rules_json(&self.data_root, params);
             }
@@ -2604,8 +2758,15 @@ mod imp {
                         .and_then(Value::as_u64)
                         .ok_or_else(HostError::invalid_request)?
                         as u16;
-                    let rules = crate::equipment_rules::rules(&self.data_root)
-                        .ok_or_else(|| HostError::rejected("Equipment tables unavailable"))?;
+                    let rules = if approved.version == "3.0.1.0" {
+                        crate::pc30001::validate(&params)?;
+                        let e = crate::pc30001::installed()?;
+                        e.check_hell(item_id, 0, false, 0, 0)?;
+                        e.rules()
+                    } else {
+                        crate::equipment_rules::rules(&self.data_root)
+                            .ok_or_else(|| HostError::rejected("Equipment tables unavailable"))?
+                    };
                     if rules.item(item_id).is_none() {
                         return Err(HostError::rejected(
                             "Select equipment from the current game's item table",
@@ -2913,6 +3074,21 @@ mod imp {
             if method == "runtime.reset_live_add_lock" {
                 return self.reset_live_add_lock();
             }
+            if self.uses_pc30001()
+                && matches!(
+                    method,
+                    "runtime.equipment_rules"
+                        | "runtime.effect_values"
+                        | "runtime.equipment_seeds"
+                        | "runtime.equipment_grace_seeds"
+                )
+            {
+                return crate::pc30001::query(
+                    &self.data_root,
+                    method.trim_start_matches("runtime."),
+                    params,
+                );
+            }
             if method == "runtime.equipment_rules" {
                 return crate::equipment_rules::equipment_rules_json(&self.data_root, params);
             }
@@ -3023,6 +3199,28 @@ mod live_add_selection_tests {
 
     #[test]
     fn the_host_selects_one_live_add_binding_per_exact_version() {
+        use nioh3_runtime::mutation::native_abi::{EquipmentAbi, PC_V30001_LIVE_ADD};
+        let (pc, display) = select(FileVersion::new(3, 0, 1, 0));
+        assert_eq!(*pc, PC_V30001_LIVE_ADD);
+        assert_eq!(display, nioh3_runtime::pc30001::DISPLAY);
+        assert_eq!(
+            RuntimeApplication::equipment_abi("3.0.1.0").unwrap(),
+            EquipmentAbi::Pc30001
+        );
+        assert_eq!(
+            RuntimeApplication::capacity_selector(&serde_json::json!({})).unwrap(),
+            2
+        );
+        assert_eq!(
+            RuntimeApplication::capacity_selector(&serde_json::json!({"revision":1})).unwrap(),
+            1
+        );
+        assert!(RuntimeApplication::capacity_selector(&serde_json::json!({"revision":3})).is_err());
+        assert!(super::profile_dir_for(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data")
+        )
+        .join("pc_v3_00_01.json")
+        .is_file());
         let (layout, display) = select(FileVersion::new(2, 0, 1, 0));
         assert_eq!(layout.profile_id, "pc-v2.01-live-add-r1");
         assert_eq!(display, "PC v2.01");
@@ -3085,6 +3283,7 @@ mod profile_dir_tests {
         let profile_dir = profile_dir_for(&data_root);
         assert_eq!(profile_dir, data_root.join("game_versions"));
         assert!(profile_dir.join("pc_v2_02.json").is_file());
+        assert!(profile_dir.join("pc_v3_00_01.json").is_file());
         // A root that already names the profile directory is used unchanged.
         assert_eq!(profile_dir_for(&profile_dir), profile_dir);
     }

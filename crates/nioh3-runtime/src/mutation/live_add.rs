@@ -13,7 +13,8 @@
 use crate::error::RuntimeError;
 use crate::mutation::count::{exclusive_json, new_operation_id, read_bytes, sha256_hex};
 use crate::mutation::descriptor::{
-    assembly_descriptor, assembly_record_in_context, new_assembly_record,
+    assembly_descriptor_for, assembly_record_in_context_for_display,
+    new_assembly_record_for_display,
 };
 use crate::mutation::evidence::{preview_rejection_complete, verify, verify_persistence};
 use crate::mutation::inventory::{
@@ -154,7 +155,11 @@ impl InstallationCandidate {
             effects.push(CandidateEffect {
                 slot: field("slot")?,
                 effect_id: field("effect_id")?,
-                value: field("value")?,
+                value: item["value"]
+                    .as_i64()
+                    .filter(|v| (i64::from(i32::MIN)..=i64::from(u32::MAX)).contains(v))
+                    .map(|v| v as u32)
+                    .ok_or_else(error)?,
                 metadata: field("metadata")?,
                 prefix: field("prefix")?,
                 tail_0: field("tail_0")?,
@@ -233,7 +238,14 @@ impl InstallationCandidate {
     /// The catalog-dependent branches (`EFFECT_SEQUENCE_ONLY` materialization
     /// and unresolved effect slots) belong to [`CatalogPolicy`].
     pub fn record_blocker(&self) -> Result<Option<&'static str>, RuntimeError> {
-        if matches!(self.playthrough, Some(4) | Some(5)) {
+        self.record_blocker_with_ng45(false)
+    }
+
+    pub fn record_blocker_with_ng45(
+        &self,
+        allow_ng45: bool,
+    ) -> Result<Option<&'static str>, RuntimeError> {
+        if !allow_ng45 && matches!(self.playthrough, Some(4) | Some(5)) {
             return Ok(Some(
                 "四、五周目候选仅供研究预览，禁止通过生成候选安装写入存档。",
             ));
@@ -456,7 +468,9 @@ impl LiveAddApplication {
     ) -> Result<(InstallationCandidate, Vec<u8>), RuntimeError> {
         let candidate = InstallationCandidate::from_payload(payload, &self.context_digest)?;
         candidate.require_search_candidate_ready()?;
-        if let Some(blocker) = candidate.record_blocker()? {
+        if let Some(blocker) = candidate
+            .record_blocker_with_ng45(self.executor.display_version() == crate::pc30001::DISPLAY)?
+        {
             return Err(candidate_rejected(blocker));
         }
         if let Some(blocker) = self.policy.catalog_blocker(&candidate)? {
@@ -467,7 +481,10 @@ impl LiveAddApplication {
                 "Materialize and finalize the candidate before live addition",
             ));
         }
-        let assembly = new_assembly_record(candidate.install_record())?;
+        let assembly = new_assembly_record_for_display(
+            candidate.install_record(),
+            self.executor.display_version(),
+        )?;
         Ok((candidate, assembly))
     }
 
@@ -483,7 +500,15 @@ impl LiveAddApplication {
         // The builder metadata depends on the inspected process (PC v2.02 sets
         // bit 25 only for its ambient identity), so the record every native
         // gate compares is built from this plan's context, never a constant.
-        let assembly = assembly_record_in_context(candidate.install_record(), &context)?;
+        let mut assembly = assembly_record_in_context_for_display(
+            candidate.install_record(),
+            &context,
+            self.executor.display_version(),
+        )?;
+        // The new compact builder maps a zero revision to 2 before preview.
+        if self.executor.display_version() == crate::pc30001::DISPLAY && assembly[0x0F] == 0 {
+            assembly[0x0F] = 2;
+        }
         for operation_id in self.operations.unresolved_ids()? {
             // A preview child owns no insertion plan: it is discovered by its own
             // durable record and recovered through the preview route, so it must
@@ -692,7 +717,11 @@ impl LiveAddApplication {
         plan.insert("operation_id".to_string(), json!(operation_id.clone()));
         plan.insert(
             "descriptor_hex".to_string(),
-            json!(hex(&assembly_descriptor(&assembly, true)?)),
+            json!(hex(&assembly_descriptor_for(
+                &assembly,
+                true,
+                self.executor.display_version()
+            )?)),
         );
         plan.insert("expected_record_hex".to_string(), json!(hex(&assembly)));
         plan.insert(

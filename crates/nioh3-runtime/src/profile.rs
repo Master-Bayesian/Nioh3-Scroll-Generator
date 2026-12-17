@@ -36,10 +36,11 @@ pub const SIGNATURE_SITE_NAMES: [&str; 8] = [
 /// *recognisable*; the native runtime profile for it still has to pass its own
 /// approval gate in [`profile_for_game_version`], so an unapproved document
 /// keeps refusing.
-pub const SUPPORTED_GAME_VERSIONS: [(FileVersion, &str); 3] = [
+pub const SUPPORTED_GAME_VERSIONS: [(FileVersion, &str); 4] = [
     (FileVersion::new(2, 0, 0, 2), "2.00.02"),
     (FileVersion::new(2, 0, 1, 0), "2.01"),
     (FileVersion::new(2, 0, 2, 0), "2.02"),
+    (FileVersion::new(3, 0, 1, 0), "3.00.01"),
 ];
 
 /// Display version the offline algorithms target.
@@ -53,7 +54,8 @@ pub const SUPPORTED_GAME_VERSION: &str = "2.01";
 /// generation identity. This is the single place that grants it, it is scoped
 /// to one exact version, and the document must still carry its validated sites
 /// for the profile to load at all.
-pub const LIVE_ADD_APPROVED_VERSIONS: [FileVersion; 1] = [FileVersion::new(2, 0, 2, 0)];
+pub const LIVE_ADD_APPROVED_VERSIONS: [FileVersion; 2] =
+    [FileVersion::new(2, 0, 2, 0), FileVersion::new(3, 0, 1, 0)];
 
 /// Exact versions whose temporary runtime overrides (the auxiliary descriptor
 /// override and the challenge-capacity override) this line accepts.
@@ -71,7 +73,8 @@ pub const LIVE_ADD_APPROVED_VERSIONS: [FileVersion; 1] = [FileVersion::new(2, 0,
 /// the v2.02 `.text`). Register and stack use at both hooks is therefore
 /// unchanged, and every session still re-reads the exact hook bytes in the
 /// live process before it writes. No live-game acceptance is claimed.
-pub const TEMPORARY_OVERRIDE_APPROVED_VERSIONS: [FileVersion; 1] = [FileVersion::new(2, 0, 2, 0)];
+pub const TEMPORARY_OVERRIDE_APPROVED_VERSIONS: [FileVersion; 2] =
+    [FileVersion::new(2, 0, 2, 0), FileVersion::new(3, 0, 1, 0)];
 
 /// Exact versions whose native generation oracle (native search, known-seed
 /// generation and grace-map capture) this line accepts.
@@ -85,7 +88,8 @@ pub const TEMPORARY_OVERRIDE_APPROVED_VERSIONS: [FileVersion; 1] = [FileVersion:
 /// pinned generation identity does not move. Acceptance evidence is the live
 /// NG3 native-vs-offline parity run recorded in
 /// `docs/knowledge/V082_LIVE_CHARACTER_EQUIPMENT_RESEARCH_20260926.md`.
-pub const NATIVE_ORACLE_APPROVED_VERSIONS: [FileVersion; 1] = [FileVersion::new(2, 0, 2, 0)];
+pub const NATIVE_ORACLE_APPROVED_VERSIONS: [FileVersion; 2] =
+    [FileVersion::new(2, 0, 2, 0), FileVersion::new(3, 0, 1, 0)];
 
 /// What one profile resolution is for.
 ///
@@ -219,6 +223,49 @@ impl NativeRuntimeProfile {
             .to_string();
         if schema != PROFILE_SCHEMA {
             return Err(RuntimeError::ProfileSchema { schema });
+        }
+
+        // Pin every site, range and signature, including the five constant-pool
+        // entries and the explicit null RVA of the inlined 46. No legacy
+        // document can use that exception.
+        if payload["display_version"] == crate::pc30001::DISPLAY
+            || payload["profile_id"] == "pc_v3_00_01"
+            || payload["file_version"] == serde_json::json!([3, 0, 1, 0])
+        {
+            let pinned: Value =
+                serde_json::from_str(include_str!("../../../data/game_versions/pc_v3_00_01.json"))
+                    .map_err(|e| RuntimeError::ProfileIntegrity {
+                        detail: e.to_string(),
+                    })?;
+            if [
+                "schema",
+                "profile_id",
+                "display_version",
+                "file_version",
+                "text_sites",
+                "rdata_sites",
+                "data_sites",
+            ]
+            .iter()
+            .any(|k| payload[*k] != pinned[*k])
+                || payload["provenance"]["executable_sha256"] != crate::pc30001::SHA256
+                || payload["provenance"]["steam_build"] != 27377563
+                || payload["rdata_sites"]["forty_six"]["relocation_status"]
+                    != "inlined_immediate_46"
+                || !payload["rdata_sites"]["forty_six"]["rva"].is_null()
+            {
+                return Err(RuntimeError::ProfileIntegrity {
+                    detail: "PC 3.00.01 site or identity mismatch".into(),
+                });
+            }
+        } else if let Some(site) = payload.pointer("/rdata_sites/forty_six") {
+            if site.get("rva").and_then(parse_rva).is_none()
+                || site["relocation_status"] == "inlined_immediate_46"
+            {
+                return Err(RuntimeError::ProfileUnresolved {
+                    site: "forty_six".into(),
+                });
+            }
         }
 
         let text_sites = payload.get("text_sites");
@@ -378,6 +425,9 @@ pub fn profile_for_game_version_for(
     let (file_name, display_version) = match version {
         candidate if candidate == FileVersion::new(2, 0, 1, 0) => ("pc_v2_01.json", "PC v2.01"),
         candidate if candidate == FileVersion::new(2, 0, 2, 0) => ("pc_v2_02.json", "PC v2.02"),
+        candidate if candidate == FileVersion::new(3, 0, 1, 0) => {
+            ("pc_v3_00_01.json", crate::pc30001::DISPLAY)
+        }
         _ => {
             return Err(RuntimeError::UnsupportedGameVersion {
                 display: version.display(),
@@ -405,25 +455,22 @@ pub fn profile_for_game_version_for(
     let blanket = enabled("product_enablement_allowed");
     // The document has to describe the version that was asked for, whatever the
     // purpose, so a misplaced or renamed document can never resolve.
-    let documented_version = payload
-        .get("file_version")
-        .and_then(Value::as_array)
-        .and_then(|parts| {
-            let numbers: Vec<u64> = parts.iter().filter_map(Value::as_u64).collect();
-            (numbers.len() == 4).then(|| {
-                FileVersion::new(
-                    numbers[0] as u16,
-                    numbers[1] as u16,
-                    numbers[2] as u16,
-                    numbers[3] as u16,
-                )
-            })
-        });
+    let documented_version = payload["file_version"].as_array().and_then(|parts| {
+        let [major, minor, build, revision] = parts.as_slice() else {
+            return None;
+        };
+        let part = |value: &Value| u16::try_from(value.as_u64()?).ok();
+        Some(FileVersion::new(
+            part(major)?,
+            part(minor)?,
+            part(build)?,
+            part(revision)?,
+        ))
+    });
     let approved = documented_version == Some(version)
+        && payload["display_version"] == display_version
         && match purpose {
-            // A blanket approval covers live addition too, so the shipped v2.01
-            // document keeps working unchanged; PC v2.02 is approved for the
-            // live-add path alone by the version-scoped list above.
+            // Keep scoped runtime bindings independent of blanket write approval.
             ProfilePurpose::LiveAdd => blanket || LIVE_ADD_APPROVED_VERSIONS.contains(&version),
             ProfilePurpose::TemporaryOverride => {
                 blanket || TEMPORARY_OVERRIDE_APPROVED_VERSIONS.contains(&version)
@@ -432,7 +479,8 @@ pub fn profile_for_game_version_for(
                 blanket || NATIVE_ORACLE_APPROVED_VERSIONS.contains(&version)
             }
             ProfilePurpose::NativeWrites => {
-                payload.get("approval_status").and_then(Value::as_str) == Some("approved")
+                version != FileVersion::new(3, 0, 1, 0)
+                    && payload.get("approval_status").and_then(Value::as_str) == Some("approved")
                     && blanket
             }
         };

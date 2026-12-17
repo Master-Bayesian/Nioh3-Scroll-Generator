@@ -105,15 +105,15 @@ fn compatibility(version: Option<GameFileVersion>) -> Value {
             "status":"known",
             "display_version":"PC v3.00.01",
             "data_version":"PC v3.00.01",
-            "resource_directory":Value::Null,
-            "runtime_profile":Value::Null,
+            "resource_directory":nioh3_data::r4_resource_dir_for_file_version(tuple).ok(),
+            "runtime_profile":"pc_v3_00_01",
             "features":{
-                "offline_scroll_generation":"unsupported",
+                "offline_scroll_generation":"supported",
                 "character_read_edit":"experimental",
-                "native_scroll_add":"unsupported",
-                "native_equipment_add":"unsupported",
+                "native_scroll_add":"experimental",
+                "native_equipment_add":"experimental",
             },
-            "reason":"Studio uses the verified local PC 3.00.01 resources for saved inventory. Generation and live editing are being adapted.",
+            "reason":"Verified local PC 3.00.01 archives support offline scroll generation, equipment rules and save editing. Live features remain experimental and require reviewed backup consent pending live-game write acceptance.",
         });
     }
     let Ok(resource_directory) = nioh3_data::r4_resource_dir_for_file_version(tuple) else {
@@ -245,19 +245,19 @@ mod tests {
     }
 
     #[test]
-    fn pc3_profile_only_advertises_saved_inventory() {
+    fn pc3_profile_distinguishes_offline_and_experimental_features() {
         let info = compatibility(Some(GameFileVersion::parse("3.0.1.0").unwrap()));
         assert_eq!(info["status"], "known");
         assert_eq!(info["display_version"], "PC v3.00.01");
-        assert!(info["resource_directory"].is_null());
-        assert!(info["runtime_profile"].is_null());
-        assert_eq!(info["features"]["character_read_edit"], "experimental");
+        assert_eq!(info["resource_directory"], "pc30001-installed-archive");
+        assert_eq!(info["runtime_profile"], "pc_v3_00_01");
+        assert_eq!(info["features"]["offline_scroll_generation"], "supported");
         for key in [
-            "offline_scroll_generation",
+            "character_read_edit",
             "native_scroll_add",
             "native_equipment_add",
         ] {
-            assert_eq!(info["features"][key], "unsupported");
+            assert_eq!(info["features"][key], "experimental");
         }
     }
 

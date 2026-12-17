@@ -11,6 +11,8 @@ if (pc30001) {
   const read = (value: string) => invoke<GameData>('desktop_request', {channel:'pc30001:catalog',value});
   try {
     installPC30001(await read('zh-CN'), await read('en-US'), await read('ja-JP'));
+    const {loadInstalledPools} = await import('../workshop/desktop-bridge');
+    await loadInstalledPools();
   } catch (error) {
     markUnavailable(String(error) || 'PC30001_DATA_INCOMPLETE');
   }

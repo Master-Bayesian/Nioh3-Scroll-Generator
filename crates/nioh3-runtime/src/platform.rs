@@ -569,6 +569,13 @@ mod imp {
                 })
             }
         };
+        if version == FileVersion::new(3, 0, 1, 0)
+            && !super::file_sha256(&executable)?.eq_ignore_ascii_case(crate::pc30001::SHA256)
+        {
+            return Err(RuntimeError::ProfileIntegrity {
+                detail: "Unexpected PC 3.00.01 executable".into(),
+            });
+        }
         let profile = profile_for_game_version_for(version, profile_dir, purpose)?;
         let module = module_range(pid, module_name)?;
         let creation_filetime =

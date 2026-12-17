@@ -1,4 +1,5 @@
-import { pc30001, pc30001Problem } from "../tauri/pc30001-data";
+import {installedPool} from "./installed-catalog";
+import { installedTitle, pc30001, pc30001Problem } from "../tauri/pc30001-data";
 import { useUiLocale, setUiLocale, localize } from "./presentation";
 import { ScrollCard } from "./ScrollCard";
 import {
@@ -81,7 +82,7 @@ function score(sample: Sample, mode: string) {
 }
 function collectionSearchText(sample: Sample): string {
   const terrain = data.terrains.find(
-    (candidate) =>
+    (candidate) => sample.terrainId ? candidate.option_id===sample.terrainId :
       !candidate.aggregate &&
       candidate.effect_keys.length === sample.terrainKeys.length &&
       candidate.effect_keys.every((key) => sample.terrainKeys.includes(key)),
@@ -91,9 +92,9 @@ function collectionSearchText(sample: Sample): string {
     `R${sample.rarity}`,
     sample.level || 180,
     sample.capacity,
-    (sample.playthrough || 3) === 3
+    installedTitle(sample.record_type) || ((sample.playthrough || 3) === 3
       ? "百境百怪绘卷 · 顿悟"
-      : `${sample.playthrough} 周目战绘卷`,
+      : `${sample.playthrough} 周目战绘卷`),
     ...sample.effects.flatMap((effect) => [effect.name, effect.role]),
     ...(sample.enemyOccurrences?.map((enemy) => enemy.name) || sample.enemies),
     ...sample.rules.flatMap((rule) => [rule.name, rule.value]),
@@ -440,7 +441,7 @@ function App() {
   const observedJob = useRef("");
   const sorting = useRef("primary");
   useEffect(() => {
-    if (!searchController || pc30001) return;
+    if (!searchController || pc30001Problem) return;
     const controller = searchController;
     let disposed = false;
     const update = () => {
@@ -492,7 +493,7 @@ function App() {
       setStatus(searchStatusText(job));
     };
     const unsubscribe = controller.subscribe(update);
-    void Promise.all([3, 4, 5].map(loadDesktopCatalog))
+    void Promise.all([3, 4, 5].map(rarity=>loadDesktopCatalog(rarity)))
       .then(() => controller.connect())
       .catch((e) => setStatus(String(e)));
     return () => {
@@ -582,7 +583,7 @@ function App() {
   function stepResult(delta: number) {
     setIndex((i) => Math.max(0, Math.min(results.length - 1, i + delta)));
   }
-  const [page, setPage] = useState(pc30001 ? "editor" : "search"),
+  const [page, setPage] = useState(pc30001Problem ? "editor" : "search"),
     [sortMode, setSortMode] = useState("primary"),
     [popup, setPopup] = useState("");
   useEffect(() => setFeedbackState(""), [popup]);
@@ -658,7 +659,9 @@ function App() {
     cancel = useRef(false),
     generation = useRef(0);
   const dialogBackdropDismiss = useDialogBackdropDismiss();
-  const context =
+  const pool = pc30001 && installedPool(q.ng,q.rarity,q.calamityExtra,q.revision);
+  const catalog = pool || data;
+  const context = pool ||
     data.contexts[`${q.ng}-${q.rarity}` as keyof typeof data.contexts];
   const change = <K extends keyof Query>(key: K, value: Query[K]) =>
     setQ((prev) => ({ ...prev, [key]: value }));
@@ -720,7 +723,21 @@ function App() {
       setRetainingCurrent(false);
     }
   }
-  function swapContext(ng: number, rarity: number) {
+  function swapContext(ng: number, rarity: number, extra = !!q.calamityExtra, revision = q.revision ?? 2) {
+    if(pc30001){
+      const calamityExtra=ng===5 && extra;
+      const next=installedPool(ng,rarity,calamityExtra,revision);
+      if(!next)return;
+      void loadDesktopCatalog(rarity,{playthrough:ng as 1|2|3|4|5,calamity_extra:calamityExtra,revision});
+      setQ(prev=>({...prev,ng,rarity,revision,calamityExtra,record_type:undefined,
+        effects:prev.effects.filter(e=>next.effects.some(v=>v.id===e.id)),
+        graces:prev.graces.filter(id=>next.graces.some(v=>v.id===id)),
+        enemies:prev.enemies.filter(e=>e.keys.every(k=>next.enemies.some(v=>v.keys.includes(k)))),
+        rules:prev.rules.filter(r=>r.keys.every(k=>next.rules.some(v=>v.keys.includes(k)))),
+        terrains:prev.terrains.filter(id=>next.terrains.some(t=>t.option_id===id))}));
+      setStatus("周目／稀有度已切换，目录已更新。");
+      return;
+    }
     if (ng !== 3) setInstallMode("save");
     const c = data.contexts[`${ng}-${rarity}` as keyof typeof data.contexts];
     const kept = q.effects
@@ -807,7 +824,7 @@ function App() {
   // selected rows with those ids are marked.
   const [conflictIds, setConflictIds] = useState<string[]>([]);
   useEffect(() => {
-    if (!desktop || q.ng >= 4 || !connected) {
+    if (!desktop || (!pc30001 && q.ng >= 4) || !connected) {
       setConditionProblem("");
       setConflictIds([]);
       return;
@@ -871,7 +888,7 @@ function App() {
     // NG4/NG5 stay native unless a measured rarity-5 map is cached.
     if (
       desktop &&
-      q.ng >= 4 &&
+      (!pc30001 && q.ng >= 4) &&
       !(q.rarity === 5 && cache?.key === cacheKey())
     ) {
       await nativeSearch(next);
@@ -890,7 +907,7 @@ function App() {
           query,
           contextDigest:
             searchController.getSnapshot().handshake!.context.context_digest,
-          cacheId: q.ng >= 4 && cache ? cache.id : null,
+          cacheId: (!pc30001 && q.ng >= 4) && cache ? cache.id : null,
           resultCount: q.count,
           allowCpuFallback: allowCpu,
         }));
@@ -991,7 +1008,7 @@ function App() {
         )}
         <Select
           label={e.name + "数值门槛"}
-          disabled={q.ng >= 4}
+          disabled={(!pc30001 && q.ng >= 4)}
           value={e.roll}
           options={[
             ["0", "数值不限"],
@@ -1040,7 +1057,7 @@ function App() {
     (e) => effectChosen(e.id),
   );
   const enemyRows = chosenFirst(
-    data.enemies.filter(
+    catalog.enemies.filter(
       (e) =>
         (tier === "全部" || e.tier.includes(tier.replace("手", ""))) &&
         `${e.name} ${localize(e.name)} ${hex(e.id)}`
@@ -1049,7 +1066,7 @@ function App() {
     ),
     (e) => enemyChosen(e.id),
   );
-  const ruleRows = data.rules.filter((r) =>
+  const ruleRows = catalog.rules.filter((r) =>
     `${r.name} ${localize(`${r.name} ${r.variants.map((v) => v.label).join(" ")}`)}`
       .toLowerCase()
       .includes(ruleFind.toLowerCase()),
@@ -1106,10 +1123,10 @@ function App() {
             className={page === "search" ? "active" : ""}
             onClick={() => setPage("search")}
             aria-label="绘卷搜索"
-            disabled={pc30001}
-            title={pc30001 ? "正在适配" : "绘卷搜索"}
+            disabled={!!pc30001Problem}
+            title="绘卷搜索"
           >
-            <span>绘卷搜索</span>{pc30001 && <small>正在适配</small>}
+            <span>绘卷搜索</span>
           </button>
           <button
             className={page === "editor" ? "active" : ""}
@@ -1130,10 +1147,10 @@ function App() {
           <button
             className={page === "favorites" ? "active" : ""}
             onClick={() => setPage("favorites")}
-            aria-label="收藏夹" disabled={pc30001} title={pc30001 ? "正在适配" : undefined}
+            aria-label="收藏夹" disabled={!!pc30001Problem}
           >
             <span>收藏夹</span>
-            <small className="nav-count">{pc30001 ? "正在适配" : favorites.length}</small>
+            <small className="nav-count">{favorites.length}</small>
           </button>
           <button
             className={page === "equipment" ? "active" : ""}
@@ -1230,7 +1247,7 @@ function App() {
         )}
       </header>
       {pc30001Problem && <Notice tone="error" text="游戏文件与 PC 3.00.01 不匹配，请检查游戏安装目录。" />}
-      {desktop&&!pc30001&&<RuntimeCompatibility/>}
+      {desktop&&!pc30001Problem&&<RuntimeCompatibility/>}
       <div className="search-page" hidden={page !== "search"}>
           <PanelContext.Provider
             value={{
@@ -1398,7 +1415,7 @@ function App() {
                 <Panel
                   title="敌人"
                   tone="blue"
-                  help="低／中／高指敌人生成池，不代表难度。添加敌人表示结果中至少包含它；游戏仍可能生成其他敌人。只有原生规则允许的低手敌人才提供地狱附身开关。"
+                  help={pc30001 ? "敌人分组来自当前绘卷目录。只有游戏规则允许的敌人才可选择地狱附身。" : "低／中／高指敌人生成池，不代表难度。添加敌人表示结果中至少包含它；游戏仍可能生成其他敌人。只有原生规则允许的低手敌人才提供地狱附身开关。"}
                   extra={
                     <button className="subtle" onClick={() => open("敌人组合")}>
                       组合说明
@@ -1468,14 +1485,14 @@ function App() {
                     </div>
                   </div>
                   <footer className="catalog-footer">
-                    {enemyRows.length} / {data.enemies.length} 个敌人
+                    {enemyRows.length} / {catalog.enemies.length} 个敌人
                   </footer>
                 </Panel>
                 <Panel
                   title="特殊规则"
                   tone="rose"
                   help="按类型查找，再选择具体对象与数值。任意变体覆盖该项全部数值；选择精确变体会替换该项旧选择。最多组合三项特殊规则。"
-                  extra={<span className="count">{data.rules.length} 组</span>}
+                  extra={<span className="count">{catalog.rules.length} 组</span>}
                 >
                   <Finder
                     label="搜索规则、部位、符咒或恩宠"
@@ -1535,7 +1552,7 @@ function App() {
                             />
                             <button
                               onClick={() => {
-                                const families = data.rules.filter(
+                                const families = catalog.rules.filter(
                                   (r) => r.category === category,
                                 );
                                 const variant =
@@ -1646,13 +1663,13 @@ function App() {
                   help="地形条件之间取任一；精确项代表完整结果，不是地图场景。挑战次数筛选种子决定的初始上限，不是剩余次数。"
                 >
                   <div className="terrain-options">
-                    {data.terrains
+                    {catalog.terrains
                       .filter((t) => t.aggregate)
                       .map((t) => (
                         <button
                           className={
                             "terrain-all " +
-                            (data.terrains
+                            (catalog.terrains
                               .filter(
                                 (v) =>
                                   !v.aggregate &&
@@ -1666,7 +1683,7 @@ function App() {
                           }
                           key={t.option_id}
                           onClick={() => {
-                            const ids = data.terrains
+                            const ids = catalog.terrains
                               .filter(
                                 (v) =>
                                   !v.aggregate &&
@@ -1686,7 +1703,7 @@ function App() {
                           {t.name} · 全选
                         </button>
                       ))}
-                    {data.terrains
+                    {catalog.terrains
                       .filter((t) => !t.aggregate)
                       .map((t) => (
                         <button
@@ -1861,7 +1878,7 @@ function App() {
                           )
                         }
                       />
-                      {q.ng === 3 && enemyCanBePossessed(e) && (
+                      {(pc30001 || q.ng === 3) && enemyCanBePossessed(e) && (
                         <ToggleSwitch
                           compact
                           label="地狱附身"
@@ -1906,7 +1923,7 @@ function App() {
                         {!r.id.startsWith("category:") && (
                           <>
                             {" · "}
-                            {data.rules
+                            {catalog.rules
                               .find((f) => f.id === r.id)
                               ?.variants.find(
                                 (v) => String(v.key) === r.variant,
@@ -1990,7 +2007,7 @@ function App() {
                     }
                   >
                     地形任一 ·{" "}
-                    {data.terrains.find((t) => t.option_id === id)?.name} ×
+                    {catalog.terrains.find((t) => t.option_id === id)?.name} ×
                   </button>
                 ))}
                 {q.capacities.map((n) => (
@@ -2010,10 +2027,10 @@ function App() {
               </div>
             </div>
           </section>
-          {desktop && q.ng >= 4 && (
+          {desktop && (!pc30001 && q.ng >= 4) && (
             <div className="native-search-source">
               <SavePicker />
-              {q.ng >= 4 && q.rarity === 5 && (
+              {(!pc30001 && q.ng >= 4) && q.rarity === 5 && (
                 <div>
                   <button
                     disabled={busy}
@@ -2041,6 +2058,12 @@ function App() {
           )}
           <section className="search-dock">
             <div className="search-fields">
+              {pc30001 && <label>绘卷修订<Select label="绘卷修订" value={q.revision ?? 2}
+                options={[["2","修订 2（当前）"],["1","修订 1（旧版）"]]}
+                onChange={v=>swapContext(q.ng,q.rarity,q.calamityExtra,v==="1"?1:2)} /></label>}
+              {pc30001 && q.ng===5 && <label>战界<Select label="战界" value={q.calamityExtra?1:0}
+                options={[["0","普通战界（修罗 ≤20）"],["1","深层战界（修罗 >20，含新恩宠）"]]}
+                onChange={v=>swapContext(q.ng,q.rarity,v==="1")} /></label>}
               <label>
                 周目
                 <Select
@@ -2050,8 +2073,8 @@ function App() {
                     ["1", "一周目"],
                     ["2", "二周目"],
                     ["3", "三周目"],
-                    ["4", "四周目（研究）"],
-                    ["5", "五周目（研究）"],
+                    ["4", pc30001 ? "四周目" : "四周目（研究）"],
+                    ["5", pc30001 ? "五周目" : "五周目（研究）"],
                   ]}
                   onChange={(v) => swapContext(Number(v), q.rarity)}
                 />
@@ -2074,8 +2097,8 @@ function App() {
                 <input
                   aria-label="绘卷等级"
                   type="number"
-                  min="0"
-                  max="180"
+                  min={pc30001 ? "1" : "0"}
+                  max={pc30001 ? "200" : "180"}
                   value={q.level}
                   onChange={(e) => change("level", e.target.valueAsNumber)}
                 />
@@ -2086,7 +2109,7 @@ function App() {
                   aria-label="推荐等级"
                   type="number"
                   min="142"
-                  max="356"
+                  max={pc30001 ? Math.max(...Object.keys(data.levels).map(Number)) : 356}
                   value={q.recommended}
                   onChange={(e) =>
                     change("recommended", e.target.valueAsNumber)
@@ -2162,7 +2185,9 @@ function App() {
             <div className="known-id-context" aria-label="已知 ID 使用的设置">
               <strong>按 ID 查看沿用上方设置</strong>
               <div className="known-id-values">
-                <span>生成：</span><span><b>周目</b> {q.ng}</span><span><b>稀有度</b> R{q.rarity}</span><span><b>绘卷等级</b> {q.level}</span>
+                <span>生成：</span><span><b>周目</b> {q.ng}</span>
+                {pc30001 && <span>{q.revision===1 ? "修订 1（旧版）" : "修订 2（当前）"}</span>}
+                {pc30001 && q.ng===5 && <span>{q.calamityExtra ? "深层战界（修罗 >20，含新恩宠）" : "普通战界（修罗 ≤20）"}</span>}<span><b>稀有度</b> R{q.rarity}</span><span><b>绘卷等级</b> {q.level}</span>
               </div>
               <div className="known-id-values">
                 <span>显示与添加：</span><span><b>推荐等级</b> {q.recommended}</span>
@@ -2192,7 +2217,7 @@ function App() {
                   // when the form changes before its response arrives.
                   const requested = structuredClone(q);
                   if (desktop) {
-                    if (requested.ng >= 4) {
+                    if (!pc30001 && requested.ng >= 4) {
                       void nativeSearch(false, true);
                       return;
                     }
@@ -2204,6 +2229,7 @@ function App() {
                       false,
                       requested.enemyVariant,
                       requested.ng,
+                      {revision:requested.revision,calamity_extra:requested.calamityExtra,record_type:requested.record_type},
                     )
                       .then((sample) => {
                         setResults([sample]);
@@ -2265,7 +2291,7 @@ function App() {
             </button>
             <Select
               label="结果排序"
-              disabled={submitted.ng >= 4}
+              disabled={!pc30001 && submitted.ng >= 4}
               value={sortMode}
               options={[
                 ["primary", "主词条评分 ↓"],

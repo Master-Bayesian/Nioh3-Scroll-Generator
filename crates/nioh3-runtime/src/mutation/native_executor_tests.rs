@@ -705,7 +705,9 @@ fn transport_for_layout(
     layout: LiveAddLayout,
     executable_sha256: Option<&str>,
 ) -> Result<FakeLiveAddTransport, RuntimeError> {
-    let inventory_layout = if layout == PC_V202_LIVE_ADD_CANDIDATE {
+    let inventory_layout = if layout == crate::mutation::native_abi::PC_V30001_LIVE_ADD {
+        crate::mutation::inventory::PC_V30001_INVENTORY_LAYOUT
+    } else if layout == PC_V202_LIVE_ADD_CANDIDATE {
         crate::mutation::inventory::PC_V202_INVENTORY_LAYOUT_CANDIDATE
     } else {
         crate::mutation::inventory::PC_V201_INVENTORY_LAYOUT
@@ -724,6 +726,40 @@ fn transport_for_layout(
 /// The opt-in research candidate: the pinned layout, the pinned version and the
 /// exact executable are all required, and the run then plans and inserts over
 /// synthetic memory exactly like the product pair does.
+#[test]
+fn pc30001_preview_insert_and_readback_require_the_exact_hash() -> Result<(), RuntimeError> {
+    let fixture = Fixture::new("pc30001-binding");
+    let layout = crate::mutation::native_abi::PC_V30001_LIVE_ADD;
+    let transport =
+        transport_for_layout(&fixture, layout, Some(PC_V202_CANDIDATE_EXECUTABLE_SHA256))?;
+    let mut bad = NativeLiveAddExecutor::new(transport, layout, crate::pc30001::DISPLAY)
+        .with_compatible_executable();
+    assert!(bad.inspect().is_err());
+    assert_eq!(bad.transport().reads, 0);
+    let transport = transport_for_layout(&fixture, layout, Some(crate::pc30001::SHA256))?;
+    let mut executor = NativeLiveAddExecutor::new(transport, layout, crate::pc30001::DISPLAY)
+        .with_budget(budget());
+    let mut assembly = assembly_record(0x1E82, 0x0BAD_F00D, 4);
+    assembly[0x0F] = 2;
+    let (plan, before, index) = executor.inspect()?;
+    assert_eq!(index.entries.len(), 1);
+    assert_eq!(plan["function_address"], 0x7FF0_0058_2204u64);
+    let mut plan = prepared_plan(&plan, &assembly);
+    assert_eq!(executor.preview(&plan, &assembly)?["phase"], "completed");
+    plan["descriptor_hex"] = json!(hex(&crate::mutation::descriptor::assembly_descriptor_for(
+        &assembly,
+        true,
+        crate::pc30001::DISPLAY
+    )?));
+    assert_eq!(executor.insert(&plan)?["phase"], "completed");
+    let (after, index) = executor.readback()?;
+    assert_eq!(after.entries.len(), before.entries.len() + 1);
+    assert_eq!(index.slot_of(&0x3345u64.to_string()), Some(0));
+    assert_eq!(executor.transport().submissions.len(), 2);
+    assert!(executor.safe_to_shutdown());
+    Ok(())
+}
+
 #[test]
 fn the_pinned_candidate_binding_plans_and_inserts() -> Result<(), RuntimeError> {
     let fixture = Fixture::new("candidate-binding");

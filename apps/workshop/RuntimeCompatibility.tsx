@@ -17,6 +17,7 @@ type Report={
 type Action="inspect"|"prepare"|"accept"|"cancel";
 const technical=(text:string)=>React.createElement("code",null,text);
 const labels:Record<string,string>={
+ live_write_acceptance_pending:"实时写入验收状态",pc_v3_00_01_live_write_unaccepted:"PC 3.00.01 尚未完成实机写入验收",
  executable_sha256:"游戏程序指纹",game_version:"游戏版本",character_layout_evidence:"角色结构验证范围",
  unsupported_version:"此版本没有受支持的运行配置",backup_required:"需要重新创建并验证备份",backup_unverified:"备份未通过验证",consent_audit_failed:"确认记录未能安全保存",
  live_character:"实时角色读取与编辑",live_scroll_add:"实时添加绘卷",live_equipment_add:"实时添加装备",live_count_edit:"实时修改绘卷次数",native_generation:"原生绘卷生成、搜索与恩宠查询",temporary_override:"临时辅助参数覆盖",challenge_capacity_override:"临时挑战容量覆盖",
@@ -28,10 +29,12 @@ const describe=(code:string)=>labels[code]||code;
 /** "Don't show again for this version": the game version plus the executable fingerprint the player accepted. */
 const SKIP_KEY="nioh3-compatibility-skip";
 const fingerprint=(report:Report|null)=>report?.game_version?report.game_version+"|"+(report.differences?.find(difference=>difference.code==="executable_sha256")?.actual??""):"";
-function remembered(report:Report|null){
+const requiresReview=(report:Report|null)=>report?.game_version==="3.0.1.0" || !!report?.differences?.some(d=>d.code==="live_write_acceptance_pending");
+export function remembered(report:Report|null){
+ if(requiresReview(report))return false;
  try{const key=fingerprint(report);return !!key&&localStorage.getItem(SKIP_KEY)===key;}catch{return false;}
 }
-const impacts:Record<string,string>={executable_sha256:"需要本次风险确认",game_version:"按此版本限制可用功能",character_layout_evidence:"角色功能仍属实验性"};
+const impacts:Record<string,string>={live_write_acceptance_pending:"实时写入前须验证备份并确认风险。",executable_sha256:"需要本次风险确认",game_version:"按此版本限制可用功能",character_layout_evidence:"角色功能仍属实验性"};
 const remedies:Record<string,string>={unsupported_version:"请在设置中检查已选择的游戏程序。使用受支持版本后，重新连接并准备。",backup_required:"请确认存档位置可读取、备份目录可写入，然后重试备份。",backup_unverified:"请确认存档位置可读取、备份目录可写入，然后重试备份。",consent_audit_failed:"请确认工作室数据目录可写入，然后重新准备。"};
 
 /** Native consent is bound to the process, fresh verified backup and exact plan. */
@@ -65,7 +68,7 @@ export function RuntimeCompatibility(){
     setReport(next);
     if(kind==="accept"){
      if(!next.accepted)throw Error("COMPATIBILITY_CONFIRMATION_REQUIRED");
-     if(skip){try{localStorage.setItem(SKIP_KEY,fingerprint(next));}catch{}}
+     if(skip&&!requiresReview(next)){try{localStorage.setItem(SKIP_KEY,fingerprint(next));}catch{}}
      visible.current=false;setOpen(false);window.dispatchEvent(new Event("nioh3:compatibility-accepted"));
     }
    }catch(error){
@@ -186,7 +189,7 @@ export function RuntimeCompatibility(){
     </section>}
     {!referenceMatched&&<><label><input data-action="compatibility-risk" type="checkbox" checked={risk} disabled={busy||closing||!canAccept} onChange={event=>setRisk(event.target.checked)}/>我已核对本次计划，了解跳过检查的范围和风险</label>
     <label><input data-action="compatibility-backup" type="checkbox" checked={backed} disabled={busy||closing||!canAccept} onChange={event=>setBacked(event.target.checked)}/>我已确认上方备份对应本次准备时的存档快照</label>
-    <label><input data-action="compatibility-skip" type="checkbox" checked={skip} disabled={busy||closing||!report?.game_version} onChange={event=>setSkip(event.target.checked)}/>此游戏版本不再提示（之后自动备份并进入兼容模式；游戏更新后会重新提示）</label></>}
+    {!requiresReview(report) && <label><input data-action="compatibility-skip" type="checkbox" checked={skip} disabled={busy||closing||!report?.game_version} onChange={event=>setSkip(event.target.checked)}/>此游戏版本不再提示（之后自动备份并进入兼容模式；游戏更新后会重新提示）</label>}</>}
     <Notice text={message}/>
     {closing&&<p role="status">正在关闭工具，请等待当前操作安全结束。</p>}
    </div>

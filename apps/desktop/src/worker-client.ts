@@ -1,3 +1,11 @@
 import type { WorkerRequest } from '../../../packages/contracts/generated';
 
-export type StartParams = Extract<WorkerRequest, { method: 'search.start' }>['params'];
+export type ScrollProfile = {
+  revision?: 0 | 1 | 2;
+  record_type?: number;
+  calamity_extra?: boolean;
+};
+export type CatalogOptions = ScrollProfile & {playthrough?: 1 | 2 | 3 | 4 | 5};
+export type InstalledFields = ScrollProfile & {mode_mask?: 1 | 2 | 4; installable?: boolean};
+type BaseStart = Extract<WorkerRequest, { method: 'search.start' }>['params'];
+export type StartParams = BaseStart & {query: BaseStart['query'] & ScrollProfile};

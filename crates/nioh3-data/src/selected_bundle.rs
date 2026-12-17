@@ -101,6 +101,20 @@ pub fn resolve_selected_generation_bundle(
     data_root: &Path,
     file_version: (u16, u16, u16, u16),
 ) -> Result<SelectedGenerationBundle, Box<dyn Error>> {
+    if file_version == crate::PC30001_VERSION {
+        let _verified = crate::installed_pc30001()?;
+        let source = nioh3_pc30001::source_digest();
+        let identity =
+            |label: &str| format!("{:x}", Sha256::digest(format!("3.0.1.0/{label}/{source}")));
+        return Ok(SelectedGenerationBundle {
+            file_version,
+            versioned_resource_dir: crate::PC30001_DIRECTORY,
+            bundle_digest: identity("installed-bundle"),
+            versioned_digest: identity("installed-version"),
+            // No product data-root files participate in this selection.
+            files: Vec::new(),
+        });
+    }
     // Reject an unknown version before anything below the data root is opened.
     let versioned_resource_dir = super::r4_resource_dir_for_file_version(file_version)?;
 

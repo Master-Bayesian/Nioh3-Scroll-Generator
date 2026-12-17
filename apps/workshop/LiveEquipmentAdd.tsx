@@ -1,3 +1,4 @@
+import {pc30001} from "../tauri/pc30001-data";
 import React, {useEffect, useMemo, useRef, useState, useSyncExternalStore} from "react";
 import type {EquipmentAddition} from "../../packages/contracts/protected-responses";
 import {ADD_CATALOG,ADD_SETS,ADD_TYPES,FacetFilter,MAJOR_ORDER,SET_MAJOR,matchesClass,nameLabel} from "./equipment-facets";
@@ -43,7 +44,7 @@ function integer(value:string,min:number,max:number):number|null {
 export function LiveEquipmentAdd({onBusy,onAdded}:{onBusy?:(busy:boolean)=>void;onAdded?:()=>void}) {
   const [query,setQuery]=useState(""),[kind,setKind]=useState(""),[type,setType]=useState(""),[school,setSchool]=useState("");
   const [item,setItem]=useState<number|null>(null);
-  const [level,setLevel]=useState("180"),[plus,setPlus]=useState("20"),[rarity,setRarity]=useState("4"),[manualSeed,setManualSeed]=useState("0");
+  const [level,setLevel]=useState(pc30001 ? "200" : "180"),[plus,setPlus]=useState("20"),[rarity,setRarity]=useState("4"),[manualSeed,setManualSeed]=useState("0");
   // The checkpoint backs up the save chosen in the shared picker; with none chosen the worker picks the only save.
   const save=useSyncExternalStore(saveSession?saveSession.subscribe:()=>()=>{},saveSession?saveSession.getSnapshot:()=>null);
   const backupPath=save?.selected?.path??"";
@@ -60,7 +61,7 @@ export function LiveEquipmentAdd({onBusy,onAdded}:{onBusy?:(busy:boolean)=>void;
   const selectedSave = save?.selected ?? null;
   const selectedInventory = save?.inventory?.save_id === selectedSave?.save_id ? save?.inventory : null;
   const context = useMemo<LiveEquipmentSearchContext>(() => ({
-    item, level: integer(level, 1, 65535), plus: integer(plus, 0, 65535), rarity: integer(rarity, 0, 5),
+    item, level: integer(level, 1, pc30001 ? 200 : 65535), plus: integer(plus, 0, 65535), rarity: integer(rarity, 0, 5),
     saveId: selectedSave?.save_id ?? null, source: selectedInventory?.source_sha256 ?? null, wanted,
   }), [item, level, plus, rarity, selectedSave, selectedInventory, wanted]);
   const selectedSeed = selection?.context === context ? selection.seed : null;

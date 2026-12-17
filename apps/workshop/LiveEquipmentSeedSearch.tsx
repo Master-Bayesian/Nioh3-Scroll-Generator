@@ -1,3 +1,5 @@
+import {pc30001} from "../tauri/pc30001-data";
+import {DropMode,type DropMask} from "./DropMode";
 import React, {useEffect, useMemo, useRef, useState} from "react";
 import type {PublicOperation} from "../desktop/src/operations-api";
 import type {EquipmentGraceSeeds, EquipmentRules, EquipmentSeeds} from "../../packages/contracts/protected-responses";
@@ -24,6 +26,8 @@ export function LiveEquipmentSeedSearch({context, selectedSeed, locked, onWanted
   onBusy: (busy: boolean) => void; effectName: (id: number) => string;
 }) {
   const {item, level, plus, rarity, saveId, source, wanted} = context;
+  const [dropMask,setDropMask]=useState<DropMask>(1);
+  const modeParams=pc30001 ? {mode_mask:dropMask} : {};
   const [rulesState, setRules] = useState<{identity: string; rules: EquipmentRules} | null>(null);
   const [message, setMessage] = useState("");
   const [searching, setSearching] = useState(false);
@@ -31,7 +35,7 @@ export function LiveEquipmentSeedSearch({context, selectedSeed, locked, onWanted
   const running = useRef(false), mounted = useRef(false);
   const requestEpoch = useRef(0);
   const callbacks = useRef({onBusy, onWanted}); callbacks.current = {onBusy, onWanted};
-  const rulesIdentity = JSON.stringify([item, level, rarity]);
+  const rulesIdentity = JSON.stringify([item, level, rarity, dropMask]);
   const rules = rulesState?.identity === rulesIdentity ? rulesState.rules : null;
   // A new context object distinguishes A → B → A from an unchanged A.
   const current = useRef(context); current.current = context;
@@ -43,7 +47,7 @@ export function LiveEquipmentSeedSearch({context, selectedSeed, locked, onWanted
     let active = true;
     setRules(null); setMessage(""); callbacks.current.onWanted([]);
     if (item !== null && level !== null && rarity !== null) {
-      void window.operations.execute({method: "runtime.equipment_rules", params: {item_id: item, level, rarity, hell: false}})
+      void window.operations.execute({method: "runtime.equipment_rules", params: {...modeParams,item_id: item, level, rarity, hell: false}})
         .then(reply => {
           if (!active) return;
           if (!reply || !("known" in reply)) throw Error("EQUIPMENT_RULES_EXPECTED");
@@ -94,7 +98,7 @@ export function LiveEquipmentSeedSearch({context, selectedSeed, locked, onWanted
       const state = saved.generation?.difficulties.find(entry => entry.difficulty === saved.generation?.difficulty);
       if (!state) throw Error("无法读取目标存档的难度和进度，请重新读取后再查找。");
       const admittedSkills = saved.generation?.admitted_skills;
-      const seedParams = {item_id: item, rarity, difficulty: state.difficulty, progress: state.progress, limit: 40};
+      const seedParams = {...modeParams,item_id: item, rarity, difficulty: state.difficulty, progress: state.progress, limit: 40};
       const graces = new Set(rules?.graces ?? []);
       const graceOnlyId = wanted.length === 1 && wanted[0].ids.length === 1 && graces.has(wanted[0].ids[0])
         ? wanted[0].ids[0] : undefined;
@@ -133,6 +137,12 @@ export function LiveEquipmentSeedSearch({context, selectedSeed, locked, onWanted
   return <fieldset className="live-equipment-seed-search" disabled={locked}>
     <legend>按词条查找种子</legend>
     <div className="live-equipment-seed-body">
+    {pc30001 && <DropMode value={dropMask} disabled={locked || searching} onChange={mask=>{
+      requestEpoch.current++;
+      setDropMask(mask);
+      setSearch(null);
+      onResetSelection();
+    }} />}
     <p className="equipment-notes">搜索使用目标存档的难度和进度，不包含敌人或地区掉落加成；实际词条以游戏生成的预览为准。</p>
     {!saveId && <p className="equipment-notes">请先选择当前角色的目标存档，再按词条查找。</p>}
     {rules && !searchSupported && <p className="equipment-notes">这件物品暂不支持按词条查找，可手动填写种子后生成实时预览。</p>}

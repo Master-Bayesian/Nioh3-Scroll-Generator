@@ -135,6 +135,10 @@ class RealWorkerIdentityTests(unittest.TestCase):
         out = self.temp / f"identity-{role}{'-shipped' if shipped else ''}.json"
         environment = dict(os.environ)
         environment.pop("NIOH3_WORKER_IDENTITY_OPT_IN", None)
+        # The representative save.discover request must never enumerate a player's saves.
+        local_data = self.temp / "local-app-data"
+        local_data.mkdir(exist_ok=True)
+        environment["LOCALAPPDATA"] = str(local_data)
         # The staged manifest never carries the identity selection, so the
         # acceptance harness injects this exact four-part version at spawn.
         environment.setdefault("NIOH3_PARITY_GAME_FILE_VERSION", "2.0.2.0")

@@ -1,0 +1,497 @@
+//! CUDA and DirectCompute Natural invert the same 69069*x+1 and test the
+//! displayed low 28 bits. Calamity flags are added only after enumeration.
+//! R4Primary hardcodes Grace, one promotion trial and five source slots.
+//! The effect-preimage DLL's fixed-draw PrimaryPivot uses only affine inversion
+//! and explicit promotion intervals here. A promoted family admits both normal
+//! and star lotteries, with exact shuffle and secondary rolls decided forward.
+//! Never use the fused auxiliary path (512-row ceiling, old row layout and
+//! one-word rules), or the fused effect mask (hardwired special-mode/finalizer
+//! and no Calamity destination flag). Both would discard valid candidates.
+//! The legacy EffectPreimage verifier also owns a PC2 EffectTableIndex.
+use super::*;
+use crate::{
+    collector::*,
+    effect_path::{self, PrimaryPivotFamily, U16Run},
+    native_search::{
+        ExecutionPolicy, NativeSearchError, PivotMatch, PivotWindow, R4PrimaryPivotSpec,
+    },
+    search_backend::{
+        NativePivotQuery as Pivot, PageRequest, PrimaryPivotFamilySpec, SearchBackend,
+    },
+};
+use std::{path::Path, sync::Arc};
+
+pub(crate) struct Factory(Option<Arc<SearchBackend>>, Arc<engine::Materializer>);
+impl Factory {
+    pub fn new(root: &Path, path: Option<&Path>, source: Arc<engine::Materializer>) -> Self {
+        Self(SearchBackend::load(root, path).map(Arc::new), source)
+    }
+}
+struct Scan {
+    backend: Option<Arc<SearchBackend>>,
+    pivot: Pivot,
+    source: Arc<engine::Materializer>,
+}
+fn failed(e: impl std::fmt::Debug) -> CollectorError {
+    CollectorError::new("SEARCH_FAILED", format!("{e:?}"))
+}
+impl SearchFactory for Factory {
+    fn collector(
+        &self,
+        q: &SearchQuery,
+    ) -> std::result::Result<Arc<dyn SearchCollector>, CollectorError> {
+        let pc = self.1.pc().map_err(failed)?;
+        let p = Profile::parse(&query_params(q, 0)).map_err(failed)?;
+        let pivot = compile(
+            &pc.r,
+            p,
+            q,
+            pc.map(p),
+            self.0.as_ref().is_some_and(|b| b.preimage().is_ok()),
+        )
+        .map_err(failed)?;
+        Ok(Arc::new(Scan {
+            backend: self.0.clone(),
+            pivot,
+            source: self.1.clone(),
+        }))
+    }
+}
+
+fn lottery(r: &Resources, p: Profile, bonus: bool) -> Result<Vec<u32>> {
+    let pool = r.candidates(
+        p.ctx,
+        sc::CandidateFilter {
+            column: 59,
+            old: None,
+            prior_groups: &[],
+            caps: &r.capacities(p.ctx.grade),
+            stage: Some(sc::SlotRequest {
+                bonus,
+                special: false,
+            }),
+        },
+    )?;
+    if pool.is_empty() {
+        if bonus {
+            return lottery(r, p, false);
+        }
+        return Err("empty primary lottery".into());
+    }
+    let total = pool.iter().map(|a| a.1).sum::<u32>() + 1;
+    let mut i = 0;
+    let mut upper = pool[0].1;
+    Ok((0..65536)
+        .map(|v| {
+            let ticket = index(v, total);
+            while ticket > upper {
+                i += 1;
+                upper += pool[i].1;
+            }
+            u32::from(pool[i].0)
+        })
+        .collect())
+}
+pub(super) fn compile(
+    r: &Resources,
+    p: Profile,
+    q: &SearchQuery,
+    map: Option<&GraceMap>,
+    preimage_available: bool,
+) -> Result<Pivot> {
+    let wanted = |id| {
+        q.grace_effect_ids.contains(&id)
+            || (q.grace_effect_ids.is_empty() && q.grace_effect_id == Some(id))
+    };
+    let values = (0..=u16::MAX)
+        .filter(|v| {
+            q.grace_effect_ids.is_empty() && q.grace_effect_id.is_none()
+                || map
+                    .and_then(|m| m.grace_id_for_first_u16(*v))
+                    .is_some_and(wanted)
+        })
+        .collect::<Vec<_>>();
+    if values.is_empty() {
+        return Err("no matching Grace buckets".into());
+    }
+    let (trials, threshold) = generation::promotion(r, p.ctx)?;
+    if !q.primary_effect_ids.is_empty() && trials == 1 && sc::playthrough(p.ctx.item)? >= 3 {
+        let normal = lottery(r, p, false)?;
+        let star = lottery(r, p, true)?;
+        let cut = (0..65536)
+            .find(|&v| index(v, 10000) >= threshold)
+            .unwrap_or(65536);
+        if q.rarity == 4 && map.is_some() && r.stage_count(p.ctx.grade)? == 5 {
+            let bytes = |v: Vec<u32>| v.into_iter().flat_map(u32::to_le_bytes).collect();
+            return Ok(Pivot::R4Primary {
+                values,
+                spec: R4PrimaryPivotSpec {
+                    allowed_effect_ids: q.primary_effect_ids.clone(),
+                    context_count: 1,
+                    context_by_first_u16: vec![0; 65536],
+                    normal_lookups: bytes(normal),
+                    promoted_lookups: bytes(star),
+                    promotion_success_lookup: (0..65536).map(|i| u8::from(i < cut)).collect(),
+                    random7_lookup: (0..65536).map(|i| index(i, 7) as u8).collect(),
+                },
+            });
+        }
+        if preimage_available && values.len() == 65536 && (1..65536).contains(&cut) {
+            let draw = 1 + u32::from(map.is_some());
+            let mut families = vec![];
+            for (promoted, lo, hi) in [(false, cut, 65535), (true, 0, cut - 1)] {
+                let allowed = (0..=u16::MAX)
+                    .filter(|&i| {
+                        q.primary_effect_ids.contains(&normal[i as usize])
+                            || promoted && q.primary_effect_ids.contains(&star[i as usize])
+                    })
+                    .fold(Vec::<U16Run>::new(), |mut runs, i| {
+                        match runs.last_mut() {
+                            Some(last) if last.end.checked_add(1) == Some(i) => last.end = i,
+                            _ => runs.push(U16Run { start: i, end: i }),
+                        }
+                        runs
+                    });
+                if allowed.is_empty() {
+                    continue;
+                }
+                let family = PrimaryPivotFamily {
+                    promoted_states: if promoted { vec![Some(0)] } else { vec![None] },
+                    pivot_draw_index: draw + 1 + 7 * u32::from(promoted),
+                    pivot_allowed_u16: allowed,
+                    promotion_draw_index: draw,
+                    promotion_u16_runs: vec![U16Run {
+                        start: lo as u16,
+                        end: hi as u16,
+                    }],
+                };
+                let plan = effect_path::primary_pivot_native_plan(&family)
+                    .map_err(|e| format!("{e:?}"))?;
+                families.push(PrimaryPivotFamilySpec {
+                    values: plan.values,
+                    descriptors: plan.descriptors,
+                    params: plan.params,
+                    promotion_u16_runs: family.promotion_u16_runs,
+                });
+            }
+            if !families.is_empty()
+                && families.iter().map(|f| f.values.len()).sum::<usize>() < 65536
+            {
+                return Ok(Pivot::PrimaryPivot {
+                    families: Arc::new(families),
+                });
+            }
+        }
+    }
+    Ok(Pivot::Natural { values })
+}
+
+impl Scan {
+    fn cpu(
+        &self,
+        start: u64,
+        end: u64,
+        limit: usize,
+        cancelled: &dyn Fn() -> bool,
+    ) -> std::result::Result<(Vec<PivotMatch>, u64), CollectorError> {
+        let window = PivotWindow {
+            start_index: start,
+            stop_index: end,
+            draw_index: 1,
+            low16_stride: self.pivot.low16_stride(),
+        };
+        let mut cursor = start;
+        let mut hits = vec![];
+        while cursor < end && hits.len() < limit && !cancelled() {
+            cursor += 1;
+            let seed = match &self.pivot {
+                Pivot::PrimaryPivot { families } => {
+                    let seed = crate::search_backend::replay_primary_pivot_seed(families, cursor)
+                        .map_err(failed)?;
+                    let mut local = cursor - 1;
+                    let f = families
+                        .iter()
+                        .find(|f| {
+                            if local < f.pivot_state_count() {
+                                true
+                            } else {
+                                local -= f.pivot_state_count();
+                                false
+                            }
+                        })
+                        .ok_or_else(|| failed("invalid family"))?;
+                    let mut rng = Stream::new(seed);
+                    let mut word = 0;
+                    for _ in 0..f.params.promotion_draw_index {
+                        word = rng.high_word();
+                    }
+                    if !f.promotion_u16_runs.iter().any(|a| a.contains(word as u16)) {
+                        continue;
+                    }
+                    seed
+                }
+                Pivot::Natural { values } | Pivot::R4Primary { values, .. } => {
+                    SearchBackend::replay_pivot_seed(values, &window, cursor).map_err(failed)?
+                }
+                _ => return Err(failed("incompatible installed pivot")),
+            };
+            if seed <= sc::DISPLAY_MASK && seed as u16 != 0 {
+                hits.push(PivotMatch {
+                    seed,
+                    trial: cursor,
+                });
+            }
+        }
+        Ok((hits, cursor))
+    }
+}
+impl SearchCollector for Scan {
+    fn native_unit_trials(&self) -> Option<u64> {
+        Some(65536)
+    }
+    fn collect(
+        &self,
+        b: &BatchRequest<'_>,
+        progress: &mut dyn FnMut(&IntersectionReport),
+        cancelled: &dyn Fn() -> bool,
+    ) -> std::result::Result<SearchBatch, CollectorError> {
+        let size = self.pivot.family_size();
+        let start = b.start_after_trial.min(size);
+        let end = start.saturating_add(b.max_trials_per_batch).min(size);
+        let mut cursor = start;
+        let limit = b.result_count.max(4096);
+        let mut matches = vec![];
+        let mut report = IntersectionReport {
+            start_after_trial: start,
+            inspected_through_trial: start,
+            family_size: size,
+            fixed_seed_count: 0,
+            stages: vec![],
+            complete_match_count: 0,
+            exhausted_family: start == size,
+        };
+        while cursor < end && matches.len() < b.result_count && !cancelled() {
+            let chunk = (end - cursor).min(self.pivot.max_chunk_trials());
+            let page = self
+                .backend
+                .as_ref()
+                .ok_or(NativeSearchError::Unavailable)
+                .and_then(|backend| {
+                    let _pin = backend.pin_policy(ExecutionPolicy::from_allow_cpu_fallback(
+                        b.allow_cpu_fallback,
+                    ))?;
+                    let _preimage = backend.pin_preimage_policy(
+                        crate::preimage::PreimagePolicy::from_allow_cpu_fallback(
+                            b.allow_cpu_fallback,
+                        ),
+                    );
+                    backend.collect_page(
+                        &self.pivot,
+                        &PageRequest::chunk(cursor, chunk, chunk, limit),
+                        cancelled,
+                    )
+                });
+            let (raw, next) = match page {
+                Ok(page) => (page.matches, page.next_cursor),
+                Err(
+                    e
+                    @ (NativeSearchError::Unavailable | NativeSearchError::PreimageUnavailable(_)),
+                ) => {
+                    if !b.allow_cpu_fallback {
+                        return Err(CollectorError::unavailable(format!("{e:?}")));
+                    }
+                    self.cpu(cursor, cursor + chunk, limit, cancelled)?
+                }
+                Err(e) => return Err(failed(e)),
+            };
+            if next <= cursor {
+                if cancelled() {
+                    break;
+                }
+                return Err(failed("pivot page made no progress"));
+            }
+            cursor = next;
+            let mut interrupted = false;
+            for hit in raw {
+                if cancelled() {
+                    cursor = hit.trial - 1;
+                    interrupted = true;
+                    break;
+                }
+                report.fixed_seed_count += 1;
+                let verified = self
+                    .source
+                    .materialize(b.query, hit.seed, hit.trial, None)?;
+                if crate::jobs::accepts(b.query, &verified) {
+                    matches.push(hit);
+                    if matches.len() == b.result_count {
+                        cursor = hit.trial;
+                        break;
+                    }
+                }
+            }
+            report.inspected_through_trial = cursor;
+            report.complete_match_count = matches.len() as u64;
+            report.exhausted_family = cursor == size;
+            progress(&report);
+            if interrupted {
+                break;
+            }
+        }
+        Ok(SearchBatch {
+            matches,
+            next_start_after_trial: Some(cursor),
+            intersection_report: Some(report),
+            streamed: false,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn installed_pivot_differential() {
+        let Some(ref game) = crate::pc30001_test_input::game() else {
+            return;
+        };
+        if std::env::var_os("NIOH3_PC30001_EXECUTABLE").is_none() {
+            assert!(std::process::Command::new(std::env::current_exe().unwrap())
+                .env("NIOH3_PC30001_EXECUTABLE", game)
+                .args(["installed_pivot_differential", "--nocapture"])
+                .status()
+                .unwrap()
+                .success());
+            return;
+        }
+        let root = Path::new("../..");
+        let source = Arc::new(engine::Materializer::with_resource_version(
+            &root.join("data"),
+            "test",
+            Some(nioh3_data::PC30001_VERSION),
+        ));
+        let pc = source.pc().unwrap();
+        let backend = SearchBackend::load(root, None).map(Arc::new);
+        let available = backend.as_ref().is_some_and(|b| b.preimage().is_ok());
+        for rarity in [4, 5, 3] {
+            let mut q=SearchQuery::for_version(&json!({"playthrough":5,"calamity_extra":true,"revision":2,"rarity":rarity,"level":200,"primary_effect_ids":[],"required_secondary_ids":[],"required_secondary_id_groups":[],"grace_effect_id":null,"minimum_roll_percent_by_effect_id":[],"auxiliary":{"required_terrain_effect_keys":[],"required_terrain_effect_key_groups":[],"required_special_rule_keys":[],"required_special_rule_key_groups":[],"required_enemy_lookup_keys":[],"required_enemy_lookup_key_groups":[]}}),true).unwrap();
+            pc.resolve(&mut q).unwrap();
+            let p = Profile::parse(&query_params(&q, 0)).unwrap();
+            let sample = pc.compose(&query_params(&q, 0x13579), Some(1)).unwrap().0;
+            if rarity == 3 {
+                q.required_secondary_ids = vec![sample.effects[1].effect_id];
+            } else {
+                q.primary_effect_ids = vec![sample.effects[0].effect_id];
+            }
+            let pivot = compile(&pc.r, p, &q, pc.map(p), true).unwrap();
+            if rarity == 5 {
+                assert!(matches!(
+                    compile(&pc.r, p, &q, pc.map(p), false).unwrap(),
+                    Pivot::Natural { .. }
+                ));
+            }
+            assert!(
+                matches!(
+                    (rarity, &pivot),
+                    (4, Pivot::R4Primary { .. })
+                        | (5, Pivot::PrimaryPivot { .. })
+                        | (3, Pivot::Natural { .. })
+                ),
+                "rarity {rarity}"
+            );
+            let scan = Scan {
+                backend: if rarity == 5 && !available {
+                    None
+                } else {
+                    backend.clone()
+                },
+                pivot,
+                source: source.clone(),
+            };
+            let mut offsets = vec![0];
+            if let Pivot::PrimaryPivot { families } = &scan.pivot {
+                assert_eq!(families.len(), 2);
+                offsets.push(families[0].pivot_state_count());
+            }
+            for offset in offsets {
+                let end = offset + 4096;
+                let window = PivotWindow {
+                    start_index: 0,
+                    stop_index: end,
+                    draw_index: 1,
+                    low16_stride: scan.pivot.low16_stride(),
+                };
+                let mut expected = vec![];
+                for trial in offset + 1..=end {
+                    let seed = match &scan.pivot {
+                        Pivot::PrimaryPivot { families } => {
+                            crate::search_backend::replay_primary_pivot_seed(families, trial)
+                                .unwrap()
+                        }
+                        Pivot::Natural { values } | Pivot::R4Primary { values, .. } => {
+                            SearchBackend::replay_pivot_seed(values, &window, trial).unwrap()
+                        }
+                        _ => unreachable!(),
+                    };
+                    if seed > sc::DISPLAY_MASK || seed as u16 == 0 {
+                        continue;
+                    }
+                    // A seed has exactly one promotion branch. Decide it from the forward
+                    // RNG and rarity threshold, independently of the compiled intervals.
+                    if rarity == 5 {
+                        let mut rng = Stream::new(seed);
+                        rng.high_word();
+                        let promoted = index(rng.high_word(), 10000)
+                            < generation::promotion(&pc.r, p.ctx).unwrap().1;
+                        if promoted != (offset != 0) {
+                            continue;
+                        }
+                    }
+                    let c = pc.compose(&query_params(&q, seed), Some(trial)).unwrap().0;
+                    if if rarity == 3 {
+                        c.effects
+                            .iter()
+                            .any(|e| e.effect_id == q.required_secondary_ids[0])
+                    } else {
+                        c.effects[0].effect_id == q.primary_effect_ids[0]
+                    } {
+                        expected.push(PivotMatch { seed, trial });
+                    }
+                }
+                let collect = |start, count| {
+                    scan.collect(
+                        &BatchRequest {
+                            query: &q,
+                            level: 200,
+                            result_count: count,
+                            max_trials_per_batch: end - start,
+                            start_after_trial: start,
+                            allow_cpu_fallback: scan.backend.is_none(),
+                        },
+                        &mut |_| {},
+                        &|| false,
+                    )
+                    .unwrap()
+                };
+                let batch = collect(offset, if rarity == 3 { 100 } else { 4096 });
+                eprintln!(
+                    "rarity {rarity} native={} expected={} actual={}",
+                    scan.backend.is_some(),
+                    expected.len(),
+                    batch.matches.len()
+                );
+                assert_eq!(batch.next_start_after_trial, Some(end));
+                assert_eq!(batch.matches, expected);
+                assert!(!expected.is_empty());
+                if rarity == 3 {
+                    let first = collect(0, 1);
+                    let cursor = first.next_start_after_trial.unwrap();
+                    assert_eq!(cursor, expected[0].trial);
+                    let rest = collect(cursor, 100);
+                    assert_eq!(rest.next_start_after_trial, Some(end));
+                    assert_eq!(rest.matches, expected[1..]);
+                }
+            }
+        }
+    }
+}

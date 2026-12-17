@@ -193,6 +193,7 @@ struct Plan {
 }
 
 mod pc30001;
+pub(crate) use pc30001::pc30001_edit_scroll;
 use pc30001::SaveSource;
 
 /// The save role application.
@@ -492,6 +493,14 @@ impl SaveApplication {
                 nioh3_save::character::EquipmentDropHistory::from_plain(plain),
             )
         });
+        let installed_generation = self.source.installed().map(|s| {
+            let learned = nioh3_save::character::learned_skill_keys(plain)
+                .map(|keys| keys.intersection(&s.equipment.skills).copied().collect());
+            crate::equipment_seeds::generation_json(
+                nioh3_save::character::generation_progress(plain).as_ref(),
+                learned.as_ref(),
+            )
+        });
         let mut equipment = Vec::new();
         for slot_index in 0..EQUIPMENT_SLOT_COUNT {
             let record = equipment_record(plain, slot_index).map_err(HostError::from_save)?;
@@ -500,11 +509,9 @@ impl SaveApplication {
             }
             let fields = equipment_fields(record).map_err(HostError::from_save)?;
             let class = match self.source.installed() {
-                Some(source) => source
-                    .catalog
-                    .items
-                    .get(&fields.item_id)
-                    .and_then(|item| item.class),
+                Some(source) => {
+                    crate::item_kinds::installed_class(source.equipment, fields.item_id)
+                }
                 None => crate::item_kinds::type_class(&self.data_root, fields.item_id),
             };
             let mut row = equipment_json(slot_index, &fields, class);
@@ -516,6 +523,9 @@ impl SaveApplication {
                     Some(unlocks),
                 );
             }
+            if let Some(source) = self.source.installed() {
+                row["audit"] = source.equipment.audit(record, false);
+            }
             row["hell"] = json!(record.get(0x1A).is_some_and(|flags| flags & 0x10 != 0));
             equipment.push(row);
         }
@@ -526,9 +536,9 @@ impl SaveApplication {
             "equipment_slots": EQUIPMENT_SLOT_COUNT,
             "equipment": equipment,
             "items": save_items_json(plain),
-            "generation": legacy.as_ref().map(|(progress,unlocks)|crate::equipment_seeds::generation_json(
+            "generation": installed_generation.or_else(||legacy.as_ref().map(|(progress,unlocks)|crate::equipment_seeds::generation_json(
                 progress.as_ref(),unlocks.admitted_accessory_skills(),
-            )),
+            ))),
         }))
     }
 
@@ -629,6 +639,9 @@ impl SaveApplication {
                     Some(history),
                 );
             }
+            if let Some(source) = self.source.installed() {
+                reviewed["audit"] = source.equipment.audit(&replacement, false);
+            }
             equipment_changes.push(json!({
                 "slot_index": slot_index,
                 "before": equipment_json(slot_index, &before, None),
@@ -727,11 +740,7 @@ impl SaveApplication {
             .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default();
-        if !requested_adds.is_empty() && self.source.installed().is_some() {
-            return Err(HostError::rejected(
-                "UNVERIFIED_FOR_PC30001: equipment generation",
-            ));
-        }
+        let pc = self.source.installed().map(|s| s.equipment);
         if requested_adds.len() > 16 {
             return Err(HostError::rejected("Add at most 16 items at a time"));
         }
@@ -761,25 +770,40 @@ impl SaveApplication {
             }
             // Seeded adds use the character's own difficulty and progress,
             // read from this save, whatever the request carried.
-            let (progress, unlocks) = &*audit_context;
+            let (progress, unlocks) = if pc.is_some() {
+                (nioh3_save::character::generation_progress(plain), None)
+            } else {
+                let (progress, history) = &*audit_context;
+                (progress.clone(), Some(history))
+            };
+            let learned = pc.and_then(|e| {
+                nioh3_save::character::learned_skill_keys(plain)
+                    .map(|keys| keys.intersection(&e.skills).copied().collect())
+            });
             for requested in &requested_adds {
                 let seeded = requested.get("seed").is_some();
                 let new = if seeded {
                     None
                 } else {
-                    Some(crate::equipment_rules::new_equipment(
+                    Some(crate::equipment_rules::new_equipment_for(
                         &self.data_root,
                         requested,
+                        pc,
                     )?)
                 };
                 let generated = if seeded {
                     let state =
                         crate::equipment_seeds::state_from_save(progress.as_ref(), requested)?;
-                    Some(crate::equipment_seeds::generated_record_with_skills(
+                    Some(crate::equipment_seeds::generated_record_with_skills_for(
                         &self.data_root,
                         requested,
                         state,
-                        unlocks.admitted_accessory_skills(),
+                        if pc.is_some() {
+                            learned.as_ref()
+                        } else {
+                            unlocks.and_then(|history| history.admitted_accessory_skills())
+                        },
+                        pc,
                     )?)
                 } else {
                     None
@@ -801,19 +825,46 @@ impl SaveApplication {
                 }
                 .map_err(HostError::from_save)?;
                 let after = equipment_fields(&record).map_err(HostError::from_save)?;
-                let audit = if seeded {
+                let audit = if let Some(e) = pc {
+                    let replayed = if seeded {
+                        let state =
+                            crate::equipment_seeds::state_from_save(progress.as_ref(), requested)?;
+                        let mut replay = requested.clone();
+                        replay["seed"] = json!(after.seed);
+                        let expected = crate::equipment_seeds::generated_record_with_skills_for(
+                            &self.data_root,
+                            &replay,
+                            state,
+                            learned.as_ref(),
+                            Some(e),
+                        )?;
+                        let stored = record
+                            .as_slice()
+                            .try_into()
+                            .map_err(|_| HostError::invalid_request())?;
+                        if !crate::equipment_seeds::same_affixes(&expected, stored) {
+                            return Err(HostError::rejected(
+                                "PC3 seeded addition failed affix replay",
+                            ));
+                        }
+                        true
+                    } else {
+                        false
+                    };
+                    e.audit(&record, replayed)
+                } else if seeded {
                     crate::equipment_rules::audit_with_seed_replay(
                         &self.data_root,
                         &record,
                         progress.as_ref(),
-                        Some(unlocks),
+                        unlocks,
                     )
                 } else {
                     crate::equipment_rules::audit_with_drop_history(
                         &self.data_root,
                         &record,
                         progress.as_ref(),
-                        Some(unlocks),
+                        unlocks,
                     )
                 };
                 added.push(json!({
@@ -874,15 +925,17 @@ impl SaveApplication {
         let (_, inventory) = self.snapshot_copy(save_id, snapshot_id)?;
         let context = audit_context_payload(self.source.generation()?);
         let context_reason = audit_context_reason(self.source.generation()?);
-        let resources = if context_reason.is_none() {
-            Some(self.materialization_resources()?)
+        let mut replay = if let SaveSource::Pc30001(installed) = &mut self.source {
+            AuditReplay::Installed(installed)
+        } else if let Some(reason) = context_reason {
+            AuditReplay::Unavailable(reason)
         } else {
-            None
+            AuditReplay::Generation(self.materialization_resources()?)
         };
         let rows = inventory
             .scroll_entries(false)
-            .into_iter()
-            .map(|entry| audit_entry(&entry, context_reason, resources))
+            .iter()
+            .map(|entry| audit_entry(entry, &mut replay))
             .collect::<Result<Vec<_>, HostError>>()?;
         Ok(json!({
             "save_id": save_id,
@@ -1111,6 +1164,9 @@ impl SaveApplication {
     /// `SaveApplication.auxiliary_preview`: the complete offline auxiliary
     /// object for one displayed Seed, serialized exactly like `json.dumps`.
     fn auxiliary_preview(&mut self, seed: u32, playthrough: u8) -> Result<Value, HostError> {
+        if let SaveSource::Pc30001(installed) = &mut self.source {
+            return installed.auxiliary_preview(seed, playthrough);
+        }
         let resources = self.preview_resources()?;
         let tables = PreviewTables {
             roster: &resources.roster,
@@ -1247,7 +1303,16 @@ impl SaveApplication {
         let context_digest = self.source.generation()?.digest().to_string();
 
         let mut exported = Vec::with_capacity(payloads.len());
-        {
+        if let SaveSource::Pc30001(installed) = &mut self.source {
+            for payload in payloads {
+                exported.push(installed.materialize_for_live(
+                    &inventory,
+                    payload,
+                    recommended_level,
+                    transfer_count,
+                )?);
+            }
+        } else {
             let resources = self.materialization_resources()?;
             for payload in payloads {
                 let source = import_candidate(payload, &context_digest)?;
@@ -1426,6 +1491,11 @@ impl SaveApplication {
         transfer_count: u32,
     ) -> Result<([u8; RECORD_BYTES], Value), HostError> {
         let context_digest = self.source.generation()?.digest().to_string();
+        self.source
+            .layout_gate(inventory.decrypted().layout(), true)?;
+        if let SaveSource::Pc30001(pc) = &mut self.source {
+            return pc.install(inventory, candidate, recommended_level, transfer_count);
+        }
         let source = import_candidate(candidate, &context_digest)?;
         require_installable(&source)?;
         if can_materialize_for_install(&source) {
@@ -2237,7 +2307,10 @@ impl RoleApplication for SaveApplication {
         self.source.handshake()
     }
 
-    fn direct(&mut self, method: &str, _params: &Value) -> Result<Value, HostError> {
+    fn direct(&mut self, method: &str, params: &Value) -> Result<Value, HostError> {
+        if self.source.installed().is_some() {
+            return self.dispatch(method.trim_start_matches("save."), params.clone());
+        }
         Err(HostError::rejected(format!(
             "INVALID_REQUEST: {method} is not an inline protected method"
         )))
@@ -2273,6 +2346,18 @@ impl SaveApplication {
     fn dispatch(&mut self, operation: &str, params: Value) -> Result<Value, HostError> {
         self.source.authorize_operation(operation)?;
         match operation {
+            "equipment_rules" | "equipment_seeds" | "equipment_grace_seeds" | "effect_values"
+                if self.source.installed().is_some() =>
+            {
+                crate::pc30001::query(&self.data_root, operation, &params)
+            }
+            "scroll_completion_predict" if self.source.installed().is_some() => {
+                crate::scroll_completion::prediction_json(
+                    &self.data_root,
+                    self.source.generation()?,
+                    &params,
+                )
+            }
             "register" => {
                 let path = param_str(&params, "path")?;
                 self.register(&path)
@@ -2553,7 +2638,10 @@ fn audit_context_payload(context: &EngineContext) -> Value {
 fn audit_context_reason(context: &EngineContext) -> Option<&'static str> {
     match context {
         EngineContext::Production(context)
-            if context.game_file_version == GameFileVersion(2, 0, 2, 0) =>
+            if matches!(
+                context.game_file_version,
+                GameFileVersion(2, 0, 2, 0) | GameFileVersion(3, 0, 1, 0)
+            ) =>
         {
             None
         }
@@ -2688,10 +2776,15 @@ fn audit_replay(
     }
 }
 
+enum AuditReplay<'a> {
+    Generation(&'a MaterializationResources),
+    Installed(&'a mut pc30001::Installed),
+    Unavailable(&'static str),
+}
+
 fn audit_entry(
     entry: &ScrollInventoryEntry,
-    context_reason: Option<&'static str>,
-    resources: Option<&MaterializationResources>,
+    source: &mut AuditReplay<'_>,
 ) -> Result<Value, HostError> {
     let record = entry.record();
     let record_type = entry.record_type();
@@ -2701,43 +2794,43 @@ fn audit_entry(
         .transpose()
         .map_err(|error| HostError::rejected(format!("audit projection failed: {error}")))?;
     let mut reasons = vec!["normal_input_domain_unproven".to_string()];
-    if let Some(reason) = context_reason {
+    if let AuditReplay::Unavailable(reason) = source {
         reasons.push(reason.to_string());
     }
-    if record_type != nioh3_domain::sequence::NG3_RECORD_TYPE {
+    let replay = if let AuditReplay::Installed(pc) = source {
+        observed_projection
+            .as_ref()
+            .map(|observed| pc.audit_replay(entry, observed))
+    } else if record_type != nioh3_domain::sequence::NG3_RECORD_TYPE {
         reasons.push("unsupported_record_type".to_string());
+        None
     } else if playthrough != Some(nioh3_domain::sequence::NG3_PLAYTHROUGH) {
         reasons.push("unsupported_playthrough".to_string());
+        None
     } else if !matches!(entry.rarity(), 3 | 4) {
         reasons.push("unsupported_rarity".to_string());
-    }
-
-    let mut attempted = false;
-    let mut matched = false;
-    let mut matched_phase = None;
-    let mut phase_results = Vec::new();
-    if context_reason.is_none()
-        && record_type == nioh3_domain::sequence::NG3_RECORD_TYPE
-        && playthrough == Some(nioh3_domain::sequence::NG3_PLAYTHROUGH)
-        && matches!(entry.rarity(), 3 | 4)
-    {
-        attempted = true;
-        if let (Some(resources), Some(observed)) = (resources, observed_projection.as_ref()) {
-            match audit_replay(entry, resources, observed) {
-                Ok(phases) => {
-                    phase_results = phases;
-                    matched_phase = phase_results.iter().find_map(|phase| {
-                        (phase["matched"] == Value::Bool(true))
-                            .then(|| phase["phase"].as_str().unwrap_or_default().to_string())
-                    });
-                    matched = matched_phase.is_some();
-                }
-                Err(error) => reasons.push(format!("replay_error:{error}")),
-            }
-        } else {
-            reasons.push("context_unavailable_for_replay".to_string());
+        None
+    } else if let AuditReplay::Generation(resources) = source {
+        observed_projection
+            .as_ref()
+            .map(|observed| audit_replay(entry, resources, observed))
+    } else {
+        None
+    };
+    let attempted = replay.is_some();
+    let phase_results = match replay {
+        Some(Ok(phases)) => phases,
+        Some(Err(error)) => {
+            reasons.push(format!("replay_error:{error}"));
+            Vec::new()
         }
-    }
+        None => Vec::new(),
+    };
+    let matched_phase = phase_results.iter().find_map(|phase| {
+        (phase["matched"] == Value::Bool(true))
+            .then(|| phase["phase"].as_str().unwrap_or_default().to_string())
+    });
+    let matched = matched_phase.is_some();
     if attempted {
         if matched {
             reasons.push("replay_match".to_string());
@@ -3075,6 +3168,38 @@ struct TransferredEffect {
     roll_percent: Option<i64>,
 }
 
+fn transferred_effects(payload: &Value) -> Result<Vec<TransferredEffect>, HostError> {
+    let identity_error =
+        || HostError::rejected("Candidate identity does not match the transferred payload");
+    let mut effects = Vec::new();
+    for item in payload
+        .get("effects")
+        .and_then(Value::as_array)
+        .ok_or_else(identity_error)?
+    {
+        let field = |key: &str| -> Result<u32, HostError> {
+            item.get(key)
+                .and_then(Value::as_u64)
+                .map(|value| value as u32)
+                .ok_or_else(identity_error)
+        };
+        effects.push(TransferredEffect {
+            slot: field("slot")?,
+            effect_id: field("effect_id")?,
+            value: item
+                .get("value")
+                .and_then(Value::as_i64)
+                .ok_or_else(identity_error)?,
+            metadata: field("metadata")?,
+            prefix: field("prefix")?,
+            tail_0: field("tail_0")?,
+            tail_1: field("tail_1")?,
+            roll_percent: item.get("roll_percent").and_then(Value::as_i64),
+        });
+    }
+    Ok(effects)
+}
+
 /// `candidate_transfer.import_candidate`.
 fn import_candidate(
     payload: &Value,
@@ -3115,32 +3240,7 @@ fn import_candidate(
         Some(value) => Some(unhex(value).map_err(|_| identity_error())?),
         None => None,
     };
-    let mut effects = Vec::new();
-    for item in payload
-        .get("effects")
-        .and_then(Value::as_array)
-        .ok_or_else(identity_error)?
-    {
-        let field = |key: &str| -> Result<u32, HostError> {
-            item.get(key)
-                .and_then(Value::as_u64)
-                .map(|value| value as u32)
-                .ok_or_else(identity_error)
-        };
-        effects.push(TransferredEffect {
-            slot: field("slot")?,
-            effect_id: field("effect_id")?,
-            value: item
-                .get("value")
-                .and_then(Value::as_i64)
-                .ok_or_else(identity_error)?,
-            metadata: field("metadata")?,
-            prefix: field("prefix")?,
-            tail_0: field("tail_0")?,
-            tail_1: field("tail_1")?,
-            roll_percent: item.get("roll_percent").and_then(Value::as_i64),
-        });
-    }
+    let effects = transferred_effects(payload)?;
     let candidate = TransferredCandidate {
         seed: number("seed")? as u32,
         playthrough: payload
@@ -3871,7 +3971,7 @@ fn hex(bytes: &[u8]) -> String {
     rendered
 }
 
-fn unhex(text: &str) -> Result<Vec<u8>, HostError> {
+pub(crate) fn unhex(text: &str) -> Result<Vec<u8>, HostError> {
     if !text.len().is_multiple_of(2) {
         return Err(HostError::invalid_request());
     }

@@ -201,6 +201,19 @@ impl GraceMap {
                 field: "game_version",
             });
         }
+        if self.game_version == "3.0.1.0" {
+            let valid = matches!(
+                (self.record_type, self.capture_state.as_str()),
+                (0x1e82 | 0x516d | 0xe604 | 0xdd82, "installed-mode-1")
+                    | (0xd523, "installed-mode-2" | "installed-mode-4")
+            );
+            if !valid || !matches!(self.rarity, 4 | 5) || self.effect_slot != self.rarity + 1 {
+                return Err(EffectError::GraceMapMetadata {
+                    field: "installed_context",
+                });
+            }
+            return self.validate_partition();
+        }
         if self.capture_state != GRACE_MAP_CAPTURE_STATE {
             return Err(EffectError::GraceMapMetadata {
                 field: "capture_state",

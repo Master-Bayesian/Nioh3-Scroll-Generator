@@ -12,6 +12,7 @@ pub mod compatibility_probe;
 pub mod error;
 pub mod inventory;
 pub mod mutation;
+pub mod pc30001;
 pub mod platform;
 pub mod profile;
 pub mod status;

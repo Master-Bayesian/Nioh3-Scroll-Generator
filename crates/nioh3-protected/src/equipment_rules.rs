@@ -200,7 +200,7 @@ pub fn audit_json(data_root: &Path, record: &[u8]) -> Value {
     audit_with_drop_history(data_root, record, None, None)
 }
 
-fn record_audit_json(audit: &RecordAudit) -> Value {
+pub(crate) fn record_audit_json(audit: &RecordAudit) -> Value {
     json!({
         "natural": audit.natural(),
         "verdict": audit.verdict(),
@@ -258,6 +258,75 @@ enum AuditPolicy {
     SeedReplay,
 }
 
+pub(crate) fn penance_carry(
+    rules: &EquipmentRules<'_>,
+    item: &nioh3_domain::equipment::EquipmentItem,
+    record: &[u8],
+    roles: &[Option<SlotRole>],
+    finding: &Finding,
+) -> bool {
+    match finding {
+        Finding::NotInPool { slot } => {
+            let at = 0x38 + slot * 24;
+            let effect = record
+                .get(at..at + 4)
+                .and_then(|raw| u16::try_from(u32::from_le_bytes(raw.try_into().ok()?)).ok());
+            effect.is_some_and(|id| {
+                (0..record[0x30]).any(|rarity| {
+                    let entry_flags = record[at + 0x0A];
+                    let pool = if entry_flags & nioh3_domain::equipment::SKILL_RESTRICTED_ENTRY_FLAG
+                        != 0
+                    {
+                        rules.skill_pool(item, rarity)
+                    } else {
+                        rules.random_pool(item, rarity)
+                    };
+                    pool.iter().any(|row| row.effect_id == id)
+                })
+            })
+        }
+        Finding::RollOutOfRange { roll, .. } => {
+            (0..record[0x30]).any(|rarity| matches!(rules.roll_reachable(rarity, *roll), Ok(true)))
+        }
+        Finding::GroupConflict { .. } => true,
+        Finding::EffectCount { expected, actual } => {
+            *actual > *expected && *actual <= nioh3_domain::equipment::EFFECT_ENTRY_COUNT
+        }
+        Finding::UnexpectedFixed { slot } => roles.get(*slot) == Some(&Some(SlotRole::Grace)),
+        Finding::MultipleStars => {
+            let star_count = (0..nioh3_domain::equipment::EFFECT_ENTRY_COUNT)
+                .filter(|slot| {
+                    let at = 0x34 + slot * 24;
+                    record.get(at + 4..at + 8).is_some_and(|id| id != [0xFF; 4])
+                        && record
+                            .get(at + 0x0E)
+                            .is_some_and(|f| f & nioh3_domain::equipment::STAR_ENTRY_FLAG != 0)
+                })
+                .count();
+            star_count <= 2
+        }
+        Finding::UnknownItem
+        | Finding::UnsupportedRarity
+        | Finding::UnverifiedRoute
+        | Finding::SkillStateRequired { .. }
+        | Finding::MultipleSkillSlots
+        | Finding::RewardRequiresContent
+        | Finding::UnverifiedAcquisition
+        | Finding::UnknownEffect { .. }
+        | Finding::MissingInnate { .. }
+        | Finding::MissingSet { .. }
+        | Finding::MissingGrace
+        | Finding::HellEffectOnNormal { .. }
+        | Finding::MissingHellEffect
+        | Finding::HellOnIneligibleItem
+        | Finding::StarBelowRarity { .. }
+        | Finding::StarFlagMismatch { .. }
+        | Finding::CategoryCapacity { .. }
+        | Finding::ValueNotNatural { .. }
+        | Finding::ValueAboveFormula { .. }
+        | Finding::ReplacedEffect { .. } => false,
+    }
+}
 fn audit_with_policy(
     data_root: &Path,
     record: &[u8],
@@ -289,69 +358,8 @@ fn audit_with_policy(
         for finding in std::mem::take(&mut audit.findings) {
             let blacksmith_legal = matches!(finding, Finding::NotInPool { slot }
                 if crate::equipment_seeds::may_be_blacksmith_result(data_root, record, slot));
-            let penance_legal = deposit_item.is_some_and(|item| match &finding {
-                Finding::NotInPool { slot } => {
-                    let at = 0x38 + slot * 24;
-                    let effect = record.get(at..at + 4).and_then(|raw| {
-                        u16::try_from(u32::from_le_bytes(raw.try_into().ok()?)).ok()
-                    });
-                    effect.is_some_and(|id| {
-                        (0..record[0x30]).any(|rarity| {
-                            let entry_flags = record[at + 0x0A];
-                            let pool = if entry_flags
-                                & nioh3_domain::equipment::SKILL_RESTRICTED_ENTRY_FLAG
-                                != 0
-                            {
-                                rules.skill_pool(item, rarity)
-                            } else {
-                                rules.random_pool(item, rarity)
-                            };
-                            pool.iter().any(|row| row.effect_id == id)
-                        })
-                    })
-                }
-                Finding::RollOutOfRange { roll, .. } => (0..record[0x30])
-                    .any(|rarity| matches!(rules.roll_reachable(rarity, *roll), Ok(true))),
-                Finding::GroupConflict { .. } => true,
-                Finding::EffectCount { expected, actual } => {
-                    *actual > *expected && *actual <= nioh3_domain::equipment::EFFECT_ENTRY_COUNT
-                }
-                Finding::UnexpectedFixed { slot } => {
-                    audit.roles.get(*slot) == Some(&Some(SlotRole::Grace))
-                }
-                Finding::MultipleStars => {
-                    let star_count = (0..nioh3_domain::equipment::EFFECT_ENTRY_COUNT)
-                        .filter(|slot| {
-                            let at = 0x34 + slot * 24;
-                            record.get(at + 4..at + 8).is_some_and(|id| id != [0xFF; 4])
-                                && record.get(at + 0x0E).is_some_and(|f| {
-                                    f & nioh3_domain::equipment::STAR_ENTRY_FLAG != 0
-                                })
-                        })
-                        .count();
-                    star_count <= 2
-                }
-                Finding::UnknownItem
-                | Finding::UnsupportedRarity
-                | Finding::UnverifiedRoute
-                | Finding::SkillStateRequired { .. }
-                | Finding::MultipleSkillSlots
-                | Finding::RewardRequiresContent
-                | Finding::UnverifiedAcquisition
-                | Finding::UnknownEffect { .. }
-                | Finding::MissingInnate { .. }
-                | Finding::MissingSet { .. }
-                | Finding::MissingGrace
-                | Finding::HellEffectOnNormal { .. }
-                | Finding::MissingHellEffect
-                | Finding::HellOnIneligibleItem
-                | Finding::StarBelowRarity { .. }
-                | Finding::StarFlagMismatch { .. }
-                | Finding::CategoryCapacity { .. }
-                | Finding::ValueNotNatural { .. }
-                | Finding::ValueAboveFormula { .. }
-                | Finding::ReplacedEffect { .. } => false,
-            });
+            let penance_legal = deposit_item
+                .is_some_and(|item| penance_carry(rules, item, record, &audit.roles, &finding));
             if !blacksmith_legal && !penance_legal {
                 remaining.push(finding);
             }
@@ -484,8 +492,21 @@ pub fn new_equipment(
     data_root: &Path,
     params: &Value,
 ) -> Result<nioh3_save::character::NewEquipment, HostError> {
+    new_equipment_for(data_root, params, None)
+}
+pub(crate) fn new_equipment_for(
+    data_root: &Path,
+    params: &Value,
+    pc: Option<&'static crate::pc30001::Equipment>,
+) -> Result<nioh3_save::character::NewEquipment, HostError> {
     use nioh3_save::character::{NewEntryRole, NewEquipment, NewEquipmentEffect, EMPTY_EFFECT_ID};
-    let rules = loaded(data_root)?;
+    let rules = match pc {
+        Some(e) => {
+            crate::pc30001::validate(params)?;
+            e.rules()
+        }
+        None => loaded(data_root)?,
+    };
     let item_id = param_u64(params, "item_id", u64::from(u16::MAX))? as u16;
     let rarity = param_u64(params, "rarity", 5)? as u8;
     let level = param_u64(params, "level", u64::from(u16::MAX))? as u16;
@@ -507,6 +528,9 @@ pub fn new_equipment(
         return Err(HostError::rejected(
             "This item cannot be added as a hell weapon",
         ));
+    }
+    if let Some(e) = pc {
+        e.check_hell(item_id, level, hell, hell_skill, 0)?;
     }
     let roles = rules
         .slot_roles(&item, rarity, hell)
@@ -560,16 +584,21 @@ pub fn new_equipment(
         };
         let roll = match role {
             NewEntryRole::Grace | NewEntryRole::Set => 0,
-            NewEntryRole::Innate | NewEntryRole::Hell | NewEntryRole::Random => rules
-                .legal_values_for_item(Some(&item), effect_id, rarity, level)
-                .ok()
-                .and_then(|values| {
-                    values
-                        .iter()
-                        .find(|legal| i64::from(legal.value) == i64::from(value))
-                        .map(|legal| legal.roll_max)
-                })
-                .unwrap_or(100),
+            NewEntryRole::Innate | NewEntryRole::Hell | NewEntryRole::Random => match pc {
+                Some(e) => e
+                    .values(effect_id, Some(item_id), rarity, level, false)
+                    .ok(),
+                None => rules
+                    .legal_values_for_item(Some(&item), effect_id, rarity, level)
+                    .ok(),
+            }
+            .and_then(|values| {
+                values
+                    .iter()
+                    .find(|legal| i64::from(legal.value) == i64::from(value))
+                    .map(|legal| legal.roll_max)
+            })
+            .unwrap_or(100),
         };
         let star = effect
             .get("star")
@@ -620,7 +649,20 @@ fn loaded(data_root: &Path) -> Result<&'static EquipmentRules<'static>, HostErro
 
 /// `save.equipment_rules`: what natural generation places in each slot of one item.
 pub fn equipment_rules_json(data_root: &Path, params: &Value) -> Result<Value, HostError> {
-    let rules = loaded(data_root)?;
+    equipment_rules_json_for(data_root, params, None)
+}
+pub(crate) fn equipment_rules_json_for(
+    data_root: &Path,
+    params: &Value,
+    pc: Option<&'static crate::pc30001::Equipment>,
+) -> Result<Value, HostError> {
+    let rules = match pc {
+        Some(e) => {
+            crate::pc30001::validate(params)?;
+            e.rules()
+        }
+        None => loaded(data_root)?,
+    };
     let item_id = param_u64(params, "item_id", u64::from(u16::MAX))? as u16;
     let rarity = param_u64(params, "rarity", 255)? as u8;
     let level = param_u64(params, "level", u64::from(u16::MAX))? as u16;
@@ -638,15 +680,20 @@ pub fn equipment_rules_json(data_root: &Path, params: &Value) -> Result<Value, H
     // Keep the best value and its roll together. The greatest raw value is
     // not necessarily best for effects whose value decreases with the roll.
     let candidate = |effect_id: u16, star: bool| {
-        let values = rules
-            .legal_values_for_item_with_familiarity(
-                Some(&item),
-                effect_id,
-                rarity.min(5),
-                level,
-                familiarity_active,
-            )
-            .unwrap_or_default();
+        let values = if let Some(e) = pc {
+            e.values(effect_id, Some(item_id), rarity, level, familiarity_active)
+                .unwrap_or_default()
+        } else {
+            rules
+                .legal_values_for_item_with_familiarity(
+                    Some(&item),
+                    effect_id,
+                    rarity.min(5),
+                    level,
+                    familiarity_active,
+                )
+                .unwrap_or_default()
+        };
         let min = values.iter().map(|value| value.value).min().unwrap_or(0);
         let max = values.iter().map(|value| value.value).max().unwrap_or(0);
         let (group, masks) = rules.conflict_key(effect_id).unwrap_or((0, [0, 0]));
@@ -671,7 +718,14 @@ pub fn equipment_rules_json(data_root: &Path, params: &Value) -> Result<Value, H
         .iter()
         .map(|effect| candidate(effect.effect_id, effect.star))
         .collect::<Vec<_>>();
-    let skill_pool = rules.skill_pool(&item, rarity);
+    let mut skill_pool = rules.skill_pool(&item, rarity);
+    if let Some(e) = pc {
+        skill_pool.retain(|x| {
+            rules
+                .effect_skill_key(x.effect_id)
+                .is_some_and(|k| e.skills.contains(&k))
+        });
+    }
     let skill_random = skill_pool
         .iter()
         .map(|effect| candidate(effect.effect_id, effect.star))
@@ -711,6 +765,33 @@ pub fn equipment_rules_json(data_root: &Path, params: &Value) -> Result<Value, H
         "hell_pool": hell_pool,
         "hell_skills": rules.hell_skills(&item, level),
     });
+    if let Some(e) = pc {
+        let row = e.r.item(item_id).map_err(HostError::rejected)?;
+        response["hell_capable"] =
+            json!(nioh3_pc30001::equipment_rules::hell_eligible(row, 0, true));
+        response["hell_skills"] = json!(e.hell_skills(item_id, level));
+        response["familiarity_cap"] =
+            json!(nioh3_pc30001::equipment_rules::familiarity_cap(row, rarity));
+        let mask = crate::pc30001::mask(params)?;
+        let mut graces = std::collections::BTreeSet::new();
+        for type_class in 1..=5 {
+            graces.extend(e.graces(
+                row,
+                rarity,
+                mask,
+                hell,
+                nioh3_domain::equipment_generation::PlayerState {
+                    type_class,
+                    progress: [65535; 4],
+                },
+            )?);
+        }
+        response["graces"] = json!(graces);
+        response["mode_mask"] = json!(mask);
+        response["installed_rules"] = e
+            .facts(item_id, rarity, level)
+            .map_err(HostError::rejected)?;
+    }
     if let Some(limits) = rules.category_limits(&item, rarity) {
         let innates = item.innate_effects.into_iter().flatten();
         let effects: std::collections::BTreeMap<_, _> = innates
@@ -741,7 +822,20 @@ pub fn equipment_rules_json(data_root: &Path, params: &Value) -> Result<Value, H
 
 /// `save.effect_values`: every raw value an effect naturally takes, worst first.
 pub fn effect_values_json(data_root: &Path, params: &Value) -> Result<Value, HostError> {
-    let rules = loaded(data_root)?;
+    effect_values_json_for(data_root, params, None)
+}
+pub(crate) fn effect_values_json_for(
+    data_root: &Path,
+    params: &Value,
+    pc: Option<&'static crate::pc30001::Equipment>,
+) -> Result<Value, HostError> {
+    let rules = match pc {
+        Some(e) => {
+            crate::pc30001::validate(params)?;
+            e.rules()
+        }
+        None => loaded(data_root)?,
+    };
     let effect_id = param_u64(params, "effect_id", u64::from(u16::MAX))? as u16;
     let rarity = param_u64(params, "rarity", 5)? as u8;
     let level = param_u64(params, "level", u64::from(u16::MAX))? as u16;
@@ -762,10 +856,27 @@ pub fn effect_values_json(data_root: &Path, params: &Value) -> Result<Value, Hos
         .get("familiarity_active")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    let values = rules
-        .legal_values_for_item_with_familiarity(item, effect_id, rarity, level, familiarity_active)
-        .map_err(|error| HostError::rejected(format!("{error:?}")))?;
-    Ok(json!({
+    let values = match pc {
+        Some(e) => e
+            .values(
+                effect_id,
+                item.map(|i| i.item_id),
+                rarity,
+                level,
+                familiarity_active,
+            )
+            .map_err(HostError::rejected)?,
+        None => rules
+            .legal_values_for_item_with_familiarity(
+                item,
+                effect_id,
+                rarity,
+                level,
+                familiarity_active,
+            )
+            .map_err(|error| HostError::rejected(format!("{error:?}")))?,
+    };
+    let mut response = json!({
         "effect_id": effect_id,
         "rarity": rarity,
         "level": level,
@@ -780,7 +891,32 @@ pub fn effect_values_json(data_root: &Path, params: &Value) -> Result<Value, Hos
                 "top_fraction": value.top_fraction,
             }))
             .collect::<Vec<_>>(),
-    }))
+    });
+    if let Some(e) = pc {
+        use nioh3_pc30001::equipment_rules::{familiarity_cap, secondary, Grade};
+        let row = item
+            .map(|i| e.r.item(i.item_id))
+            .transpose()
+            .map_err(HostError::rejected)?;
+        let value_level = Grade::new(rarity)
+            .map_err(HostError::rejected)?
+            .value_level(level);
+        let familiar = row.is_some_and(|i| familiarity_cap(i, rarity) > 0);
+        let accessory = row.is_some_and(secondary);
+        // Include theoretical rolls separately. The probability list above
+        // covers only outcomes reachable through the rarity lottery.
+        for (name, active) in [("by_roll", false), ("by_roll_familiar", familiar)] {
+            let rolls = (0..=100)
+                .map(|roll| {
+                    e.r.normalize_slot(effect_id, roll, value_level, active, accessory)
+                        .map(|v| v.value)
+                })
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(HostError::rejected)?;
+            response[name] = json!(rolls);
+        }
+    }
+    Ok(response)
 }
 
 #[cfg(test)]

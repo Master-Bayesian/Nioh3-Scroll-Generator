@@ -14,6 +14,41 @@ const RESET_DIRECTORIES: [&str; 6] = [
     "locks",
 ];
 
+// Omitted single-add fields request the template level and unlimited transfers.
+fn single_live_settings(params: &Value) -> Result<(u16, u32), String> {
+    let level = match params.get("recommended_level") {
+        None | Some(Value::Null) => 0,
+        Some(value) => value
+            .as_u64()
+            .and_then(|n| u16::try_from(n).ok())
+            .ok_or("INVALID_RECOMMENDED_LEVEL")?,
+    };
+    let count = match params.get("transfer_count") {
+        None | Some(Value::Null) => u32::MAX,
+        Some(value) => value
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok())
+            .ok_or("INVALID_TRANSFER_COUNT")?,
+    };
+    Ok((level, count))
+}
+
+#[test]
+fn single_live_defaults_preserve_explicit_zero_and_refuse_overflow() {
+    assert_eq!(single_live_settings(&json!({})), Ok((0, u32::MAX)));
+    assert_eq!(
+        single_live_settings(&json!({"recommended_level":170,"transfer_count":0})),
+        Ok((170, 0))
+    );
+    for bad in [
+        json!({"recommended_level":65536}),
+        json!({"transfer_count":-1}),
+        json!({"transfer_count":"2"}),
+    ] {
+        assert!(single_live_settings(&bad).is_err());
+    }
+}
+
 pub struct Broker {
     pub root: PathBuf,
     pub data: PathBuf,
@@ -184,12 +219,13 @@ impl Broker {
         match channel {
             "core:handshake" => self.host("offline_search").await?.handshake().await,
             "core:catalog" => {
-                self.call(
-                    "offline_search",
-                    "search.catalog",
-                    json!({"playthrough":3,"rarity":p["rarity"],"locale":p["locale"]}),
-                )
-                .await
+                let mut params = json!({"playthrough":3,"rarity":p["rarity"],"locale":p["locale"]});
+                for key in ["playthrough", "record_type", "revision", "calamity_extra"] {
+                    if !p[key].is_null() {
+                        params[key] = p[key].clone();
+                    }
+                }
+                self.call("offline_search", "search.catalog", params).await
             }
             // Asked on every condition change, so it is neither traced nor a job.
             "core:feasibility" => {
@@ -242,6 +278,11 @@ impl Broker {
             "operations:execute" => {
                 let method = p["method"].as_str().ok_or("PRIVATE_OR_UNKNOWN_OPERATION")?;
                 const PUBLIC: &[&str] = &[
+                    "save.equipment_rules",
+                    "save.effect_values",
+                    "save.equipment_seeds",
+                    "save.equipment_grace_seeds",
+                    "save.scroll_completion_predict",
                     "catalog.import_names",
                     "runtime.count_execute",
                     "runtime.count_status",
@@ -370,9 +411,19 @@ impl Broker {
             }
             "review:preview" => {
                 let mut params = json!({"seed":p["seed"],"rarity":p["rarity"],"level":p["level"]});
-                // Omitted means NG3; the contract takes playthrough 1 to 3.
-                if !p["playthrough"].is_null() {
-                    params["playthrough"] = p["playthrough"].clone();
+                for key in [
+                    "playthrough",
+                    "record_type",
+                    "revision",
+                    "calamity_extra",
+                    "counter",
+                    "pity",
+                    "preservation_threshold",
+                    "reroll_slot",
+                ] {
+                    if !p[key].is_null() {
+                        params[key] = p[key].clone();
+                    }
                 }
                 let value = self
                     .call("offline_search", "candidate.preview", params)
@@ -414,7 +465,47 @@ impl Broker {
                 let candidate = self.candidate(&p).await?;
                 if channel.ends_with("install") {
                     self.call("save", "save.prepare_install", json!({"save_id":p["save_id"],"snapshot_id":p["snapshot_id"],"candidate":candidate,"recommended_level":p["recommended_level"],"transfer_count":p["transfer_count"]})).await
-                } else {
+                } else if matches!(
+                    candidate["record_stage"].as_str(),
+                    Some("effect_sequence_only" | "native_stage_one")
+                ) {
+                    let (level, count) = single_live_settings(&p)?;
+                    let source = self
+                        .run(
+                            "save",
+                            "save.materialize_live_many",
+                            json!({
+                                "save_id": p["save_id"],
+                                "snapshot_id": p["snapshot_id"],
+                                "candidates": [candidate],
+                                "recommended_level": level,
+                                "transfer_count": count,
+                            }),
+                        )
+                        .await?;
+                    let [materialized] = source["candidates"]
+                        .as_array()
+                        .ok_or("INVALID_MATERIALIZED_BATCH")?
+                        .as_slice()
+                    else {
+                        return Err("INVALID_MATERIALIZED_BATCH".into());
+                    };
+                    if materialized["record_stage"] != "final_record"
+                        || ["context_digest", "seed", "rarity", "playthrough"]
+                            .iter()
+                            .any(|key| {
+                                candidate.get(key).is_none() || materialized[key] != candidate[key]
+                            })
+                    {
+                        return Err("MATERIALIZED_CANDIDATE_MISMATCH".into());
+                    }
+                    self.call(
+                        "runtime",
+                        "runtime.live_add_prepare",
+                        json!({"candidate":materialized,"save_path":source["save_path"]}),
+                    )
+                    .await
+                } else if candidate["record_stage"] == "final_record" {
                     let source = self
                         .run(
                             "save",
@@ -428,6 +519,8 @@ impl Broker {
                         json!({"candidate":candidate,"save_path":source["save_path"]}),
                     )
                     .await
+                } else {
+                    Err("INVALID_CANDIDATE_STAGE".into())
                 }
             }
             "operations:generate" | "operations:native-search" | "operations:capture-grace" => {
@@ -585,6 +678,20 @@ impl Broker {
         Ok(json!(samples))
     }
 }
+fn favorite_profile(sample: &Value) -> String {
+    let mut suffix = String::new();
+    let mask = sample["mode_mask"].as_u64().unwrap_or(1);
+    if sample["revision"] == 1 {
+        suffix.push_str(":r1");
+    }
+    if mask != 1 {
+        suffix.push_str(&format!(":m{mask}"));
+    }
+    if sample["calamity_extra"] == true || mask == 4 {
+        suffix.push_str(":extra");
+    }
+    suffix
+}
 fn sample_key(sample: &Value) -> String {
     format!(
         "{}:{}:{}:{}",
@@ -592,13 +699,32 @@ fn sample_key(sample: &Value) -> String {
         sample["rarity"],
         sample["level"].as_u64().unwrap_or(180),
         sample["seed"].as_str().unwrap_or("")
-    )
+    ) + &favorite_profile(sample)
+}
+#[test]
+fn favorite_identity_preserves_legacy_keys_and_separates_installed_modes() {
+    let mut entry = json!({"sample":{"seed":"42","rarity":4,"effects":[],"rules":[],"enemies":[]},
+        "transfer":{"seed":42,"rarity":4,"level":180,"playthrough":3,"candidate_id":"ref"}});
+    assert!(validate_favorite(&entry).is_ok());
+    assert_eq!(sample_key(&entry["sample"]), "3:4:180:42");
+    for key in ["sample", "transfer"] {
+        entry[key]["playthrough"] = json!(5);
+        entry[key]["revision"] = json!(1);
+        entry[key]["mode_mask"] = json!(4);
+    }
+    entry["sample"]["calamity_extra"] = json!(true);
+    assert_eq!(sample_key(&entry["sample"]), "5:4:180:42:r1:m4:extra");
+    assert!(validate_favorite(&entry).is_ok());
+    entry["transfer"]["mode_mask"] = json!(2);
+    assert!(validate_favorite(&entry).is_err());
 }
 fn validate_favorite(entry: &Value) -> Result<(), String> {
     let sample = &entry["sample"];
     let transfer = &entry["transfer"];
     if sample["seed"].as_str() != Some(transfer["seed"].to_string().as_str())
         || sample["rarity"] != transfer["rarity"]
+        || favorite_profile(sample) != favorite_profile(transfer)
+        || sample["record_type"] != transfer["record_type"]
         || sample["playthrough"].as_u64().unwrap_or(3)
             != transfer["playthrough"].as_u64().unwrap_or(0)
         || sample["level"].as_u64().unwrap_or(180) != transfer["level"].as_u64().unwrap_or(0)
@@ -615,6 +741,11 @@ fn validate_favorite(entry: &Value) -> Result<(), String> {
 fn require_public(job: &Value) -> Result<(), String> {
     let kind = job["kind"].as_str().unwrap_or("");
     const PUBLIC: &[&str] = &[
+        "save.equipment_rules",
+        "save.effect_values",
+        "save.equipment_seeds",
+        "save.equipment_grace_seeds",
+        "save.scroll_completion_predict",
         "runtime.count_prepare",
         "runtime.scroll_edit_prepare",
         "runtime.count_execute",

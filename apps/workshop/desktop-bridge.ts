@@ -1,4 +1,6 @@
-import type { StartParams } from "../desktop/src/worker-client";
+import {installedEnemies, installedRules, pc30001} from "../tauri/pc30001-data";
+import {catalogKey, hydrateCatalog, installedPool, poolKey} from "./installed-catalog";
+import type { CatalogOptions, InstalledFields, StartParams } from "../desktop/src/worker-client";
 import type {
   JobSnapshot,
   SearchCatalog,
@@ -14,12 +16,30 @@ export const desktop =
 export const searchController = desktop
   ? new SearchController(window.nioh)
   : null;
-const catalogs = new Map<number, SearchCatalog>();
-export async function loadDesktopCatalog(rarity: number) {
-  const catalog = await window.nioh.searchCatalog(rarity as 3 | 4 | 5, "zh-CN");
-  catalogs.set(rarity, catalog);
+const catalogs = new Map<string, SearchCatalog & InstalledFields>();
+export async function loadDesktopCatalog(rarity: number, options: CatalogOptions = {}) {
+  if(!pc30001){
+    const catalog=await window.nioh.searchCatalog(rarity as 3|4|5,"zh-CN");
+    catalogs.set(String(rarity),catalog);
+    return catalog;
+  }
+  const key=catalogKey(rarity,options);
+  const cached=catalogs.get(key);
+  if(cached)return cached;
+  const catalog=await window.nioh.searchCatalog(rarity as 3|4|5,"zh-CN",options);
+  hydrateCatalog(rarity,options,catalog);
+  catalogs.set(key,catalog);
   return catalog;
 }
+
+export async function loadInstalledPools(){
+  for(const revision of [2,1] as const)
+    for(const playthrough of [3,1,2,4,5] as const)
+      for(const rarity of [4,3,5])
+        for(const calamity_extra of playthrough===5?[false,true]:[false])
+          await loadDesktopCatalog(rarity,{playthrough,revision,calamity_extra});
+}
+
 function keyGroups(items: { keys: number[]; mode?: number }[]) {
   const groups: number[][] = [];
   const seen = new Set<number>();
@@ -76,6 +96,8 @@ export function workerQuery(q: Query): StartParams["query"] {
     secondary = q.unrestricted ? q.effects : q.effects.slice(q.primaryCount);
   const query = {
     playthrough: q.ng,
+    ...(pc30001 ? {revision:q.revision ?? 2,calamity_extra:q.ng===5 && !!q.calamityExtra,
+      ...(q.record_type ? {record_type:q.record_type} : {})} : {}),
     rarity: q.rarity,
     level: q.level,
     primary_effect_ids: primary.map((e) => Number(e.id)),
@@ -145,20 +167,26 @@ export function workerQuery(q: Query): StartParams["query"] {
   } as unknown as StartParams["query"];
 }
 export function candidateSample(
-  candidate: JobSnapshot["candidates"][number],
+  candidate: JobSnapshot["candidates"][number] & InstalledFields,
   level: number,
   jobId?: string,
   referenceId?: string,
   enemyVariant: Query["enemyVariant"] = "solo",
 ): Sample {
-  const catalog = catalogs.get(candidate.rarity);
+  const ng=candidate.playthrough || 3;
+  const extra=candidate.mode_mask===4;
+  const catalog = catalogs.get(pc30001 ? poolKey(candidate.rarity,ng,extra,candidate.revision) : String(candidate.rarity));
+  if(pc30001 && (!catalog || !candidate.revision || !candidate.playthrough ||
+    candidate.mode_mask!==catalog.mode_mask || candidate.record_type!==catalog.record_type ||
+    candidate.context_digest!==catalog.context_digest || !candidate.effects.length))
+    throw Error("PC30001_CONTEXT_MISMATCH");
   const names = new Map(
     [
       ...(catalog?.ordinary_effects || []),
       ...(catalog?.grace_effects || []),
     ].map((e) => [e.effect_id, e.name]),
   );
-  const context =
+  const context = pc30001 ? installedPool(ng,candidate.rarity,extra,candidate.revision) :
     data.contexts[
       `${candidate.playthrough || 3}-${candidate.rarity}` as keyof typeof data.contexts
     ];
@@ -167,10 +195,10 @@ export function candidateSample(
     ...(context?.graces.map((e) => Number(e.id)) || []),
   ]);
   const enemyNames = new Map(
-    catalog?.enemy_options?.map((e) => [e.lookup_key, e.name]),
+    catalog?.enemy_options?.map((e) => [e.lookup_key, (pc30001 && installedEnemies.get(e.lookup_key)) || e.name]),
   );
   const ruleNames = new Map(
-    catalog?.special_rule_options?.map((e) => [e.key, nameUnknownOnmyo(e.name)]),
+    catalog?.special_rule_options?.map((e) => [e.key, (pc30001 && installedRules.get(e.key)?.name) || nameUnknownOnmyo(e.name)]),
   );
   const auxiliary = candidate.auxiliary;
   const enemyState = candidate.enemy_states?.[enemyVariant];
@@ -185,6 +213,8 @@ export function candidateSample(
   })) : undefined;
   return {
     seed: String(candidate.seed),
+    ...(pc30001 ? {revision:candidate.revision, record_type:candidate.record_type,mode_mask:candidate.mode_mask,
+      calamity_extra: extra,installable:candidate.installable,terrainId:auxiliary ? "terrain:"+auxiliary.terrain.value.toString(16).toUpperCase().padStart(2,"0") : undefined} : {}),
     rarity: candidate.rarity,
     level,
     playthrough: candidate.playthrough || 3,
@@ -198,14 +228,14 @@ export function candidateSample(
       jobId,
       candidateId: candidate.candidate_id,
       referenceId,
-      installable: candidate.installation_available,
+      installable: pc30001 ? candidate.installable : candidate.installation_available,
     },
     effects: candidate.effects
       .filter((e) => e.effect_id !== 0xffffffff)
       .map((e) => ({
         id: String(e.effect_id),
         name:
-          names.get(e.effect_id) ||
+          (pc30001 && data.editorEffects.find(v=>v.id===String(e.effect_id))?.name) || names.get(e.effect_id) ||
           data.editorEffects.find((v) => v.id === String(e.effect_id))?.name ||
           "未知词条",
         roll: e.roll_percent ?? 0,
@@ -214,7 +244,7 @@ export function candidateSample(
           e.slot === 1
             ? "主词条"
             : graces.has(e.effect_id) &&
-                ((candidate.rarity === 4 && e.slot === 5) ||
+                (pc30001 || (candidate.rarity === 4 && e.slot === 5) ||
                   (candidate.rarity === 5 && e.slot === 6))
               ? "恩宠"
               : candidate.rarity === 3 && e.slot === 5 && e.effect_id === 1
@@ -246,7 +276,7 @@ export function candidateSample(
           r.display_value === null
             ? r.display_grade || ""
             : String(r.display_value) +
-              (r.display_unit === "percent"
+              ((r.display_unit === "percent" || r.display_unit === "%")
                 ? "%"
                 : r.display_unit === "seconds"
                   ? " 秒"
@@ -265,6 +295,7 @@ export async function retainSample(sample: Sample) {
       true,
       sample.enemyVariant || "solo",
       sample.playthrough || 3,
+      sample,
     );
   const ref = await window.review.retain({
     job_id: sample.backend.jobId!,
@@ -282,15 +313,21 @@ export async function previewSeed(
   retain = false,
   enemyVariant: Query["enemyVariant"] = "solo",
   playthrough = 3,
+  profile: InstalledFields = {},
 ) {
-  await loadDesktopCatalog(rarity);
+  const options:CatalogOptions = pc30001 ? {
+    playthrough:playthrough as CatalogOptions["playthrough"], revision:profile.revision || 2,
+    calamity_extra:playthrough===5 && (!!profile.calamity_extra || profile.mode_mask===4 || !!(seed & 0x20000000)),
+    ...(profile.record_type ? {record_type:profile.record_type}:{}),
+  } : {};
+  await loadDesktopCatalog(rarity,options);
   const result = await window.review.preview({
     seed,
     rarity: rarity as 3 | 4 | 5,
     level,
     retain,
     // NG1/NG2 preview offline like NG3; omitted keeps the NG3 contract.
-    ...(playthrough === 3 ? {} : { playthrough: playthrough as 1 | 2 }),
+    ...(pc30001 ? options : playthrough === 3 ? {} : { playthrough: playthrough as 1 | 2 }),
   });
   return candidateSample(
     result.candidate,
@@ -306,7 +343,7 @@ export async function copyText(text: string) {
 }
 export function formQuery(params: StartParams): Query {
   const value = params.query,
-    context =
+    context = pc30001 ? installedPool(value.playthrough,value.rarity,value.calamity_extra,value.revision) :
       data.contexts[
         `${value.playthrough}-${value.rarity}` as keyof typeof data.contexts
       ];
@@ -418,6 +455,7 @@ export function formQuery(params: StartParams): Query {
     unrestricted: !value.primary_effect_ids.length,
     primaryCount: Math.max(1, value.effect_occurrences?.find(r=>r.scope==='primary')?.alternatives.length??value.primary_effect_ids.length),
     ng: value.playthrough,
+    ...(pc30001 ? {revision:value.revision || 2,calamityExtra:!!value.calamity_extra,record_type:value.record_type}:{}),
     rarity: value.rarity,
     level: value.level,
     recommended: 350,

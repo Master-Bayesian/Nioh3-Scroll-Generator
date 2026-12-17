@@ -2,7 +2,6 @@ import catalog from '../workshop/catalog.json'
 import itemNames from '../workshop/item-names.json'
 import itemSets from '../workshop/item-sets.json'
 import labels from '../workshop/ui-locales.json'
-import args from '../workshop/effect-arguments.json'
 import {fillTemplateSlots,plainGameText,withTemplateArgument} from '../workshop/game-text'
 
 /** Only the desktop bootstrap can supply the verified installed catalog. */
@@ -11,7 +10,15 @@ export let pc30001Problem=''
 export type GameLanguage='zh-CN'|'en-US'|'ja-JP'
 interface Entry {id:number; name:string; mode:number; category:number; subtype:number; school:number; set_id:number; core:boolean; placeholder:boolean}
 interface Effect {id:number; name:string; argument:string|null; group:number; category:number;star:boolean}
+interface Rule {id:number; name:string; qualifier:string; raw_percent:number; raw_value:number}
+interface Enemy {id:number; name:string}
+export const installedEnemies = new Map<number,string>()
+export const installedRules = new Map<number,{name:string; category:string; label:string}>()
+export const possessedKeys = new Set<number>()
 export interface GameData {
+  enemies:Enemy[]
+  rules:Rule[]
+  possessed_keys?:number[]
   locale:GameLanguage
   items:Record<string,Entry>
   effects:Record<string,Effect>
@@ -49,11 +56,13 @@ function itemName(row:Entry,locale:GameLanguage){
 function effectName(e:Effect,locale:GameLanguage){
   if(!e)return ''
   const words=locale==='en-US'?['Buff','Ailment']:locale==='ja-JP'?['強化効果','状態異常']:['增益效果','异常状态']
-  const earlier=(args.names as Record<string,string>)[String(e.id)]
   // The status argument is localized separately from the effect template.
-  const argument=e.argument || (locale==='zh-CN'?earlier:undefined)
+  const argument=e.argument
   const raw=argument?withTemplateArgument(e.name,argument):e.name
   return clean(fillTemplateSlots(raw,words[0],words[1])).replaceAll('{}',subject(e.id))
+}
+export function installedTitle(kind?:number){
+  return pc30001 && kind ? (itemNames.items as Record<string,string[]>)[String(kind)]?.[0] : undefined
 }
 export function scrollTitle(recordHex?:string):string|undefined {
   if(!pc30001 || !recordHex || !/^[a-f0-9]{4}/i.test(recordHex))return undefined
@@ -83,6 +92,23 @@ export function installPC30001(zh:GameData,en:GameData,ja:GameData){
     mapped['ja-JP'][name]=japanese||name
     return name
   }
+  for(const key of zh.possessed_keys ?? [])possessedKeys.add(key)
+  for(const [index,row] of zh.enemies.entries()){
+    const a=en.enemies[index], b=ja.enemies[index]
+    if(a?.id!==row.id || b?.id!==row.id)throw Error('PC30001_ENEMY_MISMATCH')
+    installedEnemies.set(row.id,named(clean(row.name),clean(a.name),clean(b.name),row.id))
+  }
+  function ruleName(row:Rule,category=false){
+    const text=clean(row.name).replace(/\{(?:0)?\}/,category?'':clean(row.qualifier))
+      .replace(/\{\d*\}/g,'').replace(/（\s*）|\(\s*\)/g,'').trim()
+    return text || subject(row.id)
+  }
+  for(const [index,row] of zh.rules.entries()){
+    const a=en.rules[index],b=ja.rules[index]
+    if(a?.id!==row.id || b?.id!==row.id)throw Error('PC30001_RULE_MISMATCH')
+    const name=(category:boolean)=>named(ruleName(row,category),ruleName(a,category),ruleName(b,category),row.id)
+    installedRules.set(row.id,{name:name(false),category:name(true),label:row.raw_percent?String(row.raw_percent)+'%':row.raw_value?String(row.raw_value):subject(row.id)})
+  }
   const nativeItems=itemNames.items as Record<string,string[]>
   const sets=itemSets.items as Record<string,number>
   for(const [id,item] of Object.entries(zh.items)){
@@ -102,5 +128,12 @@ export function installPC30001(zh:GameData,en:GameData,ja:GameData){
   const levels=catalog.levels as Record<string,number|null>
   for(const key of Object.keys(levels))delete levels[key]
   displayed.forEach((value,index)=>{levels[String(value)]??=first+index})
+  for(const context of Object.values(catalog.contexts)){
+    context.effects.length=0
+    context.graces.length=0
+  }
+  catalog.enemies.length=catalog.rules.length=catalog.terrains.length=0
+  for(const mapping of [catalog.enemyRoles,catalog.runtimeTerrains])
+    for(const key of Object.keys(mapping))delete (mapping as Record<string,number>)[key]
   pc30001=true
 }

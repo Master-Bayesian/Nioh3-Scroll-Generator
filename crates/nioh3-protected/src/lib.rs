@@ -34,6 +34,7 @@ pub mod item_kinds;
 pub mod jobs;
 pub mod maps;
 pub mod oracle;
+mod pc30001;
 pub mod runtime_app;
 pub mod runtime_backup;
 pub mod save_app;
@@ -49,3 +50,7 @@ pub use host::{serve, serve_with_plan, serve_with_plan_and_degraded_poll};
 pub use jobs::ProtectedJobs;
 pub use runtime_app::RuntimeApplication;
 pub use save_app::SaveApplication;
+
+#[cfg(test)]
+#[path = "../../../tools/pc30001_test_input.rs"]
+mod pc30001_test_input;

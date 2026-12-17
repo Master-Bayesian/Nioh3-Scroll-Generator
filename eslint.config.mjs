@@ -20,7 +20,7 @@ export default tseslint.config(
     rules: asyncStateRules,
   },
   {
-    files: ['tools/ui-audit/verify-hell-equipment-seeds.mjs', 'tools/ui-audit/verify-arc-expanded.mjs', 'apps/workshop/verify-text-fit.mjs', 'apps/workshop/verify-live-equipment-add.mjs', 'apps/workshop/verify-scroll-completion.mjs'],
+    files: ['tools/ui-audit/verify-hell-equipment-seeds.mjs', 'tools/ui-audit/verify-arc-expanded.mjs', 'apps/workshop/verify-text-fit.mjs', 'apps/workshop/verify-live-equipment-add.mjs', 'apps/workshop/verify-scroll-completion.mjs', 'apps/tauri/verify-pc30001.mjs'],
     languageOptions: {
       parser: tseslint.parser,
       parserOptions: {

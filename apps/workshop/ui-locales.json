@@ -6667,6 +6667,110 @@
     "游戏文件与 PC 3.00.01 不匹配，请检查游戏安装目录。": [
       "These files do not match PC 3.00.01. Check the selected game folder.",
       "ゲームファイルが PC 3.00.01 と一致しません。インストール先を確認してください。"
+    ],
+    "四周目": [
+      "Fourth playthrough",
+      "4周目"
+    ],
+    "五周目": [
+      "Fifth playthrough",
+      "5周目"
+    ],
+    "绘卷修订": [
+      "Scroll revision",
+      "絵巻の版"
+    ],
+    "修订 2（当前）": [
+      "Revision 2 (current)",
+      "第2版（現行）"
+    ],
+    "修订 1（旧版）": [
+      "Revision 1 (legacy)",
+      "第1版（旧版）"
+    ],
+    "战界": [
+      "Calamity",
+      "戦界"
+    ],
+    "普通战界（修罗 ≤20）": [
+      "Normal Calamity (Shura ≤20)",
+      "通常戦界（修羅 ≤20）"
+    ],
+    "深层战界（修罗 >20，含新恩宠）": [
+      "Deep Calamity (Shura >20, new Graces)",
+      "深層戦界（修羅 >20、新恩寵あり）"
+    ],
+    "绘卷等级应为 1–200。": [
+      "Scroll level must be 1–200.",
+      "絵巻のレベルは1～200で指定してください。"
+    ],
+    "请选择可转换的推荐等级。": [
+      "Select a supported recommended level.",
+      "変換可能な推奨レベルを選択してください。"
+    ],
+    "掉落模式": [
+      "Drop mode",
+      "ドロップモード"
+    ],
+    "普通": [
+      "Normal",
+      "通常"
+    ],
+    "修罗 ≤20": [
+      "Shura ≤20",
+      "修羅 ≤20"
+    ],
+    "修罗 >20": [
+      "Shura >20",
+      "修羅 >20"
+    ],
+    "地狱武技不适用于这件装备。": [
+      "This Hell martial skill is unavailable for this equipment.",
+      "この装備にはこの地獄武技を使用できません。"
+    ],
+    "装备等级超出允许范围。": [
+      "Equipment level is out of range.",
+      "装備レベルが範囲外です。"
+    ],
+    "装备的 + 值超出允许范围。": [
+      "Equipment + value is out of range.",
+      "装備の＋値が範囲外です。"
+    ],
+    "爱用度超出允许范围。": [
+      "Familiarity is out of range.",
+      "愛用度が範囲外です。"
+    ],
+    "请填写有效的等级（1–200）、+ 数值和稀有度（0–5）。": [
+      "Enter a valid level (1–200), + value and rarity (0–5).",
+      "有効なレベル（1～200）、＋値、希少度（0～5）を入力してください。"
+    ],
+    "魔改允许自定义词条和数值，结果可能无法自然获得。": [
+      "Custom effects and values may produce equipment that cannot drop naturally.",
+      "効果と数値を自由に設定できます。自然入手できない装備になる場合があります。"
+    ],
+    "实时写入验收状态": [
+      "Live write verification",
+      "リアルタイム書き込みの検証状況"
+    ],
+    "PC 3.00.01 尚未完成实机写入验收": [
+      "Live writes have yet to be verified in game on PC 3.00.01",
+      "PC 3.00.01 ではゲーム内書き込みの実機検証が完了していません"
+    ],
+    "实时写入前须验证备份并确认风险。": [
+      "Verify the backup and acknowledge the risk before writing to the running game.",
+      "リアルタイム書き込みにはバックアップの検証とリスクの確認が必要です。"
+    ],
+    "无法在当前 PC 3.00.01 游戏资源下预测这张绘卷，请核对版本和绘卷数据。": [
+      "This scroll cannot be predicted with the current PC 3.00.01 resources. Check the version and scroll data.",
+      "現在の PC 3.00.01 のゲームデータではこの絵巻を予測できません。バージョンと絵巻データを確認してください。"
+    ],
+    "地形": [
+      "Terrain",
+      "地形"
+    ],
+    "敌人分组来自当前绘卷目录。只有游戏规则允许的敌人才可选择地狱附身。": [
+      "Enemy groups follow the current scroll catalog. Crucible Wraith is available for eligible enemies.",
+      "敵の分類は現在の絵巻の一覧に基づきます。地獄憑きは対象の敵にのみ指定できます。"
     ]
   },
   "game": {

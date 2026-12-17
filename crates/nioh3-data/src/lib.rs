@@ -36,6 +36,9 @@ mod install_materialize_parity;
 mod selected_bundle;
 
 pub use effect_resource::{
+    installed_pc30001, pc30001_grace_map, PC30001_DIRECTORY, PC30001_VERSION,
+};
+pub use effect_resource::{
     load_effect_resource, load_effect_resource_for_file_version, GRACE_MAP_FORMAT,
     GRACE_MAP_GAME_VERSION, GRACE_MAP_PATHS, GRACE_MAP_RECORD_TYPE,
 };
@@ -327,6 +330,7 @@ pub fn r4_resource_dir_for_file_version(
     match file_version {
         (2, 0, 0, 2) | (2, 0, 1, 0) => Ok(R4_RESOURCE_DIR),
         (2, 0, 2, 0) => Ok(R4_RESOURCE_DIR_V202),
+        PC30001_VERSION => Ok(PC30001_DIRECTORY),
         other => Err(format!(
             "no offline generation resource for executable version {}.{}.{}.{}",
             other.0, other.1, other.2, other.3
@@ -340,6 +344,9 @@ pub fn load_special_rule_tables_for_file_version(
     data_root: &Path,
     file_version: (u16, u16, u16, u16),
 ) -> Result<SpecialRuleTables, Box<dyn Error>> {
+    if file_version == PC30001_VERSION {
+        return Err("PC 3.00.01 uses revision-specific installed ScrollMath rules".into());
+    }
     r4_resource_dir_for_file_version(file_version)?;
     let root = canonical_dir(data_root, "product data directory")?;
     load_rule_tables(&declared_resource_root(&root, AUXILIARY_RESOURCE_DIR)?)
@@ -350,6 +357,9 @@ pub fn load_preview_resources_for_file_version(
     data_root: &Path,
     file_version: (u16, u16, u16, u16),
 ) -> Result<PreviewResources, Box<dyn Error>> {
+    if file_version == PC30001_VERSION {
+        return Err("PC 3.00.01 uses installed_pc30001, not legacy preview strides".into());
+    }
     let root = canonical_dir(data_root, "product data directory")?;
     let auxiliary_root = declared_resource_root(&root, AUXILIARY_RESOURCE_DIR)?;
     let roster = load_roster_resource(&auxiliary_root)?;
@@ -1618,3 +1628,7 @@ mod tests {
         assert_eq!(candidate.context.optional_multipliers.len(), 2954);
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tools/pc30001_test_input.rs"]
+mod pc30001_test_input;

@@ -123,6 +123,18 @@ pub fn from_cache_payload(
     payload: &Value,
     expected_generation_context_digest: Option<&str>,
 ) -> Result<GraceOutputMap, String> {
+    parse_version(
+        payload,
+        expected_generation_context_digest,
+        EXPECTED_GAME_VERSION,
+    )
+}
+
+pub(crate) fn parse_version(
+    payload: &Value,
+    expected_generation_context_digest: Option<&str>,
+    version: &str,
+) -> Result<GraceOutputMap, String> {
     let object = payload
         .as_object()
         .ok_or_else(|| "Grace-map cache root must be an object".to_string())?;
@@ -134,7 +146,7 @@ pub fn from_cache_payload(
             py_repr(schema)
         ));
     }
-    if object.get("game_version").and_then(Value::as_str) != Some(EXPECTED_GAME_VERSION) {
+    if object.get("game_version").and_then(Value::as_str) != Some(version) {
         return Err("Grace-map cache belongs to another game version".to_string());
     }
     let generation_digest = object

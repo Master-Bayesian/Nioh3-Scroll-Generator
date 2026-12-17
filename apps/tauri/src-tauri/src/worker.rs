@@ -8,6 +8,10 @@ use tokio::{
 };
 use uuid::Uuid;
 
+#[path = "worker_schemas.rs"]
+mod worker_schemas;
+use worker_schemas::compile_schemas;
+
 pub type Reply = Result<Value, String>;
 
 /// The worker-backend manifest a staged Rust package carries.
@@ -526,6 +530,12 @@ pub fn search_backend(
 ) -> Result<RustSearchLaunch, String> {
     if packaged {
         let manifest = staged_backend_manifest(root)?.ok_or(MISSING_MANIFEST)?;
+        if crate::pc30001::installed().is_some() {
+            let (path, launch) =
+                packaged_rust_launch(&manifest, "offline_search", nioh3_pc30001::VERSION)?;
+            verify_declared_binary(&manifest, "offline_search", &path)?;
+            return Ok(launch);
+        }
         let version = packaged_game_file_version()?;
         let (_, launch) = packaged_rust_launch(&manifest, "offline_search", &version)?;
         return Ok(launch);
@@ -559,8 +569,12 @@ pub fn search_backend(
         data_root: path(&env.data_root, "data"),
         contract_dir: path(&env.contract_dir, "packages/contracts"),
         accelerator: path(&env.accelerator, "bin/nioh3_seed_accelerator.dll"),
-        game_file_version: env.game_file_version.clone(),
-        legacy_test_context: env.legacy_test_context,
+        game_file_version: if crate::pc30001::installed().is_some() {
+            Some(nioh3_pc30001::VERSION.to_owned())
+        } else {
+            env.game_file_version.clone()
+        },
+        legacy_test_context: crate::pc30001::installed().is_none() && env.legacy_test_context,
     })
 }
 
@@ -741,6 +755,12 @@ pub fn protected_backend_for_role(
         launch.game_file_version = Some(nioh3_pc30001::VERSION.to_owned());
         return Ok(launch);
     }
+    if role == "runtime" && !packaged && crate::pc30001::installed().is_some() {
+        let mut launch = protected_backend(root, false, env)?;
+        launch.game_file_version = None;
+        launch.legacy_test_context = false;
+        return Ok(launch);
+    }
     if role != "runtime" || !packaged {
         // Preserve explicit development version/legacy opt-ins and save's
         // existing resolver. Neither is an implicit production fallback.
@@ -911,7 +931,7 @@ pub fn resolve_role_launch(
 ) -> Result<(std::path::PathBuf, Vec<String>), String> {
     let launch = role_launch(root, role, packaged)?;
     // Runtime does not consult the installed version or borrow its generation data.
-    if packaged && role != "runtime" {
+    if packaged && role != "runtime" && crate::pc30001::installed().is_none() {
         packaged_game_file_version()?;
     }
     let launch = launch_command(role, &launch, state_root);
@@ -1014,23 +1034,18 @@ impl Worker {
         let response =
             std::fs::read(root.join(format!("packages/contracts/{prefix}response.schema.json")))
                 .map_err(|e| e.to_string())?;
-        let mut digest = Sha256::new();
-        digest.update(&request);
-        digest.update(&response);
-        let parse = |bytes: &[u8]| -> Result<jsonschema::Validator, String> {
-            jsonschema::validator_for(
-                &serde_json::from_slice::<Value>(bytes).map_err(|e| e.to_string())?,
-            )
-            .map_err(|e| e.to_string())
-        };
+        let schemas = compile_schemas(
+            role,
+            &request,
+            &response,
+            crate::pc30001::installed().is_some(),
+        )?;
         let (executable, arguments) = launch_command(role, launch, &data);
         let mut command = Command::new(&executable);
         isolate_packaged_worker_environment(&mut command, packaged);
         command.env_remove("NIOH3_PC30001_EXECUTABLE");
-        if role == "save" {
-            if let Some(path) = crate::pc30001::installed() {
-                command.env("NIOH3_PC30001_EXECUTABLE", path);
-            }
+        if let Some(path) = crate::pc30001::installed() {
+            command.env("NIOH3_PC30001_EXECUTABLE", path);
         }
         command.args(&arguments);
         command
@@ -1074,9 +1089,9 @@ impl Worker {
             input: Mutex::new(input),
             pending: Mutex::new(HashMap::new()),
             lifecycle: std::sync::Mutex::new(Lifecycle::Serving),
-            request_schema: parse(&request)?,
-            response_schema: parse(&response)?,
-            contract_digest: format!("{:x}", digest.finalize()),
+            request_schema: schemas.request,
+            response_schema: schemas.response,
+            contract_digest: schemas.digest,
             identity: Mutex::new(None),
         });
         let reader = worker.clone();
@@ -1270,5 +1285,308 @@ impl Worker {
             }
             _ => self.can_replace().await,
         }
+    }
+}
+
+#[cfg(test)]
+mod installed_tests {
+    use super::*;
+    fn schemas(role: &str, enabled: bool) -> worker_schemas::Schemas {
+        let prefix = if role == "offline_search" {
+            ""
+        } else {
+            "protected-"
+        };
+        let read = |kind: &str| {
+            std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+                "../../../packages/contracts/{prefix}{kind}.schema.json"
+            )))
+            .unwrap()
+        };
+        compile_schemas(role, &read("request"), &read("response"), enabled).unwrap()
+    }
+
+    #[test]
+    fn installed_contracts_preserve_raw_digest_and_validate_bounds() {
+        for role in ["offline_search", "save", "runtime"] {
+            let installed = schemas(role, true);
+            let legacy = schemas(role, false);
+            assert_eq!(installed.digest, legacy.digest);
+            let mut frame = if role == "offline_search" {
+                json!({"protocol":1,"id":"q","method":"candidate.preview","params":{"level":200,"playthrough":5,"rarity":5,"revision":2,"record_type":0xd523,"calamity_extra":true,"seed":42,"pity":0,"preservation_threshold":10000,"counter":4,"reroll_slot":2}})
+            } else {
+                json!({"protocol":1,"id":"q","method":format!("{role}.equipment_rules"),"params":{"item_id":1,"level":200,"rarity":5,"mode_mask":4}})
+            };
+            assert!(!legacy.request.is_valid(&frame));
+            assert!(installed.request.is_valid(&frame), "{role}");
+            let mut unknown = frame.clone();
+            unknown["params"]["unknown"] = json!(true);
+            assert!(!installed.request.is_valid(&unknown));
+            frame["params"]["level"] = json!(201);
+            assert!(!installed.request.is_valid(&frame));
+            frame["params"]["level"] = json!(200);
+            frame["params"]["mode_mask"] = json!(3);
+            assert!(!installed.request.is_valid(&frame));
+            if role != "offline_search" {
+                let mut character = json!({"protocol":1,"id":"r","ok":true,"result":{
+                    "source":"runtime","game_version":"3.0.1.0","process_id":41,"currencies":{"amrita":0,"gold":0},
+                    "equipment_slots":1,"equipment":[{"slot_index":0,"item_id":0x8d5b,"appearance_id":0,"quantity":1,
+                    "level":200,"level_before_forge":200,"plus":0,"familiarity":0,"inventory_key":1,"seed":42,"rarity":5,
+                    "effects":[],"audit":{"natural":false,"findings":[{"code":"not_in_pool","slot":0}]}}]}});
+                assert!(installed.response.is_valid(&character));
+                character["result"]["equipment"][0]["audit"]["findings"][0]["unknown"] = json!(1);
+                assert!(!installed.response.is_valid(&character));
+                let report = json!({"protocol":1,"id":"r","ok":true,"result":{"compatibility":{
+                    "present":true,"game_version":"3.0.1.0","reference_match":false,"warning":true,
+                    "accepted":false,"backup":null,"plan":null,"hard_blocks":[],
+                    "differences":[{"code":"live_write_acceptance_pending","expected":"verified_reference",
+                        "actual":"pc_v3_00_01_live_write_unaccepted"}]}}});
+                assert!(installed.response.is_valid(&report));
+                for (pointer, value) in [
+                    ("/differences/0/code", json!("unknown")),
+                    ("/differences/0/actual", json!(1)),
+                    ("/differences", json!([])),
+                    ("/hard_blocks", json!([{"unknown":true}])),
+                    ("/reference_match", json!(true)),
+                ] {
+                    let mut invalid = report.clone();
+                    *invalid["result"]["compatibility"]
+                        .pointer_mut(pointer)
+                        .unwrap() = value;
+                    assert!(!installed.response.is_valid(&invalid), "{pointer}");
+                }
+                let mut invalid = report;
+                invalid["result"]["compatibility"]["unknown"] = json!(true);
+                assert!(!installed.response.is_valid(&invalid));
+            }
+        }
+    }
+
+    #[test]
+    fn installed_worker_frames() {
+        use crate::pc30001_test_input::{game, input};
+        use std::io::{Read, Write};
+        let (Some(game), Some(search), Some(protected)) = (
+            game(),
+            input("NIOH3_RUST_SEARCH_WORKER", None),
+            input("NIOH3_RUST_PROTECTED_WORKER", None),
+        ) else {
+            return;
+        };
+        let mut completed = Vec::new();
+        let mut prediction = Value::Null;
+        let mut saved = Value::Null;
+        for (role, executable) in [
+            ("offline_search", &search),
+            ("save", &protected),
+            ("runtime", &protected),
+        ] {
+            let schemas = schemas(role, true);
+            let mut command = std::process::Command::new(executable);
+            command.env("NIOH3_PC30001_EXECUTABLE", &game);
+            if role == "offline_search" {
+                command.arg("--dev-preview-only");
+            } else {
+                command
+                    .args(["--dev-protected-only", "--role", role, "--state-root"])
+                    .arg(std::env::temp_dir().join(format!("w2c-{role}-{}", std::process::id())));
+            }
+            if role != "runtime" {
+                command.args(["--game-file-version", "3.0.1.0"]);
+            }
+            let mut child = command
+                .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.."))
+                .args([
+                    "--data-root",
+                    "data",
+                    "--contract-dir",
+                    "packages/contracts",
+                ])
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .unwrap();
+            let mut input = child.stdin.take().unwrap();
+            let mut output = child.stdout.take().unwrap();
+            let mut send = |method: &str, params: Value| {
+                let frame = json!({"protocol":1,"id":"test","method":method,"params":params});
+                assert!(schemas.request.is_valid(&frame), "{method}: {params}");
+                let bytes = serde_json::to_vec(&frame).unwrap();
+                input
+                    .write_all(&(bytes.len() as u32).to_le_bytes())
+                    .unwrap();
+                input.write_all(&bytes).unwrap();
+                let mut size = [0; 4];
+                output.read_exact(&mut size).unwrap();
+                let mut response = vec![0; u32::from_le_bytes(size) as usize];
+                output.read_exact(&mut response).unwrap();
+                let reply: Value = serde_json::from_slice(&response).unwrap();
+                assert_eq!(reply["id"], "test");
+                assert_eq!(reply["ok"], true, "{method}: {}", reply["error"]);
+                assert!(schemas.response.is_valid(&reply), "{method} invalid");
+                reply["result"].clone()
+            };
+            let handshake = send("handshake", json!({}));
+            assert_eq!(handshake["contract_digest"], schemas.digest);
+            if role == "offline_search" {
+                let query = json!({"playthrough":5,"calamity_extra":true,"revision":2,"rarity":5,"level":200,
+                    "primary_effect_ids":[],"required_secondary_ids":[],"required_secondary_id_groups":[],
+                    "grace_effect_id":null,"minimum_roll_percent_by_effect_id":[],"auxiliary":{
+                    "required_terrain_effect_keys":[],"required_terrain_effect_key_groups":[],
+                    "required_special_rule_keys":[],"required_special_rule_key_groups":[],
+                    "required_enemy_lookup_keys":[],"required_enemy_lookup_key_groups":[]}});
+                send("search.feasibility", json!({"query":query}));
+                let mut job = send(
+                    "search.start",
+                    json!({"context_digest":handshake["context"]["context_digest"],
+                    "query":query,"result_count":1,"page_trials":4096,"job_trials":4096,
+                    "allow_cpu_fallback":true,"resume_token":null}),
+                );
+                let deadline = std::time::Instant::now() + Duration::from_secs(30);
+                while job["state"] != "completed" {
+                    assert!(
+                        job["state"] != "failed" && std::time::Instant::now() < deadline,
+                        "{}",
+                        job["error"]
+                    );
+                    std::thread::sleep(Duration::from_millis(10));
+                    job = send("job.snapshot", json!({"job_id":job["job_id"]}));
+                }
+                assert_eq!(job["candidates"].as_array().unwrap().len(), 1);
+                let hit = &job["candidates"][0];
+                assert_eq!(hit["record_type"], 0xd523);
+                assert_eq!(hit["evidence"], "bounded_installed_replay");
+                assert!(!hit["stage_one_effects"].as_array().unwrap().is_empty());
+                assert_eq!(hit["mode_mask"], 4);
+                let transfer = send(
+                    "candidate.export",
+                    json!({"job_id":job["job_id"],"candidate_id":hit["candidate_id"]}),
+                );
+                assert_eq!(transfer["level"], 200);
+                assert_eq!(transfer["stage_one_effects"], hit["stage_one_effects"]);
+                for ng in 1..=5 {
+                    for revision in [1, 2] {
+                        let mut p = json!({"playthrough":ng,"rarity":5,"revision":revision,"calamity_extra":ng==5&&revision==2,"locale":"zh-CN"});
+                        let catalog = send("search.catalog", p.clone());
+                        let mask = if ng != 5 {
+                            1
+                        } else if revision == 2 {
+                            4
+                        } else {
+                            2
+                        };
+                        assert_eq!(catalog["revision"], revision);
+                        assert_eq!(catalog["mode_mask"], mask);
+                        assert!(!catalog["ordinary_effects"].as_array().unwrap().is_empty());
+                        p.as_object_mut().unwrap().remove("locale");
+                        p["seed"] = json!(42);
+                        p["level"] = json!(200);
+                        let result = send("candidate.preview", p);
+                        let candidate = &result["candidate"];
+                        assert_eq!(candidate["revision"], revision);
+                        assert_eq!(candidate["mode_mask"], mask);
+                        assert_eq!(candidate["playthrough"], ng);
+                        assert_eq!(result["transfer"]["level"], 200);
+                        if mask == 4 {
+                            assert_eq!(candidate["seed"], 0x3000_002a);
+                            prediction = completion_input(&result["transfer"]);
+                        }
+                        let transfer =
+                            json!({"protocol":1,"id":"test","ok":true,"result":result["transfer"]});
+                        assert!(schemas.response.is_valid(&transfer));
+                        for (key, bad) in [("mode_mask", 3), ("level", 201), ("unknown", 1)] {
+                            let mut invalid = transfer.clone();
+                            invalid["result"][key] = json!(bad);
+                            assert!(!schemas.response.is_valid(&invalid), "{key}");
+                        }
+                    }
+                }
+            } else {
+                let facts = send(
+                    &format!("{role}.equipment_rules"),
+                    json!({"item_id":0x8d5b,"rarity":5,"level":200,"mode_mask":4}),
+                );
+                assert_eq!(facts["installed_rules"]["value_level"], 210);
+                assert_eq!(facts["installed_rules"]["level_cap"], 200);
+                assert_eq!(
+                    facts["installed_rules"]["restricted_skill_keys"]
+                        .as_array()
+                        .unwrap()
+                        .len(),
+                    50
+                );
+                assert_eq!(
+                    facts["installed_rules"]["soul_plus_prices"]
+                        .as_array()
+                        .unwrap()
+                        .len(),
+                    121
+                );
+                let values = send(
+                    &format!("{role}.effect_values"),
+                    json!({"effect_id":28203,"rarity":5,"level":200}),
+                );
+                assert_eq!(values["by_roll"].as_array().unwrap().len(), 101);
+                let result = send(
+                    &format!("{role}.scroll_completion_predict"),
+                    prediction.clone(),
+                );
+                let detail = &result["completion_prediction"];
+                assert_eq!(detail["seed"], 0x3000_002a);
+                assert_eq!(detail["attempts"], 3);
+                assert!(detail["branches"].as_array().unwrap().len() > 1);
+                if role == "save" {
+                    saved = result;
+                } else {
+                    assert_eq!(result, saved);
+                    let status = send("runtime.compatibility", json!({"action":"inspect"}));
+                    assert!(status["compatibility"]["present"].is_boolean());
+                }
+            }
+            send("shutdown", json!({}));
+            drop(input);
+            assert!(child.wait().unwrap().success());
+            eprintln!("Verified installed worker role {role}");
+            completed.push(role);
+        }
+        assert_eq!(completed, ["offline_search", "save", "runtime"]);
+    }
+
+    // Populate a disposable scroll from the real search transfer for both protected roles.
+    fn completion_input(transfer: &Value) -> Value {
+        let mut record = [0u8; 232];
+        record[..2].copy_from_slice(&0xd523u16.to_le_bytes());
+        record[6] = 200;
+        record[15] = 2;
+        record[32..36].copy_from_slice(&0x3000_002au32.to_le_bytes());
+        record[48..52].copy_from_slice(&[5, 5, 0, 3]);
+        let effects = transfer["effects"].as_array().unwrap();
+        assert!((1..=7).contains(&effects.len()));
+        for (i, slot) in record[52..220]
+            .as_chunks_mut::<24>()
+            .0
+            .iter_mut()
+            .enumerate()
+        {
+            slot[4..8].fill(255);
+            if let Some(effect) = effects.get(i) {
+                for (bytes, key) in slot.as_chunks_mut::<4>().0.iter_mut().zip([
+                    "prefix",
+                    "effect_id",
+                    "value",
+                    "metadata",
+                    "tail_0",
+                    "tail_1",
+                ]) {
+                    let word = effect[key].as_i64().unwrap() as u32;
+                    bytes.copy_from_slice(&word.to_le_bytes());
+                }
+            }
+        }
+        let hex = record
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>();
+        json!({"record_hex":hex,"context_digest":transfer["context_digest"]})
     }
 }
