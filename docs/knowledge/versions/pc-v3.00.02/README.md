@@ -65,4 +65,8 @@ Code and data RVAs shifted in the `3.0.2.0` executable; exact-version, hash-gate
 
 ## Current status
 
-PC `v3.00.02` retains the compatibility warning **`pc_v3_00_02_live_write_unaccepted`**. Read [runtime-and-live-evidence.md](runtime-and-live-evidence.md) for the exact live-write matrix outcomes, postcheck forensics, and open acceptance blockers.
+PC `v3.00.02` (`3.0.2.0`) has **accepted** controlled live-write and fresh-PID cold-reload evidence; **`pc_v3_00_02_live_write_unaccepted` has been lifted for `3.0.2.0`** while exact executable SHA-256 verification and all runtime safety gates remain enforced. Read [runtime-and-live-evidence.md](runtime-and-live-evidence.md) for the Round-1 forensics, Round-2 persistence and cold-reload matrix, and remaining open boundaries:
+
+- Terrain override gameplay hit has not been separately triggered in gameplay (armed/stopped cleanly only).
+- Native scroll generation remains disabled on PC `3.x` (`data/game_versions/pc_v3_00_02.json` retains `product_enablement_allowed: false`); B1 `3.0.2.0` live capture remains open.
+- PC `v3.00.01` (`3.0.1.0`) retains `pc_v3_00_01_live_write_unaccepted`.

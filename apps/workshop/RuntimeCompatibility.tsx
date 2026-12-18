@@ -29,7 +29,7 @@ const describe=(code:string)=>labels[code]||code;
 /** "Don't show again for this version": the game version plus the executable fingerprint the player accepted. */
 const SKIP_KEY="nioh3-compatibility-skip";
 const fingerprint=(report:Report|null)=>report?.game_version?report.game_version+"|"+(report.differences?.find(difference=>difference.code==="executable_sha256")?.actual??""):"";
-const requiresReview=(report:Report|null)=>report?.game_version==="3.0.1.0" || report?.game_version==="3.0.2.0" || !!report?.differences?.some(d=>d.code==="live_write_acceptance_pending");
+const requiresReview=(report:Report|null)=>report?.game_version==="3.0.1.0" || !!report?.differences?.some(d=>d.code==="live_write_acceptance_pending");
 export function remembered(report:Report|null){
  if(requiresReview(report))return false;
  try{const key=fingerprint(report);return !!key&&localStorage.getItem(SKIP_KEY)===key;}catch{return false;}

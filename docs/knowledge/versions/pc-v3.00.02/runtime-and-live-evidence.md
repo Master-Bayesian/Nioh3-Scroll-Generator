@@ -2,7 +2,7 @@
 
 Scoped to **PC v3.00.02** (`FILEVERSION 3.0.2.0`, Steam build `27435997`, EXE SHA-256 `1756A19A31BAD186C96E5E2FBEFD4513AEAAA83A428CCA127B1E742ADA4C19F2`). All live evidence below comes from the packaged `0.8.18-beta.5` protected worker (`SHA-256 5b0955a245cdfd264741b21e0c4671037097f3344d062f1ba2b5f103b9e1f1ea`) against PID `31652` (creation FILETIME `134420738615162838`, module base `0x7FF72BF90000`) with compatibility consent (`nioh3-compatibility-consent/v1`) and verified save backups.
 
-**Acceptance status: `ISSUES` — keep `pc_v3_00_02_live_write_unaccepted`.**
+**Acceptance status: `ACCEPTED` (controlled live write + fresh-PID cold reload verified; `pc_v3_00_02_live_write_unaccepted` lifted for `3.0.2.0`).**
 
 ## 1. Read-only snapshot baseline
 
@@ -47,12 +47,24 @@ Six permanent live writes succeeded immediately and returned `state: "verified"`
 - Between Step 6 and the postcheck snapshot, held equipment dropped from `608` to `292` records (`316` absent keys: `7` R1, `25` R2, `15` R3, `269` R4; none worn or locked; no new keys). Over the same interval, seven held smithing materials increased simultaneously (wood `+22,620`, iron ingot `+30,860`, leather plate `+17,828`, tamahagane `+18,156`, leather cord `+19,284`, lacquer `+11,680`, iron plate `+16,100`) while Gold and Amrita were unchanged. This strongly favors bulk dismantling and prevents using that checkpoint to judge equipment persistence.
 - The worker CLI's explicit `--game-file-version 3.0.2.0` save-role selector registered the backup and checkpoint copies but rejected reads with `"PC 3 save requires the matching installed build."` Opening the same copies through the `3.0.1.0` PC 3 reader context against the installed `3.0.2.0` executable succeeded.
 
-## 5. Remaining acceptance boundaries
+## 5. Round-2 controlled write and fresh-PID cold reload
 
-Keep `pc_v3_00_02_live_write_unaccepted` until the following are closed or explicitly scoped out:
+Round-2 ran against the fixed protected worker (`SHA-256 453bdfaa4a9a951d288edc1afb71d7d640c634104524a13492599ce66108f4d7`) on PID `31652` (creation FILETIME `134420738615162838`), followed by a normal game save (`SAVEDATA.BIN` SHA-256 `a2d219fb6a5b594884761f89b9d02ddac32a1317d7ca21fbc00760bdfd145431`, changed from pre-Round-2 baseline `58ffbdb3a7751157417d827cd3ab6cb4be2112e579ac8869189196d589c41c62`), full process exit, and fresh restart on **PID `4956`** (creation FILETIME `134420912003549286`, `cold_reload_status: "FRESH_PID_VERIFIED"`).
 
-1. **Controlled equipment persistence:** Verify both an edited and a newly added item survive map travel and normal game save without intervening bulk dismantling.
-2. **Fresh-process cold reload:** Close `Nioh3.exe` completely, relaunch `3.0.2.0`, reload the disposable save, and confirm all persistent edits survive.
-3. **Terrain override gameplay check:** Observe an applied hit, changed terrain display, unaffected control scroll, and independent post-stop byte readback.
-4. **Packaged fix checks:** Re-verify the `+0x100` held carry-cap guard and resolve the spurious `worn=true` equipment-add preview.
-5. **Open research / CLI items:** Track the `--game-file-version 3.0.2.0` save-role selector error separately. B1 `3.0.2.0` live capture and a full-record replay adapter remain open (independent of live-write admission; keep native generation disabled on PC `3.x`).
+| Check | Target / input | Round-2 live result | Saved disk & fresh-PID `4956` cold reload |
+| --- | --- | --- | --- |
+| Save-role CLI selector | `--game-file-version 3.0.2.0` | **PASS** — resolved `pc-v3.00.02-installed` and read the isolated save copy cleanly | **PASS** — `save.inventory` read `25` entries / `375` empty slots on saved copy (`a2d219fb...`) |
+| `+0x100` held carry-cap guard | Hozuki (`1434`, `鬼灯果`, held slot `53`, storage slot `7`, limit `5`) | **PASS** — over-cap write `6` rejected (`OPERATION_FAILED`, limit `5`); valid write `5 → 4` held + `9,328 → 9,329` storage verified | **PASS** — shrine auto-refill restored `5/5` held + `9,328` storage (total `9,333` conserved) across save and PID `4956` reload |
+| Locked equipment edit | Item `62765` (`大目付忍装束　头巾`, slot `39`, key `200606`, rarity `4`, `+30`, `locked=true`, `worn=false`, seed `21637`) | **PASS** — `Lv.170 → 171`, `level_before_forge` remained `170` | **PASS** — survived save and PID `4956` reload byte-for-byte (`record_sha256 a17a3d25d4f763e7be0159ea5f3b4c2cd07900b878530867c4edbcd570978b3f`) |
+| `equipment_add` + lock | Item `37792` (`备前长船`, slot `2`, key `255787`, `Lv.180 +0`, rarity `4`, `seed=1`) | **PASS** — preview reported `worn=false`; committed and locked (`locked=true`, `worn=false`), all `5` active effects verified | **PASS** — survived save and PID `4956` reload with zero auto-dismantle (`record_sha256 66601762e4af097bcbd3bc8c2bac5f2d91d58069372c559a70320bcda3e2d139` matching Round-2 `added_final` and PID `4956` read; all `5` effects identical) |
+| Carry-over totals & scrolls | Held inventory, currencies, Round-1 scrolls | **PASS** — `equipment_count = 293`, `items_count = 648`, `gold = 336,839,924`, `amrita = 44,662,089,563` | **PASS** — zero deltas across save and PID `4956` reload; scrolls `seed=11` (slot `0`, attempts `3/4`) and `seed=19028219` (slot `4`, attempts `4/4`) intact on disk |
+
+The Round-1 bulk-dismantle gap (§4) is therefore resolved under controlled Round-2 conditions. Runtime health finished with `override_state: "stopped"`, `pending_remote_calls: 0`, and `safe_to_shutdown: true`.
+
+## 6. Remaining open boundaries
+
+Lifting `pc_v3_00_02_live_write_unaccepted` for `3.0.2.0` retains exact executable SHA-256 verification and all runtime safety checks (process identity, code/layout, ownership/bounds, verified backup, single writer, recovery receipts, and readback). The following boundaries remain open:
+
+1. **Terrain override gameplay hit:** Armed and stopped cleanly only; an in-game drop hit with visible terrain change and independent post-stop byte readback was not separately triggered in gameplay.
+2. **B1 `3.0.2.0` live capture and native generation:** Native scroll generation remains disabled on PC `3.x` (`data/game_versions/pc_v3_00_02.json` retains `product_enablement_allowed: false`).
+3. **PC `3.0.1.0` status:** `pc_v3_00_01_live_write_unaccepted` remains in force for `3.0.1.0`.

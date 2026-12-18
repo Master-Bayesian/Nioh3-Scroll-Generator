@@ -29,10 +29,14 @@ pub struct ExecutableIdentity {
 }
 impl ExecutableIdentity {
     pub fn reference(&self) -> bool {
-        self.version == "2.0.2.0"
+        (self.version == "2.0.2.0"
             && self
                 .sha256
-                .eq_ignore_ascii_case(nioh3_runtime::INVENTORY_EXECUTABLE_SHA256)
+                .eq_ignore_ascii_case(nioh3_runtime::INVENTORY_EXECUTABLE_SHA256))
+            || (self.version == "3.0.2.0"
+                && self
+                    .sha256
+                    .eq_ignore_ascii_case(nioh3_runtime::pc30001::V30002_SHA256))
     }
     pub fn supported(&self) -> bool {
         matches!(
@@ -52,15 +56,13 @@ fn differences(identity: &ExecutableIdentity) -> Vec<Difference> {
     let mut result = Vec::new();
     let is_pc3 = identity.version.starts_with("3.");
     let expected = if let Some(build) = nioh3_runtime::pc30001::Pc3Build::from_version(&identity.version) {
-        let pending_actual = match build {
-            nioh3_runtime::pc30001::Pc3Build::V30001 => "pc_v3_00_01_live_write_unaccepted",
-            nioh3_runtime::pc30001::Pc3Build::V30002 => "pc_v3_00_02_live_write_unaccepted",
-        };
-        result.push(Difference {
-            code: "live_write_acceptance_pending",
-            expected: "verified_reference".into(),
-            actual: pending_actual.into(),
-        });
+        if matches!(build, nioh3_runtime::pc30001::Pc3Build::V30001) {
+            result.push(Difference {
+                code: "live_write_acceptance_pending",
+                expected: "verified_reference".into(),
+                actual: "pc_v3_00_01_live_write_unaccepted".into(),
+            });
+        }
         build.sha256()
     } else if is_pc3 {
         nioh3_runtime::pc30001::V30002_SHA256
@@ -686,7 +688,7 @@ fn pc30001_requires_a_reviewed_backup() {
 }
 
 #[test]
-fn pc30002_requires_a_reviewed_backup_and_pins_hash() {
+fn pc30002_matches_reference_when_hash_matches_and_blocks_mismatch() {
     let mut id = ExecutableIdentity {
         pid: 42,
         creation_filetime: 1,
@@ -694,20 +696,22 @@ fn pc30002_requires_a_reviewed_backup_and_pins_hash() {
         version: "3.0.2.0".into(),
         sha256: nioh3_runtime::pc30001::V30002_SHA256.to_lowercase(),
     };
-    assert!(id.supported() && !id.reference());
+    assert!(id.supported() && id.reference());
     assert!(validate_feature(&id, "native_generation").is_err());
     let mut session = CompatibilitySession::default();
     let report = session.report(&id);
-    assert_eq!(report["warning"], true);
-    assert_eq!(differences(&id).len(), 1);
-    assert_eq!(differences(&id)[0].code, "live_write_acceptance_pending");
-    assert_eq!(
-        differences(&id)[0].actual,
-        "pc_v3_00_02_live_write_unaccepted"
-    );
-    assert!(session.require(&id).is_err());
+    assert_eq!(report["reference_match"], true);
+    assert_eq!(report["warning"], false);
+    assert!(differences(&id).is_empty());
+    assert!(session.require(&id).is_ok());
     id.sha256 = "bad".into();
-    assert!(differences(&id)
-        .iter()
-        .any(|d| d.code == "executable_sha256" && d.expected == nioh3_runtime::pc30001::V30002_SHA256));
+    assert!(id.supported() && !id.reference());
+    let mismatch_report = session.report(&id);
+    assert_eq!(mismatch_report["reference_match"], false);
+    assert_eq!(mismatch_report["warning"], true);
+    let diffs = differences(&id);
+    assert_eq!(diffs.len(), 1);
+    assert_eq!(diffs[0].code, "executable_sha256");
+    assert_eq!(diffs[0].expected, nioh3_runtime::pc30001::V30002_SHA256);
+    assert!(session.require(&id).is_err());
 }

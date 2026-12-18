@@ -1358,6 +1358,10 @@ mod installed_tests {
                 let mut invalid = report;
                 invalid["result"]["compatibility"]["unknown"] = json!(true);
                 assert!(!installed.response.is_valid(&invalid));
+                let report_302 = json!({"protocol":1,"id":"r","ok":true,"result":{"compatibility":{
+                    "present":true,"game_version":"3.0.2.0","reference_match":true,"warning":false,
+                    "accepted":false,"backup":null,"plan":null,"hard_blocks":[],"differences":[]}}});
+                assert!(installed.response.is_valid(&report_302));
             }
         }
     }
