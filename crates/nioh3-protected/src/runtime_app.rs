@@ -1169,6 +1169,9 @@ mod imp {
             for (currency, value) in &read.currencies {
                 currencies.insert(currency.label().to_string(), json!(value));
             }
+            let pc = nioh3_runtime::pc30001::is_pc3_version(&executable.version)
+                .then(crate::pc30001::installed)
+                .transpose()?;
             let mut equipment = Vec::new();
             for slot_index in 0..nioh3_runtime::character::EQUIPMENT_SLOTS {
                 let Some(record) = read.record(slot_index) else {
@@ -1179,9 +1182,6 @@ mod imp {
                 }
                 let fields = nioh3_save::character::equipment_fields(record)
                     .map_err(HostError::from_save)?;
-                let pc = nioh3_runtime::pc30001::is_pc3_version(&executable.version)
-                    .then(crate::pc30001::installed)
-                    .transpose()?;
                 let class = match pc {
                     Some(e) => crate::item_kinds::installed_class(e, fields.item_id),
                     None => crate::item_kinds::type_class(&self.data_root, fields.item_id),
@@ -1211,6 +1211,8 @@ mod imp {
                                     },
                                     slot_index,
                                     record,
+                                    &self.data_root,
+                                    pc,
                                 ));
                             }
                         }
@@ -1349,6 +1351,7 @@ mod imp {
                 LiveCurrency, LiveEdit, LiveEditOutcome, LiveItemContainer,
             };
             use nioh3_runtime::inventory::ProcessInventoryMemory;
+            use nioh3_save::character::ItemContainer;
 
             if !self.safe_to_shutdown()? {
                 return Err(HostError::rejected(
@@ -1548,8 +1551,23 @@ mod imp {
                         "The item changed in game since it was read; reload and try again",
                     ));
                 }
-                let replacement = nioh3_save::character::patch_item_quantity(&original, quantity)
-                    .map_err(HostError::from_save)?;
+                let item_container = match container {
+                    LiveItemContainer::Held => ItemContainer::Held,
+                    LiveItemContainer::Storage => ItemContainer::Storage,
+                };
+                let installed = (item_container == ItemContainer::Held
+                    && nioh3_runtime::pc30001::is_pc3_version(&executable.version))
+                .then(crate::pc30001::installed)
+                .transpose()?;
+                let bounds = crate::item_kinds::quantity_bounds(
+                    &self.data_root,
+                    installed,
+                    item_container,
+                    &original,
+                );
+                let replacement =
+                    nioh3_save::character::patch_item_quantity(&original, quantity, bounds)
+                        .map_err(HostError::from_save)?;
                 if replacement == original {
                     continue;
                 }
@@ -2067,7 +2085,7 @@ mod imp {
                 .ok_or_else(|| HostError::rejected("Equipment addition unavailable"))
         }
 
-        fn equipment_add_result(&self, mut state: Value) -> Result<Value, HostError> {
+        pub(super) fn equipment_add_result(mut state: Value) -> Result<Value, HostError> {
             let raw = state
                 .get("preview_record_hex")
                 .and_then(Value::as_str)
@@ -2086,8 +2104,11 @@ mod imp {
                 })
                 .transpose()?;
             state["preview"] = if let Some(record) = raw {
-                let fields = nioh3_save::character::equipment_fields(&record)
+                let mut fields = nioh3_save::character::equipment_fields(&record)
                     .map_err(HostError::from_save)?;
+                // The builder output has no equipment-set membership. Only
+                // the committed slot's tail is an owned-record worn marker.
+                fields.worn = false;
                 crate::save_app::equipment_json(
                     state["slot_index"].as_u64().unwrap_or(0) as usize,
                     &fields,
@@ -2822,7 +2843,7 @@ mod imp {
                         .equipment_application(None, Some(&approved))?
                         .prepare(&id, &params)
                         .map_err(HostError::from_runtime)?;
-                    self.equipment_add_result(result)
+                    Self::equipment_add_result(result)
                 }
                 "equipment_add_execute" => {
                     let approved = self.admit_runtime_feature("live_equipment_add")?;
@@ -2837,12 +2858,12 @@ mod imp {
                         .equipment_application(Some(&id), Some(&approved))?
                         .execute(&id, &digest)
                         .map_err(HostError::from_runtime)?;
-                    self.equipment_add_result(result)
+                    Self::equipment_add_result(result)
                 }
                 "equipment_add_status" | "equipment_add_recover" | "equipment_add_cancel" => {
                     let id = param_str(&params, "operation_id")?;
                     if let Some(state)=nioh3_runtime::mutation::equipment_add::EquipmentAddition::unregistered_status(&self.state_root,&id).map_err(HostError::from_runtime)? {
-                        return self.equipment_add_result(state);
+                        return Self::equipment_add_result(state);
                     }
                     let application = self.equipment_application(Some(&id), None)?;
                     let result = match operation {
@@ -2851,7 +2872,7 @@ mod imp {
                         _ => application.status(&id),
                     }
                     .map_err(HostError::from_runtime)?;
-                    self.equipment_add_result(result)
+                    Self::equipment_add_result(result)
                 }
                 "live_add_prepare" => {
                     let approved = self.admit_runtime_feature("live_scroll_add")?;
@@ -3221,6 +3242,37 @@ mod live_add_selection_tests {
     fn select(version: FileVersion) -> (&'static LiveAddLayout, &'static str) {
         RuntimeApplication::live_add_binding_for_version(version)
             .expect("this version selects a binding")
+    }
+
+    #[test]
+    fn equipment_add_preview_and_committed_slot_are_unworn() {
+        use nioh3_save::character::{
+            equipment_fields, EQUIPMENT_NOT_WORN, EQUIPMENT_RECORD_BYTES, EQUIPMENT_SET_OFFSETS,
+        };
+        use serde_json::json;
+
+        let mut builder_output = [0; EQUIPMENT_RECORD_BYTES];
+        builder_output[..2].copy_from_slice(&37792u16.to_le_bytes());
+        // Both zero words would indicate worn if these bytes came from a held slot.
+        assert!(equipment_fields(&builder_output).unwrap().worn);
+        let preview_hex: String = builder_output.iter().map(|b| format!("{b:02x}")).collect();
+        for state in ["prepared", "verified"] {
+            let response = RuntimeApplication::equipment_add_result(json!({
+                "state": state, "preview_record_hex": preview_hex, "slot_index": 452,
+            }))
+            .unwrap();
+            assert_eq!(response["equipment_add"]["preview"]["worn"], false);
+        }
+
+        let mut committed_slot = builder_output;
+        for offset in EQUIPMENT_SET_OFFSETS {
+            committed_slot[offset..offset + 4].copy_from_slice(&EQUIPMENT_NOT_WORN.to_le_bytes());
+        }
+        let fields = equipment_fields(&committed_slot).unwrap();
+        assert_eq!(
+            crate::save_app::equipment_json(452, &fields, None)["worn"],
+            false
+        );
     }
 
     #[test]

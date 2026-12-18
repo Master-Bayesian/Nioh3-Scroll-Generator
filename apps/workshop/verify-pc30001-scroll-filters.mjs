@@ -82,7 +82,7 @@ function mockDesktop({ locale, installed, capability, restore }) {
   };
   const snapshot = (params, status) => ({
     job_id: String(++serial), sequence: 1, state: status, context_digest: digest, cursor: 4,
-    stop_reason: status === 'completed' ? 'result_limit' : null, error: null, start_cursor: 0,
+    stop_reason: status === 'completed' ? 'result_limit' : null, error: null, start_cursor: 0, elapsed_ms: 12,
     candidates: status === 'running' ? [] : [candidate(params.query)], resume_token: null,
   });
   let serial = 0;

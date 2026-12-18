@@ -1622,17 +1622,33 @@ pub fn item_quantity(record: &[u8]) -> Option<u32> {
     }
 }
 
-/// The largest count one record can hold.
-pub fn item_quantity_limit(record: &[u8]) -> u32 {
-    if u32_at(record, 0x18) & ITEM_WIDE_COUNT_FLAG != 0 {
+/// The inventory scope and, for held items, the installed template's carry cap.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ItemQuantityBounds {
+    Held { carry_cap: Option<u32> },
+    Storage,
+}
+
+/// The largest editable count in this container. An unresolved held cap
+/// disables edits and is reported as zero.
+pub fn item_quantity_limit(record: &[u8], bounds: ItemQuantityBounds) -> u32 {
+    let width_limit = if u32_at(record, 0x18) & ITEM_WIDE_COUNT_FLAG != 0 {
         u32::MAX
     } else {
         u32::from(u16::MAX)
+    };
+    match bounds {
+        ItemQuantityBounds::Held { carry_cap } => carry_cap.unwrap_or(0).min(width_limit),
+        ItemQuantityBounds::Storage => width_limit,
     }
 }
 
 /// A copy of `record` with a new count; nothing else changes.
-pub fn patch_item_quantity(record: &[u8], quantity: u32) -> Result<Vec<u8>, SaveReadError> {
+pub fn patch_item_quantity(
+    record: &[u8],
+    quantity: u32,
+    bounds: ItemQuantityBounds,
+) -> Result<Vec<u8>, SaveReadError> {
     if record.len() != ITEM_RECORD_BYTES {
         return Err(SaveReadError::RecordLength {
             expected: ITEM_RECORD_BYTES,
@@ -1642,13 +1658,24 @@ pub fn patch_item_quantity(record: &[u8], quantity: u32) -> Result<Vec<u8>, Save
     if equipment_slot_is_empty(record) {
         return Err(SaveReadError::RecordTypeZero);
     }
-    if item_quantity(record).is_none() || quantity > item_quantity_limit(record) {
+    if item_quantity(record).is_none() {
         return Err(SaveReadError::InvalidTransform {
-            message: format!("this item cannot hold a count of {quantity}"),
+            message: "this item does not have an editable stack count".to_string(),
+        });
+    }
+    if matches!(bounds, ItemQuantityBounds::Held { carry_cap: None }) {
+        return Err(SaveReadError::InvalidTransform {
+            message: "the held item carry limit is unavailable".to_string(),
+        });
+    }
+    let limit = item_quantity_limit(record, bounds);
+    if quantity > limit {
+        return Err(SaveReadError::InvalidTransform {
+            message: format!("requested item count {quantity} exceeds the limit of {limit}"),
         });
     }
     let mut patched = record.to_vec();
-    if item_quantity_limit(record) == u32::MAX {
+    if u32_at(record, 0x18) & ITEM_WIDE_COUNT_FLAG != 0 {
         patched[0x04..0x08].copy_from_slice(&quantity.to_le_bytes());
     } else {
         patched[0x04..0x06].copy_from_slice(&(quantity as u16).to_le_bytes());
@@ -2175,7 +2202,8 @@ mod tests {
         for slot in [5, 6, 7, 8] {
             let single = item_record(&plain, ItemContainer::Held, slot).unwrap();
             assert_eq!(item_quantity(single), None, "slot {slot}");
-            assert!(patch_item_quantity(single, 3).is_err(), "slot {slot}");
+            let held = ItemQuantityBounds::Held { carry_cap: Some(1) };
+            assert!(patch_item_quantity(single, 3, held).is_err(), "slot {slot}");
         }
         let mut broken = plain.clone();
         let start = ItemContainer::Storage.save_offset();
@@ -2189,7 +2217,8 @@ mod tests {
         let original = item_record(&plain, ItemContainer::Storage, 2)
             .unwrap()
             .to_vec();
-        let replacement = patch_item_quantity(&original, 9999).unwrap();
+        let replacement =
+            patch_item_quantity(&original, 9999, ItemQuantityBounds::Storage).unwrap();
         let edit = CharacterEdit::Item {
             container: ItemContainer::Storage,
             slot_index: 2,

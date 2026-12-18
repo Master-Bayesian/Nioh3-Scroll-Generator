@@ -17,20 +17,40 @@ pub(super) struct Installed {
     pub engine: Engine,
 }
 
+fn save_version_matches(selected: GameFileVersion, installed: GameFileVersion) -> bool {
+    // The original selector remains valid for both builds with this save layout.
+    matches!(
+        (selected, installed),
+        (GameFileVersion(3, 0, 1, 0), GameFileVersion(3, 0, 1 | 2, 0))
+            | (GameFileVersion(3, 0, 2, 0), GameFileVersion(3, 0, 2, 0))
+    )
+}
+
 impl Installed {
     fn open(
         executable: PathBuf,
+        version: GameFileVersion,
         data: &Path,
         contracts: &Path,
         accelerator: Option<PathBuf>,
     ) -> Result<Self, HostError> {
         nioh3_pc30001::verify_executable(&executable).map_err(HostError::rejected)?;
+        let path = executable.to_str().ok_or_else(HostError::invalid_request)?;
+        let installed = nioh3_runtime::file_version(path).map_err(HostError::from_runtime)?;
+        let (a, b, c, d) = installed.tuple();
+        if !save_version_matches(version, GameFileVersion(a, b, c, d)) {
+            return Err(HostError::rejected(format!(
+                "PC 3 save requires the matching installed build: selected {}, found {}",
+                version.dotted(),
+                installed.display(),
+            )));
+        }
         let equipment = crate::pc30001::installed()?;
         let mut engine = Engine::load(
             data,
             contracts,
             accelerator,
-            ContextSelection::Production(GameFileVersion(3, 0, 1, 0)),
+            ContextSelection::Production(version),
         )
         .map_err(|e| HostError::rejected(e.message))?;
         engine.dispatch(Request::Handshake {
@@ -367,8 +387,11 @@ impl SaveSource {
         match self {
             Self::Generation { context, .. } => crate::app::protected_context_payload(context),
             Self::Pc30001(data) => {
-                let mut value = crate::app::protected_context_payload(data.engine.context());
-                value["game_file_version"] = json!("3.0.1.0");
+                let context = data.engine.context();
+                let mut value = crate::app::protected_context_payload(context);
+                if let EngineContext::Production(production) = context {
+                    value["game_file_version"] = json!(production.game_file_version.dotted());
+                }
                 value
             }
         }
@@ -578,6 +601,7 @@ impl SaveApplication {
             state_root,
             data_root,
             executable,
+            GameFileVersion(3, 0, 1, 0),
             &data_root.join("../packages/contracts"),
             None,
         )
@@ -586,10 +610,11 @@ impl SaveApplication {
         state_root: PathBuf,
         data_root: &Path,
         executable: PathBuf,
+        version: GameFileVersion,
         contracts: &Path,
         accelerator: Option<PathBuf>,
     ) -> Result<Self, HostError> {
-        let installed = Installed::open(executable, data_root, contracts, accelerator)?;
+        let installed = Installed::open(executable, version, data_root, contracts, accelerator)?;
         Ok(Self::with_source(
             state_root,
             data_root,
@@ -601,6 +626,19 @@ impl SaveApplication {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn save_selector_admits_only_reviewed_installed_builds() {
+        let v1 = GameFileVersion(3, 0, 1, 0);
+        let v2 = GameFileVersion(3, 0, 2, 0);
+        let unsupported = GameFileVersion(3, 0, 3, 0);
+        for (selected, installed) in [(v1, v1), (v1, v2), (v2, v2)] {
+            assert!(save_version_matches(selected, installed));
+        }
+        for (selected, installed) in [(v1, unsupported), (v2, unsupported), (v2, v1)] {
+            assert!(!save_version_matches(selected, installed));
+        }
+    }
 
     fn fixture(kind: u16, revision: u8) -> ([u8; RECORD_BYTES], HeaderPatch) {
         let mut bytes = [0; RECORD_BYTES];

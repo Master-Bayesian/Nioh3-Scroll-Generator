@@ -8,7 +8,7 @@ use std::{
     process::{Command, Stdio},
 };
 
-fn worker(role: &str) -> Command {
+fn worker(role: &str, version: &str) -> Command {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut child = Command::new(env!("CARGO_BIN_EXE_nioh3-protected-worker"));
     child
@@ -18,7 +18,7 @@ fn worker(role: &str) -> Command {
             "--role",
             role,
             "--game-file-version",
-            "3.0.1.0",
+            version,
             "--data-root",
         ])
         .arg(repo.join("data"))
@@ -31,16 +31,18 @@ fn worker(role: &str) -> Command {
 
 #[test]
 fn missing_and_mismatched_images_never_negotiate() {
-    let output = worker("save").output().unwrap();
-    assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("PC30001_SOURCE_MISSING"));
-    let output = worker("save")
-        .arg("--pc30001-executable")
-        .arg(env!("CARGO_BIN_EXE_nioh3-protected-worker"))
-        .output()
-        .unwrap();
-    assert!(!output.status.success());
-    assert!(output.stdout.is_empty());
+    for version in ["3.0.1.0", "3.0.2.0"] {
+        let output = worker("save", version).output().unwrap();
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("PC30001_SOURCE_MISSING"));
+        let output = worker("save", version)
+            .arg("--pc30001-executable")
+            .arg(env!("CARGO_BIN_EXE_nioh3-protected-worker"))
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+    }
 }
 
 #[test]
@@ -51,8 +53,13 @@ fn installed_roles_validate_handshake_and_queries() {
     let contract =
         Contract::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/contracts"))
             .unwrap();
-    for role in ["save", "runtime"] {
-        let mut command = worker(role);
+    let mut selections = vec![("save", "3.0.1.0"), ("runtime", "3.0.1.0")];
+    let installed = nioh3_runtime::file_version(path.to_str().unwrap()).unwrap();
+    if installed.tuple() == (3, 0, 2, 0) {
+        selections.push(("save", "3.0.2.0"));
+    }
+    for (role, version) in selections {
+        let mut command = worker(role, version);
         if role == "save" {
             command.arg("--pc30001-executable").arg(path);
         } else {
@@ -86,7 +93,7 @@ fn installed_roles_validate_handshake_and_queries() {
         let hello = exchange("handshake", json!({}));
         assert_eq!(hello["contract_digest"], contract.digest());
         if role == "save" {
-            assert_eq!(hello["context"]["game_file_version"], "3.0.1.0");
+            assert_eq!(hello["context"]["game_file_version"], version);
         }
         let facts = exchange(
             &format!("{role}.equipment_rules"),

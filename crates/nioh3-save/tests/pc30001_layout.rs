@@ -1,7 +1,7 @@
 //! PC 3.00.01 uses the same total length as legacy saves. The header, both
 //! version words, framed arrays and native checksum carry distinct evidence.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-use nioh3_save::character::{self, ItemContainer, ITEM_RECORD_BYTES};
+use nioh3_save::character::{self, ItemContainer, ItemQuantityBounds, ITEM_RECORD_BYTES};
 use nioh3_save::layout::{SCROLL_RECORD_BYTES, SCROLL_SLOT_COUNT};
 use nioh3_save::user_layout::PC30001_REVISION;
 use nioh3_save::{
@@ -135,11 +135,15 @@ fn item_and_equipment_changes_cannot_land_in_the_old_region() {
     }];
     for (container, slot_index) in [(ItemContainer::Held, 0), (ItemContainer::Storage, 399)] {
         let x = character::item_record(&b, container, slot_index).unwrap();
+        let bounds = match container {
+            ItemContainer::Held => ItemQuantityBounds::Held { carry_cap: Some(8) },
+            ItemContainer::Storage => ItemQuantityBounds::Storage,
+        };
         edits.push(CharacterEdit::Item {
             container,
             slot_index,
             expected_original: x.to_vec(),
-            replacement: character::patch_item_quantity(x, 11).unwrap(),
+            replacement: character::patch_item_quantity(x, 7, bounds).unwrap(),
         });
     }
     let (changed, _) = character::apply_character_edits(&b, &edits).unwrap();

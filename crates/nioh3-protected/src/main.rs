@@ -229,20 +229,26 @@ fn run(options: &Options) -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    if matches!(
-        options.selection,
-        Some(ContextSelection::Production(GameFileVersion(3, 0, 1, 0)))
-    ) || (options.role == Role::Runtime
-        && options.selection.is_none()
-        && env::var_os("NIOH3_PC30001_EXECUTABLE").is_some())
+    let pc3_selection = match options.selection {
+        Some(ContextSelection::Production(GameFileVersion(a, b, c, d)))
+            if nioh3_data::is_pc3_supported_version((a, b, c, d)) =>
+        {
+            Some(GameFileVersion(a, b, c, d))
+        }
+        _ => None,
+    };
+    if pc3_selection.is_some()
+        || (options.role == Role::Runtime
+            && options.selection.is_none()
+            && env::var_os("NIOH3_PC30001_EXECUTABLE").is_some())
     {
         if let Err(error) = contract.enable_pc30001() {
             eprintln!("PC 3.00.01 contract: {error}");
             return ExitCode::FAILURE;
         }
     }
-    let application: Box<dyn RoleApplication> = match options.role {
-        Role::Runtime => match RuntimeApplication::deferred(
+    let application: Box<dyn RoleApplication> = match (options.role, pc3_selection) {
+        (Role::Runtime, _) => match RuntimeApplication::deferred(
             options.state_root.clone(),
             &options.data_root,
             &options.contract_dir,
@@ -255,12 +261,7 @@ fn run(options: &Options) -> ExitCode {
                 return ExitCode::from(1);
             }
         },
-        Role::Save
-            if matches!(
-                options.selection,
-                Some(ContextSelection::Production(GameFileVersion(3, 0, 1, 0)))
-            ) =>
-        {
+        (Role::Save, Some(version)) => {
             let Some(source) = env::var_os("NIOH3_PC30001_EXECUTABLE") else {
                 eprintln!("PC30001_SOURCE_MISSING");
                 return ExitCode::from(1);
@@ -269,6 +270,7 @@ fn run(options: &Options) -> ExitCode {
                 options.state_root.clone(),
                 &options.data_root,
                 PathBuf::from(source),
+                version,
                 &options.contract_dir,
                 options.accelerator.clone(),
             ) {
@@ -279,7 +281,7 @@ fn run(options: &Options) -> ExitCode {
                 }
             }
         }
-        Role::Save => {
+        (Role::Save, None) => {
             let Some(selection) = options.selection else {
                 eprintln!("Save generation context is required");
                 return ExitCode::from(1);

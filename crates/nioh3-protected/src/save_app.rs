@@ -535,7 +535,7 @@ impl SaveApplication {
             "currencies": currencies,
             "equipment_slots": EQUIPMENT_SLOT_COUNT,
             "equipment": equipment,
-            "items": save_items_json(plain),
+            "items": save_items_json(plain, &self.data_root, self.source.installed().map(|s| s.equipment)),
             "generation": installed_generation.or_else(||legacy.as_ref().map(|(progress,unlocks)|crate::equipment_seeds::generation_json(
                 progress.as_ref(),unlocks.admitted_accessory_skills(),
             ))),
@@ -677,8 +677,14 @@ impl SaveApplication {
             let original = item_record(plain, container, slot_index)
                 .map_err(HostError::from_save)?
                 .to_vec();
+            let bounds = crate::item_kinds::quantity_bounds(
+                &self.data_root,
+                self.source.installed().map(|s| s.equipment),
+                container,
+                &original,
+            );
             let replacement =
-                patch_item_quantity(&original, quantity).map_err(HostError::from_save)?;
+                patch_item_quantity(&original, quantity, bounds).map_err(HostError::from_save)?;
             if replacement == original {
                 continue;
             }
@@ -2516,20 +2522,31 @@ impl SaveApplication {
 }
 
 /// One occupied item record for the character page.
-pub(crate) fn item_json(container: ItemContainer, slot_index: usize, record: &[u8]) -> Value {
+pub(crate) fn item_json(
+    container: ItemContainer,
+    slot_index: usize,
+    record: &[u8],
+    data_root: &Path,
+    installed: Option<&crate::pc30001::Equipment>,
+) -> Value {
+    let bounds = crate::item_kinds::quantity_bounds(data_root, installed, container, record);
     json!({
         "container": container.label(),
         "slot_index": slot_index,
         "item_id": u16::from_le_bytes([record[0], record[1]]),
         "quantity": item_quantity(record),
-        "limit": item_quantity_limit(record),
+        "limit": item_quantity_limit(record, bounds),
         "record_sha256": format!("{:x}", Sha256::digest(record)),
     })
 }
 
 /// Every occupied held and stored item, or `null` when an array header does
 /// not match the expected layout.
-fn save_items_json(plain: &[u8]) -> Value {
+fn save_items_json(
+    plain: &[u8],
+    data_root: &Path,
+    installed: Option<&crate::pc30001::Equipment>,
+) -> Value {
     let mut items = Vec::new();
     for container in ItemContainer::ALL {
         let Ok(region) = item_region(plain, container) else {
@@ -2537,7 +2554,9 @@ fn save_items_json(plain: &[u8]) -> Value {
         };
         for (slot_index, record) in region.as_chunks::<ITEM_RECORD_BYTES>().0.iter().enumerate() {
             if !equipment_slot_is_empty(record) {
-                items.push(item_json(container, slot_index, record));
+                items.push(item_json(
+                    container, slot_index, record, data_root, installed,
+                ));
             }
         }
     }

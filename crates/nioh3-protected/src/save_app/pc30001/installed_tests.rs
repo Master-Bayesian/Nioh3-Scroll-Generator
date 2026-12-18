@@ -106,7 +106,18 @@ fn installed_protected_workflow() {
     ));
     let save = root.join("76561198000000123/SAVEDATA00/SAVEDATA.BIN");
     std::fs::create_dir_all(save.parent().unwrap()).unwrap();
-    let bytes = nioh3_save::encrypt_container(&fixture()).unwrap();
+    let mut plain = fixture();
+    for (offset, count) in [(0x302ad2, 5), (0x357a3e, 9_328)] {
+        put(&mut plain, offset, 1434);
+        put(&mut plain, offset + 4, count);
+        put(
+            &mut plain,
+            offset + 0x18,
+            nioh3_save::character::ITEM_WIDE_COUNT_FLAG,
+        );
+    }
+    nioh3_save::patch_user_checksum(&mut plain).unwrap();
+    let bytes = nioh3_save::encrypt_container(&plain).unwrap();
     std::fs::write(&save, &bytes).unwrap();
     let mut consent = crate::compatibility::CompatibilitySession::default();
     let identity = crate::compatibility::ExecutableIdentity {
@@ -164,6 +175,39 @@ fn installed_protected_workflow() {
         .as_str()
         .unwrap()
         .to_owned();
+    let character = app.character(&id).unwrap();
+    response(&json!({
+        "job_id": "a".repeat(32),
+        "kind": "save.character",
+        "state": "completed",
+        "sequence": 1,
+        "cancellable": false,
+        "progress": null,
+        "result": character,
+        "error": null,
+    }));
+    let items = character["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[0]["limit"], 5);
+    assert_eq!(items[1]["limit"], u32::MAX);
+
+    let request = |container, quantity| {
+        json!({
+            "save_id": id,
+            "source_sha256": character["source_sha256"],
+            "items": [{"container":container, "slot_index":0, "quantity":quantity}],
+        })
+    };
+    assert!(app
+        .prepare_character_edit(&request("held", 6))
+        .unwrap_err()
+        .to_string()
+        .contains("limit of 5"));
+    for (container, quantity) in [("held", 4), ("storage", 9_329)] {
+        assert!(app
+            .prepare_character_edit(&request(container, quantity))
+            .is_ok());
+    }
     let inv = app.inventory(&id).unwrap();
     let snap = inv["snapshot_id"].as_str().unwrap();
     let source = app.snapshot(&id, snap).unwrap().inventory.clone();

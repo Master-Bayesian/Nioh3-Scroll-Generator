@@ -180,11 +180,18 @@ fn main() -> Result<()> {
             if let Some(q) = character::item_quantity(row).filter(|v| *v > 1) {
                 if !tested {
                     fields.push((layout.item_start(c) + slot * ITEM_RECORD_BYTES + 4, 4));
+                    // The layout probe only decrements a count from the fixture.
+                    let bounds = match c {
+                        ItemContainer::Held => {
+                            character::ItemQuantityBounds::Held { carry_cap: Some(q) }
+                        }
+                        ItemContainer::Storage => character::ItemQuantityBounds::Storage,
+                    };
                     edits.push(CharacterEdit::Item {
                         container: c,
                         slot_index: slot,
                         expected_original: row.to_vec(),
-                        replacement: character::patch_item_quantity(row, q - 1)?,
+                        replacement: character::patch_item_quantity(row, q - 1, bounds)?,
                     });
                     tested = true;
                 }
