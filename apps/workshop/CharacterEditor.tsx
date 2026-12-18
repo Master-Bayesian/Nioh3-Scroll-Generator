@@ -86,7 +86,6 @@ interface NewEquipmentRequest {
   effects?: { index: number; effect_id: number; value: number; star?: boolean }[];
   /** Generate the item as the game does from this seed. */
   seed?: number;
-  seeded?: boolean;
   difficulty?: number;
   generation_context?: EquipmentSeeds["generation_context"];
   generation_level?: number;
@@ -1478,7 +1477,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       dispatchSeed({ type: "resolve", identity: requestIdentity, requestId, result: structuredClone(found) });
     } catch (error) {
       if (!current()) return;
-      dispatchSeed({ type: "reject", identity: requestIdentity, requestId, message: String(error instanceof Error ? error.message : error) });
+      dispatchSeed({ type: "reject", identity: requestIdentity, requestId, message: errorText(error) });
     }
   }
 
@@ -1496,7 +1495,6 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
         plus: seedResult.plus,
         rarity: seedResult.rarity,
         seed: selectedOutcome.seed,
-        seeded: true,
         difficulty: seedResult.difficulty,
         generation_context: seedResult.generation_context,
         generation_level: seedResult.generation_level,
@@ -2427,7 +2425,9 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
           text="游戏可能还停在标题界面：现在读到的是标题画面背后的占位角色（没有精华和金钱，装备全是 1 级）。请先读档进入游戏，再点“重新读取”。如果已经读档进入游戏，可以忽略这条提示。"
         />
       )}
-      <Notice text={message} />
+      {!(mode === "save" && save?.error && message && stripErrorPrefix(save.error) === stripErrorPrefix(message)) && (
+        <Notice text={message} />
+      )}
       {section === "add" && mode === "live" ? (
         <LiveEquipmentAdd onBusy={setBusy} />
       ) : character && section === "add" ? (

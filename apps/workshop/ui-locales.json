@@ -6883,6 +6883,10 @@
     "当前游戏版本号不支持这项操作，继续使用可能出现 bug，操作前请先备份存档。请查看兼容提示中的功能范围，改用存档模式或等待工具更新。": [
       "This operation is not supported for your current game version. Bugs may occur, so back up your save first. Check the supported scope in the compatibility notice, switch to save mode, or wait for a tool update.",
       "現在のゲームバージョンはこの操作に対応していません。不具合が発生する可能性があるため、先にセーブデータをバックアップしてください。互換性案内で対応範囲を確認し、セーブモードを使うかツールの更新をお待ちください。"
+    ],
+    "当前所选难度的主线进度不足以生成这个稀有度的地狱武器。请先切换到一个已有进度的难度（或推进当前难度进度）后再查找。": [
+      "Story progress on the selected difficulty is not high enough for a Hell weapon of this rarity. Switch to a difficulty with progress or advance further and try again.",
+      "選択した難易度の進行度がこのレア度の地獄武器を生成する条件に達していません。進行済みの難易度に切り替えるか、進行度を進めてから再度検索してください。"
     ]
   },
   "game": {

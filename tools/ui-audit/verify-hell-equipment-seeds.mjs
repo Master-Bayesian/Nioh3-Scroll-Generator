@@ -141,8 +141,8 @@ const fixtureBridge = String.raw`
       state.preview = { added: (params.add || []).map((request, index) => {
         const search = state.searches.find(search => search.response.outcomes.some(outcome => outcome.candidate_digest === request.candidate_digest));
         const outcome = search?.response.outcomes.find(outcome => outcome.candidate_digest === request.candidate_digest);
-        if (request.seeded && !outcome) throw new Error('E2E_UNKNOWN_CANDIDATE');
-        return { slot_index: 1600 + index, seeded: !!request.seeded, after: {
+        if (request.seed != null && !outcome) throw new Error('E2E_UNKNOWN_CANDIDATE');
+        return { slot_index: 1600 + index, seeded: request.seed != null, after: {
           item_id: request.item_id, level: request.level, plus: request.plus, rarity: request.rarity,
           hell: !!request.hell, hell_skill: request.hell_skill || 0, seed: request.seed || 0,
           effects: clone(outcome?.effects || request.effects || []),
@@ -288,7 +288,7 @@ async function runLocale(page, locale) {
   const ordinaryQueue = await queueSnapshot(page);
   const ordinarySearch = await page.evaluate(() => window.__hell.searches.at(-1));
   check(`${locale}: ordinary seed, digest and generation identity are frozen`, ordinaryQueue[0].request.hell === false &&
-    ordinaryQueue[0].request.seeded === true && ordinaryQueue[0].request.candidate_digest === ordinarySearch.response.outcomes[1].candidate_digest &&
+    ordinaryQueue[0].request.seed != null && !("seeded" in ordinaryQueue[0].request) && ordinaryQueue[0].request.candidate_digest === ordinarySearch.response.outcomes[1].candidate_digest &&
     ordinaryQueue[0].request.generation_context === "reward_zero_flags" && ordinaryQueue[0].candidate.effects.length === 3, ordinaryQueue[0]);
   await hellToggle(page).check();
   await editor(page).locator('[data-action="find-equipment-seeds"]:enabled').waitFor();

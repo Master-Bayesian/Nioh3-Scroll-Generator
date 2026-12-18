@@ -1278,7 +1278,7 @@ function App() {
             </div>
           </aside>
         )}
-        {desktop&&!pc30001Problem&&<RuntimeCompatibility/>}
+        {desktop&&!pc30001Problem&&<RuntimeCompatibility hideMismatchBanner={installInfo?.compatibility.status === "mismatch"}/>}
       </div>
       <div className="search-page" hidden={page !== "search"}>
           <PanelContext.Provider

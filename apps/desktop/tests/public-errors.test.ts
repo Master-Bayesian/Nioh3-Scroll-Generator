@@ -255,6 +255,7 @@ test("a save the game wrote after preview is a stale snapshot, not a failure to 
 test("refusals the player can clear say which step clears them", () => {
   const cases: [string, RegExp][] = [
     ["Save changed after preparation; no write attempted", /重新读取/],
+    ["Hell grade exceeds progress", /进度.*地狱武器/],
     ["Inventory changed between batch items", /停下来/],
     ["Insufficient scroll capacity", /空位/],
     ["Inventory data is not loaded", /进入角色/],

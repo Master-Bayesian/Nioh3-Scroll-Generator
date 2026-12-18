@@ -38,7 +38,7 @@ const impacts:Record<string,string>={live_write_acceptance_pending:"实时写入
 const remedies:Record<string,string>={unsupported_version:"当前游戏版本号与本工具适配版本不一致，继续使用可能出现 bug，操作前请务必先备份存档。实时内存功能暂未适配此版本，请改用存档模式或等待工具更新。",backup_required:"请确认存档位置可读取、备份目录可写入，然后重试备份。",backup_unverified:"请确认存档位置可读取、备份目录可写入，然后重试备份。",consent_audit_failed:"请确认工作室数据目录可写入，然后重新准备。"};
 
 /** Native consent is bound to the process, fresh verified backup and exact plan. */
-export function RuntimeCompatibility(){
+export function RuntimeCompatibility({hideMismatchBanner=false}:{hideMismatchBanner?:boolean}={}){
  useUiLocale();
  const [report,setReport]=useState<Report|null>(null),[open,setOpen]=useState(false),[busy,setBusy]=useState(false),[message,setMessage]=useState("");
  const [risk,setRisk]=useState(false),[backed,setBacked]=useState(false),[closing,setClosing]=useState(false),[skip,setSkip]=useState(false);
@@ -138,9 +138,10 @@ export function RuntimeCompatibility(){
  },[]);
  useEffect(()=>{if(open&&!dialog.current?.open)dialog.current?.showModal();},[open]);
  if(!desktop)return null;
+ const isVersionMismatch=!!(report?.differences?.some(d=>d.code==="game_version")||report?.hard_blocks?.some(b=>b.code==="unsupported_version"));
  return <>
-  {report?.warning&&!report.accepted&&!remembered(report)&&<aside className="runtime-compatibility-banner">
-   <span>{report.differences?.some(d=>d.code==="game_version")||report.hard_blocks?.some(b=>b.code==="unsupported_version")?"检测到游戏版本号与工具适配版本不一致，继续使用可能出现 bug，操作前请务必先备份存档。":"检测到版本或程序差异。请查看支持范围、备份结果和本次兼容计划。"}</span>
+  {report?.warning&&!report.accepted&&!remembered(report)&&!(hideMismatchBanner&&isVersionMismatch)&&<aside className="runtime-compatibility-banner">
+   <span>{isVersionMismatch?"检测到游戏版本号与工具适配版本不一致，继续使用可能出现 bug，操作前请务必先备份存档。":"检测到版本或程序差异。请查看支持范围、备份结果和本次兼容计划。"}</span>
    <button onClick={show}>查看兼容提示</button>
   </aside>}
   {!open&&message&&<Notice text={message}/>}
