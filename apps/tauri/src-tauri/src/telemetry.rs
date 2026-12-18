@@ -6,11 +6,11 @@
 //! Never sends the raw install ID, IP, username, Steam ID, machine name, or
 //! save data.
 
-use crate::storage;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashSet,
+    fs::{File, OpenOptions, TryLockError},
     io::Write,
     path::{Path, PathBuf},
     sync::Arc,
@@ -21,17 +21,12 @@ use tokio::sync::Mutex;
 pub const DEFAULT_ENDPOINT: &str = "https://nioh3-stats.masterbayesian.com/v1/heartbeat";
 const TRUSTED_HOST: &str = "nioh3-stats.masterbayesian.com";
 const STATE_FILE: &str = "telemetry.json";
+const STATE_LOCK_FILE: &str = "telemetry.state.lock";
 const LOCK_FILE: &str = "telemetry.inflight.lock";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
-const STALE_LOCK_AGE: Duration = Duration::from_secs(30);
-
-fn default_enabled() -> bool {
-    true
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct TelemetryState {
-    #[serde(default = "default_enabled")]
     pub enabled: bool,
     #[serde(default)]
     pub install_id: Option<String>,
@@ -116,64 +111,54 @@ pub struct HeartbeatPayload {
     pub game_version: String,
 }
 
-struct CrossProcessLock {
-    path: PathBuf,
+/// OS-owned exclusive advisory file lock.
+///
+/// Lock files are opened create-if-missing and are never unlinked on drop, so
+/// the kernel automatically releases ownership on drop or process termination
+/// without path-based deletion races.
+struct OsFileLock {
+    file: File,
 }
 
-impl CrossProcessLock {
-    fn try_acquire(path: PathBuf) -> Result<Option<Self>, std::io::Error> {
+impl OsFileLock {
+    fn open_lock_file(path: &Path) -> std::io::Result<File> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        for attempt in 0..2 {
-            match std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&path)
-            {
-                Ok(mut file) => {
-                    let _ = writeln!(
-                        file,
-                        "{} {}",
-                        std::process::id(),
-                        chrono::Utc::now().to_rfc3339()
-                    );
-                    return Ok(Some(Self { path }));
-                }
-                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
-                    if attempt == 0 && is_stale_lock(&path) {
-                        let _ = std::fs::remove_file(&path);
-                        continue;
-                    }
-                    return Ok(None);
-                }
-                Err(err) => return Err(err),
-            }
+        OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(path)
+    }
+
+    fn try_acquire(path: &Path) -> std::io::Result<Option<Self>> {
+        let file = Self::open_lock_file(path)?;
+        match file.try_lock() {
+            Ok(()) => Ok(Some(Self { file })),
+            Err(TryLockError::WouldBlock) => Ok(None),
+            Err(TryLockError::Error(err)) => Err(err),
         }
-        Ok(None)
+    }
+
+    fn acquire_blocking(path: &Path) -> std::io::Result<Self> {
+        let file = Self::open_lock_file(path)?;
+        file.lock()?;
+        Ok(Self { file })
     }
 }
 
-impl Drop for CrossProcessLock {
+impl Drop for OsFileLock {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.path);
+        let _ = self.file.unlock();
     }
-}
-
-fn is_stale_lock(path: &Path) -> bool {
-    let Ok(metadata) = std::fs::metadata(path) else {
-        return false;
-    };
-    let Ok(modified) = metadata.modified() else {
-        return false;
-    };
-    modified.elapsed().is_ok_and(|age| age > STALE_LOCK_AGE)
 }
 
 struct InFlightGuard {
     set: Arc<std::sync::Mutex<HashSet<(String, String)>>>,
     key: (String, String),
-    _file_lock: CrossProcessLock,
+    _file_lock: OsFileLock,
 }
 
 impl Drop for InFlightGuard {
@@ -251,9 +236,8 @@ fn normalize_locale(raw: &str) -> &'static str {
 }
 
 fn normalize_game_version(raw: &str) -> String {
-    let trimmed = raw.trim();
     let mut count = 0usize;
-    for part in trimmed.split('.') {
+    for part in raw.split('.') {
         if part.is_empty() || part.len() > 4 || !part.bytes().all(|b| b.is_ascii_digit()) {
             return "unknown".to_owned();
         }
@@ -263,7 +247,7 @@ fn normalize_game_version(raw: &str) -> String {
         }
     }
     if (2..=4).contains(&count) {
-        trimmed.to_owned()
+        raw.to_owned()
     } else {
         "unknown".to_owned()
     }
@@ -302,6 +286,10 @@ impl Telemetry {
         self.data_dir.join(STATE_FILE)
     }
 
+    fn state_lock_path(&self) -> PathBuf {
+        self.data_dir.join(STATE_LOCK_FILE)
+    }
+
     fn lock_path(&self) -> PathBuf {
         self.data_dir.join(LOCK_FILE)
     }
@@ -316,7 +304,7 @@ impl Telemetry {
         resolve_endpoint(disable.as_deref(), endpoint.as_deref())
     }
 
-    fn read_state_checked(&self) -> TelemetryStateLoad {
+    fn read_state_checked(&self, _state_lock: &OsFileLock) -> TelemetryStateLoad {
         match std::fs::read(self.state_path()) {
             Ok(bytes) => match serde_json::from_slice::<TelemetryState>(&bytes) {
                 Ok(state) => TelemetryStateLoad::Loaded(state),
@@ -329,17 +317,34 @@ impl Telemetry {
 
     #[cfg(test)]
     fn read_state(&self) -> TelemetryState {
-        match self.read_state_checked() {
+        let state_lock = OsFileLock::acquire_blocking(&self.state_lock_path()).unwrap();
+        match self.read_state_checked(&state_lock) {
             TelemetryStateLoad::Loaded(state) => state,
             TelemetryStateLoad::Missing => TelemetryState::default(),
             TelemetryStateLoad::Corrupted => panic!("telemetry.json unexpectedly corrupted"),
         }
     }
 
-    fn write_state(&self, state: &TelemetryState) -> Result<(), String> {
+    fn write_state(&self, state: &TelemetryState, _state_lock: &OsFileLock) -> Result<(), String> {
         std::fs::create_dir_all(&self.data_dir).map_err(|e| e.to_string())?;
-        let value = serde_json::to_value(state).map_err(|e| e.to_string())?;
-        storage::write_json(&self.state_path(), &value)
+        let bytes = serde_json::to_vec(state).map_err(|e| e.to_string())?;
+        let temp_path = self
+            .data_dir
+            .join(format!("telemetry.{}.tmp", uuid::Uuid::new_v4()));
+        let write_result = (|| -> std::io::Result<()> {
+            let mut file = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&temp_path)?;
+            file.write_all(&bytes)?;
+            file.sync_all()?;
+            drop(file);
+            std::fs::rename(&temp_path, self.state_path())
+        })();
+        if write_result.is_err() {
+            let _ = std::fs::remove_file(&temp_path);
+        }
+        write_result.map_err(|e| e.to_string())
     }
 
     fn status_from(&self, state: &TelemetryState) -> TelemetryStatus {
@@ -353,7 +358,15 @@ impl Telemetry {
 
     pub async fn status(&self) -> TelemetryStatus {
         let _guard = self.lock.lock().await;
-        match self.read_state_checked() {
+        let Ok(state_lock) = OsFileLock::acquire_blocking(&self.state_lock_path()) else {
+            return TelemetryStatus {
+                enabled: false,
+                disabled_by_env: self.effective_endpoint().is_none(),
+                last_sent_day: None,
+                last_sent_version: None,
+            };
+        };
+        match self.read_state_checked(&state_lock) {
             TelemetryStateLoad::Missing => self.status_from(&TelemetryState::default()),
             TelemetryStateLoad::Loaded(state) => self.status_from(&state),
             TelemetryStateLoad::Corrupted => TelemetryStatus {
@@ -367,7 +380,9 @@ impl Telemetry {
 
     pub async fn set_enabled(&self, enabled: bool) -> Result<TelemetryStatus, String> {
         let _guard = self.lock.lock().await;
-        let mut state = match self.read_state_checked() {
+        let state_lock =
+            OsFileLock::acquire_blocking(&self.state_lock_path()).map_err(|e| e.to_string())?;
+        let mut state = match self.read_state_checked(&state_lock) {
             TelemetryStateLoad::Loaded(existing) => existing,
             TelemetryStateLoad::Missing | TelemetryStateLoad::Corrupted => TelemetryState::default(),
         };
@@ -375,7 +390,7 @@ impl Telemetry {
         if !enabled {
             state.install_id = None;
         }
-        self.write_state(&state)?;
+        self.write_state(&state, &state_lock)?;
         Ok(self.status_from(&state))
     }
 
@@ -405,10 +420,21 @@ impl Telemetry {
             return TelemetryOutcome::DisabledByEnv;
         };
 
+        // Acquire the cross-process dispatch lock before reading state so a
+        // contender never acts on a pre-send snapshot or races on stale cleanup.
+        let file_lock = match OsFileLock::try_acquire(&self.lock_path()) {
+            Ok(Some(lock)) => lock,
+            Ok(None) => return TelemetryOutcome::AlreadyInFlight,
+            Err(_) => return TelemetryOutcome::FailedIgnored,
+        };
+
         let key = (day.to_owned(), app_version.to_owned());
         let (used_install_id, in_flight_guard) = {
             let _guard = self.lock.lock().await;
-            let mut state = match self.read_state_checked() {
+            let Ok(state_lock) = OsFileLock::acquire_blocking(&self.state_lock_path()) else {
+                return TelemetryOutcome::FailedIgnored;
+            };
+            let mut state = match self.read_state_checked(&state_lock) {
                 TelemetryStateLoad::Missing => TelemetryState::default(),
                 TelemetryStateLoad::Loaded(existing) => existing,
                 TelemetryStateLoad::Corrupted => return TelemetryOutcome::StateCorrupted,
@@ -429,21 +455,6 @@ impl Telemetry {
                 }
                 active.insert(key.clone());
             }
-            let file_lock = match CrossProcessLock::try_acquire(self.lock_path()) {
-                Ok(Some(lock)) => lock,
-                Ok(None) => {
-                    if let Ok(mut active) = self.in_flight.lock() {
-                        active.remove(&key);
-                    }
-                    return TelemetryOutcome::AlreadyInFlight;
-                }
-                Err(_) => {
-                    if let Ok(mut active) = self.in_flight.lock() {
-                        active.remove(&key);
-                    }
-                    return TelemetryOutcome::FailedIgnored;
-                }
-            };
             let guard = InFlightGuard {
                 set: self.in_flight.clone(),
                 key: key.clone(),
@@ -452,7 +463,7 @@ impl Telemetry {
 
             if state.install_id.is_none() {
                 state.install_id = Some(uuid::Uuid::new_v4().to_string());
-                if self.write_state(&state).is_err() {
+                if self.write_state(&state, &state_lock).is_err() {
                     return TelemetryOutcome::FailedIgnored;
                 }
             }
@@ -486,14 +497,20 @@ impl Telemetry {
             return TelemetryOutcome::FailedIgnored;
         }
 
-        let _guard = self.lock.lock().await;
-        if let TelemetryStateLoad::Loaded(mut state) = self.read_state_checked() {
-            if state.enabled && state.install_id.as_deref() == Some(&used_install_id) {
-                state.record_sent(day, app_version);
-                let _ = self.write_state(&state);
+        {
+            let _guard = self.lock.lock().await;
+            let Ok(state_lock) = OsFileLock::acquire_blocking(&self.state_lock_path()) else {
+                return TelemetryOutcome::FailedIgnored;
+            };
+            if let TelemetryStateLoad::Loaded(mut state) = self.read_state_checked(&state_lock) {
+                if state.enabled && state.install_id.as_deref() == Some(&used_install_id) {
+                    state.record_sent(day, app_version);
+                    if self.write_state(&state, &state_lock).is_err() {
+                        return TelemetryOutcome::FailedIgnored;
+                    }
+                }
             }
         }
-        drop(_guard);
         drop(in_flight_guard);
         TelemetryOutcome::Sent
     }
@@ -673,9 +690,12 @@ mod tests {
         assert_eq!(normalize_game_version("3.0.1.0"), "3.0.1.0");
         assert_eq!(normalize_game_version("3.0.2.0"), "3.0.2.0");
         assert_eq!(normalize_game_version("3.00.01"), "3.00.01");
-        assert_eq!(normalize_game_version(" 3.0.2.0 "), "3.0.2.0");
         assert_eq!(normalize_game_version("3.0"), "3.0");
 
+        assert_eq!(normalize_game_version(" 3.0.2.0 "), "unknown");
+        assert_eq!(normalize_game_version("\n3.0.1.0"), "unknown");
+        assert_eq!(normalize_game_version("3.0.2.0\n"), "unknown");
+        assert_eq!(normalize_game_version("\t3.00"), "unknown");
         assert_eq!(normalize_game_version(""), "unknown");
         assert_eq!(normalize_game_version("3"), "unknown");
         assert_eq!(normalize_game_version("1.2.3.4.5"), "unknown");
@@ -687,6 +707,46 @@ mod tests {
         assert_eq!(normalize_game_version("76561198012345678"), "unknown");
         assert_eq!(normalize_game_version(r"C:\Users\alice\Nioh3"), "unknown");
         assert_eq!(normalize_game_version("arbitrary text"), "unknown");
+    }
+
+    #[tokio::test]
+    async fn missing_or_misspelled_enabled_field_fails_closed() {
+        for (name, payload) in [
+            ("empty-object", br#"{}"#.as_slice()),
+            ("misspelled-enabled", br#"{"enabld": false}"#.as_slice()),
+        ] {
+            let dir = temp_dir(name);
+            let state_path = dir.join(STATE_FILE);
+            std::fs::write(&state_path, payload).unwrap();
+
+            let (url, count, server) = counting_mock_server("204 No Content", Duration::ZERO).await;
+            let telemetry = Telemetry::with_endpoint(dir.clone(), Some(url));
+
+            let status = telemetry.status().await;
+            assert!(!status.enabled, "{name} must report disabled");
+            assert_eq!(status.last_sent_day, None);
+            assert_eq!(status.last_sent_version, None);
+
+            let outcome = telemetry
+                .ping_once("stable", "zh-CN", "3.0.2.0", "0.8.19", "2026-12-18")
+                .await;
+            assert_eq!(outcome, TelemetryOutcome::StateCorrupted, "{name}");
+            assert_eq!(count.load(Ordering::SeqCst), 0, "{name} must send 0 HTTP requests");
+            assert_eq!(
+                std::fs::read(&state_path).unwrap(),
+                payload,
+                "{name} must leave telemetry.json untouched"
+            );
+            assert!(
+                OsFileLock::try_acquire(&dir.join(LOCK_FILE))
+                    .unwrap()
+                    .is_some(),
+                "{name} must release dispatch lock"
+            );
+
+            server.abort();
+            let _ = std::fs::remove_dir_all(dir);
+        }
     }
 
     #[tokio::test]
@@ -713,7 +773,9 @@ mod tests {
             corrupt_bytes,
             "corrupt telemetry.json must remain untouched"
         );
-        assert!(!dir.join(LOCK_FILE).exists());
+        assert!(OsFileLock::try_acquire(&dir.join(LOCK_FILE))
+            .unwrap()
+            .is_some());
 
         // Explicit set_enabled(false) recovers cleanly.
         let off = telemetry.set_enabled(false).await.unwrap();
@@ -826,6 +888,17 @@ mod tests {
         assert_eq!(saved.last_sent_day.as_deref(), Some("2026-12-18"));
         assert_eq!(saved.last_sent_version.as_deref(), Some("0.8.19"));
         assert_eq!(saved.sent_versions, vec!["0.8.19".to_owned()]);
+        let leftover_tmps: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .ends_with(".tmp")
+            })
+            .collect();
+        assert!(leftover_tmps.is_empty(), "temp files must be cleaned up");
 
         // Duplicate same-day + same-version ping is suppressed.
         let duplicate = telemetry
@@ -853,7 +926,9 @@ mod tests {
         assert!(outcomes.contains(&TelemetryOutcome::Sent));
         assert!(outcomes.contains(&TelemetryOutcome::AlreadyInFlight));
         assert_eq!(count.load(Ordering::SeqCst), 1);
-        assert!(!dir.join(LOCK_FILE).exists());
+        assert!(OsFileLock::try_acquire(&dir.join(LOCK_FILE))
+            .unwrap()
+            .is_some());
 
         server.abort();
         let _ = std::fs::remove_dir_all(dir);
@@ -902,14 +977,22 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn cross_process_lock_blocks_fresh_and_recovers_stale() {
-        let dir = temp_dir("cross-process-lock");
+    async fn cross_process_os_lock_blocks_while_held_and_releases_on_drop() {
+        let dir = temp_dir("cross-process-os-lock");
         let lock_path = dir.join(LOCK_FILE);
         let (url, count, server) = counting_mock_server("204 No Content", Duration::ZERO).await;
         let telemetry = Telemetry::with_endpoint(dir.clone(), Some(url));
 
-        // Fresh lock suppresses dispatch without modifying state.
-        std::fs::write(&lock_path, "99999 active").unwrap();
+        // Hold an external OS exclusive lock on telemetry.inflight.lock.
+        let external_lock = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&lock_path)
+            .unwrap();
+        external_lock.lock().unwrap();
+
         assert_eq!(
             telemetry
                 .ping_once("stable", "zh-CN", "3.0.1.0", "0.8.19", "2026-12-18")
@@ -917,17 +1000,10 @@ mod tests {
             TelemetryOutcome::AlreadyInFlight
         );
         assert_eq!(count.load(Ordering::SeqCst), 0);
-        assert!(lock_path.exists());
+        assert!(!dir.join(STATE_FILE).exists());
 
-        // Backdate lock file >30s so it is treated as stale and recovered.
-        let stale_file = std::fs::OpenOptions::new()
-            .write(true)
-            .open(&lock_path)
-            .unwrap();
-        stale_file
-            .set_modified(std::time::SystemTime::now() - Duration::from_secs(60))
-            .unwrap();
-        drop(stale_file);
+        // Dropping the external handle releases the kernel lock immediately.
+        drop(external_lock);
 
         assert_eq!(
             telemetry
@@ -936,9 +1012,63 @@ mod tests {
             TelemetryOutcome::Sent
         );
         assert_eq!(count.load(Ordering::SeqCst), 1);
-        assert!(!lock_path.exists());
+        assert!(OsFileLock::try_acquire(&lock_path).unwrap().is_some());
 
         server.abort();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn concurrent_opt_out_during_inflight_post_is_not_overwritten() {
+        let dir = temp_dir("concurrent-opt-out");
+        let (received_tx, received_rx) = tokio::sync::oneshot::channel::<()>();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel::<()>();
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let url = format!("http://127.0.0.1:{}/v1/heartbeat", addr.port());
+        let server = tokio::spawn(async move {
+            let Ok((mut socket, _)) = listener.accept().await else {
+                return;
+            };
+            let _ = read_http_body(&mut socket).await;
+            let _ = received_tx.send(());
+            let _ = release_rx.await;
+            let response = "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+            let _ = socket.write_all(response.as_bytes()).await;
+        });
+
+        let telemetry = Telemetry::with_endpoint(dir.clone(), Some(url));
+        let ping_task = {
+            let t = telemetry.clone();
+            tokio::spawn(async move {
+                t.ping_once("stable", "zh-CN", "3.0.2.0", "0.8.19", "2026-12-18")
+                    .await
+            })
+        };
+
+        // Wait until ping_once has persisted install_id, released state lock,
+        // and sent the HTTP POST.
+        received_rx.await.unwrap();
+
+        // Opt out while the HTTP request is still in flight.
+        let off = telemetry.set_enabled(false).await.unwrap();
+        assert!(!off.enabled);
+        let mid = telemetry.read_state();
+        assert!(!mid.enabled);
+        assert_eq!(mid.install_id, None);
+
+        // Allow the late 204 response to arrive and complete ping_once.
+        let _ = release_tx.send(());
+        let _ = ping_task.await.unwrap();
+        let _ = server.await;
+
+        let final_state = telemetry.read_state();
+        assert!(!final_state.enabled, "late 204 must not re-enable telemetry");
+        assert_eq!(final_state.install_id, None, "late 204 must not restore install_id");
+        assert_eq!(final_state.last_sent_day, None);
+        assert!(final_state.sent_versions.is_empty());
+
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -956,7 +1086,9 @@ mod tests {
         assert_eq!(telemetry_500.read_state().last_sent_day, None);
         assert_eq!(telemetry_500.read_state().last_sent_version, None);
         assert!(telemetry_500.read_state().sent_versions.is_empty());
-        assert!(!dir.join(LOCK_FILE).exists());
+        assert!(OsFileLock::try_acquire(&dir.join(LOCK_FILE))
+            .unwrap()
+            .is_some());
 
         // Subsequent retry with 204 succeeds using the same Telemetry instance.
         let (url_204, server_204) = mock_server("204 No Content").await;
@@ -988,7 +1120,9 @@ mod tests {
             .await;
         assert_eq!(outcome2, TelemetryOutcome::FailedIgnored);
         assert_eq!(unreachable.read_state().sent_versions, vec!["0.8.19".to_owned()]);
-        assert!(!dir.join(LOCK_FILE).exists());
+        assert!(OsFileLock::try_acquire(&dir.join(LOCK_FILE))
+            .unwrap()
+            .is_some());
         let _ = std::fs::remove_dir_all(dir);
     }
 
