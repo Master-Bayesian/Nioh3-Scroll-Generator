@@ -11,7 +11,7 @@ import { Updates, UpdateNotice } from "./Updates";
 import { StarIcon } from "./StarIcon";
 import { SectionHelp } from "./SectionHelp";
 import { BrandMark } from "./BrandMark";
-import { BetaStartupNotice, isBetaVersion } from "./BetaStartupNotice";
+import { BetaStartupNotice, shouldShowStartupBetaNotice } from "./BetaStartupNotice";
 import React, {
   createContext,
   useContext,
@@ -599,18 +599,13 @@ function App() {
   const betaNoticeShown = useRef(false);
   const betaNoticeOpenRef = useRef(false);
   const pendingBetaNotice = useRef(false);
-  betaNoticeOpenRef.current = betaNoticeOpen;
-  useEffect(() => {
-    if (!appVersion || betaNoticeShown.current || !isBetaVersion(appVersion)) return;
-    if (dialog.current?.open || document.querySelector("dialog[open]")) {
-      pendingBetaNotice.current = true;
-      return;
-    }
-    pendingBetaNotice.current = false;
-    betaNoticeShown.current = true;
-    betaNoticeOpenRef.current = true;
-    setBetaNoticeOpen(true);
-  }, [appVersion]);
+  const pendingFlushFrame = useRef<number | null>(null);
+  const modalObserver = useRef<MutationObserver | null>(null);
+  const modalCloseListener = useRef<((event: Event) => void) | null>(null);
+  function setBetaNoticeVisibility(next: boolean) {
+    betaNoticeOpenRef.current = next;
+    setBetaNoticeOpen(next);
+  }
   const [installInfo, setInstallInfo] = useState<GameInstallationInspection | null>(null);
   useEffect(() => {
     if (!desktop) return;
@@ -719,51 +714,148 @@ function App() {
       "effects",
       q.effects.map((e, j) => (i === j ? { ...e, ...p } : e)),
     );
+  function hasBlockingDialog(): boolean {
+    if (dialog.current?.open || betaNoticeOpenRef.current) return true;
+    return Boolean(document.querySelector("dialog[open]"));
+  }
+  function stopModalWatch() {
+    if (modalObserver.current) {
+      modalObserver.current.disconnect();
+      modalObserver.current = null;
+    }
+    if (modalCloseListener.current) {
+      document.removeEventListener("close", modalCloseListener.current, true);
+      modalCloseListener.current = null;
+    }
+  }
+  function cancelScheduledFlush() {
+    if (pendingFlushFrame.current !== null) {
+      cancelAnimationFrame(pendingFlushFrame.current);
+      pendingFlushFrame.current = null;
+    }
+  }
+  function ensureModalWatch() {
+    if (!pendingBetaNotice.current && !pendingUpdatePrompt.current) {
+      stopModalWatch();
+      return;
+    }
+    if (!modalCloseListener.current) {
+      const onAnyDialogClose = (event: Event) => {
+        if (event.target instanceof HTMLDialogElement) {
+          scheduleFlushPendingDialogs();
+        }
+      };
+      modalCloseListener.current = onAnyDialogClose;
+      document.addEventListener("close", onAnyDialogClose, true);
+    }
+    if (
+      !modalObserver.current &&
+      typeof MutationObserver !== "undefined" &&
+      document.body
+    ) {
+      const observer = new MutationObserver((records) => {
+        const relevant = records.some((record) =>
+          record.type === "attributes"
+            ? record.target instanceof HTMLDialogElement
+            : record.removedNodes.length > 0,
+        );
+        if (relevant) scheduleFlushPendingDialogs();
+      });
+      observer.observe(document.body, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["open"],
+      });
+      modalObserver.current = observer;
+    }
+  }
+  function flushPendingDialogs() {
+    pendingFlushFrame.current = null;
+    if (hasBlockingDialog()) {
+      ensureModalWatch();
+      return;
+    }
+    if (pendingBetaNotice.current && !betaNoticeShown.current) {
+      pendingBetaNotice.current = false;
+      betaNoticeShown.current = true;
+      setBetaNoticeVisibility(true);
+      if (!pendingUpdatePrompt.current) stopModalWatch();
+      return;
+    }
+    if (pendingUpdatePrompt.current) {
+      const decision = decideUpdatePrompt(false, true);
+      pendingUpdatePrompt.current = false;
+      if (decision.action === "reopen") {
+        open("检查更新");
+      }
+    }
+    if (!pendingBetaNotice.current && !pendingUpdatePrompt.current) {
+      stopModalWatch();
+    }
+  }
+  function scheduleFlushPendingDialogs() {
+    if (!pendingBetaNotice.current && !pendingUpdatePrompt.current) {
+      stopModalWatch();
+      return;
+    }
+    if (hasBlockingDialog()) {
+      ensureModalWatch();
+      return;
+    }
+    if (pendingFlushFrame.current !== null) return;
+    pendingFlushFrame.current = requestAnimationFrame(flushPendingDialogs);
+  }
   function open(name: string) {
     setModal(name);
     if (!dialog.current?.open) dialog.current?.showModal();
   }
   function openUpdatePrompt() {
     const decision = decideUpdatePrompt(
-      Boolean(dialog.current?.open || betaNoticeOpenRef.current),
+      hasBlockingDialog(),
       pendingUpdatePrompt.current,
     );
     if (decision.action === "defer") {
       pendingUpdatePrompt.current = true;
+      ensureModalWatch();
       return;
     }
     pendingUpdatePrompt.current = false;
     open("检查更新");
   }
   function handleBetaNoticeClose() {
-    betaNoticeOpenRef.current = false;
-    setBetaNoticeOpen(false);
-    if (pendingUpdatePrompt.current) {
-      const decision = decideUpdatePrompt(Boolean(dialog.current?.open), true);
-      if (decision.action === "reopen") {
-        pendingUpdatePrompt.current = false;
-        requestAnimationFrame(() => open("检查更新"));
-      }
-    }
+    setBetaNoticeVisibility(false);
+    scheduleFlushPendingDialogs();
   }
   function handleDialogClose() {
     setModal("");
     setDirectAdd(null);
-    if (pendingBetaNotice.current && !betaNoticeShown.current && !betaNoticeOpenRef.current) {
-      pendingBetaNotice.current = false;
-      betaNoticeShown.current = true;
-      betaNoticeOpenRef.current = true;
-      requestAnimationFrame(() => setBetaNoticeOpen(true));
+    scheduleFlushPendingDialogs();
+  }
+  useEffect(() => {
+    if (
+      !appVersion ||
+      betaNoticeShown.current ||
+      !shouldShowStartupBetaNotice(appVersion)
+    ) {
       return;
     }
-    if (pendingUpdatePrompt.current && !betaNoticeOpenRef.current) {
-      const decision = decideUpdatePrompt(false, true);
-      pendingUpdatePrompt.current = false;
-      if (decision.action === "reopen") {
-        requestAnimationFrame(() => open("检查更新"));
-      }
+    if (hasBlockingDialog()) {
+      pendingBetaNotice.current = true;
+      ensureModalWatch();
+      return;
     }
-  }
+    pendingBetaNotice.current = false;
+    betaNoticeShown.current = true;
+    setBetaNoticeVisibility(true);
+    if (!pendingUpdatePrompt.current) stopModalWatch();
+  }, [appVersion]);
+  useEffect(() => {
+    return () => {
+      cancelScheduledFlush();
+      stopModalWatch();
+    };
+  }, []);
   async function addCurrent() {
     if (!selected || retainingCurrent || busy || knownPreviewBlocked) return;
     const sample = selected;

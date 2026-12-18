@@ -2,8 +2,18 @@ import React, { useEffect, useRef } from "react";
 import { useUiLocale } from "./presentation";
 import { useDialogBackdropDismiss } from "./use-dialog-backdrop-dismiss";
 
+const EARLY_STABLE_NOTICE_VERSIONS = new Set(["0.8.18"]);
+
 export function isBetaVersion(version: string): boolean {
-  return /-beta(?:\.\d+)?$/i.test(version.trim());
+  return typeof version === "string" && /-beta(?:\.\d+)?$/i.test(version.trim());
+}
+
+export function shouldShowStartupBetaNotice(version: string): boolean {
+  if (typeof version !== "string") return false;
+  const trimmed = version.trim();
+  if (!trimmed) return false;
+  if (isBetaVersion(trimmed)) return true;
+  return EARLY_STABLE_NOTICE_VERSIONS.has(trimmed.replace(/^v/i, ""));
 }
 
 export function formatVersionLabel(version: string): string {

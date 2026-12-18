@@ -5,6 +5,11 @@ import { createServer } from 'node:http';
 import { join, resolve } from 'node:path';
 import { build } from 'esbuild';
 import { chromium } from 'playwright';
+import {
+  dismissBetaStartupNotice,
+  isBetaVersion as helperIsBetaVersion,
+  shouldShowStartupBetaNotice as helperShouldShowStartupBetaNotice,
+} from '../tauri/onefile-acceptance.mjs';
 
 const output = resolve(
   process.env.NIOH3_UI_OUTPUT ||
@@ -44,9 +49,16 @@ const server = createServer((request, response) => {
 await new Promise((ready) => server.listen(0, '127.0.0.1', ready));
 const origin = `http://127.0.0.1:${server.address().port}`;
 
-function mockDesktop({ locale, version, updateAvailable = false }) {
+function mockDesktop({
+  locale,
+  version,
+  updateAvailable = false,
+  updateDelayMs = 150,
+  diagnosticsDelayMs = 0,
+  diagnosticsError = '',
+}) {
   localStorage.setItem('nioh3-ui-locale', locale);
-  const state = (window.__betaNotice = { links: [], copied: [] });
+  const state = (window.__betaNotice = { links: [], copied: [], diagnosticsResolved: false });
   const digest = 'a'.repeat(64);
   const handshake = async () => ({
     context: { context_digest: digest, game_file_version: '2.0.2.0' },
@@ -76,7 +88,7 @@ function mockDesktop({ locale, version, updateAvailable = false }) {
     release: async () => null,
     update: async () => {
       if (updateAvailable) {
-        await new Promise((done) => setTimeout(done, 150));
+        await new Promise((done) => setTimeout(done, updateDelayMs));
         return { phase: 'available', version: '0.8.19', canApply: true };
       }
       return { phase: 'current', canApply: true };
@@ -107,7 +119,16 @@ function mockDesktop({ locale, version, updateAvailable = false }) {
     current: async () => ({ job: null, busy: false }),
   };
   window.preferences = { setLocale: async (value) => value };
-  window.support = { diagnostics: async () => ({ version }) };
+  window.support = {
+    diagnostics: async () => {
+      if (diagnosticsDelayMs > 0) {
+        await new Promise((done) => setTimeout(done, diagnosticsDelayMs));
+      }
+      state.diagnosticsResolved = true;
+      if (diagnosticsError) throw new Error(diagnosticsError);
+      return { version };
+    },
+  };
 }
 
 const locales = [
@@ -285,15 +306,144 @@ try {
   check('open saves button switches to Saves page', true);
   await close(backupsPage);
 
-  // Test non-beta version suppresses modal completely.
-  const stablePage = await open({ locale: 'zh-CN', version: '0.8.18' }, viewports[0]);
-  await stablePage.waitForTimeout(400);
+  // Test early stable release 0.8.18 displays notice, while 0.8.19 and 0.9.0 suppress it.
+  const earlyStablePage = await open({ locale: 'zh-CN', version: '0.8.18' }, viewports[0]);
+  const earlyStableDialog = earlyStablePage.locator('dialog[data-beta-startup-notice="true"]');
+  await earlyStableDialog.waitFor({ state: 'visible' });
+  check('0.8.18 displays startup notice', (await earlyStableDialog.innerText()).includes('v0.8.18'));
+  await screenshot(earlyStablePage, 'beta-startup-notice-0.8.18-zh-CN-1600x1000');
+  const earlyStableDismissed = await dismissBetaStartupNotice(earlyStablePage, { version: '0.8.18' });
+  check('0.8.18 dismissed via acceptance helper', earlyStableDismissed, true);
+  check('0.8.18 detached after confirm', await earlyStableDialog.count(), 0);
+  await close(earlyStablePage);
+
+  // Test helper parity with workshop predicate.
+  check('acceptance helper isBetaVersion(0.8.18) false', helperIsBetaVersion('0.8.18'), false);
+  check('acceptance helper shouldShowStartupBetaNotice(0.8.18) true', helperShouldShowStartupBetaNotice('0.8.18'), true);
+  check('acceptance helper shouldShowStartupBetaNotice(v0.8.18) true', helperShouldShowStartupBetaNotice('v0.8.18'), true);
+  check('acceptance helper shouldShowStartupBetaNotice(0.8.18-beta.6) true', helperShouldShowStartupBetaNotice('0.8.18-beta.6'), true);
+  check('acceptance helper shouldShowStartupBetaNotice(0.8.19) false', helperShouldShowStartupBetaNotice('0.8.19'), false);
+  check('acceptance helper shouldShowStartupBetaNotice(0.9.0) false', helperShouldShowStartupBetaNotice('0.9.0'), false);
+
+  // Test non-beta stable versions suppress modal completely.
+  for (const suppressedVersion of ['0.8.19', '0.9.0']) {
+    const stablePage = await open({ locale: 'zh-CN', version: suppressedVersion }, viewports[0]);
+    await stablePage.waitForTimeout(400);
+    check(
+      `stable version ${suppressedVersion} suppresses beta notice`,
+      await stablePage.locator('dialog[data-beta-startup-notice="true"]').count(),
+      0,
+    );
+    await close(stablePage);
+  }
+
+  // Test diagnostics rejection and empty version fail clearly in dismissBetaStartupNotice (MEDIUM 2).
+  const diagFailPage = await open(
+    { locale: 'zh-CN', version: '0.8.18', diagnosticsError: 'DIAGNOSTICS_BOOM' },
+    viewports[0],
+  );
+  await assert.rejects(
+    () => dismissBetaStartupNotice(diagFailPage),
+    /DIAGNOSTICS_BOOM/,
+  );
+  check('dismissBetaStartupNotice propagates diagnostics rejection', true);
+  await assert.rejects(
+    () => dismissBetaStartupNotice(diagFailPage, { version: '' }),
+    /usable version/i,
+  );
+  check('dismissBetaStartupNotice rejects empty version', true);
+  await close(diagFailPage);
+
+  // Test independent modal opened before delayed diagnostics does NOT drop pendingBetaNotice (MEDIUM 1).
+  const independentModalPage = await open(
+    { locale: 'zh-CN', version: '0.8.18', diagnosticsDelayMs: 350 },
+    viewports[0],
+  );
+  await independentModalPage.evaluate(() => {
+    const modal = document.createElement('dialog');
+    modal.id = 'test-independent-modal';
+    modal.textContent = 'Independent modal';
+    document.body.appendChild(modal);
+    modal.showModal();
+  });
+  await independentModalPage.waitForFunction(() => window.__betaNotice.diagnosticsResolved === true);
+  await independentModalPage.waitForTimeout(150);
   check(
-    'stable version suppresses beta notice',
-    await stablePage.locator('dialog[data-beta-startup-notice="true"]').count(),
+    'beta notice waits behind independent modal',
+    await independentModalPage.locator('dialog[data-beta-startup-notice="true"]').count(),
     0,
   );
-  await close(stablePage);
+  check('independent modal stays sole open dialog', await independentModalPage.locator('dialog[open]').count(), 1);
+  await independentModalPage.evaluate(() => {
+    document.getElementById('test-independent-modal')?.close();
+  });
+  const afterIndependentDialog = independentModalPage.locator('dialog[data-beta-startup-notice="true"]');
+  await afterIndependentDialog.waitFor({ state: 'visible' });
+  check('beta notice flushes after independent modal closes', (await afterIndependentDialog.innerText()).includes('v0.8.18'));
+  await afterIndependentDialog.locator('[data-action="beta-notice-confirm"]').click();
+  await afterIndependentDialog.waitFor({ state: 'detached' });
+  check('beta notice detached after independent modal flow', await afterIndependentDialog.count(), 0);
+  await close(independentModalPage);
+
+  // Test independent modal unmounted/removed without firing close event still flushes pendingBetaNotice (MEDIUM 1).
+  const unmountModalPage = await open(
+    { locale: 'zh-CN', version: '0.8.18', diagnosticsDelayMs: 350 },
+    viewports[0],
+  );
+  await unmountModalPage.evaluate(() => {
+    const modal = document.createElement('dialog');
+    modal.id = 'test-unmounted-modal';
+    modal.textContent = 'Unmounted modal';
+    document.body.appendChild(modal);
+    modal.showModal();
+  });
+  await unmountModalPage.waitForFunction(() => window.__betaNotice.diagnosticsResolved === true);
+  await unmountModalPage.waitForTimeout(150);
+  check(
+    'beta notice waits behind unmountable modal',
+    await unmountModalPage.locator('dialog[data-beta-startup-notice="true"]').count(),
+    0,
+  );
+  await unmountModalPage.evaluate(() => {
+    document.getElementById('test-unmounted-modal')?.remove();
+  });
+  const afterUnmountDialog = unmountModalPage.locator('dialog[data-beta-startup-notice="true"]');
+  await afterUnmountDialog.waitFor({ state: 'visible' });
+  check('beta notice flushes after modal element removal', (await afterUnmountDialog.innerText()).includes('v0.8.18'));
+  await afterUnmountDialog.locator('[data-action="beta-notice-confirm"]').click();
+  await afterUnmountDialog.waitFor({ state: 'detached' });
+  check('beta notice detached after modal removal flow', await afterUnmountDialog.count(), 0);
+  await close(unmountModalPage);
+
+  // Test update-first ordering: update prompt opens first, delayed diagnostics defers beta notice until update closes.
+  const updateFirstPage = await open(
+    {
+      locale: 'zh-CN',
+      version: '0.8.18',
+      updateAvailable: true,
+      updateDelayMs: 50,
+      diagnosticsDelayMs: 450,
+    },
+    viewports[0],
+  );
+  const firstUpdateDialog = updateFirstPage.locator('dialog[open] .update-panel');
+  await firstUpdateDialog.waitFor({ state: 'visible' });
+  await updateFirstPage.waitForFunction(() => window.__betaNotice.diagnosticsResolved === true);
+  await updateFirstPage.waitForTimeout(150);
+  check('update-first keeps single dialog open', await updateFirstPage.locator('dialog[open]').count(), 1);
+  check(
+    'update-first defers beta notice until update closes',
+    await updateFirstPage.locator('dialog[data-beta-startup-notice="true"]').count(),
+    0,
+  );
+  await updateFirstPage.locator('dialog[open] header button[aria-label="关闭窗口"]').click();
+  const afterUpdateBetaDialog = updateFirstPage.locator('dialog[data-beta-startup-notice="true"]');
+  await afterUpdateBetaDialog.waitFor({ state: 'visible' });
+  check('update-first shows beta notice after update closes', (await afterUpdateBetaDialog.innerText()).includes('v0.8.18'));
+  await afterUpdateBetaDialog.locator('[data-action="beta-notice-confirm"]').click();
+  await afterUpdateBetaDialog.waitFor({ state: 'detached' });
+  check('update-first beta notice detached after confirm', await afterUpdateBetaDialog.count(), 0);
+  await close(updateFirstPage);
 
   // Test update prompt waits until beta startup notice closes (no stacked modals).
   const updatePage = await open(

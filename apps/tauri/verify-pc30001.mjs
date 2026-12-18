@@ -6,7 +6,7 @@ import {mkdir, readFile, writeFile, copyFile} from 'node:fs/promises'
 import {parseArgs} from 'node:util'
 import {join, resolve} from 'node:path'
 import {chromium} from 'playwright'
-import {isolatedEnvironment,closeSession,digest,inspectOnefile,pause,isBetaVersion,dismissBetaStartupNotice} from './onefile-acceptance.mjs'
+import {isolatedEnvironment,closeSession,digest,inspectOnefile,pause,shouldShowStartupBetaNotice,dismissBetaStartupNotice} from './onefile-acceptance.mjs'
 
 const {values:o}=parseArgs({options:{exe:{type:'string'},game:{type:'string'},source:{type:'string'},legacy:{type:'string'},
   out:{type:'string'},packaged:{type:'boolean'},automatic:{type:'boolean'},running:{type:'boolean'},resign:{type:'string'}}})
@@ -79,13 +79,18 @@ try {
  const button=label=>page.getByRole('button',{name:label,exact:true}).first()
  const pick=el('select[aria-label="自动检测的存档"]:visible').first()
  await el('.shell').first().waitFor({timeout:60000})
- const appDiagnostics=await page.evaluate(()=>window.support.diagnostics()).catch(()=>null)
- if(isBetaVersion(appDiagnostics?.version)){
-  const betaNotice=el('dialog[data-beta-startup-notice="true"][open]')
+ const appDiagnostics=await page.evaluate(async()=>{
+  if(typeof window.support?.diagnostics!=='function')throw Error('Desktop diagnostics API is unavailable')
+  return window.support.diagnostics()
+ })
+ const appVersion=typeof appDiagnostics?.version==='string'?appDiagnostics.version.trim():''
+ assert.ok(appVersion,'Desktop diagnostics did not return a usable version')
+ if(shouldShowStartupBetaNotice(appVersion)){
+  const betaNotice=el('dialog[data-beta-startup-notice="true"]')
   await betaNotice.waitFor({state:'visible',timeout:10000})
   const betaText=await betaNotice.innerText()
   check('beta startup notice shows version, backup reminder, and feedback invitation',
-   betaText.includes(String(appDiagnostics?.version))&&/(备份|back up|バックアップ)/i.test(betaText)&&/(反馈|bug|feedback|バグ)/i.test(betaText))
+   betaText.includes(appVersion)&&/(备份|back up|バックアップ)/i.test(betaText)&&/(反馈|bug|feedback|バグ)/i.test(betaText))
   await dismissBetaStartupNotice(page,appDiagnostics)
  }
  const installInspect=await page.evaluate(()=>window.review.gameInstallation('inspect'))

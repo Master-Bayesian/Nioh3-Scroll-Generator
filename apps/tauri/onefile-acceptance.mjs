@@ -9,18 +9,33 @@ import assert from 'node:assert/strict';
 
 export const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 export const digest = bytes => createHash('sha256').update(bytes).digest('hex');
+const EARLY_STABLE_NOTICE_VERSIONS = new Set(['0.8.18']);
 export const isBetaVersion = version => typeof version === 'string' && /-beta(?:\.\d+)?$/i.test(version.trim());
+export const shouldShowStartupBetaNotice = version => {
+  if (typeof version !== 'string') return false;
+  const trimmed = version.trim();
+  return Boolean(trimmed) && (isBetaVersion(trimmed) || EARLY_STABLE_NOTICE_VERSIONS.has(trimmed.replace(/^v/i, '')));
+};
 /**
- * Wait for and dismiss the automatic beta startup notice on beta builds.
+ * Wait for and dismiss the automatic beta startup notice on beta/early-release builds.
  * Suites that assert the notice copy itself should check it before calling this.
  */
 export async function dismissBetaStartupNotice(page, diagnostics = undefined) {
-  const version = diagnostics?.version ?? await page.evaluate(() => window.support?.diagnostics?.().then(r => r?.version)).catch(() => '');
-  const notice = page.locator('dialog[data-beta-startup-notice="true"][open]');
-  if (isBetaVersion(version)) {
+  const report = diagnostics ?? await page.evaluate(async () => {
+    if (typeof window.support?.diagnostics !== 'function') {
+      throw new Error('Desktop diagnostics API is unavailable');
+    }
+    return window.support.diagnostics();
+  });
+  const version = typeof report?.version === 'string' ? report.version.trim() : '';
+  assert.ok(version, 'Desktop diagnostics did not return a usable version');
+  const notice = page.locator('dialog[data-beta-startup-notice="true"]');
+  if (shouldShowStartupBetaNotice(version)) {
     await notice.waitFor({state: 'visible', timeout: 10000});
   } else if (!(await notice.count())) {
     return false;
+  } else {
+    await notice.waitFor({state: 'visible', timeout: 5000});
   }
   await notice.locator('[data-action="beta-notice-confirm"]').click();
   await notice.waitFor({state: 'detached', timeout: 5000});

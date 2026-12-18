@@ -191,7 +191,7 @@ function checkPayload(name, actual, expected) {
 
 let activePage, browser;
 async function dismissBetaNotice(page) {
-  const notice = page.locator('dialog[data-beta-startup-notice="true"][open]');
+  const notice = page.locator('dialog[data-beta-startup-notice="true"]');
   await notice.waitFor({ state: 'visible', timeout: 5000 });
   await notice.locator('[data-action="beta-notice-confirm"]').click();
   await notice.waitFor({ state: 'detached', timeout: 5000 });
