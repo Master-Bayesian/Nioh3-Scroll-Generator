@@ -399,7 +399,9 @@ export function DesktopCartActions({
       if (!recovered || !("live_add" in recovered)) {
         throw Error("未取得未确认操作的核对结果。");
       }
-      const nextState = recovered.live_add.state;
+      const nextState = recovered.live_add.state as
+        | typeof recovered.live_add.state
+        | "dispatched_unverified";
       if (nextState !== "uncertain") {
         setBlockedOperationId(null);
         setUncertain(false);

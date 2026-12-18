@@ -1216,13 +1216,7 @@ export interface EnemyStatePreview {
 export interface LiveAddOperation {
   operation_id: string;
   plan_digest: string;
-  state:
-    | "prepared"
-    | "cancelled"
-    | "uncertain"
-    | "verified"
-    | "rejected_before_dispatch"
-    | "dispatched_unverified";
+  state: "prepared" | "cancelled" | "uncertain" | "verified" | "rejected_before_dispatch";
   can_dispatch: boolean;
   can_cancel: boolean;
   receipt: null | {

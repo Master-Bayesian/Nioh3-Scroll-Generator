@@ -9,6 +9,7 @@ import { createServer } from 'node:net';
 import { createInterface } from 'node:readline';
 import assert from 'node:assert/strict';
 import {syntheticSave} from './synthetic-save.mjs';
+import {dismissBetaStartupNotice} from './onefile-acceptance.mjs';
 const clipboardPrelude = 'Add-Type -AssemblyName System.Windows.Forms; $ErrorActionPreference="Stop"; ';
 function readClipboardText() {
   return Buffer.from(execFileSync('pwsh.exe',['-NoLogo','-NonInteractive','-NoProfile','-STA','-Command',clipboardPrelude+'[Console]::Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([Windows.Forms.Clipboard]::GetText())))'],{windowsHide:true,encoding:'utf8',timeout:45000}),'base64').toString('utf8');
@@ -86,6 +87,7 @@ try {
   await p.getByText('请选择筛选条件。',{exact:true}).waitFor({timeout:45000});
   await p.locator('.app-version').waitFor();
   assert.equal(await p.locator('.app-version').innerText(),`v${expectedVersion}`);
+  await dismissBetaStartupNotice(p);
   assert.equal(await p.locator('.selected-body .selected-row').count(),0,'Fresh startup has no preselected effects');
   await p.locator('.catalog-tab',{hasText:'特殊规则'}).click();
   await p.locator('.rule-category').filter({hasText:'一难横行'}).click();
@@ -116,6 +118,8 @@ try {
   assert.doesNotMatch(await p.locator('.result-detail .scroll').innerText(), /RUBY|\^(?:20|21|FE|FF)~/);
   await p.screenshot({path:join(output,'japanese-search.png'),timeout:15000});
   await p.reload();
+  await p.locator('.app-version').waitFor({timeout:45000});
+  await dismissBetaStartupNotice(p);
   await p.locator('nav.nav > button').nth(1).click();await p.locator('.inventory-list button').first().waitFor({timeout:30000});
   const privateRefused=await p.evaluate(async()=>{try{await window.operations.execute({method:'save.template',params:{}});return false}catch{return true}});
   assert.equal(privateRefused,true);
