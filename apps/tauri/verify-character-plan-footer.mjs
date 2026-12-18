@@ -10,7 +10,7 @@ import {join,resolve} from 'node:path';
 import {parseArgs} from 'node:util';
 import {build} from 'esbuild';
 import {chromium} from 'playwright';
-import {isolatedEnvironment,inspectOnefile,closeSession,pause} from './onefile-acceptance.mjs';
+import {isolatedEnvironment,inspectOnefile,closeSession,pause,dismissBetaStartupNotice} from './onefile-acceptance.mjs';
 const {values}=parseArgs({options:{exe:{type:'string'},out:{type:'string'},onefile:{type:'boolean',default:false}}});
 const out=resolve(values.out||'D:/Nioh3_v080_deliverables/deliverables/codex-v083-plan-footer-20260930/browser');
 await mkdir(out,{recursive:true});
@@ -86,6 +86,7 @@ try{
   await page.locator('.shell').waitFor();
   report.packageDiagnostics=await page.evaluate(()=>window.support.diagnostics());
   check('native package hashes and source match the frozen candidate',report.packageDiagnostics.packageVerification?.ok&&report.packageDiagnostics.packageVerification.sourceCommit===execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),report.packageDiagnostics.packageVerification);
+  await dismissBetaStartupNotice(page,report.packageDiagnostics);
   await page.waitForFunction(()=>{const button=document.querySelector('.editor-host .save-picker>button');return button&&!button.disabled},{},{timeout:30000});
  }else{
   const rootSource=resolve(import.meta.dirname,'../..');

@@ -10,7 +10,7 @@ import {mkdir,mkdtemp,readFile,writeFile} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
 import {parseArgs} from 'node:util';
 import {chromium} from 'playwright';
-import {isolatedEnvironment,closeSession,pause,inspectOnefile} from './onefile-acceptance.mjs';
+import {isolatedEnvironment,closeSession,pause,inspectOnefile,dismissBetaStartupNotice} from './onefile-acceptance.mjs';
 const {values}=parseArgs({options:{exe:{type:'string'},out:{type:'string'},onefile:{type:'boolean',default:false}}});
 assert(values.exe&&values.out);
 const out=resolve(values.out),target='D:/Nioh3_v080_deliverables/build-cache/tauri-target';
@@ -36,6 +36,7 @@ try{
  await page.locator('.shell').waitFor({timeout:45000});await page.waitForFunction(()=>!!window.operations&&!!window.nioh);
  report.diagnostics=await page.evaluate(()=>window.support.diagnostics());
  if(values.onefile)check('Native package manifest verified',report.diagnostics.packageVerification.ok);
+ await dismissBetaStartupNotice(page,report.diagnostics);
  const prediction=await page.evaluate(async record_hex=>{const h=await window.nioh.handshake();return window.operations.execute({method:'runtime.scroll_completion_predict',params:{record_hex,context_digest:h.context.context_digest}})},recordHex);
  check('Real native bridge predicts three replacement choices',prediction.completion_prediction.candidates.length===3);
  check('Real native bridge predicts painting draw 5659',prediction.completion_prediction.painting.draw===5659);

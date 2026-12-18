@@ -5,7 +5,7 @@ import {mkdir,mkdtemp,writeFile,readFile,rm} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
 import {parseArgs} from 'node:util';
 import {chromium} from 'playwright';
-import {isolatedEnvironment,closeSession,pause,inspectOnefile} from './onefile-acceptance.mjs';
+import {isolatedEnvironment,closeSession,pause,inspectOnefile,dismissBetaStartupNotice} from './onefile-acceptance.mjs';
 const {values}=parseArgs({options:{exe:{type:'string'},out:{type:'string'}}});assert(values.exe&&values.out);
 const out=resolve(values.out);await mkdir(out,{recursive:true});
 const root=await mkdtemp('D:/Nioh3_v080_deliverables/tmp/running-game-compatibility-');
@@ -25,6 +25,7 @@ try{
   for(let i=0;i<150;i++){assert(child.exitCode===null,'launcher exited');try{if((await fetch('http://127.0.0.1:'+port+'/json/version')).ok)break}catch{}await pause(300)}
   const browser=await chromium.connectOverCDP('http://127.0.0.1:'+port),page=browser.contexts()[0].pages()[0];session={browser,page};
   await page.locator('.shell').waitFor();
+  await dismissBetaStartupNotice(page);
   const handshake=await page.evaluate(()=>window.nioh.handshake());
   check(version+' running image supplies actual VERSIONINFO',handshake.context.game_file_version===version);
   const inspected=await page.evaluate(()=>window.operations.execute({method:'runtime.compatibility',params:{action:'inspect'}}));

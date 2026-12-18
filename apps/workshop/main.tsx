@@ -11,6 +11,7 @@ import { Updates, UpdateNotice } from "./Updates";
 import { StarIcon } from "./StarIcon";
 import { SectionHelp } from "./SectionHelp";
 import { BrandMark } from "./BrandMark";
+import { BetaStartupNotice, isBetaVersion } from "./BetaStartupNotice";
 import React, {
   createContext,
   useContext,
@@ -594,6 +595,22 @@ function App() {
     [popup, setPopup] = useState("");
   useEffect(() => setFeedbackState(""), [popup]);
   const [appVersion, setAppVersion] = useState("");
+  const [betaNoticeOpen, setBetaNoticeOpen] = useState(false);
+  const betaNoticeShown = useRef(false);
+  const betaNoticeOpenRef = useRef(false);
+  const pendingBetaNotice = useRef(false);
+  betaNoticeOpenRef.current = betaNoticeOpen;
+  useEffect(() => {
+    if (!appVersion || betaNoticeShown.current || !isBetaVersion(appVersion)) return;
+    if (dialog.current?.open || document.querySelector("dialog[open]")) {
+      pendingBetaNotice.current = true;
+      return;
+    }
+    pendingBetaNotice.current = false;
+    betaNoticeShown.current = true;
+    betaNoticeOpenRef.current = true;
+    setBetaNoticeOpen(true);
+  }, [appVersion]);
   const [installInfo, setInstallInfo] = useState<GameInstallationInspection | null>(null);
   useEffect(() => {
     if (!desktop) return;
@@ -708,7 +725,7 @@ function App() {
   }
   function openUpdatePrompt() {
     const decision = decideUpdatePrompt(
-      Boolean(dialog.current?.open),
+      Boolean(dialog.current?.open || betaNoticeOpenRef.current),
       pendingUpdatePrompt.current,
     );
     if (decision.action === "defer") {
@@ -718,10 +735,28 @@ function App() {
     pendingUpdatePrompt.current = false;
     open("检查更新");
   }
+  function handleBetaNoticeClose() {
+    betaNoticeOpenRef.current = false;
+    setBetaNoticeOpen(false);
+    if (pendingUpdatePrompt.current) {
+      const decision = decideUpdatePrompt(Boolean(dialog.current?.open), true);
+      if (decision.action === "reopen") {
+        pendingUpdatePrompt.current = false;
+        requestAnimationFrame(() => open("检查更新"));
+      }
+    }
+  }
   function handleDialogClose() {
     setModal("");
     setDirectAdd(null);
-    if (pendingUpdatePrompt.current) {
+    if (pendingBetaNotice.current && !betaNoticeShown.current && !betaNoticeOpenRef.current) {
+      pendingBetaNotice.current = false;
+      betaNoticeShown.current = true;
+      betaNoticeOpenRef.current = true;
+      requestAnimationFrame(() => setBetaNoticeOpen(true));
+      return;
+    }
+    if (pendingUpdatePrompt.current && !betaNoticeOpenRef.current) {
       const decision = decideUpdatePrompt(false, true);
       pendingUpdatePrompt.current = false;
       if (decision.action === "reopen") {
@@ -2794,6 +2829,23 @@ function App() {
           ×
         </button>
       </div>
+      <BetaStartupNotice
+        open={betaNoticeOpen}
+        version={appVersion}
+        onClose={handleBetaNoticeClose}
+        onOpenBackups={() => {
+          if (!pc30001Problem) setPage("backups");
+        }}
+        onOpenGithub={() => {
+          if (desktop) void window.review.openLink("github");
+          else window.open(data.github, "_blank", "noopener");
+        }}
+        onJoinGroup={() => {
+          void joinGroup();
+          if (desktop) void window.review.openLink("qq");
+          else window.open(qqUrl, "_blank", "noopener");
+        }}
+      />
       <dialog
         ref={dialog}
         {...dialogBackdropDismiss}

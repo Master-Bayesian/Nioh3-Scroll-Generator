@@ -190,6 +190,12 @@ function checkPayload(name, actual, expected) {
 }
 
 let activePage, browser;
+async function dismissBetaNotice(page) {
+  const notice = page.locator('dialog[data-beta-startup-notice="true"][open]');
+  await notice.waitFor({ state: 'visible', timeout: 5000 });
+  await notice.locator('[data-action="beta-notice-confirm"]').click();
+  await notice.waitFor({ state: 'detached', timeout: 5000 });
+}
 async function open(locale, viewport, options = {}) {
   const context = await browser.newContext({ viewport });
   await context.addInitScript(mockDesktop, { locale, installed: true, capability: true, ...options });
@@ -198,6 +204,7 @@ async function open(locale, viewport, options = {}) {
   activePage.on('pageerror', error => report.failures.push(String(error)));
   await activePage.goto(origin);
   await activePage.locator('.search-dock').waitFor();
+  await dismissBetaNotice(activePage);
   return activePage;
 }
 async function close(page, name) {
@@ -384,6 +391,7 @@ try {
     if (submitted && capability) {
       check(id + ' restored checked', await toggle.isChecked());
       await page.reload();
+      await dismissBetaNotice(page);
       await toggle.waitFor();
       check(id + ' reloaded checked', await toggle.isChecked());
     }

@@ -745,3 +745,24 @@ html .search-page .result-pane>.install-mode.install-save>.save-picker-compact>b
 @media (max-height:680px){html .shell>.equipment-page{overflow-y:auto;overscroll-behavior:contain}html .equipment-page .character-body{flex:0 0 auto;min-height:480px}}
 /* Cards sharing a row are as tall as the tallest; terrain and the ID footer sit at the bottom, so footers and actions line up. */
 html .compare-grid,html .favorites-review>.compare-grid{align-items:stretch}html .compare-grid>.collection-card-item{display:flex;flex-direction:column}html .compare-grid>.collection-card-item>.scroll{flex:1 1 auto;display:flex;flex-direction:column}html .compare-grid>.collection-card-item>.scroll>.scroll-terrain{margin-top:auto}
+/* Beta startup notice dialog */
+html dialog.beta-startup-dialog{width:min(620px,calc(100vw - 32px));max-width:calc(100vw - 32px);max-height:calc(100vh - 32px);padding:20px 22px;margin:auto;overflow-y:auto;box-sizing:border-box}
+html dialog.beta-startup-dialog>header{display:flex;align-items:center;justify-content:space-between;gap:12px;border-bottom:1px solid var(--a-line);padding-bottom:12px;margin-bottom:14px}
+html dialog.beta-startup-dialog .beta-startup-heading{display:flex;align-items:center;flex-wrap:wrap;gap:8px 10px;min-width:0}
+html dialog.beta-startup-dialog .beta-startup-heading h2{margin:0;font-size:18px;line-height:1.3;color:var(--a-text)}
+html dialog.beta-startup-dialog .beta-startup-badge{display:inline-flex;align-items:center;padding:2px 9px;border-radius:999px;font:600 12px/1.4 var(--a-num);background:rgb(255 244 220);border:1px solid rgb(210 181 123);color:rgb(115 82 36);white-space:nowrap}
+html dialog.beta-startup-dialog>header>button{border:0;background:transparent;color:var(--a-text2);font-size:22px;line-height:1;padding:4px 8px;border-radius:8px;cursor:pointer}
+html dialog.beta-startup-dialog>header>button:hover{background:var(--a-fill);color:var(--a-text)}
+html dialog.beta-startup-dialog .beta-startup-body{display:flex;flex-direction:column;gap:10px}
+html dialog.beta-startup-dialog .beta-startup-item{padding:12px 14px;border-radius:12px;border:1px solid var(--a-line);border-left-width:4px;background:var(--a-fill)}
+html dialog.beta-startup-dialog .beta-startup-item.is-beta{border-left-color:#c68b2c}
+html dialog.beta-startup-dialog .beta-startup-item.is-backup{border-left-color:#2f7d6d}
+html dialog.beta-startup-dialog .beta-startup-item.is-feedback{border-left-color:#5368c9}
+html dialog.beta-startup-dialog .beta-startup-item h3{margin:0 0 4px;font-size:14px;line-height:1.35;color:var(--a-text)}
+html dialog.beta-startup-dialog .beta-startup-item p{margin:0;font-size:13px;line-height:1.6;color:var(--a-text2);overflow-wrap:anywhere}
+html dialog.beta-startup-dialog>footer{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px 12px;margin-top:16px;padding-top:14px;border-top:1px solid var(--a-line)}
+html dialog.beta-startup-dialog .beta-startup-links{display:flex;align-items:center;flex-wrap:wrap;gap:8px;min-width:0}
+html dialog.beta-startup-dialog>footer button{min-height:34px;padding:0 14px;border-radius:999px;font-size:13px;font-weight:500;white-space:nowrap}
+html dialog.beta-startup-dialog>footer button.primary{font-weight:600;padding:0 20px}
+:root[data-theme=dark] dialog.beta-startup-dialog .beta-startup-badge{background:rgb(52 40 20);border-color:rgb(138 106 46);color:rgb(246 218 158)}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]) dialog.beta-startup-dialog .beta-startup-badge{background:rgb(52 40 20);border-color:rgb(138 106 46);color:rgb(246 218 158)}}

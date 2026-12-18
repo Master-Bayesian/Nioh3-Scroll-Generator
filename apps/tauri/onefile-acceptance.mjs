@@ -9,6 +9,23 @@ import assert from 'node:assert/strict';
 
 export const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 export const digest = bytes => createHash('sha256').update(bytes).digest('hex');
+export const isBetaVersion = version => typeof version === 'string' && /-beta(?:\.\d+)?$/i.test(version.trim());
+/**
+ * Wait for and dismiss the automatic beta startup notice on beta builds.
+ * Suites that assert the notice copy itself should check it before calling this.
+ */
+export async function dismissBetaStartupNotice(page, diagnostics = undefined) {
+  const version = diagnostics?.version ?? await page.evaluate(() => window.support?.diagnostics?.().then(r => r?.version)).catch(() => '');
+  const notice = page.locator('dialog[data-beta-startup-notice="true"][open]');
+  if (isBetaVersion(version)) {
+    await notice.waitFor({state: 'visible', timeout: 10000});
+  } else if (!(await notice.count())) {
+    return false;
+  }
+  await notice.locator('[data-action="beta-notice-confirm"]').click();
+  await notice.waitFor({state: 'detached', timeout: 5000});
+  return true;
+}
 export async function inspectOnefile(path) {
   const bytes = await readFile(path), footer = bytes.subarray(-56);
   assert.equal(footer.subarray(0, 16).toString('ascii'), 'NIOH3_ONEFILE_V1');
@@ -51,6 +68,7 @@ export async function connect(port, child) {
   await page.getByText('请选择筛选条件。', {exact:true}).waitFor({timeout:45000});
   const diagnostics = await page.evaluate(() => window.support.diagnostics());
   assert.equal(diagnostics.packageVerification.ok, true, JSON.stringify(diagnostics.packageVerification));
+  await dismissBetaStartupNotice(page, diagnostics);
   let ready;
   for (let index = 0; index < 100; index++) {
     ready = await page.evaluate(() => window.review.update({action:'status', channel:'stable'}));

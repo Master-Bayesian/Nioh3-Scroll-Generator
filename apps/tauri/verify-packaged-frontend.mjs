@@ -63,6 +63,7 @@ import {fileURLToPath} from 'node:url';
 import {createServer} from 'node:net';
 import assert from 'node:assert/strict';
 import {syntheticSave} from './synthetic-save.mjs';
+import {dismissBetaStartupNotice} from './onefile-acceptance.mjs';
 
 const ROLES = ['offline_search', 'save', 'runtime'];
 const REGRESSION_SEED = 226061463;
@@ -336,6 +337,7 @@ async function main() {
       await page.waitForFunction(() => !!document.querySelector('#root .shell'), null, {
         timeout,
       });
+      await dismissBetaStartupNotice(page);
     };
     await ready();
 

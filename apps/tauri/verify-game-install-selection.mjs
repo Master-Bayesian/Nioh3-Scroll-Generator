@@ -7,7 +7,7 @@ import {mkdir,mkdtemp,copyFile,writeFile,readFile} from 'node:fs/promises';
 import {basename,join,resolve} from 'node:path';
 import {parseArgs} from 'node:util';
 import {chromium} from 'playwright';
-import {isolatedEnvironment,closeSession,inspectOnefile,pause} from './onefile-acceptance.mjs';
+import {isolatedEnvironment,closeSession,inspectOnefile,pause,dismissBetaStartupNotice} from './onefile-acceptance.mjs';
 const {values}=parseArgs({options:{exe:{type:'string'},runtime:{type:'string'},out:{type:'string'},onefile:{type:'boolean',default:false}}});
 assert(values.exe&&values.out);
 const out=resolve(values.out);await mkdir(out,{recursive:true});
@@ -23,7 +23,7 @@ async function open(profileRoot){
  if(!values.onefile){assert(values.runtime);env.NIOH3_TAURI_PACKAGE_ROOT=resolve(values.runtime)}
  child=spawn(resolve(values.exe),['--user-data-dir',profile],{env,windowsHide:true,stdio:'ignore'});
  for(let i=0;i<150;i++){assert(child.exitCode===null,'shell exited');try{if((await fetch('http://127.0.0.1:'+port+'/json/version')).ok)break}catch{}await pause(300)}
- const browser=await chromium.connectOverCDP('http://127.0.0.1:'+port);const page=browser.contexts()[0].pages()[0];session={browser,page};await page.locator('.shell').waitFor();return {page,profile};
+ const browser=await chromium.connectOverCDP('http://127.0.0.1:'+port);const page=browser.contexts()[0].pages()[0];session={browser,page};await page.locator('.shell').waitFor();await dismissBetaStartupNotice(page);return {page,profile};
 }
 try{
  if(values.onefile){const id=await inspectOnefile(values.exe);report.executableSha256=id.sha256;report.payloadSha256=id.payloadSha256;}

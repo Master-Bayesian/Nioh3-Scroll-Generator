@@ -23,6 +23,7 @@ import { createHash } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import { createServer } from 'node:net';
 import assert from 'node:assert/strict';
+import { dismissBetaStartupNotice } from './onefile-acceptance.mjs';
 
 const DEFAULT_WORKSPACE = 'D:/Nioh3_v080_deliverables/tmp/v081-equipment-browser-verify';
 const DEFAULT_OUTPUT =
@@ -145,6 +146,7 @@ try {
   });
   try {
     await page.waitForFunction(() => !!document.querySelector('#root .shell'), null, { timeout: 60000 });
+    await dismissBetaStartupNotice(page);
   } catch (error) {
     evidence.pageDiagnostics = await page
       .evaluate(() => ({

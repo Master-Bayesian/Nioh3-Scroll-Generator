@@ -6,6 +6,7 @@ import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { createServer } from "node:net";
 import assert from "node:assert/strict";
+import { dismissBetaStartupNotice } from "./onefile-acceptance.mjs";
 
 const seed = Number(process.env.NIOH3_SEARCH_SEED || 226061463);
 const searchTimeoutMs = Number(process.env.NIOH3_SEARCH_TIMEOUT_MS || 15 * 60 * 1000);
@@ -120,6 +121,7 @@ try {
   await page
     .getByText("请选择筛选条件。", { exact: true })
     .waitFor({ timeout: 60000 });
+  await dismissBetaStartupNotice(page);
   report.steps.connected = true;
 
   await openPanel("特殊规则");

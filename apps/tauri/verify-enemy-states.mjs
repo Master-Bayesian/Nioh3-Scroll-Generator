@@ -6,6 +6,7 @@ import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { createServer } from "node:net";
 import assert from "node:assert/strict";
+import { dismissBetaStartupNotice } from "./onefile-acceptance.mjs";
 
 const root = await realpath(await mkdtemp(join(tmpdir(), "nioh3-enemy-ui-")));
 const output = resolve(
@@ -191,6 +192,7 @@ try {
   await page
     .getByText("请选择筛选条件。", { exact: true })
     .waitFor({ timeout: 45000 });
+  await dismissBetaStartupNotice(page);
   assert.equal(await page.locator(".intro").count(), 0);
   assert.equal(
     await page.getByText("装备在身上：筛选词条与恩宠", { exact: true }).count(),

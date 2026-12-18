@@ -5,7 +5,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import { mkdtemp, mkdir, readFile, readdir, realpath, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
-import { closeSession, isolatedEnvironment, pause } from './onefile-acceptance.mjs';
+import { closeSession, dismissBetaStartupNotice, isolatedEnvironment, pause } from './onefile-acceptance.mjs';
 import { verifySectionHelp } from '../workshop/verify-section-help.mjs';
 import { addKnownEnemyVariantsToCart, verifyCollectionLayout } from '../workshop/verify-collection-layout.mjs';
 import {syntheticSave} from './synthetic-save.mjs';
@@ -176,6 +176,7 @@ try {
   const diagnostics = await page.evaluate(() => window.support.diagnostics());
   if (process.env.NIOH3_TAURI_EXE && process.env.NIOH3_UI_SOURCE_BUILD !== '1')
     assert.equal(diagnostics.packageVerification?.ok, true);
+  await dismissBetaStartupNotice(page, diagnostics);
   page.on('pageerror', error => errors.push(error.message));
   page.setDefaultTimeout(15000);
   await page.evaluate(() => {

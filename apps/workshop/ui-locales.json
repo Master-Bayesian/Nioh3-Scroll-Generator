@@ -6943,6 +6943,42 @@
     "五周目使用战界绘卷。修罗 20 层及以下属于普通修罗，第 21 层起属于深层修罗。": [
       "NG5 uses Calamity Scrolls. Shura floor 20 and below is Normal Shura. Deep Shura starts at floor 21.",
       "5周目では戦界の絵巻を使用します。修羅の20層以下は通常修羅、21層以降は深層修羅です。"
+    ],
+    "测试版启动提示": [
+      "Beta startup notice",
+      "テスト版起動のお知らせ"
+    ],
+    "当前仍是 Beta 测试版本": [
+      "This is still a Beta test build",
+      "現在はまだベータテスト版です"
+    ],
+    "本构建仍处于 Beta 测试阶段，部分功能仍在验证与完善中，使用过程中可能遇到异常。": [
+      "This build is still in Beta testing. Some features are still being verified, and unexpected issues may occur.",
+      "このビルドはまだベータテスト中です。一部の機能は検証中のため、予期しない不具合が発生する可能性があります。"
+    ],
+    "请先备份存档": [
+      "Back up your saves first",
+      "先にセーブデータをバックアップしてください"
+    ],
+    "在编辑存档或使用游戏内实时内存功能前，请务必先备份存档。你可以随时在“存档管理”中创建备份与恢复。": [
+      "Always back up your save files before editing saves or using live memory features. You can create and restore backups anytime in Saves.",
+      "セーブデータの編集やゲーム内リアルタイムメモリ機能を使う前に、必ずセーブデータをバックアップしてください。「セーブ管理」からいつでもバックアップと復元ができます。"
+    ],
+    "欢迎反馈 Bug 与建议": [
+      "Bug reports and feedback welcome",
+      "バグ報告・ご意見をお待ちしています"
+    ],
+    "如遇到报错或异常，可导出反馈文件并附带操作步骤，通过 GitHub Issues 或作者 QQ 群提交反馈。": [
+      "If you encounter errors or unexpected behavior, export a feedback bundle with reproduction steps and submit it via GitHub Issues or the QQ group.",
+      "エラーや不具合を見つけた場合は、フィードバックファイルを書き出し、再現手順とあわせて GitHub Issues または作者の QQ グループへご連絡ください。"
+    ],
+    "打开存档管理": [
+      "Open Saves",
+      "セーブ管理を開く"
+    ],
+    "我知道了": [
+      "Got it",
+      "了解しました"
     ]
   },
   "game": {
