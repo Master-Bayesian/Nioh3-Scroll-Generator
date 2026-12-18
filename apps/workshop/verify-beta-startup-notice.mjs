@@ -306,27 +306,32 @@ try {
   check('open saves button switches to Saves page', true);
   await close(backupsPage);
 
-  // Test early stable release 0.8.18 displays notice, while 0.8.19 and 0.9.0 suppress it.
-  const earlyStablePage = await open({ locale: 'zh-CN', version: '0.8.18' }, viewports[0]);
-  const earlyStableDialog = earlyStablePage.locator('dialog[data-beta-startup-notice="true"]');
-  await earlyStableDialog.waitFor({ state: 'visible' });
-  check('0.8.18 displays startup notice', (await earlyStableDialog.innerText()).includes('v0.8.18'));
-  await screenshot(earlyStablePage, 'beta-startup-notice-0.8.18-zh-CN-1600x1000');
-  const earlyStableDismissed = await dismissBetaStartupNotice(earlyStablePage, { version: '0.8.18' });
-  check('0.8.18 dismissed via acceptance helper', earlyStableDismissed, true);
-  check('0.8.18 detached after confirm', await earlyStableDialog.count(), 0);
-  await close(earlyStablePage);
+  // Test early stable releases 0.8.18 and 0.8.19 display notice, while 0.8.20 and 0.9.0 suppress it.
+  for (const earlyVersion of ['0.8.18', '0.8.19']) {
+    const earlyStablePage = await open({ locale: 'zh-CN', version: earlyVersion }, viewports[0]);
+    const earlyStableDialog = earlyStablePage.locator('dialog[data-beta-startup-notice="true"]');
+    await earlyStableDialog.waitFor({ state: 'visible' });
+    check(`${earlyVersion} displays startup notice`, (await earlyStableDialog.innerText()).includes(`v${earlyVersion}`));
+    await screenshot(earlyStablePage, `beta-startup-notice-${earlyVersion}-zh-CN-1600x1000`);
+    const earlyStableDismissed = await dismissBetaStartupNotice(earlyStablePage, { version: earlyVersion });
+    check(`${earlyVersion} dismissed via acceptance helper`, earlyStableDismissed, true);
+    check(`${earlyVersion} detached after confirm`, await earlyStableDialog.count(), 0);
+    await close(earlyStablePage);
+  }
 
   // Test helper parity with workshop predicate.
   check('acceptance helper isBetaVersion(0.8.18) false', helperIsBetaVersion('0.8.18'), false);
+  check('acceptance helper isBetaVersion(0.8.19) false', helperIsBetaVersion('0.8.19'), false);
   check('acceptance helper shouldShowStartupBetaNotice(0.8.18) true', helperShouldShowStartupBetaNotice('0.8.18'), true);
   check('acceptance helper shouldShowStartupBetaNotice(v0.8.18) true', helperShouldShowStartupBetaNotice('v0.8.18'), true);
+  check('acceptance helper shouldShowStartupBetaNotice(0.8.19) true', helperShouldShowStartupBetaNotice('0.8.19'), true);
+  check('acceptance helper shouldShowStartupBetaNotice(v0.8.19) true', helperShouldShowStartupBetaNotice('v0.8.19'), true);
   check('acceptance helper shouldShowStartupBetaNotice(0.8.18-beta.6) true', helperShouldShowStartupBetaNotice('0.8.18-beta.6'), true);
-  check('acceptance helper shouldShowStartupBetaNotice(0.8.19) false', helperShouldShowStartupBetaNotice('0.8.19'), false);
+  check('acceptance helper shouldShowStartupBetaNotice(0.8.20) false', helperShouldShowStartupBetaNotice('0.8.20'), false);
   check('acceptance helper shouldShowStartupBetaNotice(0.9.0) false', helperShouldShowStartupBetaNotice('0.9.0'), false);
 
   // Test non-beta stable versions suppress modal completely.
-  for (const suppressedVersion of ['0.8.19', '0.9.0']) {
+  for (const suppressedVersion of ['0.8.20', '0.9.0']) {
     const stablePage = await open({ locale: 'zh-CN', version: suppressedVersion }, viewports[0]);
     await stablePage.waitForTimeout(400);
     check(

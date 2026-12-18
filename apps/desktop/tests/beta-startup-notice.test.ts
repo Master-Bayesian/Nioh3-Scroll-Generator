@@ -24,11 +24,14 @@ test('isBetaVersion matches beta prereleases only', () => {
   assert.equal(isBetaVersion('0.8.18-beta.5+build.1'), false);
 });
 
-test('shouldShowStartupBetaNotice matches beta prereleases and 0.8.18 early stable release', () => {
+test('shouldShowStartupBetaNotice matches beta prereleases and 0.8.18/0.8.19 early stable releases', () => {
   assert.equal(shouldShowStartupBetaNotice('0.8.18'), true);
   assert.equal(shouldShowStartupBetaNotice('v0.8.18'), true);
   assert.equal(shouldShowStartupBetaNotice('V0.8.18'), true);
   assert.equal(shouldShowStartupBetaNotice(' 0.8.18 '), true);
+  assert.equal(shouldShowStartupBetaNotice('0.8.19'), true);
+  assert.equal(shouldShowStartupBetaNotice('v0.8.19'), true);
+  assert.equal(shouldShowStartupBetaNotice(' 0.8.19 '), true);
   assert.equal(shouldShowStartupBetaNotice('0.8.18-beta'), true);
   assert.equal(shouldShowStartupBetaNotice('0.8.18-beta.5'), true);
   assert.equal(shouldShowStartupBetaNotice('0.8.18-beta.6'), true);
@@ -36,8 +39,8 @@ test('shouldShowStartupBetaNotice matches beta prereleases and 0.8.18 early stab
 
   assert.equal(shouldShowStartupBetaNotice(''), false);
   assert.equal(shouldShowStartupBetaNotice('   '), false);
-  assert.equal(shouldShowStartupBetaNotice('0.8.19'), false);
-  assert.equal(shouldShowStartupBetaNotice('v0.8.19'), false);
+  assert.equal(shouldShowStartupBetaNotice('0.8.20'), false);
+  assert.equal(shouldShowStartupBetaNotice('v0.8.20'), false);
   assert.equal(shouldShowStartupBetaNotice('0.9.0'), false);
   assert.equal(shouldShowStartupBetaNotice('vv0.8.18'), false);
   assert.equal(shouldShowStartupBetaNotice('0.8.18-rc.1'), false);

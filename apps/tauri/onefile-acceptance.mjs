@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 
 export const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 export const digest = bytes => createHash('sha256').update(bytes).digest('hex');
-const EARLY_STABLE_NOTICE_VERSIONS = new Set(['0.8.18']);
+const EARLY_STABLE_NOTICE_VERSIONS = new Set(['0.8.18', '0.8.19']);
 export const isBetaVersion = version => typeof version === 'string' && /-beta(?:\.\d+)?$/i.test(version.trim());
 export const shouldShowStartupBetaNotice = version => {
   if (typeof version !== 'string') return false;
