@@ -215,7 +215,7 @@ try {
   );
   await page.getByRole("button", { name: "设置", exact: true }).click();
   assert.equal(await page.getByText("界面字号", { exact: true }).count(), 0);
-  await page.locator(".popup-dismiss").click();
+  await page.locator(".popup-dismiss").click({ position: { x: 16, y: 16 } });
   await page.getByRole("button", { name: "敌人", exact: true }).click();
 
   assert.equal(await page.locator(".enemy-variant-choice").count(), 0);

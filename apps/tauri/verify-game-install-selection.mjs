@@ -53,7 +53,7 @@ try{
  report.scaleBoundary='CDP constrained viewport inside native WebView2; system DPI unchanged';
  report.settingsGeometry=[];
  for(const [locale,label]of[['zh-CN','简体中文'],['en-US','English'],['ja-JP','日本語']]){
-  await page.locator('.popup-dismiss').click();
+  await page.locator('.popup-dismiss').click({position: {x: 16, y: 16}});
   await page.locator('.side-popup .game-install').waitFor({state:'detached'});
   await page.locator('.language-button').click();await page.locator('.side-popup button').filter({hasText:label}).click();await page.locator('.settings').click();await page.locator('.side-popup .game-install').waitFor();
   await page.locator('.side-popup .game-install > p > code').waitFor();

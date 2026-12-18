@@ -406,7 +406,7 @@ async function main() {
       const dismissPopups = async () => {
         const dismiss = page.locator('.popup-dismiss');
         if (await dismiss.count()) {
-          await dismiss.first().click({timeout: 2000}).catch(() => {});
+          await dismiss.first().click({position: {x: 16, y: 16}, timeout: 2000}).catch(() => {});
         }
       };
       // Selecting the language that is already active does not necessarily close

@@ -356,12 +356,12 @@ try {
     `Preview effect name and ID remain legible without crossing rows: ${JSON.stringify(value)}`);
   }
   await page.screenshot({ path: join(output, 'settings-switches.png') });
-  await page.getByRole('button', { name: '关闭侧边菜单', exact: true }).click();
+  await page.getByRole('button', { name: '关闭侧边菜单', exact: true }).click({ position: { x: 16, y: 16 } });
   await page.getByRole('button', { name: '设置', exact: true }).click();
   assert.equal(await showIdsSwitch.isChecked(), true, 'Settings switch state persists when the panel reopens');
   await showIdsSwitch.focus();
   await page.keyboard.press('Space');
-  await page.getByRole('button', { name: '关闭侧边菜单', exact: true }).click();
+  await page.getByRole('button', { name: '关闭侧边菜单', exact: true }).click({ position: { x: 16, y: 16 } });
   check('Settings switches keep keyboard, focus, and panel-state behavior', true);
 
   const beforeDirect = await readFile(fixture.path), beforeDirectBackups = await backupIds();
@@ -408,7 +408,7 @@ try {
       await allowCpuSwitch.locator('xpath=following-sibling::i').click();
     }
     assert.equal(await allowCpuSwitch.isChecked(), true, 'Visible CPU-search switch enables CPU search');
-    await page.getByRole('button', { name: '关闭侧边菜单', exact: true }).click();
+    await page.getByRole('button', { name: '关闭侧边菜单', exact: true }).click({ position: { x: 16, y: 16 } });
   }
   await page.locator('.primary-button').click();
   await page.waitForFunction(() => document.querySelectorAll('.number-rail button').length === 25 &&
