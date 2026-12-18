@@ -128,6 +128,8 @@ fn extend(value: &mut Value) {
 fn extend_protected(request: &mut Value, response: &mut Value) -> Result<(), String> {
     extend(request);
     extend(response);
+    response["definitions"]["InventorySnapshot"]["properties"]["game_version"] =
+        json!({"enum":["2.0.2.0","3.0.1.0","3.0.2.0"]});
     let variants = request["oneOf"]
         .as_array_mut()
         .ok_or("missing request variants")?;
@@ -182,6 +184,44 @@ fn extend_protected(request: &mut Value, response: &mut Value) -> Result<(), Str
 
     Ok(())
 }
+
+#[test]
+fn installed_inventory_snapshot_versions() -> Result<(), String> {
+    let request = include_bytes!("../../../../packages/contracts/protected-request.schema.json");
+    let response = include_bytes!("../../../../packages/contracts/protected-response.schema.json");
+    let legacy = compile_schemas("runtime", request, response, false)?;
+    let installed = compile_schemas("runtime", request, response, true)?;
+    assert_eq!(installed.digest, legacy.digest);
+    let mut inventory = json!({
+        "protocol": 1,
+        "id": "r",
+        "ok": true,
+        "result": {
+            "status": "observed",
+            "game_version": "2.0.2.0",
+            "observed_at": "2026-12-18T00:00:00Z",
+            "process": {"pid": 41, "creation_filetime": "1"},
+            "start": 0,
+            "limit": 1,
+            "observed_slot_count": 0,
+            "next_start": null,
+            "rows": [],
+            "consistency": "reread_equal",
+            "read_only": true
+        }
+    });
+    assert!(legacy.response.is_valid(&inventory));
+    assert!(installed.response.is_valid(&inventory));
+    for version in ["3.0.1.0", "3.0.2.0"] {
+        inventory["result"]["game_version"] = json!(version);
+        assert!(installed.response.is_valid(&inventory), "{version}");
+        assert!(!legacy.response.is_valid(&inventory), "{version}");
+    }
+    inventory["result"]["game_version"] = json!("3.0.3.0");
+    assert!(!installed.response.is_valid(&inventory));
+    Ok(())
+}
+
 fn extend_search(request: &mut Value, response: &mut Value) -> Result<(), String> {
     for branch in request["oneOf"]
         .as_array_mut()

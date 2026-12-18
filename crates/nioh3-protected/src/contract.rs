@@ -141,6 +141,8 @@ impl Contract {
         let [mut request, mut response] = self.schemas.clone();
         extend(&mut request);
         extend(&mut response);
+        response["definitions"]["InventorySnapshot"]["properties"]["game_version"] =
+            json!({"enum":["2.0.2.0","3.0.1.0","3.0.2.0"]});
         let variants = request["oneOf"]
             .as_array_mut()
             .ok_or("missing request variants")?;
@@ -236,5 +238,32 @@ fn installed_contract() -> Result<(), String> {
         Contract::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/contracts"))?;
     assert_eq!(digest, base_contract.digest());
     assert!(base_contract.response_valid(&unverified_live_add));
+    let mut inventory = json!({
+        "protocol": 1,
+        "id": "r",
+        "ok": true,
+        "result": {
+            "status": "observed",
+            "game_version": "2.0.2.0",
+            "observed_at": "2026-12-18T00:00:00Z",
+            "process": {"pid": 41, "creation_filetime": "1"},
+            "start": 0,
+            "limit": 1,
+            "observed_slot_count": 0,
+            "next_start": null,
+            "rows": [],
+            "consistency": "reread_equal",
+            "read_only": true
+        }
+    });
+    assert!(base_contract.response_valid(&inventory));
+    assert!(c.response_valid(&inventory));
+    for version in ["3.0.1.0", "3.0.2.0"] {
+        inventory["result"]["game_version"] = json!(version);
+        assert!(c.response_valid(&inventory), "{version}");
+        assert!(!base_contract.response_valid(&inventory), "{version}");
+    }
+    inventory["result"]["game_version"] = json!("3.0.3.0");
+    assert!(!c.response_valid(&inventory));
     Ok(())
 }
