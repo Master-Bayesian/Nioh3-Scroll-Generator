@@ -1,5 +1,14 @@
 import {DropMode, type DropMask} from "./DropMode";
-import { pc30001 } from "../tauri/pc30001-data";
+import { installedSkillNames, pc30001 } from "../tauri/pc30001-data";
+import {
+  canEditEnhancedSkill,
+  enhancedBonusHintKey,
+  enhancedBonusShortTag,
+  type EnhancedRulesFields,
+  type EnhancedSkillEntry,
+  type EnhancedSkillFields,
+} from "./enhanced-skill";
+type EquipmentFieldsWithEnhanced = CharacterEquipment & EnhancedSkillFields;
 import React, { useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import type {
   CharacterEquipment,
@@ -83,6 +92,7 @@ interface NewEquipmentRequest {
   rarity: number;
   hell?: boolean;
   hell_skill?: number;
+  enhanced_skill?: number;
   effects?: { index: number; effect_id: number; value: number; star?: boolean }[];
   /** Generate the item as the game does from this seed. */
   seed?: number;
@@ -182,6 +192,7 @@ const FINDING_LABEL: Record<string, string> = {
   skill_state_required: "需要角色的技能状态才能确认这些词条",
   multiple_skill_slots: "技能限定词条位置超过一个",
   invalid_hell_skill: "地狱武技不适用于这件装备。",
+  invalid_enhanced_skill: "强化武技不适用于这件装备。",
   invalid_level: "装备等级超出允许范围。",
   invalid_plus: "装备的 + 值超出允许范围。",
   invalid_familiarity: "爱用度超出允许范围。",
@@ -252,12 +263,13 @@ interface Draft {
   familiarity: string;
   hell: boolean;
   hell_skill: number;
+  enhanced_skill: number;
   /** The game's protection (lock) and 喜好项目 (favourite) marks. */
   locked: boolean;
   favorite: boolean;
   effects: DraftEffect[];
 }
-function draftOf(row: CharacterEquipment): Draft {
+function draftOf(row: CharacterEquipment & EnhancedSkillFields): Draft {
   return {
     level: String(row.level),
     level_before_forge: String(row.level_before_forge),
@@ -266,6 +278,7 @@ function draftOf(row: CharacterEquipment): Draft {
     familiarity: familiarityText(row.familiarity),
     hell: row.hell ?? false,
     hell_skill: row.hell_skill ?? 0,
+    enhanced_skill: row.enhanced_skill ?? 0,
     locked: !!row.locked,
     favorite: !!row.favorite,
     effects: row.effects.map(effect => ({
@@ -309,6 +322,10 @@ function patchOf(row: CharacterEquipment, draft: Draft, keepsMarker: (index: num
   if (familiarity !== row.familiarity) patch.familiarity = familiarity;
   if (draft.hell !== (row.hell ?? false)) patch.hell = draft.hell;
   if (draft.hell_skill !== (row.hell_skill ?? 0)) patch.hell_skill = draft.hell_skill;
+  const targetRarity = parseAmount(draft.rarity, 255) ?? row.rarity;
+  const rowEnhanced = (row as EquipmentFieldsWithEnhanced).enhanced_skill ?? 0;
+  const targetEnhanced = !draft.hell && targetRarity >= 5 ? draft.enhanced_skill : 0;
+  if (pc30001 && targetEnhanced !== rowEnhanced) patch.enhanced_skill = targetEnhanced;
   if (draft.locked !== !!row.locked) patch.locked = draft.locked;
   if (draft.favorite !== !!row.favorite) patch.favorite = draft.favorite;
   const effects = [];
@@ -483,8 +500,8 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   };
   const skillText = (id: number) => {
     if (!id) return "无";
-    const name = HELL_SKILL_NAMES[String(id)];
-    if (!name) return "其他武技 " + hex(id);
+    const name = installedSkillNames.get(id) ?? HELL_SKILL_NAMES[String(id)];
+    if (!name) return pc30001 ? hex(id) : "其他武技 " + hex(id);
     return showIds ? name + " " + hex(id) : name;
   };
   const candidateLabel = (candidate: Candidate) => {
@@ -1145,6 +1162,12 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     if (draft.hell && !rules.hell_capable) notes.push("这件装备不会自然成为地狱武器");
     if (draft.hell && !(rules.hell_skills ?? []).includes(draft.hell_skill))
       notes.push("这个地狱武技不会出现在这类武器上");
+    const enhancedList = (rules as EnhancedRulesFields).enhanced_skills;
+    if (pc30001 && !draft.hell && draft.enhanced_skill > 0) {
+      const targetRarity = parseAmount(draft.rarity, 255) ?? 0;
+      if (targetRarity < 5 || !enhancedList?.some(entry => entry.skill === draft.enhanced_skill))
+        notes.push("这个强化武技不适用于当前装备或稀有度");
+    }
     return notes;
   }, [draft, rules, values, modded, row]);
 
@@ -1196,7 +1219,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     if (!draft) return;
     const skills = rules?.hell_skills ?? [];
     const skill = on ? (skills.includes(draft.hell_skill) ? draft.hell_skill : seedMode ? 0 : skills[0] ?? draft.hell_skill) : 0;
-    setDraft({ ...draft, hell: on, hell_skill: skill });
+    setDraft({ ...draft, hell: on, hell_skill: skill, enhanced_skill: on ? 0 : draft.enhanced_skill });
   }
 
   function adopt(next: Character) {
@@ -1394,6 +1417,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
         && parseFamiliarity(draft.familiarity) === row.familiarity
         && draft.hell === (row.hell ?? false)
         && draft.hell_skill === (row.hell_skill ?? 0)
+        && draft.enhanced_skill === ((row as EquipmentFieldsWithEnhanced).enhanced_skill ?? 0)
         && draft.effects.every((effect, index) => {
           const before = row.effects[index];
           const id = parseEffectId(effect.id);
@@ -1420,12 +1444,15 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
           effects.push({ index, effect_id: id, value, ...(effect.star !== null ? { star: effect.star } : {}) });
         }
         if (queue.length >= ADD_LIMIT) throw new Error("待添加清单最多 " + ADD_LIMIT + " 件。请先写入存档，再继续添加。");
+        const enhancedList = (rules as EnhancedRulesFields | null)?.enhanced_skills;
+        const canEnhanced = canEditEnhancedSkill({ pc3: pc30001, hell: draft.hell, rarity, enhancedSkills: enhancedList });
         const request: NewEquipmentRequest = {
           item_id: row.item_id,
           level,
           plus,
           rarity,
           ...(draft.hell ? { hell: true, hell_skill: draft.hell_skill } : {}),
+          ...(canEnhanced && draft.enhanced_skill > 0 ? { enhanced_skill: draft.enhanced_skill } : {}),
           effects,
         };
         setQueue([...queue, { key: ++queueKey.current, request, modded: modded || draftNotes.length > 0 }]);
@@ -1488,6 +1515,8 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       if (seedResult.hell && !seedResult.hell_skills.includes(draft.hell_skill))
         throw new Error("这个地狱武技不会出现在这类武器上");
       if (queue.length >= ADD_LIMIT) throw new Error("待添加清单最多 " + ADD_LIMIT + " 件。请先写入存档，再继续添加。");
+      const enhancedList = (rules as EnhancedRulesFields | null)?.enhanced_skills;
+      const canEnhanced = canEditEnhancedSkill({ pc3: pc30001, hell: seedResult.hell, rarity: seedResult.rarity, enhancedSkills: enhancedList });
       const request: NewEquipmentRequest = {
         item_id: seedResult.item_id,
         ...(pc30001 ? {mode_mask:dropMask} : {}),
@@ -1502,6 +1531,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
         candidate_digest: selectedOutcome.candidate_digest,
         hell: seedResult.hell,
         ...(seedResult.hell ? { hell_skill: draft.hell_skill } : {}),
+        ...(canEnhanced && draft.enhanced_skill > 0 ? { enhanced_skill: draft.enhanced_skill } : {}),
       };
       setQueue([...queue, { key: ++queueKey.current, request, modded: false, candidate: structuredClone(selectedOutcome) }]);
       setPlan(null);
@@ -1614,6 +1644,8 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
         (change.seeded ? "，按游戏发放物品的规则生成" : "") +
         (change.audit ? (VERDICT_SUMMARY[verdictOf(change) ?? "unverified"] ?? VERDICT_SUMMARY.unverified) : ""));
       if (item.hell) lines.push("地狱武技：" + skillText(item.hell_skill ?? 0));
+      if (!item.hell && ((item as EquipmentFieldsWithEnhanced).enhanced_skill ?? 0) > 0)
+        lines.push("强化武技：" + skillText((item as EquipmentFieldsWithEnhanced).enhanced_skill ?? 0));
       item.effects.forEach((effect, index) => {
         if (effect.effect_id !== EMPTY_EFFECT)
           lines.push("　#" + (index + 1) + " " + effectText(effect.effect_id) + " " + effect.value);
@@ -1634,6 +1666,10 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
         lines.push(prefix + " 地狱武器：" + (change.before.hell ? "是" : "否") + " → " + (change.after.hell ? "是" : "否"));
       if ((change.before.hell_skill ?? 0) !== (change.after.hell_skill ?? 0))
         lines.push(prefix + " 地狱武技：" + skillText(change.before.hell_skill ?? 0) + " → " + skillText(change.after.hell_skill ?? 0));
+      const beforeEnhanced = (change.before as EquipmentFieldsWithEnhanced).enhanced_skill ?? 0;
+      const afterEnhanced = (change.after as EquipmentFieldsWithEnhanced).enhanced_skill ?? 0;
+      if (beforeEnhanced !== afterEnhanced)
+        lines.push(prefix + " 强化武技：" + skillText(beforeEnhanced) + " → " + skillText(afterEnhanced));
       // The game's marks: a plan that only changes them must still show what it does.
       if ((change.before.locked ?? false) !== (change.after.locked ?? false))
         lines.push(prefix + " 保护：" + (change.before.locked ? "是" : "否") + " → " + (change.after.locked ? "是" : "否"));
@@ -1699,7 +1735,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   const chooseNewItem = (itemId: number) => {
     // Start at the highest level the character's equipment has reached.
     const level = Math.max(0, ...(character?.equipment ?? []).map(entry => entry.level)) || 170;
-    const item: CharacterEquipment = {
+    const item: EquipmentFieldsWithEnhanced = {
       slot_index: NEW_SLOT,
       item_id: itemId,
       appearance_id: itemId,
@@ -1713,6 +1749,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       rarity: 4,
       hell: false,
       hell_skill: 0,
+      enhanced_skill: 0,
       effects: [],
     };
     setNewItem(item);
@@ -1720,7 +1757,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   };
   /** Load a saved favorite into the add editor; its values are kept, so it starts in 魔改. */
   const chooseFavorite = (favorite: EquipmentFavorite) => {
-    const item: CharacterEquipment = {
+    const item: CharacterEquipment & EnhancedSkillFields = {
       slot_index: NEW_SLOT,
       item_id: favorite.item_id,
       appearance_id: favorite.item_id,
@@ -1734,6 +1771,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       rarity: favorite.rarity,
       hell: favorite.hell,
       hell_skill: favorite.hell_skill,
+      enhanced_skill: !favorite.hell && favorite.rarity >= 5 ? favorite.enhanced_skill ?? 0 : 0,
       effects: favorite.effects.map((effect, index) => ({ index, ...effect })) as CharacterEquipment["effects"],
     };
     setNewItem(item);
@@ -1782,6 +1820,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
           plus: favorite.plus,
           rarity: favorite.rarity,
           ...(favorite.hell ? { hell: true, hell_skill: favorite.hell_skill } : {}),
+          ...(!favorite.hell && favorite.rarity >= 5 && (favorite.enhanced_skill ?? 0) > 0 ? { enhanced_skill: favorite.enhanced_skill } : {}),
           effects: effects.map(effect => ({ index: effect.index, effect_id: effect.effect_id, value: effect.value, ...(effect.star != null ? { star: effect.star } : {}) })),
         };
         return { key: ++queueKey.current, request, modded: true };
@@ -2028,6 +2067,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
             {entry.request.hell ? "，地狱武器" : ""}
             {entry.request.seed != null ? "，第 " + entry.request.difficulty + " 难度生成" : ""}）
             {entry.request.hell ? <span> 地狱武技：{skillText(entry.request.hell_skill ?? 0)}</span> : null}
+            {!entry.request.hell && (entry.request.enhanced_skill ?? 0) > 0 ? <span> 强化武技：{skillText(entry.request.enhanced_skill ?? 0)}</span> : null}
             {entry.modded ? <span className="character-unnatural">魔改</span> : <span className="character-muted">合法</span>}
             <button type="button" className="character-queue-remove" aria-label="从清单移除"
               onClick={() => { setQueue(queue.filter(other => other.key !== entry.key)); setPlan(null); }} disabled={busy}>×</button>
@@ -2209,6 +2249,44 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
           </span>
         </div>
       )}
+      {(() => {
+        const enhancedList: readonly EnhancedSkillEntry[] = (rules as EnhancedRulesFields | null)?.enhanced_skills ?? [];
+        const targetRarity = parseAmount(draft.rarity, 255) ?? 0;
+        const eligible = canEditEnhancedSkill({ pc3: pc30001, hell: draft.hell, rarity: targetRarity, enhancedSkills: enhancedList });
+        if (!eligible && !(pc30001 && draft.enhanced_skill > 0)) return null;
+        const selectedEntry = enhancedList.find(entry => entry.skill === draft.enhanced_skill);
+        const unexpected = draft.enhanced_skill > 0 && !selectedEntry;
+        return (
+          <div className="character-hell-row">
+            <label className="character-toggle">
+              强化武技
+              <select value={draft.enhanced_skill} aria-label="强化武技" data-action="select-enhanced-skill"
+                onChange={event => setDraft({ ...draft, enhanced_skill: Number(event.target.value) })}>
+                <option value={0}>无</option>
+                {enhancedList.map(entry => (
+                  <option key={entry.skill} value={entry.skill}>
+                    {skillText(entry.skill)} ({enhancedBonusShortTag(entry.bonus_kind)})
+                  </option>
+                ))}
+                {unexpected ? (
+                  <option value={draft.enhanced_skill}>
+                    {skillText(draft.enhanced_skill)}（不会自然出现）
+                  </option>
+                ) : null}
+              </select>
+            </label>
+            <span className="character-muted">
+              {selectedEntry
+                ? enhancedBonusHintKey(selectedEntry.bonus_kind)
+                : unexpected
+                  ? "这个强化武技不适用于当前装备或稀有度"
+                  : !eligible
+                    ? "只有非地狱的稀有度 5 近战武器可携带强化武技。"
+                    : ""}
+            </span>
+          </div>
+        );
+      })()}
       {seedMode ? seedPanel : <>
       <table className="equipment-effects character-effects">
         <thead><tr><th>位置</th><th>词条</th><th>数值</th><th>合法范围</th></tr></thead>

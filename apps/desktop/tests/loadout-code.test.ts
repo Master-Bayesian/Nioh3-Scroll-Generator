@@ -40,3 +40,17 @@ test('encoding refuses values the format cannot carry', () => {
   assert.throws(() => encodeLoadout([]), /没有/);
   assert.throws(() => encodeLoadout([{ ...pieces[1], level: -1 }]), /无法写入/);
 });
+
+test('enhanced_skill uses N3E2 and preserves full N3E1 compatibility', () => {
+  const v1 = encodeLoadout(pieces);
+  assert.ok(v1.startsWith('N3E1-'));
+  const withEnhanced: LoadoutPiece[] = [
+    { item_id: 0x8d5b, level: 200, level_before_forge: 200, plus: 0, rarity: 5, hell: false, hell_skill: 0, enhanced_skill: 0x91b3, effects: [] },
+    { item_id: 0x8d5b, level: 200, level_before_forge: 200, plus: 0, rarity: 5, hell: true, hell_skill: 0x3435, effects: [] },
+  ];
+  const v2 = encodeLoadout(withEnhanced);
+  assert.ok(v2.startsWith('N3E2-'));
+  assert.deepEqual(decodeLoadout(v2), withEnhanced);
+  // Original v1 code still decodes identically without enhanced_skill.
+  assert.deepEqual(decodeLoadout(v1), pieces);
+});

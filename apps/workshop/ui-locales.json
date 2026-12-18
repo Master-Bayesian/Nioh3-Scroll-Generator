@@ -6991,6 +6991,38 @@
     "我知道了": [
       "Got it",
       "了解しました"
+    ],
+    "强化武技": [
+      "Enhanced Martial Art",
+      "強化武技"
+    ],
+    "强化武技：": [
+      "Enhanced Martial Art: ",
+      "強化武技："
+    ],
+    "强化武技不适用于这件装备。": [
+      "This Enhanced Martial Art does not apply to this equipment.",
+      "この強化武技はこの装備には適用できません。"
+    ],
+    "这个强化武技不适用于当前装备或稀有度": [
+      "This Enhanced Martial Art does not apply to this equipment or rarity.",
+      "この強化武技は現在の装備またはレア度には適用できません。"
+    ],
+    "只有非地狱的稀有度 5 近战武器可携带强化武技。": [
+      "Only non-Hell rarity 5 melee weapons can carry an Enhanced Martial Art.",
+      "地獄武器ではないレア度5の近接武器のみ強化武技を付与できます。"
+    ],
+    "该武技伤害 +50%（标准强化武技加成）": [
+      "+50% damage for this martial art (standard Enhanced Martial Art bonus).",
+      "この武技ダメージ +50%（通常の強化武技ボーナス）。"
+    ],
+    "副通道 +20%，无额外 +50% HP 伤害": [
+      "+20% secondary channel only (no extra +50% HP damage).",
+      "副効果のみ +20%（追加のHPダメージ +50% なし）。"
+    ],
+    "可自然掉落，但会被地狱武技判定覆盖（额外战斗加成 +0%）": [
+      "Can roll naturally, but overridden by Crucible Art check (+0% extra combat bonus).",
+      "自然に抽選されますが、地獄武技判定に上書きされます（追加戦闘ボーナス +0%）。"
     ]
   },
   "game": {

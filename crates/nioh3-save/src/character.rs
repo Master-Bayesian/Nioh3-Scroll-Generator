@@ -271,6 +271,7 @@ pub struct NewEquipment {
     pub rarity: u8,
     pub hell: bool,
     pub hell_skill: u16,
+    pub enhanced_skill: Option<u16>,
     pub effects: [Option<NewEquipmentEffect>; EQUIPMENT_EFFECT_COUNT],
 }
 
@@ -321,7 +322,15 @@ pub fn build_equipment_record(
     record[0x0E] = 0;
     record[0x0F] = 0x40;
     put16(&mut record, 0x10, if new.hell { new.hell_skill } else { 0 });
-    put16(&mut record, 0x12, 0);
+    put16(
+        &mut record,
+        0x12,
+        if new.hell {
+            0
+        } else {
+            new.enhanced_skill.unwrap_or(0)
+        },
+    );
     put32(&mut record, 0x14, 0);
     put32(
         &mut record,
@@ -1314,6 +1323,8 @@ pub struct EquipmentFields {
     pub hell: bool,
     /// The hell martial skill (`+0x10`).
     pub hell_skill: u16,
+    /// The enhanced martial art (`+0x12`) on an ordinary R5 melee weapon.
+    pub enhanced_skill: u16,
     /// Whether either equipment set wears the item.
     pub worn: bool,
     /// The game's protection (lock) mark.
@@ -1357,6 +1368,7 @@ pub fn equipment_fields(record: &[u8]) -> Result<EquipmentFields, SaveReadError>
         rarity: record[0x30],
         hell: record[0x1A] & 0x10 != 0,
         hell_skill: u16_at(record, 0x10),
+        enhanced_skill: u16_at(record, 0x12),
         worn: equipment_is_worn(record),
         locked: u32_at(record, crate::layout::RECORD_FLAG_WORD_OFFSET)
             & crate::layout::RECORD_LOCK_FLAG
@@ -1428,6 +1440,9 @@ pub struct EquipmentPatch {
     /// Record `+0x10` (u16): the hell martial skill; 0 on a normal weapon.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hell_skill: Option<u16>,
+    /// Record `+0x12` (u16): the enhanced martial art (強化武技); 0 when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enhanced_skill: Option<u16>,
     /// The game's protection (lock) mark.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub locked: Option<bool>,
@@ -1462,6 +1477,9 @@ pub fn patch_equipment(record: &[u8], patch: &EquipmentPatch) -> Result<Vec<u8>,
     }
     if let Some(skill) = patch.hell_skill {
         patched[0x10..0x12].copy_from_slice(&skill.to_le_bytes());
+    }
+    if let Some(skill) = patch.enhanced_skill {
+        patched[0x12..0x14].copy_from_slice(&skill.to_le_bytes());
     }
     crate::layout::set_record_marks(&mut patched, patch.locked, patch.favorite).ok_or(
         SaveReadError::RecordLength {
@@ -2094,6 +2112,52 @@ mod tests {
     }
 
     #[test]
+    fn a_patch_and_builder_round_trip_enhanced_skill_bytes() {
+        let record = forged_record();
+        assert_eq!(equipment_fields(&record).unwrap().enhanced_skill, 0);
+
+        let with_enhanced = patch_equipment(
+            &record,
+            &EquipmentPatch {
+                enhanced_skill: Some(0x91B3),
+                ..EquipmentPatch::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            equipment_fields(&with_enhanced).unwrap().enhanced_skill,
+            0x91B3
+        );
+        let changed: Vec<usize> = (0..record.len())
+            .filter(|i| record[*i] != with_enhanced[*i])
+            .collect();
+        assert_eq!(changed, vec![0x12, 0x13]);
+
+        // Omitting enhanced_skill preserves the existing +0x12 bytes untouched.
+        let preserved = patch_equipment(
+            &with_enhanced,
+            &EquipmentPatch {
+                level: Some(200),
+                ..EquipmentPatch::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(equipment_fields(&preserved).unwrap().enhanced_skill, 0x91B3);
+        assert_eq!(equipment_fields(&preserved).unwrap().level, 200);
+
+        // Explicit Some(0) clears +0x12 back to zero.
+        let cleared = patch_equipment(
+            &with_enhanced,
+            &EquipmentPatch {
+                enhanced_skill: Some(0),
+                ..EquipmentPatch::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(cleared, record);
+    }
+
+    #[test]
     fn an_effect_patch_can_set_the_roll_and_star_marker() {
         let record = forged_record();
         let with = |star: bool| EquipmentPatch {
@@ -2458,6 +2522,7 @@ mod free_slot_tests {
             rarity: 3,
             hell: false,
             hell_skill: 0,
+            enhanced_skill: None,
             effects: [
                 Some(random(0x3C09, 0x68F1, 42, 79, 0x03)),
                 Some(random(0xA7D0, 0x1589, 80, 65, 0x1F)),
@@ -2468,6 +2533,30 @@ mod free_slot_tests {
                 None,
             ],
         }
+    }
+
+    #[test]
+    fn a_new_record_writes_enhanced_skill_only_when_non_hell() {
+        let free = unhex(PURCHASE_FREE);
+        let mut item = purchased_item();
+        item.rarity = 5;
+        item.enhanced_skill = Some(0x0606);
+        let built = build_equipment_record(&free, &item, 0xC86F, 0x26B007).unwrap();
+        assert_eq!(equipment_fields(&built).unwrap().enhanced_skill, 0x0606);
+        assert_eq!(equipment_fields(&built).unwrap().hell_skill, 0);
+
+        // Clearing to None writes 0.
+        item.enhanced_skill = None;
+        let built_zero = build_equipment_record(&free, &item, 0xC86F, 0x26B007).unwrap();
+        assert_eq!(equipment_fields(&built_zero).unwrap().enhanced_skill, 0);
+
+        // Setting hell forces +0x12 to 0 even if enhanced_skill was populated directly.
+        item.hell = true;
+        item.hell_skill = 0x3435;
+        item.enhanced_skill = Some(0x0606);
+        let built_hell = build_equipment_record(&free, &item, 0xC86F, 0x26B007).unwrap();
+        assert_eq!(equipment_fields(&built_hell).unwrap().hell_skill, 0x3435);
+        assert_eq!(equipment_fields(&built_hell).unwrap().enhanced_skill, 0);
     }
 
     #[test]

@@ -162,6 +162,7 @@ pub struct Catalog {
     pub effects: BTreeMap<u16, Effect>,
     pub rules: Vec<Rule>,
     pub enemies: Vec<Enemy>,
+    pub skills: BTreeMap<u16, String>,
 }
 
 impl Catalog {
@@ -360,12 +361,34 @@ impl Catalog {
                 raw_percent,
             });
         }
+        let skill_bytes = params.bytes(1094)?;
+        check(
+            skill_bytes.len() >= 8 && skill_bytes.starts_with(&[0, 0x22, 4, 0x20]),
+            "skill table header",
+        )?;
+        let skill_count = read32(&skill_bytes, 4)? as usize;
+        check(
+            skill_bytes.len() == 8 + skill_count * 148,
+            "skill table length",
+        )?;
+        let mut skills = BTreeMap::new();
+        for r in skill_bytes[8..].as_chunks::<148>().0.iter() {
+            let id = word(r, 0);
+            let msg_id = long(r, 12);
+            if msg_id == 0 {
+                continue;
+            }
+            if let Some(name) = texts.get(&msg_id).filter(|s| !s.is_empty()) {
+                skills.entry(id).or_insert_with(|| name.clone());
+            }
+        }
         Ok(Self {
             locale,
             items,
             effects,
             rules,
             enemies,
+            skills,
             scrolls: crate::ScrollMath::load(&params)?,
         })
     }

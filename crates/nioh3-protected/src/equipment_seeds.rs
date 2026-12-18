@@ -673,8 +673,34 @@ pub(crate) fn generated_record_with_skills_for(
             ));
         }
     }
+    let enhanced_skill = requested
+        .get("enhanced_skill")
+        .map(|value| {
+            value
+                .as_u64()
+                .and_then(|n| u16::try_from(n).ok())
+                .ok_or_else(HostError::invalid_request)
+        })
+        .transpose()?;
     if !hell {
+        if let Some(skill) = enhanced_skill {
+            if let Some(e) = pc {
+                e.check_enhanced_skill(item_id, rarity, false, skill, 0)?;
+            } else if skill != 0 {
+                return Err(HostError::coded(
+                    "INVALID_ENHANCED_SKILL",
+                    "Enhanced martial arts require PC 3.x",
+                ));
+            }
+            record[0x12..0x14].copy_from_slice(&skill.to_le_bytes());
+        }
         return Ok(record);
+    }
+    if enhanced_skill.unwrap_or(0) != 0 {
+        return Err(HostError::coded(
+            "INVALID_ENHANCED_SKILL",
+            "Hell weapons cannot carry an enhanced martial art",
+        ));
     }
     if let Some(e) = pc {
         let skill = param_u64(requested, "hell_skill", 65535)? as u16;

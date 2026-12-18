@@ -1186,7 +1186,8 @@ mod imp {
                     Some(e) => crate::item_kinds::installed_class(e, fields.item_id),
                     None => crate::item_kinds::type_class(&self.data_root, fields.item_id),
                 };
-                let mut row = crate::save_app::equipment_json(slot_index, &fields, class);
+                let mut row =
+                    crate::save_app::equipment_json_for(slot_index, &fields, class, pc.is_some());
                 row["record_sha256"] = json!(format!("{:x}", Sha256::digest(record)));
                 row["audit"] = match pc {
                     Some(e) => e.audit(record, false),
@@ -1446,8 +1447,10 @@ mod imp {
                     .map_err(HostError::from_save)?;
                 let after = nioh3_save::character::equipment_fields(&replacement)
                     .map_err(HostError::from_save)?;
-                let mut reviewed = crate::save_app::equipment_json(slot_index, &after, None);
-                if nioh3_runtime::pc30001::is_pc3_version(&executable.version) {
+                let is_pc3 = nioh3_runtime::pc30001::is_pc3_version(&executable.version);
+                let mut reviewed =
+                    crate::save_app::equipment_json_for(slot_index, &after, None, is_pc3);
+                if is_pc3 {
                     let installed = crate::pc30001::installed()?;
                     reviewed["type_class"] =
                         json!(crate::item_kinds::installed_class(installed, after.item_id));
@@ -1455,7 +1458,7 @@ mod imp {
                 }
                 equipment_changes.push(json!({
                     "slot_index": slot_index,
-                    "before": crate::save_app::equipment_json(slot_index, &before, None),
+                    "before": crate::save_app::equipment_json_for(slot_index, &before, None, is_pc3),
                     "after": reviewed,
                 }));
                 edits.push(LiveEdit::Equipment {
@@ -1505,7 +1508,12 @@ mod imp {
                     .map_err(HostError::from_save)?;
                 removed.push(json!({
                     "slot_index": slot_index,
-                    "before": crate::save_app::equipment_json(slot_index, &before, None),
+                    "before": crate::save_app::equipment_json_for(
+                        slot_index,
+                        &before,
+                        None,
+                        nioh3_runtime::pc30001::is_pc3_version(&executable.version),
+                    ),
                 }));
                 edits.push(LiveEdit::Equipment {
                     slot_index,
@@ -2085,7 +2093,10 @@ mod imp {
                 .ok_or_else(|| HostError::rejected("Equipment addition unavailable"))
         }
 
-        pub(super) fn equipment_add_result(mut state: Value) -> Result<Value, HostError> {
+        pub(super) fn equipment_add_result(
+            mut state: Value,
+            include_enhanced_skill: bool,
+        ) -> Result<Value, HostError> {
             let raw = state
                 .get("preview_record_hex")
                 .and_then(Value::as_str)
@@ -2109,10 +2120,11 @@ mod imp {
                 // The builder output has no equipment-set membership. Only
                 // the committed slot's tail is an owned-record worn marker.
                 fields.worn = false;
-                crate::save_app::equipment_json(
+                crate::save_app::equipment_json_for(
                     state["slot_index"].as_u64().unwrap_or(0) as usize,
                     &fields,
                     None,
+                    include_enhanced_skill,
                 )
             } else {
                 Value::Null
@@ -2843,7 +2855,10 @@ mod imp {
                         .equipment_application(None, Some(&approved))?
                         .prepare(&id, &params)
                         .map_err(HostError::from_runtime)?;
-                    Self::equipment_add_result(result)
+                    Self::equipment_add_result(
+                        result,
+                        nioh3_runtime::pc30001::is_pc3_version(&approved.version),
+                    )
                 }
                 "equipment_add_execute" => {
                     let approved = self.admit_runtime_feature("live_equipment_add")?;
@@ -2858,12 +2873,16 @@ mod imp {
                         .equipment_application(Some(&id), Some(&approved))?
                         .execute(&id, &digest)
                         .map_err(HostError::from_runtime)?;
-                    Self::equipment_add_result(result)
+                    Self::equipment_add_result(
+                        result,
+                        nioh3_runtime::pc30001::is_pc3_version(&approved.version),
+                    )
                 }
                 "equipment_add_status" | "equipment_add_recover" | "equipment_add_cancel" => {
                     let id = param_str(&params, "operation_id")?;
+                    let is_pc3 = crate::pc30001::installed().is_ok();
                     if let Some(state)=nioh3_runtime::mutation::equipment_add::EquipmentAddition::unregistered_status(&self.state_root,&id).map_err(HostError::from_runtime)? {
-                        return Self::equipment_add_result(state);
+                        return Self::equipment_add_result(state, is_pc3);
                     }
                     let application = self.equipment_application(Some(&id), None)?;
                     let result = match operation {
@@ -2872,7 +2891,7 @@ mod imp {
                         _ => application.status(&id),
                     }
                     .map_err(HostError::from_runtime)?;
-                    Self::equipment_add_result(result)
+                    Self::equipment_add_result(result, is_pc3)
                 }
                 "live_add_prepare" => {
                     let approved = self.admit_runtime_feature("live_scroll_add")?;
@@ -3257,9 +3276,12 @@ mod live_add_selection_tests {
         assert!(equipment_fields(&builder_output).unwrap().worn);
         let preview_hex: String = builder_output.iter().map(|b| format!("{b:02x}")).collect();
         for state in ["prepared", "verified"] {
-            let response = RuntimeApplication::equipment_add_result(json!({
-                "state": state, "preview_record_hex": preview_hex, "slot_index": 452,
-            }))
+            let response = RuntimeApplication::equipment_add_result(
+                json!({
+                    "state": state, "preview_record_hex": preview_hex, "slot_index": 452,
+                }),
+                false,
+            )
             .unwrap();
             assert_eq!(response["equipment_add"]["preview"]["worn"], false);
         }
@@ -3270,7 +3292,7 @@ mod live_add_selection_tests {
         }
         let fields = equipment_fields(&committed_slot).unwrap();
         assert_eq!(
-            crate::save_app::equipment_json(452, &fields, None)["worn"],
+            crate::save_app::equipment_json_for(452, &fields, None, false)["worn"],
             false
         );
     }

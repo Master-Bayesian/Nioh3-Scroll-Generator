@@ -14,11 +14,13 @@ interface Rule {id:number; name:string; qualifier:string; raw_percent:number; ra
 interface Enemy {id:number; name:string}
 export const installedEnemies = new Map<number,string>()
 export const installedRules = new Map<number,{name:string; category:string; label:string}>()
+export const installedSkillNames = new Map<number,string>()
 export const possessedKeys = new Set<number>()
 export interface GameData {
   enemies:Enemy[]
   rules:Rule[]
   possessed_keys?:number[]
+  skills?:Record<string,string>
   locale:GameLanguage
   items:Record<string,Entry>
   effects:Record<string,Effect>
@@ -93,6 +95,13 @@ export function installPC30001(zh:GameData,en:GameData,ja:GameData){
     return name
   }
   for(const key of zh.possessed_keys ?? [])possessedKeys.add(key)
+  installedSkillNames.clear()
+  for(const [id,rawZh] of Object.entries(zh.skills ?? {})){
+    const numericId=Number(id)
+    if(!Number.isInteger(numericId)||numericId<=0)continue
+    const name=named(clean(rawZh),clean(en.skills?.[id]??''),clean(ja.skills?.[id]??''),numericId)
+    if(name)installedSkillNames.set(numericId,name)
+  }
   for(const [index,row] of zh.enemies.entries()){
     const a=en.enemies[index], b=ja.enemies[index]
     if(a?.id!==row.id || b?.id!==row.id)throw Error('PC30001_ENEMY_MISMATCH')

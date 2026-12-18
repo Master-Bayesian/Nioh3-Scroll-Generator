@@ -6,6 +6,7 @@ use crate::{
     resources::{Resources, Table},
     Result,
 };
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const STORED_LEVEL_CAP: u16 = 200;
@@ -158,6 +159,67 @@ pub struct HellSkill {
     pub skill: u16,
     pub kind: u16,
     pub minimum: u16,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EnhancedSkillBonusKind {
+    Damage50,
+    Secondary20,
+    HellOverrideNoExtra,
+}
+impl EnhancedSkillBonusKind {
+    /// Classify `ord 351 +0x1C` flags per R2 (`0x2504408`) and R4 (`0x068E059`/`0x068E099`).
+    pub fn from_flags(flags: u32) -> Option<Self> {
+        if flags & 0x30_0000 == 0 {
+            None
+        } else if flags & 0x8000 != 0 {
+            Some(Self::HellOverrideNoExtra)
+        } else if flags & 0x10_0000 != 0 {
+            Some(Self::Damage50)
+        } else {
+            Some(Self::Secondary20)
+        }
+    }
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Damage50 => "damage_50",
+            Self::Secondary20 => "secondary_20",
+            Self::HellOverrideNoExtra => "hell_override_no_extra",
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EnhancedSkill {
+    pub skill: u16,
+    pub family: u8,
+    pub flags: u32,
+    pub bonus_kind: EnhancedSkillBonusKind,
+}
+/// Map a melee item row (`item +0x182 == 1`) to its `0..=15` weapon family index
+/// matching PC 3.00.01 `0x2504408` (`0x31ACF8` + `0x1B57C10`).
+pub fn melee_family_index(item: &[u8; 416]) -> Option<u8> {
+    if item[386] != 1 {
+        return None;
+    }
+    match long(item, 0x58) {
+        0x1909 => Some(0),
+        0x5FFF => Some(1),
+        0x6E73 => Some(2),
+        0x5455 => Some(3),
+        0x5095 => Some(4),
+        0x1C17 => Some(5),
+        0x2D3F => Some(6),
+        0x72B1 => Some(7),
+        0x5E1B => Some(8),
+        0x027C => Some(9),
+        0x0D2F => Some(10),
+        0x17D6 => Some(11),
+        0x04E6 => Some(12),
+        0x2552 => Some(13),
+        0x1302 => Some(14),
+        0x33C9 => Some(15),
+        _ => None,
+    }
 }
 pub fn hell_eligible(item: &[u8; 416], flags: u32, passed_probability: bool) -> bool {
     passed_probability && matches!(item[386], 1 | 2) && flags & 0x400000 == 0 && item[176] & 2 != 0
@@ -336,6 +398,57 @@ impl Resources {
             kind: word(r, 26),
             minimum: word(r, 28),
         })
+    }
+    /// Static `map_0x38` derived/child-art exclusion keys built by `0x1D8017C`
+    /// from `stone_table_130` (`ord 351`) columns `+0x70`, `+0x74`, `+0x78`.
+    pub fn enhanced_martial_art_exclusions(&self) -> BTreeSet<u16> {
+        let mut excluded = BTreeSet::new();
+        for row in self.stone_table_130.rows() {
+            for offset in [0x70, 0x74, 0x78] {
+                let child = word(row, offset);
+                if child != 0 {
+                    excluded.insert(child);
+                }
+            }
+        }
+        excluded
+    }
+    /// Exact legal `record +0x12` Enhanced Martial Arts pool across melee families `0..=15`,
+    /// mirroring PC 3.00.01 `0x2504408` (which does not filter out `ord 351 +0x1C` bit `0x8000`).
+    pub fn enhanced_martial_skills(&self) -> Vec<EnhancedSkill> {
+        let exclusions = self.enhanced_martial_art_exclusions();
+        let mut out = Vec::new();
+        for row in self.stone_table_130.rows() {
+            let family = row[0xAC] as i8;
+            if !(0..16).contains(&family) {
+                continue;
+            }
+            let flags = long(row, 0x1C);
+            let Some(bonus_kind) = EnhancedSkillBonusKind::from_flags(flags) else {
+                continue;
+            };
+            let skill = word(row, 0x18);
+            if exclusions.contains(&skill) {
+                continue;
+            }
+            out.push(EnhancedSkill {
+                skill,
+                family: family as u8,
+                flags,
+                bonus_kind,
+            });
+        }
+        out
+    }
+    /// Legal Enhanced Martial Arts for a single item row; empty for non-melee items.
+    pub fn enhanced_skills_for_item(&self, item: &[u8; 416]) -> Vec<EnhancedSkill> {
+        let Some(family) = melee_family_index(item) else {
+            return Vec::new();
+        };
+        self.enhanced_martial_skills()
+            .into_iter()
+            .filter(|entry| entry.family == family)
+            .collect()
     }
     pub fn hell_grade(
         &self,
@@ -642,5 +755,150 @@ mod tests {
         assert_eq!(long(&slot, 8) as i32, -18);
         assert_eq!(long(&slot, 4), u32::MAX);
         assert_eq!(word(&slot, 0), 123);
+    }
+    #[test]
+    fn enhanced_bonus_classification() {
+        assert_eq!(EnhancedSkillBonusKind::from_flags(0x0000_0404), None);
+        assert_eq!(
+            EnhancedSkillBonusKind::from_flags(0x0010_0404),
+            Some(EnhancedSkillBonusKind::Damage50)
+        );
+        assert_eq!(
+            EnhancedSkillBonusKind::from_flags(0x0020_0404),
+            Some(EnhancedSkillBonusKind::Secondary20)
+        );
+        assert_eq!(
+            EnhancedSkillBonusKind::from_flags(0x0010_8404),
+            Some(EnhancedSkillBonusKind::HellOverrideNoExtra)
+        );
+        assert_eq!(
+            EnhancedSkillBonusKind::from_flags(0x0020_8000),
+            Some(EnhancedSkillBonusKind::HellOverrideNoExtra)
+        );
+    }
+    #[test]
+    fn installed_enhanced_martial_arts_match_r2_q1() -> Result<()> {
+        let Some(ref exe) = crate::pc30001_test_input::game() else {
+            return Ok(());
+        };
+        let r = Resources::load(exe)?;
+        let exclusions = r.enhanced_martial_art_exclusions();
+        assert_eq!(exclusions.len(), 60);
+
+        let mut pre_melee = 0usize;
+        let mut excluded_melee = 0usize;
+        for row in r.stone_table_130.rows() {
+            let family = row[0xAC] as i8;
+            if (0..16).contains(&family) && long(row, 0x1C) & 0x30_0000 != 0 {
+                pre_melee += 1;
+                if exclusions.contains(&word(row, 0x18)) {
+                    excluded_melee += 1;
+                }
+            }
+        }
+        assert_eq!(pre_melee, 406);
+        assert_eq!(excluded_melee, 53);
+
+        let legal = r.enhanced_martial_skills();
+        assert_eq!(legal.len(), 353);
+        let mut damage_50 = 0usize;
+        let mut secondary_20 = 0usize;
+        let mut hell_override = Vec::new();
+        let mut by_family = [0usize; 16];
+        for entry in &legal {
+            by_family[usize::from(entry.family)] += 1;
+            match entry.bonus_kind {
+                EnhancedSkillBonusKind::Damage50 => damage_50 += 1,
+                EnhancedSkillBonusKind::Secondary20 => secondary_20 += 1,
+                EnhancedSkillBonusKind::HellOverrideNoExtra => hell_override.push(entry.skill),
+            }
+        }
+        assert_eq!(damage_50, 267);
+        assert_eq!(secondary_20, 84);
+        hell_override.sort_unstable();
+        assert_eq!(hell_override, vec![0x0606, 0x6EB6]);
+        assert_eq!(
+            by_family,
+            [26, 16, 22, 15, 25, 22, 23, 29, 21, 33, 31, 20, 20, 17, 19, 14]
+        );
+
+        let q1_path = std::path::Path::new(
+            "D:/Nioh3_v080_deliverables/deliverables/pc3-bot-knowledge/r2-ethereal-weapons-gear/q1_enhanced_martial_arts_exact.json",
+        );
+        if q1_path.exists() {
+            let text = std::fs::read_to_string(q1_path).map_err(|e| e.to_string())?;
+            let q1: serde_json::Value =
+                serde_json::from_str(&text).map_err(|e| e.to_string())?;
+            let parse_hex = |s: &str| -> Result<u16> {
+                u16::from_str_radix(s.trim_start_matches("0x"), 16).map_err(|e| e.to_string())
+            };
+            let parse_hex32 = |s: &str| -> Result<u32> {
+                u32::from_str_radix(s.trim_start_matches("0x"), 16).map_err(|e| e.to_string())
+            };
+            for fam in q1["families"].as_array().ok_or("missing families")? {
+                let idx = fam["idx"].as_u64().ok_or("missing idx")? as u8;
+                let expected: Vec<(u16, u32)> = fam["legal_skills"]
+                    .as_array()
+                    .ok_or("missing legal_skills")?
+                    .iter()
+                    .map(|s| {
+                        Ok((
+                            parse_hex(s["skill_id"].as_str().ok_or("missing skill_id")?)?,
+                            parse_hex32(s["flag_0x1C"].as_str().ok_or("missing flag_0x1C")?)?,
+                        ))
+                    })
+                    .collect::<Result<_>>()?;
+                let actual: Vec<(u16, u32)> = legal
+                    .iter()
+                    .filter(|s| s.family == idx)
+                    .map(|s| (s.skill, s.flags))
+                    .collect();
+                assert_eq!(actual, expected, "family {idx} mismatch");
+            }
+        }
+
+        // Verify item-level lookup for every family and empty result for non-melee items.
+        for family in 0u8..16 {
+            let item = r
+                .item
+                .rows()
+                .iter()
+                .find(|row| melee_family_index(row) == Some(family))
+                .ok_or("missing melee item for family")?;
+            assert_eq!(r.enhanced_skills_for_item(item).len(), by_family[usize::from(family)]);
+        }
+        let non_melee = r
+            .item
+            .rows()
+            .iter()
+            .find(|row| row[386] != 1)
+            .ok_or("missing non-melee item")?;
+        assert!(r.enhanced_skills_for_item(non_melee).is_empty());
+        // Check armor, ranged, accessory, soul core explicitly.
+        for mode in [2u8, 3, 9] {
+            if let Some(item) = r.item.rows().iter().find(|row| row[386] == mode) {
+                assert!(r.enhanced_skills_for_item(item).is_empty(), "mode {mode}");
+            }
+        }
+
+        // Verify localized skill name coverage in all 3 locales.
+        for locale in [
+            crate::Locale::Chinese,
+            crate::Locale::English,
+            crate::Locale::Japanese,
+        ] {
+            let catalog = crate::Catalog::load(exe, locale)?;
+            let missing: Vec<String> = legal
+                .iter()
+                .filter(|s| !catalog.skills.get(&s.skill).is_some_and(|n| !n.is_empty()))
+                .map(|s| format!("{:#06X}", s.skill))
+                .collect();
+            assert_eq!(
+                missing,
+                vec!["0xCCF6", "0x5E25"],
+                "unexpected missing localized names for {locale:?}: {missing:?}"
+            );
+        }
+        Ok(())
     }
 }

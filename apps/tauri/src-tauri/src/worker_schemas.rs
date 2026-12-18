@@ -113,6 +113,30 @@ fn extend(value: &mut Value) {
                         p.insert(k.into(), json!({"enum":[1,2,4]}));
                     }
                 }
+                if p.contains_key("hell_skill") {
+                    p.insert(
+                        "enhanced_skill".into(),
+                        json!({"type":"integer","minimum":0,"maximum":65535}),
+                    );
+                }
+                if p.contains_key("hell_skills") && p.contains_key("random_pool") {
+                    p.insert(
+                        "enhanced_skills".into(),
+                        json!({
+                            "type":"array",
+                            "maxItems":4096,
+                            "items":{
+                                "type":"object",
+                                "additionalProperties":false,
+                                "required":["skill","bonus_kind"],
+                                "properties":{
+                                    "skill":{"type":"integer","minimum":0,"maximum":65535},
+                                    "bonus_kind":{"enum":["damage_50","secondary_20","hell_override_no_extra"]}
+                                }
+                            }
+                        }),
+                    );
+                }
                 if p.contains_key("record_hex")
                     && p.contains_key("context_digest")
                     && !p.contains_key("record_stage")
@@ -222,6 +246,37 @@ fn installed_inventory_snapshot_versions() -> Result<(), String> {
     }
     inventory["result"]["game_version"] = json!("3.0.3.0");
     assert!(!installed.response.is_valid(&inventory));
+    assert_eq!(
+        installed.digest,
+        "e72032aba64cbeb56f679a3d4d03372965f99c6dda565bc3fae45b5a1dbacef7"
+    );
+    let save_edit = json!({
+        "protocol": 1,
+        "id": "enh",
+        "method": "save.prepare_character_edit",
+        "params": {
+            "save_id": "b".repeat(32),
+            "source_sha256": "a".repeat(64),
+            "equipment": [{"slot_index": 0, "patch": {"enhanced_skill": 0x91B3}}]
+        }
+    });
+    assert!(!legacy.request.is_valid(&save_edit));
+    assert!(installed.request.is_valid(&save_edit));
+    let rules_resp = json!({
+        "protocol": 1,
+        "id": "r",
+        "ok": true,
+        "result": {
+            "item_id": 1,
+            "known": true,
+            "enhanced_skills": [
+                {"skill": 0x91B3, "bonus_kind": "damage_50"},
+                {"skill": 0x0606, "bonus_kind": "hell_override_no_extra"}
+            ]
+        }
+    });
+    assert!(!legacy.response.is_valid(&rules_resp));
+    assert!(installed.response.is_valid(&rules_resp));
     Ok(())
 }
 
@@ -232,6 +287,10 @@ fn installed_star_search_schema_preserves_raw_digest() -> Result<(), String> {
     let legacy = compile_schemas("offline_search", requests, responses, false)?;
     let installed = compile_schemas("offline_search", requests, responses, true)?;
     assert_eq!(installed.digest, legacy.digest);
+    assert_eq!(
+        installed.digest,
+        "ae7004f6211869ca41e663c497b07344ff95d3b916d2687ae7d8e0f8ee046adb"
+    );
     let query = json!({
         "playthrough": 3, "rarity": 4, "level": 180,
         "primary_effect_ids": [], "required_secondary_ids": [], "required_secondary_id_groups": [],

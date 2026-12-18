@@ -514,7 +514,7 @@ impl SaveApplication {
                 }
                 None => crate::item_kinds::type_class(&self.data_root, fields.item_id),
             };
-            let mut row = equipment_json(slot_index, &fields, class);
+            let mut row = equipment_json_for(slot_index, &fields, class, self.source.installed().is_some());
             if let Some((progress, unlocks)) = &legacy {
                 row["audit"] = crate::equipment_rules::audit_with_drop_history(
                     &self.data_root,
@@ -629,7 +629,7 @@ impl SaveApplication {
             }
             let before = equipment_fields(&original).map_err(HostError::from_save)?;
             let after = equipment_fields(&replacement).map_err(HostError::from_save)?;
-            let mut reviewed = equipment_json(slot_index, &after, None);
+            let mut reviewed = equipment_json_for(slot_index, &after, None, self.source.installed().is_some());
             if self.source.installed().is_none() {
                 let (progress, history) = &*audit_context;
                 reviewed["audit"] = crate::equipment_rules::audit_with_drop_history(
@@ -644,7 +644,7 @@ impl SaveApplication {
             }
             equipment_changes.push(json!({
                 "slot_index": slot_index,
-                "before": equipment_json(slot_index, &before, None),
+                "before": equipment_json_for(slot_index, &before, None, self.source.installed().is_some()),
                 "after": reviewed,
             }));
             edits.push(CharacterEdit::Equipment {
@@ -733,7 +733,7 @@ impl SaveApplication {
             let before = equipment_fields(&original).map_err(HostError::from_save)?;
             removed.push(json!({
                 "slot_index": slot_index,
-                "before": equipment_json(slot_index, &before, None),
+                "before": equipment_json_for(slot_index, &before, None, self.source.installed().is_some()),
             }));
             edits.push(CharacterEdit::RemoveEquipment {
                 slot_index,
@@ -875,7 +875,7 @@ impl SaveApplication {
                 };
                 added.push(json!({
                     "slot_index": slot_index,
-                    "after": equipment_json(slot_index, &after, None),
+                    "after": equipment_json_for(slot_index, &after, None, pc.is_some()),
                     "audit": audit,
                     "seeded": seeded,
                 }));
@@ -2563,10 +2563,11 @@ fn save_items_json(
     Value::Array(items)
 }
 
-pub(crate) fn equipment_json(
+pub(crate) fn equipment_json_for(
     slot_index: usize,
     fields: &EquipmentFields,
     type_class: Option<u32>,
+    include_enhanced_skill: bool,
 ) -> Value {
     let effects: Vec<Value> = fields
         .effects
@@ -2588,7 +2589,7 @@ pub(crate) fn equipment_json(
             effect
         })
         .collect();
-    json!({
+    let mut value = json!({
         "slot_index": slot_index,
         "item_id": fields.item_id,
         "appearance_id": fields.appearance_id,
@@ -2607,7 +2608,11 @@ pub(crate) fn equipment_json(
         "favorite": fields.favorite,
         "type_class": type_class,
         "effects": effects,
-    })
+    });
+    if include_enhanced_skill {
+        value["enhanced_skill"] = json!(fields.enhanced_skill);
+    }
+    value
 }
 
 fn effects_json(record: &[u8; RECORD_BYTES]) -> Result<Vec<Value>, HostError> {

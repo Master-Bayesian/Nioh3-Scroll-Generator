@@ -19,13 +19,15 @@ export interface LoadoutPiece {
   rarity: number;
   hell?: boolean;
   hell_skill?: number;
+  enhanced_skill?: number;
   effects: { effect_id: number; value: number; star?: boolean }[];
 }
 
 /** A decoded piece always says whether it is a hell item. */
-export type DecodedPiece = LoadoutPiece & { hell: boolean; hell_skill: number };
+export type DecodedPiece = LoadoutPiece & { hell: boolean; hell_skill: number; enhanced_skill?: number };
 
 export const LOADOUT_PREFIX = "N3E1-";
+export const LOADOUT_PREFIX_V2 = "N3E2-";
 const MAX_PIECES = 64;
 const MAX_EFFECTS = 7;
 
@@ -85,6 +87,7 @@ function fromBase64Url(text: string): Uint8Array {
 export function encodeLoadout(pieces: LoadoutPiece[]): string {
   if (!pieces.length) throw new Error("没有可以生成配装码的装备。");
   if (pieces.length > MAX_PIECES) throw new Error("一个配装码最多包含 " + MAX_PIECES + " 件装备。");
+  const hasEnhanced = pieces.some(piece => !piece.hell && (piece.enhanced_skill ?? 0) > 0);
   const out: number[] = [];
   pushVarint(out, pieces.length);
   for (const piece of pieces) {
@@ -94,6 +97,7 @@ export function encodeLoadout(pieces: LoadoutPiece[]): string {
     pushVarint(out, piece.plus);
     pushVarint(out, piece.rarity);
     pushVarint(out, piece.hell ? (piece.hell_skill ?? 0) + 1 : 0);
+    if (hasEnhanced) pushVarint(out, !piece.hell ? piece.enhanced_skill ?? 0 : 0);
     const effects = piece.effects.slice(0, MAX_EFFECTS);
     pushVarint(out, effects.length);
     for (const effect of effects) {
@@ -103,18 +107,22 @@ export function encodeLoadout(pieces: LoadoutPiece[]): string {
   }
   const sum = checksum(out);
   out.push(sum & 0xff, sum >> 8);
-  return LOADOUT_PREFIX + toBase64Url(out);
+  return (hasEnhanced ? LOADOUT_PREFIX_V2 : LOADOUT_PREFIX) + toBase64Url(out);
 }
 
 /** Decode a code; whitespace and line breaks a chat app may add are ignored. */
 export function decodeLoadout(code: string): DecodedPiece[] {
   const text = code.replace(/\s+/g, "");
   if (!text) throw new Error("请先粘贴配装码。");
-  if (!text.toUpperCase().startsWith(LOADOUT_PREFIX)) {
+  const upper = text.toUpperCase();
+  const isV2 = upper.startsWith(LOADOUT_PREFIX_V2);
+  const isV1 = upper.startsWith(LOADOUT_PREFIX);
+  if (!isV1 && !isV2) {
     if (/^N3E\d+-/i.test(text)) throw new Error("这个配装码来自更新的版本，请先更新工具再导入。");
     throw new Error("这不是配装码。配装码以 " + LOADOUT_PREFIX + " 开头，请检查复制的内容。");
   }
-  const bytes = fromBase64Url(text.slice(LOADOUT_PREFIX.length));
+  const prefix = isV2 ? LOADOUT_PREFIX_V2 : LOADOUT_PREFIX;
+  const bytes = fromBase64Url(text.slice(prefix.length));
   if (bytes.length < 3) throw new Error(INVALID);
   const body = Array.from(bytes.subarray(0, bytes.length - 2));
   const sum = bytes[bytes.length - 2] | (bytes[bytes.length - 1] << 8);
@@ -130,6 +138,7 @@ export function decodeLoadout(code: string): DecodedPiece[] {
     const plus = reader.varint(0xffff);
     const rarity = reader.varint(0xff);
     const hell = reader.varint(0x10000);
+    const enhanced_skill = isV2 ? reader.varint(0xffff) : 0;
     const effectCount = reader.varint(MAX_EFFECTS);
     const effects: LoadoutPiece["effects"] = [];
     for (let slot = 0; slot < effectCount; slot += 1) {
@@ -137,7 +146,17 @@ export function decodeLoadout(code: string): DecodedPiece[] {
       const value = reader.varint();
       effects.push({ effect_id: (Math.floor(id / 2) + 2 ** 32 - 1) % 2 ** 32, value, ...(id % 2 ? { star: true } : {}) });
     }
-    pieces.push({ item_id, level, level_before_forge, plus, rarity, hell: hell > 0, hell_skill: hell > 0 ? hell - 1 : 0, effects });
+    pieces.push({
+      item_id,
+      level,
+      level_before_forge,
+      plus,
+      rarity,
+      hell: hell > 0,
+      hell_skill: hell > 0 ? hell - 1 : 0,
+      ...(enhanced_skill > 0 ? { enhanced_skill } : {}),
+      effects,
+    });
   }
   if (reader.offset !== bytes.length - 2) throw new Error(INVALID);
   return pieces;

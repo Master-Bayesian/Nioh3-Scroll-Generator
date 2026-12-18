@@ -177,6 +177,12 @@ impl Equipment {
             })
             .unwrap_or_default()
     }
+    pub fn enhanced_skills(&self, item: u16) -> Vec<eq::EnhancedSkill> {
+        self.r
+            .item(item)
+            .map(|row| self.r.enhanced_skills_for_item(row))
+            .unwrap_or_default()
+    }
     pub fn graces(
         &self,
         item: &[u8; 416],
@@ -384,6 +390,49 @@ impl Equipment {
         }
         Ok(())
     }
+    pub fn check_enhanced_skill(
+        &self,
+        item: u16,
+        rarity: u8,
+        hell: bool,
+        enhanced_skill: u16,
+        flags: u32,
+    ) -> Result<(), HostError> {
+        if enhanced_skill == 0 {
+            return Ok(());
+        }
+        let row = self.r.item(item).map_err(HostError::rejected)?;
+        if row[386] != 1 {
+            return Err(HostError::coded(
+                "INVALID_ENHANCED_SKILL",
+                "Enhanced martial arts are only valid on melee weapons",
+            ));
+        }
+        if rarity < 5 {
+            return Err(HostError::coded(
+                "INVALID_ENHANCED_SKILL",
+                "Enhanced martial arts require rarity 5",
+            ));
+        }
+        if hell || (flags & 0x10_0000) != 0 {
+            return Err(HostError::coded(
+                "INVALID_ENHANCED_SKILL",
+                "Hell weapons cannot carry an enhanced martial art",
+            ));
+        }
+        if !self
+            .r
+            .enhanced_skills_for_item(row)
+            .iter()
+            .any(|s| s.skill == enhanced_skill)
+        {
+            return Err(HostError::coded(
+                "INVALID_ENHANCED_SKILL",
+                "Selected enhanced martial art is not legal for this weapon family",
+            ));
+        }
+        Ok(())
+    }
     pub fn patch(
         &'static self,
         record: &[u8],
@@ -411,14 +460,29 @@ impl Equipment {
         if patch.hell == Some(false) && patch.hell_skill.is_none() {
             patch.hell_skill = Some(0);
         }
+        let target_hell = patch.hell.unwrap_or(fields.hell);
+        let target_flags = if target_hell {
+            long(record, 24) | 0x10_0000
+        } else {
+            long(record, 24) & !0x10_0000
+        };
         if patch.hell.is_some() || patch.hell_skill.is_some() || fields.hell {
             self.check_hell(
                 id,
                 level,
-                patch.hell.unwrap_or(fields.hell),
+                target_hell,
                 patch.hell_skill.unwrap_or(fields.hell_skill),
                 long(record, 24),
             )?;
+        }
+        let enhanced_eligible =
+            row[386] == 1 && grade.get() >= 5 && !target_hell && (target_flags & 0x10_0000) == 0;
+        if patch.enhanced_skill.is_none() && fields.enhanced_skill != 0 && !enhanced_eligible {
+            patch.enhanced_skill = Some(0);
+        }
+        let target_enhanced = patch.enhanced_skill.unwrap_or(fields.enhanced_skill);
+        if patch.enhanced_skill.is_some() || fields.enhanced_skill != 0 {
+            self.check_enhanced_skill(id, grade.get(), target_hell, target_enhanced, target_flags)?;
         }
         let familiar = eq::familiarity_cap(row, grade.get()) != 0
             && (patch.familiarity.unwrap_or(fields.familiarity) > 0 || record[24] & 1 != 0);
@@ -486,6 +550,19 @@ impl Equipment {
                 && (record[26] & 16 != 0 || word(record, 16) != 0)
             {
                 extra.push(json!({"code":"invalid_hell_skill"}))
+            }
+            if word(record, 0x12) != 0
+                && self
+                    .check_enhanced_skill(
+                        word(record, 0),
+                        g,
+                        record[26] & 16 != 0,
+                        word(record, 0x12),
+                        long(record, 24),
+                    )
+                    .is_err()
+            {
+                extra.push(json!({"code":"invalid_enhanced_skill"}))
             }
             if !(1..=200).contains(&level) {
                 extra.push(json!({"code":"invalid_level"}))
@@ -719,6 +796,129 @@ mod tests {
         for id in [0x09dd, 0xae01, 0xe121, 0x1d82, 0x4e98, 0x4eef] {
             assert_eq!(word(e.r.effect(id)?, 80) & 7, 4);
         }
+        Ok(())
+    }
+    #[test]
+    fn installed_enhanced_skill_validation_and_transitions() -> Result<(), String> {
+        let Some(ref exe) = crate::pc30001_test_input::game() else {
+            return Ok(());
+        };
+        let e = Box::leak(Box::new(Equipment::load(exe)?));
+        let find_item = |mode: u8, family: Option<u8>| -> Result<u16, String> {
+            e.r.item
+                .rows()
+                .iter()
+                .find(|r| {
+                    r[386] == mode
+                        && (family.is_none() || eq::melee_family_index(r) == family)
+                })
+                .map(|r| word(r, 338))
+                .ok_or_else(|| format!("item exists for mode={mode} family={family:?}"))
+        };
+        let katana = e
+            .r
+            .item
+            .rows()
+            .iter()
+            .find(|r| eq::melee_family_index(r) == Some(0) && eq::hell_eligible(r, 0, true))
+            .map(|r| word(r, 338))
+            .ok_or("hell-eligible katana exists")?;
+        let ninja_sword = find_item(1, Some(1))?;
+        let hatchets = find_item(1, Some(9))?;
+        let ranged = find_item(2, None)?;
+        let armor = find_item(3, None)?;
+        let core = find_item(9, None)?;
+
+        // Legal choices include 0x0606 on ninja sword and 0x6EB6 on hatchets.
+        assert!(e.check_enhanced_skill(katana, 5, false, 0x91B3, 0).is_ok());
+        assert!(e
+            .check_enhanced_skill(ninja_sword, 5, false, 0x0606, 0)
+            .is_ok());
+        assert!(e.check_enhanced_skill(hatchets, 5, false, 0x6EB6, 0).is_ok());
+        assert!(e.check_enhanced_skill(katana, 5, false, 0, 0).is_ok());
+        assert!(e.check_enhanced_skill(armor, 5, false, 0, 0).is_ok());
+
+        // Cross-family, wrong rarity, hell flag, and non-melee must all fail closed.
+        assert!(e.check_enhanced_skill(katana, 5, false, 0x0606, 0).is_err());
+        assert!(e.check_enhanced_skill(katana, 4, false, 0x91B3, 0).is_err());
+        assert!(e.check_enhanced_skill(katana, 5, true, 0x91B3, 0).is_err());
+        assert!(e
+            .check_enhanced_skill(katana, 5, false, 0x91B3, 0x10_0000)
+            .is_err());
+        for other in [ranged, armor, core] {
+            assert!(e.check_enhanced_skill(other, 5, false, 0x91B3, 0).is_err());
+        }
+        // Excluded child art (0xC95E 居合 贰) must fail closed.
+        assert!(e.check_enhanced_skill(katana, 5, false, 0xC95E, 0).is_err());
+
+        // Build a synthetic ordinary R5 katana record with enhanced_skill = 0x91B3.
+        let mut record = [0u8; 240];
+        record[..2].copy_from_slice(&katana.to_le_bytes());
+        record[6..8].copy_from_slice(&200u16.to_le_bytes());
+        record[0x12..0x14].copy_from_slice(&0x91B3u16.to_le_bytes());
+        record[48] = 5;
+        for slot in record[52..220].as_chunks_mut::<24>().0 {
+            slot[4..8].fill(0xff);
+        }
+
+        // Preserve-on-omit keeps enhanced_skill untouched.
+        let mut preserve = nioh3_save::character::EquipmentPatch {
+            level: Some(190),
+            ..Default::default()
+        };
+        assert!(e.patch(&record, &mut preserve).is_ok());
+        assert_eq!(preserve.enhanced_skill, None);
+
+        // Downgrading rarity < 5 with omitted enhanced_skill auto-clears to Some(0).
+        let mut downgrade = nioh3_save::character::EquipmentPatch {
+            rarity: Some(4),
+            ..Default::default()
+        };
+        assert!(e.patch(&record, &mut downgrade).is_ok());
+        assert_eq!(downgrade.enhanced_skill, Some(0));
+
+        // Downgrading rarity < 5 while explicitly keeping nonzero enhanced_skill rejects.
+        let mut downgrade_bad = nioh3_save::character::EquipmentPatch {
+            rarity: Some(4),
+            enhanced_skill: Some(0x91B3),
+            ..Default::default()
+        };
+        assert!(e.patch(&record, &mut downgrade_bad).is_err());
+
+        // Converting to Hell with omitted enhanced_skill auto-clears to Some(0).
+        let hell_skill = e.hell_skills(katana, 200)[0];
+        let mut to_hell = nioh3_save::character::EquipmentPatch {
+            hell: Some(true),
+            hell_skill: Some(hell_skill),
+            ..Default::default()
+        };
+        assert!(e.patch(&record, &mut to_hell).is_ok());
+        assert_eq!(to_hell.enhanced_skill, Some(0));
+
+        // Converting to Hell while explicitly requesting nonzero enhanced_skill rejects.
+        let mut to_hell_bad = nioh3_save::character::EquipmentPatch {
+            hell: Some(true),
+            hell_skill: Some(hell_skill),
+            enhanced_skill: Some(0x91B3),
+            ..Default::default()
+        };
+        assert!(e.patch(&record, &mut to_hell_bad).is_err());
+
+        // Audit reports invalid_enhanced_skill when +0x12 is illegal.
+        let mut bad_record = record;
+        bad_record[48] = 4;
+        let audit = e.audit(&bad_record, false);
+        assert!(audit["findings"]
+            .as_array()
+            .ok_or("missing findings array")?
+            .iter()
+            .any(|f| f["code"] == "invalid_enhanced_skill"));
+        let good_audit = e.audit(&record, false);
+        assert!(!good_audit["findings"]
+            .as_array()
+            .ok_or("missing findings array")?
+            .iter()
+            .any(|f| f["code"] == "invalid_enhanced_skill"));
         Ok(())
     }
 }

@@ -521,6 +521,15 @@ pub(crate) fn new_equipment_for(
         .and_then(Value::as_u64)
         .unwrap_or(0)
         .min(u64::from(u16::MAX)) as u16;
+    let enhanced_skill = params
+        .get("enhanced_skill")
+        .map(|value| {
+            value
+                .as_u64()
+                .and_then(|n| u16::try_from(n).ok())
+                .ok_or_else(HostError::invalid_request)
+        })
+        .transpose()?;
     let item = rules.item(item_id).copied().ok_or_else(|| {
         HostError::rejected("This item cannot be added: it is not in the equipment tables")
     })?;
@@ -531,6 +540,12 @@ pub(crate) fn new_equipment_for(
     }
     if let Some(e) = pc {
         e.check_hell(item_id, level, hell, hell_skill, 0)?;
+        e.check_enhanced_skill(item_id, rarity, hell, enhanced_skill.unwrap_or(0), 0)?;
+    } else if enhanced_skill.unwrap_or(0) != 0 {
+        return Err(HostError::coded(
+            "INVALID_ENHANCED_SKILL",
+            "Enhanced martial arts require PC 3.x",
+        ));
     }
     let roles = rules
         .slot_roles(&item, rarity, hell)
@@ -630,6 +645,7 @@ pub(crate) fn new_equipment_for(
         rarity,
         hell,
         hell_skill,
+        enhanced_skill,
         effects,
     })
 }
@@ -770,6 +786,11 @@ pub(crate) fn equipment_rules_json_for(
         response["hell_capable"] =
             json!(nioh3_pc30001::equipment_rules::hell_eligible(row, 0, true));
         response["hell_skills"] = json!(e.hell_skills(item_id, level));
+        response["enhanced_skills"] = json!(e
+            .enhanced_skills(item_id)
+            .into_iter()
+            .map(|s| json!({"skill": s.skill, "bonus_kind": s.bonus_kind.as_str()}))
+            .collect::<Vec<_>>());
         response["familiarity_cap"] =
             json!(nioh3_pc30001::equipment_rules::familiarity_cap(row, rarity));
         let mask = crate::pc30001::mask(params)?;

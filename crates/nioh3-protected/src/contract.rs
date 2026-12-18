@@ -72,6 +72,30 @@ fn extend(value: &mut Value) {
                         p.insert(k.into(), json!({"enum":[1,2,4]}));
                     }
                 }
+                if p.contains_key("hell_skill") {
+                    p.insert(
+                        "enhanced_skill".into(),
+                        json!({"type":"integer","minimum":0,"maximum":65535}),
+                    );
+                }
+                if p.contains_key("hell_skills") && p.contains_key("random_pool") {
+                    p.insert(
+                        "enhanced_skills".into(),
+                        json!({
+                            "type":"array",
+                            "maxItems":4096,
+                            "items":{
+                                "type":"object",
+                                "additionalProperties":false,
+                                "required":["skill","bonus_kind"],
+                                "properties":{
+                                    "skill":{"type":"integer","minimum":0,"maximum":65535},
+                                    "bonus_kind":{"enum":["damage_50","secondary_20","hell_override_no_extra"]}
+                                }
+                            }
+                        }),
+                    );
+                }
                 if p.contains_key("record_hex")
                     && p.contains_key("context_digest")
                     && !p.contains_key("record_stage")
@@ -265,5 +289,45 @@ fn installed_contract() -> Result<(), String> {
     }
     inventory["result"]["game_version"] = json!("3.0.3.0");
     assert!(!c.response_valid(&inventory));
+
+    // Verify protected contract digest stays pinned and enhanced_skill/enhanced_skills are PC3-only.
+    assert_eq!(
+        c.digest(),
+        "e72032aba64cbeb56f679a3d4d03372965f99c6dda565bc3fae45b5a1dbacef7"
+    );
+    let save_edit = json!({
+        "protocol": 1,
+        "id": "enh",
+        "method": "save.prepare_character_edit",
+        "params": {
+            "save_id": "b".repeat(32),
+            "source_sha256": "a".repeat(64),
+            "equipment": [{"slot_index": 0, "patch": {"enhanced_skill": 0x91B3}}]
+        }
+    });
+    assert!(!base_contract.request_valid(&save_edit));
+    assert!(c.request_valid(&save_edit));
+    let mut bad_edit = save_edit.clone();
+    bad_edit["params"]["equipment"][0]["patch"]["enhanced_skill"] = json!(65536);
+    assert!(!c.request_valid(&bad_edit));
+    let rules_resp = json!({
+        "protocol": 1,
+        "id": "r",
+        "ok": true,
+        "result": {
+            "item_id": 1,
+            "known": true,
+            "enhanced_skills": [
+                {"skill": 0x91B3, "bonus_kind": "damage_50"},
+                {"skill": 0xB953, "bonus_kind": "secondary_20"},
+                {"skill": 0x0606, "bonus_kind": "hell_override_no_extra"}
+            ]
+        }
+    });
+    assert!(!base_contract.response_valid(&rules_resp));
+    assert!(c.response_valid(&rules_resp));
+    let mut bad_rules = rules_resp.clone();
+    bad_rules["result"]["enhanced_skills"][0]["bonus_kind"] = json!("unknown");
+    assert!(!c.response_valid(&bad_rules));
     Ok(())
 }
