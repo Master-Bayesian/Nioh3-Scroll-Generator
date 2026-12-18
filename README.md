@@ -110,7 +110,7 @@
 按游戏版本整理的逆向与验收记录（见[文档目录](docs/README.md)）：
 
 - **当前 PC 3.x（DLC2）：**[PC v3.00.01（3.0.1.0）](docs/knowledge/versions/pc-v3.00.01/README.md) · [PC v3.00.02（3.0.2.0）](docs/knowledge/versions/pc-v3.00.02/README.md)
-  - 机制与数值手册：[绘卷掉落/画龙点睛/添画/合轴](docs/knowledge/versions/pc-v3.00.01/scroll-painting-and-rarity.md) · [神宝词条与强化/地狱武技](docs/knowledge/versions/pc-v3.00.01/ethereal-weapons-and-gear-rules.md) · [恩宠/难行石/饰品限定武技](docs/knowledge/versions/pc-v3.00.01/dlc2-endgame-tables-and-graces.md) · [战斗与伤害机制](docs/knowledge/versions/pc-v3.00.01/combat-damage-mechanics.md) · [PC 2.02→3.0.x 改动对比](docs/knowledge/versions/pc-v3.00.01/pc202-to-pc30001-combat-diff.md)
+  - 机制与数值手册：[绘卷与装备生成规则](docs/knowledge/versions/pc-v3.00.01/scroll-and-equipment-generation.md) · [绘卷掉落/画龙点睛/添画/合轴](docs/knowledge/versions/pc-v3.00.01/scroll-painting-and-rarity.md) · [神宝词条与强化/地狱武技](docs/knowledge/versions/pc-v3.00.01/ethereal-weapons-and-gear-rules.md) · [恩宠/难行石/饰品限定武技](docs/knowledge/versions/pc-v3.00.01/dlc2-endgame-tables-and-graces.md) · [战斗与伤害机制](docs/knowledge/versions/pc-v3.00.01/combat-damage-mechanics.md) · [PC 2.02→3.0.x 改动对比](docs/knowledge/versions/pc-v3.00.01/pc202-to-pc30001-combat-diff.md)
 - **历史 PC 2.x（DLC2 之前）：**[PC v2.00.02](docs/knowledge/versions/pc-v2.00.02/README.md) · [PC v2.01（2.0.1.0）](docs/knowledge/versions/pc-v2.01/README.md) · [PC v2.02（2.0.2.0）](docs/knowledge/versions/pc-v2.02/README.md)
 
 功能说明见[功能目录](docs/product/FEATURES.md)。
