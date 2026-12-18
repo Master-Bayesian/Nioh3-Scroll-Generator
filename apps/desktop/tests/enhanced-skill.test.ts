@@ -23,13 +23,22 @@ test('canEditEnhancedSkill gates strictly on PC3, non-Hell, R5, and non-empty fa
   assert.equal(canEditEnhancedSkill({ pc3: true, hell: false, rarity: 5 }), false);
 });
 
-test('enhanced bonus tags and hints reflect all three R4 bonus kinds', () => {
+test('enhanced bonus tags and hints reflect all three R4/R5 bonus kinds', () => {
   assert.equal(enhancedBonusShortTag('damage_50'), '+50%');
   assert.equal(enhancedBonusShortTag('secondary_20'), '+20%');
   assert.equal(enhancedBonusShortTag('hell_override_no_extra'), '+0%');
-  assert.match(enhancedBonusHintKey('damage_50'), /\+50%/);
-  assert.match(enhancedBonusHintKey('secondary_20'), /\+20%/);
-  assert.match(enhancedBonusHintKey('hell_override_no_extra'), /\+0%/);
+  assert.equal(
+    enhancedBonusHintKey('damage_50'),
+    '该武技物理与属性 HP 伤害 +50%（独立乘区，不随爱用度变化）',
+  );
+  assert.equal(
+    enhancedBonusHintKey('secondary_20'),
+    '精力伤害 +20%（含妖怪精力上限削减，不增加 HP 伤害）',
+  );
+  assert.equal(
+    enhancedBonusHintKey('hell_override_no_extra'),
+    '可自然掉落，但会被地狱武技判定覆盖（额外战斗加成 +0%）',
+  );
 });
 
 test('favoriteKey stays backward-compatible when enhanced_skill is absent or zero', () => {

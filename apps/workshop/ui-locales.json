@@ -7012,13 +7012,13 @@
       "Only non-Hell rarity 5 melee weapons can carry an Enhanced Martial Art.",
       "地獄武器ではないレア度5の近接武器のみ強化武技を付与できます。"
     ],
-    "该武技伤害 +50%（标准强化武技加成）": [
-      "+50% damage for this martial art (standard Enhanced Martial Art bonus).",
-      "この武技ダメージ +50%（通常の強化武技ボーナス）。"
+    "该武技物理与属性 HP 伤害 +50%（独立乘区，不随爱用度变化）": [
+      "Physical & elemental HP damage +50% (independent multiplier, unaffected by familiarity)",
+      "この武技の物理・属性HPダメージ +50%（独立乗算、愛用度非依存）"
     ],
-    "副通道 +20%，无额外 +50% HP 伤害": [
-      "+20% secondary channel only (no extra +50% HP damage).",
-      "副効果のみ +20%（追加のHPダメージ +50% なし）。"
+    "精力伤害 +20%（含妖怪精力上限削减，不增加 HP 伤害）": [
+      "Ki damage +20% (also boosts Yokai max Ki damage; no HP damage bonus)",
+      "気力ダメージ +20%（妖怪の気力上限削り含む、HPダメージ増加なし）"
     ],
     "可自然掉落，但会被地狱武技判定覆盖（额外战斗加成 +0%）": [
       "Can roll naturally, but overridden by Crucible Art check (+0% extra combat bonus).",

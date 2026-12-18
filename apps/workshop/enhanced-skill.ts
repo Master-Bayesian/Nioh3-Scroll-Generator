@@ -45,9 +45,9 @@ export function enhancedBonusShortTag(kind: EnhancedSkillBonusKind): string {
 export function enhancedBonusHintKey(kind: EnhancedSkillBonusKind): string {
   switch (kind) {
     case "damage_50":
-      return "该武技伤害 +50%（标准强化武技加成）";
+      return "该武技物理与属性 HP 伤害 +50%（独立乘区，不随爱用度变化）";
     case "secondary_20":
-      return "副通道 +20%，无额外 +50% HP 伤害";
+      return "精力伤害 +20%（含妖怪精力上限削减，不增加 HP 伤害）";
     case "hell_override_no_extra":
       return "可自然掉落，但会被地狱武技判定覆盖（额外战斗加成 +0%）";
   }
