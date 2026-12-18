@@ -335,9 +335,13 @@ impl Resources {
             .map_or(0, |r| v(r) as u8)
     }
     pub fn roll(&self, g: Grade, rng: &mut Stream) -> Result<u8> {
+        self.roll_from_indices(g, rng.index(46), rng.index(46))
+    }
+    /// Evaluate the roll once both 46-entry lottery indices are known.
+    pub fn roll_from_indices(&self, g: Grade, j: u32, k: u32) -> Result<u8> {
+        check(j < 46 && k < 46, "roll indices")?;
         let row = self.rarity(g.get())?;
         let (lo, hi) = (long(row, 28), long(row, 32));
-        let (j, k) = (rng.index(46), rng.index(46));
         Ok((lo as f32 + ((hi - lo) * (j + k + 10 * u32::from(j == k))) as f32 / 100.0) as u8)
     }
     pub fn weight_slot(&self, id: u16, mode: u8, reveal: bool) -> Result<u16> {

@@ -309,18 +309,22 @@ impl JobStore {
                 "NG3 uses its certified bundled map",
             ));
         }
-        let binding = binding(
+        let mut binding = binding(
             &query.digest,
             &params.context_digest,
             params.allow_cpu_fallback,
             params.continue_until_complete,
             params.cache_id.as_deref(),
         );
-        let cursor = match self.decode_cursor(params.resume_token.as_deref(), &binding) {
-            Ok(cursor) => cursor,
-            Err(error) => {
-                self.alive.store(false, Ordering::Release);
-                return Err(error);
+        let legacy_cursor = if query.installed {
+            None
+        } else {
+            match self.decode_cursor(params.resume_token.as_deref(), &binding) {
+                Ok(cursor) => Some(cursor),
+                Err(error) => {
+                    self.alive.store(false, Ordering::Release);
+                    return Err(error);
+                }
             }
         };
         // The table-derived compilation runs at start, so an unsupported filter
@@ -353,6 +357,21 @@ impl JobStore {
                 }
             }
             None => None,
+        };
+
+        if let Some(identity) = collector.as_ref().and_then(|c| c.continuation_identity()) {
+            binding.push(':');
+            binding.push_str(identity);
+        }
+        let cursor = match legacy_cursor {
+            Some(cursor) => cursor,
+            None => match self.decode_cursor(params.resume_token.as_deref(), &binding) {
+                Ok(cursor) => cursor,
+                Err(error) => {
+                    self.alive.store(false, Ordering::Release);
+                    return Err(error);
+                }
+            },
         };
 
         self.cancel.store(false, Ordering::SeqCst);

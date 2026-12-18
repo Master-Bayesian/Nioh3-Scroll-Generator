@@ -58,6 +58,12 @@ pub use schema::RequestSchema;
 pub use search_backend::{CollectedPage, NativePivotQuery, PageRequest, SearchBackend};
 pub use transport::{read_frame, write_frame, TransportError, MAX_FRAME_BYTES};
 
+/// Run the offline PC3 benchmark example without exposing internal plans.
+#[doc(hidden)]
+pub fn run_pc3_fused_bench(args: impl IntoIterator<Item = String>) -> Result<(), String> {
+    pc30001::run_fused_bench(args)
+}
+
 /// Serializes the tests that drive the real accelerator DLLs.
 ///
 /// The library's execution policy, forced-CUDA-failure hook and diagnostics

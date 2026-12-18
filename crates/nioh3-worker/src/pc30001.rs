@@ -19,7 +19,7 @@ use std::{collections::BTreeMap, path::PathBuf, sync::Mutex};
 mod generation;
 mod roster;
 mod search;
-pub(crate) use search::Factory;
+pub(crate) use search::{bench::run as run_fused_bench, Factory};
 type Result<T> = std::result::Result<T, String>;
 type Output = (Candidate, Value, Value, ComposedPreview);
 pub(crate) fn invalid(e: String) -> EngineError {
@@ -119,6 +119,7 @@ pub(crate) struct Installed {
     digest: String,
     maps: BTreeMap<(u16, u8, u8), GraceMap>,
     catalogs: Mutex<BTreeMap<String, Catalog>>,
+    fused_resources: std::sync::OnceLock<bool>,
 }
 impl Installed {
     pub fn load(digest: &str) -> Result<Self> {
@@ -144,6 +145,23 @@ impl Installed {
             digest: digest.into(),
             maps,
             catalogs: Default::default(),
+            fused_resources: Default::default(),
+        })
+    }
+    fn has_fused_resources(&self) -> bool {
+        use sha2::{Digest, Sha256};
+        // PC 3.0.2.0 executable and the parameter bytes actually loaded for this worker.
+        const QUALIFIED_EXECUTABLE: &str =
+            "1756a19a31bad186c96e5e2fbefd4513aeaaa83a428cca127b1e742ada4c19f2";
+        const QUALIFIED_PARAMETERS: &str =
+            "b9d673c9fe3539c3e8ec70bd9e6cdf26e50aa32cf6f0cfbae9df9938653223d6";
+        *self.fused_resources.get_or_init(|| {
+            self.r.parameter_digest() == QUALIFIED_PARAMETERS
+                && std::fs::File::open(&self.path).is_ok_and(|mut executable| {
+                    let mut digest = Sha256::new();
+                    std::io::copy(&mut executable, &mut digest).is_ok()
+                        && format!("{:x}", digest.finalize()) == QUALIFIED_EXECUTABLE
+                })
         })
     }
     fn map(&self, p: Profile) -> Option<&GraceMap> {

@@ -213,6 +213,19 @@ impl ScrollMath {
         let factor = (raw - x) as f32 / (end - x) as f32;
         y + ((b - y) as f32 * factor) as i32
     }
+    /// Mode lottery cut and inclusive challenge-capacity endpoints.
+    pub fn search_thresholds(&self, revision: Revision) -> [u32; 3] {
+        let pool = &self.pools[revision.index()];
+        [pool.mode_threshold, pool.cap[0], pool.cap[1]]
+    }
+
+    /// Whether a rule conflict group applies to the selected revision.
+    pub fn rule_conflict_active(&self, revision: Revision, key: u16) -> bool {
+        self.conflicts
+            .get(&key)
+            .is_some_and(|f| f & (1 << revision.index()) != 0)
+    }
+
     pub fn attempts(&self, revision: Revision, seed: u32) -> u8 {
         let [a, b] = self.pools[revision.index()].cap;
         let mask = 0x001f_c07f;

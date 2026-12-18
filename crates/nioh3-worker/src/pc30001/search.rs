@@ -20,16 +20,59 @@ use crate::{
         NativePivotQuery as Pivot, PageRequest, PrimaryPivotFamilySpec, SearchBackend,
     },
 };
-use std::{path::Path, sync::Arc};
+use crate::{direct_seed::SeedBackendPreference, native_search::pc3};
+use std::{
+    path::{Path, PathBuf},
+    sync::{Arc, OnceLock},
+};
 
-pub(crate) struct Factory(Option<Arc<SearchBackend>>, Arc<engine::Materializer>);
+pub(crate) mod bench;
+#[cfg(test)]
+mod pc3_gpu_fused_differential;
+mod plan;
+mod window;
+
+pub(crate) struct Factory {
+    legacy: Option<Arc<SearchBackend>>,
+    source: Arc<engine::Materializer>,
+    root: PathBuf,
+    cuda_override: Option<PathBuf>,
+    device: OnceLock<Option<Arc<pc3::Device>>>,
+}
 impl Factory {
     pub fn new(root: &Path, path: Option<&Path>, source: Arc<engine::Materializer>) -> Self {
-        Self(SearchBackend::load(root, path).map(Arc::new), source)
+        Self {
+            legacy: SearchBackend::load(root, path).map(Arc::new),
+            source,
+            root: root.to_owned(),
+            cuda_override: path.map(Path::to_owned),
+            device: OnceLock::new(),
+        }
+    }
+
+    fn device(&self) -> Option<Arc<pc3::Device>> {
+        self.device
+            .get_or_init(|| {
+                use pc3::Backend::{Cuda, DirectCompute};
+                let allowed: &[_] = match SeedBackendPreference::from_environment()? {
+                    SeedBackendPreference::Auto => &[Cuda, DirectCompute],
+                    SeedBackendPreference::Cuda => &[Cuda],
+                    SeedBackendPreference::DirectCompute => &[DirectCompute],
+                };
+                allowed
+                    .iter()
+                    .find_map(|&backend| {
+                        pc3::Device::load(&self.root, self.cuda_override.as_deref(), backend)
+                    })
+                    .map(Arc::new)
+            })
+            .clone()
     }
 }
 struct Scan {
     backend: Option<Arc<SearchBackend>>,
+    fused: Option<(Arc<pc3::Device>, plan::Plan)>,
+    continuation: Option<String>,
     pivot: Pivot,
     source: Arc<engine::Materializer>,
 }
@@ -45,7 +88,7 @@ impl SearchFactory for Factory {
         if !q.require_star_effect {
             return None;
         }
-        let pc = self.1.pc().ok()?;
+        let pc = self.source.pc().ok()?;
         let p = Profile::parse(&query_params(q, 0)).ok()?;
         Some(if star_supply(&pc.r, p).ok()? {
             Ok(())
@@ -58,7 +101,7 @@ impl SearchFactory for Factory {
         &self,
         q: &SearchQuery,
     ) -> std::result::Result<Arc<dyn SearchCollector>, CollectorError> {
-        let pc = self.1.pc().map_err(failed)?;
+        let pc = self.source.pc().map_err(failed)?;
         let p = Profile::parse(&query_params(q, 0)).map_err(failed)?;
         if q.require_star_effect && !star_supply(&pc.r, p).map_err(failed)? {
             return Err(CollectorError::new(
@@ -71,13 +114,26 @@ impl SearchFactory for Factory {
             p,
             q,
             pc.map(p),
-            self.0.as_ref().is_some_and(|b| b.preimage().is_ok()),
+            self.legacy.as_ref().is_some_and(|b| b.preimage().is_ok()),
         )
         .map_err(failed)?;
+        let fused = if pc.has_fused_resources() {
+            self.device()
+                .map(|device| {
+                    plan::Plan::compile(&pc.r, p, q, &pivot, pc.map(p)).map(|plan| (device, plan))
+                })
+                .transpose()
+                .map_err(failed)?
+        } else {
+            None
+        };
+        let continuation = fused.as_ref().map(|(_, plan)| plan.identity());
         Ok(Arc::new(Scan {
-            backend: self.0.clone(),
+            backend: self.legacy.clone(),
+            fused,
+            continuation,
             pivot,
-            source: self.1.clone(),
+            source: self.source.clone(),
         }))
     }
 }
@@ -102,7 +158,10 @@ fn lottery(r: &Resources, p: Profile, bonus: bool) -> Result<Vec<u32>> {
         }
         return Err("empty primary lottery".into());
     }
-    let total = pool.iter().map(|a| a.1).sum::<u32>() + 1;
+    let total = pool
+        .iter()
+        .try_fold(1u32, |sum, row| sum.checked_add(row.1))
+        .ok_or("primary lottery weight overflow")?;
     let mut i = 0;
     let mut upper = pool[0].1;
     Ok((0..65536)
@@ -270,8 +329,16 @@ impl Scan {
     }
 }
 impl SearchCollector for Scan {
+    fn continuation_identity(&self) -> Option<&str> {
+        self.continuation.as_deref()
+    }
+
     fn native_unit_trials(&self) -> Option<u64> {
-        Some(65536)
+        Some(if self.fused.is_some() {
+            pc3::WINDOW_TRIALS
+        } else {
+            65_536
+        })
     }
     fn collect(
         &self,
@@ -279,6 +346,9 @@ impl SearchCollector for Scan {
         progress: &mut dyn FnMut(&IntersectionReport),
         cancelled: &dyn Fn() -> bool,
     ) -> std::result::Result<SearchBatch, CollectorError> {
+        if let Some((device, plan)) = &self.fused {
+            return self.collect_fused(device, plan, b, progress, cancelled);
+        }
         let size = self.pivot.family_size();
         let start = b.start_after_trial.min(size);
         let end = start.saturating_add(b.max_trials_per_batch).min(size);
@@ -485,6 +555,8 @@ mod tests {
                 "rarity {rarity}"
             );
             let scan = Scan {
+                fused: None,
+                continuation: None,
                 backend: if (rarity == 5 && !available) || (rarity != 5 && !native_pivot) {
                     None
                 } else {
@@ -588,6 +660,8 @@ mod tests {
                 let mut starred = q.clone();
                 starred.require_star_effect = true;
                 let cpu = Scan {
+                    fused: None,
+                    continuation: None,
                     backend: None,
                     pivot: compile(&pc.r, p, &starred, pc.map(p), true).unwrap(),
                     source: source.clone(),

@@ -153,6 +153,7 @@ pub struct Resources {
     pub optional_multiplier: Table<32>,
     pub scroll_math: ScrollMath,
     pub exact_tables_match: bool,
+    parameter_digest: String,
     item_keys: BTreeMap<u16, usize>,
     effect_keys: BTreeMap<u16, usize>,
     group_keys: BTreeMap<u16, usize>,
@@ -162,6 +163,11 @@ pub struct Resources {
 }
 
 impl Resources {
+    /// Identity of the exact parameter archive and companions read for this snapshot.
+    pub fn parameter_digest(&self) -> &str {
+        &self.parameter_digest
+    }
+
     pub fn load(exe: &Path) -> Result<Self> {
         verify_executable(exe)?;
         let a = Archive::read(exe, Source::Parameters)?;
@@ -686,6 +692,7 @@ impl Resources {
                 &mut exact_tables_match,
             )?,
             exact_tables_match,
+            parameter_digest: a.digest.clone(),
             stone_table_130,
             tree_directory,
             tree_0113,

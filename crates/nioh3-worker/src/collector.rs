@@ -113,6 +113,11 @@ pub trait SearchCollector: Send + Sync {
         cancelled: &dyn Fn() -> bool,
     ) -> Result<SearchBatch, CollectorError>;
 
+    /// Identity of a cursor space compiled from the current immutable resources.
+    fn continuation_identity(&self) -> Option<&str> {
+        None
+    }
+
     /// The largest page this collector scans as one native unit. The job caps
     /// each page there, so matches are published as each unit finishes instead
     /// of once per (much larger) requested page; the scanned trials, their

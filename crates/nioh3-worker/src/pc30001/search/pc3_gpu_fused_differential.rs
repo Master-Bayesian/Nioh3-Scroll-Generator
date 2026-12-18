@@ -1,0 +1,573 @@
+use super::*;
+use crate::query::{
+    Availability, EffectAlternative, EffectOccurrence, EnemyOccurrenceItem, EnemyStateFilter,
+    OccurrenceScope,
+};
+use nioh3_domain::enemy::Possession;
+
+fn fixture() -> Option<(Installed, pc3::Device)> {
+    let game = crate::pc30001_test_input::game()?;
+    assert_eq!(
+        std::env::var_os("NIOH3_PC30001_EXECUTABLE").as_deref(),
+        Some(game.as_os_str()),
+        "explicit read-only installed executable path required"
+    );
+    let backend = match SeedBackendPreference::from_environment() {
+        Some(SeedBackendPreference::Cuda) => pc3::Backend::Cuda,
+        Some(SeedBackendPreference::DirectCompute) => pc3::Backend::DirectCompute,
+        _ if std::env::var_os("NIOH3_REQUIRE_PC30001_TESTS").is_none() => return None,
+        _ => return None, // The general suite has its own installed parity controls.
+    };
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let device = pc3::Device::load(&root, None, backend)
+        .expect("forced PC3 device and v3 known-answer probe");
+    let pc = Installed::load("pc3 differential").unwrap();
+    assert!(pc.has_fused_resources());
+    eprintln!("Forced device: {backend:?}");
+    Some((pc, device))
+}
+
+fn query(pc: &Installed, revision: u8, rarity: u8, playthrough: u8, extra: bool) -> SearchQuery {
+    let mut query = SearchQuery::for_version(&json!({
+        "playthrough":playthrough,"calamity_extra":extra,"revision":revision,"rarity":rarity,"level":200,
+        "primary_effect_ids":[],"required_secondary_ids":[],"required_secondary_id_groups":[],
+        "grace_effect_id":null,"minimum_roll_percent_by_effect_id":[],
+        "auxiliary":{"required_terrain_effect_keys":[],"required_terrain_effect_key_groups":[],
+        "required_special_rule_keys":[],"required_special_rule_key_groups":[],"required_enemy_lookup_keys":[],
+        "required_enemy_lookup_key_groups":[]}
+    }), true).unwrap();
+    pc.resolve(&mut query).unwrap();
+    query
+}
+
+fn oracle(pc: &Installed, q: &SearchQuery, seed: u32) -> u32 {
+    if seed == 0 || seed > sc::DISPLAY_MASK || seed as u16 == 0 {
+        return 0;
+    }
+    let candidate = pc
+        .materialize(q, seed, 1)
+        .unwrap_or_else(|e| panic!("seed {seed:#x}: {e}"));
+    u32::from(crate::jobs::accepts(q, &candidate))
+}
+
+fn check_seeds(pc: &Installed, device: &pc3::Device, q: &SearchQuery, seeds: &[u32], label: &str) {
+    let p = Profile::parse(&query_params(q, 0)).unwrap();
+    let pivot = compile(&pc.r, p, q, pc.map(p), true).unwrap();
+    let plan = plan::Plan::compile(&pc.r, p, q, &pivot, pc.map(p)).unwrap();
+    let mut positives = 0;
+    for batch in seeds.chunks(1024) {
+        let raw = device
+            .filter(plan.words(), batch)
+            .unwrap_or_else(|e| panic!("{label}: {e}"));
+        for (&seed, actual) in batch.iter().zip(raw) {
+            let expected = oracle(pc, q, seed);
+            assert_eq!(expected, actual, "{label}, seed {seed:#x}");
+            positives += expected;
+        }
+    }
+    eprintln!(
+        "{label}: {} seeds, {positives} positives, 0 mismatches",
+        seeds.len()
+    );
+}
+
+fn check_plain_and_star(
+    pc: &Installed,
+    device: &pc3::Device,
+    q: &SearchQuery,
+    seeds: &[u32],
+    label: &str,
+) {
+    let p = Profile::parse(&query_params(q, 0)).unwrap();
+    let pivot = compile(&pc.r, p, q, pc.map(p), true).unwrap();
+    let mut star = q.clone();
+    star.require_star_effect = true;
+    let queries = [q, &star];
+    let plans =
+        queries.map(|query| plan::Plan::compile(&pc.r, p, query, &pivot, pc.map(p)).unwrap());
+    let mut positives = [0, 0];
+    for batch in seeds.chunks(1024) {
+        let actual = plans.each_ref().map(|plan| {
+            device
+                .filter(plan.words(), batch)
+                .unwrap_or_else(|e| panic!("{label}: {e}"))
+        });
+        for (i, &seed) in batch.iter().enumerate() {
+            let expected = if seed <= sc::DISPLAY_MASK && seed as u16 != 0 {
+                let candidate = pc
+                    .materialize(q, seed, 1)
+                    .unwrap_or_else(|e| panic!("seed {seed:#x}: {e}"));
+                queries.map(|query| u32::from(crate::jobs::accepts(query, &candidate)))
+            } else {
+                [0, 0]
+            };
+            for j in 0..2 {
+                assert_eq!(
+                    expected[j],
+                    actual[j][i],
+                    "{label}, star={}, seed {seed:#x}",
+                    j == 1
+                );
+                positives[j] += expected[j];
+            }
+        }
+    }
+    eprintln!(
+        "{label}: {} seeds with Star off and on, {} and {} positives, 0 mismatches",
+        seeds.len(),
+        positives[0],
+        positives[1]
+    );
+}
+
+fn check_window(
+    pc: &Installed,
+    device: &pc3::Device,
+    q: &SearchQuery,
+    pivot: &Pivot,
+    start: u64,
+    stop: u64,
+) {
+    let p = Profile::parse(&query_params(q, 0)).unwrap();
+    let plan = plan::Plan::compile(&pc.r, p, q, pivot, pc.map(p)).unwrap();
+    let end = stop.min(pivot.family_size());
+    for first in (start..end).step_by(4096) {
+        let last = (first + 4096).min(end);
+        let expected = (first + 1..=last)
+            .filter_map(|trial| {
+                window::pivot_seed(pivot, trial)
+                    .unwrap()
+                    .filter(|&seed| oracle(pc, q, seed) == 1)
+                    .map(|seed| PivotMatch { trial, seed })
+            })
+            .collect::<Vec<_>>();
+        let pc3::Page::Complete(hits, info) =
+            device.collect(plan.words(), first, last, 4096).unwrap()
+        else {
+            panic!("overflow in a full-capacity sweep");
+        };
+        assert_eq!(info.scanned_trials, last - first);
+        assert_eq!(hits, expected, "raw sweep {first}..{last}");
+    }
+    eprintln!("raw sweep {start}..{end}: 0 mismatches");
+}
+
+#[test]
+fn real_archive_raw_filter() {
+    let Some((pc, device)) = fixture() else {
+        return;
+    };
+    let mut state = 0x4923_d487u32;
+    let count = std::env::var("NIOH3_PC3_DIFF_COUNT")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(10_000);
+    let seeds = [0, 0x10000, 0x0fff_ffff, 0x13579, 0x1000_0001]
+        .into_iter()
+        .chain((0..count).map(|_| {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (state & sc::DISPLAY_MASK) | 1
+        }))
+        .collect::<Vec<_>>();
+    let mut witnessed_possession = false;
+    for revision in [1, 2] {
+        for (category, extra) in [(3, false), (5, false), (5, true)] {
+            for rarity in [3, 4, 5] {
+                let mut q = query(&pc, revision, rarity, category, extra);
+                check_plain_and_star(
+                    &pc,
+                    &device,
+                    &q,
+                    &seeds,
+                    &format!("rev={revision} category={category} extra={extra} rarity={rarity}"),
+                );
+                let seed = 0x13579;
+                let (candidate, _, _, auxiliary) =
+                    pc.compose(&query_params(&q, seed), Some(1)).unwrap();
+                let effects = &candidate.effects;
+                q.primary_effect_ids = vec![effects[0].effect_id];
+                q.required_secondary_id_groups =
+                    vec![vec![effects[1].effect_id], vec![effects[2].effect_id]];
+                q.grouped_rolls = vec![(effects[1].effect_id, effects[1].roll_percent.unwrap())];
+                q.grace_effect_ids = effects
+                    .iter()
+                    .filter(|e| e.metadata & 0x20000 != 0)
+                    .map(|e| e.effect_id)
+                    .collect();
+                q.auxiliary.terrain_row_indices =
+                    vec![auxiliary.auxiliary.terrain.selected_row_index as u32];
+                q.auxiliary.required_terrain_effect_keys = auxiliary
+                    .auxiliary
+                    .terrain
+                    .display_effect_keys
+                    .iter()
+                    .copied()
+                    .map(u32::from)
+                    .collect();
+                q.auxiliary.required_special_rule_keys = auxiliary
+                    .auxiliary
+                    .special_rules
+                    .keys
+                    .into_iter()
+                    .filter(|&key| key != 0)
+                    .map(u32::from)
+                    .collect();
+                q.effect_occurrences = vec![EffectOccurrence {
+                    scope: OccurrenceScope::Secondary,
+                    alternatives: vec![EffectAlternative {
+                        effect_id: effects[1].effect_id,
+                        minimum_roll_percent: effects[1].roll_percent.unwrap(),
+                    }],
+                }];
+                let occurrences = &auxiliary.enemy_states.unwrap()[0].occurrences;
+                if let Some(enemy) = occurrences
+                    .iter()
+                    .find(|e| e.possessed == Possession::Yes)
+                    .or_else(|| occurrences.first())
+                {
+                    witnessed_possession |= enemy.possessed == Possession::Yes;
+                    q.enemy_occurrence_groups = vec![vec![EnemyOccurrenceItem {
+                        lookup_keys: vec![enemy.lookup_key],
+                        state: if enemy.possessed == Possession::Yes {
+                            EnemyStateFilter::Possessed
+                        } else {
+                            EnemyStateFilter::Any
+                        },
+                        availability: Availability::Base,
+                    }]];
+                    q.auxiliary.required_enemy_lookup_keys = vec![u32::MAX];
+                }
+                assert_eq!(oracle(&pc, &q, seed), 1);
+                if count >= 10_000 {
+                    let p = Profile::parse(&query_params(&q, 0)).unwrap();
+                    let sweep_pivot = compile(&pc.r, p, &q, pc.map(p), true).unwrap();
+                    let start = u64::from(state) % (sweep_pivot.family_size() - 65_535);
+                    check_window(&pc, &device, &q, &sweep_pivot, start, start + 65_536);
+                }
+                check_seeds(&pc, &device, &q, &seeds[..seeds.len().min(256)],
+                    &format!("rev={revision} category={category} extra={extra} rarity={rarity} composed witness"));
+            }
+        }
+    }
+    if !witnessed_possession {
+        let mut q = query(&pc, 2, 5, 5, true);
+        let (seed, key) = seeds
+            .iter()
+            .copied()
+            .filter(|&seed| seed != 0 && seed <= sc::DISPLAY_MASK && seed as u16 != 0)
+            .find_map(|seed| {
+                let (_, _, _, c) = pc.compose(&query_params(&q, seed), Some(1)).unwrap();
+                c.enemy_states.unwrap()[0]
+                    .occurrences
+                    .iter()
+                    .find(|e| e.possessed == Possession::Yes)
+                    .map(|e| (seed, e.lookup_key))
+            })
+            .expect("a possessed Solo witness");
+        q.enemy_occurrence_groups = vec![vec![EnemyOccurrenceItem {
+            lookup_keys: vec![key],
+            state: EnemyStateFilter::Possessed,
+            availability: Availability::Base,
+        }]];
+        assert_eq!(oracle(&pc, &q, seed), 1);
+        check_seeds(&pc, &device, &q, &[seed, seed ^ 1], "Solo possession");
+    }
+}
+
+#[test]
+fn raw_windows_overflow_and_terminal_flat() {
+    let Some((pc, device)) = fixture() else {
+        return;
+    };
+    let q = query(&pc, 2, 5, 5, true);
+    let p = Profile::parse(&query_params(&q, 0)).unwrap();
+    let pivot = compile(&pc.r, p, &q, pc.map(p), true).unwrap();
+    let plan = plan::Plan::compile(&pc.r, p, &q, &pivot, pc.map(p)).unwrap();
+    let end = pivot.family_size();
+    for (start, stop) in [(0, 0), (0, 256), (end - 32, end), (end - 1, end)] {
+        let expected = (start + 1..=stop)
+            .filter_map(|trial| {
+                window::pivot_seed(&pivot, trial)
+                    .unwrap()
+                    .filter(|&seed| oracle(&pc, &q, seed) == 1)
+                    .map(|seed| (trial, seed))
+            })
+            .collect::<Vec<_>>();
+        for capacity in [0, 1, expected.len() as u32] {
+            match device.collect(plan.words(), start, stop, capacity).unwrap() {
+                pc3::Page::Overflow(info) => {
+                    assert!(expected.len() > capacity as usize);
+                    assert_eq!(info.total_hits, expected.len() as u64);
+                }
+                pc3::Page::Complete(hits, info) => {
+                    assert_eq!(info.scanned_trials, stop - start);
+                    assert_eq!(
+                        hits.iter().map(|h| (h.trial, h.seed)).collect::<Vec<_>>(),
+                        expected
+                    );
+                }
+            }
+        }
+    }
+    eprintln!("Window boundaries, zero capacity and capacity one: 0 mismatches");
+    let first = Stream::new(0x13579).high_word() as u16;
+    let mut single = q;
+    single.grace_effect_ids = vec![pc.map(p).unwrap().grace_id_for_first_u16(first).unwrap()];
+    check_window(
+        &pc,
+        &device,
+        &single,
+        &Pivot::Natural {
+            values: vec![first],
+        },
+        0,
+        65_536,
+    );
+}
+
+#[test]
+fn wide_roster_boundaries_and_malformed_plan() {
+    let Some((pc, device)) = fixture() else {
+        return;
+    };
+    let q = query(&pc, 1, 5, 5, true);
+    let p = Profile::parse(&query_params(&q, 0)).unwrap();
+    let pivot = compile(&pc.r, p, &q, pc.map(p), true).unwrap();
+    let plan = plan::Plan::compile(&pc.r, p, &q, &pivot, pc.map(p)).unwrap();
+    let seeds = [0x13579, 0xffffff, 0x256789, 0x0fffffff];
+    let expected = seeds.map(|seed| oracle(&pc, &q, seed));
+    for target in [487, 512, 513, 550, 4096] {
+        let mut words = plan.words().to_vec();
+        for (section, width) in [(11, 8), (12, 1)] {
+            let desc = 16 + section * 2;
+            let offset = words[desc] as usize;
+            let count = words[desc + 1] as usize;
+            assert_eq!(count, 487);
+            let last = offset + (count - 1) * width;
+            let prefix = words[offset..last].to_vec();
+            let tail = words[last..last + width].to_vec();
+            words[desc] = words.len() as u32;
+            words[desc + 1] = target;
+            words.extend(prefix);
+            for _ in count..target as usize {
+                // A positive cost satisfies the host schema. Difficulty zero excludes the row.
+                if section == 11 {
+                    words.extend([
+                        0,
+                        1.0f32.to_bits(),
+                        u32::from(u16::MAX),
+                        u32::MAX,
+                        0,
+                        0,
+                        0,
+                        0,
+                    ]);
+                } else {
+                    words.push(0);
+                }
+            }
+            words.extend(tail);
+        }
+        words[1] = words.len() as u32;
+        assert_eq!(
+            device.filter(&words, &seeds).unwrap(),
+            expected,
+            "{target} enemy rows"
+        );
+        words[16 + 11 * 2] = u32::MAX;
+        assert!(device
+            .filter(&words, &seeds)
+            .unwrap_err()
+            .contains("status 2"));
+    }
+    eprintln!("487, 512, 513, 550, 4096 enemy rows and malformed offsets: 0 mismatches");
+}
+
+#[test]
+fn public_collector_overflow_cancel_resume() {
+    let Some((pc, device)) = fixture() else {
+        return;
+    };
+    let q = query(&pc, 2, 5, 5, true);
+    let p = Profile::parse(&query_params(&q, 0)).unwrap();
+    let pivot = compile(&pc.r, p, &q, pc.map(p), true).unwrap();
+    let plan = plan::Plan::compile(&pc.r, p, &q, &pivot, pc.map(p)).unwrap();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let source = Arc::new(engine::Materializer::with_resource_version(
+        &root.join("data"),
+        "test",
+        Some(nioh3_data::PC30001_VERSION),
+    ));
+    let scan = Scan {
+        backend: None,
+        continuation: Some(plan.identity()),
+        fused: Some((Arc::new(device), plan)),
+        pivot,
+        source,
+    };
+    let mut request = BatchRequest {
+        query: &q,
+        level: q.level,
+        result_count: 1,
+        max_trials_per_batch: 512,
+        start_after_trial: 0,
+        allow_cpu_fallback: false,
+    };
+    let checks = std::cell::Cell::new(0);
+    let cancelled = scan
+        .collect(
+            &request,
+            &mut |_| panic!("cancelled dispatch published"),
+            &|| {
+                checks.set(checks.get() + 1);
+                checks.get() > 1
+            },
+        )
+        .unwrap();
+    assert_eq!(cancelled.next_start_after_trial, Some(0));
+    assert!(cancelled.matches.is_empty());
+    let expected = (1..=512)
+        .filter_map(|trial| {
+            window::pivot_seed(&scan.pivot, trial)
+                .unwrap()
+                .filter(|&seed| oracle(&pc, &q, seed) == 1)
+                .map(|seed| PivotMatch { trial, seed })
+        })
+        .collect::<Vec<_>>();
+    let mut actual = Vec::new();
+    let mut inspected = 0;
+    while inspected < 512 {
+        request.start_after_trial = inspected;
+        request.max_trials_per_batch = 512 - inspected;
+        let page = scan.collect(&request, &mut |_| {}, &|| false).unwrap();
+        let next = page.next_start_after_trial.unwrap();
+        assert!(next > inspected);
+        assert!(page.matches.len() <= 1);
+        if let Some(hit) = page.matches.first() {
+            assert_eq!(next, hit.trial);
+        }
+        actual.extend(page.matches);
+        inspected = next;
+    }
+    assert!(expected.len() > 1);
+    assert_eq!(expected, actual);
+    if pc3::Backend::DirectCompute
+        == match SeedBackendPreference::from_environment().unwrap() {
+            SeedBackendPreference::DirectCompute => pc3::Backend::DirectCompute,
+            _ => pc3::Backend::Cuda,
+        }
+    {
+        let missing = root.join("bin/missing-test-cuda.dll");
+        assert!(!missing.exists());
+        let factory = Factory::new(&root, Some(&missing), scan.source.clone());
+        assert!(factory.legacy.is_none());
+        let collector = factory.collector(&q).unwrap();
+        request.start_after_trial = 0;
+        request.max_trials_per_batch = 512;
+        assert_eq!(
+            collector
+                .collect(&request, &mut |_| {}, &|| false)
+                .unwrap()
+                .matches,
+            expected[..1]
+        );
+    }
+    eprintln!(
+        "Capacity-one publication, cancellation and resume: {} ordered hits, 0 mismatches",
+        actual.len()
+    );
+}
+
+#[test]
+fn random_positive_and_negative_windows() {
+    let Some((pc, device)) = fixture() else {
+        return;
+    };
+    let mut rng = 0xbc54_99b3u32;
+    for revision in [1, 2] {
+        for extra in [false, true] {
+            let base = query(&pc, revision, 5, 5, extra);
+            let mut positives = 0;
+            for i in 0..128 {
+                rng = rng.wrapping_mul(1664525).wrapping_add(1013904223);
+                let witness = (rng & sc::DISPLAY_MASK) | 1;
+                let (candidate, _, _, auxiliary) =
+                    pc.compose(&query_params(&base, witness), Some(1)).unwrap();
+                let mut q = base.clone();
+                q.primary_effect_ids = vec![candidate.effects[0].effect_id];
+                q.required_secondary_id_groups = vec![vec![candidate.effects[1].effect_id]];
+                q.grouped_rolls = vec![(
+                    candidate.effects[1].effect_id,
+                    candidate.effects[1].roll_percent.unwrap(),
+                )];
+                q.grace_effect_ids = candidate
+                    .effects
+                    .iter()
+                    .filter(|e| e.metadata & 0x20000 != 0)
+                    .map(|e| e.effect_id)
+                    .collect();
+                q.auxiliary.required_special_rule_keys = auxiliary
+                    .auxiliary
+                    .special_rules
+                    .keys
+                    .iter()
+                    .filter(|&&key| key != 0)
+                    .map(|&key| u32::from(key))
+                    .collect();
+                let state = auxiliary.enemy_states.unwrap();
+                let occurrences = &state[0].occurrences;
+                if let Some(enemy) = occurrences
+                    .iter()
+                    .find(|e| e.possessed == Possession::Yes)
+                    .or_else(|| occurrences.first())
+                {
+                    q.enemy_occurrence_groups = vec![vec![EnemyOccurrenceItem {
+                        lookup_keys: vec![enemy.lookup_key],
+                        state: if enemy.possessed == Possession::Yes {
+                            EnemyStateFilter::Possessed
+                        } else {
+                            EnemyStateFilter::Any
+                        },
+                        availability: Availability::Base,
+                    }]];
+                }
+                let p = Profile::parse(&query_params(&q, 0)).unwrap();
+                let pivot = compile(&pc.r, p, &q, pc.map(p), true).unwrap();
+                let anchor = window::rotated_trial(&pivot, witness).unwrap();
+                let start = anchor.saturating_sub(8);
+                let stop = (anchor + 8).min(pivot.family_size());
+                for negative in [false, true] {
+                    if negative {
+                        q.initial_challenge_counts =
+                            vec![if auxiliary.initial_challenge_capacity == 1 {
+                                2
+                            } else {
+                                1
+                            }];
+                    }
+                    let plan = plan::Plan::compile(&pc.r, p, &q, &pivot, pc.map(p)).unwrap();
+                    let expected = (start + 1..=stop)
+                        .filter_map(|trial| {
+                            window::pivot_seed(&pivot, trial)
+                                .unwrap()
+                                .filter(|&seed| oracle(&pc, &q, seed) == 1)
+                                .map(|seed| PivotMatch { trial, seed })
+                        })
+                        .collect::<Vec<_>>();
+                    assert_eq!(expected.iter().any(|hit| hit.seed == witness), !negative);
+                    let pc3::Page::Complete(raw, _) =
+                        device.collect(plan.words(), start, stop, 16).unwrap()
+                    else {
+                        panic!("unexpected overflow");
+                    };
+                    assert_eq!(
+                        raw, expected,
+                        "revision {revision}, Calamity Extra {extra}, witness {i}"
+                    );
+                    positives += usize::from(!negative);
+                }
+            }
+            eprintln!("revision {revision}, Calamity Extra {extra}: {positives} positive witness windows and {positives} negative controls, 0 mismatches");
+        }
+    }
+}

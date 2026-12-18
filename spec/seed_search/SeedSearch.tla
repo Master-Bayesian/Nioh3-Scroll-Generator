@@ -1,6 +1,6 @@
 ----------------------------- MODULE SeedSearch -----------------------------
 EXTENDS Naturals, FiniteSets
-CONSTANTS ImplicitCpuFault, UncommittedCursorFault
+CONSTANTS ImplicitCpuFault, UncommittedCursorFault, OverflowCommitFault
 VARIABLES policy, preference, cuda, directcompute, backend, state,
           cursor, pending, checkpoint, published, publishCount
 vars == <<policy, preference, cuda, directcompute, backend, state,
@@ -46,7 +46,14 @@ Resume == /\ state = "cancelled" /\ state' = "ready" /\ backend' = "none"
 Failure == /\ state = "running" /\ state' = "failed" /\ pending' = cursor
            /\ UNCHANGED <<policy, preference, cuda, directcompute, backend,
                          cursor, checkpoint, published, publishCount>>
-Next == Select \/ Dispatch \/ Decide \/ Publish \/ Cancel \/ Resume \/ Failure
+\* Overflow discards the entire pending output and reselects the same prefix.
+\* The injected defect advances the cursor using the discarded output.
+Overflow == /\ state = "running" /\ cursor < 3
+            /\ state' = "selected"
+            /\ cursor' = IF OverflowCommitFault THEN cursor + 1 ELSE cursor
+            /\ UNCHANGED <<policy, preference, cuda, directcompute, backend,
+                          pending, checkpoint, published, publishCount>>
+Next == Select \/ Dispatch \/ Decide \/ Publish \/ Cancel \/ Resume \/ Failure \/ Overflow
 Spec == Init /\ [][Next]_vars
 TypeOK == /\ policy \in {"strict", "allow"}
           /\ preference \in {"auto", "cuda", "directcompute"}

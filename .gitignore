@@ -129,3 +129,8 @@ apps/tauri/src-tauri/gen/
 # Cross-vendor seed search sources
 !research/native_seed_search.hlsl
 !research/native_directcompute_seed.inl
+!research/native_pc3_search_abi.h
+!research/native_pc3_search_host.inl
+!research/native_pc3_search_device.inl
+!research/native_pc3_selftest.cpp
+!research/native_enemy_matcher.cuh

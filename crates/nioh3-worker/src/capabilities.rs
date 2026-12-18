@@ -161,9 +161,7 @@ mod platform {
         Capabilities {
             cuda_pivot_and_auxiliary: cuda,
             directcompute_pivot_and_auxiliary: if crate::preimage::file_sha256(preimage)
-                .ok()
-                .as_deref()
-                == Some(crate::preimage::PREIMAGE_SHA256)
+                .is_ok_and(|digest| crate::preimage::verified_preimage_sha256(&digest))
             {
                 unsafe {
                     probe_export::<PreimageProbe>(preimage, b"d3d11_seed_search_available\0")

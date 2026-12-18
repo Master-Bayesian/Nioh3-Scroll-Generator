@@ -860,3 +860,83 @@ void append_match(uint seed,uint flat) { uint index;InterlockedAdd(Counters[0],1
 [numthreads(256,1,1)]void FilterPrimary(uint3 id:SV_DispatchThreadID) { if(id.x>=item_count)return;uint index=input_base+id.x;Results[index]=uint2(primary_id(Data[Data[5]+index],false),0u); }
 [numthreads(64,1,1)]void FilterAuxiliary(uint3 id:SV_DispatchThreadID) { if(id.x>=item_count)return;uint index=input_base+id.x;Results[index]=uint2(auxiliary_accepts(evaluate_auxiliary(Data[Data[5]+index]))?1u:0u,0u); }
 [numthreads(1,1,1)]void SeedSelfTest(uint3 id:SV_DispatchThreadID) { Results[0]=uint2(lcg_step(0x12345678u),kLcgInverse*(lcg_step(0x12345678u)-1u));Counters[0]=1u; }
+
+
+// PC3 binds its own resources. Legacy entries never reference these slots.
+#include "native_pc3_search_device.inl"
+
+StructuredBuffer<uint> p3InputSeeds : register(t5);
+RWStructuredBuffer<P3Record> p3Records : register(u4);
+RWStructuredBuffer<uint> p3CompactCount : register(u5);
+RWStructuredBuffer<uint> p3Stats : register(u6);
+RWStructuredBuffer<uint> p3Output : register(u7);
+
+cbuffer Pc3DispatchConstants : register(b1) {
+    uint p3Family;
+    uint p3Flat;
+    uint p3CountThisDispatch;
+    uint p3Offset;
+    uint p3Capacity;
+    uint p3Filtering;
+    uint p3Reserved0;
+    uint p3Reserved1;
+};
+
+[numthreads(64,1,1)]
+void Pc3Enumerate(uint3 tid : SV_DispatchThreadID) {
+    uint i=tid.x;
+    if (i>=p3CountThisDispatch) return;
+    P3Plan plan; plan.unused=0;
+    uint seed=P3_NONE;
+    if (p3Filtering!=0) seed=p3InputSeeds[p3Offset+i];
+    else seed=p3Enumerate(plan,p3Family,p3Flat+i);
+    if (!p3Natural(seed)) return;
+    uint slot;
+    InterlockedAdd(p3CompactCount[0],1,slot);
+    P3Record r;
+    r.seed=seed; r.offset=p3Offset+i; r.flags=P3_NATURAL; r.mode=0; r.terrain=0;
+    p3Records[slot]=r;
+}
+
+[numthreads(64,1,1)]
+void Pc3Effects(uint3 tid : SV_DispatchThreadID) {
+    if (tid.x>=p3CompactCount[0]) return;
+    P3Plan plan; plan.unused=0;
+    P3Record r=p3Records[tid.x];
+    p3Effects(plan,r,p3Filtering!=0);
+    p3Records[tid.x]=r;
+}
+
+[numthreads(64,1,1)]
+void Pc3Auxiliary(uint3 tid : SV_DispatchThreadID) {
+    if (tid.x>=p3CompactCount[0]) return;
+    P3Plan plan; plan.unused=0;
+    P3Record r=p3Records[tid.x];
+    if ((r.flags&P3_FAULT)==0) p3Auxiliary(plan,r);
+    p3Records[tid.x]=r;
+}
+
+void p3Finish(uint index, bool filtering) {
+    if (index>=p3CompactCount[0]) return;
+    P3Record r=p3Records[index];
+    for (uint i=0; i<5; ++i)
+        if ((r.flags & (1u<<i))!=0) InterlockedAdd(p3Stats[i+1],1);
+    if ((r.flags&P3_FAULT)!=0) {
+        InterlockedMax(p3Stats[6],P3_NONE-r.offset);
+    } else if ((r.flags&P3_MATCH)==P3_MATCH) {
+        uint slot;
+        InterlockedAdd(p3Stats[0],1,slot);
+        if (filtering) {
+            p3Output[r.offset]=1;
+        } else if (slot<p3Capacity) {
+            p3Output[2*slot]=r.seed;
+            p3Output[2*slot+1]=r.offset;
+        }
+    }
+}
+[numthreads(64,1,1)]
+void Pc3Collect(uint3 tid : SV_DispatchThreadID) { p3Finish(tid.x,false); }
+[numthreads(64,1,1)]
+void Pc3Filter(uint3 tid : SV_DispatchThreadID) { p3Finish(tid.x,true); }
+[numthreads(4,1,1)]
+void Pc3SelfTest(uint3 tid : SV_DispatchThreadID) { p3Output[tid.x]=p3SelfTestValue(tid.x); }

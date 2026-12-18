@@ -12,5 +12,12 @@
       "UncommittedCursorFault": true
     },
     "expected": "Invariant CursorIsCommitted is violated"
+  },
+  {
+    "name": "overflowed-window-commit",
+    "overrides": {
+      "OverflowCommitFault": true
+    },
+    "expected": "Invariant CursorIsCommitted is violated"
   }
 ]

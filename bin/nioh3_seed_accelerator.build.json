@@ -2,11 +2,20 @@
   "schema": "nioh3-native-build/v1",
   "component": "nioh3_seed_accelerator",
   "abi_version": 2,
-  "build_id": "sha256:7826ab5226d82e8825eff32c81cdf6650129e46d6919cb04a58b7ea08065acf7",
+  "pc3_seed_search_abi": 3,
+  "pc3_build_id": "sha256:7d88a99f490fdc48790c9d270d3bb145fdb23009c5336b4336c4c75bb6a1eca6",
+  "sources": {
+    "research/native_seed_accelerator.cu": "6e4e05fa97ebb6e8d713d86c41b189d9b4d006468359473d3f1f65c21924caa4",
+    "research/native_enemy_matcher.cuh": "e3c0ebd957998c9aabf8e1b1cc51dc3569ca739bc6a16588bafb08099fb29af7",
+    "research/native_pc3_search_abi.h": "c256f40867720d52617dd825745e58e93e4decec0e771d485044b3f0f1eaefe3",
+    "research/native_pc3_search_host.inl": "b1850ee357e79732e8b701f02e53d6aaa6c8b096d148dffcb0a530be215c4fbd",
+    "research/native_pc3_search_device.inl": "77ad6e5dcabdf73917789d63d72342caf5d2e7f5e91c32739b5adb5e69ca47b1"
+  },
+  "build_id": "sha256:6e4e05fa97ebb6e8d713d86c41b189d9b4d006468359473d3f1f65c21924caa4",
   "source": "research/native_seed_accelerator.cu",
-  "source_sha256": "7826ab5226d82e8825eff32c81cdf6650129e46d6919cb04a58b7ea08065acf7",
+  "source_sha256": "6e4e05fa97ebb6e8d713d86c41b189d9b4d006468359473d3f1f65c21924caa4",
   "binary": "nioh3_seed_accelerator.dll",
-  "binary_sha256": "03b5ac233d96e9810643e2e9c48bbba40bfe50b06810d0e4c05567ad673cb118",
+  "binary_sha256": "f0af6bfc647b717fc0ca26423516fd94179e6f36fe86ec54190fa4884f54f779",
   "compiler": "Build cuda_13.3.r13.3/compiler.38244171_0",
-  "flags": "-O3 -shared -gencode=arch=compute_75,code=sm_75 -gencode=arch=compute_86,code=sm_86 -gencode=arch=compute_89,code=sm_89 -gencode=arch=compute_89,code=compute_89 -gencode=arch=compute_120,code=sm_120 -gencode=arch=compute_120,code=compute_120"
+  "flags": "-std=c++17 -O3 -shared -Xptxas=-v -gencode=arch=compute_75,code=sm_75 -gencode=arch=compute_86,code=sm_86 -gencode=arch=compute_89,code=sm_89 -gencode=arch=compute_89,code=compute_89 -gencode=arch=compute_120,code=sm_120 -gencode=arch=compute_120,code=compute_120"
 }

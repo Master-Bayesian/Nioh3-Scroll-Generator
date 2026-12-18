@@ -12,6 +12,8 @@
 //! `unsafe` in this file is contained in the private [`platform`] module and in
 //! the thin wrappers that call it.
 
+pub(crate) mod pc3;
+
 use crate::direct_seed::{DirectSeed, SeedBackendChoice, SeedBackendPreference};
 use std::path::Path;
 use std::rc::Rc;

@@ -137,6 +137,7 @@ pub(crate) enum Source {
 pub(crate) struct Archive {
     data: Vec<u8>,
     entries: usize,
+    pub(crate) digest: String,
 }
 impl Archive {
     pub fn read(exe: &Path, src: Source) -> Result<Self> {
@@ -194,7 +195,20 @@ impl Archive {
                 "companion record mismatch",
             )?;
         }
-        Ok(Self { data, entries })
+        let digest = sha256_hex(
+            format!(
+                "{}{}{}",
+                sha256_hex(&data),
+                sha256_hex(&names),
+                sha256_hex(&sizes)
+            )
+            .as_bytes(),
+        );
+        Ok(Self {
+            data,
+            entries,
+            digest,
+        })
     }
 
     pub fn bytes(&self, i: usize) -> Result<Vec<u8>> {
@@ -288,10 +302,8 @@ mod tests {
 
     #[test]
     fn verify_executable_enforces_pe_and_archive_presence() -> Result<()> {
-        let dir = std::env::temp_dir().join(format!(
-            "nioh3-pc30001-archive-test-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("nioh3-pc30001-archive-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let err = |e: std::io::Error| e.to_string();
         std::fs::create_dir_all(dir.join("archive")).map_err(err)?;
