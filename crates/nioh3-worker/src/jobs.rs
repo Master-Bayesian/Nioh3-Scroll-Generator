@@ -194,12 +194,14 @@ impl JobStore {
     ///
     /// Read-only and independent of the running job: it neither claims the
     /// worker nor touches any job. A query this preflight cannot judge (the
-    /// save-bound NG4/NG5 route, or tables that failed to load) answers
+    /// legacy save-bound NG4/NG5 route, or tables that failed to load) answers
     /// `checked: false` rather than a guess.
     pub fn feasibility(&self, query_payload: &Value) -> Result<Value, RequestError> {
         let mut query = SearchQuery::for_version(query_payload, self.source.installed())?;
         let unchecked = serde_json::json!({ "checked": false, "feasible": true, "reason": null });
-        if query.playthrough > 3 || self.source.resolve_query(&mut query).is_err() {
+        if (!self.source.installed() && query.playthrough > 3)
+            || self.source.resolve_query(&mut query).is_err()
+        {
             return Ok(unchecked);
         }
         let Some(factory) = &self.factory else {
@@ -799,6 +801,15 @@ pub(crate) fn accepts(query: &SearchQuery, materialized: &MaterializedCandidate)
         return false;
     }
     let candidate = &materialized.candidate;
+    if query.require_star_effect
+        && !candidate.effects.iter().any(|effect| {
+            !matches!(effect.effect_id, 1 | u32::MAX)
+                && effect.metadata & 0x0002_0000 == 0
+                && effect.metadata & 0x0004_0000 != 0
+        })
+    {
+        return false;
+    }
     if !query.installed
         && !query.initial_challenge_counts.is_empty()
         && !query.initial_challenge_counts.contains(
@@ -1416,6 +1427,130 @@ mod tests {
             .expect("judged");
         assert_eq!(unjudged["checked"], false);
         assert_eq!(unjudged["feasible"], true);
+    }
+
+    #[test]
+    fn star_filter_checks_only_ordinary_final_occurrences() {
+        let mut payload = query_payload(4, "flat");
+        payload["require_star_effect"] = json!(true);
+        payload["effect_occurrences"] = json!([
+            {"scope":"primary","alternatives":[{"effect_id":64956,"minimum_roll_percent":70}]},
+            {"scope":"secondary","alternatives":[{"effect_id":44,"minimum_roll_percent":75},
+                                                 {"effect_id":45,"minimum_roll_percent":90}]}
+        ]);
+        let mut q = SearchQuery::for_version(&payload, true).unwrap();
+        q.installed = true;
+        let mut hit = FakeSource {
+            auxiliary_match: Some(true),
+            enemy_occurrence_match: Some(true),
+        }
+        .materialize(&q, 42, 1, None)
+        .unwrap();
+        let mut secondary = hit.candidate.effects[0];
+        secondary.slot = 2;
+        secondary.effect_id = 44;
+        hit.candidate.effects.push(secondary);
+        hit.payload["stage_one_effects"] = json!([{"effect_id":44,"metadata":0x40000}]);
+        assert!(!accepts(&q, &hit), "stage-only star");
+        for (effect_id, metadata) in [(1, 0x84 << 16), (u32::MAX, 0x40000), (46, 0x60000)] {
+            let excluded = CandidateEffect {
+                slot: 3,
+                effect_id,
+                metadata,
+                ..secondary
+            };
+            hit.candidate.effects.push(excluded);
+            assert!(!accepts(&q, &hit), "excluded {effect_id}");
+            hit.candidate.effects.pop();
+        }
+        hit.candidate.effects[0].metadata = 0x40000;
+        assert!(accepts(&q, &hit), "primary star");
+        hit.candidate.effects[0].metadata = 0;
+        hit.candidate.effects[1].metadata = 0x40000;
+        assert!(accepts(&q, &hit), "star satisfies the OR group");
+        hit.candidate.effects[1].roll_percent = Some(50);
+        assert!(
+            !accepts(&q, &hit),
+            "star does not bypass the roll threshold"
+        );
+        hit.candidate.effects[1] = secondary;
+        q.require_star_effect = false;
+        assert!(
+            accepts(&q, &hit),
+            "ordinary filters permit the same unstarred record"
+        );
+    }
+
+    struct InstalledSource;
+
+    impl CandidateSource for InstalledSource {
+        fn installed(&self) -> bool {
+            true
+        }
+
+        fn resolve_query(&self, query: &mut SearchQuery) -> Result<(), CollectorError> {
+            query.installed = true;
+            Ok(())
+        }
+
+        fn materialize(
+            &self,
+            query: &SearchQuery,
+            seed: u32,
+            trial: u64,
+            grace: Option<&nioh3_domain::effect::GraceMap>,
+        ) -> Result<MaterializedCandidate, CollectorError> {
+            FakeSource {
+                enemy_occurrence_match: Some(true),
+                auxiliary_match: Some(true),
+            }
+            .materialize(query, seed, trial, grace)
+        }
+    }
+
+    #[test]
+    fn installed_feasibility_and_star_resume_binding() {
+        let store = Arc::new(
+            JobStore::new(
+                CONTEXT,
+                Some(Arc::new(InfeasibleFactory)),
+                Arc::new(InstalledSource),
+            )
+            .unwrap(),
+        );
+        let mut payload = query_payload(4, "flat");
+        for playthrough in [4, 5] {
+            payload["playthrough"] = json!(playthrough);
+            assert_eq!(store.feasibility(&payload).unwrap()["checked"], true);
+            assert_eq!(store.feasibility(&payload).unwrap()["feasible"], false);
+            assert!(!store.alive.load(Ordering::Acquire));
+            let legacy = open_store_with(Some(Arc::new(InfeasibleFactory)));
+            assert_eq!(legacy.feasibility(&payload).unwrap()["checked"], false);
+        }
+        let store = Arc::new(
+            JobStore::new(
+                CONTEXT,
+                Some(Arc::new(FixedFactory(ramped_pages(1, 10)))),
+                Arc::new(InstalledSource),
+            )
+            .unwrap(),
+        );
+        payload["require_star_effect"] = json!(true);
+        let started = store.start(&payload, &bounded_params()).unwrap();
+        let done = wait_terminal(&store, &started.job_id);
+        let token = done.resume_token.unwrap();
+        payload["require_star_effect"] = json!(false);
+        assert_eq!(
+            store
+                .start(&payload, &resume_bounded(&token))
+                .unwrap_err()
+                .code,
+            "INVALID_RESUME_TOKEN"
+        );
+        payload["require_star_effect"] = json!(true);
+        let resumed = store.start(&payload, &resume_bounded(&token)).unwrap();
+        assert_eq!(resumed.start_cursor, done.cursor);
+        wait_terminal(&store, &resumed.job_id);
     }
 
     fn open_store_with(factory: Option<Arc<dyn SearchFactory>>) -> Arc<JobStore> {

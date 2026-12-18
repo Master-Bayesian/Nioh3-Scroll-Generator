@@ -6,8 +6,8 @@ import assert from "node:assert/strict";
 import { installPC30001, scrollTitle, type GameData, type GameLanguage } from "../../tauri/pc30001-data";
 import { candidateSample, formQuery, loadDesktopCatalog, previewSeed, workerQuery } from "../../workshop/desktop-bridge";
 import { remembered } from "../../workshop/RuntimeCompatibility";
-import { hydrateCatalog, installedPool } from "../../workshop/installed-catalog";
-import { initialQuery, queryProblem } from "../../workshop/model";
+import { hydrateCatalog, installedPool, scrollTypeLabel, standardBattleScroll, calamityScroll, normalShura, deepShura } from "../../workshop/installed-catalog";
+import { initialQuery, matches, queryProblem } from "../../workshop/model";
 import { knownIdPreviewState } from "../../workshop/known-id-preview";
 import { searchStartParams } from "../../workshop/search-policy";
 import { sampleKey, FavoritesStore } from "../src/favorites-store";
@@ -53,6 +53,7 @@ function fixture(locale: GameLanguage): GameData {
 test("PC 3 pools, previews and favorites preserve installed identities",async()=>{
   assert.equal(initialQuery().level,180);
   assert.equal("revision" in workerQuery(initialQuery()),false);
+  assert.equal('require_star_effect' in workerQuery({ ...initialQuery(), requireStarEffect: true }), false);
   installPC30001(fixture("zh-CN"),fixture("en-US"),fixture("ja-JP"));
   assert.equal(scrollTitle("82dd"),"zh-CN item "+0xdd82);
   assert.equal(scrollTitle("23d5"),"zh-CN item "+0xd523);
@@ -64,12 +65,20 @@ test("PC 3 pools, previews and favorites preserve installed identities",async()=
   assert.ok(queryProblem({...q,level:201},true));
   const query=workerQuery(q);
   assert.equal(query.calamity_extra,true);
+  assert.equal(Object.hasOwn(query, "require_star_effect"), false);
+  const starred = workerQuery({ ...q, requireStarEffect: true });
+  assert.deepEqual(starred, { ...query, require_star_effect: true });
+  assert.equal(formQuery(searchStartParams({
+    query: starred, contextDigest: "", resultCount: 1, allowCpuFallback: false,
+  })).requireStarEffect, true);
   const restored=formQuery(searchStartParams({query,contextDigest:"",resultCount:1,allowCpuFallback:false}));
   assert.equal(restored.revision,1);
   assert.equal(restored.calamityExtra,true);
   const profile={playthrough:5 as const,revision:1 as const,calamity_extra:true,record_type:0xd523};
   const candidate={...profile,seed:0x3000002a,rarity:5,mode_mask:4,installable:true,
-    candidate_id:"test",context_digest:"a".repeat(64),effects:[{slot:1,effect_id:1},{slot:5,effect_id:2}],
+    candidate_id:"test",context_digest:"a".repeat(64),effects:[{slot:1,effect_id:11,metadata:0},
+      {slot:5,effect_id:2,metadata:0x60000},{slot:6,effect_id:1,metadata:0x840000},
+      {slot:7,effect_id:14,metadata:0x40000},{slot:8,effect_id:0xffffffff,metadata:0x40000}],
     auxiliary:{terrain:{value:42,display_effect_keys:[]},enemy_groups:[],special_rules:[]}};
   const calls: unknown[]=[];
   Object.defineProperty(globalThis,"window",{configurable:true,value:{
@@ -95,6 +104,18 @@ test("PC 3 pools, previews and favorites preserve installed identities",async()=
     assert.equal(installedPool(5,5,true,1)?.graces.length,1);
     assert.deepEqual(installedPool(5,5,true,1)?.enemies[0].possessedKeys,[81]);
     assert.equal(sample.effects[1].role,"恩宠");
+    assert.deepEqual(sample.effects.map(e => e.star), [undefined, undefined, undefined, true]);
+    assert.equal(matches(sample, { ...q, requireStarEffect: true }), true);
+    assert.equal(matches({ ...sample, effects: sample.effects.slice(0, 3) }, { ...q, requireStarEffect: true }), false);
+    assert.deepEqual(scrollTypeLabel({ng: 4}), {type: standardBattleScroll});
+    assert.deepEqual(scrollTypeLabel({ng: 5}), {type: calamityScroll, tier: normalShura});
+    assert.deepEqual(scrollTypeLabel(q), {type: calamityScroll, tier: deepShura});
+    const savedHeader = { ...sample, playthrough: 4 };
+    assert.deepEqual(scrollTypeLabel(savedHeader), {type: calamityScroll, tier: deepShura});
+    assert.deepEqual(scrollTypeLabel({ ...savedHeader, mode_mask: undefined }), {type: calamityScroll, tier: deepShura});
+    assert.deepEqual(scrollTypeLabel({ ...savedHeader, mode_mask: 2 }), {type: calamityScroll});
+    assert.deepEqual(scrollTypeLabel({ ...savedHeader, mode_mask: 99 }), {type: calamityScroll});
+    assert.equal(scrollTypeLabel({ ...savedHeader, record_type: 0xdead }), undefined);
     assert.equal(sample.terrainId,"terrain:2A");
     assert.equal(sample.backend?.installable,true);
     assert.equal(sampleKey(sample),"5:5:200:805306410:r1:m4:extra");
@@ -110,6 +131,8 @@ test("PC 3 pools, previews and favorites preserve installed identities",async()=
     assert.equal(saved[0].sample.backend,undefined);
     const state={origin:"known_id" as const,input:"42",candidateSeed:sample.seed,displayed:q,current:q,pending:false};
     assert.equal(knownIdPreviewState(state).kind,"current");
+    const changedFilter = { ...q, requireStarEffect: true };
+    assert.equal(knownIdPreviewState({ ...state, current: changedFilter }).kind, "current");
     assert.equal(knownIdPreviewState({...state,current:{...q,revision:2}}).kind,"stale");
     assert.equal(knownIdPreviewState({...state,current:{...q,calamityExtra:false}}).kind,"stale");
     await assert.rejects(loadDesktopCatalog(5,{...profile,record_type:0xdd82}),/PC30001_CONTEXT_MISMATCH/);

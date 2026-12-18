@@ -1340,3 +1340,11 @@ td.favorite-actions>.loadout-copy-one{margin:0 4px 0 0}
 .live-equipment-drop{margin:10px 0;padding:10px 12px;border:1px solid #e3c9a0;border-radius:8px;background:#fdf6ea}
 /* Save picker: a two-line face over the native select (themed in arc.css). */
 .save-select{position:relative;display:block;flex:1;min-width:0;width:100%}.save-select>select{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}.save-select-face{display:flex;flex-direction:column;justify-content:center;min-height:40px;padding:4px 28px 4px 10px;border:1px solid #c3cbbf;border-radius:6px;white-space:normal}.save-select-face b,.save-select-face small{overflow-wrap:anywhere}
+.star-filter-control { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 12px; padding:4px 10px 6px; }
+.star-filter-control label { cursor:pointer; }
+.star-filter-control small { min-width:0; }
+.scroll-type-help { grid-column:1/-1; font-size:12px; overflow-wrap:anywhere; }
+html .search-page .search-fields label.installed-journey { grid-column:span 2; }
+.scroll-type { display:flex; flex-wrap:wrap; gap:0 8px; margin-top:2px; font-size:11px; overflow-wrap:anywhere; }
+.scroll-effect-star { display:inline-block; margin-inline-end:4px; }
+.result-scroll .scroll.scroll-extra-slots > section:first-of-type { grid-auto-rows:minmax(20px,auto); }

@@ -97,7 +97,8 @@ export function workerQuery(q: Query): StartParams["query"] {
   const query = {
     playthrough: q.ng,
     ...(pc30001 ? {revision:q.revision ?? 2,calamity_extra:q.ng===5 && !!q.calamityExtra,
-      ...(q.record_type ? {record_type:q.record_type} : {})} : {}),
+      ...(q.record_type ? {record_type:q.record_type} : {}),
+      ...(q.requireStarEffect ? {require_star_effect:true} : {})} : {}),
     rarity: q.rarity,
     level: q.level,
     primary_effect_ids: primary.map((e) => Number(e.id)),
@@ -232,25 +233,23 @@ export function candidateSample(
     },
     effects: candidate.effects
       .filter((e) => e.effect_id !== 0xffffffff)
-      .map((e) => ({
-        id: String(e.effect_id),
-        name:
-          (pc30001 && data.editorEffects.find(v=>v.id===String(e.effect_id))?.name) || names.get(e.effect_id) ||
-          data.editorEffects.find((v) => v.id === String(e.effect_id))?.name ||
-          "未知词条",
-        roll: e.roll_percent ?? 0,
-        raw: e.value,
-        role:
-          e.slot === 1
-            ? "主词条"
-            : graces.has(e.effect_id) &&
-                (pc30001 || (candidate.rarity === 4 && e.slot === 5) ||
-                  (candidate.rarity === 5 && e.slot === 6))
-              ? "恩宠"
-              : candidate.rarity === 3 && e.slot === 5 && e.effect_id === 1
-                ? "成长词条"
-                : "副词条",
-      })),
+      .map((e) => {
+        const id = String(e.effect_id);
+        const editorName = data.editorEffects.find((effect) => effect.id === id)?.name;
+        const grace = pc30001 ? (e.metadata & 0x0002_0000) !== 0
+          : graces.has(e.effect_id) && ((candidate.rarity === 4 && e.slot === 5) ||
+            (candidate.rarity === 5 && e.slot === 6));
+        const growth = e.effect_id === 1 && (pc30001 || (candidate.rarity === 3 && e.slot === 5));
+        const star = pc30001 && !grace && !growth && (e.metadata & 0x0004_0000) !== 0;
+        return {
+          id,
+          name: (pc30001 && editorName) || names.get(e.effect_id) || editorName || "未知词条",
+          roll: e.roll_percent ?? 0,
+          raw: e.value,
+          ...(star ? { star: true } : {}),
+          role: grace ? "恩宠" : growth ? "成长词条" : e.slot === 1 ? "主词条" : "副词条",
+        };
+      }),
     capacity: candidate.initial_challenge_capacity,
     enemyKeys:
       enemyOccurrences?.map((occurrence) => occurrence.lookupKey) ||
@@ -455,7 +454,8 @@ export function formQuery(params: StartParams): Query {
     unrestricted: !value.primary_effect_ids.length,
     primaryCount: Math.max(1, value.effect_occurrences?.find(r=>r.scope==='primary')?.alternatives.length??value.primary_effect_ids.length),
     ng: value.playthrough,
-    ...(pc30001 ? {revision:value.revision || 2,calamityExtra:!!value.calamity_extra,record_type:value.record_type}:{}),
+    ...(pc30001 ? {revision:value.revision || 2,calamityExtra:!!value.calamity_extra,record_type:value.record_type,
+      ...(value.require_star_effect === true ? {requireStarEffect:true} : {})}:{}),
     rarity: value.rarity,
     level: value.level,
     recommended: 350,

@@ -57,7 +57,7 @@ function infeasibleConditions(detail: string): string {
  * as a hint, never as a failure to report.
  */
 export function isUserCorrectable(message: string): boolean {
-  return /no solution in the native generation structure|原生生成结构中无解|no legal native path|compiled no plan family|has no draw-1 preimage|at most 32 scratch keys|FAVORITES_CAPACITY_REACHED|CART_CAPACITY_REACHED|Possessed is available only|Unequip the item in game before removing it/i.test(
+  return /STAR_EFFECT_UNAVAILABLE|STAR_EFFECT_FILTER_UNSUPPORTED|no solution in the native generation structure|原生生成结构中无解|no legal native path|compiled no plan family|has no draw-1 preimage|at most 32 scratch keys|FAVORITES_CAPACITY_REACHED|CART_CAPACITY_REACHED|Possessed is available only|Unequip the item in game before removing it/i.test(
     message,
   );
 }
@@ -82,6 +82,10 @@ export function isLiveAddLockError(message: string): boolean {
 
 /** User-facing next steps; the broker keeps full technical errors in rolling logs. */
 export function publicError(message: string): string {
+  if (message.includes("STAR_EFFECT_UNAVAILABLE"))
+    return "当前绘卷类型和稀有度无法生成星号词条。";
+  if (message.includes("STAR_EFFECT_FILTER_UNSUPPORTED"))
+    return "当前搜索服务不支持星号词条筛选。";
   if (hasCjk(message)) message = stripErrorPrefix(message);
   const infeasible = message.match(/no solution in the native generation structure: ([\s\S]*)$/);
   if (infeasible) return infeasibleConditions(infeasible[1]);

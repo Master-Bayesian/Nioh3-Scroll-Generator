@@ -1,10 +1,10 @@
 import type { DesktopApi } from './api';
-import type { Handshake, JobSnapshot } from '../../../packages/contracts/responses';
-import type { StartParams } from './worker-client';
+import type { JobSnapshot } from '../../../packages/contracts/responses';
+import type { SearchHandshake, StartParams } from './worker-client';
 
 export const terminal = (job: JobSnapshot) => ['completed', 'cancelled', 'failed'].includes(job.state);
 export interface SearchState {
-  handshake: Handshake | null;
+  handshake: SearchHandshake | null;
   job: JobSnapshot | null;
   submitted: StartParams | null;
   error: string | null;
@@ -39,6 +39,10 @@ export class SearchController {
   }
   async start(params: StartParams) {
     if (this.state.busy || !this.state.handshake || (this.state.job && !terminal(this.state.job))) return;
+    if (params.query.require_star_effect && this.state.handshake.capabilities.star_effect_filter !== true) {
+      this.update({ error: 'STAR_EFFECT_FILTER_UNSUPPORTED' });
+      return;
+    }
     const submitted = structuredClone(params);
     const epoch = ++this.epoch;
     this.update({ busy: true, error: null, submitted, job: null });

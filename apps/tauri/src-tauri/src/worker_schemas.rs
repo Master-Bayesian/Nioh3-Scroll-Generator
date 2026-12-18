@@ -67,7 +67,10 @@ fn extend(value: &mut Value) {
                     *report = nioh3_pc30001::compatibility_schema();
                 }
                 if p.contains_key("seed_accelerator_abi") && p.contains_key("context_digest") {
-                    p.insert("game_file_version".into(), json!({"enum":["3.0.1.0","3.0.2.0"]}));
+                    p.insert(
+                        "game_file_version".into(),
+                        json!({"enum":["3.0.1.0","3.0.2.0"]}),
+                    );
                 }
                 if p.contains_key("effect_id")
                     && p.contains_key("tail_0")
@@ -222,6 +225,88 @@ fn installed_inventory_snapshot_versions() -> Result<(), String> {
     Ok(())
 }
 
+#[test]
+fn installed_star_search_schema_preserves_raw_digest() -> Result<(), String> {
+    let requests = include_bytes!("../../../../packages/contracts/request.schema.json");
+    let responses = include_bytes!("../../../../packages/contracts/response.schema.json");
+    let legacy = compile_schemas("offline_search", requests, responses, false)?;
+    let installed = compile_schemas("offline_search", requests, responses, true)?;
+    assert_eq!(installed.digest, legacy.digest);
+    let query = json!({
+        "playthrough": 3, "rarity": 4, "level": 180,
+        "primary_effect_ids": [], "required_secondary_ids": [], "required_secondary_id_groups": [],
+        "grace_effect_id": null, "minimum_roll_percent_by_effect_id": [],
+        "auxiliary": {
+            "required_terrain_effect_keys": [], "required_terrain_effect_key_groups": [],
+            "required_special_rule_keys": [], "required_special_rule_key_groups": [],
+            "required_enemy_lookup_keys": [], "required_enemy_lookup_key_groups": []
+        }
+    });
+    for method in ["search.start", "search.feasibility"] {
+        let params = if method == "search.start" {
+            json!({"query":query,"context_digest":"a".repeat(64),"result_count":1,
+                   "page_trials":65536,"job_trials":65536,"allow_cpu_fallback":true,"resume_token":null})
+        } else {
+            json!({"query":query})
+        };
+        let envelope = json!({"protocol":1,"id":"star","method":method,"params":params});
+        assert!(installed.request.is_valid(&envelope), "{envelope}");
+        assert!(legacy.request.is_valid(&envelope), "{envelope}");
+        for value in [
+            json!(true),
+            json!(false),
+            Value::Null,
+            json!(0),
+            json!("true"),
+        ] {
+            let mut frame = envelope.clone();
+            frame["params"]["query"]["require_star_effect"] = value.clone();
+            assert_eq!(
+                installed.request.is_valid(&frame),
+                value.is_boolean(),
+                "{frame}"
+            );
+            assert!(!legacy.request.is_valid(&frame), "{frame}");
+        }
+        let mut frame = envelope;
+        frame["params"]["require_star_effect"] = json!(true);
+        assert!(!installed.request.is_valid(&frame), "{frame}");
+    }
+    for (method, params) in [
+        (
+            "candidate.preview",
+            json!({"seed":42,"playthrough":3,"rarity":4,"level":180}),
+        ),
+        (
+            "search.catalog",
+            json!({"playthrough":3,"rarity":4,"locale":"en-US"}),
+        ),
+    ] {
+        let mut frame = json!({"protocol":1,"id":"star","method":method,"params":params});
+        assert!(installed.request.is_valid(&frame), "{frame}");
+        frame["params"]["require_star_effect"] = json!(true);
+        assert!(!installed.request.is_valid(&frame), "{frame}");
+    }
+    let mut handshake = json!({"protocol":1,"id":"star","ok":true,"result":{
+        "protocol":1,"role":"offline_search","contract_digest":installed.digest,
+        "context":{"product_version":"test","game_profile":"test","game_file_version":"3.0.2.0",
+            "versioned_resource_dir":"test","bundle_digest":"test","versioned_digest":"test",
+            "resources_digest":"test","algorithm_version":"test","policy_version":"test",
+            "context_digest":"test","legacy_context_digest":"test","production_authority":true,
+            "seed_accelerator_abi":null,"seed_accelerator_build_id":null},
+        "capabilities":{"playthroughs":[1,2,3,4,5],"rarities":[3,4,5],"cuda_pivot_and_auxiliary":false,
+            "directcompute_effect_filter":false,"cpu_exact_replay":true,"bulk_cpu_requires_opt_in":true,
+            "save_write":false,"runtime_calls":false}
+    }});
+    assert!(installed.response.is_valid(&handshake));
+    handshake["result"]["capabilities"]["star_effect_filter"] = json!(true);
+    assert!(installed.response.is_valid(&handshake));
+    assert!(!legacy.response.is_valid(&handshake));
+    handshake["result"]["capabilities"]["star_effect_filter"] = json!("true");
+    assert!(!installed.response.is_valid(&handshake));
+    Ok(())
+}
+
 fn extend_search(request: &mut Value, response: &mut Value) -> Result<(), String> {
     for branch in request["oneOf"]
         .as_array_mut()
@@ -234,7 +319,11 @@ fn extend_search(request: &mut Value, response: &mut Value) -> Result<(), String
         let props = &mut branch["properties"]["params"]["properties"];
         let fields = match method.as_str() {
             "candidate.preview" | "search.catalog" => props,
-            "search.start" | "search.feasibility" => &mut props["query"]["properties"],
+            "search.start" | "search.feasibility" => {
+                let query = &mut props["query"]["properties"];
+                query["require_star_effect"] = json!({"type":"boolean"});
+                query
+            }
             _ => continue,
         };
         fields["playthrough"] = json!({"enum":[1,2,3,4,5]});
@@ -261,7 +350,7 @@ fn extend_search(request: &mut Value, response: &mut Value) -> Result<(), String
     caps["playthroughs"] = json!({"const":[1,2,3,4,5]});
     caps["revisions"] = json!({"const":[1,2]});
     caps["max_effect_level"] = json!({"const":200});
-    for key in ["cuda_pivot", "directcompute_pivot"] {
+    for key in ["cuda_pivot", "directcompute_pivot", "star_effect_filter"] {
         caps[key] = json!({"type":"boolean"});
     }
     let catalog = &mut definitions["SearchCatalog"]["properties"];

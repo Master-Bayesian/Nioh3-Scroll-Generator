@@ -10,6 +10,33 @@ export type Pool = Pick<typeof data, "enemies" | "rules" | "terrains"> & {
 };
 const pools = new Map<string, Pool>();
 const recordTypes = [0,0x1e82,0x516d,0xe604,0xdd82,0xd523];
+export const standardBattleScroll = "四周目 · 普通战绘卷";
+export const calamityScroll = "五周目 · 战界绘卷";
+export const normalShura = "普通修罗（≤20）";
+export const deepShura = "深层修罗（>20）";
+
+export function scrollTypeLabel(
+  source: { ng: number; calamityExtra?: boolean } |
+    { record_type?: number; mode_mask?: number; calamity_extra?: boolean },
+): { type: string; tier?: string } | undefined {
+  if ("ng" in source) {
+    if (source.ng === 4) return { type: standardBattleScroll };
+    if (source.ng === 5)
+      return { type: calamityScroll, tier: source.calamityExtra ? deepShura : normalShura };
+    return;
+  }
+  const { record_type, mode_mask, calamity_extra } = source;
+  if (record_type === recordTypes[4] && (mode_mask === undefined || mode_mask === 1) && !calamity_extra)
+    return { type: standardBattleScroll };
+  if (record_type !== recordTypes[5]) return;
+  if (mode_mask === undefined)
+    return { type: calamityScroll, tier: calamity_extra === undefined ? undefined : calamity_extra ? deepShura : normalShura };
+  if ((mode_mask !== 2 && mode_mask !== 4) ||
+      (calamity_extra !== undefined && calamity_extra !== (mode_mask === 4)))
+    return { type: calamityScroll };
+  return { type: calamityScroll, tier: mode_mask === 4 ? deepShura : normalShura };
+}
+
 const resolvedRevision = (revision=2) => revision===0 ? 2 : revision;
 export const poolKey = (rarity:number, ng=3, extra=false, revision=2) =>
   [ng, rarity, ng === 5 && extra, resolvedRevision(revision)].join(":");

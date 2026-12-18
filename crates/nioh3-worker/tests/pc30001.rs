@@ -175,9 +175,10 @@ fn installed_worker_protocol() {
         read_frame(proc.stdout.as_mut().unwrap()).unwrap().unwrap()
     };
     let hs = request("handshake", json!({}))["result"].clone();
+    assert_eq!(hs["capabilities"]["star_effect_filter"], true);
     let bad = request(
         "candidate.preview",
-        json!({"playthrough":5,"revision":2,"seed":79225,"rarity":3,"level":200,"reroll_slot":6}),
+        json!({"playthrough":5,"revision":2,"seed":79225,"rarity":3,"level":200,"reroll_slot":6,"require_star_effect":true}),
     );
     assert_eq!(bad["error"]["code"], "INVALID_REQUEST", "{bad}");
     for (key, value) in [
@@ -191,6 +192,40 @@ fn installed_worker_protocol() {
         p[key] = json!(value);
         let reply = request("candidate.preview", p);
         assert_eq!(reply["error"]["code"], "INVALID_REQUEST", "{key}: {reply}");
+    }
+    let star_query = |ng, rarity| {
+        json!({
+            "playthrough":ng,"rarity":rarity,"level":200,"require_star_effect":true,
+            "primary_effect_ids":[],"required_secondary_ids":[],"required_secondary_id_groups":[],
+            "grace_effect_id":null,"minimum_roll_percent_by_effect_id":[],
+            "auxiliary":{"required_terrain_effect_keys":[],"required_terrain_effect_key_groups":[],
+            "required_special_rule_keys":[],"required_special_rule_key_groups":[],
+            "required_enemy_lookup_keys":[],"required_enemy_lookup_key_groups":[]}
+        })
+    };
+    for ng in [1, 2] {
+        for rarity in [3, 5] {
+            let query = star_query(ng, rarity);
+            let preflight = request("search.feasibility", json!({"query":query}));
+            assert_eq!(
+                preflight["result"],
+                json!({"checked":true,"feasible":false,"reason":"STAR_EFFECT_UNAVAILABLE"})
+            );
+            let start = request(
+                "search.start",
+                json!({"query":query,"context_digest":hs["context"]["context_digest"],
+                "result_count":1,"page_trials":65536,"job_trials":65536,"allow_cpu_fallback":true,"resume_token":null}),
+            );
+            assert_eq!(start["error"]["code"], "INVALID_REQUEST");
+            assert_eq!(start["error"]["message"], "STAR_EFFECT_UNAVAILABLE");
+        }
+    }
+    for ng in [4, 5] {
+        let response = request("search.feasibility", json!({"query":star_query(ng, 5)}));
+        assert_eq!(
+            response["result"],
+            json!({"checked":true,"feasible":true,"reason":null})
+        );
     }
     let mut call = |method: &str, params: Value| {
         let v = request(method, params);
@@ -211,6 +246,20 @@ fn installed_worker_protocol() {
     .unwrap();
     assert_ne!(ctx["context_digest"], legacy.context_digest);
     assert_ne!(ctx["bundle_digest"], legacy.bundle_digest);
+    let legacy_handshake = nioh3_worker::payload::handshake_result(
+        hs["contract_digest"].as_str().unwrap(),
+        &nioh3_worker::EngineContext::Production(Box::new(legacy)),
+        nioh3_worker::capabilities::Capabilities {
+            cuda_pivot_and_auxiliary: false,
+            directcompute_pivot_and_auxiliary: false,
+            directcompute_effect_filter: false,
+            directcompute_probe: false,
+            bulk_cpu_requires_opt_in: true,
+        },
+    );
+    assert!(legacy_handshake["capabilities"]
+        .get("star_effect_filter")
+        .is_none());
     let lv = call(
         "recommended_level.resolve",
         json!({"displayed_level":r.scroll_math.displayed(200)}),
@@ -221,16 +270,20 @@ fn installed_worker_protocol() {
         .contains(&json!(200)));
     let mut secondary = Value::Null;
     let mut primary = vec![];
-    for (item, category) in [
-        (0x1e82, 1),
-        (0x516d, 2),
-        (0xe604, 3),
-        (0xdd82, 4),
-        (0xd523, 5),
+    let mut star_cases = 0;
+    let mut finalizer_witness = None;
+    let mut reroll_witness = None;
+    let mut fallback_witness = None;
+    for (item, category, extra) in [
+        (0x1e82, 1, false),
+        (0x516d, 2, false),
+        (0xe604, 3, false),
+        (0xdd82, 4, false),
+        (0xd523, 5, false),
+        (0xd523, 5, true),
     ] {
         for rarity in 3..=5 {
             for rev in [1, 2] {
-                let extra = category == 5 && rev == 2;
                 let seed = match (category, extra) {
                     (5, true) => 0x3001_3579,
                     (5, false) => 0x1001_3579,
@@ -272,7 +325,74 @@ fn installed_worker_protocol() {
                     result["transfer"]["stage_one_effects"]
                 );
                 assert!(!c["effects"].as_array().unwrap().is_empty());
-                if category == 5 && rev == 2 {
+                for displayed in 0x13579..0x13581 {
+                    let sample_params = json!({"record_type":item,"playthrough":category,
+                        "calamity_extra":extra,"seed":displayed,"rarity":rarity,"revision":rev,
+                        "level":200,"counter":3,"pity":255});
+                    let sampled = if displayed == 0x13579 {
+                        &result["candidate"]
+                    } else {
+                        &call("candidate.preview", sample_params)["candidate"]
+                    };
+                    let has_star = |effect: &Value| {
+                        let id = effect["effect_id"].as_u64().unwrap() as u32;
+                        let metadata = effect["metadata"].as_u64().unwrap() as u32;
+                        if matches!(id, 1 | u32::MAX) || metadata & 0x0002_0000 != 0 {
+                            return false;
+                        }
+                        let row_bit = r.effect(id as u16).unwrap()[32] & 8 != 0;
+                        assert_eq!(metadata & 0x0004_0000 != 0, row_bit, "{sampled}");
+                        row_bit
+                    };
+                    let stage = sampled["stage_one_effects"].as_array().unwrap();
+                    let final_effects = sampled["effects"].as_array().unwrap();
+                    let rerolls = sampled["completion"]["rerolls"].as_array().unwrap();
+                    let starred_stage = stage.iter().filter(|effect| has_star(effect)).count();
+                    let starred_final = final_effects
+                        .iter()
+                        .filter(|effect| has_star(effect))
+                        .count();
+                    if category < 3 && rarity != 4 {
+                        assert_eq!(starred_final, 0, "early NG stage cannot promote");
+                    }
+                    if category >= 3 && starred_stage == 0 && fallback_witness.is_none() {
+                        let row = r.rarity(rarity).unwrap();
+                        let trials = u32::from_le_bytes(row[0x58..0x5c].try_into().unwrap());
+                        let threshold = (f32::from_le_bytes(row[0xdc..0xe0].try_into().unwrap())
+                            * 100.0) as u32;
+                        let mut rng = sc::Stream::new(displayed);
+                        if stage
+                            .iter()
+                            .any(|effect| effect["metadata"].as_u64().unwrap() & 0x20000 != 0)
+                        {
+                            rng.high_word();
+                        }
+                        if (0..trials).any(|_| {
+                            ((rng.high_word() as f32 / 65536.0 * 10000.0) as u32) < threshold
+                        }) {
+                            fallback_witness =
+                                Some((sampled["seed"].clone(), category, rarity, rev));
+                        }
+                    }
+                    if rarity == 4 && (starred_stage == 0) != (starred_final == 0) {
+                        finalizer_witness.get_or_insert((sampled["seed"].clone(), category, rev));
+                    }
+                    for replacement in rerolls {
+                        let slot = replacement["slot"].as_u64().unwrap();
+                        let old = &final_effects[slot as usize - 1];
+                        if has_star(old) != has_star(replacement) {
+                            reroll_witness.get_or_insert((
+                                sampled["seed"].clone(),
+                                category,
+                                rarity,
+                                rev,
+                                slot,
+                            ));
+                        }
+                    }
+                    star_cases += 1;
+                }
+                if category == 5 && extra && rev == 2 {
                     if rarity == 3 {
                         secondary = c["effects"][1]["effect_id"].clone();
                     }
@@ -280,6 +400,17 @@ fn installed_worker_protocol() {
                 }
             }
         }
+    }
+    assert_eq!(star_cases, 288);
+    eprintln!(
+        "PC3 row-star projections: {star_cases} cases; R4 finalizer {:?}; reroll {:?}",
+        finalizer_witness.expect("R4 final-only star"),
+        reroll_witness.expect("reroll with different star")
+    );
+    if let Some(witness) = fallback_witness {
+        eprintln!("PC3 stage promotion fallback: {witness:?}");
+    } else {
+        eprintln!("No promotion fallback in the fixed 288-case window");
     }
     assert_eq!(primary.len(), 3);
     assert!(primary.iter().all(Value::is_number) && secondary.is_number());

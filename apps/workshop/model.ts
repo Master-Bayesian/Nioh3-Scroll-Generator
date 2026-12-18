@@ -61,7 +61,9 @@ export function toRecordTransferCount(value: number): number {
     throw new RangeError("Invalid transfer count");
   return value === -1 ? 0xffffffff : value;
 }
-export type Sample = InstalledFields & (typeof catalog.samples)[number] & {
+type CatalogSample = (typeof catalog.samples)[number];
+export type Sample = InstalledFields & Omit<CatalogSample, "effects"> & {
+  effects: (CatalogSample["effects"][number] & { star?: boolean })[];
   terrainId?: string;
   level?: number;
   playthrough?: number;
@@ -197,6 +199,7 @@ export function ruleFamilyKeys(category: string, value = ANY_RULE_VALUE): number
   ];
 }
 export type Query = {
+  requireStarEffect?: boolean;
   revision?: 1 | 2;
   calamityExtra?: boolean;
   record_type?: number;
@@ -249,6 +252,7 @@ export function matches(sample: Sample, q: Query): boolean {
   const ordinary = sample.effects.filter(
     (e) => e.role === "主词条" || e.role === "副词条",
   );
+  if (q.requireStarEffect && !ordinary.some((effect) => effect.star === true)) return false;
   const actualPrimary = ordinary[0];
   if (
     primary.length &&

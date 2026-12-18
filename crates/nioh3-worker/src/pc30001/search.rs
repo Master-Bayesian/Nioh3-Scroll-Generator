@@ -12,6 +12,7 @@ use super::*;
 use crate::{
     collector::*,
     effect_path::{self, PrimaryPivotFamily, U16Run},
+    feasibility::{installed_star_supply, STAR_EFFECT_UNAVAILABLE},
     native_search::{
         ExecutionPolicy, NativeSearchError, PivotMatch, PivotWindow, R4PrimaryPivotSpec,
     },
@@ -35,13 +36,36 @@ struct Scan {
 fn failed(e: impl std::fmt::Debug) -> CollectorError {
     CollectorError::new("SEARCH_FAILED", format!("{e:?}"))
 }
+fn star_supply(r: &Resources, p: Profile) -> Result<bool> {
+    installed_star_supply(r, p.ctx, generation::promotion(r, p.ctx)?)
+}
+
 impl SearchFactory for Factory {
+    fn feasibility(&self, q: &SearchQuery) -> Option<std::result::Result<(), String>> {
+        if !q.require_star_effect {
+            return None;
+        }
+        let pc = self.1.pc().ok()?;
+        let p = Profile::parse(&query_params(q, 0)).ok()?;
+        Some(if star_supply(&pc.r, p).ok()? {
+            Ok(())
+        } else {
+            Err(STAR_EFFECT_UNAVAILABLE.into())
+        })
+    }
+
     fn collector(
         &self,
         q: &SearchQuery,
     ) -> std::result::Result<Arc<dyn SearchCollector>, CollectorError> {
         let pc = self.1.pc().map_err(failed)?;
         let p = Profile::parse(&query_params(q, 0)).map_err(failed)?;
+        if q.require_star_effect && !star_supply(&pc.r, p).map_err(failed)? {
+            return Err(CollectorError::new(
+                "INVALID_REQUEST",
+                STAR_EFFECT_UNAVAILABLE,
+            ));
+        }
         let pivot = compile(
             &pc.r,
             p,
@@ -350,6 +374,12 @@ impl SearchCollector for Scan {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn raw_star(r: &Resources, effect: &CandidateEffect) -> bool {
+        !matches!(effect.effect_id, 1 | u32::MAX)
+            && effect.metadata & 0x0002_0000 == 0
+            && r.effect(effect.effect_id as u16).unwrap()[32] & 8 != 0
+    }
+
     #[test]
     fn installed_pivot_differential() {
         let Some(ref game) = crate::pc30001_test_input::game() else {
@@ -373,6 +403,15 @@ mod tests {
         let pc = source.pc().unwrap();
         let backend = SearchBackend::load(root, None).map(Arc::new);
         let available = backend.as_ref().is_some_and(|b| b.preimage().is_ok());
+        let native_pivot = backend.as_ref().is_some_and(|b| {
+            let caps = b.capabilities();
+            caps.cuda_seed_acceleration || caps.directcompute_seed_acceleration
+        });
+        if !native_pivot {
+            eprintln!("Skipped native Natural/R4Primary: no CUDA or DirectCompute seed backend");
+        }
+        let mut secondary_star = None;
+        let mut rejected_before_first_star = None;
         for rarity in [4, 5, 3] {
             let mut q=SearchQuery::for_version(&json!({"playthrough":5,"calamity_extra":true,"revision":2,"rarity":rarity,"level":200,"primary_effect_ids":[],"required_secondary_ids":[],"required_secondary_id_groups":[],"grace_effect_id":null,"minimum_roll_percent_by_effect_id":[],"auxiliary":{"required_terrain_effect_keys":[],"required_terrain_effect_key_groups":[],"required_special_rule_keys":[],"required_special_rule_key_groups":[],"required_enemy_lookup_keys":[],"required_enemy_lookup_key_groups":[]}}),true).unwrap();
             pc.resolve(&mut q).unwrap();
@@ -380,6 +419,52 @@ mod tests {
             let sample = pc.compose(&query_params(&q, 0x13579), Some(1)).unwrap().0;
             if rarity == 3 {
                 q.required_secondary_ids = vec![sample.effects[1].effect_id];
+            } else if rarity == 4 {
+                // Use a witness from the first fixed window so the R4 test exercises
+                // a positive star with both a named primary and a selected Grace.
+                let natural = Pivot::Natural {
+                    values: (0..=u16::MAX).collect(),
+                };
+                let window = PivotWindow {
+                    start_index: 0,
+                    stop_index: 4096,
+                    draw_index: 1,
+                    low16_stride: natural.low16_stride(),
+                };
+                let witness = (1..=window.stop_index)
+                    .map(|trial| {
+                        SearchBackend::replay_pivot_seed(natural.values(), &window, trial).unwrap()
+                    })
+                    .filter(|seed| *seed <= sc::DISPLAY_MASK && *seed as u16 != 0)
+                    .map(|seed| pc.compose(&query_params(&q, seed), Some(1)).unwrap().0)
+                    .find(|candidate| {
+                        candidate.effects.iter().any(|e| raw_star(&pc.r, e))
+                            && candidate
+                                .effects
+                                .iter()
+                                .any(|e| e.metadata & 0x0002_0000 != 0)
+                    })
+                    .expect("R4 positive star witness");
+                q.primary_effect_ids = vec![witness.effects[0].effect_id];
+                q.grace_effect_ids = vec![
+                    witness
+                        .effects
+                        .iter()
+                        .find(|effect| effect.metadata & 0x0002_0000 != 0)
+                        .unwrap()
+                        .effect_id,
+                ];
+                q.effect_occurrences.push(crate::query::EffectOccurrence {
+                    scope: crate::query::OccurrenceScope::Primary,
+                    alternatives: vec![crate::query::EffectAlternative {
+                        effect_id: witness.effects[0].effect_id,
+                        minimum_roll_percent: 0,
+                    }],
+                });
+                eprintln!(
+                    "R4 starred preset with selected Grace: {:08x}",
+                    witness.seed
+                );
             } else {
                 q.primary_effect_ids = vec![sample.effects[0].effect_id];
             }
@@ -400,7 +485,7 @@ mod tests {
                 "rarity {rarity}"
             );
             let scan = Scan {
-                backend: if rarity == 5 && !available {
+                backend: if (rarity == 5 && !available) || (rarity != 5 && !native_pivot) {
                     None
                 } else {
                     backend.clone()
@@ -422,6 +507,7 @@ mod tests {
                     low16_stride: scan.pivot.low16_stride(),
                 };
                 let mut expected = vec![];
+                let mut expected_starred = vec![];
                 for trial in offset + 1..=end {
                     let seed = match &scan.pivot {
                         Pivot::PrimaryPivot { families } => {
@@ -455,13 +541,21 @@ mod tests {
                     } else {
                         c.effects[0].effect_id == q.primary_effect_ids[0]
                     } {
-                        expected.push(PivotMatch { seed, trial });
+                        let hit = PivotMatch { seed, trial };
+                        expected.push(hit);
+                        let has_star = |e: &CandidateEffect| raw_star(&pc.r, e);
+                        if c.effects.iter().any(has_star) {
+                            expected_starred.push(hit);
+                            if !has_star(&c.effects[0]) {
+                                secondary_star.get_or_insert(seed);
+                            }
+                        }
                     }
                 }
-                let collect = |start, count| {
+                let collect = |scan: &Scan, query: &SearchQuery, start, count| {
                     scan.collect(
                         &BatchRequest {
-                            query: &q,
+                            query,
                             level: 200,
                             result_count: count,
                             max_trials_per_batch: end - start,
@@ -473,7 +567,7 @@ mod tests {
                     )
                     .unwrap()
                 };
-                let batch = collect(offset, if rarity == 3 { 100 } else { 4096 });
+                let batch = collect(&scan, &q, offset, if rarity == 3 { 100 } else { 4096 });
                 eprintln!(
                     "rarity {rarity} native={} expected={} actual={}",
                     scan.backend.is_some(),
@@ -484,14 +578,66 @@ mod tests {
                 assert_eq!(batch.matches, expected);
                 assert!(!expected.is_empty());
                 if rarity == 3 {
-                    let first = collect(0, 1);
+                    let first = collect(&scan, &q, 0, 1);
                     let cursor = first.next_start_after_trial.unwrap();
                     assert_eq!(cursor, expected[0].trial);
-                    let rest = collect(cursor, 100);
+                    let rest = collect(&scan, &q, cursor, 100);
                     assert_eq!(rest.next_start_after_trial, Some(end));
                     assert_eq!(rest.matches, expected[1..]);
                 }
+                let mut starred = q.clone();
+                starred.require_star_effect = true;
+                let cpu = Scan {
+                    backend: None,
+                    pivot: compile(&pc.r, p, &starred, pc.map(p), true).unwrap(),
+                    source: source.clone(),
+                };
+                let baseline_cpu = collect(&cpu, &q, offset, 4096);
+                assert_eq!(baseline_cpu.matches, expected);
+                let full = collect(&cpu, &starred, offset, 4096);
+                if rarity == 4 {
+                    assert!(!full.matches.is_empty(), "R4 with named primary and Grace");
+                }
+                assert_eq!(full.matches, expected_starred);
+                assert_eq!(full.next_start_after_trial, Some(end));
+                if scan.backend.is_some() {
+                    let native = collect(&scan, &starred, offset, 4096);
+                    assert_eq!(native.matches, full.matches);
+                    assert_eq!(native.next_start_after_trial, full.next_start_after_trial);
+                }
+                if let Some(first_hit) = expected_starred.first() {
+                    let first = collect(&cpu, &starred, offset, 1);
+                    assert_eq!(first.matches, expected_starred[..1]);
+                    assert_eq!(first.next_start_after_trial, Some(first_hit.trial));
+                    assert_eq!(first.intersection_report.unwrap().complete_match_count, 1);
+                    let rest = collect(&cpu, &starred, first_hit.trial, 4096);
+                    assert_eq!(rest.matches, expected_starred[1..]);
+                    assert_eq!(rest.next_start_after_trial, Some(end));
+                    let unique = full
+                        .matches
+                        .iter()
+                        .map(|hit| hit.seed)
+                        .collect::<std::collections::BTreeSet<_>>();
+                    assert_eq!(unique.len(), full.matches.len());
+                    if expected[0].trial < first_hit.trial {
+                        rejected_before_first_star
+                            .get_or_insert((expected[0].seed, first_hit.seed));
+                    }
+                }
+                eprintln!("PC3 star differential R{rarity}, offset {offset}: {} of {} accepted, native={}",
+                    expected_starred.len(), expected.len(), scan.backend.is_some());
             }
+        }
+        eprintln!(
+            "Unstarred primary with secondary star: {:08x}",
+            secondary_star.unwrap()
+        );
+        eprintln!(
+            "Rejected hit before first star: {:?}",
+            rejected_before_first_star.unwrap()
+        );
+        if !available {
+            eprintln!("Skipped native PrimaryPivot: installed effect-preimage backend unavailable");
         }
     }
 }

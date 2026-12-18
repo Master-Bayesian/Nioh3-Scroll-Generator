@@ -66,6 +66,7 @@ pub fn handshake_result(
         let caps = &mut result["capabilities"];
         caps["playthroughs"] = json!([1, 2, 3, 4, 5]);
         caps["revisions"] = json!([1, 2]);
+        caps["star_effect_filter"] = json!(true);
         caps["max_effect_level"] = json!(200);
         caps["cuda_pivot"] = json!(capabilities.cuda_pivot_and_auxiliary);
         caps["directcompute_pivot"] = json!(capabilities.directcompute_pivot_and_auxiliary);

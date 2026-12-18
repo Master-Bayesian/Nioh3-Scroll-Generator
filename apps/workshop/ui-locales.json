@@ -6891,6 +6891,58 @@
     "这张绘卷的当前状态暂不支持实时修改。": [
       "The current state of this scroll does not support live editing.",
       "この絵巻の現在の状態はリアルタイム編集に対応していません。"
+    ],
+    "至少一个星号词条": [
+      "At least one starred effect",
+      "星付き効果が1つ以上"
+    ],
+    "匹配预览中至少有一个带星号的主词条或副词条的绘卷。": [
+      "Match scrolls with a starred main or secondary effect in the preview.",
+      "プレビューの主効果または副効果に星付き効果が1つ以上ある絵巻を検索します。"
+    ],
+    "移除星号词条筛选": [
+      "Remove starred-effect filter",
+      "星付き効果の条件を解除"
+    ],
+    "星号词条": [
+      "Starred effect",
+      "星付き効果"
+    ],
+    "当前绘卷类型和稀有度无法生成星号词条。": [
+      "This scroll type and rarity cannot generate a starred effect.",
+      "この絵巻の種類と希少度では星付き効果が出現しません。"
+    ],
+    "当前搜索服务不支持星号词条筛选。": [
+      "The connected search worker does not support starred-effect filtering.",
+      "接続中の検索サービスでは星付き効果で絞り込めません。"
+    ],
+    "四周目 · 普通战绘卷": [
+      "NG4 · Standard Battle Scroll",
+      "4周目 · 通常の戦絵巻"
+    ],
+    "五周目 · 战界绘卷": [
+      "NG5 · Calamity Scroll",
+      "5周目 · 戦界の絵巻"
+    ],
+    "战界层级": [
+      "Calamity tier",
+      "戦界の階層"
+    ],
+    "普通修罗（≤20）": [
+      "Normal Shura (≤20)",
+      "通常修羅（≤20）"
+    ],
+    "深层修罗（>20）": [
+      "Deep Shura (>20)",
+      "深層修羅（>20）"
+    ],
+    "四周目使用普通战绘卷。": [
+      "NG4 uses Standard Battle Scrolls.",
+      "4周目では通常の戦絵巻を使用します。"
+    ],
+    "五周目使用战界绘卷。修罗 20 层及以下属于普通修罗，第 21 层起属于深层修罗。": [
+      "NG5 uses Calamity Scrolls. Shura floor 20 and below is Normal Shura. Deep Shura starts at floor 21.",
+      "5周目では戦界の絵巻を使用します。修羅の20層以下は通常修羅、21層以降は深層修羅です。"
     ]
   },
   "game": {

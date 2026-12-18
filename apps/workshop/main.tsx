@@ -1,4 +1,4 @@
-import {installedPool} from "./installed-catalog";
+import { calamityScroll, deepShura, installedPool, normalShura, scrollTypeLabel, standardBattleScroll } from "./installed-catalog";
 import { installedTitle, pc30001, pc30001Problem } from "../tauri/pc30001-data";
 import { useUiLocale, setUiLocale, localize } from "./presentation";
 import { ScrollCard } from "./ScrollCard";
@@ -88,7 +88,10 @@ function collectionSearchText(sample: Sample): string {
       candidate.effect_keys.length === sample.terrainKeys.length &&
       candidate.effect_keys.every((key) => sample.terrainKeys.includes(key)),
   )?.name;
+  const type = scrollTypeLabel(sample);
   const values = [
+    type?.type || "",
+    type?.tier || "",
     sample.seed,
     `R${sample.rarity}`,
     sample.level || 180,
@@ -386,6 +389,7 @@ function App() {
   const [connected, setConnected] = useState(!desktop),
     [allowCpu, setAllowCpu] = useState(false),
     [resumeAvailable, setResumeAvailable] = useState(false);
+  const [starFilterSupported, setStarFilterSupported] = useState(false);
   const pendingQuery = useRef<Query | null>(null);
   const [cache, setCache] = useState<{ id: string; key: string } | null>(null);
   const cacheKey = () =>
@@ -450,6 +454,7 @@ function App() {
       if (disposed) return;
       if (nativeBusy.current) return;
       setConnected(!!state.handshake);
+      setStarFilterSupported(pc30001 && state.handshake?.capabilities.star_effect_filter === true);
       setBusy(state.busy || !!(state.job && !terminal(state.job)));
       if (state.error) {
         setStatus(state.error);
@@ -670,6 +675,8 @@ function App() {
   }
   const [resultOrigin, setResultOrigin] = useState<ResultOrigin>(desktop ? "none" : "sample");
   const resultSource = resultSourceLabel(resultOrigin);
+  const draftType = pc30001 ? scrollTypeLabel(q) : undefined;
+  const submittedType = pc30001 ? scrollTypeLabel(submitted) : undefined;
   const dialog = useRef<HTMLDialogElement>(null),
     pendingUpdatePrompt = useRef(false),
     cancel = useRef(false),
@@ -741,7 +748,7 @@ function App() {
   }
   function swapContext(ng: number, rarity: number, extra = !!q.calamityExtra, revision = q.revision ?? 2) {
     if(pc30001){
-      const calamityExtra=ng===5 && extra;
+      const calamityExtra=ng===5 && q.ng===5 && extra;
       const next=installedPool(ng,rarity,calamityExtra,revision);
       if(!next)return;
       void loadDesktopCatalog(rarity,{playthrough:ng as 1|2|3|4|5,calamity_extra:calamityExtra,revision});
@@ -835,13 +842,17 @@ function App() {
   // The worker's own structural preflight, asked as the conditions change, so
   // an impossible combination is explained while the player is still picking
   // instead of after a search. The worker stays the only judge.
-  const [conditionProblem, setConditionProblem] = useState("");
+  const [preflight, setPreflight] = useState<{ draft: Query; problem: string } | null>(null);
+  const starFilterUnsupported = !!q.requireStarEffect && !starFilterSupported;
+  const conditionProblem = starFilterUnsupported
+    ? "当前搜索服务不支持星号词条筛选。"
+    : connected && preflight?.draft === q ? preflight.problem : "";
   // UI-016: the worker's reason names the clashing effects as 0xNNNN ids; the
   // selected rows with those ids are marked.
   const [conflictIds, setConflictIds] = useState<string[]>([]);
   useEffect(() => {
-    if (!desktop || (!pc30001 && q.ng >= 4) || !connected) {
-      setConditionProblem("");
+    if (!desktop || (!pc30001 && q.ng >= 4) || !connected || starFilterUnsupported) {
+      setPreflight(null);
       setConflictIds([]);
       return;
     }
@@ -849,10 +860,11 @@ function App() {
     try {
       query = workerQuery(q);
     } catch {
-      setConditionProblem("");
+      setPreflight(null);
       setConflictIds([]);
       return;
     }
+    setConflictIds([]);
     let stale = false;
     const timer = setTimeout(() => {
       void window.nioh
@@ -861,7 +873,7 @@ function App() {
           if (stale) return;
           const reason =
             result.checked && !result.feasible && result.reason ? result.reason : "";
-          setConditionProblem(reason ? publicError(reason) : "");
+          setPreflight({ draft: q, problem: reason ? publicError(reason) : "" });
           setConflictIds(
             (reason.match(/0x[0-9a-f]{4,8}\b/gi) || []).map((id) =>
               String(Number.parseInt(id, 16)),
@@ -871,7 +883,7 @@ function App() {
         .catch(() => {
           // A preflight that cannot answer must not block searching.
           if (!stale) {
-            setConditionProblem("");
+            setPreflight(null);
             setConflictIds([]);
           }
         });
@@ -880,9 +892,9 @@ function App() {
       stale = true;
       clearTimeout(timer);
     };
-  }, [q, connected]);
+  }, [q, connected, starFilterUnsupported]);
   async function search(next = false) {
-    const problem = queryProblem(q, desktop);
+    const problem = (next ? "" : conditionProblem) || queryProblem(q, desktop);
     if (problem) {
       setStatus(problem);
       return;
@@ -1051,6 +1063,7 @@ function App() {
     );
   };
   const count =
+    Number(!!q.requireStarEffect) +
     q.effects.length +
     q.enemies.length +
     q.rules.length +
@@ -1819,6 +1832,17 @@ function App() {
                 拖动词条到一起分组，拖出取消分组
               </span>
             </div>
+            {starFilterSupported && (
+              <div className="star-filter-control">
+                <label>
+                  <input type="checkbox" checked={!!q.requireStarEffect}
+                    aria-describedby="star-filter-help"
+                    onChange={(e) => change("requireStarEffect", e.target.checked || undefined)} />
+                  至少一个星号词条
+                </label>
+                <small id="star-filter-help">匹配预览中至少有一个带星号的主词条或副词条的绘卷。</small>
+              </div>
+            )}
             {conditionProblem && (
               <Notice
                 text={conditionProblem}
@@ -1856,6 +1880,12 @@ function App() {
                 ) : null}
               </div>
               <div className="other-conditions">
+                {q.requireStarEffect && (
+                  <button className="chip" aria-label="移除星号词条筛选"
+                    onClick={() => change("requireStarEffect", undefined)}>
+                    <span>至少一个星号词条</span> <span aria-hidden="true">×</span>
+                  </button>
+                )}
                 {q.graces.length > 0 && (
                   <div className="grace-group">
                     <small>恩宠 · 任选一个</small>
@@ -2093,10 +2123,7 @@ function App() {
               {pc30001 && <label>绘卷修订<Select label="绘卷修订" value={q.revision ?? 2}
                 options={[["2","修订 2（当前）"],["1","修订 1（旧版）"]]}
                 onChange={v=>swapContext(q.ng,q.rarity,q.calamityExtra,v==="1"?1:2)} /></label>}
-              {pc30001 && q.ng===5 && <label>战界<Select label="战界" value={q.calamityExtra?1:0}
-                options={[["0","普通战界（修罗 ≤20）"],["1","深层战界（修罗 >20，含新恩宠）"]]}
-                onChange={v=>swapContext(q.ng,q.rarity,v==="1")} /></label>}
-              <label>
+              <label className={pc30001 ? "installed-journey" : undefined}>
                 周目
                 <Select
                   label="周目"
@@ -2105,12 +2132,17 @@ function App() {
                     ["1", "一周目"],
                     ["2", "二周目"],
                     ["3", "三周目"],
-                    ["4", pc30001 ? "四周目" : "四周目（研究）"],
-                    ["5", pc30001 ? "五周目" : "五周目（研究）"],
+                    ["4", pc30001 ? standardBattleScroll : "四周目（研究）"],
+                    ["5", pc30001 ? calamityScroll : "五周目（研究）"],
                   ]}
                   onChange={(v) => swapContext(Number(v), q.rarity)}
                 />
               </label>
+              {pc30001 && q.ng===5 && <label>战界层级<Select label="战界层级" value={q.calamityExtra?1:0}
+                options={[["0",normalShura],["1",deepShura]]}
+                onChange={v=>swapContext(q.ng,q.rarity,v==="1")} /></label>}
+              {pc30001 && q.ng===4 && <p className="scroll-type-help">四周目使用普通战绘卷。</p>}
+              {pc30001 && q.ng===5 && <p className="scroll-type-help">五周目使用战界绘卷。修罗 20 层及以下属于普通修罗，第 21 层起属于深层修罗。</p>}
               <label>
                 稀有度
                 <Select
@@ -2194,6 +2226,7 @@ function App() {
                 disabled={
                   busy ||
                   dirty ||
+                  starFilterUnsupported ||
                   (desktop
                     ? !resumeAvailable
                     : offset + results.length >= matchedCount ||
@@ -2217,9 +2250,9 @@ function App() {
             <div className="known-id-context" aria-label="已知 ID 使用的设置">
               <strong>按 ID 查看沿用上方设置</strong>
               <div className="known-id-values">
-                <span>生成：</span><span><b>周目</b> {q.ng}</span>
+                <span>生成：</span>{draftType ? <span>{draftType.type}</span> : <span><b>周目</b> {q.ng}</span>}
                 {pc30001 && <span>{q.revision===1 ? "修订 1（旧版）" : "修订 2（当前）"}</span>}
-                {pc30001 && q.ng===5 && <span>{q.calamityExtra ? "深层战界（修罗 >20，含新恩宠）" : "普通战界（修罗 ≤20）"}</span>}<span><b>稀有度</b> R{q.rarity}</span><span><b>绘卷等级</b> {q.level}</span>
+                {draftType?.tier && <span>{draftType.tier}</span>}<span><b>稀有度</b> R{q.rarity}</span><span><b>绘卷等级</b> {q.level}</span>
               </div>
               <div className="known-id-values">
                 <span>显示与添加：</span><span><b>推荐等级</b> {q.recommended}</span>
@@ -2342,7 +2375,11 @@ function App() {
                   ? "生成设置已修改，请重新查看该 ID"
                 : dirty && !isKnownIdPreview(resultOrigin)
                   ? "条件已修改，请重新搜索"
-                : `${resultSource} · ${submitted.ng} 周目 · R${submitted.rarity} ${colors[submitted.rarity]}`}
+                : submittedType ? <>
+                    <span>{resultSource}</span> · <span>{submittedType.type}</span>
+                    {submittedType.tier && <> · <span>{submittedType.tier}</span></>}
+                    {" · R" + submitted.rarity} <span>{colors[submitted.rarity]}</span>
+                  </> : `${resultSource} · ${submitted.ng} 周目 · R${submitted.rarity} ${colors[submitted.rarity]}`}
           </div>
           {results.length > 0 && (
             <div className="result-paging">

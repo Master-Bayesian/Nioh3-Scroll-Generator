@@ -3,6 +3,8 @@ import React from "react";
 import { data, type Sample } from "./model";
 import { copyText } from "./desktop-bridge";
 import { enemyDisplayState, type EnemyDisplayState } from "./enemy-preview";
+import { scrollTypeLabel } from "./installed-catalog";
+
 const hex = (id: string) =>
   "0x" + Number(id).toString(16).toUpperCase().padStart(4, "0");
 
@@ -61,10 +63,12 @@ export function ScrollCard({
     installedTitle(sample.record_type) || ((sample.playthrough || 3) === 3
       ? "百境百怪绘卷 · 顿悟"
       : `${sample.playthrough} 周目战绘卷`);
+  const type = scrollTypeLabel(sample);
+  const slotCount = sample.record_type ? Math.max(6, sample.effects.length) : 6;
   const enemyDisplay = enemyDisplayState(sample);
   return (
     <article
-      className={"scroll rarity-" + sample.rarity}
+      className={"scroll rarity-" + sample.rarity + (slotCount > 6 ? " scroll-extra-slots" : "")}
       aria-label={"绘卷 " + sample.seed}
     >
       <header>
@@ -73,6 +77,7 @@ export function ScrollCard({
             Lv.{sample.level || 180} <span>稀有度 {sample.rarity}</span>
           </small>
           <h2 className="scroll-title" title={scrollTitle}>{scrollTitle}</h2>
+          {type && <p className="scroll-type"><span>{type.type}</span>{type.tier && <span>{type.tier}</span>}</p>}
         </div>
         <span className="rarity-mark">R{sample.rarity}</span>
       </header>
@@ -88,7 +93,7 @@ export function ScrollCard({
       </div>
       <section>
         <h3>特殊效果</h3>
-        {Array.from({ length: 6 }, (_, i) => sample.effects[i]).map((e, i) =>
+        {Array.from({ length: slotCount }, (_, i) => sample.effects[i]).map((e, i) =>
           e ? (
             <div
               className={
@@ -98,7 +103,8 @@ export function ScrollCard({
             >
               <span className="slot-mark">{i === 0 ? "◆" : "◇"}</span>
               <div>
-                <span>{e.name}</span>
+                <span>{e.star === true && (e.role === "主词条" || e.role === "副词条") &&
+                  <span className="scroll-effect-star" role="img" aria-label="星号词条"><span aria-hidden="true">★</span></span>}{e.name}</span>
                 {showIds && (
                   <small>
                     {hex(e.id)} · {e.role}
