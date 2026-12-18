@@ -54,6 +54,7 @@ const child = spawn(executable, ['--user-data-dir', join(root, 'profile')], {
     NIOH3_RUST_SEARCH_WORKER: rustWorker,
     NIOH3_TAURI_TEST_ROOT: join(root, 'profile'),
     NIOH3_TAURI_TEST_DEBUG_PORT: String(port),
+    NIOH3_DISABLE_TELEMETRY: '1',
     NIOH3_STATE_ROOT: join(root, 'state'),
     LOCALAPPDATA: join(root, 'local'),
   },

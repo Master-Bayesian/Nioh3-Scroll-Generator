@@ -66,7 +66,7 @@ async function fixture(label, poisoned) {
     if (/^NIOH3_/i.test(name) || /^WEBVIEW2_/i.test(name) || name.toLowerCase() === 'appdata') delete env[name];
   }
   Object.assign(env, {LOCALAPPDATA: join(area, 'local'), APPDATA: join(area, 'roaming'),
-    NIOH3_TAURI_TEST_ROOT: profile, NIOH3_TAURI_TEST_DEBUG_PORT: String(port)});
+    NIOH3_TAURI_TEST_ROOT: profile, NIOH3_TAURI_TEST_DEBUG_PORT: String(port), NIOH3_DISABLE_TELEMETRY: '1'});
   // Product libraries must come from the payload, not a checkout/tool on PATH.
   for (const name of Object.keys(env)) if (name.toLowerCase() === 'path') delete env[name];
   env.PATH = [join(env.SystemRoot, 'System32'), env.SystemRoot].join(';');

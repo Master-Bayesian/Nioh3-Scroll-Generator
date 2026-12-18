@@ -5780,9 +5780,21 @@
       "The tool's own data folder: settings, favorites, backups and logs.",
       "ツール自身のデータフォルダー：設定、お気に入り、バックアップ、ログ。"
     ],
-    "联网只用于检查和下载更新（连接 GitHub），不会上传存档或个人信息。“反馈问题”生成的文件保存在你自己的电脑上，由你决定是否发送。": [
-      "It goes online only to check for and download updates (from GitHub) and never uploads saves or personal information. The file \"Report a problem\" creates stays on your computer; you decide whether to send it.",
-      "ネット接続は更新の確認とダウンロード（GitHub）だけで、セーブや個人情報をアップロードすることはありません。「問題を報告」で作るファイルはあなたのパソコンに保存され、送るかどうかはあなたが決めます。"
+    "联网仅用于检查和下载更新（连接 GitHub），以及默认开启的每日匿名活跃统计（仅发送随机匿名哈希、软件版本、更新通道、界面语言和游戏版本，可在设置中随时关闭），不会上传 Steam ID、IP、存档或个人信息。“反馈问题”生成的文件保存在你自己的电脑上，由你决定是否发送。": [
+      "It goes online only to check for and download updates (from GitHub) and for daily anonymous active-user stats enabled by default (sending only a random anonymous hash, app version, update channel, UI language, and game version; can be disabled anytime in Settings). It never uploads Steam ID, IP, saves, or personal information. The file \"Report a problem\" creates stays on your computer; you decide whether to send it.",
+      "ネット接続は更新の確認とダウンロード（GitHub）、および既定でオンの毎日の匿名アクティブ統計（ランダムな匿名ハッシュ・アプリバージョン・更新チャネル・UI言語・ゲームバージョンのみ送信、設定でいつでもオフ可能）だけです。Steam ID、IP、セーブ、個人情報をアップロードすることはありません。「問題を報告」で作るファイルはあなたのパソコンに保存され、送るかどうかはあなたが決めます。"
+    ],
+    "匿名使用统计": [
+      "Anonymous usage stats",
+      "匿名利用統計"
+    ],
+    "已通过环境变量禁用匿名使用统计。": [
+      "Anonymous usage stats are disabled by an environment variable.",
+      "匿名利用統計は環境変数によって無効化されています。"
+    ],
+    "默认开启，每天仅发送一次随机匿名哈希、软件版本、更新通道、界面语言和已检测的游戏版本，绝不收集 Steam ID、IP 或存档文件，可随时关闭。": [
+      "Enabled by default. Sends only a random anonymous hash, app version, update channel, UI language, and detected game version once per day. Never collects Steam ID, IP, or save files. You can turn this off anytime.",
+      "既定でオンです。1日に1回、ランダムな匿名ハッシュ・アプリバージョン・更新チャネル・UI言語・検出されたゲームバージョンだけを送信します。Steam ID、IP、セーブファイルは収集しません。いつでもオフにできます。"
     ],
     "关于报毒": [
       "About antivirus warnings",

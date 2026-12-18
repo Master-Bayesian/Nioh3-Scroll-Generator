@@ -20,6 +20,11 @@ window.review = {
   openSaveFolder: p => call('review:save-folder', p), log: p => call('review:log', p), copyLog: () => call('review:copy-log'), exportFeedback: () => call('review:feedback'),windowAction: p => call('review:window', p),
   retain: p => call('review:retain', p), release: p => call('review:release', p), preview: p => call('review:preview', p), prepareCart: p => call('review:prepare-cart', p),
   openBackupFolder: () => call('review:backup-folder'), openLink: p => call('review:link', p), copyText: p => call('review:copy', p),
+  telemetry: {
+    status: () => call('telemetry:status'),
+    setEnabled: enabled => call('telemetry:set-enabled', { enabled }),
+    ping: p => call('telemetry:ping', p),
+  },
 };
 document.addEventListener('mousedown', e => {
   if (e.button === 0 && (e.target as Element).closest('.topbar') && !(e.target as Element).closest('button,input,a,select')) void call('review:window', 'drag');

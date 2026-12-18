@@ -65,7 +65,7 @@ const port=server.address().port; await new Promise(r=>server.close(r));
 // Clipboard content remains only in memory, outside acceptance artifacts.
 const restoreClipboard = await preserveClipboard();
 const child = spawn(resolve(process.env.NIOH3_TAURI_EXE || 'apps/tauri/src-tauri/target/debug/nioh3-studio.exe'), ['--user-data-dir',join(root,'profile')], {
-  windowsHide:true, stdio:['ignore','pipe','pipe'], env:{...process.env,NIOH3_TAURI_TEST_ROOT:join(root,'profile'),NIOH3_TAURI_TEST_DEBUG_PORT:String(port),NIOH3_STATE_ROOT:join(root,'state'),LOCALAPPDATA:join(root,'local')}
+  windowsHide:true, stdio:['ignore','pipe','pipe'], env:{...process.env,NIOH3_TAURI_TEST_ROOT:join(root,'profile'),NIOH3_TAURI_TEST_DEBUG_PORT:String(port),NIOH3_DISABLE_TELEMETRY:'1',NIOH3_STATE_ROOT:join(root,'state'),LOCALAPPDATA:join(root,'local')}
 });
 let stderr=''; child.stderr.on('data',b=>stderr=(stderr+b).slice(-32000));
 let browser;

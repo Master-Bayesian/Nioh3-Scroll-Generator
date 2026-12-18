@@ -61,7 +61,7 @@ export async function isolatedEnvironment(root) {
   await new Promise(resolve => server.close(resolve));
   const profile = join(root, 'profile');
   const env = {...process.env, LOCALAPPDATA: join(root, 'local'), NIOH3_STATE_ROOT: join(root, 'state'),
-    NIOH3_TAURI_TEST_ROOT: profile, NIOH3_TAURI_TEST_DEBUG_PORT: String(port)};
+    NIOH3_TAURI_TEST_ROOT: profile, NIOH3_TAURI_TEST_DEBUG_PORT: String(port), NIOH3_DISABLE_TELEMETRY: '1'};
   // The real launcher, rather than a test shell, must set its process context.
   for (const key of ['NIOH3_ONEFILE_EXE', 'NIOH3_ONEFILE_PID', 'NIOH3_ONEFILE_PAYLOAD_SHA256']) delete env[key];
   return {env, profile, port};

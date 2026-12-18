@@ -97,6 +97,7 @@ html .side-popup.side-popup-wide{width:440px}
 html .side-popup button,html .side-popup a{border-radius:10px;box-shadow:none;color:var(--a-text);padding:9px 10px}
 html .side-popup button:hover:not(:disabled){background-image:linear-gradient(var(--a-hover),var(--a-hover))}
 html .side-popup hr{border-top-color:var(--a-line)}
+html .side-popup .menu-note{color:var(--a-mute)}
 html .theme-choice button{border:1px solid var(--a-line);border-radius:999px;text-align:center}
 html .theme-choice button.active{background:var(--a-pri);color:var(--a-prifg);border-color:var(--a-pri)}
 

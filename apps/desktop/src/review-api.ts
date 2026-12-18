@@ -3,6 +3,17 @@ import type {JobSnapshot} from '../../../packages/contracts/responses';
 import type {ProtectedResult} from './operations-api';
 export type CandidateView=JobSnapshot['candidates'][number] & InstalledFields;
 export type GameFeatureSupport='supported'|'experimental'|'unsupported'|'unavailable';
+export interface TelemetryStatus {
+ enabled:boolean;
+ disabledByEnv:boolean;
+ lastSentDay:string|null;
+ lastSentVersion:string|null;
+}
+export interface TelemetryApi {
+ status():Promise<TelemetryStatus>;
+ setEnabled(enabled:boolean):Promise<TelemetryStatus>;
+ ping(params:{channel:'stable'|'beta';locale:'zh-CN'|'en-US'|'ja-JP';game_version:string}):Promise<{queued:boolean}>;
+}
 export interface GameInstallationInspection {
  executable:string|null;
  file_version:string|null;
@@ -40,5 +51,6 @@ export interface ReviewApi {
  openBackupFolder():Promise<void>;
  openLink(name:'github'|'qq'|'updates'):Promise<void>;
  copyText(text:string):Promise<void>;
+ telemetry?:TelemetryApi;
 }
 declare global {interface Window {review:ReviewApi}}

@@ -310,7 +310,7 @@ try {
 
   await page.getByRole('button', { name: '设置', exact: true }).click();
   const showIdsSwitch = page.getByRole('switch', { name: '显示词条与敌人 ID', exact: true });
-  check('Only the two Settings booleans are exposed as switches', await page.getByRole('switch').count() === 2 &&
+  check('Only the Settings booleans are exposed as switches', await page.getByRole('switch').count() === 3 &&
     await page.getByRole('checkbox', { name: '勾选绘卷', exact: false }).count() === 0);
   await showIdsSwitch.focus();
   await page.keyboard.press('Space');
@@ -329,7 +329,7 @@ try {
         outlineWidth: style.outlineWidth, boxShadow: style.boxShadow,
         thumbWidth: thumb.width, thumbHeight: thumb.height, thumbTransform: thumb.transform } };
   }));
-  assert.equal(settingsSwitches.length, 2, 'Both Settings switches are inspected');
+  assert.equal(settingsSwitches.length, 3, 'All three Settings switches are inspected');
   for (const value of settingsSwitches) {
     assert.equal(value.role, 'switch');
     assert(value.label.right < value.control.left && Math.abs(value.label.centerY - value.control.centerY) <= 1,

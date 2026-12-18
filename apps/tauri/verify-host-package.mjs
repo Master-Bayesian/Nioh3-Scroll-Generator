@@ -132,6 +132,7 @@ async function main() {
     env: {
       ...process.env,
       NIOH3_TAURI_TEST_ROOT: profile,
+      NIOH3_DISABLE_TELEMETRY: '1',
       NIOH3_TAURI_PACKAGE_ROOT: staged,
       NIOH3_PYTHON: '',
     },

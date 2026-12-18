@@ -98,6 +98,13 @@ pub(crate) fn validate_with_key(manifest: &Manifest, key: [u8; 32]) -> Result<()
         )
         .map_err(|_| "UPDATE_SIGNATURE_INVALID".into())
 }
+fn channel_accepts_manifest(channel: &str, manifest_channel: &str) -> bool {
+    match channel {
+        "stable" => manifest_channel == "stable",
+        "beta" => matches!(manifest_channel, "beta" | "stable"),
+        _ => false,
+    }
+}
 fn version(value: &str) -> Option<(u32, u32, u32, u8, u32)> {
     let (base, suffix) = value.split_once('-').unwrap_or((value, ""));
     let parts: Vec<_> = base.split('.').collect();
@@ -285,7 +292,7 @@ impl Updater {
                 serde_json::from_slice(&Self::bounded(&client, url, 131072).await?)
                     .map_err(|e| e.to_string())?;
             validate(&manifest)?;
-            if manifest.channel == channel
+            if channel_accepts_manifest(channel, &manifest.channel)
                 && best
                     .as_ref()
                     .is_none_or(|b| version(&manifest.version) > version(&b.version))
@@ -569,5 +576,30 @@ impl Updater {
         }
         command.spawn().map_err(|e| e.to_string())?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{channel_accepts_manifest, version};
+
+    #[test]
+    fn channel_eligibility_allows_beta_to_upgrade_to_stable() {
+        assert!(channel_accepts_manifest("stable", "stable"));
+        assert!(!channel_accepts_manifest("stable", "beta"));
+        assert!(!channel_accepts_manifest("stable", "nightly"));
+
+        assert!(channel_accepts_manifest("beta", "beta"));
+        assert!(channel_accepts_manifest("beta", "stable"));
+        assert!(!channel_accepts_manifest("beta", "nightly"));
+
+        assert!(!channel_accepts_manifest("unknown", "stable"));
+    }
+
+    #[test]
+    fn stable_version_orders_above_older_beta_and_stable() {
+        assert!(version("0.8.19") > version("0.8.18-beta.5"));
+        assert!(version("0.8.19") > version("0.8.18"));
+        assert!(version("0.8.18") > version("0.8.18-beta.5"));
     }
 }

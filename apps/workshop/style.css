@@ -1217,6 +1217,8 @@ dialog:has(.favorites-review) > header { flex: 0 0 auto; }
 .side-popup .toggle-switch{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:0;padding:8px 8px;border-radius:7px;font-size:13px}
 .side-popup .toggle-switch:hover{background:#e8eef6}
 .side-popup hr{margin:6px 4px}
+.side-popup .telemetry-setting{display:grid;gap:2px}
+.side-popup .menu-note{margin:0;padding:0 8px 6px;font-size:11px;line-height:1.45;color:#627487}
 .side-popup button.menu-item{display:flex;align-items:center;gap:8px;width:100%;padding:8px 8px;border-radius:7px;font-size:13px;color:#2f4b66}
 .side-popup button.menu-item:hover:not(:disabled){background:#e8eef6}
 .side-popup button.menu-item>span{flex:1;text-align:left}

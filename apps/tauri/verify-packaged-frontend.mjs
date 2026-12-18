@@ -141,6 +141,7 @@ function startHost({executable, profile, staged, port, stateRoot, localAppData, 
       ...process.env,
       NIOH3_TAURI_TEST_ROOT: profile,
       NIOH3_TAURI_TEST_DEBUG_PORT: String(port),
+      NIOH3_DISABLE_TELEMETRY: '1',
       NIOH3_STATE_ROOT: stateRoot,
       LOCALAPPDATA: localAppData,
       // A release build resolves its own resource root, so the test-only override

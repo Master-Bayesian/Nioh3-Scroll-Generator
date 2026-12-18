@@ -53,6 +53,7 @@ async function main() {
     ...process.env,
     NIOH3_TAURI_TEST_ROOT: profile,
     NIOH3_TAURI_TEST_DEBUG_PORT: String(port),
+    NIOH3_DISABLE_TELEMETRY: '1',
     NIOH3_STATE_ROOT: stateRoot,
     LOCALAPPDATA: join(isolated, 'local'),
   };

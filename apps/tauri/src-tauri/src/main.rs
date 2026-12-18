@@ -6,6 +6,7 @@ mod onefile;
 mod package;
 mod pc30001;
 mod storage;
+mod telemetry;
 #[cfg(test)]
 mod tests;
 mod update;
@@ -65,6 +66,7 @@ struct State {
     pc30001: Option<Arc<pc30001::Binding>>,
     broker: Arc<Broker>,
     updater: Arc<update::Updater>,
+    telemetry: Arc<telemetry::Telemetry>,
     packaged: bool,
     update_ready: AtomicBool,
     apply_update: AtomicBool,
@@ -448,6 +450,28 @@ async fn desktop_request(
                 Ok(report)
             }
         }
+        "telemetry:status" => {
+            let status = state.telemetry.status().await;
+            serde_json::to_value(status).map_err(|e| e.to_string())
+        }
+        "telemetry:set-enabled" => {
+            let enabled = value
+                .as_bool()
+                .or_else(|| value["enabled"].as_bool())
+                .ok_or("INVALID_TELEMETRY_ENABLED")?;
+            let status = state.telemetry.set_enabled(enabled).await?;
+            serde_json::to_value(status).map_err(|e| e.to_string())
+        }
+        "telemetry:ping" => {
+            let channel = value["channel"].as_str().unwrap_or("stable").to_owned();
+            let locale = value["locale"].as_str().unwrap_or("zh-CN").to_owned();
+            let game_version = value["game_version"]
+                .as_str()
+                .unwrap_or("unknown")
+                .to_owned();
+            let queued = state.telemetry.spawn_ping(channel, locale, game_version);
+            Ok(json!({ "queued": queued }))
+        }
         "review:update" => {
             let action = value["action"].as_str().ok_or("INVALID_UPDATE_ACTION")?;
             let channel = value["channel"]
@@ -582,11 +606,13 @@ fn main() {
                 );
             }
             let updater = update::Updater::new(data.join("updates"));
+            let telemetry = telemetry::Telemetry::new(data.clone());
             let webview_data = data.join("webview");
             app.manage(State {
                 pc30001,
                 broker: Arc::new(Broker::new(root.clone(), data, packaged)),
                 updater,
+                telemetry,
                 packaged,
                 update_ready: AtomicBool::new(!packaged),
                 apply_update: AtomicBool::new(false),

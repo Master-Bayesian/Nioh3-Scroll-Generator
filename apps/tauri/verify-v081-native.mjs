@@ -164,6 +164,7 @@ const child = spawn(host, ['--user-data-dir', profileRoot], {
     ...process.env,
     NIOH3_TAURI_TEST_ROOT: profileRoot,
     NIOH3_TAURI_TEST_DEBUG_PORT: String(port),
+    NIOH3_DISABLE_TELEMETRY: '1',
     NIOH3_STATE_ROOT: stateRoot,
     LOCALAPPDATA: localRoot,
     NIOH3_RUST_SEARCH_WORKER: searchWorker,

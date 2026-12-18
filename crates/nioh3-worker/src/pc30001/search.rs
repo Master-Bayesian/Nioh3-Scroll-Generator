@@ -39,6 +39,15 @@ pub(crate) struct Factory {
     cuda_override: Option<PathBuf>,
     device: OnceLock<Option<Arc<pc3::Device>>>,
 }
+fn candidate_backends(pref: SeedBackendPreference) -> &'static [pc3::Backend] {
+    use pc3::Backend::{Cuda, DirectCompute};
+    match pref {
+        SeedBackendPreference::Auto => &[DirectCompute, Cuda],
+        SeedBackendPreference::Cuda => &[Cuda],
+        SeedBackendPreference::DirectCompute => &[DirectCompute],
+    }
+}
+
 impl Factory {
     pub fn new(root: &Path, path: Option<&Path>, source: Arc<engine::Materializer>) -> Self {
         Self {
@@ -53,12 +62,7 @@ impl Factory {
     fn device(&self) -> Option<Arc<pc3::Device>> {
         self.device
             .get_or_init(|| {
-                use pc3::Backend::{Cuda, DirectCompute};
-                let allowed: &[_] = match SeedBackendPreference::from_environment()? {
-                    SeedBackendPreference::Auto => &[Cuda, DirectCompute],
-                    SeedBackendPreference::Cuda => &[Cuda],
-                    SeedBackendPreference::DirectCompute => &[DirectCompute],
-                };
+                let allowed = candidate_backends(SeedBackendPreference::from_environment()?);
                 allowed
                     .iter()
                     .find_map(|&backend| {
@@ -713,5 +717,19 @@ mod tests {
         if !available {
             eprintln!("Skipped native PrimaryPivot: installed effect-preimage backend unavailable");
         }
+    }
+
+    #[test]
+    fn candidate_backends_prefers_direct_compute_on_auto() {
+        use pc3::Backend::{Cuda, DirectCompute};
+        assert_eq!(
+            candidate_backends(SeedBackendPreference::Auto),
+            &[DirectCompute, Cuda]
+        );
+        assert_eq!(candidate_backends(SeedBackendPreference::Cuda), &[Cuda]);
+        assert_eq!(
+            candidate_backends(SeedBackendPreference::DirectCompute),
+            &[DirectCompute]
+        );
     }
 }
