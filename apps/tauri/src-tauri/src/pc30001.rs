@@ -2,8 +2,6 @@
 //! Studio. Identifying an installation never grants generation or live writes.
 #[cfg(not(test))]
 use crate::game_version::{discover_game_executable, FileVersionReader, WindowsFileVersionReader};
-#[cfg(not(test))]
-use nioh3_pc30001::VERSION;
 use nioh3_pc30001::{Catalog, Locale};
 use serde_json::{json, Value};
 use std::{
@@ -33,7 +31,8 @@ impl Binding {
                     Some(path) => path,
                     None => discover_game_executable().ok()?,
                 };
-                (WindowsFileVersionReader.read(&path).ok()?.dotted() == VERSION).then_some(path)
+                let version = WindowsFileVersionReader.read(&path).ok()?;
+                (version.tuple().0 == 3).then_some(path)
             });
             path.as_ref().map(|executable| {
                 Arc::new(Self {

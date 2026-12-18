@@ -36,19 +36,58 @@ const MESSAGES: [(u64, &str); 3] = [
     ),
 ];
 
-fn checked_read(path: &Path, (size, digest): (u64, &str)) -> Result<Vec<u8>> {
+fn bounded_read(path: &Path, max_bytes: u64) -> Result<Vec<u8>> {
     let file = File::open(path).map_err(|e| format!("PC30001_FILE: {e}"))?;
     let m = file.metadata().map_err(|e| e.to_string())?;
-    check(m.is_file() && m.len() == size, "unexpected source size")?;
+    check(
+        m.is_file() && m.len() > 0 && m.len() <= max_bytes,
+        "unexpected source size",
+    )?;
+    let size = m.len();
     let mut data = Vec::with_capacity(size as usize);
     file.take(size + 1)
         .read_to_end(&mut data)
         .map_err(|e| e.to_string())?;
-    check(
-        data.len() as u64 == size && sha256_hex(&data) == digest,
-        "source hash changed",
-    )?;
+    check(data.len() as u64 == size, "unexpected source size")?;
     Ok(data)
+}
+
+pub fn is_exact_pinned_executable(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
+        return false;
+    };
+    if !name.eq_ignore_ascii_case("Nioh3.exe") {
+        return false;
+    }
+    let Ok(file) = File::open(path) else {
+        return false;
+    };
+    let Ok(meta) = file.metadata() else {
+        return false;
+    };
+    if !meta.is_file() || meta.len() != 81_244_128 {
+        return false;
+    }
+    let mut data = Vec::with_capacity(81_244_128);
+    if file.take(81_244_129).read_to_end(&mut data).is_err() {
+        return false;
+    }
+    data.len() == 81_244_128 && sha256_hex(&data) == EXE_SHA256
+}
+
+fn required_archive_files(exe: &Path) -> Result<[(std::path::PathBuf, u64); 6]> {
+    let root = exe
+        .parent()
+        .ok_or_else(|| "PC30001_FILE: no parent directory".to_owned())?
+        .join("archive");
+    Ok([
+        (root.join("archive_03.bin"), 64 * 1024 * 1024),
+        (root.join("lfm_order_03.bin"), 4 * 1024 * 1024),
+        (root.join("load_inf_03.bin"), 4 * 1024 * 1024),
+        (root.join("archive_17.bin"), 64 * 1024 * 1024),
+        (root.join("lfm_order_17.bin"), 4 * 1024 * 1024),
+        (root.join("load_inf_17.bin"), 4 * 1024 * 1024),
+    ])
 }
 
 pub fn verify_executable(path: &Path) -> Result<()> {
@@ -58,7 +97,22 @@ pub fn verify_executable(path: &Path) -> Result<()> {
             .is_some_and(|s| s.eq_ignore_ascii_case("Nioh3.exe")),
         "expected game executable",
     )?;
-    checked_read(path, (81244128, EXE_SHA256)).map(drop)
+    let mut file = File::open(path).map_err(|e| format!("PC30001_FILE: {e}"))?;
+    let m = file.metadata().map_err(|e| e.to_string())?;
+    check(m.is_file() && m.len() >= 4096, "unexpected source size")?;
+    let mut magic = [0u8; 2];
+    file.read_exact(&mut magic)
+        .map_err(|e| format!("PC30001_FILE: {e}"))?;
+    check(&magic == b"MZ", "expected PE executable")?;
+    for (archive_path, _) in required_archive_files(path)? {
+        if !archive_path.is_file() {
+            return Err(format!(
+                "PC30001_FILE: missing archive {}",
+                archive_path.display()
+            ));
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn read32(bytes: &[u8], n: usize) -> Result<u32> {
@@ -87,15 +141,16 @@ pub(crate) struct Archive {
 impl Archive {
     pub fn read(exe: &Path, src: Source) -> Result<Self> {
         let root = exe.parent().ok_or("no parent")?.join("archive");
-        let (number, entries, pins) = match src {
-            Source::Parameters => (3, 1534, CATALOG),
-            Source::Messages => (17, 920, MESSAGES),
+        let (number, entries, max_archive_bytes) = match src {
+            Source::Parameters => (3, 1534, 64 * 1024 * 1024),
+            Source::Messages => (17, 920, 64 * 1024 * 1024),
         };
-        let read =
-            |prefix: &str, pin| checked_read(&root.join(format!("{prefix}_{number:02}.bin")), pin);
-        let data = read("archive", pins[0])?;
-        let names = read("lfm_order", pins[1])?;
-        let sizes = read("load_inf", pins[2])?;
+        let read = |prefix: &str, max_bytes| {
+            bounded_read(&root.join(format!("{prefix}_{number:02}.bin")), max_bytes)
+        };
+        let data = read("archive", max_archive_bytes)?;
+        let names = read("lfm_order", 4 * 1024 * 1024)?;
+        let sizes = read("load_inf", 4 * 1024 * 1024)?;
         check(
             data.starts_with(b"LFMB")
                 && read32(&data, 4)? == 0
@@ -198,6 +253,15 @@ fn decode(src: &[u8], expected: usize) -> Result<Vec<u8>> {
     Ok(out)
 }
 
+pub fn archive_digest(exe: &Path) -> Result<String> {
+    let mut input = String::new();
+    for (path, max_bytes) in required_archive_files(exe)? {
+        let bytes = bounded_read(&path, max_bytes)?;
+        input.push_str(&sha256_hex(&bytes));
+    }
+    Ok(sha256_hex(input.as_bytes()))
+}
+
 pub(crate) fn source_digest() -> String {
     let mut input = String::from(EXE_SHA256);
     for (_, digest) in CATALOG.into_iter().chain(MESSAGES) {
@@ -220,5 +284,45 @@ mod tests {
         assert!(decode(&[1, 0, 1, 0, 1], 1).is_err());
         assert!(decode(&[0; 4], 4).is_err());
         assert!(decode(&[], usize::MAX).is_err());
+    }
+
+    #[test]
+    fn verify_executable_enforces_pe_and_archive_presence() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!(
+            "nioh3-pc30001-archive-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let err = |e: std::io::Error| e.to_string();
+        std::fs::create_dir_all(dir.join("archive")).map_err(err)?;
+        let wrong_name = dir.join("Other.exe");
+        std::fs::write(&wrong_name, b"MZ").map_err(err)?;
+        assert!(verify_executable(&wrong_name).is_err());
+
+        let exe = dir.join("Nioh3.exe");
+        std::fs::write(&exe, vec![0x41; 4096]).map_err(err)?;
+        assert!(verify_executable(&exe).is_err());
+
+        let mut pe = vec![0u8; 4096];
+        pe[0] = b'M';
+        pe[1] = b'Z';
+        std::fs::write(&exe, pe).map_err(err)?;
+        assert!(verify_executable(&exe).is_err());
+
+        for name in [
+            "archive_03.bin",
+            "lfm_order_03.bin",
+            "load_inf_03.bin",
+            "archive_17.bin",
+            "lfm_order_17.bin",
+            "load_inf_17.bin",
+        ] {
+            std::fs::write(dir.join("archive").join(name), [1, 2, 3, 4]).map_err(err)?;
+        }
+        verify_executable(&exe)?;
+        assert!(!is_exact_pinned_executable(&exe));
+        assert!(archive_digest(&exe).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
     }
 }

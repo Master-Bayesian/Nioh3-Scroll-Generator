@@ -44,6 +44,7 @@ import { Editor } from "./Editor";
 import { CharacterEditor } from "./CharacterEditor";
 import { RuntimeCompatibility } from "./RuntimeCompatibility";
 import { GameInstallation, GameVersionHint } from "./GameInstallation";
+import type { GameInstallationInspection } from "../desktop/src/review-api";
 import { DesktopCartActions, SavePicker } from "./CartActions";
 import { FeedbackSaved, Notice } from "./Notice";
 import { errorText, publicError } from "./public-errors";
@@ -588,12 +589,27 @@ function App() {
     [popup, setPopup] = useState("");
   useEffect(() => setFeedbackState(""), [popup]);
   const [appVersion, setAppVersion] = useState("");
+  const [installInfo, setInstallInfo] = useState<GameInstallationInspection | null>(null);
   useEffect(() => {
     if (!desktop) return;
+    let live = true;
     void window.support
       .diagnostics()
-      .then((report) => setAppVersion(report.version))
+      .then((report) => {
+        if (live) setAppVersion(report.version);
+      })
       .catch(() => {});
+    void window.review
+      .gameInstallation("inspect")
+      .then((info) => {
+        if (!live || !info) return;
+        setInstallInfo(info);
+        if (info.compatibility.status === "mismatch") setInstallMode("save");
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
   }, []);
   const logs = useRef<string[]>([]);
   useEffect(() => {
@@ -1246,8 +1262,24 @@ function App() {
           </div>
         )}
       </header>
-      {pc30001Problem && <Notice tone="error" text="游戏文件与 PC 3.00.01 不匹配，请检查游戏安装目录。" />}
-      {desktop&&!pc30001Problem&&<RuntimeCompatibility/>}
+      <div className="shell-banners">
+        {pc30001Problem && <Notice tone="error" text="当前游戏版本号或数据文件与本工具适配版本不一致，可能出现 bug，请先备份存档并检查游戏安装目录或等待工具更新。" />}
+        {desktop && !pc30001Problem && installInfo?.compatibility.status === "mismatch" && (
+          <aside className="version-mismatch-banner" role="status" data-version-mismatch={installInfo.file_version || "mismatch"}>
+            <span className="version-mismatch-text">
+              <strong>游戏版本号不一致</strong>：
+              <span>当前检测到</span> <code>{installInfo.file_version}</code>，
+              <span>本工具适配版本为</span> <code>{installInfo.compatibility.expected_version || "3.0.1.0"}</code>。
+              <span>继续使用可能出现 bug，操作前请务必先备份存档（实时内存功能暂未适配，请使用存档模式）。</span>
+            </span>
+            <div className="version-mismatch-actions">
+              <button type="button" onClick={() => setPopup("game")}>查看版本详情</button>
+              <button type="button" onClick={() => void window.review.openBackupFolder().catch(() => {})}>打开备份目录</button>
+            </div>
+          </aside>
+        )}
+        {desktop&&!pc30001Problem&&<RuntimeCompatibility/>}
+      </div>
       <div className="search-page" hidden={page !== "search"}>
           <PanelContext.Provider
             value={{

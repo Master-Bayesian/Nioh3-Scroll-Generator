@@ -11,7 +11,7 @@ pub mod scroll_engine;
 pub use math::{Revision, ScrollMath, Selection};
 pub use resources::Resources;
 
-pub use archive::{verify_executable, EXE_SHA256};
+pub use archive::{archive_digest, is_exact_pinned_executable, verify_executable, EXE_SHA256};
 pub use catalog::{Catalog, Locale};
 pub type Result<T> = std::result::Result<T, String>;
 pub const VERSION: &str = "3.0.1.0";

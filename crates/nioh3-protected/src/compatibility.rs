@@ -50,6 +50,7 @@ struct Difference {
 }
 fn differences(identity: &ExecutableIdentity) -> Vec<Difference> {
     let mut result = Vec::new();
+    let is_pc3 = identity.version.starts_with("3.");
     let expected = if identity.version == "3.0.1.0" {
         result.push(Difference {
             code: "live_write_acceptance_pending",
@@ -57,13 +58,15 @@ fn differences(identity: &ExecutableIdentity) -> Vec<Difference> {
             actual: "pc_v3_00_01_live_write_unaccepted".into(),
         });
         nioh3_runtime::pc30001::SHA256
+    } else if is_pc3 {
+        nioh3_runtime::pc30001::SHA256
     } else {
         nioh3_runtime::INVENTORY_EXECUTABLE_SHA256
     };
     if !matches!(identity.version.as_str(), "2.0.2.0" | "3.0.1.0") {
         result.push(Difference {
             code: "game_version",
-            expected: "2.0.2.0".into(),
+            expected: if is_pc3 { "3.0.1.0" } else { "2.0.2.0" }.into(),
             actual: identity.version.clone(),
         });
     }

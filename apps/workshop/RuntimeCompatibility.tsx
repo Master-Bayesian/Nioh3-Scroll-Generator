@@ -35,7 +35,7 @@ export function remembered(report:Report|null){
  try{const key=fingerprint(report);return !!key&&localStorage.getItem(SKIP_KEY)===key;}catch{return false;}
 }
 const impacts:Record<string,string>={live_write_acceptance_pending:"实时写入前须验证备份并确认风险。",executable_sha256:"需要本次风险确认",game_version:"按此版本限制可用功能",character_layout_evidence:"角色功能仍属实验性"};
-const remedies:Record<string,string>={unsupported_version:"请在设置中检查已选择的游戏程序。使用受支持版本后，重新连接并准备。",backup_required:"请确认存档位置可读取、备份目录可写入，然后重试备份。",backup_unverified:"请确认存档位置可读取、备份目录可写入，然后重试备份。",consent_audit_failed:"请确认工作室数据目录可写入，然后重新准备。"};
+const remedies:Record<string,string>={unsupported_version:"当前游戏版本号与本工具适配版本不一致，继续使用可能出现 bug，操作前请务必先备份存档。实时内存功能暂未适配此版本，请改用存档模式或等待工具更新。",backup_required:"请确认存档位置可读取、备份目录可写入，然后重试备份。",backup_unverified:"请确认存档位置可读取、备份目录可写入，然后重试备份。",consent_audit_failed:"请确认工作室数据目录可写入，然后重新准备。"};
 
 /** Native consent is bound to the process, fresh verified backup and exact plan. */
 export function RuntimeCompatibility(){
@@ -140,7 +140,7 @@ export function RuntimeCompatibility(){
  if(!desktop)return null;
  return <>
   {report?.warning&&!report.accepted&&!remembered(report)&&<aside className="runtime-compatibility-banner">
-   <span>检测到版本或程序差异。请查看支持范围、备份结果和本次兼容计划。</span>
+   <span>{report.differences?.some(d=>d.code==="game_version")||report.hard_blocks?.some(b=>b.code==="unsupported_version")?"检测到游戏版本号与工具适配版本不一致，继续使用可能出现 bug，操作前请务必先备份存档。":"检测到版本或程序差异。请查看支持范围、备份结果和本次兼容计划。"}</span>
    <button onClick={show}>查看兼容提示</button>
   </aside>}
   {!open&&message&&<Notice text={message}/>}
@@ -160,6 +160,7 @@ export function RuntimeCompatibility(){
      <ul>{report.hard_blocks.map((block,index)=><li key={block.code+index}><strong>{describe(block.code)}</strong><p>{remedies[block.code]||"请核对检测详情，解决问题后重新准备。"}</p><details><summary>检测详情</summary>{technical(block.detail)}</details></li>)}</ul>
     </section>}
     {!busy&&!referenceMatched&&report&&!report.backup?.verified&&<section className="compatibility-blocks"><h3>备份尚未通过验证</h3><p>本兼容计划的备份尚未通过验证。请解决备份问题后重试；勾选确认不能跳过此限制。</p>{report.backup?.error&&technical(report.backup.error)}</section>}
+    {!referenceMatched&&report?.differences?.some(d=>d.code==="game_version")&&<aside className="compatibility-version-warning" role="status">当前游戏版本号与本工具适配版本不一致，使用过程中可能出现 bug，操作前请务必先备份存档。</aside>}
     {!!report?.operation_scoped_features?.length&&<section data-section="operation-scoped-features"><h3>单独核验的实时添加</h3>
      <p>以下添加在各自操作中单独核验目标和备份。本次兼容确认不会替代这些检查，也不是这些添加的前置条件；不受支持的目标仍不会执行。</p>
      <ul>{report.operation_scoped_features.map(feature=><li key={feature}>{describe(feature)}</li>)}</ul>

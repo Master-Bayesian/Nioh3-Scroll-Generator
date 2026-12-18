@@ -1196,6 +1196,12 @@ dialog:has(.favorites-review) > header { flex: 0 0 auto; }
 .app-build{display:block;font:normal 10px/1.2 "Segoe UI",sans-serif;letter-spacing:.4px;color:#6b879d;font-variant-numeric:tabular-nums}
 
 .runtime-compatibility-banner{position:fixed;top:55px;right:18px;z-index:15;max-width:520px;display:flex;gap:12px;align-items:center;padding:10px 14px;border:1px solid #d2b57b;border-radius:8px;background:#fff4dc;color:#735224;font-size:12px}
+.version-mismatch-banner{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;justify-content:space-between;padding:8px 14px;border:1px solid #d2b57b;border-radius:8px;background:#fff4dc;color:#735224;font-size:12px;line-height:1.5}
+.version-mismatch-text{flex:1 1 420px;min-width:0}
+.version-mismatch-text code{padding:1px 6px;border-radius:6px;background:rgba(0,0,0,.07);font-size:11px}
+.version-mismatch-actions{display:flex;flex-wrap:nowrap;gap:8px;flex:none}
+.version-mismatch-actions button{white-space:nowrap}
+.compatibility-version-warning{margin:10px 0;padding:10px 12px;border:1px solid #d2b57b;border-radius:8px;background:#fff4dc;color:#735224;font-size:12px;line-height:1.5}
 .compatibility-dialog{position:fixed;inset:50% auto auto 50%;transform:translate(-50%,-50%);margin:0;width:min(760px,calc(100vw - 50px));max-height:calc(100vh - 80px);display:flex;flex-direction:column;z-index:110;padding:18px;background:#f7f9fc;border:1px solid #b6c5d4;border-radius:12px;box-shadow:0 8px 40px #12263855;color:#32465a}
 .compatibility-dialog::backdrop{background:#12263866}.compatibility-body section{margin:14px 0;padding:10px 0;border-top:1px solid #c5d1e0}.compatibility-body h3{font-size:14px;margin:0 0 8px}.compatibility-body h4{font-size:13px;margin:12px 0 6px}.compatibility-body ul{padding-left:22px;margin:8px 0;font-size:13px;line-height:1.7}.compatibility-body details{font-size:12px;margin:6px 0}.compatibility-blocks{color:#8a3c2d}.compatibility-dialog input{flex-shrink:0}.compatibility-dialog footer button{min-width:0;white-space:normal}
 .compatibility-dialog header,.compatibility-dialog footer{display:flex;justify-content:space-between;gap:12px;align-items:center;flex-shrink:0}
@@ -1227,7 +1233,7 @@ dialog:has(.favorites-review) > header { flex: 0 0 auto; }
 .game-install-summary{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .game-install-summary>strong{font-size:14px}
 .game-install-badge{padding:1px 8px;border-radius:10px;font-size:11px;background:#e1ece4;color:#2f6b47}
-.game-install-badge[data-badge=unknown],.game-install-badge[data-badge=unavailable]{background:#f8e7d3;color:#8a5317}
+.game-install-badge[data-badge=mismatch],.game-install-badge[data-badge=unknown],.game-install-badge[data-badge=unavailable]{background:#f8e7d3;color:#8a5317}
 .game-install-source{margin-left:auto;font-size:11px;color:#7a8a9b}
 .game-install-path{margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;color:#5b6e82}
 .game-install-path code{font-size:11px}

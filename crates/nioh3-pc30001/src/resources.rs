@@ -18,20 +18,41 @@ pub struct Table<const W: usize> {
     suffix: Vec<u8>,
 }
 impl<const W: usize> Table<W> {
-    fn read(a: &Archive, ordinal: usize, count: usize, tail: usize, sha: &str) -> Result<Self> {
+    fn read_checked(
+        a: &Archive,
+        ordinal: usize,
+        count: usize,
+        tail: usize,
+        sha: &str,
+    ) -> Result<(Self, bool)> {
         let data = a.bytes(ordinal)?;
         let end = 8 + count * W;
         if data.len() != end + tail
             || !data.starts_with(&[0, 34, 4, 32])
             || read32(&data, 4)? as usize != count
-            || sha256_hex(&data) != sha
         {
             return Err(format!("PC30001_INVALID_DATA: archive 03 member {ordinal}"));
         }
-        Ok(Self {
-            records: data[8..end].as_chunks::<W>().0.to_vec(),
-            suffix: data[end..].to_vec(),
-        })
+        let exact = sha256_hex(&data) == sha;
+        Ok((
+            Self {
+                records: data[8..end].as_chunks::<W>().0.to_vec(),
+                suffix: data[end..].to_vec(),
+            },
+            exact,
+        ))
+    }
+    fn read(
+        a: &Archive,
+        ordinal: usize,
+        count: usize,
+        tail: usize,
+        sha: &str,
+        exact_all: &mut bool,
+    ) -> Result<Self> {
+        let (table, exact) = Self::read_checked(a, ordinal, count, tail, sha)?;
+        *exact_all &= exact;
+        Ok(table)
     }
     pub fn rows(&self) -> &[[u8; W]] {
         &self.records
@@ -131,6 +152,7 @@ pub struct Resources {
     pub optional_index: Table<4>,
     pub optional_multiplier: Table<32>,
     pub scroll_math: ScrollMath,
+    pub exact_tables_match: bool,
     item_keys: BTreeMap<u16, usize>,
     effect_keys: BTreeMap<u16, usize>,
     group_keys: BTreeMap<u16, usize>,
@@ -152,7 +174,11 @@ impl Resources {
         Ok((Self::materialize(&a)?, catalog))
     }
     pub(crate) fn read_options(a: &Archive) -> Result<Table<32>> {
+        Self::read_options_checked(a).map(|(table, _)| table)
+    }
+    fn read_options_checked(a: &Archive) -> Result<(Table<32>, bool)> {
         let mut records = Vec::with_capacity(3120);
+        let mut exact = true;
         for (ordinal, count, digest) in [
             (
                 1449,
@@ -200,7 +226,7 @@ impl Resources {
                 "38658f6f077cf6369c73e5ec360171696bfe8ca47d8c69ed801c65c9aaf4bf33",
             ),
         ] {
-            records.extend(Table::<32>::read(a, ordinal, count, 0, digest)?.records);
+            records.extend(Table::<32>::read(a, ordinal, count, 0, digest, &mut exact)?.records);
         }
         let optional_multiplier = Table {
             records,
@@ -209,20 +235,19 @@ impl Resources {
         let mut joined = vec![0, 34, 4, 32];
         joined.extend(3120u32.to_le_bytes());
         joined.extend(optional_multiplier.raw());
-        check(
-            sha256_hex(&joined)
-                == "47bc6f8103e9b9dd372602a1de1f916e45a2d73cc942242c745b37c6c5a79338",
-            "optional shards",
-        )?;
-        Ok(optional_multiplier)
+        exact &= sha256_hex(&joined)
+            == "47bc6f8103e9b9dd372602a1de1f916e45a2d73cc942242c745b37c6c5a79338";
+        Ok((optional_multiplier, exact))
     }
     fn materialize(a: &Archive) -> Result<Self> {
+        let mut exact_tables_match = true;
         let item = Table::<416>::read(
             a,
             282,
             3785,
             0,
             "b2ec71979b9df3bc4914a58d323b29d8b4a4ac0cecf04e5cf54111c3e940d6db",
+            &mut exact_tables_match,
         )?;
         let effect = Table::<216>::read(
             a,
@@ -230,6 +255,7 @@ impl Resources {
             3997,
             0,
             "cabf8044667c82aceecb9a6517b2450e1a92077ba97461c592561b518b61661d",
+            &mut exact_tables_match,
         )?;
         let effect_group = Table::<112>::read(
             a,
@@ -237,6 +263,7 @@ impl Resources {
             1260,
             0,
             "fd453582ac937d6d8adeef85aa334235913a412c9bdd5a19f86c3bdb990035b0",
+            &mut exact_tables_match,
         )?;
         let category = Table::<108>::read(
             a,
@@ -244,6 +271,7 @@ impl Resources {
             17,
             0,
             "d241b12ad80d134eefd79e497da888b547ca5d1c3913b6230d67eb652bf433d7",
+            &mut exact_tables_match,
         )?;
         let category_count_multiplier = Table::<32>::read(
             a,
@@ -251,6 +279,7 @@ impl Resources {
             6,
             0,
             "b2e7fd2aceae4b499cfd4c86c851daa1ef784801ebea108c63619527f95e7ca2",
+            &mut exact_tables_match,
         )?;
         let level_curve = Table::<10>::read(
             a,
@@ -258,6 +287,7 @@ impl Resources {
             501,
             0,
             "e5e098e176c1f299c8a53b7388c02cf26d02edffaabf1ca366783e13ddac9921",
+            &mut exact_tables_match,
         )?;
         let rarity_roll = Table::<248>::read(
             a,
@@ -265,6 +295,7 @@ impl Resources {
             6,
             0,
             "30ba98fea0346f11dbc4e10b7cb6f2099b8d940bb5ff2f20665d5365720219b4",
+            &mut exact_tables_match,
         )?;
         let bonus_curve = Table::<84>::read(
             a,
@@ -272,6 +303,7 @@ impl Resources {
             682,
             0,
             "daaabef646a30354015981231db473d262e3d14f9ba7de97796479c0f1df994b",
+            &mut exact_tables_match,
         )?;
         let roster_original = Table::<24>::read(
             a,
@@ -279,6 +311,7 @@ impl Resources {
             487,
             0,
             "68e207253b29c1d4cf458774eaaf6f75cccdbf11e1e24175f539b88aa68d4695",
+            &mut exact_tables_match,
         )?;
         let roster_expanded = Table::<24>::read(
             a,
@@ -286,6 +319,7 @@ impl Resources {
             550,
             0,
             "f25a6f6a69f52ee704fe80ac8001480e838c35f535778b6c2d5afac57817f556",
+            &mut exact_tables_match,
         )?;
         let enemy_db = Table::<924>::read(
             a,
@@ -293,6 +327,7 @@ impl Resources {
             1163,
             3489,
             "a699888d639c6647c1d1c9d763530e7e001b9ae05e8923a6b06ad32c2a77d918",
+            &mut exact_tables_match,
         )?;
         let subtype = Table::<84>::read(
             a,
@@ -300,6 +335,7 @@ impl Resources {
             96,
             0,
             "dea0c687e5e3947ce4b636f48bdb2e4bf3a91d372309197ce38e7049f199a4d3",
+            &mut exact_tables_match,
         )?;
         let aux = Table::<8>::read(
             a,
@@ -307,6 +343,7 @@ impl Resources {
             552,
             0,
             "265f5b5e0fea8f24fe9562a9e75b3506791aaa8410b4af9435945ff02cfc2128",
+            &mut exact_tables_match,
         )?;
         let selector_headers = Table::<20>::read(
             a,
@@ -314,6 +351,7 @@ impl Resources {
             7,
             0,
             "8b6b5f5bef91426fe62642cd8d1fc10ec279f2ddf85d7474e794b4a83dc46b8b",
+            &mut exact_tables_match,
         )?;
         let selector_rows = Table::<36>::read(
             a,
@@ -321,6 +359,7 @@ impl Resources {
             367,
             0,
             "9c1d577d504657590efab3094a58dad309d8bac8dc8a81fc6ef62281298f6dd0",
+            &mut exact_tables_match,
         )?;
         let positions_original = Table::<6>::read(
             a,
@@ -328,6 +367,7 @@ impl Resources {
             160,
             0,
             "b5ffc1fa61a878ecd0c757a7435d5b129548f208fa09afe356d29ebf0e50b11e",
+            &mut exact_tables_match,
         )?;
         let positions_expanded = Table::<6>::read(
             a,
@@ -335,6 +375,7 @@ impl Resources {
             192,
             0,
             "f3162691f836f5a333d56220842876a8aa104ba143cb464006be9bb71e98a5ac",
+            &mut exact_tables_match,
         )?;
         let mission = Table::<408>::read(
             a,
@@ -342,6 +383,7 @@ impl Resources {
             161,
             0,
             "5286e46e514cc1bb6658c4500c9a9dba5c290588fa8d189a76819d034a8a31b6",
+            &mut exact_tables_match,
         )?;
         let hell_skills = Table::<32>::read(
             a,
@@ -349,6 +391,7 @@ impl Resources {
             43,
             0,
             "cffd5d55c65baf7f3e17a1ce25513a66814749c00b6c4e6c9511cc0aa267f382",
+            &mut exact_tables_match,
         )?;
         let stone_table_130 = Table::<196>::read(
             a,
@@ -356,6 +399,7 @@ impl Resources {
             1191,
             0,
             "945eca33a27290b8ad60f937d5092f32a2779603c43dd55137e1c297b8411a10",
+            &mut exact_tables_match,
         )?;
         let tree_directory = Table::<36>::read(
             a,
@@ -363,6 +407,7 @@ impl Resources {
             20,
             0,
             "c4e369835b09284614942a7515d12d6544e0c079fd607a89784c143315f85f0c",
+            &mut exact_tables_match,
         )?;
         let tree_0113 = Table::<24>::read(
             a,
@@ -370,6 +415,7 @@ impl Resources {
             61,
             208,
             "d162b3ba6819b5397cdda0dec76001866fc708e04472094c8b0b9d004c1f6455",
+            &mut exact_tables_match,
         )?;
         let tree_23a1 = Table::<24>::read(
             a,
@@ -377,6 +423,7 @@ impl Resources {
             38,
             116,
             "b9164643741ac7332d461f2bcd29dcbaa3bb781b8a3f81efcd5f1e89d7bdc8b0",
+            &mut exact_tables_match,
         )?;
         let prices = Table::<148>::read(
             a,
@@ -384,6 +431,7 @@ impl Resources {
             502,
             0,
             "b7ebf538956bfd7cc95e09ee178eea17a24905d352469e22eb470290a9506ed4",
+            &mut exact_tables_match,
         )?;
         let forge_recipes = Table::<96>::read(
             a,
@@ -391,6 +439,7 @@ impl Resources {
             1063,
             0,
             "a8b870c5be014fe1db1486dcdd8e333ad40f781d597bce88fe156898ae13d518",
+            &mut exact_tables_match,
         )?;
         let campaign_bonuses = Table::<216>::read(
             a,
@@ -398,6 +447,7 @@ impl Resources {
             42,
             0,
             "bfbb5221063889001c82893d1902eefeb8dda1823fac2e18fab4ad093530e8b5",
+            &mut exact_tables_match,
         )?;
         let rarity_weights = Table::<32>::read(
             a,
@@ -405,6 +455,7 @@ impl Resources {
             16,
             0,
             "8c3013ed1e004dee518f3863b68c3437519a00396d254fe6f724151b8d185af1",
+            &mut exact_tables_match,
         )?;
         let equipment_category = Table::<128>::read(
             a,
@@ -412,6 +463,7 @@ impl Resources {
             23,
             177,
             "9ba81176ad131c03cfe441bad8ed72943e0620843ba0e1f918cef6a69568014a",
+            &mut exact_tables_match,
         )?;
         let rank_curve = Table::<144>::read(
             a,
@@ -419,6 +471,7 @@ impl Resources {
             43,
             0,
             "bbaa9d4401666adac679aeaae2202d84382749e76682892165943cb67f8b2b1b",
+            &mut exact_tables_match,
         )?;
         let conflicts = Table::<24>::read(
             a,
@@ -426,6 +479,7 @@ impl Resources {
             36,
             0,
             "3731bd848f08023795cb3823daa90e51899a9454303ec3016aee7a130768c276",
+            &mut exact_tables_match,
         )?;
         let terrain_original = Table::<12>::read(
             a,
@@ -433,6 +487,7 @@ impl Resources {
             20,
             0,
             "d8c2bfe251923e21a7d38efcbfc07f81df15571aaaa9c520e5fcff6081cfa5cc",
+            &mut exact_tables_match,
         )?;
         let terrain_expanded = Table::<12>::read(
             a,
@@ -440,6 +495,7 @@ impl Resources {
             24,
             0,
             "ad24da40b718500b1a7ade4c3e20d5241159781039cd7f777adc077a808c13aa",
+            &mut exact_tables_match,
         )?;
         let modes_original = Table::<32>::read(
             a,
@@ -447,6 +503,7 @@ impl Resources {
             7,
             0,
             "faf214f05f819d0bd0c3b481a3ed38cf98b956f43f4235ba7e46b12c9ff1408e",
+            &mut exact_tables_match,
         )?;
         let modes_expanded = Table::<32>::read(
             a,
@@ -454,6 +511,7 @@ impl Resources {
             7,
             0,
             "faf214f05f819d0bd0c3b481a3ed38cf98b956f43f4235ba7e46b12c9ff1408e",
+            &mut exact_tables_match,
         )?;
         let rules_original = Table::<28>::read(
             a,
@@ -461,6 +519,7 @@ impl Resources {
             301,
             0,
             "4035cec40e5949bb4e2408fd585e30e8a78f43a12132f198169986482e7cf3de",
+            &mut exact_tables_match,
         )?;
         let rules_expanded = Table::<28>::read(
             a,
@@ -468,6 +527,7 @@ impl Resources {
             367,
             0,
             "b3a78f5b413adfad182608f6e54d4e78777802dfaeac225500f487aeafc7048d",
+            &mut exact_tables_match,
         )?;
         let external_b10 = Table::<28>::read(
             a,
@@ -475,6 +535,7 @@ impl Resources {
             551,
             0,
             "545781932af625577b8dd289c312d9601a4e527ae334072e9114ca491cae0b1e",
+            &mut exact_tables_match,
         )?;
         let auxiliary_ad8 = Table::<44>::read(
             a,
@@ -482,6 +543,7 @@ impl Resources {
             24,
             0,
             "e4007baed609d64332fa26e5d01882986d32bfb2d0841bb46cc2d1d563db83e3",
+            &mut exact_tables_match,
         )?;
         let temper_control = Table::<36>::read(
             a,
@@ -489,6 +551,7 @@ impl Resources {
             7,
             0,
             "e663a2317e1701d1b7e538a71d45b44666b289bcbcf44f0e63bba7c1ed8e857f",
+            &mut exact_tables_match,
         )?;
         let forge_control = Table::<48>::read(
             a,
@@ -496,6 +559,7 @@ impl Resources {
             100,
             0,
             "23d485836ad6f5502817d239dd9f79760e663a553550e1f216eb8bdfef6fdf7c",
+            &mut exact_tables_match,
         )?;
         let reward_table = Table::<108>::read(
             a,
@@ -503,6 +567,7 @@ impl Resources {
             1757,
             0,
             "6514b350f9fb1df81b3cb96c4938d9b4237b2392e685417f5404df39ebdb5dbe",
+            &mut exact_tables_match,
         )?;
         let encounter_control = Table::<432>::read(
             a,
@@ -510,6 +575,7 @@ impl Resources {
             592,
             0,
             "557ca5461881d539bf6e21e1b1e177937fe43d499cfb8f16ddba5dfaf15c0478",
+            &mut exact_tables_match,
         )?;
         let drop_control = Table::<64>::read(
             a,
@@ -517,6 +583,7 @@ impl Resources {
             475,
             0,
             "ceba4edc5b93c485dc12ef8c64adb70f0a00026b537001c87b9c8ecdb2e51dd3",
+            &mut exact_tables_match,
         )?;
         let challenge_control = Table::<32>::read(
             a,
@@ -524,6 +591,7 @@ impl Resources {
             1000,
             0,
             "7ed48801a3c32580802c244b2a530783a9cb91d676de03882aacaacf005ce643",
+            &mut exact_tables_match,
         )?;
         let reward_control = Table::<64>::read(
             a,
@@ -531,6 +599,7 @@ impl Resources {
             3534,
             0,
             "78dcfaf0a0b83ddfdd2b4103746898a55be71e53b4bd1801516a69fd46673dfc",
+            &mut exact_tables_match,
         )?;
         let elite_control = Table::<312>::read(
             a,
@@ -538,6 +607,7 @@ impl Resources {
             150,
             4560,
             "66c6284731086f9c2e5c0b82af381144dfc07eb6c515230b17de4ec24b392e94",
+            &mut exact_tables_match,
         )?;
         let optional_index = Table::<4>::read(
             a,
@@ -545,17 +615,16 @@ impl Resources {
             9,
             0,
             "80ea67be4f75839b649c43cce2690d05dd2e367368b24141e11f85e9d636aa2f",
+            &mut exact_tables_match,
         )?;
-        let optional_multiplier = Self::read_options(a)?;
+        let (optional_multiplier, exact_options) = Self::read_options_checked(a)?;
+        exact_tables_match &= exact_options;
         let mut bonus_curve = bonus_curve;
         bonus_curve
             .records
             .sort_by_key(|r| (word(r, 80), long(r, 4) as i32));
-        check(
-            sha256_hex(bonus_curve.raw())
-                == "57fefb955ee54b34ed073c1ce1bbb5b6fefff08a2b386180b80a51771183a917",
-            "bonus curve order",
-        )?;
+        exact_tables_match &= sha256_hex(bonus_curve.raw())
+            == "57fefb955ee54b34ed073c1ce1bbb5b6fefff08a2b386180b80a51771183a917";
         let optional_keys: BTreeMap<_, _> = optional_multiplier
             .rows()
             .iter()
@@ -614,7 +683,9 @@ impl Resources {
                 67,
                 0,
                 "9c4171a3458df73ee847b5c2b27d9ad74869d9dfa3a2e04d6ae9a075af3c50f7",
+                &mut exact_tables_match,
             )?,
+            exact_tables_match,
             stone_table_130,
             tree_directory,
             tree_0113,
@@ -739,6 +810,7 @@ mod tests {
             return Ok(());
         };
         let r = Resources::load(exe)?;
+        assert!(r.exact_tables_match);
         assert_eq!(r.equipment_mask(None, 255)?, 1);
         assert_eq!(r.equipment_mask(Some(147), 20)?, 2);
         assert_eq!(r.equipment_mask(Some(157), 21)?, 4);

@@ -77,8 +77,19 @@ try {
  const el=s=>page.locator(s)
  const nav=label=>el('button[aria-label="'+label+'"]').first()
  const button=label=>page.getByRole('button',{name:label,exact:true}).first()
- const pick=el('select[aria-label="自动检测的存档"]').first()
+ const pick=el('select[aria-label="自动检测的存档"]:visible').first()
  await el('.shell').first().waitFor({timeout:60000})
+ const installInspect=await page.evaluate(()=>window.review.gameInstallation('inspect'))
+ report.installation=installInspect
+ if(installInspect?.compatibility?.status==='mismatch'){
+  const banner=el('.version-mismatch-banner').first()
+  await banner.waitFor()
+  const bannerText=await banner.innerText()
+  const overflow=await banner.evaluate(node=>node.scrollWidth>node.clientWidth+1)
+  check('version mismatch banner shows version, bug notice, and save backup reminder',
+   bannerText.includes(installInspect.file_version) && /bug/i.test(bannerText) && bannerText.includes('备份存档') && !overflow)
+  await shot('zh-CN-version-mismatch-banner')
+ }
  check('search opens with installed level cap',await el('.search-page input[aria-label="绘卷等级"]').getAttribute('max')==='200')
  await nav('绘卷编辑').click()
  await pick.locator('option').nth(2).waitFor({state:'attached'})

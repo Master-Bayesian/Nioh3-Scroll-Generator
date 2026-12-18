@@ -103,6 +103,8 @@ fn compatibility(version: Option<GameFileVersion>) -> Value {
     if tuple == (3, 0, 1, 0) {
         return json!({
             "status":"known",
+            "version_mismatch":false,
+            "expected_version":"3.0.1.0",
             "display_version":"PC v3.00.01",
             "data_version":"PC v3.00.01",
             "resource_directory":nioh3_data::r4_resource_dir_for_file_version(tuple).ok(),
@@ -114,6 +116,24 @@ fn compatibility(version: Option<GameFileVersion>) -> Value {
                 "native_equipment_add":"experimental",
             },
             "reason":"Verified local PC 3.00.01 archives support offline scroll generation, equipment rules and save editing. Live features remain experimental and require reviewed backup consent pending live-game write acceptance.",
+        });
+    }
+    if tuple.0 == 3 && tuple != (3, 0, 1, 0) {
+        return json!({
+            "status":"mismatch",
+            "version_mismatch":true,
+            "expected_version":"3.0.1.0",
+            "display_version":format!("PC v{}.{}.{}", tuple.0, tuple.1, tuple.2),
+            "data_version":"PC v3.00.01",
+            "resource_directory":nioh3_data::PC30001_DIRECTORY,
+            "runtime_profile":Value::Null,
+            "features":{
+                "offline_scroll_generation":"experimental",
+                "character_read_edit":"experimental",
+                "native_scroll_add":"unsupported",
+                "native_equipment_add":"unsupported",
+            },
+            "reason":"Detected game FILEVERSION does not match the adapted PC 3.00.01 (3.0.1.0) build. Offline scroll search and save editing run in version-mismatch compatibility mode while installed archives validate, and may have bugs; back up your save before making changes. Live memory features remain disabled until updated native addresses are verified.",
         });
     }
     let Ok(resource_directory) = nioh3_data::r4_resource_dir_for_file_version(tuple) else {
@@ -146,6 +166,8 @@ fn compatibility(version: Option<GameFileVersion>) -> Value {
     };
     json!({
         "status":"known",
+        "version_mismatch":false,
+        "expected_version":Value::Null,
         "display_version":display_version,
         "data_version":data_version,
         "resource_directory":resource_directory,
@@ -161,8 +183,11 @@ fn compatibility(version: Option<GameFileVersion>) -> Value {
 }
 
 fn unavailable_compatibility(status: &str, feature: &str, reason: &str) -> Value {
+    let mismatch = status == "unknown";
     json!({
         "status":status,
+        "version_mismatch":mismatch,
+        "expected_version":if mismatch { json!("3.0.1.0") } else { Value::Null },
         "display_version":Value::Null,
         "data_version":Value::Null,
         "resource_directory":Value::Null,
@@ -259,6 +284,30 @@ mod tests {
         ] {
             assert_eq!(info["features"][key], "experimental");
         }
+    }
+
+    #[test]
+    fn pc3_mismatched_version_reports_mismatch_and_disables_live_features() {
+        let version = GameFileVersion::parse("3.0.2.0").unwrap();
+        let info = compatibility(Some(version));
+        assert_eq!(info["status"], "mismatch");
+        assert_eq!(info["version_mismatch"], true);
+        assert_eq!(info["expected_version"], "3.0.1.0");
+        assert_eq!(info["display_version"], "PC v3.0.2");
+        assert_eq!(info["data_version"], "PC v3.00.01");
+        assert_eq!(info["resource_directory"], nioh3_data::PC30001_DIRECTORY);
+        assert!(info["runtime_profile"].is_null());
+        assert_eq!(
+            info["features"]["offline_scroll_generation"],
+            "experimental"
+        );
+        assert_eq!(info["features"]["character_read_edit"], "experimental");
+        assert_eq!(info["features"]["native_scroll_add"], "unsupported");
+        assert_eq!(info["features"]["native_equipment_add"], "unsupported");
+        assert!(
+            version.ensure_supported().is_err(),
+            "inspection never widens native worker startup"
+        );
     }
 
     #[test]

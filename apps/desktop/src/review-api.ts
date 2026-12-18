@@ -10,7 +10,9 @@ export interface GameInstallationInspection {
  source:'selected'|'automatic';
  identity_error:{code:string;message:string}|null;
  compatibility:{
-  status:'known'|'unknown'|'unavailable';
+  status:'known'|'mismatch'|'unknown'|'unavailable';
+  version_mismatch?:boolean;
+  expected_version?:string|null;
   display_version:string|null;
   data_version:string|null;
   resource_directory:string|null;

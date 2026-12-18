@@ -102,8 +102,8 @@ pub fn resolve_selected_generation_bundle(
     file_version: (u16, u16, u16, u16),
 ) -> Result<SelectedGenerationBundle, Box<dyn Error>> {
     if file_version == crate::PC30001_VERSION {
-        let _verified = crate::installed_pc30001()?;
-        let source = nioh3_pc30001::source_digest();
+        let (exe, _verified) = crate::installed_pc30001()?;
+        let source = nioh3_pc30001::archive_digest(&exe)?;
         let identity =
             |label: &str| format!("{:x}", Sha256::digest(format!("3.0.1.0/{label}/{source}")));
         return Ok(SelectedGenerationBundle {
