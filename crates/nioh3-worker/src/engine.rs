@@ -334,7 +334,8 @@ impl Materializer {
 
 impl CandidateSource for Materializer {
     fn installed(&self) -> bool {
-        self.resource_version == Some(nioh3_data::PC30001_VERSION)
+        self.resource_version
+            .is_some_and(nioh3_data::is_pc3_supported_version)
     }
     fn check_map(
         &self,
@@ -800,7 +801,7 @@ impl Engine {
         };
         let context_digest = context.digest().to_string();
         let capabilities = capabilities::probe(application_root, accelerator_path.as_deref(), None);
-        let installed = resource_version == Some(nioh3_data::PC30001_VERSION);
+        let installed = resource_version.is_some_and(nioh3_data::is_pc3_supported_version);
         let materializer = Arc::new(Materializer::with_resource_version(
             data_root,
             &context_digest,
@@ -1368,11 +1369,11 @@ mod tests {
         );
         assert_eq!(
             v2_00_02.context_digest,
-            "8b5608ec821bb405abee1b99e8ccebd3e13ca0fa505b33ca311fabebd9c92be9"
+            "e3fea40aace0b270df7302a87603a69c656e7d8ac195173c809deec712ab6a89"
         );
         assert_eq!(
             v2_02.context_digest,
-            "559100b2fea5cfc40bd12a1117aa2a55f82ed00529b86cbbce37b103363e2c15"
+            "b090d89614034ff9afc2aeb9f57990393c6d2ecdea62b83f638e823819a4623f"
         );
         // The pre-version proof field is shared; only the primary digest differs,
         // which is exactly why the legacy digest cannot authorize reuse.

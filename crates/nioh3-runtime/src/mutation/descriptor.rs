@@ -154,7 +154,7 @@ pub fn assembly_descriptor_for(
     display: &str,
 ) -> Result<Vec<u8>, RuntimeError> {
     let revision = match display {
-        crate::pc30001::DISPLAY => 0x23,
+        d if crate::pc30001::is_pc3_display(d) => 0x23,
         crate::mutation::native_abi::PRODUCT_DISPLAY_VERSION
         | crate::mutation::native_abi::CANDIDATE_DISPLAY_VERSION => 0x22,
         _ => return Err(rejected("Unsupported assembly ABI")),
@@ -167,7 +167,7 @@ pub fn assembly_descriptor_for(
     let record_type = u16_at(record, 0);
     let seed = u32_at(record, 0x20);
     let flags = u32_at(record, 0x18);
-    if display == crate::pc30001::DISPLAY {
+    if crate::pc30001::is_pc3_display(display) {
         if !matches!(record_type, 0x1E82 | 0x516D | 0xE604 | 0xDD82 | 0xD523)
             || seed == 0
             || record[0x0f] > 2

@@ -287,8 +287,9 @@ impl EquipmentAddition {
         let expected = match self.abi {
             EquipmentAbi::Pc202 => PC_V202_CANDIDATE_EXECUTABLE_SHA256,
             EquipmentAbi::Pc30001 => crate::pc30001::SHA256,
+            EquipmentAbi::Pc30002 => crate::pc30001::V30002_SHA256,
         };
-        if (!self.compatible_executable || self.abi == EquipmentAbi::Pc30001)
+        if (!self.compatible_executable || self.abi.pc3_build().is_some())
             && !self
                 .transport
                 .executable_sha256()?
@@ -352,9 +353,9 @@ impl EquipmentAddition {
             .read(base + layout.insertion_rva, layout.insertion_size as usize)?;
         let mut native_chain = Vec::new();
         let mut held_mode = 1;
-        match self.abi {
-            EquipmentAbi::Pc30001 => {
-                let mode = self.read_u64(base + crate::pc30001::EQUIPMENT_MODE)?;
+        match self.abi.pc3_build() {
+            Some(build) => {
+                let mode = self.read_u64(base + build.equipment_mode())?;
                 held_mode = if mode == 0 {
                     0
                 } else {
@@ -366,20 +367,37 @@ impl EquipmentAddition {
                     )
                 };
                 super::native_executor::validate_equipment_index(&mut self.transport, base, data)?;
-                for (rva, size, signature) in [
-                    (0x348918, 0x20, "4883ec2833c06689014889410488410c"),
-                    (0x348A80, 0x48, "40534883ec20488bd966891144884102"),
-                    (0x202288, 0xED9, "488bc448895820555657415441554156"),
-                    (0x348550, 0x128, "0fb7026689010fb74202668941020fb7"),
-                    (0x7210F0, 0x41, "4883ec284533d24c8bda4584c00f84dd"),
-                    (0x3475DC, 0x27, "4883ec28f74118000020007515b8c800"),
-                    (0xA4FCDC, 0x28F, "488bc455535657415441554156415748"),
-                    (0x2043C8, 0xA4, "4883ec48488b055d2b5e044833c44889"),
-                    (0x34762C, 0x264, "48895c240848896c2410488974241857"),
-                    (0x582204, 0xF63, "40555356574154415541564157488dac"),
-                    (0x25FFFD, 7, "488b0db440c504"),
-                    (0x348800, 0x10, "8bc2483b81806a0100720333c0c34869"),
-                ] {
+                let sites: &[(u64, usize, &str)] = match build {
+                    crate::pc30001::Pc3Build::V30001 => &[
+                        (0x348918, 0x20, "4883ec2833c06689014889410488410c"),
+                        (0x348A80, 0x48, "40534883ec20488bd966891144884102"),
+                        (0x202288, 0xED9, "488bc448895820555657415441554156"),
+                        (0x348550, 0x128, "0fb7026689010fb74202668941020fb7"),
+                        (0x7210F0, 0x41, "4883ec284533d24c8bda4584c00f84dd"),
+                        (0x3475DC, 0x27, "4883ec28f74118000020007515b8c800"),
+                        (0xA4FCDC, 0x28F, "488bc455535657415441554156415748"),
+                        (0x2043C8, 0xA4, "4883ec48488b055d2b5e044833c44889"),
+                        (0x34762C, 0x264, "48895c240848896c2410488974241857"),
+                        (0x582204, 0xF63, "40555356574154415541564157488dac"),
+                        (0x25FFFD, 7, "488b0db440c504"),
+                        (0x348800, 0x10, "8bc2483b81806a0100720333c0c34869"),
+                    ],
+                    crate::pc30001::Pc3Build::V30002 => &[
+                        (0x348918, 0x20, "4883ec2833c06689014889410488410c"),
+                        (0x348A80, 0x48, "40534883ec20488bd966891144884102"),
+                        (0x202288, 0xED9, "488bc448895820555657415441554156"),
+                        (0x348550, 0x128, "0fb7026689010fb74202668941020fb7"),
+                        (0x7210F0, 0x41, "4883ec284533d24c8bda4584c00f845d"),
+                        (0x3475DC, 0x27, "4883ec28f74118000020007515b8c800"),
+                        (0xA4FCDC, 0x28F, "488bc455535657415441554156415748"),
+                        (0x2043C8, 0xA4, "4883ec48488b055d3b5e044833c44889"),
+                        (0x34762C, 0x264, "48895c240848896c2410488974241857"),
+                        (0x582204, 0xF63, "40555356574154415541564157488dac"),
+                        (0x25FFFD, 7, "488b0db450c504"),
+                        (0x348800, 0x10, "8bc2483b81806a0100720333c0c34869"),
+                    ],
+                };
+                for &(rva, size, signature) in sites {
                     let bytes = self.transport.read(base + rva, size)?;
                     if !bytes.starts_with(&hex_decode(signature)?) {
                         return Err(rejected("Equipment generation code identity changed"));
@@ -387,7 +405,7 @@ impl EquipmentAddition {
                     native_chain.push(json!({"rva":rva,"code_hex":hex(&bytes)}));
                 }
             }
-            EquipmentAbi::Pc202 => {
+            None => {
                 for (rva, size) in [
                     (0x551314, 0x26),
                     (0x5513C8, 0x234),
@@ -457,7 +475,7 @@ impl EquipmentAddition {
             u8::try_from(number(input, "rarity")?).map_err(|_| rejected("Invalid rarity"))?;
         let seed = u16::try_from(number(input, "seed")?)
             .map_err(|_| rejected("Invalid equipment seed"))?;
-        if self.abi == EquipmentAbi::Pc30001 && level > crate::pc30001::EQUIPMENT_LEVEL_CAP {
+        if self.abi.pc3_build().is_some() && level > crate::pc30001::EQUIPMENT_LEVEL_CAP {
             return Err(rejected("Stored level exceeds 200"));
         }
         if level == 0 || level > 65535 || plus > 65535 || rarity > 5 {
@@ -591,7 +609,7 @@ impl EquipmentAddition {
                 ));
             }
         }
-        if self.abi == EquipmentAbi::Pc30001 && current["held_mode"] != plan["held_mode"] {
+        if self.abi.pc3_build().is_some() && current["held_mode"] != plan["held_mode"] {
             return Err(rejected("Equipment mode changed after preview"));
         }
         let bytes = hex_decode(text(&current, "container_hex")?)?;

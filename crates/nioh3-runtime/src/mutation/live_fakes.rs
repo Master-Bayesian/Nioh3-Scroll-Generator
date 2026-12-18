@@ -193,7 +193,7 @@ impl InventoryFixture {
             memory.write(container + (*slot * RECORD_SIZE) as u64, &record);
         }
         let mut index = records.to_vec();
-        if display_version == crate::pc30001::DISPLAY {
+        if crate::pc30001::is_pc3_display(display_version) {
             index.extend([(0, 0, 0), (399, u64::MAX, 0)]);
         }
         Self::seed_index(&mut memory, data + layout.serial_index_offset, &index);
@@ -323,7 +323,7 @@ impl InventoryFixture {
                 )?);
             records.push((slot, serial, 0u32));
         }
-        if self.display_version == crate::pc30001::DISPLAY {
+        if crate::pc30001::is_pc3_display(self.display_version) {
             records.extend([(0, 0, 0), (399, u64::MAX, 0)]);
         }
         Self::seed_index(

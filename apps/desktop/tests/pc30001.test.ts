@@ -24,6 +24,11 @@ test("a pending live write always needs review even with an exact saved fingerpr
     const report={game_version:"3.0.1.0",differences:[fingerprint,pending]};
     assert.equal(remembered(report),false);
     assert.equal(remembered({...report,differences:[fingerprint]}),false);
+    saved.set("nioh3-compatibility-skip","3.0.2.0|abc");
+    const pending302={code:"live_write_acceptance_pending",actual:"pc_v3_00_02_live_write_unaccepted",expected:"verified_reference"};
+    const report302={game_version:"3.0.2.0",differences:[fingerprint,pending302]};
+    assert.equal(remembered(report302),false);
+    assert.equal(remembered({...report302,differences:[fingerprint]}),false);
     saved.set("nioh3-compatibility-skip","2.0.2.0|abc");
     assert.equal(remembered({...report,game_version:"2.0.2.0"}),false);
     assert.equal(remembered({game_version:"2.0.2.0",differences:[fingerprint]}),true);

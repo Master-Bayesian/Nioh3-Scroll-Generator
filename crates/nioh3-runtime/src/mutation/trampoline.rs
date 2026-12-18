@@ -41,7 +41,7 @@ impl EnemyGroup {
             detail: "Unsupported or short enemy source row".into(),
         };
         let role_offset = match display {
-            crate::pc30001::DISPLAY => 0x15,
+            d if crate::pc30001::is_pc3_display(d) => 0x15,
             "PC v2.01" | "PC v2.02" => 0x1A,
             _ => return Err(invalid()),
         };

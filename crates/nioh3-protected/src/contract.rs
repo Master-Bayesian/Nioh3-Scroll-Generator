@@ -29,7 +29,7 @@ fn extend(value: &mut Value) {
                     *report = nioh3_pc30001::compatibility_schema();
                 }
                 if p.contains_key("seed_accelerator_abi") && p.contains_key("context_digest") {
-                    p.insert("game_file_version".into(), json!({"const":"3.0.1.0"}));
+                    p.insert("game_file_version".into(), json!({"enum":["3.0.1.0","3.0.2.0"]}));
                 }
                 if p.contains_key("effect_id")
                     && p.contains_key("tail_0")

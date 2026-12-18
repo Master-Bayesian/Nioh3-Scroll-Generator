@@ -40,10 +40,25 @@ pub const PC_V30001_CHARACTER_LAYOUT: CharacterLayout = CharacterLayout {
     inventory_pointer_rva: crate::pc30001::MANAGER,
     player_vtable_rva: Some(crate::pc30001::PLAYER_VTABLE),
 };
+pub const PC_V30002_CHARACTER_LAYOUT: CharacterLayout = CharacterLayout {
+    player_pointer_rva: crate::pc30001::V30002_PLAYER,
+    inventory_pointer_rva: crate::pc30001::V30002_MANAGER,
+    player_vtable_rva: Some(crate::pc30001::V30002_PLAYER_VTABLE),
+};
+fn pc3_build_for_layout(layout: CharacterLayout) -> Option<crate::pc30001::Pc3Build> {
+    if layout == PC_V30001_CHARACTER_LAYOUT {
+        Some(crate::pc30001::Pc3Build::V30001)
+    } else if layout == PC_V30002_CHARACTER_LAYOUT {
+        Some(crate::pc30001::Pc3Build::V30002)
+    } else {
+        None
+    }
+}
 pub fn character_layout(version: &str) -> Option<CharacterLayout> {
     match version {
         "2.0.2.0" => Some(CURRENT_CHARACTER_LAYOUT),
         crate::pc30001::VERSION => Some(PC_V30001_CHARACTER_LAYOUT),
+        crate::pc30001::V30002_VERSION => Some(PC_V30002_CHARACTER_LAYOUT),
         "2.0.0.2" => Some(CharacterLayout {
             player_pointer_rva: 0x4749820,
             inventory_pointer_rva: 0x4749500,
@@ -274,7 +289,7 @@ fn locate_roots(
     if root.checked_add(0x23B628).is_none() || player.checked_add(0x7930).is_none() {
         return Err(layout("Invalid character address"));
     }
-    if version == PC_V30001_CHARACTER_LAYOUT {
+    if pc3_build_for_layout(version).is_some() {
         use crate::pc30001::Container;
         for kind in [Container::Equipment, Container::ScrollMain] {
             let (offset, stride, count) = kind.layout();
@@ -402,7 +417,7 @@ pub fn read_character_with_layout(
     }
     let second = read_once(memory, roots)?;
     if first != second
-        || (version == PC_V30001_CHARACTER_LAYOUT && locate_roots(memory, version)? != roots)
+        || (pc3_build_for_layout(version).is_some() && locate_roots(memory, version)? != roots)
     {
         return Err(layout(
             "the character changed during the read; try again when the game is idle",
@@ -703,7 +718,8 @@ pub fn apply_live_edits_with_layout(
         }
         planned.push((address, expected, replacement));
     }
-    if version == PC_V30001_CHARACTER_LAYOUT && locate_roots(memory, version).ok() != Some(roots) {
+    if pc3_build_for_layout(version).is_some() && locate_roots(memory, version).ok() != Some(roots)
+    {
         return LiveEditOutcome::Rejected("Inventory owner changed".into());
     }
     for (address, expected, replacement) in &planned {
@@ -737,11 +753,11 @@ pub fn read_menu_selection_with_layout(
     if version == CURRENT_CHARACTER_LAYOUT {
         return read_menu_selection(memory);
     }
-    if version != PC_V30001_CHARACTER_LAYOUT {
+    let Some(build) = pc3_build_for_layout(version) else {
         return Err(layout("Unsupported inventory menu ABI"));
-    }
-    let first = registry_selection(memory)?;
-    if registry_selection(memory)? != first
+    };
+    let first = registry_selection(memory, build)?;
+    if registry_selection(memory, build)? != first
         || memory.recheck_creation_filetime()? != memory.process().creation_filetime
     {
         return Err(layout("Inventory menu changed during capture"));
@@ -759,7 +775,10 @@ struct RegistryRead {
     selection: MenuSelection,
 }
 
-fn registry_selection(memory: &dyn InventoryMemory) -> Result<RegistryRead, RuntimeError> {
+fn registry_selection(
+    memory: &dyn InventoryMemory,
+    build: crate::pc30001::Pc3Build,
+) -> Result<RegistryRead, RuntimeError> {
     let base = memory.module_base();
     let word = |address| u64_at(&memory.read(address, 8)?);
     let byte = |address| {
@@ -769,15 +788,22 @@ fn registry_selection(memory: &dyn InventoryMemory) -> Result<RegistryRead, Runt
             .copied()
             .ok_or_else(|| layout("Short flag read"))
     };
-    if memory.read(base + 0x2525DC7, 7)? != [0x48, 0x8B, 0x81, 0xB8, 1, 0, 0] {
+    let detail_read = build.menu_detail_read();
+    if memory.read(base + detail_read, 7)? != [0x48, 0x8B, 0x81, 0xB8, 1, 0, 0] {
         return Err(RuntimeError::SignatureMismatch {
             site: "inventory_detail_item_read".into(),
-            rva: 0x2525DC7,
+            rva: detail_read,
         });
     }
-    let roots = locate_roots(memory, PC_V30001_CHARACTER_LAYOUT)?;
-    let registry = word(base + 0x48F9F90)?;
-    if registry != base + 0x48FAC90 || word(base + 0x48FAC80)? != base + 0x435F978 {
+    let version = match build {
+        crate::pc30001::Pc3Build::V30001 => PC_V30001_CHARACTER_LAYOUT,
+        crate::pc30001::Pc3Build::V30002 => PC_V30002_CHARACTER_LAYOUT,
+    };
+    let roots = locate_roots(memory, version)?;
+    let registry = word(base + build.menu_owner_slot())?;
+    if registry != base + build.menu_registry()
+        || word(base + build.menu_registry_vtable_slot())? != base + build.menu_registry_vtable()
+    {
         return Err(layout("Invalid UI registry"));
     }
     let menu = word(registry)?;
@@ -795,20 +821,21 @@ fn registry_selection(memory: &dyn InventoryMemory) -> Result<RegistryRead, Runt
     if menu == 0 || parent == 0 {
         return Ok(result);
     }
-    let vt = base + 0x434ABF8;
+    let vt = base + build.menu_parent_vtable();
+    let menu_vt = build.menu_vtable();
     if menu.checked_add(0x3D0).is_none()
         || parent.checked_add(0xF80).is_none()
-        || word(menu)? != base + 0x4336230
+        || word(menu)? != base + menu_vt
         || memory.read(menu + 0x10, 4)? != 0i32.to_le_bytes()
         || word(parent)? != vt
         || memory.read(parent + 0x10, 4)? != 54i32.to_le_bytes()
-        || word(vt + 0x128)? != base + 0x325140
-        || word(vt + 0xB0)? != base + 0x21C50D4
+        || word(vt + 0x128)? != base + build.menu_parent_vt_128()
+        || word(vt + 0xB0)? != base + build.menu_parent_vt_b0()
     {
         return Err(layout("Invalid menu owner"));
     }
-    for (i, rva) in crate::pc30001::MENU_METHODS.iter().enumerate() {
-        if word(base + 0x4336230 + (i * 8) as u64)? != base + rva {
+    for (i, rva) in build.menu_methods().iter().enumerate() {
+        if word(base + menu_vt + (i * 8) as u64)? != base + rva {
             return Err(layout("Menu method mismatch"));
         }
     }
@@ -1402,7 +1429,10 @@ mod tests {
             assert_eq!(read()?, MenuSelection::NoSelection);
             f.put(item, &7u16.to_le_bytes());
             f.put(item + 0x28, &77u64.to_le_bytes());
-            assert_eq!(registry_selection(&f)?.serial, 77);
+            assert_eq!(
+                registry_selection(&f, crate::pc30001::Pc3Build::V30001)?.serial,
+                77
+            );
             assert_eq!(
                 read()?,
                 MenuSelection::Item {
@@ -1531,6 +1561,73 @@ mod tests {
         write_item(5, 0x9999, 1, 0);
         let rejected_zero = read_character_with_layout(&f, version)?;
         assert!(rejected_zero.items.is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn pc30002_separate_roots_and_menu_selection() -> Result<(), RuntimeError> {
+        let f = Fake::new();
+        let build = crate::pc30001::Pc3Build::V30002;
+        let ptr = |a: u64, v: u64| f.put(a, &v.to_le_bytes());
+        ptr(BASE + build.player(), PLAYER);
+        ptr(PLAYER, BASE + build.player_vtable());
+        ptr(BASE + build.manager(), BASE + 0x4800000);
+        ptr(BASE + 0x4800000, DATA);
+        for (offset, n) in [
+            (0x927D0, 2500),
+            (0xE7738, 1500),
+            (0x1CA040, 4000),
+            (0x1E0AC8, 400),
+            (0x23B4E0, 400),
+        ] {
+            ptr(DATA + offset, n);
+        }
+        ptr(BASE + build.menu_owner_slot(), BASE + build.menu_registry());
+        ptr(
+            BASE + build.menu_registry_vtable_slot(),
+            BASE + build.menu_registry_vtable(),
+        );
+        ptr(BASE + build.menu_registry(), U);
+        ptr(BASE + build.menu_registry() + 54 * 8, PARENT);
+        ptr(U, BASE + build.menu_vtable());
+        for (i, rva) in build.menu_methods().iter().enumerate() {
+            ptr(BASE + build.menu_vtable() + 8 * i as u64, BASE + rva);
+        }
+        ptr(PARENT, BASE + build.menu_parent_vtable());
+        ptr(PARENT + 0x10, 54);
+        ptr(
+            BASE + build.menu_parent_vtable() + 0x128,
+            BASE + build.menu_parent_vt_128(),
+        );
+        ptr(
+            BASE + build.menu_parent_vtable() + 0xB0,
+            BASE + build.menu_parent_vt_b0(),
+        );
+        ptr(PARENT + 0xDC8, 1);
+        f.put(
+            BASE + build.menu_detail_read(),
+            &[0x48, 0x8B, 0x81, 0xB8, 1, 0, 0],
+        );
+        f.put(PARENT + 0x1D, &[1]);
+        f.put(DATA + 0x10, &88u16.to_le_bytes());
+
+        let version = character_layout(crate::pc30001::V30002_VERSION)
+            .ok_or_else(|| layout("missing version"))?;
+        let character = read_character_with_layout(&f, version)?;
+        assert_eq!(character.player, PLAYER);
+        assert_eq!(&character.equipment[..2], &88u16.to_le_bytes());
+
+        let item = DATA + 0x224A60 + 12 * 0xE8;
+        f.put(PARENT + 0xDC0 + 0x1B8, &item.to_le_bytes());
+        f.put(item, &9u16.to_le_bytes());
+        f.put(item + 0x28, &99u64.to_le_bytes());
+        assert_eq!(
+            read_menu_selection_with_layout(&f, version)?,
+            MenuSelection::Scroll {
+                slot_index: 12,
+                item_id: 9,
+            }
+        );
         Ok(())
     }
 }

@@ -20,7 +20,7 @@ pub fn prediction_json(
     params: &Value,
 ) -> Result<Value, HostError> {
     let supported = matches!(context,EngineContext::Production(c) if c.game_file_version==GameFileVersion(2,0,2,0));
-    let pc = matches!(context,EngineContext::Production(c) if c.game_file_version==GameFileVersion(3,0,1,0));
+    let pc = matches!(context,EngineContext::Production(c) if matches!(c.game_file_version, GameFileVersion(3,0,1,0) | GameFileVersion(3,0,2,0)));
     if (!supported && !pc) || params["context_digest"].as_str() != Some(context.digest()) {
         return Err(HostError::rejected(
             "Scroll prediction requires the matching production context",

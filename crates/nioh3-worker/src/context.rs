@@ -39,7 +39,7 @@ pub const SUPPORTED_GAME_PROFILE: &str = "pc-v2.00.02-v2.01";
 /// This value mirrors `nioh3_scroll_editor/version.py`, which the Python worker
 /// imports directly. A unit test re-reads that file so the two cannot drift
 /// silently; the value is never inferred or defaulted at runtime.
-pub const PRODUCT_VERSION: &str = "0.8.18-beta.4";
+pub const PRODUCT_VERSION: &str = "0.8.18-beta.5";
 
 /// Fail-closed context errors, mirroring `CoreErrorCode.RESOURCE_MISMATCH`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -357,10 +357,10 @@ pub fn capture_resolved_context_from_bundle(
     accelerator: Option<AcceleratorIdentity>,
     bundle: &SelectedGenerationBundle,
 ) -> Result<ResolvedGenerationContext, ContextError> {
-    let game_profile = if file_version == GameFileVersion(3, 0, 1, 0) {
-        "pc-v3.00.01-installed"
-    } else {
-        game_profile
+    let game_profile = match file_version {
+        GameFileVersion(3, 0, 1, 0) => "pc-v3.00.01-installed",
+        GameFileVersion(3, 0, 2, 0) => "pc-v3.00.02-installed",
+        _ => game_profile,
     };
     let (major, minor, patch, build) = bundle.file_version;
     if GameFileVersion(major, minor, patch, build) != file_version {
@@ -566,7 +566,12 @@ fn resource_digest(data_root: &Path, pc2: bool) -> Result<String, ContextError> 
             .expect("collected paths stay below the data root")
             .to_string_lossy()
             .replace('\\', "/");
-        if pc2 && relative == "game_versions/pc_v3_00_01.json" {
+        if pc2
+            && matches!(
+                relative.as_str(),
+                "game_versions/pc_v3_00_01.json" | "game_versions/pc_v3_00_02.json"
+            )
+        {
             continue;
         }
         let sort_key = relative.to_ascii_lowercase();
@@ -832,7 +837,7 @@ mod tests {
             "\"game_file_version\":\"2.0.2.0\",",
             "\"game_profile\":\"pc-v2.00.02-v2.01\",",
             "\"policy_version\":\"operation-policy-v1\",",
-            "\"product_version\":\"0.8.18-beta.4\",",
+            "\"product_version\":\"0.8.18-beta.5\",",
             "\"resources_digest\":\"4d24196b669fd43970550133c251e90b723fe0a4a2c66e8e17dfd2e1c2c91262\",",
             "\"seed_accelerator_abi\":null,",
             "\"seed_accelerator_build_id\":null,",
@@ -840,18 +845,18 @@ mod tests {
             "\"versioned_resource_dir\":\"r4_finalizer/pc_v2_02/resource_v1\"}",
         );
         const V202_CONTEXT_DIGEST: &str =
-            "559100b2fea5cfc40bd12a1117aa2a55f82ed00529b86cbbce37b103363e2c15";
+            "b090d89614034ff9afc2aeb9f57990393c6d2ecdea62b83f638e823819a4623f";
         const LEGACY_CANONICAL: &str = concat!(
             "{\"algorithm_version\":\"scroll-generation-v0.7-native-completion-2\",",
             "\"game_profile\":\"pc-v2.00.02-v2.01\",",
             "\"policy_version\":\"operation-policy-v1\",",
-            "\"product_version\":\"0.8.18-beta.4\",",
+            "\"product_version\":\"0.8.18-beta.5\",",
             "\"resources_digest\":\"4d24196b669fd43970550133c251e90b723fe0a4a2c66e8e17dfd2e1c2c91262\",",
             "\"seed_accelerator_abi\":null,",
             "\"seed_accelerator_build_id\":null}",
         );
         const LEGACY_DIGEST: &str =
-            "ac3c80d53e746a923ab7540627f9f097c3879b48263700850c9f5289c6795440";
+            "1a08338984052e8e3fe8ff6035de9f8183f96d9f2d8a80d5d05122eee8c42fa9";
 
         let context = capture_resolved_context(
             SUPPORTED_GAME_PROFILE,

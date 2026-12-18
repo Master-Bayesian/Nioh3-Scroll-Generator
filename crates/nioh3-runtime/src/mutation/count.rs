@@ -201,6 +201,20 @@ pub const PC_V30001_COUNT_LAYOUT: CountLayout = {
     }
 };
 
+pub const PC_V30002_COUNT_LAYOUT: CountLayout = {
+    let live = crate::mutation::native_abi::PC_V30002_LIVE_ADD;
+    CountLayout {
+        manager_pointer_rva: live.manager_pointer_rva,
+        container_offset: live.container_offset,
+        capacity_offset: live.capacity_offset,
+        insertion_rva: live.insertion_rva,
+        capacity: live.capacity,
+        record_size: RECORD_SIZE,
+        count_offset: COUNT_OFFSET,
+        display_version: crate::pc30001::V30002_DISPLAY,
+    }
+};
+
 /// The count layout of one exact executable version, or `None` when this
 /// version has no verified inventory binding.
 ///
@@ -211,6 +225,7 @@ pub fn count_layout_for_game_version(version: (u16, u16, u16, u16)) -> Option<Co
         (2, 0, 1, 0) => Some(PC_V201_COUNT_LAYOUT),
         (2, 0, 2, 0) => Some(PC_V202_COUNT_LAYOUT),
         (3, 0, 1, 0) => Some(PC_V30001_COUNT_LAYOUT),
+        (3, 0, 2, 0) => Some(PC_V30002_COUNT_LAYOUT),
         _ => None,
     }
 }
@@ -271,6 +286,9 @@ impl<P: CountProcesses> WindowsCountMemory<P> {
         if self.layout == PC_V30001_COUNT_LAYOUT {
             return crate::mutation::inventory::PC_V30001_INVENTORY_LAYOUT;
         }
+        if self.layout == PC_V30002_COUNT_LAYOUT {
+            return crate::mutation::inventory::PC_V30002_INVENTORY_LAYOUT;
+        }
         crate::mutation::inventory::InventoryLayout {
             insertion_rva: self.layout.insertion_rva,
             manager_pointer_rva: self.layout.manager_pointer_rva,
@@ -294,9 +312,12 @@ impl<P: CountProcesses> WindowsCountMemory<P> {
     /// The record for `serial` through the shipped inventory gate.
     fn capture_of(&mut self, serial: u64) -> Result<TargetCapture, RuntimeError> {
         let layout = self.layout;
-        if (layout.display_version == crate::pc30001::DISPLAY
+        if ((layout.display_version == crate::pc30001::DISPLAY
             || layout.manager_pointer_rva == crate::pc30001::MANAGER)
-            && layout != PC_V30001_COUNT_LAYOUT
+            && layout != PC_V30001_COUNT_LAYOUT)
+            || ((layout.display_version == crate::pc30001::V30002_DISPLAY
+                || layout.manager_pointer_rva == crate::pc30001::V30002_MANAGER)
+                && layout != PC_V30002_COUNT_LAYOUT)
         {
             return Err(RuntimeError::InventoryInvalid {
                 detail: "Mixed PC 3.00.01 count layout".into(),
@@ -312,7 +333,7 @@ impl<P: CountProcesses> WindowsCountMemory<P> {
                 module_base,
                 reader: &mut **reader,
             };
-            if layout == PC_V30001_COUNT_LAYOUT {
+            if layout == PC_V30001_COUNT_LAYOUT || layout == PC_V30002_COUNT_LAYOUT {
                 crate::mutation::inventory::capture_read_only(
                     &mut view,
                     &inventory_layout,

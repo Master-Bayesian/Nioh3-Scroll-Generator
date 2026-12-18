@@ -90,7 +90,7 @@ fn unknown_version_reports_a_hard_block_without_a_plan() {
 #[test]
 fn pc3_hotfix_version_mismatch_stays_blocked_for_live_operations() {
     let (root, mut identity) = fixture("pc3-mismatch");
-    identity.version = "3.0.2.0".into();
+    identity.version = "3.0.3.0".into();
     let mut session = CompatibilitySession::default();
     let report = prepare(&mut session, &root, &identity);
     assert_eq!(report["hard_blocks"][0]["code"], "unsupported_version");
@@ -101,13 +101,13 @@ fn pc3_hotfix_version_mismatch_stays_blocked_for_live_operations() {
         .iter()
         .find(|value| value["code"] == "game_version")
         .unwrap();
-    assert_eq!(version_diff["expected"], "3.0.1.0");
-    assert_eq!(version_diff["actual"], "3.0.2.0");
+    assert_eq!(version_diff["expected"], "3.0.2.0");
+    assert_eq!(version_diff["actual"], "3.0.3.0");
     let hash_diff = differences
         .iter()
         .find(|value| value["code"] == "executable_sha256")
         .unwrap();
-    assert_eq!(hash_diff["expected"], nioh3_runtime::pc30001::SHA256);
+    assert_eq!(hash_diff["expected"], nioh3_runtime::pc30001::V30002_SHA256);
     assert!(session.accept(&identity, "", true, true).is_err());
     assert!(session
         .require_feature(&identity, "live_equipment_add")

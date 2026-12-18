@@ -59,7 +59,10 @@ pub fn handshake_result(
             "runtime_calls": false,
         },
     });
-    if result["context"]["game_file_version"] == "3.0.1.0" {
+    if matches!(
+        result["context"]["game_file_version"].as_str(),
+        Some("3.0.1.0" | "3.0.2.0")
+    ) {
         let caps = &mut result["capabilities"];
         caps["playthroughs"] = json!([1, 2, 3, 4, 5]);
         caps["revisions"] = json!([1, 2]);

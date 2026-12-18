@@ -458,3 +458,71 @@ fn assembly_versions_enforce_scroll_kind_and_mode_bits() -> Result<(), RuntimeEr
     }
     Ok(())
 }
+
+const V30002_DOCUMENT: &str = include_str!("../../../../data/game_versions/pc_v3_00_02.json");
+
+#[test]
+fn v30002_profile_bindings_and_layouts_resolve_cleanly() -> Result<(), Box<dyn std::error::Error>> {
+    let v = FileVersion::new(3, 0, 2, 0);
+    assert_eq!(supported_display_version(v), Some("3.00.02"));
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/game_versions");
+    assert!(profile_for_game_version(v, &dir).is_err());
+    for purpose in [
+        ProfilePurpose::LiveAdd,
+        ProfilePurpose::TemporaryOverride,
+        ProfilePurpose::NativeOracle,
+    ] {
+        let p = profile_for_game_version_for(v, &dir, purpose)?;
+        assert_eq!(p.canonicalize.rva, 0x236F8C0);
+        assert_eq!(
+            p.descriptor_complete.signature,
+            [0x48, 0x8B, 0x54, 0x24, 0x60]
+        );
+        assert_eq!(p.playthrough_selector_pointer_rva, 0x4EB4D40);
+    }
+    let mut bad_doc: serde_json::Value = serde_json::from_str(V30002_DOCUMENT)?;
+    *bad_doc.pointer_mut("/text_sites/lcg/rva").ok_or("pointer")? = json!("0x1");
+    assert!(NativeRuntimeProfile::from_research_profile_json(&bad_doc.to_string()).is_err());
+
+    assert_eq!(
+        live_add_binding_for_game_version((3, 0, 2, 0)),
+        Some((&PC_V30002_LIVE_ADD, pc::V30002_DISPLAY))
+    );
+    assert_eq!(
+        EquipmentAbi::for_game_version((3, 0, 2, 0)),
+        Some(EquipmentAbi::Pc30002)
+    );
+    assert_eq!(
+        count_layout_for_game_version((3, 0, 2, 0)),
+        Some(PC_V30002_COUNT_LAYOUT)
+    );
+    assert_eq!(
+        super::session::challenge_capacity_rva(pc::V30002_DISPLAY),
+        Some(pc::V30002_CAPACITY_GETTER)
+    );
+    assert!(builder_identity_for(&PC_V30002_LIVE_ADD).is_some());
+
+    let fixture =
+        InventoryFixture::new_for_layout(PC_V30002_INVENTORY_LAYOUT, &[(9, 0x1234, 11)], 0x1235, 7);
+    let mut adapter = WindowsCountMemory::new(
+        FIXTURE_PID,
+        fixture.base,
+        PC_V30002_COUNT_LAYOUT,
+        FixtureProcesses::new(&fixture),
+    )
+    .with_expected_creation(FIXTURE_CREATION);
+    let before = adapter.capture(0x1234)?;
+    assert_eq!(before.address, fixture.data()? + 0x224A60 + 9 * 0xE8);
+    assert_eq!(adapter.write(&before, 5)?[0x33], 5);
+
+    let mut row = [0u8; 0x20];
+    row[4] = 8;
+    row[0x15] = 3;
+    assert_eq!(EnemyGroup::from_source(&row, pc::V30002_DISPLAY)?.role, 3);
+
+    let parsed = NativeRuntimeProfile::from_research_profile_json(V30002_DOCUMENT)?;
+    let chain = PlaythroughChainRvas::from_profile(&parsed)?;
+    let wrapper = build_explicit_playthrough_seed_range_wrapper(1, 2, 0, 7, 1, 1, 3, 0, &chain)?;
+    assert!(hex(&wrapper).contains("88842483000000"));
+    Ok(())
+}

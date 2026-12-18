@@ -101,11 +101,15 @@ pub fn resolve_selected_generation_bundle(
     data_root: &Path,
     file_version: (u16, u16, u16, u16),
 ) -> Result<SelectedGenerationBundle, Box<dyn Error>> {
-    if file_version == crate::PC30001_VERSION {
+    if crate::is_pc3_supported_version(file_version) {
         let (exe, _verified) = crate::installed_pc30001()?;
         let source = nioh3_pc30001::archive_digest(&exe)?;
+        let dotted = format!(
+            "{}.{}.{}.{}",
+            file_version.0, file_version.1, file_version.2, file_version.3
+        );
         let identity =
-            |label: &str| format!("{:x}", Sha256::digest(format!("3.0.1.0/{label}/{source}")));
+            |label: &str| format!("{:x}", Sha256::digest(format!("{dotted}/{label}/{source}")));
         return Ok(SelectedGenerationBundle {
             file_version,
             versioned_resource_dir: crate::PC30001_DIRECTORY,

@@ -476,9 +476,9 @@ impl LiveAddApplication {
     ) -> Result<(InstallationCandidate, Vec<u8>), RuntimeError> {
         let candidate = InstallationCandidate::from_payload(payload, &self.context_digest)?;
         candidate.require_search_candidate_ready()?;
-        if let Some(blocker) = candidate
-            .record_blocker_with_ng45(self.executor.display_version() == crate::pc30001::DISPLAY)?
-        {
+        if let Some(blocker) = candidate.record_blocker_with_ng45(
+            crate::pc30001::is_pc3_display(self.executor.display_version()),
+        )? {
             return Err(candidate_rejected(blocker));
         }
         if let Some(blocker) = self.policy.catalog_blocker(&candidate)? {
@@ -514,7 +514,7 @@ impl LiveAddApplication {
             self.executor.display_version(),
         )?;
         // The new compact builder maps a zero revision to 2 before preview.
-        if self.executor.display_version() == crate::pc30001::DISPLAY && assembly[0x0F] == 0 {
+        if crate::pc30001::is_pc3_display(self.executor.display_version()) && assembly[0x0F] == 0 {
             assembly[0x0F] = 2;
         }
         for operation_id in self.operations.unresolved_ids()? {

@@ -272,15 +272,22 @@ impl RuntimeApplication {
 
     fn uses_pc30001(&self) -> bool {
         if let Some(ctx) = self.context.as_ref() {
-            return matches!(ctx,EngineContext::Production(c) if c.game_file_version==nioh3_worker::GameFileVersion(3,0,1,0));
+            return matches!(
+                ctx,
+                EngineContext::Production(c)
+                    if nioh3_data::is_pc3_supported_version((
+                        c.game_file_version.0,
+                        c.game_file_version.1,
+                        c.game_file_version.2,
+                        c.game_file_version.3,
+                    ))
+            );
         }
         match self.context_loader.as_ref().and_then(|l| l.selection) {
-            Some(selection) => matches!(
-                selection,
-                nioh3_worker::ContextSelection::Production(nioh3_worker::GameFileVersion(
-                    3, 0, 1, 0
-                ))
-            ),
+            Some(nioh3_worker::ContextSelection::Production(v)) => {
+                nioh3_data::is_pc3_supported_version((v.0, v.1, v.2, v.3))
+            }
+            Some(_) => false,
             None => std::env::var_os("NIOH3_PC30001_EXECUTABLE").is_some(),
         }
     }
@@ -339,17 +346,25 @@ impl RuntimeApplication {
             .context_loader
             .as_ref()
             .ok_or_else(HostError::invalid_request)?;
-        let selection = match loader.selection {
-            Some(value) => value,
+        let (selection, actual_version) = match loader.selection {
+            Some(value) => (value, None),
             None => {
                 #[cfg(windows)]
                 {
                     let identity = crate::compatibility::running_identity()?;
                     let version = nioh3_runtime::file_version(&identity.path)
                         .map_err(HostError::from_runtime)?;
-                    let (a, b, c, d) = version.tuple();
-                    nioh3_worker::engine::ContextSelection::Production(
-                        nioh3_worker::GameFileVersion(a, b, c, d),
+                    let actual = version.tuple();
+                    let (a, b, c, d) = if nioh3_data::is_pc3_supported_version(actual) {
+                        (3, 0, 1, 0)
+                    } else {
+                        actual
+                    };
+                    (
+                        nioh3_worker::engine::ContextSelection::Production(
+                            nioh3_worker::GameFileVersion(a, b, c, d),
+                        ),
+                        Some(actual),
                     )
                 }
                 #[cfg(not(windows))]
@@ -378,14 +393,16 @@ impl RuntimeApplication {
         let context = engine.context().clone();
         #[cfg(windows)]
         {
-            self.resource_version = match &context {
+            self.resource_version = actual_version.or_else(|| match &context {
                 EngineContext::Production(c) => {
                     let v = c.game_file_version;
                     Some((v.0, v.1, v.2, v.3))
                 }
                 EngineContext::LegacyTest(_) => Some(nioh3_data::CURRENT_RESOURCE_VERSION),
-            };
+            });
         }
+        #[cfg(not(windows))]
+        let _ = actual_version;
         self.context = Some(context);
         Ok(())
     }
@@ -613,7 +630,7 @@ impl RuntimeApplication {
             .ok_or_else(HostError::invalid_request)?;
         // Check against the saved record before checkpointing. Reapply to the
         // captured live record below so unrelated live changes are retained.
-        let installed = (approved.version == "3.0.1.0")
+        let installed = nioh3_runtime::pc30001::is_pc3_version(&approved.version)
             .then(crate::pc30001::installed)
             .transpose()?;
         if let Some(equipment) = installed {
@@ -1162,7 +1179,7 @@ mod imp {
                 }
                 let fields = nioh3_save::character::equipment_fields(record)
                     .map_err(HostError::from_save)?;
-                let pc = (executable.version == "3.0.1.0")
+                let pc = nioh3_runtime::pc30001::is_pc3_version(&executable.version)
                     .then(crate::pc30001::installed)
                     .transpose()?;
                 let class = match pc {
@@ -1240,7 +1257,7 @@ mod imp {
                     display: game_file_version.clone(),
                 })
             })?;
-            let pc = game_file_version == "3.0.1.0";
+            let pc3 = nioh3_runtime::pc30001::Pc3Build::from_version(&game_file_version);
             let memory = ProcessInventoryMemory::new(&process);
             let selection = read_menu_selection_with_layout(&memory, layout)
                 .map_err(HostError::from_runtime)?;
@@ -1260,11 +1277,15 @@ mod imp {
                     json!({
                         "process_id": process_id, "menu_open": false,
                         "diagnostics": {
-                            "game_file_version": game_file_version, "menu_profile": if pc{"pc_v3_00_01"}else{"pc_v2_02"},
-                            "detail_signature_rva": if pc{0x2525DC7}else{DETAIL_READ_SITE_RVA}, "detail_signature_verified": true,
-                            "player_roots_verified": true, "menu_pointer_rva": if pc{0x48FAC90}else{INVENTORY_MENU_RVA},
-                            "menu_vtable_rva": if pc{0x4336230}else{INVENTORY_MENU_VTABLE_RVA},
-                            "closed_flag_offset": if pc{28}else{MENU_CLOSED_FLAG_OFFSET}, "open_flag_offset": if pc{29}else{MENU_OPEN_FLAG_OFFSET},
+                            "game_file_version": game_file_version,
+                            "menu_profile": pc3.map_or("pc_v2_02", |b| b.profile_id()),
+                            "detail_signature_rva": pc3.map_or(DETAIL_READ_SITE_RVA, |b| b.menu_detail_read()),
+                            "detail_signature_verified": true,
+                            "player_roots_verified": true,
+                            "menu_pointer_rva": pc3.map_or(INVENTORY_MENU_RVA, |b| b.menu_registry()),
+                            "menu_vtable_rva": pc3.map_or(INVENTORY_MENU_VTABLE_RVA, |b| b.menu_vtable()),
+                            "closed_flag_offset": if pc3.is_some() { 28 } else { MENU_CLOSED_FLAG_OFFSET },
+                            "open_flag_offset": if pc3.is_some() { 29 } else { MENU_OPEN_FLAG_OFFSET },
                             "expected_closed_flag": 0, "expected_open_flag": 1,
                             "observation": observation,
                         },
@@ -1399,7 +1420,7 @@ mod imp {
                     .record(slot_index)
                     .ok_or_else(HostError::invalid_request)?
                     .to_vec();
-                if executable.version == "3.0.1.0" {
+                if nioh3_runtime::pc30001::is_pc3_version(&executable.version) {
                     crate::pc30001::installed()?.patch(&original, &mut patch)?;
                 } else {
                     crate::equipment_rules::fill_effect_markers_for_record(
@@ -1423,7 +1444,7 @@ mod imp {
                 let after = nioh3_save::character::equipment_fields(&replacement)
                     .map_err(HostError::from_save)?;
                 let mut reviewed = crate::save_app::equipment_json(slot_index, &after, None);
-                if executable.version == "3.0.1.0" {
+                if nioh3_runtime::pc30001::is_pc3_version(&executable.version) {
                     let installed = crate::pc30001::installed()?;
                     reviewed["type_class"] =
                         json!(crate::item_kinds::installed_class(installed, after.item_id));
@@ -1758,7 +1779,8 @@ mod imp {
             let mut sessions = Vec::new();
             if !enemy_keys.is_empty() || special_rule_keys.is_some() || terrain_value.is_some() {
                 let installed;
-                let roles = if runtime_profile.display_version == nioh3_runtime::pc30001::DISPLAY {
+                let roles =
+                    if nioh3_runtime::pc30001::is_pc3_display(&runtime_profile.display_version) {
                     let r = &crate::pc30001::installed()?.r;
                     let mut map = BTreeMap::new();
                     for row in r
@@ -1810,7 +1832,7 @@ mod imp {
             }
             if let Some(capacity) = challenge_capacity {
                 sessions.push(
-                    if runtime_profile.display_version == nioh3_runtime::pc30001::DISPLAY {
+                    if nioh3_runtime::pc30001::is_pc3_display(&runtime_profile.display_version) {
                         let selector = Self::capacity_selector(profile)?;
                         OverrideSession::challenge_with_selector(
                             ChallengeOverrideProfile { seed, capacity },
@@ -1960,6 +1982,7 @@ mod imp {
             use nioh3_runtime::mutation::native_abi::EquipmentAbi;
             match version {
                 "3.0.1.0" => Ok(EquipmentAbi::Pc30001),
+                "3.0.2.0" => Ok(EquipmentAbi::Pc30002),
                 "2.0.2.0" => Ok(EquipmentAbi::Pc202),
                 _ => Err(HostError::rejected("Unsupported equipment ABI")),
             }
@@ -2023,7 +2046,7 @@ mod imp {
                     // Receipt-only operations remain accessible after process exit.
                     // Every new prepare/execute still requires a reviewed live identity.
                     Self::equipment_abi(if self.uses_pc30001() {
-                        "3.0.1.0"
+                        nioh3_runtime::pc30001::V30002_VERSION
                     } else {
                         "2.0.2.0"
                     })?
@@ -2761,7 +2784,7 @@ mod imp {
                         .and_then(Value::as_u64)
                         .ok_or_else(HostError::invalid_request)?
                         as u16;
-                    let rules = if approved.version == "3.0.1.0" {
+                    let rules = if nioh3_runtime::pc30001::is_pc3_version(&approved.version) {
                         crate::pc30001::validate(&params)?;
                         let e = crate::pc30001::installed()?;
                         e.check_hell(item_id, 0, false, 0, 0)?;
@@ -3202,13 +3225,22 @@ mod live_add_selection_tests {
 
     #[test]
     fn the_host_selects_one_live_add_binding_per_exact_version() {
-        use nioh3_runtime::mutation::native_abi::{EquipmentAbi, PC_V30001_LIVE_ADD};
+        use nioh3_runtime::mutation::native_abi::{
+            EquipmentAbi, PC_V30001_LIVE_ADD, PC_V30002_LIVE_ADD,
+        };
         let (pc, display) = select(FileVersion::new(3, 0, 1, 0));
         assert_eq!(*pc, PC_V30001_LIVE_ADD);
         assert_eq!(display, nioh3_runtime::pc30001::DISPLAY);
+        let (pc2, display2) = select(FileVersion::new(3, 0, 2, 0));
+        assert_eq!(*pc2, PC_V30002_LIVE_ADD);
+        assert_eq!(display2, nioh3_runtime::pc30001::V30002_DISPLAY);
         assert_eq!(
             RuntimeApplication::equipment_abi("3.0.1.0").unwrap(),
             EquipmentAbi::Pc30001
+        );
+        assert_eq!(
+            RuntimeApplication::equipment_abi("3.0.2.0").unwrap(),
+            EquipmentAbi::Pc30002
         );
         assert_eq!(
             RuntimeApplication::capacity_selector(&serde_json::json!({})).unwrap(),
@@ -3219,11 +3251,10 @@ mod live_add_selection_tests {
             1
         );
         assert!(RuntimeApplication::capacity_selector(&serde_json::json!({"revision":3})).is_err());
-        assert!(super::profile_dir_for(
-            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data")
-        )
-        .join("pc_v3_00_01.json")
-        .is_file());
+        let profile_root =
+            super::profile_dir_for(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data"));
+        assert!(profile_root.join("pc_v3_00_01.json").is_file());
+        assert!(profile_root.join("pc_v3_00_02.json").is_file());
         let (layout, display) = select(FileVersion::new(2, 0, 1, 0));
         assert_eq!(layout.profile_id, "pc-v2.01-live-add-r1");
         assert_eq!(display, "PC v2.01");
@@ -3287,6 +3318,7 @@ mod profile_dir_tests {
         assert_eq!(profile_dir, data_root.join("game_versions"));
         assert!(profile_dir.join("pc_v2_02.json").is_file());
         assert!(profile_dir.join("pc_v3_00_01.json").is_file());
+        assert!(profile_dir.join("pc_v3_00_02.json").is_file());
         // A root that already names the profile directory is used unchanged.
         assert_eq!(profile_dir_for(&profile_dir), profile_dir);
     }

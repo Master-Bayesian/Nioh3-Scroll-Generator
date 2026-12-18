@@ -243,7 +243,7 @@ pub fn native_factory(
     data_root: &Path,
     resource_version: Option<(u16, u16, u16, u16)>,
 ) -> Option<Arc<dyn SearchFactory>> {
-    if resource_version == Some(nioh3_data::PC30001_VERSION) {
+    if resource_version.is_some_and(nioh3_data::is_pc3_supported_version) {
         let source = Arc::new(crate::engine::Materializer::with_resource_version(
             data_root,
             "",

@@ -1269,7 +1269,7 @@ function App() {
             <span className="version-mismatch-text">
               <strong>游戏版本号不一致</strong>：
               <span>当前检测到</span> <code>{installInfo.file_version}</code>，
-              <span>本工具适配版本为</span> <code>{installInfo.compatibility.expected_version || "3.0.1.0"}</code>。
+              <span>本工具适配版本为</span> <code>{installInfo.compatibility.expected_version || "3.0.2.0"}</code>。
               <span>继续使用可能出现 bug，操作前请务必先备份存档（实时内存功能暂未适配，请使用存档模式）。</span>
             </span>
             <div className="version-mismatch-actions">

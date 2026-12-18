@@ -2640,7 +2640,9 @@ fn audit_context_reason(context: &EngineContext) -> Option<&'static str> {
         EngineContext::Production(context)
             if matches!(
                 context.game_file_version,
-                GameFileVersion(2, 0, 2, 0) | GameFileVersion(3, 0, 1, 0)
+                GameFileVersion(2, 0, 2, 0)
+                    | GameFileVersion(3, 0, 1, 0)
+                    | GameFileVersion(3, 0, 2, 0)
             ) =>
         {
             None

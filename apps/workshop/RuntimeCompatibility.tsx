@@ -17,7 +17,7 @@ type Report={
 type Action="inspect"|"prepare"|"accept"|"cancel";
 const technical=(text:string)=>React.createElement("code",null,text);
 const labels:Record<string,string>={
- live_write_acceptance_pending:"实时写入验收状态",pc_v3_00_01_live_write_unaccepted:"PC 3.00.01 尚未完成实机写入验收",
+ live_write_acceptance_pending:"实时写入验收状态",pc_v3_00_01_live_write_unaccepted:"PC 3.00.01 尚未完成实机写入验收",pc_v3_00_02_live_write_unaccepted:"PC 3.00.02 尚未完成实机写入验收",
  executable_sha256:"游戏程序指纹",game_version:"游戏版本",character_layout_evidence:"角色结构验证范围",
  unsupported_version:"此版本没有受支持的运行配置",backup_required:"需要重新创建并验证备份",backup_unverified:"备份未通过验证",consent_audit_failed:"确认记录未能安全保存",
  live_character:"实时角色读取与编辑",live_scroll_add:"实时添加绘卷",live_equipment_add:"实时添加装备",live_count_edit:"实时修改绘卷次数",native_generation:"原生绘卷生成、搜索与恩宠查询",temporary_override:"临时辅助参数覆盖",challenge_capacity_override:"临时挑战容量覆盖",
@@ -29,7 +29,7 @@ const describe=(code:string)=>labels[code]||code;
 /** "Don't show again for this version": the game version plus the executable fingerprint the player accepted. */
 const SKIP_KEY="nioh3-compatibility-skip";
 const fingerprint=(report:Report|null)=>report?.game_version?report.game_version+"|"+(report.differences?.find(difference=>difference.code==="executable_sha256")?.actual??""):"";
-const requiresReview=(report:Report|null)=>report?.game_version==="3.0.1.0" || !!report?.differences?.some(d=>d.code==="live_write_acceptance_pending");
+const requiresReview=(report:Report|null)=>report?.game_version==="3.0.1.0" || report?.game_version==="3.0.2.0" || !!report?.differences?.some(d=>d.code==="live_write_acceptance_pending");
 export function remembered(report:Report|null){
  if(requiresReview(report))return false;
  try{const key=fingerprint(report);return !!key&&localStorage.getItem(SKIP_KEY)===key;}catch{return false;}

@@ -22,7 +22,7 @@ pub fn compatibility_schema() -> Value {
                     "expected":{"type":"string"},"actual":{"type":"string"}
                 }}}
          },
-         "if":{"properties":{"game_version":{"const":"3.0.1.0"}}},
+         "if":{"properties":{"game_version":{"enum":["3.0.1.0","3.0.2.0"]}}},
          "then":{"properties":{"reference_match":{"const":false},"warning":{"const":true},
              "differences":{"contains":{"properties":{"code":{"const":"live_write_acceptance_pending"}}}}}}
         }

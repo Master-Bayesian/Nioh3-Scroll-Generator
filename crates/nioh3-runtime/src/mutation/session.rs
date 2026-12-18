@@ -45,6 +45,7 @@ pub fn challenge_capacity_rva(display_version: &str) -> Option<u64> {
         CHALLENGE_DISPLAY_VERSION => Some(CAPACITY_RVA),
         "PC v2.02" => Some(PC_V202_CAPACITY_RVA),
         crate::pc30001::DISPLAY => Some(crate::pc30001::CAPACITY_GETTER),
+        crate::pc30001::V30002_DISPLAY => Some(crate::pc30001::V30002_CAPACITY_GETTER),
         _ => None,
     }
 }
@@ -146,7 +147,7 @@ impl<F: SessionMemory> OverrideSession<F> {
         factory: F,
     ) -> Result<Self, RuntimeError> {
         profile.validate()?;
-        if runtime_profile.display_version == crate::pc30001::DISPLAY {
+        if crate::pc30001::is_pc3_display(&runtime_profile.display_version) {
             return Err(RuntimeError::InvalidOverrideProfile {
                 detail: "PC 3.00.01 requires an explicit capacity selector".into(),
             });
@@ -175,7 +176,7 @@ impl<F: SessionMemory> OverrideSession<F> {
         factory: F,
     ) -> Result<Self, RuntimeError> {
         profile.validate()?;
-        if runtime_profile.display_version != crate::pc30001::DISPLAY {
+        if !crate::pc30001::is_pc3_display(&runtime_profile.display_version) {
             return Err(RuntimeError::InvalidOverrideProfile {
                 detail: "Selector requires PC 3.00.01".into(),
             });
@@ -511,10 +512,13 @@ impl<F: SessionMemory> OverrideSession<F> {
                 self.runtime_profile.descriptor_complete.rva,
                 self.runtime_profile.descriptor_complete.signature.clone(),
             )),
-            SessionCode::Pc30001Challenge(_, _) => Ok((
-                crate::pc30001::CAPACITY_GETTER,
-                crate::pc30001::CAPACITY_SIGNATURE.to_vec(),
-            )),
+            SessionCode::Pc30001Challenge(_, _) => {
+                challenge_capacity_rva(&self.runtime_profile.display_version)
+                    .map(|rva| (rva, crate::pc30001::CAPACITY_SIGNATURE.to_vec()))
+                    .ok_or_else(|| RuntimeError::InvalidOverrideProfile {
+                        detail: "Unverified capacity getter".into(),
+                    })
+            }
             SessionCode::Challenge(_) => {
                 challenge_capacity_rva(&self.runtime_profile.display_version)
                     .map(|rva| (rva, CAPACITY_SIGNATURE.to_vec()))

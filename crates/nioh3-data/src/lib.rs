@@ -36,7 +36,8 @@ mod install_materialize_parity;
 mod selected_bundle;
 
 pub use effect_resource::{
-    installed_pc30001, pc30001_grace_map, PC30001_DIRECTORY, PC30001_VERSION,
+    installed_pc30001, is_pc3_supported_version, pc30001_grace_map, PC30001_DIRECTORY,
+    PC30001_VERSION, PC30002_VERSION,
 };
 pub use effect_resource::{
     load_effect_resource, load_effect_resource_for_file_version, GRACE_MAP_FORMAT,
@@ -330,7 +331,7 @@ pub fn r4_resource_dir_for_file_version(
     match file_version {
         (2, 0, 0, 2) | (2, 0, 1, 0) => Ok(R4_RESOURCE_DIR),
         (2, 0, 2, 0) => Ok(R4_RESOURCE_DIR_V202),
-        PC30001_VERSION => Ok(PC30001_DIRECTORY),
+        version if is_pc3_supported_version(version) => Ok(PC30001_DIRECTORY),
         other => Err(format!(
             "no offline generation resource for executable version {}.{}.{}.{}",
             other.0, other.1, other.2, other.3
@@ -344,7 +345,7 @@ pub fn load_special_rule_tables_for_file_version(
     data_root: &Path,
     file_version: (u16, u16, u16, u16),
 ) -> Result<SpecialRuleTables, Box<dyn Error>> {
-    if file_version == PC30001_VERSION {
+    if is_pc3_supported_version(file_version) {
         return Err("PC 3.00.01 uses revision-specific installed ScrollMath rules".into());
     }
     r4_resource_dir_for_file_version(file_version)?;
@@ -357,7 +358,7 @@ pub fn load_preview_resources_for_file_version(
     data_root: &Path,
     file_version: (u16, u16, u16, u16),
 ) -> Result<PreviewResources, Box<dyn Error>> {
-    if file_version == PC30001_VERSION {
+    if is_pc3_supported_version(file_version) {
         return Err("PC 3.00.01 uses installed_pc30001, not legacy preview strides".into());
     }
     let root = canonical_dir(data_root, "product data directory")?;
@@ -1612,6 +1613,15 @@ mod tests {
                 R4_RESOURCE_DIR
             );
         }
+        assert_eq!(
+            r4_resource_dir_for_file_version((3, 0, 1, 0)).expect("v3.00.01"),
+            PC30001_DIRECTORY
+        );
+        assert_eq!(
+            r4_resource_dir_for_file_version((3, 0, 2, 0)).expect("v3.00.02"),
+            PC30001_DIRECTORY
+        );
+        assert!(r4_resource_dir_for_file_version((3, 0, 3, 0)).is_err());
         assert!(r4_resource_dir_for_file_version((2, 1, 0, 0)).is_err());
     }
 

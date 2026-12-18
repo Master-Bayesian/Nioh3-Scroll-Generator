@@ -1,0 +1,280 @@
+{
+  "schema": "nioh3-game-version-research-profile/v1",
+  "profile_id": "pc_v3_00_02",
+  "display_version": "PC v3.00.02",
+  "file_version": [
+    3,
+    0,
+    2,
+    0
+  ],
+  "approval_status": "candidate",
+  "product_enablement_allowed": false,
+  "provenance": {
+    "baseline_profile": "data/game_versions/pc_v3_00_01.json",
+    "candidate_report": null,
+    "resource_comparison": null,
+    "native_parity": [],
+    "executable_sha256": "1756A19A31BAD186C96E5E2FBEFD4513AEAAA83A428CCA127B1E742ADA4C19F2",
+    "steam_build": 27435997
+  },
+  "section_dump": {
+    "manifest": null
+  },
+  "text_sites": {
+    "canonicalize": {
+      "signature_size": 16,
+      "baseline_rva": "0x236E394",
+      "relocation_status": "resolved",
+      "captured_signature": "48 89 5C 24 18 48 89 7C 24 20 55 48 8D 6C 24 C0",
+      "rva": "0x236F8C0"
+    },
+    "completion_finalizer_wrapper": {
+      "signature_size": 20,
+      "range_size": 281,
+      "baseline_rva": "0x24FF3B0",
+      "relocation_status": "resolved",
+      "captured_signature": "40 53 55 56 57 41 54 41 55 41 56 41 57 48 81 EC 78 01 00 00",
+      "rva": "0x25008DC"
+    },
+    "descriptor_complete": {
+      "signature_size": 5,
+      "baseline_rva": "0x236E1FB",
+      "relocation_status": "resolved",
+      "captured_signature": "48 8B 54 24 60",
+      "rva": "0x236F727"
+    },
+    "init_descriptor": {
+      "signature_size": 13,
+      "baseline_rva": "0x1D7D4A8",
+      "relocation_status": "resolved",
+      "captured_signature": "40 53 48 83 EC 20 48 8B D9 33 C0 33 C9",
+      "rva": "0x1D7E728"
+    },
+    "build_descriptor": {
+      "signature_size": 11,
+      "baseline_rva": "0x236E0C4",
+      "relocation_status": "resolved",
+      "captured_signature": "48 83 EC 38 48 8B D1 0F B7 09 E8",
+      "rva": "0x236F5F0"
+    },
+    "destroy_descriptor": {
+      "signature_size": 12,
+      "baseline_rva": "0x1DA38D0",
+      "relocation_status": "resolved",
+      "captured_signature": "40 53 48 83 EC 20 48 8B D9 48 8B 09",
+      "rva": "0x1DA4B50"
+    },
+    "init_compact": {
+      "signature_size": 8,
+      "baseline_rva": "0x1D7E630",
+      "relocation_status": "resolved",
+      "captured_signature": "40 53 48 83 EC 20 33 C0",
+      "rva": "0x1D7F8B0"
+    },
+    "reset_compact": {
+      "signature_size": 8,
+      "baseline_rva": "0x1DCF520",
+      "relocation_status": "resolved",
+      "captured_signature": "48 83 EC 28 33 C0 C6 41",
+      "rva": "0x1DD07A0"
+    },
+    "effective_level": {
+      "signature_size": 8,
+      "baseline_rva": "0x715854",
+      "relocation_status": "resolved",
+      "captured_signature": "F7 41 18 00 00 20 00 75",
+      "rva": "0x715854"
+    },
+    "init_generation_context": {
+      "signature_size": 8,
+      "baseline_rva": "0x348A80",
+      "relocation_status": "resolved",
+      "captured_signature": "40 53 48 83 EC 20 48 8B",
+      "rva": "0x348A80"
+    },
+    "incomplete_record": {
+      "signature_size": 8,
+      "baseline_rva": "0x250415C",
+      "relocation_status": "resolved",
+      "captured_signature": "33 C0 48 83 C1 42 80 39",
+      "rva": "0x2505688"
+    },
+    "generate_effects": {
+      "signature_size": 8,
+      "baseline_rva": "0x202288",
+      "relocation_status": "resolved",
+      "captured_signature": "48 8B C4 48 89 58 20 55",
+      "rva": "0x202288"
+    },
+    "assemble_scroll": {
+      "signature_size": 8,
+      "baseline_rva": "0x24FD98C",
+      "relocation_status": "resolved",
+      "captured_signature": "48 89 5C 24 08 48 89 6C",
+      "rva": "0x24FEEB8"
+    },
+    "playthrough_vector": {
+      "signature_size": 8,
+      "baseline_rva": "0x2043C8",
+      "relocation_status": "resolved",
+      "captured_signature": "48 83 EC 48 48 8B 05 5D",
+      "rva": "0x2043C8"
+    },
+    "completion_loop": {
+      "signature_size": 16,
+      "range_size": 443,
+      "baseline_rva": "0x24FF4CC",
+      "relocation_status": "resolved",
+      "captured_signature": "40 53 55 56 57 41 54 41 56 41 57 48 81 EC 20 01",
+      "rva": "0x25009F8"
+    },
+    "per_effect_finalizer": {
+      "signature_size": 16,
+      "range_size": 2030,
+      "baseline_rva": "0x24FF688",
+      "relocation_status": "resolved",
+      "captured_signature": "48 89 5C 24 20 55 56 57 41 54 41 55 41 56 41 57",
+      "rva": "0x2500BB4"
+    },
+    "effect_lookup": {
+      "signature_size": 16,
+      "baseline_rva": "0x201F2C",
+      "relocation_status": "resolved",
+      "captured_signature": "40 53 48 83 EC 20 48 8B D9 48 8B 49 20 E8 4A 14",
+      "rva": "0x201F2C"
+    },
+    "category_allocator": {
+      "signature_size": 16,
+      "range_size": 688,
+      "baseline_rva": "0x715300",
+      "relocation_status": "resolved",
+      "captured_signature": "45 85 C9 0F 84 A6 02 00 00 48 89 5C 24 18 55 56",
+      "rva": "0x715300"
+    },
+    "effect_weight": {
+      "signature_size": 16,
+      "range_size": 103,
+      "baseline_rva": "0x203430",
+      "relocation_status": "resolved",
+      "captured_signature": "40 53 48 83 EC 40 48 8B 44 24 70 45 8A D1 45 8A",
+      "rva": "0x203430"
+    },
+    "normalize_slot": {
+      "signature_size": 16,
+      "range_size": 354,
+      "baseline_rva": "0x347908",
+      "relocation_status": "resolved",
+      "captured_signature": "48 89 5C 24 08 44 88 4C 24 20 44 88 44 24 18 55",
+      "rva": "0x347908"
+    },
+    "bonus_count": {
+      "signature_size": 16,
+      "range_size": 135,
+      "baseline_rva": "0x347C2C",
+      "relocation_status": "resolved",
+      "captured_signature": "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 48",
+      "rva": "0x347C2C"
+    },
+    "lcg": {
+      "signature_size": 16,
+      "range_size": 113,
+      "baseline_rva": "0x5F70B4",
+      "relocation_status": "resolved",
+      "captured_signature": "48 83 EC 28 48 8B 0D 61 60 8C 04 48 85 C9 74 21",
+      "rva": "0x5F70B4"
+    }
+  },
+  "rdata_sites": {
+    "one_over_65536": {
+      "size": 4,
+      "baseline_rva": "0x3EF6294",
+      "relocation_status": "resolved",
+      "captured_signature": "00 00 80 37",
+      "rva": "0x3EF72D4"
+    },
+    "hundred": {
+      "size": 4,
+      "baseline_rva": "0x3EF563C",
+      "relocation_status": "resolved",
+      "captured_signature": "00 00 C8 42",
+      "rva": "0x3EF667C"
+    },
+    "forty_six": {
+      "size": 4,
+      "baseline_rva": null,
+      "relocation_status": "inlined_immediate_46",
+      "captured_signature": null,
+      "rva": null
+    },
+    "twenty": {
+      "size": 4,
+      "baseline_rva": "0x3EF5168",
+      "relocation_status": "resolved",
+      "captured_signature": "00 00 A0 41",
+      "rva": "0x3EF61A8"
+    },
+    "one_over_100": {
+      "size": 4,
+      "baseline_rva": "0x3EF5680",
+      "relocation_status": "resolved",
+      "captured_signature": "0A D7 23 3C",
+      "rva": "0x3EF66C0"
+    },
+    "one_over_1000": {
+      "size": 4,
+      "baseline_rva": "0x3EF5220",
+      "relocation_status": "resolved",
+      "captured_signature": "6F 12 83 3A",
+      "rva": "0x3EF6260"
+    }
+  },
+  "data_sites": {
+    "parameter_manager_pointer": {
+      "baseline_rva": "0x48EB620",
+      "rva": "0x48EC640",
+      "validation_status": "validated_by_read_only_capture"
+    },
+    "playthrough_selector_pointer": {
+      "baseline_rva": "0x4EB3D40",
+      "rva": "0x4EB4D40",
+      "validation_status": "validated_by_read_only_capture"
+    },
+    "mode_pointer": {
+      "baseline_rva": "0x4EBC120",
+      "rva": "0x4EBD120",
+      "validation_status": "validated_by_read_only_capture"
+    }
+  },
+  "resources": {
+    "status": "pending_versioned_resources",
+    "baseline": {
+      "r4_finalizer": "nioh3_scroll_editor/data/r4_finalizer/pc_v2_02/resource_v1",
+      "auxiliary_generation": "nioh3_scroll_editor/data/auxiliary_generation/pc_v2_00_02/resource_v3"
+    },
+    "target": {
+      "r4_finalizer": null,
+      "auxiliary_generation": null
+    },
+    "note": "PC 2.02 resources are reference data only; installed PC 3.00.02 archives are loaded from the verified executable."
+  },
+  "gates": {
+    "all_anchor_relocations_resolved": true,
+    "all_relocated_site_signatures_captured": true,
+    "runtime_data_sites_validated": true,
+    "parameter_tables_compared": false,
+    "native_parity_validated": false,
+    "save_layout_validated": false,
+    "product_enablement_allowed": false
+  },
+  "known_version_differences": [
+    "The 46 constant is an immediate at 0xA1D9E5 and 0xA1D9EF.",
+    "The compact revision moved to +0x23. Context progress moved to +0x28."
+  ],
+  "validation_summary": [
+    "Masked instruction matching against PC 3.00.01 and read-only live observation on Steam build 27435997 confirmed all 22 text sites, 5 rdata constants, and 3 data pointers."
+  ],
+  "limitations": [
+    "Read-only measurements do not establish native mutation, save compatibility or product approval."
+  ]
+}

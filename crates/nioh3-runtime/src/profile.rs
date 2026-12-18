@@ -36,11 +36,12 @@ pub const SIGNATURE_SITE_NAMES: [&str; 8] = [
 /// *recognisable*; the native runtime profile for it still has to pass its own
 /// approval gate in [`profile_for_game_version`], so an unapproved document
 /// keeps refusing.
-pub const SUPPORTED_GAME_VERSIONS: [(FileVersion, &str); 4] = [
+pub const SUPPORTED_GAME_VERSIONS: [(FileVersion, &str); 5] = [
     (FileVersion::new(2, 0, 0, 2), "2.00.02"),
     (FileVersion::new(2, 0, 1, 0), "2.01"),
     (FileVersion::new(2, 0, 2, 0), "2.02"),
     (FileVersion::new(3, 0, 1, 0), "3.00.01"),
+    (FileVersion::new(3, 0, 2, 0), "3.00.02"),
 ];
 
 /// Display version the offline algorithms target.
@@ -54,8 +55,11 @@ pub const SUPPORTED_GAME_VERSION: &str = "2.01";
 /// generation identity. This is the single place that grants it, it is scoped
 /// to one exact version, and the document must still carry its validated sites
 /// for the profile to load at all.
-pub const LIVE_ADD_APPROVED_VERSIONS: [FileVersion; 2] =
-    [FileVersion::new(2, 0, 2, 0), FileVersion::new(3, 0, 1, 0)];
+pub const LIVE_ADD_APPROVED_VERSIONS: [FileVersion; 3] = [
+    FileVersion::new(2, 0, 2, 0),
+    FileVersion::new(3, 0, 1, 0),
+    FileVersion::new(3, 0, 2, 0),
+];
 
 /// Exact versions whose temporary runtime overrides (the auxiliary descriptor
 /// override and the challenge-capacity override) this line accepts.
@@ -73,8 +77,11 @@ pub const LIVE_ADD_APPROVED_VERSIONS: [FileVersion; 2] =
 /// the v2.02 `.text`). Register and stack use at both hooks is therefore
 /// unchanged, and every session still re-reads the exact hook bytes in the
 /// live process before it writes. No live-game acceptance is claimed.
-pub const TEMPORARY_OVERRIDE_APPROVED_VERSIONS: [FileVersion; 2] =
-    [FileVersion::new(2, 0, 2, 0), FileVersion::new(3, 0, 1, 0)];
+pub const TEMPORARY_OVERRIDE_APPROVED_VERSIONS: [FileVersion; 3] = [
+    FileVersion::new(2, 0, 2, 0),
+    FileVersion::new(3, 0, 1, 0),
+    FileVersion::new(3, 0, 2, 0),
+];
 
 /// Exact versions whose native generation oracle (native search, known-seed
 /// generation and grace-map capture) this line accepts.
@@ -88,8 +95,11 @@ pub const TEMPORARY_OVERRIDE_APPROVED_VERSIONS: [FileVersion; 2] =
 /// pinned generation identity does not move. Acceptance evidence is the live
 /// NG3 native-vs-offline parity run recorded in
 /// `docs/knowledge/V082_LIVE_CHARACTER_EQUIPMENT_RESEARCH_20260926.md`.
-pub const NATIVE_ORACLE_APPROVED_VERSIONS: [FileVersion; 2] =
-    [FileVersion::new(2, 0, 2, 0), FileVersion::new(3, 0, 1, 0)];
+pub const NATIVE_ORACLE_APPROVED_VERSIONS: [FileVersion; 3] = [
+    FileVersion::new(2, 0, 2, 0),
+    FileVersion::new(3, 0, 1, 0),
+    FileVersion::new(3, 0, 2, 0),
+];
 
 /// What one profile resolution is for.
 ///
@@ -228,15 +238,36 @@ impl NativeRuntimeProfile {
         // Pin every site, range and signature, including the five constant-pool
         // entries and the explicit null RVA of the inlined 46. No legacy
         // document can use that exception.
-        if payload["display_version"] == crate::pc30001::DISPLAY
+        let pinned_pc3 = if payload["display_version"] == crate::pc30001::DISPLAY
             || payload["profile_id"] == "pc_v3_00_01"
             || payload["file_version"] == serde_json::json!([3, 0, 1, 0])
         {
+            Some((
+                include_str!("../../../data/game_versions/pc_v3_00_01.json"),
+                crate::pc30001::SHA256,
+                27377563u64,
+                "PC 3.00.01 site or identity mismatch",
+            ))
+        } else if payload["display_version"] == crate::pc30001::V30002_DISPLAY
+            || payload["profile_id"] == "pc_v3_00_02"
+            || payload["file_version"] == serde_json::json!([3, 0, 2, 0])
+        {
+            Some((
+                include_str!("../../../data/game_versions/pc_v3_00_02.json"),
+                crate::pc30001::V30002_SHA256,
+                27435997u64,
+                "PC 3.00.02 site or identity mismatch",
+            ))
+        } else {
+            None
+        };
+        if let Some((raw_pinned, expected_sha256, expected_steam_build, mismatch_detail)) =
+            pinned_pc3
+        {
             let pinned: Value =
-                serde_json::from_str(include_str!("../../../data/game_versions/pc_v3_00_01.json"))
-                    .map_err(|e| RuntimeError::ProfileIntegrity {
-                        detail: e.to_string(),
-                    })?;
+                serde_json::from_str(raw_pinned).map_err(|e| RuntimeError::ProfileIntegrity {
+                    detail: e.to_string(),
+                })?;
             if [
                 "schema",
                 "profile_id",
@@ -248,14 +279,14 @@ impl NativeRuntimeProfile {
             ]
             .iter()
             .any(|k| payload[*k] != pinned[*k])
-                || payload["provenance"]["executable_sha256"] != crate::pc30001::SHA256
-                || payload["provenance"]["steam_build"] != 27377563
+                || payload["provenance"]["executable_sha256"] != expected_sha256
+                || payload["provenance"]["steam_build"] != expected_steam_build
                 || payload["rdata_sites"]["forty_six"]["relocation_status"]
                     != "inlined_immediate_46"
                 || !payload["rdata_sites"]["forty_six"]["rva"].is_null()
             {
                 return Err(RuntimeError::ProfileIntegrity {
-                    detail: "PC 3.00.01 site or identity mismatch".into(),
+                    detail: mismatch_detail.into(),
                 });
             }
         } else if let Some(site) = payload.pointer("/rdata_sites/forty_six") {
@@ -428,6 +459,9 @@ pub fn profile_for_game_version_for(
         candidate if candidate == FileVersion::new(3, 0, 1, 0) => {
             ("pc_v3_00_01.json", crate::pc30001::DISPLAY)
         }
+        candidate if candidate == FileVersion::new(3, 0, 2, 0) => {
+            ("pc_v3_00_02.json", crate::pc30001::V30002_DISPLAY)
+        }
         _ => {
             return Err(RuntimeError::UnsupportedGameVersion {
                 display: version.display(),
@@ -479,7 +513,13 @@ pub fn profile_for_game_version_for(
                 blanket || NATIVE_ORACLE_APPROVED_VERSIONS.contains(&version)
             }
             ProfilePurpose::NativeWrites => {
-                version != FileVersion::new(3, 0, 1, 0)
+                crate::pc30001::Pc3Build::from_tuple((
+                    version.major,
+                    version.minor,
+                    version.build,
+                    version.revision,
+                ))
+                .is_none()
                     && payload.get("approval_status").and_then(Value::as_str) == Some("approved")
                     && blanket
             }
