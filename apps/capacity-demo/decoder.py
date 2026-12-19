@@ -14,11 +14,12 @@ import json
 import os
 import struct
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 from typing import Any
 
-DEMO_ROOT = Path(__file__).resolve().parent
+DEMO_ROOT = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
 CATALOG_PATH = DEMO_ROOT / "data" / "catalog_v302.json"
 DECRYPTOR_PATH = DEMO_ROOT / "bin" / "save_decrypt.exe"
 
@@ -84,6 +85,8 @@ def decrypt_save_file(path: Path) -> bytes:
         [str(DECRYPTOR_PATH), str(path)],
         capture_output=True,
         check=False,
+        timeout=15,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
     if proc.returncode != 0:
         err = proc.stderr.decode("utf-8", errors="replace").strip()
@@ -204,7 +207,7 @@ def _parse_markers(payload: bytes) -> list[dict[str, Any]]:
             z_val = _u32(payload, r_off + 32)
             if f1 == 0 and x_val == 0 and z_val == 0:
                 continue
-            icon_label = MARKER_ICON_IDS.get(f1, f"未知图标 (ID={f1})")
+            icon_label = MARKER_ICON_IDS.get(f1, "未知图标")
             markers.append(
                 {
                     "group_index": g,
@@ -268,10 +271,12 @@ def analyze_decrypted_save(
         rec = reg_table.get(rkey)
         score = _u32(rec, 20) if rec else 0
         tier_claimed = _u16(rec, 44) if rec else 0
+        exploration_level = sum(1 for t in r["thresholds"] if score >= t)
+        effective_tier = max(tier_claimed, exploration_level)
         rewards_out = []
         missing_count = 0
         for rw in r["rewards"]:
-            claimed = tier_claimed >= rw["tier"]
+            claimed = effective_tier >= rw["tier"]
             cnt = rw.get("count", 1)
             cat = rw["category"]
             if rw["item_type"] == "note":
@@ -296,6 +301,7 @@ def analyze_decrypted_save(
                 "era": r["era"],
                 "score": score,
                 "tier_claimed": tier_claimed,
+                "exploration_level": exploration_level,
                 "max_tier": 4,
                 "thresholds": r["thresholds"],
                 "rewards": rewards_out,
@@ -327,7 +333,7 @@ def analyze_decrypted_save(
             }
         )
 
-    # 3. Map points (69 candidates with 3D coordinates, merged across NG1/NG2/NG3 +0x25..+0x27)
+    # 3. Map points (catalog entries with 3D coordinates, merged across NG1/NG2/NG3 +0x25..+0x27)
     map_points_result = []
     map_picked_scrolls = {"common": 0, "samurai": 0, "ninja": 0}
     map_picked_notes = {"common": 0, "samurai": 0, "ninja": 0}
@@ -340,7 +346,9 @@ def analyze_decrypted_save(
         ng_states = [orec[37], orec[38], orec[39], orec[40]] if orec else [None, None, None, None]
         obj_state = orec[39] if orec else None
         flag_present = (skey in flag_table) if skey else None
-        opened = bool(orec and any(orec[37:41]))
+        mask_bit = int(pt.get("mask_bit", 0))
+        mask_set = bool(orec and mask_bit and (_u32(orec, 20) & mask_bit))
+        opened = bool(orec and (any(orec[37:41]) or mask_set))
         strict_confirmed = bool(opened and flag_present)
         cat = pt["category"]
         cnt = pt.get("count", 1)
@@ -501,9 +509,12 @@ def analyze_decrypted_save(
 
 
 def analyze_save_path(path: Path, catalog: dict[str, Any] | None = None) -> dict[str, Any]:
-    raw = path.read_bytes()
+    with path.open("rb") as stream:
+        raw = stream.read(USER_SAVE_BYTES + 1)
+    if len(raw) != USER_SAVE_BYTES:
+        raise ValueError("存档大小不正确")
     sha = hashlib.sha256(raw).hexdigest()
-    blob = decrypt_save_file(path)
+    blob = decrypt_save_bytes(raw)
     return analyze_decrypted_save(
         blob,
         source_name=str(path),
