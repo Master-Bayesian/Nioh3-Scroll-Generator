@@ -58,11 +58,901 @@ $null = $primaryTargetNames.Add('python-tests')
 # Cargo deps artifact patterns (primary + sidecar sharing exact crate and 16-hex hash).
 $depsPrimaryPattern = '^(?<crate>.+)-(?<hash>[0-9a-f]{16})\.(?<ext>rlib|rmeta|pdb|exe|dll|o)$'
 $depsSidecarPattern = '^(?<crate>.+)-(?<hash>[0-9a-f]{16})\.(?<ext>d|exp|lib)$'
+# Generated build artifacts eligible for eviction inside debug\examples\.
+$exampleArtifactPattern = '\.(exe|pdb|d|exp|lib|ilk)$'
+$cargoCacheTagHeader = '# This file is a cache directory tag created by cargo.'
 
 # Processes that may hold locks or execute binaries inside a Cargo target dir.
 $activeCargoProcessNames = @('cargo', 'rustc', 'link')
 $activeNiohProcessNames = @('nioh3-studio', 'nioh3-protected-worker', 'nioh3-readonly-worker')
 $activeProcessNames = @($activeCargoProcessNames + $activeNiohProcessNames)
+
+if ($isWindowsHost -and -not ('Nioh3.Pruner.Win32Fs' -as [type])) {
+    Add-Type -Language CSharp -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using Microsoft.Win32.SafeHandles;
+
+namespace Nioh3.Pruner
+{
+    public sealed class PinnedDirChain : IDisposable
+    {
+        private readonly List<SafeFileHandle> _handles;
+        private bool _disposed;
+
+        public string CanonicalRoot { get; }
+        public string CanonicalContainer { get; }
+
+        internal PinnedDirChain(List<SafeFileHandle> handles, string canonicalRoot, string canonicalContainer)
+        {
+            _handles = handles;
+            CanonicalRoot = canonicalRoot;
+            CanonicalContainer = canonicalContainer;
+        }
+
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            for (int i = _handles.Count - 1; i >= 0; i--)
+            {
+                try { _handles[i]?.Dispose(); } catch { }
+            }
+            _handles.Clear();
+        }
+    }
+
+    public sealed class LockedFileHandle : IDisposable
+    {
+        private SafeFileHandle _handle;
+        private PinnedDirChain _chain;
+        private bool _locked;
+        private bool _disposed;
+
+        public string FilePath { get; }
+        public string CanonicalPath { get; }
+        public bool CreatedNew { get; }
+        public bool DeleteOnCloseMarked { get; private set; }
+
+        internal LockedFileHandle(
+            SafeFileHandle handle,
+            PinnedDirChain chain,
+            string filePath,
+            string canonicalPath,
+            bool createdNew,
+            bool locked)
+        {
+            _handle = handle;
+            _chain = chain;
+            FilePath = filePath;
+            CanonicalPath = canonicalPath;
+            CreatedNew = createdNew;
+            _locked = locked;
+        }
+
+        public bool TrySetDeleteOnClose(bool deleteFile, out int win32Error)
+        {
+            win32Error = 0;
+            if (_disposed || _handle == null || _handle.IsInvalid)
+            {
+                win32Error = Win32Fs.ERROR_INVALID_HANDLE;
+                return false;
+            }
+            bool ok = Win32Fs.SetFileDisposition(_handle, deleteFile, out win32Error);
+            if (ok)
+            {
+                DeleteOnCloseMarked = deleteFile;
+            }
+            return ok;
+        }
+
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            if (_locked && _handle != null && !_handle.IsInvalid)
+            {
+                try { Win32Fs.UnlockAllBytes(_handle); } catch { }
+                _locked = false;
+            }
+            try { _handle?.Dispose(); } catch { }
+            _handle = null;
+            try { _chain?.Dispose(); } catch { }
+            _chain = null;
+        }
+    }
+
+    public sealed class OpenDeleteFileResult : IDisposable
+    {
+        private SafeFileHandle _handle;
+        private bool _disposed;
+        private bool _readOnlyCleared;
+        private uint _originalAttributes;
+
+        public string Status { get; internal set; }
+        public int Win32Error { get; internal set; }
+        public string Message { get; internal set; }
+        public string CanonicalPath { get; internal set; }
+        public long Size { get; internal set; }
+        public DateTime LastWriteTimeUtc { get; internal set; }
+        public uint Attributes { get; internal set; }
+        public bool DeleteMarked { get; private set; }
+
+        internal OpenDeleteFileResult(SafeFileHandle handle)
+        {
+            _handle = handle;
+        }
+
+        public bool TryMarkForDelete(out int win32Error)
+        {
+            win32Error = 0;
+            if (_disposed || _handle == null || _handle.IsInvalid)
+            {
+                win32Error = Win32Fs.ERROR_INVALID_HANDLE;
+                return false;
+            }
+            if ((Attributes & Win32Fs.FILE_ATTRIBUTE_READONLY) != 0 && !_readOnlyCleared)
+            {
+                _originalAttributes = Attributes;
+                uint cleared = Attributes & ~Win32Fs.FILE_ATTRIBUTE_READONLY;
+                if (cleared == 0) cleared = Win32Fs.FILE_ATTRIBUTE_NORMAL;
+                if (!Win32Fs.SetBasicAttributes(_handle, cleared, out win32Error))
+                {
+                    return false;
+                }
+                _readOnlyCleared = true;
+            }
+            bool ok = Win32Fs.SetFileDisposition(_handle, true, out win32Error);
+            if (ok)
+            {
+                DeleteMarked = true;
+            }
+            else if (_readOnlyCleared)
+            {
+                int restoreErr;
+                Win32Fs.SetBasicAttributes(_handle, _originalAttributes, out restoreErr);
+                _readOnlyCleared = false;
+            }
+            return ok;
+        }
+
+        public void TryCancelDelete()
+        {
+            if (_disposed || _handle == null || _handle.IsInvalid) return;
+            if (DeleteMarked)
+            {
+                int err;
+                Win32Fs.SetFileDisposition(_handle, false, out err);
+                DeleteMarked = false;
+            }
+            if (_readOnlyCleared)
+            {
+                int restoreErr;
+                Win32Fs.SetBasicAttributes(_handle, _originalAttributes, out restoreErr);
+                _readOnlyCleared = false;
+            }
+        }
+
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            try { _handle?.Dispose(); } catch { }
+            _handle = null;
+        }
+    }
+
+    public sealed class DeleteDirResult
+    {
+        public string Status { get; set; }
+        public int Win32Error { get; set; }
+        public string Message { get; set; }
+    }
+
+    public static class Win32Fs
+    {
+        private const uint GENERIC_READ = 0x80000000;
+        private const uint GENERIC_WRITE = 0x40000000;
+        private const uint DELETE_ACCESS = 0x00010000;
+        private const uint FILE_READ_ATTRIBUTES = 0x00000080;
+        private const uint FILE_WRITE_ATTRIBUTES = 0x00000100;
+
+        private const uint FILE_SHARE_READ = 0x00000001;
+        private const uint FILE_SHARE_WRITE = 0x00000002;
+        private const uint FILE_SHARE_DELETE = 0x00000004;
+
+        private const uint OPEN_EXISTING = 3;
+        private const uint OPEN_ALWAYS = 4;
+
+        internal const uint FILE_ATTRIBUTE_READONLY = 0x00000001;
+        private const uint FILE_ATTRIBUTE_DIRECTORY = 0x00000010;
+        internal const uint FILE_ATTRIBUTE_NORMAL = 0x00000080;
+        private const uint FILE_ATTRIBUTE_REPARSE_POINT = 0x00000400;
+
+        private const uint FILE_FLAG_BACKUP_SEMANTICS = 0x02000000;
+        private const uint FILE_FLAG_OPEN_REPARSE_POINT = 0x00200000;
+
+        private const uint LOCKFILE_FAIL_IMMEDIATELY = 0x00000001;
+        private const uint LOCKFILE_EXCLUSIVE_LOCK = 0x00000002;
+
+        private const int FileBasicInfoClass = 0;
+        private const int FileDispositionInfoClass = 4;
+
+        internal const int ERROR_FILE_NOT_FOUND = 2;
+        internal const int ERROR_PATH_NOT_FOUND = 3;
+        internal const int ERROR_ACCESS_DENIED = 5;
+        internal const int ERROR_INVALID_HANDLE = 6;
+        internal const int ERROR_SHARING_VIOLATION = 32;
+        internal const int ERROR_LOCK_VIOLATION = 33;
+        internal const int ERROR_DIR_NOT_EMPTY = 145;
+        internal const int ERROR_ALREADY_EXISTS = 183;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct BY_HANDLE_FILE_INFORMATION
+        {
+            public uint dwFileAttributes;
+            public System.Runtime.InteropServices.ComTypes.FILETIME ftCreationTime;
+            public System.Runtime.InteropServices.ComTypes.FILETIME ftLastAccessTime;
+            public System.Runtime.InteropServices.ComTypes.FILETIME ftLastWriteTime;
+            public uint dwVolumeSerialNumber;
+            public uint nFileSizeHigh;
+            public uint nFileSizeLow;
+            public uint nNumberOfLinks;
+            public uint nFileIndexHigh;
+            public uint nFileIndexLow;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct FILE_BASIC_INFO
+        {
+            public long CreationTime;
+            public long LastAccessTime;
+            public long LastWriteTime;
+            public long ChangeTime;
+            public uint FileAttributes;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct FILE_DISPOSITION_INFO
+        {
+            [MarshalAs(UnmanagedType.U1)]
+            public bool DeleteFile;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct OVERLAPPED
+        {
+            public IntPtr Internal;
+            public IntPtr InternalHigh;
+            public uint Offset;
+            public uint OffsetHigh;
+            public IntPtr hEvent;
+        }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern SafeFileHandle CreateFileW(
+            string lpFileName,
+            uint dwDesiredAccess,
+            uint dwShareMode,
+            IntPtr lpSecurityAttributes,
+            uint dwCreationDisposition,
+            uint dwFlagsAndAttributes,
+            IntPtr hTemplateFile);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool GetFileInformationByHandle(
+            SafeFileHandle hFile,
+            out BY_HANDLE_FILE_INFORMATION lpFileInformation);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern uint GetFinalPathNameByHandleW(
+            SafeFileHandle hFile,
+            StringBuilder lpszFilePath,
+            uint cchFilePath,
+            uint dwFlags);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool SetFileInformationByHandle(
+            SafeFileHandle hFile,
+            int FileInformationClass,
+            IntPtr lpFileInformation,
+            uint dwBufferSize);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool LockFileEx(
+            SafeFileHandle hFile,
+            uint dwFlags,
+            uint dwReserved,
+            uint nNumberOfBytesToLockLow,
+            uint nNumberOfBytesToLockHigh,
+            ref OVERLAPPED lpOverlapped);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool UnlockFileEx(
+            SafeFileHandle hFile,
+            uint dwReserved,
+            uint nNumberOfBytesToUnlockLow,
+            uint nNumberOfBytesToUnlockHigh,
+            ref OVERLAPPED lpOverlapped);
+
+        internal static bool SetFileDisposition(SafeFileHandle handle, bool deleteFile, out int win32Error)
+        {
+            win32Error = 0;
+            FILE_DISPOSITION_INFO info = new FILE_DISPOSITION_INFO { DeleteFile = deleteFile };
+            int size = Marshal.SizeOf<FILE_DISPOSITION_INFO>();
+            IntPtr ptr = Marshal.AllocHGlobal(size);
+            try
+            {
+                Marshal.StructureToPtr(info, ptr, false);
+                bool ok = SetFileInformationByHandle(handle, FileDispositionInfoClass, ptr, (uint)size);
+                if (!ok) win32Error = Marshal.GetLastWin32Error();
+                return ok;
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(ptr);
+            }
+        }
+
+        internal static bool SetBasicAttributes(SafeFileHandle handle, uint attributes, out int win32Error)
+        {
+            win32Error = 0;
+            FILE_BASIC_INFO info = new FILE_BASIC_INFO { FileAttributes = attributes };
+            int size = Marshal.SizeOf<FILE_BASIC_INFO>();
+            IntPtr ptr = Marshal.AllocHGlobal(size);
+            try
+            {
+                Marshal.StructureToPtr(info, ptr, false);
+                bool ok = SetFileInformationByHandle(handle, FileBasicInfoClass, ptr, (uint)size);
+                if (!ok) win32Error = Marshal.GetLastWin32Error();
+                return ok;
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(ptr);
+            }
+        }
+
+        internal static void UnlockAllBytes(SafeFileHandle handle)
+        {
+            OVERLAPPED ov = new OVERLAPPED();
+            UnlockFileEx(handle, 0, uint.MaxValue, uint.MaxValue, ref ov);
+        }
+
+        private static string NormalizeFull(string path)
+        {
+            string full = Path.GetFullPath(path);
+            string root = Path.GetPathRoot(full);
+            if (!string.IsNullOrEmpty(root) && full.Length > root.Length)
+            {
+                full = full.TrimEnd('\\', '/');
+            }
+            return full;
+        }
+
+        private static string NormalizeCanonical(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return path;
+            if (path.Length <= 7 && path.StartsWith(@"\\?\", StringComparison.Ordinal) && path.EndsWith(":\\", StringComparison.Ordinal))
+            {
+                return path;
+            }
+            return path.TrimEnd('\\');
+        }
+
+        private static string EnsureTrailingBackslash(string path)
+        {
+            return path.EndsWith("\\", StringComparison.Ordinal) ? path : path + "\\";
+        }
+
+        public static bool IsCanonicalStrictlyInside(string candidateCanonical, string parentCanonical)
+        {
+            if (string.IsNullOrEmpty(candidateCanonical) || string.IsNullOrEmpty(parentCanonical)) return false;
+            string cand = NormalizeCanonical(candidateCanonical);
+            string parent = NormalizeCanonical(parentCanonical);
+            string prefix = EnsureTrailingBackslash(parent);
+            return cand.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
+        }
+
+        public static bool IsCanonicalEqualOrInside(string candidateCanonical, string parentCanonical)
+        {
+            if (string.IsNullOrEmpty(candidateCanonical) || string.IsNullOrEmpty(parentCanonical)) return false;
+            string cand = NormalizeCanonical(candidateCanonical);
+            string parent = NormalizeCanonical(parentCanonical);
+            if (string.Equals(cand, parent, StringComparison.OrdinalIgnoreCase)) return true;
+            return cand.StartsWith(EnsureTrailingBackslash(parent), StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static string GetFinalPath(SafeFileHandle handle, out int win32Error)
+        {
+            win32Error = 0;
+            StringBuilder sb = new StringBuilder(512);
+            uint len = GetFinalPathNameByHandleW(handle, sb, (uint)sb.Capacity, 0);
+            if (len == 0)
+            {
+                win32Error = Marshal.GetLastWin32Error();
+                return null;
+            }
+            if (len >= sb.Capacity)
+            {
+                sb = new StringBuilder((int)len + 2);
+                len = GetFinalPathNameByHandleW(handle, sb, (uint)sb.Capacity, 0);
+                if (len == 0 || len >= sb.Capacity)
+                {
+                    win32Error = Marshal.GetLastWin32Error();
+                    return null;
+                }
+            }
+            return NormalizeCanonical(sb.ToString(0, (int)len));
+        }
+
+        private static DateTime ToUtcDateTime(System.Runtime.InteropServices.ComTypes.FILETIME ft)
+        {
+            long ticks = (((long)(uint)ft.dwHighDateTime) << 32) | (uint)ft.dwLowDateTime;
+            return DateTime.FromFileTimeUtc(ticks);
+        }
+
+        private static long ToFileSize(BY_HANDLE_FILE_INFORMATION info)
+        {
+            return (((long)info.nFileSizeHigh) << 32) | info.nFileSizeLow;
+        }
+
+        private static List<string> EnumerateChainSegments(string fullPath)
+        {
+            List<string> segments = new List<string>();
+            string curr = NormalizeFull(fullPath);
+            string root = Path.GetPathRoot(curr);
+            if (string.IsNullOrEmpty(root))
+            {
+                throw new IOException("Cannot determine path root for: " + fullPath);
+            }
+            while (!string.Equals(curr, root, StringComparison.OrdinalIgnoreCase))
+            {
+                segments.Add(curr);
+                string parent = Path.GetDirectoryName(curr);
+                if (string.IsNullOrEmpty(parent) || string.Equals(parent, curr, StringComparison.OrdinalIgnoreCase))
+                {
+                    break;
+                }
+                curr = NormalizeFull(parent);
+            }
+            segments.Reverse();
+            return segments;
+        }
+
+        public static string GetCanonicalDirectoryIfNormal(string dirPath)
+        {
+            string norm = NormalizeFull(dirPath);
+            using (SafeFileHandle h = CreateFileW(
+                norm,
+                FILE_READ_ATTRIBUTES,
+                FILE_SHARE_READ | FILE_SHARE_WRITE,
+                IntPtr.Zero,
+                OPEN_EXISTING,
+                FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+                IntPtr.Zero))
+            {
+                if (h.IsInvalid)
+                {
+                    return null;
+                }
+                BY_HANDLE_FILE_INFORMATION info;
+                if (!GetFileInformationByHandle(h, out info))
+                {
+                    return null;
+                }
+                if ((info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0 ||
+                    (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0)
+                {
+                    return null;
+                }
+                int err;
+                return GetFinalPath(h, out err);
+            }
+        }
+
+        public static PinnedDirChain OpenPinnedChain(string rootPath, string containerPath)
+        {
+            string normRoot = NormalizeFull(rootPath);
+            string normContainer = NormalizeFull(containerPath);
+
+            if (!string.Equals(normRoot, normContainer, StringComparison.OrdinalIgnoreCase) &&
+                !normContainer.StartsWith(EnsureTrailingBackslash(normRoot), StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException("Container path is outside build root: " + normContainer);
+            }
+
+            List<string> segments = EnumerateChainSegments(normContainer);
+            List<SafeFileHandle> handles = new List<SafeFileHandle>(segments.Count);
+            string canonicalRoot = null;
+            string canonicalContainer = null;
+
+            try
+            {
+                foreach (string seg in segments)
+                {
+                    SafeFileHandle h = CreateFileW(
+                        seg,
+                        FILE_READ_ATTRIBUTES,
+                        FILE_SHARE_READ | FILE_SHARE_WRITE,
+                        IntPtr.Zero,
+                        OPEN_EXISTING,
+                        FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+                        IntPtr.Zero);
+                    if (h.IsInvalid)
+                    {
+                        int err = Marshal.GetLastWin32Error();
+                        h.Dispose();
+                        throw new Win32Exception(err, "Cannot pin ancestor directory: " + seg);
+                    }
+                    handles.Add(h);
+
+                    BY_HANDLE_FILE_INFORMATION info;
+                    if (!GetFileInformationByHandle(h, out info))
+                    {
+                        int err = Marshal.GetLastWin32Error();
+                        throw new Win32Exception(err, "Cannot inspect ancestor directory: " + seg);
+                    }
+                    if ((info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0)
+                    {
+                        throw new IOException("Ancestor path is not a directory: " + seg);
+                    }
+                    if ((info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0)
+                    {
+                        throw new IOException("Reparse point detected in ancestor directory chain: " + seg);
+                    }
+
+                    if (string.Equals(seg, normRoot, StringComparison.OrdinalIgnoreCase))
+                    {
+                        int err;
+                        canonicalRoot = GetFinalPath(h, out err);
+                        if (string.IsNullOrEmpty(canonicalRoot))
+                        {
+                            throw new Win32Exception(err, "Cannot resolve canonical path for build root: " + seg);
+                        }
+                    }
+                    if (string.Equals(seg, normContainer, StringComparison.OrdinalIgnoreCase))
+                    {
+                        int err;
+                        canonicalContainer = GetFinalPath(h, out err);
+                        if (string.IsNullOrEmpty(canonicalContainer))
+                        {
+                            throw new Win32Exception(err, "Cannot resolve canonical path for container: " + seg);
+                        }
+                    }
+                }
+
+                if (string.IsNullOrEmpty(canonicalRoot) || string.IsNullOrEmpty(canonicalContainer))
+                {
+                    throw new IOException("Failed to pin build root and container handles.");
+                }
+                if (!IsCanonicalEqualOrInside(canonicalContainer, canonicalRoot))
+                {
+                    throw new IOException("Canonical container escaped canonical build root.");
+                }
+
+                return new PinnedDirChain(handles, canonicalRoot, canonicalContainer);
+            }
+            catch
+            {
+                for (int i = handles.Count - 1; i >= 0; i--)
+                {
+                    try { handles[i]?.Dispose(); } catch { }
+                }
+                throw;
+            }
+        }
+
+        public static LockedFileHandle OpenAndLockCargoFile(
+            string filePath,
+            string rootPath,
+            bool createIfMissing,
+            bool allowDelete)
+        {
+            string normFile = NormalizeFull(filePath);
+            string parentDir = Path.GetDirectoryName(normFile);
+            if (string.IsNullOrEmpty(parentDir))
+            {
+                throw new IOException("Lock file has no parent directory: " + normFile);
+            }
+
+            PinnedDirChain chain = OpenPinnedChain(rootPath, parentDir);
+            SafeFileHandle handle = null;
+            bool locked = false;
+            try
+            {
+                uint desiredAccess = GENERIC_READ | GENERIC_WRITE | (allowDelete ? DELETE_ACCESS : 0);
+                uint shareMode = FILE_SHARE_READ | FILE_SHARE_WRITE;
+                uint disposition = createIfMissing ? OPEN_ALWAYS : OPEN_EXISTING;
+                uint flags = FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT;
+
+                handle = CreateFileW(normFile, desiredAccess, shareMode, IntPtr.Zero, disposition, flags, IntPtr.Zero);
+                int createErr = Marshal.GetLastWin32Error();
+                if (handle.IsInvalid)
+                {
+                    throw new Win32Exception(createErr, "Cannot open Cargo lock file: " + normFile);
+                }
+                bool createdNew = createIfMissing && createErr != ERROR_ALREADY_EXISTS;
+
+                BY_HANDLE_FILE_INFORMATION info;
+                if (!GetFileInformationByHandle(handle, out info))
+                {
+                    int err = Marshal.GetLastWin32Error();
+                    throw new Win32Exception(err, "Cannot inspect Cargo lock file: " + normFile);
+                }
+                if ((info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0)
+                {
+                    throw new IOException("Cargo lock path is a directory: " + normFile);
+                }
+                if ((info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0)
+                {
+                    throw new IOException("Cargo lock path is a reparse point: " + normFile);
+                }
+
+                int pathErr;
+                string canonicalFile = GetFinalPath(handle, out pathErr);
+                if (string.IsNullOrEmpty(canonicalFile))
+                {
+                    throw new Win32Exception(pathErr, "Cannot resolve canonical path for lock file: " + normFile);
+                }
+                if (!IsCanonicalStrictlyInside(canonicalFile, chain.CanonicalRoot) ||
+                    !IsCanonicalStrictlyInside(canonicalFile, chain.CanonicalContainer))
+                {
+                    throw new IOException("Cargo lock file escaped pinned parent/root: " + normFile);
+                }
+
+                OVERLAPPED ov = new OVERLAPPED();
+                if (!LockFileEx(handle, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, uint.MaxValue, uint.MaxValue, ref ov))
+                {
+                    int lockErr = Marshal.GetLastWin32Error();
+                    throw new Win32Exception(lockErr, "Cargo lock file is already locked: " + normFile);
+                }
+                locked = true;
+
+                return new LockedFileHandle(handle, chain, normFile, canonicalFile, createdNew, locked);
+            }
+            catch
+            {
+                if (locked && handle != null && !handle.IsInvalid)
+                {
+                    try { UnlockAllBytes(handle); } catch { }
+                }
+                try { handle?.Dispose(); } catch { }
+                try { chain?.Dispose(); } catch { }
+                throw;
+            }
+        }
+
+        public static OpenDeleteFileResult OpenFileForDelete(
+            PinnedDirChain chain,
+            string filePath,
+            string canonicalAllowedSubroot,
+            bool readOnlyWhatIf)
+        {
+            string normFile = NormalizeFull(filePath);
+            uint desiredAccess = readOnlyWhatIf
+                ? FILE_READ_ATTRIBUTES
+                : (DELETE_ACCESS | FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES);
+            uint shareMode = readOnlyWhatIf
+                ? (FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+                : 0;
+
+            SafeFileHandle h = CreateFileW(
+                normFile,
+                desiredAccess,
+                shareMode,
+                IntPtr.Zero,
+                OPEN_EXISTING,
+                FILE_FLAG_OPEN_REPARSE_POINT,
+                IntPtr.Zero);
+            if (h.IsInvalid)
+            {
+                int err = Marshal.GetLastWin32Error();
+                h.Dispose();
+                string status = (err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND) ? "Missing" : "OpenFailed";
+                return new OpenDeleteFileResult(null)
+                {
+                    Status = status,
+                    Win32Error = err,
+                    Message = new Win32Exception(err).Message
+                };
+            }
+
+            try
+            {
+                BY_HANDLE_FILE_INFORMATION info;
+                if (!GetFileInformationByHandle(h, out info))
+                {
+                    int err = Marshal.GetLastWin32Error();
+                    h.Dispose();
+                    return new OpenDeleteFileResult(null)
+                    {
+                        Status = "StatFailed",
+                        Win32Error = err,
+                        Message = new Win32Exception(err).Message
+                    };
+                }
+                if ((info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0)
+                {
+                    h.Dispose();
+                    return new OpenDeleteFileResult(null)
+                    {
+                        Status = "ReparsePoint",
+                        Win32Error = 0,
+                        Message = "Target file is a reparse point."
+                    };
+                }
+                if ((info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0)
+                {
+                    h.Dispose();
+                    return new OpenDeleteFileResult(null)
+                    {
+                        Status = "NotAFile",
+                        Win32Error = 0,
+                        Message = "Target path is a directory."
+                    };
+                }
+
+                int pathErr;
+                string canonical = GetFinalPath(h, out pathErr);
+                if (string.IsNullOrEmpty(canonical))
+                {
+                    h.Dispose();
+                    return new OpenDeleteFileResult(null)
+                    {
+                        Status = "PathCheckFailed",
+                        Win32Error = pathErr,
+                        Message = new Win32Exception(pathErr).Message
+                    };
+                }
+                if (!IsCanonicalStrictlyInside(canonical, chain.CanonicalRoot) ||
+                    !IsCanonicalStrictlyInside(canonical, chain.CanonicalContainer) ||
+                    (!string.IsNullOrEmpty(canonicalAllowedSubroot) && !IsCanonicalStrictlyInside(canonical, canonicalAllowedSubroot)))
+                {
+                    h.Dispose();
+                    return new OpenDeleteFileResult(null)
+                    {
+                        Status = "OutsideRoot",
+                        Win32Error = 0,
+                        Message = "Canonical file path is outside pinned root/subroot: " + canonical
+                    };
+                }
+
+                return new OpenDeleteFileResult(h)
+                {
+                    Status = "Ok",
+                    Win32Error = 0,
+                    Message = "",
+                    CanonicalPath = canonical,
+                    Size = ToFileSize(info),
+                    LastWriteTimeUtc = ToUtcDateTime(info.ftLastWriteTime),
+                    Attributes = info.dwFileAttributes
+                };
+            }
+            catch (Exception ex)
+            {
+                h.Dispose();
+                return new OpenDeleteFileResult(null)
+                {
+                    Status = "Error",
+                    Win32Error = 0,
+                    Message = ex.Message
+                };
+            }
+        }
+
+        public static DeleteDirResult DeleteEmptyDirectory(
+            string rootPath,
+            string dirPath,
+            string canonicalAllowedSubroot,
+            bool allowEqualAllowedSubroot)
+        {
+            string normDir = NormalizeFull(dirPath);
+            string parentDir = Path.GetDirectoryName(normDir);
+            if (string.IsNullOrEmpty(parentDir))
+            {
+                return new DeleteDirResult { Status = "OutsideRoot", Message = "Directory has no parent." };
+            }
+
+            PinnedDirChain chain;
+            try
+            {
+                chain = OpenPinnedChain(rootPath, parentDir);
+            }
+            catch (Exception ex)
+            {
+                return new DeleteDirResult { Status = "PinFailed", Message = ex.Message };
+            }
+
+            using (chain)
+            using (SafeFileHandle h = CreateFileW(
+                normDir,
+                DELETE_ACCESS | FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES,
+                0,
+                IntPtr.Zero,
+                OPEN_EXISTING,
+                FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS,
+                IntPtr.Zero))
+            {
+                if (h.IsInvalid)
+                {
+                    int err = Marshal.GetLastWin32Error();
+                    string status = (err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND) ? "Missing" : "OpenFailed";
+                    return new DeleteDirResult { Status = status, Win32Error = err, Message = new Win32Exception(err).Message };
+                }
+
+                BY_HANDLE_FILE_INFORMATION info;
+                if (!GetFileInformationByHandle(h, out info))
+                {
+                    int err = Marshal.GetLastWin32Error();
+                    return new DeleteDirResult { Status = "StatFailed", Win32Error = err, Message = new Win32Exception(err).Message };
+                }
+                if ((info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0)
+                {
+                    return new DeleteDirResult { Status = "ReparsePoint", Message = "Directory is a reparse point." };
+                }
+                if ((info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0)
+                {
+                    return new DeleteDirResult { Status = "NotADirectory", Message = "Path is not a directory." };
+                }
+
+                int pathErr;
+                string canonical = GetFinalPath(h, out pathErr);
+                if (string.IsNullOrEmpty(canonical))
+                {
+                    return new DeleteDirResult { Status = "PathCheckFailed", Win32Error = pathErr, Message = new Win32Exception(pathErr).Message };
+                }
+                bool allowedOk = allowEqualAllowedSubroot
+                    ? IsCanonicalEqualOrInside(canonical, canonicalAllowedSubroot)
+                    : IsCanonicalStrictlyInside(canonical, canonicalAllowedSubroot);
+                if (!IsCanonicalStrictlyInside(canonical, chain.CanonicalRoot) ||
+                    !IsCanonicalStrictlyInside(canonical, chain.CanonicalContainer) ||
+                    !allowedOk)
+                {
+                    return new DeleteDirResult { Status = "OutsideRoot", Message = "Canonical directory escaped pinned root/subroot: " + canonical };
+                }
+
+                bool readOnlyCleared = false;
+                uint origAttrs = info.dwFileAttributes;
+                if ((origAttrs & FILE_ATTRIBUTE_READONLY) != 0)
+                {
+                    uint cleared = origAttrs & ~FILE_ATTRIBUTE_READONLY;
+                    if (cleared == 0) cleared = FILE_ATTRIBUTE_NORMAL;
+                    int attrErr;
+                    if (!SetBasicAttributes(h, cleared, out attrErr))
+                    {
+                        return new DeleteDirResult { Status = "DeleteFailed", Win32Error = attrErr, Message = new Win32Exception(attrErr).Message };
+                    }
+                    readOnlyCleared = true;
+                }
+
+                int dispErr;
+                if (!SetFileDisposition(h, true, out dispErr))
+                {
+                    if (readOnlyCleared)
+                    {
+                        int restoreErr;
+                        SetBasicAttributes(h, origAttrs, out restoreErr);
+                    }
+                    string status = (dispErr == ERROR_DIR_NOT_EMPTY) ? "NotEmpty" : "DeleteFailed";
+                    return new DeleteDirResult { Status = status, Win32Error = dispErr, Message = new Win32Exception(dispErr).Message };
+                }
+
+                return new DeleteDirResult { Status = "Deleted", Win32Error = 0, Message = "" };
+            }
+        }
+    }
+}
+'@
+}
 
 function Get-NormalizedFullPath {
     param([string]$Path)
@@ -182,7 +1072,9 @@ function Test-TreeProtected {
         [Nullable[DateTime]]$CutoffUtc,
         [string]$RootFull,
         [switch]$CheckProtectedTempName,
-        [switch]$AllowNestedReparse
+        [switch]$AllowNestedReparse,
+        [System.Collections.Generic.HashSet[string]]$IgnoreFileMtimePaths = $null,
+        [System.Collections.Generic.HashSet[string]]$IgnoreDirMtimePaths = $null
     )
     if ($CheckProtectedTempName) {
         $name = [System.IO.Path]::GetFileName($DirPath)
@@ -196,8 +1088,10 @@ function Test-TreeProtected {
     }
 
     try {
+        $normRootDir = Get-NormalizedFullPath -Path $DirPath
         $rootInfo = [System.IO.DirectoryInfo]::new($DirPath)
-        if ($null -ne $CutoffUtc -and $rootInfo.LastWriteTimeUtc -ge $CutoffUtc) {
+        $skipRootMtime = ($null -ne $IgnoreDirMtimePaths -and $IgnoreDirMtimePaths.Contains($normRootDir))
+        if (-not $skipRootMtime -and $null -ne $CutoffUtc -and $rootInfo.LastWriteTimeUtc -ge $CutoffUtc) {
             return $true
         }
     } catch {
@@ -242,9 +1136,13 @@ function Test-TreeProtected {
                     return $true
                 }
                 if ($null -ne $CutoffUtc) {
-                    $fi = [System.IO.FileInfo]::new($file)
-                    if ($fi.LastWriteTimeUtc -ge $CutoffUtc) {
-                        return $true
+                    $normFile = Get-NormalizedFullPath -Path $file
+                    $skipFileMtime = ($null -ne $IgnoreFileMtimePaths -and $IgnoreFileMtimePaths.Contains($normFile))
+                    if (-not $skipFileMtime) {
+                        $fi = [System.IO.FileInfo]::new($file)
+                        if ($fi.LastWriteTimeUtc -ge $CutoffUtc) {
+                            return $true
+                        }
                     }
                 }
             }
@@ -262,9 +1160,13 @@ function Test-TreeProtected {
                     return $true
                 }
                 if ($null -ne $CutoffUtc) {
-                    $si = [System.IO.DirectoryInfo]::new($sub)
-                    if ($si.LastWriteTimeUtc -ge $CutoffUtc) {
-                        return $true
+                    $normSub = Get-NormalizedFullPath -Path $sub
+                    $skipSubMtime = ($null -ne $IgnoreDirMtimePaths -and $IgnoreDirMtimePaths.Contains($normSub))
+                    if (-not $skipSubMtime) {
+                        $si = [System.IO.DirectoryInfo]::new($sub)
+                        if ($si.LastWriteTimeUtc -ge $CutoffUtc) {
+                            return $true
+                        }
                     }
                 }
                 $stack.Push($sub)
@@ -515,24 +1417,114 @@ function Test-ProcessBlocksTarget {
     return [pscustomobject]@{ Blocked = $false; Reason = '' }
 }
 
-function Get-CargoTargetLockPaths {
+function Test-HasCargoCacheTag {
+    param([string]$TagPath)
+    if (-not (Test-Path -LiteralPath $TagPath -PathType Leaf)) {
+        return $false
+    }
+    if ((Get-ReparsePointStatus -Path $TagPath) -ne 'Normal') {
+        return $false
+    }
+    try {
+        $fs = [System.IO.File]::Open(
+            $TagPath,
+            [System.IO.FileMode]::Open,
+            [System.IO.FileAccess]::Read,
+            [System.IO.FileShare]::ReadWrite
+        )
+        try {
+            $buf = New-Object byte[] 512
+            $read = $fs.Read($buf, 0, $buf.Length)
+            if ($read -le 0) {
+                return $false
+            }
+            $text = [System.Text.Encoding]::UTF8.GetString($buf, 0, $read)
+            return $text.Contains($cargoCacheTagHeader, [System.StringComparison]::Ordinal)
+        } finally {
+            $fs.Dispose()
+        }
+    } catch {
+        return $false
+    }
+}
+
+function Test-HasPositiveCargoOwnership {
+    param([string]$DirPath)
+    if ((Get-ReparsePointStatus -Path $DirPath) -ne 'Normal') {
+        return $false
+    }
+    $name = [System.IO.Path]::GetFileName($DirPath)
+    if ([string]::Equals($name, 'tauri-target', [System.StringComparison]::OrdinalIgnoreCase)) {
+        return $true
+    }
+    if (Test-HasCargoCacheTag -TagPath (Join-Path $DirPath 'CACHEDIR.TAG')) {
+        return $true
+    }
+    foreach ($markerName in @('.rustc_info.json', $disposableTargetMarkerName)) {
+        $markerPath = Join-Path $DirPath $markerName
+        if ((Test-Path -LiteralPath $markerPath -PathType Leaf) -and
+            ((Get-ReparsePointStatus -Path $markerPath) -eq 'Normal')) {
+            return $true
+        }
+    }
+    return $false
+}
+
+function Get-CargoTargetProfileDirs {
     param([string]$TargetDir)
     $targetNorm = Get-NormalizedFullPath -Path $TargetDir
-    return @(
-        (Join-Path $targetNorm '.cargo-lock'),
-        (Join-Path $targetNorm '.cargo-build-lock'),
-        (Join-Path (Join-Path $targetNorm 'debug') '.cargo-lock'),
-        (Join-Path (Join-Path $targetNorm 'debug') '.cargo-build-lock'),
-        (Join-Path (Join-Path $targetNorm 'release') '.cargo-lock'),
-        (Join-Path (Join-Path $targetNorm 'release') '.cargo-build-lock')
-    )
+    $profiles = [System.Collections.Generic.List[string]]::new()
+    $seen = [System.Collections.Generic.HashSet[string]]::new($pathComparer)
+
+    foreach ($p in @('debug', 'release')) {
+        $candidate = Join-Path $targetNorm $p
+        if (Test-Path -LiteralPath $candidate) {
+            if ((Get-ReparsePointStatus -Path $candidate) -ne 'Normal') {
+                return $null
+            }
+            if (Test-Path -LiteralPath $candidate -PathType Container) {
+                $norm = Get-NormalizedFullPath -Path $candidate
+                if ($seen.Add($norm)) { $profiles.Add($norm) }
+            }
+        }
+    }
+
+    try {
+        foreach ($sub in [System.IO.Directory]::EnumerateDirectories($targetNorm)) {
+            $subName = [System.IO.Path]::GetFileName($sub)
+            if ([string]::Equals($subName, 'debug', [System.StringComparison]::OrdinalIgnoreCase) -or
+                [string]::Equals($subName, 'release', [System.StringComparison]::OrdinalIgnoreCase)) {
+                continue
+            }
+            if ((Get-ReparsePointStatus -Path $sub) -ne 'Normal') {
+                return $null
+            }
+            foreach ($p in @('debug', 'release')) {
+                $nested = Join-Path $sub $p
+                if (Test-Path -LiteralPath $nested) {
+                    if ((Get-ReparsePointStatus -Path $nested) -ne 'Normal') {
+                        return $null
+                    }
+                    if (Test-Path -LiteralPath $nested -PathType Container) {
+                        $norm = Get-NormalizedFullPath -Path $nested
+                        if ($seen.Add($norm)) { $profiles.Add($norm) }
+                    }
+                }
+            }
+        }
+    } catch {
+        return $null
+    }
+
+    return ,$profiles.ToArray()
 }
 
 function Enter-CargoTargetLock {
     param(
         [string]$TargetDir,
         [string]$RootFull,
-        [switch]$CreatePrimaryLock,
+        [switch]$CreateMissingLocks,
+        [switch]$AllowDeleteOnLock,
         [bool]$IsWhatIf
     )
     $targetNorm = Get-NormalizedFullPath -Path $TargetDir
@@ -542,60 +1534,149 @@ function Enter-CargoTargetLock {
     if (Test-PathChainHasReparsePoint -Path $targetNorm) {
         return $null
     }
-    foreach ($profile in @('debug', 'release')) {
-        $profileDir = Join-Path $targetNorm $profile
-        if ((Test-Path -LiteralPath $profileDir -PathType Container) -and (Test-PathChainHasReparsePoint -Path $profileDir)) {
+
+    $profileDirs = Get-CargoTargetProfileDirs -TargetDir $targetNorm
+    if ($null -eq $profileDirs) {
+        return $null
+    }
+    foreach ($profileDir in $profileDirs) {
+        if (Test-PathChainHasReparsePoint -Path $profileDir) {
             return $null
         }
     }
 
-    $streams = [System.Collections.Generic.List[System.IO.FileStream]]::new()
+    $targetPin = $null
+    $handles = [System.Collections.Generic.List[object]]::new()
     $lockPaths = [System.Collections.Generic.HashSet[string]]::new($pathComparer)
-    $primaryLock = Join-Path $targetNorm '.cargo-lock'
+    $createdLockPaths = [System.Collections.Generic.HashSet[string]]::new($pathComparer)
+    $createdLockDirs = [System.Collections.Generic.HashSet[string]]::new($pathComparer)
+    $lockDirs = [System.Collections.Generic.HashSet[string]]::new($pathComparer)
+    $null = $lockDirs.Add($targetNorm)
 
     try {
-        foreach ($lockFile in (Get-CargoTargetLockPaths -TargetDir $targetNorm)) {
-            $exists = Test-Path -LiteralPath $lockFile -PathType Leaf
-            if (-not $exists) {
-                if ($CreatePrimaryLock -and -not $IsWhatIf -and [string]::Equals($lockFile, $primaryLock, $pathComparison)) {
-                    if (Test-PathChainHasReparsePoint -Path $targetNorm) {
-                        throw "Reparse point detected in target chain: $targetNorm"
-                    }
-                    $stream = [System.IO.File]::Open(
-                        $lockFile,
-                        [System.IO.FileMode]::OpenOrCreate,
-                        [System.IO.FileAccess]::ReadWrite,
-                        [System.IO.FileShare]::None
-                    )
-                    $streams.Add($stream)
-                    $null = $lockPaths.Add((Get-NormalizedFullPath -Path $lockFile))
+        if ($isWindowsHost) {
+            $targetPin = [Nioh3.Pruner.Win32Fs]::OpenPinnedChain($RootFull, $targetNorm)
+        }
+
+        $lockSpecs = [System.Collections.Generic.List[object]]::new()
+        $dirsToLock = [System.Collections.Generic.List[string]]::new()
+        $dirsToLock.Add($targetNorm)
+        foreach ($pd in $profileDirs) {
+            $dirsToLock.Add($pd)
+        }
+
+        foreach ($dir in $dirsToLock) {
+            $cargoLock = Join-Path $dir '.cargo-lock'
+            $lockSpecs.Add([pscustomobject]@{
+                Path            = $cargoLock
+                CreateIfMissing = ([bool]$CreateMissingLocks -and -not $IsWhatIf)
+            })
+            $buildLock = Join-Path $dir '.cargo-build-lock'
+            if (Test-Path -LiteralPath $buildLock) {
+                if ((Get-ReparsePointStatus -Path $buildLock) -ne 'Normal' -or -not (Test-Path -LiteralPath $buildLock -PathType Leaf)) {
+                    throw "Cargo build lock entry is invalid or redirected: $buildLock"
                 }
+                $lockSpecs.Add([pscustomobject]@{
+                    Path            = $buildLock
+                    CreateIfMissing = $false
+                })
+            }
+        }
+
+        foreach ($spec in $lockSpecs) {
+            $lockFile = $spec.Path
+            $exists = Test-Path -LiteralPath $lockFile -PathType Leaf
+            if (-not $exists -and -not $spec.CreateIfMissing) {
                 continue
             }
-            if (Test-PathChainHasReparsePoint -Path $lockFile) {
+            if ($exists -and (Test-PathChainHasReparsePoint -Path $lockFile)) {
                 throw "Lock file path chain contains a reparse point: $lockFile"
             }
-            $stream = [System.IO.File]::Open(
-                $lockFile,
-                [System.IO.FileMode]::Open,
-                [System.IO.FileAccess]::ReadWrite,
-                [System.IO.FileShare]::None
-            )
-            $streams.Add($stream)
-            $null = $lockPaths.Add((Get-NormalizedFullPath -Path $lockFile))
+            if ($isWindowsHost) {
+                $lh = [Nioh3.Pruner.Win32Fs]::OpenAndLockCargoFile(
+                    $lockFile,
+                    $RootFull,
+                    [bool]$spec.CreateIfMissing,
+                    [bool]$AllowDeleteOnLock
+                )
+                $handles.Add($lh)
+                $normLockFile = Get-NormalizedFullPath -Path $lockFile
+                $null = $lockPaths.Add($normLockFile)
+                $parentDir = Get-NormalizedFullPath -Path ([System.IO.Path]::GetDirectoryName($lockFile))
+                if ($lh.CreatedNew) {
+                    $null = $createdLockPaths.Add($normLockFile)
+                    $null = $createdLockDirs.Add($parentDir)
+                }
+                while ($parentDir.Length -ge $targetNorm.Length -and (Test-PathStrictlyInside -CandidatePath $parentDir -ParentPath $RootFull)) {
+                    $null = $lockDirs.Add($parentDir)
+                    if ([string]::Equals($parentDir, $targetNorm, $pathComparison)) { break }
+                    $nextParent = [System.IO.Path]::GetDirectoryName($parentDir)
+                    if ([string]::IsNullOrWhiteSpace($nextParent)) { break }
+                    $parentDir = Get-NormalizedFullPath -Path $nextParent
+                }
+            } else {
+                $mode = if ($spec.CreateIfMissing) { [System.IO.FileMode]::OpenOrCreate } else { [System.IO.FileMode]::Open }
+                $stream = [System.IO.File]::Open(
+                    $lockFile,
+                    $mode,
+                    [System.IO.FileAccess]::ReadWrite,
+                    [System.IO.FileShare]::ReadWrite
+                )
+                try {
+                    $stream.Lock(0, [int64]::MaxValue)
+                } catch {
+                    $stream.Dispose()
+                    throw
+                }
+                $handles.Add($stream)
+                $null = $lockPaths.Add((Get-NormalizedFullPath -Path $lockFile))
+            }
+        }
+
+        # Never return a successful mutation lock context with zero held locks.
+        if (-not $IsWhatIf -and $handles.Count -eq 0) {
+            throw "No Cargo target/profile lock could be acquired for: $targetNorm"
         }
     } catch {
-        foreach ($s in $streams) {
-            try { $s.Dispose() } catch {}
+        foreach ($h in $handles) {
+            try { $h.Dispose() } catch {}
+        }
+        if ($null -ne $targetPin) {
+            try { $targetPin.Dispose() } catch {}
         }
         return $null
     }
 
     return [pscustomobject]@{
-        TargetDir = $targetNorm
-        Streams   = $streams
-        LockPaths = $lockPaths
+        TargetDir        = $targetNorm
+        Handles          = $handles
+        LockPaths        = $lockPaths
+        CreatedLockPaths = $createdLockPaths
+        CreatedLockDirs  = $createdLockDirs
+        LockDirs         = $lockDirs
+        TargetPin        = $targetPin
+        IsWhatIfReadOnly = ($IsWhatIf -and $handles.Count -eq 0)
     }
+}
+
+function Set-CargoLockDeleteOnClose {
+    param([pscustomobject]$LockContext)
+    if ($null -eq $LockContext -or -not $isWindowsHost) {
+        return $false
+    }
+    $marked = [System.Collections.Generic.List[object]]::new()
+    foreach ($h in $LockContext.Handles) {
+        $win32Err = 0
+        if (-not $h.TrySetDeleteOnClose($true, [ref]$win32Err)) {
+            foreach ($prev in $marked) {
+                $undoErr = 0
+                $null = $prev.TrySetDeleteOnClose($false, [ref]$undoErr)
+            }
+            return $false
+        }
+        $marked.Add($h)
+    }
+    return ($marked.Count -gt 0)
 }
 
 function Exit-CargoTargetLock {
@@ -603,10 +1684,13 @@ function Exit-CargoTargetLock {
     if ($null -eq $LockContext) {
         return
     }
-    foreach ($s in $LockContext.Streams) {
-        if ($null -ne $s) {
-            try { $s.Dispose() } catch {}
+    foreach ($h in $LockContext.Handles) {
+        if ($null -ne $h) {
+            try { $h.Dispose() } catch {}
         }
+    }
+    if ($null -ne $LockContext.TargetPin) {
+        try { $LockContext.TargetPin.Dispose() } catch {}
     }
 }
 
@@ -648,62 +1732,85 @@ function Remove-FileSafely {
     if (-not (Test-Path -LiteralPath $normFile -PathType Leaf)) {
         return [int64]0
     }
-    # Revalidate the ENTIRE ancestor chain from drive root down to the leaf right before deletion.
-    if (Test-PathChainHasReparsePoint -Path $normFile) {
-        Write-Warning "Skipping file with reparse point in path chain: $normFile"
-        $script:SkippedCount++
-        return [int64]0
-    }
     if (Test-IsProtectedFilePath -FilePath $normFile -RootFull $RootFull -ProtectAnyExeUnderRelease:$ProtectAnyExeUnderRelease) {
         $script:ProtectedCount++
         return [int64]0
     }
 
-    $size = [int64]0
-    try {
-        $fi = [System.IO.FileInfo]::new($normFile)
-        $size = $fi.Length
-    } catch {
-        $script:SkippedCount++
-        return [int64]0
-    }
-
-    if (-not $PSCmdlet.ShouldProcess($normFile, $ActionLabel)) {
-        if ($WhatIfPreference) {
-            return $size
+    if (-not $isWindowsHost) {
+        if (Test-PathChainHasReparsePoint -Path $normFile) {
+            Write-Warning "Skipping file with reparse point in path chain: $normFile"
+            $script:SkippedCount++
+            return [int64]0
         }
-        $script:SkippedCount++
-        return [int64]0
-    }
-
-    # Final chain check immediately prior to unlink.
-    if (Test-PathChainHasReparsePoint -Path $normFile) {
-        Write-Warning "Skipping file after path-chain changed before delete: $normFile"
-        $script:SkippedCount++
-        return [int64]0
-    }
-
-    try {
-        [System.IO.File]::Delete($normFile)
-        return $size
-    } catch [System.UnauthorizedAccessException] {
+        $size = [int64]0
+        try { $size = ([System.IO.FileInfo]::new($normFile)).Length } catch { $script:SkippedCount++; return [int64]0 }
+        if (-not $PSCmdlet.ShouldProcess($normFile, $ActionLabel)) {
+            if ($WhatIfPreference) { return $size }
+            $script:SkippedCount++
+            return [int64]0
+        }
         try {
-            $attr = [System.IO.File]::GetAttributes($normFile)
-            if (($attr -band [System.IO.FileAttributes]::ReadOnly) -ne 0 -and
-                ($attr -band [System.IO.FileAttributes]::ReparsePoint) -eq 0 -and
-                -not (Test-PathChainHasReparsePoint -Path $normFile)) {
-                [System.IO.File]::SetAttributes($normFile, ($attr -band (-bnot [System.IO.FileAttributes]::ReadOnly)))
-                [System.IO.File]::Delete($normFile)
-                return $size
+            [System.IO.File]::Delete($normFile)
+            return $size
+        } catch {
+            Write-Warning "Skipping file: $normFile ($($_.Exception.Message))"
+            $script:SkippedCount++
+            return [int64]0
+        }
+    }
+
+    $parentDir = [System.IO.Path]::GetDirectoryName($normFile)
+    if ([string]::IsNullOrWhiteSpace($parentDir)) {
+        $script:SkippedCount++
+        return [int64]0
+    }
+
+    $chain = $null
+    $openRes = $null
+    try {
+        try {
+            $chain = [Nioh3.Pruner.Win32Fs]::OpenPinnedChain($RootFull, $parentDir)
+        } catch {
+            Write-Warning "Skipping file with unstable/redirected ancestor chain: $normFile ($($_.Exception.Message))"
+            $script:SkippedCount++
+            return [int64]0
+        }
+        $canonicalAllowed = [Nioh3.Pruner.Win32Fs]::GetCanonicalDirectoryIfNormal($AllowedSubroot)
+        if ([string]::IsNullOrEmpty($canonicalAllowed)) {
+            Write-Warning "Skipping file because allowed subroot is invalid or redirected: $AllowedSubroot"
+            $script:SkippedCount++
+            return [int64]0
+        }
+
+        $openRes = [Nioh3.Pruner.Win32Fs]::OpenFileForDelete($chain, $normFile, $canonicalAllowed, [bool]$WhatIfPreference)
+        if ($openRes.Status -eq 'Missing') {
+            return [int64]0
+        }
+        if ($openRes.Status -ne 'Ok') {
+            Write-Warning "Skipping file ($($openRes.Status)): $normFile ($($openRes.Message))"
+            $script:SkippedCount++
+            return [int64]0
+        }
+
+        if (-not $PSCmdlet.ShouldProcess($normFile, $ActionLabel)) {
+            if ($WhatIfPreference) {
+                return [int64]$openRes.Size
             }
-        } catch {}
-        Write-Warning "Skipping locked/unwritable file: $normFile ($($_.Exception.Message))"
-        $script:SkippedCount++
-        return [int64]0
-    } catch {
-        Write-Warning "Skipping file: $normFile ($($_.Exception.Message))"
-        $script:SkippedCount++
-        return [int64]0
+            $script:SkippedCount++
+            return [int64]0
+        }
+
+        $win32Err = 0
+        if (-not $openRes.TryMarkForDelete([ref]$win32Err)) {
+            Write-Warning "Skipping locked/unwritable file: $normFile (win32=$win32Err)"
+            $script:SkippedCount++
+            return [int64]0
+        }
+        return [int64]$openRes.Size
+    } finally {
+        if ($null -ne $openRes) { try { $openRes.Dispose() } catch {} }
+        if ($null -ne $chain) { try { $chain.Dispose() } catch {} }
     }
 }
 
@@ -713,8 +1820,13 @@ function Remove-DirectorySafely {
         [string]$AllowedSubroot,
         [string]$ActionLabel,
         [string]$RootFull,
-        [System.Collections.Generic.HashSet[string]]$PreservePaths = $null
+        [System.Collections.Generic.HashSet[string]]$PreservePaths = $null,
+        [System.Collections.Generic.HashSet[string]]$ExpectedNonEmptyDirs = $null,
+        $AllRemoved = $null
     )
+    if ($null -ne $AllRemoved) {
+        $AllRemoved.Value = $false
+    }
     if (-not (Test-PathStrictlyInside -CandidatePath $DirPath -ParentPath $AllowedSubroot) -or
         -not (Test-PathStrictlyInside -CandidatePath $DirPath -ParentPath $RootFull)) {
         $script:ProtectedCount++
@@ -722,6 +1834,7 @@ function Remove-DirectorySafely {
     }
     $normDir = Get-NormalizedFullPath -Path $DirPath
     if (-not (Test-Path -LiteralPath $normDir -PathType Container)) {
+        if ($null -ne $AllRemoved) { $AllRemoved.Value = $true }
         return [int64]0
     }
     if (Test-PathChainHasReparsePoint -Path $normDir) {
@@ -738,8 +1851,20 @@ function Remove-DirectorySafely {
         return [int64]0
     }
 
+    $canonicalAllowed = $null
+    if ($isWindowsHost) {
+        $canonicalAllowed = [Nioh3.Pruner.Win32Fs]::GetCanonicalDirectoryIfNormal($AllowedSubroot)
+        if ([string]::IsNullOrEmpty($canonicalAllowed)) {
+            Write-Warning "Skipping directory because allowed subroot is invalid or redirected: $AllowedSubroot"
+            $script:SkippedCount++
+            return [int64]0
+        }
+    }
+
     # Walk bottom-up explicitly without following or deleting reparse points.
+    # Every file and empty-directory deletion is bound to a verified handle with pinned ancestors.
     $reclaimed = [int64]0
+    $hadIncomplete = $false
     $stack = [System.Collections.Generic.Stack[object]]::new()
     $stack.Push([pscustomobject]@{ Path = $normDir; Expanded = $false })
     $enumOpts = [System.IO.EnumerationOptions]::new()
@@ -749,12 +1874,20 @@ function Remove-DirectorySafely {
 
     while ($stack.Count -gt 0) {
         $item = $stack.Pop()
-        $curr = $item.Path
+        $curr = Get-NormalizedFullPath -Path $item.Path
+        if (-not (Test-PathStrictlyInside -CandidatePath $curr -ParentPath $AllowedSubroot) -or
+            -not (Test-PathStrictlyInside -CandidatePath $curr -ParentPath $RootFull)) {
+            $script:ProtectedCount++
+            $hadIncomplete = $true
+            continue
+        }
         if (Test-PathChainHasReparsePoint -Path $curr) {
             Write-Warning "Skipping directory with reparse point in path chain: $curr"
             $script:SkippedCount++
+            $hadIncomplete = $true
             continue
         }
+
         if (-not $item.Expanded) {
             $stack.Push([pscustomobject]@{ Path = $curr; Expanded = $true })
             try {
@@ -763,6 +1896,7 @@ function Remove-DirectorySafely {
                     if ($subStatus -ne 'Normal') {
                         Write-Warning "Skipping nested reparse point or unreadable directory: $sub"
                         $script:SkippedCount++
+                        $hadIncomplete = $true
                     } else {
                         $stack.Push([pscustomobject]@{ Path = $sub; Expanded = $false })
                     }
@@ -770,78 +1904,131 @@ function Remove-DirectorySafely {
             } catch {
                 Write-Warning "Cannot enumerate directory: $curr ($($_.Exception.Message))"
                 $script:SkippedCount++
+                $hadIncomplete = $true
             }
             continue
         }
 
+        $chain = $null
         try {
+            if ($isWindowsHost) {
+                try {
+                    $chain = [Nioh3.Pruner.Win32Fs]::OpenPinnedChain($RootFull, $curr)
+                } catch {
+                    Write-Warning "Skipping directory with unstable/redirected ancestor chain: $curr ($($_.Exception.Message))"
+                    $script:SkippedCount++
+                    $hadIncomplete = $true
+                    continue
+                }
+                if (-not [Nioh3.Pruner.Win32Fs]::IsCanonicalStrictlyInside($chain.CanonicalContainer, $canonicalAllowed)) {
+                    Write-Warning "Skipping directory whose canonical path escaped allowed subroot: $curr"
+                    $script:SkippedCount++
+                    $hadIncomplete = $true
+                    continue
+                }
+            }
+
             foreach ($file in [System.IO.Directory]::EnumerateFiles($curr, '*', $enumOpts)) {
                 $normFile = Get-NormalizedFullPath -Path $file
                 if ($null -ne $PreservePaths -and $PreservePaths.Contains($normFile)) {
                     continue
                 }
-                if (Test-PathChainHasReparsePoint -Path $normFile) {
-                    Write-Warning "Skipping nested reparse point or redirected file: $normFile"
-                    $script:SkippedCount++
-                    continue
-                }
                 if (Test-IsProtectedFilePath -FilePath $normFile -RootFull $RootFull -ProtectAnyExeUnderRelease) {
                     $script:ProtectedCount++
+                    $hadIncomplete = $true
                     continue
                 }
-                $size = [int64]0
-                try {
-                    $size = ([System.IO.FileInfo]::new($normFile)).Length
-                } catch {
-                    $script:SkippedCount++
-                    continue
-                }
-                try {
-                    [System.IO.File]::Delete($normFile)
-                    $reclaimed += $size
-                } catch [System.UnauthorizedAccessException] {
-                    $deleted = $false
+
+                if ($isWindowsHost) {
+                    $openRes = [Nioh3.Pruner.Win32Fs]::OpenFileForDelete($chain, $normFile, $canonicalAllowed, $false)
                     try {
-                        $attr = [System.IO.File]::GetAttributes($normFile)
-                        if (($attr -band [System.IO.FileAttributes]::ReadOnly) -ne 0 -and
-                            ($attr -band [System.IO.FileAttributes]::ReparsePoint) -eq 0 -and
-                            -not (Test-PathChainHasReparsePoint -Path $normFile)) {
-                            [System.IO.File]::SetAttributes($normFile, ($attr -band (-bnot [System.IO.FileAttributes]::ReadOnly)))
-                            [System.IO.File]::Delete($normFile)
-                            $reclaimed += $size
-                            $deleted = $true
+                        if ($openRes.Status -eq 'Missing') {
+                            continue
                         }
-                    } catch {}
-                    if (-not $deleted) {
-                        Write-Warning "Skipping locked/unwritable file: $normFile"
-                        $script:SkippedCount++
+                        if ($openRes.Status -ne 'Ok') {
+                            Write-Warning "Skipping file ($($openRes.Status)): $normFile ($($openRes.Message))"
+                            $script:SkippedCount++
+                            $hadIncomplete = $true
+                            continue
+                        }
+                        $win32Err = 0
+                        if ($openRes.TryMarkForDelete([ref]$win32Err)) {
+                            $reclaimed += [int64]$openRes.Size
+                        } else {
+                            Write-Warning "Skipping locked/unwritable file: $normFile (win32=$win32Err)"
+                            $script:SkippedCount++
+                            $hadIncomplete = $true
+                        }
+                    } finally {
+                        $openRes.Dispose()
                     }
-                } catch {
-                    Write-Warning "Skipping file: $normFile ($($_.Exception.Message))"
-                    $script:SkippedCount++
+                } else {
+                    if (Test-PathChainHasReparsePoint -Path $normFile) {
+                        Write-Warning "Skipping nested reparse point or redirected file: $normFile"
+                        $script:SkippedCount++
+                        $hadIncomplete = $true
+                        continue
+                    }
+                    $size = [int64]0
+                    try { $size = ([System.IO.FileInfo]::new($normFile)).Length } catch { $script:SkippedCount++; $hadIncomplete = $true; continue }
+                    try {
+                        [System.IO.File]::Delete($normFile)
+                        $reclaimed += $size
+                    } catch {
+                        Write-Warning "Skipping file: $normFile ($($_.Exception.Message))"
+                        $script:SkippedCount++
+                        $hadIncomplete = $true
+                    }
                 }
             }
         } catch {
             Write-Warning "Cannot enumerate files in: $curr ($($_.Exception.Message))"
             $script:SkippedCount++
+            $hadIncomplete = $true
             continue
+        } finally {
+            if ($null -ne $chain) {
+                try { $chain.Dispose() } catch {}
+            }
         }
 
-        try {
-            if (Test-PathChainHasReparsePoint -Path $curr) {
+        if ($isWindowsHost) {
+            $delRes = [Nioh3.Pruner.Win32Fs]::DeleteEmptyDirectory($RootFull, $curr, $canonicalAllowed, $false)
+            if ($delRes.Status -eq 'Deleted' -or $delRes.Status -eq 'Missing') {
+                # Cleanly removed (or already gone).
+            } elseif ($delRes.Status -eq 'NotEmpty' -and $null -ne $ExpectedNonEmptyDirs -and $ExpectedNonEmptyDirs.Contains($curr)) {
+                # Expected to remain until held lock files are closed.
+            } else {
+                if ($delRes.Status -ne 'NotEmpty') {
+                    Write-Warning "Skipping directory ($($delRes.Status)): $curr ($($delRes.Message))"
+                    $script:SkippedCount++
+                }
+                $hadIncomplete = $true
+            }
+        } else {
+            try {
+                if (Test-PathChainHasReparsePoint -Path $curr) {
+                    $script:SkippedCount++
+                    $hadIncomplete = $true
+                    continue
+                }
+                $remaining = [System.Linq.Enumerable]::Any([System.IO.Directory]::EnumerateFileSystemEntries($curr))
+                if (-not $remaining) {
+                    [System.IO.Directory]::Delete($curr, $false)
+                } elseif ($null -eq $ExpectedNonEmptyDirs -or -not $ExpectedNonEmptyDirs.Contains($curr)) {
+                    $hadIncomplete = $true
+                }
+            } catch {
+                Write-Warning "Skipping non-empty or locked directory: $curr ($($_.Exception.Message))"
                 $script:SkippedCount++
-                continue
+                $hadIncomplete = $true
             }
-            $remaining = [System.Linq.Enumerable]::Any([System.IO.Directory]::EnumerateFileSystemEntries($curr))
-            if (-not $remaining) {
-                [System.IO.Directory]::Delete($curr, $false)
-            }
-        } catch {
-            Write-Warning "Skipping non-empty or locked directory: $curr ($($_.Exception.Message))"
-            $script:SkippedCount++
         }
     }
 
+    if ($null -ne $AllRemoved) {
+        $AllRemoved.Value = (-not $hadIncomplete)
+    }
     return $reclaimed
 }
 
@@ -877,20 +2064,22 @@ function Get-DepsHashSets {
 
             $crate = $Matches['crate']
             $hash = $Matches['hash']
+            $ext = $Matches['ext'].ToLowerInvariant()
             $key = "$crate|$hash"
 
             if (-not $setsByKey.ContainsKey($key)) {
                 $setsByKey[$key] = [pscustomobject]@{
-                    Key             = $key
-                    Crate           = $crate
-                    Hash            = $hash
-                    Primaries       = [System.Collections.Generic.List[object]]::new()
-                    Sidecars        = [System.Collections.Generic.List[object]]::new()
-                    MaxLastWrite    = [DateTime]::MinValue
-                    AnyRecent       = $false
-                    AllOlderThanAge = $true
-                    HasProtected    = $false
-                    Unsafe          = $false
+                    Key               = $key
+                    Crate             = $crate
+                    Hash              = $hash
+                    Primaries         = [System.Collections.Generic.List[object]]::new()
+                    Sidecars          = [System.Collections.Generic.List[object]]::new()
+                    PrimaryExtensions = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+                    MaxLastWrite      = [DateTime]::MinValue
+                    AnyRecent         = $false
+                    AllOlderThanAge   = $true
+                    HasProtected      = $false
+                    Unsafe            = $false
                 }
             }
             $setObj = $setsByKey[$key]
@@ -926,10 +2115,12 @@ function Get-DepsHashSets {
             $entry = [pscustomobject]@{
                 Path      = $file
                 Name      = $name
+                Ext       = $ext
                 LastWrite = $lw
             }
             if ($isPrimary) {
                 $setObj.Primaries.Add($entry)
+                $null = $setObj.PrimaryExtensions.Add($ext)
             } elseif ($isSidecar) {
                 $setObj.Sidecars.Add($entry)
             }
@@ -957,64 +2148,146 @@ function Remove-DepsHashSetAtomically {
         $script:ProtectedCount++
         return [pscustomobject]@{ Bytes = [int64]0; Evicted = $false }
     }
-    if (Test-PathChainHasReparsePoint -Path $DepsDir) {
-        $script:SkippedCount++
+    if (-not (Test-PathStrictlyInside -CandidatePath $DepsDir -ParentPath $RootFull)) {
+        $script:ProtectedCount++
         return [pscustomobject]@{ Bytes = [int64]0; Evicted = $false }
     }
 
-    # Revalidate every file in the hash-set under lock before deleting anything.
-    $allFiles = @($HashSet.Primaries) + @($HashSet.Sidecars)
-    foreach ($entry in $allFiles) {
-        if (-not (Test-Path -LiteralPath $entry.Path -PathType Leaf)) {
-            continue
-        }
-        if (Test-PathChainHasReparsePoint -Path $entry.Path) {
+    if (-not $isWindowsHost) {
+        if (Test-PathChainHasReparsePoint -Path $DepsDir) {
             $script:SkippedCount++
             return [pscustomobject]@{ Bytes = [int64]0; Evicted = $false }
         }
-        if (Test-IsProtectedFilePath -FilePath $entry.Path -RootFull $RootFull) {
-            $script:ProtectedCount++
-            return [pscustomobject]@{ Bytes = [int64]0; Evicted = $false }
+        $allFiles = @($HashSet.Primaries) + @($HashSet.Sidecars)
+        foreach ($entry in $allFiles) {
+            if (-not (Test-Path -LiteralPath $entry.Path -PathType Leaf)) { continue }
+            if (Test-PathChainHasReparsePoint -Path $entry.Path) { $script:SkippedCount++; return [pscustomobject]@{ Bytes = [int64]0; Evicted = $false } }
+            if (Test-IsProtectedFilePath -FilePath $entry.Path -RootFull $RootFull) { $script:ProtectedCount++; return [pscustomobject]@{ Bytes = [int64]0; Evicted = $false } }
+            try {
+                $fi = [System.IO.FileInfo]::new($entry.Path)
+                if ($fi.LastWriteTimeUtc -ge $CutoffUtc -or ($null -ne $AgeCutoffUtc -and $fi.LastWriteTimeUtc -ge $AgeCutoffUtc)) {
+                    $script:ProtectedCount++
+                    return [pscustomobject]@{ Bytes = [int64]0; Evicted = $false }
+                }
+            } catch {
+                $script:SkippedCount++
+                return [pscustomobject]@{ Bytes = [int64]0; Evicted = $false }
+            }
         }
+        $reclaimed = [int64]0
+        foreach ($entry in $allFiles) {
+            $lbl = if ($HashSet.Primaries -contains $entry) { $PrimaryLabel } else { $SidecarLabel }
+            $reclaimed += Remove-FileSafely -FilePath $entry.Path -AllowedSubroot $DepsDir -ActionLabel $lbl -RootFull $RootFull -PreservePaths $PreservePaths
+        }
+        return [pscustomobject]@{ Bytes = $reclaimed; Evicted = $true }
+    }
+
+    # Pin ancestor chain from drive root down to $DepsDir before preflighting ANY hash-set member.
+    $chain = $null
+    $primaryHandles = [System.Collections.Generic.List[object]]::new()
+    $sidecarHandles = [System.Collections.Generic.List[object]]::new()
+    try {
         try {
-            $fi = [System.IO.FileInfo]::new($entry.Path)
-            if ($fi.LastWriteTimeUtc -ge $CutoffUtc) {
-                $script:ProtectedCount++
-                return [pscustomobject]@{ Bytes = [int64]0; Evicted = $false }
-            }
-            if ($null -ne $AgeCutoffUtc -and $fi.LastWriteTimeUtc -ge $AgeCutoffUtc) {
-                $script:ProtectedCount++
-                return [pscustomobject]@{ Bytes = [int64]0; Evicted = $false }
-            }
+            $chain = [Nioh3.Pruner.Win32Fs]::OpenPinnedChain($RootFull, $DepsDir)
         } catch {
+            Write-Warning "Skipping deps hash-set $($HashSet.Crate)-$($HashSet.Hash) due to unstable/redirected deps chain: $($_.Exception.Message)"
             $script:SkippedCount++
             return [pscustomobject]@{ Bytes = [int64]0; Evicted = $false }
         }
-    }
 
-    # Delete primaries first. Only delete matching sidecars if ALL primaries are gone.
-    $reclaimed = [int64]0
-    $allPrimariesRemoved = $true
-    foreach ($p in $HashSet.Primaries) {
-        $b = Remove-FileSafely -FilePath $p.Path -AllowedSubroot $DepsDir -ActionLabel $PrimaryLabel -RootFull $RootFull -PreservePaths $PreservePaths
-        $reclaimed += $b
-        if (-not $WhatIfPreference -and (Test-Path -LiteralPath $p.Path -PathType Leaf)) {
-            $allPrimariesRemoved = $false
+        $totalSize = [int64]0
+        $allSpecs = [System.Collections.Generic.List[object]]::new()
+        foreach ($p in $HashSet.Primaries) {
+            $allSpecs.Add([pscustomobject]@{ Entry = $p; IsPrimary = $true; Label = $PrimaryLabel })
+        }
+        foreach ($s in $HashSet.Sidecars) {
+            $allSpecs.Add([pscustomobject]@{ Entry = $s; IsPrimary = $false; Label = $SidecarLabel })
+        }
+
+        # Phase 1: Preflight-open EVERY member (primaries AND sidecars) with DELETE access (exclusive share)
+        # and FILE_FLAG_OPEN_REPARSE_POINT. If ANY member fails, close all handles and delete ZERO files.
+        foreach ($spec in $allSpecs) {
+            $entry = $spec.Entry
+            $normPath = Get-NormalizedFullPath -Path $entry.Path
+            if (-not (Test-PathStrictlyInside -CandidatePath $normPath -ParentPath $DepsDir)) {
+                $script:ProtectedCount++
+                return [pscustomobject]@{ Bytes = [int64]0; Evicted = $false }
+            }
+            if ($null -ne $PreservePaths -and $PreservePaths.Contains($normPath)) {
+                $script:ProtectedCount++
+                return [pscustomobject]@{ Bytes = [int64]0; Evicted = $false }
+            }
+            if (Test-IsProtectedFilePath -FilePath $normPath -RootFull $RootFull) {
+                $script:ProtectedCount++
+                return [pscustomobject]@{ Bytes = [int64]0; Evicted = $false }
+            }
+
+            $openRes = [Nioh3.Pruner.Win32Fs]::OpenFileForDelete($chain, $normPath, $chain.CanonicalContainer, [bool]$WhatIfPreference)
+            if ($openRes.Status -eq 'Missing') {
+                $openRes.Dispose()
+                continue
+            }
+            if ($openRes.Status -ne 'Ok') {
+                Write-Warning "Atomic preflight failed for $($HashSet.Crate)-$($HashSet.Hash) member $($entry.Name) ($($openRes.Status)); preserving entire hash-set."
+                $openRes.Dispose()
+                $script:SkippedCount++
+                return [pscustomobject]@{ Bytes = [int64]0; Evicted = $false }
+            }
+            if ($openRes.LastWriteTimeUtc -ge $CutoffUtc -or
+                ($null -ne $AgeCutoffUtc -and $openRes.LastWriteTimeUtc -ge $AgeCutoffUtc)) {
+                $openRes.Dispose()
+                $script:ProtectedCount++
+                return [pscustomobject]@{ Bytes = [int64]0; Evicted = $false }
+            }
+
+            $totalSize += [int64]$openRes.Size
+            if ($spec.IsPrimary) {
+                $primaryHandles.Add($openRes)
+            } else {
+                $sidecarHandles.Add($openRes)
+            }
+        }
+
+        if ($primaryHandles.Count -eq 0 -and $sidecarHandles.Count -eq 0) {
+            return [pscustomobject]@{ Bytes = [int64]0; Evicted = $false }
+        }
+
+        if (-not $PSCmdlet.ShouldProcess((Join-Path $DepsDir "$($HashSet.Crate)-$($HashSet.Hash).*"), $PrimaryLabel)) {
+            if ($WhatIfPreference) {
+                return [pscustomobject]@{ Bytes = $totalSize; Evicted = $true }
+            }
+            $script:SkippedCount++
+            return [pscustomobject]@{ Bytes = [int64]0; Evicted = $false }
+        }
+
+        # Phase 2: Mark all primaries then all sidecars for delete-on-close while every handle remains open.
+        # If ANY mark fails, roll back ALL previously marked handles before closing so ZERO files are deleted.
+        $marked = [System.Collections.Generic.List[object]]::new()
+        foreach ($h in (@($primaryHandles) + @($sidecarHandles))) {
+            $win32Err = 0
+            if (-not $h.TryMarkForDelete([ref]$win32Err)) {
+                foreach ($prev in $marked) {
+                    $prev.TryCancelDelete()
+                }
+                Write-Warning "Atomic delete-mark failed for $($HashSet.Crate)-$($HashSet.Hash) (win32=$win32Err); rolled back entire hash-set."
+                $script:SkippedCount++
+                return [pscustomobject]@{ Bytes = [int64]0; Evicted = $false }
+            }
+            $marked.Add($h)
+        }
+
+        return [pscustomobject]@{ Bytes = $totalSize; Evicted = $true }
+    } finally {
+        foreach ($h in $sidecarHandles) {
+            if ($null -ne $h) { try { $h.Dispose() } catch {} }
+        }
+        foreach ($h in $primaryHandles) {
+            if ($null -ne $h) { try { $h.Dispose() } catch {} }
+        }
+        if ($null -ne $chain) {
+            try { $chain.Dispose() } catch {}
         }
     }
-
-    if (-not $allPrimariesRemoved) {
-        Write-Warning "Primary removal incomplete for $($HashSet.Crate)-$($HashSet.Hash); preserving matching sidecars."
-        $script:SkippedCount++
-        return [pscustomobject]@{ Bytes = $reclaimed; Evicted = $false }
-    }
-
-    foreach ($s in $HashSet.Sidecars) {
-        $b = Remove-FileSafely -FilePath $s.Path -AllowedSubroot $DepsDir -ActionLabel $SidecarLabel -RootFull $RootFull -PreservePaths $PreservePaths
-        $reclaimed += $b
-    }
-
-    return [pscustomobject]@{ Bytes = $reclaimed; Evicted = $true }
 }
 
 function Get-CurrentBudgetState {
@@ -1297,6 +2570,7 @@ if ($stoppedEarly -or (Test-WithinBudget -State $state -MaxCacheBytes $maxCacheB
                     $di = [System.IO.DirectoryInfo]::new($dir)
                     $targetCandidates.Add([pscustomobject]@{
                         Path      = $dir
+                        ScanRoot  = $scanRoot
                         LastWrite = $di.LastWriteTimeUtc
                     })
                 } catch {
@@ -1316,7 +2590,7 @@ if ($stoppedEarly -or (Test-WithinBudget -State $state -MaxCacheBytes $maxCacheB
             break
         }
 
-        $lockCtx = Enter-CargoTargetLock -TargetDir $cand.Path -RootFull $buildRootFull -IsWhatIf ([bool]$WhatIfPreference)
+        $lockCtx = Enter-CargoTargetLock -TargetDir $cand.Path -RootFull $buildRootFull -CreateMissingLocks -AllowDeleteOnLock -IsWhatIf ([bool]$WhatIfPreference)
         if ($null -eq $lockCtx) {
             Write-Warning "Skipping locked or redirected disposable Cargo target: $($cand.Path)"
             $script:SkippedCount++
@@ -1325,7 +2599,8 @@ if ($stoppedEarly -or (Test-WithinBudget -State $state -MaxCacheBytes $maxCacheB
 
         $bytes = [int64]0
         $eligibleForCleanup = $false
-        $lockPathsToClean = @()
+        $locksMarkedForDelete = $false
+        $knownDirsToTry = @()
         try {
             $procStatus = Get-ActiveProcessStatus
             $block = Test-ProcessBlocksTarget -ProcessStatus $procStatus -TargetDir $cand.Path
@@ -1334,54 +2609,56 @@ if ($stoppedEarly -or (Test-WithinBudget -State $state -MaxCacheBytes $maxCacheB
                 $script:SkippedCount++
                 continue
             }
-            # Fail-closed descendant protection scan UNDER the target lock.
-            if (Test-TreeProtected -DirPath $cand.Path -CutoffUtc $tempCutoffUtc -RootFull $buildRootFull) {
+            # Re-verify disposable target eligibility (strict name/marker) AND fail-closed descendant
+            # protection scan UNDER the acquired target/profile exclusion locks.
+            if (-not (Test-IsDisposableTargetCandidate -DirPath $cand.Path)) {
+                Write-Warning "Skipping disposable Cargo target after in-lock eligibility recheck failed: $($cand.Path)"
+                $script:ProtectedCount++
+                continue
+            }
+            if (Test-TreeProtected -DirPath $cand.Path -CutoffUtc $tempCutoffUtc -RootFull $buildRootFull -IgnoreFileMtimePaths $lockCtx.CreatedLockPaths -IgnoreDirMtimePaths $lockCtx.CreatedLockDirs) {
                 $script:ProtectedCount++
                 continue
             }
             $eligibleForCleanup = $true
-            $lockPathsToClean = @($lockCtx.LockPaths)
-            $bytes = Remove-DirectorySafely -DirPath $cand.Path -AllowedSubroot $buildCacheRoot -ActionLabel 'Remove disposable isolated Cargo target' -RootFull $buildRootFull -PreservePaths $lockCtx.LockPaths
+            $knownDirsToTry = @($lockCtx.LockDirs | Sort-Object { $_.Length } -Descending)
+            [bool]$allRemoved = $false
+            $bytes = Remove-DirectorySafely -DirPath $cand.Path -AllowedSubroot $cand.ScanRoot -ActionLabel 'Remove disposable isolated Cargo target' -RootFull $buildRootFull -PreservePaths $lockCtx.LockPaths -ExpectedNonEmptyDirs $lockCtx.LockDirs -AllRemoved ([ref]$allRemoved)
+            if ($allRemoved -and -not $WhatIfPreference -and $lockCtx.Handles.Count -gt 0) {
+                $locksMarkedForDelete = Set-CargoLockDeleteOnClose -LockContext $lockCtx
+            }
         } finally {
             Exit-CargoTargetLock -LockContext $lockCtx
         }
 
-        # After releasing held lock handles on a clean disposable target, remove empty lock files and empty dirs.
-        if ($eligibleForCleanup -and -not $WhatIfPreference -and $lockPathsToClean.Count -gt 0 -and (Test-Path -LiteralPath $cand.Path -PathType Container)) {
-            $postProcStatus = Get-ActiveProcessStatus
-            $postBlock = Test-ProcessBlocksTarget -ProcessStatus $postProcStatus -TargetDir $cand.Path
-            if (-not $postBlock.Blocked -and -not (Test-PathChainHasReparsePoint -Path $cand.Path)) {
-                $lockSet = [System.Collections.Generic.HashSet[string]]::new($pathComparer)
-                foreach ($lp in $lockPathsToClean) { $null = $lockSet.Add($lp) }
-                $onlyLocksRemain = $true
-                try {
-                    foreach ($f in [System.IO.Directory]::EnumerateFiles($cand.Path, '*', [System.IO.SearchOption]::AllDirectories)) {
-                        if (-not $lockSet.Contains((Get-NormalizedFullPath -Path $f))) {
-                            $onlyLocksRemain = $false
+        # After closing delete-on-close lock handles, only attempt handle-bound empty-dir removal
+        # on the exact known target/profile dirs (zero unlocked recursive traversal).
+        if ($eligibleForCleanup -and $locksMarkedForDelete -and -not $WhatIfPreference -and $knownDirsToTry.Count -gt 0) {
+            if ($isWindowsHost) {
+                $canonicalScanRoot = [Nioh3.Pruner.Win32Fs]::GetCanonicalDirectoryIfNormal($cand.ScanRoot)
+                if (-not [string]::IsNullOrEmpty($canonicalScanRoot)) {
+                    foreach ($emptyDir in $knownDirsToTry) {
+                        $delRes = [Nioh3.Pruner.Win32Fs]::DeleteEmptyDirectory($buildRootFull, $emptyDir, $canonicalScanRoot, $false)
+                        if ($delRes.Status -ne 'Deleted' -and $delRes.Status -ne 'Missing') {
+                            if ($delRes.Status -ne 'NotEmpty') {
+                                Write-Warning "Skipping disposable target empty-dir teardown ($($delRes.Status)): $emptyDir ($($delRes.Message))"
+                                $script:SkippedCount++
+                            }
                             break
                         }
                     }
-                } catch {
-                    $onlyLocksRemain = $false
                 }
-                if ($onlyLocksRemain) {
-                    foreach ($lp in $lockPathsToClean) {
-                        if (Test-Path -LiteralPath $lp -PathType Leaf) {
-                            $bytes += Remove-FileSafely -FilePath $lp -AllowedSubroot $buildCacheRoot -ActionLabel 'Remove disposable target lock file' -RootFull $buildRootFull
-                        }
-                    }
-                    foreach ($emptyDir in @(
-                        (Join-Path $cand.Path 'debug'),
-                        (Join-Path $cand.Path 'release'),
-                        $cand.Path
-                    )) {
-                        if ((Test-Path -LiteralPath $emptyDir -PathType Container) -and -not (Test-PathChainHasReparsePoint -Path $emptyDir)) {
-                            try {
-                                $hasEntries = [System.Linq.Enumerable]::Any([System.IO.Directory]::EnumerateFileSystemEntries($emptyDir))
-                                if (-not $hasEntries) {
-                                    [System.IO.Directory]::Delete($emptyDir, $false)
-                                }
-                            } catch {}
+            } else {
+                foreach ($emptyDir in $knownDirsToTry) {
+                    if ((Test-Path -LiteralPath $emptyDir -PathType Container) -and -not (Test-PathChainHasReparsePoint -Path $emptyDir)) {
+                        try {
+                            if (-not [System.Linq.Enumerable]::Any([System.IO.Directory]::EnumerateFileSystemEntries($emptyDir))) {
+                                [System.IO.Directory]::Delete($emptyDir, $false)
+                            } else {
+                                break
+                            }
+                        } catch {
+                            break
                         }
                     }
                 }
@@ -1397,7 +2674,7 @@ if ($stoppedEarly -or (Test-WithinBudget -State $state -MaxCacheBytes $maxCacheB
     Add-StageResult -StageName 'stage3_isolated_targets' -BytesReclaimed $stageBytes -ItemsRemoved $stageItems
 }
 
-# Collect active primary Cargo target dirs for Stages 4-6.
+# Collect active primary Cargo target dirs with positive Cargo ownership for Stages 4-6.
 $cargoTargets = [System.Collections.Generic.List[string]]::new()
 if ((Test-Path -LiteralPath $buildCacheRoot -PathType Container) -and -not (Test-PathChainHasReparsePoint -Path $buildCacheRoot)) {
     try {
@@ -1406,6 +2683,7 @@ if ((Test-Path -LiteralPath $buildCacheRoot -PathType Container) -and -not (Test
             if ($name -eq 'rust-temp') { continue }
             if ((Get-ReparsePointStatus -Path $dir) -ne 'Normal') { continue }
             if (Test-IsDisposableTargetCandidate -DirPath $dir) { continue }
+            if (-not (Test-HasPositiveCargoOwnership -DirPath $dir)) { continue }
             if ((Test-Path -LiteralPath (Join-Path $dir 'debug') -PathType Container) -or
                 (Test-Path -LiteralPath (Join-Path $dir 'release') -PathType Container)) {
                 $cargoTargets.Add($dir)
@@ -1428,13 +2706,17 @@ if ($stoppedEarly -or (Test-WithinBudget -State $state -MaxCacheBytes $maxCacheB
 
     foreach ($target in $cargoTargets) {
         if ($stoppedEarly) { break }
-        $lockCtx = Enter-CargoTargetLock -TargetDir $target -RootFull $buildRootFull -CreatePrimaryLock -IsWhatIf ([bool]$WhatIfPreference)
+        $lockCtx = Enter-CargoTargetLock -TargetDir $target -RootFull $buildRootFull -CreateMissingLocks -IsWhatIf ([bool]$WhatIfPreference)
         if ($null -eq $lockCtx) {
             Write-Warning "Skipping locked or redirected Cargo target for incremental pruning: $target"
             $script:SkippedCount++
             continue
         }
         try {
+            if (-not (Test-HasPositiveCargoOwnership -DirPath $target)) {
+                $script:ProtectedCount++
+                continue
+            }
             $procStatus = Get-ActiveProcessStatus
             $block = Test-ProcessBlocksTarget -ProcessStatus $procStatus -TargetDir $target
             if ($block.Blocked) {
@@ -1517,13 +2799,17 @@ if ($stoppedEarly -or (Test-WithinBudget -State $state -MaxCacheBytes $maxCacheB
 
     foreach ($target in $cargoTargets) {
         if ($stoppedEarly) { break }
-        $lockCtx = Enter-CargoTargetLock -TargetDir $target -RootFull $buildRootFull -CreatePrimaryLock -IsWhatIf ([bool]$WhatIfPreference)
+        $lockCtx = Enter-CargoTargetLock -TargetDir $target -RootFull $buildRootFull -CreateMissingLocks -IsWhatIf ([bool]$WhatIfPreference)
         if ($null -eq $lockCtx) {
             Write-Warning "Skipping locked or redirected Cargo target for deps deduplication: $target"
             $script:SkippedCount++
             continue
         }
         try {
+            if (-not (Test-HasPositiveCargoOwnership -DirPath $target)) {
+                $script:ProtectedCount++
+                continue
+            }
             $procStatus = Get-ActiveProcessStatus
             $block = Test-ProcessBlocksTarget -ProcessStatus $procStatus -TargetDir $target
             if ($block.Blocked) {
@@ -1561,11 +2847,28 @@ if ($stoppedEarly -or (Test-WithinBudget -State $state -MaxCacheBytes $maxCacheB
                     if ($orderedSets.Count -le 1) {
                         continue
                     }
-                    # Always keep the newest complete hash-set for this crate (by max mtime across the set).
+                    # A newer hash-set may supersede an older set ONLY if the newer set covers a
+                    # superset of the older set's primary artifact extensions (e.g., a metadata-only
+                    # {.rmeta} set must NEVER evict an older {.rlib, .rmeta} set).
+                    $keptSets = [System.Collections.Generic.List[object]]::new()
+                    $keptSets.Add($orderedSets[0])
                     for ($i = 1; $i -lt $orderedSets.Count; $i++) {
                         $candidateSet = $orderedSets[$i]
+                        $isSuperseded = $false
+                        foreach ($kept in $keptSets) {
+                            if ($kept.Unsafe) { continue }
+                            if ($candidateSet.PrimaryExtensions.IsSubsetOf($kept.PrimaryExtensions)) {
+                                $isSuperseded = $true
+                                break
+                            }
+                        }
+                        if (-not $isSuperseded) {
+                            $keptSets.Add($candidateSet)
+                            continue
+                        }
                         if ($candidateSet.AnyRecent -or $candidateSet.Unsafe -or $candidateSet.HasProtected) {
                             $script:ProtectedCount++
+                            $keptSets.Add($candidateSet)
                             continue
                         }
                         $evictQueue.Add([pscustomobject]@{
@@ -1609,13 +2912,17 @@ if ($stoppedEarly -or (Test-WithinBudget -State $state -MaxCacheBytes $maxCacheB
 
     foreach ($target in $cargoTargets) {
         if ($stoppedEarly) { break }
-        $lockCtx = Enter-CargoTargetLock -TargetDir $target -RootFull $buildRootFull -CreatePrimaryLock -IsWhatIf ([bool]$WhatIfPreference)
+        $lockCtx = Enter-CargoTargetLock -TargetDir $target -RootFull $buildRootFull -CreateMissingLocks -IsWhatIf ([bool]$WhatIfPreference)
         if ($null -eq $lockCtx) {
             Write-Warning "Skipping locked or redirected Cargo target for stage 6 eviction: $target"
             $script:SkippedCount++
             continue
         }
         try {
+            if (-not (Test-HasPositiveCargoOwnership -DirPath $target)) {
+                $script:ProtectedCount++
+                continue
+            }
             $procStatus = Get-ActiveProcessStatus
             $block = Test-ProcessBlocksTarget -ProcessStatus $procStatus -TargetDir $target
             if ($block.Blocked) {
@@ -1624,12 +2931,17 @@ if ($stoppedEarly -or (Test-WithinBudget -State $state -MaxCacheBytes $maxCacheB
                 continue
             }
 
-            # 6a. debug\examples\*
+            # 6a. debug\examples\* — ONLY generated build artifacts matching .(exe|pdb|d|exp|lib|ilk).
             $examplesDir = Join-Path (Join-Path $target 'debug') 'examples'
             if ((Test-Path -LiteralPath $examplesDir -PathType Container) -and -not (Test-PathChainHasReparsePoint -Path $examplesDir)) {
                 $oldExamples = [System.Collections.Generic.List[object]]::new()
                 try {
                     foreach ($file in [System.IO.Directory]::EnumerateFiles($examplesDir)) {
+                        $name = [System.IO.Path]::GetFileName($file)
+                        if ($name -notmatch $exampleArtifactPattern) {
+                            $script:ProtectedCount++
+                            continue
+                        }
                         if ((Get-ReparsePointStatus -Path $file) -ne 'Normal') { continue }
                         if (Test-IsProtectedFilePath -FilePath $file -RootFull $buildRootFull) {
                             $script:ProtectedCount++

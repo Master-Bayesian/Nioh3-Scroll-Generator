@@ -848,3 +848,222 @@ def test_cargo_target_maybe_prune_guards(prune_sandbox: Path, monkeypatch: pytes
         warnings.simplefilter("always")
         cargo_target._maybe_prune_build_root(root)
         assert any("Auto-prune failed" in str(w.message) for w in caught)
+
+
+def test_round2_finding1_positive_ownership_and_generated_examples(prune_sandbox: Path) -> None:
+    root = prune_sandbox / "root-r2-f1"
+    bc = root / "build-cache"
+
+    # Unowned build-cache/archive/debug MUST NOT be touched even in -Aggressive mode.
+    archive_notes = _write_sized(bc / "archive" / "debug" / "examples" / "notes.txt", 2048, age_hours=300)
+    archive_exe = _write_sized(bc / "archive" / "debug" / "examples" / "old.exe", 4096, age_hours=300)
+    archive_inc = _write_sized(bc / "archive" / "debug" / "incremental" / "old-1" / "s-1" / "q.bin", 4096, age_hours=300)
+    _set_dir_age(bc / "archive" / "debug" / "incremental" / "old-1" / "s-1", age_hours=300)
+    _set_dir_age(bc / "archive" / "debug" / "incremental" / "old-1", age_hours=300)
+    _set_dir_age(bc / "archive" / "debug", age_hours=300)
+    _set_dir_age(bc / "archive", age_hours=300)
+
+    # Fake CACHEDIR.TAG without Cargo header MUST NOT grant ownership.
+    fake_tag_dir = bc / "fake-tag-dir"
+    _write_sized(fake_tag_dir / "CACHEDIR.TAG", 32, age_hours=300)
+    fake_tag_notes = _write_sized(fake_tag_dir / "debug" / "examples" / "notes.txt", 1024, age_hours=300)
+    fake_tag_exe = _write_sized(fake_tag_dir / "debug" / "examples" / "tool.exe", 1024, age_hours=300)
+    _set_dir_age(fake_tag_dir / "debug", age_hours=300)
+
+    # Real Cargo CACHEDIR.TAG grants ownership (so stale generated example exe is evicted, notes.txt stays).
+    owned_tag_dir = bc / "custom-cargo-cache"
+    tag_file = owned_tag_dir / "CACHEDIR.TAG"
+    tag_file.parent.mkdir(parents=True, exist_ok=True)
+    tag_file.write_text(
+        "Signature: 8a477f597d28d172789f06886806bc55\n"
+        "# This file is a cache directory tag created by cargo.\n",
+        encoding="utf-8",
+    )
+    owned_notes = _write_sized(owned_tag_dir / "debug" / "examples" / "notes.txt", 1024, age_hours=300)
+    owned_exe = _write_sized(owned_tag_dir / "debug" / "examples" / "demo.exe", 4096, age_hours=300)
+    _set_dir_age(owned_tag_dir / "debug" / "examples", age_hours=300)
+
+    # Owned tauri-target/debug/examples/: non-build notes.txt stays, generated artifacts evicted.
+    examples_dir = bc / "tauri-target" / "debug" / "examples"
+    tauri_notes = _write_sized(examples_dir / "notes.txt", 2048, age_hours=300)
+    generated = [
+        _write_sized(examples_dir / f"demo.{ext}", 1024, age_hours=300)
+        for ext in ("exe", "pdb", "d", "exp", "lib", "ilk")
+    ]
+    _set_dir_age(examples_dir, age_hours=300)
+
+    # Keep -Aggressive safe on tauri-target/debug by placing a recent file outside examples/.
+    _write_sized(bc / "tauri-target" / "debug" / "keep-recent.txt", 64, age_hours=1)
+
+    _run_pruner(root, "-MaxCacheGiB", "0", "-MinFreeGiB", "999999", "-MaxAgeDays", "7", "-Aggressive")
+
+    assert archive_notes.exists()
+    assert archive_exe.exists()
+    assert archive_inc.exists()
+    assert fake_tag_notes.exists()
+    assert fake_tag_exe.exists()
+
+    assert owned_notes.exists()
+    assert not owned_exe.exists()
+
+    assert tauri_notes.exists()
+    for art in generated:
+        assert not art.exists(), f"Expected generated example artifact to be evicted: {art}"
+
+
+def test_round2_finding3_profile_locks_created_and_contention_skips(prune_sandbox: Path) -> None:
+    pwsh = shutil.which("pwsh")
+    if not pwsh:
+        pytest.skip("pwsh not available")
+
+    root = prune_sandbox / "root-r2-f3"
+    target = root / "build-cache" / "tauri-target"
+    debug_deps = target / "debug" / "deps"
+    stale_inc = target / "debug" / "incremental" / "stale-1"
+    _write_sized(stale_inc / "s-1" / "q.bin", 4096, age_hours=240)
+    _set_dir_age(stale_inc / "s-1", age_hours=240)
+    _set_dir_age(stale_inc, age_hours=240)
+    _write_sized(debug_deps / "libprof-0000000000000001.rlib", 4096, age_hours=240)
+    _write_sized(debug_deps / "libprof-0000000000000002.rlib", 4096, age_hours=48)
+    triple_debug = target / "x86_64-pc-windows-msvc" / "debug"
+    triple_debug.mkdir(parents=True, exist_ok=True)
+
+    # First run with NO pre-existing lock files: creates root, debug, and triple debug .cargo-lock files.
+    summary = _run_pruner(root, "-MaxCacheGiB", "0", "-MinFreeGiB", "999999")
+    assert summary["reclaimedBytes"] > 0
+    assert (target / ".cargo-lock").is_file()
+    assert (target / "debug" / ".cargo-lock").is_file()
+    assert (triple_debug / ".cargo-lock").is_file()
+    assert not stale_inc.exists()
+
+    # Recreate stale incremental session and hold Cargo-compatible byte-range lock on debug\.cargo-lock.
+    _write_sized(stale_inc / "s-1" / "q.bin", 4096, age_hours=240)
+    _set_dir_age(stale_inc / "s-1", age_hours=240)
+    _set_dir_age(stale_inc, age_hours=240)
+    profile_lock = target / "debug" / ".cargo-lock"
+
+    ready_file = prune_sandbox / "r2-f3-ready.flag"
+    release_file = prune_sandbox / "r2-f3-release.flag"
+    holder_script = (
+        f"$fs = [System.IO.File]::Open('{profile_lock}', "
+        "[System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::ReadWrite); "
+        "$fs.Lock(0, [int64]::MaxValue); "
+        "try { "
+        f"[System.IO.File]::WriteAllText('{ready_file}', 'ready'); "
+        f"while (-not (Test-Path -LiteralPath '{release_file}')) {{ Start-Sleep -Milliseconds 50 }} "
+        "} finally { try { $fs.Unlock(0, [int64]::MaxValue) } catch {}; $fs.Dispose() }"
+    )
+    holder = subprocess.Popen([pwsh, "-NoProfile", "-Command", holder_script], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        deadline = time.time() + 10
+        while not ready_file.exists() and time.time() < deadline:
+            time.sleep(0.05)
+        assert ready_file.exists(), f"Profile lock holder failed: {holder.poll()}"
+
+        summary_locked = _run_pruner(root, "-MaxCacheGiB", "0", "-MinFreeGiB", "999999")
+        assert summary_locked["skippedCount"] > 0
+        assert (stale_inc / "s-1" / "q.bin").exists()
+    finally:
+        release_file.write_text("go", encoding="utf-8")
+        holder.wait(timeout=10)
+
+    # Same contention check on target-triple debug\.cargo-lock.
+    triple_lock = triple_debug / ".cargo-lock"
+    ready_file2 = prune_sandbox / "r2-f3-ready2.flag"
+    release_file2 = prune_sandbox / "r2-f3-release2.flag"
+    holder_script2 = holder_script.replace(str(profile_lock), str(triple_lock)).replace(
+        str(ready_file), str(ready_file2)
+    ).replace(str(release_file), str(release_file2))
+    holder2 = subprocess.Popen([pwsh, "-NoProfile", "-Command", holder_script2], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        deadline = time.time() + 10
+        while not ready_file2.exists() and time.time() < deadline:
+            time.sleep(0.05)
+        assert ready_file2.exists(), f"Triple lock holder failed: {holder2.poll()}"
+
+        summary_triple = _run_pruner(root, "-MaxCacheGiB", "0", "-MinFreeGiB", "999999")
+        assert summary_triple["skippedCount"] > 0
+        assert (stale_inc / "s-1" / "q.bin").exists()
+    finally:
+        release_file2.write_text("go", encoding="utf-8")
+        holder2.wait(timeout=10)
+
+
+def test_round2_finding5_locked_rlib_preserves_writable_rmeta_and_metadata_does_not_evict_rlib(
+    prune_sandbox: Path,
+) -> None:
+    pwsh = shutil.which("pwsh")
+    if not pwsh:
+        pytest.skip("pwsh not available")
+
+    root = prune_sandbox / "root-r2-f5"
+    debug_deps = root / "build-cache" / "tauri-target" / "debug" / "deps"
+
+    # Case A: Locked .rlib alongside writable .rmeta and .d in the SAME hash-set -> ZERO files deleted!
+    locked_rlib = debug_deps / "libsplit-1111111111111111.rlib"
+    writable_rmeta = debug_deps / "libsplit-1111111111111111.rmeta"
+    writable_d = debug_deps / "libsplit-1111111111111111.d"
+    _write_sized(locked_rlib, 8192, age_hours=96)
+    _write_sized(writable_rmeta, 4096, age_hours=96)
+    _write_sized(writable_d, 512, age_hours=96)
+    _write_sized(debug_deps / "libsplit-2222222222222222.rlib", 8192, age_hours=36)
+    _write_sized(debug_deps / "libsplit-2222222222222222.rmeta", 4096, age_hours=36)
+
+    # Case B: Newer metadata-only {.rmeta} set MUST NOT evict older full {.rlib, .rmeta} set.
+    full_rlib = debug_deps / "libmeta-aaaaaaaaaaaaaaaa.rlib"
+    full_rmeta = debug_deps / "libmeta-aaaaaaaaaaaaaaaa.rmeta"
+    full_d = debug_deps / "libmeta-aaaaaaaaaaaaaaaa.d"
+    meta_only_rmeta = debug_deps / "libmeta-bbbbbbbbbbbbbbbb.rmeta"
+    _write_sized(full_rlib, 8192, age_hours=96)
+    _write_sized(full_rmeta, 4096, age_hours=96)
+    _write_sized(full_d, 512, age_hours=96)
+    _write_sized(meta_only_rmeta, 4096, age_hours=36)
+
+    # Case C: Newer full {.rlib, .rmeta} set MUST evict older {.rlib, .rmeta} set.
+    old_full_rlib = debug_deps / "libfull-0000000000000001.rlib"
+    old_full_rmeta = debug_deps / "libfull-0000000000000001.rmeta"
+    new_full_rlib = debug_deps / "libfull-0000000000000002.rlib"
+    new_full_rmeta = debug_deps / "libfull-0000000000000002.rmeta"
+    _write_sized(old_full_rlib, 8192, age_hours=96)
+    _write_sized(old_full_rmeta, 4096, age_hours=96)
+    _write_sized(new_full_rlib, 8192, age_hours=36)
+    _write_sized(new_full_rmeta, 4096, age_hours=36)
+
+    ready_file = prune_sandbox / "r2-f5-ready.flag"
+    release_file = prune_sandbox / "r2-f5-release.flag"
+    holder_script = (
+        f"$fs = [System.IO.File]::Open('{locked_rlib}', "
+        "[System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None); "
+        "try { "
+        f"[System.IO.File]::WriteAllText('{ready_file}', 'ready'); "
+        f"while (-not (Test-Path -LiteralPath '{release_file}')) {{ Start-Sleep -Milliseconds 50 }} "
+        "} finally { $fs.Dispose() }"
+    )
+    holder = subprocess.Popen([pwsh, "-NoProfile", "-Command", holder_script], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        deadline = time.time() + 10
+        while not ready_file.exists() and time.time() < deadline:
+            time.sleep(0.05)
+        assert ready_file.exists()
+
+        _run_pruner(root, "-MaxCacheGiB", "0", "-MinFreeGiB", "999999", "-MaxAgeDays", "7")
+    finally:
+        release_file.write_text("go", encoding="utf-8")
+        holder.wait(timeout=10)
+
+    # Case A: ZERO files in libsplit-1111111111111111 deleted.
+    assert locked_rlib.exists()
+    assert writable_rmeta.exists()
+    assert writable_d.exists()
+
+    # Case B: Metadata-only bbbb does NOT evict full aaaa.
+    assert full_rlib.exists()
+    assert full_rmeta.exists()
+    assert full_d.exists()
+    assert meta_only_rmeta.exists()
+
+    # Case C: Newer full set evicts older full set.
+    assert not old_full_rlib.exists()
+    assert not old_full_rmeta.exists()
+    assert new_full_rlib.exists()
+    assert new_full_rmeta.exists()

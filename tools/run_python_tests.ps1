@@ -333,9 +333,17 @@ function Invoke-BuildCacheAutoPrune {
             $stderrTask = $proc.StandardError.ReadToEndAsync()
             $exited = $proc.WaitForExit($autoPruneTimeoutSeconds * 1000)
             if (-not $exited) {
-                try { $proc.Kill($true) } catch {}
+                $killError = $null
+                try { $proc.Kill($true) } catch { $killError = $_.Exception.Message }
                 try { $null = $proc.WaitForExit(5000) } catch {}
-                Write-Warning "Auto-prune timed out after ${autoPruneTimeoutSeconds}s and was terminated."
+                $hasExited = $false
+                try { $hasExited = [bool]$proc.HasExited } catch {}
+                if ($hasExited) {
+                    Write-Warning "Auto-prune timed out after ${autoPruneTimeoutSeconds}s and was terminated."
+                } else {
+                    $detail = if ($killError) { " Kill error: $killError" } else { '' }
+                    Write-Warning "Auto-prune timed out after ${autoPruneTimeoutSeconds}s; termination could not be confirmed (process may still be running).$detail"
+                }
                 return
             }
             $stderrText = ''
