@@ -1,0 +1,4607 @@
+{
+  "schema_version": "0.2.0-demo",
+  "game_version": "3.0.2.0",
+  "items": [
+    {
+      "item_id": 33613,
+      "hex": "0x834d",
+      "category": "common",
+      "item_type": "scroll",
+      "name": "武人传书",
+      "points_per_unit": 1.0
+    },
+    {
+      "item_id": 31696,
+      "hex": "0x7bd0",
+      "category": "samurai",
+      "item_type": "scroll",
+      "name": "武士传书",
+      "points_per_unit": 1.0
+    },
+    {
+      "item_id": 55549,
+      "hex": "0xd8fd",
+      "category": "ninja",
+      "item_type": "scroll",
+      "name": "忍者传书",
+      "points_per_unit": 1.0
+    },
+    {
+      "item_id": 27752,
+      "hex": "0x6c68",
+      "category": "common",
+      "item_type": "note",
+      "name": "武人手记",
+      "points_per_unit": 0.25
+    },
+    {
+      "item_id": 4925,
+      "hex": "0x133d",
+      "category": "samurai",
+      "item_type": "note",
+      "name": "武士手记",
+      "points_per_unit": 0.25
+    },
+    {
+      "item_id": 27854,
+      "hex": "0x6cce",
+      "category": "ninja",
+      "item_type": "note",
+      "name": "忍者手记",
+      "points_per_unit": 0.25
+    }
+  ],
+  "regions": [
+    {
+      "region_id": 1001,
+      "region_key": 38399,
+      "name": "天龙川",
+      "era": "战国",
+      "thresholds": [
+        30,
+        70,
+        190,
+        370
+      ],
+      "rewards": [
+        {
+          "source_id": "exploration:38399:182",
+          "category": "ninja",
+          "item_type": "note",
+          "item_id": "0x6cce",
+          "tier": 4,
+          "count": 1,
+          "thresholds": [
+            30,
+            70,
+            190,
+            370
+          ]
+        }
+      ]
+    },
+    {
+      "region_id": 1002,
+      "region_key": 62846,
+      "name": "东海道",
+      "era": "战国",
+      "thresholds": [
+        30,
+        70,
+        190,
+        380
+      ],
+      "rewards": [
+        {
+          "source_id": "exploration:62846:182",
+          "category": "samurai",
+          "item_type": "note",
+          "item_id": "0x133d",
+          "tier": 4,
+          "count": 1,
+          "thresholds": [
+            30,
+            70,
+            190,
+            380
+          ]
+        }
+      ]
+    },
+    {
+      "region_id": 1003,
+      "region_key": 17953,
+      "name": "滨松",
+      "era": "战国",
+      "thresholds": [
+        40,
+        80,
+        240,
+        480
+      ],
+      "rewards": [
+        {
+          "source_id": "exploration:17953:182",
+          "category": "common",
+          "item_type": "note",
+          "item_id": "0x6c68",
+          "tier": 4,
+          "count": 1,
+          "thresholds": [
+            40,
+            80,
+            240,
+            480
+          ]
+        }
+      ]
+    },
+    {
+      "region_id": 1004,
+      "region_key": 57168,
+      "name": "佐鸣湖",
+      "era": "战国",
+      "thresholds": [
+        30,
+        60,
+        170,
+        340
+      ],
+      "rewards": [
+        {
+          "source_id": "exploration:57168:182",
+          "category": "samurai",
+          "item_type": "note",
+          "item_id": "0x133d",
+          "tier": 4,
+          "count": 1,
+          "thresholds": [
+            30,
+            60,
+            170,
+            340
+          ]
+        }
+      ]
+    },
+    {
+      "region_id": 1005,
+      "region_key": 17498,
+      "name": "舞坂",
+      "era": "战国",
+      "thresholds": [
+        20,
+        50,
+        150,
+        300
+      ],
+      "rewards": [
+        {
+          "source_id": "exploration:17498:182",
+          "category": "ninja",
+          "item_type": "note",
+          "item_id": "0x6cce",
+          "tier": 4,
+          "count": 1,
+          "thresholds": [
+            20,
+            50,
+            150,
+            300
+          ]
+        }
+      ]
+    },
+    {
+      "region_id": 1006,
+      "region_key": 54491,
+      "name": "三方原",
+      "era": "战国",
+      "thresholds": [
+        30,
+        60,
+        170,
+        330
+      ],
+      "rewards": [
+        {
+          "source_id": "exploration:54491:182",
+          "category": "common",
+          "item_type": "note",
+          "item_id": "0x6c68",
+          "tier": 4,
+          "count": 1,
+          "thresholds": [
+            30,
+            60,
+            170,
+            330
+          ]
+        }
+      ]
+    },
+    {
+      "region_id": 1007,
+      "region_key": 43215,
+      "name": "滨名湖",
+      "era": "战国",
+      "thresholds": [
+        10,
+        30,
+        90,
+        180
+      ],
+      "rewards": [
+        {
+          "source_id": "exploration:43215:182",
+          "category": "ninja",
+          "item_type": "note",
+          "item_id": "0x6cce",
+          "tier": 4,
+          "count": 1,
+          "thresholds": [
+            10,
+            30,
+            90,
+            180
+          ]
+        }
+      ]
+    },
+    {
+      "region_id": 1008,
+      "region_key": 50179,
+      "name": "二俣街道",
+      "era": "战国",
+      "thresholds": [
+        40,
+        80,
+        230,
+        450
+      ],
+      "rewards": [
+        {
+          "source_id": "exploration:50179:182",
+          "category": "common",
+          "item_type": "note",
+          "item_id": "0x6c68",
+          "tier": 4,
+          "count": 1,
+          "thresholds": [
+            40,
+            80,
+            230,
+            450
+          ]
+        }
+      ]
+    },
+    {
+      "region_id": 1009,
+      "region_key": 64419,
+      "name": "二俣",
+      "era": "战国",
+      "thresholds": [
+        20,
+        40,
+        100,
+        200
+      ],
+      "rewards": [
+        {
+          "source_id": "exploration:64419:182",
+          "category": "samurai",
+          "item_type": "note",
+          "item_id": "0x133d",
+          "tier": 4,
+          "count": 1,
+          "thresholds": [
+            20,
+            40,
+            100,
+            200
+          ]
+        }
+      ]
+    },
+    {
+      "region_id": 1010,
+      "region_key": 43244,
+      "name": "滨松丘陵",
+      "era": "战国",
+      "thresholds": [
+        20,
+        50,
+        140,
+        280
+      ],
+      "rewards": [
+        {
+          "source_id": "exploration:43244:182",
+          "category": "ninja",
+          "item_type": "note",
+          "item_id": "0x6cce",
+          "tier": 4,
+          "count": 1,
+          "thresholds": [
+            20,
+            50,
+            140,
+            280
+          ]
+        }
+      ]
+    },
+    {
+      "region_id": 1011,
+      "region_key": 24522,
+      "name": "井伊谷",
+      "era": "战国",
+      "thresholds": [
+        40,
+        80,
+        220,
+        430
+      ],
+      "rewards": [
+        {
+          "source_id": "exploration:24522:182",
+          "category": "common",
+          "item_type": "note",
+          "item_id": "0x6c68",
+          "tier": 4,
+          "count": 1,
+          "thresholds": [
+            40,
+            80,
+            220,
+            430
+          ]
+        }
+      ]
+    },
+    {
+      "region_id": 1102,
+      "region_key": 45194,
+      "name": "贺茂村落",
+      "era": "平安/京都",
+      "thresholds": [
+        20,
+        30,
+        90,
+        180
+      ],
+      "rewards": [
+        {
+          "source_id": "exploration:45194:182",
+          "category": "common",
+          "item_type": "note",
+          "item_id": "0x6c68",
+          "tier": 4,
+          "count": 1,
+          "thresholds": [
+            20,
+            30,
+            90,
+            180
+          ]
+        }
+      ]
+    },
+    {
+      "region_id": 1103,
+      "region_key": 45295,
+      "name": "船冈山",
+      "era": "平安/京都",
+      "thresholds": [
+        30,
+        60,
+        170,
+        330
+      ],
+      "rewards": [
+        {
+          "source_id": "exploration:45295:182",
+          "category": "ninja",
+          "item_type": "note",
+          "item_id": "0x6cce",
+          "tier": 4,
+          "count": 1,
+          "thresholds": [
+            30,
+            60,
+            170,
+            330
+          ]
+        }
+      ]
+    },
+    {
+      "region_id": 1104,
+      "region_key": 61670,
+      "name": "嵯峨野",
+      "era": "平安/京都",
+      "thresholds": [
+        30,
+        70,
+        200,
+        400
+      ],
+      "rewards": [
+        {
+          "source_id": "exploration:61670:182",
+          "category": "samurai",
+          "item_type": "note",
+          "item_id": "0x133d",
+          "tier": 4,
+          "count": 1,
+          "thresholds": [
+            30,
+            70,
+            200,
+            400
+          ]
+        }
+      ]
+    },
+    {
+      "region_id": 1105,
+      "region_key": 24118,
+      "name": "西市",
+      "era": "平安/京都",
+      "thresholds": [
+        10,
+        40,
+        110,
+        220
+      ],
+      "rewards": [
+        {
+          "source_id": "exploration:24118:182",
+          "category": "common",
+          "item_type": "note",
+          "item_id": "0x6c68",
+          "tier": 4,
+          "count": 1,
+          "thresholds": [
+            10,
+            40,
+            110,
+            220
+          ]
+        }
+      ]
+    },
+    {
+      "region_id": 1106,
+      "region_key": 18137,
+      "name": "八条",
+      "era": "平安/京都",
+      "thresholds": [
+        20,
+        90,
+        260,
+        530
+      ],
+      "rewards": [
+        {
+          "source_id": "exploration:18137:182",
+          "category": "samurai",
+          "item_type": "note",
+          "item_id": "0x133d",
+          "tier": 4,
+          "count": 1,
+          "thresholds": [
+            20,
+            90,
+            260,
+            530
+          ]
+        }
+      ]
+    },
+    {
+      "region_id": 1108,
+      "region_key": 23064,
+      "name": "逢妖十字路",
+      "era": "平安/京都",
+      "thresholds": [
+        10,
+        20,
+        60,
+        110
+      ],
+      "rewards": [
+        {
+          "source_id": "exploration:23064:182",
+          "category": "common",
+          "item_type": "note",
+          "item_id": "0x6c68",
+          "tier": 4,
+          "count": 1,
+          "thresholds": [
+            10,
+            20,
+            60,
+            110
+          ]
+        }
+      ]
+    },
+    {
+      "region_id": 1109,
+      "region_key": 65013,
+      "name": "六波罗",
+      "era": "平安/京都",
+      "thresholds": [
+        20,
+        50,
+        140,
+        270
+      ],
+      "rewards": [
+        {
+          "source_id": "exploration:65013:182",
+          "category": "ninja",
+          "item_type": "note",
+          "item_id": "0x6cce",
+          "tier": 4,
+          "count": 1,
+          "thresholds": [
+            20,
+            50,
+            140,
+            270
+          ]
+        }
+      ]
+    },
+    {
+      "region_id": 1110,
+      "region_key": 58684,
+      "name": "大内里",
+      "era": "平安/京都",
+      "thresholds": [
+        10,
+        20,
+        60,
+        110
+      ],
+      "rewards": [
+        {
+          "source_id": "exploration:58684:182",
+          "category": "samurai",
+          "item_type": "note",
+          "item_id": "0x133d",
+          "tier": 4,
+          "count": 1,
+          "thresholds": [
+            10,
+            20,
+            60,
+            110
+          ]
+        }
+      ]
+    },
+    {
+      "region_id": 1201,
+      "region_key": 58940,
+      "name": "二条城遗迹",
+      "era": "平安/京都",
+      "thresholds": [
+        20,
+        50,
+        150,
+        300
+      ],
+      "rewards": [
+        {
+          "source_id": "exploration:58940:182",
+          "category": "ninja",
+          "item_type": "note",
+          "item_id": "0x6cce",
+          "tier": 4,
+          "count": 1,
+          "thresholds": [
+            20,
+            50,
+            150,
+            300
+          ]
+        }
+      ]
+    },
+    {
+      "region_id": 1202,
+      "region_key": 55768,
+      "name": "壬生",
+      "era": "平安/京都",
+      "thresholds": [
+        10,
+        30,
+        70,
+        140
+      ],
+      "rewards": [
+        {
+          "source_id": "exploration:55768:182",
+          "category": "samurai",
+          "item_type": "note",
+          "item_id": "0x133d",
+          "tier": 4,
+          "count": 1,
+          "thresholds": [
+            10,
+            30,
+            70,
+            140
+          ]
+        }
+      ]
+    },
+    {
+      "region_id": 1203,
+      "region_key": 34853,
+      "name": "京都御所",
+      "era": "平安/京都",
+      "thresholds": [
+        20,
+        50,
+        140,
+        280
+      ],
+      "rewards": [
+        {
+          "source_id": "exploration:34853:182",
+          "category": "common",
+          "item_type": "note",
+          "item_id": "0x6c68",
+          "tier": 4,
+          "count": 1,
+          "thresholds": [
+            20,
+            50,
+            140,
+            280
+          ]
+        }
+      ]
+    },
+    {
+      "region_id": 1204,
+      "region_key": 62697,
+      "name": "白河",
+      "era": "平安/京都",
+      "thresholds": [
+        30,
+        70,
+        200,
+        400
+      ],
+      "rewards": [
+        {
+          "source_id": "exploration:62697:182",
+          "category": "samurai",
+          "item_type": "note",
+          "item_id": "0x133d",
+          "tier": 4,
+          "count": 1,
+          "thresholds": [
+            30,
+            70,
+            200,
+            400
+          ]
+        }
+      ]
+    },
+    {
+      "region_id": 1205,
+      "region_key": 6716,
+      "name": "岛原",
+      "era": "平安/京都",
+      "thresholds": [
+        10,
+        10,
+        30,
+        60
+      ],
+      "rewards": [
+        {
+          "source_id": "exploration:6716:182",
+          "category": "ninja",
+          "item_type": "note",
+          "item_id": "0x6cce",
+          "tier": 4,
+          "count": 1,
+          "thresholds": [
+            10,
+            10,
+            30,
+            60
+          ]
+        }
+      ]
+    },
+    {
+      "region_id": 1206,
+      "region_key": 55511,
+      "name": "七条",
+      "era": "平安/京都",
+      "thresholds": [
+        40,
+        80,
+        240,
+        480
+      ],
+      "rewards": [
+        {
+          "source_id": "exploration:55511:182",
+          "category": "common",
+          "item_type": "note",
+          "item_id": "0x6c68",
+          "tier": 4,
+          "count": 1,
+          "thresholds": [
+            40,
+            80,
+            240,
+            480
+          ]
+        }
+      ]
+    },
+    {
+      "region_id": 1207,
+      "region_key": 30064,
+      "name": "四条",
+      "era": "平安/京都",
+      "thresholds": [
+        10,
+        30,
+        80,
+        150
+      ],
+      "rewards": [
+        {
+          "source_id": "exploration:30064:182",
+          "category": "ninja",
+          "item_type": "note",
+          "item_id": "0x6cce",
+          "tier": 4,
+          "count": 1,
+          "thresholds": [
+            10,
+            30,
+            80,
+            150
+          ]
+        }
+      ]
+    },
+    {
+      "region_id": 1208,
+      "region_key": 5053,
+      "name": "三条",
+      "era": "平安/京都",
+      "thresholds": [
+        30,
+        60,
+        160,
+        320
+      ],
+      "rewards": [
+        {
+          "source_id": "exploration:5053:182",
+          "category": "samurai",
+          "item_type": "note",
+          "item_id": "0x133d",
+          "tier": 4,
+          "count": 1,
+          "thresholds": [
+            30,
+            60,
+            160,
+            320
+          ]
+        }
+      ]
+    },
+    {
+      "region_id": 1209,
+      "region_key": 61681,
+      "name": "祇园",
+      "era": "平安/京都",
+      "thresholds": [
+        20,
+        50,
+        130,
+        250
+      ],
+      "rewards": [
+        {
+          "source_id": "exploration:61681:182",
+          "category": "common",
+          "item_type": "note",
+          "item_id": "0x6c68",
+          "tier": 4,
+          "count": 1,
+          "thresholds": [
+            20,
+            50,
+            130,
+            250
+          ]
+        }
+      ]
+    },
+    {
+      "region_id": 1210,
+      "region_key": 41693,
+      "name": "清水",
+      "era": "平安/京都",
+      "thresholds": [
+        30,
+        70,
+        180,
+        370
+      ],
+      "rewards": [
+        {
+          "source_id": "exploration:41693:182",
+          "category": "samurai",
+          "item_type": "note",
+          "item_id": "0x133d",
+          "tier": 4,
+          "count": 1,
+          "thresholds": [
+            30,
+            70,
+            180,
+            370
+          ]
+        }
+      ]
+    },
+    {
+      "region_id": 1301,
+      "region_key": 57713,
+      "name": "江户城",
+      "era": "江户/幕末",
+      "thresholds": [
+        10,
+        10,
+        20,
+        20
+      ],
+      "rewards": [
+        {
+          "source_id": "exploration:57713:174",
+          "category": "common",
+          "item_type": "note",
+          "item_id": "0x6c68",
+          "tier": 3,
+          "count": 1,
+          "thresholds": [
+            10,
+            10,
+            20,
+            20
+          ]
+        },
+        {
+          "source_id": "exploration:57713:182",
+          "category": "samurai",
+          "item_type": "note",
+          "item_id": "0x133d",
+          "tier": 4,
+          "count": 1,
+          "thresholds": [
+            10,
+            10,
+            20,
+            20
+          ]
+        }
+      ]
+    },
+    {
+      "region_id": 1302,
+      "region_key": 63750,
+      "name": "神田",
+      "era": "江户/幕末",
+      "thresholds": [
+        50,
+        110,
+        320,
+        640
+      ],
+      "rewards": [
+        {
+          "source_id": "exploration:63750:174",
+          "category": "samurai",
+          "item_type": "note",
+          "item_id": "0x133d",
+          "tier": 3,
+          "count": 1,
+          "thresholds": [
+            50,
+            110,
+            320,
+            640
+          ]
+        },
+        {
+          "source_id": "exploration:63750:182",
+          "category": "ninja",
+          "item_type": "note",
+          "item_id": "0x6cce",
+          "tier": 4,
+          "count": 1,
+          "thresholds": [
+            50,
+            110,
+            320,
+            640
+          ]
+        }
+      ]
+    },
+    {
+      "region_id": 1303,
+      "region_key": 46127,
+      "name": "小石川",
+      "era": "江户/幕末",
+      "thresholds": [
+        40,
+        90,
+        260,
+        510
+      ],
+      "rewards": [
+        {
+          "source_id": "exploration:46127:174",
+          "category": "ninja",
+          "item_type": "note",
+          "item_id": "0x6cce",
+          "tier": 3,
+          "count": 1,
+          "thresholds": [
+            40,
+            90,
+            260,
+            510
+          ]
+        },
+        {
+          "source_id": "exploration:46127:182",
+          "category": "common",
+          "item_type": "note",
+          "item_id": "0x6c68",
+          "tier": 4,
+          "count": 1,
+          "thresholds": [
+            40,
+            90,
+            260,
+            510
+          ]
+        }
+      ]
+    },
+    {
+      "region_id": 1304,
+      "region_key": 39648,
+      "name": "本乡汤岛",
+      "era": "江户/幕末",
+      "thresholds": [
+        50,
+        90,
+        260,
+        520
+      ],
+      "rewards": [
+        {
+          "source_id": "exploration:39648:174",
+          "category": "common",
+          "item_type": "note",
+          "item_id": "0x6c68",
+          "tier": 3,
+          "count": 1,
+          "thresholds": [
+            50,
+            90,
+            260,
+            520
+          ]
+        },
+        {
+          "source_id": "exploration:39648:182",
+          "category": "samurai",
+          "item_type": "note",
+          "item_id": "0x133d",
+          "tier": 4,
+          "count": 1,
+          "thresholds": [
+            50,
+            90,
+            260,
+            520
+          ]
+        }
+      ]
+    },
+    {
+      "region_id": 1305,
+      "region_key": 50926,
+      "name": "上野",
+      "era": "江户/幕末",
+      "thresholds": [
+        30,
+        60,
+        170,
+        330
+      ],
+      "rewards": [
+        {
+          "source_id": "exploration:50926:174",
+          "category": "common",
+          "item_type": "note",
+          "item_id": "0x6c68",
+          "tier": 3,
+          "count": 1,
+          "thresholds": [
+            30,
+            60,
+            170,
+            330
+          ]
+        },
+        {
+          "source_id": "exploration:50926:182",
+          "category": "ninja",
+          "item_type": "note",
+          "item_id": "0x6cce",
+          "tier": 4,
+          "count": 1,
+          "thresholds": [
+            30,
+            60,
+            170,
+            330
+          ]
+        }
+      ]
+    },
+    {
+      "region_id": 1401,
+      "region_key": 22417,
+      "name": "德川军营",
+      "era": "岛原 (DLC2)",
+      "thresholds": [
+        10,
+        30,
+        90,
+        170
+      ],
+      "rewards": [
+        {
+          "source_id": "exploration:22417:174",
+          "category": "common",
+          "item_type": "note",
+          "item_id": "0x6c68",
+          "tier": 3,
+          "count": 1,
+          "thresholds": [
+            10,
+            30,
+            90,
+            170
+          ]
+        },
+        {
+          "source_id": "exploration:22417:182",
+          "category": "samurai",
+          "item_type": "note",
+          "item_id": "0x133d",
+          "tier": 4,
+          "count": 1,
+          "thresholds": [
+            10,
+            30,
+            90,
+            170
+          ]
+        }
+      ]
+    },
+    {
+      "region_id": 1402,
+      "region_key": 24705,
+      "name": "冲田缀",
+      "era": "岛原 (DLC2)",
+      "thresholds": [
+        10,
+        30,
+        70,
+        140
+      ],
+      "rewards": [
+        {
+          "source_id": "exploration:24705:174",
+          "category": "samurai",
+          "item_type": "note",
+          "item_id": "0x133d",
+          "tier": 3,
+          "count": 1,
+          "thresholds": [
+            10,
+            30,
+            70,
+            140
+          ]
+        },
+        {
+          "source_id": "exploration:24705:182",
+          "category": "ninja",
+          "item_type": "note",
+          "item_id": "0x6cce",
+          "tier": 4,
+          "count": 1,
+          "thresholds": [
+            10,
+            30,
+            70,
+            140
+          ]
+        }
+      ]
+    },
+    {
+      "region_id": 1403,
+      "region_key": 56296,
+      "name": "岛原城下",
+      "era": "岛原 (DLC2)",
+      "thresholds": [
+        10,
+        20,
+        60,
+        120
+      ],
+      "rewards": [
+        {
+          "source_id": "exploration:56296:174",
+          "category": "ninja",
+          "item_type": "note",
+          "item_id": "0x6cce",
+          "tier": 3,
+          "count": 1,
+          "thresholds": [
+            10,
+            20,
+            60,
+            120
+          ]
+        },
+        {
+          "source_id": "exploration:56296:182",
+          "category": "common",
+          "item_type": "note",
+          "item_id": "0x6c68",
+          "tier": 4,
+          "count": 1,
+          "thresholds": [
+            10,
+            20,
+            60,
+            120
+          ]
+        }
+      ]
+    },
+    {
+      "region_id": 1404,
+      "region_key": 6405,
+      "name": "日野江",
+      "era": "岛原 (DLC2)",
+      "thresholds": [
+        50,
+        110,
+        320,
+        630
+      ],
+      "rewards": [
+        {
+          "source_id": "exploration:6405:174",
+          "category": "common",
+          "item_type": "note",
+          "item_id": "0x6c68",
+          "tier": 3,
+          "count": 1,
+          "thresholds": [
+            50,
+            110,
+            320,
+            630
+          ]
+        },
+        {
+          "source_id": "exploration:6405:182",
+          "category": "samurai",
+          "item_type": "note",
+          "item_id": "0x133d",
+          "tier": 4,
+          "count": 1,
+          "thresholds": [
+            50,
+            110,
+            320,
+            630
+          ]
+        }
+      ]
+    },
+    {
+      "region_id": 1405,
+      "region_key": 63470,
+      "name": "云仙岳",
+      "era": "岛原 (DLC2)",
+      "thresholds": [
+        10,
+        20,
+        50,
+        90
+      ],
+      "rewards": [
+        {
+          "source_id": "exploration:63470:174",
+          "category": "samurai",
+          "item_type": "note",
+          "item_id": "0x133d",
+          "tier": 3,
+          "count": 1,
+          "thresholds": [
+            10,
+            20,
+            50,
+            90
+          ]
+        },
+        {
+          "source_id": "exploration:63470:182",
+          "category": "ninja",
+          "item_type": "note",
+          "item_id": "0x6cce",
+          "tier": 4,
+          "count": 1,
+          "thresholds": [
+            10,
+            20,
+            50,
+            90
+          ]
+        }
+      ]
+    },
+    {
+      "region_id": 1406,
+      "region_key": 633,
+      "name": "志自岐原",
+      "era": "岛原 (DLC2)",
+      "thresholds": [
+        10,
+        10,
+        20,
+        30
+      ],
+      "rewards": [
+        {
+          "source_id": "exploration:633:174",
+          "category": "ninja",
+          "item_type": "note",
+          "item_id": "0x6cce",
+          "tier": 3,
+          "count": 1,
+          "thresholds": [
+            10,
+            10,
+            20,
+            30
+          ]
+        },
+        {
+          "source_id": "exploration:633:182",
+          "category": "common",
+          "item_type": "note",
+          "item_id": "0x6c68",
+          "tier": 4,
+          "count": 1,
+          "thresholds": [
+            10,
+            10,
+            20,
+            30
+          ]
+        }
+      ]
+    },
+    {
+      "region_id": 1407,
+      "region_key": 13162,
+      "name": "原城",
+      "era": "岛原 (DLC2)",
+      "thresholds": [
+        30,
+        60,
+        180,
+        360
+      ],
+      "rewards": [
+        {
+          "source_id": "exploration:13162:174",
+          "category": "common",
+          "item_type": "note",
+          "item_id": "0x6c68",
+          "tier": 3,
+          "count": 1,
+          "thresholds": [
+            30,
+            60,
+            180,
+            360
+          ]
+        },
+        {
+          "source_id": "exploration:13162:182",
+          "category": "samurai",
+          "item_type": "note",
+          "item_id": "0x133d",
+          "tier": 4,
+          "count": 1,
+          "thresholds": [
+            30,
+            60,
+            180,
+            360
+          ]
+        }
+      ]
+    },
+    {
+      "region_id": 1408,
+      "region_key": 28904,
+      "name": "岛原湾",
+      "era": "岛原 (DLC2)",
+      "thresholds": [
+        10,
+        20,
+        60,
+        110
+      ],
+      "rewards": [
+        {
+          "source_id": "exploration:28904:174",
+          "category": "samurai",
+          "item_type": "note",
+          "item_id": "0x133d",
+          "tier": 3,
+          "count": 1,
+          "thresholds": [
+            10,
+            20,
+            60,
+            110
+          ]
+        },
+        {
+          "source_id": "exploration:28904:182",
+          "category": "ninja",
+          "item_type": "note",
+          "item_id": "0x6cce",
+          "tier": 4,
+          "count": 1,
+          "thresholds": [
+            10,
+            20,
+            60,
+            110
+          ]
+        }
+      ]
+    }
+  ],
+  "shops": [
+    {
+      "source_id": "shop:29894:8",
+      "shop_key": 29894,
+      "group": 0,
+      "category": "common",
+      "item_type": "note",
+      "item_id": "0x6c68",
+      "price": 2,
+      "limit_candidate": 4,
+      "mask": 4
+    },
+    {
+      "source_id": "shop:53094:8",
+      "shop_key": 53094,
+      "group": 0,
+      "category": "common",
+      "item_type": "note",
+      "item_id": "0x6c68",
+      "price": 4,
+      "limit_candidate": 4,
+      "mask": 4
+    },
+    {
+      "source_id": "shop:58275:8",
+      "shop_key": 58275,
+      "group": 0,
+      "category": "common",
+      "item_type": "note",
+      "item_id": "0x6c68",
+      "price": 1,
+      "limit_candidate": 4,
+      "mask": 4
+    },
+    {
+      "source_id": "shop:23669:8",
+      "shop_key": 23669,
+      "group": 0,
+      "category": "ninja",
+      "item_type": "note",
+      "item_id": "0x6cce",
+      "price": 2,
+      "limit_candidate": 4,
+      "mask": 4
+    },
+    {
+      "source_id": "shop:36581:8",
+      "shop_key": 36581,
+      "group": 0,
+      "category": "ninja",
+      "item_type": "note",
+      "item_id": "0x6cce",
+      "price": 4,
+      "limit_candidate": 4,
+      "mask": 4
+    },
+    {
+      "source_id": "shop:59858:8",
+      "shop_key": 59858,
+      "group": 0,
+      "category": "ninja",
+      "item_type": "note",
+      "item_id": "0x6cce",
+      "price": 1,
+      "limit_candidate": 4,
+      "mask": 4
+    },
+    {
+      "source_id": "shop:39799:8",
+      "shop_key": 39799,
+      "group": 0,
+      "category": "samurai",
+      "item_type": "note",
+      "item_id": "0x133d",
+      "price": 4,
+      "limit_candidate": 4,
+      "mask": 4
+    },
+    {
+      "source_id": "shop:42074:8",
+      "shop_key": 42074,
+      "group": 0,
+      "category": "samurai",
+      "item_type": "note",
+      "item_id": "0x133d",
+      "price": 2,
+      "limit_candidate": 4,
+      "mask": 4
+    },
+    {
+      "source_id": "shop:53881:8",
+      "shop_key": 53881,
+      "group": 0,
+      "category": "samurai",
+      "item_type": "note",
+      "item_id": "0x133d",
+      "price": 1,
+      "limit_candidate": 4,
+      "mask": 4
+    },
+    {
+      "source_id": "shop:33756:8",
+      "shop_key": 33756,
+      "group": 0,
+      "category": "common",
+      "item_type": "scroll",
+      "item_id": "0x834d",
+      "price": 1000,
+      "limit_candidate": 2,
+      "mask": 0
+    },
+    {
+      "source_id": "shop:50427:8",
+      "shop_key": 50427,
+      "group": 0,
+      "category": "common",
+      "item_type": "scroll",
+      "item_id": "0x834d",
+      "price": 3000,
+      "limit_candidate": 2,
+      "mask": 0
+    },
+    {
+      "source_id": "shop:56333:8",
+      "shop_key": 56333,
+      "group": 0,
+      "category": "common",
+      "item_type": "scroll",
+      "item_id": "0x834d",
+      "price": 2000,
+      "limit_candidate": 2,
+      "mask": 0
+    },
+    {
+      "source_id": "shop:47964:8",
+      "shop_key": 47964,
+      "group": 0,
+      "category": "ninja",
+      "item_type": "scroll",
+      "item_id": "0xd8fd",
+      "price": 1000,
+      "limit_candidate": 2,
+      "mask": 0
+    },
+    {
+      "source_id": "shop:49221:8",
+      "shop_key": 49221,
+      "group": 0,
+      "category": "ninja",
+      "item_type": "scroll",
+      "item_id": "0xd8fd",
+      "price": 2000,
+      "limit_candidate": 2,
+      "mask": 0
+    },
+    {
+      "source_id": "shop:52626:8",
+      "shop_key": 52626,
+      "group": 0,
+      "category": "ninja",
+      "item_type": "scroll",
+      "item_id": "0xd8fd",
+      "price": 3000,
+      "limit_candidate": 2,
+      "mask": 0
+    },
+    {
+      "source_id": "shop:13066:8",
+      "shop_key": 13066,
+      "group": 0,
+      "category": "samurai",
+      "item_type": "scroll",
+      "item_id": "0x7bd0",
+      "price": 2000,
+      "limit_candidate": 2,
+      "mask": 0
+    },
+    {
+      "source_id": "shop:26631:8",
+      "shop_key": 26631,
+      "group": 0,
+      "category": "samurai",
+      "item_type": "scroll",
+      "item_id": "0x7bd0",
+      "price": 1000,
+      "limit_candidate": 2,
+      "mask": 0
+    },
+    {
+      "source_id": "shop:43309:8",
+      "shop_key": 43309,
+      "group": 0,
+      "category": "samurai",
+      "item_type": "scroll",
+      "item_id": "0x7bd0",
+      "price": 3000,
+      "limit_candidate": 2,
+      "mask": 0
+    },
+    {
+      "source_id": "shop:22456:8",
+      "shop_key": 22456,
+      "group": 1,
+      "category": "common",
+      "item_type": "note",
+      "item_id": "0x6c68",
+      "price": 3,
+      "limit_candidate": 1,
+      "mask": 131072
+    },
+    {
+      "source_id": "shop:26049:8",
+      "shop_key": 26049,
+      "group": 1,
+      "category": "common",
+      "item_type": "note",
+      "item_id": "0x6c68",
+      "price": 3,
+      "limit_candidate": 1,
+      "mask": 65536
+    },
+    {
+      "source_id": "shop:49074:8",
+      "shop_key": 49074,
+      "group": 1,
+      "category": "common",
+      "item_type": "note",
+      "item_id": "0x6c68",
+      "price": 3,
+      "limit_candidate": 1,
+      "mask": 262144
+    },
+    {
+      "source_id": "shop:53087:8",
+      "shop_key": 53087,
+      "group": 1,
+      "category": "common",
+      "item_type": "note",
+      "item_id": "0x6c68",
+      "price": 3,
+      "limit_candidate": 1,
+      "mask": 524288
+    },
+    {
+      "source_id": "shop:4819:8",
+      "shop_key": 4819,
+      "group": 1,
+      "category": "ninja",
+      "item_type": "note",
+      "item_id": "0x6cce",
+      "price": 3,
+      "limit_candidate": 1,
+      "mask": 131072
+    },
+    {
+      "source_id": "shop:26154:8",
+      "shop_key": 26154,
+      "group": 1,
+      "category": "ninja",
+      "item_type": "note",
+      "item_id": "0x6cce",
+      "price": 3,
+      "limit_candidate": 1,
+      "mask": 0
+    },
+    {
+      "source_id": "shop:40955:8",
+      "shop_key": 40955,
+      "group": 1,
+      "category": "ninja",
+      "item_type": "note",
+      "item_id": "0x6cce",
+      "price": 3,
+      "limit_candidate": 1,
+      "mask": 262144
+    },
+    {
+      "source_id": "shop:45329:8",
+      "shop_key": 45329,
+      "group": 1,
+      "category": "ninja",
+      "item_type": "note",
+      "item_id": "0x6cce",
+      "price": 3,
+      "limit_candidate": 1,
+      "mask": 524288
+    },
+    {
+      "source_id": "shop:14239:8",
+      "shop_key": 14239,
+      "group": 1,
+      "category": "samurai",
+      "item_type": "note",
+      "item_id": "0x133d",
+      "price": 3,
+      "limit_candidate": 1,
+      "mask": 524288
+    },
+    {
+      "source_id": "shop:15554:8",
+      "shop_key": 15554,
+      "group": 1,
+      "category": "samurai",
+      "item_type": "note",
+      "item_id": "0x133d",
+      "price": 3,
+      "limit_candidate": 1,
+      "mask": 131072
+    },
+    {
+      "source_id": "shop:56064:8",
+      "shop_key": 56064,
+      "group": 1,
+      "category": "samurai",
+      "item_type": "note",
+      "item_id": "0x133d",
+      "price": 3,
+      "limit_candidate": 1,
+      "mask": 65536
+    },
+    {
+      "source_id": "shop:62206:8",
+      "shop_key": 62206,
+      "group": 1,
+      "category": "samurai",
+      "item_type": "note",
+      "item_id": "0x133d",
+      "price": 3,
+      "limit_candidate": 1,
+      "mask": 262144
+    },
+    {
+      "source_id": "shop:34949:8",
+      "shop_key": 34949,
+      "group": 1,
+      "category": "common",
+      "item_type": "scroll",
+      "item_id": "0x834d",
+      "price": 5,
+      "limit_candidate": 1,
+      "mask": 131072
+    },
+    {
+      "source_id": "shop:52475:8",
+      "shop_key": 52475,
+      "group": 1,
+      "category": "ninja",
+      "item_type": "scroll",
+      "item_id": "0xd8fd",
+      "price": 5,
+      "limit_candidate": 1,
+      "mask": 524288
+    },
+    {
+      "source_id": "shop:45181:8",
+      "shop_key": 45181,
+      "group": 1,
+      "category": "samurai",
+      "item_type": "scroll",
+      "item_id": "0x7bd0",
+      "price": 5,
+      "limit_candidate": 1,
+      "mask": 262144
+    },
+    {
+      "source_id": "shop:8945:8",
+      "shop_key": 8945,
+      "group": 2,
+      "category": "common",
+      "item_type": "note",
+      "item_id": "0x6c68",
+      "price": 3,
+      "limit_candidate": 1,
+      "mask": 16777216
+    },
+    {
+      "source_id": "shop:10391:8",
+      "shop_key": 10391,
+      "group": 2,
+      "category": "common",
+      "item_type": "note",
+      "item_id": "0x6c68",
+      "price": 3,
+      "limit_candidate": 1,
+      "mask": 4194304
+    },
+    {
+      "source_id": "shop:41012:8",
+      "shop_key": 41012,
+      "group": 2,
+      "category": "common",
+      "item_type": "note",
+      "item_id": "0x6c68",
+      "price": 3,
+      "limit_candidate": 1,
+      "mask": 2097152
+    },
+    {
+      "source_id": "shop:61233:8",
+      "shop_key": 61233,
+      "group": 2,
+      "category": "common",
+      "item_type": "note",
+      "item_id": "0x6c68",
+      "price": 3,
+      "limit_candidate": 1,
+      "mask": 1048576
+    },
+    {
+      "source_id": "shop:10158:8",
+      "shop_key": 10158,
+      "group": 2,
+      "category": "ninja",
+      "item_type": "note",
+      "item_id": "0x6cce",
+      "price": 3,
+      "limit_candidate": 1,
+      "mask": 4194304
+    },
+    {
+      "source_id": "shop:25695:8",
+      "shop_key": 25695,
+      "group": 2,
+      "category": "ninja",
+      "item_type": "note",
+      "item_id": "0x6cce",
+      "price": 3,
+      "limit_candidate": 1,
+      "mask": 2097152
+    },
+    {
+      "source_id": "shop:37781:8",
+      "shop_key": 37781,
+      "group": 2,
+      "category": "ninja",
+      "item_type": "note",
+      "item_id": "0x6cce",
+      "price": 3,
+      "limit_candidate": 1,
+      "mask": 16777216
+    },
+    {
+      "source_id": "shop:38876:8",
+      "shop_key": 38876,
+      "group": 2,
+      "category": "ninja",
+      "item_type": "note",
+      "item_id": "0x6cce",
+      "price": 3,
+      "limit_candidate": 1,
+      "mask": 1048576
+    },
+    {
+      "source_id": "shop:3984:8",
+      "shop_key": 3984,
+      "group": 2,
+      "category": "samurai",
+      "item_type": "note",
+      "item_id": "0x133d",
+      "price": 3,
+      "limit_candidate": 1,
+      "mask": 2097152
+    },
+    {
+      "source_id": "shop:30838:8",
+      "shop_key": 30838,
+      "group": 2,
+      "category": "samurai",
+      "item_type": "note",
+      "item_id": "0x133d",
+      "price": 3,
+      "limit_candidate": 1,
+      "mask": 1048576
+    },
+    {
+      "source_id": "shop:48495:8",
+      "shop_key": 48495,
+      "group": 2,
+      "category": "samurai",
+      "item_type": "note",
+      "item_id": "0x133d",
+      "price": 3,
+      "limit_candidate": 1,
+      "mask": 4194304
+    },
+    {
+      "source_id": "shop:51894:8",
+      "shop_key": 51894,
+      "group": 2,
+      "category": "samurai",
+      "item_type": "note",
+      "item_id": "0x133d",
+      "price": 3,
+      "limit_candidate": 1,
+      "mask": 16777216
+    }
+  ],
+  "map_points": [
+    {
+      "object_id": 24322,
+      "save_key": 59695,
+      "obj_type": 5,
+      "reward_group": 9770,
+      "region_code": 10143,
+      "era": "战国",
+      "label": "CH02_WORLD_SENGOKU_1_ITEM_NINJA07",
+      "category": "ninja",
+      "item_type": "scroll",
+      "item_id": "0xd8fd",
+      "item_name": "忍者传书",
+      "count": 1,
+      "x": 197198.34,
+      "y": 15410.03,
+      "z": 140947.45,
+      "kind": "大地图拾取",
+      "mask_bit": 256
+    },
+    {
+      "object_id": 35204,
+      "save_key": 50808,
+      "obj_type": 4,
+      "reward_group": 693,
+      "region_code": 13167,
+      "era": "战国",
+      "label": "CH02_WORLD_SENGOKU_2_ITEM_031",
+      "category": "samurai",
+      "item_type": "scroll",
+      "item_id": "0x7bd0",
+      "item_name": "武士传书",
+      "count": 1,
+      "x": 272088.0,
+      "y": 14037.01,
+      "z": 187094.59,
+      "kind": "大地图拾取",
+      "mask_bit": 256
+    },
+    {
+      "object_id": 31566,
+      "save_key": 50808,
+      "obj_type": 5,
+      "reward_group": 7757,
+      "region_code": 13167,
+      "era": "战国",
+      "label": "CH02_WORLD_SENGOKU_2_ITEM_075",
+      "category": "common",
+      "item_type": "scroll",
+      "item_id": "0x834d",
+      "item_name": "武人传书",
+      "count": 1,
+      "x": 246271.0,
+      "y": 15522.0,
+      "z": 171002.0,
+      "kind": "大地图拾取",
+      "mask_bit": 256
+    },
+    {
+      "object_id": 44240,
+      "save_key": 50808,
+      "obj_type": 7,
+      "reward_group": 693,
+      "region_code": 11372,
+      "era": "战国",
+      "label": "CH02_WORLD_SENGOKU_3_ITEM_50",
+      "category": "samurai",
+      "item_type": "scroll",
+      "item_id": "0x7bd0",
+      "item_name": "武士传书",
+      "count": 1,
+      "x": 179359.0,
+      "y": 9821.0,
+      "z": 279729.0,
+      "kind": "大地图拾取",
+      "mask_bit": 256
+    },
+    {
+      "object_id": 54860,
+      "save_key": 50808,
+      "obj_type": 8,
+      "reward_group": 693,
+      "region_code": 19984,
+      "era": "战国",
+      "label": "CH02_WORLD_SENGOKU_4_ITEM_97",
+      "category": "samurai",
+      "item_type": "scroll",
+      "item_id": "0x7bd0",
+      "item_name": "武士传书",
+      "count": 1,
+      "x": 299151.66,
+      "y": 11570.0,
+      "z": 286415.59,
+      "kind": "大地图拾取",
+      "mask_bit": 256
+    },
+    {
+      "object_id": 56996,
+      "save_key": 50808,
+      "obj_type": 4,
+      "reward_group": 7757,
+      "region_code": 13167,
+      "era": "战国",
+      "label": "CH02_WORLD_SENGOKU_4_ITEM_130",
+      "category": "common",
+      "item_type": "scroll",
+      "item_id": "0x834d",
+      "item_name": "武人传书",
+      "count": 1,
+      "x": 264683.88,
+      "y": 11535.33,
+      "z": 211687.81,
+      "kind": "大地图拾取",
+      "mask_bit": 256
+    },
+    {
+      "object_id": 52882,
+      "save_key": 50808,
+      "obj_type": 8,
+      "reward_group": 7757,
+      "region_code": 19984,
+      "era": "战国",
+      "label": "CH02_WORLD_SENGOKU_4_ITEM_219",
+      "category": "common",
+      "item_type": "scroll",
+      "item_id": "0x834d",
+      "item_name": "武人传书",
+      "count": 1,
+      "x": 265155.81,
+      "y": 12010.77,
+      "z": 227673.33,
+      "kind": "大地图拾取",
+      "mask_bit": 256
+    },
+    {
+      "object_id": 53286,
+      "save_key": 0,
+      "obj_type": 4,
+      "reward_group": 7795,
+      "region_code": 13167,
+      "era": "战国",
+      "label": "CH02_WORLD_SENGOKU_4_ITEM_231",
+      "category": "ninja",
+      "item_type": "scroll",
+      "item_id": "0xd8fd",
+      "item_name": "忍者传书",
+      "count": 1,
+      "x": 309093.94,
+      "y": 10616.25,
+      "z": 258872.08,
+      "kind": "大地图拾取",
+      "mask_bit": 256
+    },
+    {
+      "object_id": 322762,
+      "save_key": 50808,
+      "obj_type": 8,
+      "reward_group": 7795,
+      "region_code": 19984,
+      "era": "战国",
+      "label": "CH02_WORLD_SENGOKU_5_ITEM_21",
+      "category": "ninja",
+      "item_type": "scroll",
+      "item_id": "0xd8fd",
+      "item_name": "忍者传书",
+      "count": 1,
+      "x": 231944.83,
+      "y": 13268.54,
+      "z": 166857.66,
+      "kind": "大地图拾取",
+      "mask_bit": 256
+    },
+    {
+      "object_id": 78706,
+      "save_key": 0,
+      "obj_type": 5,
+      "reward_group": 8817,
+      "region_code": 17640,
+      "era": "战国",
+      "label": "CH02_MAIN02_HAMAMATSU_ITEM_11",
+      "category": "samurai",
+      "item_type": "scroll",
+      "item_id": "0x7bd0",
+      "item_name": "武士传书",
+      "count": 1,
+      "x": 212645.38,
+      "y": 11819.26,
+      "z": 244968.31,
+      "kind": "主线/关卡点位",
+      "mask_bit": 256
+    },
+    {
+      "object_id": 77426,
+      "save_key": 50808,
+      "obj_type": 8,
+      "reward_group": 7795,
+      "region_code": 12811,
+      "era": "战国",
+      "label": "CH02_MAIN02_HAMAMATSU_ITEM_57",
+      "category": "ninja",
+      "item_type": "scroll",
+      "item_id": "0xd8fd",
+      "item_name": "忍者传书",
+      "count": 1,
+      "x": 212073.17,
+      "y": 11880.51,
+      "z": 248614.98,
+      "kind": "主线/关卡点位",
+      "mask_bit": 256
+    },
+    {
+      "object_id": 86328,
+      "save_key": 0,
+      "obj_type": 8,
+      "reward_group": 9770,
+      "region_code": 16746,
+      "era": "战国",
+      "label": "CH02_MAIN03_FUTAMATA_ITEM_11",
+      "category": "ninja",
+      "item_type": "scroll",
+      "item_id": "0xd8fd",
+      "item_name": "忍者传书",
+      "count": 1,
+      "x": 286341.88,
+      "y": 17173.18,
+      "z": 123101.88,
+      "kind": "主线/关卡点位",
+      "mask_bit": 256
+    },
+    {
+      "object_id": 82968,
+      "save_key": 50808,
+      "obj_type": 6,
+      "reward_group": 693,
+      "region_code": 12811,
+      "era": "战国",
+      "label": "CH02_MAIN03_FUTAMATA_ITEM_26",
+      "category": "samurai",
+      "item_type": "scroll",
+      "item_id": "0x7bd0",
+      "item_name": "武士传书",
+      "count": 1,
+      "x": 291846.97,
+      "y": 17070.34,
+      "z": 127103.49,
+      "kind": "主线/关卡点位",
+      "mask_bit": 256
+    },
+    {
+      "object_id": 98822,
+      "save_key": 50808,
+      "obj_type": 4,
+      "reward_group": 3349,
+      "region_code": 10143,
+      "era": "战国",
+      "label": "S01_MAIN04_MIKATA_ITEM_05",
+      "category": "common",
+      "item_type": "scroll",
+      "item_id": "0x834d",
+      "item_name": "武人传书",
+      "count": 1,
+      "x": 174747.73,
+      "y": 14568.56,
+      "z": 170608.67,
+      "kind": "主线/关卡点位",
+      "mask_bit": 256
+    },
+    {
+      "object_id": 103250,
+      "save_key": 0,
+      "obj_type": 7,
+      "reward_group": 7795,
+      "region_code": 16746,
+      "era": "战国",
+      "label": "CH02_MAIN05_SAIGA_ITEM16",
+      "category": "ninja",
+      "item_type": "scroll",
+      "item_id": "0xd8fd",
+      "item_name": "忍者传书",
+      "count": 1,
+      "x": 192109.84,
+      "y": 7921.55,
+      "z": 196915.91,
+      "kind": "主线/关卡点位",
+      "mask_bit": 256
+    },
+    {
+      "object_id": 113088,
+      "save_key": 50808,
+      "obj_type": 4,
+      "reward_group": 7757,
+      "region_code": 10143,
+      "era": "战国",
+      "label": "CH02_MAIN06_RYOTANJI_TREASURE1",
+      "category": "common",
+      "item_type": "scroll",
+      "item_id": "0x834d",
+      "item_name": "武人传书",
+      "count": 1,
+      "x": 195683.97,
+      "y": 20580.0,
+      "z": 110913.88,
+      "kind": "宝箱",
+      "mask_bit": 256
+    },
+    {
+      "object_id": 142258,
+      "save_key": 0,
+      "obj_type": 4,
+      "reward_group": 3349,
+      "region_code": 17640,
+      "era": "平安",
+      "label": "CH03_HEI_WORLD01_DEAD_ITEM13",
+      "category": "common",
+      "item_type": "scroll",
+      "item_id": "0x834d",
+      "item_name": "武人传书",
+      "count": 1,
+      "x": 213134.94,
+      "y": 9312.57,
+      "z": 187299.84,
+      "kind": "尸体",
+      "mask_bit": 256
+    },
+    {
+      "object_id": 141144,
+      "save_key": 50808,
+      "obj_type": 8,
+      "reward_group": 7757,
+      "region_code": 19984,
+      "era": "平安",
+      "label": "CH03_HEI_WORLD01_ITEMBOX_01",
+      "category": "common",
+      "item_type": "scroll",
+      "item_id": "0x834d",
+      "item_name": "武人传书",
+      "count": 1,
+      "x": 218680.83,
+      "y": 9335.98,
+      "z": 187268.59,
+      "kind": "宝箱",
+      "mask_bit": 256
+    },
+    {
+      "object_id": 151265,
+      "save_key": 0,
+      "obj_type": 4,
+      "reward_group": 8817,
+      "region_code": 17640,
+      "era": "平安",
+      "label": "CH02_WORLD_HEIAN02_03_14_1",
+      "category": "samurai",
+      "item_type": "scroll",
+      "item_id": "0x7bd0",
+      "item_name": "武士传书",
+      "count": 1,
+      "x": 185666.69,
+      "y": 6298.91,
+      "z": 236859.56,
+      "kind": "大地图拾取",
+      "mask_bit": 256
+    },
+    {
+      "object_id": 155016,
+      "save_key": 0,
+      "obj_type": 6,
+      "reward_group": 7795,
+      "region_code": 13167,
+      "era": "平安",
+      "label": "CH02_WORLD_HEIAN02_04_11_new",
+      "category": "ninja",
+      "item_type": "scroll",
+      "item_id": "0xd8fd",
+      "item_name": "忍者传书",
+      "count": 1,
+      "x": 193517.0,
+      "y": 6280.0,
+      "z": 244335.0,
+      "kind": "大地图拾取",
+      "mask_bit": 256
+    },
+    {
+      "object_id": 162748,
+      "save_key": 0,
+      "obj_type": 4,
+      "reward_group": 9770,
+      "region_code": 17640,
+      "era": "平安",
+      "label": "CH03_HEI_WORLD03_DEAD_ITEM30",
+      "category": "ninja",
+      "item_type": "scroll",
+      "item_id": "0xd8fd",
+      "item_name": "忍者传书",
+      "count": 1,
+      "x": 211226.92,
+      "y": 8445.13,
+      "z": 250867.2,
+      "kind": "尸体",
+      "mask_bit": 256
+    },
+    {
+      "object_id": 332257,
+      "save_key": 50808,
+      "obj_type": 4,
+      "reward_group": 693,
+      "region_code": 10143,
+      "era": "平安",
+      "label": "CH03_KURAMA_ITEM_B9",
+      "category": "samurai",
+      "item_type": "scroll",
+      "item_id": "0x7bd0",
+      "item_name": "武士传书",
+      "count": 1,
+      "x": 202743.62,
+      "y": 4267.48,
+      "z": 132856.22,
+      "kind": "地图对象",
+      "mask_bit": 256
+    },
+    {
+      "object_id": 347758,
+      "save_key": 0,
+      "obj_type": 4,
+      "reward_group": 7795,
+      "region_code": 17640,
+      "era": "平安",
+      "label": "CH03_MAIN02_MATUOTAISYA_ITEM_015",
+      "category": "ninja",
+      "item_type": "scroll",
+      "item_id": "0xd8fd",
+      "item_name": "忍者传书",
+      "count": 1,
+      "x": 149645.92,
+      "y": 11264.0,
+      "z": 250565.3,
+      "kind": "主线/关卡点位",
+      "mask_bit": 256
+    },
+    {
+      "object_id": 343911,
+      "save_key": 50808,
+      "obj_type": 4,
+      "reward_group": 7757,
+      "region_code": 10143,
+      "era": "平安",
+      "label": "CH03_MAIN02_MATUOTAISYA_ITEM_050",
+      "category": "common",
+      "item_type": "scroll",
+      "item_id": "0x834d",
+      "item_name": "武人传书",
+      "count": 1,
+      "x": 155220.5,
+      "y": 10964.0,
+      "z": 256889.45,
+      "kind": "主线/关卡点位",
+      "mask_bit": 256
+    },
+    {
+      "object_id": 356478,
+      "save_key": 50808,
+      "obj_type": 4,
+      "reward_group": 693,
+      "region_code": 10143,
+      "era": "平安",
+      "label": "CH03_MAIN03_YASAKA_ITEM_0013",
+      "category": "samurai",
+      "item_type": "scroll",
+      "item_id": "0x7bd0",
+      "item_name": "武士传书",
+      "count": 1,
+      "x": 258545.28,
+      "y": 11504.0,
+      "z": 239251.75,
+      "kind": "主线/关卡点位",
+      "mask_bit": 256
+    },
+    {
+      "object_id": 358378,
+      "save_key": 50808,
+      "obj_type": 8,
+      "reward_group": 7795,
+      "region_code": 12811,
+      "era": "平安",
+      "label": "CH03_MAIN03_YASAKA_ITEM_0025",
+      "category": "ninja",
+      "item_type": "scroll",
+      "item_id": "0xd8fd",
+      "item_name": "忍者传书",
+      "count": 1,
+      "x": 266962.88,
+      "y": 16567.0,
+      "z": 240235.08,
+      "kind": "主线/关卡点位",
+      "mask_bit": 256
+    },
+    {
+      "object_id": 361823,
+      "save_key": 0,
+      "obj_type": 7,
+      "reward_group": 7795,
+      "region_code": 16746,
+      "era": "平安",
+      "label": "CH03_MAIN04_RAJOMON_ITEM_003",
+      "category": "ninja",
+      "item_type": "scroll",
+      "item_id": "0xd8fd",
+      "item_name": "忍者传书",
+      "count": 1,
+      "x": 227953.88,
+      "y": 10892.63,
+      "z": 258699.78,
+      "kind": "主线/关卡点位",
+      "mask_bit": 256
+    },
+    {
+      "object_id": 377675,
+      "save_key": 50808,
+      "obj_type": 5,
+      "reward_group": 3349,
+      "region_code": 17640,
+      "era": "平安",
+      "label": "CH03_MAIN05_DAIDAIRI_ITEM13",
+      "category": "common",
+      "item_type": "scroll",
+      "item_id": "0x834d",
+      "item_name": "武人传书",
+      "count": 1,
+      "x": 228494.75,
+      "y": 7930.07,
+      "z": 218258.19,
+      "kind": "主线/关卡点位",
+      "mask_bit": 256
+    },
+    {
+      "object_id": 370918,
+      "save_key": 50808,
+      "obj_type": 8,
+      "reward_group": 693,
+      "region_code": 12811,
+      "era": "平安",
+      "label": "CH03_MAIN05_DAIDAIRI_ITEM20",
+      "category": "samurai",
+      "item_type": "scroll",
+      "item_id": "0x7bd0",
+      "item_name": "武士传书",
+      "count": 1,
+      "x": 216067.28,
+      "y": 11365.74,
+      "z": 227425.05,
+      "kind": "主线/关卡点位",
+      "mask_bit": 256
+    },
+    {
+      "object_id": 4019432,
+      "save_key": 0,
+      "obj_type": 7,
+      "reward_group": 7795,
+      "region_code": 11372,
+      "era": "幕末",
+      "label": "CH06_WORLD_BAKU_1_ITEM_A3",
+      "category": "ninja",
+      "item_type": "scroll",
+      "item_id": "0xd8fd",
+      "item_name": "忍者传书",
+      "count": 1,
+      "x": 138624.33,
+      "y": 24919.06,
+      "z": 197748.3,
+      "kind": "大地图拾取",
+      "mask_bit": 256
+    },
+    {
+      "object_id": 4027071,
+      "save_key": 36195,
+      "obj_type": 10,
+      "reward_group": 7757,
+      "region_code": 11741,
+      "era": "幕末",
+      "label": "CH06_WORLD_BAKU_2_TREASURE_03",
+      "category": "common",
+      "item_type": "scroll",
+      "item_id": "0x834d",
+      "item_name": "武人传书",
+      "count": 1,
+      "x": 190262.28,
+      "y": 20755.0,
+      "z": 216009.81,
+      "kind": "宝箱",
+      "mask_bit": 256
+    },
+    {
+      "object_id": 4032014,
+      "save_key": 0,
+      "obj_type": 6,
+      "reward_group": 7757,
+      "region_code": 13167,
+      "era": "幕末",
+      "label": "CH06_WORLD_BAKUMATSU_03_NORMAL_ITEM_002",
+      "category": "common",
+      "item_type": "scroll",
+      "item_id": "0x834d",
+      "item_name": "武人传书",
+      "count": 1,
+      "x": 134305.17,
+      "y": 21636.15,
+      "z": 254145.17,
+      "kind": "大地图拾取",
+      "mask_bit": 256
+    },
+    {
+      "object_id": 4049273,
+      "save_key": 0,
+      "obj_type": 7,
+      "reward_group": 8817,
+      "region_code": 16746,
+      "era": "幕末",
+      "label": "CH06_WORLD_BAKUMATSU_04_NORMAL_ITEM_05_004",
+      "category": "samurai",
+      "item_type": "scroll",
+      "item_id": "0x7bd0",
+      "item_name": "武士传书",
+      "count": 1,
+      "x": 234723.92,
+      "y": 26821.0,
+      "z": 235430.3,
+      "kind": "大地图拾取",
+      "mask_bit": 256
+    },
+    {
+      "object_id": 4052641,
+      "save_key": 50808,
+      "obj_type": 6,
+      "reward_group": 7795,
+      "region_code": 16746,
+      "era": "幕末",
+      "label": "CH06_MAIN01_SHIMABARA_ITEM28",
+      "category": "ninja",
+      "item_type": "scroll",
+      "item_id": "0xd8fd",
+      "item_name": "忍者传书",
+      "count": 1,
+      "x": 125510.0,
+      "y": 20841.0,
+      "z": 246536.47,
+      "kind": "主线/关卡点位",
+      "mask_bit": 256
+    },
+    {
+      "object_id": 4066126,
+      "save_key": 50808,
+      "obj_type": 8,
+      "reward_group": 693,
+      "region_code": 12811,
+      "era": "幕末",
+      "label": "CH06_MAIN02_SHICHIJYOU_ITEMBOX_00",
+      "category": "samurai",
+      "item_type": "scroll",
+      "item_id": "0x7bd0",
+      "item_name": "武士传书",
+      "count": 1,
+      "x": 167345.81,
+      "y": 14789.42,
+      "z": 251358.17,
+      "kind": "宝箱",
+      "mask_bit": 256
+    },
+    {
+      "object_id": 4071817,
+      "save_key": 0,
+      "obj_type": 4,
+      "reward_group": 9770,
+      "region_code": 17640,
+      "era": "幕末",
+      "label": "CH06_MAIN03_KIYOMIZU_ITEM_004",
+      "category": "ninja",
+      "item_type": "scroll",
+      "item_id": "0xd8fd",
+      "item_name": "忍者传书",
+      "count": 1,
+      "x": 216448.78,
+      "y": 26774.68,
+      "z": 263109.31,
+      "kind": "主线/关卡点位",
+      "mask_bit": 256
+    },
+    {
+      "object_id": 4085713,
+      "save_key": 0,
+      "obj_type": 5,
+      "reward_group": 8817,
+      "region_code": 17640,
+      "era": "幕末",
+      "label": "CH06_MAIN04_HONNOJI_DEAD_ITEM15",
+      "category": "samurai",
+      "item_type": "scroll",
+      "item_id": "0x7bd0",
+      "item_name": "武士传书",
+      "count": 1,
+      "x": 175356.67,
+      "y": 21331.54,
+      "z": 217353.72,
+      "kind": "尸体",
+      "mask_bit": 256
+    },
+    {
+      "object_id": 4090283,
+      "save_key": 50808,
+      "obj_type": 4,
+      "reward_group": 7757,
+      "region_code": 10143,
+      "era": "幕末",
+      "label": "CH06_MAIN05_GOSHO_2F01",
+      "category": "common",
+      "item_type": "scroll",
+      "item_id": "0x834d",
+      "item_name": "武人传书",
+      "count": 1,
+      "x": 173153.33,
+      "y": 27382.0,
+      "z": 147576.89,
+      "kind": "主线/关卡点位",
+      "mask_bit": 256
+    },
+    {
+      "object_id": 8019433,
+      "save_key": 14626,
+      "obj_type": 7,
+      "reward_group": 3631,
+      "region_code": 11372,
+      "era": "江户",
+      "label": "CH08_WORLD_EDO_OP1_ITEM_06",
+      "category": "samurai",
+      "item_type": "scroll",
+      "item_id": "0x7bd0",
+      "item_name": "武士传书",
+      "count": 1,
+      "x": 211388.3,
+      "y": 2591.56,
+      "z": 117286.02,
+      "kind": "大地图拾取",
+      "mask_bit": 256
+    },
+    {
+      "object_id": 8015830,
+      "save_key": 36195,
+      "obj_type": 7,
+      "reward_group": 1218,
+      "region_code": 11372,
+      "era": "江户",
+      "label": "CH08_WORLD_EDO_OP1_ITEM_40",
+      "category": "ninja",
+      "item_type": "scroll",
+      "item_id": "0xd8fd",
+      "item_name": "忍者传书",
+      "count": 1,
+      "x": 216780.09,
+      "y": 7963.62,
+      "z": 167007.22,
+      "kind": "大地图拾取",
+      "mask_bit": 256
+    },
+    {
+      "object_id": 8012467,
+      "save_key": 50808,
+      "obj_type": 7,
+      "reward_group": 6020,
+      "region_code": 17640,
+      "era": "江户",
+      "label": "CH08_WORLD_EDO_OP1_ITEM_87",
+      "category": "common",
+      "item_type": "scroll",
+      "item_id": "0x834d",
+      "item_name": "武人传书",
+      "count": 1,
+      "x": 230216.86,
+      "y": 12734.48,
+      "z": 151419.64,
+      "kind": "大地图拾取",
+      "mask_bit": 256
+    },
+    {
+      "object_id": 8012933,
+      "save_key": 0,
+      "obj_type": 6,
+      "reward_group": 4296,
+      "region_code": 13167,
+      "era": "江户",
+      "label": "CH08_WORLD_EDO_OP1_ITEM_89",
+      "category": "samurai",
+      "item_type": "note",
+      "item_id": "0x133d",
+      "item_name": "武士手记",
+      "count": 1,
+      "x": 217083.66,
+      "y": 12407.98,
+      "z": 134158.97,
+      "kind": "大地图拾取",
+      "mask_bit": 256
+    },
+    {
+      "object_id": 8022169,
+      "save_key": 0,
+      "obj_type": 7,
+      "reward_group": 8442,
+      "region_code": 16746,
+      "era": "江户",
+      "label": "CH08_EDO_OP2_ITEM_18",
+      "category": "samurai",
+      "item_type": "scroll",
+      "item_id": "0x7bd0",
+      "item_name": "武士传书",
+      "count": 1,
+      "x": 200847.86,
+      "y": 6059.87,
+      "z": 197011.55,
+      "kind": "地图对象",
+      "mask_bit": 256
+    },
+    {
+      "object_id": 8020645,
+      "save_key": 0,
+      "obj_type": 7,
+      "reward_group": 6020,
+      "region_code": 16746,
+      "era": "江户",
+      "label": "CH08_EDO_OP2_ITEM_87",
+      "category": "common",
+      "item_type": "scroll",
+      "item_id": "0x834d",
+      "item_name": "武人传书",
+      "count": 1,
+      "x": 214109.59,
+      "y": 8180.0,
+      "z": 190207.84,
+      "kind": "地图对象",
+      "mask_bit": 256
+    },
+    {
+      "object_id": 8024800,
+      "save_key": 0,
+      "obj_type": 7,
+      "reward_group": 7795,
+      "region_code": 16746,
+      "era": "江户",
+      "label": "CH08_EDO_OP2_ITEM_106",
+      "category": "ninja",
+      "item_type": "scroll",
+      "item_id": "0xd8fd",
+      "item_name": "忍者传书",
+      "count": 1,
+      "x": 179035.0,
+      "y": 8040.0,
+      "z": 202500.0,
+      "kind": "地图对象",
+      "mask_bit": 256
+    },
+    {
+      "object_id": 8024462,
+      "save_key": 50808,
+      "obj_type": 7,
+      "reward_group": 8034,
+      "region_code": 11372,
+      "era": "江户",
+      "label": "CH08_EDO_OP2_TREASURE_06",
+      "category": "common",
+      "item_type": "scroll",
+      "item_id": "0x834d",
+      "item_name": "武人传书",
+      "count": 1,
+      "x": 205367.05,
+      "y": 7023.54,
+      "z": 188311.28,
+      "kind": "宝箱",
+      "mask_bit": 256
+    },
+    {
+      "object_id": 8031757,
+      "save_key": 14626,
+      "obj_type": 7,
+      "reward_group": 1218,
+      "region_code": 11372,
+      "era": "江户",
+      "label": "CH08_WORLD_EDO_OP3_ITEM_03",
+      "category": "ninja",
+      "item_type": "scroll",
+      "item_id": "0xd8fd",
+      "item_name": "忍者传书",
+      "count": 1,
+      "x": 192645.22,
+      "y": 3800.97,
+      "z": 214649.58,
+      "kind": "大地图拾取",
+      "mask_bit": 256
+    },
+    {
+      "object_id": 8036153,
+      "save_key": 36195,
+      "obj_type": 7,
+      "reward_group": 8034,
+      "region_code": 11372,
+      "era": "江户",
+      "label": "CH08_WORLD_EDO_OP3_ITEM_07",
+      "category": "common",
+      "item_type": "scroll",
+      "item_id": "0x834d",
+      "item_name": "武人传书",
+      "count": 1,
+      "x": 197463.08,
+      "y": 3100.16,
+      "z": 219629.44,
+      "kind": "大地图拾取",
+      "mask_bit": 256
+    },
+    {
+      "object_id": 8033762,
+      "save_key": 50808,
+      "obj_type": 7,
+      "reward_group": 3631,
+      "region_code": 11372,
+      "era": "江户",
+      "label": "CH08_WORLD_EDO_OP3_ITEM_13",
+      "category": "samurai",
+      "item_type": "scroll",
+      "item_id": "0x7bd0",
+      "item_name": "武士传书",
+      "count": 1,
+      "x": 197261.36,
+      "y": 5390.28,
+      "z": 209424.33,
+      "kind": "大地图拾取",
+      "mask_bit": 256
+    },
+    {
+      "object_id": 8036021,
+      "save_key": 0,
+      "obj_type": 7,
+      "reward_group": 7255,
+      "region_code": 16746,
+      "era": "江户",
+      "label": "CH08_WORLD_EDO_OP3_ITEM_31",
+      "category": "common",
+      "item_type": "scroll",
+      "item_id": "0x834d",
+      "item_name": "武人传书",
+      "count": 1,
+      "x": 199211.89,
+      "y": 3635.81,
+      "z": 215067.36,
+      "kind": "大地图拾取",
+      "mask_bit": 512
+    },
+    {
+      "object_id": 8051278,
+      "save_key": 14626,
+      "obj_type": 6,
+      "reward_group": 3631,
+      "region_code": 12811,
+      "era": "江户",
+      "label": "CH08_MAIN02_CHOKODO_ITEM_005",
+      "category": "samurai",
+      "item_type": "scroll",
+      "item_id": "0x7bd0",
+      "item_name": "武士传书",
+      "count": 1,
+      "x": 171436.78,
+      "y": 6246.74,
+      "z": 163954.44,
+      "kind": "主线/关卡点位",
+      "mask_bit": 256
+    },
+    {
+      "object_id": 8053854,
+      "save_key": 50808,
+      "obj_type": 8,
+      "reward_group": 4041,
+      "region_code": 12811,
+      "era": "江户",
+      "label": "CH08_MAIN02_CHOKODO_MUJINA",
+      "category": "ninja",
+      "item_type": "note",
+      "item_id": "0x6cce",
+      "item_name": "忍者手记",
+      "count": 1,
+      "x": 174065.55,
+      "y": 7313.61,
+      "z": 158107.08,
+      "kind": "貉宝箱",
+      "mask_bit": 1024
+    },
+    {
+      "object_id": 8061241,
+      "save_key": 14626,
+      "obj_type": 7,
+      "reward_group": 1218,
+      "region_code": 12811,
+      "era": "江户",
+      "label": "CH08_MAIN03_DOKANYAMA_ITEM_002",
+      "category": "ninja",
+      "item_type": "scroll",
+      "item_id": "0xd8fd",
+      "item_name": "忍者传书",
+      "count": 1,
+      "x": 247120.36,
+      "y": 21592.1,
+      "z": 100905.27,
+      "kind": "主线/关卡点位",
+      "mask_bit": 256
+    },
+    {
+      "object_id": 9095650,
+      "save_key": 0,
+      "obj_type": 5,
+      "reward_group": 8201,
+      "region_code": 17640,
+      "era": "岛原 (DLC2)",
+      "label": "CH09_WORLD_SHIMABARA_1_ITEM_MUJINA",
+      "category": "ninja",
+      "item_type": "scroll",
+      "item_id": "0xd8fd",
+      "item_name": "忍者传书",
+      "count": 1,
+      "x": 33148.47,
+      "y": 11136.92,
+      "z": 34577.75,
+      "kind": "貉宝箱",
+      "mask_bit": 512
+    },
+    {
+      "object_id": 9030541,
+      "save_key": 0,
+      "obj_type": 7,
+      "reward_group": 9119,
+      "region_code": 12811,
+      "era": "岛原 (DLC2)",
+      "label": "CH09_MAIN03_ITEM_18",
+      "category": "common",
+      "item_type": "note",
+      "item_id": "0x6c68",
+      "item_name": "武人手记",
+      "count": 1,
+      "x": 51870.0,
+      "y": 11980.0,
+      "z": 71390.0,
+      "kind": "主线/关卡点位",
+      "mask_bit": 256
+    },
+    {
+      "object_id": 9034399,
+      "save_key": 33563,
+      "obj_type": 3,
+      "reward_group": 8,
+      "region_code": 10143,
+      "era": "岛原 (DLC2)",
+      "label": "CH09_MAIN03_NARRATIVE_01",
+      "category": "common",
+      "item_type": "note",
+      "item_id": "0x6c68",
+      "item_name": "武人手记",
+      "count": 1,
+      "x": 51141.25,
+      "y": 11361.06,
+      "z": 77862.52,
+      "kind": "主线/关卡点位",
+      "mask_bit": 256
+    },
+    {
+      "object_id": 9046578,
+      "save_key": 0,
+      "obj_type": 7,
+      "reward_group": 5421,
+      "region_code": 19984,
+      "era": "岛原 (DLC2)",
+      "label": "CH09_WORLD_FOREST_ITEM_43",
+      "category": "ninja",
+      "item_type": "note",
+      "item_id": "0x6cce",
+      "item_name": "忍者手记",
+      "count": 1,
+      "x": 21973.64,
+      "y": 13020.57,
+      "z": 98945.34,
+      "kind": "大地图拾取",
+      "mask_bit": 256
+    },
+    {
+      "object_id": 9042413,
+      "save_key": 50808,
+      "obj_type": 7,
+      "reward_group": 5421,
+      "region_code": 11741,
+      "era": "岛原 (DLC2)",
+      "label": "CH09_WORLD_FOREST_TREASURE_03",
+      "category": "ninja",
+      "item_type": "note",
+      "item_id": "0x6cce",
+      "item_name": "忍者手记",
+      "count": 1,
+      "x": 20898.57,
+      "y": 17621.7,
+      "z": 91360.25,
+      "kind": "宝箱",
+      "mask_bit": 256
+    },
+    {
+      "object_id": 9056022,
+      "save_key": 50808,
+      "obj_type": 7,
+      "reward_group": 5000,
+      "region_code": 12811,
+      "era": "岛原 (DLC2)",
+      "label": "CH09_MAIN04_UNZEN_ITEM_BOX_001",
+      "category": "samurai",
+      "item_type": "note",
+      "item_id": "0x133d",
+      "item_name": "武士手记",
+      "count": 1,
+      "x": 20883.42,
+      "y": 15870.86,
+      "z": 119757.41,
+      "kind": "宝箱",
+      "mask_bit": 256
+    },
+    {
+      "object_id": 9066599,
+      "save_key": 0,
+      "obj_type": 6,
+      "reward_group": 1913,
+      "region_code": 19984,
+      "era": "岛原 (DLC2)",
+      "label": "CH09_WORLD_VILLAGE_ITEM_08",
+      "category": "common",
+      "item_type": "scroll",
+      "item_id": "0x834d",
+      "item_name": "武人传书",
+      "count": 1,
+      "x": 52793.1,
+      "y": 11180.11,
+      "z": 123592.43,
+      "kind": "大地图拾取",
+      "mask_bit": 512
+    },
+    {
+      "object_id": 9064582,
+      "save_key": 0,
+      "obj_type": 8,
+      "reward_group": 8442,
+      "region_code": 19984,
+      "era": "岛原 (DLC2)",
+      "label": "CH09_WORLD_VILLAGE_ITEM_40",
+      "category": "samurai",
+      "item_type": "scroll",
+      "item_id": "0x7bd0",
+      "item_name": "武士传书",
+      "count": 1,
+      "x": 54866.41,
+      "y": 10841.61,
+      "z": 127098.77,
+      "kind": "大地图拾取",
+      "mask_bit": 256
+    },
+    {
+      "object_id": 9075772,
+      "save_key": 0,
+      "obj_type": 6,
+      "reward_group": 9001,
+      "region_code": 11741,
+      "era": "岛原 (DLC2)",
+      "label": "CH09_MAIN05_HARA_045",
+      "category": "ninja",
+      "item_type": "note",
+      "item_id": "0x6cce",
+      "item_name": "忍者手记",
+      "count": 1,
+      "x": 83820.1,
+      "y": 16343.27,
+      "z": 122623.57,
+      "kind": "主线/关卡点位",
+      "mask_bit": 256
+    },
+    {
+      "object_id": 9073009,
+      "save_key": 0,
+      "obj_type": 3,
+      "reward_group": 7384,
+      "region_code": 13642,
+      "era": "岛原 (DLC2)",
+      "label": "CH09_MAIN05_HARA_072",
+      "category": "common",
+      "item_type": "scroll",
+      "item_id": "0x834d",
+      "item_name": "武人传书",
+      "count": 1,
+      "x": 73044.37,
+      "y": 14590.42,
+      "z": 128005.4,
+      "kind": "主线/关卡点位",
+      "mask_bit": 256
+    },
+    {
+      "object_id": 9082297,
+      "save_key": 0,
+      "obj_type": 7,
+      "reward_group": 3762,
+      "region_code": 11741,
+      "era": "岛原 (DLC2)",
+      "label": "CH09_MAIN06_AREA_11_ITEM_03",
+      "category": "samurai",
+      "item_type": "note",
+      "item_id": "0x133d",
+      "item_name": "武士手记",
+      "count": 1,
+      "x": 179252.27,
+      "y": 13504.72,
+      "z": 182810.17,
+      "kind": "主线/关卡点位",
+      "mask_bit": 256
+    },
+    {
+      "object_id": 9089991,
+      "save_key": 0,
+      "obj_type": 5,
+      "reward_group": 5842,
+      "region_code": 11741,
+      "era": "岛原 (DLC2)",
+      "label": "CH09_MAIN06_AREA_15_ITEM_01",
+      "category": "ninja",
+      "item_type": "note",
+      "item_id": "0x6cce",
+      "item_name": "忍者手记",
+      "count": 1,
+      "x": 177348.03,
+      "y": 13215.69,
+      "z": 176651.75,
+      "kind": "主线/关卡点位",
+      "mask_bit": 256
+    },
+    {
+      "object_id": 9082888,
+      "save_key": 0,
+      "obj_type": 5,
+      "reward_group": 7797,
+      "region_code": 11741,
+      "era": "岛原 (DLC2)",
+      "label": "CH09_MAIN06_AREA_17_ITEM_00",
+      "category": "common",
+      "item_type": "note",
+      "item_id": "0x6c68",
+      "item_name": "武人手记",
+      "count": 1,
+      "x": 180754.11,
+      "y": 13529.84,
+      "z": 176795.53,
+      "kind": "主线/关卡点位",
+      "mask_bit": 256
+    }
+  ],
+  "excluded_ghost_map_points": [
+    {
+      "object_id": 158506,
+      "reason": "Players confirmed there is no in-game pickup at this location."
+    },
+    {
+      "object_id": 4015681,
+      "reason": "Players confirmed there is no in-game pickup at this location."
+    },
+    {
+      "object_id": 8040976,
+      "reason": "Players confirmed there is no in-game pickup at this location."
+    }
+  ],
+  "missions": [
+    {
+      "mission_index": 34,
+      "mission_key": 7356,
+      "name": "一言坂撤退战",
+      "slots": [
+        {
+          "slot": 2,
+          "playthrough": 3,
+          "reward_group": 7351,
+          "items": [
+            {
+              "category": "common",
+              "item_type": "note",
+              "item_name": "武人手记",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "slot": 3,
+          "playthrough": 4,
+          "reward_group": 1556,
+          "items": [
+            {
+              "category": "common",
+              "item_type": "note",
+              "item_name": "武人手记",
+              "count": 1
+            }
+          ]
+        }
+      ],
+      "era": "战国"
+    },
+    {
+      "mission_index": 35,
+      "mission_key": 52,
+      "name": "地狱现世",
+      "slots": [
+        {
+          "slot": 2,
+          "playthrough": 3,
+          "reward_group": 152,
+          "items": [
+            {
+              "category": "samurai",
+              "item_type": "note",
+              "item_name": "武士手记",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "slot": 3,
+          "playthrough": 4,
+          "reward_group": 6910,
+          "items": [
+            {
+              "category": "samurai",
+              "item_type": "note",
+              "item_name": "武士手记",
+              "count": 1
+            }
+          ]
+        }
+      ],
+      "era": "战国"
+    },
+    {
+      "mission_index": 36,
+      "mission_key": 7292,
+      "name": "海市蜃楼之城塞",
+      "slots": [
+        {
+          "slot": 2,
+          "playthrough": 3,
+          "reward_group": 8451,
+          "items": [
+            {
+              "category": "ninja",
+              "item_type": "note",
+              "item_name": "忍者手记",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "slot": 3,
+          "playthrough": 4,
+          "reward_group": 8023,
+          "items": [
+            {
+              "category": "ninja",
+              "item_type": "note",
+              "item_name": "忍者手记",
+              "count": 1
+            }
+          ]
+        }
+      ],
+      "era": "战国"
+    },
+    {
+      "mission_index": 37,
+      "mission_key": 3967,
+      "name": "侵略如火",
+      "slots": [
+        {
+          "slot": 2,
+          "playthrough": 3,
+          "reward_group": 479,
+          "items": [
+            {
+              "category": "common",
+              "item_type": "note",
+              "item_name": "武人手记",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "slot": 3,
+          "playthrough": 4,
+          "reward_group": 691,
+          "items": [
+            {
+              "category": "common",
+              "item_type": "note",
+              "item_name": "武人手记",
+              "count": 1
+            }
+          ]
+        }
+      ],
+      "era": "战国"
+    },
+    {
+      "mission_index": 38,
+      "mission_key": 5631,
+      "name": "虎之大义",
+      "slots": [
+        {
+          "slot": 0,
+          "playthrough": 1,
+          "reward_group": 2052,
+          "items": [
+            {
+              "category": "samurai",
+              "item_type": "scroll",
+              "item_name": "武士传书",
+              "count": 2
+            }
+          ]
+        },
+        {
+          "slot": 2,
+          "playthrough": 3,
+          "reward_group": 1945,
+          "items": [
+            {
+              "category": "samurai",
+              "item_type": "note",
+              "item_name": "武士手记",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "slot": 3,
+          "playthrough": 4,
+          "reward_group": 2698,
+          "items": [
+            {
+              "category": "samurai",
+              "item_type": "note",
+              "item_name": "武士手记",
+              "count": 1
+            }
+          ]
+        }
+      ],
+      "era": "战国"
+    },
+    {
+      "mission_index": 39,
+      "mission_key": 4946,
+      "name": "龙潭寺的怨灵",
+      "slots": [
+        {
+          "slot": 3,
+          "playthrough": 4,
+          "reward_group": 5207,
+          "items": [
+            {
+              "category": "ninja",
+              "item_type": "note",
+              "item_name": "忍者手记",
+              "count": 1
+            }
+          ]
+        }
+      ],
+      "era": "战国"
+    },
+    {
+      "mission_index": 40,
+      "mission_key": 9189,
+      "name": "妖姿洞的妖怪",
+      "slots": [
+        {
+          "slot": 3,
+          "playthrough": 4,
+          "reward_group": 2701,
+          "items": [
+            {
+              "category": "common",
+              "item_type": "note",
+              "item_name": "武人手记",
+              "count": 1
+            }
+          ]
+        }
+      ],
+      "era": "战国"
+    },
+    {
+      "mission_index": 45,
+      "mission_key": 50990,
+      "name": "灵山异象",
+      "slots": [
+        {
+          "slot": 2,
+          "playthrough": 3,
+          "reward_group": 2215,
+          "items": [
+            {
+              "category": "ninja",
+              "item_type": "note",
+              "item_name": "忍者手记",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "slot": 3,
+          "playthrough": 4,
+          "reward_group": 4230,
+          "items": [
+            {
+              "category": "samurai",
+              "item_type": "note",
+              "item_name": "武士手记",
+              "count": 1
+            }
+          ]
+        }
+      ],
+      "era": "平安"
+    },
+    {
+      "mission_index": 46,
+      "mission_key": 12009,
+      "name": "黑羽飘落的神域",
+      "slots": [
+        {
+          "slot": 2,
+          "playthrough": 3,
+          "reward_group": 16,
+          "items": [
+            {
+              "category": "common",
+              "item_type": "note",
+              "item_name": "武人手记",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "slot": 3,
+          "playthrough": 4,
+          "reward_group": 1956,
+          "items": [
+            {
+              "category": "ninja",
+              "item_type": "note",
+              "item_name": "忍者手记",
+              "count": 1
+            }
+          ]
+        }
+      ],
+      "era": "平安"
+    },
+    {
+      "mission_index": 47,
+      "mission_key": 39461,
+      "name": "奸谋诡计的废弃神社",
+      "slots": [
+        {
+          "slot": 2,
+          "playthrough": 3,
+          "reward_group": 9520,
+          "items": [
+            {
+              "category": "samurai",
+              "item_type": "note",
+              "item_name": "武士手记",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "slot": 3,
+          "playthrough": 4,
+          "reward_group": 4029,
+          "items": [
+            {
+              "category": "common",
+              "item_type": "note",
+              "item_name": "武人手记",
+              "count": 1
+            }
+          ]
+        }
+      ],
+      "era": "平安"
+    },
+    {
+      "mission_index": 48,
+      "mission_key": 60021,
+      "name": "罗城门之鬼",
+      "slots": [
+        {
+          "slot": 2,
+          "playthrough": 3,
+          "reward_group": 28,
+          "items": [
+            {
+              "category": "ninja",
+              "item_type": "note",
+              "item_name": "忍者手记",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "slot": 3,
+          "playthrough": 4,
+          "reward_group": 9428,
+          "items": [
+            {
+              "category": "samurai",
+              "item_type": "note",
+              "item_name": "武士手记",
+              "count": 1
+            }
+          ]
+        }
+      ],
+      "era": "平安"
+    },
+    {
+      "mission_index": 49,
+      "mission_key": 31541,
+      "name": "在冰都燃烧的灵树",
+      "slots": [
+        {
+          "slot": 0,
+          "playthrough": 1,
+          "reward_group": 5604,
+          "items": [
+            {
+              "category": "common",
+              "item_type": "scroll",
+              "item_name": "武人传书",
+              "count": 2
+            }
+          ]
+        },
+        {
+          "slot": 2,
+          "playthrough": 3,
+          "reward_group": 5102,
+          "items": [
+            {
+              "category": "common",
+              "item_type": "note",
+              "item_name": "武人手记",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "slot": 3,
+          "playthrough": 4,
+          "reward_group": 4271,
+          "items": [
+            {
+              "category": "ninja",
+              "item_type": "note",
+              "item_name": "忍者手记",
+              "count": 1
+            }
+          ]
+        }
+      ],
+      "era": "平安"
+    },
+    {
+      "mission_index": 50,
+      "mission_key": 13587,
+      "name": "灵树村落",
+      "slots": [
+        {
+          "slot": 2,
+          "playthrough": 3,
+          "reward_group": 8667,
+          "items": [
+            {
+              "category": "samurai",
+              "item_type": "note",
+              "item_name": "武士手记",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "slot": 3,
+          "playthrough": 4,
+          "reward_group": 9720,
+          "items": [
+            {
+              "category": "common",
+              "item_type": "note",
+              "item_name": "武人手记",
+              "count": 1
+            }
+          ]
+        }
+      ],
+      "era": "平安"
+    },
+    {
+      "mission_index": 51,
+      "mission_key": 3090,
+      "name": "在幽冥之根的深渊中",
+      "slots": [
+        {
+          "slot": 0,
+          "playthrough": 1,
+          "reward_group": 7929,
+          "items": [
+            {
+              "category": "ninja",
+              "item_type": "scroll",
+              "item_name": "忍者传书",
+              "count": 2
+            }
+          ]
+        },
+        {
+          "slot": 2,
+          "playthrough": 3,
+          "reward_group": 6904,
+          "items": [
+            {
+              "category": "ninja",
+              "item_type": "note",
+              "item_name": "忍者手记",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "slot": 3,
+          "playthrough": 4,
+          "reward_group": 8934,
+          "items": [
+            {
+              "category": "samurai",
+              "item_type": "note",
+              "item_name": "武士手记",
+              "count": 1
+            }
+          ]
+        }
+      ],
+      "era": "平安"
+    },
+    {
+      "mission_index": 52,
+      "mission_key": 42164,
+      "name": "希望之光",
+      "slots": [
+        {
+          "slot": 2,
+          "playthrough": 3,
+          "reward_group": 198,
+          "items": [
+            {
+              "category": "common",
+              "item_type": "note",
+              "item_name": "武人手记",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "slot": 3,
+          "playthrough": 4,
+          "reward_group": 2109,
+          "items": [
+            {
+              "category": "ninja",
+              "item_type": "note",
+              "item_name": "忍者手记",
+              "count": 1
+            }
+          ]
+        }
+      ],
+      "era": "平安"
+    },
+    {
+      "mission_index": 57,
+      "mission_key": 19854,
+      "name": "诱人的三弦音色",
+      "slots": [
+        {
+          "slot": 2,
+          "playthrough": 3,
+          "reward_group": 7080,
+          "items": [
+            {
+              "category": "samurai",
+              "item_type": "note",
+              "item_name": "武士手记",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "slot": 3,
+          "playthrough": 4,
+          "reward_group": 9033,
+          "items": [
+            {
+              "category": "common",
+              "item_type": "note",
+              "item_name": "武人手记",
+              "count": 1
+            }
+          ]
+        }
+      ],
+      "era": "幕末"
+    },
+    {
+      "mission_index": 58,
+      "mission_key": 52307,
+      "name": "奈落深渊之怪",
+      "slots": [
+        {
+          "slot": 3,
+          "playthrough": 4,
+          "reward_group": 3335,
+          "items": [
+            {
+              "category": "samurai",
+              "item_type": "note",
+              "item_name": "武士手记",
+              "count": 1
+            }
+          ]
+        }
+      ],
+      "era": "幕末"
+    },
+    {
+      "mission_index": 59,
+      "mission_key": 59325,
+      "name": "玷污清水的怨念",
+      "slots": [
+        {
+          "slot": 3,
+          "playthrough": 4,
+          "reward_group": 2575,
+          "items": [
+            {
+              "category": "ninja",
+              "item_type": "note",
+              "item_name": "忍者手记",
+              "count": 1
+            }
+          ]
+        }
+      ],
+      "era": "幕末"
+    },
+    {
+      "mission_index": 60,
+      "mission_key": 16414,
+      "name": "伏魔伽蓝",
+      "slots": [
+        {
+          "slot": 2,
+          "playthrough": 3,
+          "reward_group": 4387,
+          "items": [
+            {
+              "category": "ninja",
+              "item_type": "note",
+              "item_name": "忍者手记",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "slot": 3,
+          "playthrough": 4,
+          "reward_group": 1691,
+          "items": [
+            {
+              "category": "common",
+              "item_type": "note",
+              "item_name": "武人手记",
+              "count": 1
+            }
+          ]
+        }
+      ],
+      "era": "幕末"
+    },
+    {
+      "mission_index": 61,
+      "mission_key": 7658,
+      "name": "神君继承者",
+      "slots": [
+        {
+          "slot": 0,
+          "playthrough": 1,
+          "reward_group": 2843,
+          "items": [
+            {
+              "category": "samurai",
+              "item_type": "scroll",
+              "item_name": "武士传书",
+              "count": 2
+            }
+          ]
+        },
+        {
+          "slot": 2,
+          "playthrough": 3,
+          "reward_group": 5346,
+          "items": [
+            {
+              "category": "common",
+              "item_type": "note",
+              "item_name": "武人手记",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "slot": 3,
+          "playthrough": 4,
+          "reward_group": 472,
+          "items": [
+            {
+              "category": "samurai",
+              "item_type": "note",
+              "item_name": "武士手记",
+              "count": 1
+            }
+          ]
+        }
+      ],
+      "era": "幕末"
+    },
+    {
+      "mission_index": 62,
+      "mission_key": 23748,
+      "name": "孤剑",
+      "slots": [
+        {
+          "slot": 3,
+          "playthrough": 4,
+          "reward_group": 8485,
+          "items": [
+            {
+              "category": "ninja",
+              "item_type": "note",
+              "item_name": "忍者手记",
+              "count": 1
+            }
+          ]
+        }
+      ],
+      "era": "幕末"
+    },
+    {
+      "mission_index": 63,
+      "mission_key": 45645,
+      "name": "宿怨的尽头",
+      "slots": [
+        {
+          "slot": 0,
+          "playthrough": 1,
+          "reward_group": 9406,
+          "items": [
+            {
+              "category": "common",
+              "item_type": "scroll",
+              "item_name": "武人传书",
+              "count": 2
+            }
+          ]
+        },
+        {
+          "slot": 2,
+          "playthrough": 3,
+          "reward_group": 9387,
+          "items": [
+            {
+              "category": "samurai",
+              "item_type": "note",
+              "item_name": "武士手记",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "slot": 3,
+          "playthrough": 4,
+          "reward_group": 8595,
+          "items": [
+            {
+              "category": "common",
+              "item_type": "note",
+              "item_name": "武人手记",
+              "count": 1
+            },
+            {
+              "category": "samurai",
+              "item_type": "note",
+              "item_name": "武士手记",
+              "count": 1
+            },
+            {
+              "category": "ninja",
+              "item_type": "note",
+              "item_name": "忍者手记",
+              "count": 1
+            }
+          ]
+        }
+      ],
+      "era": "幕末"
+    },
+    {
+      "mission_index": 67,
+      "mission_key": 4953,
+      "name": "荒废的城郭",
+      "slots": [
+        {
+          "slot": 2,
+          "playthrough": 3,
+          "reward_group": 4630,
+          "items": [
+            {
+              "category": "common",
+              "item_type": "note",
+              "item_name": "武人手记",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "slot": 3,
+          "playthrough": 4,
+          "reward_group": 754,
+          "items": [
+            {
+              "category": "common",
+              "item_type": "note",
+              "item_name": "武人手记",
+              "count": 1
+            }
+          ]
+        }
+      ],
+      "era": "岛原 (DLC2)"
+    },
+    {
+      "mission_index": 68,
+      "mission_key": 6634,
+      "name": "空虚的学舍",
+      "slots": [
+        {
+          "slot": 2,
+          "playthrough": 3,
+          "reward_group": 9101,
+          "items": [
+            {
+              "category": "samurai",
+              "item_type": "note",
+              "item_name": "武士手记",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "slot": 3,
+          "playthrough": 4,
+          "reward_group": 3306,
+          "items": [
+            {
+              "category": "samurai",
+              "item_type": "note",
+              "item_name": "武士手记",
+              "count": 1
+            }
+          ]
+        }
+      ],
+      "era": "岛原 (DLC2)"
+    },
+    {
+      "mission_index": 69,
+      "mission_key": 46078,
+      "name": "龙卷盘旋的山城",
+      "slots": [
+        {
+          "slot": 2,
+          "playthrough": 3,
+          "reward_group": 2314,
+          "items": [
+            {
+              "category": "ninja",
+              "item_type": "note",
+              "item_name": "忍者手记",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "slot": 3,
+          "playthrough": 4,
+          "reward_group": 3055,
+          "items": [
+            {
+              "category": "ninja",
+              "item_type": "note",
+              "item_name": "忍者手记",
+              "count": 1
+            }
+          ]
+        }
+      ],
+      "era": "岛原 (DLC2)"
+    },
+    {
+      "mission_index": 70,
+      "mission_key": 56338,
+      "name": "秘传守护者",
+      "slots": [
+        {
+          "slot": 2,
+          "playthrough": 3,
+          "reward_group": 8545,
+          "items": [
+            {
+              "category": "ninja",
+              "item_type": "note",
+              "item_name": "忍者手记",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "slot": 3,
+          "playthrough": 4,
+          "reward_group": 3461,
+          "items": [
+            {
+              "category": "common",
+              "item_type": "note",
+              "item_name": "武人手记",
+              "count": 1
+            }
+          ]
+        }
+      ],
+      "era": "岛原 (DLC2)"
+    },
+    {
+      "mission_index": 71,
+      "mission_key": 63694,
+      "name": "岛原的年轻武者",
+      "slots": [
+        {
+          "slot": 0,
+          "playthrough": 1,
+          "reward_group": 458,
+          "items": [
+            {
+              "category": "samurai",
+              "item_type": "note",
+              "item_name": "武士手记",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "slot": 2,
+          "playthrough": 3,
+          "reward_group": 8343,
+          "items": [
+            {
+              "category": "common",
+              "item_type": "note",
+              "item_name": "武人手记",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "slot": 3,
+          "playthrough": 4,
+          "reward_group": 1287,
+          "items": [
+            {
+              "category": "samurai",
+              "item_type": "note",
+              "item_name": "武士手记",
+              "count": 1
+            }
+          ]
+        }
+      ],
+      "era": "岛原 (DLC2)"
+    },
+    {
+      "mission_index": 73,
+      "mission_key": 37226,
+      "name": "遭玷污的湛蓝",
+      "slots": [
+        {
+          "slot": 0,
+          "playthrough": 1,
+          "reward_group": 4376,
+          "items": [
+            {
+              "category": "common",
+              "item_type": "note",
+              "item_name": "武人手记",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "slot": 2,
+          "playthrough": 3,
+          "reward_group": 9584,
+          "items": [
+            {
+              "category": "ninja",
+              "item_type": "note",
+              "item_name": "忍者手记",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "slot": 3,
+          "playthrough": 4,
+          "reward_group": 3304,
+          "items": [
+            {
+              "category": "ninja",
+              "item_type": "note",
+              "item_name": "忍者手记",
+              "count": 1
+            }
+          ]
+        }
+      ],
+      "era": "岛原 (DLC2)"
+    },
+    {
+      "mission_index": 76,
+      "mission_key": 31660,
+      "name": "邪法灵场",
+      "slots": [
+        {
+          "slot": 0,
+          "playthrough": 1,
+          "reward_group": 5396,
+          "items": [
+            {
+              "category": "samurai",
+              "item_type": "note",
+              "item_name": "武士手记",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "slot": 2,
+          "playthrough": 3,
+          "reward_group": 4513,
+          "items": [
+            {
+              "category": "common",
+              "item_type": "note",
+              "item_name": "武人手记",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "slot": 3,
+          "playthrough": 4,
+          "reward_group": 2449,
+          "items": [
+            {
+              "category": "samurai",
+              "item_type": "note",
+              "item_name": "武士手记",
+              "count": 1
+            }
+          ]
+        }
+      ],
+      "era": "岛原 (DLC2)"
+    },
+    {
+      "mission_index": 78,
+      "mission_key": 60141,
+      "name": "恐惧城塞",
+      "slots": [
+        {
+          "slot": 0,
+          "playthrough": 1,
+          "reward_group": 9945,
+          "items": [
+            {
+              "category": "ninja",
+              "item_type": "note",
+              "item_name": "忍者手记",
+              "count": 2
+            }
+          ]
+        },
+        {
+          "slot": 2,
+          "playthrough": 3,
+          "reward_group": 8890,
+          "items": [
+            {
+              "category": "samurai",
+              "item_type": "note",
+              "item_name": "武士手记",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "slot": 3,
+          "playthrough": 4,
+          "reward_group": 4118,
+          "items": [
+            {
+              "category": "ninja",
+              "item_type": "note",
+              "item_name": "忍者手记",
+              "count": 1
+            }
+          ]
+        }
+      ],
+      "era": "岛原 (DLC2)"
+    },
+    {
+      "mission_index": 79,
+      "mission_key": 18977,
+      "name": "比冥海更深的地狱",
+      "slots": [
+        {
+          "slot": 0,
+          "playthrough": 1,
+          "reward_group": 5477,
+          "items": [
+            {
+              "category": "common",
+              "item_type": "note",
+              "item_name": "武人手记",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "slot": 2,
+          "playthrough": 3,
+          "reward_group": 1096,
+          "items": [
+            {
+              "category": "ninja",
+              "item_type": "note",
+              "item_name": "忍者手记",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "slot": 3,
+          "playthrough": 4,
+          "reward_group": 9289,
+          "items": [
+            {
+              "category": "common",
+              "item_type": "note",
+              "item_name": "武人手记",
+              "count": 1
+            },
+            {
+              "category": "samurai",
+              "item_type": "note",
+              "item_name": "武士手记",
+              "count": 1
+            },
+            {
+              "category": "ninja",
+              "item_type": "note",
+              "item_name": "忍者手记",
+              "count": 1
+            }
+          ]
+        }
+      ],
+      "era": "岛原 (DLC2)"
+    },
+    {
+      "mission_index": 102,
+      "mission_key": 54807,
+      "name": "平川门怪谈",
+      "slots": [
+        {
+          "slot": 0,
+          "playthrough": 1,
+          "reward_group": 8709,
+          "items": [
+            {
+              "category": "common",
+              "item_type": "note",
+              "item_name": "武人手记",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "slot": 1,
+          "playthrough": 2,
+          "reward_group": 7708,
+          "items": [
+            {
+              "category": "common",
+              "item_type": "note",
+              "item_name": "武人手记",
+              "count": 1
+            },
+            {
+              "category": "samurai",
+              "item_type": "note",
+              "item_name": "武士手记",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "slot": 2,
+          "playthrough": 3,
+          "reward_group": 7206,
+          "items": [
+            {
+              "category": "common",
+              "item_type": "note",
+              "item_name": "武人手记",
+              "count": 1
+            },
+            {
+              "category": "samurai",
+              "item_type": "note",
+              "item_name": "武士手记",
+              "count": 1
+            }
+          ]
+        }
+      ],
+      "era": "江户"
+    },
+    {
+      "mission_index": 103,
+      "mission_key": 15192,
+      "name": "灾祸的序幕",
+      "slots": [
+        {
+          "slot": 0,
+          "playthrough": 1,
+          "reward_group": 7968,
+          "items": [
+            {
+              "category": "samurai",
+              "item_type": "note",
+              "item_name": "武士手记",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "slot": 1,
+          "playthrough": 2,
+          "reward_group": 7422,
+          "items": [
+            {
+              "category": "samurai",
+              "item_type": "note",
+              "item_name": "武士手记",
+              "count": 1
+            },
+            {
+              "category": "ninja",
+              "item_type": "note",
+              "item_name": "忍者手记",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "slot": 2,
+          "playthrough": 3,
+          "reward_group": 8238,
+          "items": [
+            {
+              "category": "samurai",
+              "item_type": "note",
+              "item_name": "武士手记",
+              "count": 1
+            },
+            {
+              "category": "ninja",
+              "item_type": "note",
+              "item_name": "忍者手记",
+              "count": 1
+            }
+          ]
+        }
+      ],
+      "era": "江户"
+    },
+    {
+      "mission_index": 104,
+      "mission_key": 55374,
+      "name": "梦回庆安之世",
+      "slots": [
+        {
+          "slot": 0,
+          "playthrough": 1,
+          "reward_group": 1082,
+          "items": [
+            {
+              "category": "ninja",
+              "item_type": "note",
+              "item_name": "忍者手记",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "slot": 1,
+          "playthrough": 2,
+          "reward_group": 2454,
+          "items": [
+            {
+              "category": "common",
+              "item_type": "note",
+              "item_name": "武人手记",
+              "count": 1
+            },
+            {
+              "category": "ninja",
+              "item_type": "note",
+              "item_name": "忍者手记",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "slot": 2,
+          "playthrough": 3,
+          "reward_group": 7793,
+          "items": [
+            {
+              "category": "common",
+              "item_type": "note",
+              "item_name": "武人手记",
+              "count": 1
+            },
+            {
+              "category": "ninja",
+              "item_type": "note",
+              "item_name": "忍者手记",
+              "count": 1
+            }
+          ]
+        }
+      ],
+      "era": "江户"
+    },
+    {
+      "mission_index": 105,
+      "mission_key": 17433,
+      "name": "碧眼所凝视之物",
+      "slots": [
+        {
+          "slot": 0,
+          "playthrough": 1,
+          "reward_group": 6276,
+          "items": [
+            {
+              "category": "common",
+              "item_type": "note",
+              "item_name": "武人手记",
+              "count": 1
+            }
+          ]
+        }
+      ],
+      "era": "江户"
+    },
+    {
+      "mission_index": 106,
+      "mission_key": 39968,
+      "name": "未能送达的消息",
+      "slots": [
+        {
+          "slot": 0,
+          "playthrough": 1,
+          "reward_group": 4043,
+          "items": [
+            {
+              "category": "samurai",
+              "item_type": "note",
+              "item_name": "武士手记",
+              "count": 1
+            }
+          ]
+        }
+      ],
+      "era": "江户"
+    },
+    {
+      "mission_index": 107,
+      "mission_key": 18449,
+      "name": "虫祸来袭",
+      "slots": [
+        {
+          "slot": 0,
+          "playthrough": 1,
+          "reward_group": 7491,
+          "items": [
+            {
+              "category": "ninja",
+              "item_type": "note",
+              "item_name": "忍者手记",
+              "count": 1
+            }
+          ]
+        }
+      ],
+      "era": "江户"
+    }
+  ],
+  "enemies": [
+    {
+      "enemy_id": 9077457,
+      "reward_group": 7083,
+      "label": "CH09_MAIN05_HARA_SAGEBARI",
+      "items": [
+        {
+          "category": "ninja",
+          "item_type": "scroll",
+          "item_name": "忍者传书",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "enemy_id": 9082692,
+      "reward_group": 5852,
+      "label": "CH09_WORLD_MAIN06_AREA_19_ENEMY_00",
+      "items": [
+        {
+          "category": "samurai",
+          "item_type": "scroll",
+          "item_name": "武士传书",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "enemy_id": 9046228,
+      "reward_group": 5305,
+      "label": "CH09_WORLD_FOREST_KITAN_54_BOSS_01",
+      "items": [
+        {
+          "category": "common",
+          "item_type": "scroll",
+          "item_name": "武人传书",
+          "count": 1
+        }
+      ]
+    }
+  ]
+}

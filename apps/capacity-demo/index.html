@@ -1,0 +1,1693 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>仁王3 技能容量查漏助手</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --page-bg: #dce2ec;
+    --shell-bg: #e5e9f0;
+    --surface: #eef1f7;
+    --surface-2: #f7f9fc;
+    --border: #ccd5e3;
+    --border-strong: #bcc8d7;
+    --text: #26384b;
+    --muted: #64798e;
+    --primary: #527b9f;
+    --primary-hover: #446a8c;
+    --ok-bg: #dff3e8;
+    --ok-bd: #a8d8be;
+    --ok-fg: #256846;
+    --miss-bg: #fbe5e5;
+    --miss-bd: #e9b9b9;
+    --miss-fg: #b23b3b;
+  }
+  html, body {
+    height: 100%;
+    width: 100%;
+    overflow: hidden;
+    margin: 0;
+    padding: 0;
+    font: 13px/1.5 "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", sans-serif;
+    color: var(--text);
+    background: var(--shell-bg);
+    user-select: none;
+  }
+  input, select, td, .item-info { user-select: text; }
+  button, select, input { font: inherit; color: inherit; }
+  button { cursor: pointer; transition: 0.14s ease; }
+  ::-webkit-scrollbar { width: 7px; height: 7px; }
+  ::-webkit-scrollbar-thumb { background: #a9b8c8; border: 2px solid transparent; background-clip: padding-box; border-radius: 10px; }
+  ::-webkit-scrollbar-thumb:hover { background: #899db3; border: 2px solid transparent; background-clip: padding-box; }
+
+  .app-shell {
+    width: 100vw;
+    height: 100vh;
+    background: var(--shell-bg);
+    border: 1px solid #bcc7d6;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* Frameless Topbar (matches Nioh3 Studio) */
+  .topbar {
+    height: 50px;
+    flex-shrink: 0;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    padding: 0 8px 0 16px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-shrink: 0;
+    height: 100%;
+  }
+  .brand h1 {
+    font-size: 15.5px;
+    font-weight: 700;
+    letter-spacing: 0.4px;
+    color: #213447;
+  }
+  .drag-spacer {
+    flex: 1;
+    height: 100%;
+    min-width: 20px;
+  }
+  .toplinks {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 10px;
+    white-space: nowrap;
+    padding: 5px 14px;
+    background: var(--surface);
+    border-top: 1px solid var(--border);
+  }
+  .credits { margin-right: auto; font-size: 11px; color: #727c87; }
+  .toplinks button { padding: 6px 12px; background: #f8fafc; border: 1px solid #b6c6d9; border-radius: 5px; font-size: 12px; }
+  .toplinks button:hover { background: #dde8f5; }
+  .topbar-right {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+  .win-controls {
+    display: none;
+    align-items: center;
+    gap: 2px;
+    margin-left: 6px;
+    padding-left: 8px;
+    border-left: 1px solid #d0d8e4;
+  }
+  .win-controls.visible { display: inline-flex; }
+  .win-btn {
+    width: 34px;
+    height: 30px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: #4b6177;
+    font-size: 13px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+  }
+  .win-btn:hover { background: #dde5f0; color: #1d3145; }
+  .win-btn.close:hover { background: #e05252; color: #ffffff; }
+  .live-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 11px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+    background: #eef2f7;
+    border: 1px solid #c7d2e0;
+    color: var(--muted);
+  }
+  .live-pill.connected {
+    background: var(--ok-bg);
+    border-color: var(--ok-bd);
+    color: var(--ok-fg);
+  }
+  .live-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: #9aa9b8;
+  }
+  .live-pill.connected .live-dot { background: #2fa368; }
+
+  .btn {
+    border: 1px solid #c0cde0;
+    background: #fafcff;
+    color: #355777;
+    border-radius: 7px;
+    padding: 5px 11px;
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .btn:hover:not(:disabled) { background: #e8f0fa; border-color: #93b2d1; }
+  .btn:disabled { opacity: 0.48; cursor: default; }
+  .btn-primary {
+    border-color: var(--primary);
+    background: var(--primary);
+    color: #ffffff;
+  }
+  .btn-primary:hover:not(:disabled) { background: var(--primary-hover); border-color: var(--primary-hover); }
+  .btn-done {
+    background: var(--ok-bg);
+    border-color: var(--ok-bd);
+    color: var(--ok-fg);
+  }
+
+  select, input[type="text"] {
+    height: 31px;
+    padding: 0 10px;
+    background: #fafcff;
+    border: 1px solid #bfd0e3;
+    border-radius: 7px;
+    font-size: 12.5px;
+    color: var(--text);
+  }
+
+  /* Main body fills viewport cleanly with zero outer scroll */
+  .main {
+    flex: 1;
+    min-height: 0;
+    padding: 12px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    overflow: hidden;
+  }
+  .err-banner {
+    display: none;
+    flex-shrink: 0;
+    background: var(--miss-bg);
+    border: 1px solid var(--miss-bd);
+    color: var(--miss-fg);
+    padding: 8px 12px;
+    border-radius: 8px;
+    font-size: 12.5px;
+  }
+
+  /* 3 semantic capacity cards */
+  .cap-grid {
+    flex-shrink: 0;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 12px;
+  }
+  .cap-card {
+    border-radius: 10px;
+    padding: 10px 14px;
+    border: 1px solid var(--bd);
+    background: var(--bg);
+    box-shadow: 0 2px 5px rgba(53, 76, 104, 0.05);
+  }
+  .cap-card.common { --bg: #e3edf1; --bd: #c8d9e0; --acc: #366a97; }
+  .cap-card.samurai { --bg: #f2eee5; --bd: #d9d2c3; --acc: #966828; }
+  .cap-card.ninja { --bg: #ebe7f3; --bd: #d0c9e1; --acc: #684b90; }
+  .cap-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+  }
+  .cap-name { font-size: 14px; font-weight: 700; color: var(--acc); }
+  .cap-num { font-size: 28px; font-weight: 800; color: #1f3042; line-height: 1; }
+  .cap-pips {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    margin: 8px 0 8px;
+  }
+  .pip {
+    width: 24px;
+    height: 7px;
+    border-radius: 4px;
+    background: rgba(38, 56, 75, 0.14);
+  }
+  .pip.on { background: var(--acc); }
+  .cap-pips span { font-size: 12px; color: #54697d; margin-left: 5px; }
+  .cap-miss {
+    font-size: 12px;
+    color: #5a6f82;
+    border-top: 1px dashed rgba(38, 56, 75, 0.14);
+    padding-top: 6px;
+  }
+  .cap-miss b { color: #b54545; }
+
+  /* Workspace card stretches proportionally to fill remaining height */
+  .work-card {
+    flex: 1;
+    min-height: 0;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    overflow: hidden;
+  }
+  .control-bar {
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    padding-bottom: 10px;
+    border-bottom: 1px solid #d5dde9;
+  }
+  .seg-tabs {
+    display: inline-flex;
+    background: #dce3ee;
+    border: 1px solid #c4cfdf;
+    border-radius: 8px;
+    padding: 3px;
+    gap: 3px;
+  }
+  .seg-tab {
+    border: 0;
+    background: transparent;
+    padding: 5px 14px;
+    border-radius: 6px;
+    font-size: 13px;
+    font-weight: 600;
+    color: #49617a;
+  }
+  .seg-tab:hover { color: #26384b; }
+  .seg-tab.active {
+    background: var(--primary);
+    color: #ffffff;
+    box-shadow: 0 1px 3px rgba(34, 58, 84, 0.24);
+  }
+  .controls-right {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .ctrl-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+
+  /* Fluid full-height stage across all 3 modules */
+  .tab-stage {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  /* Map split layout */
+  .map-split {
+    flex: 1;
+    display: grid;
+    grid-template-columns: minmax(440px, min(520px, 44%)) 1fr;
+    gap: 14px;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .map-frame {
+    background: #262930;
+    border: 1px solid #a88b43;
+    border-radius: 9px;
+    padding: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    height: 100%;
+    min-height: 0;
+  }
+  .map-frame svg {
+    width: 100%;
+    flex: 1;
+    min-height: 0;
+    display: block;
+    border-radius: 6px;
+    background: #14171d;
+  }
+  .map-legend {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    font-size: 11.5px;
+    color: #d4dad1;
+    padding: 0 3px;
+    flex-shrink: 0;
+  }
+  .dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    display: inline-block;
+    margin-right: 4px;
+  }
+
+  .right-col {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 0;
+    height: 100%;
+    min-height: 0;
+  }
+
+  /* Exploration reward card merged into Map tab (bounded height) */
+  .expl-card {
+    background: #f5f2ea;
+    border: 1px solid #d9cfbc;
+    border-radius: 8px;
+    padding: 9px 12px;
+    flex-shrink: 0;
+    max-height: 124px;
+    overflow-y: auto;
+  }
+  .expl-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 6px;
+  }
+  .expl-head b { font-size: 12.5px; color: #6e501f; }
+  .expl-head span { font-size: 11.5px; color: #7c6848; }
+  .expl-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .expl-chip {
+    background: #fffdf8;
+    border: 1px solid #dfd5c2;
+    border-radius: 6px;
+    padding: 3px 8px;
+    font-size: 11.5px;
+    color: #463a26;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+
+  /* List box */
+  .list-box {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+  }
+  .list-head {
+    padding: 9px 12px;
+    background: #e8edf5;
+    border-bottom: 1px solid #d2dbe8;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    flex-shrink: 0;
+  }
+  .list-head b { font-size: 13px; color: var(--text); }
+  .list-head label {
+    font-size: 12px;
+    color: var(--muted);
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    cursor: pointer;
+  }
+  .list-head .actions {
+    margin-left: auto;
+    display: flex;
+    gap: 6px;
+  }
+  .list-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+  }
+  .item-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 9px 12px;
+    border-bottom: 1px solid #e4eaf2;
+    cursor: pointer;
+  }
+  .item-row:last-child { border-bottom: 0; }
+  .item-row:hover { background: #f0f5fb; }
+  .item-row.selected { background: #e4effb; }
+  .tag {
+    padding: 2px 8px;
+    border-radius: 5px;
+    font-size: 11.5px;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+  .tag.common { background: #dce9f5; color: #2d5d88; }
+  .tag.samurai { background: #f2e5cb; color: #84591b; }
+  .tag.ninja { background: #e5dcf2; color: #5f4188; }
+  .tag.ok { background: var(--ok-bg); color: var(--ok-fg); }
+  .tag.miss { background: var(--miss-bg); color: var(--miss-fg); }
+
+  .item-info { flex: 1; min-width: 0; }
+  .item-info strong { display: block; font-size: 13px; color: #1f3245; }
+  .item-info span { font-size: 11.5px; color: var(--muted); }
+  .item-actions { display: flex; gap: 6px; flex-shrink: 0; }
+
+  /* Tables for Missions & Shops */
+  .table-wrap {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+  }
+  .table-scroll { flex: 1; min-height: 0; overflow-y: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  th, td { padding: 9px 12px; text-align: left; border-bottom: 1px solid #e4eaf2; }
+  th { background: #e8edf5; color: #4f647a; font-weight: 600; position: sticky; top: 0; z-index: 2; }
+  tr:hover td { background: #f2f6fb; }
+  tr.era-group-row td {
+    background: #e3eaf3;
+    color: #2f4b68;
+    font-weight: 700;
+    font-size: 12px;
+    padding: 6px 12px;
+  }
+
+  .tip-bar {
+    flex-shrink: 0;
+    background: #d4e9f8;
+    border: 1px solid #a8cde7;
+    border-left: 4px solid #459ad2;
+    border-radius: 8px;
+    padding: 7px 12px;
+    font-size: 12px;
+    color: #234d70;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .toast-bar {
+    display: none;
+    padding: 8px 12px;
+    border-radius: 8px;
+    font-size: 12.5px;
+    font-weight: 600;
+  }
+  .toast-bar.ok { background: var(--ok-bg); border: 1px solid var(--ok-bd); color: var(--ok-fg); }
+  .toast-bar.err { background: var(--miss-bg); border: 1px solid var(--miss-bd); color: var(--miss-fg); }
+  .empty { text-align: center; padding: 34px 12px; color: var(--muted); font-size: 13px; }
+  #grantDialog {
+    margin: auto;
+    width: min(432px, calc(100vw - 32px));
+    background: #f2f5fa;
+    color: var(--text);
+    border: 1px solid #c2cfdf;
+    border-radius: 12px;
+    box-shadow: 0 16px 48px rgba(20, 36, 54, 0.24);
+  }
+  #grantDialog::backdrop {
+    background: rgba(22, 34, 48, 0.38);
+    backdrop-filter: blur(3px);
+  }
+  #grantDialog form { padding: 18px 20px; }
+  #grantDialog header, #grantDialog footer, .grant-card { display: flex; align-items: center; gap: 10px; }
+  #grantDialog img { border-radius: 7px; }
+  #grantHeading { font-size: 16px; color: #213447; }
+  .grant-close { margin-left: auto; width: 30px; height: 30px; border: 0; border-radius: 6px; background: transparent; color: #52667d; }
+  .grant-close:hover { background: #dfe7f1; }
+  .grant-card { margin: 18px 0 12px; padding: 14px; border-radius: 9px; background: white; border: 1px solid #d6e0ec; }
+  #grantItem { flex-shrink: 0; }
+  #grantPoint { font-size: 14px; overflow-wrap: anywhere; }
+  #grantNote { line-height: 1.8; color: #495f76; }
+  #grantDialog footer { justify-content: flex-end; border-top: 1px solid #d6e0ec; margin-top: 18px; padding-top: 14px; }
+  #grantDialog .btn { min-width: 82px; height: 34px; }
+</style>
+</head>
+<body>
+<div class="app-shell">
+  <header class="topbar">
+    <div class="brand pywebview-drag-region">
+      <h1>仁王3 技能容量查漏助手</h1>
+    </div>
+    <div class="drag-spacer pywebview-drag-region" id="dragSpacer"></div>
+    <div class="topbar-right">
+      <span class="live-pill" id="livePill"><i class="live-dot"></i><span id="liveText">正在检测游戏连接...</span></span>
+      <button class="btn" id="refreshLive" title="重新检测并同步游戏状态">↻ 刷新</button>
+      <select id="saveSelect" title="选择本机存档" style="max-width:210px;"></select>
+      <button class="btn" id="btnPickFile">打开其他存档</button>
+      <input type="file" id="fileInput" accept=".bin,.BIN" style="display:none" />
+      <div class="win-controls" id="winControls">
+        <button class="win-btn" id="btnWinMin" title="最小化">&#x2212;</button>
+        <button class="win-btn" id="btnWinMax" title="最大化 / 还原">&#x25A1;</button>
+        <button class="win-btn close" id="btnWinClose" title="关闭">&#x2715;</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="main">
+    <div class="err-banner" id="errBox"></div>
+
+    <!-- 3 Capacity Summary Cards -->
+    <section class="cap-grid" id="capGrid"></section>
+
+    <!-- Main Workspace -->
+    <section class="work-card">
+      <div class="control-bar">
+        <div class="seg-tabs" id="moduleTabs">
+          <button class="seg-tab active" data-tab="map">地图查漏</button>
+          <button class="seg-tab" data-tab="missions">任务首通</button>
+          <button class="seg-tab" data-tab="shops">魑魅兑换</button>
+        </div>
+
+        <!-- Map controls (shown on Map tab) -->
+        <div class="controls-right" id="mapControls">
+          <span class="ctrl-group">地图 <select id="eraSelect"></select></span>
+          <span class="ctrl-group">区域 <select id="regionSelect"></select></span>
+          <span class="ctrl-group">类别
+            <select id="catSelect">
+              <option value="all">全部类别</option>
+              <option value="common">共通</option>
+              <option value="samurai">武士</option>
+              <option value="ninja">忍者</option>
+            </select>
+          </span>
+        </div>
+
+        <!-- Mission controls -->
+        <div class="controls-right" id="missionsControls" style="display:none;">
+          <span class="ctrl-group">时代
+            <select id="missionEraSelect">
+              <option value="all">全部时代</option>
+              <option value="战国">战国</option>
+              <option value="平安">平安</option>
+              <option value="幕末">幕末</option>
+              <option value="江户">庆安地狱变 · 江户</option>
+              <option value="岛原 (DLC2)">天草大乱 · 岛原</option>
+            </select>
+          </span>
+          <select id="missionNgSelect">
+            <option value="all">全部周目</option>
+            <option value="1">一周目</option>
+            <option value="2">二周目</option>
+            <option value="3">三周目</option>
+            <option value="4">四周目</option>
+          </select>
+          <input type="text" id="missionSearch" placeholder="搜索任务名..." style="width:140px;" />
+          <label class="ctrl-group" style="cursor:pointer;"><input type="checkbox" id="missionShowDone" /> 显示已领取</label>
+        </div>
+
+        <!-- Shop controls -->
+        <div class="controls-right" id="shopsControls" style="display:none;">
+          <span class="ctrl-group">周目
+            <select id="shopNgSelect">
+              <option value="all">全部周目</option>
+              <option value="1">一周目</option>
+              <option value="2">二周目</option>
+              <option value="3">三周目</option>
+              <option value="4">四周目</option>
+            </select>
+          </span>
+          <label class="ctrl-group" style="cursor:pointer;"><input type="checkbox" id="shopShowDone" /> 显示已兑换</label>
+        </div>
+      </div>
+
+      <div class="toast-bar" id="liveToast"></div>
+
+      <!-- TAB 1: Map + Region Exploration merged -->
+      <div id="view-map" class="tab-stage">
+        <div class="map-split">
+          <div class="map-frame">
+            <svg id="mapSvg" viewBox="0 0 8192 8192" preserveAspectRatio="xMidYMid meet"></svg>
+            <div class="map-legend">
+              <span><i class="dot" style="background:#ff4d4f"></i>未拾取</span>
+              <span><i class="dot" style="background:#46c98b"></i>已拾取</span>
+              <span><i class="dot" style="background:#ffd666"></i>游戏内已标</span>
+              <span id="mapHint" style="margin-left:auto;color:#a9b3a8;">切换区域可自动放大</span>
+            </div>
+          </div>
+
+          <div class="right-col">
+            <!-- Merged Region Exploration Reward Bar -->
+            <div class="expl-card" id="explCard"></div>
+
+            <!-- Missing Map Pickups List -->
+            <div class="list-box">
+              <div class="list-head">
+                <b id="mapListTitle">未拾取清单</b>
+                <label><input type="checkbox" id="showPickedCheck" /> 显示已拾取</label>
+                <div class="actions">
+                  <button class="btn btn-primary" id="btnMarkAll" disabled>一键标到游戏地图</button>
+                  <button class="btn" id="btnClearAll" disabled>清除标记</button>
+                </div>
+              </div>
+              <div class="list-scroll" id="mapList"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 2: Missions + Shimabara Bosses unified in one clean era-grouped table -->
+      <div id="view-missions" class="tab-stage" style="display:none;">
+        <div class="table-wrap">
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th style="width:28%;">任务 / 奇谭目标</th>
+                  <th>首通技能容量奖励</th>
+                  <th style="width:96px;">状态</th>
+                </tr>
+              </thead>
+              <tbody id="missionTbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 3: Sudama / Chimei Shop (unified fixed height) -->
+      <div id="view-shops" class="tab-stage" style="display:none;">
+        <div class="table-wrap">
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>周目</th>
+                  <th>类别</th>
+                  <th>道具</th>
+                  <th>已兑进度</th>
+                  <th style="width:110px;">状态</th>
+                </tr>
+              </thead>
+              <tbody id="shopTbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <div class="tip-bar">
+      <span>打标图例：<b>白色</b>=共通 · <b>黄色</b>=武士 · <b>蓝色</b>=忍者 ｜ <b>★星星</b>=传书(+1容量) · <b>包裹</b>=手记(每4册+1容量)</span>
+      <span>拾取传书或手记后，参拜神社即可自动结算</span>
+    </div>
+  </main>
+  <footer class="toplinks">
+    <span class="credits">作者：MasterBayesian · Saber_Li</span>
+    <span id="linkNotice" role="status"></span>
+    <button type="button" id="joinGroup">加入QQ群</button>
+    <button type="button" id="github">GitHub</button>
+  </footer>
+</div>
+
+<dialog id="grantDialog" aria-labelledby="grantHeading" aria-describedby="grantItem grantPoint grantNote">
+  <form method="dialog">
+    <header>
+      <h2 id="grantHeading">确认一键获取</h2>
+      <button class="grant-close" value="cancel" aria-label="关闭">✕</button>
+    </header>
+    <div class="grant-card"><span id="grantItem" class="tag"></span><strong id="grantPoint"></strong></div>
+    <p id="grantNote">获取后道具将直接进入背包，且该处点位会自动标记为已取得，前往原地将无法重复拾取。</p>
+    <footer>
+      <button class="btn" value="cancel" autofocus>取消</button>
+      <button class="btn btn-primary" value="grant">确认获取</button>
+    </footer>
+  </form>
+</dialog>
+<script>
+let DATA = null;
+let LIVE = null, BUSY = false, loading = false;
+let reqSeq = 0, liveSeq = 0, localPath = '', baseline = null;
+const localPaths = new Set();
+
+function setBusy(value) {
+  BUSY = value;
+  for (const id of ['saveSelect', 'btnPickFile', 'fileInput', 'refreshLive']) $(id).disabled = value;
+  if (DATA) renderMapTab();
+}
+
+function beginLoad() {
+  loading = true;
+  showToast('');
+  baseline = null;
+  ++liveSeq;
+  applyLive({ connected: false, error: '正在读取存档' });
+  return ++reqSeq;
+}
+
+function matchesSave(status) {
+  if (!DATA || !localPaths.has(localPath) || !status.connected) return false;
+  const saved = baseline || {
+    capacity: DATA.summary,
+    bag_notes: Object.fromEntries(DATA.summary.map(s => [s.category, s.notes_held])),
+    live_picked_ids: DATA.map_points.filter(p => p.opened).map(p => p.object_id)
+  };
+  return (!baseline || status.pid === baseline.pid) && saved.capacity.length === 3 &&
+    saved.capacity.every(s => status.capacity?.some(c => c.category === s.category &&
+      c.base === s.base && c.added === s.added) &&
+      status.bag_notes?.[s.category] === saved.bag_notes[s.category]) &&
+    Array.isArray(status.live_picked_ids) &&
+    saved.live_picked_ids.length === status.live_picked_ids.length &&
+    saved.live_picked_ids.every(id => status.live_picked_ids.includes(id));
+}
+
+function buildExpectedSession() {
+  if (!baseline || !baseline.connected) return null;
+  return {
+    pid: baseline.pid,
+    capacity: (baseline.capacity || []).map(c => [c.category, c.base, c.added]),
+    bag_notes: baseline.bag_notes || { common: 0, samurai: 0, ninja: 0 },
+    picked_ids: baseline.live_picked_ids || []
+  };
+}
+
+function matchesGrantDelta(status, pt) {
+  if (!baseline || !status.connected || status.pid !== baseline.pid || !localPaths.has(localPath)) return false;
+  if (!Array.isArray(status.live_picked_ids)) return false;
+  const expectedIds = new Set([...(baseline.live_picked_ids || []), pt.object_id]);
+  if (status.live_picked_ids.length !== expectedIds.size) return false;
+  for (const id of expectedIds) if (!status.live_picked_ids.includes(id)) return false;
+  const cnt = pt.count || 1;
+  return (baseline.capacity || []).every(b => {
+    const cur = status.capacity?.find(c => c.category === b.category);
+    if (!cur || cur.base !== b.base) return false;
+    const prevN = baseline.bag_notes?.[b.category];
+    const curN = status.bag_notes?.[b.category];
+    if (b.category !== pt.category) return cur.added === b.added && curN === prevN;
+    if (pt.item_type === 'note') {
+      const heldOk = cur.added === b.added && curN === prevN + cnt;
+      const settledOk = prevN + cnt >= 4 && curN === (prevN + cnt) % 4 && cur.added === b.added + Math.floor((prevN + cnt) / 4);
+      return heldOk || settledOk;
+    }
+    return cur.added >= b.added && cur.added <= b.added + cnt && curN === prevN;
+  });
+}
+
+function applyLive(status, grantPt = null) {
+  const matched = grantPt ? matchesGrantDelta(status, grantPt) : matchesSave(status);
+  LIVE = matched ? status : { connected: false, error: status.error || '进度不匹配' };
+  baseline = matched ? status : null;
+  $('livePill').classList.toggle('connected', !!matched);
+  $('liveText').textContent = loading ? '正在读取存档' : !localPath && DATA ? '外部存档 · 仅查漏' :
+    matched ? '游戏已连接' : LIVE.error + ' · 仅查漏';
+  if (DATA) {
+    populateEraSelect();
+    renderSummaryCards();
+    renderMapTab();
+  }
+}
+let MAP_CFG = { eras: {}, regions: [] };
+let activeTab = 'map';
+let selectedPointId = null;
+let zoomedPointId = null;
+
+const $ = (id) => document.getElementById(id);
+const CAT_NAME = { common: '共通', samurai: '武士', ninja: '忍者' };
+const ERA_DISPLAY = {
+  '战国': '战国',
+  '平安': '平安',
+  '幕末': '幕末',
+  '江户': '庆安地狱变 · 江户',
+  '岛原 (DLC2)': '天草大乱 · 岛原',
+};
+const ENEMY_DISPLAY = {
+  9077457: '原城 · 强敌首杀',
+  9082692: '岛原主线区域 · 强敌首杀',
+  9046228: '日野江森林 · 奇谭强敌首杀',
+};
+const ICON_HINT = {
+  'common:scroll': '标记图案：白·星星★',
+  'common:note': '标记图案：白·包裹',
+  'samurai:scroll': '标记图案：黄·星星★',
+  'samurai:note': '标记图案：黄·包裹',
+  'ninja:scroll': '标记图案：蓝·星星★',
+  'ninja:note': '标记图案：蓝·包裹',
+};
+
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+function showError(msg) {
+  const el = $('errBox');
+  el.style.display = msg ? 'block' : 'none';
+  el.textContent = msg || '';
+}
+
+function showToast(msg, ok = true) {
+  const el = $('liveToast');
+  if (!msg) { el.style.display = 'none'; return; }
+  el.className = 'toast-bar ' + (ok ? 'ok' : 'err');
+  el.style.display = 'block';
+  el.textContent = msg;
+}
+
+function activeMarkers() {
+  if (LIVE && LIVE.connected && Array.isArray(LIVE.markers)) return LIVE.markers;
+  return (DATA && DATA.markers) ? DATA.markers : [];
+}
+
+function isPointOpened(pt) {
+  if (pt.opened) return true;
+  if (LIVE && LIVE.connected && Array.isArray(LIVE.live_picked_ids)) {
+    return LIVE.live_picked_ids.includes(pt.object_id);
+  }
+  return false;
+}
+
+function isPointMarkedInGame(pt) {
+  const list = activeMarkers().filter(m => m.era_hint === pt.era);
+  const px = Math.round(pt.x), pz = Math.round(pt.z);
+  return list.some(m => Math.abs(m.x - px) <= 50 && Math.abs(m.z - pz) <= 50);
+}
+
+function nearestRegionName(pt) {
+  const regs = (MAP_CFG.regions || []).filter(r => r.era === pt.era);
+  if (!regs.length) return ERA_DISPLAY[pt.era] || pt.era;
+  let best = regs[0], bestD = Infinity;
+  for (const r of regs) {
+    const dx = pt.x - r.cx, dz = pt.z - r.cz;
+    const d = dx * dx + dz * dz;
+    if (d < bestD) { bestD = d; best = r; }
+  }
+  return best.name;
+}
+
+function pointTitle(pt) {
+  const reg = nearestRegionName(pt);
+  const kind = pt.kind || '大地图拾取';
+  return `${reg} · ${kind}`;
+}
+
+async function init() {
+  try {
+    const [cfgRes, savesRes] = await Promise.all([fetch('/api/map-config'), fetch('/api/saves')]);
+    MAP_CFG = await cfgRes.json();
+    const saves = (await savesRes.json()).saves || [];
+    const sel = $('saveSelect');
+    saves.forEach(s => localPaths.add(s.path));
+    if (saves.length) {
+      sel.innerHTML = saves.map((s, idx) => `<option value="${esc(s.path)}">本机存档 ${idx + 1}</option>`).join('');
+      if (!reqSeq) await loadSaveByPath(saves[0].path);
+      else sel.selectedIndex = -1;
+    } else {
+      sel.innerHTML = '<option value="">未检测到本机存档</option>';
+    }
+  } catch (e) {
+    showError('初始化失败：' + e.message);
+  }
+  if (!reqSeq) refreshLive();
+}
+
+async function refreshLive() {
+  if (BUSY || loading) return;
+  const view = reqSeq, seq = ++liveSeq;
+  let status;
+  try {
+    const res = await fetch('/api/live/status', {signal: AbortSignal.timeout(12000)});
+    if (!res.ok) throw new Error();
+    status = await res.json();
+  } catch {
+    status = { connected: false, error: '状态刷新失败' };
+  }
+  if (seq !== liveSeq || view !== reqSeq) return;
+  if (status.connected && localPaths.has(localPath) && !matchesSave(status)) {
+    // Re-read current local save once in case the game settled capacity or auto-saved at a shrine
+    try {
+      const r2 = await fetch('/api/analyze-path', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Nioh3-Client': 'capacity-helper' },
+        body: JSON.stringify({ path: localPath }),
+        signal: AbortSignal.timeout(12000)
+      });
+      if (r2.ok && seq === liveSeq && view === reqSeq) {
+        const fresh = await r2.json();
+        const prevData = DATA, prevBase = baseline;
+        DATA = fresh;
+        baseline = null;
+        if (matchesSave(status)) {
+          applyLive(status);
+          renderMissionsTab();
+          renderShopsTab();
+          return;
+        }
+        DATA = prevData;
+        baseline = prevBase;
+      }
+    } catch {}
+  }
+  if (seq === liveSeq && view === reqSeq) applyLive(status);
+}
+
+async function loadSaveByPath(path) {
+  if (!path) return;
+  if (BUSY) return;
+  const seq = beginLoad();
+  showError('');
+  try {
+    const res = await fetch('/api/analyze-path', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Nioh3-Client': 'capacity-helper' },
+      body: JSON.stringify({ path })
+    });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error || '读取存档失败');
+    if (seq !== reqSeq) return;
+    localPath = path;
+    DATA = json;
+    selectedPointId = null;
+    populateEraSelect();
+    renderAll();
+  } catch (e) {
+    if (seq === reqSeq) {
+      showError(e.message);
+      $('saveSelect').value = localPath || '';
+    }
+  } finally {
+    if (seq === reqSeq) {
+      loading = false;
+      if (localPath) refreshLive();
+      else applyLive({connected: false, error: '仅查漏'});
+    }
+  }
+}
+
+async function loadSaveFile(file) {
+  if (BUSY) return;
+  const seq = beginLoad();
+  showError('');
+  try {
+    const buf = await file.arrayBuffer();
+    const res = await fetch('/api/analyze-upload', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream', 'X-Nioh3-Client': 'capacity-helper' },
+      body: buf
+    });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error || '解析存档失败');
+    if (seq !== reqSeq) return;
+    localPath = '';
+    $('saveSelect').selectedIndex = -1;
+    DATA = json;
+    selectedPointId = null;
+    populateEraSelect();
+    renderAll();
+  } catch (e) {
+    if (seq === reqSeq) {
+      showError(e.message);
+      $('saveSelect').value = localPath || '';
+    }
+  } finally {
+    if (seq === reqSeq) {
+      loading = false;
+      if (localPath) refreshLive();
+      else applyLive({connected: false, error: '仅查漏'});
+    }
+  }
+}
+
+function populateEraSelect() {
+  const eras = ['战国', '平安', '幕末', '江户', '岛原 (DLC2)'];
+  const sel = $('eraSelect');
+  const prev = sel.value;
+  sel.innerHTML = eras.map(e => {
+    const miss = DATA.map_points.filter(p => p.era === e && !isPointOpened(p)).length;
+    const suffix = miss > 0 ? ` (缺${miss})` : ' (已全清)';
+    return `<option value="${e}">${ERA_DISPLAY[e]}${suffix}</option>`;
+  }).join('');
+  if (prev && eras.includes(prev)) sel.value = prev;
+  else {
+    // Default to first era that has missing points, prioritizing Shimabara
+    const defEra = DATA.map_points.some(p => p.era === '岛原 (DLC2)' && !isPointOpened(p))
+      ? '岛原 (DLC2)'
+      : (eras.find(e => DATA.map_points.some(p => p.era === e && !isPointOpened(p))) || '岛原 (DLC2)');
+    sel.value = defEra;
+  }
+  populateRegionSelect();
+}
+
+function populateRegionSelect() {
+  const era = $('eraSelect').value;
+  const regs = (MAP_CFG.regions || []).filter(r => r.era === era);
+  const sel = $('regionSelect');
+  const prev = sel.value;
+  const eraMiss = DATA.map_points.filter(p => p.era === era && !isPointOpened(p)).length;
+  sel.innerHTML = `<option value="all">全部区域${eraMiss > 0 ? `（缺 ${eraMiss} 处）` : '（已全清）'}</option>` + regs.map(r => {
+    const regMissPts = DATA.map_points.filter(p => p.era === era && !isPointOpened(p) && nearestRegionName(p) === r.name).length;
+    const regInfo = DATA.regions.find(x => x.region_id === r.id);
+    const explMiss = regInfo ? regInfo.missing_count : 0;
+    const parts = [];
+    if (regMissPts > 0) parts.push(`缺 ${regMissPts} 处`);
+    if (explMiss > 0) parts.push(`探索缺 ${explMiss} 册`);
+    const note = parts.length ? `（${parts.join('，')}）` : '（已全清）';
+    return `<option value="${r.id}">${r.name}${note}</option>`;
+  }).join('');
+  if (prev && [...sel.options].some(o => o.value === prev)) sel.value = prev;
+}
+
+function autoSetCompletedToggles() {
+  if (!DATA) return;
+  // Auto-enable "show completed" when a module has 0 missing items so users never see an empty screen
+  const era = $('eraSelect').value;
+  const eraUnopened = DATA.map_points.filter(p => p.era === era && !isPointOpened(p)).length;
+  $('showPickedCheck').checked = (eraUnopened === 0);
+
+  const anyMissionMiss = (DATA.missions || []).some(m => m.slots.some(s => !s.cleared));
+  $('missionShowDone').checked = !anyMissionMiss;
+
+  const shopRows = buildShopRows();
+  const anyShopMiss = shopRows.some(r => r.bought < r.limit);
+  $('shopShowDone').checked = !anyShopMiss;
+}
+
+function renderAll() {
+  autoSetCompletedToggles();
+  renderSummaryCards();
+  renderMapTab();
+  renderMissionsTab();
+  renderShopsTab();
+}
+
+function renderSummaryCards() {
+  const grid = $('capGrid');
+  grid.innerHTML = DATA.summary.map(s => {
+    const mapMiss = DATA.map_points.filter(p => p.category === s.category && !isPointOpened(p)).length;
+    const explMiss = s.exploration_missing_notes || 0;
+    const missionMiss = (DATA.missions || []).reduce((acc, m) => {
+      for (const sl of m.slots) {
+        if (!sl.cleared) {
+          for (const it of sl.items) if (it.category === s.category) acc += it.count;
+        }
+      }
+      return acc;
+    }, 0);
+    const liveCap = LIVE?.connected && Array.isArray(LIVE.capacity)
+      ? LIVE.capacity.find(c => c.category === s.category)
+      : null;
+    const totalVal = liveCap ? liveCap.total : s.total;
+    const liveNotes = LIVE?.connected && LIVE.bag_notes && typeof LIVE.bag_notes[s.category] === 'number'
+      ? LIVE.bag_notes[s.category]
+      : s.notes_held;
+    const pips = [0,1,2,3].map(i => `<i class="pip ${i < (liveNotes % 4) || (liveNotes >= 4 && i < 4) ? 'on' : ''}"></i>`).join('');
+    return `
+      <div class="cap-card ${s.category}">
+        <div class="cap-top">
+          <span class="cap-name">${s.label}技能容量</span>
+          <span class="cap-num">${totalVal}</span>
+        </div>
+        <div class="cap-pips">
+          ${pips}
+          <span>手记 ${liveNotes}/4</span>
+        </div>
+        <div class="cap-miss">待补：地图 <b>${mapMiss} 处</b> · 探索 <b>${explMiss} 册</b> · 任务 <b>${missionMiss} 项</b></div>
+      </div>
+    `;
+  }).join('');
+}
+
+function renderMapTab() {
+  if (!DATA) return;
+  const era = $('eraSelect').value;
+  const regVal = $('regionSelect').value;
+  const cat = $('catSelect').value;
+  const showPicked = $('showPickedCheck').checked;
+
+  const eraRegions = (MAP_CFG.regions || []).filter(r => r.era === era);
+  const focusedReg = regVal !== 'all' ? eraRegions.find(r => String(r.id) === regVal) : null;
+
+  // 1. Render merged Region Exploration Card
+  const dataRegions = DATA.regions.filter(r => {
+    if (focusedReg) return r.region_id === focusedReg.id;
+    return eraRegions.some(er => er.id === r.region_id);
+  });
+  const missingExplRegions = dataRegions.filter(r => r.missing_count > 0);
+  const totalExplMiss = missingExplRegions.reduce((a, r) => a + r.missing_count, 0);
+  const explCard = $('explCard');
+  if (!totalExplMiss) {
+    explCard.innerHTML = `
+      <div class="expl-head" style="margin-bottom:0;">
+        <b>区域探索等级奖励</b>
+        <span style="color:var(--ok-fg);font-weight:600;">✓ ${focusedReg ? focusedReg.name : (ERA_DISPLAY[era] || era)} 区域探索手记已全部领完</span>
+      </div>`;
+  } else {
+    explCard.innerHTML = `
+      <div class="expl-head">
+        <b>区域探索等级奖励（刷探索度满级可领）</b>
+        <span>共缺 <b>${totalExplMiss}</b> 册手记</span>
+      </div>
+      <div class="expl-chips">
+        ${missingExplRegions.map(r => {
+          const missRewards = r.rewards.filter(rw => !rw.claimed).map(rw => `${CAT_NAME[rw.category]}手记`).join('、');
+          const explorationTier = r.thresholds.filter(min => r.score >= min).length;
+          return `<span class="expl-chip"><b>${esc(r.name)}</b> 探索 ${explorationTier}/4级 · 缺 ${missRewards}</span>`;
+        }).join('')}
+      </div>`;
+  }
+
+  // 2. Filter map pickup points
+  const eraPts = DATA.map_points.filter(p => p.era === era);
+  const filtered = eraPts.filter(p => {
+    if (cat !== 'all' && p.category !== cat) return false;
+    if (!showPicked && isPointOpened(p)) return false;
+    if (focusedReg && nearestRegionName(p) !== focusedReg.name) return false;
+    return true;
+  });
+
+  const unopenedInScope = filtered.filter(p => !isPointOpened(p));
+  $('mapListTitle').textContent = `${focusedReg ? focusedReg.name : (ERA_DISPLAY[era] || era)} · ${showPicked ? '全部点位' : '未拾取'} (${filtered.length})`;
+  $('btnMarkAll').disabled = BUSY || !LIVE?.connected || unopenedInScope.length === 0;
+  $('btnClearAll').disabled = BUSY || !LIVE?.connected;
+
+  // 3. Render Native Map SVG
+  const svg = $('mapSvg');
+  const eraCfg = (MAP_CFG.eras || {})[era];
+  const markers = activeMarkers().filter(m => m.era_hint === era);
+
+  if (eraCfg && eraCfg.image && eraCfg.fit) {
+    const { x0, z0, s } = eraCfg.fit;
+    const W = eraCfg.width || 8192;
+    const H = eraCfg.height || 8192;
+    const toU = x => (x - x0) * s;
+    const toV = z => (z - z0) * s;
+
+    let vx = 0, vy = 0, vw = W, vh = H;
+    const zoomedPt = zoomedPointId ? eraPts.find(p => p.object_id === zoomedPointId) : null;
+    if (zoomedPt) {
+      const cu = toU(zoomedPt.x), cv = toV(zoomedPt.z);
+      const span = 2200;
+      vw = Math.min(W, span);
+      vh = Math.min(H, span);
+      vx = Math.max(0, Math.min(W - vw, cu - vw / 2));
+      vy = Math.max(0, Math.min(H - vh, cv - vh / 2));
+    } else if (focusedReg) {
+      const u1 = toU(focusedReg.min_x), u2 = toU(focusedReg.max_x);
+      const v1 = toV(focusedReg.min_z), v2 = toV(focusedReg.max_z);
+      const rawSpan = Math.max(u2 - u1, v2 - v1);
+      // Cap span at 72% of map size so wide regions like Shimabara Bay still zoom in clearly
+      const span = Math.min(Math.max(W, H) * 0.72, Math.max(1600, rawSpan * 1.25));
+      const cu = (u1 + u2) / 2, cv = (v1 + v2) / 2;
+      vw = Math.min(W, span);
+      vh = Math.min(H, span);
+      vx = Math.max(0, Math.min(W - vw, cu - vw / 2));
+      vy = Math.max(0, Math.min(H - vh, cv - vh / 2));
+    }
+    svg.setAttribute('viewBox', `${vx.toFixed(1)} ${vy.toFixed(1)} ${vw.toFixed(1)} ${vh.toFixed(1)}`);
+
+    const scaleK = Math.max(vw, vh) / 464;
+    const rNorm = 6.2 * scaleK;
+    const rSel = 9.2 * scaleK;
+    const fontSz = 11.5 * scaleK;
+
+    let html = `<image href="${eraCfg.image}" x="0" y="0" width="${W}" height="${H}" preserveAspectRatio="none"/>`;
+    for (const r of eraRegions) {
+      const ru = toU(r.cx).toFixed(1), rv = toV(r.cz).toFixed(1);
+      const isFoc = focusedReg && focusedReg.id === r.id;
+      html += `<text x="${ru}" y="${rv}" text-anchor="middle" font-size="${(isFoc ? fontSz * 1.15 : fontSz).toFixed(1)}" font-weight="700" fill="${isFoc ? '#fff2c2' : '#f4d996'}" fill-opacity="${isFoc ? 0.98 : 0.85}" stroke="#090a0d" stroke-width="${(3.2 * scaleK).toFixed(1)}" paint-order="stroke" style="pointer-events:none;">${esc(r.name)}</text>`;
+    }
+    for (const p of eraPts) {
+      const inView = filtered.includes(p);
+      const cx = toU(p.x).toFixed(1), cy = toV(p.z).toFixed(1);
+      const isSel = selectedPointId === p.object_id;
+      const fill = isPointOpened(p) ? '#46c98b' : '#ff4d4f';
+      const r = isSel ? rSel : rNorm;
+      html += `<circle cx="${cx}" cy="${cy}" r="${r.toFixed(1)}" fill="${fill}" fill-opacity="${inView ? 0.95 : 0.2}" stroke="${isSel ? '#ffffff' : '#11141a'}" stroke-width="${(isSel ? 2.6 * scaleK : 1.7 * scaleK).toFixed(1)}" style="cursor:pointer" data-oid="${p.object_id}"><title>${esc(p.item_name)} · ${esc(pointTitle(p))}</title></circle>`;
+    }
+    for (const m of markers) {
+      const cx = toU(m.x), cy = toV(m.z);
+      const d = 7.5 * scaleK;
+      html += `<polygon points="${cx.toFixed(1)},${(cy - d).toFixed(1)} ${(cx + d * 0.85).toFixed(1)},${(cy + d * 0.7).toFixed(1)} ${(cx - d * 0.85).toFixed(1)},${(cy + d * 0.7).toFixed(1)}" fill="#ffd666" stroke="#111" stroke-width="${(1.4 * scaleK).toFixed(1)}"><title>游戏内记号 · ${esc(m.icon_candidate)}</title></polygon>`;
+    }
+    svg.innerHTML = html;
+    $('mapHint').textContent = zoomedPt ? `已定位：${pointTitle(zoomedPt)}` : (focusedReg ? `已聚焦：${focusedReg.name}` : '双击右侧列表项可定位放大');
+  }
+
+  svg.querySelectorAll('circle[data-oid]').forEach(el => {
+    el.addEventListener('click', () => {
+      selectedPointId = Number(el.getAttribute('data-oid'));
+      renderMapTab();
+    });
+  });
+
+  // 4. Render clean player-facing list (zero coords, zero raw labels, zero hex)
+  const listEl = $('mapList');
+  if (!filtered.length) {
+    listEl.innerHTML = '<div class="empty">当前范围内没有未拾取的技能容量点位 🎉</div>';
+    return;
+  }
+  listEl.innerHTML = filtered.map(p => {
+    const opened = isPointOpened(p);
+    const marked = isPointMarkedInGame(p);
+    const sel = selectedPointId === p.object_id ? 'selected' : '';
+    const baseHint = ICON_HINT[`${p.category}:${p.item_type}`] || '';
+    const sub = opened ? '已拾取' : (marked ? `${baseHint} · 已在游戏地图标出` : baseHint);
+    let actionHtml = '';
+    if (opened) {
+      actionHtml = '<span class="tag ok">已拾取</span>';
+    } else {
+      const markBtn = marked
+        ? `<button class="btn btn-done btn-one-mark" data-oid="${p.object_id}">已标到地图</button>`
+        : `<button class="btn btn-one-mark" data-oid="${p.object_id}" ${!BUSY && LIVE?.connected ? '' : 'disabled'}>标到地图</button>`;
+      const grantBtn = `<button class="btn btn-primary btn-one-grant" data-oid="${p.object_id}" ${!BUSY && LIVE?.connected ? '' : 'disabled'}>一键获取</button>`;
+      actionHtml = `<div class="item-actions">${markBtn}${grantBtn}</div>`;
+    }
+    return `
+      <div class="item-row ${sel}" data-oid="${p.object_id}" title="双击可将地图切换到该区域并放大定位">
+        <span class="tag ${p.category}">${p.item_name}</span>
+        <div class="item-info">
+          <strong>${esc(pointTitle(p))}</strong>
+          <span>${sub}</span>
+        </div>
+        ${actionHtml}
+      </div>
+    `;
+  }).join('');
+
+  listEl.querySelectorAll('.item-row').forEach(row => {
+    row.addEventListener('click', ev => {
+      if (ev.target.closest('button')) return;
+      selectedPointId = Number(row.getAttribute('data-oid'));
+      renderMapTab();
+    });
+    row.addEventListener('dblclick', ev => {
+      if (ev.target.closest('button')) return;
+      const oid = Number(row.getAttribute('data-oid'));
+      const pt = filtered.find(x => x.object_id === oid);
+      if (!pt) return;
+      selectedPointId = oid;
+      zoomedPointId = oid;
+      const rName = nearestRegionName(pt);
+      const regMatch = eraRegions.find(r => r.name === rName);
+      if (regMatch) $('regionSelect').value = String(regMatch.id);
+      renderMapTab();
+    });
+  });
+  listEl.querySelectorAll('.btn-one-mark').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const oid = Number(btn.getAttribute('data-oid'));
+      const pt = filtered.find(x => x.object_id === oid);
+      if (pt) await markPointsLive(pt.era, [pt]);
+    });
+  });
+  listEl.querySelectorAll('.btn-one-grant').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const oid = Number(btn.getAttribute('data-oid'));
+      const pt = filtered.find(x => x.object_id === oid);
+      if (pt) await grantPointLive(pt, btn);
+    });
+  });
+}
+
+function missionEra(m) {
+  if (m.era) return m.era;
+  const idx = m.mission_index;
+  if (idx >= 34 && idx <= 40) return '战国';
+  if (idx >= 45 && idx <= 52) return '平安';
+  if (idx >= 57 && idx <= 63) return '幕末';
+  if (idx >= 67 && idx <= 79) return '岛原 (DLC2)';
+  if (idx >= 102 && idx <= 107) return '江户';
+  return '其他';
+}
+
+function renderMissionsTab() {
+  if (!DATA) return;
+  const eraFilter = $('missionEraSelect').value;
+  const kw = ($('missionSearch').value || '').trim();
+  const ng = $('missionNgSelect').value;
+  const showDone = $('missionShowDone').checked;
+
+  const ERA_ORDER = ['战国', '平安', '幕末', '江户', '岛原 (DLC2)'];
+  const rows = (DATA.missions || []).filter(m => {
+    const era = missionEra(m);
+    if (eraFilter !== 'all' && era !== eraFilter) return false;
+    if (kw && !m.name.includes(kw)) return false;
+    const slots = ng === 'all' ? m.slots : m.slots.filter(s => String(s.playthrough) === ng);
+    if (!slots.length) return false;
+    if (!showDone && slots.every(s => s.cleared)) return false;
+    return true;
+  });
+
+  // Merge Shimabara elite/boss first-kill scrolls directly into the Shimabara era group
+  const enemyRows = (DATA.enemies || []).filter(e => {
+    if (eraFilter !== 'all' && eraFilter !== '岛原 (DLC2)') return false;
+    const label = ENEMY_DISPLAY[e.enemy_id] || '岛原强敌首杀';
+    if (kw && !label.includes(kw)) return false;
+    if (ng !== 'all') return false;
+    if (!showDone && e.defeated) return false;
+    return true;
+  });
+
+  const tbody = $('missionTbody');
+  if (!rows.length && !enemyRows.length) {
+    tbody.innerHTML = '<tr><td colspan="3" class="empty">当前筛选条件下所有任务首通奖励已全部领取 🎉（可勾选右上角「显示已领取」查看）</td></tr>';
+  } else {
+    const byEra = new Map();
+    for (const e of ERA_ORDER) byEra.set(e, []);
+    for (const m of rows) {
+      const k = missionEra(m);
+      if (!byEra.has(k)) byEra.set(k, []);
+      byEra.get(k).push({ kind: 'mission', data: m });
+    }
+    for (const e of enemyRows) {
+      byEra.get('岛原 (DLC2)').push({ kind: 'enemy', data: e });
+    }
+    let html = '';
+    for (const [era, list] of byEra.entries()) {
+      if (!list.length) continue;
+      const eraMissCount = list.reduce((acc, item) => {
+        if (item.kind === 'enemy') return acc + (item.data.defeated ? 0 : 1);
+        const slots = ng === 'all' ? item.data.slots : item.data.slots.filter(s => String(s.playthrough) === ng);
+        return acc + slots.filter(s => !s.cleared).length;
+      }, 0);
+      html += `<tr class="era-group-row"><td colspan="3">${ERA_DISPLAY[era] || era} · ${list.length} 项${eraMissCount > 0 ? `（缺 ${eraMissCount} 项）` : '（已全领）'}</td></tr>`;
+      html += list.map(item => {
+        if (item.kind === 'enemy') {
+          const e = item.data;
+          const label = ENEMY_DISPLAY[e.enemy_id] || '岛原强敌首杀';
+          const badges = e.items.map(it => `<span class="tag ${it.category}" style="opacity:${e.defeated ? 0.55 : 1};">${e.defeated ? '✓' : '✗'} 首杀 ${it.item_name}×${it.count}</span>`).join(' ');
+          return `
+            <tr>
+              <td><b>${esc(label)}</b></td>
+              <td>${badges}</td>
+              <td>${e.defeated ? '<span class="tag ok">已获取</span>' : '<span class="tag miss">未击杀</span>'}</td>
+            </tr>
+          `;
+        }
+        const m = item.data;
+        const slots = ng === 'all' ? m.slots : m.slots.filter(s => String(s.playthrough) === ng);
+        const missCnt = slots.filter(s => !s.cleared).length;
+        const badges = slots.map(s => {
+          const mark = s.cleared ? '✓' : '✗';
+          return s.items.map(it => `<span class="tag ${it.category}" style="margin:2px 4px 2px 0;display:inline-block;opacity:${s.cleared ? 0.55 : 1};">${mark} ${s.playthrough}周目 ${it.item_name}×${it.count}</span>`).join('');
+        }).join('');
+        return `
+          <tr>
+            <td><b>${esc(m.name)}</b></td>
+            <td>${badges}</td>
+            <td>${missCnt > 0 ? `<span class="tag miss">缺 ${missCnt} 项</span>` : '<span class="tag ok">已全领</span>'}</td>
+          </tr>
+        `;
+      }).join('');
+    }
+    tbody.innerHTML = html;
+  }
+}
+
+function shopPlaythrough(s) {
+  if (s.group === 2) return 4;
+  if (s.group === 0) {
+    if (s.price === 1) return 1;
+    if (s.price === 2) return 2;
+    if (s.price === 4) return 3;
+  }
+  return 1; // group 1: regional Sudama unlocked from NG1
+}
+
+const NG_LABEL = { 1: '一周目', 2: '二周目', 3: '三周目', 4: '四周目' };
+
+function buildShopRows() {
+  if (!DATA) return [];
+  const validShops = (DATA.shops || []).filter(s =>
+    (s.group === 1) || (s.group === 0 && s.item_type === 'note') || (s.group === 2 && s.item_type === 'note') || s.bought > 0
+  );
+  const grouped = new Map();
+  for (const s of validShops) {
+    const ng = shopPlaythrough(s);
+    const key = `${ng}|${s.category}|${s.item_type}`;
+    if (!grouped.has(key)) {
+      grouped.set(key, { ng, stage: NG_LABEL[ng], category: s.category, item_type: s.item_type, bought: 0, limit: 0 });
+    }
+    const g = grouped.get(key);
+    g.bought += s.bought || 0;
+    g.limit += s.limit_candidate || 1;
+  }
+  return [...grouped.values()].sort((a, b) => a.ng - b.ng || a.item_type.localeCompare(b.item_type));
+}
+
+function renderShopsTab() {
+  if (!DATA) return;
+  const ngFilter = $('shopNgSelect').value;
+  const showDone = $('shopShowDone').checked;
+  const rows = buildShopRows().filter(r => {
+    if (ngFilter !== 'all' && String(r.ng) !== ngFilter) return false;
+    if (!showDone && r.bought >= r.limit) return false;
+    return true;
+  });
+  const tbody = $('shopTbody');
+  if (!rows.length) {
+    tbody.innerHTML = '<tr><td colspan="5" class="empty">当前筛选条件下魑魅商店道具已全部换完 🎉（勾选右上角「显示已兑换」可查看全部）</td></tr>';
+    return;
+  }
+  tbody.innerHTML = rows.map(r => {
+    const done = r.bought >= r.limit;
+    const itemName = `${CAT_NAME[r.category]}${r.item_type === 'scroll' ? '传书' : '手记'}`;
+    return `
+      <tr>
+        <td><b>${r.stage}</b></td>
+        <td><span class="tag ${r.category}">${CAT_NAME[r.category]}</span></td>
+        <td>${itemName}</td>
+        <td>${r.bought} / ${r.limit} 册</td>
+        <td>${done ? '<span class="tag ok">已换满</span>' : `<span class="tag miss">可换 ${r.limit - r.bought} 册</span>`}</td>
+      </tr>
+    `;
+  }).join('');
+}
+
+async function markPointsLive(era, pts) {
+  if (!pts.length) return;
+  const expected_session = buildExpectedSession();
+  if (BUSY || !LIVE?.connected || !expected_session || loading) return;
+  ++liveSeq;
+  setBusy(true);
+  try {
+    const res = await fetch('/api/live/mark', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Nioh3-Client': 'capacity-helper' },
+      body: JSON.stringify({ object_ids: pts.map(p => p.object_id), expected_session })
+    });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error || '标记失败');
+    applyLive(json.live_status);
+    showToast(`已将 ${json.written_count} 个点位标到游戏内「${ERA_DISPLAY[era] || era}」大地图（已有重复 ${json.skipped_duplicate} 个），切回游戏打开地图即可查看。`, true);
+    renderMapTab();
+  } catch (e) {
+    showToast(e.message, false);
+    applyLive({connected: false, error: "请点击刷新"});
+  } finally {
+    setBusy(false);
+  }
+}
+
+const grantDialog = $('grantDialog');
+grantDialog.addEventListener('click', event => {
+  if (event.target === grantDialog) grantDialog.close('cancel');
+});
+
+async function grantPointLive(pt, btn) {
+  if (grantDialog.open || BUSY || loading) return;
+  const title = pointTitle(pt);
+  const sessionBefore = JSON.stringify(buildExpectedSession());
+  $('grantItem').className = ['common', 'samurai', 'ninja'].includes(pt.category) ? 'tag ' + pt.category : 'tag';
+  $('grantItem').textContent = pt.item_name;
+  $('grantPoint').textContent = title;
+  grantDialog.returnValue = 'cancel';
+  grantDialog.showModal();
+  await new Promise(resolve => grantDialog.addEventListener('close', resolve, { once: true }));
+  if (grantDialog.returnValue !== 'grant') return;
+  const expected_session = buildExpectedSession();
+  if (JSON.stringify(expected_session) !== sessionBefore) {
+    showToast('游戏状态已变化，请刷新后重新确认。', false);
+    return;
+  }
+  if (BUSY || !LIVE?.connected || !expected_session || loading) return;
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = '获取中...';
+  }
+  ++liveSeq;
+  setBusy(true);
+  try {
+    const res = await fetch('/api/live/grant-point', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Nioh3-Client': 'capacity-helper' },
+      body: JSON.stringify({ object_id: pt.object_id, expected_session })
+    });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error || '一键获取失败');
+    applyLive(json.live_status, pt);
+    showToast(`已获取「${pt.item_name}」（${title}）并同步防重复标记，参拜神社即可自动结算容量。`, true);
+    populateEraSelect();
+    renderSummaryCards();
+    renderMapTab();
+  } catch (e) {
+    showToast(e.message, false);
+    applyLive({connected: false, error: "请点击刷新"});
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = '一键获取';
+    }
+  } finally {
+    setBusy(false);
+  }
+}
+
+async function clearEraLive(era) {
+  const pts = DATA.map_points.filter(p => p.era === era);
+  const expected_session = buildExpectedSession();
+  if (BUSY || !LIVE?.connected || !expected_session || loading) return;
+  ++liveSeq;
+  setBusy(true);
+  try {
+    const res = await fetch('/api/live/clear', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Nioh3-Client': 'capacity-helper' },
+      body: JSON.stringify({ object_ids: pts.map(p => p.object_id), expected_session })
+    });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error || '清除失败');
+    applyLive(json.live_status);
+    showToast(`已清除游戏内「${ERA_DISPLAY[era] || era}」由本工具添加的 ${json.cleared_count} 个标记（你手动放的标记不受影响）。`, true);
+    renderMapTab();
+  } catch (e) {
+    showToast(e.message, false);
+    applyLive({connected: false, error: "请点击刷新"});
+  } finally {
+    setBusy(false);
+  }
+}
+
+// Events
+$('moduleTabs').querySelectorAll('.seg-tab').forEach(btn => {
+  btn.addEventListener('click', () => {
+    activeTab = btn.dataset.tab;
+    $('moduleTabs').querySelectorAll('.seg-tab').forEach(b => b.classList.toggle('active', b === btn));
+    ['map', 'missions', 'shops'].forEach(t => {
+      $('view-' + t).style.display = t === activeTab ? 'flex' : 'none';
+      $(t + 'Controls').style.display = t === activeTab ? 'flex' : 'none';
+    });
+  });
+});
+
+$('saveSelect').addEventListener('change', e => loadSaveByPath(e.target.value));
+$('btnPickFile').addEventListener('click', () => $('fileInput').click());
+$('fileInput').addEventListener('change', e => { if (e.target.files[0]) loadSaveFile(e.target.files[0]); });
+
+$('eraSelect').addEventListener('change', () => {
+  selectedPointId = null;
+  zoomedPointId = null;
+  populateRegionSelect();
+  const era = $('eraSelect').value;
+  const eraUnopened = DATA.map_points.filter(p => p.era === era && !isPointOpened(p)).length;
+  $('showPickedCheck').checked = (eraUnopened === 0);
+  renderMapTab();
+});
+$('regionSelect').addEventListener('change', () => { selectedPointId = null; zoomedPointId = null; renderMapTab(); });
+$('catSelect').addEventListener('change', renderMapTab);
+$('showPickedCheck').addEventListener('change', renderMapTab);
+
+$('btnMarkAll').addEventListener('click', () => {
+  if (!DATA) return;
+  const era = $('eraSelect').value;
+  const regVal = $('regionSelect').value;
+  const cat = $('catSelect').value;
+  const eraRegions = (MAP_CFG.regions || []).filter(r => r.era === era);
+  const focusedReg = regVal !== 'all' ? eraRegions.find(r => String(r.id) === regVal) : null;
+  const pts = DATA.map_points.filter(p =>
+    p.era === era && !isPointOpened(p) &&
+    (cat === 'all' || p.category === cat) &&
+    (!focusedReg || nearestRegionName(p) === focusedReg.name)
+  );
+  markPointsLive(era, pts);
+});
+$('btnClearAll').addEventListener('click', () => { if (DATA) clearEraLive($('eraSelect').value); });
+
+$('missionEraSelect').addEventListener('change', renderMissionsTab);
+$('missionSearch').addEventListener('input', renderMissionsTab);
+$('missionNgSelect').addEventListener('change', renderMissionsTab);
+$('missionShowDone').addEventListener('change', renderMissionsTab);
+$('shopNgSelect').addEventListener('change', renderShopsTab);
+$('shopShowDone').addEventListener('change', renderShopsTab);
+
+$('refreshLive').addEventListener('click', () => {
+  if (localPath && localPaths.has(localPath)) loadSaveByPath(localPath);
+  else refreshLive();
+});
+setInterval(refreshLive, 15000);
+function initWindowChrome() {
+  if (!window.pywebview || !window.pywebview.api) return;
+  const ctl = $('winControls');
+  if (ctl) ctl.classList.add('visible');
+  if (ctl && !ctl.dataset.bound) {
+    ctl.dataset.bound = '1';
+    $('btnWinMin')?.addEventListener('click', () => window.pywebview.api.minimize());
+    $('btnWinMax')?.addEventListener('click', () => window.pywebview.api.toggle_maximize());
+    $('btnWinClose')?.addEventListener('click', () => window.pywebview.api.close());
+    $('dragSpacer')?.addEventListener('dblclick', () => window.pywebview.api.toggle_maximize());
+  }
+}
+async function openExternal(url) {
+  if (window.pywebview?.api?.open_external) {
+    try {
+      if (await window.pywebview.api.open_external(url)) return;
+    } catch {}
+    $('linkNotice').textContent = '无法打开浏览器，请手动访问 ' + (url.includes('qm.qq.com') ? 'QQ群 1106302479' : url);
+    return;
+  }
+  window.open(url, '_blank', 'noopener,noreferrer');
+}
+
+async function copyGroupNumber() {
+  try {
+    await navigator.clipboard.writeText('1106302479');
+    $('linkNotice').textContent = '群号已复制，若未自动跳转，可在 QQ 中手动加群。';
+  } catch {
+    $('linkNotice').textContent = '请在 QQ 中搜索群号 1106302479 加入。';
+  }
+}
+
+$('joinGroup').addEventListener('click', () => {
+  void copyGroupNumber();
+  void openExternal('https://qm.qq.com/cgi-bin/qm/qr?k=0qS7eJtELBBcN8_ne4B7qG-c63Ze6pIo&jump_from=webapi&authKey=OMNXRYe8Ns3exbv9xiDr6HOQca3C/F+f5dVguJS7d2NFCf5URf308buzPfPXaf2G');
+});
+$('github').addEventListener('click', () => {
+  $('linkNotice').textContent = '';
+  void openExternal('https://github.com/Master-Bayesian/Nioh3-Scroll-Generator');
+});
+
+window.addEventListener('pywebviewready', initWindowChrome);
+initWindowChrome();
+
+init();
+</script>
+</body>
+</html>
