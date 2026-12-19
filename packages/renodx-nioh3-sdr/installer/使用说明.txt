@@ -1,0 +1,31 @@
+《仁王3》（Nioh 3, PC, DX12）RenoDX 原生 SDR 管线插件 — 快速使用说明
+（详细参数说明与预设 1 数值表请查看同目录下的《安装与设置说明书.md》）
+========================================================================
+
+【一键安装】
+1. 完全退出《仁王3》。
+2. 双击运行“一键安装.bat”（自动识别 Steam/自定义路径；若未找到支持弹窗选择或直接拖入 Nioh3.exe）。
+3. 保持 Windows 和游戏内 HDR 为【关闭】状态，启动游戏即可直接生效【预设 1】。
+
+【手动安装兜底（30 秒搞定，不依赖任何脚本）】
+如果不想跑脚本或遇到环境限制：
+1. 双击“打开手动安装文件夹.bat”（或直接进入 payload 文件夹）；
+2. 将里面的 3 个文件（dxgi.dll、renodx-nioh3-sdr.addon64、ReShade.ini）直接复制粘贴到 Nioh3.exe 所在目录即可。
+   *（若目录里已有旧的 dxgi.dll 或 .addon64，先手动备份移走再复制。）*
+
+【进游戏后调试】
+- 按 Home 键打开 “RenoDX for Nioh 3 SDR” 面板。
+- 顶部 Preset 切到 Off 可一键恢复 100% 原版画面对比，切回 Preset #1 恢复当前精调预设。
+- 6 组独立模块开关可随时单独关闭/开启做 A/B 对比：
+  1. Enable LUT Control            : 主/次/妖界 LUT 强度 + NeuTwo/AgX 中性底图（预设1：Scene 60 / Dramatic 48）
+  2. Enable Pre-LUT Shadow Protect : 进 LUT 前近黑保护（预设1：0.5 EV）
+  3. Enable SDR Color Grading      : 曝光 0.70 / Gamma 1.05 / 高光 42 / 阴影 45 / 对比度 45 / 饱和度 45 / Blowout 35 / Flare 50
+  4. Enable Chroma Suppress        : 红紫荧光压制（预设1：Red 20 / Purple 40）
+  5. Enable Bloom & Flare Control  : Bloom 强度 0 / 峰值上限 4.0 / 镜头光斑 70
+  6. Enable Post Effects           : 颗粒 0 / 暗角 100 / RCAS 锐化 20
+
+【一键卸载与还原】
+- 退出游戏后双击运行“一键卸载还原.bat”，自动删除插件并还原安装前备份的原文件。
+
+【防翻车排查（如遇启动闪退或异常过亮）】
+1. 暂移出游戏目录的 dxgi.dll -> 2. 进游戏关闭 DLSS 与帧生成并退出 -> 3. 放回 dxgi.dll 进游戏一次 -> 4. 再重开 DLSS 与帧生成。
