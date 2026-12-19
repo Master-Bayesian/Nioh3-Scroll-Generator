@@ -1,0 +1,1460 @@
+# Base upstream: https://github.com/clshortfuse/renodx @ bfdb52d3c75a943690ab8eb9e6716bc2ed509492
+diff --git a/src/games/nioh3/addon.cpp b/src/games/nioh3/addon.cpp
+index 5e8e237..1324246 100644
+--- a/src/games/nioh3/addon.cpp
++++ b/src/games/nioh3/addon.cpp
+@@ -10,13 +10,13 @@
+ // #define DEBUG_LEVEL_1
+ // #define DEBUG_LEVEL_2
+ 
++#include <memory>
+ #include <embed/shaders.h>
+ 
+ #include <deps/imgui/imgui.h>
+ #include <include/reshade.hpp>
+ 
+ #include "../../mods/shader.hpp"
+-#include "../../mods/swapchain.hpp"
+ #include "../../utils/date.hpp"
+ #include "../../utils/random.hpp"
+ #include "../../utils/settings.hpp"
+@@ -24,347 +24,318 @@
+ 
+ namespace {
+ 
+-renodx::mods::shader::CustomShaders custom_shaders = {__ALL_CUSTOM_SHADERS};
++renodx::mods::shader::CustomShaders custom_shaders = {
++    // Keep native final_sdr (0xA7517351) untouched to avoid double gamma encoding (washed-out SDR).
++    CustomShaderEntry(0xDA09ACE3), CustomShaderEntry(0x6DDCBB4C),
++    CustomShaderEntry(0x84BB1EEF), CustomShaderEntry(0x7D8A20C5),
++    CustomShaderEntry(0xD2B8CD28),
++};
+ 
+ ShaderInjectData shader_injection;
+-const std::string build_date = __DATE__;
+-const std::string build_time = __TIME__;
++static_assert(sizeof(ShaderInjectData) == 22 * sizeof(float));
+ 
+-renodx::utils::settings::Setting* upgrade_rendering_setting = nullptr;
++using renodx::utils::settings::Setting;
++using renodx::utils::settings::Settings;
++using renodx::utils::settings::SettingStyle;
++using renodx::utils::settings::SettingValueType;
+ 
+-renodx::utils::settings::Settings settings = {
+-    new renodx::utils::settings::Setting{
+-        .key = "SettingsMode",
+-        .value_type = renodx::utils::settings::SettingValueType::INTEGER,
+-        .default_value = 1.f,
+-        .can_reset = false,
+-        .label = "Settings Mode",
+-        .labels = {"Simple", "Intermediate", "Advanced"},
+-        .is_global = true,
+-    },
+-    new renodx::utils::settings::Setting{
+-        .key = "ToneMapType",
+-        .binding = &shader_injection.toneMapType,
+-        .value_type = renodx::utils::settings::SettingValueType::INTEGER,
+-        .default_value = 1.f,
+-        .can_reset = false,
+-        .label = "Tone Mapper",
+-        .section = "Tone Mapping",
+-        .tooltip = "Sets the tone mapper type",
+-        .labels = {"Vanilla", "RenoDRT"},
+-        .parse = [](float value) { return value * 3.f; },
+-        .is_visible = []() { return settings[0]->GetValue() >= 1; },
+-    },
+-    new renodx::utils::settings::Setting{
+-        .key = "ToneMapPeakNits",
+-        .binding = &shader_injection.toneMapPeakNits,
+-        .default_value = 1000.f,
+-        .can_reset = false,
+-        .label = "Peak Brightness",
+-        .section = "Tone Mapping",
+-        .tooltip = "Sets the value of peak white in nits",
+-        .min = 48.f,
+-        .max = 4000.f,
+-        .is_visible = []() { return settings[0]->GetValue() >= 1; },
++bool Enabled(uint32_t mask) {
++  return (std::bit_cast<uint32_t>(shader_injection.flags) & mask) != 0;
++}
++
++Setting* Switch(const char* key, const char* label, const char* section, uint32_t flag, const char* tooltip) {
++  return new Setting{
++      .key = key,
++      .binding = &shader_injection.flags,
++      .value_type = SettingValueType::BOOLEAN,
++      .default_value = 0.f,
++      .packed_values = {0u, flag},
++      .label = label,
++      .section = section,
++      .tooltip = tooltip,
++      .style = SettingStyle::SEGMENTED,
++  };
++}
++
++Settings settings = {
++    Switch("SDR_EnableLUT", "Enable LUT Control", "Scene LUT", NIOH_LUT,
++           "【LUT 滤镜接管开关】开启后可削弱游戏自带的重口味主滤镜与常暗/血池特效滤镜；关闭则 100% 走原版 LUT。"),
++    new Setting{
++        .key = "SDR_SceneLutStrength",
++        .binding = &shader_injection.scene_lut,
++        .default_value = 75.f,
++        .label = "Scene LUT Strength",
++        .section = "Scene LUT",
++        .tooltip = "【主场景 LUT 强度 (0-100)】往左拉可从源头消除原版过高的对比度、死黑和偏色，画面越接近干净自然色调（推荐 50-75）。",
++        .max = 100.f,
++        .is_enabled = [] { return Enabled(NIOH_LUT); },
++        .parse = [](float value) { return value * 0.01f; },
+     },
+-    new renodx::utils::settings::Setting{
+-        .key = "ToneMapGameNits",
+-        .binding = &shader_injection.toneMapGameNits,
+-        .default_value = 203.f,
+-        .label = "Game Brightness",
+-        .section = "Tone Mapping",
+-        .tooltip = "Sets the value of 100% white in nits",
+-        .min = 48.f,
+-        .max = 500.f,
++    new Setting{
++        .key = "SDR_DramaticLutStrength",
++        .binding = &shader_injection.dramatic_lut,
++        .default_value = 50.f,
++        .label = "Dramatic LUT Strength",
++        .section = "Scene LUT",
++        .tooltip = "【妖界/血池特效 LUT 强度 (0-100)】专门控制常暗、血池、Boss 战的重度滤镜。往左拉可大幅减弱全屏泼红/泼紫油漆感（推荐 40-60）。",
++        .max = 100.f,
++        .is_enabled = [] { return Enabled(NIOH_LUT); },
++        .parse = [](float value) { return value * 0.01f; },
+     },
+-    new renodx::utils::settings::Setting{
+-        .key = "ToneMapUINits",
+-        .binding = &shader_injection.toneMapUINits,
+-        .default_value = 203.f,
+-        .label = "UI Brightness",
+-        .section = "Tone Mapping",
+-        .tooltip = "Sets the brightness of UI and HUD elements in nits",
+-        .min = 48.f,
+-        .max = 500.f,
++    new Setting{
++        .key = "SDR_NeutralMode",
++        .binding = &shader_injection.flags,
++        .value_type = SettingValueType::INTEGER,
++        .default_value = 0.f,
++        .packed_values = {0u, 1024u, 2048u, 3072u, 4096u, 5120u},
++        .label = "Neutral Base",
++        .section = "Scene LUT",
++        .tooltip = "【中性底图色调映射 (6 套工业标准曲线)】削弱游戏 LUT 时混合的干净底图：\n• Neutral (NeuTwo)：自然通透、色彩还原准\n• AgX：Blender 电影科学，高光柔和滚降不偏色\n• ACES Filmic：电影/虚幻 3A 标准，立体厚重\n• Gran Turismo：索尼 GT 论文曲线，暗部与高光极稳\n• Khronos PBR：官方写实材质标准，零色偏\n• Uncharted 2：经典动作游戏胶片曲线，对比柔和。",
++        .labels = {"NeuTwo", "AgX", "ACES", "Gran Turismo", "Khronos PBR", "Uncharted 2"},
++        .is_enabled = [] { return Enabled(NIOH_LUT); },
+     },
+-
+-    new renodx::utils::settings::Setting{
+-        .key = "ToneMapGammaCorrection",
+-        .binding = &shader_injection.gamma_correction,
+-        .value_type = renodx::utils::settings::SettingValueType::INTEGER,
+-        .default_value = 1.f,
+-        .label = "SDR EOTF Emulation",
+-        .section = "Tone Mapping",
+-        .tooltip = "Emulates a display EOTF.",
+-        .labels = {"Off", "2.2", "BT.1886"},
+-        .is_visible = []() { return settings[0]->GetValue() >= 1; },
++    Switch("SDR_EnableToe", "Enable Pre-LUT Shadow Protection", "Near Black", NIOH_TOE,
++           "【LUT 前近黑保护开关】在进入游戏重口味滤镜前先保住暗部细节，避免洞穴/夜晚被压成死黑；关闭则不做暗部保护。"),
++    new Setting{
++        .key = "SDR_ShadowEV",
++        .binding = &shader_injection.shadow_ev,
++        .default_value = 0.4f,
++        .label = "Shadow Toe (EV)",
++        .section = "Near Black",
++        .tooltip = "【近黑细节保护强度 (0.0-1.0 EV)】往右拉可更清晰地看清洞穴/暗处怪物轮廓，同时锁住纯黑不发灰（推荐 0.4-0.6）。",
++        .max = 1.0f,
++        .format = "%.2f",
++        .is_enabled = [] { return Enabled(NIOH_TOE); },
+     },
+-
+-    new renodx::utils::settings::Setting{
+-        .key = "ColorGradeExposure",
++    Switch("SDR_EnableGrade", "Enable SDR Color Grading", "Color Grading", NIOH_GRADE,
++           "【SDR 护眼调色总开关】开启后启用下方曝光、Gamma、高光、阴影、饱和度等 9 项调色；关闭则跳过全部调色曲线。"),
++    new Setting{
++        .key = "SDR_ColorGradeExposure",
+         .binding = &shader_injection.colorGradeExposure,
+-        .default_value = 1.f,
++        .default_value = 0.97f,
+         .label = "Exposure",
+         .section = "Color Grading",
++        .tooltip = "【整体曝光度 (LUT 前生效)】往左拉整体变暗，可有效缓解大白天/亮场景刺眼；往右拉整体变亮（默认 1.00，护眼推荐 0.70-0.97）。",
+         .max = 2.f,
+         .format = "%.2f",
+-        .is_enabled = []() { return shader_injection.toneMapType == 3; },
+-        .is_visible = []() { return settings[0]->GetValue() >= 1; },
++        .is_enabled = [] { return Enabled(NIOH_GRADE); },
+     },
+-
+-    new renodx::utils::settings::Setting{
+-        .key = "ColorGradeGamma",
++    new Setting{
++        .key = "SDR_ColorGradeGamma",
+         .binding = &shader_injection.tone_map_gamma,
+-        .default_value = 1.03f,
++        .default_value = 0.99f,
+         .label = "Gamma",
+         .section = "Color Grading",
++        .tooltip = "【中灰伽马曲线】大于 1.00 让中暗部更沉稳有立体感；小于 1.00 整体更明亮通透（默认 1.00）。",
+         .min = 0.75f,
+         .max = 1.25f,
+         .format = "%.2f",
+-        .is_enabled = []() { return shader_injection.toneMapType == 3; },
+-        .is_visible = []() { return settings[0]->GetValue() >= 1; },
++        .is_enabled = [] { return Enabled(NIOH_GRADE); },
+     },
+-
+-    new renodx::utils::settings::Setting{
+-        .key = "ColorGradeHighlights",
++    new Setting{
++        .key = "SDR_ColorGradeHighlights",
+         .binding = &shader_injection.colorGradeHighlights,
+-        .default_value = 50.f,
++        .default_value = 43.f,
+         .label = "Highlights",
+         .section = "Color Grading",
++        .tooltip = "【高光亮度 (50 为原样)】往左拉压制天空、水面反光、火光过曝，减少刺眼感；往右拉提亮高光（推荐 40-45）。",
+         .max = 100.f,
+-        .is_enabled = []() { return shader_injection.toneMapType == 3; },
++        .is_enabled = [] { return Enabled(NIOH_GRADE); },
+         .parse = [](float value) { return value * 0.02f; },
+-        .is_visible = []() { return settings[0]->GetValue() >= 1; },
+     },
+-    new renodx::utils::settings::Setting{
+-        .key = "ColorGradeShadows",
++    new Setting{
++        .key = "SDR_ColorGradeShadows",
+         .binding = &shader_injection.colorGradeShadows,
+-        .default_value = 50.f,
++        .default_value = 56.f,
+         .label = "Shadows",
+         .section = "Color Grading",
++        .tooltip = "【阴影亮度 (50 为原样)】往右拉提亮暗部、往左拉压深暗部。配合上方 Near Black 近黑保护一起微调效果最佳。",
+         .max = 100.f,
+-        .is_enabled = []() { return shader_injection.toneMapType == 3; },
++        .is_enabled = [] { return Enabled(NIOH_GRADE); },
+         .parse = [](float value) { return value * 0.02f; },
+-        .is_visible = []() { return settings[0]->GetValue() >= 1; },
+     },
+-    new renodx::utils::settings::Setting{
+-        .key = "ColorGradeContrast",
++    new Setting{
++        .key = "SDR_ColorGradeContrast",
+         .binding = &shader_injection.colorGradeContrast,
+-        .default_value = 50.f,
++        .default_value = 48.f,
+         .label = "Contrast",
+         .section = "Color Grading",
++        .tooltip = "【对比度 (50 为原样)】往左拉柔化原版生硬的明暗反差、让画面更温和护眼；不建议拉高于 50（推荐 45-48）。",
+         .max = 100.f,
+-        .is_enabled = []() { return shader_injection.toneMapType == 3; },
++        .is_enabled = [] { return Enabled(NIOH_GRADE); },
+         .parse = [](float value) { return value * 0.02f; },
+     },
+-    new renodx::utils::settings::Setting{
+-        .key = "ColorGradeSaturation",
++    new Setting{
++        .key = "SDR_ColorGradeSaturation",
+         .binding = &shader_injection.colorGradeSaturation,
+-        .default_value = 50.f,
++        .default_value = 46.f,
+         .label = "Saturation",
+         .section = "Color Grading",
++        .tooltip = "【全局饱和度 (50 为原样)】往左拉降低全画面色彩浓度，缓解长时间游玩的视觉疲劳（推荐 42-48）。",
+         .max = 100.f,
+-        .is_enabled = []() { return shader_injection.toneMapType == 3; },
++        .is_enabled = [] { return Enabled(NIOH_GRADE); },
+         .parse = [](float value) { return value * 0.02f; },
+     },
+-    new renodx::utils::settings::Setting{
+-        .key = "ColorGradeHighlightSaturation",
++    new Setting{
++        .key = "SDR_ColorGradeHighlightSaturation",
+         .binding = &shader_injection.colorGradeHighlightSaturation,
+-        .default_value = 50.f,
++        .default_value = 37.f,
+         .label = "Highlight Saturation",
+         .section = "Color Grading",
+-        .tooltip = "Adds or removes highlight color.",
++        .tooltip = "【高光饱和度 (50 为原样)】只控制高亮区域（火光、刀光、强反光）的色彩浓淡。往左拉可显著降低亮光刺眼度。",
+         .max = 100.f,
+-        .is_enabled = []() { return shader_injection.toneMapType == 3; },
++        .is_enabled = [] { return Enabled(NIOH_GRADE); },
+         .parse = [](float value) { return value * 0.02f; },
+-        .is_visible = []() { return settings[0]->GetValue() >= 1; },
+     },
+-    new renodx::utils::settings::Setting{
+-        .key = "ColorGradeBlowout",
++    new Setting{
++        .key = "SDR_ColorGradeBlowout",
+         .binding = &shader_injection.colorGradeBlowout,
+         .default_value = 0.f,
+         .label = "Blowout",
+         .section = "Color Grading",
+-        .tooltip = "Adds highlight desaturation due to overexposure.",
++        .tooltip = "【高光柔和去彩 (0-100)】往右拉后，极亮区域会更自然地向柔和暖白过渡，告别电子荧光漆般的过饱和刺眼感（推荐 20-40）。",
+         .max = 100.f,
+-        .is_enabled = []() { return shader_injection.toneMapType == 3; },
++        .is_enabled = [] { return Enabled(NIOH_GRADE); },
+         .parse = [](float value) { return (value * 0.01f); },
+-        .is_visible = []() { return settings[0]->GetValue() >= 1; },
+     },
+-    new renodx::utils::settings::Setting{
+-        .key = "ColorGradeFlare",
++    new Setting{
++        .key = "SDR_ColorGradeFlare",
+         .binding = &shader_injection.colorGradeFlare,
+         .default_value = 0.f,
+         .label = "Flare",
+         .section = "Color Grading",
+-        .tooltip = "Flare/Glare Compensation",
++        .tooltip = "【暗部眩光压实 (0-100)】往右拉可压实极暗部，消除暗处发朦发灰的感觉，让黑位更干净通透。",
+         .max = 100.f,
+-        .is_enabled = []() { return shader_injection.toneMapType == 3; },
++        .is_enabled = [] { return Enabled(NIOH_GRADE); },
+         .parse = [](float value) { return value * 0.01f; },
+     },
+-    // new renodx::utils::settings::Setting{
+-    //     .key = "ColorGradeLUTScaling",
+-    //     .binding = &shader_injection.custom_lut_scaling,
+-    //     .default_value = 100.f,
+-    //     .label = "LUT Scaling",
+-    //     .section = "Color Grading",
+-    //     .tooltip = "Scales the color grade LUT to full range when size is clamped.",
+-    //     .max = 100.f,
+-    //     .parse = [](float value) { return value * 0.01f; },
+-    //     .is_visible = []() { return settings[0]->GetValue() >= 2; },
+-    // },
+-    new renodx::utils::settings::Setting{
+-        .key = "ColorGradeColorSpace",
+-        .binding = &shader_injection.colorGradeColorSpace,
+-        .value_type = renodx::utils::settings::SettingValueType::INTEGER,
+-        .default_value = 0.f,
+-        .label = "Color Space",
+-        .section = "Color Grading",
+-        .tooltip = "Selects output color space"
+-                   "\nUS Modern for BT.709 D65."
+-                   "\nJPN Modern for BT.709 D93."
+-                   "\nUS CRT for BT.601 (NTSC-U)."
+-                   "\nJPN CRT for BT.601 ARIB-TR-B9 D93 (NTSC-J)."
+-                   "\nDefault: US CRT",
+-        .labels = {
+-            "US Modern",
+-            "JPN Modern",
+-        },
+-        .is_visible = []() { return settings[0]->GetValue() >= 2; },
++    Switch("SDR_EnableChroma", "Enable Chroma Suppress (Red/Purple)", "Chroma", NIOH_CHROMA,
++           "【红/紫荧光色专项压制开关】只针对高纯度刺眼红/紫降饱和，完全不影响岩石、皮肤、盔甲和 UI；关闭则不压制。"),
++    new Setting{
++        .key = "SDR_RedSuppress",
++        .binding = &shader_injection.red_suppress,
++        .default_value = 40.f,
++        .label = "Red Suppress",
++        .section = "Chroma",
++        .tooltip = "【高纯度红光压制 (0-100)】专门把血池、红晶、红墙的刺眼荧光红压成沉稳暗红/砖红，不影响其他正常颜色（推荐 20-40）。",
++        .max = 100.f,
++        .is_enabled = [] { return Enabled(NIOH_CHROMA); },
++        .parse = [](float value) { return value * 0.01f; },
+     },
+-
+-    new renodx::utils::settings::Setting{
+-        .key = "FxBloomStrength",
++    new Setting{
++        .key = "SDR_PurpleSuppress",
++        .binding = &shader_injection.purple_suppress,
++        .default_value = 40.0f,
++        .label = "Purple Suppress",
++        .section = "Chroma",
++        .tooltip = "【高纯度紫光压制 (0-100)】专门柔化常暗、妖气与紫色特效的刺眼荧光紫，不影响其他颜色（推荐 30-50）。",
++        .max = 100.0f,
++        .format = "%.0f",
++        .is_enabled = [] { return Enabled(NIOH_CHROMA); },
++        .parse = [](float value) { return value * 0.01f; },
++    },
++    new Setting{
++        .key = "SDR_EmissiveRedProtect",
++        .binding = &shader_injection.flags,
++        .value_type = SettingValueType::INTEGER,
++        .default_value = 2.f,
++        .packed_values = {0u, 256u, 512u, 768u},
++        .label = "Emissive Red Protect",
++        .section = "Chroma",
++        .tooltip = "【怪物大招红光保护】利用亮度区分普通血池与高亮红光攻击：\n• Off：不保护，全部红光一起压\n• Strong (0.8)：最强保护，尽量保住所有怪物红光\n• Balanced (1.4)：均衡推荐，压血池同时放行大招红光\n• High Only (2.5)：仅放行极高亮爆发红光。",
++        .labels = {"Off", "Strong (0.8)", "Balanced (1.4)", "High Only (2.5)"},
++        .style = SettingStyle::SEGMENTED,
++        .is_enabled = [] { return Enabled(NIOH_CHROMA); },
++    },
++    Switch("SDR_EnableBloom", "Enable Bloom & Flare Control", "Bloom and Lens Flare", NIOH_BLOOM,
++           "【泛光与镜头光斑控制开关】开启后可单独调节 Bloom 强度、防爆闪峰值上限和镜头光斑；关闭则 100% 走原版泛光。"),
++    new Setting{
++        .key = "SDR_FxBloomStrength",
+         .binding = &shader_injection.fx_bloom_strength,
+-        .default_value = 100.f,
++        .default_value = 35.f,
+         .label = "Bloom Strength",
+-        .section = "Effects",
+-        .tooltip = "Adjust bloom strength.",
++        .section = "Bloom and Lens Flare",
++        .tooltip = "【全局泛光强度 (0-100)】往左拉减弱刺眼的画面光晕溢散；设为 0 彻底关闭泛光，设为 10-25 可保留轻微氛围感。",
+         .max = 100.f,
+-        .is_enabled = []() { return shader_injection.toneMapType != 0; },
++        .is_enabled = [] { return Enabled(NIOH_BLOOM); },
+         .parse = [](float value) { return value * 0.01f; },
+     },
+-
+-    new renodx::utils::settings::Setting{
+-        .key = "fxFilmGrainType",
+-        .binding = &shader_injection.custom_film_grain_type,
+-        .value_type = renodx::utils::settings::SettingValueType::BOOLEAN,
++    new Setting{
++        .key = "SDR_BloomLimit",
++        .binding = &shader_injection.bloom_limit,
++        .default_value = 4.0f,
++        .label = "Bloom Peak Limit",
++        .section = "Bloom and Lens Flare",
++        .tooltip = "【泛光峰值软上限 (防战斗爆闪)】数值越小对瞬间技能爆闪的压制越强（推荐 2.0-4.0）；设为 0 表示关闭峰值限制。",
++        .max = 64.0f,
++        .format = "%.2f",
++        .is_enabled = [] { return Enabled(NIOH_BLOOM); },
++    },
++    new Setting{
++        .key = "SDR_LensStrength",
++        .binding = &shader_injection.lens_strength,
++        .default_value = 70.0f,
++        .label = "Lens Flare Strength",
++        .section = "Bloom and Lens Flare",
++        .tooltip = "【独立镜头光斑强度 (0-100)】单独控制游戏内部的大面积镜头眩光/光斑，往左拉减少强光晃眼。",
++        .max = 100.0f,
++        .format = "%.0f",
++        .is_enabled = [] { return Enabled(NIOH_BLOOM); },
++        .parse = [](float value) { return value * 0.01f; },
++    },
++    Switch("SDR_EnablePost", "Enable Post Effects (Grain / Vignette / RCAS)", "Post Effects", NIOH_POST,
++           "【后处理特效开关】开启后可控制胶片颗粒、四周暗角和 RCAS 锐化；关闭则全部还原游戏原版。"),
++    new Setting{
++        .key = "SDR_fxFilmGrainType",
++        .binding = &shader_injection.flags,
++        .value_type = SettingValueType::BOOLEAN,
+         .default_value = 1.f,
++        .packed_values = {0u, NIOH_GRAIN},
+         .label = "Film Grain Type",
+-        .section = "Effects",
+-        .tooltip = "Use the vanilla film grain or perceptual film grain.",
++        .section = "Post Effects",
++        .tooltip = "【胶片颗粒模式】Vanilla 为游戏原版颗粒；Perceptual 为更细腻的感知颗粒（配合下方 FilmGrain 设为 0 可彻底去噪点）。",
+         .labels = {"Vanilla", "Perceptual"},
++        .style = SettingStyle::SEGMENTED,
++        .is_enabled = [] { return Enabled(NIOH_POST); },
+     },
+-    new renodx::utils::settings::Setting{
+-        .key = "FxFilmGrain",
++    new Setting{
++        .key = "SDR_FxFilmGrain",
+         .binding = &shader_injection.custom_film_grain,
+-        .default_value = 50.f,
++        .default_value = 0.f,
+         .label = "FilmGrain",
+-        .section = "Effects",
+-        .tooltip = "Controls new perceptual film grain.",
++        .section = "Post Effects",
++        .tooltip = "【胶片颗粒强度 (0-100)】设为 0 可彻底关闭画面噪点，让画面更干净清晰。",
+         .max = 100.f,
+-        .is_enabled = []() { return shader_injection.custom_film_grain_type == 1; },
++        .is_enabled = [] { return Enabled(NIOH_POST) && Enabled(NIOH_GRAIN); },
+         .parse = [](float value) { return value * 0.01f; },
+     },
+-    new renodx::utils::settings::Setting{
+-        .key = "FxVignette",
++    new Setting{
++        .key = "SDR_FxVignette",
+         .binding = &CUSTOM_VIGNETTE,
+         .default_value = 100.f,
+         .label = "Vignette",
+-        .section = "Effects",
+-        .tooltip = "Adjust the intensity of vignetting in the corners.",
++        .section = "Post Effects",
++        .tooltip = "【屏幕四周暗角强度 (0-100)】100 保留原版暗角；往左拉到 0 可彻底去掉屏幕边缘黑框压抑感。",
+         .max = 100.f,
++        .is_enabled = [] { return Enabled(NIOH_POST); },
+         .parse = [](float value) { return value * 0.01f; },
+     },
+-    new renodx::utils::settings::Setting{
+-        .key = "FxSharpness",
++    new Setting{
++        .key = "SDR_FxSharpness",
+         .binding = &shader_injection.custom_sharpness,
+-        .default_value = 50.f,
++        .default_value = 20.f,
+         .label = "RCAS Sharpness",
+-        .section = "Effects",
+-        .tooltip = "Controls Lilium's RCAS Sharpness",
++        .section = "Post Effects",
++        .tooltip = "【RCAS 锐化强度 (0-100)】适度（15-25）可提升贴图清晰度；过高容易引起树叶/铁网高频闪烁伤眼，设为 0 关闭。",
+         .max = 100.f,
++        .is_enabled = [] { return Enabled(NIOH_POST); },
+         .parse = [](float value) { return value == 0 ? 0.f : exp2(-(1.f - (value * 0.01f))); },
+-        .is_visible = []() { return settings[0]->GetValue() >= 1.f; },
+     },
+-
+-    upgrade_rendering_setting = new renodx::utils::settings::Setting{
+-        .key = "FxUpgradeRender",
+-        .value_type = renodx::utils::settings::SettingValueType::INTEGER,
+-        .default_value = 0.f,
+-        .label = "Rendering Format",
+-        .section = "Advanced",
+-        .tooltip = "Upgrades the post process format to reduce banding (requires restart). NVIDIA only.",
+-        .labels = {"R11G11B10F", "R16G16B16A16F"},
+-        //.on_change_value = &OnUpgradeRenderingSettingChanged,
+-        .is_global = true,
+-        .is_visible = []() { return settings[0]->GetValue() >= 2; },
+-    },
+-
+     new renodx::utils::settings::Setting{
+         .value_type = renodx::utils::settings::SettingValueType::TEXT,
+-        .label = " - In-Game HDR must be turned ON!\n"
+-                 " - Game's options are overridden.",
++        .label = "Native SDR / BT.709 / Gamma 2.2 - Keep in-game HDR OFF.",
+         .section = "Instructions",
+     },
+-    new renodx::utils::settings::Setting{
+-        .value_type = renodx::utils::settings::SettingValueType::BUTTON,
+-        .label = "RenoDX Discord",
+-        .section = "Links",
+-        .group = "button-line-2",
+-        .tooltip = "RenoDX server",
+-        .tint = 0x5865F2,
+-        .on_change = []() { renodx::utils::platform::LaunchURL("https://discord.gg/F6AU", "TeWJHM"); },
+-    },
+-    new renodx::utils::settings::Setting{
+-        .value_type = renodx::utils::settings::SettingValueType::BUTTON,
+-        .label = "HDR Den Discord",
+-        .section = "Links",
+-        .group = "button-line-1",
+-        .tint = 0x5865F2,
+-        .on_change = []() {
+-          renodx::utils::platform::LaunchURL("https://discord.gg/XUhv", "tR54yc");
+-        },
+-    },
+-    new renodx::utils::settings::Setting{
+-        .value_type = renodx::utils::settings::SettingValueType::BUTTON,
+-        .label = "Github",
+-        .section = "Links",
+-        .group = "button-line-1",
+-        .on_change = []() {
+-          renodx::utils::platform::LaunchURL("https://github.com/clshortfuse/renodx");
+-        },
+-    },
+-    new renodx::utils::settings::Setting{
+-        .value_type = renodx::utils::settings::SettingValueType::BUTTON,
+-        .label = "Ritsu's Ko-Fi",
+-        .section = "Links",
+-        .group = "button-line-1",
+-        .tint = 0xFF5F5F,
+-        .on_change = []() {
+-          renodx::utils::platform::LaunchURL("https://ko-fi.com/ritsucecil");
+-        },
+-    },
+-    new renodx::utils::settings::Setting{
+-        .value_type = renodx::utils::settings::SettingValueType::BUTTON,
+-        .label = "ShortFuse's Ko-Fi",
+-        .section = "Links",
+-        .group = "button-line-1",
+-        .tint = 0xFF5F5F,
+-        .on_change = []() {
+-          renodx::utils::platform::LaunchURL("https://ko-fi.com/shortfuse");
+-        },
+-    },
+-    new renodx::utils::settings::Setting{
+-        .value_type = renodx::utils::settings::SettingValueType::BUTTON,
+-        .label = "HDR Den's Ko-Fi",
+-        .section = "Links",
+-        .group = "button-line-1",
+-        .tint = 0xFF5F5F,
+-        .on_change = []() {
+-          renodx::utils::platform::LaunchURL("https://ko-fi.com/hdrden");
+-        },
+-    },
+     new renodx::utils::settings::Setting{
+         .value_type = renodx::utils::settings::SettingValueType::TEXT,
+         .label = "Game mod by Ritsu, Maintained by Marat, RenoDX Framework by ShortFuse.",
+@@ -379,171 +350,51 @@ renodx::utils::settings::Settings settings = {
+ };
+ 
+ void OnPresetOff() {
+-  renodx::utils::settings::UpdateSetting("ToneMapType", 0.f);
+-  renodx::utils::settings::UpdateSetting("ToneMapPeakNits", 203.f);
+-  renodx::utils::settings::UpdateSetting("ToneMapGameNits", 203.f);
+-  renodx::utils::settings::UpdateSetting("ToneMapUINits", 203.f);
+-  renodx::utils::settings::UpdateSetting("ToneMapGammaCorrection", 0.f);
+-  renodx::utils::settings::UpdateSetting("ColorGradeExposure", 1.f);
+-  renodx::utils::settings::UpdateSetting("ColorGradeGamma", 1.f);
+-  renodx::utils::settings::UpdateSetting("ColorGradeHighlights", 50.f);
+-  renodx::utils::settings::UpdateSetting("ColorGradeShadows", 50.f);
+-  renodx::utils::settings::UpdateSetting("ColorGradeContrast", 50.f);
+-  renodx::utils::settings::UpdateSetting("ColorGradeSaturation", 50.f);
+-  renodx::utils::settings::UpdateSetting("ColorGradeBlowout", 0.f);
+-  // renodx::utils::settings::UpdateSetting("ColorGradeLUTScaling", 0.f);
+-  renodx::utils::settings::UpdateSetting("ColorGradeColorSpace", 0.f);
+-}
+-
+-bool fired_on_init_swapchain = false;
+-
+-void OnInitSwapchain(reshade::api::swapchain* swapchain, bool resize) {
+-  if (fired_on_init_swapchain) return;
+-
+-  auto peak = renodx::utils::swapchain::GetPeakNits(swapchain);
+-  if (peak.has_value()) {
+-    settings[2]->default_value = roundf(peak.value());
+-  } else {
+-    settings[2]->default_value = 1000.f;
+-  }
+-  settings[2]->can_reset = true;
+-
+-  settings[3]->default_value = fmin(renodx::utils::swapchain::ComputeReferenceWhite(settings[2]->default_value), 203.f);
+-  fired_on_init_swapchain = true;
+-}
+-
+-void OnInitDevice(reshade::api::device* device) {
+-  // R11 upgrades for Nvidia
+-  std::vector<renodx::utils::resource::ResourceUpgradeInfo> upgrade_infos = {};
+-
+-  if (upgrade_rendering_setting != nullptr && upgrade_rendering_setting->GetValue() == 1.f) {
+-    int vendor_id;
+-    auto retrieved = device->get_property(reshade::api::device_properties::vendor_id, &vendor_id);
+-    if (retrieved && vendor_id == 0x10de) {  // Nvidia vendor ID
+-                                             // Bugs out AMD GPUs
+-      upgrade_infos.push_back({
+-          .old_format = reshade::api::format::r11g11b10_float,
+-          .new_format = reshade::api::format::r16g16b16a16_float,
+-          .dimensions = {.width = renodx::utils::resource::ResourceUpgradeInfo::BACK_BUFFER,
+-                         .height = renodx::utils::resource::ResourceUpgradeInfo::BACK_BUFFER},
+-          .usage_include = reshade::api::resource_usage::render_target,
+-
+-      });
+-    }
++  for (auto key : {"SDR_EnableLUT", "SDR_EnableToe", "SDR_EnableGrade",
++                   "SDR_EnableChroma", "SDR_EnableBloom", "SDR_EnablePost"}) {
++    renodx::utils::settings::UpdateSetting(key, 0.f);
+   }
+-
+-  renodx::utils::resource::upgrade::SetUpgradeInfos(device, upgrade_infos);
+ }
+ 
+ }  // namespace
+ 
+-extern "C" __declspec(dllexport) constexpr const char* NAME = "RenoDX for Nioh 3";
+-extern "C" __declspec(dllexport) constexpr const char* DESCRIPTION = "RenoDX for Nioh 3";
++extern "C" __declspec(dllexport) constexpr const char* NAME = "RenoDX for Nioh 3 SDR";
++extern "C" __declspec(dllexport) constexpr const char* DESCRIPTION = "RenoDX for Nioh 3 SDR";
+ 
+ BOOL APIENTRY DllMain(HMODULE h_module, DWORD fdw_reason, LPVOID lpv_reserved) {
+   switch (fdw_reason) {
+     case DLL_PROCESS_ATTACH:
+       if (!reshade::register_addon(h_module)) return FALSE;
+ 
+-      renodx::utils::resource::upgrade::Use(fdw_reason);  // fp16 upgrades
+-
++      for (auto& [hash, shader] : custom_shaders) {
++        // Bypass replacement entirely for inactive passes, including Preset Off.
++        const uint32_t mask = hash == 0xDA09ACE3 ? NIOH_BLOOM
++                            : (hash == 0x6DDCBB4C || hash == 0x84BB1EEF) ? NIOH_POST
++                            : NIOH_LUT | NIOH_TOE | NIOH_GRADE | NIOH_CHROMA | NIOH_BLOOM | NIOH_POST;
++        shader.on_replace = [mask](reshade::api::command_list*) { return Enabled(mask); };
++        shader.on_draw = [hash, seen = std::make_shared<std::atomic_bool>(false)](reshade::api::command_list*) {
++          if (!seen->exchange(true)) {
++            char msg[80];
++            std::snprintf(msg, sizeof(msg), "Nioh3 SDR draw 0x%08X", hash);
++            reshade::log::message(reshade::log::level::info, msg);
++          }
++          return true;
++        };
++      }
+       renodx::mods::shader::on_init_pipeline_layout = [](reshade::api::device* device, auto, auto) {
+         return device->get_api() == reshade::api::device_api::d3d12;  // So overlays dont kill the game
+       };
+-      renodx::mods::swapchain::SetUseHDR10(true);
+       renodx::mods::shader::expected_constant_buffer_space = 50;
+       renodx::mods::shader::expected_constant_buffer_index = 13;
+       renodx::mods::shader::allow_multiple_push_constants = true;
+-      // renodx::mods::shader::force_pipeline_cloning = true;  // So the mod works with the toolkit
+-      //  renodx::mods::shader::use_pipeline_layout_cloning = true;
+-
+-      renodx::mods::swapchain::expected_constant_buffer_space = 50;
+-      renodx::mods::swapchain::expected_constant_buffer_index = 13;
+-
+-      renodx::mods::swapchain::force_borderless = false;     // needed for stability
+-      renodx::mods::swapchain::prevent_full_screen = false;  // needed for stability
+-
+-      renodx::mods::swapchain::use_resource_cloning = true;
+-      //   renodx::mods::swapchain::swap_chain_proxy_shaders = {
+-      //       {
+-      //           reshade::api::device_api::d3d11,
+-      //           {
+-      //               .vertex_shader = __swap_chain_proxy_vertex_shader_dx11,
+-      //               .pixel_shader = __swap_chain_proxy_pixel_shader_dx11,
+-      //           },
+-      //       },
+-      //       {
+-      //           reshade::api::device_api::d3d12,
+-      //           {
+-      //               .vertex_shader = __swap_chain_proxy_vertex_shader_dx12,
+-      //               .pixel_shader = __swap_chain_proxy_pixel_shader_dx12,
+-      //           },
+-      //       },
+-      //   };
+-      //   renodx::mods::swapchain::swapchain_proxy_compatibility_mode = true;
+-      //   renodx::mods::swapchain::swapchain_proxy_revert_state = false;
+-
+-      // Upgrading FP11 causes artifacts on highlights, and breaks the saturation slider
+-      // not upgrading until I find a way to unclamp gamut to save resources
+-      // renodx::mods::swapchain::swap_chain_upgrade_targets.push_back({
+-      //     .old_format = reshade::api::format::r11g11b10_float,
+-      //     .new_format = reshade::api::format::r16g16b16a16_float,
+-      //     .ignore_size = true,
+-      //     .use_resource_view_cloning = true,
+-      // });
+-
+-      // Upgraded like 5000 times after a cutscene, we might not need this
+-      // renodx::mods::swapchain::swap_chain_upgrade_targets.push_back({
+-      //     .old_format = reshade::api::format::b8g8r8a8_unorm_srgb,
+-      //     .new_format = reshade::api::format::r16g16b16a16_float,
+-      //     .use_resource_view_cloning = true,
+-
+-      // });
+-
+-      renodx::mods::swapchain::swap_chain_upgrade_targets.push_back({
+-          .old_format = reshade::api::format::b8g8r8a8_unorm,
+-          .new_format = reshade::api::format::r16g16b16a16_float,
+-          .use_resource_view_cloning = true,
+-
+-      });
+-
+-      renodx::mods::swapchain::swap_chain_upgrade_targets.push_back({
+-          .old_format = reshade::api::format::b8g8r8a8_typeless,
+-          .new_format = reshade::api::format::r16g16b16a16_float,
+-          .use_resource_view_cloning = true,
+-      });
+-
+-      renodx::mods::swapchain::swap_chain_upgrade_targets.push_back({
+-          .old_format = reshade::api::format::b8g8r8a8_unorm,
+-          .new_format = reshade::api::format::r16g16b16a16_float,
+-          .use_resource_view_cloning = true,
+-          .aspect_ratio = renodx::mods::swapchain::SwapChainUpgradeTarget::BACK_BUFFER,
+-          // .usage_include = reshade::api::resource_usage::render_target | reshade::api::resource_usage::copy_dest,
+-      });
+-
+-      // RGB10A2_UNORM outputsize for framegen
+-      renodx::mods::swapchain::swap_chain_upgrade_targets.push_back({
+-          .old_format = reshade::api::format::r10g10b10a2_unorm,
+-          .new_format = reshade::api::format::r16g16b16a16_float,
+-          .use_resource_view_cloning = true,
+-      });
+-
+-      reshade::register_event<reshade::addon_event::init_device>(OnInitDevice);        // fp11 upgrades for NVIDIA
+-      reshade::register_event<reshade::addon_event::init_swapchain>(OnInitSwapchain);  // detect peak nits
+-
+       break;
+     case DLL_PROCESS_DETACH:
+-      renodx::utils::resource::upgrade::Use(fdw_reason);  // fp16 upgrades
+-
+-      reshade::unregister_event<reshade::addon_event::init_device>(OnInitDevice);        // fp11 upgrades for NVIDIA
+-      reshade::unregister_event<reshade::addon_event::init_swapchain>(OnInitSwapchain);  // detect peak nits
+-
+       reshade::unregister_addon(h_module);
+       break;
+   }
+ 
+   renodx::utils::settings::Use(fdw_reason, &settings, &OnPresetOff);
+-  // renodx::mods::swapchain::Use(fdw_reason, &shader_injection);
++
+   renodx::mods::shader::Use(fdw_reason, custom_shaders, &shader_injection);
+   renodx::utils::random::binds.push_back(&shader_injection.custom_random);
+   renodx::utils::random::Use(fdw_reason);
+diff --git a/src/games/nioh3/bloom_0xDA09ACE3.ps_5_1.hlsl b/src/games/nioh3/bloom_0xDA09ACE3.ps_5_1.hlsl
+index 16ecb4a..05bba71 100644
+--- a/src/games/nioh3/bloom_0xDA09ACE3.ps_5_1.hlsl
++++ b/src/games/nioh3/bloom_0xDA09ACE3.ps_5_1.hlsl
+@@ -68,13 +68,17 @@ void main(
+   r0.w = r0.w ? r1.x : 1;
+   r0.w = g_vBloomInfo.w * r0.w;
+ 
+-  // Bloom strength
+-  if (RENODX_TONE_MAP_TYPE != 0.f) {
+-    r0.xyz = r0.xyz * (r0.w * saturate(FX_BLOOM_STRENGTH));  // Bloom Strength
+-  } else {
+-    r0.xyz = r0.xyz * r0.www;
++  r0.xyz = r0.xyz * r0.www;
++  o0.xyz = 0.166666672f * r0.xyz;
++  if (NiohEnabled(NIOH_BLOOM)) {
++    float knee = 0.5f * shader_injection.bloom_limit;
++    float peak = max(o0.r, max(o0.g, o0.b));
++    if (knee > 0.f && peak > knee) {
++      float excess = peak - knee;
++      o0.rgb *= (knee + excess / (1.f + excess / knee)) / peak;
++    }
++    o0.rgb *= saturate(FX_BLOOM_STRENGTH);
+   }
+-  o0.xyz = float3(0.166666672, 0.166666672, 0.166666672) * r0.xyz;
+   o0.w = 1;
+   return;
+ }
+diff --git a/src/games/nioh3/common.hlsl b/src/games/nioh3/common.hlsl
+index 6e160d8..0ab8ba4 100644
+--- a/src/games/nioh3/common.hlsl
++++ b/src/games/nioh3/common.hlsl
+@@ -234,58 +234,149 @@ float3 SampleHDRLUT(float3 untonemapped, SamplerState sampleLinear_s, Texture3D<
+   return color;
+ }
+ 
+-float3 SampleSDRLUT(float3 lut_input_color, SamplerState sampleLinear_s, Texture3D<float4> g_tLdrLut) {
+-  float3 color = lut_input_color;
++float3 SampleSDRLUT(float3 rgb, SamplerState samp, Texture3D<float4> lut) {
++  return lut.SampleLevel(samp, pow(saturate(rgb), 1.f / 2.2f), 0).rgb;
++}
+ 
+-  renodx::lut::Config lut_config = renodx::lut::config::Create();
+-  lut_config.lut_sampler = sampleLinear_s;
+-  lut_config.strength = CUSTOM_LUT_STRENGTH;
+-  lut_config.scaling = 0.f;
+-  lut_config.precompute = 32.f;
+-  lut_config.tetrahedral = true;
+-  lut_config.type_input = renodx::lut::config::type::GAMMA_2_2;
+-  lut_config.type_output = renodx::lut::config::type::LINEAR;
+-  lut_config.recolor = 0.f;
++#include "../../shaders/tonemap/agx.hlsl"
+ 
+-  if (RENODX_TONE_MAP_TYPE) {
+-    color = renodx::tonemap::neutwo::BT709(color);
++float3 PrepareScene(float3 rgb) {
++  if (NiohEnabled(NIOH_GRADE)) rgb *= RENODX_TONE_MAP_EXPOSURE;
++  if (NiohEnabled(NIOH_TOE)) {
++    float y = dot(max(rgb, 0.f), float3(0.2126, 0.7152, 0.0722));
++    float stops = log2(0.18f / max(y, 1e-6f));
++    rgb *= exp2(shader_injection.shadow_ev * smoothstep(1.f, 4.f, stops));
+   }
++  return rgb;
++}
+ 
+-  color = SampleScaledLUT(g_tLdrLut, lut_config, color);
+-  return color;
++// Gran Turismo (Hajime Uchimura, CEDEC 2017 public formula)
++float3 ToneMapGranTurismo(float3 x) {
++  const float P = 1.0f;
++  const float a = 1.0f;
++  const float m = 0.22f;
++  const float l = 0.40f;
++  const float c = 1.33f;
++  const float b = 0.0f;
++  float l0 = ((P - m) * l) / a;
++  float S0 = m + l0;
++  float S1 = m + a * l0;
++  float C2 = (a * P) / (P - S1);
++  float CP = -C2 / P;
++  float3 w0 = 1.0f - smoothstep(0.0f, m, x);
++  float3 w2 = step(m + l0, x);
++  float3 w1 = 1.0f - w0 - w2;
++  float3 T = m * pow(max(x / m, 0.0f), c) + b;
++  float3 S = P - (P - S1) * exp(CP * (x - S0));
++  float3 L = m + a * (x - m);
++  return saturate(T * w0 + L * w1 + S * w2);
+ }
+ 
+-// SDR path
+-float4 ProcessColor(float3 untonemapped, float3 graded) {
+-  float4 color;
+-  color.rgb = graded;
++// Khronos PBR Neutral (Khronos Group 2024 public specification)
++float3 ToneMapKhronosPBRNeutral(float3 color) {
++  const float startCompression = 0.8f - 0.04f;
++  const float desaturation = 0.15f;
++  float x = min(color.r, min(color.g, color.b));
++  float offset = x < 0.08f ? x - 6.25f * x * x : 0.04f;
++  color -= offset;
++  float peak = max(color.r, max(color.g, color.b));
++  if (peak < startCompression) return saturate(color);
++  const float d = 1.0f - startCompression;
++  float newPeak = 1.0f - d * d / (peak + d - startCompression);
++  color *= newPeak / peak;
++  float g = 1.0f - 1.0f / (desaturation * (peak - newPeak) + 1.0f);
++  return saturate(lerp(color, newPeak.xxx, g));
++}
+ 
+-  if (RENODX_TONE_MAP_TYPE != 0.f) {
+-    color.rgb = renodx::tonemap::UpgradeToneMap(untonemapped, renodx::tonemap::neutwo::MaxChannel(untonemapped), color.rgb, 1);
+-  }
++// Uncharted 2 Filmic (John Hable, GDC 2010 public domain formula)
++float3 HableCurve(float3 x) {
++  const float A = 0.15f, B = 0.50f, C = 0.10f, D = 0.20f, E = 0.02f, F = 0.30f;
++  return ((x * (A * x + C * B) + D * E) / (x * (A * x + B) + D * F)) - E / F;
++}
++float3 ToneMapUncharted2(float3 color) {
++  float3 curr = HableCurve(color * 2.0f);
++  float3 whiteScale = 1.0f / HableCurve(float3(11.2f, 11.2f, 11.2f));
++  return saturate(curr * whiteScale);
++}
+ 
+-  color.rgb = renodx::draw::RenderIntermediatePass(color.rgb);
+-  color.a = 1.f;
++float3 NeutralSDR(float3 rgb) {
++  rgb = max(rgb, 0.f);
++  uint mode = NiohToneMapMode();
++  if (mode == 1u) {
++    // Kraken AgX in BT.709 (RenoDX MIT library).
++    renodx::tonemap::agx::ToneScaleParameters curve = {
++        -10.f, 6.5f, 0.18f, pow(0.18f, 1.f / 2.2f), 1.5f, 2.f, 2.4f, 2.2f};
++    renodx::tonemap::agx::GamutTransforms gamut = renodx::tonemap::agx::BuildGamutTransforms(
++        renodx::color::BT709_TO_XYZ_MAT, float3(0.4, 0.22, 0.13),
++        float3(3, -1, -2), float3(0.3, 0.16, 0.1));
++    return saturate(renodx::tonemap::agx::Apply(rgb, gamut, curve));
++  } else if (mode == 2u) {
++    // ACES 1.3 RGC + RRT + ODT for 100-nit SDR (RenoDX MIT library).
++    return saturate(renodx::tonemap::aces::RGCAndRRTAndODT(rgb, 0.0001f, 100.f) * 0.01f);
++  } else if (mode == 3u) {
++    return ToneMapGranTurismo(rgb);
++  } else if (mode == 4u) {
++    return ToneMapKhronosPBRNeutral(rgb);
++  } else if (mode == 5u) {
++    return ToneMapUncharted2(rgb);
++  }
++  return renodx::tonemap::neutwo::BT709(rgb);
++}
+ 
+-  return color;
++float LdrWeight(float weight) {
++  return NiohEnabled(NIOH_LUT) ? weight * saturate(CUSTOM_SCENE_LUT_STRENGTH) : weight;
+ }
+ 
+-float4 ProcessColor(float4 color) {
+-  float peak_ratio = RENODX_PEAK_NITS / RENODX_GAME_NITS;
+-  [branch]
+-  if (RENODX_GAMMA_CORRECTION != 0.f) {
+-    peak_ratio = renodx::color::correct::Gamma(peak_ratio,
+-                                               true,
+-                                               renodx::math::Select((RENODX_GAMMA_CORRECTION == 1.f), 2.2f, 2.4f)
++float VignetteFactor(float factor) {
++  return NiohEnabled(NIOH_POST) && CUSTOM_VIGNETTE < 1.f ? lerp(1.f, factor, CUSTOM_VIGNETTE) : factor;
++}
+ 
+-    );
++float3 SuppressChroma(float3 rgb, float3 linear_scene) {
++  float peak = max(rgb.r, max(rgb.g, rgb.b));
++  float3 n = saturate(rgb / max(peak, 1e-6f));
++  // Require red dominance and reject warm orange/brown surfaces.
++  float red = smoothstep(0.62f, 0.92f, n.r - max(n.g, n.b))
++            * (1.f - smoothstep(0.03f, 0.16f, n.g - n.b));
++  // Protect high-energy emissive red VFX (e.g. enemy burst attack flash) using pre-LUT linear HDR red.
++  uint em_mode = NiohEmissiveMode();
++  if (em_mode != 0u) {
++    float thresh = (em_mode == 1u) ? 0.8f : ((em_mode == 2u) ? 1.4f : 2.5f);
++    float em_red = max(0.f, linear_scene.r - max(linear_scene.g, linear_scene.b));
++    float protect = smoothstep(thresh * 0.65f, thresh * 1.35f, em_red);
++    red *= (1.f - protect);
+   }
++  // Require both blue and red above green, excluding pure blue and red.
++  float purple = smoothstep(0.12f, 0.42f, min(n.r, n.b) - n.g)
++               * smoothstep(0.65f, 0.92f, max(n.r, n.b) - n.g)
++               * smoothstep(0.28f, 0.65f, n.b);
++  float amount = saturate(red * CUSTOM_RED_SUPPRESS + purple * shader_injection.purple_suppress)
++               * smoothstep(0.04f, 0.32f, peak) * 0.7f;
++  float y = dot(rgb, float3(0.2126, 0.7152, 0.0722));
++  return lerp(rgb, y.xxx, amount);
++}
+ 
+-  color.rgb = renodx::tonemap::neutwo::BT709(color.rgb, peak_ratio, RENODX_RENO_DRT_WHITE_CLIP);
+-  color.rgb = renodx::draw::RenderIntermediatePass(color.rgb);
+-  color.a = 1.f;
+-
+-  return color;
++// Linear BT.709 scene pass, independent of the optional LDR LUT and before UI.
++float4 GradeSDR(float4 pixel) {
++
++  float3 rgb = max(pixel.rgb, 0.f);
++  float y = dot(rgb, float3(0.2126f, 0.7152f, 0.0722f));
++  float safe_y = max(y, 1e-7f);
++  float shadow = 1.f - smoothstep(0.f, 0.24f, y);
++  float peak = max(rgb.r, max(rgb.g, rgb.b));
++  float bright = smoothstep(0.18f, 0.95f, peak);
++  float luma = pow(safe_y, RENODX_TONE_MAP_GAMMA);
++  luma = 0.18f * pow(luma / 0.18f, max(0.1f, RENODX_TONE_MAP_CONTRAST));
++  luma *= exp2((RENODX_TONE_MAP_SHADOWS - 1.f) * 2.f * shadow);
++  luma *= exp2((RENODX_TONE_MAP_HIGHLIGHTS - 1.f) * bright);
++  luma *= exp2(-RENODX_TONE_MAP_FLARE * shadow);
++  float sat = RENODX_TONE_MAP_SATURATION * lerp(1.f, RENODX_TONE_MAP_HIGHLIGHT_SATURATION, bright);
++  sat *= 1.f - CUSTOM_DECHROMA * bright;
++  rgb = max(0.f, lerp(y.xxx, rgb, sat) * (luma / safe_y));
++  // Soft shoulder on the maximum channel preserves hue for bright red effects.
++  peak = max(rgb.r, max(rgb.g, rgb.b));
++  float over = max(0.f, peak - 0.8f);
++  if (over > 0.f) rgb *= (0.8f + over / (1.f + 5.f * over)) / peak;
++  return float4(saturate(rgb), pixel.a);
+ }
+ 
+ /// Rational curve used in case 4 of Nioh LUT builder.
+@@ -328,4 +419,4 @@ static const float kInflectionPoint = 0.267011;
+ 
+ APPLYNIOHEXTENDED_GENERATOR(float)
+ APPLYNIOHEXTENDED_GENERATOR(float3)
+-#undef APPLYNIOHEXTENDED_GENERATOR
+\ No newline at end of file
++#undef APPLYNIOHEXTENDED_GENERATOR
+diff --git a/src/games/nioh3/final_sdr_0xA7517351.ps_6_5.hlsl b/src/games/nioh3/final_sdr_0xA7517351.ps_6_5.hlsl
+index 8b937fc..13547d6 100644
+--- a/src/games/nioh3/final_sdr_0xA7517351.ps_6_5.hlsl
++++ b/src/games/nioh3/final_sdr_0xA7517351.ps_6_5.hlsl
+@@ -1,26 +1,7 @@
+-#include "./common.hlsl"
+-
++// The native SDR pass samples linear BT.709 after UI composition.
+ Texture2D<float4> sScreen : register(t0);
+-
+-cbuffer Globals : register(b0) {
+-  float4 vConfigParam : packoffset(c000.x);
+-};
+-
+ SamplerState __smpsScreen : register(s0);
+-
+-float4 main(noperspective float4 SV_Position: SV_Position,
+-            linear float2 TEXCOORD: TEXCOORD)
+-    : SV_Target {
+-  float4 SV_Target;
+-  float4 _6 = sScreen.Sample(__smpsScreen, float2(TEXCOORD.x, TEXCOORD.y));
+-  // _6.rgb = renodx::color::gamma::DecodeSafe(_6.rgb);
+-  renodx::draw::Config config = renodx::draw::BuildConfig();
+-  config.swap_chain_output_preset = renodx::draw::SWAP_CHAIN_OUTPUT_PRESET_SDR;
+-  SV_Target = renodx::draw::SwapChainPass(_6);
+-  return SV_Target;
+-  // SV_Target.x = (pow(_6.x, vConfigParam.x));
+-  // SV_Target.y = (pow(_6.y, vConfigParam.x));
+-  // SV_Target.z = (pow(_6.z, vConfigParam.x));
+-  // SV_Target.w = _6.w;
+-  // return SV_Target;
++float4 main(noperspective float4 pos : SV_Position, linear float2 uv : TEXCOORD) : SV_Target {
++  float4 pixel = sScreen.Sample(__smpsScreen, uv);
++  return float4(pow(saturate(pixel.rgb), 1.f / 2.2f), pixel.a);
+ }
+diff --git a/src/games/nioh3/grain_0x6DDCBB4C.ps_5_1.hlsl b/src/games/nioh3/grain_0x6DDCBB4C.ps_5_1.hlsl
+index 1db9061..d267d31 100644
+--- a/src/games/nioh3/grain_0x6DDCBB4C.ps_5_1.hlsl
++++ b/src/games/nioh3/grain_0x6DDCBB4C.ps_5_1.hlsl
+@@ -154,11 +154,10 @@ void main(
+   float4 fDest, output;
+   output = g_tFilterInput.SampleLevel(samplePoint_s, v1.xy, 0).xyzw;
+ 
+-  output.rgb = ApplyRCAS(output.rgb, v1.xy, g_tFilterInput, samplePoint_s);
+-  output.rgb = renodx::draw::InvertIntermediatePass(output.rgb);
++  if (NiohEnabled(NIOH_POST)) output.rgb = ApplyRCAS(output.rgb, v1.xy, g_tFilterInput, samplePoint_s);
+   o0 = output;
+ 
+-  if (CUSTOM_FILM_GRAIN_TYPE != 0) {
++  if (NiohEnabled(NIOH_POST) && CUSTOM_FILM_GRAIN_TYPE) {
+     if (CUSTOM_FILM_GRAIN_STRENGTH > 0.f) {
+ 
+       o0.xyz = renodx::effects::ApplyFilmGrain(
+@@ -229,6 +228,5 @@ void main(
+     r0.w = cmp((int)r0.w == 1);
+     o0.xyz = r0.www ? r1.xyz : r0.xyz;
+   }
+-  o0.rgb = renodx::draw::RenderIntermediatePass(o0.rgb);
+   return;
+ }
+diff --git a/src/games/nioh3/lilium_rcas.hlsl b/src/games/nioh3/lilium_rcas.hlsl
+index 60fbef7..833761c 100644
+--- a/src/games/nioh3/lilium_rcas.hlsl
++++ b/src/games/nioh3/lilium_rcas.hlsl
+@@ -24,9 +24,9 @@ float3 ApplyRCAS(
+   if (CUSTOM_SHARPNESS == 0.f) return center_color;  // Skip sharpening if amount is zero
+ 
+ #define ENABLE_NOISE_REMOVAL           1u  // Always good to be enabled
+-#define ENABLE_NORMALIZATION           1u
++#define ENABLE_NORMALIZATION           0u
+ #define SHARPENING_NORMALIZATION_POINT 125
+-#define InvertIntermediate             1u
++#define InvertIntermediate             0u
+ 
+   uint width, height;
+   SamplerFrameBuffer_TEX.GetDimensions(width, height);
+@@ -83,7 +83,7 @@ float3 ApplyRCAS(
+   float limited_max4Lum = min(max4Lum, 0.99f);
+ 
+   float hitMinLum = min4Lum
+-                    * rcp(4.f * limited_max4Lum);
++                    * rcp(max(1e-7f, 4.f * limited_max4Lum));
+ 
+   float hitMaxLum = (peakC.x - limited_max4Lum)
+                     * rcp(4.f * min4Lum + peakC.y);
+@@ -114,7 +114,7 @@ float3 ApplyRCAS(
+   float maxLuma2x = Max(Max(bLuma2x, dLuma2x, eLuma2x), fLuma2x, hLuma2x);
+   float minLuma2x = Min(Min(bLuma2x, dLuma2x, eLuma2x), fLuma2x, hLuma2x);
+ 
+-  nz = saturate(abs(nz) * rcp(maxLuma2x - minLuma2x));
++  nz = saturate(abs(nz) * rcp(max(1e-7f, maxLuma2x - minLuma2x)));
+   nz = -0.5f * nz + 1.f;
+ 
+   lobe *= nz;
+@@ -123,7 +123,7 @@ float3 ApplyRCAS(
+   float rcpL = rcp(4.f * lobe + 1.f);
+ 
+   float pixLum = ((bLum + dLum + hLum + fLum) * lobe + eLum) * rcpL;
+-  float3 pix = clamp((pixLum / eLum), 0.f, 4.f) * e;
++  float3 pix = clamp((pixLum / max(eLum, 1e-7f)), 0.f, 4.f) * e;
+ 
+ #if ENABLE_NORMALIZATION
+   pix *= SHARPENING_NORMALIZATION_POINT;
+diff --git a/src/games/nioh3/output_0x7D8A20C5.ps_5_1.hlsl b/src/games/nioh3/output_0x7D8A20C5.ps_5_1.hlsl
+index 616729e..797537b 100644
+--- a/src/games/nioh3/output_0x7D8A20C5.ps_5_1.hlsl
++++ b/src/games/nioh3/output_0x7D8A20C5.ps_5_1.hlsl
+@@ -147,6 +147,7 @@ void main(
+     r0.x = cmp(g_vEtcEffect.w < r0.x);
+     r0.x = r0.x ? g_vEtcEffect.z : 0;
+     r4.xyz = r5.xyz * r4.xyz;
++    if (NiohEnabled(NIOH_BLOOM)) r4.xyz *= shader_injection.lens_strength;
+     r3.xyz = r4.xyz * r0.xxx + r3.xyz;
+   }
+   if (r0.y != 0) {
+@@ -166,7 +167,7 @@ void main(
+     r0.x = r0.x * r0.y;
+     r0.y = 1 + -g_vLimbDarkenningInfo.w;
+     r0.x = r0.x * g_vLimbDarkenningInfo.w + r0.y;
+-    r3.xyz = r3.xyz * r0.xxx;
++    r3.xyz *= VignetteFactor(r0.x);
+   }
+   if (r1.x != 0) {
+     r0.x = 1 + -r2.z;
+@@ -187,7 +188,7 @@ void main(
+       r0.x = r0.x * g_vVerticalLimbDarkenningTopInfo.x + r1.x;
+       r0.y = r0.z ? r0.x : 1;
+     }
+-    r3.xyz = r3.xyz * r0.yyy;
++    r3.xyz *= VignetteFactor(r0.y);
+   }
+   if (r1.y != 0) {
+     r0.x = -g_vVerticalLimbDarkenningBottomInfo.y + r2.z;
+@@ -205,48 +206,42 @@ void main(
+       r0.x = r0.x * r0.x;
+       r1.x = 1 + -g_vVerticalLimbDarkenningBottomInfo.x;
+       r0.x = r0.x * g_vVerticalLimbDarkenningBottomInfo.x + r1.x;
+-      r0.x = lerp(1.f, r0.x, CUSTOM_VIGNETTE);
++
+ 
+       r0.y = r0.z ? r0.x : 1;
+     }
+-    r3.xyz = r3.xyz * r0.yyy;
++    r3.xyz *= VignetteFactor(r0.y);
+   }
+ 
+-  float3 untonemapped = r3.rgb;
+-#if 0
++  // Apply exposure before the game's scene and dramatic LUTs.
++  r3.rgb = PrepareScene(r3.rgb);
++  float3 untonemapped = max(r3.xyz, 0.f);
+   r0.xyz = r3.xyz * float3(1.00006652, 1.00006652, 1.00006652) + float3(-0.00391646381, -0.00391646381, -0.00391646381);
+   r0.xyz = r0.www ? r0.xyz : r3.xyz;
+   r0.xyz = r0.xyz * float3(5.55555582, 5.55555582, 5.55555582) + float3(0.0479959995, 0.0479959995, 0.0479959995);
+   r0.xyz = log2(r0.xyz);
+   r0.xyz = saturate(r0.xyz * float3(0.0734997839, 0.0734997839, 0.0734997839) + float3(0.386036009, 0.386036009, 0.386036009));
+   r0.xyz = g_tHdrLut.SampleLevel(sampleLinear_s, r0.xyz, 0).xyz;
+-#else
+-  r0.rgb = SampleHDRLUT(untonemapped, sampleLinear_s, g_tHdrLut);
+-#endif
++  if (NiohEnabled(NIOH_LUT) && CUSTOM_SCENE_LUT_STRENGTH < 1.f) {
++    float3 neutral_sdr = NeutralSDR(untonemapped);
++    r0.xyz = lerp(neutral_sdr, r0.xyz, saturate(CUSTOM_SCENE_LUT_STRENGTH));
++  }
+ 
+-  if (r2.y != 0) {
+-    // r1.xyz = saturate(r0.xyz);
+-    // r1.xyz = log2(r1.xyz);
+-    // r1.xyz = float3(0.454545468, 0.454545468, 0.454545468) * r1.xyz;
+-    // r1.xyz = exp2(r1.xyz);
+-    // r1.xyz = g_tLdrLut.SampleLevel(sampleLinear_s, r1.xyz, 0).xyz;
+-    // r1.xyz = r1.xyz + -r0.xyz;
+-    // r0.xyz = g_vCompositeInfo.yyy * r1.xyz + r0.xyz;
+ 
++  if (r2.y != 0) {
+     float3 lutOutput = SampleSDRLUT(r0.rgb, sampleLinear_s, g_tLdrLut);
+-    r0.rgb = lerp(r0.rgb, lutOutput, g_vCompositeInfo.yyy);
++    r0.rgb = lerp(r0.rgb, lutOutput, LdrWeight(g_vCompositeInfo.y));
+   }
+-  // r0.w = cmp(g_vGammaCorrection.x != 1.000000);
+-  // r1.xyz = log2(abs(r0.xyz));
+-  // r1.xyz = g_vGammaCorrection.xxx * r1.xyz;
+-  // r1.xyz = exp2(r1.xyz);
+-  // r0.xyz = r0.www ? r1.xyz : r0.xyz;
++  // Preserve only the game's conditional scene adjustment. Final encoding stays native.
++  if (g_vGammaCorrection.x != 1.f)
++    r0.xyz = exp2(log2(abs(r0.xyz)) * g_vGammaCorrection.xxx);
+ 
+   o0.xyz = g_vRadialBlurCenter.zzz * r0.xyz;
+ 
+   o0.w = 1;
+ 
+-  o0 = ProcessColor(o0);
++  if (NiohEnabled(NIOH_GRADE)) o0 = GradeSDR(o0);
++  if (NiohEnabled(NIOH_CHROMA)) o0.rgb = SuppressChroma(o0.rgb, untonemapped);
+ 
+   return;
+ }
+diff --git a/src/games/nioh3/output_0xD2B8CD28.ps_5_1.hlsl b/src/games/nioh3/output_0xD2B8CD28.ps_5_1.hlsl
+index 8bd3e93..655e0e7 100644
+--- a/src/games/nioh3/output_0xD2B8CD28.ps_5_1.hlsl
++++ b/src/games/nioh3/output_0xD2B8CD28.ps_5_1.hlsl
+@@ -153,6 +153,7 @@ void main(
+     r0.x = cmp(g_vEtcEffect.w < r0.x);
+     r0.x = r0.x ? g_vEtcEffect.z : 0;
+     r4.xyz = r5.xyz * r4.xyz;
++    if (NiohEnabled(NIOH_BLOOM)) r4.xyz *= shader_injection.lens_strength;
+     r3.xyz = r4.xyz * r0.xxx + r3.xyz;
+   }
+   if (r0.y != 0) {
+@@ -172,7 +173,7 @@ void main(
+     r0.x = r0.x * r0.y;
+     r0.y = 1 + -g_vLimbDarkenningInfo.w;
+     r0.x = r0.x * g_vLimbDarkenningInfo.w + r0.y;
+-    r3.xyz = r3.xyz * r0.xxx;
++    r3.xyz *= VignetteFactor(r0.x);
+   }
+   if (r1.x != 0) {
+     r0.x = 1 + -r2.z;
+@@ -193,7 +194,7 @@ void main(
+       r0.x = r0.x * g_vVerticalLimbDarkenningTopInfo.x + r1.x;
+       r0.y = r0.z ? r0.x : 1;
+     }
+-    r3.xyz = r3.xyz * r0.yyy;
++    r3.xyz *= VignetteFactor(r0.y);
+   }
+   if (r1.y != 0) {
+     r0.x = -g_vVerticalLimbDarkenningBottomInfo.y + r2.z;
+@@ -211,23 +212,26 @@ void main(
+       r0.x = r0.x * r0.x;
+       r1.x = 1 + -g_vVerticalLimbDarkenningBottomInfo.x;
+       r0.x = r0.x * g_vVerticalLimbDarkenningBottomInfo.x + r1.x;
+-      r0.x = lerp(1.f, r0.x, CUSTOM_VIGNETTE);
++
+       r0.y = r0.z ? r0.x : 1;
+     }
+-    r3.xyz = r3.xyz * r0.yyy;
++    r3.xyz *= VignetteFactor(r0.y);
+   }
+-  float3 untonemapped = r3.rgb;
++  // Apply exposure before the game's scene and dramatic LUTs.
++  r3.rgb = PrepareScene(r3.rgb);
++  float3 untonemapped = max(r3.xyz, 0.f);
+ 
+-#if 0
+   r0.xyz = r3.xyz * float3(1.00006652, 1.00006652, 1.00006652) + float3(-0.00391646381, -0.00391646381, -0.00391646381);
+   r0.xyz = r0.www ? r0.xyz : r3.xyz;
+   r0.xyz = r0.xyz * float3(5.55555582, 5.55555582, 5.55555582) + float3(0.0479959995, 0.0479959995, 0.0479959995);
+   r0.xyz = log2(r0.xyz);
+   r0.xyz = saturate(r0.xyz * float3(0.0734997839, 0.0734997839, 0.0734997839) + float3(0.386036009, 0.386036009, 0.386036009));
+   r1.xyz = g_tHdrLut.SampleLevel(sampleLinear_s, r0.xyz, 0).xyz;
+-#else
+-  r1.rgb = SampleHDRLUT(untonemapped, sampleLinear_s, g_tHdrLut);
+-#endif
++  if (NiohEnabled(NIOH_LUT) && CUSTOM_SCENE_LUT_STRENGTH < 1.f) {
++    float3 neutral_sdr = NeutralSDR(untonemapped);
++    r1.xyz = lerp(neutral_sdr, r1.xyz, saturate(CUSTOM_SCENE_LUT_STRENGTH));
++  }
++
+   if (g_vDramaticHdrLutInfo0[0].w != 0) {
+     r0.w = g_tSceneDepth.SampleLevel(samplePoint_s, r2.xz, 0).x;
+     r0.w = g_vP2V.x + r0.w;
+@@ -313,9 +317,9 @@ void main(
+     } else {
+       r2.w = g_vDramaticHdrLutInfo0[0].x;
+     }
+-    // r3.xyz = g_tDramaticHdrLut0.SampleLevel(sampleLinear_s, r0.xyz, 0).xyz;
+-    r3.xyz = SampleHDRLUT(untonemapped, sampleLinear_s, g_tDramaticHdrLut0);
+-    r1.rgb = lerp(r1.rgb, r3.rgb, r2.www);
++    r3.xyz = g_tDramaticHdrLut0.SampleLevel(sampleLinear_s, r0.xyz, 0).xyz;
++    float dramWeight0 = (NiohEnabled(NIOH_LUT)) ? (r2.w * saturate(CUSTOM_DRAMATIC_LUT_STRENGTH)) : r2.w;
++    r1.rgb = lerp(r1.rgb, r3.rgb, dramWeight0);
+ 
+     // r3.xyz = r3.xyz + -r1.xyz;
+     // r1.xyz = r2.www * r3.xyz + r1.xyz;
+@@ -388,33 +392,26 @@ void main(
+     } else {
+       r0.w = g_vDramaticHdrLutInfo1[0].x;
+     }
+-    // r0.xyz = g_tDramaticHdrLut1.SampleLevel(sampleLinear_s, r0.xyz, 0).xyz;
++    r0.xyz = g_tDramaticHdrLut1.SampleLevel(sampleLinear_s, r0.xyz, 0).xyz;
+     // r0.xyz = r0.xyz + -r1.xyz;
+     // r1.xyz = r0.www * r0.xyz + r1.xyz;
+ 
+-    r0.xyz = SampleHDRLUT(untonemapped, sampleLinear_s, g_tDramaticHdrLut1);
+-    r1.rgb = lerp(r1.rgb, r0.rgb, r0.www);
++    float dramWeight1 = (NiohEnabled(NIOH_LUT)) ? (r0.w * saturate(CUSTOM_DRAMATIC_LUT_STRENGTH)) : r0.w;
++    r1.rgb = lerp(r1.rgb, r0.rgb, dramWeight1);
+   }
+ 
+   if (r2.y != 0) {
+-    // r0.xyz = saturate(r1.xyz);
+-    // r0.xyz = log2(r0.xyz);
+-    // r0.xyz = float3(0.454545468, 0.454545468, 0.454545468) * r0.xyz;
+-    // r0.xyz = exp2(r0.xyz);
+-    // r0.xyz = g_tLdrLut.SampleLevel(sampleLinear_s, r0.xyz, 0).xyz;
+-    // r0.xyz = r0.xyz + -r1.xyz;
+-    // r1.xyz = g_vCompositeInfo.yyy * r0.xyz + r1.xyz;
+-    float3 sdrLutOutput = SampleSDRLUT(r1.rgb, sampleLinear_s, g_tLdrLut);
+-    r1.rgb = lerp(r1.rgb, sdrLutOutput, g_vCompositeInfo.yyy);
++    float3 lutOutput = SampleSDRLUT(r1.rgb, sampleLinear_s, g_tLdrLut);
++    r1.rgb = lerp(r1.rgb, lutOutput, LdrWeight(g_vCompositeInfo.y));
+   }
+-  // r0.x = cmp(g_vGammaCorrection.x != 1.000000);
+-  // r0.yzw = log2(abs(r1.xyz));
+-  // r0.yzw = g_vGammaCorrection.xxx * r0.yzw;
+-  // r0.yzw = exp2(r0.yzw);
+-  // r0.xyz = r0.xxx ? r0.yzw : r1.xyz;
++  // Preserve only the game's conditional scene adjustment. Final encoding stays native.
++  if (g_vGammaCorrection.x != 1.f)
++    r1.xyz = exp2(log2(abs(r1.xyz)) * g_vGammaCorrection.xxx);
++
+   o0.xyz = g_vRadialBlurCenter.zzz * r1.xyz;
+   o0.w = 1;
+ 
+-  o0 = ProcessColor(o0);
++  if (NiohEnabled(NIOH_GRADE)) o0 = GradeSDR(o0);
++  if (NiohEnabled(NIOH_CHROMA)) o0.rgb = SuppressChroma(o0.rgb, untonemapped);
+   return;
+ }
+diff --git a/src/games/nioh3/shared.h b/src/games/nioh3/shared.h
+index 38e5b30..55c2c35 100644
+--- a/src/games/nioh3/shared.h
++++ b/src/games/nioh3/shared.h
+@@ -2,10 +2,10 @@
+ #ifndef SRC_NIOH3_SHARED_H_
+ #define SRC_NIOH3_SHARED_H_
+ 
+-#define RENODX_TONE_MAP_TYPE                 shader_injection.toneMapType
+-#define RENODX_PEAK_NITS                     shader_injection.toneMapPeakNits
+-#define RENODX_GAME_NITS                     shader_injection.toneMapGameNits
+-#define RENODX_UI_NITS                       shader_injection.toneMapUINits
++#define RENODX_TONE_MAP_TYPE                 0.f
++#define RENODX_PEAK_NITS                     100.f
++#define RENODX_GAME_NITS                     100.f
++#define RENODX_UI_NITS                       100.f
+ #define RENODX_TONE_MAP_EXPOSURE             shader_injection.colorGradeExposure
+ #define RENODX_TONE_MAP_GAMMA                shader_injection.tone_map_gamma
+ #define RENODX_TONE_MAP_HIGHLIGHTS           shader_injection.colorGradeHighlights
+@@ -17,32 +17,44 @@
+ #define RENODX_TONE_MAP_FLARE                shader_injection.colorGradeFlare
+ #define RENODX_RENO_DRT_TONE_MAP_METHOD      renodx::tonemap::renodrt::config::tone_map_method::HERMITE_SPLINE
+ #define RENODX_RENO_DRT_WHITE_CLIP           65.f  // Cause they're using arri
+-#define RENODX_SWAP_CHAIN_CUSTOM_COLOR_SPACE shader_injection.colorGradeColorSpace
+-#define RENODX_SWAP_CHAIN_OUTPUT_PRESET      renodx::draw::SWAP_CHAIN_OUTPUT_PRESET_HDR10
++#define RENODX_SWAP_CHAIN_CUSTOM_COLOR_SPACE 0.f
++#define RENODX_SWAP_CHAIN_OUTPUT_PRESET      renodx::draw::SWAP_CHAIN_OUTPUT_PRESET_SDR
+ //  Game's UI and render are linear, so we gamma correct everything at the end
+-#define RENODX_GAMMA_CORRECTION            shader_injection.gamma_correction
++#define RENODX_GAMMA_CORRECTION            0.f
+ #define RENODX_INTERMEDIATE_ENCODING       GAMMA_CORRECTION_NONE
+-#define RENODX_SWAP_CHAIN_GAMMA_CORRECTION shader_injection.gamma_correction
++#define RENODX_SWAP_CHAIN_GAMMA_CORRECTION 0.f
+ // Etc effects
+-#define CUSTOM_FILM_GRAIN_TYPE     shader_injection.custom_film_grain_type
++#define CUSTOM_FILM_GRAIN_TYPE     NiohEnabled(NIOH_GRAIN)
+ #define CUSTOM_FILM_GRAIN_STRENGTH shader_injection.custom_film_grain
+ #define CUSTOM_LUT_STRENGTH        1.f
+ #define CUSTOM_LUT_SCALING         1.f
+ #define CUSTOM_RANDOM              shader_injection.custom_random
+ #define CUSTOM_SHARPNESS           shader_injection.custom_sharpness
+ #define CUSTOM_VIGNETTE            shader_injection.custom_vignette
+-#define CUSTOM_DECHROMA            shader_injection.colorGradeBlowout
+-#define FX_BLOOM_STRENGTH          shader_injection.fx_bloom_strength
++#define CUSTOM_DECHROMA              shader_injection.colorGradeBlowout
++#define CUSTOM_RED_SUPPRESS          shader_injection.red_suppress
++#define CUSTOM_SCENE_LUT_STRENGTH    shader_injection.scene_lut
++#define CUSTOM_DRAMATIC_LUT_STRENGTH shader_injection.dramatic_lut
++#define FX_BLOOM_STRENGTH            shader_injection.fx_bloom_strength
+ 
+-// Must be 32bit aligned
+-// Should be 4x32
++// RenoDX packed_values stores these bits in one float, without conversion.
++#define NIOH_LUT    1u
++#define NIOH_TOE    2u
++#define NIOH_GRADE  4u
++#define NIOH_CHROMA 8u
++#define NIOH_BLOOM  16u
++#define NIOH_POST   32u
++#define NIOH_AGX           64u
++#define NIOH_GRAIN         128u
++#define NIOH_EMISSIVE_MASK 768u   // bits 8..9: 0=Off, 1=0.8, 2=1.4, 3=2.5
++#define NIOH_TONEMAP_MASK  7168u  // bits 10..12: 0=NeuTwo, 1=AgX, 2=ACES, 3=GT, 4=Khronos, 5=Uncharted2
+ struct ShaderInjectData {
+-  float toneMapType;
+-  float toneMapPeakNits;
+-  float toneMapGameNits;
+-  float toneMapUINits;
++  float flags;
++  float scene_lut;
++  float dramatic_lut;
++  float shadow_ev;
+ 
+-  float gamma_correction;
++  float purple_suppress;
+ 
+   float colorGradeExposure;
+   float tone_map_gamma;
+@@ -55,9 +67,9 @@ struct ShaderInjectData {
+   float colorGradeBlowout;
+   float colorGradeFlare;
+ 
+-  float colorGradeColorSpace;
+-  float custom_film_grain_type;
+-  float custom_lut_scaling;
++  float bloom_limit;
++  float lens_strength;
++  float red_suppress;
+   float custom_film_grain;
+ 
+   float custom_random;
+@@ -80,6 +92,20 @@ cbuffer injectedBuffer : register(b13) {
+ #pragma dxc diagnostic ignored "-Wparentheses-equality"
+ #endif
+ 
++bool NiohEnabled(uint flag) {
++  return (asuint(shader_injection.flags) & flag) != 0u;
++}
++
++uint NiohEmissiveMode() {
++  return (asuint(shader_injection.flags) & NIOH_EMISSIVE_MASK) >> 8u;
++}
++
++uint NiohToneMapMode() {
++  uint m = (asuint(shader_injection.flags) & NIOH_TONEMAP_MASK) >> 10u;
++  if (m == 0u && NiohEnabled(NIOH_AGX)) return 1u;
++  return m;
++}
++
+ #include "../../shaders/renodx.hlsl"
+ 
+ #endif
+diff --git a/src/games/nioh3/sharpness_0x84BB1EEF.ps_5_1.hlsl b/src/games/nioh3/sharpness_0x84BB1EEF.ps_5_1.hlsl
+index 040d375..929b544 100644
+--- a/src/games/nioh3/sharpness_0x84BB1EEF.ps_5_1.hlsl
++++ b/src/games/nioh3/sharpness_0x84BB1EEF.ps_5_1.hlsl
+@@ -22,13 +22,12 @@ void main(
+   float4 r0, r1, r2, r3;
+   uint4 bitmask, uiDest;
+   float4 fDest;
+-  o0 = g_tTargetHPass.SampleLevel(samplePoint_s, v1.xy, 0);
+-
+-  // We skip this shader
+-  if (CUSTOM_SHARPNESS > 0.f) {
+-    o0.rgb = ApplyRCAS(o0.rgb, v1.xy, g_tTargetHPass, samplePoint_s);
++  if (NiohEnabled(NIOH_POST)) {
++    o0 = g_tTargetHPass.SampleLevel(samplePoint_s, v1.xy, 0);
++    if (CUSTOM_SHARPNESS > 0.f)
++      o0.rgb = ApplyRCAS(o0.rgb, v1.xy, g_tTargetHPass, samplePoint_s);
++    return;
+   }
+-  return;
+ 
+   r0.x = cmp(0 < g_cbColorInfo.w);
+   r0.yz = -g_cbScreenScale.zw + v1.xy;
