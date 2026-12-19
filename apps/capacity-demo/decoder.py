@@ -406,7 +406,7 @@ def analyze_decrypted_save(
         eid = e["enemy_id"]
         ra = enemy_a_table.get(eid)
         rb = enemy_b_table.get(eid)
-        defeated = bool(ra and rb and any(ra[24:32]) and any(rb[24:32]))
+        defeated = bool(ra and any(ra[24:32]))
         for it in e["items"]:
             cat = it["category"]
             if defeated:

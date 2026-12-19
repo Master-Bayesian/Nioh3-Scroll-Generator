@@ -1329,14 +1329,7 @@ function renderMapTab() {
 }
 
 function missionEra(m) {
-  if (m.era) return m.era;
-  const idx = m.mission_index;
-  if (idx >= 34 && idx <= 40) return '战国';
-  if (idx >= 45 && idx <= 52) return '平安';
-  if (idx >= 57 && idx <= 63) return '幕末';
-  if (idx >= 67 && idx <= 79) return '岛原 (DLC2)';
-  if (idx >= 102 && idx <= 107) return '江户';
-  return '其他';
+  return m.era || '其他';
 }
 
 function renderMissionsTab() {
