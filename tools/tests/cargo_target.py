@@ -24,13 +24,23 @@ bug `tests/migration/test_cargo_target_defaults.py` refuses:
 from __future__ import annotations
 
 import os
+import shutil
+import subprocess
 import tempfile
+import time
+import warnings
 from pathlib import Path
 
 
 BUILD_ROOT_ENV = "NIOH3_BUILD_ROOT"
 CARGO_TARGET_ENV = "CARGO_TARGET_DIR"
+AUTO_PRUNE_ENV = "NIOH3_AUTO_PRUNE"
+NO_AUTO_PRUNE_ENV = "NIOH3_NO_AUTO_PRUNE"
 CI_ENV_VARS = ("CI", "GITHUB_ACTIONS")
+AUTO_PRUNE_LOW_FREE_BYTES = 5 * 1024**3
+AUTO_PRUNE_COOLDOWN_SECONDS = 15 * 60
+AUTO_PRUNE_TIMEOUT_SECONDS = 60
+PRUNE_SCRIPT_PATH = Path(__file__).resolve().parent.parent / "prune_build_cache.ps1"
 
 # One root for Cargo targets and test temp on this host, not a second scheme.
 LOCAL_BUILD_ROOT = Path("D:/Nioh3_v080_deliverables")
@@ -103,6 +113,130 @@ def temp_root() -> Path:
     return _created_directory((root / TEMP_DIRNAME) if dedicated else root)
 
 
+def _try_acquire_nonblocking_lock(lock_file) -> bool:
+    try:
+        if os.name == "nt":
+            import msvcrt
+
+            lock_file.seek(0)
+            msvcrt.locking(lock_file.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    except OSError:
+        return False
+
+
+def _release_lock(lock_file) -> None:
+    try:
+        if os.name == "nt":
+            import msvcrt
+
+            lock_file.seek(0)
+            msvcrt.locking(lock_file.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+    except OSError:
+        pass
+
+
+def _maybe_prune_build_root(root: Path) -> None:
+    """Best-effort auto-prune of a dedicated build root under low space or opt-in.
+
+    Never runs in CI, honors `NIOH3_NO_AUTO_PRUNE=1`, coordinates across
+    processes with a non-blocking lockfile + 15-minute cooldown stamp under
+    `<root>/tmp`, and only warns on failure (never falls back to `C:` `%TEMP%`).
+    """
+
+    if os.environ.get(NO_AUTO_PRUNE_ENV, "").strip() == "1":
+        return
+    if any(os.environ.get(name, "").strip() for name in CI_ENV_VARS):
+        return
+    if not PRUNE_SCRIPT_PATH.is_file():
+        return
+
+    explicit = os.environ.get(AUTO_PRUNE_ENV, "").strip() == "1"
+    if not explicit:
+        try:
+            free_bytes = shutil.disk_usage(root).free
+        except OSError:
+            return
+        if free_bytes >= AUTO_PRUNE_LOW_FREE_BYTES:
+            return
+
+    tmp_dir = root / TEMP_DIRNAME
+    try:
+        tmp_dir.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return
+
+    lock_path = tmp_dir / ".prune-lock"
+    cooldown_path = tmp_dir / ".prune-cooldown"
+    now = time.time()
+
+    try:
+        lock_handle = lock_path.open("a+b")
+    except OSError:
+        return
+
+    with lock_handle:
+        if not _try_acquire_nonblocking_lock(lock_handle):
+            return
+        try:
+            if cooldown_path.is_file():
+                try:
+                    last_run = float(cooldown_path.read_text(encoding="utf-8").strip())
+                except (OSError, ValueError):
+                    last_run = 0.0
+                if (now - last_run) < AUTO_PRUNE_COOLDOWN_SECONDS:
+                    return
+            try:
+                cooldown_path.write_text(f"{now:.3f}\n", encoding="utf-8")
+            except OSError as error:
+                warnings.warn(f"Auto-prune cooldown write failed: {error}", RuntimeWarning, stacklevel=2)
+                return
+
+            pwsh = shutil.which("pwsh")
+            if not pwsh:
+                warnings.warn("Auto-prune skipped: pwsh not found on PATH.", RuntimeWarning, stacklevel=2)
+                return
+
+            result = subprocess.run(
+                [
+                    pwsh,
+                    "-NoProfile",
+                    "-File",
+                    str(PRUNE_SCRIPT_PATH),
+                    "-BuildRoot",
+                    str(root),
+                    "-MinFreeGiB",
+                    "5",
+                    "-MaxCacheGiB",
+                    "12",
+                    "-Quiet",
+                ],
+                check=False,
+                timeout=AUTO_PRUNE_TIMEOUT_SECONDS,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            if result.returncode != 0:
+                warnings.warn(
+                    f"Auto-prune exited with code {result.returncode}: {result.stderr.strip()}",
+                    RuntimeWarning,
+                    stacklevel=2,
+                )
+        except (OSError, subprocess.SubprocessError) as error:
+            warnings.warn(f"Auto-prune failed: {error}", RuntimeWarning, stacklevel=2)
+        finally:
+            _release_lock(lock_handle)
+
+
 def cargo_target_dir(name: str = "migration") -> Path:
     """The cargo target directory one gate must build into, created if missing."""
 
@@ -111,6 +245,8 @@ def cargo_target_dir(name: str = "migration") -> Path:
         return _created_directory(Path(configured))
     root, dedicated = _resolve_root()
     if dedicated:
+        _created_directory(root)
+        _maybe_prune_build_root(root)
         return _created_directory(root / CARGO_CACHE_DIRNAME / name)
     return _created_directory(root / f"nioh3-{name}-target")
 

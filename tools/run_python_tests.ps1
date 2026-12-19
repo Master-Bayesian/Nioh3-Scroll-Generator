@@ -63,6 +63,41 @@ function Get-CargoTargetDirectory {
     return (Join-Path $RootInfo.Path ('nioh3-' + $cargoCacheName + '-target'))
 }
 
+function Invoke-BuildCacheAutoPrune {
+    param(
+        [pscustomobject]$RootInfo,
+        [double]$RequiredGiB
+    )
+
+    if (-not $RootInfo.Dedicated -or $RequiredGiB -le 0 -or $env:NIOH3_NO_AUTO_PRUNE -eq '1') {
+        return
+    }
+    $pruneScript = Join-Path $PSScriptRoot 'prune_build_cache.ps1'
+    if (-not (Test-Path -LiteralPath $pruneScript -PathType Leaf)) {
+        return
+    }
+    try {
+        $fullRoot = [System.IO.Path]::GetFullPath($RootInfo.Path)
+        $volumeRoot = [System.IO.Path]::GetPathRoot($fullRoot)
+        if ([string]::IsNullOrWhiteSpace($volumeRoot)) {
+            return
+        }
+        $drive = [System.IO.DriveInfo]::new($volumeRoot)
+        $requiredBytes = [int64][math]::Ceiling($RequiredGiB * 1GB)
+        if ([int64]$drive.AvailableFreeSpace -ge $requiredBytes) {
+            return
+        }
+        $pwsh = (Get-Command pwsh -ErrorAction SilentlyContinue)
+        if ($pwsh) {
+            & $pwsh.Source -NoProfile -File $pruneScript -BuildRoot $fullRoot -MinFreeGiB $RequiredGiB -MaxCacheGiB 12 -Quiet | Out-Null
+        } else {
+            & $pruneScript -BuildRoot $fullRoot -MinFreeGiB $RequiredGiB -MaxCacheGiB 12 -Quiet | Out-Null
+        }
+    } catch {
+        Write-Warning "Auto-prune skipped after error: $($_.Exception.Message)"
+    }
+}
+
 function Assert-BuildVolumeCapacity {
     param(
         [pscustomobject]$RootInfo,
@@ -139,6 +174,7 @@ $tempRoot = if ($rootInfo.Dedicated) {
 $freeBytes = if ($PrintEnvironment) {
     $null
 } else {
+    Invoke-BuildCacheAutoPrune -RootInfo $rootInfo -RequiredGiB $MinimumFreeGiB
     Assert-BuildVolumeCapacity -RootInfo $rootInfo -RequiredGiB $MinimumFreeGiB
 }
 $runTemp = Join-Path $tempRoot ('pytest-' + $PID + '-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
