@@ -25,9 +25,11 @@ from __future__ import annotations
 
 import os
 import shutil
+import stat
 import subprocess
 import tempfile
 import time
+import uuid
 import warnings
 from pathlib import Path
 
@@ -37,6 +39,7 @@ CARGO_TARGET_ENV = "CARGO_TARGET_DIR"
 AUTO_PRUNE_ENV = "NIOH3_AUTO_PRUNE"
 NO_AUTO_PRUNE_ENV = "NIOH3_NO_AUTO_PRUNE"
 CI_ENV_VARS = ("CI", "GITHUB_ACTIONS")
+AUTO_PRUNE_CI_ENV_VARS = ("CI", "GITHUB_ACTIONS", "TF_BUILD", "BUILD_BUILDID")
 AUTO_PRUNE_LOW_FREE_BYTES = 5 * 1024**3
 AUTO_PRUNE_COOLDOWN_SECONDS = 15 * 60
 AUTO_PRUNE_TIMEOUT_SECONDS = 60
@@ -144,19 +147,145 @@ def _release_lock(lock_file) -> None:
         pass
 
 
+def _is_reparse_point(path: Path) -> bool:
+    """True if path is a symlink, junction, or reparse point (fails closed on stat errors)."""
+
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    if stat.S_ISLNK(st.st_mode):
+        return True
+    if os.name == "nt":
+        file_attrs = getattr(st, "st_file_attributes", 0)
+        if file_attrs & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x0400):
+            return True
+    return False
+
+
+def _path_chain_has_reparse_point(path: Path) -> bool:
+    """Verify every existing ancestor from drive/fs root down to path is not a reparse point."""
+
+    curr = os.path.abspath(str(path))
+    while True:
+        if os.path.lexists(curr) and _is_reparse_point(Path(curr)):
+            return True
+        parent = os.path.dirname(curr)
+        if not parent or parent == curr:
+            return False
+        curr = parent
+
+
+def _is_regular_non_reparse_file(path: Path) -> bool:
+    if not os.path.lexists(path):
+        return False
+    if _is_reparse_point(path):
+        return False
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return False
+    return stat.S_ISREG(st.st_mode)
+
+
+def _write_cooldown_atomically(tmp_dir: Path, cooldown_path: Path, timestamp: float) -> bool:
+    """Replace cooldown stamp via a brand-new regular temp file (never truncates in place)."""
+
+    if _path_chain_has_reparse_point(tmp_dir):
+        warnings.warn(
+            f"Auto-prune aborted: reparse point in temp directory chain {tmp_dir}",
+            RuntimeWarning,
+            stacklevel=2,
+        )
+        return False
+    if os.path.lexists(cooldown_path) and not _is_regular_non_reparse_file(cooldown_path):
+        warnings.warn(
+            f"Auto-prune aborted: cooldown entry is not a regular file {cooldown_path}",
+            RuntimeWarning,
+            stacklevel=2,
+        )
+        return False
+
+    temp_name = f".prune-cooldown.{os.getpid()}.{uuid.uuid4().hex}.tmp"
+    temp_path = tmp_dir / temp_name
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    fd: int | None = None
+    try:
+        fd = os.open(str(temp_path), flags, 0o600)
+        payload = f"{timestamp:.3f}\n".encode("utf-8")
+        os.write(fd, payload)
+        try:
+            os.fsync(fd)
+        except OSError:
+            pass
+        os.close(fd)
+        fd = None
+
+        if _path_chain_has_reparse_point(tmp_dir):
+            warnings.warn(
+                f"Auto-prune aborted: temp directory chain changed before cooldown replace {tmp_dir}",
+                RuntimeWarning,
+                stacklevel=2,
+            )
+            try:
+                os.unlink(temp_path)
+            except OSError:
+                pass
+            return False
+        if os.path.lexists(cooldown_path) and not _is_regular_non_reparse_file(cooldown_path):
+            warnings.warn(
+                f"Auto-prune aborted: cooldown entry changed before replace {cooldown_path}",
+                RuntimeWarning,
+                stacklevel=2,
+            )
+            try:
+                os.unlink(temp_path)
+            except OSError:
+                pass
+            return False
+
+        os.replace(str(temp_path), str(cooldown_path))
+        return True
+    except OSError as error:
+        if fd is not None:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        try:
+            if os.path.lexists(temp_path):
+                os.unlink(temp_path)
+        except OSError:
+            pass
+        warnings.warn(f"Auto-prune cooldown write failed: {error}", RuntimeWarning, stacklevel=2)
+        return False
+
+
 def _maybe_prune_build_root(root: Path) -> None:
     """Best-effort auto-prune of a dedicated build root under low space or opt-in.
 
-    Never runs in CI, honors `NIOH3_NO_AUTO_PRUNE=1`, coordinates across
-    processes with a non-blocking lockfile + 15-minute cooldown stamp under
-    `<root>/tmp`, and only warns on failure (never falls back to `C:` `%TEMP%`).
+    Never runs in CI, honors `NIOH3_NO_AUTO_PRUNE=1`, verifies the full ancestor
+    chain contains no reparse points before touching bookkeeping files,
+    coordinates across processes with a non-blocking lockfile + 15-minute
+    atomic cooldown stamp under `<root>/tmp`, and only warns on failure (never
+    falls back to `C:` `%TEMP%`).
     """
 
     if os.environ.get(NO_AUTO_PRUNE_ENV, "").strip() == "1":
         return
-    if any(os.environ.get(name, "").strip() for name in CI_ENV_VARS):
+    if any(os.environ.get(name, "").strip() for name in AUTO_PRUNE_CI_ENV_VARS):
         return
     if not PRUNE_SCRIPT_PATH.is_file():
+        return
+
+    if _path_chain_has_reparse_point(root):
+        warnings.warn(
+            f"Auto-prune aborted: reparse point in build root path chain {root}",
+            RuntimeWarning,
+            stacklevel=2,
+        )
         return
 
     explicit = os.environ.get(AUTO_PRUNE_ENV, "").strip() == "1"
@@ -169,40 +298,107 @@ def _maybe_prune_build_root(root: Path) -> None:
             return
 
     tmp_dir = root / TEMP_DIRNAME
+    if _path_chain_has_reparse_point(tmp_dir):
+        warnings.warn(
+            f"Auto-prune aborted: reparse point in temp directory chain {tmp_dir}",
+            RuntimeWarning,
+            stacklevel=2,
+        )
+        return
     try:
         tmp_dir.mkdir(parents=True, exist_ok=True)
     except OSError:
+        return
+    if _path_chain_has_reparse_point(tmp_dir) or not tmp_dir.is_dir():
+        warnings.warn(
+            f"Auto-prune aborted: temp directory is invalid or redirected {tmp_dir}",
+            RuntimeWarning,
+            stacklevel=2,
+        )
         return
 
     lock_path = tmp_dir / ".prune-lock"
     cooldown_path = tmp_dir / ".prune-cooldown"
     now = time.time()
 
+    if os.path.lexists(lock_path) and not _is_regular_non_reparse_file(lock_path):
+        warnings.warn(
+            f"Auto-prune aborted: lock entry is not a regular file {lock_path}",
+            RuntimeWarning,
+            stacklevel=2,
+        )
+        return
+    if os.path.lexists(cooldown_path) and not _is_regular_non_reparse_file(cooldown_path):
+        warnings.warn(
+            f"Auto-prune aborted: cooldown entry is not a regular file {cooldown_path}",
+            RuntimeWarning,
+            stacklevel=2,
+        )
+        return
+
+    lock_flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
     try:
-        lock_handle = lock_path.open("a+b")
+        lock_fd = os.open(str(lock_path), lock_flags, 0o600)
     except OSError:
+        return
+
+    try:
+        lock_st = os.fstat(lock_fd)
+        if not stat.S_ISREG(lock_st.st_mode):
+            os.close(lock_fd)
+            warnings.warn(
+                f"Auto-prune aborted: opened lock handle is not a regular file {lock_path}",
+                RuntimeWarning,
+                stacklevel=2,
+            )
+            return
+        lock_handle = os.fdopen(lock_fd, "r+b", buffering=0)
+    except OSError:
+        try:
+            os.close(lock_fd)
+        except OSError:
+            pass
         return
 
     with lock_handle:
         if not _try_acquire_nonblocking_lock(lock_handle):
             return
         try:
-            if cooldown_path.is_file():
-                try:
-                    last_run = float(cooldown_path.read_text(encoding="utf-8").strip())
-                except (OSError, ValueError):
-                    last_run = 0.0
-                if (now - last_run) < AUTO_PRUNE_COOLDOWN_SECONDS:
-                    return
-            try:
-                cooldown_path.write_text(f"{now:.3f}\n", encoding="utf-8")
-            except OSError as error:
-                warnings.warn(f"Auto-prune cooldown write failed: {error}", RuntimeWarning, stacklevel=2)
+            if _path_chain_has_reparse_point(tmp_dir):
+                warnings.warn(
+                    f"Auto-prune aborted: reparse point appeared in temp chain {tmp_dir}",
+                    RuntimeWarning,
+                    stacklevel=2,
+                )
                 return
 
+            if os.path.lexists(cooldown_path):
+                if not _is_regular_non_reparse_file(cooldown_path):
+                    warnings.warn(
+                        f"Auto-prune aborted: cooldown entry is not a regular file {cooldown_path}",
+                        RuntimeWarning,
+                        stacklevel=2,
+                    )
+                    return
+                try:
+                    last_run = float(cooldown_path.read_text(encoding="utf-8").strip())
+                except (OSError, ValueError, UnicodeDecodeError):
+                    warnings.warn(
+                        f"Auto-prune found unreadable/non-numeric cooldown stamp: {cooldown_path}",
+                        RuntimeWarning,
+                        stacklevel=2,
+                    )
+                    return
+                if (now - last_run) < AUTO_PRUNE_COOLDOWN_SECONDS:
+                    return
+
+            # Verify pwsh exists BEFORE writing cooldown stamp so missing executable does not suppress retries.
             pwsh = shutil.which("pwsh")
             if not pwsh:
                 warnings.warn("Auto-prune skipped: pwsh not found on PATH.", RuntimeWarning, stacklevel=2)
+                return
+
+            if not _write_cooldown_atomically(tmp_dir, cooldown_path, now):
                 return
 
             result = subprocess.run(
@@ -224,6 +420,8 @@ def _maybe_prune_build_root(root: Path) -> None:
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.PIPE,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
             )
             if result.returncode != 0:
                 warnings.warn(
@@ -231,7 +429,7 @@ def _maybe_prune_build_root(root: Path) -> None:
                     RuntimeWarning,
                     stacklevel=2,
                 )
-        except (OSError, subprocess.SubprocessError) as error:
+        except (OSError, subprocess.SubprocessError, UnicodeDecodeError) as error:
             warnings.warn(f"Auto-prune failed: {error}", RuntimeWarning, stacklevel=2)
         finally:
             _release_lock(lock_handle)

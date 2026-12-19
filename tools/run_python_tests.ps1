@@ -63,6 +63,130 @@ function Get-CargoTargetDirectory {
     return (Join-Path $RootInfo.Path ('nioh3-' + $cargoCacheName + '-target'))
 }
 
+# Auto-prune coordination constants shared with tools/tests/cargo_target.py.
+$autoPruneCiEnvVars = @('CI', 'GITHUB_ACTIONS', 'TF_BUILD', 'BUILD_BUILDID')
+$autoPruneCooldownSeconds = 15 * 60
+$autoPruneTimeoutSeconds = 60
+
+function Test-AutoPruneInCi {
+    foreach ($name in $autoPruneCiEnvVars) {
+        if (-not [string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name))) {
+            return $true
+        }
+    }
+    return $false
+}
+
+function Get-ReparsePointState {
+    param([string]$Path)
+    if (-not (Test-Path -LiteralPath $Path)) {
+        return 'Missing'
+    }
+    try {
+        $attr = [System.IO.File]::GetAttributes($Path)
+        if (($attr -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+            return 'ReparsePoint'
+        }
+        return 'Normal'
+    } catch {
+        return 'Error'
+    }
+}
+
+function Test-PathChainHasReparsePoint {
+    param([string]$Path)
+    if ([string]::IsNullOrWhiteSpace($Path)) {
+        return $true
+    }
+    try {
+        $curr = [System.IO.Path]::GetFullPath($Path)
+        $root = [System.IO.Path]::GetPathRoot($curr)
+        if ($curr.Length -gt $root.Length) {
+            $curr = $curr.TrimEnd([char[]]@('\', '/'))
+        }
+    } catch {
+        return $true
+    }
+    while ($true) {
+        $state = Get-ReparsePointState -Path $curr
+        if ($state -eq 'ReparsePoint' -or $state -eq 'Error') {
+            return $true
+        }
+        $parent = [System.IO.Path]::GetDirectoryName($curr)
+        if ([string]::IsNullOrWhiteSpace($parent) -or $parent -eq $curr) {
+            return $false
+        }
+        $curr = $parent
+    }
+}
+
+function Write-CooldownStampAtomically {
+    param(
+        [string]$TempDir,
+        [string]$CooldownPath,
+        [double]$EpochSeconds
+    )
+    if (Test-PathChainHasReparsePoint -Path $TempDir) {
+        Write-Warning "Auto-prune aborted: reparse point in temp directory chain: $TempDir"
+        return $false
+    }
+    $existingState = Get-ReparsePointState -Path $CooldownPath
+    if ($existingState -eq 'ReparsePoint' -or $existingState -eq 'Error') {
+        Write-Warning "Auto-prune aborted: cooldown entry is redirected or unreadable: $CooldownPath"
+        return $false
+    }
+    if ($existingState -eq 'Normal' -and -not (Test-Path -LiteralPath $CooldownPath -PathType Leaf)) {
+        Write-Warning "Auto-prune aborted: cooldown entry is not a regular file: $CooldownPath"
+        return $false
+    }
+
+    $tmpStamp = Join-Path $TempDir ('.prune-cooldown.' + $PID + '.' + [guid]::NewGuid().ToString('N') + '.tmp')
+    $payload = [System.Text.Encoding]::UTF8.GetBytes(($EpochSeconds.ToString('F3', [System.Globalization.CultureInfo]::InvariantCulture) + "`n"))
+    $fs = $null
+    try {
+        $fs = [System.IO.File]::Open(
+            $tmpStamp,
+            [System.IO.FileMode]::CreateNew,
+            [System.IO.FileAccess]::Write,
+            [System.IO.FileShare]::None
+        )
+        $fs.Write($payload, 0, $payload.Length)
+        $fs.Flush($true)
+        $fs.Dispose()
+        $fs = $null
+
+        if (Test-PathChainHasReparsePoint -Path $TempDir) {
+            Write-Warning "Auto-prune aborted: temp directory chain changed before cooldown replace: $TempDir"
+            try { [System.IO.File]::Delete($tmpStamp) } catch {}
+            return $false
+        }
+        $afterState = Get-ReparsePointState -Path $CooldownPath
+        if ($afterState -eq 'ReparsePoint' -or $afterState -eq 'Error') {
+            Write-Warning "Auto-prune aborted: cooldown entry changed before replace: $CooldownPath"
+            try { [System.IO.File]::Delete($tmpStamp) } catch {}
+            return $false
+        }
+
+        if ($afterState -eq 'Normal') {
+            [System.IO.File]::Replace($tmpStamp, $CooldownPath, $null)
+        } else {
+            [System.IO.File]::Move($tmpStamp, $CooldownPath)
+        }
+        return $true
+    } catch {
+        if ($null -ne $fs) {
+            try { $fs.Dispose() } catch {}
+        }
+        try {
+            if (Test-Path -LiteralPath $tmpStamp -PathType Leaf) {
+                [System.IO.File]::Delete($tmpStamp)
+            }
+        } catch {}
+        Write-Warning "Auto-prune cooldown write failed: $($_.Exception.Message)"
+        return $false
+    }
+}
+
 function Invoke-BuildCacheAutoPrune {
     param(
         [pscustomobject]$RootInfo,
@@ -72,29 +196,166 @@ function Invoke-BuildCacheAutoPrune {
     if (-not $RootInfo.Dedicated -or $RequiredGiB -le 0 -or $env:NIOH3_NO_AUTO_PRUNE -eq '1') {
         return
     }
+    # Always skip auto-prune in CI, even when NIOH3_BUILD_ROOT is explicitly configured.
+    if (Test-AutoPruneInCi) {
+        return
+    }
     $pruneScript = Join-Path $PSScriptRoot 'prune_build_cache.ps1'
     if (-not (Test-Path -LiteralPath $pruneScript -PathType Leaf)) {
         return
     }
+
+    $lockStream = $null
+    $lockHeld = $false
     try {
         $fullRoot = [System.IO.Path]::GetFullPath($RootInfo.Path)
         $volumeRoot = [System.IO.Path]::GetPathRoot($fullRoot)
         if ([string]::IsNullOrWhiteSpace($volumeRoot)) {
             return
         }
-        $drive = [System.IO.DriveInfo]::new($volumeRoot)
-        $requiredBytes = [int64][math]::Ceiling($RequiredGiB * 1GB)
-        if ([int64]$drive.AvailableFreeSpace -ge $requiredBytes) {
+        if (Test-PathChainHasReparsePoint -Path $fullRoot) {
+            Write-Warning "Auto-prune aborted: reparse point in build root path chain: $fullRoot"
             return
         }
+        $explicit = $env:NIOH3_AUTO_PRUNE -eq '1'
+        if (-not $explicit) {
+            $drive = [System.IO.DriveInfo]::new($volumeRoot)
+            $requiredBytes = [int64][math]::Ceiling($RequiredGiB * 1GB)
+            if ([int64]$drive.AvailableFreeSpace -ge $requiredBytes) {
+                return
+            }
+        }
+
+        $pruneTempDir = Join-Path $fullRoot 'tmp'
+        if (Test-PathChainHasReparsePoint -Path $pruneTempDir) {
+            Write-Warning "Auto-prune aborted: reparse point in temp directory chain: $pruneTempDir"
+            return
+        }
+        New-Item -ItemType Directory -Path $pruneTempDir -Force | Out-Null
+        if (Test-PathChainHasReparsePoint -Path $pruneTempDir) {
+            Write-Warning "Auto-prune aborted: temp directory is invalid or redirected: $pruneTempDir"
+            return
+        }
+
+        $lockPath = Join-Path $pruneTempDir '.prune-lock'
+        $cooldownPath = Join-Path $pruneTempDir '.prune-cooldown'
+
+        $lockState = Get-ReparsePointState -Path $lockPath
+        if ($lockState -eq 'ReparsePoint' -or $lockState -eq 'Error' -or
+            ($lockState -eq 'Normal' -and -not (Test-Path -LiteralPath $lockPath -PathType Leaf))) {
+            Write-Warning "Auto-prune aborted: lock entry is not a regular file: $lockPath"
+            return
+        }
+        $cooldownState = Get-ReparsePointState -Path $cooldownPath
+        if ($cooldownState -eq 'ReparsePoint' -or $cooldownState -eq 'Error' -or
+            ($cooldownState -eq 'Normal' -and -not (Test-Path -LiteralPath $cooldownPath -PathType Leaf))) {
+            Write-Warning "Auto-prune aborted: cooldown entry is not a regular file: $cooldownPath"
+            return
+        }
+
+        try {
+            $lockStream = [System.IO.File]::Open(
+                $lockPath,
+                [System.IO.FileMode]::OpenOrCreate,
+                [System.IO.FileAccess]::ReadWrite,
+                [System.IO.FileShare]::ReadWrite
+            )
+            $lockStream.Lock(0, 1)
+            $lockHeld = $true
+        } catch [System.IO.IOException] {
+            return
+        } catch [System.UnauthorizedAccessException] {
+            return
+        }
+
+        if (Test-PathChainHasReparsePoint -Path $pruneTempDir) {
+            Write-Warning "Auto-prune aborted: reparse point appeared in temp chain: $pruneTempDir"
+            return
+        }
+
+        $nowEpoch = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() / 1000.0
+        if (Test-Path -LiteralPath $cooldownPath) {
+            $cdState = Get-ReparsePointState -Path $cooldownPath
+            if ($cdState -ne 'Normal' -or -not (Test-Path -LiteralPath $cooldownPath -PathType Leaf)) {
+                Write-Warning "Auto-prune aborted: cooldown entry is not a regular file: $cooldownPath"
+                return
+            }
+            $rawStamp = ([System.IO.File]::ReadAllText($cooldownPath, [System.Text.Encoding]::UTF8)).Trim()
+            $lastRun = 0.0
+            if (-not [double]::TryParse($rawStamp, [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$lastRun)) {
+                Write-Warning "Auto-prune found unreadable/non-numeric cooldown stamp: $cooldownPath"
+                return
+            }
+            if (($nowEpoch - $lastRun) -lt $autoPruneCooldownSeconds) {
+                return
+            }
+        }
+
         $pwsh = (Get-Command pwsh -ErrorAction SilentlyContinue)
-        if ($pwsh) {
-            & $pwsh.Source -NoProfile -File $pruneScript -BuildRoot $fullRoot -MinFreeGiB $RequiredGiB -MaxCacheGiB 12 -Quiet | Out-Null
-        } else {
-            & $pruneScript -BuildRoot $fullRoot -MinFreeGiB $RequiredGiB -MaxCacheGiB 12 -Quiet | Out-Null
+        if (-not $pwsh) {
+            Write-Warning 'Auto-prune skipped: pwsh not found on PATH.'
+            return
+        }
+
+        if (-not (Write-CooldownStampAtomically -TempDir $pruneTempDir -CooldownPath $cooldownPath -EpochSeconds $nowEpoch)) {
+            return
+        }
+
+        $psi = [System.Diagnostics.ProcessStartInfo]::new()
+        $psi.FileName = $pwsh.Source
+        $psi.UseShellExecute = $false
+        $psi.RedirectStandardOutput = $true
+        $psi.RedirectStandardError = $true
+        $psi.CreateNoWindow = $true
+        foreach ($arg in @(
+            '-NoProfile',
+            '-File',
+            $pruneScript,
+            '-BuildRoot',
+            $fullRoot,
+            '-MinFreeGiB',
+            ([string]$RequiredGiB),
+            '-MaxCacheGiB',
+            '12',
+            '-Quiet'
+        )) {
+            $null = $psi.ArgumentList.Add($arg)
+        }
+
+        $proc = [System.Diagnostics.Process]::new()
+        $proc.StartInfo = $psi
+        if (-not $proc.Start()) {
+            Write-Warning 'Auto-prune failed: could not start pwsh process.'
+            return
+        }
+        try {
+            $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
+            $stderrTask = $proc.StandardError.ReadToEndAsync()
+            $exited = $proc.WaitForExit($autoPruneTimeoutSeconds * 1000)
+            if (-not $exited) {
+                try { $proc.Kill($true) } catch {}
+                try { $null = $proc.WaitForExit(5000) } catch {}
+                Write-Warning "Auto-prune timed out after ${autoPruneTimeoutSeconds}s and was terminated."
+                return
+            }
+            $stderrText = ''
+            try { $stderrText = $stderrTask.GetAwaiter().GetResult().Trim() } catch {}
+            try { $null = $stdoutTask.GetAwaiter().GetResult() } catch {}
+            if ($proc.ExitCode -ne 0) {
+                Write-Warning "Auto-prune exited with code $($proc.ExitCode): $stderrText"
+            }
+        } finally {
+            $proc.Dispose()
         }
     } catch {
         Write-Warning "Auto-prune skipped after error: $($_.Exception.Message)"
+    } finally {
+        if ($null -ne $lockStream) {
+            if ($lockHeld) {
+                try { $lockStream.Unlock(0, 1) } catch {}
+            }
+            try { $lockStream.Dispose() } catch {}
+        }
     }
 }
 

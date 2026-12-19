@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -15,9 +16,72 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PRUNE_SCRIPT = REPO_ROOT / "tools" / "prune_build_cache.ps1"
+WRAPPER_SCRIPT = REPO_ROOT / "tools" / "run_python_tests.ps1"
+LIVE_TMP_ROOT = Path(r"D:\Nioh3_v080_deliverables\tmp")
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import cargo_target  # noqa: E402
+
+
+def _is_reparse_point(path: Path) -> bool:
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return False
+    if stat.S_ISLNK(st.st_mode):
+        return True
+    if os.name == "nt":
+        attrs = getattr(st, "st_file_attributes", 0)
+        return bool(attrs & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x0400))
+    return False
+
+
+def _safe_cleanup(path: Path) -> None:
+    """Remove a directory tree without following NTFS junctions or symlinks."""
+
+    if not os.path.lexists(path):
+        return
+    if _is_reparse_point(path):
+        try:
+            os.rmdir(path)
+        except OSError:
+            os.unlink(path)
+        return
+    if path.is_file():
+        path.unlink(missing_ok=True)
+        return
+    for root_str, dirnames, filenames in os.walk(path, topdown=False, followlinks=False):
+        root_dir = Path(root_str)
+        for fname in filenames:
+            fpath = root_dir / fname
+            try:
+                os.chmod(fpath, 0o666)
+            except OSError:
+                pass
+            try:
+                os.unlink(fpath)
+            except OSError:
+                pass
+        for dname in dirnames:
+            dpath = root_dir / dname
+            try:
+                os.rmdir(dpath)
+            except OSError:
+                pass
+    try:
+        os.rmdir(path)
+    except OSError:
+        pass
+
+
+@pytest.fixture
+def prune_sandbox() -> Path:
+    base_parent = LIVE_TMP_ROOT if LIVE_TMP_ROOT.is_dir() else Path(tempfile.gettempdir())
+    sandbox = Path(tempfile.mkdtemp(prefix="prune-test-", dir=base_parent))
+    try:
+        yield sandbox
+    finally:
+        _safe_cleanup(sandbox)
 
 
 def _write_sized(path: Path, size_bytes: int, *, age_hours: float) -> Path:
@@ -33,7 +97,11 @@ def _set_dir_age(path: Path, *, age_hours: float) -> None:
     os.utime(path, (ts, ts))
 
 
-def _make_junction(link_path: Path, target_path: Path) -> bool:
+def _require_junction(link_path: Path, target_path: Path) -> Path:
+    """Create a real NTFS junction (or symlink on POSIX) and assert reparse attribute."""
+
+    link_path.parent.mkdir(parents=True, exist_ok=True)
+    target_path.mkdir(parents=True, exist_ok=True)
     if os.name == "nt":
         proc = subprocess.run(
             ["cmd", "/c", "mklink", "/J", str(link_path), str(target_path)],
@@ -41,15 +109,19 @@ def _make_junction(link_path: Path, target_path: Path) -> bool:
             text=True,
             check=False,
         )
-        return proc.returncode == 0
+        if proc.returncode != 0:
+            pytest.fail(f"Failed to create NTFS junction {link_path} -> {target_path}: {proc.stderr} {proc.stdout}")
+        assert _is_reparse_point(link_path), f"Created path is not a reparse point: {link_path}"
+        return link_path
     try:
         link_path.symlink_to(target_path, target_is_directory=True)
-        return True
-    except OSError:
-        return False
+    except OSError as error:
+        pytest.skip(f"Symlink creation unsupported on this OS: {error}")
+    assert _is_reparse_point(link_path)
+    return link_path
 
 
-def _run_pruner(build_root: Path, *extra_args: str) -> dict:
+def _run_pruner_raw(build_root: Path, *extra_args: str) -> subprocess.CompletedProcess[str]:
     pwsh = shutil.which("pwsh")
     if not pwsh:
         pytest.skip("pwsh not available")
@@ -63,9 +135,12 @@ def _run_pruner(build_root: Path, *extra_args: str) -> dict:
         "-Json",
         *extra_args,
     ]
-    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    return subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
+
+
+def _run_pruner(build_root: Path, *extra_args: str) -> dict:
+    proc = _run_pruner_raw(build_root, *extra_args)
     assert proc.returncode == 0, f"stderr={proc.stderr}\nstdout={proc.stdout}"
-    # Filter any PowerShell WhatIf lines before parsing JSON.
     text = proc.stdout.strip()
     idx = text.find("{")
     assert idx >= 0, f"No JSON found in stdout:\n{text}\nstderr:\n{proc.stderr}"
@@ -109,11 +184,11 @@ def _build_synthetic_root(base: Path) -> tuple[Path, Path]:
     _write_sized(rust_temp_old / "blob.bin", 4096, age_hours=72)
     _set_dir_age(rust_temp_old, age_hours=72)
 
-    # Junction / symlink pointing outside BuildRoot (must NEVER be followed)
+    # Real NTFS junction pointing outside BuildRoot (must NEVER be followed or deleted; sibling local.bin IS cleaned)
     junction_parent = root / "tmp" / "nioh3-runtime-live-junction"
     junction_parent.mkdir(parents=True, exist_ok=True)
     _write_sized(junction_parent / "local.bin", 1024, age_hours=72)
-    _make_junction(junction_parent / "escape", outside)
+    _require_junction(junction_parent / "escape", outside)
     _set_dir_age(junction_parent, age_hours=72)
 
     # Stage 2: TLA check dirs + protected JAR
@@ -128,16 +203,21 @@ def _build_synthetic_root(base: Path) -> tuple[Path, Path]:
     _write_sized(tla_badname / "state.bin", 4096, age_hours=72)
     _set_dir_age(tla_badname, age_hours=72)
 
-    # Stage 3: disposable isolated targets
-    iso_old = root / "build-cache" / "tauri-target" / "protected-pc30001-12345"
+    # Stage 3: strict disposable isolated targets
+    iso_old = root / "build-cache" / "tauri-target" / "protected-pc30001-12345-1"
     _write_sized(iso_old / "dummy.bin", 8192, age_hours=72)
     _set_dir_age(iso_old, age_hours=72)
-    iso_mid = root / "build-cache" / "foo-target-bar"
-    _write_sized(iso_mid / "dummy.bin", 4096, age_hours=72)
-    _set_dir_age(iso_mid, age_hours=72)
-    iso_fresh = root / "build-cache" / "tauri-target" / "protected-pc30001-fresh"
+    iso_disp = root / "build-cache" / "foo-target-disposable-1"
+    _write_sized(iso_disp / "dummy.bin", 4096, age_hours=72)
+    _set_dir_age(iso_disp, age_hours=72)
+    iso_fresh = root / "build-cache" / "tauri-target" / "protected-pc30001-99999-1"
     _write_sized(iso_fresh / "dummy.bin", 4096, age_hours=1)
     _set_dir_age(iso_fresh, age_hours=1)
+
+    # Ambiguous target name without marker MUST stay
+    iso_ambig = root / "build-cache" / "foo-target-bar"
+    _write_sized(iso_ambig / "dummy.bin", 4096, age_hours=72)
+    _set_dir_age(iso_ambig, age_hours=72)
 
     # Primary python-tests target must stay
     _write_sized(root / "build-cache" / "python-tests" / ".rustc_info.json", 512, age_hours=240)
@@ -146,9 +226,11 @@ def _build_synthetic_root(base: Path) -> tuple[Path, Path]:
     inc_root = root / "build-cache" / "tauri-target" / "debug" / "incremental"
     inc_stale = inc_root / "crate_a-stale"
     _write_sized(inc_stale / "s-1" / "query.bin", 8192, age_hours=240)
+    _set_dir_age(inc_stale / "s-1", age_hours=240)
     _set_dir_age(inc_stale, age_hours=240)
     inc_fresh = inc_root / "crate_a-fresh"
     _write_sized(inc_fresh / "s-1" / "query.bin", 4096, age_hours=1)
+    _set_dir_age(inc_fresh / "s-1", age_hours=1)
     _set_dir_age(inc_fresh, age_hours=1)
 
     # Stage 5: deps superseded hashes + sidecars + release exe
@@ -172,24 +254,26 @@ def _build_synthetic_root(base: Path) -> tuple[Path, Path]:
     return root, outside_secret
 
 
-def test_whatif_deletes_nothing(tmp_path: Path) -> None:
-    root, outside_secret = _build_synthetic_root(tmp_path)
+def test_whatif_deletes_nothing(prune_sandbox: Path) -> None:
+    root, outside_secret = _build_synthetic_root(prune_sandbox)
     summary = _run_pruner(root, "-MaxCacheGiB", "0", "-MinFreeGiB", "999999", "-WhatIf")
 
     assert summary["whatIf"] is True
     assert summary["reclaimedBytes"] > 0
-    # Nothing deleted in WhatIf mode
     assert (root / "tmp" / "nioh3-runtime-live-old" / "blob.bin").exists()
+    assert (root / "tmp" / "nioh3-runtime-live-junction" / "local.bin").exists()
     assert (root / "tools" / "tla" / ("check-" + "a" * 32) / "state.bin").exists()
-    assert (root / "build-cache" / "tauri-target" / "protected-pc30001-12345" / "dummy.bin").exists()
+    assert (root / "build-cache" / "tauri-target" / "protected-pc30001-12345-1" / "dummy.bin").exists()
     assert (root / "build-cache" / "tauri-target" / "debug" / "deps" / "libalpha-0000000000000001.rlib").exists()
     assert outside_secret.exists()
 
 
-def test_reclaims_expected_and_protects_invariants(tmp_path: Path) -> None:
-    root, outside_secret = _build_synthetic_root(tmp_path)
-    summary = _run_pruner(root, "-MaxCacheGiB", "0", "-MinFreeGiB", "999999")
+def test_reclaims_expected_and_protects_invariants_and_real_junction(prune_sandbox: Path) -> None:
+    root, outside_secret = _build_synthetic_root(prune_sandbox)
+    junction_dir = root / "tmp" / "nioh3-runtime-live-junction"
+    assert _is_reparse_point(junction_dir / "escape")
 
+    summary = _run_pruner(root, "-MaxCacheGiB", "0", "-MinFreeGiB", "999999")
     assert summary["reclaimedBytes"] > 0
 
     # Protected paths MUST survive intact
@@ -199,14 +283,19 @@ def test_reclaims_expected_and_protects_invariants(tmp_path: Path) -> None:
     assert (root / "tmp" / "nioh3-runtime-live-with-receipt" / "RUN_RECEIPT.json").exists()
     assert (root / "tmp" / "nioh3-runtime-live-fresh" / "data.bin").exists()
     assert (root / "tmp" / "v0820-probe" / "probe.bin").exists()
-    assert outside_secret.exists()
     assert (root / "tools" / "tla" / "tla2tools.jar").exists()
     assert (root / "tools" / "tla" / ("check-" + "b" * 32) / "state.bin").exists()
     assert (root / "tools" / "tla" / "check-nothex" / "state.bin").exists()
-    assert (root / "build-cache" / "tauri-target" / "protected-pc30001-fresh" / "dummy.bin").exists()
+    assert (root / "build-cache" / "tauri-target" / "protected-pc30001-99999-1" / "dummy.bin").exists()
+    assert (root / "build-cache" / "foo-target-bar" / "dummy.bin").exists()
     assert (root / "build-cache" / "python-tests" / ".rustc_info.json").exists()
     assert (root / "build-cache" / "tauri-target" / "debug" / "incremental" / "crate_a-fresh" / "s-1" / "query.bin").exists()
     assert (root / "build-cache" / "tauri-target" / "release" / "nioh3-protected-worker.exe").exists()
+
+    # Finding 7: real junction target survives AND non-linked sibling is cleaned
+    assert outside_secret.exists()
+    assert _is_reparse_point(junction_dir / "escape")
+    assert not (junction_dir / "local.bin").exists()
 
     # Reclaimed Stage 1 items
     assert not (root / "tmp" / "nioh3-runtime-live-old").exists()
@@ -218,8 +307,8 @@ def test_reclaims_expected_and_protects_invariants(tmp_path: Path) -> None:
     assert not (root / "tools" / "tla" / ("check-" + "a" * 32)).exists()
 
     # Reclaimed Stage 3 items
-    assert not (root / "build-cache" / "tauri-target" / "protected-pc30001-12345").exists()
-    assert not (root / "build-cache" / "foo-target-bar").exists()
+    assert not (root / "build-cache" / "tauri-target" / "protected-pc30001-12345-1").exists()
+    assert not (root / "build-cache" / "foo-target-disposable-1").exists()
 
     # Reclaimed Stage 4 items
     assert not (root / "build-cache" / "tauri-target" / "debug" / "incremental" / "crate_a-stale").exists()
@@ -240,8 +329,8 @@ def test_reclaims_expected_and_protects_invariants(tmp_path: Path) -> None:
     assert (rel_deps / "libgamma-cccccccccccccccc.rlib").exists()
 
 
-def test_stops_early_when_within_budget(tmp_path: Path) -> None:
-    root, _ = _build_synthetic_root(tmp_path)
+def test_stops_early_when_within_budget(prune_sandbox: Path) -> None:
+    root, _ = _build_synthetic_root(prune_sandbox)
     summary = _run_pruner(root, "-MaxCacheGiB", "100", "-MinFreeGiB", "0")
 
     assert summary["reclaimedBytes"] == 0
@@ -250,29 +339,491 @@ def test_stops_early_when_within_budget(tmp_path: Path) -> None:
     assert (root / "tools" / "tla" / ("check-" + "a" * 32) / "state.bin").exists()
 
 
-def test_cargo_target_maybe_prune_guards(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    root = tmp_path / "build-root"
+def test_finding1_fail_closed_protection_across_stages_and_aggressive(prune_sandbox: Path) -> None:
+    root = prune_sandbox / "root-f1"
+
+    # Stage 2 TLC: old top dir, fresh descendant
+    tla_fresh_child = root / "tools" / "tla" / ("check-" + "c" * 32)
+    _write_sized(tla_fresh_child / "sub" / "fresh.bin", 2048, age_hours=0.5)
+    _set_dir_age(tla_fresh_child / "sub", age_hours=240)
+    _set_dir_age(tla_fresh_child, age_hours=240)
+
+    # Stage 3 disposable targets with old top-dir mtimes but protected/recent descendants
+    bc = root / "build-cache"
+    t_exe = bc / "protected-pc30001-10001-1"
+    _write_sized(t_exe / "release" / "worker.exe", 4096, age_hours=240)
+    _write_sized(t_exe / "other.bin", 4096, age_hours=240)
+    _set_dir_age(t_exe / "release", age_hours=240)
+    _set_dir_age(t_exe, age_hours=240)
+
+    t_patch = bc / "protected-pc30001-10002-1"
+    _write_sized(t_patch / "nested" / "fix.patch", 1024, age_hours=240)
+    _write_sized(t_patch / "other.bin", 4096, age_hours=240)
+    _set_dir_age(t_patch / "nested", age_hours=240)
+    _set_dir_age(t_patch, age_hours=240)
+
+    t_receipt = bc / "protected-pc30001-10003-1"
+    _write_sized(t_receipt / "nested" / "RUN_RECEIPT.json", 1024, age_hours=240)
+    _write_sized(t_receipt / "other.bin", 4096, age_hours=240)
+    _set_dir_age(t_receipt / "nested", age_hours=240)
+    _set_dir_age(t_receipt, age_hours=240)
+
+    t_recent = bc / "protected-pc30001-10004-1"
+    _write_sized(t_recent / "nested" / "fresh.bin", 1024, age_hours=0.5)
+    _write_sized(t_recent / "other.bin", 4096, age_hours=240)
+    _set_dir_age(t_recent / "nested", age_hours=240)
+    _set_dir_age(t_recent, age_hours=240)
+
+    # Ambiguous name without marker stays; explicit marker cleans
+    t_ambig = bc / "foo-target-bar"
+    _write_sized(t_ambig / "old.bin", 4096, age_hours=240)
+    _set_dir_age(t_ambig, age_hours=240)
+
+    t_marked = bc / "custom-target-owner"
+    _write_sized(t_marked / ".nioh3-disposable-target", 16, age_hours=240)
+    _write_sized(t_marked / "old.bin", 4096, age_hours=240)
+    _set_dir_age(t_marked, age_hours=240)
+
+    # Stage 4 incremental with old top-dir mtime + fresh child
+    primary = bc / "tauri-target"
+    inc_child_fresh = primary / "debug" / "incremental" / "inc-old-top"
+    _write_sized(inc_child_fresh / "s-1" / "fresh.bin", 2048, age_hours=0.5)
+    _set_dir_age(inc_child_fresh / "s-1", age_hours=240)
+    _set_dir_age(inc_child_fresh, age_hours=240)
+
+    # Stage 6 -Aggressive: debug\ contains a nested patch file -> MUST NOT delete debug\
+    _write_sized(primary / "debug" / "notes" / "keep.patch", 512, age_hours=240)
+    _set_dir_age(primary / "debug" / "notes", age_hours=240)
+    _set_dir_age(primary / "debug", age_hours=240)
+
+    summary = _run_pruner(root, "-MaxCacheGiB", "0", "-MinFreeGiB", "999999", "-Aggressive")
+    assert summary["protectedCount"] > 0
+
+    assert (tla_fresh_child / "sub" / "fresh.bin").exists()
+    assert (t_exe / "release" / "worker.exe").exists()
+    assert (t_exe / "other.bin").exists()
+    assert (t_patch / "nested" / "fix.patch").exists()
+    assert (t_patch / "other.bin").exists()
+    assert (t_receipt / "nested" / "RUN_RECEIPT.json").exists()
+    assert (t_receipt / "other.bin").exists()
+    assert (t_recent / "nested" / "fresh.bin").exists()
+    assert (t_recent / "other.bin").exists()
+    assert (t_ambig / "old.bin").exists()
+    assert not t_marked.exists()
+    assert (inc_child_fresh / "s-1" / "fresh.bin").exists()
+    assert (primary / "debug" / "notes" / "keep.patch").exists()
+
+
+def test_finding2_python_hook_refuses_redirected_tmp_and_cooldown(
+    prune_sandbox: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("CI", raising=False)
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    monkeypatch.delenv("TF_BUILD", raising=False)
+    monkeypatch.delenv("BUILD_BUILDID", raising=False)
+    monkeypatch.delenv("NIOH3_NO_AUTO_PRUNE", raising=False)
+    monkeypatch.setenv("NIOH3_AUTO_PRUNE", "1")
+
+    outside = prune_sandbox / "outside-f2"
+    external_secret = _write_sized(outside / "important.txt", 128, age_hours=72)
+    original_bytes = external_secret.read_bytes()
+
+    # Case A: root/tmp is a real NTFS junction pointing outside
+    root_a = prune_sandbox / "root-f2a"
+    root_a.mkdir()
+    _require_junction(root_a / "tmp", outside)
+    with (
+        mock.patch("cargo_target.subprocess.run") as run_mock,
+        warnings.catch_warnings(record=True) as caught,
+    ):
+        warnings.simplefilter("always")
+        cargo_target._maybe_prune_build_root(root_a)
+        run_mock.assert_not_called()
+        assert any("reparse point" in str(w.message).lower() for w in caught)
+    assert not (outside / ".prune-lock").exists()
+    assert not (outside / ".prune-cooldown").exists()
+    assert external_secret.read_bytes() == original_bytes
+
+    # Case B: root/tmp/.prune-cooldown is a real NTFS junction pointing outside
+    root_b = prune_sandbox / "root-f2b"
+    (root_b / "tmp").mkdir(parents=True)
+    _require_junction(root_b / "tmp" / ".prune-cooldown", outside)
+    with (
+        mock.patch("cargo_target.subprocess.run") as run_mock,
+        warnings.catch_warnings(record=True) as caught,
+    ):
+        warnings.simplefilter("always")
+        cargo_target._maybe_prune_build_root(root_b)
+        run_mock.assert_not_called()
+        assert any("cooldown" in str(w.message).lower() for w in caught)
+    assert external_secret.read_bytes() == original_bytes
+
+    # Case C: non-numeric regular cooldown file is not silently overwritten
+    root_c = prune_sandbox / "root-f2c"
+    (root_c / "tmp").mkdir(parents=True)
+    nonnum = root_c / "tmp" / ".prune-cooldown"
+    nonnum.write_text("NOT_A_TIMESTAMP\n", encoding="utf-8")
+    with (
+        mock.patch("cargo_target.shutil.which", return_value="pwsh"),
+        mock.patch("cargo_target.subprocess.run") as run_mock,
+        warnings.catch_warnings(record=True) as caught,
+    ):
+        warnings.simplefilter("always")
+        cargo_target._maybe_prune_build_root(root_c)
+        run_mock.assert_not_called()
+        assert any("non-numeric" in str(w.message).lower() for w in caught)
+    assert nonnum.read_text(encoding="utf-8") == "NOT_A_TIMESTAMP\n"
+
+
+def test_finding2_pruner_skips_tools_junction_during_size_accounting(prune_sandbox: Path) -> None:
+    root = prune_sandbox / "root-f2-tools"
+    root.mkdir()
+    outside_tools = prune_sandbox / "outside-tools"
+    big_tla = outside_tools / "tla" / ("check-" + "d" * 32)
+    _write_sized(big_tla / "huge.bin", 2 * 1024 * 1024, age_hours=72)
+    _set_dir_age(big_tla, age_hours=72)
+    _require_junction(root / "tools", outside_tools)
+
+    summary = _run_pruner(root, "-MaxCacheGiB", "0", "-MinFreeGiB", "999999")
+    assert summary["beforeCacheGiB"] == 0.0
+    assert (big_tla / "huge.bin").exists()
+
+
+def test_finding3_cargo_lock_contention_skips_target_safely(prune_sandbox: Path) -> None:
+    pwsh = shutil.which("pwsh")
+    if not pwsh:
+        pytest.skip("pwsh not available")
+
+    root = prune_sandbox / "root-f3"
+    target = root / "build-cache" / "tauri-target"
+    lock_file = target / ".cargo-lock"
+    lock_file.parent.mkdir(parents=True, exist_ok=True)
+    lock_file.write_bytes(b"")
+
+    stale_inc = target / "debug" / "incremental" / "crate_locked-1"
+    _write_sized(stale_inc / "s-1" / "q.bin", 4096, age_hours=240)
+    _set_dir_age(stale_inc / "s-1", age_hours=240)
+    _set_dir_age(stale_inc, age_hours=240)
+
+    debug_deps = target / "debug" / "deps"
+    _write_sized(debug_deps / "liblock-0000000000000001.rlib", 4096, age_hours=240)
+    _write_sized(debug_deps / "liblock-0000000000000002.rlib", 4096, age_hours=48)
+
+    ready_file = prune_sandbox / "lock-ready.flag"
+    release_file = prune_sandbox / "lock-release.flag"
+    holder_script = (
+        f"$fs = [System.IO.File]::Open('{lock_file}', "
+        "[System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None); "
+        "try { "
+        f"[System.IO.File]::WriteAllText('{ready_file}', 'ready'); "
+        f"while (-not (Test-Path -LiteralPath '{release_file}')) {{ Start-Sleep -Milliseconds 50 }} "
+        "} finally { $fs.Dispose() }"
+    )
+    holder = subprocess.Popen([pwsh, "-NoProfile", "-Command", holder_script], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        deadline = time.time() + 10
+        while not ready_file.exists() and time.time() < deadline:
+            time.sleep(0.05)
+        assert ready_file.exists(), f"Lock holder failed to start: {holder.poll()}"
+
+        summary = _run_pruner(root, "-MaxCacheGiB", "0", "-MinFreeGiB", "999999", "-Aggressive")
+        assert summary["skippedCount"] > 0
+        assert (stale_inc / "s-1" / "q.bin").exists()
+        assert (debug_deps / "liblock-0000000000000001.rlib").exists()
+        assert (debug_deps / "liblock-0000000000000002.rlib").exists()
+    finally:
+        release_file.write_text("go", encoding="utf-8")
+        holder.wait(timeout=10)
+
+    # After lock release, pruner reclaims the unlocked stale items cleanly.
+    summary_after = _run_pruner(root, "-MaxCacheGiB", "0", "-MinFreeGiB", "999999")
+    assert summary_after["reclaimedBytes"] > 0
+    assert not stale_inc.exists()
+    assert not (debug_deps / "liblock-0000000000000001.rlib").exists()
+    assert (debug_deps / "liblock-0000000000000002.rlib").exists()
+
+
+def _make_wrapper_copy(sandbox: Path, name: str, fake_pruner_body: str, *, timeout_seconds: int = 60) -> tuple[Path, Path]:
+    tools_dir = sandbox / name / "tools"
+    tools_dir.mkdir(parents=True, exist_ok=True)
+    wrapper_copy = tools_dir / "run_python_tests.ps1"
+    text = WRAPPER_SCRIPT.read_text(encoding="utf-8")
+    if timeout_seconds != 60:
+        assert "$autoPruneTimeoutSeconds = 60" in text
+        text = text.replace("$autoPruneTimeoutSeconds = 60", f"$autoPruneTimeoutSeconds = {timeout_seconds}", 1)
+    wrapper_copy.write_text(text, encoding="utf-8", newline="\r\n")
+    fake_pruner = tools_dir / "prune_build_cache.ps1"
+    fake_pruner.write_text(fake_pruner_body, encoding="utf-8")
+    return wrapper_copy, fake_pruner
+
+
+def test_finding4_wrapper_ci_shared_cooldown_lock_nonzero_and_timeout(
+    prune_sandbox: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pwsh = shutil.which("pwsh")
+    if not pwsh:
+        pytest.skip("pwsh not available")
+
+    base_env = {
+        k: v
+        for k, v in os.environ.items()
+        if k not in ("CI", "GITHUB_ACTIONS", "TF_BUILD", "BUILD_BUILDID", "NIOH3_NO_AUTO_PRUNE", "NIOH3_AUTO_PRUNE")
+    }
+
+    # 4a: CI=true / TF_BUILD / BUILD_BUILDID with explicit NIOH3_BUILD_ROOT skips auto-prune
+    for ci_key in ("CI", "TF_BUILD", "BUILD_BUILDID"):
+        root = prune_sandbox / f"root-f4-ci-{ci_key}"
+        root.mkdir()
+        marker = root / "ran.flag"
+        wrapper, _ = _make_wrapper_copy(
+            prune_sandbox,
+            f"wrap-ci-{ci_key}",
+            f"param([string]$BuildRoot,[double]$MinFreeGiB,[double]$MaxCacheGiB,[switch]$Quiet); Set-Content -LiteralPath '{marker}' -Value 'ran'",
+        )
+        env = {**base_env, "NIOH3_BUILD_ROOT": str(root), ci_key: "true"}
+        proc = subprocess.run(
+            [pwsh, "-NoProfile", "-File", str(wrapper), "-MinimumFreeGiB", "999999"],
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
+        assert not marker.exists(), f"{ci_key} failed to suppress auto-prune"
+        assert "NIOH3_BUILD_VOLUME_LOW_SPACE" in (proc.stdout + proc.stderr)
+
+    # 4b: Shared cooldown between run_python_tests.ps1 and cargo_target.py
+    root_cd = prune_sandbox / "root-f4-cd"
+    root_cd.mkdir()
+    marker_cd = root_cd / "ran.flag"
+    wrapper_cd, _ = _make_wrapper_copy(
+        prune_sandbox,
+        "wrap-cd",
+        f"param([string]$BuildRoot,[double]$MinFreeGiB,[double]$MaxCacheGiB,[switch]$Quiet); Add-Content -LiteralPath '{marker_cd}' -Value 'ran'",
+    )
+    env_cd = {**base_env, "NIOH3_BUILD_ROOT": str(root_cd)}
+    proc_cd = subprocess.run(
+        [pwsh, "-NoProfile", "-File", str(wrapper_cd), "-MinimumFreeGiB", "999999"],
+        env=env_cd,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    assert marker_cd.exists()
+    assert (root_cd / "tmp" / ".prune-cooldown").is_file()
+    assert "NIOH3_BUILD_VOLUME_LOW_SPACE" in (proc_cd.stdout + proc_cd.stderr)
+
+    # Python hook sees the wrapper's cooldown and does NOT run a second time
+    monkeypatch.delenv("CI", raising=False)
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    monkeypatch.delenv("TF_BUILD", raising=False)
+    monkeypatch.delenv("BUILD_BUILDID", raising=False)
+    monkeypatch.delenv("NIOH3_NO_AUTO_PRUNE", raising=False)
+    monkeypatch.setenv("NIOH3_AUTO_PRUNE", "1")
+    with mock.patch("cargo_target.subprocess.run") as run_mock:
+        cargo_target._maybe_prune_build_root(root_cd)
+        run_mock.assert_not_called()
+
+    # 4c: Shared cross-process lock: Python holds .prune-lock -> wrapper skips
+    root_lk = prune_sandbox / "root-f4-lock"
+    (root_lk / "tmp").mkdir(parents=True)
+    marker_lk = root_lk / "ran.flag"
+    wrapper_lk, _ = _make_wrapper_copy(
+        prune_sandbox,
+        "wrap-lk",
+        f"param([string]$BuildRoot,[double]$MinFreeGiB,[double]$MaxCacheGiB,[switch]$Quiet); Set-Content -LiteralPath '{marker_lk}' -Value 'ran'",
+    )
+    lock_path = root_lk / "tmp" / ".prune-lock"
+    with lock_path.open("a+b") as lock_handle:
+        assert cargo_target._try_acquire_nonblocking_lock(lock_handle)
+        try:
+            proc_lk = subprocess.run(
+                [pwsh, "-NoProfile", "-File", str(wrapper_lk), "-MinimumFreeGiB", "999999"],
+                env={**base_env, "NIOH3_BUILD_ROOT": str(root_lk)},
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                check=False,
+            )
+        finally:
+            cargo_target._release_lock(lock_handle)
+    assert not marker_lk.exists()
+    assert "NIOH3_BUILD_VOLUME_LOW_SPACE" in (proc_lk.stdout + proc_lk.stderr)
+
+    # 4d: Non-zero exit emits warning and proceeds to capacity check
+    root_nz = prune_sandbox / "root-f4-nonzero"
+    root_nz.mkdir()
+    wrapper_nz, _ = _make_wrapper_copy(
+        prune_sandbox,
+        "wrap-nz",
+        "param([string]$BuildRoot,[double]$MinFreeGiB,[double]$MaxCacheGiB,[switch]$Quiet); [Console]::Error.WriteLine('fake-boom'); exit 42",
+    )
+    proc_nz = subprocess.run(
+        [pwsh, "-NoProfile", "-File", str(wrapper_nz), "-MinimumFreeGiB", "999999"],
+        env={**base_env, "NIOH3_BUILD_ROOT": str(root_nz)},
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    combined_nz = proc_nz.stdout + proc_nz.stderr
+    assert "exited with code 42" in combined_nz
+    assert "fake-boom" in combined_nz
+    assert "NIOH3_BUILD_VOLUME_LOW_SPACE" in combined_nz
+
+    # 4e: Timeout terminates child, emits warning, and proceeds to capacity check
+    root_to = prune_sandbox / "root-f4-timeout"
+    root_to.mkdir()
+    wrapper_to, _ = _make_wrapper_copy(
+        prune_sandbox,
+        "wrap-to",
+        "param([string]$BuildRoot,[double]$MinFreeGiB,[double]$MaxCacheGiB,[switch]$Quiet); Start-Sleep -Seconds 30",
+        timeout_seconds=2,
+    )
+    proc_to = subprocess.run(
+        [pwsh, "-NoProfile", "-File", str(wrapper_to), "-MinimumFreeGiB", "999999"],
+        env={**base_env, "NIOH3_BUILD_ROOT": str(root_to)},
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    combined_to = proc_to.stdout + proc_to.stderr
+    assert "timed out" in combined_to.lower()
+    assert "NIOH3_BUILD_VOLUME_LOW_SPACE" in combined_to
+
+
+def test_finding5_atomic_deps_hash_sets_and_stage6_unhashed_markers(prune_sandbox: Path) -> None:
+    pwsh = shutil.which("pwsh")
+    if not pwsh:
+        pytest.skip("pwsh not available")
+
+    root = prune_sandbox / "root-f5"
+    target = root / "build-cache" / "tauri-target"
+    debug_deps = target / "debug" / "deps"
+
+    # Set A (hash 0001): .rlib is older (100h), .rmeta is newer (48h), .d is older (100h) -> max mtime = 48h
+    # Set B (hash 0002): .rlib (72h), .rmeta (72h), .d (72h) -> max mtime = 72h
+    # Stage 5 MUST keep ALL of 0001 together and evict ALL of 0002 together (never split A.rlib + B.rmeta!)
+    _write_sized(debug_deps / "libpair-0000000000000001.rlib", 8192, age_hours=100)
+    _write_sized(debug_deps / "libpair-0000000000000001.rmeta", 4096, age_hours=48)
+    _write_sized(debug_deps / "libpair-0000000000000001.d", 512, age_hours=100)
+    _write_sized(debug_deps / "libpair-0000000000000002.rlib", 8192, age_hours=72)
+    _write_sized(debug_deps / "libpair-0000000000000002.rmeta", 4096, age_hours=72)
+    _write_sized(debug_deps / "libpair-0000000000000002.d", 512, age_hours=72)
+
+    # Set with locked primary MUST preserve matching .d sidecar
+    locked_primary = debug_deps / "libheld-aaaaaaaaaaaaaaaa.rlib"
+    _write_sized(locked_primary, 8192, age_hours=240)
+    _write_sized(debug_deps / "libheld-aaaaaaaaaaaaaaaa.d", 512, age_hours=240)
+    _write_sized(debug_deps / "libheld-bbbbbbbbbbbbbbbb.rlib", 8192, age_hours=48)
+
+    # Stage 6 debug\deps\: unhashed files and Cargo markers MUST survive while stale hash-suffixed set is evicted
+    _write_sized(debug_deps / "cargo-marker.stamp", 128, age_hours=300)
+    _write_sized(debug_deps / "unhashed.exe", 4096, age_hours=300)
+    _write_sized(debug_deps / "libstale-1234567890abcdef.rlib", 4096, age_hours=300)
+    _write_sized(debug_deps / "libstale-1234567890abcdef.d", 512, age_hours=300)
+
+    ready_file = prune_sandbox / "f5-ready.flag"
+    release_file = prune_sandbox / "f5-release.flag"
+    holder_script = (
+        f"$fs = [System.IO.File]::Open('{locked_primary}', "
+        "[System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None); "
+        "try { "
+        f"[System.IO.File]::WriteAllText('{ready_file}', 'ready'); "
+        f"while (-not (Test-Path -LiteralPath '{release_file}')) {{ Start-Sleep -Milliseconds 50 }} "
+        "} finally { $fs.Dispose() }"
+    )
+    holder = subprocess.Popen([pwsh, "-NoProfile", "-Command", holder_script], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        deadline = time.time() + 10
+        while not ready_file.exists() and time.time() < deadline:
+            time.sleep(0.05)
+        assert ready_file.exists()
+
+        _run_pruner(root, "-MaxCacheGiB", "0", "-MinFreeGiB", "999999", "-MaxAgeDays", "7")
+    finally:
+        release_file.write_text("go", encoding="utf-8")
+        holder.wait(timeout=10)
+
+    # Atomic hash-set preservation
+    assert (debug_deps / "libpair-0000000000000001.rlib").exists()
+    assert (debug_deps / "libpair-0000000000000001.rmeta").exists()
+    assert (debug_deps / "libpair-0000000000000001.d").exists()
+    assert not (debug_deps / "libpair-0000000000000002.rlib").exists()
+    assert not (debug_deps / "libpair-0000000000000002.rmeta").exists()
+    assert not (debug_deps / "libpair-0000000000000002.d").exists()
+
+    # Locked primary preserves sidecar
+    assert locked_primary.exists()
+    assert (debug_deps / "libheld-aaaaaaaaaaaaaaaa.d").exists()
+    assert (debug_deps / "libheld-bbbbbbbbbbbbbbbb.rlib").exists()
+
+    # Stage 6 evicts old hash-suffixed set, preserves unhashed markers
+    assert not (debug_deps / "libstale-1234567890abcdef.rlib").exists()
+    assert not (debug_deps / "libstale-1234567890abcdef.d").exists()
+    assert (debug_deps / "cargo-marker.stamp").exists()
+    assert (debug_deps / "unhashed.exe").exists()
+
+
+def test_finding6_pruner_refuses_buildroot_under_junction(prune_sandbox: Path) -> None:
+    real_parent = prune_sandbox / "real-parent"
+    subroot = real_parent / "subroot"
+    victim = _write_sized(subroot / "tmp" / "nioh3-runtime-live-old" / "blob.bin", 4096, age_hours=72)
+    _set_dir_age(subroot / "tmp" / "nioh3-runtime-live-old", age_hours=72)
+
+    junction_parent = prune_sandbox / "junction-parent"
+    _require_junction(junction_parent, real_parent)
+    redirected_root = junction_parent / "subroot"
+
+    proc = _run_pruner_raw(redirected_root, "-MaxCacheGiB", "0", "-MinFreeGiB", "999999")
+    assert proc.returncode != 0
+    assert "reparse point" in (proc.stdout + proc.stderr).lower()
+    assert victim.exists()
+
+
+def test_cargo_target_maybe_prune_guards(prune_sandbox: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = prune_sandbox / "build-root"
     root.mkdir()
     monkeypatch.delenv("CI", raising=False)
     monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    monkeypatch.delenv("TF_BUILD", raising=False)
+    monkeypatch.delenv("BUILD_BUILDID", raising=False)
     monkeypatch.delenv("NIOH3_NO_AUTO_PRUNE", raising=False)
 
     # Skips in CI
-    monkeypatch.setenv("CI", "1")
-    monkeypatch.setenv("NIOH3_AUTO_PRUNE", "1")
-    with mock.patch("cargo_target.subprocess.run") as run_mock:
-        cargo_target._maybe_prune_build_root(root)
-        run_mock.assert_not_called()
+    for var in ("CI", "GITHUB_ACTIONS", "TF_BUILD", "BUILD_BUILDID"):
+        monkeypatch.setenv(var, "1")
+        monkeypatch.setenv("NIOH3_AUTO_PRUNE", "1")
+        with mock.patch("cargo_target.subprocess.run") as run_mock:
+            cargo_target._maybe_prune_build_root(root)
+            run_mock.assert_not_called()
+        monkeypatch.delenv(var)
 
     # Skips when NIOH3_NO_AUTO_PRUNE=1
-    monkeypatch.delenv("CI")
     monkeypatch.setenv("NIOH3_NO_AUTO_PRUNE", "1")
     with mock.patch("cargo_target.subprocess.run") as run_mock:
         cargo_target._maybe_prune_build_root(root)
         run_mock.assert_not_called()
 
-    # Runs once on opt-in, then respects 15-minute cooldown
+    # Missing pwsh warns only AND does NOT write cooldown stamp
     monkeypatch.delenv("NIOH3_NO_AUTO_PRUNE")
+    with (
+        mock.patch("cargo_target.shutil.which", return_value=None),
+        warnings.catch_warnings(record=True) as caught,
+    ):
+        warnings.simplefilter("always")
+        cargo_target._maybe_prune_build_root(root)
+        assert any("pwsh not found" in str(w.message) for w in caught)
+    assert not (root / "tmp" / ".prune-cooldown").exists()
+
+    # Runs once on opt-in, writes cooldown atomically, then respects 15-minute cooldown
     fake_result = subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
     with (
         mock.patch("cargo_target.shutil.which", return_value="pwsh"),
@@ -284,12 +835,16 @@ def test_cargo_target_maybe_prune_guards(tmp_path: Path, monkeypatch: pytest.Mon
         cargo_target._maybe_prune_build_root(root)
         assert run_mock.call_count == 1
 
-    # Missing pwsh warns only, never raises
+    # UnicodeDecodeError is caught and warned cleanly
     (root / "tmp" / ".prune-cooldown").unlink()
     with (
-        mock.patch("cargo_target.shutil.which", return_value=None),
+        mock.patch("cargo_target.shutil.which", return_value="pwsh"),
+        mock.patch(
+            "cargo_target.subprocess.run",
+            side_effect=UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte"),
+        ),
         warnings.catch_warnings(record=True) as caught,
     ):
         warnings.simplefilter("always")
         cargo_target._maybe_prune_build_root(root)
-        assert any("pwsh not found" in str(w.message) for w in caught)
+        assert any("Auto-prune failed" in str(w.message) for w in caught)
