@@ -1,3 +1,20 @@
+button.primary.grace-seeker-launch {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 42px;
+  margin: 12px 0;
+  background: var(--a-pri, #326b58);
+  border: 1px solid var(--a-pri, #326b58);
+  border-radius: 7px;
+  color: var(--a-prifg, #fff);
+  font-size: 15px;
+  font-weight: 650;
+}
+button.grace-seeker-launch:enabled:hover { filter: brightness(1.12); }
+button.grace-seeker-launch:focus-visible { outline: 2px solid var(--a-pri, #326b58); outline-offset: 3px; }
 .grace-seeker {
   width: min(740px, 94vw);
   padding: 22px 26px;

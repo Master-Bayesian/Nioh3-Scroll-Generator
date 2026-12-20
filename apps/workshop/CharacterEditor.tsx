@@ -2161,12 +2161,6 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
               </button>
             );
           })()}
-          {!adding && mode === "save" && pc30001 && characterMatchesSave && character && "save_id" in character &&
-            row.grace_candidate && (
-              <GraceSeeker key={[character.save_id, character.source_sha256, row.slot_index].join(":")}
-                row={row} title={itemLabel(row.item_id)} busy={busy} effectText={effectText}
-                saveId={character.save_id} digest={character.source_sha256} />
-            )}
           {adding ? null : (
             <button type="button" className="loadout-copy-one" data-action="copy-equipment-code"
               title="复制这件装备的配装码（按存档里的数值，不含右侧未应用的修改）"
@@ -2182,6 +2176,12 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
           <button className={modded ? "active" : ""} onClick={() => setModded(true)}>魔改</button>
         </div>
       </div>
+      {!adding && mode === "save" && pc30001 && characterMatchesSave && character && "save_id" in character &&
+        row.grace_candidate && (
+          <GraceSeeker key={[character.save_id, character.source_sha256, row.slot_index].join(":")}
+            row={row} title={itemLabel(row.item_id)} busy={busy} effectText={effectText}
+            saveId={character.save_id} digest={character.source_sha256} />
+        )}
       <p className="equipment-notes">
         {pc30001 && modded ? "魔改允许自定义词条和数值，结果可能无法自然获得。" : modded
           ? "魔改：任何词条、任何数值都可以填写，不受游戏生成规则约束，结果可能无法自然获得。同名词条后面的〔〕注明它会出现在哪类装备的哪种位置，以及它的数值（稀有度 4、等级 180 时）；“非装备掉落”表示掉落的装备上不会出现。"

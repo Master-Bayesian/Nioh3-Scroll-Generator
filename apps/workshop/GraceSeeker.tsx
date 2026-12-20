@@ -74,13 +74,20 @@ export function GraceSeeker({ row, saveId, digest, title, busy, effectText }: Pr
   const effects = row.effects.filter(e => e.effect_id > 0 && e.effect_id < 0xffff);
   const path = result?.moves ?? [];
   return <>
-    <button type="button" className="loadout-copy-one" disabled={busy || pending}
+    <button type="button" className="primary grace-seeker-launch" disabled={busy || pending}
       onClick={() => {
         setMask(0);
         setResult(null);
         dialog.current?.showModal();
         void load(0);
-      }}>恩宠搜索</button>
+      }}>
+      <svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none"
+        stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+        <circle cx="10" cy="10" r="7" />
+        <path d="m15 15 6 6M10 7v6M7 10h6" />
+      </svg>
+      恩宠搜索
+    </button>
     {createPortal(
       <dialog ref={dialog} className="grace-seeker" aria-labelledby="grace-title"
         onCancel={event => { if (pending) event.preventDefault(); }}>

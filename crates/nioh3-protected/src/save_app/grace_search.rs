@@ -37,13 +37,22 @@ impl SaveApplication {
             .installed()
             .filter(|s| s.file_version == GameFileVersion(3, 0, 2, 0))
             .ok_or_else(|| HostError::rejected("GRACE_VERSION"))?;
-        let path = self.save_path(&param_str(params, "save_id")?)?;
+        let save_id = param_str(params, "save_id")?;
+        let path = self.save_path(&save_id)?;
         let digest = param_str(params, "source_sha256")?;
         let bytes = read_save_bytes(&path)?;
-        if !sha256_bytes(&bytes).eq_ignore_ascii_case(&digest) {
+        let current = sha256_bytes(&bytes);
+        if !current.eq_ignore_ascii_case(&digest) {
             return Err(HostError::rejected("GRACE_STALE"));
         }
-        let save = DecryptedSave::from_container(&bytes).map_err(HostError::from_save)?;
+        let fresh;
+        let save = match self.cached_read(&save_id, &current) {
+            Some(cached) => cached,
+            None => {
+                fresh = DecryptedSave::from_container(&bytes).map_err(HostError::from_save)?;
+                &fresh
+            }
+        };
         self.source.layout_gate(save.layout(), false)?;
         let plain = save.as_bytes();
         let difficulty = nioh3_save::character::generation_progress(plain)
@@ -156,6 +165,45 @@ fn evaluate(
 mod tests {
     use super::*;
     use nioh3_domain::equipment::{EFFECT_ENTRY_OFFSET, EQUIPMENT_RECORD_BYTES};
+
+    #[test]
+    fn cached_read_is_bound_to_save_and_digest() -> Result<(), String> {
+        use nioh3_worker::{ContextSelection, Engine, GameFileVersion};
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let data = root.join("data");
+        let engine = Engine::load(
+            &data,
+            &root.join("packages/contracts"),
+            None,
+            ContextSelection::Production(GameFileVersion(2, 0, 2, 0)),
+        )
+        .map_err(|e| format!("{e:?}"))?;
+        let mut app = SaveApplication::new(PathBuf::new(), &data, engine.context().clone())
+            .map_err(|e| format!("{e:?}"))?;
+        let mut plain = vec![0; nioh3_save::USER_SAVE_BYTES];
+        plain[..6].copy_from_slice(nioh3_save::USER_SAVE_MAGIC);
+        nioh3_save::patch_user_checksum(&mut plain).map_err(|e| format!("{e:?}"))?;
+        let bytes = nioh3_save::encrypt_container(&plain).map_err(|e| format!("{e:?}"))?;
+        let digest = sha256_bytes(&bytes);
+        let save = DecryptedSave::from_container(&bytes).map_err(|e| format!("{e:?}"))?;
+        let check = |app: &SaveApplication| -> Result<(), String> {
+            let cached = app.cached_read("a", &digest).ok_or("missing cached save")?;
+            assert_eq!(cached.as_bytes(), plain);
+            assert!(app.cached_read("b", &digest).is_none());
+            assert!(app.cached_read("a", &"0".repeat(64)).is_none());
+            assert!(app.cached_read("a", &digest.to_uppercase()).is_some());
+            Ok(())
+        };
+        app.recent_read = Some(("a".into(), digest.clone(), save.clone()));
+        check(&app)?;
+        app.recent_read = None;
+        let inventory = SaveInventory::load(Path::new("42/SAVEDATA00/SAVEDATA.BIN"), save, true)
+            .map_err(|e| format!("{e:?}"))?;
+        app.inventory_cache
+            .insert("a".into(), (digest.clone(), inventory));
+        check(&app)?;
+        Ok(())
+    }
 
     #[test]
     fn protected_search_handles_terminal_states_without_item_tables() -> Result<(), HostError> {
