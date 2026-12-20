@@ -272,10 +272,12 @@ pub struct HellSkill {
     pub minimum: u16,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
 pub enum EnhancedSkillBonusKind {
+    #[serde(rename = "damage_50")]
     Damage50,
+    #[serde(rename = "secondary_20")]
     Secondary20,
+    #[serde(rename = "hell_override_no_extra")]
     HellOverrideNoExtra,
 }
 impl EnhancedSkillBonusKind {

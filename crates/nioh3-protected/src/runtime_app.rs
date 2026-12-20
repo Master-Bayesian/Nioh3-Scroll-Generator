@@ -2564,8 +2564,31 @@ mod imp {
         }
 
         pub(super) fn equipment_add_result(
+            state: Value,
+            include_enhanced_skill: bool,
+        ) -> Result<Value, HostError> {
+            Self::equipment_add_result_with_bonus_kind(
+                state,
+                include_enhanced_skill,
+                |item, skill| {
+                    crate::pc30001::installed()
+                        .ok()?
+                        .enhanced_skills(item)
+                        .into_iter()
+                        .find(|entry| entry.skill == skill)
+                        .map(|entry| entry.bonus_kind)
+                },
+            )
+        }
+
+        pub(super) fn equipment_add_result_with_bonus_kind(
             mut state: Value,
             include_enhanced_skill: bool,
+            bonus_kind: impl FnOnce(
+                u16,
+                u16,
+            )
+                -> Option<nioh3_pc30001::equipment_rules::EnhancedSkillBonusKind>,
         ) -> Result<Value, HostError> {
             let raw = state
                 .get("preview_record_hex")
@@ -2597,14 +2620,8 @@ mod imp {
                     include_enhanced_skill,
                 );
                 if include_enhanced_skill && fields.enhanced_skill != 0 {
-                    if let Ok(equipment) = crate::pc30001::installed() {
-                        if let Some(skill) = equipment
-                            .enhanced_skills(fields.item_id)
-                            .into_iter()
-                            .find(|entry| entry.skill == fields.enhanced_skill)
-                        {
-                            preview["enhanced_skill_bonus_kind"] = json!(skill.bonus_kind);
-                        }
+                    if let Some(kind) = bonus_kind(fields.item_id, fields.enhanced_skill) {
+                        preview["enhanced_skill_bonus_kind"] = json!(kind);
                     }
                 }
                 preview
@@ -3849,6 +3866,51 @@ mod live_add_selection_tests {
             RuntimeApplication::equipment_edit_review(&root, 4, &fields, &record, false).unwrap();
         assert_eq!(preview["slot_index"], 4);
         assert_eq!(preview["audit"], expected);
+    }
+
+    #[test]
+    fn pc3_equipment_add_prepare_serializes_all_enhanced_bonus_kinds() {
+        use crate::contract::Contract;
+        use nioh3_pc30001::equipment_rules::EnhancedSkillBonusKind;
+        use nioh3_save::character::EQUIPMENT_RECORD_BYTES;
+        use serde_json::json;
+
+        let root =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/contracts");
+        let mut contract = Contract::load(&root).unwrap();
+        contract.enable_pc30001().unwrap();
+        let mut record = [0; EQUIPMENT_RECORD_BYTES];
+        record[..2].copy_from_slice(&37792u16.to_le_bytes());
+        record[0x12..0x14].copy_from_slice(&0x91B3u16.to_le_bytes());
+        let record_hex: String = record.iter().map(|byte| format!("{byte:02x}")).collect();
+        for (kind, label) in [
+            (EnhancedSkillBonusKind::Damage50, "damage_50"),
+            (EnhancedSkillBonusKind::Secondary20, "secondary_20"),
+            (
+                EnhancedSkillBonusKind::HellOverrideNoExtra,
+                "hell_override_no_extra",
+            ),
+        ] {
+            let result = RuntimeApplication::equipment_add_result_with_bonus_kind(
+                json!({
+                    "operation_id": "cccccccc-cccc-cccc-cccc-cccccccccccc",
+                    "plan_digest": "a".repeat(64), "state": "prepared",
+                    "process_id": 42, "slot_index": 7, "error": null,
+                    "preview_record_hex": record_hex,
+                }),
+                true,
+                |item, skill| {
+                    assert_eq!((item, skill), (37792, 0x91B3));
+                    Some(kind)
+                },
+            )
+            .unwrap();
+            let preview = &result["equipment_add"]["preview"];
+            assert_eq!(preview["enhanced_skill"], 0x91B3);
+            assert_eq!(preview["enhanced_skill_bonus_kind"], label);
+            let response = json!({"protocol": 1, "id": "prepare", "ok": true, "result": result});
+            assert!(contract.response_valid(&response), "{response}");
+        }
     }
 
     #[test]
