@@ -160,6 +160,12 @@ fn with_enhanced_skill(record: &[u8], skill: u16) -> Result<Vec<u8>, RuntimeErro
     Ok(replacement)
 }
 
+fn equipment_creation_time(plan: &Value) -> Result<u64, RuntimeError> {
+    text(plan, "process_creation_time")?
+        .parse()
+        .map_err(|_| rejected("Invalid equipment process creation time"))
+}
+
 fn write_inserted_skill(
     pid: u32,
     creation: u64,
@@ -951,10 +957,11 @@ impl EquipmentAddition {
                         .pc3_build()
                         .ok_or_else(|| rejected("Invalid enhanced skill layout"))?;
                     let replacement = with_enhanced_skill(destination, skill)?;
+                    let creation = equipment_creation_time(&plan)?;
                     exclusive_json(&claim, &json!({"operation_id":id,"slot_index":slot}))?;
                     let verified = write_inserted_skill(
                         self.pid(),
-                        number(&plan, "process_creation_time")?,
+                        creation,
                         build,
                         slot,
                         destination,

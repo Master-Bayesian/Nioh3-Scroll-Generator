@@ -198,6 +198,13 @@ fn held_limit_applies_across_versions_and_modes() {
 }
 
 #[test]
+fn skill_write_uses_the_decimal_filetime_captured_by_the_transport() {
+    let plan = json!({"process_creation_time":"134421960996075830"});
+    assert_eq!(equipment_creation_time(&plan).unwrap(), 134421960996075830);
+    assert!(equipment_creation_time(&json!({"process_creation_time":"invalid"})).is_err());
+}
+
+#[test]
 fn native_skill_reroll_allows_only_the_claimed_override_and_hashes_final_bytes() {
     let slot = 1;
     let offset = slot * 0xF0;
