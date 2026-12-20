@@ -90,6 +90,9 @@ export function publicError(message: string): string {
   const infeasible = message.match(/no solution in the native generation structure: ([\s\S]*)$/);
   if (infeasible) return infeasibleConditions(infeasible[1]);
   const cases: [RegExp, string][] = [
+    [/\bPRESTIGE_STATE_INVALID\b/, "当前角色的称号恩惠数据超出已验证范围，无法读取点数。"],
+    [/\bPRESTIGE_CHARACTER_UNLOADED\b/, "游戏里还没有读档进入角色。请读档后再试。"],
+    [/\bPRESTIGE_UNSUPPORTED\b/, "当前游戏程序与称号恩惠编辑器不兼容。支持已验证的 PC 2.0.2.0 和 3.0.2.0。"],
     [/GAME_RUNNING_CLOSE_REQUIRED/, "安装、更新或还原护眼插件前，请关闭游戏。"],
     [/VISUAL_GAME_STATE_UNKNOWN/, "无法检测游戏是否运行。"],
     [/VISUAL_GAME_DIR_REQUIRED/, "请先选择游戏程序。"],

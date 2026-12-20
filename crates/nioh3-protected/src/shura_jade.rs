@@ -56,16 +56,34 @@ impl From<Edit> for nioh3_runtime::shura_jade::Edit {
     }
 }
 
+// PC 3.0.2.0 archive_03[990], in native reward order.
+const CUMULATIVE_THRESHOLDS: [u32; 100] = [
+    1, 2, 4, 6, 9, 12, 16, 20, 25, 30, 41, 53, 66, 80, 95, 111, 128, 146, 165, 185, 207, 231, 257,
+    285, 315, 347, 381, 417, 455, 495, 537, 581, 627, 675, 725, 777, 831, 887, 945, 1005, 1067,
+    1131, 1197, 1265, 1335, 1407, 1481, 1557, 1635, 1715, 1797, 1881, 1967, 2055, 2145, 2237, 2331,
+    2427, 2525, 2625, 2728, 2834, 2943, 3055, 3170, 3288, 3409, 3533, 3660, 3790, 3923, 4059, 4198,
+    4340, 4485, 4633, 4784, 4938, 5095, 5255, 5419, 5587, 5759, 5935, 6115, 6299, 6487, 6679, 6875,
+    7075, 7295, 7535, 7795, 8075, 8365, 8665, 8965, 9265, 9565, 9999,
+];
+
 fn values(
     quantity: Option<u32>,
     count_a: u32,
-    unlocked: bool,
+    notification_pending: Option<bool>,
+    paid: Option<u64>,
     count_b: u32,
     stat: Option<u64>,
 ) -> Value {
+    let tier = CUMULATIVE_THRESHOLDS.partition_point(|&threshold| threshold <= count_b);
     json!({
         "owned": quantity.is_some(), "quantity": quantity, "count_a": count_a,
-        "unlocked": unlocked, "count_b": count_b, "stat": stat.map(|n| n.to_string()),
+        // Carry the historical key for persisted receipt compatibility.
+        "unlocked": notification_pending.unwrap_or(false),
+        "notification_pending": notification_pending, "count_b": count_b,
+        "stat": stat.map(|n| n.to_string()), "paid": paid,
+        "available": paid.and_then(|amount| u64::from(count_a).checked_sub(amount)),
+        "cumulative_tier": tier, "next_threshold": CUMULATIVE_THRESHOLDS.get(tier),
+        "attack_bonus": 3 * tier.div_ceil(2), "defense_bonus": 3 * (tier / 2),
     })
 }
 
@@ -73,7 +91,8 @@ pub(crate) fn save_values(snapshot: nioh3_save::shura_jade::Snapshot) -> Value {
     values(
         snapshot.quantity,
         snapshot.count_a,
-        snapshot.unlocked,
+        snapshot.notification_pending,
+        snapshot.paid,
         snapshot.count_b,
         snapshot.stat,
     )
@@ -127,7 +146,8 @@ mod live {
         values(
             snapshot.quantity,
             snapshot.count_a,
-            snapshot.unlocked,
+            snapshot.notification_pending,
+            snapshot.paid(),
             snapshot.count_b,
             Some(snapshot.stat),
         )
@@ -266,6 +286,61 @@ mod tests {
     };
 
     #[test]
+    fn cumulative_progress_depends_only_on_acquired_jade() {
+        for (count, tier, next, attack, defense) in [
+            (0, 0, Some(1), 0, 0),
+            (206, 20, Some(207), 30, 30),
+            (207, 21, Some(231), 33, 30),
+            (230, 21, Some(231), 33, 30),
+            (231, 22, Some(257), 33, 33),
+            (256, 22, Some(257), 33, 33),
+            (257, 23, Some(285), 36, 33),
+            (9998, 99, Some(9999), 150, 147),
+            (9999, 100, None, 150, 150),
+            (10000, 100, None, 150, 150),
+        ] {
+            let observed = values(Some(0), 210, Some(false), Some(210), count, Some(257));
+            assert_eq!(observed["cumulative_tier"], tier);
+            assert_eq!(observed["next_threshold"], json!(next));
+            assert_eq!(observed["attack_bonus"], attack);
+            assert_eq!(observed["defense_bonus"], defense);
+            assert_eq!(observed["stat"], "257");
+            assert_eq!(observed["notification_pending"], false);
+            assert_eq!(observed["available"], 0);
+        }
+    }
+
+    #[test]
+    #[ignore = "requires a local, already-decoded DLC2 tester fixture"]
+    fn decoded_dlc2_shura_jade_fixture_readback() -> Result<(), Box<dyn std::error::Error>> {
+        let path = std::env::var("NIOH3_SHURA_JADE_PLAINTEXT")?;
+        let plaintext = std::fs::read(path)?;
+        let projection = save_values(nioh3_save::shura_jade::snapshot(&plaintext)?);
+        assert_eq!(projection["quantity"], 120);
+        assert_eq!(projection["count_a"], 240);
+        assert_eq!(projection["paid"], 110);
+        assert_eq!(projection["available"], 130);
+        assert_eq!(projection["count_b"], 240);
+        assert_eq!(projection["stat"], "240");
+        assert_eq!(projection["cumulative_tier"], 22);
+        assert_eq!(projection["next_threshold"], 257);
+        assert_eq!(projection["attack_bonus"], 33);
+        assert_eq!(projection["defense_bonus"], 33);
+        println!("{projection}");
+        Ok(())
+    }
+
+    #[test]
+    fn missing_spend_and_budget_underflow_remain_distinct() {
+        let missing = values(None, 209, None, None, 231, None);
+        assert!(missing["paid"].is_null());
+        assert!(missing["available"].is_null());
+        let underflow = values(None, 209, None, Some(210), 231, None);
+        assert_eq!(underflow["paid"], 210);
+        assert!(underflow["available"].is_null());
+    }
+
+    #[test]
     #[allow(clippy::unwrap_used, clippy::panic)]
     fn a_partial_write_remains_fenced_and_recovery_does_not_replay_it() {
         let root = std::env::temp_dir().join(format!("nioh3-shura-receipt-{}", std::process::id()));
@@ -284,6 +359,13 @@ mod tests {
         })
         .unwrap();
         assert_eq!(response["shura_jade_edit"]["state"], "uncertain");
+        let before_values = &response["shura_jade_edit"]["before"];
+        let after_values = &response["shura_jade_edit"]["after"];
+        assert_eq!(before_values["paid"], 210);
+        assert_eq!(before_values["available"], 50);
+        assert_eq!(after_values["available"], 4450);
+        assert_eq!(after_values["cumulative_tier"], 22);
+        assert_eq!(after_values["notification_pending"], false);
         assert!(player_receipts::assert_no_pending(&root).is_err());
         assert_eq!(
             live::execute(

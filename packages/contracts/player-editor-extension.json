@@ -667,12 +667,12 @@
                   "rank": {
                     "type": "integer",
                     "minimum": 0,
-                    "maximum": 22
+                    "maximum": 25
                   },
                   "fame": {
                     "type": "integer",
                     "minimum": 0,
-                    "maximum": 1100
+                    "maximum": 1250
                   },
                   "earned": {
                     "type": "integer",
@@ -1093,6 +1093,51 @@
             "unlocked": {
               "type": "boolean"
             },
+            "notification_pending": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "paid": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 42949672950
+            },
+            "available": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 4294967295
+            },
+            "cumulative_tier": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "next_threshold": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 1,
+              "maximum": 9999
+            },
+            "attack_bonus": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 150
+            },
+            "defense_bonus": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 150
+            },
             "count_b": {
               "type": "integer",
               "minimum": 0,
@@ -1169,6 +1214,51 @@
             },
             "unlocked": {
               "type": "boolean"
+            },
+            "notification_pending": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "paid": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 42949672950
+            },
+            "available": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 4294967295
+            },
+            "cumulative_tier": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "next_threshold": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 1,
+              "maximum": 9999
+            },
+            "attack_bonus": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 150
+            },
+            "defense_bonus": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 150
             },
             "count_b": {
               "type": "integer",
@@ -1261,6 +1351,51 @@
                     "unlocked": {
                       "type": "boolean"
                     },
+                    "notification_pending": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "paid": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "minimum": 0,
+                      "maximum": 42949672950
+                    },
+                    "available": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "minimum": 0,
+                      "maximum": 4294967295
+                    },
+                    "cumulative_tier": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 100
+                    },
+                    "next_threshold": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "minimum": 1,
+                      "maximum": 9999
+                    },
+                    "attack_bonus": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 150
+                    },
+                    "defense_bonus": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 150
+                    },
                     "count_b": {
                       "type": "integer",
                       "minimum": 0,
@@ -1320,6 +1455,51 @@
                     },
                     "unlocked": {
                       "type": "boolean"
+                    },
+                    "notification_pending": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "paid": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "minimum": 0,
+                      "maximum": 42949672950
+                    },
+                    "available": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "minimum": 0,
+                      "maximum": 4294967295
+                    },
+                    "cumulative_tier": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 100
+                    },
+                    "next_threshold": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "minimum": 1,
+                      "maximum": 9999
+                    },
+                    "attack_bonus": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 150
+                    },
+                    "defense_bonus": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 150
                     },
                     "count_b": {
                       "type": "integer",

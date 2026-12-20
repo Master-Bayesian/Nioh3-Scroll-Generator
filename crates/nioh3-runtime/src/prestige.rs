@@ -94,6 +94,7 @@ const PC30002_SITES: &[(u64, &[u8])] = &[
 
 struct PrestigeOffsets {
     maps: (u64, u64),
+    max_rank: u32,
     sites: &'static [(u64, &'static [u8])],
 }
 
@@ -102,10 +103,12 @@ impl PrestigeOffsets {
         match build {
             PlayerBuild::Pc202 => Self {
                 maps: (0x5e68, 0x5ea8),
+                max_rank: 22,
                 sites: SITES,
             },
             PlayerBuild::Pc30002 => Self {
                 maps: (0x5ed0, 0x5f10),
+                max_rank: 25,
                 sites: PC30002_SITES,
             },
         }
@@ -131,13 +134,24 @@ fn word(m: &dyn InventoryMemory, at: u64) -> Result<u32, RuntimeError> {
             .map_err(|_| invalid("short u32"))?,
     ))
 }
-fn ptr(m: &dyn InventoryMemory, at: u64) -> Result<u64, RuntimeError> {
-    let p = u64::from_le_bytes(
+fn ptr_or_unloaded(m: &dyn InventoryMemory, at: u64) -> Result<u64, RuntimeError> {
+    match pointer_value(m, at)? {
+        0 => Err(RuntimeError::PrestigeCharacterUnloaded),
+        value => checked_pointer(value),
+    }
+}
+fn pointer_value(m: &dyn InventoryMemory, at: u64) -> Result<u64, RuntimeError> {
+    Ok(u64::from_le_bytes(
         bytes(m, at, 8)?
             .try_into()
             .map_err(|_| invalid("short pointer"))?,
-    );
-    if !(0x10000..=0x7fff_ffff_fff8).contains(&p) || p % 8 != 0 {
+    ))
+}
+fn ptr(m: &dyn InventoryMemory, at: u64) -> Result<u64, RuntimeError> {
+    checked_pointer(pointer_value(m, at)?)
+}
+fn checked_pointer(p: u64) -> Result<u64, RuntimeError> {
+    if !(0x10000..=0x7fff_ffff_fff8).contains(&p) || !p.is_multiple_of(8) {
         return Err(invalid("invalid pointer"));
     }
     Ok(p)
@@ -279,8 +293,15 @@ fn once(m: &dyn InventoryMemory, build: PlayerBuild) -> Result<Snapshot, Runtime
             });
         }
     }
-    let wrapper = ptr(m, m.module_base() + build.wrapper_rva())?;
-    let owner = ptr(m, wrapper)?;
+    let player_layout = build.character_layout();
+    let base = m.module_base();
+    let wrapper_address = base + build.wrapper_rva();
+    let inventory_address = base + player_layout.inventory_pointer_rva;
+    let inventory = ptr_or_unloaded(m, inventory_address)?;
+    ptr_or_unloaded(m, inventory)?;
+    let wrapper = ptr_or_unloaded(m, wrapper_address)?;
+    let owner = ptr_or_unloaded(m, wrapper)?;
+    ptr_or_unloaded(m, base + player_layout.player_pointer_rva)?;
     // Independent known player/inventory roots must identify the same object.
     if owner != locate_roots(m, build.character_layout())?.player {
         return Err(invalid("prestige owner is not the loaded player"));
@@ -299,8 +320,14 @@ fn once(m: &dyn InventoryMemory, build: PlayerBuild) -> Result<Snapshot, Runtime
         } else {
             (0, 0, 0)
         };
-        if rank > 22 || fame > 1100 {
-            return Err(invalid("unknown fame state"));
+        const FAME_PER_RANK: u32 = 50;
+        if rank > offsets.max_rank
+            || fame > offsets.max_rank * FAME_PER_RANK
+            || (build == PlayerBuild::Pc30002 && rank != offsets.max_rank.min(fame / FAME_PER_RANK))
+        {
+            return Err(RuntimeError::PrestigeStateInvalid {
+                detail: format!("category {id} has invalid rank {rank} and fame {fame}"),
+            });
         }
         categories.push(Category {
             id,

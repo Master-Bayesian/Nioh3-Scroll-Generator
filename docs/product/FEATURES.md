@@ -54,11 +54,13 @@ The initial entries below are grounded in the current player README and current 
 
 The desktop Player Editor reads and edits existing prestige budgets, stored Amrita, Soul Fragments, spendable Glory, and clan ranks on the pinned PC 2.0.2.0 and PC 3.0.2.0 executables. The runtime checks native signatures and independent player roots, binds each review to the process lifetime, and records an attempt before writing. Glory requires matching balance mirrors and sequence markers. Recovery only reads game state. Older executable builds and modified binaries fail closed.
 
+Prestige points support ranks through 22 and fame through 1100 on PC 2.0.2.0, and ranks through 25 and fame through 1250 on PC 3.0.2.0. The editor identifies an invalid prestige state, an unloaded character, an incompatible executable, and a pending operation that needs recovery. Edits continue to affect only the selected category’s earned budget.
+
 Implementation and offline regression coverage live in [nioh3-runtime](../../crates/nioh3-runtime/src/player_resources.rs), [prestige](../../crates/nioh3-runtime/src/prestige.rs), and the [protected contract tests](../../crates/nioh3-protected/tests/player_resources_contract.rs). Live write and in-game persistence acceptance are pending.
 
 ### Shura Blood Jade and Cumulative Boon
 
-In the Player Editor, select the Shura Blood Jade tab and read the current save or the pinned PC 3.0.2.0 process. Review and confirm one field at a time. Held quantity uses an existing stack in the range 0–9999. A positive count A sets the one-byte unlock flag, and an active flag is preserved. Count B and the stat mirror are shown separately. The exact gameplay meaning of claimed rewards remains unverified.
+In the Player Editor, select the Shura Blood Jade tab and read the current save or the pinned PC 3.0.2.0 process. Review and confirm one field at a time. Inventory quantity uses an existing stack in the range 0–9999. The War Realm Boon balance equals the budget minus verified spending. Budget edits require a verified ledger and a value at least as large as the amount spent. Cumulative acquisitions determine the 100 Cumulative Boon tiers, the next threshold, and Attack and Defense bonuses. The editable acquisition range is 0–9999. The independent acquisition statistic accepts decimal unsigned 64-bit values. The War Realm Boon notification flag is read-only.
 
 Save edits use the ordinary verified backup and transaction receipt. Live editing checks the same process and both snapshots, shares the player edit admission lock, and exposes read-only recovery for an uncertain write. The [PlayerEdit model](../../spec/player_edit/PlayerEdit.tla) maps RecordIntent to the synced receipt, Dispatch and Verify to the runtime field write and readback, and Recover and Expire to receipt reconciliation. The [SaveCommit model](../../spec/save_commit/SaveCommit.tla) covers the reused disk transaction.
 

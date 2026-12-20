@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import type { PrestigeSnapshot, PrestigeEdit } from "../../packages/contracts/player-editor";
 import { runtimeObserver } from "./save-workspace";
 import { Notice } from "./Notice";
+import { errorText } from "./public-errors";
 import "./prestige-editor.css";
 
 const storageKey = "nioh3-prestige-operation-v1";
@@ -51,10 +52,10 @@ export function PrestigeEditor({ onBusy }: { onBusy?: (value: boolean) => void }
     if (running.current) return;
     running.current = true; setBusy(true); callbacks.current?.(true); setMessage("");
     try { await task(); }
-    catch {
+    catch (error) {
       if (mounted.current) setMessage(pendingId()
         ? "操作结果尚未确认，请先核对上次操作，不要重复写入。"
-        : "未能读取或修改恩惠点数。请确认已进入游戏，使用支持的 PC 2.0.2.0 / 3.0.2.0 版本后重新读取。");
+        : errorText(error));
     } finally {
       running.current = false;
       if (mounted.current) setBusy(false);
@@ -62,6 +63,8 @@ export function PrestigeEditor({ onBusy }: { onBusy?: (value: boolean) => void }
     }
   }
   async function read() {
+    setSnapshot(null);
+    setReview(null);
     const reply = await window.operations.execute({ method: "runtime.prestige_snapshot", params: {} });
     if (!reply || !("prestige" in reply)) throw Error("PRESTIGE_SNAPSHOT_EXPECTED");
     if (!mounted.current) return;
@@ -202,6 +205,6 @@ export function PrestigeEditor({ onBusy }: { onBusy?: (value: boolean) => void }
         {!row.editable && <p className="character-muted">该类别尚无可修改的点数记录。请先在游戏中获得对应称号。</p>}
       </section>)}
     </div>}
-    {!snapshot && !busy && !pending && !result && <p className="character-empty">进入游戏后读取恩惠点数。</p>}
+    {!snapshot && !busy && !pending && !result && !message && <p className="character-empty">进入游戏后读取恩惠点数。</p>}
   </section>;
 }

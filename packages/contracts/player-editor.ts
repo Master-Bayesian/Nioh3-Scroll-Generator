@@ -225,7 +225,15 @@ export interface ShuraJadeValues {
   owned: boolean;
   quantity: number | null;
   count_a: number;
+  /** Legacy receipt field for the serialized notification bit. */
   unlocked: boolean;
+  notification_pending?: boolean | null;
+  paid?: number | null;
+  available?: number | null;
+  cumulative_tier?: number;
+  next_threshold?: number | null;
+  attack_bonus?: number;
+  defense_bonus?: number;
   count_b: number;
   stat: string | null;
 }

@@ -100,7 +100,7 @@ impl Memory {
                     [
                         key.to_le_bytes(),
                         10u32.to_le_bytes(),
-                        305u32.to_le_bytes(),
+                        505u32.to_le_bytes(),
                         500u32.to_le_bytes(),
                     ]
                     .concat()
@@ -370,4 +370,47 @@ fn pc30002_prestige_checks_shifted_maps_and_native_sites() {
     ));
     m.put(BASE + PC30002_SITES[0].0, &[0]);
     assert!(snapshot(&m, build).is_err());
+}
+
+#[test]
+fn prestige_fame_uses_the_caps_for_the_verified_build() {
+    for (build, rank, fame, accepted) in [
+        (PlayerBuild::Pc202, 22u32, 1100u32, true),
+        (PlayerBuild::Pc202, 23, 1150, false),
+        (PlayerBuild::Pc30002, 22, 1100, true),
+        (PlayerBuild::Pc30002, 23, 1150, true),
+        (PlayerBuild::Pc30002, 24, 1249, true),
+        (PlayerBuild::Pc30002, 25, 1249, false),
+        (PlayerBuild::Pc30002, 25, 1250, true),
+        (PlayerBuild::Pc30002, 26, 1300, false),
+    ] {
+        let memory = Memory::for_build(build);
+        let map = Map::read(&memory, OWNER + PrestigeOffsets::for_build(build).maps.0, 9).unwrap();
+        let node = map
+            .find(&memory, &CATEGORIES[0].to_le_bytes())
+            .unwrap()
+            .unwrap();
+        memory.put(node + 0x14, &rank.to_le_bytes());
+        memory.put(node + 0x18, &fame.to_le_bytes());
+        let result = snapshot(&memory, build);
+        if accepted {
+            let category = &result.unwrap().categories[0];
+            assert_eq!((category.rank, category.fame), (rank, fame));
+        } else {
+            assert!(matches!(
+                result,
+                Err(RuntimeError::PrestigeStateInvalid { .. })
+            ));
+        }
+    }
+}
+
+#[test]
+fn prestige_distinguishes_a_missing_character() {
+    let memory = Memory::for_build(PlayerBuild::Pc30002);
+    memory.put(BASE + PlayerBuild::Pc30002.wrapper_rva(), &[0; 8]);
+    assert_eq!(
+        snapshot(&memory, PlayerBuild::Pc30002),
+        Err(RuntimeError::PrestigeCharacterUnloaded),
+    );
 }

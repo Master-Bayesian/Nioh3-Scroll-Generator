@@ -9,15 +9,21 @@ import { runtimeObserver, saveObserver, saveSession } from "./save-workspace";
 
 const fields: ShuraJadeField[] = ["quantity", "count_a", "count_b", "stat"];
 const labels: Record<ShuraJadeField, string> = {
-  quantity: "持有修罗血玉",
-  count_a: "累计恩惠计数 A",
-  count_b: "累计恩惠计数 B",
-  stat: "统计镜像 0x330",
+  quantity: "道具栏修罗血玉",
+  count_a: "战界恩惠强化总额度",
+  count_b: "血玉石累计获得数量",
+  stat: "修罗血玉获取统计",
+};
+const hints: Record<ShuraJadeField, string> = {
+  quantity: "仅修改道具栏中现有堆栈的数量。",
+  count_a: "可用血玉石等于强化总额度减去已消耗数量。",
+  count_b: "用于计算累积恩惠档位、下一档门槛和攻防加成。",
+  stat: "单独记录获取量，修改后可用余额与累积恩惠进度保持原值。",
 };
 const limits: Record<ShuraJadeField, bigint> = {
   quantity: 9999n,
   count_a: 4294967295n,
-  count_b: 4294967295n,
+  count_b: 9999n,
   stat: 18446744073709551615n,
 };
 const pendingKey = "nioh3-shura-jade-pending";
@@ -45,7 +51,12 @@ function valueText(values: ShuraJadeValues, field: ShuraJadeField) {
   return localize(field === "quantity" ? "未持有" : "此存档没有该统计项");
 }
 
-const flagText = (value: boolean) => localize(value ? "已解锁" : "未解锁");
+const unavailable = "无法读取";
+const projectedText = (value?: number | null) => value ?? unavailable;
+
+function editable(values: ShuraJadeValues, field: ShuraJadeField) {
+  return values[field] !== null && (field !== "count_a" || values.paid != null);
+}
 
 function ChangeList({ before, after }: { before: ShuraJadeValues; after: ShuraJadeValues }) {
   return <dl>
@@ -53,9 +64,9 @@ function ChangeList({ before, after }: { before: ShuraJadeValues; after: ShuraJa
       <dt>{localize(labels[field])}</dt>
       <dd>{valueText(before, field)} → {valueText(after, field)}</dd>
     </div>)}
-    {before.unlocked !== after.unlocked && <div>
-      <dt>累计恩惠解锁</dt>
-      <dd>{flagText(before.unlocked)} → {flagText(after.unlocked)}</dd>
+    {before.count_a !== after.count_a && <div>
+      <dt>战界恩惠可用血玉石</dt>
+      <dd>{projectedText(before.available)} → {projectedText(after.available)}</dd>
     </div>}
   </dl>;
 }
@@ -133,15 +144,20 @@ export function ShuraJadeEditor({ onBusy }: { onBusy: (busy: boolean) => void })
 
   function prepare() {
     void run(async () => {
-      if (!current || current.shura_jade[field] === null) return;
+      if (!current || !editable(current.shura_jade, field)) return;
       if (!/^(0|[1-9][0-9]{0,19})$/.test(draft) || BigInt(draft) > limits[field]) {
         throw Error(localize("请输入允许范围内的整数。"));
       }
       const before = current.shura_jade;
       const value = field === "stat" ? draft : Number(draft);
       const after: ShuraJadeValues = { ...before, [field]: value };
-      if (after.count_a > 0) after.unlocked = true;
-      if (before[field] === after[field] && before.unlocked === after.unlocked) {
+      if (field === "count_a" && before.paid != null) {
+        if (after.count_a < before.paid) {
+          throw Error("战界恩惠强化总额度不能低于已消耗数量。");
+        }
+        after.available = after.count_a - before.paid;
+      }
+      if (before[field] === after[field]) {
         throw Error(localize("没有需要修改的内容。"));
       }
       const change: ShuraJadeChange = { field, value: draft };
@@ -230,8 +246,21 @@ export function ShuraJadeEditor({ onBusy }: { onBusy: (busy: boolean) => void })
         <h3>当前数值</h3>
         <dl>
           {fields.map(key => <div key={key}><dt>{localize(labels[key])}</dt><dd>{valueText(current.shura_jade, key)}</dd></div>)}
-          <div><dt>累计恩惠解锁</dt><dd>{flagText(current.shura_jade.unlocked)}</dd></div>
+          <div><dt>战界恩惠已消耗</dt><dd>{projectedText(current.shura_jade.paid)}</dd></div>
+          <div><dt>战界恩惠可用血玉石</dt><dd>{projectedText(current.shura_jade.available)}</dd></div>
+          <div><dt>累积恩惠进度</dt><dd>{current.shura_jade.cumulative_tier === undefined
+            ? unavailable : `${current.shura_jade.cumulative_tier}/100`}</dd></div>
+          <div><dt>下一档门槛</dt><dd>{current.shura_jade.next_threshold === null
+            ? "已达最高档" : projectedText(current.shura_jade.next_threshold)}</dd></div>
+          <div><dt>攻击力加成</dt><dd>{current.shura_jade.attack_bonus === undefined
+            ? unavailable : `+${current.shura_jade.attack_bonus}`}</dd></div>
+          <div><dt>防御力加成</dt><dd>{current.shura_jade.defense_bonus === undefined
+            ? unavailable : `+${current.shura_jade.defense_bonus}`}</dd></div>
         </dl>
+        {current.shura_jade.notification_pending != null && <details>
+          <summary>战界恩惠待查看标记</summary>
+          <p>{current.shura_jade.notification_pending ? "待查看" : "未标记"}</p>
+        </details>}
       </div>
       <form className="player-resource-card" onSubmit={event => { event.preventDefault(); prepare(); }}>
         <h3>修改数值</h3>
@@ -241,17 +270,21 @@ export function ShuraJadeEditor({ onBusy }: { onBusy: (busy: boolean) => void })
             setField(selected);
             setDraft(String(current.shura_jade[selected] ?? ""));
           }}>
-            {fields.map(key => <option key={key} value={key} disabled={current.shura_jade[key] === null}>
+            {fields.map(key => <option key={key} value={key} disabled={!editable(current.shura_jade, key)}>
               {localize(labels[key])}
             </option>)}
           </select>
         </label>
         <label>新数值
-          <input inputMode="numeric" value={draft} maxLength={20} disabled={disabled || current.shura_jade[field] === null}
+          <input inputMode="numeric" value={draft} maxLength={20} disabled={disabled || !editable(current.shura_jade, field)}
             onChange={event => setDraft(event.target.value)} />
         </label>
+        <p className="character-hint">{hints[field]}</p>
+        {field === "count_a" && current.shura_jade.paid == null && <p className="character-hint">
+          无法验证已消耗数量，暂不能修改强化总额度。
+        </p>}
         <button type="submit" disabled={disabled || (mode === "live" ? !!pending : !!save.uncertainOperationId) ||
-          current.shura_jade[field] === null}>核对修改</button>
+          !editable(current.shura_jade, field)}>核对修改</button>
       </form>
     </div>}
     {displayedReview && <section className="player-review" aria-label="核对修罗血玉修改">
