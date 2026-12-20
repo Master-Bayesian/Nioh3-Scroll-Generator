@@ -16,7 +16,7 @@ interface Enemy {id:number; name:string}
 export const installedEnemies = new Map<number,string>()
 export const installedRules = new Map<number,{name:string; category:string; label:string; suffix:Record<GameLanguage,string>; presentation:RulePresentation}>()
 export const installedEffects = new Map<number,{
-  name:string; raw_rarity_tier:number; journey_start:number|null; scroll_special:boolean; display_tier:'unknown'|null
+  name:string; names:Record<GameLanguage,string>; raw_rarity_tier:number; journey_start:number|null; scroll_special:boolean
 }>()
 export const installedTerrainLabels = new Map<number,string>()
 export const installedSkillNames = new Map<number,string>()
@@ -141,28 +141,16 @@ export function installPC30001(zh:GameData,en:GameData,ja:GameData){
     installedTerrainLabels.set(Number(key), named(name,en.terrain_effect_names[key],ja.terrain_effect_names[key],Number(key)))
   }
   const identity=catalog.editorIdentities as Record<string,{prefix:number;category:number;star:boolean}>
-  const effectLabels=Object.entries(zh.effects).map(([id,e])=>({
-    id, e, names:[effectName(e,'zh-CN'),effectName(en.effects[id],'en-US'),effectName(ja.effects[id],'ja-JP')],
-  }))
-  const counts=[new Map<string,number>(),new Map<string,number>(),new Map<string,number>()]
-  for(const {names} of effectLabels)
-    names.forEach((name,index)=>counts[index].set(name,(counts[index].get(name) ?? 0)+1))
-  const journeyWords: Record<number,string>={1:'一周目起',3:'三周目起',4:'四周目起'}
-  const translations=labels.ui as Record<string,string[]>
-  catalog.editorEffects=effectLabels.map(({id,e,names})=>{
+  catalog.editorEffects=Object.entries(zh.effects).map(([id,e])=>{
     identity[id]={prefix:e.group,category:e.category,star:e.star}
-    const eligibility=journeyWords[e.journey_start ?? 0] ?? '周目未确认'
-    const code=subject(e.id).slice(2)
-    const [chinese,english,japanese]=names.map((label,index)=>{
-      if(!label || (counts[index].get(label) ?? 0)<2)return label
-      const scope=index===0 ? eligibility : translations[eligibility][index-1]
-      return index===1 ? label+' ('+scope+' · '+code+')' : label+'（'+scope+' · '+code+'）'
-    })
-    const baseName=named(names[0],names[1],names[2],e.id)||subject(e.id)
-    const name=named(chinese,english,japanese,e.id)||baseName
-    installedEffects.set(e.id,{name,raw_rarity_tier:e.raw_rarity_tier,journey_start:e.journey_start,
-      scroll_special:e.scroll_special,display_tier:e.scroll_weights.some(weight=>weight>0)?'unknown':null})
-    return {id,name:baseName}
+    const chinese=effectName(e,'zh-CN') || subject(e.id)
+    const english=effectName(en.effects[id],'en-US') || chinese
+    const japanese=effectName(ja.effects[id],'ja-JP') || chinese
+    const name=named(chinese,english,japanese,e.id)
+    // The scroll UI resolves collisions by ID in the active pool and locale.
+    installedEffects.set(e.id,{name,names:{'zh-CN':chinese,'en-US':english,'ja-JP':japanese},
+      raw_rarity_tier:e.raw_rarity_tier,journey_start:e.journey_start,scroll_special:e.scroll_special})
+    return {id,name}
   })
   const levels=catalog.levels as Record<string,number|null>
   for(const key of Object.keys(levels))delete levels[key]

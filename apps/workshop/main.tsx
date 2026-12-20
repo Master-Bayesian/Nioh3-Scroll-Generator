@@ -35,7 +35,6 @@ import {
   ruleFamilyKeys,
   ruleFamilyValues,
   ruleVariantLabel,
-  effectTierLabel,
   canBePrimary,
   primaryAllowed,
   type Query,
@@ -82,6 +81,7 @@ import { isKnownIdPreview, knownIdPreviewState, knownIdUseBlocked, parseKnownScr
 import { resultSourceLabel, type ResultOrigin } from "./result-source";
 import { useConditionDrag } from "./condition-drag";
 import { useTheme, type Theme } from "./theme";
+import { ScrollEffectLabel, scrollEffectMetadata, scrollEffectName } from "./scroll-effect-labels";
 const hex = (id: string) =>
   "0x" + Number(id).toString(16).toUpperCase().padStart(4, "0");
 function score(sample: Sample, mode: string) {
@@ -750,6 +750,7 @@ function App() {
   };
   const context = pool ||
     data.contexts[`${q.ng}-${q.rarity}` as keyof typeof data.contexts];
+  const effectMetadata = scrollEffectMetadata(context.effects);
   const change = <K extends keyof Query>(key: K, value: Query[K]) => {
     if(!primaryAllowed({...q,[key]:value})) {
       setStatus('该词条只能在第 2 槽自然生成');
@@ -1215,7 +1216,7 @@ function App() {
           {q.unrestricted ? "任意槽" : primary ? "主词条备选" : "副词条"}
         </span>
         <span className="selected-name" title={hex(e.id)}>
-          {e.name}{effectTierLabel(e.id) && <small className="effect-tier">{effectTierLabel(e.id)}</small>}
+          <ScrollEffectLabel effect={e} metadata={effectMetadata.get(Number(e.id))} />
         </span>
         {primary ? (
           q.primaryCount > 1 && (
@@ -1250,7 +1251,7 @@ function App() {
         />
         <div className="row-actions">
           <button
-            aria-label={"移除" + e.name}
+            aria-label={"移除" + scrollEffectName(e) + " " + hex(e.id)}
             onClick={() => removeEffects(x=>conditionKey(x)===conditionKey(e))}
           >
             ×
@@ -1276,12 +1277,13 @@ function App() {
   const enemyChosen = (id: string) => q.enemies.some((x) => x.id === id);
   const effectRows = chosenFirst(
     context.effects.filter((e) =>
-      `${e.name} ${localize(e.name)} ${hex(e.id)}`
+      `${e.name} ${scrollEffectName(e)} ${hex(e.id)}`
         .toLowerCase()
         .includes(effectFind.toLowerCase()),
     ),
     (e) => effectChosen(e.id),
   );
+  const visibleEffectMetadata = effectFind ? scrollEffectMetadata(effectRows) : effectMetadata;
   const enemyRows = chosenFirst(
     catalog.enemies.filter(
       (e) =>
@@ -1574,49 +1576,50 @@ function App() {
                   </div>
                   <div className="catalog-list effects-list">
                     {effectRows.map((e) => {
+                      const detail = visibleEffectMetadata.get(Number(e.id));
                       const guidanceBlocked = !effectChosen(e.id) && !q.unrestricted && q.effects.length < q.primaryCount && !canBePrimary(e);
                       return (
-                      <div
-                        className={"catalog-row " + (effectChosen(e.id) ? "chosen" : "")}
-                        key={e.id}
-                      >
-                        <span>
-                          {e.name}
-                          {effectTierLabel(e.id) && <small className="effect-tier">{effectTierLabel(e.id)}</small>}
-                          {showIds && <small>{hex(e.id)}</small>}
-                        </span>
-                        <button
-                          aria-label={
-                            (effectChosen(e.id) ? "取消选择词条" : "添加词条") +
-                            localize(e.name) +
-                            " " +
-                            hex(e.id)
-                          }
-                          title={guidanceBlocked ? "该词条只能在第 2 槽自然生成" : effectChosen(e.id) ? "再点一次取消选择" : undefined}
-                          aria-disabled={guidanceBlocked || undefined}
-                          disabled={q.effects.length >= 24 && !effectChosen(e.id)}
-                          onClick={() => {
-                            if(guidanceBlocked)return;
-                            if(effectChosen(e.id)) {
-                              removeEffects(effect=>effect.id===e.id);
-                              return;
-                            }
-                            change("effects", [
-                              ...q.effects,
-                              {
-                                ...e,
-                                choiceId: crypto.randomUUID(),
-                                mode: 0,
-                                roll: 0,
-                                cross: false,
-                              },
-                            ]);
-                          }}
+                        <div
+                          className={"catalog-row scroll-picker-row " + (effectChosen(e.id) ? "chosen" : "")}
+                          key={e.id}
+                          data-effect-id={e.id}
                         >
-                          {q.effects.some((x) => x.id === e.id) ? "已选" : "＋"}
-                        </button>
-                      </div>
-                    );})}
+                          <span>
+                            <ScrollEffectLabel effect={e} metadata={detail ?? (showIds ? hex(e.id) : undefined)} />
+                          </span>
+                          <button
+                            aria-label={
+                              (effectChosen(e.id) ? "取消选择词条" : "添加词条") +
+                              scrollEffectName(e) + " " +
+                              (detail ? localize(detail) + " " : "") +
+                              hex(e.id)
+                            }
+                            title={guidanceBlocked ? "该词条只能在第 2 槽自然生成" : effectChosen(e.id) ? "再点一次取消选择" : undefined}
+                            aria-disabled={guidanceBlocked || undefined}
+                            disabled={q.effects.length >= 24 && !effectChosen(e.id)}
+                            onClick={() => {
+                              if(guidanceBlocked)return;
+                              if(effectChosen(e.id)) {
+                                removeEffects(effect=>effect.id===e.id);
+                                return;
+                              }
+                              change("effects", [
+                                ...q.effects,
+                                {
+                                  ...e,
+                                  choiceId: crypto.randomUUID(),
+                                  mode: 0,
+                                  roll: 0,
+                                  cross: false,
+                                },
+                              ]);
+                            }}
+                          >
+                            {q.effects.some((x) => x.id === e.id) ? "已选" : "＋"}
+                          </button>
+                        </div>
+                      );
+                    })}
                     {!effectRows.length && (
                       <p className="empty-list">没有匹配词条</p>
                     )}

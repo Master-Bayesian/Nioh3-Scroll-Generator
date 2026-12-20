@@ -1,9 +1,10 @@
-import {installedEffects,installedTitle,pc30001} from "../tauri/pc30001-data";
+import {installedTitle,pc30001} from "../tauri/pc30001-data";
 import React from "react";
-import { data, effectTierLabel, ruleValueLabel, type Sample } from "./model";
+import { data, ruleValueLabel, type Sample } from "./model";
 import { copyText } from "./desktop-bridge";
 import { enemyDisplayState, type EnemyDisplayState } from "./enemy-preview";
 import { scrollTypeLabel } from "./installed-catalog";
+import { ScrollEffectLabel, scrollEffectMetadata } from "./scroll-effect-labels";
 
 const hex = (id: string) =>
   "0x" + Number(id).toString(16).toUpperCase().padStart(4, "0");
@@ -66,6 +67,7 @@ export function ScrollCard({
   const type = scrollTypeLabel(sample);
   const slotCount = sample.record_type ? Math.max(6, sample.effects.length) : 6;
   const enemyDisplay = enemyDisplayState(sample);
+  const effectMetadata = scrollEffectMetadata(sample.effects);
   return (
     <article
       className={"scroll rarity-" + sample.rarity + (slotCount > 6 ? " scroll-extra-slots" : "")}
@@ -103,9 +105,10 @@ export function ScrollCard({
             >
               <span className="slot-mark">{i === 0 ? "◆" : "◇"}</span>
               <div>
-                <span>{e.star === true && (e.role === "主词条" || e.role === "副词条") &&
-                  <span className="scroll-effect-star" role="img" aria-label="星号词条"><span aria-hidden="true">★</span></span>}{installedEffects.get(Number(e.id))?.name ?? e.name}</span>
-                {effectTierLabel(e.id) && <small className="effect-tier">{effectTierLabel(e.id)}</small>}
+                <ScrollEffectLabel effect={e} metadata={effectMetadata.get(Number(e.id))}>
+                  {e.star === true && (e.role === "主词条" || e.role === "副词条") &&
+                    <span className="scroll-effect-star" role="img" aria-label="星号词条"><span aria-hidden="true">★</span></span>}
+                </ScrollEffectLabel>
                 {showIds && (
                   <small>
                     {hex(e.id)} · {e.role}

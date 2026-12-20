@@ -8,7 +8,7 @@ The PC 2.02 generation and live profiles remain isolated from the PC 3.x profile
 
 ## Installed Scroll Search and Editor
 
-PC 3.x Scroll Search and Editor identify same-name effect variants by playthrough eligibility and native ID. Effect rarity tiers remain unknown pending a verified native palette mapping. Ordinary Calamity generation reserves Slot 2 for Guidance. Search checks this position in the chooser and worker. Restricted Graces stay visible with an explanation based on the installed maps. The Editor preserves the original IDs in existing records. Special Rule values follow the native dispatch by qualifier, and terrain labels describe the installed variant's effects while keeping the exact variant ID for overrides.
+PC 3.x Scroll Search and Editor identify distinct effect IDs with the same localized name in the picker scope using inline playthrough eligibility and native ID. Known installed effect tiers use a small color marker with an accessible label. Effects without a recognized tier have no marker. Ordinary Calamity generation reserves Slot 2 for Guidance. Search checks this position in the chooser and worker. Restricted Graces stay visible with an explanation based on the installed maps. The Editor preserves the original IDs in existing records. Special Rule values follow the native dispatch by qualifier, and terrain labels describe the installed variant's effects while keeping the exact variant ID for overrides.
 
 The installed worker protocol and three-locale catalog checks cover the generation and presentation inputs. Packaged and live-game display acceptance are pending. See the [Scroll Paths notes](../knowledge/versions/pc-v3.00.02/scroll-paths.md) for the Slot 2 evidence.
 
