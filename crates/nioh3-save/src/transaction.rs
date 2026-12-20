@@ -306,6 +306,9 @@ pub enum ProductPlanData {
     InstallMany {
         requests: Vec<InstallRequest>,
     },
+    EquipmentBatch {
+        review: crate::character::equipment_batch::FrozenReview,
+    },
     /// Protection-only operation replayed against the reviewed save.
     EquipmentUnlock {
         options: crate::character::equipment_unlock::UnlockOptions,
@@ -2569,7 +2572,10 @@ impl SaveTransactionHost {
                     ProductPlanData::Install { request } => host.install(request)?,
                     ProductPlanData::InstallMany { requests } => host.install_many(requests)?,
                     ProductPlanData::Character { edits } => host.edit_character(edits)?,
-                    ProductPlanData::EquipmentUnlock { options } => host.unlock_equipment(*options)?,
+                    ProductPlanData::EquipmentBatch { review } => host.equipment_batch(review)?,
+                    ProductPlanData::EquipmentUnlock { options } => {
+                        host.unlock_equipment(*options)?
+                    }
                     ProductPlanData::ShuraJade { edit } => host.edit_shura_jade(*edit)?,
                 };
                 let container = crate::crypto::encrypt_container(&planned.plaintext)?;

@@ -47,6 +47,7 @@ export type EquipmentUnlockResult =
       failure_code: EquipmentUnlockFailureCode; error: string };
 
 export type ProtectedResult = Extract<ProtectedResponse, { ok: true }>['result']
+  | import('../../../packages/contracts/equipment-batch').BatchResult
   | PlayerEditorResult
   | SkillCapacityResult
   | { skill_markers: SkillMarkerStatus }
@@ -56,6 +57,7 @@ export type ProtectedResult = Extract<ProtectedResponse, { ok: true }>['result']
 
 // The renderer cannot register arbitrary paths, obtain templates, or submit raw records.
 export type PublicOperation =
+  | import('../../../packages/contracts/equipment-batch').BatchOperation
   | PlayerEditorOperation
   | { method: 'catalog.import_names'; params: ProtectedParams<'catalog.import_names'> }
   | {method:'runtime.count_recover';params:ProtectedParams<'runtime.count_recover'>}

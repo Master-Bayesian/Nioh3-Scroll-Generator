@@ -136,6 +136,13 @@ pub fn allowed(channel: &str, value: &Value) -> bool {
             if matches!(
                 m,
                 "save.equipment_unlock_preview"
+                    | "save.equipment_collection"
+                    | "runtime.equipment_collection"
+                    | "save.equipment_batch_review"
+                    | "runtime.equipment_batch_review"
+                    | "save.prepare_equipment_batch"
+                    | "runtime.apply_equipment_batch"
+                    | "runtime.equipment_batch_status"
                     | "save.prepare_equipment_unlock_all"
                     | "runtime.equipment_unlock_preview"
                     | "runtime.equipment_unlock_all"

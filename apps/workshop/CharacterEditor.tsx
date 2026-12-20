@@ -29,6 +29,7 @@ import { fillTemplateSlots, plainGameText } from "./game-text";
 import { Notice } from "./Notice";
 import { LiveCharacterAuthority } from "./live-character-authority";
 import { LiveEquipmentAdd } from "./LiveEquipmentAdd";
+import { EquipmentBatchBar } from "./EquipmentBatchBar";
 import { EquipmentUnlockModal } from "./EquipmentUnlockModal";
 import type { EquipmentUnlockCounts } from "../desktop/src/operations-api";
 import { LockMark, StarIcon } from "./StarIcon";
@@ -38,7 +39,7 @@ import { favoriteKey, importEquipmentFavorites, removeEquipmentFavorite, toggleE
 import { decodeLoadout, encodeLoadout, type LoadoutPiece } from "./loadout-code";
 import { ADD_CATALOG, ADD_SETS, ADD_TYPES, FacetFilter, MAJOR_ORDER, SET_MAJOR, TYPE_ORDER, byOrder, facetsOf, itemCatalog, kindOf, matchesClass, nameLabel, setName, setOf } from "./equipment-facets";
 import { errorText, publicError, stripErrorPrefix } from "./public-errors";
-import { localize, localizeFormat } from "./presentation";
+import { localize, localizeFormat, localizeName } from "./presentation";
 import {
   PC3_EDIT_RANGE_ERROR, PC3_LEVEL_CAP, PC3_MODDED_FAMILIARITY_CAP, PC3_OUT_OF_RANGE,
   PC3_RANGE_LABELS, PC3_RARITY_CAP, pc3LegalChangesFit, pc3LegalRange, pc3PlusCap,
@@ -1765,6 +1766,12 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     const removed = (preview.removed ?? []) as { slot_index: number; before: CharacterEquipment }[];
     const added = (preview.added ?? []) as { slot_index: number; after: CharacterEquipment; audit?: CharacterEquipment["audit"] | null; seeded?: boolean }[];
     const lines: string[] = [];
+    const batch = preview.equipment_batch as import("../../packages/contracts/equipment-batch").Review | undefined;
+    if (batch) {
+      const changes = batch.transitions;
+      lines.push("保护 +" + changes.lock_set + " −" + changes.lock_cleared);
+      lines.push("喜好项目 +" + changes.favorite_set + " −" + changes.favorite_cleared);
+    }
     const unlock = preview.equipment_unlock as { before: EquipmentUnlockCounts; after: EquipmentUnlockCounts } | undefined;
     if (unlock) {
       for (const [label, locked, favorite] of [
@@ -2029,6 +2036,23 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
             只看收藏
           </label>
           <span className="equipment-range">{filtered.length} / {character?.equipment.length ?? 0}</span>
+          {pc30001 && character && (("save_id" in character && characterMatchesSave) || "process_id" in character) && (
+            <EquipmentBatchBar key={"save_id" in character ? character.save_id + character.source_sha256 : character.process_id}
+              source={"save_id" in character ? { save_id: character.save_id, source_sha256: character.source_sha256 } : { process_id: character.process_id }}
+              disabled={busy || !!save?.plan || !!save?.uncertainOperationId || authority.reviewRequired || (character.mode === "live" && looksLikeTitlePlaceholder(character))}
+              busy={setBusy}
+              item={id => {
+                const name = itemCatalog[String(id)]?.[0];
+                return name ? localizeName(name) ?? name : localize("未知物品");
+              }}
+              effect={id => {
+                const name = effectNames.get(id);
+                return name ? localizeName(name) ?? name : localize("未知词条");
+              }}
+              select={slot => { const entry = character.equipment.find(row => row.slot_index === slot); if (entry) selectEquipment(entry); }}
+              prepared={next => { setTitleConfirmed(false); setPlan({ gear: new Map(), plan_id: next.plan_id, preview: next.preview }); }}
+              refresh={() => { invalidateLiveSnapshot(); void load("live"); }} />
+          )}
           {character?.mode === "save" && saveId && (
             <EquipmentUnlockModal key={saveId} mode="save" saveId={saveId}
               disabled={busy || !characterMatchesSave || !!save?.plan || !!save?.uncertainOperationId}

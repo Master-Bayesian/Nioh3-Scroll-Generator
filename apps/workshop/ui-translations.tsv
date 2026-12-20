@@ -2349,3 +2349,57 @@ ReShade 官网 · BSD-3-Clause	ReShade official website · BSD-3-Clause	ReShade 
 无法读取战界恩惠待查看标记，暂不能同步增加。	The War Realm Boon notification status could not be read. Simultaneous gain is unavailable.	戦界の恩恵の通知状態を読み込めないため、同時に増やすことができません。
 道具栏修罗血玉数量将超过上限。	The held Shura Blood Jade stack would exceed its limit.	所持している修羅の血玉が上限を超えます。
 同步增加将超出强化额度、累计获得量或获取统计的范围。	The gain would exceed a supported budget, cumulative count, or statistic limit.	増加すると、強化予算、累計獲得数、または獲得統計の上限を超えます。
+批量解除保护	Unlock selected	一括保護解除
+批量加锁保护	Lock selected	一括保護
+批量加入喜好	Add to favorites	一括でお気に入りに追加
+批量移出喜好	Remove from favorites	一括でお気に入りから削除
+套装+	Set Bonus+	揃え効果+
+星标词条	Starred effect	星付き効果
+污秽	Defiled	常世包み
+近战	Melee	近接武器
+远程	Ranged	遠距離武器
+最低等级	Min level	最低レベル
+最高等级	Max level	最高レベル
+最低+值	Min +	最低＋値
+最高+值	Max +	最高＋値
+未保护	Unlocked	保護なし
+非喜好项目	Not a favorite	お気に入り以外
+未装备	Unequipped	未装備
+筛选与批量选择	Filter and select	絞り込みと一括選択
+正在读取装备	Reading equipment…	装備を読み込んでいます
+解锁已验证，请在神社保存	Unlock verified. Save at a shrine.	保護解除を確認しました。社で保存してください。
+结果未确认，请刷新核对，勿重复执行	Outcome uncertain. Refresh and check before taking further action.	結果は未確認です。再実行せずに更新して確認してください。
+操作已拒绝	Action rejected	操作が拒否されました
+筛选	Filters	絞り込み
+批量选择	Select mode	一括選択
+仓库不适用	Unavailable in storehouse	蔵では対象外
+最小值不能大于最大值	Minimum cannot exceed maximum.	最小値が最大値を超えています。
+清空筛选	Clear filters	絞り込みを解除
+全选当前筛选	Select all matches	該当装備をすべて選択
+反选	Invert selection	選択を反転
+清空选择	Clear selection	選択を解除
+可见已选	Visible selected	表示中の選択
+隐藏已选	Hidden selected	非表示の選択
+包含隐藏选择	Include hidden selections	非表示の選択を含める
+实时模式仅支持解除保护	Live mode supports unlocking only.	リアルタイムでは保護解除のみ可能です。
+解锁后可在游戏内前往铁匠铺批量分解或在神社奉纳。	After unlocking, dismantle in bulk at the blacksmith or offer at a shrine in game.	保護解除後はゲーム内の鍛冶屋で一括分解するか、社で奉納できます。
+正在核对装备，请稍候	Checking equipment…	装備を確認しています
+排除装备中	Exclude equipped items	装備中の品を除外
+排除喜好项目	Exclude favorites	お気に入りを除外
+可执行	Eligible	対象
+已排除	Excluded	除外
+无需更改	Unchanged	変更なし
+保护 +	Protection +	保護 +
+喜好项目 +	Favorites +	お気に入り +
+我已核对本次变更	I have reviewed these changes	変更内容を確認しました
+返回筛选	Back to filters	絞り込みに戻る
+确认执行	Confirm action	実行を確定
+仓库装备详情（只读）	Storehouse details (read-only)	蔵の装備詳細（閲覧専用）
+关闭详情	Close details	詳細を閉じる
+请先选择装备。	Select equipment first.	装備を選択してください。
+选择中有重复装备，请重新选择。	Duplicate equipment selected. Select again.	装備が重複しています。選び直してください。
+装备已变化，请刷新后重新选择。	Equipment changed. Refresh and select again.	装備が変更されました。更新して選び直してください。
+仓库布局未验证，暂不可用	Storehouse layout unverified. Access unavailable.	蔵の構成を確認できないため利用できません。
+当前模式不支持此批量操作。	This batch action is unavailable in this mode.	このモードではこの一括操作は利用できません。
+核对内容已变化，请重新核对。	The review changed. Review again.	確認内容が変わりました。再確認してください。
+没有符合条件的装备。	No eligible equipment.	対象となる装備がありません。

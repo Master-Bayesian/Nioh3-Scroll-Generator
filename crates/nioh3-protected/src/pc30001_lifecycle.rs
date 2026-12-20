@@ -23,7 +23,7 @@ enum BirthOrigin {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum DefilementState {
+pub(crate) enum DefilementState {
     Clear,
     GearMarked { level: u8 },
     CorePendingClear,
@@ -31,7 +31,7 @@ enum DefilementState {
 }
 
 impl DefilementState {
-    fn read(item: &[u8; 416], flags: u32, level: u8) -> Self {
+    pub(crate) fn read(item: &[u8; 416], flags: u32, level: u8) -> Self {
         match (flags & DEFILED_RECORD_FLAG != 0, item[0x182], level) {
             (false, _, 0) => Self::Clear,
             (true, 9, 0) => Self::CorePendingClear,
@@ -576,7 +576,7 @@ pub(super) fn birth_value_level(mode: u8, level: u16, flags: u32, grade: Grade) 
     lane.value_level(mode, level, flags, grade)
 }
 
-pub(super) fn adjudicate(equipment: &'static Equipment, record: &[u8]) -> RecordAudit {
+pub(crate) fn adjudicate(equipment: &'static Equipment, record: &[u8]) -> RecordAudit {
     let mut audit = RecordAudit::default();
     if !matches!(record.len(), BAG_BYTES | STOREHOUSE_BYTES) {
         audit.findings.push(Finding::UnknownItem);

@@ -1247,6 +1247,67 @@ mod tests {
     }
 
     #[test]
+    fn equipment_batch_stops_after_first_failed_unlock_and_preserves_favorite() {
+        use equipment_unlock::{apply, capture, EquipmentFlags, EquipmentFlagsEdit, UnlockOutcome};
+        let fake = Fake::new();
+        let bag = PLAYER + EQUIPMENT_OFFSET;
+        for slot in 0..5 {
+            fake.put(bag + slot * 240, &[1, 0]);
+            fake.put(bag + slot * 240 + 0x18, &[0x85, 0x35, 0x32, 0x07]);
+        }
+        let reviewed = capture(&fake, CURRENT_CHARACTER_LAYOUT).unwrap();
+        let edits = [1, 3, 4].map(|slot| EquipmentFlagsEdit {
+            container: EquipmentFlags::Bag,
+            slot,
+        });
+        let mut writer = Writer {
+            fake: &fake,
+            writes: Vec::new(),
+            creation: fake.creation,
+        };
+        fake.fail_field_write.set(Some(bag + 3 * 240 + 0x18));
+        let outcome = apply(
+            &fake,
+            &mut writer,
+            CURRENT_CHARACTER_LAYOUT,
+            &reviewed,
+            &edits,
+            false,
+        );
+        let UnlockOutcome::Uncertain(partial) = outcome else {
+            panic!("{outcome:?}")
+        };
+        assert_eq!(
+            (
+                partial.verified_unlocked,
+                partial.remaining_locked,
+                partial.first_failed_slot
+            ),
+            (1, 2, 3)
+        );
+        for slot in 0..5 {
+            let flag = if slot == 1 { 0x81 } else { 0x85 };
+            assert_eq!(
+                fake.read(bag + slot * 240 + 0x18, 4).unwrap(),
+                [flag, 0x35, 0x32, 0x07]
+            );
+        }
+        writer.writes.clear();
+        assert!(matches!(
+            apply(
+                &fake,
+                &mut writer,
+                CURRENT_CHARACTER_LAYOUT,
+                &reviewed,
+                &edits,
+                false
+            ),
+            UnlockOutcome::Rejected(_)
+        ));
+        assert!(writer.writes.is_empty());
+    }
+
+    #[test]
     fn equipment_unlock_reports_partial_failure_and_stops_before_next_slot() {
         use equipment_unlock::{apply, capture, EquipmentFlags, EquipmentFlagsEdit, UnlockOutcome};
 

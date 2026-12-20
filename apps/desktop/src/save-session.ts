@@ -176,6 +176,14 @@ export class SaveSession {
     return this.prepare(snapshot => this.gateway.execute({ method: 'save.prepare_character_edit', params: {
       ...draft, save_id: snapshot.save_id, source_sha256: snapshot.source_sha256 } }));
   }
+  prepareEquipmentBatch(saveId: string, source: string, selection: import('../../../packages/contracts/equipment-batch').Selection) {
+    const snapshot = this.snapshot();
+    if (this.state.plan) throw new Error('REVIEWED_PLAN_REQUIRED');
+    if (saveId !== snapshot.save_id || source !== snapshot.source_sha256) throw new Error('SAVE_VIEW_STALE');
+    return this.prepare(view => this.gateway.execute({ method: 'save.prepare_equipment_batch', params: {
+      save_id: view.save_id, source_sha256: view.source_sha256, ...selection,
+    } }), snapshot);
+  }
   prepareEquipmentUnlock(saveId: string, source: string, options: EquipmentUnlockOptions) {
     const snapshot = this.snapshot();
     if (this.state.plan) throw new Error('REVIEWED_PLAN_REQUIRED');

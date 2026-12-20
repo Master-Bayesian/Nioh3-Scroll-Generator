@@ -316,10 +316,21 @@ fn extend_equipment_unlock(request: &mut Value, response: &mut Value) -> Result<
 }
 
 fn extend_player_editor(request: &mut Value, response: &mut Value) -> Result<(), String> {
-    let extension: Value = serde_json::from_str(include_str!(
-        "../../../packages/contracts/player-editor-extension.json"
-    ))
-    .map_err(|error| error.to_string())?;
+    for raw in [
+        include_str!("../../../packages/contracts/player-editor-extension.json"),
+        include_str!("../../../packages/contracts/equipment-batch-extension.json"),
+    ] {
+        merge_editor_extension(request, response, raw)?;
+    }
+    Ok(())
+}
+
+fn merge_editor_extension(
+    request: &mut Value,
+    response: &mut Value,
+    raw: &str,
+) -> Result<(), String> {
+    let extension: Value = serde_json::from_str(raw).map_err(|error| error.to_string())?;
     let requests = extension["requests"]
         .as_array()
         .ok_or("missing player requests")?;
@@ -464,6 +475,13 @@ impl Contract {
         let parse = |bytes: &[u8]| {
             serde_json::from_slice::<Value>(bytes).map_err(|error| error.to_string())
         };
+        let mut digest = Sha256::new();
+        digest.update(&request_bytes);
+        digest.update(&response_bytes);
+        let digest = format!("{:x}", digest.finalize());
+        if digest != "e72032aba64cbeb56f679a3d4d03372965f99c6dda565bc3fae45b5a1dbacef7" {
+            return Err("Protected schema digest mismatch before editor extensions".into());
+        }
         let mut schemas = [parse(&request_bytes)?, parse(&response_bytes)?];
         let [request, response] = &mut schemas;
         allow_scroll_dispatched_unverified(response);
@@ -472,11 +490,8 @@ impl Contract {
         extend_skill_capacity(request, response)?;
         let request = jsonschema::validator_for(&schemas[0]).map_err(|error| error.to_string())?;
         let response = jsonschema::validator_for(&schemas[1]).map_err(|error| error.to_string())?;
-        let mut digest = Sha256::new();
-        digest.update(&request_bytes);
-        digest.update(&response_bytes);
         Ok(Self {
-            digest: format!("{:x}", digest.finalize()),
+            digest,
             schemas,
             request,
             response,

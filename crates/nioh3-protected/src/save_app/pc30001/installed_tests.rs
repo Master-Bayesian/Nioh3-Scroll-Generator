@@ -1020,3 +1020,107 @@ fn validate_live_candidates(root: &Path, digest: &str, live: &Value) {
         );
     }
 }
+
+#[test]
+#[ignore = "Requires installed PC 3.0.2.0 data and the private PC3 fixture"]
+fn equipment_batch_review_commit_reload() {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let path = std::env::var("NIOH3_BATCH_FIXTURE").unwrap();
+    let plain = std::fs::read(&path).unwrap();
+    let root = std::env::temp_dir().join(format!(
+        "nioh3-batch-reload-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let save = root.join("76561198000000123/SAVEDATA00/SAVEDATA.BIN");
+    std::fs::create_dir_all(save.parent().unwrap()).unwrap();
+    std::fs::write(&save, nioh3_save::encrypt_container(&plain).unwrap()).unwrap();
+    let mut app = SaveApplication::from_pc30001_with_contract(
+        root.join("state"),
+        &repo.join("data"),
+        crate::pc30001_test_input::game().unwrap(),
+        GameFileVersion(3, 0, 2, 0),
+        &repo.join("packages/contracts"),
+        None,
+    )
+    .unwrap();
+    let mut contract = crate::Contract::load(&repo.join("packages/contracts")).unwrap();
+    contract.enable_pc30001().unwrap();
+    let validate = |kind: &str, result: &Value| {
+        assert!(contract.response_valid(&json!({"id":"t","ok":true,"protocol":1,"result":{
+        "job_id":"a".repeat(32),"kind":kind,"state":"completed","sequence":1,"cancellable":false,"progress":null,"error":null,"result":result
+    }})), "invalid job: {kind}")
+    };
+    let id = app.register(save.to_str().unwrap()).unwrap()["save_id"].clone();
+    let args = json!({"save_id":id});
+    let result = app.dispatch("equipment_collection", args.clone()).unwrap();
+    validate("save.equipment_collection", &result);
+    let collection = &result["equipment_collection"];
+    let rows = collection["items"].as_array().unwrap();
+    assert_eq!(rows.len(), 1505);
+    for (container, expected, locked) in [
+        ("bag", [300, 89, 677, 54, 348], 1297),
+        ("storehouse", [14, 2, 16, 5, 0], 37),
+    ] {
+        let owned: Vec<_> = rows.iter().filter(|r| r["container"] == container).collect();
+        let counts = ["melee", "ranged", "armor", "accessory", "soul_core"]
+            .map(|class| owned.iter().filter(|r| r["class"] == class).count());
+        assert_eq!(counts, expected, "{container}");
+        assert_eq!(owned.iter().filter(|r| r["locked"] == true).count(), locked);
+        assert!(owned.iter().all(|r| r["favorite"] == false));
+        assert!(owned.iter().all(|r| r["equipped"].is_null() == (container == "storehouse")));
+    }
+    assert_eq!(rows.iter().filter(|r| r["equipped"] == true).count(), 12);
+    assert!(rows.iter().any(|r| r["grace_id"].is_number()));
+    assert!(rows.iter().any(|r| r["set_id"].is_number()));
+    let targets: Vec<_> = ["bag", "storehouse"]
+        .into_iter()
+        .map(|c| {
+            rows.iter()
+                .find(|r| r["container"] == c && r["favorite"] == false)
+                .unwrap()["record_ref"]
+                .clone()
+        })
+        .collect();
+    let request = json!({"save_id":id,"source_sha256":collection["source_sha256"],"action":"favorite","policy":{"exclude_equipped":false,"exclude_favorites":false},"targets":targets});
+    let prepare = "prepare_equipment_batch";
+    assert_eq!(
+        app.dispatch(prepare, request.clone()).unwrap_err().code,
+        Some("EQUIPMENT_BATCH_REVIEW_MISMATCH")
+    );
+    let result = app
+        .dispatch("equipment_batch_review", request.clone())
+        .unwrap();
+    validate("save.equipment_batch_review", &result);
+    assert_eq!(result["equipment_batch_review"]["eligible"], 2);
+    let mut changed = request.clone();
+    changed["action"] = json!("unlock");
+    assert_eq!(
+        app.dispatch(prepare, changed).unwrap_err().code,
+        Some("EQUIPMENT_BATCH_REVIEW_MISMATCH")
+    );
+    app.dispatch("equipment_batch_review", request.clone())
+        .unwrap();
+    let plan = app.dispatch(prepare, request).unwrap();
+    validate("save.prepare_equipment_batch", &plan);
+    let receipt = app.commit(plan["plan_id"].as_str().unwrap()).unwrap();
+    assert_eq!(receipt["commit_status"], "committed");
+    let after = app.dispatch("equipment_collection", args).unwrap();
+    for row in after["equipment_collection"]["items"].as_array().unwrap() {
+        let old = rows
+            .iter()
+            .find(|r| r["container"] == row["container"] && r["slot"] == row["slot"])
+            .unwrap();
+        if targets.contains(&old["record_ref"]) {
+            assert_eq!(row["favorite"], true);
+            assert_eq!(row["locked"], true);
+        } else {
+            assert_eq!(row, old)
+        }
+    }
+    assert_eq!(plain, std::fs::read(path).unwrap());
+    std::fs::remove_dir_all(root).unwrap();
+}

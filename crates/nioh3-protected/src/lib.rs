@@ -25,6 +25,7 @@ pub mod catalog;
 pub mod compatibility;
 pub mod composition;
 pub mod contract;
+mod equipment_batch;
 pub mod equipment_rules;
 pub mod equipment_seeds;
 pub mod error;

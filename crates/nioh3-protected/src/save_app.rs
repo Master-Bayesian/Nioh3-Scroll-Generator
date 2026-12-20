@@ -198,6 +198,7 @@ use pc30001::SaveSource;
 
 /// The save role application.
 pub struct SaveApplication {
+    batch_review: Option<(String, String, crate::equipment_batch::Selection, nioh3_save::character::equipment_batch::Review)>,
     fault_mode: SaveFaultMode,
     state_root: PathBuf,
     settings_root: PathBuf,
@@ -273,6 +274,7 @@ impl SaveApplication {
 
     fn with_source(state_root: PathBuf, data_root: &Path, source: SaveSource) -> Self {
         Self {
+            batch_review: None,
             fault_mode: SaveFaultMode::Disabled,
             settings_root: default_state_root(data_root),
             transaction_root: state_root.join("protected-internal"),
@@ -553,6 +555,64 @@ impl SaveApplication {
                 progress.as_ref(),unlocks.admitted_accessory_skills(),
             ))),
         }))
+    }
+
+    fn equipment_batch(&mut self, method: &str, params: &Value) -> Result<Value, HostError> {
+        use crate::equipment_batch::{collection, reject, Selection};
+        use nioh3_save::character::equipment_batch::{Error, FrozenReview, Records};
+        let id = param_str(params, "save_id")?;
+        let path = self.save_path(&id)?;
+        let bytes = read_save_bytes(&path)?;
+        let hash = sha256_bytes(&bytes).to_ascii_uppercase();
+        let decrypted = DecryptedSave::from_container(&bytes).map_err(HostError::from_save)?;
+        self.source
+            .layout_gate(decrypted.layout(), method == "prepare_equipment_batch")?;
+        let pc = self
+            .source
+            .installed()
+            .ok_or_else(|| reject(Error::CapabilityUnsupported))?;
+        let plain = decrypted.as_bytes();
+        let records = Records::save(plain).map_err(HostError::from_save)?;
+        if method == "equipment_collection" {
+            self.batch_review = None;
+            let mut result = collection(&records, pc.equipment, false);
+            result["source_sha256"] = json!(hash);
+            return Ok(json!({"equipment_collection":result}));
+        }
+        if params["source_sha256"] != hash {
+            return Err(reject(Error::StaleTarget));
+        }
+        let selection = Selection::decode(params)?;
+        if method == "equipment_batch_review" {
+            let review = records
+                .review(selection.action, selection.policy, &selection.targets)
+                .map_err(reject)?;
+            self.batch_review = Some((id, hash, selection, review.clone()));
+            return Ok(json!({"equipment_batch_review":review}));
+        }
+        let (owner, source, selected, summary) = self
+            .batch_review
+            .take()
+            .ok_or_else(|| reject(Error::ReviewMismatch))?;
+        if owner != id || source != hash || selected != selection {
+            return Err(reject(Error::ReviewMismatch));
+        }
+        let review =
+            FrozenReview::freeze(plain, selection.action, selection.policy, selection.targets)
+                .map_err(reject)?;
+        if review.summary() != &summary {
+            return Err(reject(Error::ReviewMismatch));
+        }
+        let plan = self
+            .host()
+            .plan_product(
+                nioh3_save::PlanKind::Edit,
+                &path,
+                &hash,
+                nioh3_save::ProductPlanData::EquipmentBatch { review },
+            )
+            .map_err(HostError::from_save)?;
+        Ok(self.plan_payload(&id, &hash, "edit", plan, json!({"equipment_batch":summary})))
     }
 
     fn equipment_unlock_preview(&self, params: &Value) -> Result<Value, HostError> {
@@ -2505,6 +2565,7 @@ impl SaveApplication {
             "discover" => Ok(self.discover()),
             "inventory" => self.inventory(&param_str(&params, "save_id")?),
             "character" => self.character(&param_str(&params, "save_id")?),
+            "equipment_collection" | "equipment_batch_review" | "prepare_equipment_batch" => self.equipment_batch(operation,&params),
             "equipment_unlock_preview" => self.equipment_unlock_preview(&params),
             "prepare_equipment_unlock_all" => self.prepare_equipment_unlock(&params),
             "skill_capacity" => self.skill_capacity(&param_str(&params, "save_id")?),

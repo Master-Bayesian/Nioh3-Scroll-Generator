@@ -18,7 +18,7 @@ use std::{
     sync::OnceLock,
 };
 #[path = "pc30001_lifecycle.rs"]
-mod lifecycle;
+pub(crate) mod lifecycle;
 
 pub(crate) fn word(r: &[u8], i: usize) -> u16 {
     u16::from_le_bytes([r[i], r[i + 1]])

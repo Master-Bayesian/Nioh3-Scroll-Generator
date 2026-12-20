@@ -90,7 +90,7 @@ pub fn scan_records(bag: &[u8], storehouse: Option<&[u8]>) -> UnlockCounts {
     counts
 }
 
-fn regions(plain: &[u8]) -> Result<(Range<usize>, Option<Range<usize>>), SaveReadError> {
+pub(super) fn regions(plain: &[u8]) -> Result<(Range<usize>, Option<Range<usize>>), SaveReadError> {
     if plain.len() != USER_SAVE_BYTES || !plain.starts_with(USER_SAVE_MAGIC) {
         return Err(SaveReadError::InvalidTransform {
             message: "Equipment unlock requires a complete USER save".into(),
@@ -137,12 +137,14 @@ pub fn clear(plain: &mut [u8], options: UnlockOptions) -> Result<(u32, u32), Sav
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::codec::{verify_user_checksum, USER_CHECKSUM_VALUE_OFFSET};
     use crate::layout::{STOREHOUSE_EQUIPMENT_SLOTS, STOREHOUSE_EQUIPMENT_TAG};
 
-    fn fixture(layout: UserLayout) -> Result<(Vec<u8>, usize), SaveReadError> {
+    pub(in crate::character) fn fixture(
+        layout: UserLayout,
+    ) -> Result<(Vec<u8>, usize), SaveReadError> {
         let mut plain = vec![0; USER_SAVE_BYTES];
         plain[..6].copy_from_slice(USER_SAVE_MAGIC);
         let storehouse = match layout {
@@ -281,7 +283,8 @@ mod tests {
     }
 
     #[test]
-    fn equipment_unlock_invalid_tag_or_lengths_only_disables_storehouse() -> Result<(), SaveReadError> {
+    fn equipment_unlock_invalid_tag_or_lengths_only_disables_storehouse(
+    ) -> Result<(), SaveReadError> {
         for layout in [UserLayout::Legacy, UserLayout::Pc30001] {
             let (original, storehouse) = fixture(layout)?;
             for offset in [storehouse - 12, storehouse - 8, storehouse - 4] {

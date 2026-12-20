@@ -1,0 +1,41 @@
+.equipment-batch {
+  color: var(--a-text);
+  background: var(--a-fill);
+  border: 1px solid var(--a-line);
+  border-radius: 14px;
+  width: min(1140px, 94vw);
+  max-height: 92vh;
+  padding: 20px;
+  box-shadow: 0 18px 70px #0004;
+}
+.equipment-batch::backdrop { background: #08122180; }
+.batch-panel { display: flex; flex-direction: column; gap: 10px; max-height: 85vh; font-size: 14px; }
+.batch-panel :is(header, div, label) { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.batch-panel header { justify-content: space-between; font-size: 17px; }
+.batch-panel fieldset { min-width: 0; border: none; padding: 0; margin: 0; }
+.batch-panel div { margin-block: 6px; }
+.batch-panel :is(article, fieldset section) { padding: 8px 12px; border: 1px solid var(--a-line); border-radius: 10px; }
+.batch-panel article { border-color: var(--a-pri); }
+.equipment-batch :is(button, input:not([type=checkbox]), select) {
+  font: inherit; color: var(--a-text); background: var(--a-fill); border: 1px solid var(--a-line); border-radius: 7px; padding: 5px 10px;
+}
+.equipment-batch :is(button,select,input):focus-visible { outline: 2px solid var(--a-pri); outline-offset: 2px; }
+.batch-panel input[type=number] { width: 68px; }
+.batch-panel input[list] { width: 130px; }
+.batch-panel input[type=checkbox] { accent-color: var(--a-pri); }
+.batch-panel button[aria-pressed=true], .batch-panel button[aria-expanded=true], .batch-panel article button:last-child {
+  color: var(--a-prifg); background: var(--a-pri); border-color: var(--a-pri);
+}
+.batch-panel button:not(:disabled) { cursor: pointer; }
+.batch-panel button:disabled { opacity: .55; }
+.batch-panel main { display: block; overflow: auto; min-height: 130px; flex: 1; }
+.equipment-batch .batch-panel :is(th, td) { color: var(--a-text); }
+.equipment-batch .batch-panel tr:hover td { background: var(--a-hover); }
+.equipment-batch .batch-panel td:first-child { cursor: pointer; }
+.batch-panel table { width: 100%; border-collapse: collapse; text-align: left; }
+.batch-panel thead { position: sticky; top: 0; background: var(--a-fill); }
+.batch-panel :is(td,th) { padding: 6px; border-bottom: 1px solid var(--a-line); white-space: nowrap; }
+.batch-panel td button { border: 0; padding: 0; color: var(--a-pri); }
+.batch-panel small { display: block; color: var(--a-text2); }
+.batch-panel td small { white-space: normal; max-width: 50ch; }
+.batch-panel [role=alert] { color: var(--a-danger); }

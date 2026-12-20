@@ -275,6 +275,14 @@ impl SaveTransformHost {
         Ok(self.finish(edited, slots, checksum))
     }
 
+    pub(crate) fn equipment_batch(
+        &self,
+        review: &crate::character::equipment_batch::FrozenReview,
+    ) -> Result<PlannedWrite, SaveReadError> {
+        let (edited, checksum) = review.apply(&self.plaintext)?;
+        Ok(self.finish(edited, Vec::new(), checksum))
+    }
+
     /// Clear protection marks in a reviewed save without changing item data.
     pub fn unlock_equipment(
         &self,

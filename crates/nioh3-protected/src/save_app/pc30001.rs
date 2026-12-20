@@ -456,6 +456,7 @@ impl SaveSource {
             | "prepare_install_many"
             | "template"
             | "prepare_edit"
+            | "equipment_collection" | "equipment_batch_review" | "prepare_equipment_batch"
             | "equipment_unlock_preview"
             | "prepare_equipment_unlock_all"
             | "shura_jade_snapshot"

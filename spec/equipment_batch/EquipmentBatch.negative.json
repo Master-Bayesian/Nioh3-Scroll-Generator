@@ -1,0 +1,7 @@
+[
+  {"name":"stale-write","overrides":{"Compare":false},"expected":"Invariant ReviewBoundToSnapshot is violated"},
+  {"name":"excluded-write","overrides":{"Scope":false},"expected":"Invariant NoOutOfScopeWrites is violated"},
+  {"name":"resume-after-failure","overrides":{"Stop":false},"expected":"Invariant StopOnUncertainty is violated"},
+  {"name":"partial-success","overrides":{"Complete":false},"expected":"Invariant VerifiedMatchesAllTargets is violated"},
+  {"name":"extra-bit","overrides":{"Mask":false},"expected":"Invariant MaskedFootprintOnly is violated"}
+]

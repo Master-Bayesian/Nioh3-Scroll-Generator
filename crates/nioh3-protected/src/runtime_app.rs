@@ -81,6 +81,8 @@ fn count_status_json(status: &nioh3_runtime::mutation::CountStatus) -> Value {
 
 /// The protected runtime role.
 pub struct RuntimeApplication {
+    #[cfg(windows)]
+    batch_review: Option<(Value, nioh3_save::character::equipment_batch::Review)>,
     compatibility: crate::compatibility::CompatibilitySession,
     state_root: PathBuf,
     data_root: PathBuf,
@@ -501,6 +503,8 @@ impl RuntimeApplication {
             None => None,
         };
         Ok(Self {
+            #[cfg(windows)]
+            batch_review: None,
             compatibility: Default::default(),
             state_root,
             data_root: data_root.to_path_buf(),
@@ -1726,6 +1730,139 @@ mod imp {
                     "item_id": item_id,
                 }),
             })
+        }
+
+        fn equipment_batch(&mut self, operation: &str, params: &Value) -> Result<Value, HostError> {
+            use crate::equipment_batch::{
+                collection, reject, Journal, Receipt, Selection, Terminal,
+            };
+            use nioh3_runtime::character::{
+                character_layout,
+                equipment_unlock::{self, EquipmentFlags, EquipmentFlagsEdit, UnlockOutcome},
+            };
+            use nioh3_runtime::inventory::ProcessInventoryMemory;
+            use nioh3_runtime::mutation::memory::{TargetProcess, WindowsProcess};
+            use nioh3_save::character::equipment_batch::{Action, Container, Error, Records};
+            let applying = operation == "apply_equipment_batch";
+            let journal = Journal::new(&self.state_root, params);
+            if applying || operation == "equipment_batch_status" {
+                if let Some(result) = journal.lookup(applying)? {
+                    return Ok(result);
+                }
+                if !applying {
+                    return Err(reject(Error::ReviewMismatch));
+                }
+            }
+            if operation != "equipment_collection" {
+                crate::equipment_batch::require_live_unlock(params)?;
+            }
+            let executable = self.admit_runtime_feature("live_character")?;
+            if !nioh3_runtime::pc30001::is_pc3_version(&executable.version) {
+                return Err(reject(Error::CapabilityUnsupported));
+            }
+            let version = character_layout(&executable.version)
+                .ok_or_else(|| reject(Error::CapabilityUnsupported))?;
+            let process = Self::open_supported_reader_for(&executable)?;
+            let memory = ProcessInventoryMemory::new(&process);
+            let snapshot =
+                equipment_unlock::capture(&memory, version).map_err(HostError::from_runtime)?;
+            let records = Records {
+                bag: &snapshot.bag,
+                storehouse: snapshot.storehouse.as_deref(),
+            };
+            let identity = json!({"process_id":snapshot.process.pid,"process_birth":snapshot.process.creation_filetime.to_string(),"snapshot_id":snapshot.digest()});
+            if operation == "equipment_collection" {
+                self.batch_review = None;
+                let mut view = collection(&records, crate::pc30001::installed()?, true);
+                for key in ["process_id", "process_birth", "snapshot_id"] {
+                    view[key] = identity[key].clone()
+                }
+                return Ok(json!({"equipment_collection":view}));
+            }
+            if ["process_id", "process_birth", "snapshot_id"]
+                .iter()
+                .any(|k| params[*k] != identity[*k])
+            {
+                return Err(reject(Error::StaleTarget));
+            }
+            let selection = Selection::decode(params)?;
+            let review = records
+                .review(Action::Unlock, selection.policy, &selection.targets)
+                .map_err(reject)?;
+            let binding = json!([identity, selection]);
+            if !applying {
+                self.batch_review = Some((binding, review.clone()));
+                return Ok(json!({"equipment_batch_review":review}));
+            }
+            if params["confirmed"] != true
+                || self.batch_review.take() != Some((binding, review.clone()))
+            {
+                return Err(reject(Error::ReviewMismatch));
+            }
+            if review.eligible == 0 {
+                return Err(reject(Error::NoEligibleTargets));
+            }
+            if !self.safe_to_shutdown()? {
+                return Err(reject(Error::CapabilityUnsupported));
+            }
+            let edits: Vec<_> = review
+                .targets
+                .iter()
+                .map(|t| EquipmentFlagsEdit {
+                    container: match t.container {
+                        Container::Bag => EquipmentFlags::Bag,
+                        Container::Storehouse => EquipmentFlags::Storehouse,
+                    },
+                    slot: t.slot,
+                })
+                .collect();
+            let _guard = nioh3_runtime::mutation::native_executor::AdmissionLock::acquire(
+                &super::native_executor_directory(&self.state_root),
+            )
+            .map_err(HostError::from_runtime)?;
+            if let Some(result) = journal.lookup(true)? {
+                return Ok(result);
+            }
+            let sources = crate::compatibility::automatic_sources()?;
+            let [source] = sources.as_slice() else {
+                return Err(HostError::coded(
+                    "EQUIPMENT_UNLOCK_BACKUP_SOURCE_REQUIRED",
+                    "A unique checkpoint source is required",
+                ));
+            };
+            crate::runtime_backup::prepare_equipment_checkpoint(
+                &self.state_root,
+                source,
+                &journal.id,
+            )
+            .map_err(HostError::from_runtime)?;
+            let mut writer = WindowsProcess::open_field_write(executable.pid)
+                .map_err(HostError::from_runtime)?;
+            let mut receipt = Receipt::pending(&journal.id, edits.len());
+            journal.begin(&receipt)?;
+            let outcome =
+                equipment_unlock::apply(&memory, &mut writer, version, &snapshot, &edits, false);
+            writer.close();
+            match outcome {
+                UnlockOutcome::Verified { unlocked } => {
+                    receipt.state = Terminal::Verified;
+                    receipt.verified_unlocked = unlocked;
+                    receipt.remaining_locked = 0;
+                    receipt.failure_code = None;
+                }
+                UnlockOutcome::Rejected(_) => {
+                    receipt.state = Terminal::Rejected;
+                    receipt.failure_code = Some(Error::StaleTarget.code());
+                }
+                UnlockOutcome::Uncertain(partial) => {
+                    receipt.verified_unlocked = partial.verified_unlocked;
+                    receipt.remaining_locked = partial.remaining_locked;
+                    receipt.first_failed_container = Some(partial.first_failed_container.label());
+                    receipt.first_failed_slot = Some(partial.first_failed_slot);
+                    receipt.failure_code = Some(partial.failure_code.as_str());
+                }
+            }
+            journal.finish(&receipt)
         }
 
         fn equipment_unlock_preview(&mut self) -> Result<Value, HostError> {
@@ -3341,6 +3478,7 @@ mod imp {
             }
             match operation {
                 "status" => self.status(),
+                "equipment_collection" | "equipment_batch_review" | "apply_equipment_batch" | "equipment_batch_status" => self.equipment_batch(operation,&params),
                 "equipment_unlock_preview" => self.equipment_unlock_preview(),
                 "equipment_unlock_all" => self.equipment_unlock_all(&params),
                 "character_edit" => self.character_edit(&params),

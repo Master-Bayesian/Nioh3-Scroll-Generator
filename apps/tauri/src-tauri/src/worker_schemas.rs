@@ -152,10 +152,21 @@ fn extend_equipment_unlock(request: &mut Value, response: &mut Value) -> Result<
 }
 
 fn extend_player_editor(request: &mut Value, response: &mut Value) -> Result<(), String> {
-    let extension: Value = serde_json::from_str(include_str!(
-        "../../../../packages/contracts/player-editor-extension.json"
-    ))
-    .map_err(|error| error.to_string())?;
+    for raw in [
+        include_str!("../../../../packages/contracts/player-editor-extension.json"),
+        include_str!("../../../../packages/contracts/equipment-batch-extension.json"),
+    ] {
+        merge_editor_extension(request, response, raw)?;
+    }
+    Ok(())
+}
+
+fn merge_editor_extension(
+    request: &mut Value,
+    response: &mut Value,
+    raw: &str,
+) -> Result<(), String> {
+    let extension: Value = serde_json::from_str(raw).map_err(|error| error.to_string())?;
     let requests = extension["requests"]
         .as_array()
         .ok_or("missing player requests")?;
@@ -296,6 +307,12 @@ pub(super) fn compile_schemas(
     let mut digest = Sha256::new();
     digest.update(request_bytes);
     digest.update(response_bytes);
+    let digest = format!("{:x}", digest.finalize());
+    if matches!(role, "save" | "runtime")
+        && digest != "e72032aba64cbeb56f679a3d4d03372965f99c6dda565bc3fae45b5a1dbacef7"
+    {
+        return Err("Protected schema digest mismatch before editor extensions".into());
+    }
     let parse = |bytes: &[u8]| serde_json::from_slice::<Value>(bytes).map_err(|e| e.to_string());
     let mut request = parse(request_bytes)?;
     let mut response = parse(response_bytes)?;
@@ -316,7 +333,7 @@ pub(super) fn compile_schemas(
     Ok(Schemas {
         request: compile(&request)?,
         response: compile(&response)?,
-        digest: format!("{:x}", digest.finalize()),
+        digest,
     })
 }
 
@@ -1013,6 +1030,55 @@ fn skill_capacity_schemas_preserve_wire_digest_and_require_registered_ids() -> R
             .is_valid(&json!({"protocol":1,"id":"x","ok":true,"result":{
                 "skill_capacity":{"summary":[]}
             }})));
+    }
+    Ok(())
+}
+
+#[test]
+fn equipment_batch_routes_and_closed_targets() -> Result<(), String> {
+    let request = include_bytes!("../../../../packages/contracts/protected-request.schema.json");
+    let response = include_bytes!("../../../../packages/contracts/protected-response.schema.json");
+    let extension: Value = serde_json::from_str(include_str!(
+        "../../../../packages/contracts/equipment-batch-extension.json"
+    )).map_err(|e| e.to_string())?;
+    let target = json!({
+        "container":"bag","slot":4,"item_id":1,"inventory_key":2,
+        "serial":"3","record_sha256":"a".repeat(64)
+    });
+    for role in ["save", "runtime"] {
+        let schemas = compile_schemas(role, request, response, true)?;
+        let mut changed = request.to_vec();
+        changed.push(b' ');
+        assert!(compile_schemas(role, &changed, response, true).is_err());
+        for method in extension["job_kinds"].as_array().ok_or("missing methods")? {
+            let name = method.as_str().ok_or("invalid name")?;
+            if !name.starts_with(role) { continue; }
+            let mut params = json!({});
+            if name.ends_with("_status") || name.contains(".apply_") {
+                params["operation_id"] = json!("d7987766-db02-4af1-91c8-bc3a73652f10");
+            }
+            if role == "save" { params["save_id"] = json!("b".repeat(32)); }
+            let selected = !name.ends_with("_collection") && !name.ends_with("_status");
+            if selected {
+                if role == "save" {
+                    params["source_sha256"] = json!("c".repeat(64));
+                } else {
+                    params["process_id"] = json!(21);
+                    params["process_birth"] = json!("12345");
+                    params["snapshot_id"] = json!("c".repeat(64));
+                }
+                if name.contains(".apply_") { params["confirmed"] = json!(true); }
+                params["action"] = json!("unlock");
+                params["policy"] = json!({"exclude_equipped":true,"exclude_favorites":true});
+                params["targets"] = json!([target]);
+            }
+            let mut wire = json!({"protocol":1,"id":"fixture","method":method,"params":params});
+            assert!(schemas.request.is_valid(&wire), "{name}");
+            if selected {
+                wire["params"]["targets"][0]["address"] = json!(1);
+                assert!(!schemas.request.is_valid(&wire), "{name}");
+            }
+        }
     }
     Ok(())
 }

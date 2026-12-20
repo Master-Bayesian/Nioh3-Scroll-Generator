@@ -9,6 +9,7 @@
 
 use crate::error::SaveReadError;
 
+pub mod equipment_batch;
 pub mod equipment_unlock;
 use serde::{Deserialize, Serialize};
 

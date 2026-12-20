@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -178,12 +179,10 @@ test("the explicit contracts gate is present and linked from engineering discipl
   assertGateRouter(existsSync(repoFile(gateDoc)), readSource(engineeringDiscipline));
 });
 
-test("the local AGENTS.md is untracked", () => {
-  const tracked = execFileSync("git", ["ls-files", "--", "AGENTS.md"], {
-    cwd: repoFile(""),
-    encoding: "utf8",
-  });
-  assert.equal(tracked, "", "Root AGENTS.md must stay local and gitignored");
+// Overlap Git startup with the independent source and locale checks.
+const trackedAgents = promisify(execFile)("git", ["ls-files", "--", "AGENTS.md"], {
+  cwd: repoFile(""),
+  encoding: "utf8",
 });
 
 test("PC3 owned-edit validators use domain errors", () => {
@@ -310,4 +309,26 @@ test("all eight Jade errors reach the Workshop and three matching locale entries
   const missing = workshop.replace(/^[ \t]*JADE_LEDGER_UNAVAILABLE:.*\r?\n/m, "");
   assert.throws(() => assertJadeMessages(domain, hostErrors, missing, tsv, locales),
     /Workshop Jade error codes differ/);
+});
+
+test("equipment batch validation, routing and localized domain errors stay aligned", () => {
+  const domain = readSource("crates/nioh3-save/src/character/equipment_batch.rs");
+  assertDomainErrors(domain, ["review", "freeze", "apply"]);
+  for (const host of ["save_app", "runtime_app"]) {
+    assertDomainErrors(readSource("crates/nioh3-protected/src/" + host + ".rs"), ["equipment_batch"]);
+  }
+  for (const host of [protectedContract, brokerSchemas]) assert.match(readSource(host), /equipment-batch-extension\.json/);
+  const workshop = readSource("apps/workshop/public-errors.ts");
+  const locales = JSON.parse(readSource("apps/workshop/ui-locales.json")).ui;
+  const translations = new Set(readSource("apps/workshop/ui-translations.tsv").split(/\r?\n/));
+  for (const suffix of ["EMPTY_TARGETS","DUPLICATE_TARGET","STALE_TARGET","STOREHOUSE_UNAVAILABLE","CAPABILITY_UNSUPPORTED","REVIEW_MISMATCH","NO_ELIGIBLE_TARGETS"]) {
+    const code = "EQUIPMENT_BATCH_" + suffix;
+    assert.ok(domain.includes('"' + code + '"'));
+    const label = workshop.split('/' + code + '/, "')[1]?.split('"')[0];
+    assert.ok(label && locales[label]?.length === 2 && translations.has([label, ...locales[label]].join("\t")),code);
+  }
+});
+
+test("the local AGENTS.md is untracked", async () => {
+  assert.equal((await trackedAgents).stdout, "", "Root AGENTS.md must stay local and gitignored");
 });
