@@ -1,0 +1,7 @@
+[
+  {
+    "name": "ignore-file-identity",
+    "overrides": { "CheckFileIdentity": false },
+    "expected": "Invariant NoUnownedOverwrite is violated"
+  }
+]

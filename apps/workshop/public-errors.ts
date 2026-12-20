@@ -90,6 +90,21 @@ export function publicError(message: string): string {
   const infeasible = message.match(/no solution in the native generation structure: ([\s\S]*)$/);
   if (infeasible) return infeasibleConditions(infeasible[1]);
   const cases: [RegExp, string][] = [
+    [/GAME_RUNNING_CLOSE_REQUIRED/, "安装、更新或还原护眼插件前，请关闭游戏。"],
+    [/VISUAL_GAME_STATE_UNKNOWN/, "无法检测游戏是否运行。"],
+    [/VISUAL_GAME_DIR_REQUIRED/, "请先选择游戏程序。"],
+    [/VISUAL_RESHADE_(INVALID|REQUIRED)/, "请导入支持完整插件功能的 ReShade DLL。"],
+    [/VISUAL_ADDON_(INVALID|REQUIRED)/, "请选择有效的 64 位 RenoDX SDR 插件。"],
+    [/VISUAL_CONFIRM_DXGI/, "请确认是否备份并替换现有 DXGI 插件。"],
+    [/VISUAL_OTHER_ADDONS_CONSENT/, "请逐项确认要备份的其他插件。"],
+    [/VISUAL_FILES_CHANGED/, "文件已在工作室外更改，请核对当前文件和备份。"],
+    [/VISUAL_RECOVERY_REQUIRED/, "上一次文件操作需要恢复，请关闭游戏后重试恢复。"],
+    [/VISUAL_DOWNLOAD_INVALID/, "请填写项目发布的 RenoDX 资产链接和 SHA-256。"],
+    [/VISUAL_HASH_MISMATCH/, "文件的 SHA-256 校验失败。"],
+    [/VISUAL_FILE_INVALID/, "所选文件无效或超过大小限制。"],
+    [/VISUAL_SETTINGS_INVALID/, "护眼设置文件无效，请重置为预设 1。"],
+    [/VISUAL_REQUEST_INVALID/, "无法完成护眼模式请求。"],
+    [/VISUAL_IO_FAILED/, "访问护眼模式文件失败，请检查文件权限和磁盘空间。"],
     [/EQUIPMENT_INVENTORY_FULL/, "背包里的装备已满（2000 件）。请先在游戏里分解、出售或存入仓库，空出位置后再添加。"],
     [/Hell grade exceeds progress/i, "当前所选难度的主线进度不足以生成这个稀有度的地狱武器。请先切换到一个已有进度的难度（或推进当前难度进度）后再查找。"],
     [/RESIGN_LAYOUT_MISMATCH/, "当前游戏版本无法读取较新版本的存档。"],

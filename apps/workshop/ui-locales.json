@@ -7023,6 +7023,342 @@
     "可自然掉落，但会被地狱武技判定覆盖（额外战斗加成 +0%）": [
       "Can roll naturally, but overridden by Crucible Art check (+0% extra combat bonus).",
       "自然に抽選されますが、地獄武技判定に上書きされます（追加戦闘ボーナス +0%）。"
+    ],
+    "重新确认兼容模式后，已停止对此角色的实时写入。可查看或复制未应用的修改，放弃后才能重新读取。": [
+      "Compatibility was confirmed again and live writes for this character are blocked. Review or copy your unapplied edits, then discard the draft to reload.",
+      "互換モードの再確認により、このキャラクターへの書き込みが停止されました。未適用の変更を確認またはコピーし、下書きを破棄してから再読み込みしてください。"
+    ],
+    "复制未应用的修改": [
+      "Copy Unapplied Edits",
+      "未適用の変更をコピー"
+    ],
+    "重新读取实时状态（放弃草稿）": [
+      "Reload Live State (Discard Draft)",
+      "ゲームの状態を再読み込み（下書きを破棄）"
+    ],
+    "角色编辑": [
+      "Character Editor",
+      "キャラクター編集"
+    ],
+    "护眼模式": [
+      "Eye Comfort Mode",
+      "目に優しいモード"
+    ],
+    "安装与状态": [
+      "Installation and status",
+      "インストールと状態"
+    ],
+    "请关闭 Windows HDR 和游戏内 HDR。": [
+      "Turn off Windows HDR and in-game HDR.",
+      "Windows とゲーム内の HDR をオフにしてください。"
+    ],
+    "找不到游戏目录，请在设置中选择游戏程序。": [
+      "Game folder unavailable. Select the game executable in Settings.",
+      "ゲームフォルダーが見つかりません。設定でゲームの実行ファイルを選択してください。"
+    ],
+    "已安装": [
+      "Installed",
+      "インストール済み"
+    ],
+    "未安装": [
+      "Missing",
+      "未インストール"
+    ],
+    "检测到其他 DXGI 插件": [
+      "Another DXGI proxy detected",
+      "別の DXGI プロキシを検出"
+    ],
+    "安装、更新或还原前，请关闭游戏。": [
+      "Close the game before installing, updating, or restoring.",
+      "インストール、更新、復元の前にゲームを終了してください。"
+    ],
+    "备份并替换现有的非 ReShade dxgi.dll": [
+      "Back up and replace the existing non-ReShade dxgi.dll",
+      "既存の ReShade 以外の dxgi.dll をバックアップして置き換える"
+    ],
+    "备份并移走": [
+      "Back up and move",
+      "バックアップして移動"
+    ],
+    "当前备份": [
+      "Active backup",
+      "使用中のバックアップ"
+    ],
+    "导入并安装": [
+      "Import and install",
+      "インポートしてインストール"
+    ],
+    "导入并更新": [
+      "Import and update",
+      "インポートして更新"
+    ],
+    "导入 ReShade DLL": [
+      "Import ReShade DLL",
+      "ReShade DLL をインポート"
+    ],
+    "验证下载": [
+      "Verified download",
+      "検証付きダウンロード"
+    ],
+    "还原并卸载": [
+      "Restore and uninstall",
+      "復元してアンインストール"
+    ],
+    "恢复未完成的安装": [
+      "Recover interrupted installation",
+      "中断したインストールを復旧"
+    ],
+    "发布资产链接": [
+      "Release asset URL",
+      "リリースアセットの URL"
+    ],
+    "发布资产 SHA-256": [
+      "Release asset SHA-256",
+      "リリースアセットの SHA-256"
+    ],
+    "下载并安装": [
+      "Download and install",
+      "ダウンロードしてインストール"
+    ],
+    "预设与滑块": [
+      "Presets and sliders",
+      "プリセットとスライダー"
+    ],
+    "正在保存护眼设置…": [
+      "Saving eye comfort settings…",
+      "目に優しい設定を保存中…"
+    ],
+    "游戏已接收最新设置": [
+      "Game received the latest settings",
+      "ゲームが最新の設定を受信しました"
+    ],
+    "游戏运行中，调整滑块后检测实时同步": [
+      "Game running. Adjust a slider to check live sync.",
+      "ゲーム実行中。スライダーを動かすとリアルタイム同期を確認できます。"
+    ],
+    "设置将于游戏启动时载入": [
+      "Settings load when the game starts",
+      "設定はゲーム起動時に読み込まれます"
+    ],
+    "护眼设置文件无效，请重置为预设 1。": [
+      "Eye comfort settings are invalid. Reset to Preset 1.",
+      "設定ファイルが無効です。プリセット 1 にリセットしてください。"
+    ],
+    "重置为预设 1": [
+      "Reset to Preset 1",
+      "プリセット 1 にリセット"
+    ],
+    "关闭护眼效果": [
+      "Turn off eye comfort effects",
+      "目に優しい効果をオフ"
+    ],
+    "色调映射基础": [
+      "Tone mapping base",
+      "トーンマッピングベース"
+    ],
+    "已启用": [
+      "Enabled",
+      "有効"
+    ],
+    "已关闭": [
+      "Disabled",
+      "無効"
+    ],
+    "启用此组": [
+      "Enable this group",
+      "このグループを有効化"
+    ],
+    "发光红色保护": [
+      "Emissive red protection",
+      "赤色発光の保護"
+    ],
+    "强保护": [
+      "Strong protection",
+      "強い保護"
+    ],
+    "平衡保护": [
+      "Balanced protection",
+      "バランス保護"
+    ],
+    "只保护极亮红光": [
+      "Very bright highlights only",
+      "非常に明るい赤色発光のみ"
+    ],
+    "感知胶片颗粒": [
+      "Perceptual film grain",
+      "知覚的フィルムグレイン"
+    ],
+    "场景 LUT": [
+      "Scene LUT",
+      "シーン LUT"
+    ],
+    "LUT 前暗部保护": [
+      "Pre-LUT shadow protection",
+      "LUT 前の暗部保護"
+    ],
+    "SDR 调色": [
+      "SDR color grading",
+      "SDR カラーグレーディング"
+    ],
+    "红紫色压制": [
+      "Red and purple suppression",
+      "赤と紫の色抑制"
+    ],
+    "泛光与光斑": [
+      "Bloom and lens flare",
+      "ブルームとレンズフレア"
+    ],
+    "后处理": [
+      "Post effects",
+      "ポストエフェクト"
+    ],
+    "主场景 LUT 强度": [
+      "Scene LUT strength",
+      "シーン LUT 強度"
+    ],
+    "常暗 LUT 强度": [
+      "Dark Realm LUT strength",
+      "常闇 LUT 強度"
+    ],
+    "暗部保护（EV）": [
+      "Shadow protection (EV)",
+      "暗部保護（EV）"
+    ],
+    "紫光压制": [
+      "Purple suppression",
+      "紫色光の抑制"
+    ],
+    "曝光度": [
+      "Exposure",
+      "露出"
+    ],
+    "伽马": [
+      "Gamma",
+      "ガンマ"
+    ],
+    "高光亮度": [
+      "Highlights",
+      "ハイライト"
+    ],
+    "阴影亮度": [
+      "Shadows",
+      "シャドウ"
+    ],
+    "对比度": [
+      "Contrast",
+      "コントラスト"
+    ],
+    "全局饱和度": [
+      "Saturation",
+      "彩度"
+    ],
+    "高光饱和度": [
+      "Highlight saturation",
+      "ハイライトの彩度"
+    ],
+    "高光去彩": [
+      "Highlight desaturation",
+      "ハイライトの彩度低減"
+    ],
+    "暗部眩光": [
+      "Shadow flare",
+      "暗部のフレア"
+    ],
+    "泛光峰值上限": [
+      "Bloom peak limit",
+      "ブルームのピーク上限"
+    ],
+    "镜头光斑强度": [
+      "Lens flare strength",
+      "レンズフレア強度"
+    ],
+    "红光压制": [
+      "Red suppression",
+      "赤色光の抑制"
+    ],
+    "颗粒强度": [
+      "Film grain strength",
+      "フィルムグレイン強度"
+    ],
+    "颗粒随机相位": [
+      "Film grain random phase",
+      "フィルムグレインのランダム位相"
+    ],
+    "RCAS 锐化": [
+      "RCAS sharpness",
+      "RCAS シャープネス"
+    ],
+    "暗角强度": [
+      "Vignette strength",
+      "周辺減光の強度"
+    ],
+    "泛光强度": [
+      "Bloom strength",
+      "ブルーム強度"
+    ],
+    "鸣谢与开源许可": [
+      "Credits and licenses",
+      "クレジットとライセンス"
+    ],
+    "ReShade 官网 · BSD-3-Clause": [
+      "ReShade official website · BSD-3-Clause",
+      "ReShade 公式サイト · BSD-3-Clause"
+    ],
+    "安装、更新或还原护眼插件前，请关闭游戏。": [
+      "Close the game before installing, updating, or restoring the eye comfort add-on.",
+      "目に優しいアドオンのインストール、更新、復元の前にゲームを終了してください。"
+    ],
+    "无法检测游戏是否运行。": [
+      "Unable to determine whether the game is running.",
+      "ゲームが実行中かどうかを確認できませんでした。"
+    ],
+    "请先选择游戏程序。": [
+      "Select the game executable first.",
+      "先にゲームの実行ファイルを選択してください。"
+    ],
+    "请导入支持完整插件功能的 ReShade DLL。": [
+      "Import a ReShade DLL with full add-on support.",
+      "アドオンを完全にサポートする ReShade DLL をインポートしてください。"
+    ],
+    "请选择有效的 64 位 RenoDX SDR 插件。": [
+      "Select a valid 64-bit RenoDX SDR add-on.",
+      "有効な 64 ビット版 RenoDX SDR アドオンを選択してください。"
+    ],
+    "请确认是否备份并替换现有 DXGI 插件。": [
+      "Confirm backup and replacement of the existing DXGI proxy.",
+      "既存の DXGI プロキシのバックアップと置き換えを確認してください。"
+    ],
+    "请逐项确认要备份的其他插件。": [
+      "Confirm each other add-on to back up.",
+      "バックアップする他のアドオンを個別に確認してください。"
+    ],
+    "文件已在工作室外更改，请核对当前文件和备份。": [
+      "A file changed outside Studio. Check the current files and backups.",
+      "Studio 外でファイルが変更されました。現在のファイルとバックアップを確認してください。"
+    ],
+    "上一次文件操作需要恢复，请关闭游戏后重试恢复。": [
+      "The previous file operation needs recovery. Close the game and retry recovery.",
+      "前回のファイル操作は復旧が必要です。ゲームを終了して復旧を再試行してください。"
+    ],
+    "请填写项目发布的 RenoDX 资产链接和 SHA-256。": [
+      "Enter the project's RenoDX release asset URL and SHA-256.",
+      "プロジェクトが公開した RenoDX アセットの URL と SHA-256 を入力してください。"
+    ],
+    "文件的 SHA-256 校验失败。": [
+      "The file failed SHA-256 verification.",
+      "ファイルの SHA-256 検証に失敗しました。"
+    ],
+    "所选文件无效或超过大小限制。": [
+      "The selected file is invalid or exceeds the size limit.",
+      "選択したファイルが無効か、サイズ制限を超えています。"
+    ],
+    "无法完成护眼模式请求。": [
+      "The eye comfort request could not be completed.",
+      "目に優しいモードの処理を完了できませんでした。"
+    ],
+    "访问护眼模式文件失败，请检查文件权限和磁盘空间。": [
+      "Eye comfort files could not be accessed. Check permissions and disk space.",
+      "ファイルにアクセスできません。アクセス権限とディスク容量を確認してください。"
     ]
   },
   "game": {

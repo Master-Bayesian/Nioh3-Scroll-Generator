@@ -1,6 +1,8 @@
 import type { CatalogOptions, InstalledFields } from './worker-client';
 import type {JobSnapshot} from '../../../packages/contracts/responses';
 import type {ProtectedResult} from './operations-api';
+import type { VisualAddonInspection, VisualAddonRequest } from './visual-addon-api';
+export type { VisualAddonInspection, VisualAddonRequest, VisualAddonSettings } from './visual-addon-api';
 export type CandidateView=JobSnapshot['candidates'][number] & InstalledFields;
 export type GameFeatureSupport='supported'|'experimental'|'unsupported'|'unavailable';
 export interface TelemetryStatus {
@@ -38,6 +40,7 @@ export interface ReviewApi {
  auxiliary(params:{seed:number;playthrough:number}):Promise<NonNullable<CandidateView['auxiliary']>&{initial_challenge_capacity:number}>;
  dataDirectory(action:'inspect'|'set'|'reset'|'open'):Promise<{data_directory:string;restart_required:boolean}|null>;
  gameInstallation(action:'inspect'|'select'|'reset'):Promise<GameInstallationInspection|null>;
+ visualAddon(params:VisualAddonRequest):Promise<VisualAddonInspection|null>;
  openSaveFolder(params:{save_id:string;snapshot_id:string}):Promise<void>;
  log(message:string):Promise<void>;
  copyLog():Promise<void>;
@@ -49,7 +52,7 @@ export interface ReviewApi {
  preview(params:CatalogOptions & {seed:number;rarity:3|4|5;level:number;retain?:boolean;counter?:number;pity?:number;preservation_threshold?:number;reroll_slot?:number}):Promise<{candidate:CandidateView;reference_id:string|null}>;
  prepareCart(params:{mode:'save'|'live';save_id:string;snapshot_id:string;references:string[];recommended_level:number;transfer_count:number}):Promise<ProtectedResult>;
  openBackupFolder():Promise<void>;
- openLink(name:'github'|'qq'|'updates'):Promise<void>;
+ openLink(name:'github'|'qq'|'updates'|'reshade'|'renodx'|'lilium'|'ruaavictor'):Promise<void>;
  copyText(text:string):Promise<void>;
  telemetry?:TelemetryApi;
 }

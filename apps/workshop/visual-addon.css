@@ -1,0 +1,18 @@
+.visual-addon { display: grid; gap: 12px; font-size: 13px; }
+.visual-addon section { border: 1px solid #ccd5e1; border-radius: 8px; padding: 10px; min-width: 0; }
+.visual-addon section h3 { margin: 0 0 8px; font-size: 14px; }
+.visual-addon p { margin: 6px 0; }
+.visual-addon-path, .visual-addon code { overflow-wrap: anywhere; }
+.visual-addon-warning { color: #865419; }
+.visual-addon dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; margin: 8px 0; }
+.visual-addon dd { margin: 0; }
+.visual-addon .visual-addon-check { justify-content: flex-start; margin: 5px 0; }
+.visual-addon-actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+.side-popup .visual-addon button { width: auto; border: 1px solid #ccd5e1; border-radius: 5px; padding: 5px 8px; }
+.side-popup .visual-addon button:disabled { opacity: 0.5; }
+.visual-addon fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+.visual-addon details { border-top: 1px solid #ccd5e1; padding: 6px 0; }
+.visual-addon summary { cursor: pointer; }
+.visual-addon .visual-addon-slider { display: grid; grid-template-columns: minmax(70px, 1fr) minmax(65px, 1fr) 4ch; }
+.visual-addon input { min-width: 0; }
+.visual-addon .visual-addon-download input { width: 58%; }
