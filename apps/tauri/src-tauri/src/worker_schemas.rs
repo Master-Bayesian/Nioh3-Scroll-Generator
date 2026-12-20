@@ -13,6 +13,43 @@ fn allow_scroll_dispatched_unverified(response: &mut Value) {
     }
 }
 
+fn extend_player_editor(request: &mut Value, response: &mut Value) -> Result<(), String> {
+    let extension: Value = serde_json::from_str(include_str!(
+        "../../../../packages/contracts/player-editor-extension.json"
+    ))
+    .map_err(|error| error.to_string())?;
+    let requests = extension["requests"]
+        .as_array()
+        .ok_or("missing player requests")?;
+    request["oneOf"]
+        .as_array_mut()
+        .ok_or("missing request variants")?
+        .extend(requests.iter().cloned());
+    let definitions = extension["definitions"]
+        .as_object()
+        .ok_or("missing player responses")?;
+    for (name, definition) in definitions {
+        let reference = json!({"$ref": format!("#/definitions/{name}")});
+        response["definitions"][name] = definition.clone();
+        response["oneOf"][0]["properties"]["result"]["anyOf"]
+            .as_array_mut()
+            .ok_or("missing response variants")?
+            .push(reference.clone());
+        response["definitions"]["ProtectedJob"]["properties"]["result"]["anyOf"]
+            .as_array_mut()
+            .ok_or("missing job result variants")?
+            .push(reference);
+    }
+    let kinds = extension["job_kinds"]
+        .as_array()
+        .ok_or("missing player job kinds")?;
+    response["definitions"]["ProtectedJob"]["properties"]["kind"]["enum"]
+        .as_array_mut()
+        .ok_or("missing job kinds")?
+        .extend(kinds.iter().cloned());
+    Ok(())
+}
+
 pub(super) struct Schemas {
     pub request: jsonschema::Validator,
     pub response: jsonschema::Validator,
@@ -32,6 +69,7 @@ pub(super) fn compile_schemas(
     let mut response = parse(response_bytes)?;
     if matches!(role, "save" | "runtime") {
         allow_scroll_dispatched_unverified(&mut response);
+        extend_player_editor(&mut request, &mut response)?;
     }
     if pc30001 {
         match role {

@@ -145,6 +145,14 @@ mod tests {
         for method in [
             "save.inventory",
             "runtime.character_edit",
+            "runtime.prestige_snapshot",
+            "runtime.prestige_status",
+            "runtime.prestige_recover",
+            "runtime.prestige_edit",
+            "runtime.player_resources",
+            "runtime.player_status",
+            "runtime.player_recover",
+            "runtime.player_edit",
             "catalog.import_names",
         ] {
             assert!(allowed("operations:execute", &json!({"method":method})));

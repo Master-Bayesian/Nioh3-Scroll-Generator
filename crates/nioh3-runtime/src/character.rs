@@ -212,13 +212,13 @@ pub fn locate_player(memory: &dyn InventoryMemory) -> Result<u64, RuntimeError> 
     locate_roots(memory, CURRENT_CHARACTER_LAYOUT).map(|r| r.player)
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
-struct Roots {
-    player: u64,
+pub(crate) struct Roots {
+    pub(crate) player: u64,
     manager: u64,
     data: u64,
 }
 impl Roots {
-    fn items(self, container: LiveItemContainer) -> u64 {
+    pub(crate) fn items(self, container: LiveItemContainer) -> u64 {
         use crate::pc30001::Container;
         self.data
             + match container {
@@ -229,7 +229,7 @@ impl Roots {
             .0
     }
 }
-fn locate_roots(
+pub(crate) fn locate_roots(
     memory: &dyn InventoryMemory,
     version: CharacterLayout,
 ) -> Result<Roots, RuntimeError> {
@@ -341,7 +341,7 @@ impl CharacterRead {
 }
 
 /// Read one item array and check it looks like item records.
-fn read_item_array(
+pub(crate) fn read_item_array(
     memory: &dyn InventoryMemory,
     roots: Roots,
     container: LiveItemContainer,

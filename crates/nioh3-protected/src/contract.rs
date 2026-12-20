@@ -29,7 +29,10 @@ fn extend(value: &mut Value) {
                     *report = nioh3_pc30001::compatibility_schema();
                 }
                 if p.contains_key("seed_accelerator_abi") && p.contains_key("context_digest") {
-                    p.insert("game_file_version".into(), json!({"enum":["3.0.1.0","3.0.2.0"]}));
+                    p.insert(
+                        "game_file_version".into(),
+                        json!({"enum":["3.0.1.0","3.0.2.0"]}),
+                    );
                 }
                 if p.contains_key("effect_id")
                     && p.contains_key("tail_0")
@@ -127,6 +130,43 @@ fn allow_scroll_dispatched_unverified(response: &mut Value) {
     }
 }
 
+fn extend_player_editor(request: &mut Value, response: &mut Value) -> Result<(), String> {
+    let extension: Value = serde_json::from_str(include_str!(
+        "../../../packages/contracts/player-editor-extension.json"
+    ))
+    .map_err(|error| error.to_string())?;
+    let requests = extension["requests"]
+        .as_array()
+        .ok_or("missing player requests")?;
+    request["oneOf"]
+        .as_array_mut()
+        .ok_or("missing request variants")?
+        .extend(requests.iter().cloned());
+    let definitions = extension["definitions"]
+        .as_object()
+        .ok_or("missing player responses")?;
+    for (name, definition) in definitions {
+        let reference = json!({"$ref": format!("#/definitions/{name}")});
+        response["definitions"][name] = definition.clone();
+        response["oneOf"][0]["properties"]["result"]["anyOf"]
+            .as_array_mut()
+            .ok_or("missing response variants")?
+            .push(reference.clone());
+        response["definitions"]["ProtectedJob"]["properties"]["result"]["anyOf"]
+            .as_array_mut()
+            .ok_or("missing job result variants")?
+            .push(reference);
+    }
+    let kinds = extension["job_kinds"]
+        .as_array()
+        .ok_or("missing player job kinds")?;
+    response["definitions"]["ProtectedJob"]["properties"]["kind"]["enum"]
+        .as_array_mut()
+        .ok_or("missing job kinds")?
+        .extend(kinds.iter().cloned());
+    Ok(())
+}
+
 /// The loaded protected contract.
 pub struct Contract {
     digest: String,
@@ -147,6 +187,8 @@ impl Contract {
         };
         let mut schemas = [parse(&request_bytes)?, parse(&response_bytes)?];
         allow_scroll_dispatched_unverified(&mut schemas[1]);
+        let [request_schema, response_schema] = &mut schemas;
+        extend_player_editor(request_schema, response_schema)?;
         let request = jsonschema::validator_for(&schemas[0]).map_err(|error| error.to_string())?;
         let response = jsonschema::validator_for(&schemas[1]).map_err(|error| error.to_string())?;
         let mut digest = Sha256::new();

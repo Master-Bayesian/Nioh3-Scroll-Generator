@@ -42,6 +42,12 @@ The initial entries below are grounded in the current player README and current 
 
 ## In-development capabilities (not shipped)
 
+### Player Editor
+
+The desktop Player Editor reads and edits existing prestige budgets, stored Amrita, Soul Fragments, spendable Glory, and clan ranks on the pinned PC 2.0.2.0 and PC 3.0.2.0 executables. The runtime checks native signatures and independent player roots, binds each review to the process lifetime, and records an attempt before writing. Glory requires matching balance mirrors and sequence markers. Recovery only reads game state. Older executable builds and modified binaries fail closed.
+
+Implementation and offline regression coverage live in [nioh3-runtime](../../crates/nioh3-runtime/src/player_resources.rs), [prestige](../../crates/nioh3-runtime/src/prestige.rs), and the [protected contract tests](../../crates/nioh3-protected/tests/player_resources_contract.rs). Live write and in-game persistence acceptance are pending.
+
 The entries below mix historical development evidence with the stated version
 scope. Their individual status is authoritative: v0.8.2 editing is shipped,
 while new v0.8.3 additions remain unpublished. No current-source test or old

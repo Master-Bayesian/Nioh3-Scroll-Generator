@@ -14,6 +14,9 @@ pub mod inventory;
 pub mod mutation;
 pub mod pc30001;
 pub mod platform;
+pub mod player_build;
+pub mod player_resources;
+pub mod prestige;
 pub mod profile;
 pub mod status;
 

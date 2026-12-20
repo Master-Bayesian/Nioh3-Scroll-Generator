@@ -1,9 +1,11 @@
 import type { ProtectedParams } from './protected-client';
 import type { ProtectedResponse, ProtectedJob } from '../../../packages/contracts/protected-responses';
-export type ProtectedResult = Extract<ProtectedResponse, { ok: true }>['result'];
+import type { PlayerEditorOperation, PlayerEditorResult } from "../../../packages/contracts/player-editor";
+export type ProtectedResult = Extract<ProtectedResponse, { ok: true }>['result'] | PlayerEditorResult;
 
 // The renderer cannot register arbitrary paths, obtain templates, or submit raw records.
 export type PublicOperation =
+  | PlayerEditorOperation
   | { method: 'catalog.import_names'; params: ProtectedParams<'catalog.import_names'> }
   | {method:'runtime.count_recover';params:ProtectedParams<'runtime.count_recover'>}
   | {method:'runtime.count_execute';params:ProtectedParams<'runtime.count_execute'>}
