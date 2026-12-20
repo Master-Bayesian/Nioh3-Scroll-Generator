@@ -11,7 +11,7 @@ const serve=process.argv.includes('--serve');
 const port=Number(process.argv.find(argument=>argument.startsWith('--port='))?.slice(7) ?? 0);
 assert.ok(Number.isInteger(port)&&port>=0&&port<=65535,'Invalid preview port');
 if(!serve){
- assert.match(output,/^[Dd]:[\\/]/);
+ if(!process.env.NIOH3_CI_TASK_OUTPUT)assert.match(output,/^[Dd]:[\\/]/);
  await mkdir(output,{recursive:true});
 }
 const root=process.cwd();
@@ -175,8 +175,9 @@ if(serve){
  console.log('http://127.0.0.1:'+server.address().port+'/?locale=zh-CN');
  await new Promise(resolve=>server.once('close',resolve));
 }else{
-const browser=await chromium.launch({headless:true,channel:'msedge'});
+const browser=await chromium.launch(process.env.NIOH3_CI_TASK_OUTPUT?{headless:true}:{headless:true,channel:'msedge'});
 const checks=[],screenshots=[],errors=[];
+let pass=false;
 const check=(name,value)=>{assert.ok(value,name);checks.push(name);};
 try{
  for(const locale of ['zh-CN','en-US','ja-JP']){
@@ -429,8 +430,9 @@ try{
  await ownershipPage.waitForFunction(()=>!document.querySelector('.player-review button').disabled);
  check('resource reference storage failure refuses dispatch',await ownershipPage.evaluate(()=>!window.fixture.calls.some(c=>c.method==='runtime.player_edit')));
  await ownership.close();check('no browser runtime errors',errors.length===0);
+ pass=true;
 }finally{
- await writeFile(join(output,'result.json'),JSON.stringify({checks,screenshots,errors,boundary:'Production component, scripted bridge; no game, save, native window or packaged acceptance'},null,2));
+ await writeFile(join(output,'result.json'),JSON.stringify({pass,checks,screenshots,errors,boundary:'Production component, scripted bridge; no game, save, native window or packaged acceptance'},null,2));
  await browser.close();await new Promise(r=>server.close(r));
 }
 console.log(JSON.stringify({checks:checks.length,screenshots,errors}));

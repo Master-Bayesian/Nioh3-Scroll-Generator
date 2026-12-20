@@ -15,6 +15,9 @@ const rust = [
 ];
 
 const browser = [
+  ['beta-startup-notice', 'apps/workshop/verify-beta-startup-notice.mjs', 'beta-startup-notice-receipt.json'],
+  ['pc30001-scroll-filters', 'apps/workshop/verify-pc30001-scroll-filters.mjs', 'pc30001-scroll-filters-receipt.json'],
+  ['prestige', 'apps/workshop/verify-prestige.mjs', 'result.json'],
   ['live-equipment', 'apps/workshop/verify-live-equipment-add.mjs', 'equipment-ui-e2e.json'],
   ['runtime-compatibility', 'apps/workshop/verify-runtime-compatibility.mjs', 'compatibility-ui.json'],
   ['character-draft', 'apps/workshop/verify-character-draft.mjs', 'verify-character-draft-final.json'],
