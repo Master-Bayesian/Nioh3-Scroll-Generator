@@ -196,3 +196,45 @@ fn held_limit_applies_across_versions_and_modes() {
     assert!(require_insertion_room(&container, EquipmentAbi::Pc30001, 0).is_err());
     assert!(require_insertion_room(&container, EquipmentAbi::Pc202, 0).is_err());
 }
+
+#[test]
+fn enhanced_skill_is_plan_bound_and_only_changes_its_two_bytes() {
+    let fixture = Fixture::new();
+    let ops = LiveAddOperations::new(&fixture.root.join("ops")).unwrap();
+    let mut record = [0xAB; 0xF0];
+    record[0x30] = 5;
+    record[0x1A] &= !0x10;
+    let first = with_enhanced_skill(&record, 0x0606).unwrap();
+    assert_eq!(&first[..0x12], &record[..0x12]);
+    assert_eq!(&first[0x12..0x14], &0x0606u16.to_le_bytes());
+    assert_eq!(&first[0x14..], &record[0x14..]);
+    let plan = json!({"kind":"equipment_native_add","operation_id":ID,"enhanced_skill":0x0606});
+    let digest = ops.prepare(ID, &plan).unwrap().plan_digest;
+    assert!(ops.claim(ID, &"0".repeat(64)).is_err());
+    ops.claim(ID, &digest).unwrap();
+    ops.complete_equipment(
+        ID,
+        &json!({
+            "operation_id":ID,"state":"dispatched_unverified","inserted_slot":3,
+            "native_insertion_acknowledged":true,"dispatch_and_cleanup_verified":true,
+            "unverified_reason":"enhanced_skill_write_unconfirmed",
+        }),
+    )
+    .unwrap();
+    let restarted = LiveAddOperations::new(&fixture.root.join("ops")).unwrap();
+    let settled = restarted.snapshot(ID).unwrap();
+    assert!(!settled.can_dispatch);
+    assert_eq!(settled.receipt.unwrap()["inserted_slot"], 3);
+    assert!(restarted.claim(ID, &digest).is_err());
+    record[0x1A] |= 0x10;
+    assert!(with_enhanced_skill(&record, 0x6EB6).is_err());
+    record[0x1A] &= !0x10;
+    record[0x30] = 4;
+    assert!(with_enhanced_skill(&record, 0x6EB6).is_err());
+    assert_eq!(requested_enhanced_skill(&json!({})).unwrap(), None);
+    assert_eq!(
+        requested_enhanced_skill(&json!({"enhanced_skill":0})).unwrap(),
+        Some(0)
+    );
+    assert!(requested_enhanced_skill(&json!({"enhanced_skill":65536})).is_err());
+}

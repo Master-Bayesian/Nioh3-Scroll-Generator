@@ -4,6 +4,7 @@ import {
   canEditEnhancedSkill,
   enhancedBonusHintKey,
   enhancedBonusShortTag,
+  pc3SkillText,
   type EnhancedRulesFields,
   type EnhancedSkillEntry,
   type EnhancedSkillFields,
@@ -437,6 +438,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   const [school, setSchool] = useState("");
   const [selected, setSelected] = useState<number | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
+  const [enhancedClearReason, setEnhancedClearReason] = useState<"hell" | "rarity" | null>(null);
   const [modded, setModded] = useState(false);
   const [ruleState, setRuleState] = useState<DraftRulesState>({ kind: "idle" });
   const [valueState, setValueState] = useState<{ identity: string; entries: (EffectValues | null)[] } | null>(null);
@@ -508,7 +510,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   const skillText = (id: number) => {
     if (!id) return "无";
     const name = installedSkillNames.get(id) ?? HELL_SKILL_NAMES[String(id)];
-    if (!name) return pc30001 ? hex(id) : "其他武技 " + hex(id);
+    if (!name) return pc30001 ? pc3SkillText(id) : "其他武技 " + hex(id);
     return showIds ? name + " " + hex(id) : name;
   };
   const candidateLabel = (candidate: Candidate) => {
@@ -520,6 +522,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
 
   const row = selected === NEW_SLOT ? newItem : character?.equipment.find(entry => entry.slot_index === selected) ?? null;
   const adding = selected === NEW_SLOT;
+  useEffect(() => { setEnhancedClearReason(null); }, [selected, row?.item_id]);
   const addCandidates = useMemo(() => {
     const needle = addQuery.trim().toLowerCase();
     return ADD_CATALOG
@@ -1255,6 +1258,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     if (!draft) return;
     const skills = rules?.hell_skills ?? [];
     const skill = on ? (skills.includes(draft.hell_skill) ? draft.hell_skill : seedMode ? 0 : skills[0] ?? draft.hell_skill) : 0;
+    if (pc30001 && on && draft.enhanced_skill > 0) setEnhancedClearReason("hell");
     setDraft({ ...draft, hell: on, hell_skill: skill, enhanced_skill: on ? 0 : draft.enhanced_skill });
   }
 
@@ -1882,14 +1886,16 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
           plus: favorite.plus,
           rarity: favorite.rarity,
           ...(favorite.hell ? { hell: true, hell_skill: favorite.hell_skill } : {}),
-          ...(!favorite.hell && favorite.rarity >= 5 && (favorite.enhanced_skill ?? 0) > 0 ? { enhanced_skill: favorite.enhanced_skill } : {}),
+          ...(pc30001 && !favorite.hell && favorite.rarity >= 5 && (favorite.enhanced_skill ?? 0) > 0 ? { enhanced_skill: favorite.enhanced_skill } : {}),
           effects: effects.map(effect => ({ index: effect.index, effect_id: effect.effect_id, value: effect.value, ...(effect.star != null ? { star: effect.star } : {}) })),
         };
         return { key: ++queueKey.current, request, modded: true };
       });
       setQueue([...queue, ...entries]);
       setPlan(null);
-      setMessage("已把 " + entries.length + " 件装备加入待添加清单（魔改）。确认无误后点“生成修改计划”。");
+      const omittedSkill = !pc30001 && favorites.some(favorite => (favorite.enhanced_skill ?? 0) > 0);
+      setMessage("已把 " + entries.length + " 件装备加入待添加清单（魔改）。确认无误后点“生成修改计划”。" +
+        (omittedSkill ? " 当前游戏版本不支持强化武技，加入清单时已省略收藏中的强化武技。" : ""));
     } catch (error) {
       setMessage(errorText(error));
     }
@@ -2251,7 +2257,13 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
         {FIELD_LABEL.filter(([key]) => !adding || key === "level" || key === "plus" || key === "rarity").map(([key, label]) => (
           <label key={key}>
             <span>{label}</span>
-            <input inputMode="numeric" value={draft[key as keyof Draft] as string} onChange={event => setDraft({ ...draft, [key]: event.target.value })} />
+            <input inputMode="numeric" value={draft[key as keyof Draft] as string} onChange={event => {
+              const value = event.target.value;
+              const newRarity = key === "rarity" ? parseAmount(value, 255) : null;
+              const clearEnhanced = pc30001 && newRarity !== null && newRarity < 5 && draft.enhanced_skill > 0;
+              if (clearEnhanced) setEnhancedClearReason("rarity");
+              setDraft({ ...draft, [key]: value, ...(clearEnhanced ? { enhanced_skill: 0 } : {}) });
+            }} />
           </label>
         ))}
         {seedMode && seedSearchSupported && generation ? (
@@ -2315,7 +2327,17 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
         const enhancedList: readonly EnhancedSkillEntry[] = (rules as EnhancedRulesFields | null)?.enhanced_skills ?? [];
         const targetRarity = parseAmount(draft.rarity, 255) ?? 0;
         const eligible = canEditEnhancedSkill({ pc3: pc30001, hell: draft.hell, rarity: targetRarity, enhancedSkills: enhancedList });
-        if (!eligible && !(pc30001 && draft.enhanced_skill > 0)) return null;
+        const [major, , subtype] = itemGroups(row.item_id, row.type_class);
+        const melee = major === "武器" && !["弓", "火枪", "大炮", ""].includes(subtype);
+        const transitionNotice = enhancedClearReason === "hell"
+          ? "转换为地狱武器后，强化武技已从草稿中清除。"
+          : enhancedClearReason === "rarity"
+            ? "稀有度降到 5 以下后，强化武技已从草稿中清除。" : "";
+        if (!eligible && !(pc30001 && draft.enhanced_skill > 0)) return <>
+          {transitionNotice && <p className="character-muted" role="status">{transitionNotice}</p>}
+          {pc30001 && melee && !draft.hell && targetRarity === 4 &&
+            <p className="character-muted">普通近战武器达到稀有度 5 后可选择强化武技。</p>}
+        </>;
         const selectedEntry = enhancedList.find(entry => entry.skill === draft.enhanced_skill);
         const unexpected = draft.enhanced_skill > 0 && !selectedEntry;
         return (
@@ -2323,7 +2345,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
             <label className="character-toggle">
               强化武技
               <select value={draft.enhanced_skill} aria-label="强化武技" data-action="select-enhanced-skill"
-                onChange={event => setDraft({ ...draft, enhanced_skill: Number(event.target.value) })}>
+                onChange={event => { setEnhancedClearReason(null); setDraft({ ...draft, enhanced_skill: Number(event.target.value) }); }}>
                 <option value={0}>无</option>
                 {enhancedList.map(entry => (
                   <option key={entry.skill} value={entry.skill}>
@@ -2346,6 +2368,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
                     ? "只有非地狱的稀有度 5 近战武器可携带强化武技。"
                     : ""}
             </span>
+            {seedMode && eligible && <p className="character-muted">种子搜索只筛选词条。所选强化武技会应用到生成的神宝普通近战武器。</p>}
           </div>
         );
       })()}

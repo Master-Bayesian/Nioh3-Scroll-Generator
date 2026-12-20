@@ -62,6 +62,25 @@ fn extend(value: &mut Value) {
         Value::Array(list) => list.iter_mut().for_each(extend),
         Value::Object(map) => {
             map.values_mut().for_each(extend);
+            if map
+                .get("properties")
+                .and_then(|properties| properties.get("method"))
+                .and_then(|method| method.get("const"))
+                .and_then(Value::as_str)
+                == Some("runtime.equipment_add_prepare")
+            {
+                if let Some(params) = map
+                    .get_mut("properties")
+                    .and_then(|properties| properties.get_mut("params"))
+                    .and_then(|params| params.get_mut("properties"))
+                    .and_then(Value::as_object_mut)
+                {
+                    params.insert(
+                        "enhanced_skill".into(),
+                        json!({"type":"integer","minimum":0,"maximum":65535}),
+                    );
+                }
+            }
             if let Some(Value::Object(p)) = map.get_mut("properties") {
                 if let Some(report) = p.get_mut("compatibility") {
                     *report = nioh3_pc30001::compatibility_schema();
@@ -117,6 +136,21 @@ fn extend(value: &mut Value) {
                     if let Some(findings) = p.get("findings").cloned() {
                         p.insert("info".into(), findings);
                     }
+                }
+                if p.contains_key("plan_digest")
+                    && p.contains_key("slot_index")
+                    && p.contains_key("preview")
+                {
+                    p.insert(
+                        "enhanced_skill_unverified".into(),
+                        json!({"type":"boolean"}),
+                    );
+                }
+                if p.contains_key("hell_skill") && p.contains_key("inventory_key") {
+                    p.insert(
+                        "enhanced_skill_bonus_kind".into(),
+                        json!({"enum":["damage_50","secondary_20","hell_override_no_extra"]}),
+                    );
                 }
                 if p.contains_key("hell_skill") {
                     p.insert(
@@ -218,7 +252,7 @@ fn extend_protected(request: &mut Value, response: &mut Value) -> Result<(), Str
 }
 
 #[test]
-fn installed_inventory_snapshot_versions() -> Result<(), String> {
+fn pc3_protected_schemas_preserve_base_digest() -> Result<(), String> {
     let request = include_bytes!("../../../../packages/contracts/protected-request.schema.json");
     let response = include_bytes!("../../../../packages/contracts/protected-response.schema.json");
     let legacy = compile_schemas("runtime", request, response, false)?;
@@ -255,6 +289,45 @@ fn installed_inventory_snapshot_versions() -> Result<(), String> {
         installed.digest,
         "e72032aba64cbeb56f679a3d4d03372965f99c6dda565bc3fae45b5a1dbacef7"
     );
+    let mut equipment_add = json!({
+        "protocol": 1,
+        "id": "enh-add",
+        "method": "runtime.equipment_add_prepare",
+        "params": {
+            "operation_id": "cccccccc-cccc-cccc-cccc-cccccccccccc",
+            "item_id": 1, "rarity": 5, "level": 180, "plus": 0, "seed": 7
+        }
+    });
+    assert!(legacy.request.is_valid(&equipment_add));
+    equipment_add["params"]["enhanced_skill"] = json!(0x0606);
+    assert!(!legacy.request.is_valid(&equipment_add));
+    assert!(installed.request.is_valid(&equipment_add));
+    equipment_add["params"]["enhanced_skill"] = json!(65536);
+    assert!(!installed.request.is_valid(&equipment_add));
+    let mut added = json!({
+        "protocol": 1,
+        "id": "enh-add",
+        "ok": true,
+        "result": {"equipment_add": {
+            "operation_id": "cccccccc-cccc-cccc-cccc-cccccccccccc",
+            "plan_digest": "a".repeat(64), "state": "dispatched_unverified",
+            "process_id": 42, "slot_index": 7, "error": null,
+            "preview": {
+                "slot_index": 7, "item_id": 1, "appearance_id": 1, "quantity": 1,
+                "level": 180, "level_before_forge": 180, "plus": 0,
+                "familiarity": 0, "inventory_key": 0, "seed": 7, "rarity": 5,
+                "effects": [], "audit": {"natural": true, "verdict": "natural", "findings": []}
+            }
+        }}
+    });
+    assert!(legacy.response.is_valid(&added));
+    let addition = &mut added["result"]["equipment_add"];
+    addition["enhanced_skill_unverified"] = json!(true);
+    addition["preview"]["enhanced_skill"] = json!(0x0606);
+    addition["preview"]["enhanced_skill_bonus_kind"] = json!("hell_override_no_extra");
+    addition["preview"]["audit"]["info"] = json!([{"code":"enhanced_skill_dead_roll"}]);
+    assert!(!legacy.response.is_valid(&added));
+    assert!(installed.response.is_valid(&added));
     let save_edit = json!({
         "protocol": 1,
         "id": "enh",

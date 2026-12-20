@@ -682,6 +682,9 @@ pub(crate) fn generated_record_with_skills_for(
                 .ok_or_else(HostError::invalid_request)
         })
         .transpose()?;
+    if pc.is_some() {
+        record[0x12..0x14].fill(0);
+    }
     if !hell {
         if let Some(skill) = enhanced_skill {
             if let Some(e) = pc {

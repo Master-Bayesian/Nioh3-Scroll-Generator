@@ -2166,12 +2166,24 @@ mod imp {
                 // The builder output has no equipment-set membership. Only
                 // the committed slot's tail is an owned-record worn marker.
                 fields.worn = false;
-                crate::save_app::equipment_json_for(
+                let mut preview = crate::save_app::equipment_json_for(
                     state["slot_index"].as_u64().unwrap_or(0) as usize,
                     &fields,
                     None,
                     include_enhanced_skill,
-                )
+                );
+                if include_enhanced_skill && fields.enhanced_skill != 0 {
+                    if let Ok(equipment) = crate::pc30001::installed() {
+                        if let Some(skill) = equipment
+                            .enhanced_skills(fields.item_id)
+                            .into_iter()
+                            .find(|entry| entry.skill == fields.enhanced_skill)
+                        {
+                            preview["enhanced_skill_bonus_kind"] = json!(skill.bonus_kind);
+                        }
+                    }
+                }
+                preview
             } else {
                 Value::Null
             };
@@ -2181,18 +2193,6 @@ mod imp {
             Ok(json!({"equipment_add":state}))
         }
 
-        /// `{'live_add': snapshot}`.
-        fn live_add_result(result: Value) -> Value {
-            json!({"live_add": result})
-        }
-
-        fn live_add_snapshot(
-            &mut self,
-            operation: &str,
-            params: &Value,
-        ) -> Result<Value, HostError> {
-            let operation_id = param_str(params, "operation_id")?;
-            let snapshot = if operation == "live_add_recover" {
         pub(super) fn equipment_edit_review(
             data_root: &std::path::Path,
             slot: usize,
@@ -2212,6 +2212,18 @@ mod imp {
             Ok(reviewed)
         }
 
+        /// `{'live_add': snapshot}`.
+        fn live_add_result(result: Value) -> Value {
+            json!({"live_add": result})
+        }
+
+        fn live_add_snapshot(
+            &mut self,
+            operation: &str,
+            params: &Value,
+        ) -> Result<Value, HostError> {
+            let operation_id = param_str(params, "operation_id")?;
+            let snapshot = if operation == "live_add_recover" {
                 self.live_add_application()?.recover(&operation_id)
             } else {
                 // These application methods only read or claim the durable journal.
@@ -2882,12 +2894,28 @@ mod imp {
                         .and_then(Value::as_u64)
                         .ok_or_else(HostError::invalid_request)?
                         as u16;
+                    let enhanced_skill = params.get("enhanced_skill").map(|value| {
+                        value.as_u64().and_then(|n| u16::try_from(n).ok())
+                            .ok_or_else(HostError::invalid_request)
+                    }).transpose()?;
                     let rules = if nioh3_runtime::pc30001::is_pc3_version(&approved.version) {
                         crate::pc30001::validate(&params)?;
                         let e = crate::pc30001::installed()?;
                         e.check_hell(item_id, 0, false, 0, 0)?;
+                        if let Some(skill) = enhanced_skill {
+                            e.check_enhanced_skill(
+                                item_id,
+                                params["rarity"].as_u64().unwrap_or_default() as u8,
+                                false,
+                                skill,
+                                0,
+                            )?;
+                        }
                         e.rules()
                     } else {
+                        if enhanced_skill.is_some() {
+                            return Err(HostError::coded("INVALID_ENHANCED_SKILL", "Enhanced martial arts require PC 3.x"));
+                        }
                         crate::equipment_rules::rules(&self.data_root)
                             .ok_or_else(|| HostError::rejected("Equipment tables unavailable"))?
                     };
@@ -3329,6 +3357,24 @@ mod live_add_selection_tests {
     }
 
     #[test]
+    fn legacy_live_edit_preview_attaches_the_inventory_audit() {
+        use nioh3_save::character::{equipment_fields, EQUIPMENT_RECORD_BYTES};
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let mut record = [0; EQUIPMENT_RECORD_BYTES];
+        record[..2].copy_from_slice(&37792u16.to_le_bytes());
+        for slot in record[0x34..0xDC].as_chunks_mut::<24>().0 {
+            slot[4..8].fill(0xff);
+        }
+        let fields = equipment_fields(&record).unwrap();
+        let expected = crate::equipment_rules::audit_json(&root, &record);
+        assert!(!expected.is_null());
+        let preview =
+            RuntimeApplication::equipment_edit_review(&root, 4, &fields, &record, false).unwrap();
+        assert_eq!(preview["slot_index"], 4);
+        assert_eq!(preview["audit"], expected);
+    }
+
+    #[test]
     fn equipment_add_preview_and_committed_slot_are_unworn() {
         use nioh3_save::character::{
             equipment_fields, EQUIPMENT_NOT_WORN, EQUIPMENT_RECORD_BYTES, EQUIPMENT_SET_OFFSETS,
@@ -3356,24 +3402,6 @@ mod live_add_selection_tests {
             committed_slot[offset..offset + 4].copy_from_slice(&EQUIPMENT_NOT_WORN.to_le_bytes());
         }
         let fields = equipment_fields(&committed_slot).unwrap();
-    #[test]
-    fn legacy_live_edit_preview_attaches_the_inventory_audit() {
-        use nioh3_save::character::{equipment_fields, EQUIPMENT_RECORD_BYTES};
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
-        let mut record = [0; EQUIPMENT_RECORD_BYTES];
-        record[..2].copy_from_slice(&37792u16.to_le_bytes());
-        for slot in record[0x34..0xDC].as_chunks_mut::<24>().0 {
-            slot[4..8].fill(0xff);
-        }
-        let fields = equipment_fields(&record).unwrap();
-        let expected = crate::equipment_rules::audit_json(&root, &record);
-        assert!(!expected.is_null());
-        let preview =
-            RuntimeApplication::equipment_edit_review(&root, 4, &fields, &record, false).unwrap();
-        assert_eq!(preview["slot_index"], 4);
-        assert_eq!(preview["audit"], expected);
-    }
-
         assert_eq!(
             crate::save_app::equipment_json_for(452, &fields, None, false)["worn"],
             false

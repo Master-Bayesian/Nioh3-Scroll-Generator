@@ -120,6 +120,64 @@ fn verify_equipment_checkpoint(id: &str, checkpoint: &Value) -> Result<(), Runti
     Ok(())
 }
 
+const ENHANCED_SKILL_OFFSET: usize = 0x12;
+const ENHANCED_SKILL_END: usize = ENHANCED_SKILL_OFFSET + 2;
+
+fn requested_enhanced_skill(plan: &Value) -> Result<Option<u16>, RuntimeError> {
+    plan.get("enhanced_skill")
+        .map(|value| {
+            value
+                .as_u64()
+                .and_then(|raw| u16::try_from(raw).ok())
+                .ok_or_else(|| rejected("Invalid Enhanced Martial Art"))
+        })
+        .transpose()
+}
+
+fn with_enhanced_skill(record: &[u8], skill: u16) -> Result<Vec<u8>, RuntimeError> {
+    if record.len() != 0xF0 {
+        return Err(rejected("Invalid equipment record"));
+    }
+    if skill != 0 && (record[0x30] != 5 || record[0x1A] & 0x10 != 0) {
+        return Err(rejected(
+            "An Enhanced Martial Art requires an ordinary rarity 5 weapon",
+        ));
+    }
+    let mut replacement = record.to_vec();
+    replacement[ENHANCED_SKILL_OFFSET..ENHANCED_SKILL_END].copy_from_slice(&skill.to_le_bytes());
+    Ok(replacement)
+}
+
+fn write_inserted_skill(
+    pid: u32,
+    creation: u64,
+    build: crate::pc30001::Pc3Build,
+    slot_index: usize,
+    expected: &[u8],
+    replacement: Vec<u8>,
+) -> Result<bool, RuntimeError> {
+    use crate::{
+        character::{apply_live_edits_with_layout, character_layout, LiveEdit, LiveEditOutcome},
+        mutation::memory::WindowsProcess,
+        ProcessInventoryMemory, ReadOnlyProcess, GAME_MODULE_NAME,
+    };
+
+    let version =
+        character_layout(build.version()).ok_or_else(|| rejected("Invalid character layout"))?;
+    let process = ReadOnlyProcess::open(pid, GAME_MODULE_NAME, Some(creation))?;
+    let memory = ProcessInventoryMemory::new(&process);
+    let mut writer = WindowsProcess::open_field_write(pid)?;
+    let edit = LiveEdit::Equipment {
+        slot_index,
+        expected: expected.to_vec(),
+        replacement,
+    };
+    Ok(
+        apply_live_edits_with_layout(&memory, &mut writer, pid, &[edit], version)
+            == LiveEditOutcome::Verified,
+    )
+}
+
 pub struct EquipmentAddition {
     abi: EquipmentAbi,
     compatible_executable: bool,
@@ -212,6 +270,13 @@ impl EquipmentAddition {
         }
         Ok(self.requests.join(format!("{id}.dispatch.json")))
     }
+    fn enhanced_write_claim(&self, id: &str) -> Result<PathBuf, RuntimeError> {
+        if !is_canonical_uuid(id) {
+            return Err(rejected("Use a canonical operation UUID"));
+        }
+        Ok(self.requests.join(format!("{id}.enhanced-write.json")))
+    }
+
     /// The reviewed plan with the counters, snapshot and slot it was
     /// dispatched with (equal to the plan for one dispatched before refresh).
     fn dispatched_plan(&self, id: &str) -> Result<Value, RuntimeError> {
@@ -454,10 +519,24 @@ impl EquipmentAddition {
     fn public(&self, id: &str) -> Result<Value, RuntimeError> {
         let (digest, plan) = self.operations.plan(id)?;
         let snapshot = self.operations.snapshot(id)?;
-        Ok(
-            json!({"operation_id":id,"plan_digest":digest,"state":snapshot.state.as_str(),"process_id":plan["pid"],
-            "preview_record_hex":plan["preview_record_hex"],"slot_index":plan["slot"],"error":Value::Null}),
-        )
+        let receipt = snapshot.receipt.as_ref();
+        let slot = receipt
+            .and_then(|r| r.get("inserted_slot"))
+            .unwrap_or(&plan["slot"]);
+        let preview = match requested_enhanced_skill(&plan)? {
+            Some(skill) => {
+                let raw = hex_decode(text(&plan, "preview_record_hex")?)?;
+                json!(hex(&with_enhanced_skill(&raw, skill)?))
+            }
+            None => plan["preview_record_hex"].clone(),
+        };
+        let mut public = json!({"operation_id":id,"plan_digest":digest,"state":snapshot.state.as_str(),
+            "process_id":plan["pid"],"preview_record_hex":preview,"slot_index":slot,"error":Value::Null});
+        if receipt.is_some_and(|r| r["unverified_reason"] == "enhanced_skill_write_unconfirmed") {
+            public["enhanced_skill_unverified"] = json!(true);
+            public["error"] = json!(format!("Equipment was inserted at slot {slot}, but the Enhanced Martial Art was not confirmed."));
+        }
+        Ok(public)
     }
     pub fn prepare(&mut self, id: &str, input: &Value) -> Result<Value, RuntimeError> {
         let request_path = self.request_path(id)?;
@@ -480,6 +559,10 @@ impl EquipmentAddition {
         }
         if level == 0 || level > 65535 || plus > 65535 || rarity > 5 {
             return Err(rejected("Invalid equipment generation inputs"));
+        }
+        let enhanced_skill = requested_enhanced_skill(input)?;
+        if enhanced_skill.is_some() && self.abi.pc3_build().is_none() {
+            return Err(rejected("Enhanced Martial Arts require PC 3.x"));
         }
         let checkpoint = self.require_checkpoint(id, input.get("save_checkpoint"))?;
         let mut capture = self.capture()?;
@@ -575,6 +658,10 @@ impl EquipmentAddition {
         capture["descriptor_hex"] = receipt["descriptor_hex"].clone();
         capture["slot"] = json!(slot);
         capture["save_checkpoint"] = checkpoint;
+        if let Some(skill) = enhanced_skill {
+            with_enhanced_skill(&raw, skill)?;
+            capture["enhanced_skill"] = json!(skill);
+        }
         self.operations.prepare(id, &capture)?;
         self.public(id)
     }
@@ -651,7 +738,9 @@ impl EquipmentAddition {
             Ok(_) => self.recover(id),
             Err(error) => {
                 let mut state = self.recover(id)?;
-                state["error"] = json!(error.message());
+                if state["enhanced_skill_unverified"] != true {
+                    state["error"] = json!(error.message());
+                }
                 Ok(state)
             }
         }
@@ -692,6 +781,24 @@ impl EquipmentAddition {
                 self.pending_preview = None;
             }
             return self.status(id);
+        };
+        // Serialize recovery across hosts so a second observer cannot settle
+        // the receipt while the first is between the field write and readback.
+        let _recovery_guard = if requested_enhanced_skill(&plan)?.is_some() {
+            let path = self.enhanced_write_claim(id)?.with_extension("lock");
+            let guard = std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .open(path)
+                .map_err(|error| rejected(error.to_string()))?;
+            if guard.try_lock().is_err() {
+                return self.public(id);
+            }
+            Some(guard)
+        } else {
+            None
         };
         if self.operations.snapshot(id)?.can_dispatch {
             return self.public(id);
@@ -772,7 +879,16 @@ impl EquipmentAddition {
         let free = &expected[slot * 0xF0..(slot + 1) * 0xF0];
         // Exact copy 0x552DD0 plus acquisition setter 0x54C380. Opaque ranges
         // stay byte-equal to the free slot; they are not ignored or guessed.
-        let fields_match = destination[..0x18] == source[..0x18]
+        let request = requested_enhanced_skill(&plan)?;
+        let claim = self.enhanced_write_claim(id)?;
+        // A previous attempt can change only this field. The rest of the native
+        // record, including serial and acquisition key, must still match.
+        let skill_matches = destination[ENHANCED_SKILL_OFFSET..ENHANCED_SKILL_END]
+            == source[ENHANCED_SKILL_OFFSET..ENHANCED_SKILL_END]
+            || request.is_some() && claim.is_file();
+        let fields_match = skill_matches
+            && destination[..ENHANCED_SKILL_OFFSET] == source[..ENHANCED_SKILL_OFFSET]
+            && destination[ENHANCED_SKILL_END..0x18] == source[ENHANCED_SKILL_END..0x18]
             && destination[0x20..0x24] == source[0x20..0x24]
             && destination[0x28..0xE4] == source[0x28..0xE4]
             && destination[0x24..0x28] == free[0x24..0x28]
@@ -797,9 +913,39 @@ impl EquipmentAddition {
             unverified(&self.operations, "inventory_changed")?;
             return self.public(id);
         }
+        if let Some(skill) = request {
+            if destination[ENHANCED_SKILL_OFFSET..ENHANCED_SKILL_END] != skill.to_le_bytes() {
+                // A crash after this durable claim may leave either value in the
+                // slot. Recovery can verify the new value, but never writes twice.
+                let outcome: Result<bool, RuntimeError> = (|| {
+                    let build = self
+                        .abi
+                        .pc3_build()
+                        .ok_or_else(|| rejected("Invalid enhanced skill layout"))?;
+                    let replacement = with_enhanced_skill(destination, skill)?;
+                    exclusive_json(&claim, &json!({"operation_id":id,"slot_index":slot}))?;
+                    write_inserted_skill(
+                        self.pid(),
+                        number(&plan, "process_creation_time")?,
+                        build,
+                        slot,
+                        destination,
+                        replacement,
+                    )
+                })();
+                if !matches!(outcome, Ok(true)) {
+                    self.operations.complete_equipment(id, &json!({
+                        "operation_id":id,"state":"dispatched_unverified","inserted_slot":slot,
+                        "native_insertion_acknowledged":true,"dispatch_and_cleanup_verified":true,
+                        "unverified_reason":"enhanced_skill_write_unconfirmed","native_receipt":receipt,
+                    }))?;
+                    return self.public(id);
+                }
+            }
+        }
         self.operations.complete_equipment(
             id,
-            &json!({"operation_id":id,"state":"verified",
+            &json!({"operation_id":id,"state":"verified","inserted_slot":slot,
             "equipment_container_and_counters_verified":true,"verified_scope":"inserted_slot","dispatch_and_cleanup_verified":true,
             "native_receipt":receipt,"container_sha256":sha256_hex(&observed_bytes)}),
         )?;

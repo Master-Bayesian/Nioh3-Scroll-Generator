@@ -13,6 +13,8 @@ const profile=await mkdtemp(join(evidence,'tmp','equipment-ui-'));
 const built=await build({stdin:{contents:`
 import React,{useState} from 'react';import {createRoot} from 'react-dom/client';
 import {LiveEquipmentAdd} from './LiveEquipmentAdd';import {saveSession} from './save-workspace';import './style.css';
+import {markUnavailable} from '../tauri/pc30001-data';
+if(new URLSearchParams(location.search).has('pc3'))markUnavailable('');
 const reference=id=>({save_id:id,account_id:'123',save_slot:0,path:'D:/fixture/'+id+'/SAVEDATA.BIN'});
 saveSession.subscribe(()=>{
  const save=saveSession.getSnapshot();
@@ -42,6 +44,11 @@ const fixture=()=>{
    const admitted_skills=window.__admittedSkills;
    return{save_id:p.save_id,source_sha256:source,currencies:{},equipment_slots:2500,equipment:[],generation:{difficulty,difficulties:[{difficulty,progress}],...(admitted_skills?{admitted_skills}:{})}};
   }
+  if(command.method==='save.equipment_rules')return{item_id:p.item_id,known:true,enhanced_skills:[
+   {skill:0x0606,bonus_kind:'hell_override_no_extra'},
+   {skill:0x91b3,bonus_kind:'damage_50'},
+   {skill:0xb953,bonus_kind:'secondary_20'},
+  ]};
   if(command.method==='runtime.equipment_rules')return{item_id:p.item_id,known:true,rarity:p.rarity,level:p.level,graces:p.item_id===0xa05e?[47805]:[],affix_context:{skill_state_required:p.item_id===0xa05e,environment_by_effect:{}},random_pool:[{effect_id:44634,star:false,min:10,max:20,group:1,masks:[0,0]},{effect_id:44635,star:true,min:20,max:30,group:2,masks:[0,0]}],skill_pool:p.item_id===0xa05e?[{effect_id:0x3da6,star:false,min:1,max:1,group:0x7490,masks:[0,0]}]:[]};
   if(command.method==='runtime.equipment_grace_seeds'){
    return{kind:'live_grace_seeds',grace_id:p.grace_id,difficulty:p.difficulty,seeds:65536,matches:3120,candidate_seeds:[2,21]};
@@ -56,10 +63,16 @@ const fixture=()=>{
    if(!localStorage.getItem('nioh3-live-equipment-add'))throw Error('UUID_NOT_PERSISTED');
    if(window.__fault){const unknown=window.__fault==='unknown';window.__states[id]=empty(id,unknown?'uncertain':'rejected_before_dispatch');window.__fault=null;throw Error(unknown?'RESPONSE_LOST: fixture status unresolved':"EQUIPMENT_BACKUP_SOURCE_REQUIRED: More than one save was found. Select the current character's SAVEDATA.BIN backup path, then prepare again; no native preview has run.");}
    window.__states[id]={operation_id:id,plan_digest:'a'.repeat(64),state:'prepared',process_id:42,slot_index:3,error:null,
-   preview:{slot_index:3,item_id:p.item_id,appearance_id:p.item_id,quantity:1,level:p.level,level_before_forge:p.level,plus:p.plus,familiarity:0,inventory_key:0,seed:p.seed,rarity:p.rarity,effects:(window.__previewEffects??[44634,44635]).map(effect_id=>({effect_id,value:150,star:false}))}};
+   preview:{slot_index:3,item_id:p.item_id,appearance_id:p.item_id,quantity:1,level:p.level,level_before_forge:p.level,plus:p.plus,familiarity:0,inventory_key:0,seed:p.seed,rarity:p.rarity,effects:(window.__previewEffects??[44634,44635]).map(effect_id=>({effect_id,value:150,star:false})),
+    ...(p.enhanced_skill===undefined?{}:{enhanced_skill:p.enhanced_skill,enhanced_skill_bonus_kind:'hell_override_no_extra'})}};
   }else if(command.method==='runtime.equipment_add_execute'){
    if(p.confirmed!==true||p.plan_digest!=='a'.repeat(64))throw Error('NOT_CONFIRMED');
-   window.__states[id].state='verified';if(window.__lost){window.__lost=false;throw Error('RESPONSE_LOST');}
+   if(window.__unverifiedSkill){
+    window.__states[id].state='dispatched_unverified';
+    window.__states[id].slot_index=7;
+    window.__states[id].enhanced_skill_unverified=true;
+   }else window.__states[id].state='verified';
+   if(window.__lost){window.__lost=false;throw Error('RESPONSE_LOST');}
   }else if(command.method==='runtime.equipment_add_cancel')window.__states[id].state='cancelled';
   else if(command.method==='runtime.equipment_add_status'){
    if(window.__statusError)throw Error(window.__statusError);
@@ -285,7 +298,47 @@ try{
   await cancel.click();await settled('cancelled');
   const geometry=await page.locator('.live-equipment-add').evaluate(el=>({scroll:el.scrollWidth,width:el.clientWidth,dpr:devicePixelRatio}));
   check(locale+' no horizontal overflow',geometry.scroll<=geometry.width+2);
-  report.locales.push({locale,geometry,rejected,lost,unknown,failedStatus,shrineTrace,graceTrace});await page.close();
+  report.locales.push({locale,geometry,rejected,lost,unknown,failedStatus,shrineTrace,graceTrace});
+  await page.close();
+  const enhanced = await browser.newPage();
+  await enhanced.addInitScript(locale=>{localStorage.clear();localStorage.setItem('nioh3-ui-locale',locale);}, locale);
+  await enhanced.goto('http://127.0.0.1:'+server.address().port+'/?pc3');
+  await enhanced.locator('[data-action=pick-equipment]').first().click();
+  const rarity=enhanced.locator('[data-field=rarity]');
+  const arts=enhanced.locator('[data-action=select-live-add-enhanced-skill]');
+  check(locale+' PC3 R4 has no Enhanced Martial Art selector',await arts.count()===0);
+  await rarity.fill('5');
+  await arts.waitFor();
+  const labels=await arts.locator('option').allTextContents();
+  check(locale+' PC3 selector displays all supported combat bonus tags',
+    ['+0%','+50%','+20%'].every(tag=>labels.some(label=>label.includes(tag))));
+  await arts.selectOption(String(0x0606));
+  check(locale+' +0% warning is visible',(await enhanced.locator('.live-equipment-fields .equipment-notes').innerText()).includes('+0%'));
+  await rarity.fill('4');
+  check(locale+' downgrade removes the selector',await arts.count()===0);
+  await rarity.fill('5');
+  await arts.waitFor();
+  check(locale+' selection is cleared on downgrade',await arts.inputValue()==='');
+  await arts.selectOption(String(0x0606));
+  await enhanced.locator('[data-action=prepare-equipment]').click();
+  await enhanced.locator('[data-state=prepared]').waitFor();
+  check(locale+' exact skill reaches the reviewed preview',
+   await enhanced.evaluate(()=>window.__calls.find(call=>call.method==='runtime.equipment_add_prepare').params.enhanced_skill===0x0606)
+   && (await enhanced.locator('.live-equipment-preview').innerText()).includes('+0%'));
+  await enhanced.locator('[data-action=confirm-equipment]').check();
+  await enhanced.evaluate(()=>{window.__unverifiedSkill=true;});
+  await enhanced.locator('[data-action=execute-equipment]').click();
+  const partial=enhanced.locator('[data-state=dispatched_unverified]');
+  await partial.waitFor();
+  const partialText=await partial.innerText();
+  check(locale+' unverified field identifies the inserted slot with dedicated copy',
+    partialText.includes(({'zh-CN':'强化武技未能回读确认','en-US':'Enhanced Martial Art could not be verified','ja-JP':'強化武技は確認できませんでした'})[locale])
+    && partialText.includes('8'));
+  await enhanced.locator('[data-action=status-equipment]').click();
+  await enhanced.waitForFunction(()=>!document.querySelector('[data-action=status-equipment]').disabled);
+  check(locale+' status does not reinsert after the field failure',
+    await enhanced.evaluate(()=>window.__calls.filter(call=>call.method==='runtime.equipment_add_execute').length===1));
+  await enhanced.close();
  }
  report.pass=true;
 }catch(error){report.error=error.stack||String(error);}

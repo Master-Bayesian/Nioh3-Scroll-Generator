@@ -1,0 +1,4 @@
+[
+  {"name":"reuse-field-claim","overrides":{"ReuseFieldClaim":true},"expected":"Invariant AtMostOneFieldWrite is violated"},
+  {"name":"success-without-field-readback","overrides":{"IgnoreReadback":true},"expected":"Invariant VerifiedReadback is violated"}
+]

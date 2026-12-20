@@ -1,3 +1,11 @@
+import {installedSkillNames} from "../tauri/pc30001-data";
+import {localize} from "./presentation";
+
+export function pc3SkillText(id: number): string {
+  return installedSkillNames.get(id) || localize("未命名武技") + " 0x" +
+    id.toString(16).toUpperCase().padStart(4, "0");
+}
+
 export type EnhancedSkillBonusKind =
   | "damage_50"
   | "secondary_20"

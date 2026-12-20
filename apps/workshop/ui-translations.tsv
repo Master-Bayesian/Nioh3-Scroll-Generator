@@ -1766,3 +1766,11 @@ PC 3.00.02 尚未完成实机写入验收	Live writes have yet to be verified in
 装备的污染状态待核实。	The item's defilement state needs verification.	装備の穢れ状態は確認待ちです。
 这项强化武技为地狱武技，额外伤害加成为 +0%。	This Enhanced Martial Art is a Hell Art and adds +0% extra damage.	この強化武技は地獄武技のため、追加ダメージは+0%です。
 需要更多规则或取得历史证据才能确认。	More evidence about the rules or the item's history is needed.	ルールや入手経路の追加確認が必要です。
+由种子决定	Use seed-generated art	シード生成に従う
+装备已加入背包，但强化武技未能回读确认。请在游戏中核对栏位	The equipment was added. The Enhanced Martial Art could not be verified. Check this inventory slot in the game	装備は所持品に追加されました。強化武技は確認できませんでした。ゲーム内で次の枠を確認してください
+未命名武技	Unnamed Skill	名称未設定武技
+转换为地狱武器后，强化武技已从草稿中清除。	Switching to a Hell weapon cleared the Enhanced Martial Art from the draft.	地獄武器に切り替えたため、下書きから強化武技を解除しました。
+稀有度降到 5 以下后，强化武技已从草稿中清除。	Lowering the rarity below 5 cleared the Enhanced Martial Art from the draft.	レア度を5未満に下げたため、下書きから強化武技を解除しました。
+普通近战武器达到稀有度 5 后可选择强化武技。	Ordinary melee weapons unlock Enhanced Martial Arts at rarity 5.	通常の近接武器はレア度5で強化武技を選択できます。
+种子搜索只筛选词条。所选强化武技会应用到生成的神宝普通近战武器。	Seed search filters affixes. The selected Enhanced Martial Art is applied to the generated rarity 5 ordinary melee weapon.	シード検索では特殊効果を絞り込みます。選択した強化武技は生成した神宝の通常近接武器に適用されます。
+当前游戏版本不支持强化武技，加入清单时已省略收藏中的强化武技。	This game version does not support Enhanced Martial Arts. The queued copies omit them.	現在のゲームバージョンは強化武技に対応していないため、追加リストに入れたコピーでは省略しました。
