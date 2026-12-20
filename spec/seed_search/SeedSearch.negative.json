@@ -19,5 +19,12 @@
       "OverflowCommitFault": true
     },
     "expected": "Invariant CursorIsCommitted is violated"
+  },
+  {
+    "name": "recovery-before-commit",
+    "overrides": {
+      "RecoveryCommitFault": true
+    },
+    "expected": "Invariant CursorIsCommitted is violated"
   }
 ]

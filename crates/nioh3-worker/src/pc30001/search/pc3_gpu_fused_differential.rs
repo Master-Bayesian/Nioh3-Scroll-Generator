@@ -421,9 +421,9 @@ fn public_collector_overflow_cancel_resume() {
         preference: SeedBackendPreference::from_environment().unwrap(),
         backend: None,
         continuation: Some(plan.identity()),
-        fused: Some((Arc::new(device), plan)),
+        fused: Some(window::Fused::new(Arc::new(device), plan, root.clone())),
         pivot,
-        source,
+        source: source.clone(),
     };
     let mut request = BatchRequest {
         query: &q,
@@ -473,14 +473,14 @@ fn public_collector_overflow_cancel_resume() {
     assert_eq!(expected, actual);
     request.start_after_trial = 0;
     request.max_trials_per_batch = 512;
-    let pinned = Factory::new(&root, None, scan.source.clone());
+    let pinned = Factory::new(&root, None, source.clone());
     let pinned = pinned.collector(&q).unwrap();
     assert_eq!(pinned.continuation_identity(), scan.continuation_identity());
 
     if scan.preference == SeedBackendPreference::DirectCompute {
         let missing = root.join("bin/missing-test-cuda.dll");
         assert!(!missing.exists());
-        let mut factory = Factory::new(&root, Some(&missing), scan.source.clone());
+        let mut factory = Factory::new(&root, Some(&missing), source.clone());
         assert!(factory.legacy.is_none());
         let forced = factory.collector(&q).unwrap();
         factory.preference = Some(SeedBackendPreference::Auto);
@@ -502,7 +502,7 @@ fn public_collector_overflow_cancel_resume() {
 
     let missing_root = root.join("bin/missing-test-pc3-root");
     assert!(!missing_root.exists());
-    let mut factory = Factory::new(&missing_root, None, scan.source.clone());
+    let mut factory = Factory::new(&missing_root, None, source.clone());
     request.allow_cpu_fallback = true;
     factory.preference = Some(SeedBackendPreference::DirectCompute);
     let forced = factory.collector(&q).unwrap();

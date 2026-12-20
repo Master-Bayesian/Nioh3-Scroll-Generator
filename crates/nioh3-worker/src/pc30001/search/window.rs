@@ -1,8 +1,35 @@
 //! Only decided window prefixes can update the public job cursor.
 use super::*;
+use crate::direct_seed::DirectSeed;
+use std::sync::Mutex;
 
 const MAX_HITS_PER_WINDOW: u32 = 4096;
 
+pub(super) struct Fused {
+    device: Arc<pc3::Device>,
+    plan: plan::Plan,
+    root: PathBuf,
+    route: Mutex<Route>,
+}
+
+/// Owned by one compiled job. A failed or cancelled retry cannot switch the route.
+enum Route {
+    Fused,
+    DirectComputeR4Fallback(DirectSeed),
+}
+
+impl Fused {
+    pub(super) fn new(device: Arc<pc3::Device>, plan: plan::Plan, root: PathBuf) -> Self {
+        Self {
+            device,
+            plan,
+            root,
+            route: Mutex::new(Route::Fused),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
 struct Selected {
     start: u64,
     end: u64,
@@ -94,10 +121,9 @@ impl Selected {
         cancelled: &dyn Fn() -> bool,
     ) -> Dispatched {
         let page = device.collect(plan.words(), self.start, self.end, capacity);
-        if cancelled() {
-            return Dispatched::Cancelled;
-        }
         match page {
+            Err(error) if error.evaluation_fault.is_some() => Dispatched::Failed(error),
+            _ if cancelled() => Dispatched::Cancelled,
             Ok(pc3::Page::Complete(hits, info)) => Dispatched::Complete(self, hits, info),
             Ok(pc3::Page::Overflow(info)) => Dispatched::Overflow(self, info),
             Err(error) => Dispatched::Failed(error),
@@ -124,8 +150,7 @@ impl Decided {
 impl Scan {
     pub(super) fn collect_fused(
         &self,
-        device: &pc3::Device,
-        plan: &plan::Plan,
+        fused: &Fused,
         b: &BatchRequest<'_>,
         progress: &mut dyn FnMut(&IntersectionReport),
         cancelled: &dyn Fn() -> bool,
@@ -145,14 +170,26 @@ impl Scan {
             complete_match_count: 0,
             exhausted_family: start == size,
         };
+        let mut route = fused.route.lock().map_err(failed)?;
         'collect: while cursor < end && matches.len() < b.result_count && !cancelled() {
             let mut selected = Selected {
                 start: cursor,
                 end: (cursor + pc3::WINDOW_TRIALS).min(end),
             };
+            let pending = b.result_count - matches.len();
+            if let Route::DirectComputeR4Fallback(legacy) = &*route {
+                let Some((decided, _)) =
+                    self.collect_legacy_r4(legacy, selected, b.query, pending, cancelled)?
+                else {
+                    break;
+                };
+                decided.publish(&mut cursor, &mut matches, &mut report);
+                progress(&report);
+                continue;
+            }
             let mut capacity = Capacity::Initial(initial_capacity);
             let (window, raw, info) = loop {
-                match selected.dispatch(device, plan, capacity.limit(), cancelled) {
+                match selected.dispatch(&fused.device, &fused.plan, capacity.limit(), cancelled) {
                     Dispatched::Complete(window, hits, info) => {
                         capacity.validate_completion(&hits, &info)?;
                         break (window, hits, info);
@@ -162,23 +199,19 @@ impl Scan {
                     }
                     Dispatched::Cancelled => break 'collect,
                     Dispatched::Failed(error) => {
-                        if let Some(trial) = error.fault_trial {
-                            if let Some(seed) = pivot_seed(&self.pivot, trial)? {
-                                if let Err(cpu_error) =
-                                    self.source.materialize(b.query, seed, trial, None)
-                                {
-                                    return Err(failed(format!(
-                                        "{}; CPU replay at trial {trial}, seed {seed:#x}: {}",
-                                        error.message, cpu_error.message
-                                    )));
-                                }
-                            }
-                        }
-                        return Err(failed(error.message));
+                        let Some((legacy, decided)) = self.recover_evaluation_fault(
+                            fused, selected, b.query, pending, error, cancelled,
+                        )?
+                        else {
+                            break 'collect;
+                        };
+                        *route = Route::DirectComputeR4Fallback(legacy);
+                        decided.publish(&mut cursor, &mut matches, &mut report);
+                        progress(&report);
+                        continue 'collect;
                     }
                 }
             };
-            let pending = b.result_count - matches.len();
             let mut decided = Decided {
                 cursor: window.end,
                 fixed_seeds: 0,
@@ -229,12 +262,169 @@ impl Scan {
             streamed: false,
         })
     }
+
+    fn recover_evaluation_fault(
+        &self,
+        fused: &Fused,
+        window: Selected,
+        query: &SearchQuery,
+        pending: usize,
+        error: pc3::DispatchError,
+        cancelled: &dyn Fn() -> bool,
+    ) -> std::result::Result<Option<(DirectSeed, Decided)>, CollectorError> {
+        let Some(fault) = error.evaluation_fault else {
+            return Err(failed(error.message));
+        };
+        let mut receipt = json!({
+            "event": "pc3_evaluation_fault",
+            "backend": format!("{:?}", fused.device.backend()),
+            "requested_vendor_id": fused.device.requested_vendor(),
+            "plan_digest": self.continuation,
+            "window_start": window.start,
+            "window_stop": window.end,
+            "fault_trial": fault.trial,
+            "fault_seed": null,
+            "cpu_replay": "not_attempted",
+            "recovery": "not_attempted",
+            "native": fault.native_receipt(),
+        });
+        let attempt = (|| {
+            if cancelled() {
+                receipt["recovery"] = json!("cancelled");
+                return Ok(None);
+            }
+            let Some(trial) = fault.trial else {
+                return Err("invalid fault trial".to_owned());
+            };
+            receipt["cpu_replay"] = json!("failed");
+            let (seed, pivot_matches) =
+                replay_pivot_trial(&self.pivot, trial).map_err(|e| e.message)?;
+            receipt["fault_seed"] = json!(seed);
+            if !pivot_matches {
+                return Err("fault trial is not a CPU pivot match".to_owned());
+            }
+            self.source
+                .materialize(query, seed, trial, None)
+                .map_err(|e| e.message)?;
+            receipt["cpu_replay"] = json!("succeeded");
+            if fused.device.backend() != pc3::Backend::DirectCompute
+                || !matches!(self.pivot, Pivot::R4Primary { .. })
+            {
+                return Err("legacy recovery is ineligible for this backend or pivot".to_owned());
+            }
+            if cancelled() {
+                receipt["recovery"] = json!("cancelled");
+                return Ok(None);
+            }
+            receipt["recovery"] = json!("legacy_directcompute_failed");
+            // The legacy export is DirectCompute-only. Bulk CPU opt-in and CUDA
+            // availability cannot change the execution backend for this window.
+            let legacy = DirectSeed::load_for_vendor(&fused.root, fused.device.requested_vendor())
+                .ok_or("legacy DirectCompute seed helper unavailable")?;
+            let decided = self
+                .collect_legacy_r4(&legacy, window, query, pending, cancelled)
+                .map_err(|e| e.message)?;
+            match decided {
+                Some((decided, vendor_id)) => {
+                    receipt["legacy_vendor_id"] = json!(vendor_id);
+                    receipt["recovery"] = json!("directcompute_r4_fallback");
+                    Ok(Some((legacy, decided)))
+                }
+                None => {
+                    receipt["recovery"] = json!("cancelled");
+                    Ok(None)
+                }
+            }
+        })();
+        if let Err(reason) = &attempt {
+            receipt["detail"] = json!(reason);
+        }
+        eprintln!("{receipt}");
+        attempt.map_err(|_| {
+            CollectorError::new("SEARCH_FAILED", format!("{}; {receipt}", error.message))
+        })
+    }
+
+    fn collect_legacy_r4(
+        &self,
+        legacy: &DirectSeed,
+        window: Selected,
+        query: &SearchQuery,
+        pending: usize,
+        cancelled: &dyn Fn() -> bool,
+    ) -> std::result::Result<Option<(Decided, u32)>, CollectorError> {
+        let Pivot::R4Primary { values, spec } = &self.pivot else {
+            return Err(failed(
+                "DirectCompute R4 recovery requires an R4 primary pivot",
+            ));
+        };
+        let (raw, vendor_id) = legacy
+            .r4_primary_with_vendor(
+                values,
+                spec,
+                PivotWindow {
+                    start_index: window.start,
+                    stop_index: window.end,
+                    draw_index: 1,
+                    low16_stride: self.pivot.low16_stride(),
+                },
+                (window.end - window.start) as usize,
+            )
+            .map_err(|error| {
+                failed(format!(
+                    "legacy DirectCompute R4 window {}..{}: {error:?}",
+                    window.start, window.end
+                ))
+            })?;
+        let mut previous = window.start;
+        for hit in &raw {
+            if hit.trial <= previous
+                || hit.trial > window.end
+                || pivot_seed(&self.pivot, hit.trial)? != Some(hit.seed)
+            {
+                return Err(failed(format!(
+                    "legacy DirectCompute R4 pivot mismatch at {}",
+                    hit.trial
+                )));
+            }
+            previous = hit.trial;
+        }
+
+        let mut decided = Decided {
+            cursor: window.end,
+            fixed_seeds: 0,
+            hits: Vec::new(),
+        };
+        for hit in raw {
+            if cancelled() {
+                return Ok(None);
+            }
+            let candidate = self.source.materialize(query, hit.seed, hit.trial, None)?;
+            decided.fixed_seeds += 1;
+            if crate::jobs::accepts(query, &candidate) {
+                decided.hits.push(hit);
+                if decided.hits.len() == pending {
+                    decided.cursor = hit.trial;
+                    break;
+                }
+            }
+        }
+        Ok((!cancelled()).then_some((decided, vendor_id)))
+    }
 }
 
 pub(super) fn pivot_seed(
     pivot: &Pivot,
     trial: u64,
 ) -> std::result::Result<Option<u32>, CollectorError> {
+    let (seed, matches) = replay_pivot_trial(pivot, trial)?;
+    Ok(matches.then_some(seed))
+}
+
+fn replay_pivot_trial(
+    pivot: &Pivot,
+    trial: u64,
+) -> std::result::Result<(u32, bool), CollectorError> {
     let seed = match pivot {
         Pivot::PrimaryPivot { families } => {
             let seed = crate::search_backend::replay_primary_pivot_seed(families, trial)
@@ -261,7 +451,7 @@ pub(super) fn pivot_seed(
                 .iter()
                 .any(|r| r.contains(word as u16))
             {
-                return Ok(None);
+                return Ok((seed, false));
             }
             seed
         }
@@ -281,7 +471,7 @@ pub(super) fn pivot_seed(
         _ => return Err(failed("incompatible installed pivot")),
     };
     if seed > sc::DISPLAY_MASK || seed as u16 == 0 {
-        return Ok(None);
+        return Ok((seed, false));
     }
     if let Pivot::R4Primary { spec, .. } = pivot {
         let mut rng = Stream::new(seed);
@@ -305,10 +495,10 @@ pub(super) fn pivot_seed(
         };
         let id = long(lookup, (context * 65536 + rng.high_word() as usize) * 4);
         if !spec.allowed_effect_ids.contains(&id) {
-            return Ok(None);
+            return Ok((seed, false));
         }
     }
-    Ok(Some(seed))
+    Ok((seed, true))
 }
 
 /// Invert the existing rotated Natural cursor for a known display seed.
@@ -321,6 +511,10 @@ pub(super) fn rotated_trial(pivot: &Pivot, seed: u32) -> Option<u64> {
     let bucket = (row + values.len() - low % values.len()) % values.len();
     Some((low * values.len() + bucket) as u64 + 1)
 }
+
+#[cfg(test)]
+#[path = "r4_recovery_tests.rs"]
+mod r4_recovery_tests;
 
 #[cfg(test)]
 mod tests {

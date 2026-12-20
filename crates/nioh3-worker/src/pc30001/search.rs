@@ -124,10 +124,10 @@ impl Factory {
 struct Scan {
     preference: SeedBackendPreference,
     backend: Option<Arc<SearchBackend>>,
-    fused: Option<(Arc<pc3::Device>, plan::Plan)>,
+    fused: Option<window::Fused>,
     continuation: Option<String>,
     pivot: Pivot,
-    source: Arc<engine::Materializer>,
+    source: Arc<dyn CandidateSource>,
 }
 fn failed(e: impl std::fmt::Debug) -> CollectorError {
     CollectorError::new("SEARCH_FAILED", format!("{e:?}"))
@@ -180,7 +180,11 @@ impl SearchFactory for Factory {
             // Older fused devices can drop matching seeds before forward verification.
             let needs_calamity_path_reveal = p.ctx.item == sc::CALAMITY && p.ctx.grade.get() == 4;
             match self.gpu_route(preference, &pivot, needs_calamity_path_reveal) {
-                GpuRoute::Fused(device) => (None, Some((device, plan)), continuation),
+                GpuRoute::Fused(device) => (
+                    None,
+                    Some(window::Fused::new(device, plan, self.root.clone())),
+                    continuation,
+                ),
                 GpuRoute::Legacy(backend) => (Some(backend), None, continuation),
                 GpuRoute::Unavailable => (None, None, continuation),
             }
@@ -369,8 +373,8 @@ impl SearchCollector for Scan {
         progress: &mut dyn FnMut(&IntersectionReport),
         cancelled: &dyn Fn() -> bool,
     ) -> std::result::Result<SearchBatch, CollectorError> {
-        if let Some((device, plan)) = &self.fused {
-            return self.collect_fused(device, plan, b, progress, cancelled);
+        if let Some(fused) = &self.fused {
+            return self.collect_fused(fused, b, progress, cancelled);
         }
         let size = self.pivot.family_size();
         let start = b.start_after_trial.min(size);
