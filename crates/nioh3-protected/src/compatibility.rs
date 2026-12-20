@@ -113,7 +113,10 @@ fn feature_flags(identity: &ExecutableIdentity) -> [(&'static str, bool); 13] {
             identity.player_build() == Some(nioh3_runtime::player_build::PlayerBuild::Pc30002),
         ),
         ("live_equipment_add", identity.version == "2.0.2.0" || pc3),
-        ("live_skill_capacity_markers", identity.version == "3.0.2.0" && identity.reference()),
+        (
+            "live_skill_capacity_markers",
+            identity.version == "3.0.2.0" && identity.reference(),
+        ),
         (
             "live_count_edit",
             identity.version == "2.0.1.0" || identity.version == "2.0.2.0" || pc3,

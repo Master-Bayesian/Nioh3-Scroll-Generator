@@ -98,7 +98,7 @@ pub fn allowed(channel: &str, value: &Value) -> bool {
         | "review:copy"
         | "review:game-installation"
         | "review:visual-addon"
-        | "review:skill-capacity-map"
+        | "review:map-pack"
         | "review:backup-folder"
         | "review:save-folder"
         | "review:log"
@@ -203,6 +203,8 @@ mod tests {
         for name in [
             "core:start",
             "review:preview",
+            "review:visual-addon",
+            "review:map-pack",
             "operations:install",
             "operations:live-add",
             "operations:resign",

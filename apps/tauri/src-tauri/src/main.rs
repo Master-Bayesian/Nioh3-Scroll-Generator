@@ -371,7 +371,7 @@ async fn desktop_request(
         "review:visual-addon" => {
             visual_addon::request(&app, &broker.profile, &broker.data, value).await
         }
-        "review:skill-capacity-map" => {
+        "review:map-pack" => {
             match value["action"].as_str() {
                 Some("image") => skill_capacity_maps::image(
                     &broker.data, value["era"].as_str().ok_or("SKILL_CAPACITY_MAP_INVALID_ERA")?,

@@ -203,7 +203,7 @@ const FINDING_LABEL: Record<string, string> = {
   invalid_set_bonus_plus: "套装+标记只适用于神宝固定套装装备。",
   set_bonus_plus_missing: "这件神宝固定套装装备缺少套装+标记，取得或加工过程待核实。",
   crucible_r5_five_effect_window: "没有固定词条的神宝地狱武器可能在净化升级后保留 5 条词条，待实机核实。",
-  invalid_defiled_state: "装备的污染等级超出允许范围（0–3）。",
+  invalid_defiled_state: "该装备类别不能污染，或污染等级无效（允许 0–3）。",
   defiled_state_unverified: "装备的污染状态待核实。",
   enhanced_skill_dead_roll: "这项强化武技为地狱武技，额外伤害加成为 +0%。",
   unverified_acquisition: "游戏能重现这组词条，原件的取得条件还未证实。",

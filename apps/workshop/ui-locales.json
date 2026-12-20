@@ -7052,9 +7052,9 @@
       "A rarity 5 Crucible weapon with no fixed entries can retain five effects after purification. In-game verification is pending.",
       "固定効果がない神宝の地獄武器は、浄化昇格後に効果が5枠のままになる場合があります。実機確認待ちです。"
     ],
-    "装备的污染等级超出允许范围（0–3）。": [
-      "The equipment's defilement level is out of range (0–3).",
-      "装備の穢れレベルが許容範囲外です（0–3）。"
+    "该装备类别不能污染，或污染等级无效（允许 0–3）。": [
+      "This equipment category cannot be defiled, or the defilement level is invalid (allowed range: 0–3).",
+      "この装備種別には穢れを適用できないか、穢れレベルが無効です（許容範囲は0–3）。"
     ],
     "装备的污染状态待核实。": [
       "The item's defilement state needs verification.",
@@ -8295,6 +8295,10 @@
     "选择时代": [
       "Select an era",
       "時代を選択"
+    ],
+    "任务": [
+      "Mission",
+      "ミッション"
     ],
     "任务首通": [
       "Mission first-clear rewards",

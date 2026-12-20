@@ -1294,7 +1294,9 @@ function App() {
                 ? "装备与道具"
                 : page === "player"
                   ? "人物编辑"
-                  : page === "skill-capacity" ? "技能容量" : "绘卷编辑"}
+                  : page === "skill-capacity"
+                    ? "技能容量"
+                    : "绘卷编辑"}
         </h1>
         <nav
           className="nav"

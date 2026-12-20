@@ -142,7 +142,7 @@ mod tests {
     use crate::codec::{verify_user_checksum, USER_CHECKSUM_VALUE_OFFSET};
     use crate::layout::{STOREHOUSE_EQUIPMENT_SLOTS, STOREHOUSE_EQUIPMENT_TAG};
 
-    fn fixture(layout: UserLayout) -> (Vec<u8>, usize) {
+    fn fixture(layout: UserLayout) -> Result<(Vec<u8>, usize), SaveReadError> {
         let mut plain = vec![0; USER_SAVE_BYTES];
         plain[..6].copy_from_slice(USER_SAVE_MAGIC);
         let storehouse = match layout {
@@ -200,8 +200,8 @@ mod tests {
             plain[bag + offset] = 0x11;
         }
         plain[storehouse + STOREHOUSE_EQUIPMENT_STRIDE + 0x18] = 0x04;
-        patch_user_checksum(&mut plain).unwrap();
-        (plain, storehouse)
+        patch_user_checksum(&mut plain)?;
+        Ok((plain, storehouse))
     }
 
     fn frame(plain: &mut [u8], offset: usize, tag: u32, size: u32) {
@@ -215,12 +215,12 @@ mod tests {
     }
 
     #[test]
-    fn equipment_unlock_round_trip_preserves_payload_and_checksum() {
+    fn equipment_unlock_round_trip_preserves_payload_and_checksum() -> Result<(), SaveReadError> {
         for layout in [UserLayout::Legacy, UserLayout::Pc30001] {
-            let (original, storehouse) = fixture(layout);
+            let (original, storehouse) = fixture(layout)?;
             let bag = layout.equipment_start();
             assert_eq!(
-                preview(&original).unwrap(),
+                preview(&original)?,
                 UnlockCounts {
                     bag_unequipped_locked: 1,
                     bag_unequipped_favorite: 1,
@@ -241,10 +241,9 @@ mod tests {
                         exclude_equipped: !also_remove_favorite,
                         also_remove_favorite,
                     },
-                )
-                .unwrap();
-                verify_user_checksum(&edited).unwrap();
-                let counts = preview(&edited).unwrap();
+                )?;
+                verify_user_checksum(&edited)?;
+                let counts = preview(&edited)?;
                 assert_eq!(counts.bag_unequipped_locked, 0);
                 assert_eq!(counts.storehouse_locked, 0);
                 assert_eq!(counts.equipped_locked, usize::from(!also_remove_favorite));
@@ -278,16 +277,17 @@ mod tests {
                 );
             }
         }
+        Ok(())
     }
 
     #[test]
-    fn equipment_unlock_invalid_tag_or_lengths_only_disables_storehouse() {
+    fn equipment_unlock_invalid_tag_or_lengths_only_disables_storehouse() -> Result<(), SaveReadError> {
         for layout in [UserLayout::Legacy, UserLayout::Pc30001] {
-            let (original, storehouse) = fixture(layout);
+            let (original, storehouse) = fixture(layout)?;
             for offset in [storehouse - 12, storehouse - 8, storehouse - 4] {
                 let mut edited = original.clone();
                 edited[offset] ^= 1;
-                let counts = preview(&edited).unwrap();
+                let counts = preview(&edited)?;
                 assert!(!counts.storehouse_verified);
                 assert_eq!(counts.bag_unequipped_locked, 1);
                 let options = UnlockOptions {
@@ -305,15 +305,15 @@ mod tests {
                         include_storehouse: false,
                         ..options
                     },
-                )
-                .unwrap();
-                verify_user_checksum(&edited).unwrap();
-                assert_eq!(preview(&edited).unwrap().bag_unequipped_locked, 0);
+                )?;
+                verify_user_checksum(&edited)?;
+                assert_eq!(preview(&edited)?.bag_unequipped_locked, 0);
                 assert!(
                     edited[storehouse..storehouse + STOREHOUSE_EQUIPMENT_STRIDE]
                         == original[storehouse..storehouse + STOREHOUSE_EQUIPMENT_STRIDE]
                 );
             }
         }
+        Ok(())
     }
 }

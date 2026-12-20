@@ -1762,7 +1762,7 @@ PC 3.00.02 尚未完成实机写入验收	Live writes have yet to be verified in
 套装+标记只适用于神宝固定套装装备。	Set Bonus+ requires a rarity 5 fixed-set item.	揃え効果+は神宝の固定揃え装備にのみ適用されます。
 这件神宝固定套装装备缺少套装+标记，取得或加工过程待核实。	This rarity 5 fixed-set item lacks the Set Bonus+ flag. Its acquisition or upgrade history needs verification.	この神宝の固定揃え装備に揃え効果+フラグがありません。入手・強化経路は確認待ちです。
 没有固定词条的神宝地狱武器可能在净化升级后保留 5 条词条，待实机核实。	A rarity 5 Crucible weapon with no fixed entries can retain five effects after purification. In-game verification is pending.	固定効果がない神宝の地獄武器は、浄化昇格後に効果が5枠のままになる場合があります。実機確認待ちです。
-装备的污染等级超出允许范围（0–3）。	The equipment's defilement level is out of range (0–3).	装備の穢れレベルが許容範囲外です（0–3）。
+该装备类别不能污染，或污染等级无效（允许 0–3）。	This equipment category cannot be defiled, or the defilement level is invalid (allowed range: 0–3).	この装備種別には穢れを適用できないか、穢れレベルが無効です（許容範囲は0–3）。
 装备的污染状态待核实。	The item's defilement state needs verification.	装備の穢れ状態は確認待ちです。
 这项强化武技为地狱武技，额外伤害加成为 +0%。	This Enhanced Martial Art is a Hell Art and adds +0% extra damage.	この強化武技は地獄武技のため、追加ダメージは+0%です。
 需要更多规则或取得历史证据才能确认。	More evidence about the rules or the item's history is needed.	ルールや入手経路の追加確認が必要です。
@@ -2073,6 +2073,7 @@ ReShade 官网 · BSD-3-Clause	ReShade official website · BSD-3-Clause	ReShade 
 容量记录差额（按手记计）	Unexplained capacity (in notes)	容量の差分（手記換算）
 时代地图	Era map	時代マップ
 选择时代	Select an era	時代を選択
+任务	Mission	ミッション
 任务首通	Mission first-clear rewards	ミッション初回クリア報酬
 容量奖励	Capacity reward	容量報酬
 魑魅交换	Sudama exchange	魑魅交換

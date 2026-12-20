@@ -10,7 +10,10 @@ use std::{
     sync::Mutex,
 };
 
-use turbojpeg::{Colorspace, Decompressor, Image, PixelFormat};
+use zune_jpeg::{
+    zune_core::{bytestream::ZCursor, options::DecoderOptions},
+    JpegDecoder,
+};
 
 const MAX_DIMENSION: usize = 4096;
 const MAX_DECODED_BYTES: usize = 4 * MAX_DIMENSION * MAX_DIMENSION;
@@ -73,38 +76,19 @@ fn verify(bytes: &[u8], digest: &str) -> Result<(), String> {
         return Err("SKILL_CAPACITY_MAP_INVALID_IMAGE".to_owned());
     }
     let invalid = || "SKILL_CAPACITY_MAP_INVALID_IMAGE".to_owned();
-    let mut decoder = Decompressor::new().map_err(|_| invalid())?;
-    // TurboJPEG treats premature entropy markers and other decode warnings as errors.
+    let options = DecoderOptions::default()
+        .set_strict_mode(true)
+        .set_max_width(MAX_DIMENSION)
+        .set_max_height(MAX_DIMENSION)
+        .jpeg_set_max_scans(100);
+    let mut decoder = JpegDecoder::new_with_options(ZCursor::new(bytes), options);
+    decoder.decode_headers().map_err(|_| invalid())?;
+    let size = decoder
+        .output_buffer_size()
+        .filter(|size| (1..=MAX_DECODED_BYTES).contains(size))
+        .ok_or_else(invalid)?;
     decoder
-        .set_max_memory(Some(128 * 1024 * 1024))
-        .map_err(|_| invalid())?;
-    decoder.set_scan_limit(100).map_err(|_| invalid())?;
-    let header = decoder.read_header(bytes).map_err(|_| invalid())?;
-    let (width, height) = (header.width, header.height);
-    if !(1..=MAX_DIMENSION).contains(&width) || !(1..=MAX_DIMENSION).contains(&height) {
-        return Err(invalid());
-    }
-    let format = match header.colorspace {
-        Colorspace::CMYK | Colorspace::YCCK => PixelFormat::CMYK,
-        _ => PixelFormat::RGB,
-    };
-    let pitch = width * format.size();
-    let size = pitch * height;
-    if size > MAX_DECODED_BYTES {
-        return Err(invalid());
-    }
-    let mut pixels = vec![0; size];
-    decoder
-        .decompress(
-            bytes,
-            Image {
-                pixels: pixels.as_mut_slice(),
-                width,
-                pitch,
-                height,
-                format,
-            },
-        )
+        .decode_into(&mut vec![0; size])
         .map_err(|_| invalid())
 }
 
