@@ -133,6 +133,155 @@ pub struct Effect {
     pub mode_word: u16,
     pub star: bool,
 }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EffectSubject {
+    Skill(u16),
+    Item(u16),
+    WeaponFamily(u32),
+}
+
+impl EffectSubject {
+    fn from_group(group: &[u8]) -> Option<Self> {
+        match long(group, 0x2c) {
+            0x0342_085B | 0x035F_FF6A | 0x0363_FEE6 | 0x0364_F19A | 0x0366_0CCF => {
+                Some(Self::Skill(word(group, 0x14)))
+            }
+            0x0363_79A0 => Some(Self::Item(word(group, 0x18))),
+            0x0376_DC37 => Some(Self::WeaponFamily(long(group, 0x20))),
+            _ => None,
+        }
+    }
+
+    fn resolve<'a>(
+        self,
+        texts: &'a BTreeMap<u32, String>,
+        skills: &'a BTreeMap<u16, String>,
+        items: &BTreeMap<u16, &[u8]>,
+    ) -> Option<&'a String> {
+        match self {
+            Self::Skill(id) => skills.get(&id),
+            Self::Item(id) => texts.get(&long(items.get(&id)?, 0x68)),
+            Self::WeaponFamily(subtype) => {
+                // The keys are ord 282 melee subtypes (+0x58). The values
+                // identify their locale-specific archive 17 menu messages.
+                let message = match subtype {
+                    0x1909 => 0x03DC_556A, // Sword
+                    0x6E73 => 0x03D9_32E3, // Dual Swords
+                    0x5095 => 0x03C1_F90A, // Spear
+                    0x1C17 => 0x03F5_B195, // Axe
+                    0x72B1 => 0x03FC_66F1, // Odachi
+                    0x2D3F => 0x03D6_1EA5, // Kusarigama
+                    0x5E1B => 0x03E4_BDC3, // Tonfa
+                    0x027C => 0x03E0_CB67, // Hatchets
+                    0x0D2F => 0x03FE_A9DB, // Switchglaive
+                    0x17D6 => 0x03E0_E17C, // Splitstaff
+                    0x04E6 => 0x03C0_B81F, // Cestus
+                    _ => return None,
+                };
+                texts.get(&message)
+            }
+        }
+        .filter(|text| !text.is_empty())
+    }
+}
+
+fn effect_argument(
+    group: &[u8],
+    texts: &BTreeMap<u32, String>,
+    skills: &BTreeMap<u16, String>,
+    items: &BTreeMap<u16, &[u8]>,
+) -> Option<String> {
+    texts
+        .get(&long(group, 0x38))
+        .filter(|text| !text.is_empty())
+        .or_else(|| EffectSubject::from_group(group)?.resolve(texts, skills, items))
+        .cloned()
+}
+
+struct SkillMessages {
+    id: u16,
+    direct_name: u32,
+    modifier: u32,
+    description: u32,
+}
+
+impl SkillMessages {
+    fn read(row: &[u8; 148]) -> Self {
+        Self {
+            id: word(row, 0),
+            direct_name: long(row, 0x0c),
+            modifier: long(row, 0x28),
+            description: long(row, 0x2c),
+        }
+    }
+
+    fn customized_name(
+        &self,
+        base_skill: u16,
+        direct_names: &BTreeMap<u16, String>,
+        texts: &BTreeMap<u32, String>,
+        locale: Locale,
+    ) -> Option<String> {
+        let base = direct_names.get(&base_skill)?;
+        let modifier = texts.get(&self.modifier).filter(|text| !text.is_empty())?;
+        // The unnamed customization has its own localized move description.
+        texts
+            .get(&self.description)
+            .filter(|text| !text.is_empty())?;
+        Some(match locale {
+            Locale::English => format!("{base} ({modifier})"),
+            Locale::Chinese | Locale::Japanese => format!("{base}（{modifier}）"),
+        })
+    }
+}
+
+fn skill_names(
+    params: &Archive,
+    texts: &BTreeMap<u32, String>,
+    locale: Locale,
+) -> Result<BTreeMap<u16, String>> {
+    let bytes = params.bytes(1094)?;
+    check(
+        bytes.len() >= 8 && bytes.starts_with(&[0, 0x22, 4, 0x20]),
+        "skill table header",
+    )?;
+    let count = read32(&bytes, 4)? as usize;
+    check(bytes.len() == 8 + count * 148, "skill table length")?;
+    let messages: Vec<_> = bytes[8..]
+        .as_chunks::<148>()
+        .0
+        .iter()
+        .map(SkillMessages::read)
+        .collect();
+
+    let mut names = BTreeMap::new();
+    for skill in &messages {
+        if let Some(name) = texts
+            .get(&skill.direct_name)
+            .filter(|text| !text.is_empty())
+        {
+            names.entry(skill.id).or_insert_with(|| name.clone());
+        }
+    }
+
+    // Ord 351 links the customization ID at +0x18 to its named base at +0x24.
+    let relations = rows(params, 351, 1191, 196, 0)?;
+    let skill_relations = lookup(&relations, 196, 0x18)?;
+    let customized: Vec<_> = messages
+        .iter()
+        .filter(|skill| skill.direct_name == 0 && !names.contains_key(&skill.id))
+        .filter_map(|skill| {
+            let base = word(skill_relations.get(&skill.id)?, 0x24);
+            let name = skill.customized_name(base, &names, texts, locale)?;
+            Some((skill.id, name))
+        })
+        .collect();
+    for (id, name) in customized {
+        names.entry(id).or_insert(name);
+    }
+    Ok(names)
+}
+
 #[derive(Debug, Serialize)]
 pub struct Rule {
     pub id: u16,
@@ -174,6 +323,9 @@ impl Catalog {
         for ordinal in locale.bundles() {
             decode_text(&strings.bytes(ordinal)?, &mut texts)?;
         }
+        let skills = skill_names(&params, &texts, locale)?;
+        let item_rows = rows(&params, 282, 3785, 416, 0)?;
+        let item_index = lookup(&item_rows, 416, 0x152)?;
         let groups = rows(&params, 329, 1260, 112, 0)?;
         let group_index = lookup(&groups, 112, 12)?;
         let mut effects = BTreeMap::new();
@@ -190,10 +342,7 @@ impl Catalog {
                 id,
                 group,
                 name,
-                argument: texts
-                    .get(&long(desc, 56))
-                    .cloned()
-                    .filter(|s| !s.is_empty()),
+                argument: effect_argument(desc, &texts, &skills, &item_index),
                 category: word(desc, 36),
                 mode_word: word(r, 80),
                 star: long(r, 32) & 8 != 0,
@@ -217,11 +366,7 @@ impl Catalog {
         check(talismans.len() == 95, "talisman references")?;
         let mut items = BTreeMap::new();
         let mut core_ids = BTreeSet::new();
-        for r in rows(&params, 282, 3785, 416, 0)?
-            .as_chunks::<416>()
-            .0
-            .iter()
-        {
+        for r in item_rows.as_chunks::<416>().0.iter() {
             let id = word(r, 0x152);
             let mode = r[0x182];
             let yokai = word(r, 0x180);
@@ -361,27 +506,6 @@ impl Catalog {
                 raw_percent,
             });
         }
-        let skill_bytes = params.bytes(1094)?;
-        check(
-            skill_bytes.len() >= 8 && skill_bytes.starts_with(&[0, 0x22, 4, 0x20]),
-            "skill table header",
-        )?;
-        let skill_count = read32(&skill_bytes, 4)? as usize;
-        check(
-            skill_bytes.len() == 8 + skill_count * 148,
-            "skill table length",
-        )?;
-        let mut skills = BTreeMap::new();
-        for r in skill_bytes[8..].as_chunks::<148>().0.iter() {
-            let id = word(r, 0);
-            let msg_id = long(r, 12);
-            if msg_id == 0 {
-                continue;
-            }
-            if let Some(name) = texts.get(&msg_id).filter(|s| !s.is_empty()) {
-                skills.entry(id).or_insert_with(|| name.clone());
-            }
-        }
         Ok(Self {
             locale,
             items,
@@ -397,8 +521,123 @@ impl Catalog {
 const DEFAULT_CORE_ITEM: u16 = 0x8443;
 
 #[cfg(test)]
+pub(crate) fn visible_message(raw: &str) -> String {
+    // Ignore the native font and ruby controls stripped by the desktop catalog.
+    let mut parts = raw.split('~');
+    let mut plain = String::new();
+    while let Some(part) = parts.next() {
+        if let Some((name, _control)) = part.rsplit_once('^') {
+            plain.push_str(name);
+            parts.next();
+        } else {
+            plain.push_str(part);
+        }
+    }
+    plain
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn explicit_status_and_typed_subject_dispatch() {
+        let skill = 0xA098_u16;
+        let mut group = [0_u8; 112];
+        let mut item = [0_u8; 416];
+        let texts = BTreeMap::from([(1_u32, "Item".into()), (2, "Status".into())]);
+        let skills = BTreeMap::from([(skill, "Groundfire".into())]);
+        item[0x68..0x6c].copy_from_slice(&1_u32.to_le_bytes());
+        let items = BTreeMap::from([(skill, item.as_slice())]);
+        group[0x14..0x16].copy_from_slice(&skill.to_le_bytes());
+        group[0x18..0x1a].copy_from_slice(&skill.to_le_bytes());
+        group[0x2c..0x30].copy_from_slice(&0x035F_FF6A_u32.to_le_bytes());
+        assert_eq!(
+            EffectSubject::from_group(&group),
+            Some(EffectSubject::Skill(skill))
+        );
+        assert_eq!(
+            effect_argument(&group, &texts, &skills, &items).as_deref(),
+            Some("Groundfire")
+        );
+        group[0x2c..0x30].copy_from_slice(&0x0363_79A0_u32.to_le_bytes());
+        assert_eq!(
+            EffectSubject::from_group(&group),
+            Some(EffectSubject::Item(skill))
+        );
+        assert_eq!(
+            effect_argument(&group, &texts, &skills, &items).as_deref(),
+            Some("Item")
+        );
+        group[0x38..0x3c].copy_from_slice(&2_u32.to_le_bytes());
+        assert_eq!(
+            effect_argument(&group, &texts, &skills, &items).as_deref(),
+            Some("Status")
+        );
+    }
+
+    #[test]
+    fn installed_bare_affix_arguments() -> Result<()> {
+        let Some(exe) = crate::pc30001_test_input::game() else {
+            return Ok(());
+        };
+        let expected: BTreeSet<u16> = include_str!("../tests/fixtures/bare-affix-ids.txt")
+            .split_whitespace()
+            .map(|hex| u16::from_str_radix(hex, 16).map_err(|error| error.to_string()))
+            .collect::<Result<_>>()?;
+        assert_eq!(expected.len(), 223);
+        let exact = [
+            (0x35E8, ["埋火", "Groundfire", "埋火"]),
+            (0x7436, ["火药弹", "Gunpowder Bomb", "火薬玉"]),
+            (0xFCFB, ["御神水", "Sacred Water", "御神水"]),
+            (0x9DA5, ["御神水", "Sacred Water", "御神水"]),
+            (0xB6BA, ["手斧", "Hatchets", "手斧"]),
+            (0x77CE, ["锁镰", "Kusarigama", "鎖鎌"]),
+            (0x223A, ["旋棍", "Tonfa", "旋棍"]),
+            (0x864A, ["机关棍", "Splitstaves", "仕込棍"]),
+            (0x8444, ["薙刀镰", "Switchglaives", "薙刀鎌"]),
+            (0x8129, ["手甲", "Cestuses", "手甲"]),
+            (0xC8BE, ["双刀", "Dual Swords", "二刀"]),
+            (0x56C8, ["大太刀", "Odachi", "大太刀"]),
+            (0x2DE1, ["斧", "Axes", "斧"]),
+            (0x079A, ["刀", "SWORD", "刀"]),
+            (0x4003, ["枪", "Spears", "槍"]),
+        ];
+        for (language, locale) in [Locale::Chinese, Locale::English, Locale::Japanese]
+            .into_iter()
+            .enumerate()
+        {
+            let catalog = Catalog::load(&exe, locale)?;
+            for id in &expected {
+                let effect = &catalog.effects[id];
+                assert!(effect.name.contains("{}"), "{locale:?} effect {id:#06X}");
+                let argument = effect.argument.as_deref().unwrap_or_default();
+                assert!(
+                    !argument.trim().is_empty()
+                        && !argument.contains("{}")
+                        && !argument.to_ascii_lowercase().contains("0x"),
+                    "{locale:?} effect {id:#06X}: {argument:?}"
+                );
+            }
+            for (id, names) in exact {
+                let argument = catalog.effects[&id].argument.as_deref().unwrap_or_default();
+                assert_eq!(
+                    visible_message(argument),
+                    names[language],
+                    "{locale:?} effect {id:#06X}"
+                );
+            }
+            assert_eq!(
+                catalog.skills[&0xA098],
+                catalog.effects[&0x35E8]
+                    .argument
+                    .as_deref()
+                    .unwrap_or_default()
+            );
+            assert_ne!(catalog.items[&0xA098].name, catalog.skills[&0xA098]);
+        }
+        Ok(())
+    }
+
     #[test]
     fn boundaries() {
         let entry = [1, 0, 0, 0, 2, 0, 0, 0, 65, 0, 0, 0];

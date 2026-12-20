@@ -1,9 +1,9 @@
 import test from "node:test";
-import {mkdtemp} from "node:fs/promises";
+import {mkdtemp, readFile} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import assert from "node:assert/strict";
-import { installPC30001, scrollTitle, type GameData, type GameLanguage } from "../../tauri/pc30001-data";
+import { installPC30001, installedSkillNames, scrollTitle, type GameData, type GameLanguage } from "../../tauri/pc30001-data";
 import { candidateSample, formQuery, loadDesktopCatalog, previewSeed, workerQuery } from "../../workshop/desktop-bridge";
 import { remembered } from "../../workshop/RuntimeCompatibility";
 import { hydrateCatalog, installedPool, scrollTypeLabel, standardBattleScroll, calamityScroll, normalShura, deepShura } from "../../workshop/installed-catalog";
@@ -12,6 +12,7 @@ import { knownIdPreviewState } from "../../workshop/known-id-preview";
 import { searchStartParams } from "../../workshop/search-policy";
 import { sampleKey, FavoritesStore } from "../src/favorites-store";
 import labels from "../../workshop/ui-locales.json";
+import catalog from "../../workshop/catalog.json";
 import type { CandidateTransfer } from "../../../packages/contracts/responses";
 
 test("a pending live write always needs review even with an exact saved fingerprint",()=>{
@@ -151,4 +152,59 @@ test("PC 3 pools, previews and favorites preserve installed identities",async()=
       assert.equal(names["zh-CN effect 2"],locale+" effect 2");
     }
   }finally{Reflect.deleteProperty(globalThis,"window");}
+});
+
+// Point NIOH3_PC3_CATALOG_TEST_DIR at the output of the Rust check_catalog example.
+test("installed PC 3 display labels resolve affixes and customized Martial Arts", {
+  skip: !process.env.NIOH3_PC3_CATALOG_TEST_DIR,
+}, async () => {
+  const dir = process.env.NIOH3_PC3_CATALOG_TEST_DIR;
+  assert.ok(dir);
+  const readCatalog = async (locale: GameLanguage): Promise<GameData> => {
+    const data = JSON.parse(await readFile(join(dir, `${locale}.json`), "utf8")) as GameData;
+    // The catalog example serializes the installation's labels without the level curve.
+    return { ...data, levels: { first: 1, last: 1, displayed: [1] } };
+  };
+  const [zh, en, ja] = await Promise.all([
+    readCatalog("zh-CN"), readCatalog("en-US"), readCatalog("ja-JP"),
+  ]);
+  installPC30001(zh, en, ja);
+
+  const idFixture = new URL("../../../crates/nioh3-pc30001/tests/fixtures/bare-affix-ids.txt", import.meta.url);
+  const ids = (await readFile(idFixture, "utf8")).trim().split(/\s+/);
+  assert.equal(new Set(ids).size, 223);
+  const effects = new Map(catalog.editorEffects.map(({ id, name }) => [Number(id), name]));
+  function translated(name: string) {
+    return [
+      name,
+      (labels.game["en-US"] as Record<string, string>)[name],
+      (labels.game["ja-JP"] as Record<string, string>)[name],
+    ];
+  }
+  for (const id of ids) {
+    const name = effects.get(Number.parseInt(id, 16));
+    assert.ok(name, id);
+    for (const label of translated(name)) {
+      assert.ok(label, id);
+      assert.doesNotMatch(label, /\{\}|0x[\da-f]{4}/i, id);
+    }
+  }
+  for (const [id, expected] of [
+    [0x35E8, ["埋火", "Groundfire", "埋火"]],
+    [0x7436, ["火药弹", "Gunpowder Bomb", "火薬玉"]],
+    [0xFCFB, ["御神水", "Sacred Water", "御神水"]],
+    [0x9DA5, ["御神水", "Sacred Water", "御神水"]],
+  ] as const) {
+    const name = effects.get(id);
+    assert.ok(name);
+    translated(name).forEach((label, i) => assert.ok(label.includes(expected[i]), label));
+  }
+  for (const [id, expected] of [
+    [0xCCF6, ["斩钉截铁（重）", "Swift Step (Heavy)", "斬釘截鉄（重）"]],
+    [0x5E25, ["震霆（雷）", "Thunder Roar (Lightning)", "震霆（雷）"]],
+  ] as const) {
+    const name = installedSkillNames.get(id);
+    assert.ok(name);
+    assert.deepEqual(translated(name), expected);
+  }
 });

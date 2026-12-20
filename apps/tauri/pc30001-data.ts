@@ -58,7 +58,7 @@ function itemName(row:Entry,locale:GameLanguage){
 function effectName(e:Effect,locale:GameLanguage){
   if(!e)return ''
   const words=locale==='en-US'?['Buff','Ailment']:locale==='ja-JP'?['強化効果','状態異常']:['增益效果','异常状态']
-  // The status argument is localized separately from the effect template.
+  // The installed catalog has already resolved the localized status or typed subject.
   const argument=e.argument
   const raw=argument?withTemplateArgument(e.name,argument):e.name
   return clean(fillTemplateSlots(raw,words[0],words[1])).replaceAll('{}',subject(e.id))

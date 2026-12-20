@@ -1030,22 +1030,39 @@ mod tests {
         }
 
         // Verify localized skill name coverage in all 3 locales.
-        for locale in [
+        let excluded_child = 0xC95E;
+        assert!(exclusions.contains(&excluded_child));
+        assert!(!legal.iter().any(|s| s.skill == excluded_child));
+        let variants = [
+            (0xCCF6, ["斩钉截铁（重）", "Swift Step (Heavy)", "斬釘截鉄（重）"]),
+            (0x5E25, ["震霆（雷）", "Thunder Roar (Lightning)", "震霆（雷）"]),
+        ];
+        for (language, locale) in [
             crate::Locale::Chinese,
             crate::Locale::English,
             crate::Locale::Japanese,
-        ] {
+        ]
+        .into_iter()
+        .enumerate()
+        {
             let catalog = crate::Catalog::load(exe, locale)?;
-            let missing: Vec<String> = legal
+            let missing: Vec<_> = legal
                 .iter()
-                .filter(|s| !catalog.skills.get(&s.skill).is_some_and(|n| !n.is_empty()))
+                .filter(|s| catalog.skills.get(&s.skill).is_none_or(|n| n.is_empty()))
                 .map(|s| format!("{:#06X}", s.skill))
                 .collect();
-            assert_eq!(
-                missing,
-                vec!["0xCCF6", "0x5E25"],
-                "unexpected missing localized names for {locale:?}: {missing:?}"
+            assert!(
+                missing.is_empty(),
+                "missing localized names for {locale:?}: {missing:?}"
             );
+            for (id, labels) in variants {
+                assert!(legal.iter().any(|s| s.skill == id));
+                assert_eq!(
+                    crate::catalog::visible_message(&catalog.skills[&id]),
+                    labels[language],
+                    "{locale:?} {id:#06X}"
+                );
+            }
         }
         Ok(())
     }
