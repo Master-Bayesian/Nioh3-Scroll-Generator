@@ -1,0 +1,7 @@
+[
+  {
+    "name": "mixed-value-lanes",
+    "overrides": { "AllowMixedLanes": true },
+    "expected": "Invariant NaturalRequiresWholeRecordLane is violated"
+  }
+]

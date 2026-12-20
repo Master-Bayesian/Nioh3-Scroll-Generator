@@ -103,6 +103,7 @@ impl EnemyDatabase {
 
 pub struct Resources {
     pub item: Table<416>,
+    pub authored_rewards: Vec<crate::equipment_rules::AuthoredRewardDescriptor>,
     pub effect: Table<216>,
     pub effect_group: Table<112>,
     pub category: Table<108>,
@@ -255,6 +256,18 @@ impl Resources {
             "b2ec71979b9df3bc4914a58d323b29d8b4a4ac0cecf04e5cf54111c3e940d6db",
             &mut exact_tables_match,
         )?;
+        let authored_rewards = Table::<92>::read(
+            a,
+            483,
+            1107,
+            0,
+            "30068da04e066a241260ba25f5c290dc08d7a200259ded7926a69761a3574c69",
+            &mut exact_tables_match,
+        )?
+        .rows()
+        .iter()
+        .map(crate::equipment_rules::AuthoredRewardDescriptor::parse)
+        .collect();
         let effect = Table::<216>::read(
             a,
             901,
@@ -656,6 +669,7 @@ impl Resources {
         }
         let scroll_math = ScrollMath::from_options(a, &optional_multiplier)?;
         let out = Self {
+            authored_rewards,
             item_keys: item.index(338)?,
             effect_keys: effect.index(0)?,
             group_keys: effect_group.index(12)?,
