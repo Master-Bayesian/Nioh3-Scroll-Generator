@@ -235,6 +235,10 @@ fn extend_equipment_unlock(request: &mut Value, response: &mut Value) -> Result<
         json!({
             "state":{"const":"uncertain"}, "verified_unlocked":count, "remaining_locked":count,
             "first_failed_container":{"enum":["bag","storehouse"]}, "first_failed_slot":count,
+            "failure_code":{"enum":[
+                "owner_check_failed","owner_changed","capacity_check_failed","record_read_failed",
+                "record_changed_before_write","write_failed","readback_failed","readback_mismatch"
+            ]},
             "error":{"type":"string"},
         }),
         &[
@@ -243,6 +247,7 @@ fn extend_equipment_unlock(request: &mut Value, response: &mut Value) -> Result<
             "remaining_locked",
             "first_failed_container",
             "first_failed_slot",
+            "failure_code",
             "error",
         ],
     );
@@ -489,13 +494,16 @@ fn equipment_unlock_schema_accepts_jobs_without_changing_raw_digest() -> Result<
             "state":"completed", "sequence":2, "cancellable":false, "progress":null,
             "error":null, "result":{"equipment_unlock":{
                 "state":"uncertain", "verified_unlocked":2, "remaining_locked":3,
-                "first_failed_container":"storehouse","first_failed_slot":17,"error":"fixture"
+                "first_failed_container":"storehouse","first_failed_slot":17,
+                "failure_code":"write_failed","error":"fixture"
             }}
         }
     });
     let mut invalid_result = result.clone();
     invalid_result["result"]["result"]["equipment_unlock"]["first_failed_container"] =
         json!("storage");
+    let mut invalid_code = result.clone();
+    invalid_code["result"]["result"]["equipment_unlock"]["failure_code"] = json!("unknown");
     for pc30001 in [false, true] {
         if pc30001 {
             contract.enable_pc30001()?;
@@ -508,6 +516,7 @@ fn equipment_unlock_schema_accepts_jobs_without_changing_raw_digest() -> Result<
         assert!(!contract.request_valid(&malformed));
         assert!(contract.response_valid(&result));
         assert!(!contract.response_valid(&invalid_result));
+        assert!(!contract.response_valid(&invalid_code));
     }
     Ok(())
 }

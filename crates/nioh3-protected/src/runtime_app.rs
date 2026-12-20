@@ -1495,7 +1495,8 @@ mod imp {
                     "state": "uncertain", "verified_unlocked": partial.verified_unlocked,
                     "remaining_locked": partial.remaining_locked,
                     "first_failed_container": partial.first_failed_container.label(),
-                    "first_failed_slot": partial.first_failed_slot, "error": partial.error,
+                    "first_failed_slot": partial.first_failed_slot,
+                    "failure_code": partial.failure_code.as_str(), "error": partial.error,
                 }),
             };
             Ok(json!({"equipment_unlock": result}))

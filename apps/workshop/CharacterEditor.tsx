@@ -9,7 +9,7 @@ import {
   type EnhancedSkillFields,
 } from "./enhanced-skill";
 type EquipmentFieldsWithEnhanced = CharacterEquipment & EnhancedSkillFields;
-import React, { useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
+import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import type {
   CharacterEquipment,
   CharacterItem,
@@ -663,28 +663,28 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     currencyDraft[key] !== String(character.currencies[key] ?? ""));
   const latest = useRef({ selected, selectedItem, dirty, dirtyCurrencies, character, busy, filtered, filteredItems, itemRows });
   latest.current = { selected, selectedItem, dirty, dirtyCurrencies, character, busy, filtered, filteredItems, itemRows };
+  const invalidateLiveSnapshot = useCallback(() => {
+    const snapshot = latest.current;
+    const preserve = snapshot.character?.mode === "live" && (snapshot.dirty || snapshot.dirtyCurrencies);
+    authority.invalidate(preserve);
+    if (snapshot.character?.mode !== "live") return;
+    setFollowNote("");
+    if (preserve) {
+      setReviewLiveDraft(true);
+      return;
+    }
+    latest.current.character = null;
+    setCharacter(null);
+    setSelected(null);
+    setSelectedItem(null);
+    setDraft(null);
+    setItemDraft(itemDraftOf(null));
+    setMessage(errorText(new Error("CHARACTER_PROCESS_STALE")));
+  }, [authority]);
   useEffect(() => {
-    const invalidateLiveSnapshot = () => {
-      const snapshot = latest.current;
-      const preserve = snapshot.character?.mode === "live" && (snapshot.dirty || snapshot.dirtyCurrencies);
-      authority.invalidate(preserve);
-      if (snapshot.character?.mode !== "live") return;
-      setFollowNote("");
-      if (preserve) {
-        setReviewLiveDraft(true);
-        return;
-      }
-      latest.current.character = null;
-      setCharacter(null);
-      setSelected(null);
-      setSelectedItem(null);
-      setDraft(null);
-      setItemDraft(itemDraftOf(null));
-      setMessage(errorText(new Error("CHARACTER_PROCESS_STALE")));
-    };
     window.addEventListener("nioh3:compatibility-accepted", invalidateLiveSnapshot);
     return () => window.removeEventListener("nioh3:compatibility-accepted", invalidateLiveSnapshot);
-  }, [authority]);
+  }, [invalidateLiveSnapshot]);
   useEffect(() => {
     if (reviewLiveDraft || !follow || mode !== "live" || !character || section === "add") return;
     const revision = authority.revision;
@@ -1947,7 +1947,10 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
             <EquipmentUnlockModal key={character.process_id} mode="live" processId={character.process_id}
               backupPath={save?.selected?.path} backupBusy={!!save?.busy}
               disabled={busy || authority.reviewRequired || looksLikeTitlePlaceholder(character)}
-              onBusy={setBusy} onWritten={() => void load("live")} />
+              onBusy={setBusy} onSnapshotChanged={() => {
+                invalidateLiveSnapshot();
+                void load("live");
+              }} />
           )}
           <button type="button" className="loadout-copy" data-action="copy-worn-loadout"
             disabled={!character?.equipment.some(entry => entry.worn)}
@@ -2624,7 +2627,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     <main className="equipment-page character-page">
       {reviewLiveDraft ? <>
         <div className="character-draft-review">
-          <Notice tone="warning" text="重新确认兼容模式后，已停止对此角色的实时写入。可查看或复制未应用的修改，放弃后才能重新读取。" />
+          <Notice tone="warning" text="角色实时快照已失效，实时写入已停止。可查看或复制未应用的修改，放弃草稿后可重新读取。" />
           <button data-action="copy-stale-live-draft" onClick={() => void copyText(JSON.stringify({
             currencies: currencyDraft,
             equipment: row && draft ? { slot_index: row.slot_index, item_id: row.item_id, draft } : null,

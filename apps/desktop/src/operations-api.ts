@@ -27,10 +27,21 @@ export type EquipmentUnlockPreview = EquipmentUnlockCounts & {
   storehouse_status: 'verified' | 'layout_unverified';
 } & ({ source_sha256: string } | LiveEquipmentUnlockIdentity);
 
+export type EquipmentUnlockFailureCode =
+  | 'owner_check_failed'
+  | 'owner_changed'
+  | 'capacity_check_failed'
+  | 'record_read_failed'
+  | 'record_changed_before_write'
+  | 'write_failed'
+  | 'readback_failed'
+  | 'readback_mismatch';
+
 export type EquipmentUnlockResult =
   | { state: 'verified'; verified_unlocked: number; remaining_locked: 0 }
   | { state: 'uncertain'; verified_unlocked: number; remaining_locked: number;
-      first_failed_container: 'bag' | 'storehouse'; first_failed_slot: number; error: string };
+      first_failed_container: 'bag' | 'storehouse'; first_failed_slot: number;
+      failure_code: EquipmentUnlockFailureCode; error: string };
 
 export type ProtectedResult = Extract<ProtectedResponse, { ok: true }>['result']
   | { equipment_unlock_preview: EquipmentUnlockPreview }

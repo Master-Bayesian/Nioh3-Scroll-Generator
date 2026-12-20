@@ -7024,9 +7024,9 @@
       "Can roll naturally, but overridden by Crucible Art check (+0% extra combat bonus).",
       "自然に抽選されますが、地獄武技判定に上書きされます（追加戦闘ボーナス +0%）。"
     ],
-    "重新确认兼容模式后，已停止对此角色的实时写入。可查看或复制未应用的修改，放弃后才能重新读取。": [
-      "Compatibility was confirmed again and live writes for this character are blocked. Review or copy your unapplied edits, then discard the draft to reload.",
-      "互換モードの再確認により、このキャラクターへの書き込みが停止されました。未適用の変更を確認またはコピーし、下書きを破棄してから再読み込みしてください。"
+    "角色实时快照已失效，实时写入已停止。可查看或复制未应用的修改，放弃草稿后可重新读取。": [
+      "The live character snapshot expired and live writes are blocked. Review or copy your unapplied edits, then discard the draft to reload.",
+      "キャラクターのライブスナップショットが無効になり、書き込みが停止されました。未適用の変更を確認またはコピーし、下書きを破棄してから再読み込みしてください。"
     ],
     "复制未应用的修改": [
       "Copy Unapplied Edits",
@@ -7119,6 +7119,38 @@
     "请在解锁窗口选择当前角色的存档，再重新核对。": [
       "Select the active character's save in the unlock dialog and review the preview again.",
       "解除ダイアログで現在のキャラクターのセーブを選択し、再度確認してください。"
+    ],
+    "无法验证装备所属角色。": [
+      "Could not verify the equipment owner.",
+      "装備の所有キャラクターを確認できませんでした。"
+    ],
+    "装备所属角色已变更。": [
+      "The equipment owner changed.",
+      "装備の所有キャラクターが変わりました。"
+    ],
+    "无法验证装备容器容量。": [
+      "Could not verify the equipment container capacity.",
+      "装備の保管先の容量を確認できませんでした。"
+    ],
+    "写入前无法读取装备。": [
+      "Could not read the equipment before writing.",
+      "書き込み前に装備を読み取れませんでした。"
+    ],
+    "装备在写入前已变更。": [
+      "The equipment changed before the write.",
+      "書き込み前に装備が変わりました。"
+    ],
+    "无法写入装备标记。": [
+      "Could not write the equipment flag.",
+      "装備のフラグを書き込めませんでした。"
+    ],
+    "写入后无法读取装备。": [
+      "Could not read the equipment after writing.",
+      "書き込み後に装備を読み取れませんでした。"
+    ],
+    "写入后读到的装备与预期不符。": [
+      "The equipment readback did not match the expected result.",
+      "書き込み後に読み取った装備が想定と一致しませんでした。"
     ]
   },
   "game": {

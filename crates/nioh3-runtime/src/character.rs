@@ -1293,6 +1293,7 @@ mod tests {
         assert_eq!(partial.remaining_locked, 2);
         assert_eq!(partial.first_failed_container, EquipmentFlags::Storehouse);
         assert_eq!(partial.first_failed_slot, 0);
+        assert_eq!(partial.failure_code.as_str(), "write_failed");
         assert_eq!(
             writer.writes,
             [

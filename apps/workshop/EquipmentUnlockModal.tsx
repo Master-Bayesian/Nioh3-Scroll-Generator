@@ -6,6 +6,7 @@ import type {
 } from "../desktop/src/operations-api";
 import type { SavePlan } from "../../packages/contracts/protected-responses";
 import { SavePicker } from "./CartActions";
+import { equipmentUnlockFailureMessage, notifyEquipmentUnlockChanges } from "./equipment-unlock-outcome";
 import { errorText } from "./public-errors";
 import { runtimeObserver, saveObserver, saveSession } from "./save-workspace";
 
@@ -14,7 +15,7 @@ type Props = {
   onBusy: (busy: boolean) => void;
 } & (
   | { mode: "save"; saveId: string; onPrepared: (plan: SavePlan) => void }
-  | { mode: "live"; processId: number; backupPath?: string; backupBusy: boolean; onWritten: () => void }
+  | { mode: "live"; processId: number; backupPath?: string; backupBusy: boolean; onSnapshotChanged: () => void }
 );
 
 const title = "一键解锁受保护装备";
@@ -106,7 +107,7 @@ export function EquipmentUnlockModal(props: Props) {
 
   function close() {
     dialog.current?.close();
-    if (props.mode === "live" && outcome?.state === "verified") props.onWritten();
+    if (props.mode === "live") notifyEquipmentUnlockChanges(outcome, props.onSnapshotChanged);
   }
 
   const targets = preview
@@ -182,7 +183,11 @@ export function EquipmentUnlockModal(props: Props) {
             <p>仍受保护或未确认 <strong>{outcome.remaining_locked}</strong></p>
             <p>首个失败槽位 {" "}{outcome.first_failed_container === "bag" ? "背包" : "仓库"} {"#"}{outcome.first_failed_slot + 1}</p>
             <p>批次已停止。请先在游戏内核对装备保护状态。</p>
-            <p>{outcome.error}</p>
+            <p>{equipmentUnlockFailureMessage[outcome.failure_code]}</p>
+            <details>
+              <summary>技术详情</summary>
+              {React.createElement("code", null, outcome.error)}
+            </details>
           </> : <p>到神社存档后，实时修改才会写入存档文件。</p>}
         </div>}
       </div>

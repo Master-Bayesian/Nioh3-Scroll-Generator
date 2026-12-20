@@ -124,12 +124,40 @@ pub struct EquipmentFlagsEdit {
 }
 
 #[derive(Debug, PartialEq, Eq)]
+pub enum UnlockFailureCode {
+    OwnerCheckFailed,
+    OwnerChanged,
+    CapacityCheckFailed,
+    RecordReadFailed,
+    RecordChangedBeforeWrite,
+    WriteFailed,
+    ReadbackFailed,
+    ReadbackMismatch,
+}
+
+impl UnlockFailureCode {
+    pub const fn as_str(&self) -> &'static str {
+        match self {
+            Self::OwnerCheckFailed => "owner_check_failed",
+            Self::OwnerChanged => "owner_changed",
+            Self::CapacityCheckFailed => "capacity_check_failed",
+            Self::RecordReadFailed => "record_read_failed",
+            Self::RecordChangedBeforeWrite => "record_changed_before_write",
+            Self::WriteFailed => "write_failed",
+            Self::ReadbackFailed => "readback_failed",
+            Self::ReadbackMismatch => "readback_mismatch",
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
 pub struct PartialUnlock {
     pub verified_unlocked: usize,
     /// Includes a failed slot whenever its lock state could not be verified.
     pub remaining_locked: usize,
     pub first_failed_container: EquipmentFlags,
     pub first_failed_slot: usize,
+    pub failure_code: UnlockFailureCode,
     pub error: String,
 }
 
@@ -182,21 +210,33 @@ pub fn apply(
         previous = Some(order);
     }
 
+    use UnlockFailureCode as Code;
+
     let mut attempted = false;
     for (verified_unlocked, (edit, address, expected)) in planned.into_iter().enumerate() {
         let mut current = expected.to_vec();
         let mut verified_lock_clear = false;
-        let result = (|| -> Result<(), RuntimeError> {
-            if locate_roots(memory, version)? != reviewed.owner {
-                return Err(layout("Equipment owner changed"));
+        let result = (|| -> Result<(), (Code, RuntimeError)> {
+            if locate_roots(memory, version).map_err(|error| (Code::OwnerCheckFailed, error))?
+                != reviewed.owner
+            {
+                return Err((Code::OwnerChanged, layout("Equipment owner changed")));
             }
-            verified_address(memory, reviewed.owner, edit.container)?;
+            verified_address(memory, reviewed.owner, edit.container)
+                .map_err(|error| (Code::CapacityCheckFailed, error))?;
             for (offset, mask) in [(0x1A, 0x02), (0x18, 0x04)] {
                 if (offset == 0x1A && !also_remove_favorite) || current[offset] & mask == 0 {
                     continue;
                 }
-                if memory.read(address, current.len())? != current {
-                    return Err(layout("Equipment changed before its flag write"));
+                if memory
+                    .read(address, current.len())
+                    .map_err(|error| (Code::RecordReadFailed, error))?
+                    != current
+                {
+                    return Err((
+                        Code::RecordChangedBeforeWrite,
+                        layout("Equipment changed before its flag write"),
+                    ));
                 }
                 current[offset] &= !mask;
                 attempted = true;
@@ -204,14 +244,17 @@ pub fn apply(
                 let readback = memory.read(address, current.len());
                 verified_lock_clear =
                     offset == 0x18 && readback.as_ref().is_ok_and(|bytes| bytes == &current);
-                write?;
-                if readback? != current {
-                    return Err(layout("Equipment flag write did not read back as expected"));
+                write.map_err(|error| (Code::WriteFailed, error))?;
+                if readback.map_err(|error| (Code::ReadbackFailed, error))? != current {
+                    return Err((
+                        Code::ReadbackMismatch,
+                        layout("Equipment flag write did not read back as expected"),
+                    ));
                 }
             }
             Ok(())
         })();
-        if let Err(error) = result {
+        if let Err((failure_code, error)) = result {
             return if attempted {
                 UnlockOutcome::Uncertain(PartialUnlock {
                     verified_unlocked: verified_unlocked + usize::from(verified_lock_clear),
@@ -220,6 +263,7 @@ pub fn apply(
                         - usize::from(verified_lock_clear),
                     first_failed_container: edit.container,
                     first_failed_slot: edit.slot,
+                    failure_code,
                     error: error.to_string(),
                 })
             } else {
