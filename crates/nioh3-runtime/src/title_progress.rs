@@ -261,7 +261,10 @@ fn read_rows(m: &dyn InventoryMemory, pc3: bool) -> Result<Snapshot, RuntimeErro
         definitions.len() as u64,
     )?;
     let mut rows = Vec::with_capacity(definitions.len());
-    for (definition, raw) in definitions.iter().zip(title_rows.chunks_exact(0x58)) {
+    for (definition, raw) in definitions
+        .iter()
+        .zip(title_rows.as_chunks::<0x58>().0.iter())
+    {
         let index = definition["parameter_index"]
             .as_u64()
             .ok_or_else(|| invalid("Title condition index is missing"))?

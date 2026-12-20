@@ -332,7 +332,9 @@ fn once(m: &dyn InventoryMemory, now: u64) -> Result<Snapshot, RuntimeError> {
         let array = crate::character::read_player_items(m, owner, container)
             .map_err(|_| fail("item ownership layout unavailable"))?;
         ingot_owned |= array
-            .chunks_exact(crate::character::ITEM_RECORD_BYTES)
+            .as_chunks::<{ crate::character::ITEM_RECORD_BYTES }>()
+            .0
+            .iter()
             .any(|r| r[..2] == [0x4d, 0xdf]);
     }
     Ok(Snapshot {

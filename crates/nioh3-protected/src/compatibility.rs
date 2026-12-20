@@ -58,20 +58,21 @@ struct Difference {
 fn differences(identity: &ExecutableIdentity) -> Vec<Difference> {
     let mut result = Vec::new();
     let is_pc3 = identity.version.starts_with("3.");
-    let expected = if let Some(build) = nioh3_runtime::pc30001::Pc3Build::from_version(&identity.version) {
-        if matches!(build, nioh3_runtime::pc30001::Pc3Build::V30001) {
-            result.push(Difference {
-                code: "live_write_acceptance_pending",
-                expected: "verified_reference".into(),
-                actual: "pc_v3_00_01_live_write_unaccepted".into(),
-            });
-        }
-        build.sha256()
-    } else if is_pc3 {
-        nioh3_runtime::pc30001::V30002_SHA256
-    } else {
-        nioh3_runtime::INVENTORY_EXECUTABLE_SHA256
-    };
+    let expected =
+        if let Some(build) = nioh3_runtime::pc30001::Pc3Build::from_version(&identity.version) {
+            if matches!(build, nioh3_runtime::pc30001::Pc3Build::V30001) {
+                result.push(Difference {
+                    code: "live_write_acceptance_pending",
+                    expected: "verified_reference".into(),
+                    actual: "pc_v3_00_01_live_write_unaccepted".into(),
+                });
+            }
+            build.sha256()
+        } else if is_pc3 {
+            nioh3_runtime::pc30001::V30002_SHA256
+        } else {
+            nioh3_runtime::INVENTORY_EXECUTABLE_SHA256
+        };
     if !matches!(identity.version.as_str(), "2.0.2.0" | "3.0.1.0" | "3.0.2.0") {
         result.push(Difference {
             code: "game_version",
@@ -100,13 +101,22 @@ fn feature_flags(identity: &ExecutableIdentity) -> [(&'static str, bool); 12] {
     [
         ("offline_search", identity.supported()),
         ("save_edit", identity.supported()),
-        ("live_scroll_add", identity.version == "2.0.1.0" || identity.version == "2.0.2.0" || pc3),
+        (
+            "live_scroll_add",
+            identity.version == "2.0.1.0" || identity.version == "2.0.2.0" || pc3,
+        ),
         ("live_character", identity.supported()),
-        ("live_title_progress", identity.reference() && matches!(identity.version.as_str(), "2.0.2.0" | "3.0.2.0")),
+        (
+            "live_title_progress",
+            identity.reference() && matches!(identity.version.as_str(), "2.0.2.0" | "3.0.2.0"),
+        ),
         ("live_prestige", identity.player_editor_supported()),
         ("live_player_resources", identity.player_editor_supported()),
         ("live_equipment_add", identity.version == "2.0.2.0" || pc3),
-        ("live_count_edit", identity.version == "2.0.1.0" || identity.version == "2.0.2.0" || pc3),
+        (
+            "live_count_edit",
+            identity.version == "2.0.1.0" || identity.version == "2.0.2.0" || pc3,
+        ),
         ("native_generation", identity.supported() && !pc3),
         ("temporary_override", identity.supported()),
         (

@@ -2182,7 +2182,11 @@ mod windows_transport {
                 } else {
                     return Err(rejected("Unsupported title progress layout"));
                 };
-                if self.expected_creation.is_none() || !self.executable_sha256()?.is_some_and(|sha| sha.eq_ignore_ascii_case(expected)) {
+                if self.expected_creation.is_none()
+                    || !self
+                        .executable_sha256()?
+                        .is_some_and(|sha| sha.eq_ignore_ascii_case(expected))
+                {
                     return Err(rejected("Title progress requires the reviewed executable"));
                 }
             }
@@ -2306,7 +2310,9 @@ mod windows_transport {
             };
             if value["mode"] == "title_progress" {
                 self.retained_session = Some(session);
-                return Err(dispatch_error("The title operation must be checked through its own receipt"));
+                return Err(dispatch_error(
+                    "The title operation must be checked through its own receipt",
+                ));
             }
             let verified = Self::verify_outcome(self.layout, &mut value, &mut session);
             if !settled(&value) {
@@ -2379,10 +2385,18 @@ mod windows_transport {
     }
 
     impl<S: DebugSession> crate::inventory::InventoryMemory for TitleMemory<'_, S> {
-        fn module_base(&self) -> u64 { self.base }
-        fn process(&self) -> crate::inventory::InventoryProcess { self.process }
+        fn module_base(&self) -> u64 {
+            self.base
+        }
+        fn process(&self) -> crate::inventory::InventoryProcess {
+            self.process
+        }
         fn recheck_creation_filetime(&self) -> Result<u64, RuntimeError> {
-            self.session.borrow_mut().creation_time()?.parse().map_err(|_| dispatch_error("Invalid process identity"))
+            self.session
+                .borrow_mut()
+                .creation_time()?
+                .parse()
+                .map_err(|_| dispatch_error("Invalid process identity"))
         }
         fn read(&self, address: u64, size: usize) -> Result<Vec<u8>, RuntimeError> {
             self.session.borrow_mut().read(address, size)
@@ -2390,17 +2404,29 @@ mod windows_transport {
     }
 
     fn title_capture<S: DebugSession>(
-        session: &mut S, base: u64, params: &Value, pc3: bool,
+        session: &mut S,
+        base: u64,
+        params: &Value,
+        pc3: bool,
     ) -> Result<crate::title_progress::Snapshot, RuntimeError> {
         let pid = session.pid();
-        let creation_filetime = params["process_creation_time"].as_str().and_then(|v| v.parse().ok())
+        let creation_filetime = params["process_creation_time"]
+            .as_str()
+            .and_then(|v| v.parse().ok())
             .ok_or_else(|| rejected("Missing title process identity"))?;
         let memory = TitleMemory {
             session: std::cell::RefCell::new(session),
             base,
-            process: crate::inventory::InventoryProcess { pid, creation_filetime },
+            process: crate::inventory::InventoryProcess {
+                pid,
+                creation_filetime,
+            },
         };
-        if pc3 { crate::title_progress::snapshot_30002(&memory) } else { crate::title_progress::snapshot(&memory) }
+        if pc3 {
+            crate::title_progress::snapshot_30002(&memory)
+        } else {
+            crate::title_progress::snapshot(&memory)
+        }
     }
 
     /// The shipped `_run` loop, in the synchronous shape this crate publishes:
@@ -2415,9 +2441,7 @@ mod windows_transport {
         params: &Value,
         receipt: &mut Value,
     ) -> Result<(), RuntimeError> {
-        use crate::mutation::native_abi::{
-            EquipmentAbi, PC_V30001_LIVE_ADD, PC_V30002_LIVE_ADD,
-        };
+        use crate::mutation::native_abi::{EquipmentAbi, PC_V30001_LIVE_ADD, PC_V30002_LIVE_ADD};
         let equipment_abi = EquipmentAbi::for_layout(layout);
         let equipment = equipment_abi.is_some();
         let pc3_build = if *layout == PC_V30001_LIVE_ADD {
@@ -2471,13 +2495,22 @@ mod windows_transport {
             let container = data + layout.container_offset;
             let mut expected_record = None;
             let title = if mode == DispatchMode::TitleProgress {
-                if !matches!(equipment_abi, Some(EquipmentAbi::Pc202 | EquipmentAbi::Pc30002)) {
+                if !matches!(
+                    equipment_abi,
+                    Some(EquipmentAbi::Pc202 | EquipmentAbi::Pc30002)
+                ) {
                     return Err(rejected("Unsupported title scheduler"));
                 }
-                let read_uint = |key: &str| params[key].as_u64().and_then(|value| u32::try_from(value).ok())
-                    .ok_or_else(|| rejected(format!("Missing title {key}")));
+                let read_uint = |key: &str| {
+                    params[key]
+                        .as_u64()
+                        .and_then(|value| u32::try_from(value).ok())
+                        .ok_or_else(|| rejected(format!("Missing title {key}")))
+                };
                 let before = title_capture(session, base, params, pc30001)?;
-                if params["snapshot_id"] != before.id() { return Err(rejected("Title progress changed before preparation")); }
+                if params["snapshot_id"] != before.id() {
+                    return Err(rejected("Title progress changed before preparation"));
+                }
                 let desired = read_uint("target")?;
                 let selected = before.prepare(read_uint("title_id")?, desired)?.clone();
                 Some((before, selected, desired))
@@ -2629,7 +2662,14 @@ mod windows_transport {
                     .map(|expected| expected.get(0x30..0x32) == Some(&[0x05, 0x05][..]))
                     .unwrap_or(false);
             let prefix = if let Some((before, selected, desired)) = &title {
-                crate::title_progress::action(base, address, before.record, selected, *desired, pc30001)
+                crate::title_progress::action(
+                    base,
+                    address,
+                    before.record,
+                    selected,
+                    *desired,
+                    pc30001,
+                )
             } else if let Some(abi) = equipment_abi {
                 params
                     .get("native_equipment_seed")
@@ -2823,8 +2863,18 @@ mod windows_transport {
                                         .is_ok_and(|owner| owner == context.rcx)
                                 })
                                 && caller == base + layout.dispatch_return_rva
-                                && (title.is_none() || (armed && context.rsp % 16 == 8
-                                    && context.rcx == read_session_u64(session, base + if pc30001 { crate::pc30001::V30002_DISPATCH_OWNER } else { crate::title_progress::PICKUP_QUEUE })?))
+                                && (title.is_none()
+                                    || (armed
+                                        && context.rsp % 16 == 8
+                                        && context.rcx
+                                            == read_session_u64(
+                                                session,
+                                                base + if pc30001 {
+                                                    crate::pc30001::V30002_DISPATCH_OWNER
+                                                } else {
+                                                    crate::title_progress::PICKUP_QUEUE
+                                                },
+                                            )?))
                                 && read_session_u32(
                                     session,
                                     scheduler + layout.scheduler_pending_offset,
@@ -2913,7 +2963,8 @@ mod windows_transport {
                         if let Some((before, _, _)) = &title {
                             if &title_capture(session, base, params, pc30001)? != before {
                                 diagnostics.stop_reason = STOP_OWNERSHIP_FAILURE;
-                                failure = Some(dispatch_error("Title progress changed before dispatch"));
+                                failure =
+                                    Some(dispatch_error("Title progress changed before dispatch"));
                                 break;
                             }
                         }
@@ -3038,10 +3089,12 @@ mod windows_transport {
                     session.resume(&event, true)?;
                     continue;
                 }
-                let foreign_title = title.is_some() && (
-                    receipt["thread_id"].as_u64() != Some(u64::from(event.tid))
-                    || receipt["before"]["RSP"].as_u64().and_then(|rsp| rsp.checked_sub(0x48)) != Some(context.rsp)
-                );
+                let foreign_title = title.is_some()
+                    && (receipt["thread_id"].as_u64() != Some(u64::from(event.tid))
+                        || receipt["before"]["RSP"]
+                            .as_u64()
+                            .and_then(|rsp| rsp.checked_sub(0x48))
+                            != Some(context.rsp));
                 if context.rip == target && context.dr6 & 2 != 0 && (!redirected || foreign_title) {
                     // The game reached the target by its own path, e.g. after an
                     // entry hit outside the idle window was let through. It
@@ -3061,18 +3114,23 @@ mod windows_transport {
                     session.set_context(event.tid, &context)?;
                     if let Some((before, selected, desired)) = &title {
                         acknowledged = true;
-                        let executed = read_session_u32(session, address + crate::title_progress::ACK)? == 1;
+                        let executed =
+                            read_session_u32(session, address + crate::title_progress::ACK)? == 1;
                         let after = title_capture(session, base, params, pc30001)?;
                         let row = after.get(selected.id)?;
                         if after.owner != before.owner || after.record != before.record {
-                            return Err(dispatch_error("The loaded character changed during title dispatch"));
+                            return Err(dispatch_error(
+                                "The loaded character changed during title dispatch",
+                            ));
                         }
                         receipt["title_readback"] = json!({
                             "executed": executed, "target_matched": row.count == u64::from(*desired),
                             "count": row.count.to_string(), "acquired": row.acquired
                         });
                         if !executed || row.count != u64::from(*desired) {
-                            failure = Some(dispatch_error("The game did not accept the title progress change"));
+                            failure = Some(dispatch_error(
+                                "The game did not accept the title progress change",
+                            ));
                         }
                         chosen = Some(event.tid);
                         session.resume(&event, true)?;

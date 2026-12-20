@@ -23,7 +23,8 @@ WebView2 Runtime, normally already present on Windows.
 
 The development **Player Editor** includes title progress on PC 2.02 and
 3.00.02. PC 3.00.02 has 477 titles, including 56 shown by ID. Event conditions
-are read-only. Live title writes and rewards still need validation.
+are read-only. One ordinary counter increment was verified on PC 3.00.02.
+Defeat-counter edits, rewards and persistence still need validation.
 
 The following additional Player Editor features require the
 exact supported PC v2.02 build: nine categories of prestige points, Amrita stored

@@ -34,11 +34,10 @@ pub mod item_kinds;
 pub mod jobs;
 pub mod maps;
 pub mod oracle;
-mod prestige;
-mod title_progress;
+mod pc30001;
 mod player_receipts;
 mod player_resources;
-mod pc30001;
+mod prestige;
 pub mod runtime_app;
 pub mod runtime_backup;
 pub mod save_app;
@@ -46,6 +45,7 @@ pub mod scan;
 #[cfg(feature = "test-fake")]
 pub mod scan_bench_api;
 pub mod scroll_completion;
+mod title_progress;
 
 pub use app::{FinalizePlan, FinalizeStep, JobContext, Role, RoleApplication};
 pub use contract::Contract;

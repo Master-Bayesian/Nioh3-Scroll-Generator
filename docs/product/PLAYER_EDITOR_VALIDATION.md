@@ -20,8 +20,11 @@ may be shared. The 26 rank rows extend through rank 25 at 1250 fame.
 The preview accepts `--serve --pc30002` for this catalog.
 
 The point summary is read-only on this build. Prestige budget and resource
-writes remain restricted to PC 2.02. Live counter changes, reward evaluation
-and save persistence on PC 3.00.02 remain unverified.
+writes remain restricted to PC 2.02. One owner-authorized PC 3.00.02 edit
+increased an ordinary counter by one below its first threshold. Independent
+readback and receipt verification agreed. Exactly three linked titles changed,
+none unlocked, and shutdown reported no pending remote calls. Defeat-counter
+writes, reward evaluation, and save persistence remain unverified.
 
 ## PC 2.02 budget and resource scope
 

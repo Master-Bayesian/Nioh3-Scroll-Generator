@@ -451,5 +451,5 @@ pub fn apply(
 #[cfg(feature = "test-fake")]
 #[path = "prestige/tests.rs"]
 pub mod test_fixture;
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-fake")))]
 pub(crate) mod tests;

@@ -290,6 +290,11 @@ try {
       check(id + ' tier visibility', await tier.count(), ng === 5 ? 1 : 0);
       if (tierLabel) check(id + ' tier label', await tier.locator('option:checked').innerText(), t(tierLabel));
       await page.getByText(t(help), { exact: true }).waitFor();
+      // A journey change can submit a request before the tier selection settles.
+      await page.waitForFunction(({ before, ng, extra }) =>
+        window.scrollFilters.requests.slice(before).some(({ method, params }) =>
+          method === 'search.feasibility' && params.query.playthrough === ng &&
+          params.query.calamity_extra === extra), { before, ng, extra }, { timeout: 5000 });
       const preflight = await lastRequest(page, 'search.feasibility', before);
       checkPayload(id + ' preflight payload',
         [preflight.query.playthrough, preflight.query.revision, preflight.query.calamity_extra,

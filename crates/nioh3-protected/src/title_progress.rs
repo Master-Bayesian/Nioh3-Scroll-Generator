@@ -102,7 +102,7 @@ pub(crate) fn execute(
     if params["confirmed"] != true
         || params["snapshot_id"] != snapshot.id()
         || params["process_id"] != snapshot.pid
-        || params["process_birth"] != snapshot.birth.to_string()
+        || params["process_birth"].as_str() != Some(snapshot.birth.to_string().as_str())
     {
         return Err(refused(
             "Reload and review title progress before applying the edit",
@@ -212,11 +212,12 @@ pub(crate) fn recover(
                     .and_then(|v| u32::try_from(v).ok())
                     .ok_or_else(HostError::invalid_request)?;
                 let row = snapshot.get(id).map_err(HostError::from_runtime)?;
-                if record["after"] == row.count.to_string() {
+                let count = row.count.to_string();
+                if record["after"].as_str() == Some(count.as_str()) {
                     record["state"] = json!("verified");
                     record["acquired"] = json!(row.acquired);
                     record["error"] = Value::Null;
-                } else if record["before"] == row.count.to_string() {
+                } else if record["before"].as_str() == Some(count.as_str()) {
                     record["state"] = json!("not_applied");
                 }
             }
