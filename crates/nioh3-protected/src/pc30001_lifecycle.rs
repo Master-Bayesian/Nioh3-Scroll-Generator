@@ -674,6 +674,14 @@ pub(super) fn adjudicate(equipment: &'static Equipment, record: &[u8]) -> Record
     }
 
     if matches!(origin, BirthOrigin::AuthoredRegistry(_)) {
+        // The authored materializer recomputes the marker for every occupied slot.
+        for (index, slot) in state.occupied() {
+            if slot.marked_star() != slot.star_row() {
+                audit
+                    .findings
+                    .push(Finding::StarFlagMismatch { slot: index });
+            }
+        }
         return audit;
     }
     let core_stars = (state.mode() == 9).then(|| state.core_stars(grade, &mut audit));

@@ -150,6 +150,24 @@ fn installed_appendix_c_lifecycle() -> Result<(), String> {
                 "value_not_natural",
             )?;
         }
+
+        // The materializer sets the marker on both declared and template-added slots.
+        for (slot, entry) in record[0x34..0xDC].as_chunks::<24>().0.iter().enumerate() {
+            if long(entry, 4) == u32::MAX {
+                continue;
+            }
+            let at = 0x34 + slot * 24;
+            let mut changed = record.to_vec();
+            changed[at + 14] ^= 0x04;
+            let audit = audit_case(equipment, &changed, "unnatural");
+            let finding = serde_json::json!({ "code": "star_flag_mismatch", "slot": slot });
+            assert!(
+                audit["findings"]
+                    .as_array()
+                    .is_some_and(|findings| findings.contains(&finding)),
+                "case {index}, slot {slot}: {audit}"
+            );
+        }
     }
 
     for i in [5, 6, 7, 8, 9, 10, 20, 68, 69] {
