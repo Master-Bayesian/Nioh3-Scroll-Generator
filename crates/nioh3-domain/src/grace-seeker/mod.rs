@@ -1,8 +1,11 @@
 //! Read-only PC 3.00.02 smith predictions for a single owned equipment record.
 //!
-//! Each step accepts the displayed grace, leaving all other entries alone.
+//! Sequence prediction accepts only graces. Search can also replace unprotected effects.
 //! This predicts offers independently of costs and unlocks. The caller
 //! resolves localized names from effect IDs.
+
+pub mod menu;
+pub mod search;
 
 use crate::equipment::{
     EFFECT_ENTRY_BYTES, EFFECT_ENTRY_COUNT, EFFECT_ENTRY_OFFSET, EQUIPMENT_RECORD_BYTES,
@@ -11,7 +14,7 @@ use crate::equipment::{
 use crate::rng::LcgStream;
 use std::collections::HashMap;
 
-type Record = [u8; EQUIPMENT_RECORD_BYTES];
+pub type Record = [u8; EQUIPMENT_RECORD_BYTES];
 const GRACE_FLAG: u8 = 0x02;
 const POOL_LEN: usize = 32;
 
@@ -174,11 +177,11 @@ fn entry(slot: usize) -> usize {
     EFFECT_ENTRY_OFFSET + slot * EFFECT_ENTRY_BYTES
 }
 
-fn word(r: &Record, i: usize) -> u16 {
+fn word(r: &[u8], i: usize) -> u16 {
     u16::from_le_bytes([r[i], r[i + 1]])
 }
 
-fn dword(r: &Record, i: usize) -> u32 {
+fn dword(r: &[u8], i: usize) -> u32 {
     u32::from_le_bytes(r[i..i + 4].try_into().unwrap())
 }
 
@@ -240,6 +243,34 @@ fn accept(r: &mut Record, k: usize, next: Grace) {
     r[a + 12] = 99;
 }
 
+// Single draw shared by sequence replay and the search frontier.
+fn draw(r: &Record, k: usize) -> Result<(Step, bool), Error> {
+    let a = entry(k);
+    let current = *CATALOG
+        .iter()
+        .find(|g| u32::from(g.effect) == dword(r, a + 4))
+        .ok_or(Error::MissingGrace)?;
+    let locked = r[a + 13] & 0x40 != 0 || r[a + 14] & (0x01 | STAR_ENTRY_FLAG) != 0;
+    let choices = if locked { Vec::new() } else { pool(current) };
+    let seed = seed(r, k);
+    let high = LcgStream::new(seed).u16();
+    let pool_size = choices.len();
+    let index = (pool_size > 0).then_some(usize::from(high) * pool_size / 65536);
+    let candidate = index.map(|j| choices[j]);
+    Ok((
+        Step {
+            current,
+            roll: r[a + 12],
+            seed,
+            high,
+            pool_size,
+            index,
+            candidate,
+        },
+        locked,
+    ))
+}
+
 /// Fixed context, fixed six other slots. At most 32 normalized graces plus the initial record.
 pub fn predict(bytes: &[u8], ctx: Context) -> Result<Sequence, Error> {
     predict_limited(bytes, ctx, POOL_LEN + 1)
@@ -267,7 +298,6 @@ pub fn predict_limited(bytes: &[u8], ctx: Context, limit: usize) -> Result<Seque
         return Err(Error::ZeroLimit);
     }
     let k = identify(&r)?;
-    let a = entry(k);
     let mut seen = HashMap::new();
     let mut steps = Vec::new();
     // Context stays fixed within a call. Compare complete records, including original roll.
@@ -282,26 +312,9 @@ pub fn predict_limited(bytes: &[u8], ctx: Context, limit: usize) -> Result<Seque
             break End::Limit;
         }
         seen.insert(r, steps.len());
-        let current = *CATALOG
-            .iter()
-            .find(|g| u32::from(g.effect) == dword(&r, a + 4))
-            .ok_or(Error::MissingGrace)?;
-        let locked = r[a + 13] & 0x40 != 0 || r[a + 14] & (0x01 | STAR_ENTRY_FLAG) != 0;
-        let choices = if locked { Vec::new() } else { pool(current) };
-        let seed = seed(&r, k);
-        let high = LcgStream::new(seed).u16();
-        let pool_size = choices.len();
-        let index = (pool_size > 0).then_some(usize::from(high) * pool_size / 65536);
-        let candidate = index.map(|j| choices[j]);
-        steps.push(Step {
-            current,
-            roll: r[a + 12],
-            seed,
-            high,
-            pool_size,
-            index,
-            candidate,
-        });
+        let (step, locked) = draw(&r, k)?;
+        let candidate = step.candidate;
+        steps.push(step);
         let Some(next) = candidate else {
             break if locked { End::Locked } else { End::Restricted };
         };
