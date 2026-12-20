@@ -2243,7 +2243,6 @@ ReShade 官网 · BSD-3-Clause	ReShade official website · BSD-3-Clause	ReShade 
 {region}，{source}第 {tier} 阶，{reward} ×{count}，{status}	{region}, {source} tier {tier}, {reward} ×{count}, {status}	{region}、{source} 第 {tier} 段階、{reward} ×{count}、{status}
 探索奖励	Exploration rewards	探索報酬
 其他来源	Other sources	その他の入手先
-未归属区域	Region unassigned	地域未割り当て
 刷新失败，仍显示上一次读取的技能容量。	Refresh failed. Showing the last loaded skill capacity.	更新に失敗しました。前回読み込んだスキル容量を表示しています。
 持有手记 {count}（每 4 本增加 1 点）	{count} notes held (4 per point)	手記 {count} 冊（4 冊で 1 ポイント）
 持有传书 {count}	{count} scrolls held	伝書 {count} 冊
@@ -2268,9 +2267,6 @@ ReShade 官网 · BSD-3-Clause	ReShade official website · BSD-3-Clause	ReShade 
 全部周目	All playthroughs	すべての周回
 第 {count} 周目	Playthrough {count}	{count} 周目
 任务名称	Mission name	ミッション名
-交换组	Shop group	交換グループ
-全部交换组	All shop groups	すべての交換グループ
-交换组 {group}	Shop group {group}	交換グループ {group}
 已领取选中的奖励，已从未完成列表移除。	The selected reward was collected and removed from the missing list.	選択した報酬を獲得したため、未完了一覧から除外しました。
 正在检查地图包…	Checking map pack…	マップパックを確認中…
 示意图 · 无地图包	Schematic · no map pack	模式図 · マップパックなし
@@ -2297,15 +2293,13 @@ ReShade 官网 · BSD-3-Clause	ReShade official website · BSD-3-Clause	ReShade 
 会话记号 ({count})	Session markers ({count})	セッションの目印（{count}）
 清除游戏记号：{era}，{reward}，{x}, {z}	Clear game marker: {era}, {reward}, {x}, {z}	ゲーム内の目印を消去：{era}、{reward}、{x}, {z}
 岛原敌人奖励	Shimabara enemy rewards	島原の敵の報酬
-敌人 {id}	Enemy {id}	敵 {id}
-领取状态未知	Claim state unknown	受領状況不明
+领取状态未知	Claim status unknown	受取状況不明
 价格 {count}	Cost {count}	価格 {count}
 已兑换 {count}	Exchanged {count}	交換済み {count}
 剩余数量未知	Remaining unknown	残数不明
 剩余 {count}	Remaining {count}	残り {count}
 岛原 · DLC2	Shimabara · DLC2	島原 · DLC2
 需要游戏版本 3.0.1.0 或更高版本	Requires game version 3.0.1.0 or later	ゲームバージョン 3.0.1.0 以上が必要
-此范围没有确认未完成的项目。	No confirmed missing entries in this scope.	この範囲に未完了と確認された項目はありません。
 合法范围：1–200	Legal range: 1–200	正規範囲：1～200
 合法范围：0–120（R3+）；R0–R2 为 0	Legal range: 0–120 (R3+), 0 for R0–R2	正規範囲：0～120（R3以上）、R0～R2は0
 合法范围：0–5	Legal range: 0–5	正規範囲：0～5
@@ -2328,3 +2322,19 @@ ReShade 官网 · BSD-3-Clause	ReShade official website · BSD-3-Clause	ReShade 
 所选词条不受支持。	The selected effect is unsupported.	選択した特殊効果には対応していません。
 词条槽位无效或重复。	An effect slot is invalid or repeated.	特殊効果の枠が無効か重複しています。
 装备在游戏中已变化，请重新读取角色后再修改。	The equipment changed in game. Reload the character before editing it.	ゲーム内で装備が変更されました。キャラクターを再読み込みしてから編集してください。
+鞍马山	Mount Kurama	鞍馬山
+八坂神社	Yasaka Shrine	八坂神社
+岛原游廓	Shimabara Pleasure District	島原遊郭
+下针金作	Sagebari Kinsaku	下針金作
+原城 · 恐惧城塞	Hara Castle · Fortress of Terror	原城・畏怖の城塞
+夜枭	Nue	鵺
+比冥海更深的地狱 · 岛原湾遗迹	A Hell Deeper than the Abyss · Shimabara Bay Ruins	冥海より深き地獄・島原湾遺跡
+诡计多端的伊格纳西奥	Ignacio the Schemer	謀計のイグナシオ
+日野江 · 西国无双的慈父之心	Hinoe · Affection of the Warrior of the West	日野江・西国無双の親心
+敌人奖励	Enemy rewards	敵の報酬
+1周目	1st Playthrough	1周目
+2周目	2nd Playthrough	2周目
+3周目	3rd Playthrough	3周目
+4周目	4th Playthrough	4周目
+已兑完	Fully exchanged	交換完了
+已兑换 {bought}/{limit}	Exchanged {bought}/{limit}	交換済み {bought}/{limit}

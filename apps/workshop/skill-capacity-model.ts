@@ -11,7 +11,7 @@ export type Era = (typeof eras)[number];
 export type Report = SkillCapacityResult["skill_capacity"];
 export type Bounds = SkillCapacityResult["map_calibration"]["regions"][number];
 export type Surface = SkillCapacityResult["map_calibration"]["eras"][string];
-export type RegionKey = number | "unassigned";
+export type RegionKey = number | `stage:${number}`;
 export type Source = "pickup" | "mission" | "object" | "chest" | "corpse" | "mujina" | "exploration" | "other";
 
 export const sourceLabels: Record<Source, string> = {
@@ -33,6 +33,31 @@ export type EraIndex = {
 
 export const isEraEligible = (era: Era, dlc2: boolean) => era.folder !== "shimabara" || dlc2;
 
+// PC 3.0.2.0 mission placements have stage names but no exploration score.
+const stages = new Map<number, {era: Era["folder"]; name: string}>([
+  [332257, {era: "heian", name: "鞍马山"}],
+  [358378, {era: "heian", name: "八坂神社"}],
+  [4052641, {era: "bakumatsu", name: "岛原游廓"}],
+]);
+
+function pointRegion(point: SkillPoint, bounds: Bounds[]): Bounds | undefined {
+  const hits = bounds.filter(row =>
+    point.x > row.min_x && point.x < row.max_x && point.z > row.min_z && point.z < row.max_z);
+  if (hits.length === 1) return hits[0];
+  // Match PR #66 for overlapping rectangles and points outside the boxes.
+  let nearest: Bounds | undefined;
+  let distance = Infinity;
+  for (const row of bounds) {
+    const dx = point.x - row.cx, dz = point.z - row.cz;
+    const squared = dx * dx + dz * dz;
+    if (squared < distance) {
+      nearest = row;
+      distance = squared;
+    }
+  }
+  return nearest;
+}
+
 export function capacityIndex(report: SkillCapacityResult): EraIndex[] {
   const progress = report.skill_capacity;
   return eras.map(era => {
@@ -52,18 +77,20 @@ export function capacityIndex(report: SkillCapacityResult): EraIndex[] {
           });
         }
       }
-      const unassigned: Region = {key: "unassigned", name: "未归属区域", targets: []};
       for (const point of progress.map_points.filter(point => point.era === era.name)) {
-        const hits = bounds.filter(row =>
-          point.x > row.min_x && point.x < row.max_x && point.z > row.min_z && point.z < row.max_z);
-        const region = hits.length === 1 ? regions.get(hits[0].id)! : unassigned;
+        const stage = stages.get(point.object_id);
+        const nearby = pointRegion(point, bounds);
+        const region: Region | undefined = stage?.era === era.folder
+          ? {key: `stage:${point.object_id}`, name: stage.name, targets: []}
+          : nearby && regions.get(nearby.id);
+        if (!region) continue;
+        regions.set(region.key, region);
         const source = kindToSource.get(point.kind);
         region.targets.push({
           key: `point:${point.object_id}`, kind: "point", point, reward: point,
           region: region.key, source: source && source !== "exploration" ? source : "other", completed: point.opened,
         });
       }
-      if (unassigned.targets.length) regions.set(unassigned.key, unassigned);
     }
     const groups = [...regions.values()];
     const targets = groups.flatMap(region => region.targets);
@@ -81,3 +108,32 @@ export const project = (surface: Surface, x: number, z: number) => ({
   x: (x - surface.fit.x0) * surface.fit.s,
   y: (z - surface.fit.z0) * surface.fit.s,
 });
+
+type ShopOffer = Report["shops"][number];
+export type ShopPlaythrough = 1 | 2 | 3 | 4;
+export type ShopItem = Pick<ShopOffer, "category" | "item_type" | "bought"> & {
+  playthrough: ShopPlaythrough;
+  limit: number | null;
+};
+
+export function shopPlaythrough({group, price}: Pick<ShopOffer, "group" | "price">): ShopPlaythrough {
+  if (group === 2) return 4;
+  if (group === 0 && price === 2) return 2;
+  if (group === 0 && price === 4) return 3;
+  return 1;
+}
+
+export function shopItems(offers: Report["shops"]): ShopItem[] {
+  const items = new Map<string, ShopItem>();
+  for (const {group, price, category, item_type, bought, remaining} of offers) {
+    if (!(group === 1 || ((group === 0 || group === 2) && item_type === "note") || bought > 0)) continue;
+    const playthrough = shopPlaythrough({group, price});
+    const key = `${playthrough}:${category}:${item_type}`;
+    const item = items.get(key) ?? {playthrough, category, item_type, bought: 0, limit: 0};
+    item.bought += bought;
+    // The save report exposes the native stock remainder rather than the catalog limit.
+    item.limit = remaining === null || item.limit === null ? null : item.limit + bought + remaining;
+    items.set(key, item);
+  }
+  return [...items.values()].sort((a, b) => a.playthrough - b.playthrough);
+}

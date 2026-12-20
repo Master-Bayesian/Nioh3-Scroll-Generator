@@ -6,9 +6,9 @@ import {createServer} from "node:http";
 import {mkdir, writeFile} from "node:fs/promises";
 import {join} from "node:path";
 import {build} from "esbuild";
-import {chromium, type Page} from "playwright";
+import {chromium, type Browser, type Page} from "playwright";
 import type {SkillCapacityResult} from "../src/skill-capacity-api";
-import {capacityIndex, eras, firstMissingEra} from "../../workshop/skill-capacity-model";
+import {capacityIndex, eras, firstMissingEra, shopItems, shopPlaythrough} from "../../workshop/skill-capacity-model";
 import catalog from "../../../crates/nioh3-protected/data/skill_capacity_catalog_v302.json";
 import calibration from "../../../crates/nioh3-protected/data/skill_capacity_map_calibration.json";
 import localeData from "../../workshop/ui-locales.json";
@@ -41,6 +41,8 @@ const makePoint = (id: number, x: number, z: number, completed = false): SkillPo
   ...reward, object_id: id, x, z, era: eras[0].name, kind: "大地图拾取", opened: completed,
   strict_confirmed: completed, flag_present: null, ng_states: null,
 });
+const shimabaraEnemies = [9077457, 9082692, 9046228];
+
 function fixture(dlc2: boolean): SkillCapacityResult {
   const shape = {era: eras[0].name, cx: 230, cz: 260, min_x: 60, max_x: 440, min_z: 100, max_z: 420};
   return {
@@ -62,7 +64,7 @@ function fixture(dlc2: boolean): SkillCapacityResult {
         ]},
         {id: 3, name: "岛原的年轻武者", era: eras[4].name, slots: [{playthrough: 5, cleared: false, items: [reward]}]},
       ],
-      enemies: [{id: 102, defeated: null, in_auxiliary_table: false, items: [reward]}],
+      enemies: [...shimabaraEnemies.map(id => ({id, defeated: null, in_auxiliary_table: false, items: [reward]}))],
       map_points: [
         makePoint(44, 180, 220), {...makePoint(45, 460, 520), kind: "宝箱", category: "samurai"},
         makePoint(46, 40, 680, true), {...makePoint(47, 350, 440), era: eras[4].name},
@@ -76,6 +78,7 @@ function fixture(dlc2: boolean): SkillCapacityResult {
       regions: [
         {...shape, id: 1001, name: "天龙川"},
         {...shape, id: 1002, name: "东海道", cx: 530, cz: 560, min_x: 380, max_x: 680, min_z: 360, max_z: 760},
+        {...shape, id: 1407, name: "原城", era: eras[4].name},
         {...shape, id: 1003, name: "滨松", cx: 640, cz: 580, min_x: 450, max_x: 800, min_z: 470, max_z: 760},
       ],
     },
@@ -88,7 +91,8 @@ test("era progress counts entries once and gates Shimabara independently of map 
   assert.equal(index.length, 5);
   assert.equal(index[0].missing, 3);
   assert.equal(index[0].completed, 2);
-  assert.equal(index[0].regions.find(region => region.key === "unassigned")?.targets.length, 2);
+  const pointRegions = index[0].targets.filter(target => target.kind === "point").map(target => [target.key, target.region]);
+  assert.deepEqual(pointRegions, [["point:44", 1001], ["point:46", 1001], ["point:45", 1002]]);
   assert.equal(index[3].targets.length, 0);
   assert.equal(index[4].eligible, false);
   assert.equal(index[4].targets.length, 0);
@@ -103,20 +107,66 @@ test("era progress counts entries once and gates Shimabara independently of map 
   assert.equal(firstMissingEra(capacityIndex(dlc)), eras[0]);
 });
 
-test("all 66 catalog points have strict region assignments or a reachable unassigned group", () => {
+function catalogFixture(): SkillCapacityResult {
   const report = fixture(true);
   report.map_calibration = calibration;
-  report.skill_capacity.regions = [];
+  report.skill_capacity.regions = catalog.regions.map(region => ({
+    id: region.region_id, era: region.era, name: region.name, score: 0, level: 0, tier_claimed: 0,
+    rewards: [{reward, tier: 1, claimed: false}],
+  }));
   report.skill_capacity.map_points = catalog.map_points.map(point => ({
     ...makePoint(point.object_id, point.x, point.z), ...point,
     category: point.category as SkillPoint["category"], item_type: point.item_type as SkillPoint["item_type"],
   }));
-  const index = capacityIndex(report);
-  assert.equal(index.flatMap(entry => entry.targets).length, 66);
-  assert.equal(index.flatMap(entry => entry.regions).filter(region => region.key !== "unassigned")
-    .flatMap(region => region.targets).length, 51);
-  assert.equal(index.flatMap(entry => entry.regions).filter(region => region.key === "unassigned")
-    .flatMap(region => region.targets).length, 15);
+  return report;
+}
+
+const stageNames = ["鞍马山", "八坂神社", "岛原游廓"] as const;
+const encounterNames = ["下针金作", "夜枭", "诡计多端的伊格纳西奥"] as const;
+const encounterLocations = ["原城 · 恐惧城塞", "比冥海更深的地狱 · 岛原湾遗迹", "日野江 · 西国无双的慈父之心"] as const;
+const excludedLabels = /未归属区域|地区待确认|附近区域（近似）|交换组|Shop group|交換グループ/i;
+
+test("all 66 catalog points use named stages or same-era calibrated regions", () => {
+  const report = catalogFixture();
+  const groups = capacityIndex(report).flatMap(entry => entry.regions);
+  const points = groups.flatMap(region => region.targets.filter(target => target.kind === "point"));
+  assert.equal(points.length, 66);
+  assert.equal(new Set(points.map(point => point.key)).size, 66);
+  const exploration = groups.flatMap(region => region.targets.filter(target => target.kind === "exploration"));
+  assert.equal(exploration.length, 42);
+  assert.equal(exploration.every(target => typeof target.region === "number"), true);
+  assert.deepEqual(groups.filter(region => typeof region.key === "string")
+    .map(region => [region.name, region.targets.map(target => target.key)]), [
+    [stageNames[0], ["point:332257"]], [stageNames[1], ["point:358378"]], [stageNames[2], ["point:4052641"]],
+  ]);
+  assert.ok(groups.every(region => region.name && !excludedLabels.test(region.name)));
+  for (const target of points) {
+    if (typeof target.region !== "number") continue;
+    const candidates = calibration.regions.filter(region => region.era === target.point.era);
+    const {x, z} = target.point;
+    const hits = candidates.filter(region => x > region.min_x && x < region.max_x && z > region.min_z && z < region.max_z);
+    const distance = (region: typeof candidates[number]) => (x - region.cx) ** 2 + (z - region.cz) ** 2;
+    const expected = hits.length === 1 ? hits[0] : candidates.sort((a, b) => distance(a) - distance(b))[0];
+    assert.equal(target.region, expected.id, target.key);
+  }
+});
+
+test("Sudama aggregates included offers by playthrough, category and item kind", () => {
+  const offer = {id: "fixture", ...reward, item_type: "note", bought: 0, remaining: 1} as const;
+  const input: SkillCapacityResult["skill_capacity"]["shops"] = [
+    {...offer, group: 0, price: 1, bought: 1, remaining: 3},
+    {...offer, group: 1, price: 3, bought: 1, remaining: 0},
+    {...offer, group: 0, price: 2},
+    {...offer, group: 0, price: 4},
+    {...offer, group: 2, price: 3},
+    {...offer, group: 0, price: 1000, item_type: "scroll"},
+    {...offer, group: 2, price: 3, item_type: "scroll"},
+    {...offer, group: 0, price: 1000, item_type: "scroll", bought: 1, remaining: null},
+  ];
+  assert.deepEqual(input.map(shopPlaythrough), [1, 1, 2, 3, 4, 1, 4, 1]);
+  assert.deepEqual(shopItems(input).map(row => [row.playthrough, row.item_type, row.bought, row.limit]), [
+    [1, "note", 2, 5], [1, "scroll", 1, null], [2, "note", 0, 1], [3, "note", 0, 1], [4, "note", 0, 1],
+  ]);
 });
 
 const locales = ["zh-CN", "en-US", "ja-JP"] as const;
@@ -126,7 +176,7 @@ const translate = (key: string, locale: UiLocale) =>
 
 test("capacity status and parameterized labels cover the three UI locales", () => {
   const keys = [
-    "仅显示未完成", "未归属区域", "示意图 · 无地图包", "正在检查地图包…", "地图包已验证",
+    "仅显示未完成", "周目", "全部周目", ...stageNames, ...encounterNames, ...encounterLocations, "示意图 · 无地图包", "正在检查地图包…", "地图包已验证",
     "已验证 · 正在显示示意图", "地图包不可用 · 示意图", "导入失败，原地图包仍可用。",
     "剩余数量未知", "已领取选中的奖励，已从未完成列表移除。",
     "{done}/{total} 已完成", "探索等级 {level}/4 · 第 {tier} 阶",
@@ -150,9 +200,9 @@ type BrowserState = {
   startHandshake: () => void;
 };
 
-function installFixture({locale, report}: {locale: UiLocale; report: SkillCapacityResult}) {
+function installFixture({locale, report, theme}: {locale: UiLocale; report: SkillCapacityResult; theme?: "light" | "dark"}) {
   localStorage.setItem("nioh3-ui-locale", locale);
-  localStorage.setItem("nioh3-theme", locale === "zh-CN" ? "light" : "dark");
+  localStorage.setItem("nioh3-theme", theme ?? (locale === "zh-CN" ? "light" : "dark"));
   const browser = window;
   const era = 0x96;
   const state: BrowserState = {
@@ -223,6 +273,28 @@ async function textVisible(page: Page, text: string) {
   await page.getByText(text, {exact: true}).first().waitFor();
 }
 
+async function openCapacity(
+  page: Page, url: string, locale: UiLocale, report: SkillCapacityResult, errors: string[],
+  theme?: "light" | "dark",
+) {
+  await page.addInitScript(`(() => {
+    const __name = (value) => value;
+    (${installFixture.toString()})(${JSON.stringify({locale, report, theme})});
+  })();`);
+
+  await page.goto(url);
+  const ready = page.locator('[data-search-ready="true"]');
+  const notice = page.locator('dialog[data-beta-startup-notice="true"]');
+  await notice.waitFor().catch(error => { throw Error(JSON.stringify(errors), {cause: error}); });
+  assert.equal(await ready.count(), 0);
+  await notice.locator('[data-action="beta-notice-confirm"]').click();
+  await notice.waitFor({state: "detached"});
+  await page.evaluate("window.getCapacityFixture().startHandshake()");
+  await ready.waitFor();
+  await page.getByRole("button", {name: translate("技能容量", locale), exact: true}).click();
+  await textVisible(page, translate("示意图 · 无地图包", locale));
+}
+
 test("Workshop capacity flow exercises the desktop bridge, map fallback and localized startup", {
   skip: !process.env.NIOH3_SKILL_CAPACITY_UI_OUTPUT, timeout: 90000,
 }, async () => {
@@ -243,6 +315,7 @@ test("Workshop capacity flow exercises the desktop bridge, map fallback and loca
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   const address = server.address();
   assert.ok(address && typeof address !== "string");
+  const url = "http://127.0.0.1:" + address.port;
   const browser = await chromium.launch();
   const receipts = [];
   try {
@@ -253,25 +326,10 @@ test("Workshop capacity flow exercises the desktop bridge, map fallback and loca
       page.setDefaultTimeout(6500);
       const errors: string[] = [];
       page.on("pageerror", error => errors.push(String(error)));
-      await page.addInitScript(`(() => {
-        const __name = (value) => value;
-        (${installFixture.toString()})(${JSON.stringify({locale, report: fixture(index !== 0)})});
-      })();`);
-
-      await page.goto(`http://127.0.0.1:${address.port}`);
-      const ready = page.locator('[data-search-ready="true"]');
-      const notice = page.locator('dialog[data-beta-startup-notice="true"]');
-      await notice.waitFor().catch(error => { throw Error(JSON.stringify(errors), {cause: error}); });
-      assert.equal(await ready.count(), 0);
-      await notice.locator('[data-action="beta-notice-confirm"]').click();
-      await notice.waitFor({state: "detached"});
-      await page.evaluate("window.getCapacityFixture().startHandshake()");
-      await ready.waitFor();
+      await openCapacity(page, url, locale, fixture(index !== 0), errors);
       const t = (key: string) => translate(key, locale);
       const button = (key: string) => page.getByRole("button", {name: t(key), exact: true});
-      await button("技能容量").click();
       const pageRoot = page.locator(".skill-capacity-page");
-      await textVisible(page, t("示意图 · 无地图包"));
       assert.equal(await pageRoot.locator(".capacity-era-tabs [role=tab]").count(), 5);
       const shimabara = page.locator("#capacity-era-shimabara");
       assert.equal(await shimabara.isEnabled(), index !== 0);
@@ -282,7 +340,7 @@ test("Workshop capacity flow exercises the desktop bridge, map fallback and loca
       assert.ok(await page.getByRole("checkbox", {name: t("仅显示未完成")}).isChecked());
       const row = page.locator('[data-capacity-target="point:44"]');
       const pin = page.locator('[data-capacity-pin="point:44"]');
-      const unassignedPin = page.locator('[data-capacity-pin="point:45"]');
+      const overlappingPin = page.locator('[data-capacity-pin="point:45"]');
       const paneSwitch = page.locator(".capacity-pane-switch");
       if (index === 2) {
         assert.ok(await paneSwitch.isVisible());
@@ -300,11 +358,12 @@ test("Workshop capacity flow exercises the desktop bridge, map fallback and loca
       } else {
         assert.ok(await row.evaluate(node => node.matches(":focus")));
       }
-      await unassignedPin.press("Space");
-      const unassignedRow = page.locator('[data-capacity-target="point:45"]');
-      await unassignedRow.waitFor();
-      assert.ok(await unassignedRow.evaluate(node => node.matches(":focus")));
-      await textVisible(page, t("未归属区域"));
+      await overlappingPin.press("Space");
+      const overlappingRow = page.locator('[data-capacity-target="point:45"]');
+      await overlappingRow.waitFor();
+      assert.ok(await overlappingRow.evaluate(node => node.matches(":focus")));
+      assert.match(await overlappingPin.getAttribute("aria-label") ?? "", new RegExp(t("东海道")));
+      assert.doesNotMatch(await pageRoot.innerText(), excludedLabels);
       const layout = await pageRoot.evaluate(root => {
         const map = root.querySelector(".capacity-map-card")!.getBoundingClientRect();
         const list = root.querySelector(".capacity-list-card")!.getBoundingClientRect();
@@ -405,6 +464,7 @@ test("Workshop capacity flow exercises the desktop bridge, map fallback and loca
         await textVisible(page, t("岛原敌人奖励"));
         await panel("sudama").click();
         await textVisible(page, t("剩余数量未知"));
+        assert.equal(await page.locator("#capacity-panel-sudama .capacity-empty").count(), 0);
         assert.ok(await clear.isEnabled());
         await clear.click();
         await clear.waitFor({state: "detached"});
@@ -441,14 +501,161 @@ test("Workshop capacity flow exercises the desktop bridge, map fallback and loca
         await refresh.click();
         assert.equal(await shimabara.getAttribute("aria-selected"), "true");
       }
+      if (index !== 0) {
+        await shimabara.click();
+        await page.locator("#capacity-module-mission").click();
+        await page.getByLabel(t("时代"), {exact: true}).selectOption("active");
+        for (const name of encounterNames) {
+          const row = page.locator(".capacity-mission-row").filter({hasText: t(name)});
+          await row.waitFor();
+          assert.equal(await row.locator("[data-status]").getAttribute("data-status"), "unknown");
+        }
+        await page.evaluate("window.getCapacityFixture().report.skill_capacity.missions = []");
+        await button("刷新技能容量").click();
+        await page.locator(".capacity-mission-row").first().waitFor();
+        const missionPanel = page.locator("#capacity-panel-mission");
+        await missionPanel.getByText(t("岛原的年轻武者"), {exact: true}).waitFor({state: "detached"});
+        const missing = page.getByRole("checkbox", {name: t("仅显示未完成")});
+        if (await missing.isChecked()) await missing.uncheck();
+        assert.equal(await missionPanel.locator(".capacity-empty").count(), 0);
+      }
       assert.deepEqual(errors, []);
       const activity = await page.evaluate("({requests: window.getCapacityFixture().requests, markerCalls: window.getCapacityFixture().markerCalls})");
       receipts.push({locale, theme, viewport, layout, activity});
       await context.close();
     }
-    await writeFile(join(output, "skill-capacity-ui.json"), JSON.stringify({passed: true, receipts}, null, 2) + "\n");
+    const waveF4 = await captureWaveF4(browser, url, output);
+    await writeFile(join(output, "skill-capacity-ui.json"), JSON.stringify({passed: true, receipts, waveF4}, null, 2) + "\n");
   } finally {
     await browser.close();
     server.close();
   }
 });
+
+async function captureWaveF4(browser: Browser, url: string, output: string) {
+  const report = catalogFixture();
+  report.skill_capacity.enemies = catalog.enemies.map((enemy, index) => ({
+    id: enemy.enemy_id, defeated: [true, false, null][index], in_auxiliary_table: false,
+    items: enemy.items.map(item => ({
+      ...item, category: item.category as SkillPoint["category"], item_type: item.item_type as SkillPoint["item_type"],
+    })),
+  }));
+  report.skill_capacity.shops = catalog.shops.map((offer, index) => ({
+    id: offer.source_id, group: offer.group, price: offer.price,
+    category: offer.category as SkillPoint["category"], item_type: offer.item_type as SkillPoint["item_type"],
+    bought: index === 0 ? 1 : index % 7 === 0 ? offer.limit_candidate : 0,
+    remaining: index === 0 ? offer.limit_candidate - 1 : index % 7 === 0 ? 0 : offer.limit_candidate,
+  }));
+  const scenarios = [
+    {name: "light", theme: "light", viewport: {width: 1280, height: 900}},
+    {name: "dark", theme: "dark", viewport: {width: 1280, height: 900}},
+    {name: "narrow", theme: "dark", viewport: {width: 580, height: 1180}},
+  ] as const;
+  const evidence = [];
+  for (const {name, theme, viewport} of scenarios) {
+    const context = await browser.newContext({viewport: name === "narrow" ? {width: 780, height: viewport.height} : viewport, colorScheme: theme});
+    try {
+      const page = await context.newPage();
+      page.setDefaultTimeout(6500);
+      const errors: string[] = [];
+      page.on("pageerror", error => errors.push(String(error)));
+      await openCapacity(page, url, "zh-CN", report, errors, theme);
+      if (name === "narrow") await page.setViewportSize(viewport);
+      const root = page.locator(".skill-capacity-page");
+      assert.equal(await page.locator("html").getAttribute("data-theme"), theme);
+      await page.locator("#capacity-era-shimabara").click();
+      await page.locator("#capacity-module-mission").click();
+      await page.getByRole("checkbox", {name: "仅显示未完成"}).uncheck();
+
+      const mission = page.locator("#capacity-panel-mission");
+      for (const [index, enemy] of encounterNames.entries()) {
+        const row = mission.locator(".capacity-mission-row").filter({hasText: enemy});
+        await row.getByText(encounterLocations[index], {exact: true}).waitFor();
+        assert.equal(await row.locator(".capacity-reward-status").getAttribute("data-status"),
+          ["claimed", "unclaimed", "unknown"][index]);
+      }
+      const geometry = await mission.locator(".capacity-mission-row").last().evaluate(row => {
+        return {width: row.getBoundingClientRect().width, label: row.querySelector(".capacity-reward-label")!.getBoundingClientRect().top,
+          rewards: row.querySelector(".capacity-reward-items")!.getBoundingClientRect().top,
+          status: row.querySelector(".capacity-reward-status")!.getBoundingClientRect().top};
+      });
+      assert.ok(geometry.width <= 528);
+      assert.equal(geometry.label, geometry.status);
+      assert.equal(geometry.rewards > geometry.label, name === "narrow");
+      const statuses = await mission.locator(".capacity-reward-status").evaluateAll(badges => {
+        const canvas = document.createElement("canvas");
+        const context = canvas.getContext("2d")!;
+        return badges.map(badge => {
+          const style = getComputedStyle(badge);
+          const [fg, bg] = [style.color, style.backgroundColor].map(color => {
+            context.clearRect(0, 0, 1, 1);
+            context.fillStyle = color;
+            context.fillRect(0, 0, 1, 1);
+            const rgb = Array.from(context.getImageData(0, 0, 1, 1).data).slice(0, 3).map(value => {
+              const channel = value / 255;
+              return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+            });
+            return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+          });
+          return {status: badge.getAttribute("data-status"), contrast: (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05)};
+        });
+      });
+      assert.ok(statuses.every(badge => badge.contrast >= 4.5), JSON.stringify(statuses));
+      const listBounds = (await mission.locator(".capacity-reward-list").boundingBox())!;
+      const lastRow = (await mission.locator(".capacity-mission-row").last().boundingBox())!;
+      assert.ok(lastRow.y + lastRow.height <= listBounds.y + listBounds.height, "All encounter rows must fit in the screenshot");
+      await root.screenshot({path: join(output, "mission-rewards-" + name + ".png")});
+      evidence.push({name, theme, viewport, dpr: await page.evaluate(() => devicePixelRatio), geometry, statuses});
+
+      assert.deepEqual(errors, []);
+      if (name === "narrow") continue;
+      await page.locator("#capacity-module-sudama").click();
+      const sudama = page.locator("#capacity-panel-sudama");
+      const headings = ["一周目", "二周目", "三周目", "四周目"];
+      assert.deepEqual(await sudama.locator("h3").allTextContents(), headings);
+      assert.doesNotMatch(await root.innerText(), excludedLabels);
+      const playthrough = root.getByLabel("周目", {exact: true});
+      await playthrough.selectOption("4");
+      assert.deepEqual(await sudama.locator("h3").allTextContents(), ["四周目"]);
+      await playthrough.selectOption("");
+      await page.setViewportSize({width: viewport.width, height: 1180});
+      await root.screenshot({path: join(output, "sudama-" + name + ".png")});
+      await page.setViewportSize(viewport);
+
+      await page.locator("#capacity-module-map").click();
+      const tree = page.locator(".capacity-list-card");
+      const trees = [];
+      for (const [era, names] of [["heian", stageNames.slice(0, 2)], ["bakumatsu", stageNames.slice(2)]] as const) {
+        await page.locator("#capacity-era-" + era).click();
+        for (const stage of names) {
+          const group = tree.locator(".capacity-region-toggle").filter({hasText: stage});
+          await group.waitFor();
+          await group.scrollIntoViewIfNeeded();
+        }
+        assert.doesNotMatch(await tree.innerText(), excludedLabels);
+        trees.push((await tree.screenshot()).toString("base64"));
+        const stage = tree.locator(".capacity-region-toggle").filter({hasText: names[0]});
+        await stage.click();
+        assert.equal(await tree.locator(".capacity-region-toggle").count(), 1);
+        assert.equal(await page.locator("[data-capacity-pin]").count(), 1);
+        await tree.getByRole("button", {name: "全部区域", exact: true}).click();
+      }
+      // Show two genuine tree captures side by side because the UI displays one era at a time.
+      const comparison = await context.newPage();
+      await comparison.setContent('<main style="display:inline-flex;gap:8px"></main>');
+      await comparison.locator("main").evaluate((root, images) => {
+        for (const png of images) {
+          const image = document.createElement("img");
+          image.src = "data:image/png;base64," + png;
+          root.append(image);
+        }
+      }, trees);
+      await comparison.locator("main img").evaluateAll(images => Promise.all(images.map(image => (image as HTMLImageElement).decode())));
+      await comparison.locator("main").screenshot({path: join(output, "map-tree-" + name + ".png")});
+      assert.deepEqual(errors, []);
+    } finally {
+      await context.close();
+    }
+  }
+  return evidence;
+}

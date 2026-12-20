@@ -1,7 +1,7 @@
 import React from "react";
 import type {SkillCategory, SkillItemKind, SkillReward} from "../desktop/src/skill-capacity-api";
-import {localize, localizeFormat} from "./presentation";
-import {sourceLabels, type Target} from "./skill-capacity-model";
+import {currentLocale, localize, localizeFormat} from "./presentation";
+import {sourceLabels, type ShopPlaythrough, type Target} from "./skill-capacity-model";
 
 export const categories: Record<SkillCategory, string> = {common: "共通", samurai: "武士", ninja: "忍者"};
 const items: Record<SkillCategory, Record<SkillItemKind, string>> = {
@@ -28,3 +28,7 @@ export function targetLabel(target: Target, region: string) {
     })
     : localizeFormat("{region}，{source}第 {tier} 阶，{reward} ×{count}，{status}", {...args, tier: target.tier});
 }
+
+const playthroughLabels = ["一周目", "二周目", "三周目", "四周目"] as const;
+export const shopPlaythroughLabel = (count: ShopPlaythrough) => currentLocale() === "zh-CN"
+  ? playthroughLabels[count - 1] : localizeFormat(`${count}周目`, {});
