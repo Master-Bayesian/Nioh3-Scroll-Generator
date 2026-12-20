@@ -182,7 +182,7 @@ void run(Dll& dll,Tests& t,bool dc,const std::filesystem::path& staging) {
     Pc3Caps caps{sizeof(Pc3Caps)};
     U status=probe(nvidia,&caps);
     t.record(backend,"abi3_probe_both_ticket_revisions",status==Pc3Ok && version()==3 &&
-        caps.backend==(dc?2u:1u) && caps.revision_bits==3 && caps.feature_bits==15 &&
+        caps.backend==(dc?2u:1u) && caps.revision_bits==3 && caps.feature_bits==(15 | PC3_FEATURE_CALAMITY_PATH_REVEAL) &&
         caps.max_enemy_rows==4096 && caps.max_rule_rows==1024,status);
     if (status!=Pc3Ok) return;
 
@@ -266,11 +266,13 @@ void run(Dll& dll,Tests& t,bool dc,const std::filesystem::path& staging) {
     Fixture r4;
     r4.rarity=4;
     r4.sections[Pc3Config][1]=0;
-    r4.effect(114,4,1,0,5,0);
+    // Slot two is a Calamity Path. A starred special row is eligible only
+    // during reveal in this fixture, exercising both independent filters.
+    r4.effect(114,4,3,0,5,0);
     r4.effect(113,0,1,0,0,5);
     r4.group(2,101,73);
     r4.group(3,114,73);
-    check("r4_first_clear_replacement_star",r4,{1,2},{1,1});
+    check("r4_calamity_path_replacement_star",r4,{1,2},{1,1});
     r4.sections[Pc3CriteriaGroups].clear();
     r4.sections[Pc3Alternatives].clear();
     r4.sections[Pc3Effects][1*12+8]=0;

@@ -118,8 +118,8 @@ pub struct EffectPreview {
 /// Map one generated sequence into the payload's effect entries.
 ///
 /// The reference packs `metadata` as
-/// `roll_percent | category_and_flags << 8 | effect_flags << 16` and leaves the
-/// two tail words zero; both sides must keep that exact packing.
+/// `roll_percent | category_and_flags << 8 | effect_flags << 16`. Tail words
+/// are copied independently.
 pub fn effect_previews(record: &ScrollRecord) -> Vec<EffectPreview> {
     record
         .effects
@@ -132,8 +132,8 @@ pub fn effect_previews(record: &ScrollRecord) -> Vec<EffectPreview> {
                 | (u32::from(effect.category_and_flags) << 8)
                 | (u32::from(effect.effect_flags) << 16),
             prefix: effect.prefix_word,
-            tail_0: 0,
-            tail_1: 0,
+            tail_0: effect.tail_0,
+            tail_1: effect.tail_1,
             roll_percent: Some(effect.roll_percent),
         })
         .collect()
@@ -540,6 +540,8 @@ mod tests {
             candidate_count: 3,
             resolved_value: -7,
             prefix_word: 0xA051,
+            tail_0: 0,
+            tail_1: 0,
         }
     }
 

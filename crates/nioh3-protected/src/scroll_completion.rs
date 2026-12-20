@@ -77,7 +77,7 @@ pub fn prediction_json(
 
 use crate::pc30001::{long, word};
 use nioh3_pc30001::{
-    scroll_engine::{self as sc, CandidateFilter, ScrollContext},
+    scroll_engine::{self as sc, CandidateFilter, CandidateSlot, ScrollContext},
     Resources, Revision,
 };
 
@@ -140,6 +140,11 @@ fn installed_prediction(
             if target < n && !r.category_pool(ctx.grade, &used)?.is_empty() {
                 r.category_allocator(ctx.grade, &mut used, 0, &mut rng)?;
             }
+            let tail_1 = if target < n {
+                long(&source[target], 0x14)
+            } else {
+                0
+            };
             let pool = r.candidates(
                 ctx,
                 CandidateFilter {
@@ -147,7 +152,7 @@ fn installed_prediction(
                     old: (target < n).then(|| word(&source[target], 4)),
                     prior_groups: &groups,
                     caps: &caps,
-                    stage: None,
+                    slot: CandidateSlot::replacement(tail_1),
                 },
             )?;
             let (id, v) = r.replacement(&pool, ctx.grade, level, &mut rng)?;
@@ -155,6 +160,9 @@ fn installed_prediction(
                 return Err("unsupported category".into());
             }
             let mut result = [0; 24];
+            if target < n {
+                result[0x10..].copy_from_slice(&source[target][0x10..]);
+            }
             result[4..6].copy_from_slice(&id.to_le_bytes());
             result[14] = (r.effect(id)?[32] >> 1) & 4;
             v.apply(&mut result);

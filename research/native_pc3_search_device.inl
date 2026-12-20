@@ -349,7 +349,10 @@ P3_FN P3Slot p3Replace(P3Plan p, P3Record r, P3Slots slots, P3Slots prior, uint 
         }
     }
     pool.source = slots; pool.prior = prior;
-    pool.target = target; pool.special = 0; pool.bonus = 0;
+    pool.target = target; pool.bonus = 0;
+    // This kernel only finalizes freshly generated slots. Use the same request
+    // position as p3Stage to select the persisted special pool.
+    pool.special = uint(!fill && p3Word(p,3) == 0xd523u && target == 1u && target < slots.count);
     pool.column = fill ? 2u : 1u;
     pool.alternate = p3At(p,9,r.mode,7);
     pool.old = P3_NONE;

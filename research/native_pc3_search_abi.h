@@ -4,6 +4,7 @@
 
 #define PC3_SEED_SEARCH_ABI 3u
 #define PC3_SECTION_COUNT 21u
+#define PC3_FEATURE_CALAMITY_PATH_REVEAL (1u << 4)
 #define PC3_DISPLAY_MASK 0x0fffffffu
 #define PC3_CALAMITY 0xd523u
 #define PC3_NONE 0xffffffffu

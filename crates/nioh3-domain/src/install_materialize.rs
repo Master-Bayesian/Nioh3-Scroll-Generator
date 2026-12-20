@@ -85,11 +85,9 @@ impl std::error::Error for InstallMaterializeError {}
 ///
 /// Mirrors `serialize_ng3_rarity3_effect_slots`,
 /// `serialize_ng3_rarity4_stage_one_effect_slots` and
-/// `serialize_rarity5_grace_effect_slots`. Each writes the four words at
-/// `+0x00..+0x10` and leaves `tail_0`/`tail_1` zero, then fills every remaining
-/// slot's id with `EMPTY_EFFECT_ID`; the three reference serializers agree
-/// byte for byte on that layout.
-fn serialize_effect_slots(effects: &[ScrollEffect]) -> [u8; EFFECT_AREA_BYTES] {
+/// `serialize_rarity5_grace_effect_slots`. Occupied slots carry both tail words.
+/// Fresh legacy effects supply zero tails. Unused slots carry the empty ID.
+pub(crate) fn serialize_effect_slots(effects: &[ScrollEffect]) -> [u8; EFFECT_AREA_BYTES] {
     let mut output = [0u8; EFFECT_AREA_BYTES];
     for (index, effect) in effects.iter().enumerate() {
         if index >= EFFECT_SLOT_COUNT {
@@ -104,6 +102,8 @@ fn serialize_effect_slots(effects: &[ScrollEffect]) -> [u8; EFFECT_AREA_BYTES] {
         output[offset + 8..offset + 12]
             .copy_from_slice(&(effect.resolved_value as u32).to_le_bytes());
         output[offset + 12..offset + 16].copy_from_slice(&metadata.to_le_bytes());
+        output[offset + 16..offset + 20].copy_from_slice(&effect.tail_0.to_le_bytes());
+        output[offset + 20..offset + 24].copy_from_slice(&effect.tail_1.to_le_bytes());
     }
     for index in effects.len().min(EFFECT_SLOT_COUNT)..EFFECT_SLOT_COUNT {
         let offset = index * EFFECT_SLOT_STRIDE;
@@ -608,6 +608,23 @@ mod tests {
             RARITY_DIVINE,
             RARITY5_GRACE_SLOT,
         )
+    }
+
+    #[test]
+    fn decoding_and_serializing_a_slot_keeps_both_tail_words() {
+        let mut record = template();
+        record.write_u8(0x30, RARITY_FINALIZABLE).unwrap();
+        record.write_u32(0x5C, 0x1357_BDF0).unwrap();
+        record.write_u32(0x60, 0x2468_ACE1).unwrap();
+
+        let sequence = ScrollRecord::from_rarity4_final_record(&record, 0, false).unwrap();
+        let effects = crate::preview::effect_previews(&sequence);
+        assert_eq!(
+            (effects[1].tail_0, effects[1].tail_1),
+            (0x1357_BDF0, 0x2468_ACE1)
+        );
+        let serialized = sequence.serialize_rarity4_stage_one_slots().unwrap();
+        assert_eq!(&serialized[0x28..0x30], &record.as_bytes()[0x5C..0x64]);
     }
 
     /// The rarity-5 installation record binds the generated sequence to the

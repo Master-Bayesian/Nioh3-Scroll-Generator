@@ -219,6 +219,14 @@ pub(crate) fn run(args: impl IntoIterator<Item = String>) -> Result<()> {
         let compile_start = Instant::now();
         let q = parse(&pc, &case["query"])?;
         let p = Profile::parse(&query_params(&q, 0))?;
+        if p.ctx.item == sc::CALAMITY
+            && p.ctx.grade.get() == 4
+            && device
+                .as_ref()
+                .is_some_and(|gpu| !gpu.supports_calamity_path_reveal())
+        {
+            return Err("The selected fused GPU lacks Calamity Path reveal support".into());
+        }
         let pivot = compile(&pc.r, p, &q, pc.map(p), true)?;
         let plan = plan::Plan::compile(&pc.r, p, &q, &pivot, pc.map(p))?;
         let compile_ms = elapsed_ms(compile_start);

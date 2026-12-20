@@ -355,7 +355,7 @@ impl Installed {
                                 old: None,
                                 prior_groups: &[],
                                 caps: &self.r.capacities(p.ctx.grade),
-                                stage: Some(sc::SlotRequest { bonus, special }),
+                                slot: sc::CandidateSlot::Stage(sc::SlotRequest { bonus, special }),
                             },
                         )
                         .map_err(mismatch)?;

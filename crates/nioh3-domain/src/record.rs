@@ -302,6 +302,8 @@ pub struct ScrollEffect {
     pub candidate_count: u32,
     pub resolved_value: i32,
     pub prefix_word: u16,
+    pub tail_0: u32,
+    pub tail_1: u32,
 }
 
 impl ScrollEffect {
@@ -346,27 +348,9 @@ impl ScrollRecord {
         {
             return Err(RecordError::UnsupportedEffectContext);
         }
-        let mut output = [0u8; EFFECT_AREA_BYTES];
-        for (index, effect) in self.effects.iter().enumerate() {
-            let offset = index * EFFECT_SLOT_STRIDE;
-            let metadata = u32::from(effect.roll_percent)
-                | (u32::from(effect.category_and_flags) << 8)
-                | (u32::from(effect.effect_flags) << 16);
-            // `ScrollEffect::prefix_word` carries the recovered uint16 group
-            // key, which the reference serializer zero-extends into the u32
-            // word at `+0x00`.
-            output[offset..offset + 4]
-                .copy_from_slice(&u32::from(effect.prefix_word).to_le_bytes());
-            output[offset + 4..offset + 8].copy_from_slice(&effect.effect_id.to_le_bytes());
-            output[offset + 8..offset + 12]
-                .copy_from_slice(&(effect.resolved_value as u32).to_le_bytes());
-            output[offset + 12..offset + 16].copy_from_slice(&metadata.to_le_bytes());
-        }
-        for index in self.effects.len()..EFFECT_SLOT_COUNT {
-            let offset = index * EFFECT_SLOT_STRIDE;
-            output[offset + 4..offset + 8].copy_from_slice(&EMPTY_EFFECT_ID.to_le_bytes());
-        }
-        Ok(output)
+        Ok(crate::install_materialize::serialize_effect_slots(
+            &self.effects,
+        ))
     }
 
     /// Decode the typed preview sequence of a completed rarity-4 record.
@@ -400,6 +384,8 @@ impl ScrollRecord {
                 // by every serialized record this crate can produce; the
                 // reference decode path reads the whole u32.
                 prefix_word: slot.prefix_word as u16,
+                tail_0: slot.tail_0,
+                tail_1: slot.tail_1,
             });
         }
         Ok(Self {
@@ -516,6 +502,8 @@ mod tests {
             candidate_count: 1,
             resolved_value: 1,
             prefix_word: 0x4C80,
+            tail_0: 0,
+            tail_1: 0,
         }
     }
 

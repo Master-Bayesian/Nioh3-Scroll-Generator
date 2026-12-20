@@ -288,7 +288,7 @@ inline bool probe_answers(const U* observed) {
 }
 
 inline void caps(Pc3Caps& out, U backend) {
-    out = {sizeof(Pc3Caps), backend, 3, 15, PC3_MAX_ENEMY_ROWS,
+    out = {sizeof(Pc3Caps), backend, 3, 15 | PC3_FEATURE_CALAMITY_PATH_REVEAL, PC3_MAX_ENEMY_ROWS,
            PC3_MAX_RULE_ROWS, PC3_MAX_WINDOW_TRIALS, 0};
 }
 } // namespace pc3_host

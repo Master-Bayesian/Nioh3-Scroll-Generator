@@ -304,7 +304,7 @@ fn compare(r: &Resources, addresses: &BTreeMap<usize, usize>, k: &str, v: &Value
                     old: Some(old),
                     prior_groups: &[u16at(prior, 2)],
                     caps: &r.capacities(ctx.grade),
-                    stage: None,
+                    slot: nioh3_pc30001::scroll_engine::CandidateSlot::replacement(0),
                 },
             )?;
             if k == "pool" {

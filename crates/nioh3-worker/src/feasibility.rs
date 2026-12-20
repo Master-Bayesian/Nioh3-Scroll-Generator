@@ -13,7 +13,9 @@
 
 use nioh3_domain::effect::{EffectTableIndex, NativeWeightContext};
 use nioh3_pc30001::{
-    scroll_engine::{playthrough, CandidateFilter, ScrollContext, SlotRequest, CALAMITY},
+    scroll_engine::{
+        playthrough, CandidateFilter, CandidateSlot, ScrollContext, SlotRequest, CALAMITY,
+    },
     Resources,
 };
 
@@ -73,7 +75,7 @@ pub(crate) fn installed_star_supply(
                 old: None,
                 prior_groups: &[],
                 caps: &resources.capacities(context.grade),
-                stage,
+                slot: stage.map_or(CandidateSlot::replacement(0), CandidateSlot::Stage),
             },
         )?;
         for (id, _) in pool {

@@ -46,6 +46,7 @@ Stage-one generation and finalized previews are kept strictly separate (`crates/
 - `completion_candidates` (`0x24FF4CC`) admits occupied slots (`word != 0`) that are unlocked (`s[13] & 0x40 == 0`, `bit 6 (0x40)` clear) and lack effect flags `bit 2 (0x04)` or `bit 1 (0x02)` (`s[14] & 0x06 == 0`).
 - `prior_ids` excludes empty slots, raw placeholder ID `1`, and `u32::MAX`.
 - `r4_fill`: when occupied count `< 6` and a slot has raw ID `1` (`未完成的杰作` / Unfinished Masterpiece), the finalizer temporarily promotes grade `4 → 5`, runs replacement into slot `target = n` (non-reveal column), and restores grade `5 → 4`.
+- Calamity Path slots use slot `+0x14` bit 0. Native generation marks the second `0xD523` request at `0x202B3F` and copies the effect area with both tail words. Reroll preserves this bit at `0x24FF88A`–`0x24FF896` and compares it with candidate flags bit 10 at `0x24FFA8F`–`0x24FFA9B` independently of the stage star filter. Studio sets the bit during generation and reads it from existing slots during prediction. Predicted replacement records retain both tail words. Fused R4 Calamity search requires a device that advertises Path reveal support.
 - Reroll seeding (`0x24FF7B7` in PC `2.x`; `0x24FF688` in PC `3.0.1.0`): `low32(d + c + rarity * c * (d >> 16) + 7 * (slot << 16) + sum(raw_id * min(roll, 100)))`, discarding `(slot + c) & 31` draws before conditional category allocation.
 
 ## 4. Star affix and Grace metadata bits
