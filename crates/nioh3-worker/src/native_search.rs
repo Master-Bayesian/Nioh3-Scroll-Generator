@@ -397,6 +397,18 @@ impl Accelerator {
     /// version, an unresolvable export or a rejected strict-GPU policy all
     /// yield `None`, exactly like `seed_accelerator._load_accelerator`.
     pub fn load(application_root: &Path, override_path: Option<&Path>) -> Option<Self> {
+        Self::load_with_preference(
+            application_root,
+            override_path,
+            SeedBackendPreference::from_environment()?,
+        )
+    }
+
+    pub(crate) fn load_with_preference(
+        application_root: &Path,
+        override_path: Option<&Path>,
+        preference: SeedBackendPreference,
+    ) -> Option<Self> {
         let module_path = match override_path {
             Some(path) => path.to_path_buf(),
             None => application_root
@@ -409,7 +421,6 @@ impl Accelerator {
             build_id: native.build_id(),
         };
         let direct_seed = DirectSeed::load(application_root);
-        let preference = SeedBackendPreference::from_environment()?;
         Some(Self {
             identity,
             native,

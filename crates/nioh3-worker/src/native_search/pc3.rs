@@ -7,7 +7,7 @@ use std::{
 
 const ABI: u32 = 3;
 #[cfg(windows)]
-const CUDA_PC3_SHA256: &str = "f0af6bfc647b717fc0ca26423516fd94179e6f36fe86ec54190fa4884f54f779";
+const CUDA_PC3_SHA256: &str = "c594c98e9333bb2c738f9e14d67179c4e68239516af3d34d2c944c181645196a";
 pub const WINDOW_TRIALS: u64 = 16_384;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

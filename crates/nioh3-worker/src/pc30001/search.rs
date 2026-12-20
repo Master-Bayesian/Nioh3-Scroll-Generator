@@ -20,7 +20,10 @@ use crate::{
         NativePivotQuery as Pivot, PageRequest, PrimaryPivotFamilySpec, SearchBackend,
     },
 };
-use crate::{direct_seed::SeedBackendPreference, native_search::pc3};
+use crate::{
+    direct_seed::{SeedBackendChoice, SeedBackendPreference},
+    native_search::pc3,
+};
 use std::{
     path::{Path, PathBuf},
     sync::{Arc, OnceLock},
@@ -37,12 +40,20 @@ pub(crate) struct Factory {
     source: Arc<engine::Materializer>,
     root: PathBuf,
     cuda_override: Option<PathBuf>,
-    device: OnceLock<Option<Arc<pc3::Device>>>,
+    preference: Option<SeedBackendPreference>,
+    cuda: OnceLock<Option<Arc<pc3::Device>>>,
+    directcompute: OnceLock<Option<Arc<pc3::Device>>>,
+}
+
+enum GpuRoute {
+    Fused(Arc<pc3::Device>),
+    Legacy(Arc<SearchBackend>),
+    Unavailable,
 }
 fn candidate_backends(pref: SeedBackendPreference) -> &'static [pc3::Backend] {
     use pc3::Backend::{Cuda, DirectCompute};
     match pref {
-        SeedBackendPreference::Auto => &[DirectCompute, Cuda],
+        SeedBackendPreference::Auto => &[Cuda, DirectCompute],
         SeedBackendPreference::Cuda => &[Cuda],
         SeedBackendPreference::DirectCompute => &[DirectCompute],
     }
@@ -50,30 +61,61 @@ fn candidate_backends(pref: SeedBackendPreference) -> &'static [pc3::Backend] {
 
 impl Factory {
     pub fn new(root: &Path, path: Option<&Path>, source: Arc<engine::Materializer>) -> Self {
+        let preference = SeedBackendPreference::from_environment();
         Self {
-            legacy: SearchBackend::load(root, path).map(Arc::new),
+            legacy: preference
+                .and_then(|pref| SearchBackend::load_with_preference(root, path, pref))
+                .map(Arc::new),
             source,
             root: root.to_owned(),
             cuda_override: path.map(Path::to_owned),
-            device: OnceLock::new(),
+            preference,
+            cuda: OnceLock::new(),
+            directcompute: OnceLock::new(),
         }
     }
 
-    fn device(&self) -> Option<Arc<pc3::Device>> {
-        self.device
-            .get_or_init(|| {
-                let allowed = candidate_backends(SeedBackendPreference::from_environment()?);
-                allowed
-                    .iter()
-                    .find_map(|&backend| {
-                        pc3::Device::load(&self.root, self.cuda_override.as_deref(), backend)
-                    })
-                    .map(Arc::new)
-            })
-            .clone()
+    fn gpu_route(&self, preference: SeedBackendPreference, pivot: &Pivot) -> GpuRoute {
+        let mut legacy_choice = None;
+        for &backend in candidate_backends(preference) {
+            let cached = match backend {
+                pc3::Backend::Cuda => &self.cuda,
+                pc3::Backend::DirectCompute => &self.directcompute,
+            };
+            if let Some(device) = cached.get_or_init(|| {
+                pc3::Device::load(&self.root, self.cuda_override.as_deref(), backend).map(Arc::new)
+            }) {
+                return GpuRoute::Fused(device.clone());
+            }
+            if let Some(legacy) = &self.legacy {
+                if matches!(pivot, Pivot::PrimaryPivot { .. }) && legacy.preimage().is_err() {
+                    continue;
+                }
+                let selected = legacy_choice.get_or_insert_with(|| {
+                    let caps = legacy.capabilities();
+                    preference.select(
+                        caps.cuda_seed_acceleration,
+                        caps.directcompute_seed_acceleration,
+                        ExecutionPolicy::StrictGpu,
+                    )
+                });
+                if matches!(
+                    (backend, *selected),
+                    (pc3::Backend::Cuda, SeedBackendChoice::Cuda)
+                        | (
+                            pc3::Backend::DirectCompute,
+                            SeedBackendChoice::DirectCompute
+                        )
+                ) {
+                    return GpuRoute::Legacy(legacy.clone());
+                }
+            }
+        }
+        GpuRoute::Unavailable
     }
 }
 struct Scan {
+    preference: SeedBackendPreference,
     backend: Option<Arc<SearchBackend>>,
     fused: Option<(Arc<pc3::Device>, plan::Plan)>,
     continuation: Option<String>,
@@ -113,27 +155,32 @@ impl SearchFactory for Factory {
                 STAR_EFFECT_UNAVAILABLE,
             ));
         }
+        let preference = self.preference.ok_or_else(|| {
+            CollectorError::new("INVALID_REQUEST", "Invalid NIOH3_SEED_BACKEND preference")
+        })?;
+        let qualified = pc.has_fused_resources();
         let pivot = compile(
             &pc.r,
             p,
             q,
             pc.map(p),
-            self.legacy.as_ref().is_some_and(|b| b.preimage().is_ok()),
+            qualified || self.legacy.as_ref().is_some_and(|b| b.preimage().is_ok()),
         )
         .map_err(failed)?;
-        let fused = if pc.has_fused_resources() {
-            self.device()
-                .map(|device| {
-                    plan::Plan::compile(&pc.r, p, q, &pivot, pc.map(p)).map(|plan| (device, plan))
-                })
-                .transpose()
-                .map_err(failed)?
+        let (backend, fused, continuation) = if qualified {
+            let plan = plan::Plan::compile(&pc.r, p, q, &pivot, pc.map(p)).map_err(failed)?;
+            let continuation = Some(plan.identity());
+            match self.gpu_route(preference, &pivot) {
+                GpuRoute::Fused(device) => (None, Some((device, plan)), continuation),
+                GpuRoute::Legacy(backend) => (Some(backend), None, continuation),
+                GpuRoute::Unavailable => (None, None, continuation),
+            }
         } else {
-            None
+            (self.legacy.clone(), None, None)
         };
-        let continuation = fused.as_ref().map(|(_, plan)| plan.identity());
         Ok(Arc::new(Scan {
-            backend: self.legacy.clone(),
+            preference,
+            backend,
             fused,
             continuation,
             pivot,
@@ -281,48 +328,11 @@ impl Scan {
         limit: usize,
         cancelled: &dyn Fn() -> bool,
     ) -> std::result::Result<(Vec<PivotMatch>, u64), CollectorError> {
-        let window = PivotWindow {
-            start_index: start,
-            stop_index: end,
-            draw_index: 1,
-            low16_stride: self.pivot.low16_stride(),
-        };
         let mut cursor = start;
         let mut hits = vec![];
         while cursor < end && hits.len() < limit && !cancelled() {
             cursor += 1;
-            let seed = match &self.pivot {
-                Pivot::PrimaryPivot { families } => {
-                    let seed = crate::search_backend::replay_primary_pivot_seed(families, cursor)
-                        .map_err(failed)?;
-                    let mut local = cursor - 1;
-                    let f = families
-                        .iter()
-                        .find(|f| {
-                            if local < f.pivot_state_count() {
-                                true
-                            } else {
-                                local -= f.pivot_state_count();
-                                false
-                            }
-                        })
-                        .ok_or_else(|| failed("invalid family"))?;
-                    let mut rng = Stream::new(seed);
-                    let mut word = 0;
-                    for _ in 0..f.params.promotion_draw_index {
-                        word = rng.high_word();
-                    }
-                    if !f.promotion_u16_runs.iter().any(|a| a.contains(word as u16)) {
-                        continue;
-                    }
-                    seed
-                }
-                Pivot::Natural { values } | Pivot::R4Primary { values, .. } => {
-                    SearchBackend::replay_pivot_seed(values, &window, cursor).map_err(failed)?
-                }
-                _ => return Err(failed("incompatible installed pivot")),
-            };
-            if seed <= sc::DISPLAY_MASK && seed as u16 != 0 {
+            if let Some(seed) = window::pivot_seed(&self.pivot, cursor)? {
                 hits.push(PivotMatch {
                     seed,
                     trial: cursor,
@@ -358,6 +368,10 @@ impl SearchCollector for Scan {
         let end = start.saturating_add(b.max_trials_per_batch).min(size);
         let mut cursor = start;
         let limit = b.result_count.max(4096);
+        let allow_cpu_fallback =
+            b.allow_cpu_fallback && self.preference != SeedBackendPreference::DirectCompute;
+        let policy = ExecutionPolicy::from_allow_cpu_fallback(allow_cpu_fallback);
+        let no_gpu = self.preference.select(false, false, policy);
         let mut matches = vec![];
         let mut report = IntersectionReport {
             start_after_trial: start,
@@ -375,12 +389,10 @@ impl SearchCollector for Scan {
                 .as_ref()
                 .ok_or(NativeSearchError::Unavailable)
                 .and_then(|backend| {
-                    let _pin = backend.pin_policy(ExecutionPolicy::from_allow_cpu_fallback(
-                        b.allow_cpu_fallback,
-                    ))?;
+                    let _pin = backend.pin_policy(policy)?;
                     let _preimage = backend.pin_preimage_policy(
                         crate::preimage::PreimagePolicy::from_allow_cpu_fallback(
-                            b.allow_cpu_fallback,
+                            allow_cpu_fallback,
                         ),
                     );
                     backend.collect_page(
@@ -392,14 +404,21 @@ impl SearchCollector for Scan {
             let (raw, next) = match page {
                 Ok(page) => (page.matches, page.next_cursor),
                 Err(
-                    e
-                    @ (NativeSearchError::Unavailable | NativeSearchError::PreimageUnavailable(_)),
-                ) => {
-                    if !b.allow_cpu_fallback {
-                        return Err(CollectorError::unavailable(format!("{e:?}")));
+                    e @ (NativeSearchError::Unavailable
+                    | NativeSearchError::CudaUnavailable { .. }
+                    | NativeSearchError::DirectComputeUnavailable(_)
+                    | NativeSearchError::PreimageUnavailable(_)),
+                ) => match no_gpu {
+                    SeedBackendChoice::CpuOptIn => {
+                        self.cpu(cursor, cursor + chunk, limit, cancelled)?
                     }
-                    self.cpu(cursor, cursor + chunk, limit, cancelled)?
-                }
+                    SeedBackendChoice::RefusedCuda | SeedBackendChoice::RefusedDirectCompute => {
+                        return Err(CollectorError::unavailable(format!("{no_gpu:?}: {e:?}")));
+                    }
+                    SeedBackendChoice::Cuda | SeedBackendChoice::DirectCompute => {
+                        return Err(failed("GPU choice returned without capability"));
+                    }
+                },
                 Err(e) => return Err(failed(e)),
             };
             if next <= cursor {
@@ -559,6 +578,7 @@ mod tests {
                 "rarity {rarity}"
             );
             let scan = Scan {
+                preference: SeedBackendPreference::Auto,
                 fused: None,
                 continuation: None,
                 backend: if (rarity == 5 && !available) || (rarity != 5 && !native_pivot) {
@@ -664,6 +684,7 @@ mod tests {
                 let mut starred = q.clone();
                 starred.require_star_effect = true;
                 let cpu = Scan {
+                    preference: SeedBackendPreference::Auto,
                     fused: None,
                     continuation: None,
                     backend: None,
@@ -675,6 +696,13 @@ mod tests {
                 let full = collect(&cpu, &starred, offset, 4096);
                 if rarity == 4 {
                     assert!(!full.matches.is_empty(), "R4 with named primary and Grace");
+                    let pivot_count = (offset + 1..=end)
+                        .filter(|&trial| window::pivot_seed(&cpu.pivot, trial).unwrap().is_some())
+                        .count() as u64;
+                    assert_eq!(
+                        full.intersection_report.as_ref().unwrap().fixed_seed_count,
+                        pivot_count
+                    );
                 }
                 assert_eq!(full.matches, expected_starred);
                 assert_eq!(full.next_start_after_trial, Some(end));
@@ -720,11 +748,11 @@ mod tests {
     }
 
     #[test]
-    fn candidate_backends_prefers_direct_compute_on_auto() {
+    fn candidate_backends_prefers_cuda_on_auto() {
         use pc3::Backend::{Cuda, DirectCompute};
         assert_eq!(
             candidate_backends(SeedBackendPreference::Auto),
-            &[DirectCompute, Cuda]
+            &[Cuda, DirectCompute]
         );
         assert_eq!(candidate_backends(SeedBackendPreference::Cuda), &[Cuda]);
         assert_eq!(
