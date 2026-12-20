@@ -326,6 +326,21 @@ impl AuditRoute {
     }
 }
 
+#[derive(Clone, Copy)]
+enum AuditProfile {
+    Pc2,
+    Pc3 {
+        fresh_budget: usize,
+        occupied: [bool; EFFECT_ENTRY_COUNT],
+    },
+}
+
+impl AuditProfile {
+    fn legacy(self) -> bool {
+        matches!(self, Self::Pc2)
+    }
+}
+
 /// The audit of one record against natural drop generation.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct RecordAudit {
@@ -970,8 +985,32 @@ impl<'a> EquipmentRules<'a> {
     /// effect when a record is reordered, so only the counts of innate, hell,
     /// set, grace and random effects and each effect's pool and value matter.
     pub fn audit(&self, record: &[u8]) -> RecordAudit {
+        self.audit_record(record, AuditProfile::Pc2)
+    }
+
+    /// Pool, role, count, category and roll constraints for the PC3 lifecycle.
+    /// The caller owns PC3 identity, Core star transitions and numeric lanes.
+    pub fn audit_pc3_structure(
+        &self,
+        record: &[u8],
+        fresh_budget: usize,
+        occupied: [bool; EFFECT_ENTRY_COUNT],
+    ) -> RecordAudit {
+        self.audit_record(
+            record,
+            AuditProfile::Pc3 { fresh_budget, occupied },
+        )
+    }
+
+    fn audit_record(&self, record: &[u8], profile: AuditProfile) -> RecordAudit {
         let mut audit = RecordAudit::default();
-        if record.len() < EQUIPMENT_RECORD_BYTES {
+        let legacy = profile.legacy();
+        let minimum = if legacy {
+            EQUIPMENT_RECORD_BYTES
+        } else {
+            EFFECT_ENTRY_OFFSET + EFFECT_ENTRY_COUNT * EFFECT_ENTRY_BYTES
+        };
+        if record.len() < minimum {
             audit.findings.push(Finding::UnknownItem);
             return audit;
         }
@@ -982,7 +1021,11 @@ impl<'a> EquipmentRules<'a> {
         let rarity = record[0x30];
         let flags = u32::from_le_bytes([record[0x18], record[0x19], record[0x1A], record[0x1B]]);
         let hell = record[0x1A] & HELL_RECORD_FLAG != 0;
-        let route = AuditRoute::from_flags(flags);
+        let route = if legacy {
+            AuditRoute::from_flags(flags)
+        } else {
+            AuditRoute::Standard
+        };
         let Some(item) = self.item(item_id).copied() else {
             audit.unverified.push(Finding::UnknownItem);
             return audit;
@@ -1016,21 +1059,29 @@ impl<'a> EquipmentRules<'a> {
                 let entry = &record[EFFECT_ENTRY_OFFSET + slot * EFFECT_ENTRY_BYTES..]
                     [..EFFECT_ENTRY_BYTES];
                 let effect_id = u32::from_le_bytes([entry[4], entry[5], entry[6], entry[7]]);
-                (effect_id != u32::MAX).then(|| {
+                let occupied = match profile {
+                    AuditProfile::Pc2 => effect_id != u32::MAX,
+                    AuditProfile::Pc3 { occupied, .. } => occupied[slot],
+                };
+                occupied.then(|| {
                     let value = u32::from_le_bytes([entry[8], entry[9], entry[10], entry[11]]);
                     (slot, effect_id, value, entry[0xC], entry[0xE])
                 })
             })
             .collect();
-        if expected_roles.len() != entries.len() {
+        let expected_count = match profile {
+            AuditProfile::Pc2 => expected_roles.len(),
+            AuditProfile::Pc3 { fresh_budget, .. } => fresh_budget,
+        };
+        if expected_count != entries.len() {
             let count = Finding::EffectCount {
-                expected: expected_roles.len(),
+                expected: expected_count,
                 actual: entries.len(),
             };
             // With no eligible skill, the second lottery miss clears the
             // marked destination before the original normalizer compacts it.
             if item.needs_random_slot_skill_state()
-                && entries.len() + 1 == expected_roles.len()
+                && entries.len() + 1 == expected_count
                 && entries
                     .iter()
                     .all(|entry| entry.4 & SKILL_RESTRICTED_ENTRY_FLAG == 0)
@@ -1099,7 +1150,7 @@ impl<'a> EquipmentRules<'a> {
                 .groups_by_key
                 .get(&effect.group_key)
                 .is_none_or(|group| entry[0xD] & 0x3F == (group.category_key & 0x3F) as u8);
-            if recorded_group != effect.group_key || !category_matches {
+            if legacy && (recorded_group != effect.group_key || !category_matches) {
                 definite.push(Finding::ReplacedEffect {
                     slot,
                     recorded_group,
@@ -1118,10 +1169,10 @@ impl<'a> EquipmentRules<'a> {
             } else {
                 StarPolicy::Generated
             };
-            if !star_policy.marker_matches(star_row, marked) {
+            if (legacy || !item.soul_core()) && !star_policy.marker_matches(star_row, marked) {
                 definite.push(Finding::StarFlagMismatch { slot });
             }
-            if star_policy == StarPolicy::PreserveSlotMarker
+            if legacy && star_policy == StarPolicy::PreserveSlotMarker
                 && marked != star_row
                 && !replacement_flags_allow(effect.flags, true)
             {
@@ -1129,7 +1180,11 @@ impl<'a> EquipmentRules<'a> {
             }
             let counts_as_star = star_policy.counts_as_star(star_row, marked);
             stars += usize::from(counts_as_star);
-            if star_row && counts_as_star && effect.rarity_weight(rarity) == 0.0 {
+            if (legacy || !item.soul_core())
+                && star_row
+                && counts_as_star
+                && effect.rarity_weight(rarity) == 0.0
+            {
                 structural.push(Finding::StarBelowRarity { slot });
             }
             match slot_eligibility(role, id, hell, pool, &hell_pool) {
@@ -1149,6 +1204,14 @@ impl<'a> EquipmentRules<'a> {
                 SlotEligibility::OutsideRandomPool => {
                     structural.push(Finding::NotInPool { slot });
                 }
+            }
+            if !legacy {
+                if !matches!(role, SlotRole::Set | SlotRole::Grace)
+                    && !matches!(self.roll_reachable(rarity, roll), Ok(true))
+                {
+                    values.push(Finding::RollOutOfRange { slot, roll });
+                }
+                continue;
             }
             let familiarity_marked = entry_flags & FAMILIARITY_ENTRY_FLAG != 0;
             let slot_addition = if item.has_secondary_value() {
@@ -1226,7 +1289,7 @@ impl<'a> EquipmentRules<'a> {
                 });
             }
         }
-        if stars > 1 {
+        if (legacy || !item.soul_core()) && stars > 1 {
             structural.push(Finding::MultipleStars);
         }
         // Apply the same transitions as the generator. Physical slots may

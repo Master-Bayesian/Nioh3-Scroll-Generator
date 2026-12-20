@@ -36,6 +36,49 @@ impl Grade {
             }
     }
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AuthoredEffect {
+    pub id: u32,
+    pub roll: u8,
+}
+
+/// Explicit inputs to the archive 03 ordinal 483 registry dispatcher.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AuthoredRewardDescriptor {
+    pub level: u32,
+    pub seed: u32,
+    pub grade: u32,
+    pub entries: [AuthoredEffect; 7],
+    pub reinforcement: i16,
+    pub key: u16,
+    pub item: u16,
+    pub hell_choice: u8,
+    pub branch: u8,
+}
+
+impl AuthoredRewardDescriptor {
+    pub(crate) fn parse(row: &[u8; 92]) -> Self {
+        Self {
+            level: long(row, 4),
+            seed: long(row, 8),
+            grade: long(row, 12),
+            entries: std::array::from_fn(|i| AuthoredEffect {
+                id: long(row, 0x18 + 8 * i),
+                roll: row[0x1C + 8 * i],
+            }),
+            reinforcement: word(row, 0x50) as i16,
+            key: word(row, 0x52),
+            item: word(row, 0x54),
+            hell_choice: row[0x5A],
+            branch: row[0x5B],
+        }
+    }
+
+    pub fn declared(&self) -> impl Iterator<Item = AuthoredEffect> + '_ {
+        self.entries.iter().copied().filter(|entry| entry.id != 0 && entry.id != u32::MAX)
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct BuilderHeader {
     pub item: u16,
@@ -81,13 +124,14 @@ pub fn set_bonus_plus_check(item: &[u8; 416], rarity: u8, flags: u32) -> SetBonu
     }
 }
 
-/// Check the observable output of the ordinary and Grace temper writers.
-pub fn may_be_blacksmith_result_pc3(
+/// Check the saved destination and quote roll for ordinary or Grace tempering.
+/// The owned writer renormalizes the record, so the quote value is irrelevant.
+pub fn blacksmith_offer_shape(
     resources: &Resources,
-    record: &[u8; 240],
+    record: &[u8],
     slot: usize,
 ) -> bool {
-    let Some(entry) = record[0x34..0xDC].as_chunks::<24>().0.get(slot) else {
+    let Some(entry) = record.get(0x34..0xDC).and_then(|entries| entries.as_chunks::<24>().0.get(slot)) else {
         return false;
     };
     let Ok(id) = u16::try_from(long(entry, 4)) else {
@@ -146,26 +190,14 @@ pub fn may_be_blacksmith_result_pc3(
         }
     }
 
-    let flags = long(record, 0x18);
-    let familiar = entry[14] & 16 != 0;
-    let active =
-        familiarity_cap(item, record[0x30]) > 0 && (long(record, 20) > 0 || flags & 1 != 0);
-    resources
-        .normalize_slot(
-            id,
-            entry[12],
-            effective_level(item, word(record, 6), flags),
-            active && familiar,
-            secondary(item),
-        )
-        .is_ok_and(|value| slot_matches(entry, value))
+    true
 }
 
 pub fn slot_matches(entry: &[u8; 24], value: NormalizedSlot) -> bool {
     value.value as u32 == long(entry, 8)
         && value.familiarity == (entry[14] & 16 != 0)
         && value.group == word(entry, 0)
-        && value.category == entry[13] & 63
+        && value.category & 63 == entry[13] & 63
 }
 
 pub fn write_level(old: u16, requested: u16, flags: u32) -> u16 {
@@ -822,6 +854,48 @@ impl Resources {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn authored_reward_descriptor_reads_all_explicit_fields() {
+        let mut raw = [0; 92];
+        raw[4..8].copy_from_slice(&190u32.to_le_bytes());
+        raw[8..12].copy_from_slice(&0xBEEF1234u32.to_le_bytes());
+        raw[12..16].copy_from_slice(&5u32.to_le_bytes());
+        for index in 0..7 {
+            let offset = 0x18 + 8 * index;
+            raw[offset..offset + 4].copy_from_slice(&(0x1234u32 + index as u32).to_le_bytes());
+            raw[offset + 4] = (index * 10) as u8;
+        }
+        raw[0x50..0x52].copy_from_slice(&(-5i16).to_le_bytes());
+        raw[0x52..0x54].copy_from_slice(&0x123Au16.to_le_bytes());
+        raw[0x54..0x56].copy_from_slice(&0x4F00u16.to_le_bytes());
+        raw[0x5A] = 2;
+        raw[0x5B] = 1;
+        let row = AuthoredRewardDescriptor::parse(&raw);
+        assert_eq!((row.level, row.seed, row.grade), (190, 0xBEEF1234, 5));
+        assert_eq!((row.key, row.item, row.reinforcement), (0x123A, 0x4F00, -5));
+        assert_eq!((row.hell_choice, row.branch), (2, 1));
+        assert_eq!(row.declared().collect::<Vec<_>>(), std::array::from_fn::<_, 7, _>(|index| {
+            AuthoredEffect { id: 0x1234 + index as u32, roll: (index * 10) as u8 }
+        }));
+    }
+
+    #[test]
+    fn installed_authored_table_and_lifecycle_inputs() -> Result<()> {
+        let Some(exe) = crate::pc30001_test_input::game() else {
+            return Ok(());
+        };
+        let r = Resources::load(&exe)?;
+        assert!(r.exact_tables_match);
+        assert_eq!(r.authored_rewards.len(), 1107);
+        assert_eq!(r.authored_rewards[143].key, 0xA192);
+        assert_eq!(r.authored_rewards[1106].key, 0xF377);
+        assert_eq!(r.param(0x98FE)?, f32::from(RARITY5_VALUE_LEVEL_BONUS));
+        for (grade, count) in [1, 2, 2, 3, 4, 5].into_iter().enumerate() {
+            assert_eq!(long(r.rarity(grade as u8)?, 0x34), count);
+        }
+        Ok(())
+    }
+
     #[test]
     fn fixed_level_and_set_bonus_plus_rules() -> Result<()> {
         let mut item = [0; 416];
