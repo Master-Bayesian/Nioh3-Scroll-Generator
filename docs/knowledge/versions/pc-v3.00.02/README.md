@@ -21,6 +21,7 @@ PC `v3.00.02` retains the PC `v3.00.01` offline generation rules, compact revisi
 - [Scroll drops, painting, and lifecycle (`战界绘卷` / `画龙点睛` / `添画` / `合轴`)](../pc-v3.00.01/scroll-painting-and-rarity.md)
 - [Ethereal weapons, gear rules, and Enhanced Martial Arts (`神宝` / `强化武技` / `地狱武技` / `八尺琼勾玉`)](../pc-v3.00.01/ethereal-weapons-and-gear-rules.md)
 - [DLC2 endgame tables, Graces, Penance, and restricted skills (`恩宠` / `难行石` / `深层修罗`)](../pc-v3.00.01/dlc2-endgame-tables-and-graces.md)
+- [Grace of Atago Gongen and Arts Proficiency damage (爱宕权现 / 琢技) — live Iai comparison](atago-gongen-iai.md)
 - [Combat and damage mechanics manual (`伤害公式` / `强化武技` / `地狱武技` / `精力伤害`)](../pc-v3.00.01/combat-damage-mechanics.md)
 - [PC v2.02 → PC v3.00.01 / v3.00.02 combat and table diff](../pc-v3.00.01/pc202-to-pc30001-combat-diff.md)
 

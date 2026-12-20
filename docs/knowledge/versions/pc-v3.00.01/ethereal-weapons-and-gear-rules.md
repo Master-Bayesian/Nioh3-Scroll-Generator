@@ -156,9 +156,19 @@ Exhaustive scan of PC `3.0.1.0` `.text` confirms **`0x2504408` has exactly `2` d
 ### 3.1 Verified `optional_multiplier` (`manager +0x230`) constants for purification `[STATIC]`
 
 - Rarity upgrade chance when `rarity < 5` (`0x1EE2D8C`): **`0x767B = 50`** (`50%`).
-- Grace-tier bonus options (`0x1EE2EC5`): `0x4FAF = 500` (`5%`), `0x380C = 2500` (`25%`), `0x8840 = 5000` (`50%`).
+- Ordinary-weapon star checks use `record +0x0E` as the defilement level. The purification branch at `0x1EE2EB2..0x1EE2EEE` loads ordinal 1473 thresholds for levels 1–3: `0x4FAF = 500` (5%), `0x380C = 2500` (25%), and `0x8840 = 5000` (50%). These override the default `300 / 10000` (3%) at `0x59C2BC`. Grace replacement at `0x2505888` receives no star-check context.
 - `bit 10 (0x0000_0400)` marking (`0x250457C`, caller `0x59CF87`, excludes accessories `0x2D32` via `0x1EE2CEC`): base `0xDFC4 = 10`, `+0xE28C = 80`, `+0xB01A = 30`.
 - All `5` callers of `0x2414F64`: `0x1E4EFC2`, `0x2022B43`, `0x202363B`, `0x20243BF`, `0x24BC61E`.
+
+### 3.2 Defilement and purification rules verified for Issue #68 [STATIC]
+
+The observations in [Issue #68](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/issues/68) were checked against PC `3.0.1.0` instructions. PC `3.0.2.0` retains the cited ordinal 1473 values. The purification entry and level-3 selector are at `0x1EE400C` and `0x1EE4145` in that build, compared with `0x1EE2D8C` and `0x1EE2EC5` in PC `3.0.1.0`.
+
+- Append mode scans `ord 66[rarity][+0x34] + fixed_count` effect slots. The base window is 4 for R4 and 5 for R5. An entry counts as fixed when `group != 0 && (entry[0x0D] & 0x40) != 0`. An R4 Crucible weapon with five occupied slots and no fixed entries therefore has a five-slot scan window when promoted to R5.
+- When `record +0x18` has bit 30 (`0x4000_0000`) set, purification skips R5 Grace replacement.
+- Defilement level-up at `0x2506034` uses ordinal 1473 thresholds `0xF26A = 150` (1.5% for regular enemies), `0x62C7 = 4000` (40% for area bosses `3510..3519`), and `0xCE1D = 1200` (12% for WaveBattle completion). Floor boss `3520` passes a zero threshold (0%).
+- The R5 promotion reroll helper `0x250008C` uses a roll range of `[90, 100]` and retains the greater of the existing and newly drawn rolls for eligible effect slots.
+- Fixed-level flag `0x0020_0000` sets the effective level to zero. Drop recalculation adds 10 to the R5 `value_level`. Ordinary and Grace blacksmith tempering (`0x2355E48` / `0x23561C4`) and fixed rewards (`0x2474FA0`) use the effective level directly.
 
 ---
 

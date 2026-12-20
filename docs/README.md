@@ -14,6 +14,7 @@
       - [Scroll and equipment generation](knowledge/versions/pc-v3.00.01/scroll-and-equipment-generation.md) — RNG, seed-bit gates, Rarity 5 synthesis, and static pool rules.
       - [Scroll painting and rarity lifecycle](knowledge/versions/pc-v3.00.01/scroll-painting-and-rarity.md) — scroll drops, finishing touches, repainting, and scroll fusion.
       - [Ethereal weapons and gear rules](knowledge/versions/pc-v3.00.01/ethereal-weapons-and-gear-rules.md) — Ethereal affix rules, Enhanced Martial Arts, Hell weapons, and Yasakani Magatama.
+      - [Set Bonus and Set Bonus+](knowledge/versions/pc-v3.00.01/set-bonus-and-set-bonus-plus.md) — fixed-set tiers, mixed-piece counting, and table data.
       - [DLC2 endgame tables and Graces](knowledge/versions/pc-v3.00.01/dlc2-endgame-tables-and-graces.md) — endgame Graces, progression caps, Penance, and restricted skills.
       - [Combat and damage mechanics](knowledge/versions/pc-v3.00.01/combat-damage-mechanics.md) — damage formula, Enhanced Martial Art & Hell weapon channels, and Ki damage.
       - [PC v2.02 to v3.00.01 / v3.00.02 combat diff](knowledge/versions/pc-v3.00.01/pc202-to-pc30001-combat-diff.md) — combat formula and data-table changes from PC 2.02 to DLC2.
