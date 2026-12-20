@@ -137,3 +137,10 @@ export function shopItems(offers: Report["shops"]): ShopItem[] {
   }
   return [...items.values()].sort((a, b) => a.playthrough - b.playthrough);
 }
+
+export function sudamaScope(shops: ShopItem[], playthrough: string, missingOnly: boolean) {
+  const scoped = shops.filter(shop => !playthrough || String(shop.playthrough) === playthrough);
+  const missing = scoped.filter(shop => shop.limit !== null && shop.bought < shop.limit).length;
+  const visible = missingOnly ? scoped.filter(shop => shop.limit === null || shop.bought < shop.limit) : scoped;
+  return {missing, total: scoped.length, visible};
+}

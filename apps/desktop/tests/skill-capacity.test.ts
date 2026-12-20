@@ -8,7 +8,7 @@ import {join} from "node:path";
 import {build} from "esbuild";
 import {chromium, type Browser, type Page} from "playwright";
 import type {SkillCapacityResult} from "../src/skill-capacity-api";
-import {capacityIndex, eras, firstMissingEra, shopItems, shopPlaythrough} from "../../workshop/skill-capacity-model";
+import {capacityIndex, eras, firstMissingEra, shopItems, shopPlaythrough, sudamaScope} from "../../workshop/skill-capacity-model";
 import catalog from "../../../crates/nioh3-protected/data/skill_capacity_catalog_v302.json";
 import calibration from "../../../crates/nioh3-protected/data/skill_capacity_map_calibration.json";
 import localeData from "../../workshop/ui-locales.json";
@@ -149,6 +149,19 @@ test("all 66 catalog points use named stages or same-era calibrated regions", ()
     const expected = hits.length === 1 ? hits[0] : candidates.sort((a, b) => distance(a) - distance(b))[0];
     assert.equal(target.region, expected.id, target.key);
   }
+});
+
+test("Sudama counts completion within the selected playthrough and keeps unknown stock visible", () => {
+  const offer = {id: "fixture", ...reward, item_type: "note", bought: 0} as const;
+  const shops = shopItems([
+    {...offer, group: 1, price: 1, remaining: 1},
+    {...offer, group: 0, price: 2, bought: 4, remaining: 0},
+    {...offer, group: 0, price: 4, remaining: null},
+  ]);
+  assert.deepEqual(sudamaScope(shops, "2", true), {missing: 0, total: 1, visible: []});
+  assert.equal(sudamaScope(shops, "2", false).visible.length, 1);
+  assert.equal(sudamaScope(shops, "3", true).visible[0].limit, null);
+  assert.equal(sudamaScope(shops, "", true).missing, 1);
 });
 
 test("Sudama aggregates included offers by playthrough, category and item kind", () => {

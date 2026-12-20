@@ -60,6 +60,20 @@ function rustCode(source: string, keepLiterals = false): string {
   return parts.join("");
 }
 
+function macroTreeEnd(code: string, start: number): number {
+  const closing: Record<string, string> = {"{": "}", "(": ")", "[": "]"};
+  const delimiters = [closing[code[start]]];
+  for (let index = start + 1; index < code.length; index++) {
+    const char = code[index];
+    if (Object.hasOwn(closing, char)) delimiters.push(closing[char]);
+    else if (char === "}" || char === ")" || char === "]") {
+      assert.equal(delimiters.pop(), char, "Unbalanced signature macro");
+      if (!delimiters.length) return index;
+    }
+  }
+  assert.fail("Unclosed signature macro");
+}
+
 function rustFunctionBody(source: string, name: string): string {
   const code = rustCode(source);
   const signature = new RegExp("\\bfn\\s+" + name + "\\b\\s*(?=[<(])", "g");
@@ -69,6 +83,13 @@ function rustFunctionBody(source: string, name: string): string {
   let start = matches[0].index + matches[0][0].length;
   for (; start < code.length; start++) {
     const char = code[start];
+    if (char === "!" && /[\p{ID_Continue}]\s*$/u.test(code.slice(0, start))) {
+      const tree = /^\s*[({\[]/.exec(code.slice(start + 1));
+      if (tree) {
+        start = macroTreeEnd(code, start + tree[0].length);
+        continue;
+      }
+    }
     if (!delimiters.length && (char === "{" || char === ";")) break;
     if (char === "-" && code[start + 1] === ">") {
       start++;
@@ -198,6 +219,20 @@ test("the validator detector skips nested signature expressions and return arrow
     assert.throws(() => assertDomainErrors(
       "fn patch(_: [u8; { 4 }]) -> Result<(), HostError>" + declaration, ["patch"],
     ), /Missing Rust body for patch/);
+  }
+});
+
+test("the validator detector skips signature macro token trees", () => {
+  assert.throws(() => assertDomainErrors(
+    "fn patch() -> result_ty!{} { Err(HostError::invalid_request()) }", ["patch"],
+  ), /fn patch must use domain-typed errors/);
+  assert.throws(() => assertDomainErrors(
+    "fn patch() -> ! { panic!(HostError::invalid_request()) }", ["patch"],
+  ), /fn patch must use domain-typed errors/);
+  for (const tree of ["{ [Err(HostError::invalid_request())] }", "(a < b)", "[x >> 1]"]) {
+    assert.doesNotThrow(() => assertDomainErrors(
+      "fn patch<T>() -> result_ty! " + tree + " where alias!{ T }: Copy { Ok(()) }", ["patch"],
+    ));
   }
 });
 

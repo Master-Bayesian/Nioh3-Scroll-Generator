@@ -9180,10 +9180,6 @@
       "Claim status unknown",
       "受取状況不明"
     ],
-    "价格 {count}": [
-      "Cost {count}",
-      "価格 {count}"
-    ],
     "已兑换 {count}": [
       "Exchanged {count}",
       "交換済み {count}"

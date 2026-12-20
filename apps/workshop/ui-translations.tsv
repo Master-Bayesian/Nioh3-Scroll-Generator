@@ -2294,7 +2294,6 @@ ReShade 官网 · BSD-3-Clause	ReShade official website · BSD-3-Clause	ReShade 
 清除游戏记号：{era}，{reward}，{x}, {z}	Clear game marker: {era}, {reward}, {x}, {z}	ゲーム内の目印を消去：{era}、{reward}、{x}, {z}
 岛原敌人奖励	Shimabara enemy rewards	島原の敵の報酬
 领取状态未知	Claim status unknown	受取状況不明
-价格 {count}	Cost {count}	価格 {count}
 已兑换 {count}	Exchanged {count}	交換済み {count}
 剩余数量未知	Remaining unknown	残数不明
 剩余 {count}	Remaining {count}	残り {count}

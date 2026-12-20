@@ -7,7 +7,7 @@ import {CapacityMap} from "./SkillCapacityMap";
 import {CapacityMarkers, useCapacityMarkers} from "./SkillCapacityMarkers";
 import {MissionRewards, SudamaRewards} from "./SkillCapacityRewards";
 import {categories, shopPlaythroughLabel, targetLabel} from "./skill-capacity-labels";
-import {capacityIndex, firstMissingEra, shopItems, sourceLabels} from "./skill-capacity-model";
+import {capacityIndex, firstMissingEra, shopItems, sudamaScope, sourceLabels} from "./skill-capacity-model";
 import type {Era, EraIndex, RegionKey, Report} from "./skill-capacity-model";
 import "./skill-capacity.css";
 
@@ -169,9 +169,9 @@ function CapacityReport({report}: {report: SkillCapacityResult}) {
   const playthroughs = [...new Set(progress.missions.flatMap(mission => mission.slots.map(slot => slot.playthrough)))].sort((a,b) => a-b);
   const shops = useMemo(() => shopItems(progress.shops), [progress.shops]);
   const shopPlaythroughs = [...new Set(shops.map(shop => shop.playthrough))];
-  function empty(missing: number, visible: number) {
+  function empty(missing: number, visible: number, total?: number) {
     if (visible > 0) return null;
-    if (missingOnly && missing === 0) return <div className="capacity-empty">
+    if (missingOnly && missing === 0 && total !== 0) return <div className="capacity-empty">
       <span>此范围没有待完成项目。</span><button onClick={() => setMissingOnly(false)}>显示全部</button>
     </div>;
     return <p className="capacity-empty">无匹配项目</p>;
@@ -232,7 +232,7 @@ function CapacityReport({report}: {report: SkillCapacityResult}) {
       </section>
       <section className="capacity-module-panel" id="capacity-panel-sudama"
         role="tabpanel" aria-labelledby="capacity-module-sudama" hidden={module !== "sudama"}>
-        {module === "sudama" && <SudamaRewards shops={shops} playthrough={shopPlaythrough} missingOnly={missingOnly} empty={empty} />}
+        {module === "sudama" && <SudamaRewards scope={sudamaScope(shops, shopPlaythrough, missingOnly)} empty={empty} />}
       </section>
     </div>
     <CapacityMarkers controller={markerController} index={index} entry={entry} report={progress}

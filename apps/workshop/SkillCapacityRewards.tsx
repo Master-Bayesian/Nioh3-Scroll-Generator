@@ -1,5 +1,5 @@
 import React from "react";
-import type {Report, Era, EraIndex, ShopItem} from "./skill-capacity-model";
+import type {Report, Era, EraIndex, sudamaScope} from "./skill-capacity-model";
 import {itemName, shopPlaythroughLabel, Reward} from "./skill-capacity-labels";
 import {currentLocale, localize, localizeFormat} from "./presentation";
 
@@ -85,16 +85,14 @@ export function MissionRewards({index, report, era, allEras, playthrough, search
   </div>;
 }
 
-export function SudamaRewards({shops, playthrough, missingOnly, empty}: {
-  shops: ShopItem[]; playthrough: string; missingOnly: boolean;
-  empty: (missing: number, visible: number) => React.ReactNode;
+export function SudamaRewards({scope, empty}: {
+  scope: ReturnType<typeof sudamaScope>;
+  empty: (missing: number, visible: number, total: number) => React.ReactNode;
 }) {
-  const playthroughs = [...new Set(shops.map(shop => shop.playthrough))];
-  const visible = shops.filter(shop => (!playthrough || String(shop.playthrough) === playthrough) &&
-    (!missingOnly || shop.limit === null || shop.bought < shop.limit));
-  const missing = shops.filter(shop => shop.limit !== null && shop.bought < shop.limit).length;
+  const {missing, total, visible} = scope;
+  const playthroughs = [...new Set(visible.map(shop => shop.playthrough))];
   return <div className="capacity-reward-list">
-    {empty(missing, visible.length)}
+    {empty(missing, visible.length, total)}
     {playthroughs.map(count => {
       const rows = visible.filter(shop => shop.playthrough === count);
       if (!rows.length) return null;
