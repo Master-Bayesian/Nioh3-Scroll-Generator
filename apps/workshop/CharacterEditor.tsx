@@ -26,6 +26,7 @@ import effectSources from "./effect-sources.json";
 import { copyText, desktop } from "./desktop-bridge";
 import { fillTemplateSlots, plainGameText } from "./game-text";
 import { Notice } from "./Notice";
+import { GraceSeeker } from "./GraceSeeker";
 import { LiveEquipmentAdd } from "./LiveEquipmentAdd";
 import { LockMark, StarIcon } from "./StarIcon";
 import { pinnedFirst, togglePinned, usePinned } from "./pinned";
@@ -2160,6 +2161,12 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
               </button>
             );
           })()}
+          {!adding && mode === "save" && pc30001 && characterMatchesSave && character && "save_id" in character &&
+            row.grace_candidate && (
+              <GraceSeeker key={[character.save_id, character.source_sha256, row.slot_index].join(":")}
+                row={row} title={itemLabel(row.item_id)} busy={busy} effectText={effectText}
+                saveId={character.save_id} digest={character.source_sha256} />
+            )}
           {adding ? null : (
             <button type="button" className="loadout-copy-one" data-action="copy-equipment-code"
               title="复制这件装备的配装码（按存档里的数值，不含右侧未应用的修改）"

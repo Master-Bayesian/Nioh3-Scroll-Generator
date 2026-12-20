@@ -3490,6 +3490,18 @@ export type ProtectedRequest =
   | {
       protocol: 1;
       id: string;
+      method: "save.grace_search";
+      params: {
+        save_id: string;
+        source_sha256: string;
+        slot_index: number;
+        target: number;
+        replace_mask: number;
+      };
+    }
+  | {
+      protocol: 1;
+      id: string;
       method: "save.prepare_character_edit";
       params: {
         save_id: string;

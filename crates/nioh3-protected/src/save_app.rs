@@ -192,6 +192,7 @@ struct Plan {
     expires_at: Instant,
 }
 
+mod grace_search;
 mod pc30001;
 pub(crate) use pc30001::pc30001_edit_scroll;
 use pc30001::SaveSource;
@@ -493,11 +494,15 @@ impl SaveApplication {
                 nioh3_save::character::EquipmentDropHistory::from_plain(plain),
             )
         });
+        let progress = self
+            .source
+            .installed()
+            .and_then(|_| nioh3_save::character::generation_progress(plain));
         let installed_generation = self.source.installed().map(|s| {
             let learned = nioh3_save::character::learned_skill_keys(plain)
                 .map(|keys| keys.intersection(&s.equipment.skills).copied().collect());
             crate::equipment_seeds::generation_json(
-                nioh3_save::character::generation_progress(plain).as_ref(),
+                progress.as_ref(),
                 learned.as_ref(),
             )
         });
@@ -525,6 +530,17 @@ impl SaveApplication {
             }
             if let Some(source) = self.source.installed() {
                 row["audit"] = source.equipment.audit(record, false);
+                if source.file_version == GameFileVersion(3, 0, 2, 0)
+                    && matches!(fields.rarity, 4 | 5)
+                    && progress
+                        .as_ref()
+                        .and_then(|p| grace_search::context(&source.equipment.r, record, p.difficulty))
+                        .is_some_and(|ctx| {
+                            nioh3_domain::grace_seeker::predict_limited(record, ctx, 1).is_ok()
+                        })
+                {
+                    row["grace_candidate"] = json!(true);
+                }
             }
             row["hell"] = json!(record.get(0x1A).is_some_and(|flags| flags & 0x10 != 0));
             equipment.push(row);
@@ -2326,10 +2342,15 @@ impl RoleApplication for SaveApplication {
         &mut self,
         operation: &str,
         params: Value,
-        _ctx: &JobContext,
+        ctx: &JobContext,
     ) -> Result<Value, HostError> {
         let started = std::time::Instant::now();
-        let result = self.dispatch(operation, params);
+        let result = if operation == "grace_search" {
+            self.source.authorize_operation(operation)?;
+            self.grace_search(&params, ctx.cancel_flag())
+        } else {
+            self.dispatch(operation, params)
+        };
         if host_timing_enabled() {
             // Diagnostic only, off unless the operator asks for it. The gate
             // reads these lines from stderr to separate real per-operation cost

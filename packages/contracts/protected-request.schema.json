@@ -3525,6 +3525,65 @@
           "maxLength": 64
         },
         "method": {
+          "const": "save.grace_search"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "save_id": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32,64}$"
+            },
+            "source_sha256": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{64}$"
+            },
+            "slot_index": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2499
+            },
+            "target": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 65535
+            },
+            "replace_mask": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 127
+            }
+          },
+          "required": [
+            "save_id",
+            "source_sha256",
+            "slot_index",
+            "target",
+            "replace_mask"
+          ]
+        }
+      },
+      "required": [
+        "protocol",
+        "id",
+        "method",
+        "params"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "protocol": {
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "method": {
           "const": "save.prepare_character_edit"
         },
         "params": {

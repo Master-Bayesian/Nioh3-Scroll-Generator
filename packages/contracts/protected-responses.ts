@@ -147,6 +147,7 @@ export interface ProtectedJob {
     | "runtime.count_status"
     | "runtime.count_recover"
     | "save.character"
+    | "save.grace_search"
     | "save.prepare_character_edit"
     | "runtime.character_edit"
     | "runtime.equipment_add_prepare"
@@ -163,6 +164,7 @@ export interface ProtectedJob {
   result:
     | EquipmentAddition
     | LiveCharacterEdit
+    | GraceSearch
     | SaveCharacter
     | RuntimeStatus
     | SaveReference
@@ -313,6 +315,7 @@ export interface EquipmentAddition {
   };
 }
 export interface CharacterEquipment {
+  grace_candidate?: boolean;
   slot_index: number;
   item_id: number;
   appearance_id: number;
@@ -447,6 +450,38 @@ export interface LiveCharacterEdit {
     }[];
     error: string | null;
   };
+}
+export interface GraceSearch {
+  grace_slot: number;
+  /**
+   * @maxItems 33
+   */
+  sequence: number[];
+  cycle_start: number;
+  /**
+   * @maxItems 32
+   */
+  targets: number[];
+  editable_mask: number;
+  status:
+    | "preview"
+    | "found"
+    | "locked"
+    | "restricted"
+    | "unreachable"
+    | "step_limit"
+    | "state_limit"
+    | "cancelled"
+    | "menu_unavailable";
+  /**
+   * @maxItems 33
+   */
+  moves: {
+    slot: number;
+    effect: number;
+    value: number;
+    next: number;
+  }[];
 }
 export interface SaveCharacter {
   save_id: string;

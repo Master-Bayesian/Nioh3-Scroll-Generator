@@ -12,6 +12,7 @@ export type PublicOperation =
   | { method: 'save.inventory'; params: ProtectedParams<'save.inventory'> }
   | { method: 'save.audit_scrolls'; params: ProtectedParams<'save.audit_scrolls'> }
   | { method: 'save.character'; params: ProtectedParams<'save.character'> }
+  | { method: 'save.grace_search'; params: ProtectedParams<'save.grace_search'> }
   | { method: 'save.prepare_character_edit'; params: ProtectedParams<'save.prepare_character_edit'> }
   | { method: 'save.prepare_edit'; params: ProtectedParams<'save.prepare_edit'> }
   | { method: 'save.prepare_delete'; params: ProtectedParams<'save.prepare_delete'> }

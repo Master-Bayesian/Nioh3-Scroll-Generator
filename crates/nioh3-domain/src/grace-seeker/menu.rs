@@ -274,7 +274,8 @@ impl Menu {
     }
 }
 
-pub(super) fn editable(r: &Record, slot: usize) -> bool {
+/// Whether the physical slot can be offered as an ordinary replacement.
+pub fn editable(r: &Record, slot: usize) -> bool {
     if slot >= EFFECT_ENTRY_COUNT {
         return false;
     }

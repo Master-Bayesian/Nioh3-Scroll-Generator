@@ -293,7 +293,7 @@ fn installed_contract() -> Result<(), String> {
     // Verify protected contract digest stays pinned and enhanced_skill/enhanced_skills are PC3-only.
     assert_eq!(
         c.digest(),
-        "e72032aba64cbeb56f679a3d4d03372965f99c6dda565bc3fae45b5a1dbacef7"
+        "f8e66b418bd8d1189eb742e12ca7d959472b7366b4090e74157106ac2eb33316"
     );
     let save_edit = json!({
         "protocol": 1,
