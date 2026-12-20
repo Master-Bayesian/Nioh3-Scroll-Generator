@@ -198,6 +198,25 @@ fn held_limit_applies_across_versions_and_modes() {
 }
 
 #[test]
+fn verified_receipt_hashes_the_container_after_the_enhanced_skill_write() {
+    let slot = 1;
+    let offset = slot * 0xF0;
+    let mut before = vec![0x5a; 3 * 0xF0];
+    before[offset..offset + 0xF0].fill(0);
+    before[offset + 0x30] = 5;
+    let skill = 0x0606u16;
+    let replacement = with_enhanced_skill(&before[offset..offset + 0xF0], skill).unwrap();
+    let mut after = before.clone();
+    after[offset + 0x12..offset + 0x14].copy_from_slice(&skill.to_le_bytes());
+    let before_digest = sha256_hex(&before);
+
+    let receipt = verified_equipment_receipt(ID, slot, &json!({}), before, Some(&replacement));
+    assert_eq!(receipt["state"], "verified");
+    assert_eq!(receipt["container_sha256"], sha256_hex(&after));
+    assert_ne!(receipt["container_sha256"], before_digest);
+}
+
+#[test]
 fn enhanced_skill_is_plan_bound_and_only_changes_its_two_bytes() {
     let fixture = Fixture::new();
     let ops = LiveAddOperations::new(&fixture.root.join("ops")).unwrap();

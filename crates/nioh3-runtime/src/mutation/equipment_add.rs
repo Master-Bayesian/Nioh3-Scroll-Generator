@@ -154,7 +154,7 @@ fn write_inserted_skill(
     build: crate::pc30001::Pc3Build,
     slot_index: usize,
     expected: &[u8],
-    replacement: Vec<u8>,
+    replacement: &[u8],
 ) -> Result<bool, RuntimeError> {
     use crate::{
         character::{apply_live_edits_with_layout, character_layout, LiveEdit, LiveEditOutcome},
@@ -170,12 +170,27 @@ fn write_inserted_skill(
     let edit = LiveEdit::Equipment {
         slot_index,
         expected: expected.to_vec(),
-        replacement,
+        replacement: replacement.to_vec(),
     };
     Ok(
         apply_live_edits_with_layout(&memory, &mut writer, pid, &[edit], version)
             == LiveEditOutcome::Verified,
     )
+}
+
+fn verified_equipment_receipt(
+    id: &str,
+    slot: usize,
+    native_receipt: &Value,
+    mut container: Vec<u8>,
+    verified_replacement: Option<&[u8]>,
+) -> Value {
+    if let Some(record) = verified_replacement {
+        container[slot * 0xF0..(slot + 1) * 0xF0].copy_from_slice(record);
+    }
+    json!({"operation_id":id,"state":"verified","inserted_slot":slot,
+        "equipment_container_and_counters_verified":true,"verified_scope":"inserted_slot","dispatch_and_cleanup_verified":true,
+        "native_receipt":native_receipt,"container_sha256":sha256_hex(&container)})
 }
 
 pub struct EquipmentAddition {
@@ -913,41 +928,48 @@ impl EquipmentAddition {
             unverified(&self.operations, "inventory_changed")?;
             return self.public(id);
         }
+        let mut verified_replacement = None;
         if let Some(skill) = request {
             if destination[ENHANCED_SKILL_OFFSET..ENHANCED_SKILL_END] != skill.to_le_bytes() {
                 // A crash after this durable claim may leave either value in the
                 // slot. Recovery can verify the new value, but never writes twice.
-                let outcome: Result<bool, RuntimeError> = (|| {
+                let outcome: Result<Option<Vec<u8>>, RuntimeError> = (|| {
                     let build = self
                         .abi
                         .pc3_build()
                         .ok_or_else(|| rejected("Invalid enhanced skill layout"))?;
                     let replacement = with_enhanced_skill(destination, skill)?;
                     exclusive_json(&claim, &json!({"operation_id":id,"slot_index":slot}))?;
-                    write_inserted_skill(
+                    let verified = write_inserted_skill(
                         self.pid(),
                         number(&plan, "process_creation_time")?,
                         build,
                         slot,
                         destination,
-                        replacement,
-                    )
+                        &replacement,
+                    )?;
+                    Ok(verified.then_some(replacement))
                 })();
-                if !matches!(outcome, Ok(true)) {
+                let Ok(Some(replacement)) = outcome else {
                     self.operations.complete_equipment(id, &json!({
                         "operation_id":id,"state":"dispatched_unverified","inserted_slot":slot,
                         "native_insertion_acknowledged":true,"dispatch_and_cleanup_verified":true,
                         "unverified_reason":"enhanced_skill_write_unconfirmed","native_receipt":receipt,
                     }))?;
                     return self.public(id);
-                }
+                };
+                verified_replacement = Some(replacement);
             }
         }
         self.operations.complete_equipment(
             id,
-            &json!({"operation_id":id,"state":"verified","inserted_slot":slot,
-            "equipment_container_and_counters_verified":true,"verified_scope":"inserted_slot","dispatch_and_cleanup_verified":true,
-            "native_receipt":receipt,"container_sha256":sha256_hex(&observed_bytes)}),
+            &verified_equipment_receipt(
+                id,
+                slot,
+                &receipt,
+                observed_bytes,
+                verified_replacement.as_deref(),
+            ),
         )?;
         self.public(id)
     }

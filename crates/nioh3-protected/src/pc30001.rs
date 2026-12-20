@@ -532,7 +532,7 @@ impl Equipment {
     /// Apply PC3 value and post-acquisition rules before serializing the verdict.
     pub fn audit(&'static self, record: &[u8], replayed: bool) -> Value {
         use crate::equipment_rules::{finding_json, record_audit_json, AuditPolicy};
-        use nioh3_domain::equipment::{DEFILED_RECORD_FLAG, SPECIAL_RECORD_FLAGS};
+        use nioh3_domain::equipment::SPECIAL_RECORD_FLAGS;
 
         let rules = self.rules();
         let mut audit = rules.audit(record);
@@ -577,12 +577,9 @@ impl Equipment {
                 info.push(finding_json(&Finding::EnhancedSkillDeadRoll));
             }
         }
-        if record[0x0E] > 3 {
-            audit.findings.push(Finding::InvalidDefiledState);
-        } else if flags & DEFILED_RECORD_FLAG != 0 || record[0x0E] != 0 {
-            audit.unverified.push(Finding::DefiledStateUnverified);
-        }
-        if let (Ok(item), Ok(rarity)) = (self.r.item(item_id), Grade::new(grade)) {
+        let item = self.r.item(item_id);
+        review_defiled_state(&mut audit, item.as_ref().ok().copied(), flags, record[0x0E]);
+        if let (Ok(item), Ok(rarity)) = (item, Grade::new(grade)) {
             match eq::set_bonus_plus_check(item, grade, flags) {
                 eq::SetBonusPlusCheck::Invalid => audit.findings.push(Finding::InvalidSetBonusPlus),
                 eq::SetBonusPlusCheck::Missing => {
@@ -695,6 +692,25 @@ impl Equipment {
     }
 }
 
+fn review_defiled_state(
+    audit: &mut nioh3_domain::equipment::RecordAudit,
+    item: Option<&[u8; 416]>,
+    flags: u32,
+    level: u8,
+) {
+    use nioh3_domain::equipment::DEFILED_RECORD_FLAG;
+
+    if flags & DEFILED_RECORD_FLAG == 0 && level == 0 {
+        return;
+    }
+    let eligible = item.is_some_and(|row| matches!(row[386], 1..=3) && !eq::secondary(row));
+    if eligible && (1..=3).contains(&level) {
+        audit.unverified.push(Finding::DefiledStateUnverified);
+    } else {
+        audit.findings.push(Finding::InvalidDefiledState);
+    }
+}
+
 fn review_crucible_effect_count(
     audit: &mut nioh3_domain::equipment::RecordAudit,
     entries: &[[u8; 24]],
@@ -747,6 +763,43 @@ pub fn query(root: &Path, op: &str, p: &Value) -> Result<Value, HostError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn defiled_state_requires_eligible_equipment_and_valid_level() {
+        use crate::equipment_rules::record_audit_json;
+        use nioh3_domain::equipment::{RecordAudit, DEFILED_RECORD_FLAG};
+
+        for (mode, category, eligible) in [
+            (1, 0u32, true),
+            (2, 0, true),
+            (3, 0, true),
+            (3, 0x2d32, false),
+            (9, 0, false),
+            (0x12, 0, false),
+        ] {
+            let mut item = [0; 416];
+            item[386] = mode;
+            item[96..100].copy_from_slice(&category.to_le_bytes());
+            for (flags, level) in [
+                (DEFILED_RECORD_FLAG, 0),
+                (0, 1),
+                (DEFILED_RECORD_FLAG, 2),
+                (DEFILED_RECORD_FLAG, 3),
+                (DEFILED_RECORD_FLAG, 4),
+            ] {
+                let mut audit = RecordAudit::default();
+                review_defiled_state(&mut audit, Some(&item), flags, level);
+                let result = record_audit_json(&audit);
+                if eligible && (1..=3).contains(&level) {
+                    assert_eq!(result["verdict"], "unverified", "mode={mode} category={category} level={level}");
+                    assert_eq!(result["unverified"][0]["code"], "defiled_state_unverified");
+                } else {
+                    assert_eq!(result["verdict"], "unnatural", "mode={mode} category={category} level={level}");
+                    assert_eq!(result["findings"][0]["code"], "invalid_defiled_state");
+                }
+            }
+        }
+    }
+
     #[test]
     fn crucible_promotion_window_and_legacy_count_stay_consistent() {
         let mut entries = [[0; 24]; 7];
