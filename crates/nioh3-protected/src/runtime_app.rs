@@ -1339,6 +1339,72 @@ mod imp {
             )
         }
 
+        fn shura_jade_read(&self) -> Result<nioh3_runtime::shura_jade::Snapshot, HostError> {
+            use nioh3_runtime::player_build::PlayerBuild;
+            let identity = crate::compatibility::running_identity()?;
+            crate::compatibility::validate_feature(&identity, "live_shura_jade")?;
+            let process = Self::open_identity_reader(&identity)?;
+            let memory = nioh3_runtime::ProcessInventoryMemory::new(&process);
+            nioh3_runtime::shura_jade::snapshot(&memory, PlayerBuild::Pc30002)
+                .map_err(HostError::from_runtime)
+        }
+
+        fn shura_jade_edit(&mut self, params: &Value) -> Result<Value, HostError> {
+            if let Some(receipt) = crate::shura_jade::replay(&self.state_root, params)? {
+                return Ok(receipt);
+            }
+            self.admit_runtime_feature("live_shura_jade")?;
+            if !self.safe_to_shutdown()? {
+                return Err(HostError::rejected(
+                    "Finish the active runtime operation before editing Blood Jade",
+                ));
+            }
+            crate::shura_jade::execute(
+                &self.state_root,
+                params,
+                || self.shura_jade_read(),
+                |reviewed, edit| {
+                    use nioh3_runtime::character::LiveEditOutcome;
+                    use nioh3_runtime::mutation::memory::{TargetProcess, WindowsProcess};
+                    let opened = (|| {
+                        let identity = crate::compatibility::running_identity()?;
+                        crate::compatibility::validate_feature(&identity, "live_shura_jade")?;
+                        if (identity.pid, identity.creation_filetime)
+                            != (reviewed.pid, reviewed.birth)
+                        {
+                            return Err(HostError::rejected("The reviewed process changed"));
+                        }
+                        let process = Self::open_identity_reader(&identity)?;
+                        let writer = WindowsProcess::open_field_write(reviewed.pid)
+                            .map_err(HostError::from_runtime)?;
+                        Ok((process, writer))
+                    })();
+                    let (process, mut writer) = match opened {
+                        Ok(handles) => handles,
+                        Err(error) => return LiveEditOutcome::Rejected(error.message),
+                    };
+                    let memory = nioh3_runtime::ProcessInventoryMemory::new(&process);
+                    let result =
+                        nioh3_runtime::shura_jade::apply(&memory, &mut writer, reviewed, edit);
+                    writer.close();
+                    result
+                },
+            )
+        }
+
+        fn shura_jade_recover(&self, params: &Value) -> Result<Value, HostError> {
+            crate::shura_jade::recover(
+                &self.state_root,
+                params,
+                || self.shura_jade_read(),
+                |pid, birth| {
+                    nioh3_runtime::process_creation_filetime(pid)
+                        .map(|actual| actual != Some(birth))
+                        .map_err(HostError::from_runtime)
+                },
+            )
+        }
+
         /// `runtime.character_snapshot`: the loaded character's currencies and
         /// every owned equipment record, read twice and published only when
         /// both reads agree.
@@ -2901,6 +2967,12 @@ mod imp {
             if method == "runtime.prestige_status" {
                 return crate::prestige::status(&self.state_root, params);
             }
+            if method == "runtime.shura_jade_status" {
+                return crate::shura_jade::status(&self.state_root, params);
+            }
+            if method == "runtime.shura_jade_snapshot" {
+                return self.shura_jade_read().map(crate::shura_jade::snapshot_json);
+            }
             if method == "runtime.player_status" {
                 return crate::player_resources::status(&self.state_root, params);
             }
@@ -2974,6 +3046,8 @@ mod imp {
                 "prestige_recover" => self.prestige_recover(&params),
                 "player_edit" => self.player_resources_edit(&params),
                 "player_recover" => self.player_resources_recover(&params),
+                "shura_jade_edit" => self.shura_jade_edit(&params),
+                "shura_jade_recover" => self.shura_jade_recover(&params),
                 "stop_override" => self.stop_override(),
                 "start_override" => {
                     let profile = params
@@ -3352,6 +3426,12 @@ mod imp {
             if method == "runtime.prestige_status" {
                 return crate::prestige::status(&self.state_root, params);
             }
+            if method == "runtime.shura_jade_status" {
+                return crate::shura_jade::status(&self.state_root, params);
+            }
+            if method == "runtime.shura_jade_snapshot" {
+                return Self::unsupported();
+            }
             if method == "runtime.player_status" {
                 return crate::player_resources::status(&self.state_root, params);
             }
@@ -3451,6 +3531,8 @@ mod imp {
                 | "prestige_recover"
                 | "player_edit"
                 | "player_recover"
+                | "shura_jade_edit"
+                | "shura_jade_recover"
                 | "character_edit" => Self::unsupported(),
                 other => Err(HostError::rejected(format!(
                     "OPERATION_REJECTED: runtime.{other} is not a method the protected \

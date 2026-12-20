@@ -5,6 +5,7 @@ const publicKinds = new Set<string>([
   'runtime.count_prepare','runtime.scroll_edit_prepare','runtime.count_execute','runtime.count_status','runtime.count_recover',
   'save.recycle_backups', 'save.discover', 'save.register', 'save.inventory', 'save.prepare_edit', 'save.prepare_delete',
   'runtime.player_edit', 'runtime.player_recover', 'runtime.prestige_edit', 'runtime.prestige_recover',
+  'runtime.shura_jade_edit', 'runtime.shura_jade_recover', 'save.shura_jade_snapshot', 'save.shura_jade_prepare',
   'save.character', 'save.prepare_character_edit', 'runtime.character_edit',
   'save.prepare_install_many','runtime.live_batch_prepare','runtime.live_batch_execute','runtime.live_batch_status','runtime.live_batch_cancel',
   'save.prepare_install', 'save.backups', 'save.prepare_restore', 'save.prepare_resign', 'save.discard', 'save.commit',

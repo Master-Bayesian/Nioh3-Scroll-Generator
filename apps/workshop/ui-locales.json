@@ -7611,6 +7611,134 @@
     "账号与角色的武功同步标记不同；请在游戏内正常获取或消费武功后重新读取。": [
       "The account and character Glory sync markers differ. Gain or spend Glory normally in the game, then reload.",
       "アカウントと人物の武功同期マーカーが異なります。ゲーム内で通常どおり武功を獲得または消費してから再読込してください。"
+    ],
+    "修改角色的恩惠点数、储存精华、武功、武家阶级、常世的残思和修罗血玉。": [
+      "Edit prestige points, stored Amrita, Glory, clan rank, Soul Fragments, and Shura Blood Jade.",
+      "恩恵ポイント、貯蔵アムリタ、武功、武家の階級、常世の残思、修羅の血玉を編集します。"
+    ],
+    "修罗血玉": [
+      "Shura Blood Jade",
+      "修羅の血玉"
+    ],
+    "持有数量与累计恩惠": [
+      "Held quantity and cumulative boon",
+      "所持数と累計恩恵"
+    ],
+    "修罗血玉与累计恩惠": [
+      "Shura Blood Jade and Cumulative Boon",
+      "修羅の血玉と累計恩恵"
+    ],
+    "持有修罗血玉": [
+      "Held Shura Blood Jade",
+      "修羅の血玉の所持数"
+    ],
+    "累计恩惠计数 A": [
+      "Cumulative Boon Count A",
+      "累計恩恵カウント A"
+    ],
+    "累计恩惠计数 B": [
+      "Cumulative Boon Count B",
+      "累計恩恵カウント B"
+    ],
+    "统计镜像 0x330": [
+      "Stat mirror 0x330",
+      "統計ミラー 0x330"
+    ],
+    "未持有": [
+      "Not owned",
+      "未所持"
+    ],
+    "此存档没有该统计项": [
+      "Stat unavailable in this save",
+      "このセーブには統計項目がありません"
+    ],
+    "已解锁": [
+      "Unlocked",
+      "解放済み"
+    ],
+    "未解锁": [
+      "Locked",
+      "未解放"
+    ],
+    "累计恩惠解锁": [
+      "Cumulative Boon Unlock",
+      "累計恩恵の解放"
+    ],
+    "存档已变化，请重新读取修罗血玉。": [
+      "The save changed. Read Shura Blood Jade again.",
+      "セーブが変更されました。修羅の血玉を再読み込みしてください。"
+    ],
+    "请输入允许范围内的整数。": [
+      "Enter an integer within the allowed range.",
+      "範囲内の整数を入力してください。"
+    ],
+    "修罗血玉修改已写入存档。": [
+      "Blood Jade changes were written to the save.",
+      "修羅の血玉の変更をセーブに書き込みました。"
+    ],
+    "请查看存档操作记录。": [
+      "Check the save operation receipt.",
+      "セーブ操作の記録を確認してください。"
+    ],
+    "编辑模式": [
+      "Edit mode",
+      "編集モード"
+    ],
+    "存档模式": [
+      "Save mode",
+      "セーブモード"
+    ],
+    "实时模式（PC 3.0.2.0）": [
+      "Live mode (PC 3.0.2.0)",
+      "リアルタイムモード（PC 3.0.2.0）"
+    ],
+    "读取修罗血玉": [
+      "Read Shura Blood Jade",
+      "修羅の血玉を読み込む"
+    ],
+    "上次实时写入尚待核对。": [
+      "The last live write still needs to be checked.",
+      "前回のリアルタイム書き込みは確認待ちです。"
+    ],
+    "实时修改已通过回读验证。": [
+      "Live changes were verified by readback.",
+      "読み戻しでリアルタイムの変更を確認しました。"
+    ],
+    "实时操作核对已结束。": [
+      "The live operation check has concluded.",
+      "リアルタイム操作の確認が完了しました。"
+    ],
+    "当前数值": [
+      "Current values",
+      "現在の値"
+    ],
+    "修改数值": [
+      "Edit value",
+      "値を編集"
+    ],
+    "新数值": [
+      "New value",
+      "新しい値"
+    ],
+    "核对修罗血玉修改": [
+      "Review Shura Blood Jade change",
+      "修羅の血玉の変更を確認"
+    ],
+    "我已退出游戏并核对修改。": [
+      "I have closed the game and reviewed the change.",
+      "ゲームを終了し、変更内容を確認しました。"
+    ],
+    "我已核对实时修改。": [
+      "I have reviewed the live change.",
+      "リアルタイムの変更内容を確認しました。"
+    ],
+    "核对上次操作": [
+      "Check last operation",
+      "前回の操作を確認"
+    ],
+    "写入游戏": [
+      "Write to game",
+      "ゲームに書き込む"
     ]
   },
   "game": {

@@ -455,6 +455,8 @@ impl SaveSource {
             | "prepare_install_many"
             | "template"
             | "prepare_edit"
+            | "shura_jade_snapshot"
+            | "shura_jade_prepare"
             | "prepare_character_edit"
             | "prepare_resign"
             | "prepare_restore"

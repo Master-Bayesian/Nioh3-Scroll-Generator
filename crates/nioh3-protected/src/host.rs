@@ -497,6 +497,8 @@ fn dispatch(
                     | "runtime.prestige_status"
                     | "runtime.player_resources"
                     | "runtime.player_status"
+                    | "runtime.shura_jade_snapshot"
+                    | "runtime.shura_jade_status"
                     | "runtime.menu_selection"
                     | "runtime.reset_live_add_lock"
                     | "save.equipment_rules"

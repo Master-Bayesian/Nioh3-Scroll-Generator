@@ -326,3 +326,110 @@ fn empty_pc3_save_refuses_synthetic_playthrough_templates() {
         assert_eq!(synth.as_bytes()[0x1A] & 0x02, 0);
     }
 }
+
+fn jade_fixture(slot: usize, stat_array: usize) -> Vec<u8> {
+    let mut data = fixture();
+    let held = UserLayout::Pc30001.item_start(ItemContainer::Held) + slot * ITEM_RECORD_BYTES;
+    put(&mut data, held, 0x6a7f);
+    put(&mut data, held + 4, 19);
+    put(&mut data, held + 0x18, character::ITEM_WIDE_COUNT_FLAG);
+    let counter = 0x43_a689;
+    for (delta, word) in [
+        (0, 0xd0b5_55fa),
+        (4, 4),
+        (12, 0x85c4_fdb4),
+        (16, 1),
+        (21, 0x6291_8096),
+        (25, 4),
+        (29, 81),
+    ] {
+        put(&mut data, counter + delta, word);
+    }
+    for (delta, word) in [(0, 0x36f6_c11e), (4, 0x1c24), (8, 0x384)] {
+        put(&mut data, stat_array + delta, word);
+    }
+    patch_user_checksum(&mut data).unwrap();
+    data
+}
+
+#[test]
+fn shura_jade_reads_shifted_stat_arrays_and_rejects_corrupt_or_ambiguous_tlvs() {
+    use nioh3_save::shura_jade::{snapshot, Edit};
+    for (slot, stat) in [(3, 0x12_be75), (1499, 0x11_47aa)] {
+        let data = jade_fixture(slot, stat);
+        let before = snapshot(&data).unwrap();
+        assert_eq!(
+            (
+                before.quantity,
+                before.count_a,
+                before.unlocked,
+                before.count_b,
+                before.stat
+            ),
+            (Some(19), 0, false, 81, Some(0))
+        );
+        assert!(before.replacement(Edit::Quantity(10_000)).is_err());
+        let positive = before.replacement(Edit::CountA(2)).unwrap();
+        assert!(positive.replacement(Edit::CountA(0)).unwrap().unlocked);
+    }
+    let stat = 0x12_0315;
+    let mut broken = jade_fixture(31, stat);
+    put(&mut broken, stat + 8, 0x383);
+    assert!(snapshot(&broken).is_err());
+    patch_user_checksum(&mut broken).unwrap();
+    assert!(snapshot(&broken).is_err());
+    put(&mut broken, stat + 8, 0x384);
+    put(&mut broken, stat - 0x100, 0x36f6_c11e);
+    patch_user_checksum(&mut broken).unwrap();
+    assert!(snapshot(&broken).is_err());
+    put(&mut broken, stat - 0x100, 0);
+    let held = UserLayout::Pc30001.item_start(ItemContainer::Held) + 31 * ITEM_RECORD_BYTES;
+    put(&mut broken, held, 0);
+    patch_user_checksum(&mut broken).unwrap();
+    let unowned = snapshot(&broken).unwrap();
+    assert_eq!(unowned.quantity, None);
+    assert!(unowned.replacement(Edit::Quantity(1)).is_err());
+    assert!(unowned.replacement(Edit::Stat(u64::MAX)).is_ok());
+}
+
+#[test]
+fn shura_jade_transaction_revalidates_preview_and_retains_exact_backup() {
+    use nioh3_save::shura_jade::{snapshot, Edit};
+    use nioh3_save::transaction::{ReceiptOutcome, SaveTransactionHost};
+    use nioh3_save::{encrypt_container, sha256_hex};
+
+    let root = std::env::temp_dir().join(format!("nioh3-jade-save-{}", std::process::id()));
+    let path = root.join("76561198000000123/SAVEDATA00/SAVEDATA.BIN");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let stat_array = 0x12_1001;
+    let original = jade_fixture(274, stat_array);
+    let source = encrypt_container(&original).unwrap();
+    std::fs::write(&path, &source).unwrap();
+
+    let source_hash = sha256_hex(&source);
+    let host = SaveTransactionHost::new(&root.join("state"));
+    let stale = host
+        .plan_shura_jade(&path, &source_hash, Edit::Quantity(90))
+        .unwrap();
+    let plan = host
+        .plan_shura_jade(&path, &source_hash, Edit::Stat(u64::MAX))
+        .unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), source);
+    let receipt = host.commit(&plan).unwrap();
+    assert_eq!(receipt.outcome, ReceiptOutcome::Committed);
+    assert_eq!(host.receipt(&plan.plan_id).unwrap().unwrap(), receipt);
+    assert!(host.commit(&stale).is_err());
+    let backup = host.backup_dir(receipt.backup_id.as_deref().unwrap());
+    let has_exact_backup = std::fs::read_dir(backup)
+        .unwrap()
+        .any(|entry| std::fs::read(entry.unwrap().path()).is_ok_and(|bytes| bytes == source));
+    assert!(has_exact_backup);
+    let readback = DecryptedSave::from_container(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(snapshot(readback.as_bytes()).unwrap().stat, Some(u64::MAX));
+    let mut expected = original;
+    let position = stat_array + 12 + 0x330 * 8;
+    expected[position..position + 8].copy_from_slice(&u64::MAX.to_le_bytes());
+    patch_user_checksum(&mut expected).unwrap();
+    assert_eq!(readback.as_bytes(), expected);
+    std::fs::remove_dir_all(root).unwrap();
+}

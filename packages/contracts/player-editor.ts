@@ -1,5 +1,6 @@
 // Additive worker contracts checked after the base digest is computed.
 export type PlayerEditorOperation =
+  | ShuraJadeOperation
   | {
       method: "runtime.prestige_snapshot";
       params: {};
@@ -204,4 +205,39 @@ export interface PlayerEdit {
   };
 }
 
-export type PlayerEditorResult = PrestigeSnapshot | PrestigeEdit | PlayerResources | PlayerEdit;
+export type PlayerEditorResult = PrestigeSnapshot | PrestigeEdit | PlayerResources | PlayerEdit | SaveShuraJade | LiveShuraJade | ShuraJadeEdit;
+
+export type ShuraJadeField = "quantity" | "count_a" | "count_b" | "stat";
+export type ShuraJadeChange = { field: ShuraJadeField; value: string };
+
+type ProcessReview = { process_id: number; process_birth: string; snapshot_id: string };
+type SaveReview = { save_id: string; source_sha256: string };
+
+export type ShuraJadeOperation =
+  | { method: "save.shura_jade_snapshot"; params: { save_id: string } }
+  | { method: "save.shura_jade_prepare"; params: SaveReview & ShuraJadeChange }
+  | { method: "runtime.shura_jade_snapshot"; params: Record<string, never> }
+  | { method: "runtime.shura_jade_status"; params: { operation_id?: string } }
+  | { method: "runtime.shura_jade_recover"; params: { operation_id: string } }
+  | { method: "runtime.shura_jade_edit"; params: ProcessReview & ShuraJadeChange & { operation_id: string; confirmed: true } };
+
+export interface ShuraJadeValues {
+  owned: boolean;
+  quantity: number | null;
+  count_a: number;
+  unlocked: boolean;
+  count_b: number;
+  stat: string | null;
+}
+
+export type SaveShuraJade = SaveReview & { shura_jade: ShuraJadeValues };
+export type LiveShuraJade = ProcessReview & { shura_jade: ShuraJadeValues };
+export interface ShuraJadeEdit {
+  shura_jade_edit: {
+    operation_id: string | null;
+    state: "verified" | "rejected" | "uncertain" | "not_applied" | "expired";
+    before: ShuraJadeValues | null;
+    after: ShuraJadeValues | null;
+    error: string | null;
+  };
+}

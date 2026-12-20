@@ -310,6 +310,9 @@ pub enum ProductPlanData {
     Character {
         edits: Vec<crate::character::CharacterEdit>,
     },
+    ShuraJade {
+        edit: crate::shura_jade::Edit,
+    },
 }
 
 /// The product operation a plan represents.
@@ -1623,6 +1626,21 @@ impl SaveTransactionHost {
         )
     }
 
+    /// Prepare a Blood Jade or cumulative boon field edit on the named generation.
+    pub fn plan_shura_jade(
+        &self,
+        save_path: &Path,
+        expected_source_sha256: &str,
+        edit: crate::shura_jade::Edit,
+    ) -> Result<SavePlan, SaveReadError> {
+        self.plan_product(
+            PlanKind::Edit,
+            save_path,
+            expected_source_sha256,
+            ProductPlanData::ShuraJade { edit },
+        )
+    }
+
     /// Prepare an in-place delete of occupied slots.
     pub fn plan_delete(
         &self,
@@ -2547,6 +2565,7 @@ impl SaveTransactionHost {
                     ProductPlanData::Install { request } => host.install(request)?,
                     ProductPlanData::InstallMany { requests } => host.install_many(requests)?,
                     ProductPlanData::Character { edits } => host.edit_character(edits)?,
+                    ProductPlanData::ShuraJade { edit } => host.edit_shura_jade(*edit)?,
                 };
                 let container = crate::crypto::encrypt_container(&planned.plaintext)?;
                 Ok(PreparedBytes {

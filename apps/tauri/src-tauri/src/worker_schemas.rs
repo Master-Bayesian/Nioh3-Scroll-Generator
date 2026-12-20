@@ -483,3 +483,35 @@ fn extend_search(request: &mut Value, response: &mut Value) -> Result<(), String
     preview["properties"]["candidate"] = schema;
     Ok(())
 }
+
+#[test]
+fn shura_jade_routes_preserve_raw_digest() -> Result<(), String> {
+    let request = include_bytes!("../../../../packages/contracts/protected-request.schema.json");
+    let response = include_bytes!("../../../../packages/contracts/protected-response.schema.json");
+    for role in ["runtime", "save"] {
+        let schemas = compile_schemas(role, request, response, false)?;
+        assert_eq!(
+            schemas.digest,
+            "e72032aba64cbeb56f679a3d4d03372965f99c6dda565bc3fae45b5a1dbacef7"
+        );
+        let mut prepare = json!({"protocol":1,"id":"jade","method":"save.shura_jade_prepare","params":{
+            "save_id":"9".repeat(64),"source_sha256":"A".repeat(64),"field":"stat","value":"18446744073709551615"
+        }});
+        assert!(schemas.request.is_valid(&prepare));
+        prepare["params"]["value"] = json!(1);
+        assert!(!schemas.request.is_valid(&prepare));
+        let mut edit = json!({"protocol":1,"id":"jade","method":"runtime.shura_jade_edit","params":{
+            "operation_id":"ab123456-1111-4111-8111-111111111111",
+            "process_id":42,"process_birth":"77","snapshot_id":"a".repeat(64),
+            "field":"count_a","value":"1","confirmed":true
+        }});
+        assert!(schemas.request.is_valid(&edit));
+        edit["params"]["address"] = json!(123);
+        assert!(!schemas.request.is_valid(&edit));
+        assert!(schemas.response.is_valid(&json!({"protocol":1,"id":"jade","ok":true,"result":{
+            "save_id":"9".repeat(64),"source_sha256":"A".repeat(64),
+            "shura_jade":{"owned":false,"quantity":null,"count_a":0,"unlocked":false,"count_b":0,"stat":"0"}
+        }})));
+    }
+    Ok(())
+}

@@ -1,4 +1,5 @@
 import type { SaveInventory, SavePlan, SaveReference, OperationReceipt, ProtectedJob } from '../../../packages/contracts/protected-responses';
+import type { SaveShuraJade, ShuraJadeChange } from "../../../packages/contracts/player-editor";
 import type { ProtectedParams } from './protected-client';
 import type { OperationsApi, PublicOperation } from './operations-api';
 import { OperationController } from './operation-controller';
@@ -174,6 +175,16 @@ export class SaveSession {
     const draft = structuredClone(edit);
     return this.prepare(snapshot => this.gateway.execute({ method: 'save.prepare_character_edit', params: {
       ...draft, save_id: snapshot.save_id, source_sha256: snapshot.source_sha256 } }));
+  }
+  prepareShuraJade(edit: ShuraJadeChange, reviewed: SaveShuraJade) {
+    return this.prepare(snapshot => {
+      if (snapshot.save_id !== reviewed.save_id || snapshot.source_sha256 !== reviewed.source_sha256) {
+        throw new Error('STALE_SHURA_JADE_REVIEW');
+      }
+      return this.gateway.execute({ method: 'save.shura_jade_prepare', params: {
+        ...edit, save_id: reviewed.save_id, source_sha256: reviewed.source_sha256,
+      } });
+    });
   }
   commit(reviewedPlanId: string) {
     return this.perform(async () => {

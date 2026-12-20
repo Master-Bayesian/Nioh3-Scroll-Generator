@@ -1,16 +1,17 @@
 import React, {useState} from "react";
 import { PrestigeEditor } from "./PrestigeEditor";
+import { ShuraJadeEditor } from "./ShuraJadeEditor";
 import {PlayerResourcesEditor,type ResourceSection} from "./PlayerResourcesEditor";
 import "./player-editor.css";
 
 /** Player resources have a separate entry point from equipment and item records. */
 export function PlayerEditor({ onBusy }: { onBusy?: (value: boolean) => void }) {
-  const [section,setSection]=useState<"prestige"|ResourceSection>("prestige"),[busy,setBusy]=useState(false);
+  const [section,setSection]=useState<"prestige"|"shura_jade"|ResourceSection>("prestige"),[busy,setBusy]=useState(false);
   const activity=(active:boolean)=>{setBusy(active);onBusy?.(active);};
   return <main className="player-editor" aria-label="人物编辑">
     <header className="player-editor-heading">
       <h2>人物编辑</h2>
-      <p>修改角色的恩惠点数、储存精华、武功、武家阶级与常世的残思。</p>
+      <p>修改角色的恩惠点数、储存精华、武功、武家阶级、常世的残思和修罗血玉。</p>
     </header>
     <div className="player-editor-sections" role="tablist" aria-label="人物编辑功能">
       <button id="player-prestige-tab" role="tab" aria-selected={section==="prestige"} disabled={busy}
@@ -29,9 +30,15 @@ export function PlayerEditor({ onBusy }: { onBusy?: (value: boolean) => void }) 
         onClick={()=>setSection("fragments")} aria-controls="player-fragments-panel" className={section==="fragments"?"active":""}>
         常世的残思<small>魂核与守护灵觉醒资源</small>
       </button>
+      <button id="player-shura-jade-tab" role="tab" aria-selected={section==="shura_jade"} disabled={busy}
+        onClick={()=>setSection("shura_jade")} aria-controls="player-shura-jade-panel" className={section==="shura_jade"?"active":""}>
+        修罗血玉<small>持有数量与累计恩惠</small>
+      </button>
     </div>
     {section==="prestige"?<div id="player-prestige-panel" role="tabpanel" aria-labelledby="player-prestige-tab">
       <PrestigeEditor onBusy={activity} /></div>
+      :section==="shura_jade"?<div id="player-shura-jade-panel" role="tabpanel" aria-labelledby="player-shura-jade-tab">
+        <ShuraJadeEditor onBusy={activity} /></div>
       :<div id={"player-"+section+"-panel"} role="tabpanel" aria-labelledby={"player-"+section+"-tab"}>
         <PlayerResourcesEditor section={section} onBusy={activity}/></div>}
   </main>;

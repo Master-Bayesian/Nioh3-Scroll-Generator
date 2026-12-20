@@ -153,6 +153,12 @@ mod tests {
             "runtime.player_status",
             "runtime.player_recover",
             "runtime.player_edit",
+            "runtime.shura_jade_snapshot",
+            "runtime.shura_jade_status",
+            "runtime.shura_jade_recover",
+            "runtime.shura_jade_edit",
+            "save.shura_jade_snapshot",
+            "save.shura_jade_prepare",
             "catalog.import_names",
         ] {
             assert!(allowed("operations:execute", &json!({"method":method})));

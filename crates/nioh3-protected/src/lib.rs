@@ -45,6 +45,7 @@ pub mod scan;
 #[cfg(feature = "test-fake")]
 pub mod scan_bench_api;
 pub mod scroll_completion;
+mod shura_jade;
 
 pub use app::{FinalizePlan, FinalizeStep, JobContext, Role, RoleApplication};
 pub use contract::Contract;

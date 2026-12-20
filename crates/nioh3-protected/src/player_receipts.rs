@@ -6,27 +6,53 @@ use std::path::Path;
 fn fail(detail: impl Into<String>) -> HostError {
     HostError::coded("PLAYER_EDIT_REFUSED", detail)
 }
+#[cfg(any(windows, test))]
+pub(crate) fn admission(
+    root: &Path,
+) -> Result<nioh3_runtime::mutation::native_executor::AdmissionLock, HostError> {
+    nioh3_runtime::mutation::native_executor::AdmissionLock::acquire(
+        &root.join("player-edit-admission"),
+    )
+    .map_err(HostError::from_runtime)
+}
+
 pub(crate) fn assert_no_pending(root: &Path) -> Result<(), HostError> {
-    for namespace in ["prestige-points", "player-resources"] {
-        let directory = root.join(namespace);
-        if !directory.try_exists().map_err(|e| fail(e.to_string()))? {
-            continue;
-        }
-        for (count, file) in std::fs::read_dir(directory)
-            .map_err(|e| fail(e.to_string()))?
-            .enumerate()
-        {
-            if count >= 8192 {
-                return Err(fail("Player edit history exceeds bounds"));
-            }
-            let path = file.map_err(|e| fail(e.to_string()))?.path();
-            if path.extension().is_some_and(|e| e == "json") && load(&path)?["state"] == "uncertain"
-            {
-                return Err(fail("Check the previous player edit before another write"));
-            }
+    for namespace in [
+        "prestige-points",
+        "player-resources",
+        crate::shura_jade::NAMESPACE,
+    ] {
+        if pending(root, namespace)?.is_some() {
+            return Err(fail("Check the previous player edit before another write"));
         }
     }
     Ok(())
+}
+
+pub(crate) fn pending(root: &Path, namespace: &str) -> Result<Option<Value>, HostError> {
+    let directory = root.join(namespace);
+    if !directory
+        .try_exists()
+        .map_err(|error| fail(error.to_string()))?
+    {
+        return Ok(None);
+    }
+    for (count, file) in std::fs::read_dir(directory)
+        .map_err(|error| fail(error.to_string()))?
+        .enumerate()
+    {
+        if count >= 8192 {
+            return Err(fail("Player edit history exceeds bounds"));
+        }
+        let path = file.map_err(|error| fail(error.to_string()))?.path();
+        if path.extension().is_some_and(|ext| ext == "json") {
+            let record = load(&path)?;
+            if record["state"] == "uncertain" {
+                return Ok(Some(record));
+            }
+        }
+    }
+    Ok(None)
 }
 pub(crate) fn operation_id(params: &Value) -> Result<&str, HostError> {
     let id = params["operation_id"]
