@@ -13,8 +13,9 @@ character, native code signatures and three table digests. Two independent
 reads must agree before a snapshot is accepted.
 
 Read-only verification on 2026-12-21 found 477 titles in nine categories.
-The first 421 match the PC 2.02 metadata. The 56 additions display numeric
-IDs until translated names and conditions are available. There are 333
+The first 421 match the PC 2.02 metadata. All 477 names and conditions were checked against the running game's
+Simplified Chinese text using each title row's two text keys. The 56 new
+entries use the same lookup as the original 421. There are 333
 ordinary counters, 114 defeat counters and 30 read-only events. Counters
 may be shared. The 26 rank rows extend through rank 25 at 1250 fame.
 The preview accepts `--serve --pc30002` for this catalog.

@@ -22,7 +22,7 @@ WebView2 Runtime, normally already present on Windows.
 ## What you can do
 
 The development **Player Editor** includes title progress on PC 2.02 and
-3.00.02. PC 3.00.02 has 477 titles, including 56 shown by ID. Event conditions
+3.00.02. All 477 titles on PC 3.00.02 include Simplified Chinese names and conditions. Event conditions
 are read-only. One ordinary counter increment was verified on PC 3.00.02.
 Defeat-counter edits, rewards and persistence still need validation.
 

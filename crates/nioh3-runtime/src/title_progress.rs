@@ -504,6 +504,18 @@ mod tests {
             .map(Vec::as_slice)
             .unwrap_or_default();
         assert_eq!(rows.len(), 477);
+        for row in rows {
+            for key in ["name", "description"] {
+                assert!(row[key]
+                    .as_str()
+                    .is_some_and(|text| text.chars().any(|c| ('一'..='鿿').contains(&c))));
+            }
+        }
+        assert_eq!(rows[424]["name"], "见过战界的忍者");
+        assert_eq!(
+            rows[424]["description"],
+            "使用忍者风格，打倒了一定数量以上的修罗战场敌人。"
+        );
         assert_eq!(rows.iter().filter(|r| r["kind"] == 1).count(), 30);
         assert_eq!(profile["ranks"][25]["fame"], 1250);
         let s = fixture();

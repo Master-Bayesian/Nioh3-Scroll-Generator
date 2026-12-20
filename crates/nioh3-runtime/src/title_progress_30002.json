@@ -9,8 +9,8 @@
       "key": 803,
       "threshold": 50,
       "fame": 40,
-      "name": "ID 52888",
-      "description": "#0:803"
+      "name": "见过战界的武士",
+      "description": "使用武士风格，打倒了一定数量以上的修罗战场敌人。"
     },
     {
       "id": 18316,
@@ -21,8 +21,8 @@
       "key": 803,
       "threshold": 250,
       "fame": 50,
-      "name": "ID 18316",
-      "description": "#0:803"
+      "name": "熟知战界的武士",
+      "description": "使用武士风格，打倒了一定数量以上的修罗战场敌人。"
     },
     {
       "id": 10206,
@@ -33,8 +33,8 @@
       "key": 803,
       "threshold": 750,
       "fame": 60,
-      "name": "ID 10206",
-      "description": "#0:803"
+      "name": "活在战界的武士",
+      "description": "使用武士风格，打倒了一定数量以上的修罗战场敌人。"
     },
     {
       "id": 27807,
@@ -45,8 +45,8 @@
       "key": 804,
       "threshold": 50,
       "fame": 40,
-      "name": "ID 27807",
-      "description": "#0:804"
+      "name": "见过战界的忍者",
+      "description": "使用忍者风格，打倒了一定数量以上的修罗战场敌人。"
     },
     {
       "id": 65276,
@@ -57,8 +57,8 @@
       "key": 804,
       "threshold": 250,
       "fame": 50,
-      "name": "ID 65276",
-      "description": "#0:804"
+      "name": "熟知战界的忍者",
+      "description": "使用忍者风格，打倒了一定数量以上的修罗战场敌人。"
     },
     {
       "id": 64278,
@@ -69,8 +69,8 @@
       "key": 804,
       "threshold": 750,
       "fame": 60,
-      "name": "ID 64278",
-      "description": "#0:804"
+      "name": "活在战界的忍者",
+      "description": "使用忍者风格，打倒了一定数量以上的修罗战场敌人。"
     },
     {
       "id": 25033,
@@ -81,8 +81,8 @@
       "key": 154,
       "threshold": 85,
       "fame": 20,
-      "name": "ID 25033",
-      "description": "#0:154"
+      "name": "率领妖怪者",
+      "description": "召唤的妖怪种类达到了一定以上数量。"
     },
     {
       "id": 59714,
@@ -93,8 +93,8 @@
       "key": 805,
       "threshold": 10,
       "fame": 30,
-      "name": "ID 59714",
-      "description": "#0:805"
+      "name": "对抗战界一难者",
+      "description": "使敌人身上的战界一难效果失效的次数达到一定次数以上。"
     },
     {
       "id": 13368,
@@ -105,8 +105,8 @@
       "key": 805,
       "threshold": 30,
       "fame": 35,
-      "name": "ID 13368",
-      "description": "#0:805"
+      "name": "克服战界一难者",
+      "description": "使敌人身上的战界一难效果失效的次数达到一定次数以上。"
     },
     {
       "id": 25540,
@@ -117,8 +117,8 @@
       "key": 806,
       "threshold": 10,
       "fame": 30,
-      "name": "ID 25540",
-      "description": "#0:806"
+      "name": "对抗仁王一难者",
+      "description": "使敌人身上的仁王一难效果失效的次数达到一定次数以上。"
     },
     {
       "id": 889,
@@ -129,8 +129,8 @@
       "key": 806,
       "threshold": 30,
       "fame": 35,
-      "name": "ID 889",
-      "description": "#0:806"
+      "name": "克服仁王一难者",
+      "description": "使敌人身上的仁王一难效果失效的次数达到一定次数以上。"
     },
     {
       "id": 26584,
@@ -141,8 +141,8 @@
       "key": 828,
       "threshold": 3,
       "fame": 30,
-      "name": "ID 26584",
-      "description": "#0:828"
+      "name": "平定岛原据点者",
+      "description": "在天草大乱中压制了一定以上数量的敌方据点。"
     },
     {
       "id": 27621,
@@ -153,8 +153,8 @@
       "key": 42812,
       "threshold": 50,
       "fame": 24,
-      "name": "ID 27621",
-      "description": "#2:42812"
+      "name": "狩猎泥入道者",
+      "description": "打倒了一定数量以上的泥入道。"
     },
     {
       "id": 4423,
@@ -165,8 +165,8 @@
       "key": 37882,
       "threshold": 30,
       "fame": 24,
-      "name": "ID 4423",
-      "description": "#2:37882"
+      "name": "狩猎焚朗火者",
+      "description": "打倒了一定数量以上的焚朗火。"
     },
     {
       "id": 11268,
@@ -177,8 +177,8 @@
       "key": 31884,
       "threshold": 30,
       "fame": 24,
-      "name": "ID 11268",
-      "description": "#2:31884"
+      "name": "狩猎川童者",
+      "description": "打倒了一定数量以上的川童。"
     },
     {
       "id": 52438,
@@ -189,8 +189,8 @@
       "key": 38347,
       "threshold": 20,
       "fame": 24,
-      "name": "ID 52438",
-      "description": "#2:38347"
+      "name": "狩猎泼油翁者",
+      "description": "打倒了一定数量以上的泼油翁。"
     },
     {
       "id": 17017,
@@ -201,8 +201,8 @@
       "key": 61450,
       "threshold": 10,
       "fame": 24,
-      "name": "ID 17017",
-      "description": "#2:61450"
+      "name": "狩猎福河童者",
+      "description": "打倒了一定数量以上的福河童。"
     },
     {
       "id": 53650,
@@ -213,8 +213,8 @@
       "key": 826,
       "threshold": 4,
       "fame": 8,
-      "name": "ID 53650",
-      "description": "#0:826"
+      "name": "击溃岛原高手者",
+      "description": "在天草大乱中打倒了一定以上数量的高手。"
     },
     {
       "id": 19133,
@@ -225,8 +225,8 @@
       "key": 57764,
       "threshold": 1,
       "fame": 8,
-      "name": "ID 19133",
-      "description": "#2:57764"
+      "name": "击溃天草四郎者",
+      "description": "打倒了一定数量以上的天草四郎。"
     },
     {
       "id": 30303,
@@ -237,8 +237,8 @@
       "key": 5686,
       "threshold": 1,
       "fame": 8,
-      "name": "ID 30303",
-      "description": "#2:5686"
+      "name": "击溃碧眼武士者",
+      "description": "打倒了一定数量以上的碧眼武士。"
     },
     {
       "id": 61214,
@@ -249,8 +249,8 @@
       "key": 20074,
       "threshold": 1,
       "fame": 8,
-      "name": "ID 61214",
-      "description": "#2:20074"
+      "name": "讨伐山姬者",
+      "description": "打倒了一定数量以上的山姬。"
     },
     {
       "id": 320,
@@ -261,8 +261,8 @@
       "key": 31878,
       "threshold": 1,
       "fame": 8,
-      "name": "ID 320",
-      "description": "#2:31878"
+      "name": "讨伐土蜘蛛者",
+      "description": "打倒了一定数量以上的土蜘蛛。"
     },
     {
       "id": 25647,
@@ -273,8 +273,8 @@
       "key": 52729,
       "threshold": 1,
       "fame": 11,
-      "name": "ID 25647",
-      "description": "#2:52729"
+      "name": "讨伐罗德里戈者",
+      "description": "打倒了一定数量以上的罗德里戈。"
     },
     {
       "id": 751,
@@ -285,8 +285,8 @@
       "key": 9565,
       "threshold": 1,
       "fame": 11,
-      "name": "ID 751",
-      "description": "#2:9565"
+      "name": "讨伐战界修罗者",
+      "description": "打倒了一定数量以上的战界修罗。"
     },
     {
       "id": 35567,
@@ -297,8 +297,8 @@
       "key": 21572,
       "threshold": 1,
       "fame": 8,
-      "name": "ID 35567",
-      "description": "#2:21572"
+      "name": "讨伐鸟翼修罗者",
+      "description": "打倒了一定数量以上的鸟翼修罗。"
     },
     {
       "id": 51019,
@@ -309,8 +309,8 @@
       "key": 61252,
       "threshold": 1,
       "fame": 8,
-      "name": "ID 51019",
-      "description": "#2:61252"
+      "name": "讨伐猪头修罗者",
+      "description": "打倒了一定数量以上的猪头修罗。"
     },
     {
       "id": 51512,
@@ -321,8 +321,8 @@
       "key": 53401,
       "threshold": 1,
       "fame": 8,
-      "name": "ID 51512",
-      "description": "#2:53401"
+      "name": "讨伐夜枭者",
+      "description": "打倒了一定数量以上的夜枭。"
     },
     {
       "id": 32060,
@@ -333,8 +333,8 @@
       "key": 29138,
       "threshold": 1,
       "fame": 8,
-      "name": "ID 32060",
-      "description": "#2:29138"
+      "name": "讨伐祟枭者",
+      "description": "打倒了一定数量以上的祟枭。"
     },
     {
       "id": 37645,
@@ -345,8 +345,8 @@
       "key": 24686,
       "threshold": 1,
       "fame": 8,
-      "name": "ID 37645",
-      "description": "#2:24686"
+      "name": "讨伐酒吞童子者",
+      "description": "打倒了一定数量以上的酒吞童子。"
     },
     {
       "id": 47380,
@@ -357,8 +357,8 @@
       "key": 117,
       "threshold": 1,
       "fame": 11,
-      "name": "ID 47380",
-      "description": "#1:117"
+      "name": "对天草四郎完全胜利者",
+      "description": "未曾受到德川军营的天草四郎攻击并将其击破。"
     },
     {
       "id": 59988,
@@ -369,8 +369,8 @@
       "key": 118,
       "threshold": 1,
       "fame": 11,
-      "name": "ID 59988",
-      "description": "#1:118"
+      "name": "对碧眼武士完全胜利者",
+      "description": "未曾受到渔村的碧眼武士攻击并将其击破。"
     },
     {
       "id": 31678,
@@ -381,8 +381,8 @@
       "key": 119,
       "threshold": 1,
       "fame": 11,
-      "name": "ID 31678",
-      "description": "#1:119"
+      "name": "对山姬完全胜利者",
+      "description": "未曾受到云仙岳的山姬攻击并将其击破。"
     },
     {
       "id": 26014,
@@ -393,8 +393,8 @@
       "key": 88,
       "threshold": 1,
       "fame": 11,
-      "name": "ID 26014",
-      "description": "#1:88"
+      "name": "对土蜘蛛完全胜利者",
+      "description": "未曾受到原城的土蜘蛛攻击并将其击破。"
     },
     {
       "id": 5217,
@@ -405,8 +405,8 @@
       "key": 120,
       "threshold": 1,
       "fame": 12,
-      "name": "ID 5217",
-      "description": "#1:120"
+      "name": "对罗德里戈完全胜利者",
+      "description": "未曾受到海底遗迹的罗德里戈攻击并将其击破。"
     },
     {
       "id": 48613,
@@ -417,8 +417,8 @@
       "key": 807,
       "threshold": 10,
       "fame": 35,
-      "name": "ID 48613",
-      "description": "#0:807"
+      "name": "见过真正地狱深处者",
+      "description": "在地狱（包含小地狱）打倒了一定数量以上带有仁王一难效果的敌人。"
     },
     {
       "id": 19581,
@@ -429,8 +429,8 @@
       "key": 807,
       "threshold": 25,
       "fame": 40,
-      "name": "ID 19581",
-      "description": "#0:807"
+      "name": "在真正地狱深处抗争者",
+      "description": "在地狱（包含小地狱）打倒了一定数量以上带有仁王一难效果的敌人。"
     },
     {
       "id": 3811,
@@ -441,8 +441,8 @@
       "key": 807,
       "threshold": 50,
       "fame": 45,
-      "name": "ID 3811",
-      "description": "#0:807"
+      "name": "称霸真正地狱深处者",
+      "description": "在地狱（包含小地狱）打倒了一定数量以上带有仁王一难效果的敌人。"
     },
     {
       "id": 16092,
@@ -453,8 +453,8 @@
       "key": 827,
       "threshold": 4,
       "fame": 30,
-      "name": "ID 16092",
-      "description": "#0:827"
+      "name": "净化岛原小地狱者",
+      "description": "在天草大乱中净化了一定以上数量的小地狱。"
     },
     {
       "id": 47178,
@@ -465,8 +465,8 @@
       "key": 833,
       "threshold": 3,
       "fame": 25,
-      "name": "ID 47178",
-      "description": "#0:833"
+      "name": "岛原善擦发现者",
+      "description": "在天草大乱各地抚摸了一定以上数量的善擦。"
     },
     {
       "id": 51345,
@@ -477,8 +477,8 @@
       "key": 825,
       "threshold": 10,
       "fame": 25,
-      "name": "ID 51345",
-      "description": "#0:825"
+      "name": "心血来潮的岛原好心人",
+      "description": "在天草大乱中完成了一定以上数量的奇谭。"
     },
     {
       "id": 39752,
@@ -489,8 +489,8 @@
       "key": 831,
       "threshold": 20,
       "fame": 25,
-      "name": "ID 39752",
-      "description": "#0:831"
+      "name": "岛原木灵发现者",
+      "description": "在天草大乱各地送回了一定以上数量的木灵。"
     },
     {
       "id": 39634,
@@ -501,8 +501,8 @@
       "key": 832,
       "threshold": 8,
       "fame": 25,
-      "name": "ID 39634",
-      "description": "#0:832"
+      "name": "岛原千千古发现者",
+      "description": "在天草大乱各地抚摸了一定以上数量的千千古。"
     },
     {
       "id": 42534,
@@ -513,8 +513,8 @@
       "key": 834,
       "threshold": 4,
       "fame": 25,
-      "name": "ID 42534",
-      "description": "#0:834"
+      "name": "岛原秘汤爱好家",
+      "description": "在天草大乱地图上登录了一定以上数量的温泉。"
     },
     {
       "id": 18843,
@@ -525,8 +525,8 @@
       "key": 835,
       "threshold": 4,
       "fame": 25,
-      "name": "ID 18843",
-      "description": "#0:835"
+      "name": "奉拜岛原地藏者",
+      "description": "在天草大乱各地参拜了一定以上数量的六地藏。"
     },
     {
       "id": 17694,
@@ -537,8 +537,8 @@
       "key": 21,
       "threshold": 50,
       "fame": 50,
-      "name": "ID 17694",
-      "description": "#0:21"
+      "name": "献上神宝者",
+      "description": "奉献了一定数量以上的神宝。"
     },
     {
       "id": 7095,
@@ -549,8 +549,8 @@
       "key": 121,
       "threshold": 1,
       "fame": 30,
-      "name": "ID 7095",
-      "description": "#1:121"
+      "name": "真正穷极合魂者",
+      "description": "将配件以外的所有装备部位提升至+30以上。"
     },
     {
       "id": 47223,
@@ -561,8 +561,8 @@
       "key": 814,
       "threshold": 10,
       "fame": 15,
-      "name": "ID 47223",
-      "description": "#0:814"
+      "name": "战界挑战者",
+      "description": "完成修罗战场的次数达到一定次数以上。"
     },
     {
       "id": 37441,
@@ -573,8 +573,8 @@
       "key": 814,
       "threshold": 30,
       "fame": 20,
-      "name": "ID 37441",
-      "description": "#0:814"
+      "name": "战界荡平者",
+      "description": "完成修罗战场的次数达到一定次数以上。"
     },
     {
       "id": 3903,
@@ -585,8 +585,8 @@
       "key": 809,
       "threshold": 10,
       "fame": 15,
-      "name": "ID 3903",
-      "description": "#0:809"
+      "name": "略知常世封装者",
+      "description": "进行常世封装的次数达到一定次数以上。"
     },
     {
       "id": 61116,
@@ -597,8 +597,8 @@
       "key": 809,
       "threshold": 30,
       "fame": 20,
-      "name": "ID 61116",
-      "description": "#0:809"
+      "name": "活用常世封装者",
+      "description": "进行常世封装的次数达到一定次数以上。"
     },
     {
       "id": 47046,
@@ -609,8 +609,8 @@
       "key": 15,
       "threshold": 10,
       "fame": 10,
-      "name": "ID 47046",
-      "description": "#0:15"
+      "name": "鉴赏神宝者",
+      "description": "获得一定数量以上的神宝装备。"
     },
     {
       "id": 19782,
@@ -621,8 +621,8 @@
       "key": 15,
       "threshold": 25,
       "fame": 15,
-      "name": "ID 19782",
-      "description": "#0:15"
+      "name": "获得神宝者",
+      "description": "获得一定数量以上的神宝装备。"
     },
     {
       "id": 5004,
@@ -633,8 +633,8 @@
       "key": 15,
       "threshold": 50,
       "fame": 25,
-      "name": "ID 5004",
-      "description": "#0:15"
+      "name": "收藏神宝者",
+      "description": "获得一定数量以上的神宝装备。"
     },
     {
       "id": 57210,
@@ -645,8 +645,8 @@
       "key": 81,
       "threshold": 25,
       "fame": 35,
-      "name": "ID 57210",
-      "description": "#0:81"
+      "name": "受守护灵宠爱者",
+      "description": "守护灵总数达到了一定以上数量。"
     },
     {
       "id": 17997,
@@ -657,8 +657,8 @@
       "key": 810,
       "threshold": 50,
       "fame": 30,
-      "name": "ID 17997",
-      "description": "#0:810"
+      "name": "取得常世之物者",
+      "description": "取得一定数量以上的常世之物。"
     },
     {
       "id": 50094,
@@ -669,8 +669,8 @@
       "key": 810,
       "threshold": 100,
       "fame": 35,
-      "name": "ID 50094",
-      "description": "#0:810"
+      "name": "收集常世之物者",
+      "description": "取得一定数量以上的常世之物。"
     }
   ],
   "ranks": [
