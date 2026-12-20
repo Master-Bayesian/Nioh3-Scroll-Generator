@@ -83,6 +83,8 @@ Current source after v0.8.15 restores the `合法` / `合法修改` (Legal) and 
 
 PC 3.x equipment audits use the same advisory verdict in save and live views. Known tempering results can pass the compatibility check. The five-effect R5 Crucible purification window, missing R5 fixed Set Bonus+ flags, and active defilement report pending verification. The two +0% Enhanced Martial Arts display an informational note.
 
+The installed PC 3 catalog resolves the skill, item, and melee weapon family names in 223 parameterized equipment affixes. The Enhanced Martial Arts picker displays localized base names and customization modifiers for the two eligible variants with empty direct names. Read-only PC 3.0.2.0 catalog tests exercise all three supported locales and the 353-entry pool.
+
 October 2 test11 follow-up for `EQUIPMENT-EDIT`: clicking an already-maximal
 effect or bulk maximum preserves an unchanged draft and cursor following.
 Restoring the source value clears its edit metadata. Existing equipment and
