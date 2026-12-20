@@ -285,6 +285,7 @@ window.review = {
   favorites: () => Promise.resolve([]), log: canned, copyLog: () => Promise.resolve(''),
   openLink: canned, copyText: canned, release: canned, retain: canned, preview: canned,
   auxiliary: canned, dataDirectory: canned, openSaveFolder: canned, openBackupFolder: canned,
+  gameInstallation: () => Promise.resolve(null),
   prepareCart: canned, exportFeedback: canned,
 };
 `;
@@ -358,6 +359,7 @@ try {
     requireCheck('native package hashes verified', evidence.packageDiagnostics.packageVerification.ok, null, 'harness');
   }
   const browserErrors = [];
+  evidence.browserErrors = browserErrors;
   async function openEditor(locale, liveMode = 'ready') {
     const page = nativePage || await context.newPage();
     if (nativePage) {
@@ -697,7 +699,20 @@ try {
     evidence.screenshots.push(shot);
     await nativePage.evaluate(() => window.review.windowAction('maximize'));
   }
-  evidence.browserErrors = browserErrors;
+  if (!options.exe) {
+    const page = await openEditor('zh-CN');
+    await page.locator('[data-row="equipment-42"]').click();
+    const before = await page.evaluate(() => window.__seed.calls.filter(call => call.method === 'runtime.character_snapshot').length);
+    await page.evaluate(() => window.dispatchEvent(new Event('nioh3:compatibility-accepted')));
+    await page.locator('[data-row="equipment-42"]').waitFor({ state: 'detached' });
+    requireCheck('compatibility acceptance clears live rows and prompts a reload',
+      (await page.locator('.character-page').innerText()).includes('请重新读取角色后再修改'));
+    await page.locator('.character-toolbar').getByRole('button', { name: '重新读取', exact: true }).click();
+    await page.locator('[data-row="equipment-42"]').waitFor();
+    requireCheck('explicit reload fetches a new live snapshot after compatibility acceptance',
+      await page.evaluate(count => window.__seed.calls.filter(call => call.method === 'runtime.character_snapshot').length === count + 1, before));
+    await page.close();
+  }
   record('no browser page errors', browserErrors.length === 0, browserErrors);
 } catch (error) {
   evidence.failures.push({ phase: 'fatal', message: error.message, stack: error.stack });

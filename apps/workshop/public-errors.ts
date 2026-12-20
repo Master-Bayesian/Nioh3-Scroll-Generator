@@ -150,7 +150,7 @@ export function publicError(message: string): string {
       /the character changed during the read|the game changed a value since it was read|equipment changed in game since it was read/i,
       "游戏里的数值刚好在变化（例如正在拾取物品）。请在游戏里停下来后重新读取，再修改。",
     ],
-    [/the game process changed since the character was read/i, "游戏已经重启过。请重新读取角色后再修改。"],
+    [/CHARACTER_PROCESS_STALE|the game process changed since the character was read/i, "游戏已经重启过。请重新读取角色后再修改。"],
     [/a written value did not read back as written/i, "写入后核对不一致，结果不确定。请重新读取角色核对当前数值。"],
     [/Finish the live scroll addition before editing the character/i, "实时添加绘卷还没结束，请等它完成后再修改角色。"],
     [/Save changed; refresh inventory/i, "游戏刚刚存过档。请点“重新读取”后再核对修改。"],

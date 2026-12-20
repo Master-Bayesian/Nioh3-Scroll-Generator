@@ -52,6 +52,7 @@ fn single_live_defaults_preserve_explicit_zero_and_refuse_overflow() {
 pub struct Broker {
     pub root: PathBuf,
     pub data: PathBuf,
+    pub profile: PathBuf,
     packaged: bool,
     workers: Mutex<HashMap<String, Arc<Worker>>>,
     records: Mutex<HashMap<String, Value>>,
@@ -87,9 +88,10 @@ impl Broker {
         }
         json!(workers)
     }
-    pub fn new(root: PathBuf, data: PathBuf, packaged: bool) -> Self {
+    pub fn new(root: PathBuf, profile: PathBuf, data: PathBuf, packaged: bool) -> Self {
         Self {
             root,
+            profile,
             data,
             packaged,
             workers: Mutex::new(HashMap::new()),
@@ -114,8 +116,15 @@ impl Broker {
         // Resolve only this role. Runtime admission is independent of the
         // installed version and the offline/search-save resource context.
         let launch = worker::role_launch(&self.root, role, self.packaged)?;
-        let worker =
-            Worker::spawn(&self.root, role, self.packaged, self.data.clone(), &launch).await?;
+        let worker = Worker::spawn(
+            &self.root,
+            role,
+            self.packaged,
+            self.data.clone(),
+            &self.profile,
+            &launch,
+        )
+        .await?;
         hosts.insert(role.into(), worker.clone());
         Ok(worker)
     }

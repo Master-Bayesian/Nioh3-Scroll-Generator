@@ -34,6 +34,7 @@ pub mod equipment_temper;
 #[cfg(test)]
 mod install_materialize_parity;
 mod selected_bundle;
+pub mod state_settings;
 
 pub use effect_resource::{
     installed_pc30001, is_pc3_supported_version, pc30001_grace_map, PC30001_DIRECTORY,

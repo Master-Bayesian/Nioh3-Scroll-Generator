@@ -117,7 +117,7 @@ export function Notice({
               导出反馈文件
             </button>
           )}
-          {compatibilityError&&<button onClick={()=>window.dispatchEvent(new Event("nioh3:compatibility-required"))}>查看兼容提示</button>}
+          {compatibilityError&&<button onClick={()=>window.dispatchEvent(new Event("nioh3:compatibility-review"))}>查看兼容提示</button>}
         </div>
       )}
       {lockReset === "cleared" && (

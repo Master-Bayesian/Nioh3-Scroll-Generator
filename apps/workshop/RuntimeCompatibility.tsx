@@ -80,8 +80,12 @@ export function RuntimeCompatibility({hideMismatchBanner=false}:{hideMismatchBan
  }
  function show(){
   if(exiting.current||visible.current&&pending.current)return;
-  if(!visible.current&&remembered(latestReport.current)){quietAccept();return;}
   visible.current=true;setOpen(true);setSkip(false);action("prepare");
+ }
+ function prompt(){
+  if(exiting.current)return;
+  if(!visible.current&&remembered(latestReport.current)){quietAccept();return;}
+  show();
  }
  /**
   * The player chose not to see this version's notice again: prepare and accept
@@ -132,15 +136,16 @@ export function RuntimeCompatibility({hideMismatchBanner=false}:{hideMismatchBan
   if(!desktop)return;
   mounted.current=true;action("inspect");
   const detected=(event:Event)=>{if(!visible.current&&!pending.current)setReport((event as CustomEvent<Report>).detail);};
-  window.addEventListener("nioh3:compatibility-required",show);
+  window.addEventListener("nioh3:compatibility-required",prompt);
+  window.addEventListener("nioh3:compatibility-review",show);
   window.addEventListener("nioh3:compatibility-detected",detected);
-  return()=>{mounted.current=false;++epoch.current;window.removeEventListener("nioh3:compatibility-required",show);window.removeEventListener("nioh3:compatibility-detected",detected);};
+  return()=>{mounted.current=false;++epoch.current;window.removeEventListener("nioh3:compatibility-required",prompt);window.removeEventListener("nioh3:compatibility-review",show);window.removeEventListener("nioh3:compatibility-detected",detected);};
  },[]);
  useEffect(()=>{if(open&&!dialog.current?.open)dialog.current?.showModal();},[open]);
  if(!desktop)return null;
  const isVersionMismatch=!!(report?.differences?.some(d=>d.code==="game_version")||report?.hard_blocks?.some(b=>b.code==="unsupported_version"));
  return <>
-  {report?.warning&&!report.accepted&&!remembered(report)&&!(hideMismatchBanner&&isVersionMismatch)&&<aside className="runtime-compatibility-banner">
+  {report?.warning&&!report.accepted&&!(hideMismatchBanner&&isVersionMismatch)&&<aside className="runtime-compatibility-banner">
    <span>{isVersionMismatch?"检测到游戏版本号与工具适配版本不一致，继续使用可能出现 bug，操作前请务必先备份存档。":"检测到版本或程序差异。请查看支持范围、备份结果和本次兼容计划。"}</span>
    <button onClick={show}>查看兼容提示</button>
   </aside>}

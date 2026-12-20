@@ -200,6 +200,7 @@ use pc30001::SaveSource;
 pub struct SaveApplication {
     fault_mode: SaveFaultMode,
     state_root: PathBuf,
+    settings_root: PathBuf,
     transaction_root: PathBuf,
     data_root: PathBuf,
     source: SaveSource,
@@ -273,6 +274,7 @@ impl SaveApplication {
     fn with_source(state_root: PathBuf, data_root: &Path, source: SaveSource) -> Self {
         Self {
             fault_mode: SaveFaultMode::Disabled,
+            settings_root: default_state_root(data_root),
             transaction_root: state_root.join("protected-internal"),
             state_root,
             data_root: data_root.to_path_buf(),
@@ -285,6 +287,12 @@ impl SaveApplication {
             preview_resources: None,
             materialization: None,
         }
+    }
+
+    /// Bind settings changes to the desktop profile that launched the worker.
+    pub fn with_settings_root(mut self, settings_root: PathBuf) -> Self {
+        self.settings_root = settings_root;
+        self
     }
 
     /// Enable fault selectors for an explicitly acknowledged development launch.
@@ -2289,14 +2297,14 @@ impl SaveApplication {
             }));
         }
         let selected = match action {
-            "reset" => default_state_root(&self.data_root),
+            "reset" => self.settings_root.clone(),
             "set" => match path.filter(|value| !value.is_empty()) {
                 Some(value) => PathBuf::from(value),
                 None => return Err(HostError::rejected("Invalid data directory action")),
             },
             _ => return Err(HostError::rejected("Invalid data directory action")),
         };
-        let saved = write_data_root(&selected, &self.data_root)?;
+        let saved = write_data_root(&selected, &self.settings_root)?;
         Ok(json!({
             "data_directory": python_path_string(&saved),
             "restart_required": true,
@@ -3851,10 +3859,7 @@ fn read_save_container(
     Ok(bytes)
 }
 
-/// `app_settings.SETTINGS_SCHEMA`.
-const SETTINGS_SCHEMA: &str = "nioh3-scroll-generator-settings/v1";
-/// `app_settings.SETTINGS_FILENAME`.
-const SETTINGS_FILENAME: &str = "settings.json";
+use nioh3_data::state_settings::{validate_data_root, SETTINGS_FILENAME, SETTINGS_SCHEMA};
 /// `app_settings.default_state_root`'s directory name under LocalAppData.
 const STATE_ROOT_DIR: &str = "Nioh3ScrollGenerator";
 
@@ -3889,17 +3894,12 @@ fn shipped_savedata_root() -> Option<PathBuf> {
 }
 
 /// `app_settings.save_data_root`: validate, create, and persist the pointer.
-fn write_data_root(selected: &Path, fallback_root: &Path) -> Result<PathBuf, HostError> {
-    if !selected.is_absolute() {
-        return Err(HostError::rejected("data_root must be an absolute path"));
-    }
+fn write_data_root(selected: &Path, settings_root: &Path) -> Result<PathBuf, HostError> {
+    validate_data_root(selected).map_err(|error| HostError::rejected(error.to_string()))?;
+    std::fs::create_dir_all(selected)
+        .map_err(|error| HostError::rejected(format!("{}: {error}", selected.display())))?;
     let resolved = resolve_soft(selected);
-    if resolved.exists() && !resolved.is_dir() {
-        return Err(HostError::rejected("data_root points to a file"));
-    }
-    std::fs::create_dir_all(&resolved)
-        .map_err(|error| HostError::rejected(format!("{}: {error}", resolved.display())))?;
-    let pointer = default_state_root(fallback_root).join(SETTINGS_FILENAME);
+    let pointer = settings_root.join(SETTINGS_FILENAME);
     if let Some(parent) = pointer.parent() {
         std::fs::create_dir_all(parent)
             .map_err(|error| HostError::rejected(format!("{}: {error}", parent.display())))?;
@@ -3930,7 +3930,8 @@ fn resolve_soft(path: &Path) -> PathBuf {
         Ok(canonical) => {
             let text = canonical.to_string_lossy();
             match text.strip_prefix(r"\\?\") {
-                Some(stripped) => PathBuf::from(stripped),
+                Some(stripped) if !stripped.starts_with(r"UNC\") => PathBuf::from(stripped),
+                Some(_) => canonical,
                 None => canonical,
             }
         }
@@ -4020,6 +4021,56 @@ pub(crate) fn unhex(text: &str) -> Result<Vec<u8>, HostError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn relocated_save_worker_writes_the_original_settings_pointer() {
+        let root = std::env::temp_dir().join(format!("nioh3-save-roots-{}", std::process::id()));
+        let profile = root.join("a");
+        let first = root.join("b");
+        let second = root.join("c");
+        let resources = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let open = |root| {
+            let context = nioh3_worker::context::LegacyGenerationContext {
+                product_version: String::new(),
+                game_profile: String::new(),
+                resources_digest: String::new(),
+                algorithm_version: String::new(),
+                policy_version: String::new(),
+                seed_accelerator_abi: None,
+                seed_accelerator_build_id: None,
+                context_digest: String::new(),
+            };
+            SaveApplication::new(root, &resources, EngineContext::LegacyTest(Box::new(context)))
+                .unwrap()
+                .with_settings_root(profile.clone())
+        };
+        let initial = open(profile.clone());
+        assert_eq!(initial.backup_root(), profile.join("backups"));
+        assert!(nioh3_data::state_settings::read_data_root(&profile).is_err());
+        assert_eq!(
+            initial.data_directory("set", first.to_str()).unwrap()["restart_required"],
+            true,
+        );
+        let active = nioh3_data::state_settings::read_data_root(&profile).unwrap();
+        assert_eq!(active, first);
+        let relocated = open(active.clone());
+        assert_eq!(relocated.backup_root(), active.join("backups"));
+        relocated.data_directory("set", second.to_str()).unwrap();
+        assert!(!active.join(SETTINGS_FILENAME).exists());
+        assert_eq!(
+            nioh3_data::state_settings::read_data_root(&profile).unwrap(),
+            second,
+        );
+        assert!(relocated.data_directory("set", Some("relative")).is_err());
+        assert_eq!(
+            nioh3_data::state_settings::read_data_root(&profile).unwrap(),
+            second,
+        );
+        relocated.data_directory("reset", None).unwrap();
+        assert_eq!(nioh3_data::state_settings::read_data_root(&profile).unwrap(), profile);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 
     struct CountedReader<'a> {
         remaining: usize,

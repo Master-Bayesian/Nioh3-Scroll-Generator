@@ -10,7 +10,7 @@ const out=join(evidence,'browser-'+new Date().toISOString().replace(/[:.]/g,'-')
 await mkdir(out,{recursive:true});
 const tmp=join(evidence,'tmp');await mkdir(tmp,{recursive:true});
 const root=await mkdtemp(join(tmp,'compatibility-ui-'));
-const bundle=await build({stdin:{contents:'import React from "react";import{createRoot}from"react-dom/client";import{RuntimeCompatibility}from"./apps/workshop/RuntimeCompatibility";import{GameInstallation}from"./apps/workshop/GameInstallation";import{Notice}from"./apps/workshop/Notice";import{setUiLocale}from"./apps/workshop/presentation";import"./apps/workshop/style.css";window.setLocale=setUiLocale;const runtime=createRoot(document.getElementById("runtime"));window.mountRuntime=()=>{window.runtimeMounted=true;runtime.render(<RuntimeCompatibility/>);};window.closeRuntime=()=>{window.runtimeMounted=false;runtime.render(null);};window.mountRuntime();const install=createRoot(document.getElementById("installation"));let generation=0;window.mountInstallation=(startup=false)=>{generation++;install.render(startup?<Notice key={generation} text="GAME_VERSION_UNSUPPORTED: fixture version"/>:<GameInstallation key={generation}/>);};window.mountInstallation();',resolveDir:process.cwd(),loader:'tsx'},bundle:true,write:false,outdir:'out',format:'iife',platform:'browser',jsx:'transform',jsxFactory:'localizedElement',tsconfigRaw:{compilerOptions:{jsx:'react',jsxFactory:'localizedElement'}},inject:[resolve('apps/workshop/presentation-jsx.ts')],define:{'process.env.NODE_ENV':'"production"'}});
+const bundle=await build({stdin:{contents:'import React from "react";import{createRoot}from"react-dom/client";import{RuntimeCompatibility}from"./apps/workshop/RuntimeCompatibility";import{GameInstallation}from"./apps/workshop/GameInstallation";import{Notice}from"./apps/workshop/Notice";import{setUiLocale}from"./apps/workshop/presentation";import"./apps/workshop/style.css";window.setLocale=setUiLocale;const runtime=createRoot(document.getElementById("runtime"));window.mountRuntime=()=>{window.runtimeMounted=true;runtime.render(<RuntimeCompatibility/>);};window.closeRuntime=()=>{window.runtimeMounted=false;runtime.render(null);};window.mountRuntime();const install=createRoot(document.getElementById("installation"));let generation=0;window.mountInstallation=(startup=false)=>{generation++;install.render(startup?<Notice key={generation} text={typeof startup==="string"?startup:"GAME_VERSION_UNSUPPORTED: fixture version"}/>:<GameInstallation key={generation}/>);};window.mountInstallation();',resolveDir:process.cwd(),loader:'tsx'},bundle:true,write:false,outdir:'out',format:'iife',platform:'browser',jsx:'transform',jsxFactory:'localizedElement',tsconfigRaw:{compilerOptions:{jsx:'react',jsxFactory:'localizedElement'}},inject:[resolve('apps/workshop/presentation-jsx.ts')],define:{'process.env.NODE_ENV':'"production"'}});
 const fixture=()=>{
  window.nioh={};
  window.testCase={windowCalls:[],closeError:null,closeDelay:false,verified:true,version:'2.0.1.0',outcome:'unique',calls:[],installCalls:[],plan:null,serial:0,active:0,maxActive:0,accepted:false,events:0,delay:false,acceptError:null};
@@ -99,6 +99,15 @@ try{
   await page.waitForFunction(count=>window.testCase.calls.length>=count+2&&window.testCase.active===0,beforeQuiet);
   check(locale+' remembered version accepts without the dialog',await dialog.count()===0&&await page.evaluate(count=>{const calls=window.testCase.calls.slice(count);return calls[0].params.action==='prepare'&&calls[1].params.action==='accept'&&calls[1].params.plan_id===window.testCase.plan.plan_id;},beforeQuiet));
   await page.evaluate(()=>{window.testCase.verified=false;});
+  await page.evaluate(()=>window.mountInstallation("COMPATIBILITY_CONFIRMATION_REQUIRED: fixture review"));
+  const beforeManual=await page.evaluate(()=>window.testCase.calls.length);
+  await page.locator('#installation .notice button').filter({hasText: /查看兼容提示|Review compatibility|互換性の注意を確認/}).click();
+  await ready();
+  check(locale+' manual review opens with remembered fingerprint and exposes failed backup',
+   await dialog.innerText().then(text=>text.includes('No automatic save found'))&&await accept.isDisabled()&&
+   await page.evaluate(count=>window.testCase.calls.slice(count).map(call=>call.params.action).join()==='prepare',beforeManual));
+  await close();await page.evaluate(()=>window.mountRuntime());
+  await page.waitForFunction(()=>window.testCase.calls.at(-1)?.params.action==='inspect'&&window.testCase.active===0);
   const beforeBlocked=await page.evaluate(()=>window.testCase.calls.length);
   await page.evaluate(()=>window.dispatchEvent(new Event('nioh3:compatibility-required')));
   await dialog.waitFor();await ready();

@@ -5,6 +5,7 @@ mod game_version;
 mod onefile;
 mod package;
 mod pc30001;
+mod state_roots;
 mod storage;
 mod telemetry;
 #[cfg(test)]
@@ -205,7 +206,7 @@ async fn desktop_request(
         }
         "preferences:locale" => {
             let _guard = broker.storage.lock().await;
-            let path = broker.data.join("v2-preferences.json");
+            let path = broker.profile.join("v2-preferences.json");
             let locale = std::fs::read(path)
                 .ok()
                 .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
@@ -226,7 +227,7 @@ async fn desktop_request(
                 .ok_or("INVALID_LOCALE")?;
             let _guard = broker.storage.lock().await;
             storage::write_json(
-                &broker.data.join("v2-preferences.json"),
+                &broker.profile.join("v2-preferences.json"),
                 &json!({"schema":1,"locale":locale}),
             )?;
             Ok(value)
@@ -364,8 +365,8 @@ async fn desktop_request(
         "review:game-installation" => {
             let _guard = broker.storage.lock().await;
             match value.as_str() {
-                Some("inspect") => game_install::inspect(&broker.data),
-                Some("reset") => game_install::reset(&broker.data),
+                Some("inspect") => game_install::inspect(&broker.profile),
+                Some("reset") => game_install::reset(&broker.profile),
                 Some("select") => match app
                     .dialog()
                     .file()
@@ -374,7 +375,7 @@ async fn desktop_request(
                 {
                     None => Ok(Value::Null),
                     Some(path) => game_install::choose(
-                        &broker.data,
+                        &broker.profile,
                         &path.into_path().map_err(|e| e.to_string())?,
                     ),
                 },
@@ -394,13 +395,13 @@ async fn desktop_request(
             } else {
                 Value::Null
             };
-            let locale = std::fs::read(broker.data.join("v2-preferences.json"))
+            let locale = std::fs::read(broker.profile.join("v2-preferences.json"))
                 .ok()
                 .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
                 .map(|v| v["locale"].clone())
                 .unwrap_or(json!("zh-CN"));
             let log_directory = broker.data.join("logs");
-            let report = json!({"schema":"nioh3-v2-diagnostics/v1","version":env!("CARGO_PKG_VERSION"),"packaged":state.packaged,"locale":locale,"platform":std::env::consts::OS,"arch":std::env::consts::ARCH,"dataDirectory":broker.data,"logDirectory":log_directory,"runtimeVersions":{"tauri":"2.11.5"},"packageVerification":verification,"workers":broker.diagnostics().await,"firstSessionFailure":storage::first_failure(&broker.data),"gameInstallation":game_install::inspect(&broker.data).ok(),"executablePath":std::env::current_exe().ok().map(|p|p.to_string_lossy().into_owned()),"outerExecutable":std::env::var("NIOH3_ONEFILE_EXE").ok()});
+            let report = json!({"schema":"nioh3-v2-diagnostics/v1","version":env!("CARGO_PKG_VERSION"),"packaged":state.packaged,"locale":locale,"platform":std::env::consts::OS,"arch":std::env::consts::ARCH,"dataDirectory":broker.data,"logDirectory":log_directory,"runtimeVersions":{"tauri":"2.11.5"},"packageVerification":verification,"workers":broker.diagnostics().await,"firstSessionFailure":storage::first_failure(&broker.data),"gameInstallation":game_install::inspect(&broker.profile).ok(),"executablePath":std::env::current_exe().ok().map(|p|p.to_string_lossy().into_owned()),"outerExecutable":std::env::var("NIOH3_ONEFILE_EXE").ok()});
             if channel == "support:export" {
                 if let Some(path) = app
                     .dialog()
@@ -545,29 +546,32 @@ fn main() {
             let arguments: Vec<_> = std::env::args_os().collect();
             let profile = arguments
                 .windows(2)
-                .find(|p| p[0] == "--user-data-dir")
+                .find(|p| p[0] == "--user-data-dir" || p[0] == "--profile")
                 .map(|p| std::path::PathBuf::from(&p[1]));
-            if profile.as_ref().is_some_and(|p| !p.is_absolute()) {
-                return Err("Profile directory must be absolute".into());
-            }
-            let explicit_profile = profile.is_some();
-            let data = if let Some(path) = profile {
-                path
-            } else if cfg!(debug_assertions) {
-                std::env::var_os("NIOH3_TAURI_TEST_ROOT")
-                    .map(std::path::PathBuf::from)
-                    .unwrap_or(app.path().app_data_dir()?)
-            } else {
-                app.path().app_data_dir()?
-            };
-            std::fs::create_dir_all(&data)?;
+            let test_root = cfg!(debug_assertions)
+                .then(|| std::env::var_os("NIOH3_TAURI_TEST_ROOT"))
+                .flatten()
+                .map(std::path::PathBuf::from);
+            let isolated = profile.is_some() || test_root.is_some();
+            // Older save workers wrote the pointer under LocalAppData.
+            let legacy_settings = std::env::var_os("LOCALAPPDATA")
+                .filter(|path| !path.is_empty())
+                .map(|path| std::path::PathBuf::from(path).join("Nioh3ScrollGenerator"));
+            let roots = state_roots::resolve(
+                app.path().app_data_dir()?,
+                legacy_settings.as_deref(),
+                profile,
+                test_root,
+            )?;
+            let profile_root = roots.profile;
+            let data = roots.data;
             // Copy only small broker-owned files, never the Chromium profile.
-            if !explicit_profile && std::env::var_os("NIOH3_TAURI_TEST_ROOT").is_none() {
+            if !isolated {
                 if let Some(roaming) = std::env::var_os("APPDATA") {
                     let previous = std::path::PathBuf::from(roaming).join("nioh3-scroll-editor-v2");
                     for name in ["favorites.json", "v2-preferences.json"] {
                         let source = previous.join(name);
-                        let target = data.join(name);
+                        let target = profile_root.join(name);
                         if !target.exists()
                             && std::fs::metadata(&source)
                                 .map(|m| m.is_file() && m.len() <= 4_000_000)
@@ -579,8 +583,8 @@ fn main() {
                 }
             }
             storage::log(&data, "startup", env!("CARGO_PKG_VERSION"));
-            worker::initialize_game_install(&data);
-            let pc30001 = pc30001::Binding::for_install(&data);
+            worker::initialize_game_install(&profile_root);
+            let pc30001 = pc30001::Binding::for_install(&profile_root);
             // Record the resolved worker graph at startup. A packaged acceptance
             // can then read the identity of the worker the *host* resolved
             // instead of inferring it from a separately spawned binary.
@@ -605,12 +609,12 @@ fn main() {
                     ),
                 );
             }
-            let updater = update::Updater::new(data.join("updates"));
-            let telemetry = telemetry::Telemetry::new(data.clone());
-            let webview_data = data.join("webview");
+            let updater = update::Updater::new(profile_root.join("updates"));
+            let telemetry = telemetry::Telemetry::new(profile_root.clone());
+            let webview_data = profile_root.join("webview");
             app.manage(State {
                 pc30001,
-                broker: Arc::new(Broker::new(root.clone(), data, packaged)),
+                broker: Arc::new(Broker::new(root.clone(), profile_root, data, packaged)),
                 updater,
                 telemetry,
                 packaged,

@@ -1021,6 +1021,7 @@ impl Worker {
         role: &str,
         packaged: bool,
         data: std::path::PathBuf,
+        profile: &Path,
         launch: &RoleLaunch,
     ) -> Result<Arc<Self>, String> {
         let prefix = if role == "offline_search" {
@@ -1051,6 +1052,7 @@ impl Worker {
         command
             .current_dir(root)
             .env("NIOH3_STATE_ROOT", &data)
+            .env("NIOH3_SETTINGS_ROOT", profile)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped());

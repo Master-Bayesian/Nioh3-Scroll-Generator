@@ -100,6 +100,9 @@ pub struct RuntimeApplication {
     /// The game process lifetime `(pid, creation time)` `live_add` is bound to.
     #[cfg(windows)]
     live_add_process: Option<(u32, u64)>,
+    /// Process lifetime that produced the last live character snapshot.
+    #[cfg(windows)]
+    character_process: Option<(u32, u64)>,
     #[cfg(windows)]
     live_add_context: Option<String>,
     #[cfg(windows)]
@@ -201,10 +204,45 @@ fn require_same_runtime_identity(
     Ok(())
 }
 
+#[cfg(any(windows, test))]
+fn stale_character_process() -> HostError {
+    HostError::coded(
+        "CHARACTER_PROCESS_STALE",
+        "The game process changed since the character was read. Reload the character before editing.",
+    )
+}
+
+#[cfg(any(windows, test))]
+fn require_character_process(
+    expected_pid: u32,
+    reviewed: Option<(u32, u64)>,
+    current: (u32, u64),
+) -> Result<(), HostError> {
+    if expected_pid != current.0 || reviewed != Some(current) {
+        return Err(stale_character_process());
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod compatibility_identity_tests {
-    use super::require_same_runtime_identity;
+    use super::{require_character_process, require_same_runtime_identity};
+
+    #[test]
+    fn stale_character_process_is_rejected_before_opening_write_handle() {
+        let current = (42, 120);
+        for (expected_pid, reviewed) in [
+            (7, Some(current)),
+            (42, Some((42, 119))),
+            (42, None),
+        ] {
+            let error = require_character_process(expected_pid, reviewed, current).unwrap_err();
+            assert_eq!(error.code, Some("CHARACTER_PROCESS_STALE"));
+            assert!(error.message.contains("Reload the character"));
+        }
+        assert!(require_character_process(42, Some(current), current).is_ok());
+    }
     use crate::compatibility::ExecutableIdentity;
 
     #[test]
@@ -443,6 +481,8 @@ impl RuntimeApplication {
             live_add: None,
             #[cfg(windows)]
             live_add_process: None,
+            #[cfg(windows)]
+            character_process: None,
             #[cfg(windows)]
             live_add_context: None,
             #[cfg(windows)]
@@ -1225,6 +1265,7 @@ mod imp {
                     Value::Null
                 }
             };
+            self.character_process = Some((read.pid, executable.creation_filetime));
             Ok(json!({
                 "source": "runtime",
                 "game_version": executable.version,
@@ -1364,6 +1405,11 @@ mod imp {
                 .and_then(Value::as_u64)
                 .and_then(|pid| u32::try_from(pid).ok())
                 .ok_or_else(HostError::invalid_request)?;
+            super::require_character_process(
+                expected_pid,
+                self.character_process,
+                (executable.pid, executable.creation_filetime),
+            )?;
             let process = Self::open_supported_reader_for(&executable)?;
             let memory = ProcessInventoryMemory::new(&process);
             let version = nioh3_runtime::character::character_layout(&executable.version)
@@ -1596,9 +1642,14 @@ mod imp {
             if edits.is_empty() {
                 return Err(HostError::rejected("Nothing to change"));
             }
-            let mut writer =
-                nioh3_runtime::mutation::memory::WindowsProcess::open_field_write(expected_pid)
-                    .map_err(HostError::from_runtime)?;
+            use nioh3_runtime::mutation::memory::{TargetProcess, WindowsProcess};
+            let mut writer = WindowsProcess::open_field_write(executable.pid)
+                .map_err(HostError::from_runtime)?;
+            if writer.creation_filetime().map_err(HostError::from_runtime)?
+                != Some(executable.creation_filetime)
+            {
+                return Err(super::stale_character_process());
+            }
             let outcome = nioh3_runtime::character::apply_live_edits_with_layout(
                 &memory,
                 &mut writer,
@@ -1606,7 +1657,7 @@ mod imp {
                 &edits,
                 version,
             );
-            nioh3_runtime::mutation::memory::TargetProcess::close(&mut writer);
+            writer.close();
             let (state, error) = match outcome {
                 LiveEditOutcome::Verified => ("verified", Value::Null),
                 LiveEditOutcome::Rejected(message) => ("rejected", json!(message)),

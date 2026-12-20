@@ -226,7 +226,7 @@ async fn real_worker_search_validation_and_private_transfers() {
         .unwrap();
     let data = std::env::temp_dir().join(format!("nioh3-tauri-test-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&data).unwrap();
-    let broker = Broker::new(root, data, false);
+    let broker = Broker::new(root, data.clone(), data, false);
     let hello = broker
         .dispatch("core:handshake", json!(null))
         .await
@@ -385,7 +385,7 @@ fn worker_stderr_preserves_utf8_across_arbitrary_pipe_splits() {
 async fn dead_protected_worker_is_replaced_only_after_its_process_exits() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let data = std::env::temp_dir().join(format!("nioh3-recover-{}", uuid::Uuid::new_v4()));
-    let broker = Broker::new(root, data.clone(), false);
+    let broker = Broker::new(root, data.clone(), data.clone(), false);
     let old = broker.host("save").await.unwrap();
     old.handshake().await.unwrap();
     assert!(!old.can_replace().await);
@@ -412,7 +412,7 @@ async fn dead_protected_worker_is_replaced_only_after_its_process_exits() {
 async fn a_broken_pipe_never_force_kills_a_protected_host() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let data = std::env::temp_dir().join(format!("nioh3-guard-{}", uuid::Uuid::new_v4()));
-    let broker = Broker::new(root, data.clone(), false);
+    let broker = Broker::new(root, data.clone(), data.clone(), false);
     let host = broker.host("save").await.unwrap();
     host.handshake().await.unwrap();
     host.disconnect_for_test().await; // EOF, exactly the Tauri broken-pipe rule.
@@ -455,7 +455,7 @@ async fn a_broken_pipe_never_force_kills_a_protected_host() {
 async fn a_broken_pipe_reclaims_the_readonly_search_worker() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let data = std::env::temp_dir().join(format!("nioh3-reap-{}", uuid::Uuid::new_v4()));
-    let broker = Broker::new(root, data.clone(), false);
+    let broker = Broker::new(root, data.clone(), data.clone(), false);
     let host = broker.host("offline_search").await.unwrap();
     host.handshake().await.unwrap();
     host.disconnect_with_held_input_for_test().await;

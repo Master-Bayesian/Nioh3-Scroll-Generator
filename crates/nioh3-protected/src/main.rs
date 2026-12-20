@@ -48,6 +48,13 @@ struct Options {
     selection: Option<ContextSelection>,
 }
 
+fn bind_save_settings(application: SaveApplication) -> SaveApplication {
+    match env::var_os("NIOH3_SETTINGS_ROOT").map(PathBuf::from) {
+        Some(root) if root.is_absolute() => application.with_settings_root(root),
+        _ => application,
+    }
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     match parse_options(&args, development_selected()) {
@@ -274,7 +281,7 @@ fn run(options: &Options) -> ExitCode {
                 &options.contract_dir,
                 options.accelerator.clone(),
             ) {
-                Ok(application) => Box::new(application),
+                Ok(application) => Box::new(bind_save_settings(application)),
                 Err(error) => {
                     eprintln!("PC 3.00.01 startup failed: {error}");
                     return ExitCode::from(1);
@@ -304,9 +311,9 @@ fn run(options: &Options) -> ExitCode {
                 engine.context().clone(),
             ) {
                 Ok(application) if options.development => {
-                    Box::new(application.with_development_faults())
+                    Box::new(bind_save_settings(application).with_development_faults())
                 }
-                Ok(application) => Box::new(application),
+                Ok(application) => Box::new(bind_save_settings(application)),
                 Err(error) => {
                     eprintln!("save startup failed: {error}");
                     return ExitCode::from(1);

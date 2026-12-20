@@ -640,6 +640,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     !!save?.selected && !!save.inventory && save.inventory.save_id === save.selected.save_id &&
     character.save_id === save.selected.save_id && character.source_sha256 === save.inventory.source_sha256;
   const automaticCharacterLoad = useRef("");
+  const liveRevision = useRef(0);
   useEffect(() => {
     const currentCharacter = character && (mode !== "save" || characterMatchesSave);
     if (currentCharacter || busy || (mode === "save" && (!saveId || save?.busy || !save?.inventory))) return;
@@ -655,6 +656,21 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     !!(itemRow && JSON.stringify(itemDraft) !== JSON.stringify(itemDraftOf(itemRow)));
   const latest = useRef({ selected, selectedItem, dirty, character, busy, filtered, filteredItems, itemRows });
   latest.current = { selected, selectedItem, dirty, character, busy, filtered, filteredItems, itemRows };
+  useEffect(() => {
+    const invalidateLiveSnapshot = () => {
+      liveRevision.current++;
+      if (latest.current.character?.mode !== "live") return;
+      latest.current.character = null;
+      setCharacter(null);
+      setSelected(null);
+      setSelectedItem(null);
+      setDraft(null);
+      setFollowNote("");
+      setMessage(errorText(new Error("CHARACTER_PROCESS_STALE")));
+    };
+    window.addEventListener("nioh3:compatibility-accepted", invalidateLiveSnapshot);
+    return () => window.removeEventListener("nioh3:compatibility-accepted", invalidateLiveSnapshot);
+  }, []);
   useEffect(() => {
     if (!follow || mode !== "live" || !character || section === "add") return;
     let inFlight = false;
@@ -1261,12 +1277,15 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     return run(async () => {
       setPlan(null);
       if (target === "live") {
+        const revision = liveRevision.current;
         try {
           const result = await window.operations.execute({ method: "runtime.character_snapshot", params: {} });
+          if (revision !== liveRevision.current) return;
           if (!result || !("source" in result) || result.source !== "runtime") throw new Error("UNEXPECTED_CHARACTER_SNAPSHOT");
           if(result.compatibility)window.dispatchEvent(new CustomEvent("nioh3:compatibility-detected",{detail:result.compatibility}));
           adopt({ ...result, mode: "live" });
         } catch (error) {
+          if (revision !== liveRevision.current) return;
           const detail = errorText(error);
           const missing = /no running process matches Nioh3\.exe/i.test(detail);
           if (!missing && !/character layout: no character is loaded/i.test(detail)) throw error;
@@ -1319,8 +1338,9 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     remove?: number[];
     add?: NewEquipmentRequest[];
   }) {
-    if (!character) return;
+    if (!character || character !== latest.current.character) return;
     if (character.mode === "live") {
+      const revision = liveRevision.current;
       const live = character as LiveCharacter & { mode: Mode };
       const equipment = (edit.equipment ?? []).map(item => ({
         ...item,
@@ -1337,8 +1357,9 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       }));
       const expected: Record<string, number> = {};
       for (const key of Object.keys(edit.currencies ?? {})) expected[key] = Number(live.currencies[key as Currency]);
-      const result = await runtimeObserver!.run(() =>
-        window.operations.execute({
+      const result = await runtimeObserver!.run(() => {
+        if (revision !== liveRevision.current) throw new Error("CHARACTER_PROCESS_STALE");
+        return window.operations.execute({
           method: "runtime.character_edit",
           params: {
             process_id: live.process_id,
@@ -1347,8 +1368,8 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
             ...(items.length ? { items } : {}),
             ...(remove.length ? { remove } : {}),
           },
-        }),
-      );
+        });
+      });
       const outcome = result && "character_edit" in result ? result.character_edit : null;
       if (!outcome) throw new Error("UNEXPECTED_CHARACTER_EDIT");
       if (outcome.state === "verified" && remove.length) {
@@ -1358,8 +1379,9 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       } else if (outcome.state === "verified") setMessage("已写入游戏。到神社存档即可保存到存档文件。");
       else if (outcome.state === "rejected") setMessage("没有写入：" + (outcome.error ?? ""));
       else setMessage("写入结果不确定，请重新读取后核对：" + (outcome.error ?? ""));
+      if (revision !== liveRevision.current) return;
       const refreshed = await window.operations.execute({ method: "runtime.character_snapshot", params: {} });
-      if (refreshed && "source" in refreshed && refreshed.source === "runtime") adopt({ ...refreshed, mode: "live" });
+      if (revision === liveRevision.current && refreshed && "source" in refreshed && refreshed.source === "runtime") adopt({ ...refreshed, mode: "live" });
     } else {
       if (!characterMatchesSave) throw new Error("SAVE_VIEW_STALE");
       const { remove, add, ...rest } = edit;
