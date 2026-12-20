@@ -65,6 +65,18 @@ Mission details such as enemies, terrain, special rules, and the attempt limit
 are temporary runtime changes. The app labels them as temporary and provides a
 clear stop/restore action.
 
+### Grace Seeker
+
+On PC 3.00.02, open **Equipment & items → Edit the save file** and select a Divine or Ethereal weapon or armor piece with a recognized grace. Choose **Grace Seeker**. This requires a save with difficulty field 4. Accessories, fixed sets and live mode are excluded.
+
+- **Consecutive grace rolls** starts with the current grace and shows what happens if you keep accepting the next offer. The return arrow points to the start of the cycle.
+- All regular effects are protected by default. Uncheck only effects you are willing to replace permanently.
+- Pick a **Target grace** and choose **Find shortest path**. Each regular effect or grace replacement counts as one step. A grace you already have takes zero steps.
+
+The search reads the saved item, ignores draft edits and never adds changes to the edit plan. Check each offer and temper manually in the game. If an offer differs or the game saves again, stop and select **Reload**.
+
+The search allows up to 33 steps and 120,000 states. Hitting either limit leaves reachability undecided. It ignores gold and material costs and excludes effects that require manuals.
+
 ### Back up and restore saves
 
 Every supported write creates and verifies a backup first. The Backups page can

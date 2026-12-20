@@ -28,11 +28,36 @@ cargo test --locked --offline --manifest-path crates/nioh3-domain/Cargo.toml
 cargo test --locked --offline --manifest-path crates/nioh3-data/Cargo.toml
 ```
 
+## Grace Seeker
+
+`grace_seeker::predict` returns each distinct equipment state once. The
+cycle index counts from zero, including the starting grace. The initial roll
+can differ from a later roll of the same grace, so a repeated effect ID
+alone does not establish a cycle.
+
+`grace_seeker::search::search` uses breadth-first search with unit costs.
+All ordinary slots start protected. The caller may permit replacements
+using the zero-based physical slot indices. The protected save worker
+converts `replace_mask` bits into those permissions and intersects them with
+the editable slots. A zero target requests a preview. A successful empty
+route means the item already has the requested grace. A step or state limit
+does not prove the target is unreachable.
+
+Run the focused checks from the repository root. The UI check uses the
+real React component and operation controller with synthetic responses.
+It needs the npm dependencies and a Playwright Chromium installation.
+
+```sh
+cargo test --locked --manifest-path crates/nioh3-domain/Cargo.toml grace_seeker
+cargo test --locked --manifest-path crates/nioh3-protected/Cargo.toml save_app::grace_search
+node apps/workshop/verify-grace-seeker.mjs
+```
+
 ## Boundaries
 
 - Numeric semantics only: no file, process, memory, network, or game access,
   and no third-party dependencies.
 - RNG event bookkeeping is not modelled: no returned value depends on it.
 - Passing tests are not game, save, persistence, or UI acceptance.
-- Nothing here is wired into product entry points, the Tauri broker, or the
-  packaged workers.
+- The protected worker owns the save and resource access for Grace Seeker.
+  The domain module operates on the supplied records and tables only.

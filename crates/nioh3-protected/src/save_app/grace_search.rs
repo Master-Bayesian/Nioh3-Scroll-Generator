@@ -158,6 +158,58 @@ mod tests {
     use nioh3_domain::equipment::{EFFECT_ENTRY_OFFSET, EQUIPMENT_RECORD_BYTES};
 
     #[test]
+    fn protected_search_handles_terminal_states_without_item_tables() -> Result<(), HostError> {
+        let mut record = [0; EQUIPMENT_RECORD_BYTES];
+        record[48] = 4;
+        let offset = EFFECT_ENTRY_OFFSET + 5 * nioh3_domain::equipment::EFFECT_ENTRY_BYTES;
+        let ctx = Context {
+            version: (3, 0, 2),
+            difficulty: 4,
+            item_type: 3,
+        };
+        let tables = Tables {
+            items: &[],
+            effects: &[],
+            groups: &[],
+            categories: &[],
+            levels: &[],
+            rarity: &[],
+        };
+        let run = |record: &Record, target, cancelled| {
+            evaluate(record, ctx, &tables, target, 0, &AtomicBool::new(cancelled))
+        };
+        for (index, flags, status) in [(14, 2, "preview"), (14, 3, "locked"), (32, 2, "restricted")]
+        {
+            let grace = CATALOG[index];
+            record[offset..offset + 2].copy_from_slice(&grace.group.to_le_bytes());
+            record[offset + 4..offset + 6].copy_from_slice(&grace.effect.to_le_bytes());
+            record[offset + 14] = flags;
+            let preview = run(&record, 0, false)?;
+            assert_eq!(preview["grace_slot"], 5);
+            assert_eq!(preview["sequence"][0], grace.effect);
+            assert_eq!(preview["editable_mask"], 0);
+            assert_eq!(preview["status"], status);
+            assert_eq!(preview["moves"], json!([]));
+            if status == "preview" {
+                let same = run(&record, grace.effect, false)?;
+                assert_eq!(same["status"], "found");
+                assert_eq!(same["moves"], json!([]));
+                let cancelled = run(&record, CATALOG[11].effect, true)?;
+                assert_eq!(cancelled["status"], "cancelled");
+                assert_eq!(cancelled["moves"], json!([]));
+                assert_eq!(
+                    run(&record, CATALOG[32].effect, false)?["status"],
+                    "unreachable"
+                );
+            } else {
+                assert_eq!(preview["cycle_start"], -1);
+                assert_eq!(run(&record, CATALOG[11].effect, false)?["status"], status);
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn grace_job_round_trip() -> Result<(), String> {
         let mut record = [0; EQUIPMENT_RECORD_BYTES];
         record[48] = 5;
@@ -190,6 +242,16 @@ mod tests {
             "params":{"save_id":"a".repeat(32),"source_sha256":"B".repeat(64),
                 "slot_index":0,"target":target,"replace_mask":0}});
         assert!(contract.request_valid(&request));
+        for (field, invalid) in [
+            ("slot_index", json!(2500)),
+            ("target", json!(65536)),
+            ("source_sha256", json!("invalid")),
+            ("record_hex", json!("00")),
+        ] {
+            let mut rejected = request.clone();
+            rejected["params"][field] = invalid;
+            assert!(!contract.request_valid(&rejected));
+        }
         request["params"]["replace_mask"] = json!(128);
         assert!(!contract.request_valid(&request));
         let result = evaluate(&record, ctx, &tables, target, 0, &AtomicBool::new(false))
