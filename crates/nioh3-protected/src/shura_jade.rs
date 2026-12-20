@@ -15,6 +15,34 @@ pub(crate) enum Edit {
     Gain(u32),
 }
 
+#[derive(Clone, Copy)]
+enum AbsoluteField {
+    Quantity,
+    CountA,
+    CountB,
+    Stat,
+}
+
+fn absolute_params(params: &Value) -> Result<(AbsoluteField, &str), HostError> {
+    let value = params["value"]
+        .as_str()
+        .filter(|text| {
+            !text.is_empty()
+                && text.len() <= 20
+                && text.bytes().all(|b| b.is_ascii_digit())
+                && (*text == "0" || !text.starts_with('0'))
+        })
+        .ok_or_else(HostError::invalid_request)?;
+    let field = match params["field"].as_str() {
+        Some("quantity") => AbsoluteField::Quantity,
+        Some("count_a") => AbsoluteField::CountA,
+        Some("count_b") => AbsoluteField::CountB,
+        Some("stat") => AbsoluteField::Stat,
+        _ => return Err(HostError::invalid_request()),
+    };
+    Ok((field, value))
+}
+
 pub(crate) fn requested_edit(params: &Value) -> Result<Edit, HostError> {
     if params["kind"] == "gain" {
         let delta = params["delta"]
@@ -32,24 +60,15 @@ pub(crate) fn requested_edit(params: &Value) -> Result<Edit, HostError> {
             })?;
         return Ok(Edit::Gain(delta));
     }
-    let value = params["value"]
-        .as_str()
-        .filter(|text| {
-            !text.is_empty()
-                && text.len() <= 20
-                && text.bytes().all(|b| b.is_ascii_digit())
-                && (*text == "0" || !text.starts_with('0'))
-        })
-        .ok_or_else(HostError::invalid_request)?;
+    let (field, value) = absolute_params(params)?;
     let overflow = || HostError::coded(GainError::Overflow.code(), GainError::Overflow.to_string());
     let value = value.parse::<u64>().map_err(|_| overflow())?;
     let small = || u32::try_from(value).map_err(|_| overflow());
-    match params["field"].as_str() {
-        Some("quantity") => Ok(Edit::Quantity(small()?)),
-        Some("count_a") => Ok(Edit::CountA(small()?)),
-        Some("count_b") => Ok(Edit::CountB(small()?)),
-        Some("stat") => Ok(Edit::Stat(value)),
-        _ => Err(HostError::invalid_request()),
+    match field {
+        AbsoluteField::Quantity => Ok(Edit::Quantity(small()?)),
+        AbsoluteField::CountA => Ok(Edit::CountA(small()?)),
+        AbsoluteField::CountB => Ok(Edit::CountB(small()?)),
+        AbsoluteField::Stat => Ok(Edit::Stat(value)),
     }
 }
 
@@ -161,7 +180,8 @@ mod live {
     use super::*;
     use nioh3_runtime::{
         character::LiveEditOutcome,
-        shura_jade::{Edit, Snapshot},
+        mutation::native_abi::hex,
+        shura_jade::{Edit, Snapshot, WriteProgress},
     };
     use sha2::{Digest, Sha256};
 
@@ -210,7 +230,11 @@ mod live {
         root: &Path,
         params: &Value,
         read: impl FnOnce() -> Result<Snapshot, HostError>,
-        write: impl FnOnce(&Snapshot, Edit) -> LiveEditOutcome,
+        write: impl FnOnce(
+            &Snapshot,
+            Edit,
+            &mut dyn FnMut(WriteProgress) -> Result<(), String>,
+        ) -> LiveEditOutcome,
     ) -> Result<Value, HostError> {
         let _lock = player_receipts::admission(root)?;
         if let Some(result) = replay(root, params)? {
@@ -234,15 +258,38 @@ mod live {
                 "Review Blood Jade again on the current process",
             ));
         }
-        let (after, _) = before.plan(edit).map_err(HostError::from_runtime)?;
+        let (after, patches) = before.plan(edit).map_err(HostError::from_runtime)?;
+        let steps: Vec<_> = patches
+            .iter()
+            .map(|patch| {
+                json!({
+                    "field": patch.field.name(),
+                    "before_hex": hex(&patch.before),
+                    "after_hex": hex(&patch.after),
+                })
+            })
+            .collect();
         let mut receipt = json!({
             "operation_id":id, "state":"uncertain", "request_digest":request_digest(params), "intent":intent.intent(),
             "process_id":before.pid, "process_birth":before.birth.to_string(),
             "before_id":before.id(), "after_id":after.id(), "before":public_values(&before),
             "after":public_values(&after), "error":null,
+            "steps":steps, "attempted_count":0, "confirmed_count":0,
         });
         player_receipts::store(root, NAMESPACE, &receipt)?;
-        match write(&before, edit) {
+        let outcome = write(&before, edit, &mut |progress| {
+            let (key, count) = match progress {
+                WriteProgress::Attempting(count) => ("attempted_count", count),
+                WriteProgress::Confirmed(count) => ("confirmed_count", count),
+            };
+            let mut updated = receipt.clone();
+            updated[key] = json!(count);
+            player_receipts::store(root, NAMESPACE, &updated)
+                .map_err(|_| "Blood Jade write progress could not be recorded".to_owned())?;
+            receipt = updated;
+            Ok(())
+        });
+        match outcome {
             LiveEditOutcome::Verified => receipt["state"] = json!("verified"),
             LiveEditOutcome::Rejected(error) => {
                 receipt["state"] = json!("rejected");
@@ -310,7 +357,7 @@ mod tests {
         character::LiveEditOutcome,
         player_build::PlayerBuild,
         player_resources::test_fixture::Writer,
-        shura_jade::{apply, snapshot, test_fixture::fixture},
+        shura_jade::{apply, apply_with_progress, snapshot, test_fixture::fixture},
     };
 
     #[test]
@@ -378,12 +425,12 @@ mod tests {
         let id = "ab123456-1111-4111-8111-111111111111";
         let request = json!({"operation_id":id,"process_id":before.pid,"process_birth":before.birth.to_string(),
             "snapshot_id":before.id(),"field":"count_a","value":"4660","confirmed":true});
-        let response = live::execute(&root, &request, read, |before, edit| {
+        let response = live::execute(&root, &request, read, |before, edit, record| {
             let receipt = player_receipts::load(&receipt_path(&root, id)).unwrap();
             assert_eq!(receipt["state"], "uncertain");
             let mut writer = Writer::new(&m);
             writer.fail_at = Some(1);
-            apply(&m, &mut writer, before, edit)
+            apply_with_progress(&m, &mut writer, before, edit, record)
         })
         .unwrap();
         assert_eq!(response["shura_jade_edit"]["state"], "uncertain");
@@ -400,7 +447,7 @@ mod tests {
                 &root,
                 &request,
                 || panic!("replay read"),
-                |_, _| panic!("replay write")
+                |_, _, _| panic!("replay write")
             )
             .unwrap(),
             response
@@ -433,15 +480,25 @@ mod tests {
 #[cfg(test)]
 #[test]
 #[allow(clippy::unwrap_used, clippy::panic)]
-fn gain_receipt_binds_digest_and_recovers_only_exact_images() {
+fn shura_jade_gain_receipt_binds_digest_and_recovers_only_exact_images() {
     use nioh3_runtime::{
         character::LiveEditOutcome,
         player_build::PlayerBuild,
         player_resources::test_fixture::{Writer, OWNER},
-        shura_jade::{apply, snapshot, test_fixture::fixture},
+        shura_jade::{apply_with_progress, snapshot, test_fixture::fixture},
     };
     let root = std::env::temp_dir().join(format!("nioh3-jade-gain-receipt-{}", std::process::id()));
-    for (index, state) in ["before", "after", "acknowledged"].into_iter().enumerate() {
+    for (index, state) in [
+        "before",
+        "after",
+        "acknowledged",
+        "count_a",
+        "stat",
+        "legacy",
+    ]
+    .into_iter()
+    .enumerate()
+    {
         let root = root.join(state);
         let memory = fixture();
         let read = || snapshot(&memory, PlayerBuild::Pc30002).map_err(HostError::from_runtime);
@@ -449,18 +506,56 @@ fn gain_receipt_binds_digest_and_recovers_only_exact_images() {
         let id = format!("ab123456-1111-4111-8111-{:012}", index);
         let request = json!({"operation_id":id,"process_id":before.pid,"process_birth":before.birth.to_string(),
             "snapshot_id":before.id(),"kind":"gain","delta":"7","confirmed":true});
-        let receipt = live::execute(&root, &request, read, |reviewed, edit| {
-            let durable = player_receipts::load(&receipt_path(&root, &id)).unwrap();
+        let path = receipt_path(&root, &id);
+        let fail_at = match state {
+            "count_a" => Some(2),
+            "stat" => Some(4),
+            _ => None,
+        };
+        let steps = json!([
+            {"field":"quantity","before_hex":"19000000","after_hex":"20000000"},
+            {"field":"count_a","before_hex":"04010000","after_hex":"0b010000"},
+            {"field":"count_b","before_hex":"e7000000","after_hex":"ee000000"},
+            {"field":"stat","before_hex":"0101000000000000","after_hex":"0801000000000000"},
+            {"field":"notification_pending","before_hex":"00","after_hex":"01"},
+        ]);
+        let receipt = live::execute(&root, &request, read, |reviewed, edit, record| {
+            let durable = player_receipts::load(&path).unwrap();
             assert_eq!(durable["state"], "uncertain");
             assert_eq!(durable["intent"], json!({"kind":"gain","delta":"7"}));
             assert_eq!(durable["before_id"], reviewed.id());
             assert_eq!(durable["after_id"], reviewed.plan(edit).unwrap().0.id());
             assert!(durable["request_digest"].is_string());
-            if state != "before" {
-                assert_eq!(
-                    apply(&memory, &mut Writer::new(&memory), reviewed, edit),
-                    LiveEditOutcome::Verified
-                );
+            assert_eq!(durable["steps"], steps);
+            assert_eq!(durable["attempted_count"], 0);
+            assert_eq!(durable["confirmed_count"], 0);
+            if matches!(state, "after" | "acknowledged" | "count_a" | "stat") {
+                use nioh3_runtime::shura_jade::WriteProgress;
+                let mut writer = Writer::new(&memory);
+                writer.fail_at = fail_at;
+                let outcome =
+                    apply_with_progress(&memory, &mut writer, reviewed, edit, &mut |event| {
+                        record(event)?;
+                        let durable = player_receipts::load(&path).unwrap();
+                        assert_eq!(durable["state"], "uncertain");
+                        match event {
+                            WriteProgress::Attempting(count) => {
+                                assert_eq!(durable["attempted_count"], count);
+                                assert_eq!(durable["confirmed_count"], count - 1);
+                            }
+                            WriteProgress::Confirmed(count) => {
+                                assert_eq!(durable["attempted_count"], count);
+                                assert_eq!(durable["confirmed_count"], count);
+                            }
+                        }
+                        Ok(())
+                    });
+                if let Some(count) = fail_at {
+                    assert_eq!(writer.writes.len(), count);
+                    assert!(matches!(outcome, LiveEditOutcome::Uncertain(_)));
+                    return outcome;
+                }
+                assert_eq!(outcome, LiveEditOutcome::Verified);
                 if state == "acknowledged" {
                     memory.put(OWNER + 0x5e74, &[0]);
                 }
@@ -469,13 +564,28 @@ fn gain_receipt_binds_digest_and_recovers_only_exact_images() {
         })
         .unwrap();
         assert_eq!(receipt["shura_jade_edit"]["state"], "uncertain");
+        assert!(receipt["shura_jade_edit"].get("steps").is_none());
+        let mut durable = player_receipts::load(&path).unwrap();
+        assert_eq!(durable["steps"], steps);
+        if let Some(count) = fail_at {
+            assert_eq!(durable["attempted_count"], count);
+            assert_eq!(durable["confirmed_count"], count - 1);
+        }
+        if state == "legacy" {
+            let fields = durable.as_object_mut().unwrap();
+            for key in ["steps", "attempted_count", "confirmed_count"] {
+                fields.remove(key);
+            }
+            player_receipts::store(&root, NAMESPACE, &durable).unwrap();
+            assert_eq!(player_receipts::load(&path).unwrap(), durable);
+        }
         let mut mismatched = request.clone();
         mismatched["delta"] = json!("8");
         assert!(live::execute(
             &root,
             &mismatched,
             || panic!("duplicate read"),
-            |_, _| panic!("duplicate write")
+            |_, _, _| panic!("duplicate write")
         )
         .is_err());
         assert_eq!(
@@ -483,7 +593,7 @@ fn gain_receipt_binds_digest_and_recovers_only_exact_images() {
                 &root,
                 &request,
                 || panic!("replay read"),
-                |_, _| panic!("replay write")
+                |_, _, _| panic!("replay write")
             )
             .unwrap(),
             receipt
@@ -492,12 +602,14 @@ fn gain_receipt_binds_digest_and_recovers_only_exact_images() {
         let recovered =
             live::recover(&root, &json!({"operation_id":id}), read, |_, _| Ok(false)).unwrap();
         let expected = match state {
-            "before" => "not_applied",
+            "before" | "legacy" => "not_applied",
             "after" => "verified",
             _ => "uncertain",
         };
         assert_eq!(recovered["shura_jade_edit"]["state"], expected);
         assert_eq!(read().unwrap(), actual);
+        durable["state"] = json!(expected);
+        assert_eq!(player_receipts::load(&path).unwrap(), durable);
         assert_eq!(
             player_receipts::assert_no_pending(&root).is_err(),
             expected == "uncertain"

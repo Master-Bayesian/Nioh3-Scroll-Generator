@@ -257,3 +257,57 @@ test("the digest detector rejects a modified schema byte", () => {
     changed, response, readSource(protectedContract), readSource(brokerSchemas),
   ), /Raw protected schema digest differs/);
 });
+
+const jadeDomain = "crates/nioh3-domain/src/shura_jade.rs";
+const jadeHost = "crates/nioh3-protected/src/shura_jade.rs";
+const jadeCodes = [
+  "JADE_BUDGET_UNDERFLOW", "JADE_GAIN_DELTA_INVALID", "JADE_HELD_CAPACITY",
+  "JADE_LEDGER_UNAVAILABLE", "JADE_NOTIFICATION_UNAVAILABLE", "JADE_OVERFLOW",
+  "JADE_STACK_ABSENT", "JADE_STAT_UNAVAILABLE",
+];
+
+function assertJadeMessages(
+  domain: string, hostErrors: string, workshop: string, tsv: string, locales: string,
+): void {
+  const codes = rustCode(rustFunctionBody(domain, "code"), true);
+  assert.deepEqual([...codes.matchAll(/"(JADE_[A-Z_]+)"/g)].map(match => match[1]).sort(),
+    jadeCodes, "Rust Jade error codes differ");
+  for (const adapter of ["from_save", "from_runtime"]) {
+    const body = rustCode(rustFunctionBody(hostErrors, adapter));
+    assert.match(body, /::ShuraJadeGain\s*\(\s*gain\s*\)\s*=\s*error\s*\{\s*return\s+Self::coded\(\s*gain\.code\(\),\s*gain\.to_string\(\)\s*\)/,
+      "The protected adapter must forward the domain Jade code");
+  }
+  const messageTable = capture(workshop, /\bconst\s+jadeGainMessages\s*=\s*\{([^}]+)\}\s*as const/g, "Jade messages");
+  const messages = [...messageTable.matchAll(/^\s*(JADE_[A-Z_]+)\s*:\s*"([^"]+)",/gm)];
+  assert.deepEqual(messages.map(match => match[1]).sort(), jadeCodes, "Workshop Jade error codes differ");
+
+  const rows = tsv.split(/\r?\n/).map(line => line.split("\t"));
+  const generated = (JSON.parse(locales) as {ui: Record<string, string[]>}).ui;
+  for (const [,code, message] of messages) {
+    const matches = rows.filter(row => row[0] === message);
+    assert.equal(matches.length, 1, code + " must have one zh-CN message in the locale source");
+    const [, english, japanese] = matches[0];
+    assert.equal(matches[0].length, 3, code + " must have three locale columns");
+    assert.ok(english.trim() && japanese.trim() && english !== message && japanese !== message,
+      code + " must have en-US and ja-JP translations");
+    assert.deepEqual(generated[message], [english, japanese], code + " has stale generated locales");
+  }
+}
+
+test("Shura Blood Jade business validators use domain errors", () => {
+  assertDomainErrors(readSource(jadeDomain), ["gain"]);
+  // The absolute_params and recover functions decode legacy request and receipt shapes.
+  assertDomainErrors(readSource(jadeHost), ["requested_edit", "execute"]);
+});
+
+test("all eight Jade errors reach the Workshop and three matching locale entries", () => {
+  const domain = readSource(jadeDomain);
+  const hostErrors = readSource("crates/nioh3-protected/src/error.rs");
+  const workshop = readSource("apps/workshop/shura-jade-model.ts");
+  const tsv = readSource("apps/workshop/ui-translations.tsv");
+  const locales = readSource("apps/workshop/ui-locales.json");
+  assertJadeMessages(domain, hostErrors, workshop, tsv, locales);
+  const missing = workshop.replace(/^[ \t]*JADE_LEDGER_UNAVAILABLE:.*\r?\n/m, "");
+  assert.throws(() => assertJadeMessages(domain, hostErrors, missing, tsv, locales),
+    /Workshop Jade error codes differ/);
+});

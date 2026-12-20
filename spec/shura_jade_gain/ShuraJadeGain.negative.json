@@ -14,17 +14,24 @@
     "expected": "Invariant OrderedPrefixWrite is violated"
   },
   {
-    "name": "verify-partial",
+    "name": "verify-partial-write",
     "overrides": {
       "RequireFullReadback": false
     },
     "expected": "Invariant VerifiedMatchesReview is violated"
   },
   {
-    "name": "recovery-replay",
+    "name": "write-during-recovery",
     "overrides": {
       "ReadOnlyRecovery": false
     },
     "expected": "Invariant NoRecoveryWrites is violated"
+  },
+  {
+    "name": "stale-compare-overwrite",
+    "overrides": {
+      "FenceStaleCompare": false
+    },
+    "expected": "Invariant StaleCompareMixedWriteStaysFenced is violated"
   }
 ]

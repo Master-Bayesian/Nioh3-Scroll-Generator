@@ -1493,7 +1493,7 @@ mod imp {
                 &self.state_root,
                 params,
                 || self.shura_jade_read(),
-                |reviewed, edit| {
+                |reviewed, edit, record| {
                     use nioh3_runtime::character::LiveEditOutcome;
                     use nioh3_runtime::mutation::memory::{TargetProcess, WindowsProcess};
                     let opened = (|| {
@@ -1514,8 +1514,13 @@ mod imp {
                         Err(error) => return LiveEditOutcome::Rejected(error.message),
                     };
                     let memory = nioh3_runtime::ProcessInventoryMemory::new(&process);
-                    let result =
-                        nioh3_runtime::shura_jade::apply(&memory, &mut writer, reviewed, edit);
+                    let result = nioh3_runtime::shura_jade::apply_with_progress(
+                        &memory,
+                        &mut writer,
+                        reviewed,
+                        edit,
+                        record,
+                    );
                     writer.close();
                     result
                 },

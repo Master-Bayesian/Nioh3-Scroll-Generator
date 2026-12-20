@@ -44,6 +44,7 @@ struct Fields {
     count_a: usize,
     flag: Option<usize>,
     paid: Option<u64>,
+    ledger_range: Option<(usize, usize)>,
     count_b: usize,
     stat: Option<usize>,
 }
@@ -192,12 +193,55 @@ fn locate(plain: &[u8]) -> Result<Fields, SaveReadError> {
         count_a: USER_CHECKSUM_BODY_START + count_a,
         flag: flag.map(|at| USER_CHECKSUM_BODY_START + at),
         paid,
+        ledger_range: ledger_tag.map(|at| {
+            (
+                USER_CHECKSUM_BODY_START + at,
+                USER_CHECKSUM_BODY_START + budget_tag,
+            )
+        }),
         count_b: USER_CHECKSUM_BODY_START + count_b,
         stat,
     })
 }
 
 impl Fields {
+    fn gain_ranges(&self, flag_changes: bool) -> Result<Vec<(usize, usize)>, SaveReadError> {
+        let quantity = self
+            .quantity
+            .ok_or_else(|| invalid("the held stack is absent"))?;
+        let stat = self
+            .stat
+            .ok_or_else(|| invalid("the stat array is absent"))?;
+        let flag = self
+            .flag
+            .ok_or_else(|| invalid("the notification field is absent"))?;
+        let mut ranges = vec![
+            (quantity, quantity + 4),
+            (self.count_a, self.count_a + 4),
+            (self.count_b, self.count_b + 4),
+            (stat, stat + 8),
+            (flag, flag + 1),
+            (USER_CHECKSUM_VALUE_OFFSET, USER_CHECKSUM_VALUE_OFFSET + 4),
+        ];
+        // The ledger and an already-set notification are read-only.
+        // Check their separation from targets before allowing any byte changes.
+        if self.ledger_range.is_some_and(|(ledger_start, ledger_end)| {
+            ranges
+                .iter()
+                .any(|&(start, end)| start < ledger_end && ledger_start < end)
+        }) {
+            return Err(invalid("gain target overlaps the read-only spend ledger"));
+        }
+        ranges.sort_unstable();
+        if ranges.windows(2).any(|pair| pair[0].1 > pair[1].0) {
+            return Err(invalid("overlapping gain fields"));
+        }
+        if !flag_changes {
+            ranges.retain(|&(start, _)| start != flag);
+        }
+        Ok(ranges)
+    }
+
     fn snapshot(&self, plain: &[u8]) -> Result<Snapshot, SaveReadError> {
         let quantity = self
             .quantity
@@ -330,22 +374,10 @@ pub(crate) fn apply(plain: &[u8], edit: Edit) -> Result<(Vec<u8>, (u32, u32)), S
             let flag = fields
                 .flag
                 .ok_or_else(|| invalid("the notification field is absent"))?;
-            let mut ranges: Vec<_> = writes
-                .iter()
-                .map(|(at, bytes)| (*at, at + bytes.len()))
-                .collect();
-            ranges.extend([
-                (flag, flag + 1),
-                (USER_CHECKSUM_VALUE_OFFSET, USER_CHECKSUM_VALUE_OFFSET + 4),
-            ]);
-            ranges.sort_unstable();
-            if ranges.windows(2).any(|pair| pair[0].1 > pair[1].0) {
-                return Err(invalid("overlapping gain fields"));
-            }
-            if before.notification_pending == Some(false) {
+            let flag_changes = before.notification_pending == Some(false);
+            let ranges = fields.gain_ranges(flag_changes)?;
+            if flag_changes {
                 writes.push((flag, vec![1]));
-            } else {
-                ranges.retain(|&(start, _)| start != flag);
             }
             for (at, bytes) in writes {
                 edited[at..at + bytes.len()].copy_from_slice(&bytes);
@@ -367,6 +399,38 @@ pub(crate) fn apply(plain: &[u8], edit: Edit) -> Result<(Vec<u8>, (u32, u32)), S
         return Err(invalid("edited values failed readback"));
     }
     Ok((edited, checksum))
+}
+
+#[test]
+fn gain_targets_cannot_intersect_the_read_only_ledger() {
+    let base = USER_CHECKSUM_BODY_START;
+    let targets = [
+        (base + 4, 4),
+        (base + 12, 4),
+        (base + 20, 4),
+        (base + 28, 8),
+        (base + 40, 1),
+    ];
+    let mut fields = Fields {
+        quantity: Some(targets[0].0),
+        count_a: targets[1].0,
+        count_b: targets[2].0,
+        stat: Some(targets[3].0),
+        flag: Some(targets[4].0),
+        paid: Some(0),
+        ledger_range: None,
+    };
+    for (start, width) in targets {
+        let end = start + width;
+        for ledger in [(start - 1, start + 1), (end - 1, end + 1)] {
+            fields.ledger_range = Some(ledger);
+            for flag_changes in [false, true] {
+                assert!(fields.gain_ranges(flag_changes).is_err(), "{ledger:?}");
+            }
+        }
+    }
+    fields.ledger_range = Some((base + 8, base + 12));
+    assert!(fields.gain_ranges(false).is_ok());
 }
 
 #[cfg(test)]

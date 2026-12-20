@@ -5,7 +5,6 @@ use crate::character::{
 use crate::inventory::InventoryMemory;
 use crate::mutation::memory::TargetProcess;
 use crate::player_build::PlayerBuild;
-use crate::player_resources::Patch;
 use crate::RuntimeError;
 use nioh3_domain::shura_jade::{Balances, HELD_CAP as MAX_QUANTITY};
 use sha2::{Digest, Sha256};
@@ -69,6 +68,41 @@ pub enum Edit {
     CountB(u32),
     Stat(u64),
     Gain(u32),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Field {
+    Quantity,
+    CountA,
+    CountB,
+    Stat,
+    NotificationPending,
+}
+
+impl Field {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Quantity => "quantity",
+            Self::CountA => "count_a",
+            Self::CountB => "count_b",
+            Self::Stat => "stat",
+            Self::NotificationPending => "notification_pending",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Patch {
+    pub field: Field,
+    address: u64,
+    pub before: Vec<u8>,
+    pub after: Vec<u8>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WriteProgress {
+    Attempting(usize),
+    Confirmed(usize),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -291,9 +325,10 @@ impl Snapshot {
     pub fn plan(&self, edit: Edit) -> Result<(Self, Vec<Patch>), RuntimeError> {
         let mut next = self.clone();
         let mut patches = Vec::new();
-        let mut push = |address, before: &[u8], after: &[u8]| {
+        let mut push = |field, address, before: &[u8], after: &[u8]| {
             if before != after {
                 patches.push(Patch {
+                    field,
                     address,
                     before: before.to_vec(),
                     after: after.to_vec(),
@@ -312,7 +347,7 @@ impl Snapshot {
                     .stack_record
                     .ok_or_else(|| fail("held Blood Jade record is absent"))?;
                 let after = quantity.to_le_bytes();
-                push(address, &original.to_le_bytes(), &after);
+                push(Field::Quantity, address, &original.to_le_bytes(), &after);
                 record[4..8].copy_from_slice(&after);
                 next.quantity = Some(quantity);
                 next.stack_record = Some(record);
@@ -327,6 +362,7 @@ impl Snapshot {
                 }
                 next.count_a = n;
                 push(
+                    Field::CountA,
                     self.owner + 0x5e70,
                     &self.count_a.to_le_bytes(),
                     &n.to_le_bytes(),
@@ -335,6 +371,7 @@ impl Snapshot {
             Edit::CountB(n) if n <= MAX_CUMULATIVE => {
                 next.count_b = n;
                 push(
+                    Field::CountB,
                     self.owner + 0x5e78,
                     &self.count_b.to_le_bytes(),
                     &n.to_le_bytes(),
@@ -344,6 +381,7 @@ impl Snapshot {
             Edit::Stat(n) => {
                 next.stat = n;
                 push(
+                    Field::Stat,
                     self.stat_target.address(),
                     &self.stat.to_le_bytes(),
                     &n.to_le_bytes(),
@@ -367,24 +405,28 @@ impl Snapshot {
                     .stack_record
                     .ok_or_else(|| fail("held Blood Jade record is absent"))?;
                 let quantity = gain.quantity.to_le_bytes();
-                push(address, &record[4..8], &quantity);
+                push(Field::Quantity, address, &record[4..8], &quantity);
                 record[4..8].copy_from_slice(&quantity);
                 push(
+                    Field::CountA,
                     self.owner + 0x5e70,
                     &self.count_a.to_le_bytes(),
                     &gain.count_a.to_le_bytes(),
                 );
                 push(
+                    Field::CountB,
                     self.owner + 0x5e78,
                     &self.count_b.to_le_bytes(),
                     &gain.count_b.to_le_bytes(),
                 );
                 push(
+                    Field::Stat,
                     self.stat_target.address(),
                     &self.stat.to_le_bytes(),
                     &gain.stat.to_le_bytes(),
                 );
                 push(
+                    Field::NotificationPending,
                     self.owner + 0x5e74,
                     &[u8::from(gain.previous_notification)],
                     &[1],
@@ -475,6 +517,17 @@ pub fn apply(
     reviewed: &Snapshot,
     edit: Edit,
 ) -> LiveEditOutcome {
+    apply_with_progress(memory, writer, reviewed, edit, &mut |_| Ok(()))
+}
+
+/// Record each 1-based prefix before dispatch and after immediate exact readback.
+pub fn apply_with_progress(
+    memory: &dyn InventoryMemory,
+    writer: &mut dyn TargetProcess,
+    reviewed: &Snapshot,
+    edit: Edit,
+    record: &mut dyn FnMut(WriteProgress) -> Result<(), String>,
+) -> LiveEditOutcome {
     let prepared = (|| {
         if writer.pid() != reviewed.pid
             || writer.creation_filetime()? != Some(reviewed.birth)
@@ -501,6 +554,16 @@ pub fn apply(
                 LiveEditOutcome::Uncertain("Blood Jade targets changed during the write".into())
             };
         }
+        let count = index + 1;
+        // If a crash falls between recording this intent and dispatch, the
+        // attempted prefix conservatively includes this field.
+        if let Err(error) = record(WriteProgress::Attempting(count)) {
+            return if index == 0 {
+                LiveEditOutcome::Rejected(error)
+            } else {
+                LiveEditOutcome::Uncertain(error)
+            };
+        }
         if let Err(error) = writer.write(patch.address, &patch.after) {
             return LiveEditOutcome::Uncertain(error.to_string());
         }
@@ -509,6 +572,9 @@ pub fn apply(
             .is_ok_and(|bytes| bytes == patch.after)
         {
             return LiveEditOutcome::Uncertain("Blood Jade patch failed immediate readback".into());
+        }
+        if let Err(error) = record(WriteProgress::Confirmed(count)) {
+            return LiveEditOutcome::Uncertain(error);
         }
     }
     match snapshot(memory, PlayerBuild::Pc30002) {

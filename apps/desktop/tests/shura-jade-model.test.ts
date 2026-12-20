@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import {existsSync} from "node:fs";
+import {build} from "esbuild";
+import {chromium} from "playwright";
 import {test} from "node:test";
 import type {ShuraJadeValues} from "../../../packages/contracts/player-editor";
 import rules from "../../../packages/contracts/shura-jade-rules.json";
@@ -72,5 +75,78 @@ test("gain refusal messages resolve in English and Japanese", () => {
   for (const message of Object.values(jadeGainMessages)) {
     assert.equal(copy[message]?.length, 2, message);
     assert.ok(copy[message].every(translation => translation.trim() && translation !== message), message);
+  }
+});
+
+test("returning to a previously selected save clears Jade drafts and the preview", {
+  skip: existsSync(chromium.executablePath()) ? false : "Chromium fixture browser is not installed",
+  timeout: 30_000,
+}, async () => {
+  const bundle = await build({
+    stdin: {
+      resolveDir: process.cwd(),
+      contents: [
+        'import React from "react";',
+        'import {createRoot} from "react-dom/client";',
+        'import {ShuraJadeEditor} from "./apps/workshop/ShuraJadeEditor";',
+        'createRoot(document.getElementById("root")).render(React.createElement(ShuraJadeEditor, {onBusy() {}}));',
+      ].join("\n"),
+    },
+    bundle: true, write: false, format: "iife",
+  });
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({locale: "zh-CN"});
+    await page.addInitScript(jade => {
+      const saves = ["A", "B"].map((save_id, save_slot) => ({
+        save_id, save_slot, account_id: "fixture", path: "D:/fixture/save.bin",
+      }));
+      Object.assign(window, {
+        nioh: {}, review: {},
+        operations: {
+          async execute({method, params}: {method: string; params: {save_id?: string}}) {
+            const source = {save_id: params.save_id, source_sha256: params.save_id, snapshot_id: params.save_id};
+            if (method === "save.discover") return {saves};
+            if (method === "save.inventory") return {...source, account_id: "fixture", entries: [], empty_slots: 0};
+            if (method === "save.operations") return {operations: []};
+            if (method === "save.shura_jade_snapshot") return {...source, shura_jade: jade};
+            throw Error("Unexpected fixture operation " + method);
+          },
+        },
+      });
+    }, before);
+    await page.route("http://jade.fixture/**", route => {
+      if (route.request().url().endsWith("/jade.js")) {
+        return route.fulfill({contentType: "application/javascript", body: bundle.outputFiles[0].text});
+      }
+      return route.fulfill({
+        contentType: "text/html",
+        body: '<meta charset="utf-8"><div id="root"></div><script src="/jade.js"></script>',
+      });
+    });
+    await page.goto("http://jade.fixture/");
+    const picker = page.getByLabel("自动检测的存档");
+    const read = page.getByRole("button", {name: "读取修罗血玉"});
+    const gain = page.getByRole("textbox", {name: "增加数量"});
+    const advanced = page.getByRole("textbox", {name: "新数值"});
+    const preview = page.getByRole("heading", {name: "增加后预览"});
+    await picker.selectOption("A");
+    await read.click();
+    await gain.fill("7");
+    await preview.waitFor();
+    await page.getByText("高级：单项微调").click();
+    await advanced.fill("299");
+    await picker.selectOption("B");
+    await picker.selectOption("A");
+    assert.equal(await gain.count(), 0);
+    assert.equal(await preview.count(), 0);
+    await read.click();
+    await gain.waitFor();
+    assert.equal(await gain.inputValue(), "");
+    await page.getByText("高级：单项微调").click();
+    assert.equal(await advanced.inputValue(), "224");
+    assert.equal(await preview.count(), 0);
+  } finally {
+    await browser.close();
   }
 });

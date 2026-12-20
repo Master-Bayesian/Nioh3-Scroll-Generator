@@ -93,24 +93,41 @@ export function ShuraJadeEditor({ onBusy }: { onBusy: (busy: boolean) => void })
   const [pending, setPending] = useState(pendingOperation);
   const [receipt, setReceipt] = useState<ShuraJadeEdit["shura_jade_edit"] | null>(null);
   const running = useRef(false);
+  const saveId = save.selected?.save_id;
+  const [draftSaveId, setDraftSaveId] = useState(saveId);
+  if (mode === "save" && draftSaveId !== saveId) {
+    setDraftSaveId(saveId);
+    setLoaded(null);
+    setDelta("");
+    setDraft("");
+    setReview(null);
+    setMessage("");
+  }
   const current = loaded && ("process_id" in loaded || loaded.save_id === save.selected?.save_id)
     ? loaded : null;
   const displayedReview = review?.mode === "save" && save.plan?.plan_id !== review.planId ? null : review;
 
-  async function run(action: () => Promise<void>) {
+  async function run(action: (isCurrent: () => boolean) => Promise<void>) {
     if (running.current) return;
     running.current = true;
     setBusy(true);
     onBusy(true);
     setMessage("");
+    let currentSelection = true;
+    const unsubscribe = mode === "save" ? session.subscribe(() => {
+      // Once invalidated, an in-flight result stays stale even after A → B → A.
+      if (session.getSnapshot().selected?.save_id !== saveId) currentSelection = false;
+    }) : undefined;
     try {
-      await action();
+      await action(() => currentSelection);
     } catch (error) {
+      if (!currentSelection) return;
       const message = String(error);
       const gainCode = (Object.keys(jadeGainMessages) as (keyof typeof jadeGainMessages)[])
         .find(code => message.includes(code));
       setMessage(gainCode ? localize(jadeGainMessages[gainCode]) : message);
     } finally {
+      unsubscribe?.();
       running.current = false;
       setBusy(false);
       onBusy(false);
@@ -125,15 +142,17 @@ export function ShuraJadeEditor({ onBusy }: { onBusy: (busy: boolean) => void })
     setReceipt(result.operation_id ? result : null);
   }
 
-  async function read() {
+  async function read(isCurrent: () => boolean) {
     setLoaded(null);
     setReview(null);
     setDelta("");
     if (mode === "save") {
       const inventory = await session.refresh();
+      if (!isCurrent()) return;
       const result = await saveObserver!.run(() => window.operations.execute({
         method: "save.shura_jade_snapshot", params: { save_id: inventory.save_id },
       }));
+      if (!isCurrent()) return;
       if (!result || !("shura_jade" in result) || !("save_id" in result) ||
           result.save_id !== inventory.save_id || result.source_sha256 !== inventory.source_sha256) {
         throw Error(localize("存档已变化，请重新读取修罗血玉。"));
@@ -153,11 +172,12 @@ export function ShuraJadeEditor({ onBusy }: { onBusy: (busy: boolean) => void })
     }
   }
 
-  async function reviewChange(change: ShuraJadeChange, after: ShuraJadeValues) {
+  async function reviewChange(change: ShuraJadeChange, after: ShuraJadeValues, isCurrent: () => boolean) {
     if (!current) return;
     const phase = "reviewing";
     if ("save_id" in current) {
       const plan = await session.prepareShuraJade(change, current);
+      if (!isCurrent()) return;
       setReview({mode: "save", phase, change, planId: plan.plan_id, ...plan.review.shura_jade});
     } else {
       setReview({mode: "live", phase, snapshot: current, change, before: current.shura_jade, after});
@@ -165,7 +185,7 @@ export function ShuraJadeEditor({ onBusy }: { onBusy: (busy: boolean) => void })
   }
 
   function prepareAdvanced() {
-    void run(async () => {
+    void run(async isCurrent => {
       if (!current || !editable(current.shura_jade, field)) return;
       if (!/^(0|[1-9][0-9]{0,19})$/.test(draft) || BigInt(draft) > jadeAbsoluteLimits[field]) {
         throw Error(localize("请输入允许范围内的整数。"));
@@ -183,17 +203,18 @@ export function ShuraJadeEditor({ onBusy }: { onBusy: (busy: boolean) => void })
         throw Error(localize("没有需要修改的内容。"));
       }
       if (field === "count_b") Object.assign(after, jadeProgress(after.count_b));
-      await reviewChange({field, value: draft}, after);
+      await reviewChange({field, value: draft}, after, isCurrent);
     });
   }
 
   function apply() {
-    void run(async () => {
+    void run(async isCurrent => {
       if (displayedReview?.phase !== "confirmed") return;
       setReview(null);
       setLoaded(null);
       if (displayedReview.mode === "save") {
         const result = await session.commit(displayedReview.planId);
+        if (!isCurrent()) return;
         if (result.commit_status.startsWith("committed")) setMessage("修罗血玉修改已写入存档。");
         else setMessage(result.warning || "请查看存档操作记录。");
         return;
@@ -281,7 +302,7 @@ export function ShuraJadeEditor({ onBusy }: { onBusy: (busy: boolean) => void })
       <div className="player-resource-card jade-edit-card">
         <form onSubmit={event => {
           event.preventDefault();
-          if (gain?.kind === "preview") void run(() => reviewChange({kind: "gain", delta}, gain.after));
+          if (gain?.kind === "preview") void run(isCurrent => reviewChange({kind: "gain", delta}, gain.after, isCurrent));
         }}>
           <h3>增加修罗血玉</h3>
           <label>增加数量

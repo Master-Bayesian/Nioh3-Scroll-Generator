@@ -310,3 +310,31 @@ fn gain_rechecks_the_entire_prefix_and_suffix_at_every_dispatch() {
         }
     }
 }
+
+#[test]
+fn gain_fences_interference_between_the_final_compare_and_write() {
+    let memory = fixture();
+    let reviewed = snapshot(&memory, PlayerBuild::Pc30002).unwrap();
+    let mut writer = Writer::new(&memory);
+    let mut confirmed = 0;
+    let result = apply_with_progress(
+        &memory,
+        &mut writer,
+        &reviewed,
+        Edit::Gain(7),
+        &mut |progress| {
+            match progress {
+                WriteProgress::Attempting(5) => memory.put(OWNER + 0x5e70, &268u32.to_le_bytes()),
+                WriteProgress::Confirmed(count) => confirmed = count,
+                WriteProgress::Attempting(_) => {}
+            }
+            Ok(())
+        },
+    );
+    assert_eq!(confirmed, 5);
+    assert_eq!(writer.writes.len(), 5);
+    assert!(matches!(result, LiveEditOutcome::Uncertain(_)));
+    let actual = snapshot(&memory, PlayerBuild::Pc30002).unwrap();
+    assert_eq!(actual.count_a, 268);
+    assert_eq!(actual.notification_pending, Some(true));
+}
