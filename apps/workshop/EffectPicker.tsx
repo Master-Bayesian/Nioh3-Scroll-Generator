@@ -1,6 +1,6 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import { localize, useUiLocale } from "./presentation";
-import { ScrollEffectLabel, scrollEffectMetadata, scrollEffectName, scrollEffectRarity } from "./scroll-effect-labels";
+import { ScrollEffectLabel, scrollEffectJourney, scrollEffectMetadata, scrollEffectName, scrollEffectRarity } from "./scroll-effect-labels";
 
 /** The effect id that marks an empty slot. */
 export const EMPTY_EFFECT = 0xffffffff;
@@ -145,8 +145,9 @@ export function EffectPicker<C extends PickerCandidate>({ value, star, candidate
             const detail = metadata?.get(candidate.id);
             const name = scrollEffects ? scrollEffectName(option) : localize(option.name);
             const rarity = scrollEffects ? scrollEffectRarity(candidate.id) : undefined;
+            const journey = detail && scrollEffectJourney(candidate.id);
             const accessibleLabel = [
-              name, detail && localize(detail), hex(candidate.id), rarity && localize(rarity.label),
+              name, journey, hex(candidate.id), rarity && localize(rarity.label),
             ].filter(Boolean).join(" ");
             return (
               <li key={index === 0 ? "empty" : candidate.id} role="presentation">

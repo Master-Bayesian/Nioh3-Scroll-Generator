@@ -14,6 +14,11 @@ const journeyLabels: Record<number, string> = {
   4: "四周目起",
 };
 
+export function scrollEffectJourney(id: number): string | undefined {
+  const journey = installedEffects.get(id)?.journey_start;
+  return journey == null ? undefined : journeyLabels[journey];
+}
+
 export function scrollEffectMetadata(effects: readonly EffectName[]) {
   const idsByName = new Map<string, Set<number>>();
   for (const effect of effects) {
@@ -27,8 +32,7 @@ export function scrollEffectMetadata(effects: readonly EffectName[]) {
   for (const ids of idsByName.values()) {
     if (ids.size < 2) continue;
     for (const id of ids) {
-      const journey = installedEffects.get(id)?.journey_start;
-      const scope = journey == null ? undefined : journeyLabels[journey];
+      const scope = scrollEffectJourney(id);
       const code = id.toString(16).toUpperCase().padStart(4, "0");
       metadata.set(id, scope ? scope + " · " + code : code);
     }

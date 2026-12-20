@@ -294,23 +294,23 @@ impl Scan {
                 return Ok(None);
             }
             let Some(trial) = fault.trial else {
-                return Err("invalid fault trial".to_owned());
+                return Err("INVALID_FAULT_TRIAL");
             };
             receipt["cpu_replay"] = json!("failed");
             let (seed, pivot_matches) =
-                replay_pivot_trial(&self.pivot, trial).map_err(|e| e.message)?;
+                replay_pivot_trial(&self.pivot, trial).map_err(|_| "CPU_PIVOT_REPLAY_FAILED")?;
             receipt["fault_seed"] = json!(seed);
             if !pivot_matches {
-                return Err("fault trial is not a CPU pivot match".to_owned());
+                return Err("CPU_PIVOT_MISMATCH");
             }
             self.source
                 .materialize(query, seed, trial, None)
-                .map_err(|e| e.message)?;
+                .map_err(|_| "CPU_WITNESS_MATERIALIZATION_FAILED")?;
             receipt["cpu_replay"] = json!("succeeded");
             if fused.device.backend() != pc3::Backend::DirectCompute
                 || !matches!(self.pivot, Pivot::R4Primary { .. })
             {
-                return Err("legacy recovery is ineligible for this backend or pivot".to_owned());
+                return Err("LEGACY_RECOVERY_INELIGIBLE");
             }
             if cancelled() {
                 receipt["recovery"] = json!("cancelled");
@@ -320,10 +320,10 @@ impl Scan {
             // The legacy export is DirectCompute-only. Bulk CPU opt-in and CUDA
             // availability cannot change the execution backend for this window.
             let legacy = DirectSeed::load_for_vendor(&fused.root, fused.device.requested_vendor())
-                .ok_or("legacy DirectCompute seed helper unavailable")?;
+                .ok_or("LEGACY_DIRECTCOMPUTE_UNAVAILABLE")?;
             let decided = self
                 .collect_legacy_r4(&legacy, window, query, pending, cancelled)
-                .map_err(|e| e.message)?;
+                .map_err(|_| "LEGACY_DIRECTCOMPUTE_RETRY_FAILED")?;
             match decided {
                 Some((decided, vendor_id)) => {
                     receipt["legacy_vendor_id"] = json!(vendor_id);

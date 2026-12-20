@@ -1,6 +1,7 @@
 use super::*;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+const PRIVATE_PATH: &str = "C:/private/test-save.bin";
 const FAULT_TRIAL: u64 = 3860;
 const FAULT_SEED: u32 = 0x0a7c58fb;
 const EXPECTED_CURSOR: u64 = 2_033_290;
@@ -145,7 +146,7 @@ fn issue72_exact_ordered_parity() {
         assert_eq!(run_pages(&recovered, strict), expected);
     } else {
         let error = expect_failed(&recovered, &strict);
-        assert!(error.contains("legacy recovery is ineligible"));
+        assert!(error.contains("\"detail\":\"LEGACY_RECOVERY_INELIGIBLE\""));
     }
     assert_eq!(fused_calls.load(Ordering::Relaxed), 1);
     eprintln!("Issue #72 {backend:?}: 25 ordered seeds, cursor {EXPECTED_CURSOR}");
@@ -179,7 +180,7 @@ impl CandidateSource for FaultingSource {
         grace: Option<&GraceMap>,
     ) -> std::result::Result<MaterializedCandidate, CollectorError> {
         if (trial == FAULT_TRIAL) == self.fail_witness {
-            return Err(failed("injected exact materialization error"));
+            return Err(failed(format!("injected materialization error at {PRIVATE_PATH}")));
         }
         self.source.materialize(query, seed, trial, grace)
     }
@@ -219,11 +220,14 @@ fn issue72_failed_replay_leaves_resume_boundary_uncommitted() {
         assert!(error.contains("\"fault_trial\":3860"));
         assert!(error.contains(&format!("\"fault_seed\":{FAULT_SEED}")));
         assert!(error.contains("\"window_start\":3859"));
-        assert!(error.contains("injected exact materialization error"));
+        assert!(!error.contains(PRIVATE_PATH));
+        assert!(!error.contains("injected materialization error"));
         if fail_witness {
+            assert!(error.contains("\"detail\":\"CPU_WITNESS_MATERIALIZATION_FAILED\""));
             assert!(error.contains("\"cpu_replay\":\"failed\""));
             assert!(error.contains("\"recovery\":\"not_attempted\""));
         } else {
+            assert!(error.contains("\"detail\":\"LEGACY_DIRECTCOMPUTE_RETRY_FAILED\""));
             assert!(error.contains("\"cpu_replay\":\"succeeded\""));
             assert!(error.contains("\"recovery\":\"legacy_directcompute_failed\""));
         }
@@ -247,7 +251,7 @@ fn issue72_other_status_invalid_trial_and_non_r4_fail_closed() {
         let error = expect_failed(&scan, &fixture.request(q, 0, pc3::WINDOW_TRIALS));
         assert!(error.contains(&format!("collect status {status}")));
         if status == 5 {
-            assert!(error.contains("invalid fault trial"));
+            assert!(error.contains("\"detail\":\"INVALID_FAULT_TRIAL\""));
         } else {
             assert!(!error.contains("\"recovery\""));
         }
@@ -260,7 +264,7 @@ fn issue72_other_status_invalid_trial_and_non_r4_fail_closed() {
     let scan = fixture.scan(q, Some(device));
     let error = expect_failed(&scan, &fixture.request(q, 0, pc3::WINDOW_TRIALS));
     assert!(error.contains(&format!("\"fault_seed\":{}", 0xe17858fbu32)));
-    assert!(error.contains("fault trial is not a CPU pivot match"));
+    assert!(error.contains("\"detail\":\"CPU_PIVOT_MISMATCH\""));
 
     let mut natural = q.clone();
     natural.primary_effect_ids.clear();
@@ -273,7 +277,7 @@ fn issue72_other_status_invalid_trial_and_non_r4_fail_closed() {
     let error = expect_failed(&scan, &fixture.request(&natural, 0, pc3::WINDOW_TRIALS));
     assert!(error.contains(&format!("\"fault_seed\":{FAULT_SEED}")));
     assert!(error.contains("\"cpu_replay\":\"succeeded\""));
-    assert!(error.contains("legacy recovery is ineligible"));
+    assert!(error.contains("\"detail\":\"LEGACY_RECOVERY_INELIGIBLE\""));
 }
 
 #[test]
@@ -296,6 +300,6 @@ fn issue72_native_retry_failure_does_not_switch_backend() {
         let error = expect_failed(&scan, &request);
         assert!(error.contains("\"cpu_replay\":\"succeeded\""));
         assert!(error.contains("\"recovery\":\"legacy_directcompute_failed\""));
-        assert!(error.contains("HRESULT"));
+        assert!(error.contains("\"detail\":\"LEGACY_DIRECTCOMPUTE_RETRY_FAILED\""));
     }
 }

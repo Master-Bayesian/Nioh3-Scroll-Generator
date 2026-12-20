@@ -77,7 +77,18 @@ const bundle = await build({
         const { loadInstalledPools } = await import('./desktop-bridge');
         await loadInstalledPools();
       }
-      await import('./main');
+      if (location.pathname === '/effect-picker') {
+        const { default: React } = await import('react');
+        const { createRoot } = await import('react-dom/client');
+        const { EffectPicker } = await import('./EffectPicker');
+        const candidates = [0x190a, 0xecd8, 0x2ad6].map(id => ({ id }));
+        createRoot(document.getElementById('root')!).render(React.createElement(EffectPicker, {
+          value: '4294967295', candidates, label: ({ id }) => String(id),
+          scrollEffects: true, accessibleName: 'Fixture effect', onPick: () => {},
+        }));
+      } else {
+        await import('./main');
+      }
     `,
   },
   outdir: output, write: false, bundle: true, minify: true, format: 'esm', platform: 'browser',
@@ -301,10 +312,11 @@ async function verifyEffectPicker(page, locale, index, theme) {
       t('稀有度 · ' + ['白色', '黄色', '蓝色', '紫色', '绿色', '橙色'][rarityTiers[id]]));
     check(prefix + ' 8px rarity marker ' + code, (await rarity.boundingBox()).width, 8);
     check(prefix + ' scoped metadata ' + code, await meta.count(), Number(duplicate));
-    if (duplicate) {
-      const scope = { 1: '一周目起', 3: '三周目起', 4: '四周目起' }[journey];
-      check(prefix + ' metadata text ' + code, await meta.innerText(), t(scope) + ' · ' + code);
-    }
+    const scope = duplicate ? t({ 1: '一周目起', 3: '三周目起', 4: '四周目起' }[journey]) : '';
+    if (duplicate) check(prefix + ' metadata text ' + code, await meta.innerText(), scope + ' · ' + code);
+    const optionName = [names[index], scope, '0x' + code].filter(Boolean).join(' ');
+    const accessibleName = await row.getByRole('button').getAttribute('aria-label');
+    check(prefix + ' accessible row name ' + code, accessibleName.slice(-optionName.length), optionName);
     const box = await row.boundingBox();
     check(prefix + ' minimum row height ' + code, box.height >= 36);
     check(prefix + ' compact row ' + code + ' (' + box.height + 'px)', box.height <= 44);
@@ -589,6 +601,16 @@ try {
         const path = join(pickerScreenshots, 'scroll-picker-' + theme + '.png');
         await page.screenshot({ path, animations: 'disabled' });
         report.screenshots.push(path);
+      }
+      if (theme === 'light') {
+        await page.goto(origin + '/effect-picker');
+        await page.getByRole('combobox', { name: 'Fixture effect' }).click();
+        const duplicateName = [pickerEffects.find(([id]) => id === 0x190a)[1][index], t('一周目起'), '0x190A', t('稀有度 · 蓝色')].join(' ');
+        const singletonName = [pickerEffects.find(([id]) => id === 0x2ad6)[1][index], '0x2AD6', t('稀有度 · 绿色')].join(' ');
+        check(locale + ' duplicate EffectPicker option accessible name',
+          await page.getByRole('option', { name: duplicateName, exact: true }).count(), 1);
+        check(locale + ' singleton EffectPicker option accessible name',
+          await page.getByRole('option', { name: singletonName, exact: true }).count(), 1);
       }
       await close(page, locale + ' ' + theme + ' picker');
     }

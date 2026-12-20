@@ -81,7 +81,7 @@ import { isKnownIdPreview, knownIdPreviewState, knownIdUseBlocked, parseKnownScr
 import { resultSourceLabel, type ResultOrigin } from "./result-source";
 import { useConditionDrag } from "./condition-drag";
 import { useTheme, type Theme } from "./theme";
-import { ScrollEffectLabel, scrollEffectMetadata, scrollEffectName } from "./scroll-effect-labels";
+import { ScrollEffectLabel, scrollEffectJourney, scrollEffectMetadata, scrollEffectName } from "./scroll-effect-labels";
 const hex = (id: string) =>
   "0x" + Number(id).toString(16).toUpperCase().padStart(4, "0");
 function score(sample: Sample, mode: string) {
@@ -1577,6 +1577,7 @@ function App() {
                   <div className="catalog-list effects-list">
                     {effectRows.map((e) => {
                       const detail = visibleEffectMetadata.get(Number(e.id));
+                      const journey = detail && scrollEffectJourney(Number(e.id));
                       const guidanceBlocked = !effectChosen(e.id) && !q.unrestricted && q.effects.length < q.primaryCount && !canBePrimary(e);
                       return (
                         <div
@@ -1591,7 +1592,7 @@ function App() {
                             aria-label={
                               (effectChosen(e.id) ? "取消选择词条" : "添加词条") +
                               scrollEffectName(e) + " " +
-                              (detail ? localize(detail) + " " : "") +
+                              (journey ? journey + " " : "") +
                               hex(e.id)
                             }
                             title={guidanceBlocked ? "该词条只能在第 2 槽自然生成" : effectChosen(e.id) ? "再点一次取消选择" : undefined}
