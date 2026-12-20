@@ -16,6 +16,17 @@ const subscribe = (listener: () => void) => {
   };
 };
 export const currentLocale = () => locale;
+export function localizeFormat(
+  message: string,
+  values: Record<string, string | number>,
+): string {
+  const template = locale === "zh-CN" ? message :
+    (resources.ui as Record<string, string[]>)[message]?.[locale === "en-US" ? 0 : 1] ?? message;
+  return template.replace(/\{(\w+)\}/g, (placeholder, key: string) => {
+    const value = values[key];
+    return typeof value === "number" ? new Intl.NumberFormat(locale, {useGrouping: false}).format(value) : value ?? placeholder;
+  });
+}
 export const useUiLocale = () => useSyncExternalStore(subscribe, currentLocale);
 export function setUiLocale(value: UiLocale) {
   locale = value;

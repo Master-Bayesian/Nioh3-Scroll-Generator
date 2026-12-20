@@ -2076,7 +2076,7 @@ ReShade 官网 · BSD-3-Clause	ReShade official website · BSD-3-Clause	ReShade 
 任务	Mission	ミッション
 任务首通	Mission first-clear rewards	ミッション初回クリア報酬
 容量奖励	Capacity reward	容量報酬
-魑魅交换	Sudama exchange	魑魅交換
+魑魅交换	Sudama Exchanges	魑魅交換
 已兑换	Exchanged	交換済み
 已领取	Claimed	受領済み
 未领取	Unclaimed	未受領
@@ -2203,3 +2203,70 @@ ReShade 官网 · BSD-3-Clause	ReShade official website · BSD-3-Clause	ReShade 
 宝箱	Treasure chest	宝箱
 尸体	Corpse	遺体
 貉宝箱	Mujina chest	狢の宝箱
+{region}，{source}，{reward} ×{count}，{status}，坐标 {x}, {z}	{region}, {source}, {reward} ×{count}, {status}, coordinates {x}, {z}	{region}、{source}、{reward} ×{count}、{status}、座標 {x}, {z}
+{region}，{source}第 {tier} 阶，{reward} ×{count}，{status}	{region}, {source} tier {tier}, {reward} ×{count}, {status}	{region}、{source} 第 {tier} 段階、{reward} ×{count}、{status}
+探索奖励	Exploration rewards	探索報酬
+其他来源	Other sources	その他の入手先
+未归属区域	Region unassigned	地域未割り当て
+刷新失败，仍显示上一次读取的技能容量。	Refresh failed. Showing the last loaded skill capacity.	更新に失敗しました。前回読み込んだスキル容量を表示しています。
+持有手记 {count}（每 4 本增加 1 点）	{count} notes held (4 per point)	手記 {count} 冊（4 冊で 1 ポイント）
+持有传书 {count}	{count} scrolls held	伝書 {count} 冊
+地图与探索	Map & Exploration	マップと探索
+任务奖励	Mission Rewards	ミッション報酬
+地图与探索进度	Map and exploration progress	マップと探索の進捗
+{done}/{total} 已完成	{done}/{total} completed	{done}/{total} 完了
+{count} 项未完成	{count} missing	未完了 {count} 件
+无追踪项目	No tracked entries	追跡対象なし
+进度包含地图收集品和探索奖励	Progress includes map pickups and exploration rewards	進捗の対象はマップの収集品と探索報酬です
+此范围没有待完成项目。	All tracked entries in this scope are complete.	この範囲の追跡対象はすべて完了しています。
+显示全部	Show all	すべて表示
+无匹配项目	No matches	一致する項目がありません
+技能容量分类	Skill capacity sections	スキル容量の分類
+仅显示未完成	Missing only	未完了のみ
+来源类型	Source kind	入手方法
+全部来源	All sources	すべての入手方法
+奖励类别	Reward class	報酬の種類
+全部类别	All classes	すべての種類
+时代	Era	時代
+全部时代	All eras	すべての時代
+全部周目	All playthroughs	すべての周回
+第 {count} 周目	Playthrough {count}	{count} 周目
+任务名称	Mission name	ミッション名
+交换组	Shop group	交換グループ
+全部交换组	All shop groups	すべての交換グループ
+交换组 {group}	Shop group {group}	交換グループ {group}
+已领取选中的奖励，已从未完成列表移除。	The selected reward was collected and removed from the missing list.	選択した報酬を獲得したため、未完了一覧から除外しました。
+正在检查地图包…	Checking map pack…	マップパックを確認中…
+示意图 · 无地图包	Schematic · no map pack	模式図 · マップパックなし
+地图包不可用 · 示意图	Map pack unavailable · schematic	マップパック利用不可 · 模式図
+已验证 · 正在显示示意图	Verified · showing schematic	検証済み · 模式図を表示中
+地图包已验证	Map pack verified	マップパック検証済み
+导入地图文件夹	Import folder	フォルダーを読み込む
+地图或列表	Map or list	マップまたは一覧
+地图	Map	マップ
+列表	List	一覧
+导入失败，原地图包仍可用。	Import failed. The previous map pack is still active.	読み込みに失敗しました。以前のマップパックは引き続き使用できます。
+地图包导入失败。	Map pack import failed.	マップパックの読み込みに失敗しました。
+地图图例	Map legend	マップの凡例
+未收集	Missing	未回収
+已收集	Collected	回収済み
+已选中	Selected	選択中
+游戏记号	Game marker	ゲーム内の目印
+放大地图	Zoom in	マップを拡大
+缩小地图	Zoom out	マップを縮小
+重置地图	Reset map	マップをリセット
+探索等级 {level}/4 · 第 {tier} 阶	Exploration level {level}/4 · Tier {tier}	探索レベル {level}/4 · 第 {tier} 段階
+坐标	Coordinates	座標
+会话记号	Session markers	セッションの目印
+会话记号 ({count})	Session markers ({count})	セッションの目印（{count}）
+清除游戏记号：{era}，{reward}，{x}, {z}	Clear game marker: {era}, {reward}, {x}, {z}	ゲーム内の目印を消去：{era}、{reward}、{x}, {z}
+岛原敌人奖励	Shimabara enemy rewards	島原の敵の報酬
+敌人 {id}	Enemy {id}	敵 {id}
+领取状态未知	Claim state unknown	受領状況不明
+价格 {count}	Cost {count}	価格 {count}
+已兑换 {count}	Exchanged {count}	交換済み {count}
+剩余数量未知	Remaining unknown	残数不明
+剩余 {count}	Remaining {count}	残り {count}
+岛原 · DLC2	Shimabara · DLC2	島原 · DLC2
+需要游戏版本 3.0.1.0 或更高版本	Requires game version 3.0.1.0 or later	ゲームバージョン 3.0.1.0 以上が必要
+此范围没有确认未完成的项目。	No confirmed missing entries in this scope.	この範囲に未完了と確認された項目はありません。

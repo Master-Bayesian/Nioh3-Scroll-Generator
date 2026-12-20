@@ -1478,7 +1478,7 @@ function App() {
         )}
         {desktop&&!pc30001Problem&&<RuntimeCompatibility hideMismatchBanner={installInfo?.compatibility.status === "mismatch"}/>}
       </div>
-      <div className="search-page" hidden={page !== "search"}>
+      <div className="search-page" hidden={page !== "search"} data-search-ready={connected ? "true" : undefined}>
           <PanelContext.Provider
             value={{
               opened: { catalog: opened.catalog || "主副词条" },

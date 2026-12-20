@@ -2,6 +2,18 @@ import assert from "node:assert/strict";
 import {test} from "node:test";
 import {skillMapPoints, type SkillMarkerStatus, type SkillPoint} from "../src/skill-capacity-api";
 
+import {createServer} from "node:http";
+import {mkdir, writeFile} from "node:fs/promises";
+import {join} from "node:path";
+import {build} from "esbuild";
+import {chromium, type Page} from "playwright";
+import type {SkillCapacityResult} from "../src/skill-capacity-api";
+import {capacityIndex, eras, firstMissingEra} from "../../workshop/skill-capacity-model";
+import catalog from "../../../crates/nioh3-protected/data/skill_capacity_catalog_v302.json";
+import calibration from "../../../crates/nioh3-protected/data/skill_capacity_map_calibration.json";
+import localeData from "../../workshop/ui-locales.json";
+import type {UiLocale} from "../../workshop/presentation";
+
 test("a placed marker remains clearable after collection and report refresh", () => {
   const point: SkillPoint = {
     object_id: 44, era: "战国", kind: "pickup", x: 300.2, z: 400.3,
@@ -22,4 +34,378 @@ test("a placed marker remains clearable after collection and report refresh", ()
 
   live.markers = [{era, icon_id: 21655, x: 300, z: 400, owned: false}];
   assert.equal(skillMapPoints([collected], point.era, era, live).owned.size, 0);
+});
+
+const reward = {category: "common", item_type: "scroll", count: 1} as const;
+const makePoint = (id: number, x: number, z: number, completed = false): SkillPoint => ({
+  ...reward, object_id: id, x, z, era: eras[0].name, kind: "大地图拾取", opened: completed,
+  strict_confirmed: completed, flag_present: null, ng_states: null,
+});
+function fixture(dlc2: boolean): SkillCapacityResult {
+  const shape = {era: eras[0].name, cx: 230, cz: 260, min_x: 60, max_x: 440, min_z: 100, max_z: 420};
+  return {
+    skill_capacity: {
+      dlc2, summary: [
+        {category: "common", total: 12, notes_held: 5, scrolls_held: 2, gap_notes: 1},
+        {category: "samurai", total: 8, notes_held: 3, scrolls_held: 0, gap_notes: 0},
+        {category: "ninja", total: 9, notes_held: 1, scrolls_held: 0, gap_notes: -1},
+      ].map(row => ({...row, base: 3, added: row.total - 3, explained_note_units: 4})) as SkillCapacityResult["skill_capacity"]["summary"],
+      regions: [{id: 1001, name: "天龙川", era: eras[0].name, score: 200, level: 2, tier_claimed: 1,
+        rewards: [{reward, tier: 1, claimed: true}, {reward: {...reward, count: 3}, tier: 2, claimed: false}]}],
+      shops: [
+        {id: "unknown", ...reward, group: 0, price: 4, bought: 2, remaining: null},
+        {id: "exhausted", ...reward, group: 1, price: 2, bought: 4, remaining: 0},
+      ],
+      missions: [
+        {id: 2, name: "一言坂撤退战", era: eras[0].name, slots: [
+          {playthrough: 1, cleared: true, items: [reward]}, {playthrough: 2, cleared: false, items: [reward]},
+        ]},
+        {id: 3, name: "岛原的年轻武者", era: eras[4].name, slots: [{playthrough: 5, cleared: false, items: [reward]}]},
+      ],
+      enemies: [{id: 102, defeated: null, in_auxiliary_table: false, items: [reward]}],
+      map_points: [
+        makePoint(44, 180, 220), {...makePoint(45, 460, 520), kind: "宝箱", category: "samurai"},
+        makePoint(46, 40, 680, true), {...makePoint(47, 350, 440), era: eras[4].name},
+      ],
+      markers: [{icon_id: 21655, x: 40, z: 680, group_value: eras[0].marker, slot_index: 1}],
+    },
+    map_calibration: {
+      eras: Object.fromEntries(eras.map(era => [era.name, {
+        width: era === eras[3] ? 500 : 1000, height: 1000, fit: {x0: 0, z0: 0, s: 1},
+      }])),
+      regions: [
+        {...shape, id: 1001, name: "天龙川"},
+        {...shape, id: 1002, name: "东海道", cx: 530, cz: 560, min_x: 380, max_x: 680, min_z: 360, max_z: 760},
+        {...shape, id: 1003, name: "滨松", cx: 640, cz: 580, min_x: 450, max_x: 800, min_z: 470, max_z: 760},
+      ],
+    },
+  };
+}
+
+test("era progress counts entries once and gates Shimabara independently of map availability", () => {
+  const base = fixture(false);
+  const index = capacityIndex(base);
+  assert.equal(index.length, 5);
+  assert.equal(index[0].missing, 3);
+  assert.equal(index[0].completed, 2);
+  assert.equal(index[0].regions.find(region => region.key === "unassigned")?.targets.length, 2);
+  assert.equal(index[3].targets.length, 0);
+  assert.equal(index[4].eligible, false);
+  assert.equal(index[4].targets.length, 0);
+  const dlc = fixture(true);
+  const dlcIndex = capacityIndex(dlc);
+  assert.equal(dlcIndex[4].eligible, true);
+  assert.equal(dlcIndex[4].missing, 1);
+  dlc.skill_capacity.map_points.forEach(point => { point.opened = point.era !== eras[4].name; });
+  dlc.skill_capacity.regions[0].rewards.forEach(entry => { entry.claimed = true; });
+  assert.equal(firstMissingEra(capacityIndex(dlc)), eras[4]);
+  dlc.skill_capacity.map_points.forEach(point => { point.opened = true; });
+  assert.equal(firstMissingEra(capacityIndex(dlc)), eras[0]);
+});
+
+test("all 66 catalog points have strict region assignments or a reachable unassigned group", () => {
+  const report = fixture(true);
+  report.map_calibration = calibration;
+  report.skill_capacity.regions = [];
+  report.skill_capacity.map_points = catalog.map_points.map(point => ({
+    ...makePoint(point.object_id, point.x, point.z), ...point,
+    category: point.category as SkillPoint["category"], item_type: point.item_type as SkillPoint["item_type"],
+  }));
+  const index = capacityIndex(report);
+  assert.equal(index.flatMap(entry => entry.targets).length, 66);
+  assert.equal(index.flatMap(entry => entry.regions).filter(region => region.key !== "unassigned")
+    .flatMap(region => region.targets).length, 51);
+  assert.equal(index.flatMap(entry => entry.regions).filter(region => region.key === "unassigned")
+    .flatMap(region => region.targets).length, 15);
+});
+
+const locales = ["zh-CN", "en-US", "ja-JP"] as const;
+const messages = localeData.ui as Record<string, string[]>;
+const translate = (key: string, locale: UiLocale) =>
+  locale === "zh-CN" ? key : messages[key]?.[locale === "en-US" ? 0 : 1];
+
+test("capacity status and parameterized labels cover the three UI locales", () => {
+  const keys = [
+    "仅显示未完成", "未归属区域", "示意图 · 无地图包", "正在检查地图包…", "地图包已验证",
+    "已验证 · 正在显示示意图", "地图包不可用 · 示意图", "导入失败，原地图包仍可用。",
+    "剩余数量未知", "已领取选中的奖励，已从未完成列表移除。",
+    "{done}/{total} 已完成", "探索等级 {level}/4 · 第 {tier} 阶",
+    "{region}，{source}，{reward} ×{count}，{status}，坐标 {x}, {z}",
+  ];
+  const parameters = (text: string) => text.match(/\{\w+\}/g)?.sort() ?? [];
+  for (const locale of locales) {
+    for (const key of keys) {
+      const text = translate(key, locale);
+      assert.ok(text, `${locale} ${key}`);
+      assert.deepEqual(parameters(text), parameters(key));
+    }
+  }
+});
+
+type MapFixture = "absent" | "valid" | "invalid";
+type ImportFixture = "valid" | "cancelled" | "invalid";
+type BrowserState = {
+  report: SkillCapacityResult; map: MapFixture; importMap: ImportFixture; readError: boolean; markerError: string;
+  live: SkillMarkerStatus; markerCalls: {action: string; object_id?: number}[]; requests: string[];
+  startHandshake: () => void;
+};
+
+function installFixture({locale, report}: {locale: UiLocale; report: SkillCapacityResult}) {
+  localStorage.setItem("nioh3-ui-locale", locale);
+  localStorage.setItem("nioh3-theme", locale === "zh-CN" ? "light" : "dark");
+  const browser = window;
+  const era = 0x96;
+  const state: BrowserState = {
+    report, map: "absent", importMap: "cancelled", readError: false, markerError: "",
+    live: {eras: [], uncertain: false, markers: [{era, icon_id: 21655, x: 40, z: 680, owned: false}]},
+    markerCalls: [], requests: [], startHandshake: () => {},
+  };
+  Object.assign(browser, {capacityFixture: state, getCapacityFixture: () => state});
+  const handshake = new Promise(resolve => {
+    state.startHandshake = () => resolve({context: {context_digest: "fixture"}, capabilities: {}});
+  });
+  const save = {save_id: "fixture", account_id: "fixture-account", save_slot: 0, path: "D:/fixture/SAVEDATA.BIN"};
+  const review = {
+    favorites: async () => [],
+    update: async () => ({phase: "current", canApply: true}),
+    log: async () => null,
+    gameInstallation: async () => ({restart_required: false, compatibility: {status: "known", features: {}}}),
+    skillCapacityMap: async (command: {action: string}) => {
+      if (command.action === "import") {
+        if (state.importMap === "cancelled") return null;
+        if (state.importMap === "invalid") throw Error("Invalid fixture pack");
+        state.map = "valid";
+        return {imported: true};
+      }
+      if (state.map === "absent") return {image: null};
+      if (state.map === "invalid") return {image: "data:image/jpeg;base64,eA=="};
+      // A compact image fixture exercises browser decode; native tests exercise JPEG validation.
+      return {image: "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"};
+    },
+  };
+  Object.assign(browser, {
+    nioh: {searchCatalog: async () => ({}), handshake: () => handshake, checkFeasibility: async () => ({checked: false, feasible: true}),
+      currentSearch: async () => ({job: null, submitted: null})},
+    review, preferences: {setLocale: async () => null},
+    support: {diagnostics: async () => ({version: "0.8.19"})},
+    operations: {
+      current: async () => ({job: null, busy: false}),
+      execute: async ({method, params}: {method: string; params: {action: string; object_id?: number}}) => {
+        state.requests.push(method);
+        if (method === "save.discover") return {saves: [save]};
+        if (method === "save.inventory") return {...save, snapshot_id: "fixture", source_sha256: "fixture", empty_slots: 0, entries: []};
+        if (method === "save.operations") return {operations: []};
+        if (method === "runtime.compatibility") return {compatibility: {present: false}};
+        if (method === "save.skill_capacity") {
+          if (state.readError) throw Error("Fixture capacity read failed");
+          return structuredClone(state.report);
+        }
+        if (method === "runtime.skill_capacity_markers") {
+          state.markerCalls.push(params);
+          if (state.markerError) throw Error(state.markerError);
+          if (params.action === "inspect") return {skill_markers: structuredClone(state.live)};
+          if (params.action === "place" && params.object_id === 44) {
+            state.live.markers.push({era, icon_id: 21655, x: 180, z: 220, owned: true});
+            return {skill_marker_outcome: "placed"};
+          }
+          if (params.action === "clear" && params.object_id === 44) {
+            state.live.markers = state.live.markers.filter(marker => !marker.owned);
+            return {skill_marker_outcome: "cleared"};
+          }
+        }
+        throw Error("Unexpected fixture operation " + method);
+      },
+    },
+  });
+}
+
+async function textVisible(page: Page, text: string) {
+  await page.getByText(text, {exact: true}).first().waitFor();
+}
+
+test("Workshop capacity flow exercises the desktop bridge, map fallback and localized startup", {
+  skip: !process.env.NIOH3_SKILL_CAPACITY_UI_OUTPUT, timeout: 90000,
+}, async () => {
+  const output = process.env.NIOH3_SKILL_CAPACITY_UI_OUTPUT!;
+  await mkdir(output, {recursive: true});
+  const bundle = await build({
+    entryPoints: ["apps/workshop/main.tsx"], write: false, outdir: output, bundle: true, format: "iife",
+    jsx: "transform", tsconfigRaw: {compilerOptions: {jsx: "react", jsxFactory: "localizedElement"}}, jsxFactory: "localizedElement", inject: ["apps/workshop/presentation-jsx.ts"],
+    loader: {".woff2": "dataurl"}, define: {"process.env.NODE_ENV": '"production"'}, minify: true,
+  });
+  const js = bundle.outputFiles.find(file => file.path.endsWith(".js"))!.text;
+  const css = bundle.outputFiles.find(file => file.path.endsWith(".css"))!.text;
+  const server = createServer((request, response) => {
+    if (request.url === "/workshop.js") response.writeHead(200, {"Content-Type": "application/javascript"}).end(js);
+    else response.writeHead(200, {"Content-Type": "text/html; charset=utf-8"}).end(
+      '<!doctype html><meta charset="utf-8"><style>' + css + '</style><div id="root"></div><script src="/workshop.js"></script>');
+  });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const browser = await chromium.launch();
+  const receipts = [];
+  try {
+    for (const [index, locale] of locales.entries()) {
+      const viewport = [{width: 1280, height: 800}, {width: 1600, height: 1000}, {width: 780, height: 660}][index];
+      const context = await browser.newContext({viewport, colorScheme: index === 0 ? "light" : "dark", deviceScaleFactor: index === 2 ? 1.5 : 1});
+      const page = await context.newPage();
+      page.setDefaultTimeout(6500);
+      const errors: string[] = [];
+      page.on("pageerror", error => errors.push(String(error)));
+      await page.addInitScript(`(() => {
+        const __name = (value) => value;
+        (${installFixture.toString()})(${JSON.stringify({locale, report: fixture(index !== 0)})});
+      })();`);
+
+      await page.goto(`http://127.0.0.1:${address.port}`);
+      const ready = page.locator('[data-search-ready="true"]');
+      const notice = page.locator('dialog[data-beta-startup-notice="true"]');
+      await notice.waitFor().catch(error => { throw Error(JSON.stringify(errors), {cause: error}); });
+      assert.equal(await ready.count(), 0);
+      await notice.locator('[data-action="beta-notice-confirm"]').click();
+      await notice.waitFor({state: "detached"});
+      await page.evaluate("window.getCapacityFixture().startHandshake()");
+      await ready.waitFor();
+      const t = (key: string) => translate(key, locale);
+      const button = (key: string) => page.getByRole("button", {name: t(key), exact: true});
+      await button("技能容量").click();
+      const pageRoot = page.locator(".skill-capacity-page");
+      await textVisible(page, t("示意图 · 无地图包"));
+      assert.equal(await pageRoot.locator(".capacity-era-tabs [role=tab]").count(), 5);
+      const shimabara = page.locator("#capacity-era-shimabara");
+      assert.equal(await shimabara.isEnabled(), index !== 0);
+      assert.equal(await shimabara.locator("progress").count(), index === 0 ? 0 : 1);
+      const sengoku = page.locator("#capacity-era-sengoku progress");
+      assert.equal(await sengoku.getAttribute("value"), "2");
+      assert.equal(await sengoku.getAttribute("max"), "5");
+      assert.ok(await page.getByRole("checkbox", {name: t("仅显示未完成")}).isChecked());
+      const row = page.locator('[data-capacity-target="point:44"]');
+      const pin = page.locator('[data-capacity-pin="point:44"]');
+      const unassignedPin = page.locator('[data-capacity-pin="point:45"]');
+      const paneSwitch = page.locator(".capacity-pane-switch");
+      if (index === 2) {
+        assert.ok(await paneSwitch.isVisible());
+        await paneSwitch.getByRole("button", {name: t("列表"), exact: true}).click();
+      }
+      await row.press("Enter");
+      assert.equal(await pin.getAttribute("aria-pressed"), "true");
+      assert.ok(await row.evaluate(node => node.matches(":focus")));
+      if (index === 2) await paneSwitch.getByRole("button", {name: t("地图"), exact: true}).click();
+      await unassignedPin.press("Space");
+      const unassignedRow = page.locator('[data-capacity-target="point:45"]');
+      await unassignedRow.waitFor();
+      assert.ok(await unassignedRow.evaluate(node => node.matches(":focus")));
+      await textVisible(page, t("未归属区域"));
+      const layout = await pageRoot.evaluate(root => {
+        const map = root.querySelector(".capacity-map-card")!.getBoundingClientRect();
+        const list = root.querySelector(".capacity-list-card")!.getBoundingClientRect();
+        return {width: root.clientWidth, scrollWidth: root.scrollWidth, height: root.clientHeight,
+          map: map.width, list: list.width, dpr: devicePixelRatio,
+          markerBottom: root.querySelector(".capacity-markers")!.getBoundingClientRect().bottom,
+          saveActionRows: new Set([...root.querySelectorAll(".save-picker-compact > button")]
+            .map(button => Math.round(button.getBoundingClientRect().top))).size};
+      });
+      assert.ok(layout.scrollWidth <= layout.width + 1);
+      if (index !== 2) {
+        assert.ok(layout.map >= 440 && layout.list >= 320, JSON.stringify(layout));
+        assert.ok(layout.markerBottom <= viewport.height, JSON.stringify(layout));
+        assert.equal(layout.saveActionRows, 1, JSON.stringify(layout));
+      }
+      const theme = await page.locator("html").getAttribute("data-theme");
+      assert.equal(theme, index === 0 ? "light" : "dark");
+      await page.screenshot({path: join(output, `${locale}-map.png`)});
+
+      if (index === 1) {
+        const read = button("读取实时记号");
+        const place = button("放置游戏记号");
+        const refresh = button("刷新技能容量");
+        const clear = page.locator(".capacity-markers li button");
+        const panel = (id: string) => page.locator("#capacity-module-" + id);
+        const state = {update: async (script: string) => page.evaluate(script)};
+        await row.click();
+        await read.click();
+        await textVisible(page, t("请先在游戏内为该时代放置一个记号。"));
+        assert.equal(await place.isEnabled(), false);
+        await state.update("window.getCapacityFixture().live.eras = [0x96]");
+        await read.click();
+        await place.click();
+        await clear.waitFor();
+        assert.equal(await clear.count(), 1);
+        await state.update("window.getCapacityFixture().live.uncertain = true");
+        await read.click();
+        await textVisible(page, t("记号写入未能确认，请在游戏中检查地图。"));
+        assert.equal(await clear.isEnabled(), false);
+        await state.update("window.getCapacityFixture().live.uncertain = false; window.getCapacityFixture().markerError = 'SKILL_MARKER_SESSION_CHANGED'");
+        await read.click();
+        await textVisible(page, t("游戏地图已变化，请重新读取实时记号。"));
+        assert.equal(await clear.count(), 0);
+        await state.update("window.getCapacityFixture().markerError = ''");
+        await read.click();
+        await clear.waitFor();
+
+        await state.update("window.getCapacityFixture().readError = true");
+        await refresh.click();
+        await textVisible(page, t("刷新失败，仍显示上一次读取的技能容量。"));
+        assert.ok(await row.isVisible());
+        await state.update("window.getCapacityFixture().readError = false; window.getCapacityFixture().report.skill_capacity.map_points[0].opened = true");
+        await refresh.click();
+        await row.waitFor({state: "detached"});
+        await panel("mission").click();
+        const missionName = page.getByRole("searchbox", {name: t("任务名称")});
+        await missionName.fill("ZZZ");
+        await textVisible(page, t("无匹配项目"));
+        await missionName.fill("Hitokotozaka");
+        await textVisible(page, t("一言坂撤退战"));
+        await missionName.fill("");
+        await page.getByLabel(t("时代"), {exact: true}).selectOption("all");
+        await textVisible(page, t("岛原敌人奖励"));
+        await panel("sudama").click();
+        await textVisible(page, t("剩余数量未知"));
+        assert.ok(await clear.isEnabled());
+        await clear.click();
+        await clear.waitFor({state: "detached"});
+
+        await panel("map").click();
+        await page.getByLabel(t("来源类型"), {exact: true}).selectOption("exploration");
+        await page.getByLabel(t("奖励类别"), {exact: true}).selectOption("ninja");
+        await textVisible(page, t("无匹配项目"));
+        assert.equal(await page.locator("[data-capacity-pin]").count(), 0);
+        await page.getByLabel(t("来源类型"), {exact: true}).selectOption("");
+        await page.getByLabel(t("奖励类别"), {exact: true}).selectOption("");
+
+        await state.update("window.getCapacityFixture().importMap = 'valid'");
+        await button("导入地图文件夹").click();
+        await textVisible(page, t("地图包已验证"));
+        await page.locator(".skill-capacity-map image").waitFor({state: "attached"});
+        await button("显示示意图").click();
+        await textVisible(page, t("已验证 · 正在显示示意图"));
+        await button("显示地图包").click();
+        await state.update("window.getCapacityFixture().importMap = 'cancelled'");
+        await button("导入地图文件夹").click();
+        await textVisible(page, t("地图包已验证"));
+        await state.update("window.getCapacityFixture().importMap = 'invalid'");
+        await button("导入地图文件夹").click();
+        await textVisible(page, t("导入失败，原地图包仍可用。"));
+        await page.locator(".skill-capacity-map image").waitFor({state: "attached"});
+        await state.update("window.getCapacityFixture().map = 'invalid'");
+        await page.locator("#capacity-era-edo").click();
+        await textVisible(page, t("地图包不可用 · 示意图"));
+        assert.equal(await page.locator(".capacity-map-ground").getAttribute("width"), "500");
+        assert.equal(await page.locator(".capacity-map-ground").getAttribute("height"), "1000");
+        await button("显示全部").click();
+        await shimabara.click();
+        await refresh.click();
+        assert.equal(await shimabara.getAttribute("aria-selected"), "true");
+      }
+      assert.deepEqual(errors, []);
+      const activity = await page.evaluate("({requests: window.getCapacityFixture().requests, markerCalls: window.getCapacityFixture().markerCalls})");
+      receipts.push({locale, theme, viewport, layout, activity});
+      await context.close();
+    }
+    await writeFile(join(output, "skill-capacity-ui.json"), JSON.stringify({passed: true, receipts}, null, 2) + "\n");
+  } finally {
+    await browser.close();
+    server.close();
+  }
 });
