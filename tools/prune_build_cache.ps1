@@ -36,7 +36,15 @@ $ageCutoffUtc = $nowUtc.AddDays(-$MaxAgeDays)
 $script:SkippedCount = 0
 $script:ProtectedCount = 0
 $script:ReclaimedTotalBytes = [int64]0
+$script:RollbackFailed = $false
+$script:RollbackErrors = [System.Collections.Generic.List[object]]::new()
 $script:StageResults = [System.Collections.Generic.List[object]]::new()
+
+# Directory entry names that indicate a Cargo profile directory.
+$cargoProfileMarkerSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+foreach ($markerName in @('.cargo-lock', '.cargo-build-lock', 'deps', 'incremental', 'build')) {
+    $null = $cargoProfileMarkerSet.Add($markerName)
+}
 
 # Exact protected names inside tmp\ (always kept regardless of age or budget).
 $protectedTempNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
@@ -166,6 +174,28 @@ namespace Nioh3.Pruner
         }
     }
 
+    public sealed class RollbackEntryResult
+    {
+        public string Path { get; internal set; }
+        public string Operation { get; internal set; }
+        public bool Succeeded { get; internal set; }
+        public int Win32Error { get; internal set; }
+        public string Message { get; internal set; }
+    }
+
+    public sealed class UndoResult
+    {
+        public bool Succeeded { get; internal set; }
+        public bool DeleteStillMarked { get; internal set; }
+        public bool ReadOnlyStillCleared { get; internal set; }
+        public List<RollbackEntryResult> Errors { get; internal set; }
+
+        internal UndoResult()
+        {
+            Errors = new List<RollbackEntryResult>();
+        }
+    }
+
     public sealed class OpenDeleteFileResult : IDisposable
     {
         private SafeFileHandle _handle;
@@ -181,6 +211,8 @@ namespace Nioh3.Pruner
         public DateTime LastWriteTimeUtc { get; internal set; }
         public uint Attributes { get; internal set; }
         public bool DeleteMarked { get; private set; }
+        public bool HasRollbackFailure { get; private set; }
+        public List<RollbackEntryResult> RollbackErrors { get; } = new List<RollbackEntryResult>();
 
         internal OpenDeleteFileResult(SafeFileHandle handle)
         {
@@ -214,27 +246,98 @@ namespace Nioh3.Pruner
             else if (_readOnlyCleared)
             {
                 int restoreErr;
-                Win32Fs.SetBasicAttributes(_handle, _originalAttributes, out restoreErr);
-                _readOnlyCleared = false;
+                if (Win32Fs.SetBasicAttributes(_handle, _originalAttributes, out restoreErr))
+                {
+                    _readOnlyCleared = false;
+                }
+                else
+                {
+                    HasRollbackFailure = true;
+                    RollbackErrors.Add(new RollbackEntryResult
+                    {
+                        Path = CanonicalPath ?? "",
+                        Operation = "RestoreReadOnlyAttribute",
+                        Succeeded = false,
+                        Win32Error = restoreErr,
+                        Message = new Win32Exception(restoreErr).Message
+                    });
+                }
             }
             return ok;
         }
 
-        public void TryCancelDelete()
+        public UndoResult TryCancelDelete()
         {
-            if (_disposed || _handle == null || _handle.IsInvalid) return;
+            UndoResult result = new UndoResult { Succeeded = true };
+            if (_disposed || _handle == null || _handle.IsInvalid)
+            {
+                if (DeleteMarked || _readOnlyCleared)
+                {
+                    result.Succeeded = false;
+                    result.DeleteStillMarked = DeleteMarked;
+                    result.ReadOnlyStillCleared = _readOnlyCleared;
+                    RollbackEntryResult entry = new RollbackEntryResult
+                    {
+                        Path = CanonicalPath ?? "",
+                        Operation = "ValidateHandle",
+                        Succeeded = false,
+                        Win32Error = Win32Fs.ERROR_INVALID_HANDLE,
+                        Message = "Cannot roll back delete/attribute state on disposed or invalid handle."
+                    };
+                    result.Errors.Add(entry);
+                    HasRollbackFailure = true;
+                    RollbackErrors.Add(entry);
+                }
+                return result;
+            }
             if (DeleteMarked)
             {
                 int err;
-                Win32Fs.SetFileDisposition(_handle, false, out err);
-                DeleteMarked = false;
+                if (Win32Fs.SetFileDisposition(_handle, false, out err))
+                {
+                    DeleteMarked = false;
+                }
+                else
+                {
+                    result.Succeeded = false;
+                    result.Errors.Add(new RollbackEntryResult
+                    {
+                        Path = CanonicalPath ?? "",
+                        Operation = "ClearDeleteDisposition",
+                        Succeeded = false,
+                        Win32Error = err,
+                        Message = new Win32Exception(err).Message
+                    });
+                }
             }
             if (_readOnlyCleared)
             {
                 int restoreErr;
-                Win32Fs.SetBasicAttributes(_handle, _originalAttributes, out restoreErr);
-                _readOnlyCleared = false;
+                if (Win32Fs.SetBasicAttributes(_handle, _originalAttributes, out restoreErr))
+                {
+                    _readOnlyCleared = false;
+                }
+                else
+                {
+                    result.Succeeded = false;
+                    result.Errors.Add(new RollbackEntryResult
+                    {
+                        Path = CanonicalPath ?? "",
+                        Operation = "RestoreReadOnlyAttribute",
+                        Succeeded = false,
+                        Win32Error = restoreErr,
+                        Message = new Win32Exception(restoreErr).Message
+                    });
+                }
             }
+            result.DeleteStillMarked = DeleteMarked;
+            result.ReadOnlyStillCleared = _readOnlyCleared;
+            if (!result.Succeeded)
+            {
+                HasRollbackFailure = true;
+                RollbackErrors.AddRange(result.Errors);
+            }
+            return result;
         }
 
         public void Dispose()
@@ -251,6 +354,8 @@ namespace Nioh3.Pruner
         public string Status { get; set; }
         public int Win32Error { get; set; }
         public string Message { get; set; }
+        public bool RollbackFailed { get; set; }
+        public int RollbackWin32Error { get; set; }
     }
 
     public static class Win32Fs
@@ -937,13 +1042,28 @@ namespace Nioh3.Pruner
                 int dispErr;
                 if (!SetFileDisposition(h, true, out dispErr))
                 {
+                    bool rollbackFailed = false;
+                    int rollbackErr = 0;
+                    string message = new Win32Exception(dispErr).Message;
                     if (readOnlyCleared)
                     {
                         int restoreErr;
-                        SetBasicAttributes(h, origAttrs, out restoreErr);
+                        if (!SetBasicAttributes(h, origAttrs, out restoreErr))
+                        {
+                            rollbackFailed = true;
+                            rollbackErr = restoreErr;
+                            message = message + " (RestoreReadOnlyAttribute failed: win32=" + restoreErr + ", " + new Win32Exception(restoreErr).Message + ")";
+                        }
                     }
                     string status = (dispErr == ERROR_DIR_NOT_EMPTY) ? "NotEmpty" : "DeleteFailed";
-                    return new DeleteDirResult { Status = status, Win32Error = dispErr, Message = new Win32Exception(dispErr).Message };
+                    return new DeleteDirResult
+                    {
+                        Status = status,
+                        Win32Error = dispErr,
+                        Message = message,
+                        RollbackFailed = rollbackFailed,
+                        RollbackWin32Error = rollbackErr
+                    };
                 }
 
                 return new DeleteDirResult { Status = "Deleted", Win32Error = 0, Message = "" };
@@ -1470,11 +1590,85 @@ function Test-HasPositiveCargoOwnership {
     return $false
 }
 
+function Add-RollbackErrors {
+    param(
+        [object[]]$Errors,
+        [string]$Context
+    )
+    $script:RollbackFailed = $true
+    $parts = [System.Collections.Generic.List[string]]::new()
+    foreach ($e in $Errors) {
+        $obj = [pscustomobject]@{
+            context    = $Context
+            path       = [string]$e.path
+            operation  = [string]$e.operation
+            win32Error = [int]$e.win32Error
+            message    = [string]$e.message
+        }
+        $script:RollbackErrors.Add($obj)
+        $parts.Add("$($obj.path) [$($obj.operation) win32=$($obj.win32Error)]")
+    }
+    $detail = if ($parts.Count -gt 0) { $parts -join '; ' } else { 'unknown rollback error' }
+    Write-Warning "Rollback FAILED ($Context): $detail"
+}
+
+function Get-CargoProfileIndicatorStatus {
+    param([string]$DirPath)
+    if ((Get-ReparsePointStatus -Path $DirPath) -ne 'Normal') {
+        return 'Error'
+    }
+    $enumOpts = [System.IO.EnumerationOptions]::new()
+    $enumOpts.RecurseSubdirectories = $false
+    $enumOpts.IgnoreInaccessible = $false
+    $enumOpts.AttributesToSkip = [System.IO.FileAttributes]::None
+    $enumerator = $null
+    try {
+        $enumerator = [System.IO.Directory]::EnumerateFileSystemEntries($DirPath, '*', $enumOpts).GetEnumerator()
+        while ($enumerator.MoveNext()) {
+            $name = [System.IO.Path]::GetFileName($enumerator.Current)
+            if ($cargoProfileMarkerSet.Contains($name)) {
+                return 'Profile'
+            }
+        }
+        return 'NotProfile'
+    } catch {
+        return 'Error'
+    } finally {
+        if ($null -ne $enumerator) {
+            try { $enumerator.Dispose() } catch {}
+        }
+    }
+}
+
+function Test-IsCoveredProfilePath {
+    param(
+        [string]$CandidatePath,
+        [string]$TargetRoot,
+        [System.Collections.Generic.HashSet[string]]$CoveredProfileDirs
+    )
+    $normCand = Get-NormalizedFullPath -Path $CandidatePath
+    $normRoot = Get-NormalizedFullPath -Path $TargetRoot
+    if ([string]::Equals($normCand, $normRoot, $pathComparison)) {
+        return $true
+    }
+    foreach ($covered in $CoveredProfileDirs) {
+        if ([string]::Equals($normCand, $covered, $pathComparison) -or
+            (Test-PathStrictlyInside -CandidatePath $normCand -ParentPath $covered)) {
+            return $true
+        }
+    }
+    return $false
+}
+
 function Get-CargoTargetProfileDirs {
     param([string]$TargetDir)
     $targetNorm = Get-NormalizedFullPath -Path $TargetDir
     $profiles = [System.Collections.Generic.List[string]]::new()
     $seen = [System.Collections.Generic.HashSet[string]]::new($pathComparer)
+    $enumOpts = [System.IO.EnumerationOptions]::new()
+    $enumOpts.RecurseSubdirectories = $false
+    $enumOpts.IgnoreInaccessible = $false
+    $enumOpts.AttributesToSkip = [System.IO.FileAttributes]::None
 
     foreach ($p in @('debug', 'release')) {
         $candidate = Join-Path $targetNorm $p
@@ -1489,8 +1683,11 @@ function Get-CargoTargetProfileDirs {
         }
     }
 
+    $subEnum = $null
     try {
-        foreach ($sub in [System.IO.Directory]::EnumerateDirectories($targetNorm)) {
+        $subEnum = [System.IO.Directory]::EnumerateDirectories($targetNorm, '*', $enumOpts).GetEnumerator()
+        while ($subEnum.MoveNext()) {
+            $sub = $subEnum.Current
             $subName = [System.IO.Path]::GetFileName($sub)
             if ([string]::Equals($subName, 'debug', [System.StringComparison]::OrdinalIgnoreCase) -or
                 [string]::Equals($subName, 'release', [System.StringComparison]::OrdinalIgnoreCase)) {
@@ -1499,21 +1696,52 @@ function Get-CargoTargetProfileDirs {
             if ((Get-ReparsePointStatus -Path $sub) -ne 'Normal') {
                 return $null
             }
-            foreach ($p in @('debug', 'release')) {
-                $nested = Join-Path $sub $p
-                if (Test-Path -LiteralPath $nested) {
+            $subStatus = Get-CargoProfileIndicatorStatus -DirPath $sub
+            if ($subStatus -eq 'Error') {
+                return $null
+            }
+            if ($subStatus -eq 'Profile') {
+                $norm = Get-NormalizedFullPath -Path $sub
+                if ($seen.Add($norm)) { $profiles.Add($norm) }
+                continue
+            }
+            # Non-profile direct child may be a target-triple directory (<triple>\<profile>).
+            $nestedEnum = $null
+            try {
+                $nestedEnum = [System.IO.Directory]::EnumerateDirectories($sub, '*', $enumOpts).GetEnumerator()
+                while ($nestedEnum.MoveNext()) {
+                    $nested = $nestedEnum.Current
+                    $nestedName = [System.IO.Path]::GetFileName($nested)
                     if ((Get-ReparsePointStatus -Path $nested) -ne 'Normal') {
                         return $null
                     }
-                    if (Test-Path -LiteralPath $nested -PathType Container) {
+                    if ([string]::Equals($nestedName, 'debug', [System.StringComparison]::OrdinalIgnoreCase) -or
+                        [string]::Equals($nestedName, 'release', [System.StringComparison]::OrdinalIgnoreCase)) {
+                        $norm = Get-NormalizedFullPath -Path $nested
+                        if ($seen.Add($norm)) { $profiles.Add($norm) }
+                        continue
+                    }
+                    $nestedStatus = Get-CargoProfileIndicatorStatus -DirPath $nested
+                    if ($nestedStatus -eq 'Error') {
+                        return $null
+                    }
+                    if ($nestedStatus -eq 'Profile') {
                         $norm = Get-NormalizedFullPath -Path $nested
                         if ($seen.Add($norm)) { $profiles.Add($norm) }
                     }
+                }
+            } finally {
+                if ($null -ne $nestedEnum) {
+                    try { $nestedEnum.Dispose() } catch {}
                 }
             }
         }
     } catch {
         return $null
+    } finally {
+        if ($null -ne $subEnum) {
+            try { $subEnum.Dispose() } catch {}
+        }
     }
 
     return ,$profiles.ToArray()
@@ -1551,6 +1779,7 @@ function Enter-CargoTargetLock {
     $createdLockPaths = [System.Collections.Generic.HashSet[string]]::new($pathComparer)
     $createdLockDirs = [System.Collections.Generic.HashSet[string]]::new($pathComparer)
     $lockDirs = [System.Collections.Generic.HashSet[string]]::new($pathComparer)
+    $coveredProfileDirs = [System.Collections.Generic.HashSet[string]]::new($pathComparer)
     $null = $lockDirs.Add($targetNorm)
 
     try {
@@ -1583,7 +1812,13 @@ function Enter-CargoTargetLock {
             }
         }
 
-        foreach ($spec in $lockSpecs) {
+        # Lock existing lock files FIRST before creating any missing .cargo-lock files so a
+        # contended target never gets newly created lock files or refreshed directory mtimes.
+        $orderedLockSpecs = @(
+            $lockSpecs | Sort-Object @{ Expression = { -not (Test-Path -LiteralPath $_.Path -PathType Leaf) } }
+        )
+
+        foreach ($spec in $orderedLockSpecs) {
             $lockFile = $spec.Path
             $exists = Test-Path -LiteralPath $lockFile -PathType Leaf
             if (-not $exists -and -not $spec.CreateIfMissing) {
@@ -1603,6 +1838,9 @@ function Enter-CargoTargetLock {
                 $normLockFile = Get-NormalizedFullPath -Path $lockFile
                 $null = $lockPaths.Add($normLockFile)
                 $parentDir = Get-NormalizedFullPath -Path ([System.IO.Path]::GetDirectoryName($lockFile))
+                if (-not [string]::Equals($parentDir, $targetNorm, $pathComparison)) {
+                    $null = $coveredProfileDirs.Add($parentDir)
+                }
                 if ($lh.CreatedNew) {
                     $null = $createdLockPaths.Add($normLockFile)
                     $null = $createdLockDirs.Add($parentDir)
@@ -1629,7 +1867,19 @@ function Enter-CargoTargetLock {
                     throw
                 }
                 $handles.Add($stream)
-                $null = $lockPaths.Add((Get-NormalizedFullPath -Path $lockFile))
+                $normLockFile = Get-NormalizedFullPath -Path $lockFile
+                $null = $lockPaths.Add($normLockFile)
+                $parentDir = Get-NormalizedFullPath -Path ([System.IO.Path]::GetDirectoryName($lockFile))
+                if (-not [string]::Equals($parentDir, $targetNorm, $pathComparison)) {
+                    $null = $coveredProfileDirs.Add($parentDir)
+                }
+                while ($parentDir.Length -ge $targetNorm.Length -and (Test-PathStrictlyInside -CandidatePath $parentDir -ParentPath $RootFull)) {
+                    $null = $lockDirs.Add($parentDir)
+                    if ([string]::Equals($parentDir, $targetNorm, $pathComparison)) { break }
+                    $nextParent = [System.IO.Path]::GetDirectoryName($parentDir)
+                    if ([string]::IsNullOrWhiteSpace($nextParent)) { break }
+                    $parentDir = Get-NormalizedFullPath -Path $nextParent
+                }
             }
         }
 
@@ -1639,6 +1889,12 @@ function Enter-CargoTargetLock {
         }
     } catch {
         foreach ($h in $handles) {
+            if ($isWindowsHost -and $AllowDeleteOnLock -and $h.PSObject.Properties['CreatedNew'] -and $h.CreatedNew) {
+                $cleanupErr = 0
+                if (-not $h.TrySetDeleteOnClose($true, [ref]$cleanupErr)) {
+                    Write-Warning "Failed to clean up newly created lock file after lock failure: $($h.FilePath) (win32=$cleanupErr)"
+                }
+            }
             try { $h.Dispose() } catch {}
         }
         if ($null -ne $targetPin) {
@@ -1648,35 +1904,142 @@ function Enter-CargoTargetLock {
     }
 
     return [pscustomobject]@{
-        TargetDir        = $targetNorm
-        Handles          = $handles
-        LockPaths        = $lockPaths
-        CreatedLockPaths = $createdLockPaths
-        CreatedLockDirs  = $createdLockDirs
-        LockDirs         = $lockDirs
-        TargetPin        = $targetPin
-        IsWhatIfReadOnly = ($IsWhatIf -and $handles.Count -eq 0)
+        TargetDir          = $targetNorm
+        Handles            = $handles
+        LockPaths          = $lockPaths
+        CreatedLockPaths   = $createdLockPaths
+        CreatedLockDirs    = $createdLockDirs
+        LockDirs           = $lockDirs
+        CoveredProfileDirs = $coveredProfileDirs
+        TargetPin          = $targetPin
+        IsWhatIfReadOnly   = ($IsWhatIf -and $handles.Count -eq 0)
     }
 }
 
 function Set-CargoLockDeleteOnClose {
     param([pscustomobject]$LockContext)
     if ($null -eq $LockContext -or -not $isWindowsHost) {
-        return $false
+        return [pscustomobject]@{
+            Succeeded      = $false
+            RollbackFailed = $false
+            MarkedCount    = 0
+            Errors         = @()
+        }
     }
     $marked = [System.Collections.Generic.List[object]]::new()
+    $errors = [System.Collections.Generic.List[object]]::new()
     foreach ($h in $LockContext.Handles) {
         $win32Err = 0
         if (-not $h.TrySetDeleteOnClose($true, [ref]$win32Err)) {
+            $markPath = if ($h.PSObject.Properties['FilePath']) { [string]$h.FilePath } else { '<unknown>' }
+            $errors.Add([pscustomobject]@{
+                path       = $markPath
+                operation  = 'MarkLockDeleteOnClose'
+                win32Error = $win32Err
+                message    = "Failed to mark Cargo lock file for delete-on-close (win32=$win32Err)."
+            })
+            $rollbackFailed = $false
             foreach ($prev in $marked) {
                 $undoErr = 0
-                $null = $prev.TrySetDeleteOnClose($false, [ref]$undoErr)
+                if (-not $prev.TrySetDeleteOnClose($false, [ref]$undoErr)) {
+                    $rollbackFailed = $true
+                    $prevPath = if ($prev.PSObject.Properties['FilePath']) { [string]$prev.FilePath } else { '<unknown>' }
+                    $errors.Add([pscustomobject]@{
+                        path       = $prevPath
+                        operation  = 'UndoLockDeleteOnClose'
+                        win32Error = $undoErr
+                        message    = "Failed to roll back lock delete-on-close (win32=$undoErr); DeleteOnCloseMarked remains true."
+                    })
+                }
             }
-            return $false
+            return [pscustomobject]@{
+                Succeeded      = $false
+                RollbackFailed = $rollbackFailed
+                MarkedCount    = $marked.Count
+                Errors         = @($errors)
+            }
         }
         $marked.Add($h)
     }
-    return ($marked.Count -gt 0)
+    return [pscustomobject]@{
+        Succeeded      = ($marked.Count -gt 0)
+        RollbackFailed = $false
+        MarkedCount    = $marked.Count
+        Errors         = @()
+    }
+}
+
+function Invoke-AtomicHandleMark {
+    param([object[]]$Handles)
+    $marked = [System.Collections.Generic.List[object]]::new()
+    $errors = [System.Collections.Generic.List[object]]::new()
+    $rollbackFailed = $false
+
+    foreach ($h in $Handles) {
+        $win32Err = 0
+        if (-not $h.TryMarkForDelete([ref]$win32Err)) {
+            $failPath = if ($h.PSObject.Properties['CanonicalPath'] -and -not [string]::IsNullOrEmpty([string]$h.CanonicalPath)) {
+                [string]$h.CanonicalPath
+            } else {
+                '<unknown>'
+            }
+            $errors.Add([pscustomobject]@{
+                path       = $failPath
+                operation  = 'MarkForDelete'
+                win32Error = $win32Err
+                message    = "Failed to mark file for delete-on-close (win32=$win32Err)."
+            })
+            if ($h.PSObject.Properties['HasRollbackFailure'] -and $h.HasRollbackFailure -and $h.PSObject.Properties['RollbackErrors']) {
+                $rollbackFailed = $true
+                foreach ($re in $h.RollbackErrors) {
+                    $errors.Add([pscustomobject]@{
+                        path       = [string]$re.Path
+                        operation  = [string]$re.Operation
+                        win32Error = [int]$re.Win32Error
+                        message    = [string]$re.Message
+                    })
+                }
+            }
+            foreach ($prev in $marked) {
+                $undoRes = $prev.TryCancelDelete()
+                if ($null -eq $undoRes -or -not $undoRes.Succeeded) {
+                    $rollbackFailed = $true
+                    if ($null -ne $undoRes -and $null -ne $undoRes.Errors -and $undoRes.Errors.Count -gt 0) {
+                        foreach ($re in $undoRes.Errors) {
+                            $errors.Add([pscustomobject]@{
+                                path       = [string]$re.Path
+                                operation  = [string]$re.Operation
+                                win32Error = [int]$re.Win32Error
+                                message    = [string]$re.Message
+                            })
+                        }
+                    } else {
+                        $prevPath = if ($prev.PSObject.Properties['CanonicalPath']) { [string]$prev.CanonicalPath } else { '<unknown>' }
+                        $errors.Add([pscustomobject]@{
+                            path       = $prevPath
+                            operation  = 'UndoMarkForDelete'
+                            win32Error = 0
+                            message    = 'Rollback returned failure without structured error details.'
+                        })
+                    }
+                }
+            }
+            return [pscustomobject]@{
+                Succeeded      = $false
+                RollbackFailed = $rollbackFailed
+                MarkedCount    = $marked.Count
+                Errors         = @($errors)
+            }
+        }
+        $marked.Add($h)
+    }
+
+    return [pscustomobject]@{
+        Succeeded      = $true
+        RollbackFailed = $false
+        MarkedCount    = $marked.Count
+        Errors         = @()
+    }
 }
 
 function Exit-CargoTargetLock {
@@ -1803,6 +2166,17 @@ function Remove-FileSafely {
 
         $win32Err = 0
         if (-not $openRes.TryMarkForDelete([ref]$win32Err)) {
+            if ($openRes.HasRollbackFailure) {
+                $rbList = @($openRes.RollbackErrors | ForEach-Object {
+                    [pscustomobject]@{
+                        path       = [string]$_.Path
+                        operation  = [string]$_.Operation
+                        win32Error = [int]$_.Win32Error
+                        message    = [string]$_.Message
+                    }
+                })
+                Add-RollbackErrors -Errors $rbList -Context "file:$normFile"
+            }
             Write-Warning "Skipping locked/unwritable file: $normFile (win32=$win32Err)"
             $script:SkippedCount++
             return [int64]0
@@ -1822,6 +2196,8 @@ function Remove-DirectorySafely {
         [string]$RootFull,
         [System.Collections.Generic.HashSet[string]]$PreservePaths = $null,
         [System.Collections.Generic.HashSet[string]]$ExpectedNonEmptyDirs = $null,
+        [System.Collections.Generic.HashSet[string]]$DeferredPinnedDirs = $null,
+        [System.Collections.Generic.HashSet[string]]$CoveredProfileDirs = $null,
         $AllRemoved = $null
     )
     if ($null -ne $AllRemoved) {
@@ -1887,6 +2263,15 @@ function Remove-DirectorySafely {
             $hadIncomplete = $true
             continue
         }
+        if ($null -ne $CoveredProfileDirs -and -not (Test-IsCoveredProfilePath -CandidatePath $curr -TargetRoot $normDir -CoveredProfileDirs $CoveredProfileDirs)) {
+            $profStatus = Get-CargoProfileIndicatorStatus -DirPath $curr
+            if ($profStatus -ne 'NotProfile') {
+                Write-Warning "Skipping uncovered or newly appearing Cargo profile directory ($profStatus): $curr"
+                $script:SkippedCount++
+                $hadIncomplete = $true
+                continue
+            }
+        }
 
         if (-not $item.Expanded) {
             $stack.Push([pscustomobject]@{ Path = $curr; Expanded = $true })
@@ -1928,57 +2313,89 @@ function Remove-DirectorySafely {
                 }
             }
 
-            foreach ($file in [System.IO.Directory]::EnumerateFiles($curr, '*', $enumOpts)) {
-                $normFile = Get-NormalizedFullPath -Path $file
-                if ($null -ne $PreservePaths -and $PreservePaths.Contains($normFile)) {
-                    continue
-                }
-                if (Test-IsProtectedFilePath -FilePath $normFile -RootFull $RootFull -ProtectAnyExeUnderRelease) {
-                    $script:ProtectedCount++
-                    $hadIncomplete = $true
-                    continue
-                }
-
-                if ($isWindowsHost) {
-                    $openRes = [Nioh3.Pruner.Win32Fs]::OpenFileForDelete($chain, $normFile, $canonicalAllowed, $false)
-                    try {
-                        if ($openRes.Status -eq 'Missing') {
-                            continue
-                        }
-                        if ($openRes.Status -ne 'Ok') {
-                            Write-Warning "Skipping file ($($openRes.Status)): $normFile ($($openRes.Message))"
-                            $script:SkippedCount++
-                            $hadIncomplete = $true
-                            continue
-                        }
-                        $win32Err = 0
-                        if ($openRes.TryMarkForDelete([ref]$win32Err)) {
-                            $reclaimed += [int64]$openRes.Size
-                        } else {
-                            Write-Warning "Skipping locked/unwritable file: $normFile (win32=$win32Err)"
-                            $script:SkippedCount++
-                            $hadIncomplete = $true
-                        }
-                    } finally {
-                        $openRes.Dispose()
+            $fileEnum = $null
+            try {
+                $fileEnum = [System.IO.Directory]::EnumerateFiles($curr, '*', $enumOpts).GetEnumerator()
+                while ($fileEnum.MoveNext()) {
+                    $file = $fileEnum.Current
+                    $normFile = Get-NormalizedFullPath -Path $file
+                    if ($null -ne $PreservePaths -and $PreservePaths.Contains($normFile)) {
+                        continue
                     }
-                } else {
-                    if (Test-PathChainHasReparsePoint -Path $normFile) {
-                        Write-Warning "Skipping nested reparse point or redirected file: $normFile"
-                        $script:SkippedCount++
+                    if ($null -ne $CoveredProfileDirs) {
+                        $leafName = [System.IO.Path]::GetFileName($normFile)
+                        if ([string]::Equals($leafName, '.cargo-lock', [System.StringComparison]::OrdinalIgnoreCase) -or
+                            [string]::Equals($leafName, '.cargo-build-lock', [System.StringComparison]::OrdinalIgnoreCase)) {
+                            Write-Warning "Skipping uncovered Cargo lock file during Stage 3 traversal: $normFile"
+                            $script:SkippedCount++
+                            $hadIncomplete = $true
+                            continue
+                        }
+                    }
+                    if (Test-IsProtectedFilePath -FilePath $normFile -RootFull $RootFull -ProtectAnyExeUnderRelease) {
+                        $script:ProtectedCount++
                         $hadIncomplete = $true
                         continue
                     }
-                    $size = [int64]0
-                    try { $size = ([System.IO.FileInfo]::new($normFile)).Length } catch { $script:SkippedCount++; $hadIncomplete = $true; continue }
-                    try {
-                        [System.IO.File]::Delete($normFile)
-                        $reclaimed += $size
-                    } catch {
-                        Write-Warning "Skipping file: $normFile ($($_.Exception.Message))"
-                        $script:SkippedCount++
-                        $hadIncomplete = $true
+
+                    if ($isWindowsHost) {
+                        $openRes = [Nioh3.Pruner.Win32Fs]::OpenFileForDelete($chain, $normFile, $canonicalAllowed, $false)
+                        try {
+                            if ($openRes.Status -eq 'Missing') {
+                                continue
+                            }
+                            if ($openRes.Status -ne 'Ok') {
+                                Write-Warning "Skipping file ($($openRes.Status)): $normFile ($($openRes.Message))"
+                                $script:SkippedCount++
+                                $hadIncomplete = $true
+                                continue
+                            }
+                            $win32Err = 0
+                            if ($openRes.TryMarkForDelete([ref]$win32Err)) {
+                                $reclaimed += [int64]$openRes.Size
+                            } else {
+                                if ($openRes.HasRollbackFailure) {
+                                    $rbList = @($openRes.RollbackErrors | ForEach-Object {
+                                        [pscustomobject]@{
+                                            path       = [string]$_.Path
+                                            operation  = [string]$_.Operation
+                                            win32Error = [int]$_.Win32Error
+                                            message    = [string]$_.Message
+                                        }
+                                    })
+                                    Add-RollbackErrors -Errors $rbList -Context "file:$normFile"
+                                    $hadIncomplete = $true
+                                    break
+                                }
+                                Write-Warning "Skipping locked/unwritable file: $normFile (win32=$win32Err)"
+                                $script:SkippedCount++
+                                $hadIncomplete = $true
+                            }
+                        } finally {
+                            $openRes.Dispose()
+                        }
+                    } else {
+                        if (Test-PathChainHasReparsePoint -Path $normFile) {
+                            Write-Warning "Skipping nested reparse point or redirected file: $normFile"
+                            $script:SkippedCount++
+                            $hadIncomplete = $true
+                            continue
+                        }
+                        $size = [int64]0
+                        try { $size = ([System.IO.FileInfo]::new($normFile)).Length } catch { $script:SkippedCount++; $hadIncomplete = $true; continue }
+                        try {
+                            [System.IO.File]::Delete($normFile)
+                            $reclaimed += $size
+                        } catch {
+                            Write-Warning "Skipping file: $normFile ($($_.Exception.Message))"
+                            $script:SkippedCount++
+                            $hadIncomplete = $true
+                        }
                     }
+                }
+            } finally {
+                if ($null -ne $fileEnum) {
+                    try { $fileEnum.Dispose() } catch {}
                 }
             }
         } catch {
@@ -1992,8 +2409,29 @@ function Remove-DirectorySafely {
             }
         }
 
+        if ($script:RollbackFailed) {
+            $hadIncomplete = $true
+            break
+        }
+
+        if ($null -ne $DeferredPinnedDirs -and $DeferredPinnedDirs.Contains($curr)) {
+            # Directory handle is currently pinned without FILE_SHARE_DELETE; defer empty-dir
+            # teardown until after lock and pin handles are released (do not mark incomplete).
+            continue
+        }
+
         if ($isWindowsHost) {
             $delRes = [Nioh3.Pruner.Win32Fs]::DeleteEmptyDirectory($RootFull, $curr, $canonicalAllowed, $false)
+            if ($delRes.RollbackFailed) {
+                Add-RollbackErrors -Errors @([pscustomobject]@{
+                    path       = $curr
+                    operation  = 'RestoreDirReadOnlyAttribute'
+                    win32Error = [int]$delRes.RollbackWin32Error
+                    message    = [string]$delRes.Message
+                }) -Context "dir:$curr"
+                $hadIncomplete = $true
+                break
+            }
             if ($delRes.Status -eq 'Deleted' -or $delRes.Status -eq 'Missing') {
                 # Cleanly removed (or already gone).
             } elseif ($delRes.Status -eq 'NotEmpty' -and $null -ne $ExpectedNonEmptyDirs -and $ExpectedNonEmptyDirs.Contains($curr)) {
@@ -2261,22 +2699,33 @@ function Remove-DepsHashSetAtomically {
         }
 
         # Phase 2: Mark all primaries then all sidecars for delete-on-close while every handle remains open.
-        # If ANY mark fails, roll back ALL previously marked handles before closing so ZERO files are deleted.
-        $marked = [System.Collections.Generic.List[object]]::new()
-        foreach ($h in (@($primaryHandles) + @($sidecarHandles))) {
-            $win32Err = 0
-            if (-not $h.TryMarkForDelete([ref]$win32Err)) {
-                foreach ($prev in $marked) {
-                    $prev.TryCancelDelete()
+        # If ANY mark fails, roll back ALL previously marked handles and check every undo result.
+        $allHandles = @($primaryHandles) + @($sidecarHandles)
+        $markRes = Invoke-AtomicHandleMark -Handles $allHandles
+        if (-not $markRes.Succeeded) {
+            if ($markRes.RollbackFailed) {
+                $stillMarkedBytes = [int64]0
+                foreach ($h in $allHandles) {
+                    if ($h.DeleteMarked) {
+                        $stillMarkedBytes += [int64]$h.Size
+                    }
                 }
-                Write-Warning "Atomic delete-mark failed for $($HashSet.Crate)-$($HashSet.Hash) (win32=$win32Err); rolled back entire hash-set."
+                Add-RollbackErrors -Errors $markRes.Errors -Context "deps:$($HashSet.Crate)-$($HashSet.Hash)"
                 $script:SkippedCount++
-                return [pscustomobject]@{ Bytes = [int64]0; Evicted = $false }
+                return [pscustomobject]@{
+                    Bytes          = $stillMarkedBytes
+                    Evicted        = $false
+                    RollbackFailed = $true
+                    Errors         = @($markRes.Errors)
+                }
             }
-            $marked.Add($h)
+            $markErr = if ($markRes.Errors.Count -gt 0) { $markRes.Errors[0].win32Error } else { 0 }
+            Write-Warning "Atomic delete-mark failed for $($HashSet.Crate)-$($HashSet.Hash) (win32=$markErr); rolled back entire hash-set."
+            $script:SkippedCount++
+            return [pscustomobject]@{ Bytes = [int64]0; Evicted = $false; RollbackFailed = $false; Errors = @($markRes.Errors) }
         }
 
-        return [pscustomobject]@{ Bytes = $totalSize; Evicted = $true }
+        return [pscustomobject]@{ Bytes = $totalSize; Evicted = $true; RollbackFailed = $false; Errors = @() }
     } finally {
         foreach ($h in $sidecarHandles) {
             if ($null -ne $h) { try { $h.Dispose() } catch {} }
@@ -2354,6 +2803,8 @@ if (-not (Test-Path -LiteralPath $BuildRoot -PathType Container)) {
         reclaimedGiB    = 0
         skippedCount    = 0
         protectedCount  = 0
+        rollbackFailed  = $false
+        rollbackErrors  = @()
         stages          = @()
     }
     if ($Json) {
@@ -2476,6 +2927,10 @@ if (Test-WithinBudget -State $state -MaxCacheBytes $maxCacheBytes -MinFreeBytes 
             $script:ReclaimedTotalBytes += $bytes
             $stageItems++
         }
+        if ($script:RollbackFailed) {
+            $stoppedEarly = $true
+            break
+        }
     }
     Add-StageResult -StageName 'stage1_leaked_temp' -BytesReclaimed $stageBytes -ItemsRemoved $stageItems
 }
@@ -2536,6 +2991,10 @@ if ($stoppedEarly -or (Test-WithinBudget -State $state -MaxCacheBytes $maxCacheB
             $stageBytes += $bytes
             $script:ReclaimedTotalBytes += $bytes
             $stageItems++
+        }
+        if ($script:RollbackFailed) {
+            $stoppedEarly = $true
+            break
         }
     }
     Add-StageResult -StageName 'stage2_tla_check_dirs' -BytesReclaimed $stageBytes -ItemsRemoved $stageItems
@@ -2620,25 +3079,71 @@ if ($stoppedEarly -or (Test-WithinBudget -State $state -MaxCacheBytes $maxCacheB
                 $script:ProtectedCount++
                 continue
             }
+            # Pre-traversal snapshot guard: ensure no custom or newly appearing profile directory
+            # exists outside CoveredProfileDirs before mutating ANY sibling inside the target.
+            $liveProfileDirs = Get-CargoTargetProfileDirs -TargetDir $cand.Path
+            if ($null -eq $liveProfileDirs) {
+                Write-Warning "Skipping disposable Cargo target due to unreadable or redirected profile layout: $($cand.Path)"
+                $script:SkippedCount++
+                continue
+            }
+            $uncoveredProfile = $null
+            foreach ($lp in $liveProfileDirs) {
+                if (-not $lockCtx.CoveredProfileDirs.Contains($lp)) {
+                    $uncoveredProfile = $lp
+                    break
+                }
+            }
+            if ($null -ne $uncoveredProfile) {
+                Write-Warning "Skipping disposable Cargo target due to uncovered or newly appearing profile directory: $uncoveredProfile"
+                $script:SkippedCount++
+                continue
+            }
             $eligibleForCleanup = $true
             $knownDirsToTry = @($lockCtx.LockDirs | Sort-Object { $_.Length } -Descending)
             [bool]$allRemoved = $false
-            $bytes = Remove-DirectorySafely -DirPath $cand.Path -AllowedSubroot $cand.ScanRoot -ActionLabel 'Remove disposable isolated Cargo target' -RootFull $buildRootFull -PreservePaths $lockCtx.LockPaths -ExpectedNonEmptyDirs $lockCtx.LockDirs -AllRemoved ([ref]$allRemoved)
-            if ($allRemoved -and -not $WhatIfPreference -and $lockCtx.Handles.Count -gt 0) {
-                $locksMarkedForDelete = Set-CargoLockDeleteOnClose -LockContext $lockCtx
+            $bytes = Remove-DirectorySafely -DirPath $cand.Path -AllowedSubroot $cand.ScanRoot -ActionLabel 'Remove disposable isolated Cargo target' -RootFull $buildRootFull -PreservePaths $lockCtx.LockPaths -DeferredPinnedDirs $lockCtx.LockDirs -CoveredProfileDirs $lockCtx.CoveredProfileDirs -AllRemoved ([ref]$allRemoved)
+            if ($script:RollbackFailed) {
+                $stoppedEarly = $true
+            } elseif ($allRemoved -and -not $WhatIfPreference -and $lockCtx.Handles.Count -gt 0) {
+                $lockMarkRes = Set-CargoLockDeleteOnClose -LockContext $lockCtx
+                if ($lockMarkRes.RollbackFailed) {
+                    Add-RollbackErrors -Errors $lockMarkRes.Errors -Context "stage3-lock:$($cand.Path)"
+                    $stoppedEarly = $true
+                    $locksMarkedForDelete = $false
+                } elseif (-not $lockMarkRes.Succeeded) {
+                    if ($lockMarkRes.Errors.Count -gt 0) {
+                        $err0 = $lockMarkRes.Errors[0]
+                        Write-Warning "Skipping Stage 3 lock delete-on-close for $($cand.Path): $($err0.path) (win32=$($err0.win32Error)); rolled back cleanly."
+                    }
+                    $script:SkippedCount++
+                    $locksMarkedForDelete = $false
+                } else {
+                    $locksMarkedForDelete = $true
+                }
             }
         } finally {
             Exit-CargoTargetLock -LockContext $lockCtx
         }
 
-        # After closing delete-on-close lock handles, only attempt handle-bound empty-dir removal
-        # on the exact known target/profile dirs (zero unlocked recursive traversal).
-        if ($eligibleForCleanup -and $locksMarkedForDelete -and -not $WhatIfPreference -and $knownDirsToTry.Count -gt 0) {
+        # After closing delete-on-close lock handles and releasing all pinned directory handles,
+        # run the bounded bottom-up empty-dir teardown pass on the deferred target/profile dirs.
+        if ($eligibleForCleanup -and $locksMarkedForDelete -and -not $script:RollbackFailed -and -not $WhatIfPreference -and $knownDirsToTry.Count -gt 0) {
             if ($isWindowsHost) {
                 $canonicalScanRoot = [Nioh3.Pruner.Win32Fs]::GetCanonicalDirectoryIfNormal($cand.ScanRoot)
                 if (-not [string]::IsNullOrEmpty($canonicalScanRoot)) {
                     foreach ($emptyDir in $knownDirsToTry) {
                         $delRes = [Nioh3.Pruner.Win32Fs]::DeleteEmptyDirectory($buildRootFull, $emptyDir, $canonicalScanRoot, $false)
+                        if ($delRes.RollbackFailed) {
+                            Add-RollbackErrors -Errors @([pscustomobject]@{
+                                path       = $emptyDir
+                                operation  = 'RestoreDirReadOnlyAttribute'
+                                win32Error = [int]$delRes.RollbackWin32Error
+                                message    = [string]$delRes.Message
+                            }) -Context "stage3-dir:$emptyDir"
+                            $stoppedEarly = $true
+                            break
+                        }
                         if ($delRes.Status -ne 'Deleted' -and $delRes.Status -ne 'Missing') {
                             if ($delRes.Status -ne 'NotEmpty') {
                                 Write-Warning "Skipping disposable target empty-dir teardown ($($delRes.Status)): $emptyDir ($($delRes.Message))"
@@ -2669,6 +3174,10 @@ if ($stoppedEarly -or (Test-WithinBudget -State $state -MaxCacheBytes $maxCacheB
             $stageBytes += $bytes
             $script:ReclaimedTotalBytes += $bytes
             $stageItems++
+        }
+        if ($script:RollbackFailed) {
+            $stoppedEarly = $true
+            break
         }
     }
     Add-StageResult -StageName 'stage3_isolated_targets' -BytesReclaimed $stageBytes -ItemsRemoved $stageItems
@@ -2779,6 +3288,10 @@ if ($stoppedEarly -or (Test-WithinBudget -State $state -MaxCacheBytes $maxCacheB
                     $stageBytes += $bytes
                     $script:ReclaimedTotalBytes += $bytes
                     $stageItems++
+                }
+                if ($script:RollbackFailed) {
+                    $stoppedEarly = $true
+                    break
                 }
             }
         } finally {
@@ -2893,6 +3406,10 @@ if ($stoppedEarly -or (Test-WithinBudget -State $state -MaxCacheBytes $maxCacheB
                         $stageItems++
                     }
                 }
+                if ($res.RollbackFailed -or $script:RollbackFailed) {
+                    $stoppedEarly = $true
+                    break
+                }
             }
         } finally {
             Exit-CargoTargetLock -LockContext $lockCtx
@@ -2976,6 +3493,10 @@ if ($stoppedEarly -or (Test-WithinBudget -State $state -MaxCacheBytes $maxCacheB
                         $script:ReclaimedTotalBytes += $bytes
                         $stageItems++
                     }
+                    if ($script:RollbackFailed) {
+                        $stoppedEarly = $true
+                        break
+                    }
                 }
             }
             if ($stoppedEarly) { break }
@@ -3005,6 +3526,10 @@ if ($stoppedEarly -or (Test-WithinBudget -State $state -MaxCacheBytes $maxCacheB
                                 $stageItems++
                             }
                         }
+                        if ($res.RollbackFailed -or $script:RollbackFailed) {
+                            $stoppedEarly = $true
+                            break
+                        }
                     }
                 }
             }
@@ -3024,6 +3549,9 @@ if ($stoppedEarly -or (Test-WithinBudget -State $state -MaxCacheBytes $maxCacheB
                                 $stageBytes += $bytes
                                 $script:ReclaimedTotalBytes += $bytes
                                 $stageItems++
+                            }
+                            if ($script:RollbackFailed) {
+                                $stoppedEarly = $true
                             }
                         }
                     }
@@ -3063,6 +3591,8 @@ $summary = [pscustomobject]@{
     reclaimedGiB    = [math]::Round($script:ReclaimedTotalBytes / 1GB, 3)
     skippedCount    = $script:SkippedCount
     protectedCount  = $script:ProtectedCount
+    rollbackFailed  = [bool]$script:RollbackFailed
+    rollbackErrors  = @($script:RollbackErrors)
     stages          = @($script:StageResults)
 }
 
@@ -3073,11 +3603,17 @@ if ($Json) {
     Write-Host "prune_build_cache [$modeLabel] root=$buildRootFull"
     Write-Host ("  Free GiB : {0:N3} -> {1:N3} (target >= {2:N2})" -f $summary.beforeFreeGiB, $summary.afterFreeGiB, $MinFreeGiB)
     Write-Host ("  Cache GiB: {0:N3} -> {1:N3} (target <= {2:N2})" -f $summary.beforeCacheGiB, $summary.afterCacheGiB, $MaxCacheGiB)
-    Write-Host ("  Reclaimed: {0:N3} GiB ({1:N0} bytes) | skipped={2} | protected={3}" -f $summary.reclaimedGiB, $summary.reclaimedBytes, $summary.skippedCount, $summary.protectedCount)
+    Write-Host ("  Reclaimed: {0:N3} GiB ({1:N0} bytes) | skipped={2} | protected={3} | rollbackFailed={4}" -f $summary.reclaimedGiB, $summary.reclaimedBytes, $summary.skippedCount, $summary.protectedCount, $summary.rollbackFailed)
     foreach ($s in $summary.stages) {
         $note = if ($s.skippedBecauseWithinBudget) { ' (skipped: within budget)' } else { '' }
         Write-Host ("    - {0}: {1:N2} MiB ({2} items){3}" -f $s.stage, $s.reclaimedMiB, $s.itemsRemoved, $note)
     }
+    foreach ($re in $summary.rollbackErrors) {
+        Write-Host ("    ! rollback error [{0}] {1} ({2}, win32={3}): {4}" -f $re.context, $re.path, $re.operation, $re.win32Error, $re.message)
+    }
 }
 
+if ($script:RollbackFailed) {
+    exit 1
+}
 exit 0

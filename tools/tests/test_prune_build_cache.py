@@ -1067,3 +1067,288 @@ def test_round2_finding5_locked_rlib_preserves_writable_rmeta_and_metadata_does_
     assert not old_full_rmeta.exists()
     assert new_full_rlib.exists()
     assert new_full_rmeta.exists()
+
+
+def test_round3_stage3_self_teardown_removes_entire_disposable_target(prune_sandbox: Path) -> None:
+    root = prune_sandbox / "root-r3-teardown"
+    target = root / "build-cache" / "tauri-target" / "protected-pc30001-4242-1"
+
+    _write_sized(target / "debug" / "deps" / "foo.rlib", 4096, age_hours=72)
+    _write_sized(target / ".nioh3-disposable-target", 16, age_hours=72)
+    _write_sized(target / "debug" / ".cargo-lock", 0, age_hours=72)
+    _set_dir_age(target / "debug" / "deps", age_hours=72)
+    _set_dir_age(target / "debug", age_hours=72)
+    _set_dir_age(target, age_hours=72)
+
+    summary = _run_pruner(root, "-MaxCacheGiB", "0", "-MinFreeGiB", "999999")
+    assert summary["rollbackFailed"] is False
+    assert summary["reclaimedBytes"] >= 4096 + 16
+    assert not target.exists(), f"Expected disposable target directory to be completely removed: {target}"
+
+
+def test_round3_finding3_custom_profile_lock_and_uncovered_refusal(prune_sandbox: Path) -> None:
+    pwsh = shutil.which("pwsh")
+    if not pwsh:
+        pytest.skip("pwsh not available")
+
+    root = prune_sandbox / "root-r3-custom-profile"
+    target = root / "build-cache" / "tauri-target" / "protected-pc30001-1-1"
+    ci_lock = target / "ci" / ".cargo-lock"
+    ci_rlib = target / "ci" / "deps" / "foo.rlib"
+    triple_ci_lock = target / "x86_64-pc-windows-msvc" / "ci" / ".cargo-lock"
+    triple_ci_rlib = target / "x86_64-pc-windows-msvc" / "ci" / "deps" / "bar.rlib"
+
+    _write_sized(ci_lock, 0, age_hours=72)
+    _write_sized(ci_rlib, 4096, age_hours=72)
+    _write_sized(triple_ci_lock, 0, age_hours=72)
+    _write_sized(triple_ci_rlib, 2048, age_hours=72)
+    _write_sized(target / "debug" / "deps" / "sibling.rlib", 1024, age_hours=72)
+    _set_dir_age(target / "ci" / "deps", age_hours=72)
+    _set_dir_age(target / "ci", age_hours=72)
+    _set_dir_age(target / "x86_64-pc-windows-msvc" / "ci" / "deps", age_hours=72)
+    _set_dir_age(target / "x86_64-pc-windows-msvc" / "ci", age_hours=72)
+    _set_dir_age(target / "x86_64-pc-windows-msvc", age_hours=72)
+    _set_dir_age(target / "debug" / "deps", age_hours=72)
+    _set_dir_age(target / "debug", age_hours=72)
+    _set_dir_age(target, age_hours=72)
+
+    # (a) When ci/.cargo-lock is held by another process, Stage 3 skips the entire target.
+    ready_file = prune_sandbox / "r3-ci-ready.flag"
+    release_file = prune_sandbox / "r3-ci-release.flag"
+    holder_script = (
+        f"$fs = [System.IO.File]::Open('{ci_lock}', "
+        "[System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::ReadWrite); "
+        "$fs.Lock(0, [int64]::MaxValue); "
+        "try { "
+        f"[System.IO.File]::WriteAllText('{ready_file}', 'ready'); "
+        f"while (-not (Test-Path -LiteralPath '{release_file}')) {{ Start-Sleep -Milliseconds 50 }} "
+        "} finally { try { $fs.Unlock(0, [int64]::MaxValue) } catch {}; $fs.Dispose() }"
+    )
+    holder = subprocess.Popen([pwsh, "-NoProfile", "-Command", holder_script], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        deadline = time.time() + 10
+        while not ready_file.exists() and time.time() < deadline:
+            time.sleep(0.05)
+        assert ready_file.exists(), f"Custom profile lock holder failed: {holder.poll()}"
+
+        summary_locked = _run_pruner(root, "-MaxCacheGiB", "0", "-MinFreeGiB", "999999")
+        assert summary_locked["skippedCount"] > 0
+        assert summary_locked["rollbackFailed"] is False
+        assert ci_rlib.exists()
+        assert triple_ci_rlib.exists()
+        assert (target / "debug" / "deps" / "sibling.rlib").exists()
+    finally:
+        release_file.write_text("go", encoding="utf-8")
+        holder.wait(timeout=10)
+
+    # Verify defense-in-depth on a separate target: Remove-DirectorySafely refuses an uncovered
+    # custom profile dir when CoveredProfileDirs does not contain it, preserving both its payload
+    # and the target skeleton.
+    target_uncov = root / "build-cache" / "tauri-target" / "protected-pc30001-1-2"
+    uncov_ci_rlib = _write_sized(target_uncov / "ci" / "deps" / "foo.rlib", 4096, age_hours=72)
+    _write_sized(target_uncov / "ci" / ".cargo-lock", 0, age_hours=72)
+    _write_sized(target_uncov / "x86_64-pc-windows-msvc" / "ci" / ".cargo-lock", 0, age_hours=72)
+    _write_sized(target_uncov / "x86_64-pc-windows-msvc" / "ci" / "deps" / "bar.rlib", 2048, age_hours=72)
+    _write_sized(target_uncov / "debug" / "deps" / "sibling.rlib", 1024, age_hours=72)
+    ps_uncovered = f"""
+$ErrorActionPreference = 'Stop'
+$tokens = $null; $errs = $null
+$ast = [System.Management.Automation.Language.Parser]::ParseFile('{PRUNE_SCRIPT}', [ref]$tokens, [ref]$errs)
+if ($errs.Count -gt 0) {{ throw ($errs | Out-String) }}
+$isWindowsHost = ($IsWindows -or $env:OS -eq 'Windows_NT')
+$pathComparison = [System.StringComparison]::OrdinalIgnoreCase
+$pathComparer = [System.StringComparer]::OrdinalIgnoreCase
+$script:SkippedCount = 0
+$script:ProtectedCount = 0
+$script:RollbackFailed = $false
+$script:RollbackErrors = [System.Collections.Generic.List[object]]::new()
+$WhatIfPreference = $false
+$cargoProfileMarkerSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+foreach ($m in @('.cargo-lock', '.cargo-build-lock', 'deps', 'incremental', 'build')) {{ $null = $cargoProfileMarkerSet.Add($m) }}
+foreach ($ifNode in $ast.FindAll({{ param($n) $n -is [System.Management.Automation.Language.IfStatementAst] -and $n.Extent.Text.Contains('Add-Type -Language CSharp') }}, $false)) {{
+    Invoke-Expression $ifNode.Extent.Text
+    break
+}}
+foreach ($fn in $ast.FindAll({{ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }}, $false)) {{
+    Invoke-Expression $fn.Extent.Text
+}}
+$covered = [System.Collections.Generic.HashSet[string]]::new($pathComparer)
+$null = $covered.Add('{target_uncov / "debug"}')
+$preserve = [System.Collections.Generic.HashSet[string]]::new($pathComparer)
+$deferred = [System.Collections.Generic.HashSet[string]]::new($pathComparer)
+$null = $deferred.Add('{target_uncov}')
+[bool]$allRemoved = $false
+& {{
+    [CmdletBinding(SupportsShouldProcess = $true)]
+    param()
+    $null = Remove-DirectorySafely -DirPath '{target_uncov}' -AllowedSubroot '{target_uncov.parent}' -ActionLabel 'test' -RootFull '{root}' -PreservePaths $preserve -DeferredPinnedDirs $deferred -CoveredProfileDirs $covered -AllRemoved ([ref]$allRemoved)
+}}
+@{{
+    allRemoved = $allRemoved
+    skippedCount = $script:SkippedCount
+    ciExists = (Test-Path -LiteralPath '{uncov_ci_rlib}')
+    targetExists = (Test-Path -LiteralPath '{target_uncov}')
+}} | ConvertTo-Json -Compress
+"""
+    uncov_proc = subprocess.run([pwsh, "-NoProfile", "-Command", ps_uncovered], capture_output=True, text=True, check=False)
+    assert uncov_proc.returncode == 0, f"stderr={uncov_proc.stderr}\nstdout={uncov_proc.stdout}"
+    uncov_data = json.loads(uncov_proc.stdout.strip().splitlines()[-1])
+    assert uncov_data["allRemoved"] is False
+    assert uncov_data["skippedCount"] >= 2
+    assert uncov_data["ciExists"] is True
+    assert uncov_data["targetExists"] is True
+
+    # Re-age target_uncov to keep it out of (b)'s assertion (or remove it after verification).
+    _safe_cleanup(target_uncov)
+
+    # (b) When idle, ci/.cargo-lock and triple ci/.cargo-lock are locked and the whole disposable target is removed.
+    summary_idle = _run_pruner(root, "-MaxCacheGiB", "0", "-MinFreeGiB", "999999")
+    assert summary_idle["rollbackFailed"] is False
+    assert summary_idle["reclaimedBytes"] >= 4096 + 2048 + 1024
+    assert not target.exists(), f"Expected disposable target with custom ci profile to be completely removed: {target}"
+
+
+def test_round3_finding5_rollback_failure_surfaces_errors_and_retains_state(prune_sandbox: Path) -> None:
+    pwsh = shutil.which("pwsh")
+    if not pwsh:
+        pytest.skip("pwsh not available")
+
+    ps_script = f"""
+$ErrorActionPreference = 'Stop'
+$tokens = $null; $errs = $null
+$ast = [System.Management.Automation.Language.Parser]::ParseFile('{PRUNE_SCRIPT}', [ref]$tokens, [ref]$errs)
+if ($errs.Count -gt 0) {{ throw ($errs | Out-String) }}
+$isWindowsHost = $true
+$pathComparison = [System.StringComparison]::OrdinalIgnoreCase
+$pathComparer = [System.StringComparer]::OrdinalIgnoreCase
+$script:SkippedCount = 0
+$script:ProtectedCount = 0
+$script:RollbackFailed = $false
+$script:RollbackErrors = [System.Collections.Generic.List[object]]::new()
+foreach ($fn in $ast.FindAll({{ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }}, $false)) {{
+    Invoke-Expression $fn.Extent.Text
+}}
+
+# 1. Mock OpenDeleteFileResult handles: h1 marks ok, h2 fails mark (win32=5), h1 undo fails (win32=32).
+$h1 = [pscustomobject]@{{
+    CanonicalPath = 'D:\\fake\\liba-1111111111111111.rlib'
+    Size = [int64]4096
+    DeleteMarked = $false
+    HasRollbackFailure = $false
+    RollbackErrors = @()
+}}
+$h1 | Add-Member -MemberType ScriptMethod -Name TryMarkForDelete -Value {{
+    param([ref]$win32Error)
+    $this.DeleteMarked = $true
+    $win32Error.Value = 0
+    return $true
+}}
+$h1 | Add-Member -MemberType ScriptMethod -Name TryCancelDelete -Value {{
+    # Simulate failed SetFileInformationByHandle(DeleteFile=false): DeleteMarked MUST remain true!
+    return [pscustomobject]@{{
+        Succeeded = $false
+        DeleteStillMarked = $true
+        ReadOnlyStillCleared = $false
+        Errors = @(
+            [pscustomobject]@{{
+                Path = $this.CanonicalPath
+                Operation = 'ClearDeleteDisposition'
+                Succeeded = $false
+                Win32Error = 32
+                Message = 'Sharing violation during undo'
+            }}
+        )
+    }}
+}}
+
+$h2 = [pscustomobject]@{{
+    CanonicalPath = 'D:\\fake\\liba-1111111111111111.rmeta'
+    Size = [int64]2048
+    DeleteMarked = $false
+    HasRollbackFailure = $false
+    RollbackErrors = @()
+}}
+$h2 | Add-Member -MemberType ScriptMethod -Name TryMarkForDelete -Value {{
+    param([ref]$win32Error)
+    $win32Error.Value = 5
+    return $false
+}}
+$h2 | Add-Member -MemberType ScriptMethod -Name TryCancelDelete -Value {{
+    throw 'h2 was never marked'
+}}
+
+$markRes = Invoke-AtomicHandleMark -Handles @($h1, $h2)
+if ($markRes.RollbackFailed) {{
+    Add-RollbackErrors -Errors $markRes.Errors -Context 'test-deps'
+}}
+
+# 2. Mock LockedFileHandle objects: l1 marks delete-on-close, l2 fails mark (win32=5), l1 undo fails (win32=5).
+$l1 = [pscustomobject]@{{
+    FilePath = 'D:\\fake\\target\\.cargo-lock'
+    DeleteOnCloseMarked = $false
+}}
+$l1 | Add-Member -MemberType ScriptMethod -Name TrySetDeleteOnClose -Value {{
+    param([bool]$deleteFile, [ref]$win32Error)
+    if ($deleteFile) {{
+        $this.DeleteOnCloseMarked = $true
+        $win32Error.Value = 0
+        return $true
+    }}
+    # Undo fails: do NOT clear DeleteOnCloseMarked
+    $win32Error.Value = 5
+    return $false
+}}
+
+$l2 = [pscustomobject]@{{
+    FilePath = 'D:\\fake\\target\\ci\\.cargo-lock'
+    DeleteOnCloseMarked = $false
+}}
+$l2 | Add-Member -MemberType ScriptMethod -Name TrySetDeleteOnClose -Value {{
+    param([bool]$deleteFile, [ref]$win32Error)
+    $win32Error.Value = 5
+    return $false
+}}
+
+$lockCtx = [pscustomobject]@{{ Handles = @($l1, $l2) }}
+$lockRes = Set-CargoLockDeleteOnClose -LockContext $lockCtx
+
+# 3. Verify C# source defines structured UndoResult & DeleteDirResult.RollbackFailed (not void TryCancelDelete).
+$scriptText = [System.IO.File]::ReadAllText('{PRUNE_SCRIPT}')
+
+@{{
+    markSucceeded = [bool]$markRes.Succeeded
+    markRollbackFailed = [bool]$markRes.RollbackFailed
+    h1DeleteMarkedStillTrue = [bool]$h1.DeleteMarked
+    markErrorCount = $markRes.Errors.Count
+    markErrorCodes = @($markRes.Errors | ForEach-Object {{ $_.win32Error }})
+    scriptRollbackFailed = [bool]$script:RollbackFailed
+    scriptRollbackErrorCount = $script:RollbackErrors.Count
+    lockSucceeded = [bool]$lockRes.Succeeded
+    lockRollbackFailed = [bool]$lockRes.RollbackFailed
+    l1MarkedStillTrue = [bool]$l1.DeleteOnCloseMarked
+    lockErrorCodes = @($lockRes.Errors | ForEach-Object {{ $_.win32Error }})
+    hasUndoResultReturn = $scriptText.Contains('public UndoResult TryCancelDelete()')
+    hasDirRollbackField = $scriptText.Contains('public bool RollbackFailed')
+}} | ConvertTo-Json -Compress
+"""
+    proc = subprocess.run([pwsh, "-NoProfile", "-Command", ps_script], capture_output=True, text=True, check=False)
+    assert proc.returncode == 0, f"stderr={proc.stderr}\nstdout={proc.stdout}"
+    data = json.loads(proc.stdout.strip().splitlines()[-1])
+
+    assert data["markSucceeded"] is False
+    assert data["markRollbackFailed"] is True
+    assert data["h1DeleteMarkedStillTrue"] is True
+    assert data["markErrorCount"] == 2
+    assert 5 in data["markErrorCodes"]
+    assert 32 in data["markErrorCodes"]
+    assert data["scriptRollbackFailed"] is True
+    assert data["scriptRollbackErrorCount"] == 2
+
+    assert data["lockSucceeded"] is False
+    assert data["lockRollbackFailed"] is True
+    assert data["l1MarkedStillTrue"] is True
+    assert data["lockErrorCodes"] == [5, 5]
+
+    assert data["hasUndoResultReturn"] is True
+    assert data["hasDirRollbackField"] is True
+
