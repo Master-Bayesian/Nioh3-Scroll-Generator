@@ -227,6 +227,34 @@ fn installed_worker_protocol() {
             json!({"checked":true,"feasible":true,"reason":null})
         );
     }
+
+    let guidance = [
+        0x5a80, 0xe2e1, 0xa153, 0xcf2b, 0xba1c, 0x8bda, 0xc21e, 0xcb6e, 0x1fcf,
+    ];
+    let search_params = |query: &Value| {
+        json!({"query":query,"context_digest":hs["context"]["context_digest"],
+        "result_count":1,"page_trials":2048,"job_trials":2048,"allow_cpu_fallback":true,"resume_token":null})
+    };
+    for id in guidance {
+        let mut query = star_query(5, 3);
+        query.as_object_mut().unwrap().remove("require_star_effect");
+        query["primary_effect_ids"] = json!([id]);
+        let rejected = request("search.start", search_params(&query));
+        assert_eq!(rejected["error"]["code"], "INVALID_REQUEST", "{rejected}");
+        query["primary_effect_ids"] = json!([]);
+        for scope in ["primary", "secondary", "any"] {
+            query["effect_occurrences"] =
+                json!([{"scope":scope,"alternatives":[{"effect_id":id,"minimum_roll_percent":0}]}]);
+            if scope == "primary" {
+                let response = request("search.start", search_params(&query));
+                assert_eq!(response["error"]["code"], "INVALID_REQUEST", "{response}");
+            } else {
+                let response = request("search.feasibility", json!({"query":query}));
+                assert_eq!(response["ok"], true, "{response}");
+            }
+        }
+    }
+
     let mut call = |method: &str, params: Value| {
         let v = request(method, params);
         assert_eq!(v["ok"], true, "{method} {v}");
@@ -418,6 +446,57 @@ fn installed_worker_protocol() {
         "search.catalog",
         json!({"playthrough":4,"rarity":5,"locale":"en-US"}),
     );
+    let rules = base["special_rule_options"].as_array().unwrap();
+    for id in [0x65d4, 0x24f0, 0x7ccc, 0x605b, 0x25d2, 0xdd62] {
+        assert!(rules.iter().any(|rule| rule["key"] == id), "{id:04X}");
+    }
+    for id in [0xcad2, 0x7527, 0x8d1a, 0x5324, 0x9858, 0x2833] {
+        assert!(!rules.iter().any(|rule| rule["key"] == id), "{id:04X}");
+    }
+    let terrains = base["terrain_options"].as_array().unwrap();
+    assert_eq!(terrains.len(), 24);
+    assert_eq!(
+        terrains
+            .iter()
+            .find(|row| row["option_id"] == "terrain:2D")
+            .unwrap()["name"],
+        "The Crucible + Scorched"
+    );
+    for ng in [3, 4] {
+        let catalog = call(
+            "search.catalog",
+            json!({"playthrough":ng,"rarity":4,"locale":"en-US"}),
+        );
+        let effects = catalog["ordinary_effects"].as_array().unwrap();
+        for (older, newer) in [(0x190a, 0xecd8), (0x600f, 0x8b3c), (0xae5a, 0x3097)] {
+            let older = effects
+                .iter()
+                .find(|row| row["effect_id"] == older)
+                .unwrap();
+            let newer = effects.iter().find(|row| row["effect_id"] == newer);
+            assert_eq!(newer.is_some(), ng == 4);
+            if let Some(newer) = newer {
+                assert_eq!(newer["name"], older["name"]);
+                assert_eq!(newer["journey_start"], 4);
+            }
+        }
+    }
+    let effects = base["ordinary_effects"].as_array().unwrap();
+    for (id, tier, journey) in [
+        (0x190a, 2, 1),
+        (0xecd8, 4, 4),
+        (0x600f, 1, 1),
+        (0x8b3c, 4, 4),
+    ] {
+        let row = effects.iter().find(|row| row["effect_id"] == id).unwrap();
+        assert_eq!(row["raw_rarity_tier"], tier);
+        assert_eq!(row["journey_start"], journey);
+        assert_eq!(row["display_tier"], "unknown");
+        assert!(row["allowed_positions"]
+            .as_array()
+            .unwrap()
+            .contains(&json!(2)));
+    }
     let graces = base["grace_effects"].as_array().unwrap();
     assert_eq!(graces.len(), 20);
     for id in [0xedde, 0x29af] {
@@ -428,7 +507,32 @@ fn installed_worker_protocol() {
         json!({"playthrough":5,"calamity_extra":true,"rarity":5,"locale":"en-US"}),
     );
     assert_eq!(cat["grace_effects"].as_array().unwrap().len(), 24);
-    assert!(!cat["ordinary_effects"].as_array().unwrap().is_empty());
+    let effects = cat["ordinary_effects"].as_array().unwrap();
+    assert!(!effects.is_empty());
+    for effect in effects {
+        let id = effect["effect_id"].as_u64().unwrap();
+        if guidance.contains(&id) {
+            assert_eq!(effect["allowed_positions"], json!([2]));
+        } else {
+            assert!(!effect["allowed_positions"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(2)));
+        }
+    }
+    for id in guidance {
+        assert!(effects.iter().any(|row| row["effect_id"] == id));
+    }
+    let atago = cat["grace_roster"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["effect_id"] == 0xedde)
+        .unwrap();
+    assert_eq!(
+        atago["profiles"],
+        json!([{"record_type":0xdd82,"mode_mask":1,"rarity":5}])
+    );
     let map = nioh3_data::pc30001_grace_map(&r, sc::CALAMITY, 5, 4)
         .unwrap()
         .unwrap();
@@ -449,6 +553,7 @@ fn installed_worker_protocol() {
             let mut filtered = start.clone();
             filtered["query"]["primary_effect_ids"] = json!([]);
             filtered["query"]["required_secondary_ids"] = json!([secondary]);
+            filtered["query"]["effect_occurrences"] = json!([{"scope":"secondary","alternatives":[{"effect_id":secondary,"minimum_roll_percent":0}]}]);
             filtered["result_count"] = json!(100);
             filtered["page_trials"] = json!(2048);
             filtered["job_trials"] = json!(2048);
@@ -469,7 +574,10 @@ fn installed_worker_protocol() {
                     .as_array()
                     .unwrap()
                     .iter()
-                    .map(|c| c["seed"].clone())
+                    .map(|c| {
+                        assert_eq!(c["effects"][1]["effect_id"], secondary);
+                        c["seed"].clone()
+                    })
                     .collect::<Vec<_>>();
                 if filtered["job_trials"] == 4096 {
                     assert!(!hits.is_empty());
@@ -480,6 +588,8 @@ fn installed_worker_protocol() {
                         filtered["resume_token"] = view["resume_token"].clone();
                     } else {
                         filtered["resume_token"] = Value::Null;
+                        filtered["query"]["effect_occurrences"][0]["scope"] = json!("any");
+                        filtered["query"]["required_secondary_ids"] = json!([]);
                         filtered["job_trials"] = json!(4096);
                         filtered["page_trials"] = json!(4096);
                     }

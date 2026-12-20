@@ -6,6 +6,12 @@ The [0.8.19 release record](releases/v0.8.19.md) takes precedence for current PC
 PC `3.0.2.0` has accepted controlled live writes and fresh-PID cold-reload evidence, while PC `3.0.1.0` keeps its live-write warning and native scroll generation remains disabled on PC 3.x (`product_enablement_allowed: false`).
 The PC 2.02 generation and live profiles remain isolated from the PC 3.x profiles.
 
+## Installed Scroll Search and Editor
+
+PC 3.x Scroll Search and Editor identify same-name effect variants by playthrough eligibility and native ID. Effect rarity tiers remain unknown pending a verified native palette mapping. Ordinary Calamity generation reserves Slot 2 for Guidance. Search checks this position in the chooser and worker. Restricted Graces stay visible with an explanation based on the installed maps. The Editor preserves the original IDs in existing records. Special Rule values follow the native dispatch by qualifier, and terrain labels describe the installed variant's effects while keeping the exact variant ID for overrides.
+
+The installed worker protocol and three-locale catalog checks cover the generation and presentation inputs. Packaged and live-game display acceptance are pending. See the [Scroll Paths notes](../knowledge/versions/pc-v3.00.02/scroll-paths.md) for the Slot 2 evidence.
+
 ## Skill capacity
 
 The **Skill Capacity** tab reads the selected character save and shows capacity, held notes and scrolls, unexplained note units, map collectibles, exploration rewards, mission first clears, and Sudama exchanges. Its catalog and map calibration are adapted from RUAAVICTOR's PR #66. Entries follow the save revision and each catalog entry's minimum version. Translated location and mission names are descriptive where the installed translation catalog has no matching name.

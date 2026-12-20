@@ -132,6 +132,9 @@ pub struct Effect {
     pub scroll_weights: [u16; 4],
     pub mode_word: u16,
     pub star: bool,
+    pub raw_rarity_tier: u32,
+    pub journey_start: Option<u8>,
+    pub scroll_special: bool,
 }
 #[derive(Debug, Serialize)]
 pub struct Rule {
@@ -144,6 +147,68 @@ pub struct Rule {
     pub flags: u8,
     pub raw_value: f32,
     pub raw_percent: f32,
+    pub presentation: RulePresentation,
+    pub suffix: String,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, PartialEq)]
+#[serde(tag = "kind", content = "value", rename_all = "snake_case")]
+pub enum RulePresentation {
+    Percent(f32),
+    Seconds(f32),
+    Grade(&'static str),
+    None,
+}
+
+impl RulePresentation {
+    pub fn suffix(self, locale: Locale) -> String {
+        match self {
+            Self::Percent(value) if locale == Locale::Japanese => format!("＋{value}%"),
+            Self::Percent(value) => format!("+{value}%"),
+            Self::Seconds(value) if locale == Locale::English => format!("{value} sec."),
+            Self::Seconds(value) => format!("{value}秒"),
+            Self::Grade(grade) => grade.into(),
+            Self::None => String::new(),
+        }
+    }
+
+    pub fn source_offset(self, detail: &[u8; 36]) -> Option<usize> {
+        match self {
+            Self::None => None,
+            Self::Percent(_) if long(detail, 4) != 0 => Some(20),
+            Self::Percent(_) | Self::Seconds(_) | Self::Grade(_) => Some(16),
+        }
+    }
+}
+
+/// PC 3.0.1.0 scroll detail dispatcher, RVAs 0x2170096–0x217043B.
+/// The installed three-row grade family has the fixed order C, B, A by magnitude.
+pub fn rule_presentation(group: u16, detail: &[u8; 36]) -> Result<RulePresentation> {
+    use RulePresentation::{Grade, None, Percent, Seconds};
+    let raw = f32::from_bits(long(detail, 16));
+    let secondary = f32::from_bits(long(detail, 20));
+    check(
+        raw.is_finite() && secondary.is_finite(),
+        "invalid rule magnitude",
+    )?;
+    Ok(if group == 0x2fc9 {
+        Grade(match word(detail, 24) {
+            0x2bfd => "C",
+            0x8318 => "B",
+            0x62c0 => "A",
+            _ => return Err("unknown rule grade".into()),
+        })
+    } else if long(detail, 4) != 0 {
+        Percent(secondary / 10.0)
+    } else if word(detail, 26) != 0 {
+        Seconds(raw / 60.0)
+    } else if long(detail, 0) != 0 {
+        None
+    } else if word(detail, 28) != 0 || raw != 0.0 {
+        Percent(raw / 10.0)
+    } else {
+        None
+    })
 }
 #[derive(Debug, Serialize)]
 pub struct Enemy {
@@ -163,6 +228,7 @@ pub struct Catalog {
     pub rules: Vec<Rule>,
     pub enemies: Vec<Enemy>,
     pub skills: BTreeMap<u16, String>,
+    pub terrain_effect_names: BTreeMap<u16, String>,
 }
 
 impl Catalog {
@@ -173,6 +239,30 @@ impl Catalog {
         let mut texts = BTreeMap::new();
         for ordinal in locale.bundles() {
             decode_text(&strings.bytes(ordinal)?, &mut texts)?;
+        }
+        let terrain_table = params.bytes(1275)?;
+        let terrain_count = read32(&terrain_table, 4)? as usize;
+        let terrain_rows = rows(&params, 1275, terrain_count, 28, 0)?;
+        let terrain_labels = lookup(&terrain_rows, 28, 20)?;
+        let mut terrain_text = BTreeMap::new();
+        let terrain_bundle = match locale {
+            Locale::Chinese => 376,
+            Locale::English => 170,
+            Locale::Japanese => 14,
+        };
+        decode_text(&strings.bytes(terrain_bundle)?, &mut terrain_text)?;
+        let mut terrain_effect_names = BTreeMap::new();
+        for key in [0x24, 0x39, 0x58, 0x39f] {
+            let row = terrain_labels
+                .get(&key)
+                .ok_or("missing terrain display key")?;
+            let message = long(row, 0);
+            let name = terrain_text
+                .get(&message)
+                .or_else(|| texts.get(&message))
+                .filter(|name| !name.is_empty())
+                .ok_or("missing terrain display name")?;
+            terrain_effect_names.insert(key, name.clone());
         }
         let groups = rows(&params, 329, 1260, 112, 0)?;
         let group_index = lookup(&groups, 112, 12)?;
@@ -197,6 +287,11 @@ impl Catalog {
                 category: word(desc, 36),
                 mode_word: word(r, 80),
                 star: long(r, 32) & 8 != 0,
+                raw_rarity_tier: long(r, 36),
+                scroll_special: long(r, 28) & 0x0400 != 0,
+                journey_start: [(1, 68), (3, 72), (4, 76)]
+                    .into_iter()
+                    .find_map(|(ng, offset)| (f32::from_bits(long(r, offset)) > 0.0).then_some(ng)),
                 scroll_weights: std::array::from_fn(|i| word(r, 88 + 2 * (59 + i))),
             };
             check(effects.insert(id, effect).is_none(), "duplicate effect")?;
@@ -345,15 +440,16 @@ impl Catalog {
             };
             let raw_value = f32::from_bits(long(d, 16));
             let raw_percent = f32::from_bits(long(d, 20));
-            check(
-                raw_value.is_finite() && raw_percent.is_finite(),
-                "invalid rule magnitude",
-            )?;
+            let group = word(r, 20);
+            let presentation =
+                rule_presentation(group, (*d).try_into().map_err(|_| "rule detail width")?)?;
             rules.push(Rule {
                 id,
                 name: label(&texts, long(d, 8))?,
                 qualifier,
-                group: word(r, 20),
+                group,
+                presentation,
+                suffix: presentation.suffix(locale),
                 expanded: !base_index.contains_key(&id),
                 weights: std::array::from_fn(|i| word(r, 10 + 2 * i)),
                 flags: r[24],
@@ -389,6 +485,7 @@ impl Catalog {
             rules,
             enemies,
             skills,
+            terrain_effect_names,
             scrolls: crate::ScrollMath::load(&params)?,
         })
     }
@@ -399,6 +496,79 @@ const DEFAULT_CORE_ITEM: u16 = 0x8443;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn installed_rule_suffixes_and_terrain_names() -> Result<()> {
+        let Some(exe) = crate::pc30001_test_input::game() else {
+            return Ok(());
+        };
+        // Native dispatcher arguments transcribed by ID from the Wave B rule audit.
+        let expected: BTreeMap<_, _> = include_str!("scroll_rule_suffixes.tsv")
+            .lines()
+            .filter_map(|line| line.split_once('\t'))
+            .collect();
+        assert_eq!(expected.len(), 367);
+        for (locale, terrain) in [
+            (Locale::Chinese, ["地狱", "火", "恶臭", "瘴血"]),
+            (
+                Locale::English,
+                ["The Crucible", "Scorched", "Stench", "Foulblooded"],
+            ),
+            (Locale::Japanese, ["地獄", "火", "悪臭", "瘴血"]),
+        ] {
+            let catalog = Catalog::load(&exe, locale)?;
+            assert_eq!(catalog.rules.len(), expected.len());
+            for rule in catalog.rules {
+                let id = format!("{:04X}", rule.id);
+                let value = expected[id.as_str()];
+                let display = match (locale, value.strip_suffix(" s")) {
+                    (Locale::English, Some(seconds)) => format!("{seconds} sec."),
+                    (Locale::Chinese | Locale::Japanese, Some(seconds)) => format!("{seconds}秒"),
+                    (_, None) if value == "-" => String::new(),
+                    (Locale::Japanese, None) if value.starts_with('+') => {
+                        value.replacen('+', "＋", 1)
+                    }
+                    (_, None) => value.to_string(),
+                };
+                assert_eq!(rule.suffix, display, "{locale:?}, {id}");
+            }
+            assert_eq!(
+                [0x24, 0x39, 0x58, 0x39f].map(|key| catalog.terrain_effect_names[&key].as_str()),
+                terrain
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn rule_dispatch_uses_ordered_qualifiers() -> Result<()> {
+        let mut row = [0; 36];
+        assert_eq!(rule_presentation(0, &row)?, RulePresentation::None);
+        row[16..20].copy_from_slice(&1800f32.to_le_bytes());
+        row[20..24].copy_from_slice(&500f32.to_le_bytes());
+        assert_eq!(
+            rule_presentation(0, &row)?,
+            RulePresentation::Percent(180.0)
+        );
+        row[28] = 1;
+        assert_eq!(
+            rule_presentation(0, &row)?,
+            RulePresentation::Percent(180.0)
+        );
+        row[0] = 1;
+        assert_eq!(rule_presentation(0, &row)?, RulePresentation::None);
+        row[26] = 1;
+        assert_eq!(rule_presentation(0, &row)?, RulePresentation::Seconds(30.0));
+        row[4] = 1;
+        assert_eq!(rule_presentation(0, &row)?, RulePresentation::Percent(50.0));
+        row[24..26].copy_from_slice(&0x8318u16.to_le_bytes());
+        assert_eq!(
+            rule_presentation(0x2fc9, &row)?,
+            RulePresentation::Grade("B")
+        );
+        Ok(())
+    }
+
     #[test]
     fn boundaries() {
         let entry = [1, 0, 0, 0, 2, 0, 0, 0, 65, 0, 0, 0];

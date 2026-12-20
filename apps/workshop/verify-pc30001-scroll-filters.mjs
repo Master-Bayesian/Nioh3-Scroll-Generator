@@ -23,13 +23,16 @@ const bundle = await build({
           items[id] = { id, name: locale + ' item ' + id, mode: 18, category: 0, subtype: 0,
             school: 0, set_id: 0, core: false, placeholder: false };
         }
-        for (let id = 0; id < 3997; id++) {
-          effects[id] = { id, name: locale + ' effect ' + id, argument: null, group: 0,
-            category: 0, star: id === 14 };
+        for (let i = 0; i < 3997; i++) {
+          const id = i === 3996 ? 0x5a80 : i;
+          const duplicate = id === 21 || id === 22;
+          effects[id] = { id, name: locale + (duplicate ? ' duplicate' : ' effect ' + id), argument: null, group: 0,
+            category: 0, star: id === 14, raw_rarity_tier: 2, journey_start: id === 22 ? 4 : 1,
+            scroll_special: id === 0x5a80, scroll_weights: [100] };
         }
         return { locale, items, effects, levels: { first: 1, last: 1, displayed: [350] },
-          possessed_keys: [81], rules: [{ id: 82, name: locale + ' rule', qualifier: '',
-          raw_percent: 50, raw_value: 0 }], enemies: [{ id: 81, name: locale + ' enemy' }] };
+          terrain_effect_names: { 36: locale + ' crucible' }, possessed_keys: [81], rules: [{ id: 82, name: locale + ' rule', qualifier: '',
+          presentation: { kind: 'percent', value: 5 }, suffix: locale === 'ja-JP' ? '＋5%' : '+5%' }], enemies: [{ id: 81, name: locale + ' enemy' }] };
       }
       if (window.scrollFilters.installed) {
         installPC30001(fixture('zh-CN'), fixture('en-US'), fixture('ja-JP'));
@@ -106,8 +109,14 @@ function mockDesktop({ locale, installed, capability, restore }) {
       log('search.catalog', { rarity, locale, ...options });
       return {
         context_digest: digest, record_type: record[playthrough], revision, mode_mask: mask(playthrough, calamity_extra),
-        ordinary_effects: [11, 12, 13, 14, 15].map(effect_id => ({ effect_id, name: 'Effect ' + effect_id })),
+        ordinary_effects: [11,12,13,14,15,21,22,...(playthrough === 5 ? [0x5a80] : [])]
+          .map(effect_id => ({ effect_id, name: 'Effect ' + effect_id,
+            allowed_positions: effect_id === 0x5a80 ? [2] : playthrough === 5 ? [1,3,4] : [1,2,3,4] })),
         grace_effects: [{ effect_id: 16, name: 'Grace' }],
+        grace_roster: [
+          { effect_id: 16, name: 'Grace', profiles: [{ record_type: record[playthrough], mode_mask: mask(playthrough,calamity_extra), rarity }] },
+          { effect_id: 25, name: 'Restricted Grace', profiles: [{ record_type: 0xdd82, mode_mask: 1, rarity: 5 }] },
+        ],
         special_rule_options: [{ key: 82, name: 'Rule' }],
         enemy_options: [{ lookup_key: 81, role: 5, name: 'Enemy' }],
         terrain_options: [{ option_id: 'terrain:2A', name: 'Terrain 2A', aggregate: false, effect_keys: [] }],
@@ -340,6 +349,34 @@ try {
 
     const effects = page.locator('.effects-list button');
     await page.locator('.catalog-tab').first().click();
+
+    const guidance = page.locator('.effects-list').getByRole('button',{name:/0x5A80/});
+    check(locale + ' Guidance disallows primary',await guidance.getAttribute('aria-disabled'),'true');
+    await guidance.focus();
+    await page.keyboard.press('Enter');
+    check(locale + ' Guidance keyboard rejection',await page.locator('.selected-row[data-effect-id="23168"]').count(),0);
+    await page.getByRole('tab',name('恩宠')).click();
+    const disabledGrace=page.locator('.grace-list').getByRole('button',{name:/0x0019/});
+    check(locale + ' restricted Grace visible',await disabledGrace.getAttribute('aria-disabled'),'true');
+    check(locale + ' restricted Grace reason',await page.locator('#grace-restriction-25').innerText(),
+      t('该恩宠无法在当前周目下自然生成，且无法在当前稀有度下自然生成'));
+    await disabledGrace.focus();
+    await page.keyboard.press('Enter');
+    check(locale + ' restricted Grace cannot be selected',await page.locator('.grace-chip').count(),0);
+    await page.locator('.catalog-tab').first().click();
+    for (const id of ['0015','0016'])
+      check(locale + ' duplicates have named IDs ' + id,
+        await page.locator('.effects-list').getByRole('button',{name:new RegExp('· '+id)}).count(),1);
+    check(locale + ' unknown tier badge',await page.locator('.effects-list .effect-tier').first().innerText(),t('稀有层级未知'));
+    await effects.first().click();
+    await guidance.click();
+    const primaryCount=page.getByRole('combobox',name('主词条可选数量'));
+    await primaryCount.selectOption('2');
+    check(locale + ' primary-count change cannot include Guidance',await primaryCount.inputValue(),'1');
+    check(locale + ' Guidance stays secondary',await page.locator('.selected-effects > .selected-row[data-effect-id="23168"]').count(),1);
+    await guidance.click();
+    await effects.first().click();
+
     for (let i = 0; i < 3; i++) await effects.nth(i).click();
     check(locale + ' primary stays independent', await page.locator('.primary-group .selected-row').count(), 1);
     const secondaries = page.locator('.selected-effects > .selected-row');

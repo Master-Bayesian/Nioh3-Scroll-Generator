@@ -1,4 +1,5 @@
-import {pc30001} from "../tauri/pc30001-data";
+import {installedEffects, installedRules, pc30001} from "../tauri/pc30001-data";
+import {currentLocale} from "./presentation";
 import type {InstalledFields} from "../desktop/src/worker-client";
 import catalog from "./catalog.json";
 import itemNames from "./item-names.json";
@@ -63,7 +64,7 @@ export function toRecordTransferCount(value: number): number {
 }
 type CatalogSample = (typeof catalog.samples)[number];
 export type Sample = InstalledFields & Omit<CatalogSample, "effects"> & {
-  effects: (CatalogSample["effects"][number] & { star?: boolean })[];
+  effects: (CatalogSample["effects"][number] & { star?: boolean; raw_rarity_tier?:number; journey_start?:number|null })[];
   terrainId?: string;
   level?: number;
   playthrough?: number;
@@ -84,6 +85,7 @@ export type Sample = InstalledFields & Omit<CatalogSample, "effects"> & {
 export type SelectedEffect = {
   id: string;
   choiceId?: string;
+  allowed_positions?: number[];
   name: string;
   mode: number;
   roll: number;
@@ -91,7 +93,21 @@ export type SelectedEffect = {
 };
 export const conditionKey = (item: { id: string; choiceId?: string }) =>
   item.choiceId || item.id;
+export function canBePrimary(effect: Pick<SelectedEffect,'id'|'allowed_positions'>): boolean {
+  return effect.allowed_positions?.includes(1) ?? !installedEffects.get(Number(effect.id))?.scroll_special;
+}
+export const primaryAllowed = (q: Query) => q.unrestricted || q.effects.slice(0,q.primaryCount).every(canBePrimary);
+export function effectTierLabel(id:string|number): string | undefined {
+  if(installedEffects.get(Number(id))?.display_tier === 'unknown')return '稀有层级未知';
+}
+export function ruleValueLabel(key:number,value:string):string {
+  return installedRules.get(key)?.suffix[currentLocale()] ?? value;
+}
+export function ruleVariantLabel(key:number,value:string):string {
+  return ruleValueLabel(key,value) || '无附加数值';
+}
 export function effectRequirements(q: Query) {
+  if(!primaryAllowed(q))throw Error('该词条只能在第 2 槽自然生成');
   const primary = q.unrestricted ? [] : q.effects.slice(0, q.primaryCount),
     rest = q.unrestricted ? q.effects : q.effects.slice(q.primaryCount);
   const choice = (e: SelectedEffect) => ({
@@ -170,8 +186,8 @@ export type RuleCondition = {
   mode?: number;
 };
 export const ANY_RULE_VALUE = "any-rule-value";
-export function ruleFamilyValues(category: string): string[] {
-  const members = data.rules.filter((rule) => rule.category === category);
+export function ruleFamilyValues(category: string, rules = data.rules): string[] {
+  const members = rules.filter((rule) => rule.category === category);
   if (!members.length) return [];
   const common = new Set(members[0].variants.map((variant) => variant.label));
   for (const member of members.slice(1)) {
@@ -184,8 +200,8 @@ export function ruleFamilyValues(category: string): string[] {
       left.localeCompare(right),
   );
 }
-export function ruleFamilyKeys(category: string, value = ANY_RULE_VALUE): number[] {
-  const members = data.rules.filter((rule) => rule.category === category);
+export function ruleFamilyKeys(category: string, value = ANY_RULE_VALUE, rules = data.rules): number[] {
+  const members = rules.filter((rule) => rule.category === category);
   return [
     ...new Set(
       members.flatMap((member) =>
@@ -380,6 +396,7 @@ export function enemyCombinationProblem(q: Query): string {
   return "";
 }
 export function queryProblem(q: Query, realBackend = false): string {
+  if(!primaryAllowed(q))return '该词条只能在第 2 槽自然生成';
   if (!Number.isInteger(q.count) || q.count < 1 || q.count > 25)
     return "候选数量应为 1–25。";
   if (

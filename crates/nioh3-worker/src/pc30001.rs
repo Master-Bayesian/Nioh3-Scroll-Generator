@@ -186,6 +186,25 @@ impl Installed {
         q.installed = true;
         q.playthrough = p.category;
         q.record_type = Some(p.ctx.item);
+        for id in q.primary_effect_ids.iter().copied().chain(
+            q.effect_occurrences
+                .iter()
+                .filter(|requirement| requirement.scope == crate::query::OccurrenceScope::Primary)
+                .flat_map(|requirement| {
+                    requirement
+                        .alternatives
+                        .iter()
+                        .map(|effect| effect.effect_id)
+                }),
+        ) {
+            if u16::try_from(id)
+                .ok()
+                .and_then(|id| self.r.effect(id).ok())
+                .is_some_and(|row| long(row, 28) & 0x0400 != 0)
+            {
+                return Err("Effect cannot appear in Slot 1".into());
+            }
+        }
         for id in q.grace_effect_ids.iter().chain(q.grace_effect_id.iter()) {
             if !self
                 .map(p)
@@ -320,7 +339,7 @@ impl Installed {
         }
         let c = &catalogs[locale];
         let ng = sc::playthrough(p.ctx.item).map_err(invalid)?;
-        let mut ids = std::collections::BTreeSet::new();
+        let mut ids = BTreeMap::new();
         for column in 59..=62 {
             for bonus in [true, false] {
                 for special in [false, true] {
@@ -340,20 +359,71 @@ impl Installed {
                             },
                         )
                         .map_err(mismatch)?;
-                    ids.extend(pool.into_iter().map(|x| x.0));
+                    ids.extend(pool.into_iter().map(|x| (x.0, special)));
                 }
             }
         }
-        let effect = |id: u16| json!({"effect_id":id,"name":c.effects.get(&id).map(|e|e.name.clone()).unwrap_or_else(||format!("{id:04X}"))});
-        let ordinary = ids.into_iter().map(effect).collect::<Vec<_>>();
+        let effect = |id: u16| {
+            let entry = c.effects.get(&id);
+            json!({"effect_id":id,"name":entry.map_or_else(||format!("{id:04X}"), |e|e.name.clone()),
+                "raw_rarity_tier":entry.map(|e|e.raw_rarity_tier),"journey_start":entry.and_then(|e|e.journey_start),"display_tier":"unknown"})
+        };
+        let end =
+            self.r.stage_count(p.ctx.grade).map_err(mismatch)? - usize::from(self.map(p).is_some());
+        let ordinary = ids
+            .into_iter()
+            .map(|(id, special)| {
+                let positions: Vec<_> = (1..=end)
+                    .filter(|&slot| special == (p.ctx.item == sc::CALAMITY && slot == 2))
+                    .collect();
+                let mut row = effect(id);
+                row["allowed_positions"] = json!(positions);
+                row
+            })
+            .collect::<Vec<_>>();
+        let grace_ids = |map: &GraceMap| {
+            map.ranges
+                .iter()
+                .map(|a| a.effect_id as u16)
+                .collect::<std::collections::BTreeSet<_>>()
+        };
         let grace = self
             .map(p)
             .into_iter()
-            .flat_map(|m| &m.ranges)
-            .map(|a| effect(a.effect_id as u16))
+            .flat_map(grace_ids)
+            .map(effect)
+            .collect::<Vec<_>>();
+        let mut profiles = BTreeMap::<u16, Vec<_>>::new();
+        for (&(item, rarity, mode_mask), map) in &self.maps {
+            for id in grace_ids(map) {
+                profiles
+                    .entry(id)
+                    .or_default()
+                    .push(json!({"record_type":item,"rarity":rarity,"mode_mask":mode_mask}));
+            }
+        }
+        let grace_roster = profiles
+            .into_iter()
+            .map(|(id, profiles)| {
+                let mut row = effect(id);
+                row["profiles"] = json!(profiles);
+                row
+            })
             .collect::<Vec<_>>();
         let enemies=self.r.roster(p.revision).iter().filter(|r|r[18]&(1<<(ng-1))!=0).map(|r|{let id=long(r,4);json!({"lookup_key":id,"role":r[21],"name":c.enemies.iter().find(|e|e.id==id).map(|e|e.name.clone()).unwrap_or_else(||format!("{id:X}"))})}).collect::<Vec<_>>();
-        let terrain=roster::terrains(&self.r,p.revision).iter().map(|r|json!({"option_id":roster::option_id(r),"name":format!("Terrain {:02X}",r[8]),"effect_keys":roster::keys(r),"aggregate":false})).collect::<Vec<_>>();
+        let terrain = roster::terrains(&self.r, p.revision).iter().map(|row| {
+            let keys = roster::keys(row);
+            let name = if keys.is_empty() {
+                match c.locale {
+                    Locale::Chinese => "无地形效果",
+                    Locale::English => "No terrain effects",
+                    Locale::Japanese => "地形効果なし",
+                }.to_owned()
+            } else {
+                keys.iter().map(|key| c.terrain_effect_names[key].as_str()).collect::<Vec<_>>().join(" + ")
+            };
+            json!({"option_id":roster::option_id(row),"name":name,"effect_keys":keys,"aggregate":false})
+        }).collect::<Vec<_>>();
         let bit = if ng == 4 { p.mask << 1 } else { 0 };
         let mut families: BTreeMap<&str, Vec<u16>> = BTreeMap::new();
         let rules = c
@@ -375,7 +445,7 @@ impl Installed {
             .map(|(name, keys)| json!({"name":name,"keys":keys}))
             .collect::<Vec<_>>();
         Ok(
-            json!({"context_digest":self.digest,"ordinary_effects":ordinary,"grace_effects":grace,"terrain_options":terrain,"enemy_options":enemies,"special_rule_options":rules,"special_rule_families":families,"recommended_level":level.metadata(),"record_type":p.ctx.item,"revision":p.revision_number(),"mode_mask":p.mask}),
+            json!({"context_digest":self.digest,"ordinary_effects":ordinary,"grace_effects":grace,"grace_roster":grace_roster,"terrain_options":terrain,"enemy_options":enemies,"special_rule_options":rules,"special_rule_families":families,"recommended_level":level.metadata(),"record_type":p.ctx.item,"revision":p.revision_number(),"mode_mask":p.mask}),
         )
     }
 }

@@ -5,13 +5,16 @@ import {
   type SetStateAction,
   type PointerEvent as ReactPointerEvent,
 } from "react";
-import { conditionKey, type Query } from "./model";
+import { conditionKey, primaryAllowed, type Query } from "./model";
 type Kind = "effects" | "enemies" | "rules";
 type Drag = { kind: Kind; id: string; target: string | null; group: boolean };
 export function useConditionDrag(
   q: Query,
-  setQ: Dispatch<SetStateAction<Query>>,
+  setQuery: Dispatch<SetStateAction<Query>>,
 ) {
+  function setQ(next: Query) {
+    if(primaryAllowed(next))setQuery(next);
+  }
   const latest = useRef(q);
   latest.current = q;
   const [drag, setDrag] = useState<Drag | null>(null);
@@ -78,6 +81,7 @@ export function useConditionDrag(
         ).map((el) => [el.dataset.conditionId!, el.getBoundingClientRect()]),
       );
       const next = { ...current, [kind]: items };
+      if(!primaryAllowed(next))return;
       latest.current = next;
       setQ(next);
       cancelAnimationFrame(frame);

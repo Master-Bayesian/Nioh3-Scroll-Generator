@@ -1,13 +1,42 @@
 import type { SearchCatalog } from "../../packages/contracts/responses";
 import type { CatalogOptions, InstalledFields } from "../desktop/src/worker-client";
-import { installedEnemies, installedRules, possessedKeys } from "../tauri/pc30001-data";
+import { installedEffects, installedEnemies, installedRules, installedTerrainLabels, possessedKeys } from "../tauri/pc30001-data";
 import { data } from "./model";
-import labels from "./ui-locales.json";
 
-export type Pool = Pick<typeof data, "enemies" | "rules" | "terrains"> & {
-  effects: {id:string;name:string}[];
-  graces: {id:string;name:string}[];
+type EffectOption = {id:string;name:string;allowed_positions?:number[];raw_rarity_tier?:number;journey_start?:number|null;display_tier?:'unknown'};
+type GraceProfile = {record_type:number;mode_mask:number;rarity:number};
+type GraceOption = EffectOption & {disabledReason?:string};
+type WireEffect = {effect_id:number;name:string;allowed_positions?:number[];raw_rarity_tier?:number;journey_start?:number|null;display_tier?:'unknown'};
+export type InstalledCatalog = SearchCatalog & InstalledFields & {
+  ordinary_effects:WireEffect[];
+  grace_roster?: (WireEffect & {profiles:GraceProfile[]})[];
 };
+export type Pool = Pick<typeof data, "enemies" | "rules" | "terrains"> & {
+  effects: EffectOption[];
+  graces: EffectOption[];
+  graceRoster: GraceOption[];
+};
+
+export function graceRestriction(profiles: GraceProfile[], current: GraceProfile): string | undefined {
+  const journey = profiles.filter(profile => profile.record_type === current.record_type && profile.mode_mask === current.mode_mask);
+  if(journey.some(profile => profile.rarity === current.rarity))return;
+  const rarity = profiles.some(profile => profile.rarity === current.rarity);
+  if(!journey.length && !rarity)return "该恩宠无法在当前周目下自然生成，且无法在当前稀有度下自然生成";
+  if(!journey.length)return "该恩宠无法在当前周目下自然生成";
+  if(!rarity)return "该恩宠无法在当前稀有度下自然生成";
+  return "该恩宠无法在当前绘卷类型、周目和稀有度的组合下自然生成";
+}
+
+export function terrainGroups(terrains:Pool['terrains']) {
+  const groups = new Map<string,{name:string;ids:string[]}>();
+  for(const terrain of terrains) {
+    const key = terrain.effect_keys.join(',');
+    const group = groups.get(key) ?? {name:terrain.name,ids:[]};
+    group.ids.push(terrain.option_id);
+    groups.set(key,group);
+  }
+  return [...groups.values()];
+}
 const pools = new Map<string, Pool>();
 const recordTypes = [0,0x1e82,0x516d,0xe604,0xdd82,0xd523];
 export const standardBattleScroll = "四周目 · 普通战绘卷";
@@ -52,7 +81,7 @@ export function installedPool(ng:number, rarity:number, extra=false, revision=2)
   return pools.get(poolKey(rarity,ng,extra,revision));
 }
 
-export function hydrateCatalog(rarity:number, options:CatalogOptions, catalog:SearchCatalog & InstalledFields){
+export function hydrateCatalog(rarity:number, options:CatalogOptions, catalog:InstalledCatalog){
   const ng=options.playthrough ?? 3;
   const key=catalogKey(rarity,options);
   const expectedMask=ng===5 ? (options.calamity_extra ? 4 : 2) : 1;
@@ -60,9 +89,14 @@ export function hydrateCatalog(rarity:number, options:CatalogOptions, catalog:Se
     || catalog.record_type!==recordTypes[ng] || !catalog.ordinary_effects.length)throw Error("PC30001_CONTEXT_MISMATCH");
   if(catalog.terrain_options?.some(row=>!/^terrain:[0-9a-f]{2}$/i.test(row.option_id)))
     throw Error("PC30001_TERRAIN_MISMATCH");
-  const names = new Map(data.editorEffects.map(e=>[e.id,e.name]));
-  const convert=({effect_id,name}: {effect_id:number;name:string})=>({id:String(effect_id),name:names.get(String(effect_id)) || name});
+  const convert=({effect_id,name,...metadata}:WireEffect):EffectOption=>({
+    ...metadata,id:String(effect_id),name:installedEffects.get(effect_id)?.name || name,
+  });
   const effects=catalog.ordinary_effects.map(convert), graces=catalog.grace_effects.map(convert);
+  const current={record_type:catalog.record_type,mode_mask:expectedMask,rarity};
+  const graceRoster: GraceOption[] = catalog.grace_roster?.map(({profiles,...row})=>({
+    ...convert(row), disabledReason:graceRestriction(profiles,current),
+  })) ?? graces;
   const enemies: Pool["enemies"]=[];
   const unique=new Map<string,Pool["enemies"][number]>();
   for(const {lookup_key:id,role,name:raw} of catalog.enemy_options ?? []){
@@ -91,12 +125,11 @@ export function hydrateCatalog(rarity:number, options:CatalogOptions, catalog:Se
   const terrains=(catalog.terrain_options ?? []).map(row=>{
     const code=row.option_id.slice(8);
     (data.runtimeTerrains as Record<string,number>)[row.option_id]=parseInt(code,16);
-    const name="地形 "+code;
-    (labels.game["en-US"] as Record<string,string>)[name]=row.name;
-    (labels.game["ja-JP"] as Record<string,string>)[name]="地形 "+code;
+    const names=row.effect_keys.map(key=>installedTerrainLabels.get(key));
+    const name=names.length ? (names.every(Boolean) ? names.join(" + ") : row.name) : "无地形效果";
     return {...row,name};
   });
-  pools.set(key,{effects,graces,enemies,rules,terrains});
+  pools.set(key,{effects,graces,graceRoster,enemies,rules,terrains});
   const contexts:Record<string,{effects:typeof effects;graces:typeof graces}>=data.contexts;
   contexts[key]={effects,graces};
   if(!options.calamity_extra && catalog.revision===2)contexts[ng+"-"+rarity]={effects,graces};

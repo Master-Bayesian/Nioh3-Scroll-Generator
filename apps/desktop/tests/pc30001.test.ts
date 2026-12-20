@@ -3,11 +3,11 @@ import {mkdtemp} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import assert from "node:assert/strict";
-import { installPC30001, scrollTitle, type GameData, type GameLanguage } from "../../tauri/pc30001-data";
+import { installPC30001, installedEffects, scrollTitle, type GameData, type GameLanguage } from "../../tauri/pc30001-data";
 import { candidateSample, formQuery, loadDesktopCatalog, previewSeed, workerQuery } from "../../workshop/desktop-bridge";
 import { remembered } from "../../workshop/RuntimeCompatibility";
-import { hydrateCatalog, installedPool, scrollTypeLabel, standardBattleScroll, calamityScroll, normalShura, deepShura } from "../../workshop/installed-catalog";
-import { initialQuery, matches, queryProblem } from "../../workshop/model";
+import { graceRestriction, hydrateCatalog, installedPool, scrollTypeLabel, terrainGroups, standardBattleScroll, calamityScroll, normalShura, deepShura } from "../../workshop/installed-catalog";
+import { effectTierLabel, initialQuery, matches, primaryAllowed, queryProblem, ruleValueLabel } from "../../workshop/model";
 import { knownIdPreviewState } from "../../workshop/known-id-preview";
 import { searchStartParams } from "../../workshop/search-policy";
 import { sampleKey, FavoritesStore } from "../src/favorites-store";
@@ -44,9 +44,14 @@ function fixture(locale: GameLanguage): GameData {
     const id=i===0?0xdd82:i===1?0xd523:i;
     items[id]={id,name:locale+" item "+id,mode:18,category:0,subtype:0,school:0,set_id:0,core:false,placeholder:false};
   }
-  for(let id=0;id<3997;id++)effects[id]={id,name:locale+" effect "+id,argument:null,group:0,category:0,star:false};
-  return {locale,items,effects,levels:{first:1,last:1,displayed:[350]},possessed_keys:[81],
-    rules:[{id:82,name:locale+" rule",qualifier:"",raw_percent:50,raw_value:0}],
+  for(let i=0;i<3997;i++){
+    const id=i===0?0x5a80:i===31?0xae5a:i===32?0x3097:i;
+    const ultimate=i===31||i===32;
+    effects[id]={id,name:ultimate?locale+" Ultimate Skill":locale+" effect "+id,argument:null,group:ultimate?0x89de:0,category:0,star:ultimate,
+      raw_rarity_tier:ultimate?4:0,journey_start:i===32?4:i===31?3:1,scroll_special:i===0,scroll_weights:[100]};
+  }
+  return {locale,items,effects,terrain_effect_names:{36:locale+" crucible"},levels:{first:1,last:1,displayed:[350]},possessed_keys:[81],
+    rules:[{id:82,name:locale+" rule",qualifier:"",presentation:{kind:"percent",value:5},suffix:locale==='ja-JP'?"＋5%":"+5%"}],
     enemies:[{id:81,name:locale+" enemy"}]};
 }
 
@@ -55,6 +60,10 @@ test("PC 3 pools, previews and favorites preserve installed identities",async()=
   assert.equal("revision" in workerQuery(initialQuery()),false);
   assert.equal('require_star_effect' in workerQuery({ ...initialQuery(), requireStarEffect: true }), false);
   installPC30001(fixture("zh-CN"),fixture("en-US"),fixture("ja-JP"));
+  assert.equal(installedEffects.get(0xae5a)?.name,"zh-CN Ultimate Skill（三周目起 · AE5A）");
+  assert.equal(installedEffects.get(0x3097)?.name,"zh-CN Ultimate Skill（四周目起 · 3097）");
+  assert.equal(effectTierLabel(0xae5a),"稀有层级未知");
+  assert.equal(ruleValueLabel(82,"50%"),"+5%");
   assert.equal(scrollTitle("82dd"),"zh-CN item "+0xdd82);
   assert.equal(scrollTitle("23d5"),"zh-CN item "+0xd523);
   const q={...initialQuery(),ng:5,rarity:5,revision:1 as const,calamityExtra:true};
@@ -85,9 +94,12 @@ test("PC 3 pools, previews and favorites preserve installed identities",async()=
     nioh:{searchCatalog:async(rarity:number,locale:string,options:typeof profile)=>{
       calls.push([rarity,locale,options]);
       return {...options,context_digest:"a".repeat(64),mode_mask:options.calamity_extra?4:2,
-        ordinary_effects:[{effect_id:1,name:"one"}],grace_effects:options.calamity_extra?[{effect_id:2,name:"two"}]:[],
+        ordinary_effects:[{effect_id:1,name:"one",allowed_positions:[1,3]},{effect_id:0x5a80,name:"Guidance",allowed_positions:[2]}],
+        grace_effects:options.calamity_extra?[{effect_id:2,name:"two"}]:[],
+        grace_roster:[{effect_id:2,name:"two",profiles:[{record_type:0xd523,mode_mask:4,rarity:5}]}],
         enemy_options:[{lookup_key:81,name:"enemy",role:1}],special_rule_options:[{key:82,name:"rule"}],
-        terrain_options:[{option_id:"terrain:2A",name:"Terrain 2A",aggregate:false,effect_keys:[]}]};
+        terrain_options:[{option_id:"terrain:2A",name:"无地形效果",aggregate:false,effect_keys:[]},
+          {option_id:"terrain:A3",name:"无地形效果",aggregate:false,effect_keys:[]}]};
     }},
     review:{preview:async(params:unknown)=>{calls.push(params);return {candidate,reference_id:"test"};}}
   }});
@@ -101,7 +113,16 @@ test("PC 3 pools, previews and favorites preserve installed identities",async()=
     assert.equal(calls.length,3);
     assert.deepEqual(calls[2],{...profile,seed:42,rarity:5,level:200,retain:true});
     assert.equal(installedPool(5,5,false,1)?.graces.length,0);
-    assert.equal(installedPool(5,5,true,1)?.graces.length,1);
+    const pool=installedPool(5,5,true,1)!;
+    assert.equal(pool.graces.length,1);
+    assert.equal(pool.graceRoster[0].disabledReason,undefined);
+    assert.equal(installedPool(5,5,false,1)?.graceRoster[0].disabledReason,"该恩宠无法在当前周目下自然生成");
+    assert.deepEqual(terrainGroups(pool.terrains),[{name:"无地形效果",ids:["terrain:2A","terrain:A3"]}]);
+    const effects=pool.effects.map(effect=>({...effect,mode:0,roll:0,cross:false}));
+    assert.equal(primaryAllowed({...q,effects}),true);
+    assert.equal(primaryAllowed({...q,effects,primaryCount:2}),false);
+    assert.throws(()=>workerQuery({...q,effects:[...effects].reverse()}),/第 2 槽/);
+    assert.deepEqual(workerQuery({...q,effects:[effects[1]],unrestricted:true}).effect_occurrences?.map(e=>e.scope),["any"]);
     assert.deepEqual(installedPool(5,5,true,1)?.enemies[0].possessedKeys,[81]);
     assert.equal(sample.effects[1].role,"恩宠");
     assert.deepEqual(sample.effects.map(e => e.star), [undefined, undefined, undefined, true]);
@@ -149,6 +170,17 @@ test("PC 3 pools, previews and favorites preserve installed identities",async()=
       assert.equal(names["zh-CN enemy"],locale+" enemy");
       assert.equal(names["zh-CN rule"],locale+" rule");
       assert.equal(names["zh-CN effect 2"],locale+" effect 2");
+      assert.equal(names["zh-CN Ultimate Skill（三周目起 · AE5A）"],locale==='en-US'
+        ? "en-US Ultimate Skill (Playthrough 3+ · AE5A)" : "ja-JP Ultimate Skill（3周目以降 · AE5A）");
     }
   }finally{Reflect.deleteProperty(globalThis,"window");}
+});
+
+test("Grace eligibility distinguishes two independent axes and the exact profile",()=>{
+  const profiles=[{record_type:0xdd82,mode_mask:1,rarity:5},{record_type:0xd523,mode_mask:4,rarity:4}];
+  assert.equal(graceRestriction(profiles,profiles[0]),undefined);
+  assert.equal(graceRestriction(profiles,{...profiles[0],rarity:4}),"该恩宠无法在当前绘卷类型、周目和稀有度的组合下自然生成");
+  assert.equal(graceRestriction(profiles,{...profiles[0],rarity:3}),"该恩宠无法在当前稀有度下自然生成");
+  assert.equal(graceRestriction(profiles,{...profiles[1],mode_mask:2}),"该恩宠无法在当前周目下自然生成");
+  assert.equal(graceRestriction(profiles,{...profiles[1],mode_mask:2,rarity:3}),"该恩宠无法在当前周目下自然生成，且无法在当前稀有度下自然生成");
 });
