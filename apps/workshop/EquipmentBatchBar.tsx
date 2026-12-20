@@ -1,9 +1,9 @@
 import React, { useId, useRef, useState } from "react";
 import type { Action, Collection, Container, Item, Policy, Selection } from "../../packages/contracts/equipment-batch";
 import type { SavePlan } from "../../packages/contracts/protected-responses";
-import { emptyFilter, inverted, matches, selectRows, toggle, type Filter, type Stage, type Trait } from "./equipment-batch-model";
+import { applyOnce, defaultPolicy, identityOptions, emptyFilter, inverted, matches, selectRows, toggle, type Filter, type Stage, type Trait } from "./equipment-batch-model";
 import { runtimeObserver, saveObserver, saveSession } from "./save-workspace";
-import { errorText } from "./public-errors";
+import { errorText, publicError } from "./public-errors";
 import "./equipment-batch.css";
 
 const actions = { unlock: "批量解除保护", lock: "批量加锁保护", favorite: "批量加入喜好", unfavorite: "批量移出喜好" };
@@ -17,7 +17,7 @@ const dimensions = {
   legality: { label: "判定", options: { natural: "自然", unverified: "待确认", unnatural: "非自然" } },
 };
 type Props = { source: { save_id: string; source_sha256: string } | { process_id: number }; disabled: boolean;
-  item: (id: number) => string; effect: (id: number) => string; select: (slot: number) => void;
+  catalogName: (id: number) => string | undefined; item: (id: number) => string; effect: (id: number) => string; select: (slot: number) => void;
   prepared: (plan: SavePlan) => void; refresh: () => void; busy: (busy: boolean) => void };
 
 export function EquipmentBatchBar(props: Props) {
@@ -72,10 +72,12 @@ export function BatchPanel({ data, close, onDispatch, ...props }: Props & { data
   const reviewed = stage.state === "reviewed" || stage.state === "confirmed" ? stage : null;
   const update = (patch: Partial<Filter>) => setFilter({ ...f, ...patch });
   const all = data.items.filter(row => row.container === container);
-  const name = (id: number | null) => id == null ? "" : props.effect(id);
+  const options = {
+    graceId: identityOptions(all, "grace_id", props.catalogName),
+    setId: identityOptions(all, "set_id", props.catalogName),
+  };
   const affixes = (r: Item) => r.effects.map(e => (e.star ? "✦ " : "") + props.effect(e.effect_id)).join(" · ");
-  const rows = all.filter(r => matches(r, f, row => props.item(row.item_id) + " " + affixes(row))
-    && (!f.grace_id || name(r.grace_id) === f.grace_id) && (!f.set_id || name(r.set_id) === f.set_id))
+  const rows = all.filter(r => matches(r, f, row => props.item(row.item_id) + " " + affixes(row)))
     .sort((a,b) => sort === "slot" ? a.slot-b.slot : b[sort]-a[sort]);
   const visible = rows.filter(r => selected.has(r.slot));
   const targets = (hidden ? all.filter(r => selected.has(r.slot)) : visible).map(r => r.record_ref);
@@ -87,10 +89,14 @@ export function BatchPanel({ data, close, onDispatch, ...props }: Props & { data
     if (value) chips.push([value[1], () => update({ [key]: "" })]);
   }
   for (const k of Object.keys(ranges) as (keyof typeof ranges)[]) if (f[k]) chips.push([ranges[k] + " " + f[k], () => update({ [k]: "" })]);
-  for (const k of ["query","grace_id","set_id"] as const) if (f[k]) chips.push([f[k], () => update({ [k]: "" })]);
+  if (f.query) chips.push([f.query, () => update({ query: "" })]);
+  for (const k of ["graceId", "setId"] as const) {
+    const option = options[k].find(o => o.id === f[k]);
+    if (option) chips.push([option.label, () => update({ [k]: null })]);
+  }
   if (f.kind) chips.push([classes[f.kind as keyof typeof classes], () => update({ kind: "" })]);
 
-  async function review(action: Action, policy: Policy = { exclude_equipped: action === "unlock", exclude_favorites: action === "unlock" }) {
+  async function review(action: Action, policy: Policy = defaultPolicy(container, action)) {
     const selection: Selection = { action, policy, targets };
     fail(""); setStage({ state: "loading" }); props.busy(true);
     try {
@@ -116,13 +122,21 @@ export function BatchPanel({ data, close, onDispatch, ...props }: Props & { data
         close(); props.prepared(plan);
       } else if ("snapshot_id" in data) {
         const operation_id = crypto.randomUUID();
+        let hostRefusal = false;
         onDispatch();
-        const result = await runtimeObserver!.run(() => window.operations.execute({ method: "runtime.apply_equipment_batch",
-          params: { operation_id, process_id: data.process_id, process_birth: data.process_birth, snapshot_id: data.snapshot_id, ...selection, confirmed: true } }))
-          .catch(() => runtimeObserver!.run(() => window.operations.execute({ method: "runtime.equipment_batch_status", params: { operation_id } })));
-        if (!result || !("equipment_batch" in result)) throw new Error("EQUIPMENT_BATCH_REVIEW_MISMATCH");
-        const receipt = result.equipment_batch;
-        setStage({ state: receipt.state, message: String(receipt.verified_unlocked) + " / " + stage.review.eligible });
+        setStage(await applyOnce(operation_id, stage.review.eligible,
+          () => runtimeObserver!.run(() => window.operations.execute({ method: "runtime.apply_equipment_batch",
+            params: { operation_id, process_id: data.process_id, process_birth: data.process_birth, snapshot_id: data.snapshot_id, ...selection, confirmed: true } })
+            .catch((error: unknown) => {
+              // Preserve structured submission errors before the observer stringifies them.
+              if (error && typeof error === "object" && !(error instanceof Error) && "code" in error && "message" in error) {
+                hostRefusal = true;
+                throw new Error(errorText(error));
+              }
+              throw error;
+            })),
+          () => runtimeObserver!.run(() => window.operations.execute({ method: "runtime.equipment_batch_status", params: { operation_id } })),
+          e => publicError(errorText(e)), () => hostRefusal || runtimeObserver!.getSnapshot().phase === "failed"));
       }
     } catch (e) { setStage({ state: "save_id" in source ? "rejected" : "uncertain", message: errorText(e) }); }
     finally { props.busy(false); }
@@ -156,9 +170,14 @@ export function BatchPanel({ data, close, onDispatch, ...props }: Props & { data
           <select disabled={k === "equipped" && container === "storehouse"} value={f[k]} onChange={e => update({ [k]: e.target.value })}>
             <option value="">{k === "equipped" && container === "storehouse" ? "仓库不适用" : "全部"}</option>
             {Object.entries(dimensions[k].options).map(([v,label]) => <option value={v} key={v}>{label}</option>)}</select></label>)}</div>
-        <div>{(["grace_id","set_id"] as const).map(k => <label key={k}>{k === "grace_id" ? "恩宠" : "套装"}
-          <input list={drawer+k} value={f[k]} onChange={e => update({ [k]: e.target.value })}/>
-          <datalist id={drawer+k}>{[...new Set(all.map(r => name(r[k])).filter(Boolean))].map(v => <option key={v} value={v}/>)}</datalist></label>)}
+        <div>{(["graceId","setId"] as const).map(k => <label key={k}>{k === "graceId" ? "恩宠" : "套装"}
+          <input key={container + k + String(f[k])} list={drawer+k} defaultValue={options[k].find(o => o.id === f[k])?.label ?? ""}
+            onChange={e => {
+              const value = e.currentTarget.value;
+              const option = options[k].find(o => o.label === value);
+              if (option || !value) update({ [k]: option?.id ?? null });
+            }} onBlur={e => { e.currentTarget.value = options[k].find(o => o.id === f[k])?.label ?? ""; }}/>
+          <datalist id={drawer+k}>{options[k].map(o => <option key={o.id} value={o.label}/>)}</datalist></label>)}
           {(Object.keys(ranges) as (keyof typeof ranges)[]).map(k => <label key={k}>{ranges[k]}<input type="number" min="0" value={f[k]} onChange={e => update({ [k]: e.target.value })}/></label>)}</div>
         {inverted(f) && <p role="alert">最小值不能大于最大值</p>}
       </section>

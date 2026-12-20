@@ -361,6 +361,45 @@ mod tests {
         Ok(Records::save(bytes)?.rows().map(|(t, _)| t).collect())
     }
     #[test]
+    fn worn_bag_target_requires_policy_review_for_each_action() -> ResultTest {
+        let mut bytes = sample()?;
+        for action in [
+            Action::Unfavorite,
+            Action::Unlock,
+            Action::Lock,
+            Action::Favorite,
+        ] {
+            let records = Records::save(&bytes)?;
+            let (worn, _) = records
+                .rows()
+                .find(|(t, r)| t.container == Container::Bag && equipment_is_worn(r))
+                .ok_or("missing worn fixture")?;
+            let policy = Policy {
+                exclude_equipped: true,
+                exclude_favorites: action == Action::Unlock,
+            };
+            let selected = vec![worn];
+            let excluded = records
+                .review(action, policy, &selected)
+                .map_err(Error::code)?;
+            assert_eq!(excluded.exclusions[&Exclusion::Equipped], 1);
+            assert!(excluded.targets.is_empty());
+            let opted_in = Policy {
+                exclude_equipped: false,
+                ..policy
+            };
+            let reviewed = records
+                .review(action, opted_in, &selected)
+                .map_err(Error::code)?;
+            assert_eq!(reviewed.targets, selected);
+            let plan =
+                FrozenReview::freeze(&bytes, action, opted_in, selected).map_err(Error::code)?;
+            (bytes, _) = plan.apply(&bytes)?;
+        }
+        Ok(())
+    }
+
+    #[test]
     fn masks_and_exclusions() -> ResultTest {
         let mut bytes = sample()?;
         let policy = Policy {

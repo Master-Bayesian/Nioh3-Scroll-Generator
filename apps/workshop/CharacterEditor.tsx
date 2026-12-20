@@ -2045,6 +2045,10 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
                 const name = itemCatalog[String(id)]?.[0];
                 return name ? localizeName(name) ?? name : localize("未知物品");
               }}
+              catalogName={id => {
+                const name = effectNames.get(id);
+                return name ? localizeName(name) ?? name : undefined;
+              }}
               effect={id => {
                 const name = effectNames.get(id);
                 return name ? localizeName(name) ?? name : localize("未知词条");

@@ -139,6 +139,7 @@ export function publicError(message: string): string {
     [/EQUIPMENT_BATCH_CAPABILITY_UNSUPPORTED/, "当前模式不支持此批量操作。"],
     [/EQUIPMENT_BATCH_REVIEW_MISMATCH/, "核对内容已变化，请重新核对。"],
     [/EQUIPMENT_BATCH_NO_ELIGIBLE_TARGETS/, "没有符合条件的装备。"],
+    [/CHECKPOINT_[A-Z_]+/, "无法创建装备备份。请检查当前角色的存档和备份目录后重新核对。"],
     [/EQUIPMENT_UNLOCK_BACKUP_SOURCE_REQUIRED/, "请在解锁窗口选择当前角色的存档，再重新核对。"],
     [/EQUIPMENT_BACKUP_SOURCE_REQUIRED/, "发现多个存档。读取添加状态并确认本次未执行后，点击“准备另一件装备”，在“目标存档”里选中当前角色的存档，再生成预览。"],
     [/No save was found under .*expected <account>\/SAVEDATAxx\/SAVEDATA\.BIN/i, "未找到可读的角色存档。请查看技术详情中的搜索目录，在游戏中创建存档或恢复目录访问后重试；也可以在“目标存档”旁点“手动定位”选择存档。"],

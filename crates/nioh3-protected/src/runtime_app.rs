@@ -1862,7 +1862,10 @@ mod imp {
                     receipt.failure_code = Some(partial.failure_code.as_str());
                 }
             }
-            journal.finish(&receipt)
+            // After dispatch, an unreadable journal cannot prove rejection.
+            journal.finish(&receipt).or_else(|_| {
+                Ok(json!({"equipment_batch": Receipt::pending(&journal.id, edits.len())}))
+            })
         }
 
         fn equipment_unlock_preview(&mut self) -> Result<Value, HostError> {

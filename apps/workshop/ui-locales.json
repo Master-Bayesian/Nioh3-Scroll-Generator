@@ -7180,6 +7180,10 @@
       "Unlocking backs up the selected save first. Choose the save for the character loaded in the game.",
       "解除の前に選択したセーブをバックアップします。現在のキャラクターのセーブを選択してください。"
     ],
+    "无法创建装备备份。请检查当前角色的存档和备份目录后重新核对。": [
+      "Could not create the equipment backup. Check the current character’s save and backup directory, then review again.",
+      "装備のバックアップを作成できません。現在のキャラクターのセーブとバックアップ先を確認し、再度確認してください。"
+    ],
     "请在解锁窗口选择当前角色的存档，再重新核对。": [
       "Select the active character's save in the unlock dialog and review the preview again.",
       "解除ダイアログで現在のキャラクターのセーブを選択し、再度確認してください。"

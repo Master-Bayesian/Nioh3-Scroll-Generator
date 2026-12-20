@@ -35,7 +35,10 @@
 .batch-panel table { width: 100%; border-collapse: collapse; text-align: left; }
 .batch-panel thead { position: sticky; top: 0; background: var(--a-fill); }
 .batch-panel :is(td,th) { padding: 6px; border-bottom: 1px solid var(--a-line); white-space: nowrap; }
-.batch-panel td button { border: 0; padding: 0; color: var(--a-pri); }
+.equipment-batch .batch-panel tbody td button {
+  border: 0; border-radius: 2px; background: transparent; padding: 0; text-align: start; color: var(--a-pri);
+}
+.equipment-batch .batch-panel tbody td button:is(:hover,:focus-visible):enabled { text-decoration: underline; }
 .batch-panel small { display: block; color: var(--a-text2); }
 .batch-panel td small { white-space: normal; max-width: 50ch; }
 .batch-panel [role=alert] { color: var(--a-danger); }
