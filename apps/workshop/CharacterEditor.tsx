@@ -42,8 +42,10 @@ import { localize, localizeFormat } from "./presentation";
 import {
   PC3_EDIT_RANGE_ERROR, PC3_LEVEL_CAP, PC3_MODDED_FAMILIARITY_CAP, PC3_OUT_OF_RANGE,
   PC3_RANGE_LABELS, PC3_RARITY_CAP, pc3LegalChangesFit, pc3LegalRange, pc3PlusCap,
-  setBonusPlusAfterRarityChange, setBonusPlusChange, setBonusPlusControl, setBonusPlusStatus,
-  type Pc3BoundField, type Pc3EquipmentRulesFields, type Pc3SetBonusPlusField,
+  isSetBonusPlusDowngraded, setBonusPlusChange, setBonusPlusControl, setBonusPlusStatus,
+  setBonusPlusIntentOnModeChange, setBonusPlusIntentOnRarityChange,
+  setBonusPlusIntentOnRulesResolved, setBonusPlusIntentOnToggle,
+  type Pc3BoundField, type Pc3EquipmentRulesFields, type Pc3SetBonusPlusField, type SetBonusPlusIntent,
 } from "./pc3-equipment-edit";
 
 type CharacterEquipment = BaseCharacterEquipment & Pc3SetBonusPlusField;
@@ -284,7 +286,7 @@ interface Draft {
   hell: boolean;
   hell_skill: number;
   enhanced_skill: number;
-  set_bonus_plus: boolean;
+  set_bonus_plus_intent: SetBonusPlusIntent;
   /** The game's protection (lock) and 喜好项目 (favourite) marks. */
   locked: boolean;
   favorite: boolean;
@@ -300,7 +302,7 @@ function draftOf(row: CharacterEquipment & EnhancedSkillFields): Draft {
     hell: row.hell ?? false,
     hell_skill: row.hell_skill ?? 0,
     enhanced_skill: row.enhanced_skill ?? 0,
-    set_bonus_plus: row.set_bonus_plus ?? false,
+    set_bonus_plus_intent: "inherit_stored",
     locked: !!row.locked,
     favorite: !!row.favorite,
     effects: row.effects.map(effect => ({
@@ -354,7 +356,9 @@ function patchOf(row: CharacterEquipment, draft: Draft, keepsMarker: (index: num
   const targetEnhanced = !draft.hell && targetRarity >= 5 ? draft.enhanced_skill : 0;
   if (pc30001 && targetEnhanced !== rowEnhanced) patch.enhanced_skill = targetEnhanced;
   if (pc30001) {
-    const setPlus = setBonusPlusChange(Boolean(row.set_bonus_plus), draft.set_bonus_plus);
+    const stored = Boolean(row.set_bonus_plus);
+    const downgraded = isSetBonusPlusDowngraded(stored, row.rarity, targetRarity);
+    const setPlus = setBonusPlusChange(stored, draft.set_bonus_plus_intent, downgraded);
     if (setPlus !== undefined) patch.set_bonus_plus = setPlus;
   }
   if (draft.locked !== !!row.locked) patch.locked = draft.locked;
@@ -686,8 +690,9 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   }, [mode, saveId, save?.busy, save?.inventory?.source_sha256, busy, characterMatchesSave]);
   const revealRef = useRef<{ tab: Tab; key: number } | null>(null);
   const missingRef = useRef<string | null>(null);
+  const baselineDraft = draft && row ? staged(row.slot_index)?.draft ?? draftOf(row) : null;
   const dirty =
-    !!(draft && row && JSON.stringify(draft) !== JSON.stringify(staged(row.slot_index)?.draft ?? draftOf(row))) ||
+    !!(draft && baselineDraft && JSON.stringify(draft) !== JSON.stringify(baselineDraft)) ||
     !!(itemRow && JSON.stringify(itemDraft) !== JSON.stringify(itemDraftOf(itemRow)));
   const dirtyCurrencies = character?.mode === "live" && (["amrita", "gold"] as const).some(key =>
     currencyDraft[key] !== String(character.currencies[key] ?? ""));
@@ -838,20 +843,20 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     familiarity: draftFamiliarity,
   };
   const storedSetPlus = Boolean(row?.set_bonus_plus);
-  const setPlusDowngraded = !!row && rarity !== null && rarity < PC3_RARITY_CAP && rarity < row.rarity;
+  const setPlusDowngraded = row ? isSetBonusPlusDowngraded(storedSetPlus, row.rarity, rarity) : false;
   const setPlusEligible = rarity === PC3_RARITY_CAP && rules?.set_bonus_plus_eligible === true;
-  const draftSetPlus = draft?.set_bonus_plus ?? false;
-  const setPlusControl = setBonusPlusControl(storedSetPlus, draftSetPlus, setPlusEligible, modded, setPlusDowngraded);
+  const setPlusIntent = draft?.set_bonus_plus_intent ?? "inherit_stored";
+  const setPlusControl = setBonusPlusControl(storedSetPlus, setPlusIntent, setPlusEligible, modded, setPlusDowngraded);
   const rulesResolved = rules !== null || (ruleState.kind === "unverified" && ruleState.identity === ruleIdentity);
 
   useEffect(() => {
-    if (!pc30001 || adding || draftSetPlus === setPlusControl.checked) return;
-    // Preserve staged edits while rules are loading. A resolved ineligible
-    // target or Legal protection restores the stored bit.
-    if (rulesResolved || (storedSetPlus && !modded)) {
-      setDraft(current => current && { ...current, set_bonus_plus: setPlusControl.checked });
-    }
-  }, [adding, draftSetPlus, modded, rulesResolved, setPlusControl.checked, storedSetPlus]);
+    if (!pc30001 || adding || !rulesResolved) return;
+    setDraft(current => {
+      if (!current) return current;
+      const intent = setBonusPlusIntentOnRulesResolved(current.set_bonus_plus_intent, setPlusEligible);
+      return intent === current.set_bonus_plus_intent ? current : { ...current, set_bonus_plus_intent: intent };
+    });
+  }, [adding, rulesResolved, setPlusEligible, setPlusIntent]);
 
   useEffect(() => {
     if (!row || rarity === null || level === null || ruleIdentity === null) {
@@ -1535,7 +1540,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
             && (id === EMPTY_EFFECT || effect.value.trim() === String(before.value))
             && effect.roll === null;
         });
-      const setPlusPatch = setBonusPlusChange(storedSetPlus, draft.set_bonus_plus);
+      const setPlusPatch = setBonusPlusChange(storedSetPlus, draft.set_bonus_plus_intent, setPlusDowngraded);
       if (pc30001 && !adding) {
         if (!modded && (!draftBounds || !pc3LegalChangesFit(row, draftBounds, rules?.familiarity_cap)))
           throw new Error(PC3_EDIT_RANGE_ERROR);
@@ -1865,6 +1870,19 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     setModded(pending?.modded ?? false);
     setNewItem(null);
   };
+  const changeEquipmentMode = (nextModded: boolean) => {
+    setModded(nextModded);
+    setDraft(current => {
+      if (!current) return current;
+      const intent = setBonusPlusIntentOnModeChange(current.set_bonus_plus_intent, nextModded);
+      return intent === current.set_bonus_plus_intent ? current : { ...current, set_bonus_plus_intent: intent };
+    });
+  };
+  const revertEquipmentDraft = () => {
+    if (!baselineDraft) return;
+    if (baselineDraft.set_bonus_plus_intent === "explicit_clear") setModded(true);
+    setDraft(structuredClone(baselineDraft));
+  };
   /** Switch between changing what the character has and adding new equipment. */
   const openSection = (next: Section) => {
     if (authority.reviewRequired || next === section) return;
@@ -2074,7 +2092,10 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
                       setSelected(entry.slot_index);
                       setModded(false);
                       setNewItem(null);
-                      setDraft({ ...base, favorite: !base.favorite, locked: base.favorite ? base.locked : true });
+                      setDraft({
+                        ...base, favorite: !base.favorite, locked: base.favorite ? base.locked : true,
+                        set_bonus_plus_intent: setBonusPlusIntentOnModeChange(base.set_bonus_plus_intent, false),
+                      });
                     }}>
                     <StarIcon filled={!!entry.favorite} />
                   </button>
@@ -2336,8 +2357,8 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
         {adding ? null : verdictCell(row, true)}
         {pc30001 && <DropMode value={dropMask} onChange={setDropMask} disabled={busy} />}
         <div className="character-edit-modes" role="tablist">
-          <button className={!modded ? "active" : ""} onClick={() => setModded(false)}>{adding ? "合法" : "合法修改"}</button>
-          <button className={modded ? "active" : ""} onClick={() => setModded(true)}>魔改</button>
+          <button className={!modded ? "active" : ""} onClick={() => changeEquipmentMode(false)}>{adding ? "合法" : "合法修改"}</button>
+          <button className={modded ? "active" : ""} onClick={() => changeEquipmentMode(true)}>魔改</button>
         </div>
       </div>
       <p className="equipment-notes">
@@ -2363,10 +2384,10 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
               const newRarity = key === "rarity" ? parseAmount(value, 255) : null;
               const clearEnhanced = pc30001 && newRarity !== null && newRarity < 5 && draft.enhanced_skill > 0;
               if (clearEnhanced) setEnhancedClearReason("rarity");
-              const setPlus = pc30001 && key === "rarity"
-                ? setBonusPlusAfterRarityChange(storedSetPlus, row.rarity, draft.set_bonus_plus, newRarity, setPlusDowngraded)
-                : draft.set_bonus_plus;
-              setDraft({ ...draft, [key]: value, set_bonus_plus: setPlus, ...(clearEnhanced ? { enhanced_skill: 0 } : {}) });
+              const intent = pc30001 && key === "rarity"
+                ? setBonusPlusIntentOnRarityChange(draft.set_bonus_plus_intent, newRarity)
+                : draft.set_bonus_plus_intent;
+              setDraft({ ...draft, [key]: value, set_bonus_plus_intent: intent, ...(clearEnhanced ? { enhanced_skill: 0 } : {}) });
             }} />
             {pc30001 && <small className="character-muted">{field === "familiarity"
               ? bounds ? localizeFormat("合法上限：{max}", { max: familiarityText(bounds.max) }) : "合法上限待确认"
@@ -2394,7 +2415,9 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
           {adding ? <span>{setBonusPlusStatus(setPlusEligible)}</span> : <>
             <label className="character-toggle">
               <input type="checkbox" checked={setPlusControl.checked} disabled={setPlusControl.disabled}
-                onChange={event => setDraft({ ...draft, set_bonus_plus: event.target.checked })} />
+                onChange={event => setDraft({
+                  ...draft, set_bonus_plus_intent: setBonusPlusIntentOnToggle(storedSetPlus, event.target.checked),
+                })} />
               {setBonusPlusStatus(setPlusControl.checked)}
             </label>
             {setPlusDowngraded && row.set_bonus_plus && <span className="character-muted">套装+ 将清除</span>}
@@ -2555,7 +2578,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       <div className="character-actions">
         <button onClick={maximize} disabled={busy || !values.some(Boolean)}>全部取理论最高</button>
         <button className="primary" onClick={applyEquipment} disabled={busy}>{mode === "save" ? staged(row.slot_index) ? "更新计划" : "加入修改计划" : modded ? "写入魔改" : "写入"}</button>
-        {dirty ? <button onClick={() => setDraft(structuredClone(staged(row.slot_index)?.draft ?? draftOf(row)))} disabled={busy}>还原</button> : null}
+        {dirty ? <button onClick={revertEquipmentDraft} disabled={busy}>还原</button> : null}
         <button className="danger" onClick={() => { setRemoveNote(""); removeDialog.current?.showModal(); }}
           disabled={busy || (character?.mode === "live" && !!row.worn)}
           title={character?.mode === "live" && row.worn ? "这件装备正在装备中，请先在游戏里卸下" : undefined}>移除</button>

@@ -54,21 +54,52 @@ export function pc3LegalChangesFit(
   });
 }
 
-export function setBonusPlusAfterRarityChange(
-  stored: boolean, storedRarity: number, draft: boolean, newRarity: number | null, wasDowngraded: boolean,
-): boolean {
-  if (newRarity === null) return draft;
-  if (newRarity >= PC3_RARITY_CAP) return wasDowngraded ? stored : draft;
-  return stored && newRarity >= storedRarity;
+export type SetBonusPlusIntent = "inherit_stored" | "explicit_enable" | "explicit_clear";
+
+export function isSetBonusPlusDowngraded(stored: boolean, storedRarity: number, targetRarity: number | null): boolean {
+  return stored && targetRarity !== null && targetRarity < PC3_RARITY_CAP && targetRarity < storedRarity;
 }
 
-export function setBonusPlusControl(stored: boolean, draft: boolean, targetEligible: boolean, modded: boolean, downgraded: boolean) {
+export function setBonusPlusIntentOnToggle(stored: boolean, checked: boolean): SetBonusPlusIntent {
+  return checked === stored ? "inherit_stored" : checked ? "explicit_enable" : "explicit_clear";
+}
+
+export function setBonusPlusIntentOnRarityChange(intent: SetBonusPlusIntent, newRarity: number | null): SetBonusPlusIntent {
+  if (intent === "explicit_enable" && newRarity !== null && newRarity < PC3_RARITY_CAP) return "inherit_stored";
+  return intent;
+}
+
+export function setBonusPlusIntentOnRulesResolved(intent: SetBonusPlusIntent, targetEligible: boolean): SetBonusPlusIntent {
+  if (intent === "explicit_enable" && !targetEligible) return "inherit_stored";
+  return intent;
+}
+
+export function setBonusPlusIntentOnModeChange(intent: SetBonusPlusIntent, modded: boolean): SetBonusPlusIntent {
+  if (!modded && intent === "explicit_clear") return "inherit_stored";
+  return intent;
+}
+
+export function setBonusPlusEffective(stored: boolean, intent: SetBonusPlusIntent, downgraded: boolean): boolean {
+  if (downgraded) return false;
+  switch (intent) {
+    case "inherit_stored": return stored;
+    case "explicit_enable": return true;
+    case "explicit_clear": return false;
+  }
+  const unreachable: never = intent;
+  return unreachable;
+}
+
+export function setBonusPlusControl(
+  stored: boolean, intent: SetBonusPlusIntent, targetEligible: boolean, modded: boolean, downgraded: boolean,
+) {
   const disabled = !targetEligible || (stored && !modded);
-  return { disabled, checked: !downgraded && (disabled ? stored : draft) };
+  return { disabled, checked: setBonusPlusEffective(stored, intent, downgraded) };
 }
 
-export function setBonusPlusChange(stored: boolean, draft: boolean): boolean | undefined {
-  return draft === stored ? undefined : draft;
+export function setBonusPlusChange(stored: boolean, intent: SetBonusPlusIntent, downgraded: boolean): boolean | undefined {
+  const effective = setBonusPlusEffective(stored, intent, downgraded);
+  return effective === stored ? undefined : effective;
 }
 
 export const setBonusPlusStatus = (enabled: boolean) => enabled ? "套装+：有" : "套装+：无";

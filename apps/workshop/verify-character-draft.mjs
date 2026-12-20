@@ -737,6 +737,20 @@ try {
       record(name, true, patch);
     };
 
+    await select(44);
+    await checkSetPlus('Legal mode protects a stored R5 Set Bonus+', true, false);
+    await modded.click();
+    await rarity.fill('4');
+    await checkSetPlus('An actual downgrade suppresses the stored R5 flag', false, false);
+    await rarity.fill('');
+    await rarity.fill('5');
+    await enabledSetPlus.waitFor();
+    await checkSetPlus('Modded inherits the stored flag after R5 to R4 to empty to R5', true, true);
+    await lock.check();
+    await stage('Restoring R5 prepares exactly the lock change', 44, { locked: true });
+    await page.locator('[data-action=discard-character-plan]').click();
+    await page.locator('.character-save-plan').waitFor({ state: 'hidden' });
+
     await select(42);
     await rarity.fill('5');
     await setPlus.check();
@@ -760,10 +774,27 @@ try {
     await stage('R5 repair cancellation accepts a lock-only patch with Set Bonus+ omitted', 43, { locked: true });
 
     await select(44);
-    await checkSetPlus('Legal mode protects a stored R5 Set Bonus+', true, false);
+    const legal = detail.locator('.character-edit-modes button').nth(0);
     await modded.click();
     await setPlus.uncheck();
+    await detail.locator('[data-draft-state="changed"]').waitFor();
+    await legal.click();
+    await checkSetPlus('Switching to Legal restores a checked and protected stored flag', true, false);
+    await detail.locator('[data-draft-state="unchanged"]').waitFor();
+    await modded.click();
+    await checkSetPlus('Returning to Modded starts with the stored flag checked', true, true);
+    await setPlus.uncheck();
+    await rarity.fill('4');
+    await rarity.fill('5');
+    await enabledSetPlus.waitFor();
+    await checkSetPlus('Modded preserves an explicit clear through a rarity round trip', false, true);
     await stage('Modded mode stages an explicit clear of a stored R5 Set Bonus+', 44, { set_bonus_plus: false });
+    await legal.click();
+    await checkSetPlus('Legal also drops a clear from the current draft after staging it', true, false);
+    await detail.getByRole('button', { name: '还原', exact: true }).click();
+    await checkSetPlus('Restoring the staged clear also restores Modded mode', false, true);
+    await page.locator('[data-row="equipment-44"] .pin-toggle').click();
+    await checkSetPlus('The favorite shortcut opens a protected Legal draft without the staged clear', true, false);
 
     await select(45);
     await checkSetPlus('Imported R4 keeps its stored Set Bonus+ visible and disabled', true, false);
@@ -781,7 +812,7 @@ try {
     const level = detail.locator('.character-fields input').first();
     await level.fill('181');
     await page.waitForFunction(() => !!window.__seed.releaseSetRules);
-    await checkSetPlus('Waiting for rules disables the control without showing a trapped repair', false, false);
+    await checkSetPlus('Waiting for rules keeps the pending repair visible and disables the control', true, false);
     await page.evaluate(() => { window.__seed.releaseSetRules(); });
     await detail.getByText('合法上限：999', { exact: true }).waitFor();
     await stage('Resolved ineligible rules drop the pending repair from the patch', 43, { level: 181, locked: true });

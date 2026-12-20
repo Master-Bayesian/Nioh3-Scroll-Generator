@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import locales from "../../workshop/ui-locales.json";
 import {
   PC3_MODDED_FAMILIARITY_CAP, PC3_OUT_OF_RANGE, pc3LegalChangesFit,
-  pc3LegalRange, pc3PlusCap, setBonusPlusAfterRarityChange, setBonusPlusChange, setBonusPlusControl, setBonusPlusStatus,
+  pc3LegalRange, pc3PlusCap, isSetBonusPlusDowngraded, setBonusPlusChange, setBonusPlusControl,
+  setBonusPlusIntentOnModeChange, setBonusPlusIntentOnRarityChange, setBonusPlusIntentOnRulesResolved,
+  setBonusPlusIntentOnToggle, setBonusPlusStatus, type SetBonusPlusIntent,
 } from "../../workshop/pc3-equipment-edit";
 import { publicError } from "../../workshop/public-errors";
 
@@ -33,41 +35,73 @@ test("PC3 modded bounds yield legal advisories and preserve untouched imported v
 });
 
 test("reverting a fixed-set rarity upgrade clears its pending Set Bonus+ repair", () => {
-  const reverted = setBonusPlusAfterRarityChange(false, 4, true, 4, false);
+  const enabled = setBonusPlusIntentOnToggle(false, true);
+  const reverted = setBonusPlusIntentOnRarityChange(enabled, 4);
+  assert.equal(reverted, "inherit_stored");
   assert.deepEqual(setBonusPlusControl(false, reverted, false, false, false), { checked: false, disabled: true });
-  assert.equal(setBonusPlusChange(false, reverted), undefined);
-  const upgraded = setBonusPlusAfterRarityChange(false, 4, reverted, 5, false);
+  assert.equal(setBonusPlusChange(false, reverted, false), undefined);
+  const upgraded = setBonusPlusIntentOnRarityChange(reverted, 5);
   assert.deepEqual(setBonusPlusControl(false, upgraded, true, false, false), { checked: false, disabled: false });
 });
 
 test("Legal mode permits both checking and cancelling a missing Set Bonus+ repair", () => {
-  assert.deepEqual(setBonusPlusControl(false, false, true, false, false), { checked: false, disabled: false });
-  assert.deepEqual(setBonusPlusControl(false, true, true, false, false), { checked: true, disabled: false });
-  assert.deepEqual(setBonusPlusControl(false, true, false, false, false), { checked: false, disabled: true });
-  assert.equal(setBonusPlusChange(false, true), true);
-  assert.equal(setBonusPlusChange(false, false), undefined);
+  const enabled = setBonusPlusIntentOnToggle(false, true);
+  const cancelled = setBonusPlusIntentOnToggle(false, false);
+  assert.equal(enabled, "explicit_enable");
+  assert.deepEqual(setBonusPlusControl(false, cancelled, true, false, false), { checked: false, disabled: false });
+  assert.deepEqual(setBonusPlusControl(false, enabled, true, false, false), { checked: true, disabled: false });
+  assert.equal(setBonusPlusChange(false, enabled, false), true);
+  assert.equal(setBonusPlusChange(false, cancelled, false), undefined);
 });
 
-test("Legal mode protects stored Set Bonus+ and Modded mode permits an eligible clear", () => {
-  assert.deepEqual(setBonusPlusControl(true, true, true, false, false), { checked: true, disabled: true });
-  assert.deepEqual(setBonusPlusControl(true, true, true, true, false), { checked: true, disabled: false });
-  assert.deepEqual(setBonusPlusControl(true, false, true, true, false), { checked: false, disabled: false });
-  assert.equal(setBonusPlusChange(true, false), false);
-  const downgraded = setBonusPlusAfterRarityChange(true, 5, true, 4, false);
-  assert.deepEqual(setBonusPlusControl(true, downgraded, false, false, true), { checked: false, disabled: true });
-  assert.equal(setBonusPlusChange(true, downgraded), false);
-  assert.equal(setBonusPlusAfterRarityChange(true, 5, downgraded, 5, true), true);
+test("a pending repair survives unresolved rules and clears when rules resolve ineligible", () => {
+  const enabled = setBonusPlusIntentOnToggle(false, true);
+  assert.deepEqual(setBonusPlusControl(false, enabled, false, false, false), { checked: true, disabled: true });
+  assert.equal(setBonusPlusIntentOnRulesResolved(enabled, true), enabled);
+  const rejected = setBonusPlusIntentOnRulesResolved(enabled, false);
+  assert.equal(rejected, "inherit_stored");
+  assert.equal(setBonusPlusChange(false, rejected, false), undefined);
+});
+
+test("a stored R5 flag is inherited through rarity 4, empty input and back to 5", () => {
+  let intent: SetBonusPlusIntent = "inherit_stored";
+  for (const rarity of [4, null, 5]) {
+    intent = setBonusPlusIntentOnRarityChange(intent, rarity);
+    assert.equal(intent, "inherit_stored");
+    const downgraded = isSetBonusPlusDowngraded(true, 5, rarity);
+    assert.equal(downgraded, rarity === 4);
+    assert.deepEqual(setBonusPlusControl(true, intent, rarity === 5, true, downgraded),
+      { checked: rarity !== 4, disabled: rarity !== 5 });
+    assert.equal(setBonusPlusChange(true, intent, downgraded), rarity === 4 ? false : undefined);
+  }
+});
+
+test("Modded keeps an explicit clear through a downgrade and Legal restores the stored flag", () => {
+  const cleared = setBonusPlusIntentOnToggle(true, false);
+  assert.equal(cleared, "explicit_clear");
+  const lower = setBonusPlusIntentOnRarityChange(cleared, 4);
+  const ineligible = setBonusPlusIntentOnRulesResolved(lower, false);
+  const restoredRarity = setBonusPlusIntentOnRarityChange(ineligible, 5);
+  const modded = setBonusPlusIntentOnModeChange(restoredRarity, true);
+  assert.equal(modded, "explicit_clear");
+  assert.deepEqual(setBonusPlusControl(true, modded, true, true, false), { checked: false, disabled: false });
+  assert.equal(setBonusPlusChange(true, modded, false), false);
+
+  const legal = setBonusPlusIntentOnModeChange(modded, false);
+  assert.equal(legal, "inherit_stored");
+  assert.deepEqual(setBonusPlusControl(true, legal, true, false, false), { checked: true, disabled: true });
+  assert.equal(setBonusPlusChange(true, legal, false), undefined);
+  assert.equal(setBonusPlusIntentOnToggle(true, true), legal);
   assert.deepEqual(locales.ui[setBonusPlusStatus(true)], ["Set Bonus+: On", "揃え効果+：あり"]);
 });
 
 test("an imported R4 Set Bonus+ remains checked and omitted on unrelated edits", () => {
-  const unchanged = setBonusPlusAfterRarityChange(true, 4, true, 4, false);
+  const downgraded = isSetBonusPlusDowngraded(true, 4, 4);
   for (const modded of [false, true]) {
-    assert.deepEqual(setBonusPlusControl(true, unchanged, false, modded, false), { checked: true, disabled: true });
+    assert.deepEqual(setBonusPlusControl(true, "inherit_stored", false, modded, downgraded), { checked: true, disabled: true });
   }
-  assert.equal(setBonusPlusChange(true, unchanged), undefined);
+  assert.equal(setBonusPlusChange(true, "inherit_stored", downgraded), undefined);
 });
-
 test("every new equipment error maps to translated text in all three locales", () => {
   const translations: Record<string, string[]> = locales.ui;
   for (const code of [
