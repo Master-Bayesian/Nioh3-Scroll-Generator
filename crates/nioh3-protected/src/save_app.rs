@@ -3661,8 +3661,8 @@ fn verify_materialized_preview(
                 i64::from(effect.resolved_value),
                 metadata,
                 u32::from(effect.prefix_word),
-                0,
-                0,
+                effect.tail_0,
+                effect.tail_1,
             )
         })
         .collect();

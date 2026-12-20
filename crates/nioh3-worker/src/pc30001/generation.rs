@@ -1,5 +1,5 @@
 use super::*;
-use sc::{CandidateFilter, SlotRequest};
+use sc::{CandidateFilter, CandidateSlot, SlotRequest, SPECIAL_POOL_TAIL_BIT};
 type Effect = CandidateEffect;
 
 pub(super) struct Generation<'a> {
@@ -11,10 +11,7 @@ pub(super) struct Generation<'a> {
 fn slots(effects: &[Effect]) -> [[u8; 24]; 7] {
     let mut slots = [[0; 24]; 7];
     for (s, e) in slots.iter_mut().zip(effects) {
-        s[..4].copy_from_slice(&e.prefix.to_le_bytes());
-        s[4..8].copy_from_slice(&e.effect_id.to_le_bytes());
-        s[8..12].copy_from_slice(&e.value.to_le_bytes());
-        s[12..16].copy_from_slice(&e.metadata.to_le_bytes());
+        *s = e.slot_bytes();
     }
     slots
 }
@@ -85,7 +82,11 @@ impl Generation<'_> {
             .enumerate()
         {
             let slot = s.ok_or_else(|| format!("empty stage pool at slot {i}"))?;
-            out.push(self.effect(slot.id, slot.roll, i, 0)?);
+            let mut effect = self.effect(slot.id, slot.roll, i, 0)?;
+            if req[i].special {
+                effect.tail_1 |= SPECIAL_POOL_TAIL_BIT;
+            }
+            out.push(effect);
         }
         if let Some(id) = grace {
             out.push(self.effect(id as u16, 0, out.len(), 2)?);
@@ -130,20 +131,26 @@ impl Generation<'_> {
             self.r
                 .category_allocator(ctx.grade, &mut used, 0, &mut rng)?;
         }
+        let original = source.get(target);
         let pool = self.r.candidates(
             ctx,
             CandidateFilter {
                 column: self.r.weight_slot(ctx.item, self.mode, reveal)?,
-                old: source.get(target).map(|s| s.effect_id as u16),
+                old: original.map(|s| s.effect_id as u16),
                 prior_groups: &groups,
                 caps: &caps,
-                stage: None,
+                slot: CandidateSlot::replacement(original.map_or(0, |s| s.tail_1)),
             },
         )?;
         let (id, n) = self
             .r
             .replacement(&pool, ctx.grade, self.p.level, &mut rng)?;
-        self.effect(id, n.roll, target, 0)
+        let mut replacement = self.effect(id, n.roll, target, 0)?;
+        if let Some(original) = original {
+            replacement.tail_0 = original.tail_0;
+            replacement.tail_1 = original.tail_1;
+        }
+        Ok(replacement)
     }
     fn alternatives(&self, source: &[Effect], counter: u16, first: bool) -> Result<Vec<Effect>> {
         let raw = slots(source);

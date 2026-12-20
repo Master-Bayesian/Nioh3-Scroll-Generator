@@ -75,7 +75,12 @@ impl Factory {
         }
     }
 
-    fn gpu_route(&self, preference: SeedBackendPreference, pivot: &Pivot) -> GpuRoute {
+    fn gpu_route(
+        &self,
+        preference: SeedBackendPreference,
+        pivot: &Pivot,
+        needs_calamity_path_reveal: bool,
+    ) -> GpuRoute {
         let mut legacy_choice = None;
         for &backend in candidate_backends(preference) {
             let cached = match backend {
@@ -85,7 +90,9 @@ impl Factory {
             if let Some(device) = cached.get_or_init(|| {
                 pc3::Device::load(&self.root, self.cuda_override.as_deref(), backend).map(Arc::new)
             }) {
-                return GpuRoute::Fused(device.clone());
+                if !needs_calamity_path_reveal || device.supports_calamity_path_reveal() {
+                    return GpuRoute::Fused(device.clone());
+                }
             }
             if let Some(legacy) = &self.legacy {
                 if matches!(pivot, Pivot::PrimaryPivot { .. }) && legacy.preimage().is_err() {
@@ -170,7 +177,9 @@ impl SearchFactory for Factory {
         let (backend, fused, continuation) = if qualified {
             let plan = plan::Plan::compile(&pc.r, p, q, &pivot, pc.map(p)).map_err(failed)?;
             let continuation = Some(plan.identity());
-            match self.gpu_route(preference, &pivot) {
+            // Older fused devices can drop matching seeds before forward verification.
+            let needs_calamity_path_reveal = p.ctx.item == sc::CALAMITY && p.ctx.grade.get() == 4;
+            match self.gpu_route(preference, &pivot, needs_calamity_path_reveal) {
                 GpuRoute::Fused(device) => (None, Some((device, plan)), continuation),
                 GpuRoute::Legacy(backend) => (Some(backend), None, continuation),
                 GpuRoute::Unavailable => (None, None, continuation),
@@ -197,7 +206,7 @@ fn lottery(r: &Resources, p: Profile, bonus: bool) -> Result<Vec<u32>> {
             old: None,
             prior_groups: &[],
             caps: &r.capacities(p.ctx.grade),
-            stage: Some(sc::SlotRequest {
+            slot: sc::CandidateSlot::Stage(sc::SlotRequest {
                 bonus,
                 special: false,
             }),

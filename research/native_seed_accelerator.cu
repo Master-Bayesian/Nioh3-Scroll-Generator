@@ -3269,7 +3269,9 @@ __device__ __forceinline__ P3Slot replace_slot(
     }
     const uint old_id = (target < slots.count) ? effect_id_of(p, read_slot(slots, target).row) : P3_NONE;
     const uint alternate = sec_at(p, 9u, r.mode, 7u);
-    const uint row = draw_effect(p, slots, prior, target, 0u, 0u, fill ? 2u : 1u, alternate, old_id, rng);
+    // The generated Calamity request reserves the second slot for Paths.
+    const uint special = uint(!fill && word(p, 3u) == 0xd523u && target == 1u && target < slots.count);
+    const uint row = draw_effect(p, slots, prior, target, special, 0u, fill ? 2u : 1u, alternate, old_id, rng);
     if (row == P3_NONE) return {P3_NONE, 0u};
     const uint roll = roll_percent(p, cfg(p, fill ? 14u : 13u), rng);
     return make_slot(p, row, roll, target, 0u, fill);

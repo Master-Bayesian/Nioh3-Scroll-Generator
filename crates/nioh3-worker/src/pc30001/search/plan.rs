@@ -230,12 +230,12 @@ impl Plan {
         let fill = ScrollContext::new(p.ctx.item, 5)?;
         let caps = r.capacities(p.ctx.grade);
         let fill_caps = r.capacities(fill.grade);
-        let pool = |ctx: ScrollContext, column, stage| -> Result<BTreeMap<u16, u32>> {
+        let pool = |ctx: ScrollContext, column, slot| -> Result<BTreeMap<u16, u32>> {
             Ok(r.candidates(
                 ctx,
                 sc::CandidateFilter {
                     column,
-                    stage,
+                    slot,
                     old: None,
                     prior_groups: &[],
                     caps: &r.capacities(ctx.grade),
@@ -247,15 +247,27 @@ impl Plan {
         let mut stage = BTreeMap::new();
         for bonus in [false, true] {
             for special in [false, true] {
-                stage.extend(pool(p.ctx, 59, Some(sc::SlotRequest { bonus, special }))?);
+                stage.extend(pool(
+                    p.ctx,
+                    59,
+                    sc::CandidateSlot::Stage(sc::SlotRequest { bonus, special }),
+                )?);
             }
         }
+        let ordinary = sc::CandidateSlot::replacement(0);
+        let reveal_pool = |column| -> Result<BTreeMap<u16, u32>> {
+            let mut weights = pool(p.ctx, column, ordinary)?;
+            if p.ctx.item == sc::CALAMITY {
+                weights.extend(pool(p.ctx, column, sc::CandidateSlot::replacement(1))?);
+            }
+            Ok(weights)
+        };
         let (reveal, fill_default, fill_alt, reveal_alt) = if r4 {
             (
-                pool(p.ctx, 60, None)?,
-                pool(fill, word(r.item(p.ctx.item)?, 348), None)?,
-                pool(fill, 61, None)?,
-                pool(p.ctx, 62, None)?,
+                reveal_pool(60)?,
+                pool(fill, word(r.item(p.ctx.item)?, 348), ordinary)?,
+                pool(fill, 61, ordinary)?,
+                reveal_pool(62)?,
             )
         } else {
             Default::default()

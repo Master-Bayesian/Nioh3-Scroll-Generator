@@ -77,6 +77,203 @@ fn fixture() -> Vec<u8> {
     buf
 }
 
+const CALAMITY_PATHS: [u32; 9] = [
+    0x5A80, 0xE2E1, 0xA153, 0xCF2B, 0xBA1C, 0x8BDA, 0xC21E, 0xCB6E, 0x1FCF,
+];
+
+fn calamity_path_round_trips(
+    pc: &mut Installed,
+    source: &SaveInventory,
+    save: &Path,
+    recommended: u16,
+) {
+    use nioh3_save::transform::{InstallRequest, SaveTransformHost};
+
+    let host = SaveTransformHost::register(save).unwrap();
+    let context = pc.engine.context().clone();
+    let context_digest = context.digest();
+    let predict = |record: &[u8]| {
+        crate::scroll_completion::prediction_json(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../data")
+                .as_path(),
+            &context,
+            &json!({"context_digest":context_digest,"record_hex":hex(record)}),
+        )
+        .unwrap()["completion_prediction"]
+            .take()
+    };
+    let replacement = |prediction: &Value, target: usize| {
+        prediction["candidates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|candidate| candidate["slot"] == target)
+            .unwrap()["effect_id"]
+            .as_u64()
+            .unwrap() as u32
+    };
+    let branch = |prediction: &Value, target: usize| {
+        let choice = prediction["branches"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|branch| branch["choice"] == target)
+            .unwrap();
+        unhex(choice["record_hex"].as_str().unwrap()).unwrap()
+    };
+    let mut remaining = std::collections::BTreeSet::from(CALAMITY_PATHS);
+    let mut requests = Vec::new();
+    let mut expected = Vec::new();
+
+    for seed in 0..1024_u32 {
+        let preview = pc
+            .preview_result(
+                &json!({"seed":seed,"playthrough":5,"revision":2,"rarity":5,"level":200}),
+            )
+            .unwrap();
+        let transfer = &preview["transfer"];
+        let current = transfer["effects"][1]["effect_id"].as_u64().unwrap() as u32;
+        if !remaining.remove(&current) {
+            continue;
+        }
+        assert_eq!(transfer["stage_one_effects"][1]["tail_1"], 1);
+        let predicted = &preview["candidate"]["completion"]["rerolls"];
+        let alternative = predicted
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|effect| effect["slot"] == 2)
+            .unwrap();
+        let alternative_id = alternative["effect_id"].as_u64().unwrap() as u32;
+        assert!(CALAMITY_PATHS.contains(&alternative_id));
+        assert_ne!(alternative_id, current);
+        assert_eq!(alternative["tail_1"], 1);
+
+        let (candidate_record, _) = pc.install(source, transfer, recommended, 0).unwrap();
+        let live = pc
+            .materialize_for_live(source, transfer, recommended, 0)
+            .unwrap();
+        for key in ["installation_record_hex", "record_hex"] {
+            assert_eq!(
+                unhex(live[key].as_str().unwrap()).unwrap()[0x34..0xDC],
+                candidate_record[0x34..0xDC]
+            );
+        }
+        requests.push(InstallRequest {
+            candidate_record,
+            transfer_count: 0,
+        });
+        expected.push((transfer["effects"].clone(), alternative_id));
+        if remaining.is_empty() {
+            break;
+        }
+    }
+    assert!(
+        remaining.is_empty(),
+        "Missing generated Paths: {remaining:04X?}"
+    );
+
+    let plan = host.install_many(&requests).unwrap();
+    let bytes = nioh3_save::encrypt_container(&plan.plaintext).unwrap();
+    let reloaded =
+        SaveInventory::load(save, DecryptedSave::from_container(&bytes).unwrap(), false).unwrap();
+    let mut saw_grace = false;
+    let mut saw_star = false;
+    assert_eq!(plan.slot_indices.len(), CALAMITY_PATHS.len());
+    for ((slot_index, request), (effects, alternative_id)) in
+        plan.slot_indices.into_iter().zip(requests).zip(expected)
+    {
+        let loaded = reloaded.entry(slot_index).unwrap();
+        let record = loaded.record_bytes();
+        assert_eq!(record[0x34..0xDC], request.candidate_record[0x34..0xDC]);
+        for (index, effect) in effects.as_array().unwrap().iter().enumerate() {
+            let slot = loaded.record().slot(index).unwrap();
+            assert_eq!(slot.raw_id, effect["effect_id"].as_u64().unwrap() as u32);
+            assert_eq!(slot.tail_0, 0);
+            assert_eq!(slot.tail_1, u32::from(index == 1));
+            saw_grace |= slot.effect_flags & 2 != 0;
+            saw_star |= slot.effect_flags & 4 != 0;
+        }
+
+        let mut marked = *record;
+        marked[0x1B] |= 0x20; // Keep painting from adding a slot during these comparisons.
+        assert_eq!(marked[0x60], 1);
+        marked[0x5C..0x60].copy_from_slice(&0x1234_ABCD_u32.to_le_bytes());
+        marked[0x63] = 0xA5;
+        let mut unmarked = marked;
+        unmarked[0x60] ^= 1;
+        let same_pool = predict(&marked);
+        assert_eq!(replacement(&same_pool, 1), alternative_id);
+        let first = branch(&same_pool, 1);
+        assert_eq!(&first[0x34..0x4C], &marked[0x34..0x4C]);
+        assert_eq!(&first[0x5C..0xDC], &marked[0x5C..0xDC]);
+        let second_pool = predict(&first);
+        let next_path = replacement(&second_pool, 1);
+        assert!(CALAMITY_PATHS.contains(&next_path));
+        assert_ne!(next_path, alternative_id);
+        let second = branch(&second_pool, 1);
+        assert_eq!(&second[0x5C..0x64], &marked[0x5C..0x64]);
+
+        let ordinary_pool = predict(&unmarked);
+        assert!(!CALAMITY_PATHS.contains(&replacement(&ordinary_pool, 1)));
+        let ordinary = branch(&ordinary_pool, 1);
+        assert_eq!(&ordinary[0x5C..0x64], &unmarked[0x5C..0x64]);
+
+        // Repeat the one-bit comparison with an ordinary current effect.
+        assert!(!CALAMITY_PATHS.contains(&replacement(&predict(&ordinary), 1)));
+        let mut marked_ordinary = ordinary;
+        marked_ordinary[0x60] ^= 1;
+        assert!(CALAMITY_PATHS.contains(&replacement(&predict(&marked_ordinary), 1)));
+    }
+    assert!(saw_grace && saw_star);
+}
+
+#[test]
+fn installed_calamity_path_round_trips() {
+    let Some(game) = crate::pc30001_test_input::game() else {
+        return;
+    };
+    if std::env::var_os("NIOH3_PC30001_EXECUTABLE").is_none() {
+        assert!(std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("installed_calamity_path_round_trips")
+            .env("NIOH3_PC30001_EXECUTABLE", game)
+            .status()
+            .unwrap()
+            .success());
+        return;
+    }
+
+    let root = std::env::temp_dir().join(format!("nioh3-calamity-paths-{}", std::process::id()));
+    let save = root.join("76561198000000123/SAVEDATA00/SAVEDATA.BIN");
+    std::fs::create_dir_all(save.parent().unwrap()).unwrap();
+    let mut plain = fixture();
+    for index in 0..5 {
+        let record = 0x176f6e + index * RECORD_BYTES;
+        put(&mut plain, record + 0x28, index as u32 + 1);
+    }
+    nioh3_save::patch_user_checksum(&mut plain).unwrap();
+    let bytes = nioh3_save::encrypt_container(&plain).unwrap();
+    std::fs::write(&save, &bytes).unwrap();
+    let source =
+        SaveInventory::load(&save, DecryptedSave::from_container(&bytes).unwrap(), false).unwrap();
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut pc = Installed::open(
+        game,
+        GameFileVersion(3, 0, 1, 0),
+        &repo.join("data"),
+        &repo.join("packages/contracts"),
+        None,
+    )
+    .unwrap();
+    let recommended = pc.equipment.r.scroll_math.max_level as u16;
+    calamity_path_round_trips(&mut pc, &source, &save, recommended);
+    std::fs::remove_file(save).unwrap();
+    std::fs::remove_dir(root.join("76561198000000123/SAVEDATA00")).unwrap();
+    std::fs::remove_dir(root.join("76561198000000123")).unwrap();
+    std::fs::remove_dir(root).unwrap();
+}
+
 #[test]
 fn installed_protected_workflow() {
     let Some(ref path) = crate::pc30001_test_input::game() else {
@@ -216,6 +413,7 @@ fn installed_protected_workflow() {
     };
     let e = pc.equipment;
     let recommended = e.r.scroll_math.max_level as u16;
+
     let c = pc
         .preview(&json!({"seed":42,"playthrough":3,"revision":2,"rarity":4,"level":200}))
         .unwrap();

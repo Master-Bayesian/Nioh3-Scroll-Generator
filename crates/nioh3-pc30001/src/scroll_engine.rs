@@ -234,14 +234,38 @@ pub struct SlotRequest {
     pub bonus: bool,
     pub special: bool,
 }
+/// Bit zero of the scroll slot word at +0x14 selects the special effect pool.
+pub const SPECIAL_POOL_TAIL_BIT: u32 = 1;
+
+#[derive(Clone, Copy, Debug)]
+pub enum CandidateSlot {
+    Stage(SlotRequest),
+    Replacement { special: bool },
+}
+
+impl CandidateSlot {
+    pub fn replacement(tail_1: u32) -> Self {
+        Self::Replacement {
+            special: tail_1 & SPECIAL_POOL_TAIL_BIT != 0,
+        }
+    }
+
+    fn matches(self, flags: u32, starred: bool) -> bool {
+        let special = flags & 0x0400 != 0;
+        match self {
+            Self::Stage(request) => special == request.special && starred == request.bonus,
+            Self::Replacement { special: requested } => special == requested,
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct CandidateFilter<'a> {
     pub column: u16,
     pub old: Option<u16>,
     pub prior_groups: &'a [u16],
     pub caps: &'a [u8; 32],
-    /// None is the finalizer, which does not impose a star filter.
-    pub stage: Option<SlotRequest>,
+    pub slot: CandidateSlot,
 }
 #[derive(Debug, Clone, Copy)]
 pub struct RosterContext {
@@ -472,8 +496,7 @@ impl Resources {
             let flags = long(x, 28);
             if Some(word(x, 0)) == filter.old
                 || flags & 64 == 0
-                || ((flags & 1024 != 0) != filter.stage.is_some_and(|s| s.special))
-                || filter.stage.is_some_and(|s| (x[32] & 8 != 0) != s.bonus)
+                || !filter.slot.matches(flags, x[32] & 8 != 0)
                 || flags & 4 != 0 && school & 2048 == 0
                 || flags & 8 != 0 && school & 4096 == 0
             {
@@ -521,7 +544,7 @@ impl Resources {
                         column: 59,
                         prior_groups: &groups,
                         caps: &caps,
-                        stage: Some(stage),
+                        slot: CandidateSlot::Stage(stage),
                     },
                 )
             };
@@ -743,6 +766,24 @@ impl Resources {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn replacement_pool_uses_only_tail_bit_zero_and_accepts_either_star_state() {
+        for starred in [false, true] {
+            assert!(CandidateSlot::replacement(0xF0).matches(0x0040, starred));
+            assert!(!CandidateSlot::replacement(0xF0).matches(0x0540, starred));
+            assert!(CandidateSlot::replacement(0xF1).matches(0x0540, starred));
+            assert!(!CandidateSlot::replacement(0xF1).matches(0x0040, starred));
+            assert_eq!(
+                CandidateSlot::Stage(SlotRequest {
+                    bonus: false,
+                    special: true
+                })
+                .matches(0x0540, starred),
+                !starred,
+            );
+        }
+    }
+
     #[test]
     fn seed_overrides_and_grace_are_distinct() {
         for (seed, canonical, grace) in

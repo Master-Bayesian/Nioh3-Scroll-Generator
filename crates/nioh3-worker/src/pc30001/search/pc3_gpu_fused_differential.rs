@@ -172,6 +172,9 @@ fn real_archive_raw_filter() {
     for revision in [1, 2] {
         for (category, extra) in [(3, false), (5, false), (5, true)] {
             for rarity in [3, 4, 5] {
+                if category == 5 && rarity == 4 && !device.supports_calamity_path_reveal() {
+                    continue;
+                }
                 let mut q = query(&pc, revision, rarity, category, extra);
                 check_plain_and_star(
                     &pc,
@@ -387,7 +390,11 @@ fn public_collector_overflow_cancel_resume() {
     let Some((pc, device)) = fixture() else {
         return;
     };
-    let mut q = query(&pc, 2, 4, 5, true);
+    let mut q = if device.supports_calamity_path_reveal() {
+        query(&pc, 2, 4, 5, true)
+    } else {
+        query(&pc, 2, 4, 3, false)
+    };
     let p = Profile::parse(&query_params(&q, 0)).unwrap();
     let natural = compile(&pc.r, p, &q, pc.map(p), true).unwrap();
     // A dense R4 window still uses the qualified primary gate. Derive the

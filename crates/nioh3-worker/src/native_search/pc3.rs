@@ -6,6 +6,7 @@ use std::{
 };
 
 const ABI: u32 = 3;
+const CALAMITY_PATH_REVEAL: u32 = 1 << 4;
 #[cfg(windows)]
 const CUDA_PC3_SHA256: &str = "c594c98e9333bb2c738f9e14d67179c4e68239516af3d34d2c944c181645196a";
 pub const WINDOW_TRIALS: u64 = 16_384;
@@ -76,6 +77,7 @@ type Filter =
 
 pub struct Device {
     backend: Backend,
+    feature_bits: u32,
     vendor: u32,
     collect: Collect,
     filter: Filter,
@@ -93,6 +95,10 @@ pub struct DispatchError {
 }
 
 impl Device {
+    pub fn supports_calamity_path_reveal(&self) -> bool {
+        self.feature_bits & CALAMITY_PATH_REVEAL != 0
+    }
+
     pub fn load(root: &Path, cuda_override: Option<&Path>, backend: Backend) -> Option<Self> {
         let path = match backend {
             Backend::Cuda => crate::capabilities::seed_accelerator_path(root, cuda_override),
@@ -168,6 +174,7 @@ impl Device {
             }
             Some(Self {
                 backend,
+                feature_bits: caps.feature_bits,
                 vendor,
                 collect,
                 filter,

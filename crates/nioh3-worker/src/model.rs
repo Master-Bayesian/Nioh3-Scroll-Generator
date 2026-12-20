@@ -48,6 +48,22 @@ pub struct CandidateEffect {
 }
 
 impl CandidateEffect {
+    /// Encode all six words of the native slot, in record order.
+    pub fn slot_bytes(self) -> [u8; 24] {
+        let mut bytes = [0; 24];
+        for (chunk, word) in bytes.as_chunks_mut::<4>().0.iter_mut().zip([
+            self.prefix,
+            self.effect_id,
+            self.value as u32,
+            self.metadata,
+            self.tail_0,
+            self.tail_1,
+        ]) {
+            chunk.copy_from_slice(&word.to_le_bytes());
+        }
+        bytes
+    }
+
     /// `models.ScrollCandidate.from_effect_sequence` repacking.
     ///
     /// Kept next to the identity so the hashed fields and the wire fields can

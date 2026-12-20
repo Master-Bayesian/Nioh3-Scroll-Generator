@@ -751,6 +751,8 @@ impl<'a> SequenceBuilder<'a> {
             candidate_count: pool.len() as u32,
             resolved_value,
             prefix_word,
+            tail_0: 0,
+            tail_1: 0,
         };
         self.accepted.push(u32::from(selected.effect_id));
         let capacity = self.capacities[usize::from(category)];
@@ -811,6 +813,8 @@ fn terminal_token_effect(
         candidate_count: 0,
         resolved_value,
         prefix_word: index.effect_u32(effect_id)?.group_key,
+        tail_0: 0,
+        tail_1: 0,
     })
 }
 
