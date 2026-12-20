@@ -1,6 +1,8 @@
 import type { ProtectedParams } from './protected-client';
 import type { ProtectedResponse, ProtectedJob } from '../../../packages/contracts/protected-responses';
-export type ProtectedResult = Extract<ProtectedResponse, { ok: true }>['result'];
+import type { SkillCapacityResult, SkillMarkerCommand, SkillMarkerOutcome, SkillMarkerStatus } from './skill-capacity-api';
+export type ProtectedResult = Extract<ProtectedResponse, { ok: true }>['result']
+  | SkillCapacityResult | {skill_markers: SkillMarkerStatus} | {skill_marker_outcome: SkillMarkerOutcome};
 
 // The renderer cannot register arbitrary paths, obtain templates, or submit raw records.
 export type PublicOperation =
@@ -11,6 +13,8 @@ export type PublicOperation =
   | { method: 'save.discover'; params: ProtectedParams<'save.discover'> }
   | { method: 'save.inventory'; params: ProtectedParams<'save.inventory'> }
   | { method: 'save.audit_scrolls'; params: ProtectedParams<'save.audit_scrolls'> }
+  | { method: 'save.skill_capacity'; params: {save_id: string} }
+  | { method: 'runtime.skill_capacity_markers'; params: SkillMarkerCommand }
   | { method: 'save.character'; params: ProtectedParams<'save.character'> }
   | { method: 'save.prepare_character_edit'; params: ProtectedParams<'save.prepare_character_edit'> }
   | { method: 'save.prepare_edit'; params: ProtectedParams<'save.prepare_edit'> }

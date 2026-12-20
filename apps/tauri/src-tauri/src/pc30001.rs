@@ -86,6 +86,7 @@ pub fn allowed(channel: &str, value: &Value) -> bool {
         | "review:window"
         | "review:copy"
         | "review:game-installation"
+        | "review:skill-capacity-map"
         | "review:backup-folder"
         | "review:save-folder"
         | "review:log"
@@ -144,7 +145,9 @@ mod tests {
     fn adapted_channels_only() {
         for method in [
             "save.inventory",
+            "save.skill_capacity",
             "runtime.character_edit",
+            "runtime.skill_capacity_markers",
             "catalog.import_names",
         ] {
             assert!(allowed("operations:execute", &json!({"method":method})));

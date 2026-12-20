@@ -1759,3 +1759,142 @@ PC 3.00.02 尚未完成实机写入验收	Live writes have yet to be verified in
 复制未应用的修改	Copy Unapplied Edits	未適用の変更をコピー
 重新读取实时状态（放弃草稿）	Reload Live State (Discard Draft)	ゲームの状態を再読み込み（下書きを破棄）
 角色编辑	Character Editor	キャラクター編集
+技能容量	Skill Capacity	スキル容量
+贡献者 RUAAVICTOR	Contributor RUAAVICTOR	協力 RUAAVICTOR
+刷新技能容量	Refresh skill capacity	スキル容量を更新
+正在读取技能容量…	Reading skill capacity…	スキル容量を読み込み中…
+无法读取此存档的技能容量。	Could not read skill capacity from this save.	このセーブのスキル容量を読み込めませんでした。
+共通	Common	共通
+未结算手记	Unsettled notes	未反映の手記
+持有传书	Scrolls held	所持している伝書
+容量记录差额（按手记计）	Unexplained capacity (in notes)	容量の差分（手記換算）
+时代地图	Era map	時代マップ
+选择时代	Select an era	時代を選択
+任务首通	Mission first-clear rewards	ミッション初回クリア報酬
+容量奖励	Capacity reward	容量報酬
+魑魅交换	Sudama exchange	魑魅交換
+已兑换	Exchanged	交換済み
+已领取	Claimed	受領済み
+未领取	Unclaimed	未受領
+价格	Price	価格
+剩余	Remaining	残り
+进度	Progress	進捗
+探索进度	Exploration progress	探索進捗
+导入本地地图包	Import local map pack	ローカルマップパックを読み込む
+读取实时记号	Read live markers	ゲーム内の目印を読み込む
+显示示意图	Show schematic	模式図を表示
+显示地图包	Show map pack	マップパックを表示
+游戏实时操作正在进行，请稍后读取记号。	A live operation is running. Read markers again when it finishes.	ゲーム内操作が実行中です。完了後に目印を再読み込みしてください。
+无法校验本地地图包，已显示示意图。	The local map pack could not be verified. Showing the schematic.	マップパックを検証できないため、模式図を表示しています。
+无法导入地图包，请检查文件和 SHA-256 清单。	Could not import the map pack. Check the files and SHA-256 manifest.	マップパックを読み込めません。ファイルと SHA-256 マニフェストを確認してください。
+请先在游戏内为该时代放置一个记号。	Place a marker in this era in the game first.	先にゲーム内でこの時代に目印を置いてください。
+游戏地图已变化，请重新读取实时记号。	The game map changed. Read live markers again.	ゲーム内の地図が変わりました。目印を再読み込みしてください。
+记号写入未能确认，请在游戏中检查地图。	The marker change could not be verified. Check the game map.	目印の変更を確認できませんでした。ゲーム内の地図を確認してください。
+该时代的记号栏已满。	This era has no free marker slots.	この時代には目印の空きがありません。
+实时记号需要运行经过验证的 PC 3.0.2.0 游戏。	Live markers require the verified PC 3.0.2.0 game to be running.	目印を操作するには、検証済みの PC 3.0.2.0 が起動している必要があります。
+无法读取或更新游戏记号。	Could not read or update game markers.	ゲーム内の目印を読み込み、または更新できませんでした。
+已在游戏地图放置记号。	Marker placed on the game map.	ゲーム内の地図に目印を置きました。
+已清除本次连接放置的记号。	Marker placed by this session was cleared.	この接続で置いた目印を消去しました。
+此位置已有游戏记号。	A game marker already exists at this location.	この場所には目印があります。
+此位置没有可清除的本次连接记号。	This session has no marker to clear at this location.	この場所には、この接続で消去できる目印がありません。
+区域	Region	地域
+全部区域	All regions	すべての地域
+未拾取收集品	Uncollected items	未回収のアイテム
+放置游戏记号	Place game marker	ゲーム内に目印を置く
+清除游戏记号	Clear game marker	ゲーム内の目印を消去
+武人传书	Warrior's Scroll	武人の伝書
+武士传书	Samurai's Scroll	侍の伝書
+忍者传书	Ninja's Scroll	忍者の伝書
+武人手记	Warrior's Note	武人の手記
+武士手记	Samurai's Note	侍の手記
+忍者手记	Ninja's Note	忍者の手記
+战国	Sengoku	戦国
+平安	Heian	平安
+幕末	Bakumatsu	幕末
+江户	Edo	江戸
+岛原 (DLC2)	Shimabara (DLC 2)	島原（DLC 2）
+天龙川	Tenryū River	天竜川
+东海道	Tōkaidō	東海道
+滨松	Hamamatsu	浜松
+佐鸣湖	Lake Sanaru	佐鳴湖
+舞坂	Maisaka	舞阪
+三方原	Mikatagahara	三方ヶ原
+滨名湖	Lake Hamana	浜名湖
+二俣街道	Futamata Road	二俣街道
+二俣	Futamata	二俣
+滨松丘陵	Hamamatsu Hills	浜松丘陵
+井伊谷	Iinoya	井伊谷
+贺茂村落	Kamo Village	賀茂の里
+船冈山	Mount Funaoka	船岡山
+嵯峨野	Sagano	嵯峨野
+西市	West Market	西市
+八条	Hachijō	八条
+逢妖十字路	Yokai Crossroads	逢妖十字路
+六波罗	Rokuhara	六波羅
+大内里	Great Imperial Palace	大内裏
+二条城遗迹	Nijō Castle Ruins	二条城跡
+壬生	Mibu	壬生
+京都御所	Kyoto Imperial Palace	京都御所
+白河	Shirakawa	白河
+岛原	Shimabara	島原
+七条	Shichijō	七条
+四条	Shijō	四条
+三条	Sanjō	三条
+祇园	Gion	祇園
+清水	Kiyomizu	清水
+江户城	Edo Castle	江戸城
+神田	Kanda	神田
+小石川	Koishikawa	小石川
+本乡汤岛	Hongō-Yushima	本郷湯島
+上野	Ueno	上野
+德川军营	Tokugawa Camp	徳川軍陣営
+冲田缀	Okita's Trail	沖田綴
+岛原城下	Shimabara Castle Town	島原城下
+日野江	Hinoe	日野江
+云仙岳	Mount Unzen	雲仙岳
+志自岐原	Shijikihara	志自岐原
+原城	Hara Castle	原城
+岛原湾	Shimabara Bay	島原湾
+一言坂撤退战	Retreat at Hitokotozaka	一言坂の退き戦
+地狱现世	Hell on Earth	現世の地獄
+海市蜃楼之城塞	The Mirage Fortress	蜃気楼の城塞
+侵略如火	Invasion Like Fire	侵掠すること火の如く
+虎之大义	The Tiger's Cause	虎の大義
+龙潭寺的怨灵	The Vengeful Spirit of Ryōtan-ji	龍潭寺の怨霊
+妖姿洞的妖怪	Yokai of Yōshidō Cave	妖姿洞の妖怪
+灵山异象	An Omen on the Sacred Mountain	霊山の異変
+黑羽飘落的神域	Black Feathers in the Sacred Realm	黒羽の舞う神域
+奸谋诡计的废弃神社	Intrigue at the Abandoned Shrine	奸計の廃神社
+罗城门之鬼	The Oni of Rajōmon	羅城門の鬼
+在冰都燃烧的灵树	The Spirit Tree Burning in the Frozen Capital	氷都に燃ゆる霊樹
+灵树村落	The Spirit Tree Village	霊樹の里
+在幽冥之根的深渊中	In the Abyss of the Nether Roots	幽冥の根の深淵にて
+希望之光	A Light of Hope	希望の光
+诱人的三弦音色	The Alluring Sound of the Shamisen	誘いの三味線
+奈落深渊之怪	A Monster in the Depths	奈落の底の怪
+玷污清水的怨念	The Grudge That Defiles Kiyomizu	清水を穢す怨念
+伏魔伽蓝	The Demon-Subduing Temple	伏魔伽藍
+神君继承者	Heir to the Divine Lord	神君の後継者
+孤剑	The Lone Blade	孤剣
+宿怨的尽头	The End of an Old Grudge	宿怨の果て
+荒废的城郭	The Ruined Castle	荒廃した城郭
+空虚的学舍	The Empty Academy	空虚な学び舎
+龙卷盘旋的山城	The Mountain Castle of Whirling Winds	竜巻の渦巻く山城
+秘传守护者	Guardian of the Secret Arts	秘伝の守護者
+岛原的年轻武者	The Young Warrior of Shimabara	島原の若武者
+遭玷污的湛蓝	The Defiled Azure	穢れた蒼
+邪法灵场	The Unholy Sacred Ground	邪法の霊場
+恐惧城塞	The Fortress of Dread	恐怖の城塞
+比冥海更深的地狱	A Hell Deeper Than the Nether Sea	冥海より深き地獄
+平川门怪谈	The Hirakawa Gate Ghost Story	平川門の怪談
+灾祸的序幕	Prelude to Calamity	災禍の序幕
+梦回庆安之世	A Dream of the Keian Era	慶安の世の夢
+碧眼所凝视之物	What the Blue Eyes Behold	碧眼の見つめるもの
+未能送达的消息	The Undelivered Message	届かなかった知らせ
+虫祸来袭	The Insect Calamity	虫禍襲来
+主线/关卡点位	Mission location	ミッション内
+地图对象	Map object	マップオブジェクト
+大地图拾取	Overworld pickup	フィールドの拾得物
+宝箱	Treasure chest	宝箱
+尸体	Corpse	遺体
+貉宝箱	Mujina chest	狢の宝箱

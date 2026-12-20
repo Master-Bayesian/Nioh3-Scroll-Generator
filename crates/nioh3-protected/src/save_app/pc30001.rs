@@ -434,6 +434,7 @@ impl SaveSource {
             | "discover"
             | "inventory"
             | "character"
+            | "skill_capacity"
             | "backups"
             | "backup_location"
             | "operation"

@@ -6,6 +6,14 @@ The [0.8.19 release record](releases/v0.8.19.md) takes precedence for current PC
 PC `3.0.2.0` has accepted controlled live writes and fresh-PID cold-reload evidence, while PC `3.0.1.0` keeps its live-write warning and native scroll generation remains disabled on PC 3.x (`product_enablement_allowed: false`).
 The PC 2.02 generation and live profiles remain isolated from the PC 3.x profiles.
 
+## Skill capacity
+
+The **Skill Capacity** tab reads the selected character save and shows capacity, held notes and scrolls, unexplained note units, map collectibles, exploration rewards, mission first clears, and Sudama exchanges. Its catalog and map calibration are adapted from RUAAVICTOR's PR #66. DLC2 content follows the save's layout. Translated location and mission names are descriptive where the installed translation catalog has no matching name.
+
+The bundled schematic uses the same coordinate calibration as the optional local map pack. To use a pack, select a folder containing five images named sengoku.jpg, heian.jpg, bakumatsu.jpg, edo.jpg and shimabara.jpg, and a manifest.json with a numeric version of 1 and a sha256 object mapping the five names without extensions to their SHA-256 digests. Studio verifies every image during import and verifies the selected image again before display. It stores the pack below the app state's maps folder.
+
+Live markers require the verified PC 3.0.2.0 executable and an existing marker group for the selected era. The runtime clears only slots written and read back in its current game session. If a write becomes uncertain, the runtime refuses further marker writes for that process instance. The TLA+ model in [spec/skill_capacity_markers](../../spec/skill_capacity_markers) covers the marker session's inspect, write, and readback transitions. The model refuses clearing a slot the session does not own and writing again after an uncertain readback. Synthetic worker and mock slot tests provide offline evidence. Live marker acceptance remains open.
+
 ## Historical catalog
 
 Status: **published baseline v0.8.2; v0.8.3 is an unpublished candidate with

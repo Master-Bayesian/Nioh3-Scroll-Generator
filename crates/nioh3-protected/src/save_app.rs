@@ -932,6 +932,29 @@ impl SaveApplication {
     /// intentionally reports replay evidence separately from legality: the
     /// current normal-input domain is not proven, so every row remains
     /// `insufficient_data` even when the generated projection matches.
+    fn skill_capacity(&self, save_id: &str) -> Result<Value, HostError> {
+        let path = self.save_path(save_id)?;
+        let bytes = read_save_bytes(&path)?;
+        let save = DecryptedSave::from_container(&bytes).map_err(HostError::from_save)?;
+        self.source.layout_gate(save.layout(), false)?;
+        if !sha256_bytes(&bytes).eq_ignore_ascii_case(&sha256_file(&path)?) {
+            return Err(HostError::rejected(
+                "Save changed while reading skill capacity",
+            ));
+        }
+        let report = nioh3_save::skill_capacity::analyze(
+            &save,
+            include_str!("../data/skill_capacity_catalog_v302.json"),
+        )
+        .map_err(HostError::from_save)?;
+        let calibration: Value =
+            serde_json::from_str(include_str!("../data/skill_capacity_map_calibration.json"))
+                .map_err(|error| {
+                    HostError::rejected(format!("Invalid skill capacity map calibration: {error}"))
+                })?;
+        Ok(json!({"skill_capacity":report,"map_calibration":calibration}))
+    }
+
     fn audit_scrolls(&mut self, save_id: &str, snapshot_id: &str) -> Result<Value, HostError> {
         let source_sha256 = self
             .current_snapshot_hash(save_id, snapshot_id)?
@@ -2322,7 +2345,7 @@ impl RoleApplication for SaveApplication {
     }
 
     fn direct(&mut self, method: &str, params: &Value) -> Result<Value, HostError> {
-        if self.source.installed().is_some() {
+        if method == "save.skill_capacity" || self.source.installed().is_some() {
             return self.dispatch(method.trim_start_matches("save."), params.clone());
         }
         Err(HostError::rejected(format!(
@@ -2379,6 +2402,7 @@ impl SaveApplication {
             "discover" => Ok(self.discover()),
             "inventory" => self.inventory(&param_str(&params, "save_id")?),
             "character" => self.character(&param_str(&params, "save_id")?),
+            "skill_capacity" => self.skill_capacity(&param_str(&params, "save_id")?),
             "prepare_character_edit" => self.prepare_character_edit(&params),
             "audit_scrolls" => self.audit_scrolls(
                 &param_str(&params, "save_id")?,

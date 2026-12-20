@@ -1,0 +1,4 @@
+[
+  {"name":"foreign-marker-clear","overrides":{"CheckOwnership":false},"expected":"Invariant WritesRequireVerifiedOwnership is violated"},
+  {"name":"write-after-uncertain","overrides":{"CheckUncertain":false},"expected":"Invariant WritesRequireVerifiedOwnership is violated"}
+]

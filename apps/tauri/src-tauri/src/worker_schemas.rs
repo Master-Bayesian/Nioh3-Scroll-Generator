@@ -13,6 +13,100 @@ fn allow_scroll_dispatched_unverified(response: &mut Value) {
     }
 }
 
+fn extend_skill_capacity(request: &mut Value, response: &mut Value) -> Result<(), String> {
+    fn object(fields: Value) -> Value {
+        let required: Vec<_> = fields
+            .as_object()
+            .into_iter()
+            .flatten()
+            .map(|(key, _)| key)
+            .collect();
+        json!({"type":"object","additionalProperties":false,"required":required,"properties":fields})
+    }
+
+    let variants = request["oneOf"]
+        .as_array_mut()
+        .ok_or("missing request variants")?;
+    let mut variant = variants
+        .iter()
+        .find(|v| v["properties"]["method"]["const"] == "save.character")
+        .ok_or("missing registered-save request")?
+        .clone();
+    variant["properties"]["method"]["const"] = json!("save.skill_capacity");
+    variants.push(variant);
+    variants.push(object(json!({
+        "protocol":{"const":1},"id":{"type":"string","minLength":1,"maxLength":64},
+        "method":{"const":"runtime.skill_capacity_markers"},
+        "params":{"oneOf":[
+            object(json!({"action":{"const":"inspect"}})),
+            object(json!({"action":{"enum":["place","clear"]},"object_id":{
+                "type":"integer","minimum":1,"maximum":u32::MAX}}))
+        ]}
+    })));
+
+    let int = json!({"type":"integer"});
+    let uint = json!({"type":"integer","minimum":0});
+    let string = json!({"type":"string"});
+    let numeric = json!({"type":"number"});
+    let flag = json!({"type":"boolean"});
+    let category = json!({"enum":["common","samurai","ninja"]});
+    let kind = json!({"enum":["scroll","note"]});
+    let reward = object(json!({"category":category,"item_type":kind,"count":uint}));
+    let rows = |items, max| json!({"type":"array","items":items,"maxItems":max});
+    let summary = object(
+        json!({"category":category,"base":uint,"added":uint,"total":uint,
+        "notes_held":uint,"scrolls_held":uint,"explained_note_units":uint,"gap_notes":int}),
+    );
+    let region = object(
+        json!({"id":uint,"name":string,"era":string,"score":uint,"level":uint,
+        "tier_claimed":uint,"rewards":rows(object(json!({"tier":uint,"reward":reward,"claimed":flag})),16)}),
+    );
+    let shop = object(
+        json!({"id":string,"group":uint,"category":category,"item_type":kind,
+        "price":uint,"bought":uint,"remaining":{"type":["integer","null"],"minimum":0}}),
+    );
+    let point = object(
+        json!({"object_id":uint,"era":string,"kind":string,"category":category,
+        "item_type":kind,"count":uint,"x":numeric,"z":numeric,"opened":flag,"strict_confirmed":flag,
+        "flag_present":{"type":["boolean","null"]},"ng_states":{"type":["array","null"],"minItems":4,
+            "maxItems":4,"items":uint}}),
+    );
+    let mission = object(
+        json!({"id":uint,"name":string,"era":string,"slots":rows(object(json!({
+        "playthrough":uint,"cleared":flag,"items":rows(reward.clone(),16)})),5)}),
+    );
+    let enemy = object(json!({"id":uint,"defeated":{"type":["boolean","null"]},
+        "in_auxiliary_table":flag,"items":rows(reward,16)}));
+    let marker =
+        object(json!({"group_value":uint,"slot_index":uint,"icon_id":uint,"x":uint,"z":uint}));
+    let calibration = object(json!({
+        "eras":{"type":"object","minProperties":5,"maxProperties":5,"additionalProperties":object(json!({
+            "width":uint,"height":uint,"fit":object(json!({"formula":string,"x0":numeric,"z0":numeric,"s":numeric}))
+        }))},
+        "regions":rows(object(json!({"id":uint,"name":string,"era":string,"cx":numeric,"cz":numeric,
+            "min_x":numeric,"min_z":numeric,"max_x":numeric,"max_z":numeric})),42)
+    }));
+    let report = object(
+        json!({"dlc2":flag,"summary":{"type":"array","items":summary,"minItems":3,"maxItems":3},
+        "regions":rows(region,42),"shops":rows(shop,64),"map_points":rows(point,128),
+        "missions":rows(mission,64),"enemies":rows(enemy,16),"markers":rows(marker,600)}),
+    );
+    let result = object(json!({"skill_capacity":report,"map_calibration":calibration}));
+    let marker_status = object(json!({"skill_markers":object(json!({
+        "eras":rows(uint.clone(),16),
+        "markers":rows(object(json!({"era":uint,"icon_id":uint,"x":uint,"z":uint,"owned":flag})),800),
+        "uncertain":flag
+    }))}));
+    let marker_outcome = object(json!({
+        "skill_marker_outcome":{"enum":["placed","already_present","cleared","not_owned"]}
+    }));
+    response["oneOf"][0]["properties"]["result"]["anyOf"]
+        .as_array_mut()
+        .ok_or("missing response variants")?
+        .extend([result, marker_status, marker_outcome]);
+    Ok(())
+}
+
 pub(super) struct Schemas {
     pub request: jsonschema::Validator,
     pub response: jsonschema::Validator,
@@ -32,6 +126,7 @@ pub(super) fn compile_schemas(
     let mut response = parse(response_bytes)?;
     if matches!(role, "save" | "runtime") {
         allow_scroll_dispatched_unverified(&mut response);
+        extend_skill_capacity(&mut request, &mut response)?;
     }
     if pc30001 {
         match role {
@@ -443,5 +538,37 @@ fn extend_search(request: &mut Value, response: &mut Value) -> Result<(), String
         })
         .ok_or("missing preview schema")?;
     preview["properties"]["candidate"] = schema;
+    Ok(())
+}
+
+
+#[test]
+fn skill_capacity_schemas_preserve_wire_digest_and_require_registered_ids() -> Result<(), String> {
+    let request = include_bytes!("../../../../packages/contracts/protected-request.schema.json");
+    let response = include_bytes!("../../../../packages/contracts/protected-response.schema.json");
+    for installed in [false, true] {
+        let wire = compile_schemas("save", request, response, installed)?;
+        assert_eq!(
+            wire.digest,
+            "e72032aba64cbeb56f679a3d4d03372965f99c6dda565bc3fae45b5a1dbacef7"
+        );
+        let mut frame = json!({"protocol":1,"id":"x","method":"save.skill_capacity","params":{"save_id":"a".repeat(32)}});
+        assert!(wire.request.is_valid(&frame));
+        frame["params"]["path"] = json!("SAVEDATA.BIN");
+        assert!(!wire.request.is_valid(&frame));
+        frame["method"] = json!("runtime.skill_capacity_markers");
+        frame["params"] = json!({"action":"place","object_id":42});
+        assert!(wire.request.is_valid(&frame));
+        frame["params"]["address"] = json!(42);
+        assert!(!wire.request.is_valid(&frame));
+        assert!(wire.response.is_valid(&json!({"protocol":1,"id":"x","ok":true,"result":{
+            "skill_markers":{"eras":[150],"markers":[{"era":150,"icon_id":21655,"x":4,"z":5,"owned":true}],"uncertain":false}
+        }})));
+        assert!(!wire
+            .response
+            .is_valid(&json!({"protocol":1,"id":"x","ok":true,"result":{
+                "skill_capacity":{"summary":[]}
+            }})));
+    }
     Ok(())
 }

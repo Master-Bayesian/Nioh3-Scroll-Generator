@@ -5,6 +5,7 @@ mod game_version;
 mod onefile;
 mod package;
 mod pc30001;
+mod skill_capacity_maps;
 mod state_roots;
 mod storage;
 mod telemetry;
@@ -361,6 +362,20 @@ async fn desktop_request(
                     .map_err(|e| e.to_string())?;
             }
             Ok(result)
+        }
+        "review:skill-capacity-map" => {
+            match value["action"].as_str() {
+                Some("image") => skill_capacity_maps::image(
+                    &broker.data, value["era"].as_str().ok_or("SKILL_CAPACITY_MAP_INVALID_ERA")?,
+                ),
+                Some("import") => match app.dialog().file().blocking_pick_folder() {
+                    Some(folder) => skill_capacity_maps::import(
+                        &broker.data, &folder.into_path().map_err(|error| error.to_string())?,
+                    ),
+                    None => Ok(Value::Null),
+                },
+                _ => Err("INVALID_SKILL_CAPACITY_MAP_ACTION".into()),
+            }
         }
         "review:game-installation" => {
             let _guard = broker.storage.lock().await;

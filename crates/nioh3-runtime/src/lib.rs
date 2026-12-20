@@ -15,6 +15,7 @@ pub mod mutation;
 pub mod pc30001;
 pub mod platform;
 pub mod profile;
+pub mod skill_capacity_live;
 pub mod status;
 
 pub use error::RuntimeError;

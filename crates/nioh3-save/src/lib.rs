@@ -16,6 +16,7 @@ pub mod nioh_cipher;
 pub mod paths;
 pub mod resign;
 pub mod save;
+pub mod skill_capacity;
 pub mod transaction;
 pub mod transform;
 pub mod user_layout;

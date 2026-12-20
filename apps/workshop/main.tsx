@@ -43,6 +43,7 @@ import "./arc.css";
 import { BackupManager } from "./BackupManager";
 import { Editor } from "./Editor";
 import { CharacterEditor } from "./CharacterEditor";
+import { SkillCapacity } from "./SkillCapacity";
 import { RuntimeCompatibility } from "./RuntimeCompatibility";
 import { GameInstallation, GameVersionHint } from "./GameInstallation";
 import type { GameInstallationInspection, TelemetryStatus } from "../desktop/src/review-api";
@@ -1288,7 +1289,7 @@ function App() {
               ? "存档管理"
               : page === "equipment"
                 ? "装备与道具"
-                : "绘卷编辑"}
+                : page === "skill-capacity" ? "技能容量" : "绘卷编辑"}
         </h1>
         <nav
           className="nav"
@@ -1349,9 +1350,16 @@ function App() {
           >
             <span>装备与道具</span>
           </button>
-          <button className="coming-soon" disabled>
+          {desktop ? <button
+            className={page === "skill-capacity" ? "active" : ""}
+            disabled={!!pc30001Problem}
+            onClick={() => setPage("skill-capacity")}
+            aria-label="技能容量"
+          >
+            <span>技能容量</span>
+          </button> : <button className="coming-soon" disabled>
             <span>敬请期待</span>
-          </button>
+          </button>}
         </nav>
         <div className="toplinks">
           {desktop && <UpdateNotice onOpen={openUpdatePrompt} />}
@@ -2966,6 +2974,7 @@ function App() {
       )}
       {page === "backups" && <BackupManager />}
       {page === "equipment" && <CharacterEditor showIds={showIds} />}
+      {page === "skill-capacity" && desktop && <SkillCapacity />}
       <div className="toast" role="status" hidden={!toast}>
         {toast}
         <button aria-label="关闭提示" onClick={() => setToast("")}>

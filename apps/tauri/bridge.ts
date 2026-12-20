@@ -17,6 +17,7 @@ window.support = { diagnostics: () => call('support:diagnostics'), exportDiagnos
 window.review = {
   favorites: p => call('review:favorites', p), update: p => call('review:update', p), auxiliary: p => call('review:auxiliary', p), dataDirectory: p => call('review:data-directory', p),
   gameInstallation: p => call('review:game-installation', p),
+  skillCapacityMap: p => call('review:skill-capacity-map', p),
   openSaveFolder: p => call('review:save-folder', p), log: p => call('review:log', p), copyLog: () => call('review:copy-log'), exportFeedback: () => call('review:feedback'),windowAction: p => call('review:window', p),
   retain: p => call('review:retain', p), release: p => call('review:release', p), preview: p => call('review:preview', p), prepareCart: p => call('review:prepare-cart', p),
   openBackupFolder: () => call('review:backup-folder'), openLink: p => call('review:link', p), copyText: p => call('review:copy', p),
