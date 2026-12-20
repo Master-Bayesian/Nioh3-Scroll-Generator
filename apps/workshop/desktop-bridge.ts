@@ -1,4 +1,4 @@
-import {installedEnemies, installedRules, pc30001} from "../tauri/pc30001-data";
+import {installedEffects, installedEnemies, installedRules, pc30001} from "../tauri/pc30001-data";
 import {catalogKey, hydrateCatalog, installedPool, poolKey} from "./installed-catalog";
 import type { CatalogOptions, InstalledFields, StartParams } from "../desktop/src/worker-client";
 import type {
@@ -235,7 +235,8 @@ export function candidateSample(
       .filter((e) => e.effect_id !== 0xffffffff)
       .map((e) => {
         const id = String(e.effect_id);
-        const editorName = data.editorEffects.find((effect) => effect.id === id)?.name;
+        const installed = installedEffects.get(e.effect_id);
+        const editorName = installed?.name ?? data.editorEffects.find((effect) => effect.id === id)?.name;
         const grace = pc30001 ? (e.metadata & 0x0002_0000) !== 0
           : graces.has(e.effect_id) && ((candidate.rarity === 4 && e.slot === 5) ||
             (candidate.rarity === 5 && e.slot === 6));
@@ -244,6 +245,7 @@ export function candidateSample(
         return {
           id,
           name: (pc30001 && editorName) || names.get(e.effect_id) || editorName || "未知词条",
+          ...(installed ? {raw_rarity_tier:installed.raw_rarity_tier,journey_start:installed.journey_start} : {}),
           roll: e.roll_percent ?? 0,
           raw: e.value,
           ...(star ? { star: true } : {}),
@@ -270,8 +272,8 @@ export function candidateSample(
     rules:
       auxiliary?.special_rules.map((r) => ({
         key: r.key,
-        name: ruleNames.get(r.key) || "未知规则",
-        value:
+        name: installedRules.get(r.key)?.name || ruleNames.get(r.key) || "未知规则",
+        value: installedRules.get(r.key)?.label ?? (
           r.display_value === null
             ? r.display_grade || ""
             : String(r.display_value) +
@@ -279,7 +281,7 @@ export function candidateSample(
                 ? "%"
                 : r.display_unit === "seconds"
                   ? " 秒"
-                  : ""),
+                  : "")),
       })) || [],
   };
 }
@@ -347,10 +349,12 @@ export function formQuery(params: StartParams): Query {
         `${value.playthrough}-${value.rarity}` as keyof typeof data.contexts
       ];
   const effects: Query["effects"] = [];
+  const catalogEffects = pc30001 ? installedPool(value.playthrough,value.rarity,value.calamity_extra,value.revision)?.effects : undefined;
   const add = (id: number, mode = 0, cross = false) => {
     if (effects.some((e) => Number(e.id) === id)) return;
     effects.push({
       id: String(id),
+      allowed_positions: catalogEffects?.find(effect=>effect.id===String(id))?.allowed_positions,
       name:
         context?.effects.find((e) => e.id === String(id))?.name ||
         data.editorEffects.find((e) => e.id === String(id))?.name ||
@@ -373,7 +377,8 @@ export function formQuery(params: StartParams): Query {
   if (value.effect_occurrences?.length) {
     effects.length = 0;
     let group = 0;
-    for (const requirement of value.effect_occurrences) {
+    const occurrences=[...value.effect_occurrences].sort((a,b)=>Number(b.scope==='primary')-Number(a.scope==='primary'));
+    for (const requirement of occurrences) {
       const mode =
         requirement.scope === "primary" || requirement.alternatives.length === 1
           ? 0
@@ -381,6 +386,7 @@ export function formQuery(params: StartParams): Query {
       for (const item of requirement.alternatives)
         effects.push({
           id: String(item.effect_id),
+          allowed_positions: catalogEffects?.find(effect=>effect.id===String(item.effect_id))?.allowed_positions,
           choiceId: crypto.randomUUID(),
           name:
             context?.effects.find((e) => e.id === String(item.effect_id))
@@ -451,7 +457,7 @@ export function formQuery(params: StartParams): Query {
       value.grace_effect_ids ||
       (value.grace_effect_id === null ? [] : [value.grace_effect_id])
     ).map(String),
-    unrestricted: !value.primary_effect_ids.length,
+    unrestricted: value.effect_occurrences?.length ? !value.effect_occurrences.some(r=>r.scope==='primary') : !value.primary_effect_ids.length,
     primaryCount: Math.max(1, value.effect_occurrences?.find(r=>r.scope==='primary')?.alternatives.length??value.primary_effect_ids.length),
     ng: value.playthrough,
     ...(pc30001 ? {revision:value.revision || 2,calamityExtra:!!value.calamity_extra,record_type:value.record_type,

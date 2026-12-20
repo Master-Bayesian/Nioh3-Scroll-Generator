@@ -15,6 +15,11 @@ PC `v3.00.02` retains the PC `v3.00.01` offline generation rules, compact revisi
 - **Executable / `.text` scope:** On-disk PC `3.0.2.0` `Nioh3.exe` `.text` is SteamStub-encrypted, so instruction disassembly in the shared PC `3.0.x` mechanics and combat manuals below is verified on unencrypted PC `3.0.1.0` `.text` with byte-identical data tables on `3.0.2.0`. Table hashes establish identical pinned offline inputs and outputs under the same implementation; they do not independently prove unchanged executable code outside the `22` anchored sites in `pc_v3_00_02.json`.
 - Code and data RVAs shifted in the `3.0.2.0` executable; exact-version, hash-gated profiles are mandatory and PC `3.00.01` runtime addresses must never be applied directly to `3.00.02`.
 
+## Scroll Paths
+
+- [Player guide to all nine Paths](scroll-paths-player.md)
+- [Effect IDs, modifier pools and guard calculation](scroll-paths.md)
+
 ## Shared PC 3.0.x mechanics & combat manuals
 
 - [Scroll and equipment generation rules](../pc-v3.00.01/scroll-and-equipment-generation.md)

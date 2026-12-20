@@ -1,6 +1,6 @@
-import {installedTitle,pc30001} from "../tauri/pc30001-data";
+import {installedEffects,installedTitle,pc30001} from "../tauri/pc30001-data";
 import React from "react";
-import { data, type Sample } from "./model";
+import { data, effectTierLabel, ruleValueLabel, type Sample } from "./model";
 import { copyText } from "./desktop-bridge";
 import { enemyDisplayState, type EnemyDisplayState } from "./enemy-preview";
 import { scrollTypeLabel } from "./installed-catalog";
@@ -104,7 +104,8 @@ export function ScrollCard({
               <span className="slot-mark">{i === 0 ? "◆" : "◇"}</span>
               <div>
                 <span>{e.star === true && (e.role === "主词条" || e.role === "副词条") &&
-                  <span className="scroll-effect-star" role="img" aria-label="星号词条"><span aria-hidden="true">★</span></span>}{e.name}</span>
+                  <span className="scroll-effect-star" role="img" aria-label="星号词条"><span aria-hidden="true">★</span></span>}{installedEffects.get(Number(e.id))?.name ?? e.name}</span>
+                {effectTierLabel(e.id) && <small className="effect-tier">{effectTierLabel(e.id)}</small>}
                 {showIds && (
                   <small>
                     {hex(e.id)} · {e.role}
@@ -142,7 +143,7 @@ export function ScrollCard({
           r ? (
             <p className="scroll-rule" key={i}>
               <span title={r.name}>{r.name}</span>
-              <strong>{r.value}</strong>
+              <strong>{ruleValueLabel(r.key,r.value)}</strong>
             </p>
           ) : (
             <p className="scroll-rule empty-line" key={i}>

@@ -713,6 +713,23 @@ fn installed_star_search_schema_preserves_raw_digest() -> Result<(), String> {
     assert!(!legacy.response.is_valid(&handshake));
     handshake["result"]["capabilities"]["star_effect_filter"] = json!("true");
     assert!(!installed.response.is_valid(&handshake));
+
+    let mut catalog = json!({"protocol":1,"id":"catalog","ok":true,"result":{
+        "context_digest":"a".repeat(64),"record_type":0xd523,"revision":2,"mode_mask":4,
+        "ordinary_effects":[{"effect_id":0x5a80,"name":"Path of the Demon","allowed_positions":[2],
+            "raw_rarity_tier":5,"journey_start":1,"display_tier":"unknown"}],
+        "grace_effects":[],
+        "grace_roster":[{"effect_id":0xedde,"name":"Grace of Atago Gongen","raw_rarity_tier":null,
+            "journey_start":null,"display_tier":"unknown","profiles":[{"record_type":0xdd82,"mode_mask":1,"rarity":5}]}],
+        "recommended_level":{"minimum_internal_level":1,"maximum_internal_level":200,
+            "minimum_displayed_level":1,"maximum_displayed_level":350,
+            "selection_policy":"lowest_canonical_internal_level","evidence":"captured_native_curve_prediction"}
+    }});
+    assert!(installed.response.is_valid(&catalog), "{catalog}");
+    assert!(!legacy.response.is_valid(&catalog));
+    catalog["result"]["ordinary_effects"][0]["allowed_positions"] = json!([0]);
+    assert!(!installed.response.is_valid(&catalog));
+
     Ok(())
 }
 
@@ -766,6 +783,28 @@ fn extend_search(request: &mut Value, response: &mut Value) -> Result<(), String
     catalog["record_type"] = json!({"enum":[0x1e82,0x516d,0xe604,0xdd82,0xd523]});
     catalog["revision"] = json!({"enum":[1,2]});
     catalog["mode_mask"] = json!({"enum":[1,2,4]});
+    for key in ["ordinary_effects", "grace_effects"] {
+        let effect = &mut catalog[key]["items"]["properties"];
+        effect["raw_rarity_tier"] =
+            json!({"type":["integer","null"],"minimum":0,"maximum":u32::MAX});
+        effect["journey_start"] = json!({"enum":[1,3,4,null]});
+        effect["display_tier"] = json!({"const":"unknown"});
+    }
+    catalog["ordinary_effects"]["items"]["properties"]["allowed_positions"] = json!({"type":"array","items":{"type":"integer","minimum":1,"maximum":8},"uniqueItems":true});
+    let mut grace = catalog["grace_effects"]["items"].clone();
+    grace["properties"]["profiles"] = json!({
+        "type":"array","minItems":1,"items":{
+            "type":"object","additionalProperties":false,
+            "properties":{
+                "record_type":{"enum":[0x1e82,0x516d,0xe604,0xdd82,0xd523]},
+                "mode_mask":{"enum":[1,2,4]},
+                "rarity":{"enum":[4,5]}
+            },
+            "required":["record_type","mode_mask","rarity"]
+        }
+    });
+    grace["required"] = json!(["effect_id", "name", "profiles"]);
+    catalog["grace_roster"] = json!({"type":"array","items":grace});
     // Both the inline preview and job results carry the same candidate.
     let candidate = &mut definitions["JobSnapshot"]["properties"]["candidates"]["items"];
     let p = &mut candidate["properties"];
@@ -905,7 +944,6 @@ fn shura_jade_routes_preserve_raw_digest() -> Result<(), String> {
     }
     Ok(())
 }
-
 
 #[test]
 fn skill_capacity_schemas_preserve_wire_digest_and_require_registered_ids() -> Result<(), String> {

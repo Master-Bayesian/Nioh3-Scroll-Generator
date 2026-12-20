@@ -6,6 +6,7 @@ export const EMPTY_EFFECT = 0xffffffff;
 export interface PickerCandidate {
   id: number;
   star?: boolean;
+  disabledReason?: string;
 }
 const searchable = (text: string) => text + " " + localize(text);
 export function hex(value: number) {
@@ -23,12 +24,13 @@ export function parseEffectId(text: string): number | null {
  * Effect picker: opening it always lists every candidate; only text typed after
  * opening filters the list, so the current effect never hides the others.
  */
-export function EffectPicker<C extends PickerCandidate>({ value, star, candidates, label, onPick, accessibleName, placeholder = "（空）" }: {
+export function EffectPicker<C extends PickerCandidate>({ value, star, candidates, label, badge, onPick, accessibleName, placeholder = "（空）" }: {
   value: string;
   /** The saved star marker of the current effect, when it is unchanged. */
   star?: boolean;
   candidates: C[];
   label: (candidate: C) => string;
+  badge?: (id: number) => string | undefined;
   onPick: (candidate: C | PickerCandidate) => void;
   accessibleName: string;
   placeholder?: string;
@@ -68,6 +70,7 @@ export function EffectPicker<C extends PickerCandidate>({ value, star, candidate
   }
 
   function pick(candidate: C | PickerCandidate) {
+    if (candidate.disabledReason) return;
     onPick(candidate);
     close();
   }
@@ -81,7 +84,7 @@ export function EffectPicker<C extends PickerCandidate>({ value, star, candidate
     <div className="effect-picker" ref={box}>
       <input
         role="combobox"
-        aria-label={accessibleName}
+        aria-label={current === null || current === EMPTY_EFFECT ? accessibleName : `${accessibleName} ${localize(currentLabel)} ${hex(current)}`}
         aria-autocomplete="list"
         aria-expanded={open}
         aria-controls={open ? listId : undefined}
@@ -124,6 +127,7 @@ export function EffectPicker<C extends PickerCandidate>({ value, star, candidate
           }
         }}
       />
+      {!open && current !== null && badge?.(current) && <small className="effect-tier">{badge(current)}</small>}
       {open && (
         <ul id={listId} className="effect-picker-list" role="listbox" aria-label={accessibleName}>
           {options.map((candidate, index) => (
@@ -133,13 +137,18 @@ export function EffectPicker<C extends PickerCandidate>({ value, star, candidate
                 type="button"
                 role="option"
                 tabIndex={-1}
+                aria-disabled={candidate.disabledReason ? true : undefined}
+                aria-describedby={candidate.disabledReason ? optionId(index) + '-reason' : undefined}
+                aria-label={index === 0 ? undefined : `${localize(label(candidate as C))} ${hex(candidate.id)} ${localize(badge?.(candidate.id) ?? '')}`.trim()}
                 aria-selected={activeIndex === null ? candidate.id === current : activeIndex === index}
                 className={activeIndex === index ? "keyboard-active" : candidate.id === current ? "current" : ""}
                 onMouseDown={event => event.preventDefault()}
                 onClick={() => pick(candidate)}
               >
                 {index === 0 ? "（空）" : label(candidate as C)}
+                {!!badge?.(candidate.id) && <small className="effect-tier">{badge(candidate.id)}</small>}
               </button>
+              {candidate.disabledReason && <small className="option-restriction" id={optionId(index) + '-reason'}>{candidate.disabledReason}</small>}
             </li>
           ))}
           {shown.length === 0 && <li className="effect-picker-empty" role="presentation">没有匹配的词条</li>}

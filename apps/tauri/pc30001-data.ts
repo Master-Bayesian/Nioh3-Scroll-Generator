@@ -9,11 +9,16 @@ export let pc30001=false
 export let pc30001Problem=''
 export type GameLanguage='zh-CN'|'en-US'|'ja-JP'
 interface Entry {id:number; name:string; mode:number; category:number; subtype:number; school:number; set_id:number; core:boolean; placeholder:boolean}
-interface Effect {id:number; name:string; argument:string|null; group:number; category:number;star:boolean}
-interface Rule {id:number; name:string; qualifier:string; raw_percent:number; raw_value:number}
+interface Effect {id:number; name:string; argument:string|null; group:number; category:number;star:boolean; raw_rarity_tier:number; journey_start:number|null; scroll_special:boolean; scroll_weights:number[]}
+type RulePresentation = {kind:'percent'|'seconds';value:number} | {kind:'grade';value:string} | {kind:'none'}
+interface Rule {id:number; name:string; qualifier:string; presentation:RulePresentation; suffix:string}
 interface Enemy {id:number; name:string}
 export const installedEnemies = new Map<number,string>()
-export const installedRules = new Map<number,{name:string; category:string; label:string}>()
+export const installedRules = new Map<number,{name:string; category:string; label:string; suffix:Record<GameLanguage,string>; presentation:RulePresentation}>()
+export const installedEffects = new Map<number,{
+  name:string; raw_rarity_tier:number; journey_start:number|null; scroll_special:boolean; display_tier:'unknown'|null
+}>()
+export const installedTerrainLabels = new Map<number,string>()
 export const installedSkillNames = new Map<number,string>()
 export const possessedKeys = new Set<number>()
 export interface GameData {
@@ -24,6 +29,7 @@ export interface GameData {
   locale:GameLanguage
   items:Record<string,Entry>
   effects:Record<string,Effect>
+  terrain_effect_names:Record<string,string>
   levels:{first:number;last:number;displayed:number[]}
 }
 
@@ -116,7 +122,10 @@ export function installPC30001(zh:GameData,en:GameData,ja:GameData){
     const a=en.rules[index],b=ja.rules[index]
     if(a?.id!==row.id || b?.id!==row.id)throw Error('PC30001_RULE_MISMATCH')
     const name=(category:boolean)=>named(ruleName(row,category),ruleName(a,category),ruleName(b,category),row.id)
-    installedRules.set(row.id,{name:name(false),category:name(true),label:row.raw_percent?String(row.raw_percent)+'%':row.raw_value?String(row.raw_value):subject(row.id)})
+    installedRules.set(row.id,{
+      name:name(false),category:name(true),label:row.suffix,presentation:row.presentation,
+      suffix:{'zh-CN':row.suffix,'en-US':a.suffix,'ja-JP':b.suffix},
+    })
   }
   const nativeItems=itemNames.items as Record<string,string[]>
   const sets=itemSets.items as Record<string,number>
@@ -128,11 +137,32 @@ export function installPC30001(zh:GameData,en:GameData,ja:GameData){
     if(label&&item.set_id&&zh.effects[String(item.set_id)])sets[id]=item.set_id
     else delete sets[id]
   }
+  for (const [key, name] of Object.entries(zh.terrain_effect_names)) {
+    installedTerrainLabels.set(Number(key), named(name,en.terrain_effect_names[key],ja.terrain_effect_names[key],Number(key)))
+  }
   const identity=catalog.editorIdentities as Record<string,{prefix:number;category:number;star:boolean}>
-  catalog.editorEffects=Object.entries(zh.effects).map(([id,e])=>{
+  const effectLabels=Object.entries(zh.effects).map(([id,e])=>({
+    id, e, names:[effectName(e,'zh-CN'),effectName(en.effects[id],'en-US'),effectName(ja.effects[id],'ja-JP')],
+  }))
+  const counts=[new Map<string,number>(),new Map<string,number>(),new Map<string,number>()]
+  for(const {names} of effectLabels)
+    names.forEach((name,index)=>counts[index].set(name,(counts[index].get(name) ?? 0)+1))
+  const journeyWords: Record<number,string>={1:'一周目起',3:'三周目起',4:'四周目起'}
+  const translations=labels.ui as Record<string,string[]>
+  catalog.editorEffects=effectLabels.map(({id,e,names})=>{
     identity[id]={prefix:e.group,category:e.category,star:e.star}
-    const name=named(effectName(e,'zh-CN'),effectName(en.effects[id],'en-US'),effectName(ja.effects[id],'ja-JP'),e.id)
-    return {id,name:name||subject(e.id)}
+    const eligibility=journeyWords[e.journey_start ?? 0] ?? '周目未确认'
+    const code=subject(e.id).slice(2)
+    const [chinese,english,japanese]=names.map((label,index)=>{
+      if(!label || (counts[index].get(label) ?? 0)<2)return label
+      const scope=index===0 ? eligibility : translations[eligibility][index-1]
+      return index===1 ? label+' ('+scope+' · '+code+')' : label+'（'+scope+' · '+code+'）'
+    })
+    const baseName=named(names[0],names[1],names[2],e.id)||subject(e.id)
+    const name=named(chinese,english,japanese,e.id)||baseName
+    installedEffects.set(e.id,{name,raw_rarity_tier:e.raw_rarity_tier,journey_start:e.journey_start,
+      scroll_special:e.scroll_special,display_tier:e.scroll_weights.some(weight=>weight>0)?'unknown':null})
+    return {id,name:baseName}
   })
   const levels=catalog.levels as Record<string,number|null>
   for(const key of Object.keys(levels))delete levels[key]

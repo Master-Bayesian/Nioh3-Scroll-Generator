@@ -288,6 +288,10 @@
       "Any terrain ·",
       "いずれかの地形 ·"
     ],
+    "（部分：{}）": [
+      " (partial: {})",
+      "（一部：{}）"
+    ],
     "挑战": [
       "Attempts",
       "挑戦"
@@ -8879,6 +8883,58 @@
     "貉宝箱": [
       "Mujina chest",
       "狢の宝箱"
+    ],
+    "一周目起": [
+      "Playthrough 1+",
+      "1周目以降"
+    ],
+    "三周目起": [
+      "Playthrough 3+",
+      "3周目以降"
+    ],
+    "四周目起": [
+      "Playthrough 4+",
+      "4周目以降"
+    ],
+    "周目未确认": [
+      "Playthrough unknown",
+      "周回不明"
+    ],
+    "稀有层级未知": [
+      "Rarity tier unknown",
+      "希少度の段階不明"
+    ],
+    "该词条只能在第 2 槽自然生成": [
+      "This effect can appear naturally only in Slot 2.",
+      "この特殊効果は第2枠にのみ自然に出現します。"
+    ],
+    "该恩宠无法在当前周目下自然生成": [
+      "This Grace cannot appear naturally in the current playthrough.",
+      "この恩寵は現在の周回では自然に出現しません。"
+    ],
+    "该恩宠无法在当前稀有度下自然生成": [
+      "This Grace cannot appear naturally at the current rarity.",
+      "この恩寵は現在の希少度では自然に出現しません。"
+    ],
+    "该恩宠无法在当前周目下自然生成，且无法在当前稀有度下自然生成": [
+      "This Grace cannot appear naturally in the current playthrough or at the current rarity.",
+      "この恩寵は現在の周回でも現在の希少度でも自然に出現しません。"
+    ],
+    "该恩宠无法在当前绘卷类型、周目和稀有度的组合下自然生成": [
+      "This Grace cannot appear naturally on a scroll of this type, playthrough, and rarity.",
+      "この恩寵は現在の絵巻の種類・周回・希少度の組み合わせでは自然に出現しません。"
+    ],
+    "目录已更新，已移除无法在当前设置下自然生成的恩宠条件。": [
+      "The catalog is updated. Grace filters unavailable under the current settings were removed.",
+      "カタログを更新し、現在の条件では自然に出現しない恩寵のフィルターを解除しました。"
+    ],
+    "无附加数值": [
+      "No additional value",
+      "追加数値なし"
+    ],
+    "无地形效果": [
+      "No terrain effects",
+      "地形効果なし"
     ]
   },
   "game": {

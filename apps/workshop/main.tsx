@@ -1,6 +1,6 @@
-import { calamityScroll, deepShura, installedPool, normalShura, scrollTypeLabel, standardBattleScroll } from "./installed-catalog";
+import { calamityScroll, deepShura, installedPool, normalShura, scrollTypeLabel, selectedTerrainGroups, standardBattleScroll, terrainGroups } from "./installed-catalog";
 import { installedTitle, pc30001, pc30001Problem } from "../tauri/pc30001-data";
-import { useUiLocale, setUiLocale, currentLocale, localize } from "./presentation";
+import { useUiLocale, setUiLocale, currentLocale, localize, localizeTerrainGroup } from "./presentation";
 import { ScrollCard } from "./ScrollCard";
 import {
   decideUpdatePrompt,
@@ -34,6 +34,10 @@ import {
   ANY_RULE_VALUE,
   ruleFamilyKeys,
   ruleFamilyValues,
+  ruleVariantLabel,
+  effectTierLabel,
+  canBePrimary,
+  primaryAllowed,
   type Query,
   type Sample,
   type SelectedEffect,
@@ -732,10 +736,37 @@ function App() {
   const dialogBackdropDismiss = useDialogBackdropDismiss();
   const pool = pc30001 && installedPool(q.ng,q.rarity,q.calamityExtra,q.revision);
   const catalog = pool || data;
+  const exactTerrainGroups = pool ? terrainGroups(pool.terrains) : [];
+  const terrainChips = pool
+    ? selectedTerrainGroups(exactTerrainGroups, q.terrains)
+    : q.terrains.map(id => ({
+        name: catalog.terrains.find(terrain => terrain.option_id === id)?.name ?? id,
+        ids: [id],
+        partial: false,
+      }));
+  const familyValueLabel=(category:string,value:string)=>{
+    const [key]=ruleFamilyKeys(category,value,catalog.rules);
+    return ruleVariantLabel(key,value);
+  };
   const context = pool ||
     data.contexts[`${q.ng}-${q.rarity}` as keyof typeof data.contexts];
-  const change = <K extends keyof Query>(key: K, value: Query[K]) =>
-    setQ((prev) => ({ ...prev, [key]: value }));
+  const change = <K extends keyof Query>(key: K, value: Query[K]) => {
+    if(!primaryAllowed({...q,[key]:value})) {
+      setStatus('该词条只能在第 2 槽自然生成');
+      return;
+    }
+    setQ(prev => ({...prev,[key]:value}));
+  };
+  function removeEffects(match: (effect:SelectedEffect)=>boolean) {
+    const effects=q.effects.filter(effect=>!match(effect));
+    const remaining={...q,effects};
+    if(!primaryAllowed(remaining)) {
+      const firstRestricted=effects.findIndex(effect=>!canBePrimary(effect));
+      if(firstRestricted===0)remaining.unrestricted=true;
+      else remaining.primaryCount=firstRestricted;
+    }
+    setQ(remaining);
+  }
   const dirty = JSON.stringify(q) !== JSON.stringify(submitted);
   const selected = results[index];
   const knownPreview = knownIdPreviewState({ origin: resultOrigin, input: direct,
@@ -915,13 +946,21 @@ function App() {
       const next=installedPool(ng,rarity,calamityExtra,revision);
       if(!next)return;
       void loadDesktopCatalog(rarity,{playthrough:ng as 1|2|3|4|5,calamity_extra:calamityExtra,revision});
-      setQ(prev=>({...prev,ng,rarity,revision,calamityExtra,record_type:undefined,
-        effects:prev.effects.filter(e=>next.effects.some(v=>v.id===e.id)),
+      setQ(prev=>{
+        const updated={...prev,ng,rarity,revision,calamityExtra,record_type:undefined,
+        effects:prev.effects.flatMap(e=>{
+          const candidate=next.effects.find(v=>v.id===e.id);
+          return candidate ? [{...e,...candidate}] : [];
+        }),
         graces:prev.graces.filter(id=>next.graces.some(v=>v.id===id)),
         enemies:prev.enemies.filter(e=>e.keys.every(k=>next.enemies.some(v=>v.keys.includes(k)))),
         rules:prev.rules.filter(r=>r.keys.every(k=>next.rules.some(v=>v.keys.includes(k)))),
-        terrains:prev.terrains.filter(id=>next.terrains.some(t=>t.option_id===id))}));
-      setStatus("周目／稀有度已切换，目录已更新。");
+        terrains:prev.terrains.filter(id=>next.terrains.some(t=>t.option_id===id))};
+        return primaryAllowed(updated) ? updated : {...updated,unrestricted:true};
+      });
+      setStatus(q.graces.some(id=>!next.graces.some(grace=>grace.id===id))
+        ? "目录已更新，已移除无法在当前设置下自然生成的恩宠条件。"
+        : "周目／稀有度已切换，目录已更新。");
       return;
     }
     if (ng !== 3) setInstallMode("save");
@@ -1176,7 +1215,7 @@ function App() {
           {q.unrestricted ? "任意槽" : primary ? "主词条备选" : "副词条"}
         </span>
         <span className="selected-name" title={hex(e.id)}>
-          {e.name}
+          {e.name}{effectTierLabel(e.id) && <small className="effect-tier">{effectTierLabel(e.id)}</small>}
         </span>
         {primary ? (
           q.primaryCount > 1 && (
@@ -1212,12 +1251,7 @@ function App() {
         <div className="row-actions">
           <button
             aria-label={"移除" + e.name}
-            onClick={() =>
-              change(
-                "effects",
-                q.effects.filter((x) => conditionKey(x) !== conditionKey(e)),
-              )
-            }
+            onClick={() => removeEffects(x=>conditionKey(x)===conditionKey(e))}
           >
             ×
           </button>
@@ -1230,7 +1264,7 @@ function App() {
     q.effects.length +
     q.enemies.length +
     q.rules.length +
-    q.terrains.length +
+    terrainChips.length +
     q.capacities.length +
     q.graces.length;
   // UI-018: what is already chosen lists first, so it can be found and unpicked.
@@ -1493,7 +1527,7 @@ function App() {
                 {(
                   [
                     ["装备加成 · 装备在身上", [["主副词条", "主副词条", "sand", q.effects.length], ["恩宠", "恩宠", "purple", q.graces.length]]],
-                    ["副本刷取 · 刷副本时", [["敌人", "敌人", "blue", q.enemies.length], ["特殊规则", "特殊规则", "rose", q.rules.length], ["地形影响与挑战次数", "地形 · 次数", "teal", q.terrains.length + q.capacities.length]]],
+                    ["副本刷取 · 刷副本时", [["敌人", "敌人", "blue", q.enemies.length], ["特殊规则", "特殊规则", "rose", q.rules.length], ["地形影响与挑战次数", "地形 · 次数", "teal", terrainChips.length + q.capacities.length]]],
                   ] as [string, [string, string, string, number][]][]
                 ).map(([group, tabs]) => (
                   <div className="catalog-tab-group" key={group}>
@@ -1539,28 +1573,35 @@ function App() {
                     <span>添加到条件</span>
                   </div>
                   <div className="catalog-list effects-list">
-                    {effectRows.map((e) => (
+                    {effectRows.map((e) => {
+                      const guidanceBlocked = !effectChosen(e.id) && !q.unrestricted && q.effects.length < q.primaryCount && !canBePrimary(e);
+                      return (
                       <div
                         className={"catalog-row " + (effectChosen(e.id) ? "chosen" : "")}
                         key={e.id}
                       >
                         <span>
                           {e.name}
+                          {effectTierLabel(e.id) && <small className="effect-tier">{effectTierLabel(e.id)}</small>}
                           {showIds && <small>{hex(e.id)}</small>}
                         </span>
                         <button
                           aria-label={
                             (effectChosen(e.id) ? "取消选择词条" : "添加词条") +
-                            e.name +
+                            localize(e.name) +
                             " " +
-                            e.id
+                            hex(e.id)
                           }
-                          title={effectChosen(e.id) ? "再点一次取消选择" : undefined}
+                          title={guidanceBlocked ? "该词条只能在第 2 槽自然生成" : effectChosen(e.id) ? "再点一次取消选择" : undefined}
+                          aria-disabled={guidanceBlocked || undefined}
                           disabled={q.effects.length >= 24 && !effectChosen(e.id)}
-                          onClick={() =>
-                            effectChosen(e.id)
-                              ? change("effects", q.effects.filter((x) => x.id !== e.id))
-                              : change("effects", [
+                          onClick={() => {
+                            if(guidanceBlocked)return;
+                            if(effectChosen(e.id)) {
+                              removeEffects(effect=>effect.id===e.id);
+                              return;
+                            }
+                            change("effects", [
                               ...q.effects,
                               {
                                 ...e,
@@ -1569,13 +1610,13 @@ function App() {
                                 roll: 0,
                                 cross: false,
                               },
-                            ])
-                          }
+                            ]);
+                          }}
                         >
                           {q.effects.some((x) => x.id === e.id) ? "已选" : "＋"}
                         </button>
                       </div>
-                    ))}
+                    );})}
                     {!effectRows.length && (
                       <p className="empty-list">没有匹配词条</p>
                     )}
@@ -1596,11 +1637,9 @@ function App() {
                     set={setGraceFind}
                   />
                   <div className="catalog-list grace-list">
-                    {chosenFirst(context.graces, (e) => q.graces.includes(e.id))
+                    {chosenFirst(pool ? pool.graceRoster : context.graces.map(e=>({...e,disabledReason:undefined})), (e) => q.graces.includes(e.id))
                       .filter((e) =>
-                        localize(e.name)
-                          .toLowerCase()
-                          .includes(graceFind.toLowerCase()),
+                        `${e.name} ${localize(e.name)} ${hex(e.id)}`.toLowerCase().includes(graceFind.toLowerCase()),
                       )
                       .map((e) => (
                         <div
@@ -1613,10 +1652,13 @@ function App() {
                           <span>
                             {e.name}
                             {showIds && <small>{hex(e.id)}</small>}
+                            {e.disabledReason && <small id={'grace-restriction-'+e.id} className="option-restriction">{e.disabledReason}</small>}
                           </span>
                           <button
-                            aria-label={"选择恩宠" + e.name}
-                            onClick={() =>
+                            aria-label={"选择恩宠" + localize(e.name) + " " + hex(e.id)}
+                            aria-disabled={!!e.disabledReason || undefined}
+                            aria-describedby={e.disabledReason ? 'grace-restriction-'+e.id : undefined}
+                            onClick={() => !e.disabledReason &&
                               change(
                                 "graces",
                                 q.graces.includes(e.id)
@@ -1629,7 +1671,7 @@ function App() {
                           </button>
                         </div>
                       ))}
-                    {!context.graces.length && (
+                    {!(pool ? pool.graceRoster : context.graces).length && (
                       <p className="empty-list">
                         当前周目／稀有度不开放恩宠筛选
                       </p>
@@ -1760,17 +1802,17 @@ function App() {
                             <Select
                               label={category + "统一数值"}
                               value={
-                                ruleDrafts["category:" + category] ||
+                                ruleDrafts["category:" + category] ??
                                 q.rules.find(
                                   (item) => item.id === "category:" + category,
-                                )?.variant ||
+                                )?.variant ??
                                 ANY_RULE_VALUE
                               }
                               options={[
                                 [ANY_RULE_VALUE, "任意数值"],
-                                ...ruleFamilyValues(category).map((value) => [
+                                ...ruleFamilyValues(category,catalog.rules).map((value) => [
                                   value,
-                                  value,
+                                  familyValueLabel(category,value),
                                 ]),
                               ]}
                               onChange={(value) =>
@@ -1786,10 +1828,10 @@ function App() {
                                   (r) => r.category === category,
                                 );
                                 const variant =
-                                  ruleDrafts["category:" + category] ||
+                                  ruleDrafts["category:" + category] ??
                                   q.rules.find(
                                     (item) => item.id === "category:" + category,
-                                  )?.variant ||
+                                  )?.variant ??
                                   ANY_RULE_VALUE;
                                 const rest = q.rules.filter(
                                   (r) =>
@@ -1801,7 +1843,7 @@ function App() {
                                   {
                                     id: "category:" + category,
                                     name: category,
-                                    keys: ruleFamilyKeys(category, variant),
+                                    keys: ruleFamilyKeys(category, variant,catalog.rules),
                                     variant,
                                   },
                                 ]);
@@ -1841,7 +1883,7 @@ function App() {
                                           (parseFloat(a.label) || 0) -
                                           (parseFloat(b.label) || 0),
                                       )
-                                      .map((v) => [String(v.key), v.label]),
+                                      .map((v) => [String(v.key), ruleVariantLabel(v.key,v.label)]),
                                   ]}
                                   onChange={(v) =>
                                     setRuleDrafts((prev) => ({
@@ -1893,7 +1935,12 @@ function App() {
                   help="地形条件之间取任一；精确项代表完整结果，不是地图场景。挑战次数筛选种子决定的初始上限，不是剩余次数。"
                 >
                   <div className="terrain-options">
-                    {catalog.terrains
+                    {exactTerrainGroups.map(({name,ids}) => {
+                      const selected=ids.every(id=>q.terrains.includes(id));
+                      return <button key={ids[0]} aria-pressed={selected} className={selected ? 'selected' : ''}
+                        onClick={()=>change('terrains',selected ? q.terrains.filter(id=>!ids.includes(id)) : [...new Set([...q.terrains,...ids])])}><>{localizeTerrainGroup(name)}</></button>;
+                    })}
+                    {!pool && catalog.terrains
                       .filter((t) => t.aggregate)
                       .map((t) => (
                         <button
@@ -1933,7 +1980,7 @@ function App() {
                           {t.name} · 全选
                         </button>
                       ))}
-                    {catalog.terrains
+                    {!pool && catalog.terrains
                       .filter((t) => !t.aggregate)
                       .map((t) => (
                         <button
@@ -2170,11 +2217,10 @@ function App() {
                         {!r.id.startsWith("category:") && (
                           <>
                             {" · "}
-                            {catalog.rules
+                            {(catalog.rules
                               .find((f) => f.id === r.id)
-                              ?.variants.find(
-                                (v) => String(v.key) === r.variant,
-                              )?.label ||
+                              ?.variants.filter(v=>String(v.key)===r.variant)
+                              .map(v=>ruleVariantLabel(v.key,v.label))[0]) ||
                               (r.variant === ANY_RULE_VALUE ||
                               r.variant === "任意变体" ||
                               r.variant === "任意对象／数值"
@@ -2203,9 +2249,9 @@ function App() {
                           value={r.variant}
                           options={[
                             [ANY_RULE_VALUE, "任意数值"],
-                            ...ruleFamilyValues(r.name).map((value) => [
+                            ...ruleFamilyValues(r.name,catalog.rules).map((value) => [
                               value,
-                              value,
+                              familyValueLabel(r.name,value),
                             ]),
                           ]}
                           onChange={(variant) =>
@@ -2215,7 +2261,7 @@ function App() {
                                 item.id === r.id
                                   ? {
                                       ...item,
-                                      keys: ruleFamilyKeys(r.name, variant),
+                                      keys: ruleFamilyKeys(r.name, variant,catalog.rules),
                                       variant,
                                     }
                                   : item,
@@ -2242,19 +2288,22 @@ function App() {
                     </div>
                   )}
                 </ConditionGroups>
-                {q.terrains.map((id) => (
+                {terrainChips.map(({ name, ids, partial }) => (
                   <button
                     className="chip"
-                    key={id}
+                    key={ids[0]}
                     onClick={() =>
                       change(
                         "terrains",
-                        q.terrains.filter((x) => x !== id),
+                        q.terrains.filter(id => !ids.includes(id)),
                       )
                     }
                   >
-                    地形任一 ·{" "}
-                    {catalog.terrains.find((t) => t.option_id === id)?.name} ×
+                    地形任一 · {pool ? <>{localizeTerrainGroup(name)}</> : name}
+                    {partial && localize("（部分：{}）").replace(
+                      "{}",
+                      ids.map(id => id.slice("terrain:".length).toUpperCase()).join(localize("、")),
+                    )} ×
                   </button>
                 ))}
                 {q.capacities.map((n) => (

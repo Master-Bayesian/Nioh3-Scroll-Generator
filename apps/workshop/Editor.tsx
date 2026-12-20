@@ -1,5 +1,5 @@
-import {installedPool} from "./installed-catalog";
-import { pc30001, scrollTitle } from "../tauri/pc30001-data";
+import {installedPool, type Pool} from "./installed-catalog";
+import { installedEffects, pc30001, scrollTitle } from "../tauri/pc30001-data";
 import { sameSnapshot } from "../desktop/src/save-session";
 import { Notice } from "./Notice";
 import {CountEditor} from "./CountEditor";
@@ -7,7 +7,7 @@ import {ScrollCompletion} from "./ScrollCompletion";
 import { localize } from "./presentation";
 import { useDialogBackdropDismiss } from "./use-dialog-backdrop-dismiss";
 import React, { useEffect, useState, useRef } from "react";
-import { data, type Sample, toRecordTransferCount } from "./model";
+import { data, effectTierLabel, ruleValueLabel, type Sample, toRecordTransferCount } from "./model";
 import { desktop } from "./desktop-bridge";
 import {
   saveSession,
@@ -103,7 +103,7 @@ const growthIds = pc30001 ? ["1"] : [
   ),
 ];
 type Contexts = Record<string, { effects: { id: string }[]; graces: { id: string }[] }>;
-function scopeCandidates(scope: EffectScope, ng: string, rarity: string, pool?:Contexts[string]): PickerCandidate[] {
+function scopeCandidates(scope: EffectScope, ng: string, rarity: string, pool?:Pool): PickerCandidate[] {
   if (scope === "all") return data.editorEffects.map((e) => ({ id: Number(e.id) }));
   const contexts = data.contexts as Contexts;
   const chosen =
@@ -114,10 +114,17 @@ function scopeCandidates(scope: EffectScope, ng: string, rarity: string, pool?:C
   for (const context of chosen)
     for (const effect of [...context.effects, ...context.graces]) ids.add(effect.id);
   if (scope === "scroll" || rarity === "3") growthIds.forEach((id) => ids.add(id));
-  return [...ids].map((id) => ({ id: Number(id) }));
+  const candidates:PickerCandidate[] = [...ids].map((id) => ({ id: Number(id) }));
+  if(scope === 'context' && pool) {
+    for(const grace of pool.graceRoster) {
+      if(grace.disabledReason && !ids.has(grace.id))
+        candidates.push({id:Number(grace.id),disabledReason:grace.disabledReason});
+    }
+  }
+  return candidates;
 }
 const effectLabel = (candidate: PickerCandidate) =>
-  effectNames.get(String(candidate.id)) || "未知词条 " + hex(candidate.id);
+  installedEffects.get(candidate.id)?.name || effectNames.get(String(candidate.id)) || "未知词条 " + hex(candidate.id);
 /** A star marks one save scroll; the same seed, rarity and playthrough is the same scroll. */
 const scrollKey = (s: Sample) =>
   [s.seed, s.rarity, s.saveEntry?.header.playthrough ?? s.playthrough ?? ""].join(":");
@@ -650,7 +657,7 @@ export function Editor({ cart }: { cart: Sample[] }) {
     [effectScope, draft.ng, draft.rarity, pool],
   );
   const inScope = React.useMemo(
-    () => new Set(candidates.map((c) => String(c.id))),
+    () => new Set(candidates.filter(c => !c.disabledReason).map((c) => String(c.id))),
     [candidates],
   );
   function replaceEffect(index: number, candidate: PickerCandidate) {
@@ -1289,6 +1296,7 @@ export function Editor({ cart }: { cart: Sample[] }) {
                           value={s.id}
                           candidates={candidates}
                           label={effectLabel}
+                          badge={effectTierLabel}
                           accessibleName={localize("词条") + " " + (i + 1)}
                           onPick={(candidate) => replaceEffect(i, candidate)}
                           placeholder="空槽"
@@ -1520,7 +1528,7 @@ export function Editor({ cart }: { cart: Sample[] }) {
                     .filter((t) => !t.aggregate)
                     .map((t) => (
                       <option key={t.option_id} value={t.option_id}>
-                        {t.name}
+                        {t.name}{pc30001 && ` · ${t.option_id.slice(8)}`}
                       </option>
                     ))}
                 </select>
@@ -1562,7 +1570,7 @@ export function Editor({ cart }: { cart: Sample[] }) {
                         <optgroup key={r.id} label={r.name}>
                           {r.variants.map((v) => (
                             <option key={v.key} value={v.key}>
-                              {r.name} · {v.label}
+                              {r.name}{v.label && ` · ${ruleValueLabel(v.key,v.label)}`}
                             </option>
                           ))}
                         </optgroup>
@@ -1661,7 +1669,7 @@ export function Editor({ cart }: { cart: Sample[] }) {
           {draft.slots.map((s, i) => (
             <div className="effect-line" key={i}>
               <span>{i + 1}</span>
-              <div>{s.name}</div>
+              <div>{s.id===String(EMPTY_EFFECT) ? s.name : effectLabel({id:Number(s.id)})}{effectTierLabel(s.id) && <small className="effect-tier">{effectTierLabel(s.id)}</small>}</div>
               <strong title="原始数值">
                 {s.raw}
                 {slotRange(s) && <small className="value-range">范围 {slotRange(s)}</small>}
@@ -1684,7 +1692,7 @@ export function Editor({ cart }: { cart: Sample[] }) {
               shown.rules.map((r, i) => (
                 <p className="scroll-rule" key={i}>
                   <span title={r.name}>{r.name}</span>
-                  <strong>{r.value}</strong>
+                  <strong>{ruleValueLabel(r.key,r.value)}</strong>
                 </p>
               ))
             ) : (

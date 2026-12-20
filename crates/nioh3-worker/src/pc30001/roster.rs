@@ -4,7 +4,7 @@ use nioh3_domain::{
     enemy::{MissionVariant, Possession},
     preview::*,
 };
-use nioh3_pc30001::resources::EnemyDatabase;
+use nioh3_pc30001::{resources::EnemyDatabase, rule_presentation, RulePresentation};
 
 pub(super) fn terrains(r: &Resources, rev: Revision) -> &[[u8; 12]] {
     match rev {
@@ -190,18 +190,33 @@ pub(super) fn compose(r: &Resources, p: Profile) -> Result<ComposedPreview> {
             .iter()
             .find(|d| word(*d, 24) == key)
             .ok_or("rule detail absent")?;
-        let offset = if float(detail, 20) != 0.0 { 20 } else { 16 };
-        let value = float(detail, offset);
+        let presentation = rule_presentation(word(&rules[i], 20), detail)?;
+        let offset = presentation.source_offset(detail);
+        let (display_value, display_unit, display_grade) = match presentation {
+            RulePresentation::Percent(value) => (Some(value.into()), Some("percent"), None),
+            RulePresentation::Seconds(value) => (Some(value.into()), Some("seconds"), None),
+            RulePresentation::Grade(grade) => (None, Some("grade"), Some(grade)),
+            RulePresentation::None => (None, None, None),
+        };
+        let (qualifier_kind, qualifier_key) = [
+            ("text", long(detail, 4)),
+            ("item", u32::from(word(detail, 26))),
+            ("enemy", long(detail, 0)),
+            ("effect", u32::from(word(detail, 28))),
+        ]
+        .into_iter()
+        .find(|(_, key)| *key != 0)
+        .unzip();
         entries.push(SpecialRuleEntry {
             key,
             row_index: i,
-            raw_value: Some(value),
-            display_value: Some(value.into()),
-            display_unit: (offset == 20).then_some("%"),
-            display_grade: None,
-            value_source_offset: Some(offset),
-            qualifier_kind: None,
-            qualifier_key: None,
+            raw_value: offset.map(|offset| float(detail, offset)),
+            display_value,
+            display_unit,
+            display_grade,
+            value_source_offset: offset,
+            qualifier_kind,
+            qualifier_key,
         });
     }
     let positions = r

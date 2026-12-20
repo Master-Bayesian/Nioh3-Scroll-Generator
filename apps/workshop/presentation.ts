@@ -43,6 +43,12 @@ export function localizeName(text: string): string | null {
   const names = maps.get(locale);
   return names?.[text.trim()] ?? names?.[text.replace(/\s+/g, " ").trim()] ?? null;
 }
+export function localizeTerrainGroup(name: string): string {
+  if (locale === "zh-CN") return name;
+  // Terrain labels use game text even when the same Chinese word is also UI terminology.
+  const gameNames: Record<string, string> = resources.game[locale];
+  return name.split(" + ").map(part => gameNames[part] ?? localize(part)).join(" + ");
+}
 export function localize(text: string): string {
   text=text.replace(/\s+/g,' ');
   text = publicError(text);

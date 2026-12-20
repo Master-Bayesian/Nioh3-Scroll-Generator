@@ -7,6 +7,15 @@ import { build } from 'esbuild';
 import { chromium } from 'playwright';
 import { verifySectionHelp } from './verify-section-help.mjs';
 
+const terrainLabels = {
+  'zh-CN': ['地狱', '火', '地狱（部分：D4）'],
+  'en-US': ['The Crucible', 'Scorched', 'The Crucible (partial: D4)'],
+  'ja-JP': ['地獄', '火', '地獄（一部：D4）'],
+};
+const crucibleIds = ['terrain:D4', 'terrain:37', 'terrain:74', 'terrain:45', 'terrain:DB'];
+const scorchedId = 'terrain:2D';
+const emptyTerrainIds = ['terrain:8E', 'terrain:A3'];
+
 const output = resolve(process.env.NIOH3_UI_OUTPUT ||
   'D:/Nioh3_v080_deliverables/deliverables/pc3-ui-filters-evidence');
 await mkdir(output, { recursive: true });
@@ -16,23 +25,27 @@ const bundle = await build({
     loader: 'ts',
     contents: `
       import { installPC30001, type GameData, type GameLanguage } from '../tauri/pc30001-data';
-      function fixture(locale: GameLanguage): GameData {
+      function fixture(locale: GameLanguage, [crucible, scorched]: string[]): GameData {
         const items: GameData['items'] = {}, effects: GameData['effects'] = {};
         for (let i = 0; i < 3785; i++) {
           const id = i === 0 ? 0xdd82 : i === 1 ? 0xd523 : i;
           items[id] = { id, name: locale + ' item ' + id, mode: 18, category: 0, subtype: 0,
             school: 0, set_id: 0, core: false, placeholder: false };
         }
-        for (let id = 0; id < 3997; id++) {
-          effects[id] = { id, name: locale + ' effect ' + id, argument: null, group: 0,
-            category: 0, star: id === 14 };
+        for (let i = 0; i < 3997; i++) {
+          const id = i === 3996 ? 0x5a80 : i;
+          const duplicate = id === 21 || id === 22;
+          effects[id] = { id, name: locale + (duplicate ? ' duplicate' : ' effect ' + id), argument: null, group: 0,
+            category: 0, star: id === 14, raw_rarity_tier: 2, journey_start: id === 22 ? 4 : 1,
+            scroll_special: id === 0x5a80, scroll_weights: [100] };
         }
         return { locale, items, effects, levels: { first: 1, last: 1, displayed: [350] },
-          possessed_keys: [81], rules: [{ id: 82, name: locale + ' rule', qualifier: '',
-          raw_percent: 50, raw_value: 0 }], enemies: [{ id: 81, name: locale + ' enemy' }] };
+          terrain_effect_names: { 36: crucible, 57: scorched }, possessed_keys: [81], rules: [{ id: 82, name: locale + ' rule', qualifier: '',
+          presentation: { kind: 'percent', value: 5 }, suffix: locale === 'ja-JP' ? '＋5%' : '+5%' }], enemies: [{ id: 81, name: locale + ' enemy' }] };
       }
       if (window.scrollFilters.installed) {
-        installPC30001(fixture('zh-CN'), fixture('en-US'), fixture('ja-JP'));
+        const labels = ${JSON.stringify(terrainLabels)};
+        installPC30001(fixture('zh-CN', labels['zh-CN']), fixture('en-US', labels['en-US']), fixture('ja-JP', labels['ja-JP']));
         const { loadInstalledPools } = await import('./desktop-bridge');
         await loadInstalledPools();
       }
@@ -59,7 +72,7 @@ const server = createServer((request, response) => {
 await new Promise(ready => server.listen(0, '127.0.0.1', ready));
 const origin = 'http://127.0.0.1:' + server.address().port;
 
-function mockDesktop({ locale, installed, capability, restore }) {
+function mockDesktop({ locale, installed, capability, restore, terrains }) {
   localStorage.setItem('nioh3-ui-locale', locale);
   const log = (method, params) => state.requests.push({ method, params: structuredClone(params) });
   const state = window.scrollFilters = {
@@ -106,11 +119,19 @@ function mockDesktop({ locale, installed, capability, restore }) {
       log('search.catalog', { rarity, locale, ...options });
       return {
         context_digest: digest, record_type: record[playthrough], revision, mode_mask: mask(playthrough, calamity_extra),
-        ordinary_effects: [11, 12, 13, 14, 15].map(effect_id => ({ effect_id, name: 'Effect ' + effect_id })),
+        ordinary_effects: [11,12,13,14,15,21,22,...(playthrough === 5 ? [0x5a80] : [])]
+          .map(effect_id => ({ effect_id, name: 'Effect ' + effect_id,
+            allowed_positions: effect_id === 0x5a80 ? [2] : playthrough === 5 ? [1,3,4] : [1,2,3,4] })),
         grace_effects: [{ effect_id: 16, name: 'Grace' }],
+        grace_roster: [
+          { effect_id: 16, name: 'Grace', profiles: [{ record_type: record[playthrough], mode_mask: mask(playthrough,calamity_extra), rarity }] },
+          { effect_id: 25, name: 'Restricted Grace', profiles: [{ record_type: 0xdd82, mode_mask: 1, rarity: 5 }] },
+        ],
         special_rule_options: [{ key: 82, name: 'Rule' }],
         enemy_options: [{ lookup_key: 81, role: 5, name: 'Enemy' }],
-        terrain_options: [{ option_id: 'terrain:2A', name: 'Terrain 2A', aggregate: false, effect_keys: [] }],
+        terrain_options: terrains.map(([option_id, effect_keys]) => ({
+          option_id, name: option_id, aggregate: false, effect_keys,
+        })),
       };
     },
     checkFeasibility: async query => {
@@ -198,7 +219,12 @@ async function dismissBetaNotice(page) {
 }
 async function open(locale, viewport, options = {}) {
   const context = await browser.newContext({ viewport });
-  await context.addInitScript(mockDesktop, { locale, installed: true, capability: true, ...options });
+  const terrains = [
+    ...crucibleIds.map(id => [id, [36]]),
+    [scorchedId, [36, 57]],
+    ...emptyTerrainIds.map(id => [id, []]),
+  ];
+  await context.addInitScript(mockDesktop, { locale, installed: true, capability: true, terrains, ...options });
   activePage = await context.newPage();
   activePage.setDefaultTimeout(6000);
   activePage.on('pageerror', error => report.failures.push(String(error)));
@@ -218,6 +244,13 @@ async function screenshot(page, name) {
   const path = join(output, name + '.png');
   await page.screenshot({ path });
   report.screenshots.push(path);
+}
+
+async function verifyTerrainSubmission(page, start, name, expected) {
+  const before = await requestCount(page);
+  await start.click();
+  const submitted = await lastRequest(page, 'search.start', before);
+  checkPayload(name, submitted.query.terrain_selection_ids, expected);
 }
 
 try {
@@ -258,6 +291,44 @@ try {
     await clear.click();
     check(locale + ' Clear All', await toggle.isChecked(), false);
     await page.getByRole('spinbutton', name('候选数量')).fill('1');
+
+    const [crucibleLabel, scorchedLabel, partialLabel] = terrainLabels[locale];
+    const combinedLabel = crucibleLabel + ' + ' + scorchedLabel;
+    const emptyLabel = t('无地形效果');
+    const terrainButton = (page, label) => page.locator('.terrain-options').getByRole('button', { name: label, exact: true });
+    const terrainChip = (page, label) => page.locator('.selection').getByRole('button', {
+      name: t('地形任一 ·') + ' ' + label + ' ×', exact: true,
+    });
+    const crucible = terrainButton(page, crucibleLabel);
+    const combined = terrainButton(page, combinedLabel);
+    const empty = terrainButton(page, emptyLabel);
+    await page.locator('.catalog-tab.teal').click();
+    await crucible.click();
+    check(locale + ' Crucible button pressed', await crucible.getAttribute('aria-pressed'), 'true');
+    check(locale + ' one Crucible chip', await terrainChip(page, crucibleLabel).count(), 1);
+    check(locale + ' Crucible counts as one condition', await selectedCount.innerText(), '1');
+    await verifyTerrainSubmission(page, start, locale + ' all Crucible IDs submitted', crucibleIds);
+    await terrainChip(page, crucibleLabel).click();
+    check(locale + ' Crucible button released', await crucible.getAttribute('aria-pressed'), 'false');
+    check(locale + ' Crucible chip removed', await terrainChip(page, crucibleLabel).count(), 0);
+    await verifyTerrainSubmission(page, start, locale + ' all Crucible IDs removed', []);
+
+    await combined.click();
+    check(locale + ' Scorched combination pressed', await combined.getAttribute('aria-pressed'), 'true');
+    check(locale + ' Crucible alone remains unselected', await crucible.getAttribute('aria-pressed'), 'false');
+    await verifyTerrainSubmission(page, start, locale + ' Scorched combination alone submitted', [scorchedId]);
+    await empty.click();
+    check(locale + ' empty terrain button pressed', await empty.getAttribute('aria-pressed'), 'true');
+    check(locale + ' one empty terrain chip', await terrainChip(page, emptyLabel).count(), 1);
+    check(locale + ' combination and empty terrains count as two conditions', await selectedCount.innerText(), '2');
+    await verifyTerrainSubmission(page, start, locale + ' Scorched combination and empty IDs submitted', [scorchedId, ...emptyTerrainIds]);
+    await terrainChip(page, combinedLabel).click();
+    check(locale + ' Scorched combination released', await combined.getAttribute('aria-pressed'), 'false');
+    await verifyTerrainSubmission(page, start, locale + ' empty IDs survive removing Scorched combination', emptyTerrainIds);
+    await terrainChip(page, emptyLabel).click();
+    check(locale + ' empty terrain button released', await empty.getAttribute('aria-pressed'), 'false');
+    check(locale + ' all terrain chips removed', await selectedCount.innerText(), '0');
+    await verifyTerrainSubmission(page, start, locale + ' all empty terrain IDs removed', []);
 
     await page.evaluate(() => { window.scrollFilters.hold = true; });
     await toggle.check();
@@ -340,6 +411,34 @@ try {
 
     const effects = page.locator('.effects-list button');
     await page.locator('.catalog-tab').first().click();
+
+    const guidance = page.locator('.effects-list').getByRole('button',{name:/0x5A80/});
+    check(locale + ' Guidance disallows primary',await guidance.getAttribute('aria-disabled'),'true');
+    await guidance.focus();
+    await page.keyboard.press('Enter');
+    check(locale + ' Guidance keyboard rejection',await page.locator('.selected-row[data-effect-id="23168"]').count(),0);
+    await page.getByRole('tab',name('恩宠')).click();
+    const disabledGrace=page.locator('.grace-list').getByRole('button',{name:/0x0019/});
+    check(locale + ' restricted Grace visible',await disabledGrace.getAttribute('aria-disabled'),'true');
+    check(locale + ' restricted Grace reason',await page.locator('#grace-restriction-25').innerText(),
+      t('该恩宠无法在当前周目下自然生成，且无法在当前稀有度下自然生成'));
+    await disabledGrace.focus();
+    await page.keyboard.press('Enter');
+    check(locale + ' restricted Grace cannot be selected',await page.locator('.grace-chip').count(),0);
+    await page.locator('.catalog-tab').first().click();
+    for (const id of ['0015','0016'])
+      check(locale + ' duplicates have named IDs ' + id,
+        await page.locator('.effects-list').getByRole('button',{name:new RegExp('· '+id)}).count(),1);
+    check(locale + ' unknown tier badge',await page.locator('.effects-list .effect-tier').first().innerText(),t('稀有层级未知'));
+    await effects.first().click();
+    await guidance.click();
+    const primaryCount=page.getByRole('combobox',name('主词条可选数量'));
+    await primaryCount.selectOption('2');
+    check(locale + ' primary-count change cannot include Guidance',await primaryCount.inputValue(),'1');
+    check(locale + ' Guidance stays secondary',await page.locator('.selected-effects > .selected-row[data-effect-id="23168"]').count(),1);
+    await guidance.click();
+    await effects.first().click();
+
     for (let i = 0; i < 3; i++) await effects.nth(i).click();
     check(locale + ' primary stays independent', await page.locator('.primary-group .selected-row').count(), 1);
     const secondaries = page.locator('.selected-effects > .selected-row');
@@ -375,6 +474,23 @@ try {
       }));
     }
     await close(page, locale);
+
+    const partial = await open(locale, viewports[0], {
+      restore: { ...plain, query: { ...plain.query, terrain_selection_ids: ['terrain:D4'] } },
+    });
+    const partialChip = terrainChip(partial, partialLabel);
+    const partialStart = partial.getByRole('button', name('⌕ 开始搜索'));
+    await partialChip.waitFor();
+    await partial.locator('.catalog-tab.teal').click();
+    check(locale + ' one localized partial terrain chip', await partialChip.count(), 1);
+    check(locale + ' full Crucible button remains unselected after hydration',
+      await terrainButton(partial, crucibleLabel).getAttribute('aria-pressed'), 'false');
+    await verifyTerrainSubmission(partial, partialStart, locale + ' hydrated ID submitted without widening', ['terrain:D4']);
+    await screenshot(partial, locale + '-partial-terrain-filter');
+    await partialChip.click();
+    check(locale + ' partial terrain chip removed', await partialChip.count(), 0);
+    await verifyTerrainSubmission(partial, partialStart, locale + ' hydrated ID removed', []);
+    await close(partial, locale + '-partial-terrain');
   }
 
   for (const [installed, capability, submitted] of [
