@@ -1,0 +1,51 @@
+name: RenoDX SDR add-on
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'renodx-*'
+
+permissions:
+  contents: read
+
+jobs:
+  addon:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: clshortfuse/renodx
+          ref: bfdb52d3c75a943690ab8eb9e6716bc2ed509492
+          path: renodx-upstream
+          persist-credentials: false
+      - name: Fetch pinned add-on dependencies
+        run: |
+          git -C renodx-upstream submodule update --init --depth 1 external/reshade external/gtl external/frozen external/json external/minhook external/Streamline external/Detours
+          git -C renodx-upstream/external/reshade submodule update --init --depth 1 deps/imgui
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        id: python
+        with:
+          python-version: '3.13.11'
+      - name: Build and verify the standalone add-on
+        env:
+          MANAGED_PYTHON: ${{ steps.python.outputs.python-path }}
+        run: |
+          $version = if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            if ($env:GITHUB_REF_NAME -cnotmatch '^renodx-[a-zA-Z0-9._-]+$') {
+              throw 'Invalid RenoDX release tag.'
+            }
+            $env:GITHUB_REF_NAME
+          } else {
+            "dev-$($env:GITHUB_SHA.Substring(0, 12))"
+          }
+          packages/renodx-nioh3-sdr/scripts/build.ps1 -UpstreamRoot renodx-upstream -BuildRoot "$env:RUNNER_TEMP/renodx-sdr" -PythonExe $env:MANAGED_PYTHON -Version $version
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: renodx-nioh3-sdr-win-x64
+          path: |
+            ${{ runner.temp }}/renodx-sdr/artifact
+            packages/renodx-nioh3-sdr/LICENSE
+            packages/renodx-nioh3-sdr/THIRD_PARTY_NOTICES.md
+          if-no-files-found: error

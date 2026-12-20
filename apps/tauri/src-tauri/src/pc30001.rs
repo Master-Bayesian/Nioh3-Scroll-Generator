@@ -97,6 +97,7 @@ pub fn allowed(channel: &str, value: &Value) -> bool {
         | "review:window"
         | "review:copy"
         | "review:game-installation"
+        | "review:visual-addon"
         | "review:backup-folder"
         | "review:save-folder"
         | "review:log"

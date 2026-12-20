@@ -45,6 +45,7 @@ import { Editor } from "./Editor";
 import { CharacterEditor } from "./CharacterEditor";
 import { PlayerEditor } from "./PlayerEditor";
 import { RuntimeCompatibility } from "./RuntimeCompatibility";
+import { VisualAddonPanel } from "./VisualAddonPanel";
 import { GameInstallation, GameVersionHint } from "./GameInstallation";
 import type { GameInstallationInspection, TelemetryStatus } from "../desktop/src/review-api";
 import {
@@ -1398,7 +1399,7 @@ function App() {
                 top: r.bottom + 8,
                 right: window.innerWidth - r.right,
               });
-              setPopup(popup === "settings" || popup === "game" || popup === "about" ? "" : "settings");
+              setPopup(popup === "settings" || popup === "game" || popup === "about" || popup === "visual" ? "" : "settings");
             }}
           >
             <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round">
@@ -2742,21 +2743,27 @@ function App() {
             onClick={() => setPopup("")}
           />
           <section
-            className={"side-popup" + (popup === "game" || popup === "about" ? " side-popup-wide" : popup === "settings" ? " settings-menu" : "")}
+            className={"side-popup" + (popup === "game" || popup === "about" || popup === "visual" ? " side-popup-wide" : popup === "settings" ? " settings-menu" : "")}
             style={
               {
                 "--popup-top": popupPosition.top + "px",
                 "--popup-right": popupPosition.right + "px",
               } as React.CSSProperties
             }
-            aria-label={popup === "settings" ? "设置菜单" : popup === "game" ? "游戏版本" : popup === "about" ? "关于与安全" : "语言菜单"}
-            onKeyDown={(event) => { if (event.key === "Escape") setPopup(popup === "game" || popup === "about" ? "settings" : ""); }}
+            aria-label={popup === "settings" ? "设置菜单" : popup === "game" ? "游戏版本" : popup === "about" ? "关于与安全" : popup === "visual" ? "护眼模式" : "语言菜单"}
+            onKeyDown={(event) => { if (event.key === "Escape") setPopup(popup === "game" || popup === "about" || popup === "visual" ? "settings" : ""); }}
           >
             {popup === "game" ? (
               <>
                 <button className="menu-back" onClick={() => setPopup("settings")}>‹ 设置</button>
                 <h2>游戏版本</h2>
                 <GameInstallation />
+              </>
+            ) : popup === "visual" ? (
+              <>
+                <button className="menu-back" onClick={() => setPopup("settings")}>‹ 设置</button>
+                <h2>护眼模式</h2>
+                <VisualAddonPanel />
               </>
             ) : popup === "about" ? (
               <>
@@ -2828,6 +2835,11 @@ function App() {
                     <span>游戏版本</span>
                     <GameVersionHint />
                     <i aria-hidden="true">›</i>
+                  </button>
+                )}
+                {desktop && typeof window.review.visualAddon === "function" && (
+                  <button className="menu-item" onClick={() => setPopup("visual")}>
+                    <span>护眼模式</span><i aria-hidden="true">›</i>
                   </button>
                 )}
                 {desktop ? (

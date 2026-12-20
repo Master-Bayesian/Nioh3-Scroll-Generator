@@ -11,6 +11,7 @@ mod telemetry;
 #[cfg(test)]
 mod tests;
 mod update;
+mod visual_addon;
 mod worker;
 use broker::Broker;
 use serde_json::{json, Value};
@@ -286,6 +287,10 @@ async fn desktop_request(
                 Some("updates") => {
                     "https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/latest"
                 }
+                Some("reshade") => "https://reshade.me",
+                Some("renodx") => "https://github.com/clshortfuse/renodx",
+                Some("lilium") => "https://github.com/EndlesslyFlowering/ReShade_HDR_shaders",
+                Some("ruaavictor") => "https://github.com/RUAAVICTOR",
                 Some("qq") => {
                     if let Some(protocol) = qq_protocol().await {
                         if app.opener().open_url(protocol, None::<&str>).is_ok() {
@@ -361,6 +366,9 @@ async fn desktop_request(
                     .map_err(|e| e.to_string())?;
             }
             Ok(result)
+        }
+        "review:visual-addon" => {
+            visual_addon::request(&app, &broker.profile, &broker.data, value).await
         }
         "review:game-installation" => {
             let _guard = broker.storage.lock().await;
