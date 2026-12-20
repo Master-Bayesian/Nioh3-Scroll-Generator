@@ -312,6 +312,23 @@ fn differing_glory_markers_block_glory_but_preserve_unrelated_resource_edits() {
 }
 
 #[test]
+fn pc30002_rejects_changed_resource_signature_trailing_bytes() {
+    let build = PlayerBuild::Pc30002;
+    for rva in [0x248A7DE, 0x2B7EF21, 0x248A7F0, 0x2B7EE85] {
+        let m = Memory::for_build(build);
+        snapshot_at(&m, NOW, build).unwrap();
+        let trailing_byte = BASE + rva + 15;
+        let original = m.read(trailing_byte, 1).unwrap()[0];
+        m.put(trailing_byte, &[original ^ 1]);
+        assert_eq!(
+            snapshot_at(&m, NOW, build).unwrap_err().to_string(),
+            fail("native signature changed").to_string(),
+            "RVA {rva:#x}",
+        );
+    }
+}
+
+#[test]
 fn pc30002_glory_requires_equal_mirrors_and_other_resources_remain_editable() {
     let build = PlayerBuild::Pc30002;
     let m = Memory::for_build(build);
