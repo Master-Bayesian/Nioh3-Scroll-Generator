@@ -62,11 +62,29 @@ function rustCode(source: string, keepLiterals = false): string {
 
 function rustFunctionBody(source: string, name: string): string {
   const code = rustCode(source);
-  const signature = new RegExp("\\bfn\\s+" + name + "\\s*\\(", "g");
+  const signature = new RegExp("\\bfn\\s+" + name + "\\b\\s*(?=[<(])", "g");
   const matches = [...code.matchAll(signature)];
   assert.equal(matches.length, 1, "Expected exactly one Rust function named " + name);
-  const start = code.indexOf("{", matches[0].index + matches[0][0].length);
-  assert.ok(start >= 0, "Missing Rust body for " + name);
+  const delimiters: string[] = [];
+  let start = matches[0].index + matches[0][0].length;
+  for (; start < code.length; start++) {
+    const char = code[start];
+    if (!delimiters.length && (char === "{" || char === ";")) break;
+    if (char === "-" && code[start + 1] === ">") {
+      start++;
+      continue;
+    }
+    // Inside const expressions, angle characters can be comparison or shift operators.
+    const inExpression = delimiters.includes("}") || delimiters.includes("]");
+    if (char === "(") delimiters.push(")");
+    else if (char === "[") delimiters.push("]");
+    else if (char === "{") delimiters.push("}");
+    else if (char === "<" && !inExpression) delimiters.push(">");
+    else if (char === ")" || char === "]" || char === "}" || (char === ">" && !inExpression)) {
+      assert.equal(delimiters.pop(), char, "Unbalanced Rust signature for " + name);
+    }
+  }
+  assert.equal(code[start] === "{", true, "Missing Rust body for " + name);
   let depth = 1;
   for (let end = start + 1; end < code.length; end++) {
     if (code[end] === "{") depth++;
@@ -165,6 +183,22 @@ test("the validator detector ignores Rust literals and comments and rejects a ge
   assert.throws(() => assertDomainErrors(
     body + "\n  return Err(HostError::invalid_request());\n}", ["patch"],
   ), /fn patch must use domain-typed errors/);
+});
+
+test("the validator detector skips nested signature expressions and return arrows", () => {
+  assert.throws(() => assertDomainErrors(`
+    fn patch(_: [u8; { 4 }]) -> Result<(), HostError> {
+        Err(HostError::invalid_request())
+    }
+  `, ["patch"]), /fn patch must use domain-typed errors/);
+  assert.doesNotThrow(() => assertDomainErrors(
+    "fn patch<F: Fn() -> Result<[u8; { 1 << 2 }], HostError>>(_: F) { }", ["patch"],
+  ));
+  for (const declaration of [";", ""]) {
+    assert.throws(() => assertDomainErrors(
+      "fn patch(_: [u8; { 4 }]) -> Result<(), HostError>" + declaration, ["patch"],
+    ), /Missing Rust body for patch/);
+  }
 });
 
 test("PC3 workshop and host numeric bounds agree", () => {
