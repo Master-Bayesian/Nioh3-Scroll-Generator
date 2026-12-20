@@ -142,7 +142,7 @@ fn role_name(role: SlotRole) -> &'static str {
     }
 }
 
-fn finding_json(finding: &Finding) -> Value {
+pub(crate) fn finding_json(finding: &Finding) -> Value {
     match finding {
         Finding::UnknownItem => json!({ "code": "unknown_item" }),
         Finding::UnsupportedRarity => json!({ "code": "unsupported_rarity" }),
@@ -152,6 +152,17 @@ fn finding_json(finding: &Finding) -> Value {
         }
         Finding::MultipleSkillSlots => json!({ "code": "multiple_skill_slots" }),
         Finding::UnverifiedAcquisition => json!({"code":"unverified_acquisition"}),
+        Finding::InvalidLevel => json!({"code":"invalid_level"}),
+        Finding::InvalidPlus => json!({"code":"invalid_plus"}),
+        Finding::InvalidFamiliarity => json!({"code":"invalid_familiarity"}),
+        Finding::InvalidHellSkill => json!({"code":"invalid_hell_skill"}),
+        Finding::InvalidEnhancedSkill => json!({"code":"invalid_enhanced_skill"}),
+        Finding::InvalidSetBonusPlus => json!({"code":"invalid_set_bonus_plus"}),
+        Finding::SetBonusPlusMissing => json!({"code":"set_bonus_plus_missing"}),
+        Finding::CrucibleR5FiveEffectWindow => json!({"code":"crucible_r5_five_effect_window"}),
+        Finding::InvalidDefiledState => json!({"code":"invalid_defiled_state"}),
+        Finding::DefiledStateUnverified => json!({"code":"defiled_state_unverified"}),
+        Finding::EnhancedSkillDeadRoll => json!({"code":"enhanced_skill_dead_roll"}),
         Finding::RewardRequiresContent => json!({ "code": "reward_requires_dlc" }),
         Finding::EffectCount { expected, actual } => {
             json!({ "code": "effect_count", "expected": expected, "actual": actual })
@@ -253,7 +264,7 @@ pub fn audit_with_seed_replay(
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum AuditPolicy {
+pub(crate) enum AuditPolicy {
     Constraints,
     SeedReplay,
 }
@@ -312,6 +323,17 @@ pub(crate) fn penance_carry(
         | Finding::MultipleSkillSlots
         | Finding::RewardRequiresContent
         | Finding::UnverifiedAcquisition
+        | Finding::InvalidLevel
+        | Finding::InvalidPlus
+        | Finding::InvalidFamiliarity
+        | Finding::InvalidHellSkill
+        | Finding::InvalidEnhancedSkill
+        | Finding::InvalidSetBonusPlus
+        | Finding::SetBonusPlusMissing
+        | Finding::CrucibleR5FiveEffectWindow
+        | Finding::InvalidDefiledState
+        | Finding::DefiledStateUnverified
+        | Finding::EnhancedSkillDeadRoll
         | Finding::UnknownEffect { .. }
         | Finding::MissingInnate { .. }
         | Finding::MissingSet { .. }
@@ -451,6 +473,17 @@ fn audit_with_policy(
             | Finding::MultipleSkillSlots
             | Finding::RewardRequiresContent
             | Finding::UnverifiedAcquisition
+            | Finding::InvalidLevel
+            | Finding::InvalidPlus
+            | Finding::InvalidFamiliarity
+            | Finding::InvalidHellSkill
+            | Finding::InvalidEnhancedSkill
+            | Finding::InvalidSetBonusPlus
+            | Finding::SetBonusPlusMissing
+            | Finding::CrucibleR5FiveEffectWindow
+            | Finding::InvalidDefiledState
+            | Finding::DefiledStateUnverified
+            | Finding::EnhancedSkillDeadRoll
             | Finding::UnknownEffect { .. }
             | Finding::MissingInnate { .. }
             | Finding::MissingSet { .. }

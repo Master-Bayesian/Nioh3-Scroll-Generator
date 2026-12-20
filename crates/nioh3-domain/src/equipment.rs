@@ -218,6 +218,17 @@ pub enum Finding {
     MultipleSkillSlots,
     RewardRequiresContent,
     UnverifiedAcquisition,
+    InvalidLevel,
+    InvalidPlus,
+    InvalidFamiliarity,
+    InvalidHellSkill,
+    InvalidEnhancedSkill,
+    InvalidSetBonusPlus,
+    SetBonusPlusMissing,
+    CrucibleR5FiveEffectWindow,
+    InvalidDefiledState,
+    DefiledStateUnverified,
+    EnhancedSkillDeadRoll,
     EffectCount {
         expected: usize,
         actual: usize,
@@ -289,6 +300,15 @@ pub enum Finding {
 /// (`0x0040_0000`, set by `0xDE3358`, which the hell conversion also skips).
 /// Note: `0x0002_0000` (bit 17) is the inventory Favourite mark, NOT a smith flag.
 pub const SPECIAL_RECORD_FLAGS: u32 = 0x0040_0000;
+
+pub const DEFILED_RECORD_FLAG: u32 = 0x0000_0400;
+pub const SET_BONUS_PLUS_FLAG: u32 = 0x0008_0000;
+pub const FIXED_LEVEL_RECORD_FLAG: u32 = 0x0020_0000;
+
+/// The append writer only counts occupied, fixed entries with a real group.
+pub fn is_fixed_entry(entry: &[u8]) -> bool {
+    entry.len() >= 14 && (entry[0] != 0 || entry[1] != 0) && entry[0x0D] & 0x40 != 0
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum AuditRoute {
@@ -973,8 +993,8 @@ impl<'a> EquipmentRules<'a> {
         };
         let value_level = if item.soul_core() {
             crate::equipment_generation::equipment_value_level(level, rarity)
-        } else if flags & 0x0020_0000 != 0 {
-            0
+        } else if flags & FIXED_LEVEL_RECORD_FLAG != 0 {
+            crate::equipment_generation::equipment_value_level(0, rarity)
         } else {
             crate::equipment_generation::equipment_value_level(
                 level.min(crate::equipment_generation::STORED_LEVEL_CAP),
@@ -1282,4 +1302,16 @@ impl<'a> EquipmentRules<'a> {
         audit.unverified = unverified;
         audit
     }
+}
+
+#[test]
+fn fixed_entry_needs_group_and_marker() {
+    let mut entry = [0; 24];
+    assert!(!is_fixed_entry(&entry[..13]));
+    entry[0x0D] = 0x40;
+    assert!(!is_fixed_entry(&entry));
+    entry[1] = 1;
+    assert!(is_fixed_entry(&entry));
+    entry[0x0D] = 0x80;
+    assert!(!is_fixed_entry(&entry));
 }

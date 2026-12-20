@@ -529,144 +529,205 @@ impl Equipment {
         Ok(())
     }
 
-    /// The domain checks structural invariants. Only the installed normalizer
-    /// can adjudicate a value above the older storage cap.
+    /// Apply PC3 value and post-acquisition rules before serializing the verdict.
     pub fn audit(&'static self, record: &[u8], replayed: bool) -> Value {
-        let mut audit = self.rules().audit(record);
-        let mut extra = Vec::new();
-        if record.len() == 240 {
-            let level = word(record, 6);
-            let plus = word(record, 10);
-            let g = record[48];
-            if self
-                .check_hell(
-                    word(record, 0),
-                    level,
-                    record[26] & 16 != 0,
-                    word(record, 16),
-                    long(record, 24),
-                )
+        use crate::equipment_rules::{finding_json, record_audit_json, AuditPolicy};
+        use nioh3_domain::equipment::{DEFILED_RECORD_FLAG, SPECIAL_RECORD_FLAGS};
+
+        let rules = self.rules();
+        let mut audit = rules.audit(record);
+        let Ok(record) = <&[u8; 240]>::try_from(record) else {
+            return record_audit_json(&audit);
+        };
+        let item_id = word(record, 0);
+        let level = word(record, 6);
+        let plus = word(record, 10);
+        let grade = record[0x30];
+        let flags = long(record, 0x18);
+        let hell = flags & 0x10_0000 != 0;
+        let hell_skill = word(record, 0x10);
+        let enhanced_skill = word(record, 0x12);
+        let policy = if replayed {
+            AuditPolicy::SeedReplay
+        } else {
+            AuditPolicy::Constraints
+        };
+
+        if !(1..=eq::STORED_LEVEL_CAP).contains(&level) {
+            audit.findings.push(Finding::InvalidLevel);
+        }
+        if plus > 120 || plus > 0 && grade < 3 {
+            audit.findings.push(Finding::InvalidPlus);
+        }
+        if (hell || hell_skill != 0)
+            && self
+                .check_hell(item_id, level, hell, hell_skill, flags)
                 .is_err()
-                && (record[26] & 16 != 0 || word(record, 16) != 0)
+        {
+            audit.findings.push(Finding::InvalidHellSkill);
+        }
+        let mut info = Vec::new();
+        if enhanced_skill != 0 {
+            if self
+                .check_enhanced_skill(item_id, grade, hell, enhanced_skill, flags)
+                .is_err()
             {
-                extra.push(json!({"code":"invalid_hell_skill"}))
+                audit.findings.push(Finding::InvalidEnhancedSkill);
+            } else if matches!(enhanced_skill, 0x0606 | 0x6EB6) {
+                info.push(finding_json(&Finding::EnhancedSkillDeadRoll));
             }
-            if word(record, 0x12) != 0
-                && self
-                    .check_enhanced_skill(
-                        word(record, 0),
-                        g,
-                        record[26] & 16 != 0,
-                        word(record, 0x12),
-                        long(record, 24),
-                    )
-                    .is_err()
-            {
-                extra.push(json!({"code":"invalid_enhanced_skill"}))
-            }
-            if !(1..=200).contains(&level) {
-                extra.push(json!({"code":"invalid_level"}))
-            }
-            if plus > 120 || plus > 0 && g < 3 {
-                extra.push(json!({"code":"invalid_plus"}))
-            }
-            if let (Ok(item), Ok(grade)) = (self.r.item(word(record, 0)), Grade::new(g)) {
-                audit
-                    .findings
-                    .retain(|f| !matches!(f, Finding::ValueNotNatural { .. }));
-                let flags = long(record, 24);
-                let active =
-                    eq::familiarity_cap(item, g) > 0 && (long(record, 20) > 0 || flags & 1 != 0);
-                if long(record, 20) > eq::familiarity_cap(item, g) {
-                    extra.push(json!({"code":"invalid_familiarity"}))
+        }
+        if record[0x0E] > 3 {
+            audit.findings.push(Finding::InvalidDefiledState);
+        } else if flags & DEFILED_RECORD_FLAG != 0 || record[0x0E] != 0 {
+            audit.unverified.push(Finding::DefiledStateUnverified);
+        }
+        if let (Ok(item), Ok(rarity)) = (self.r.item(item_id), Grade::new(grade)) {
+            match eq::set_bonus_plus_check(item, grade, flags) {
+                eq::SetBonusPlusCheck::Invalid => audit.findings.push(Finding::InvalidSetBonusPlus),
+                eq::SetBonusPlusCheck::Missing => {
+                    audit.unverified.push(Finding::SetBonusPlusMissing)
                 }
-                for (slot, s) in record[52..220].as_chunks::<24>().0.iter().enumerate() {
-                    let Ok(id) = u16::try_from(long(s, 4)) else {
-                        continue;
-                    };
-                    let fam = s[14] & 16 != 0;
-                    if let Ok(x) = self.r.effect(id) {
-                        if x[28] & 2 != 0 {
-                            let allowed = eq::mode_gate(
-                                long(x, 28),
-                                word(x, 80),
-                                eq::item_grace_kind(long(item, 176)),
-                                flags & 0x100000 != 0,
-                                7,
-                            );
-                            if !allowed
-                                || self
-                                    .rules()
-                                    .effect(id)
-                                    .is_none_or(|def| def.rarity_weight(g) <= 0.0)
-                            {
-                                extra.push(json!({"code":"not_in_pool","slot":slot}));
-                            }
-                        }
-                    }
-                    let matches = |l| {
-                        self.r
-                            .normalize_slot(id, s[12], l, active && fam, eq::secondary(item))
-                            .is_ok_and(|v| {
-                                v.value as u32 == long(s, 8)
-                                    && v.familiarity == fam
-                                    && v.group == word(s, 0)
-                                    && v.category == s[13] & 63
-                            })
-                    };
-                    let effective = if flags & 0x200000 != 0 && item[386] != 9 {
-                        0
-                    } else {
-                        level
-                    };
-                    if s[12] > 100 || !matches(grade.value_level(effective)) {
-                        let finding = Finding::ValueNotNatural {
-                            slot,
-                            value: long(s, 8),
-                        };
-                        if s[12] <= 100 && matches(effective) {
-                            audit.unverified.push(finding)
-                        } else {
-                            audit.findings.push(finding)
-                        }
-                    }
+                eq::SetBonusPlusCheck::Valid => {}
+            }
+            let cap = eq::familiarity_cap(item, grade);
+            let familiarity = long(record, 0x14);
+            let active = cap > 0 && (familiarity > 0 || flags & 1 != 0);
+            if familiarity > cap {
+                audit.findings.push(Finding::InvalidFamiliarity);
+            }
+            let domain_value = |finding: &Finding| {
+                matches!(
+                    finding,
+                    Finding::ValueNotNatural { .. } | Finding::ValueAboveFormula { .. }
+                )
+            };
+            audit.findings.retain(|finding| !domain_value(finding));
+            audit.unverified.retain(|finding| !domain_value(finding));
+            let entries = record[0x34..0xDC].as_chunks::<24>().0;
+            review_crucible_effect_count(&mut audit, entries, grade, hell && item[386] == 1);
+            let effective = eq::effective_level(item, level, flags);
+            let mut tempered = [false; 7];
+            for (slot, entry) in entries.iter().enumerate() {
+                let Ok(id) = u16::try_from(long(entry, 4)) else {
+                    continue;
+                };
+                let Ok(effect) = self.r.effect(id) else {
+                    continue;
+                };
+                tempered[slot] = eq::may_be_blacksmith_result_pc3(&self.r, record, slot);
+                if effect[28] & 2 != 0
+                    && !self.grace_allows(item, effect, grade, hell)
+                    && !audit.findings.contains(&Finding::NotInPool { slot })
+                {
+                    audit.findings.push(Finding::NotInPool { slot });
                 }
-                let rules = self.rules();
-                if let Some(def) = rules.item(word(record, 0)).filter(|_| {
-                    eq::secondary(item)
-                        && matches!(g, 4 | 5)
-                        && extra.is_empty()
-                        && !audit.findings.iter().any(|f| {
-                            matches!(f, Finding::UnknownItem)
-                                || rules.is_invariant_violation(record, f)
-                        })
-                }) {
-                    for finding in std::mem::take(&mut audit.findings) {
-                        if crate::equipment_rules::penance_carry(
-                            rules,
-                            def,
-                            record,
-                            &audit.roles,
-                            &finding,
-                        ) {
-                            audit.unverified.push(finding);
-                        } else {
-                            audit.findings.push(finding);
-                        }
-                    }
+                let matches = |value_level| {
+                    self.r
+                        .normalize_slot(
+                            id,
+                            entry[12],
+                            value_level,
+                            active && entry[14] & 16 != 0,
+                            eq::secondary(item),
+                        )
+                        .is_ok_and(|value| eq::slot_matches(entry, value))
+                };
+                if entry[12] > 100
+                    || !(matches(rarity.value_level(effective))
+                        || tempered[slot]
+                        || flags & SPECIAL_RECORD_FLAGS != 0 && matches(effective))
+                {
+                    audit.findings.push(Finding::ValueNotNatural {
+                        slot,
+                        value: long(entry, 8),
+                    });
+                }
+            }
+            for finding in std::mem::take(&mut audit.findings) {
+                if matches!(finding, Finding::NotInPool { slot } if tempered[slot]) {
+                    continue;
+                }
+                let carried = eq::secondary(item) && matches!(grade, 4 | 5)
+                    && rules.item(item_id).is_some_and(|def| {
+                        crate::equipment_rules::penance_carry(rules, def, record, &audit.roles, &finding)
+                            || matches!(finding, Finding::NotInPool { slot }
+                                if u16::try_from(long(&entries[slot], 4)).ok()
+                                    .and_then(|id| self.r.effect(id).ok())
+                                    .is_some_and(|effect| effect[28] & 2 != 0
+                                        && (0..grade).any(|old| self.grace_allows(item, effect, old, hell))))
+                    });
+                if carried {
+                    audit.unverified.push(finding);
+                } else {
+                    audit.findings.push(finding);
                 }
             }
         }
-        audit.unverified.push(Finding::UnverifiedAcquisition);
-        let mut out = crate::equipment_rules::record_audit_json(&audit);
-        if !extra.is_empty() {
-            if let Some(a) = out["findings"].as_array_mut() {
-                a.extend(extra)
-            }
-            out["verdict"] = json!("unnatural");
+        if policy == AuditPolicy::SeedReplay && audit.findings.is_empty() {
+            audit.unverified.push(Finding::UnverifiedAcquisition);
         }
-        out["affixes_replayed"] = json!(replayed && out["verdict"] == "unverified");
+        let mut out = record_audit_json(&audit);
+        out["affixes_replayed"] = json!(replayed && audit.findings.is_empty());
+        if !info.is_empty() {
+            out["info"] = json!(info);
+        }
         out
+    }
+
+    fn grace_allows(
+        &'static self,
+        item: &[u8; 416],
+        effect: &[u8; 216],
+        rarity: u8,
+        hell: bool,
+    ) -> bool {
+        eq::mode_gate(
+            long(effect, 28),
+            word(effect, 80),
+            eq::item_grace_kind(long(item, 176)),
+            hell,
+            7,
+        ) && self
+            .rules()
+            .effect(word(effect, 0))
+            .is_some_and(|def| def.rarity_weight(rarity) > 0.0)
+    }
+}
+
+fn review_crucible_effect_count(
+    audit: &mut nioh3_domain::equipment::RecordAudit,
+    entries: &[[u8; 24]],
+    rarity: u8,
+    crucible_weapon: bool,
+) {
+    if rarity != 5
+        || !crucible_weapon
+        || entries
+            .iter()
+            .filter(|entry| long(*entry, 4) != u32::MAX)
+            .count()
+            != 5
+    {
+        return;
+    }
+    let count = Finding::EffectCount {
+        expected: 6,
+        actual: 5,
+    };
+    if !audit.findings.contains(&count) && !audit.unverified.contains(&count) {
+        return;
+    }
+    audit.findings.retain(|finding| *finding != count);
+    audit.unverified.retain(|finding| *finding != count);
+    if entries
+        .iter()
+        .filter(|entry| long(*entry, 4) != u32::MAX)
+        .any(|entry| nioh3_domain::equipment::is_fixed_entry(entry))
+    {
+        audit.findings.push(count);
+    } else {
+        audit.unverified.push(Finding::CrucibleR5FiveEffectWindow);
     }
 }
 
@@ -686,6 +747,43 @@ pub fn query(root: &Path, op: &str, p: &Value) -> Result<Value, HostError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn crucible_promotion_window_and_legacy_count_stay_consistent() {
+        let mut entries = [[0; 24]; 7];
+        for (i, entry) in entries.iter_mut().enumerate() {
+            entry[0] = 1;
+            entry[4..8]
+                .copy_from_slice(&(if i < 5 { i as u32 + 1 } else { u32::MAX }).to_le_bytes());
+        }
+        let count = Finding::EffectCount {
+            expected: 6,
+            actual: 5,
+        };
+        let mut audit = nioh3_domain::equipment::RecordAudit {
+            findings: vec![count.clone()],
+            ..Default::default()
+        };
+        review_crucible_effect_count(&mut audit, &entries, 5, true);
+        let result = crate::equipment_rules::record_audit_json(&audit);
+        assert_eq!(result["verdict"], "unverified");
+        assert_eq!(result["natural"], false);
+        assert_eq!(
+            result["unverified"][0]["code"],
+            "crucible_r5_five_effect_window"
+        );
+
+        entries[0][13] = 0x40;
+        audit = nioh3_domain::equipment::RecordAudit {
+            unverified: vec![count],
+            ..Default::default()
+        };
+        review_crucible_effect_count(&mut audit, &entries, 5, true);
+        let result = crate::equipment_rules::record_audit_json(&audit);
+        assert_eq!(result["verdict"], "unnatural");
+        assert_eq!(result["natural"], false);
+        assert_eq!(result["findings"][0]["code"], "effect_count");
+    }
+
     #[test]
     fn boundaries() {
         assert!(

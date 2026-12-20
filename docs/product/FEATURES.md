@@ -57,6 +57,8 @@ package result alone promotes a candidate capability to shipped behavior.
 
 Current source after v0.8.15 restores the `合法` / `合法修改` (Legal) and `魔改` (Modded) modes in `EQUIPMENT-EDIT` on top of the closed PC v2.02 legality rules: `0x0002_0000` is recognized as the inventory favourite mark rather than an alternate route, `runtime.equipment_rules` and `runtime.effect_values` apply exact `0x5518A8` familiarity scaling and 5-column level curves (`0x551B40`), and `save.character` extracts `admitted_skills` from the save's learned skills, mission journal, and DLC 8 grant so all 52 skill-restricted accessories support full 7-affix seed search in both `EQUIPMENT-EDIT` (`合法`) and `LIVE-EQUIPMENT-ADD` (falling back to grace-only or `魔改` only when a legacy save payload lacks `admitted_skills`). Legal mode filters candidates to natural slot choices and rejects rule-violating edits while permitting metadata-only (`保护` / `喜好项目` / `+值`) updates on items already audited natural; Modded mode allows arbitrary affixes, values, and manual 7-slot queueing (retaining explicit slot indexes across empty entries). The existing edit checks, save review and live preview confirmations still apply.
 
+PC 3.x equipment audits use the same advisory verdict in save and live views. Known tempering results can pass the compatibility check. The five-effect R5 Crucible purification window, missing R5 fixed Set Bonus+ flags, and active defilement report pending verification. The two +0% Enhanced Martial Arts display an informational note.
+
 October 2 test11 follow-up for `EQUIPMENT-EDIT`: clicking an already-maximal
 effect or bulk maximum preserves an unchanged draft and cursor following.
 Restoring the source value clears its edit metadata. Existing equipment and

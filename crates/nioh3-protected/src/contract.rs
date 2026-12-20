@@ -72,6 +72,11 @@ fn extend(value: &mut Value) {
                         p.insert(k.into(), json!({"enum":[1,2,4]}));
                     }
                 }
+                if p.contains_key("findings") && p.contains_key("verdict") {
+                    if let Some(findings) = p.get("findings").cloned() {
+                        p.insert("info".into(), findings);
+                    }
+                }
                 if p.contains_key("hell_skill") {
                     p.insert(
                         "enhanced_skill".into(),

@@ -197,6 +197,12 @@ const FINDING_LABEL: Record<string, string> = {
   invalid_level: "装备等级超出允许范围。",
   invalid_plus: "装备的 + 值超出允许范围。",
   invalid_familiarity: "爱用度超出允许范围。",
+  invalid_set_bonus_plus: "套装+标记只适用于神宝固定套装装备。",
+  set_bonus_plus_missing: "这件神宝固定套装装备缺少套装+标记，取得或加工过程待核实。",
+  crucible_r5_five_effect_window: "没有固定词条的神宝地狱武器可能在净化升级后保留 5 条词条，待实机核实。",
+  invalid_defiled_state: "装备的污染等级超出允许范围（0–3）。",
+  defiled_state_unverified: "装备的污染状态待核实。",
+  enhanced_skill_dead_roll: "这项强化武技为地狱武技，额外伤害加成为 +0%。",
   unverified_acquisition: "游戏能重现这组词条，原件的取得条件还未证实。",
   reward_requires_dlc: "词条与原生掉落一致。这条途径需要对应 DLC，存档中没有当时的授权记录。",
   effect_count: "词条数量与该稀有度不符",
@@ -1762,8 +1768,11 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     const audit = entry.audit;
     const verdict = verdictOf(entry);
     if (!audit || !verdict) return <span title="规则未载入">—</span>;
-    const reasons = [...audit.findings, ...(audit.unverified ?? [])].map(finding => findingText(finding, entry)).join("\n");
-    return <span className={"character-verdict " + verdict} title={reasons}>{VERDICT_LABEL[verdict]}</span>;
+    const reasons = [...audit.findings, ...(audit.unverified ?? [])].map(finding => findingText(finding, entry));
+    if (verdict === "unverified") reasons.unshift(localize("需要更多规则或取得历史证据才能确认。"));
+    const info = (audit as typeof audit & { info?: Finding[] }).info ?? [];
+    return <><span className={"character-verdict " + verdict} title={reasons.join("\n")}>{VERDICT_LABEL[verdict]}</span>{info.map(finding =>
+      <small key={finding.code} className="character-muted"> {localize(findingText(finding))}</small>)}</>;
   }
 
   if (!desktop) return <main className="equipment-page"><Notice text="请在桌面版中使用此功能。" /></main>;

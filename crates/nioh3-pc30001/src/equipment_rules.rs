@@ -57,6 +57,117 @@ impl BuilderHeader {
         }
     }
 }
+pub fn effective_level(item: &[u8; 416], stored: u16, flags: u32) -> u16 {
+    if flags & 0x20_0000 != 0 && item[386] != 9 {
+        0
+    } else {
+        stored.min(STORED_LEVEL_CAP)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SetBonusPlusCheck {
+    Valid,
+    Invalid,
+    Missing,
+}
+
+pub fn set_bonus_plus_check(item: &[u8; 416], rarity: u8, flags: u32) -> SetBonusPlusCheck {
+    let eligible = rarity == 5 && word(item, 0x154) != 0;
+    match (eligible, flags & 0x8_0000 != 0) {
+        (false, true) => SetBonusPlusCheck::Invalid,
+        (true, false) => SetBonusPlusCheck::Missing,
+        _ => SetBonusPlusCheck::Valid,
+    }
+}
+
+/// Check the observable output of the ordinary and Grace temper writers.
+pub fn may_be_blacksmith_result_pc3(
+    resources: &Resources,
+    record: &[u8; 240],
+    slot: usize,
+) -> bool {
+    let Some(entry) = record[0x34..0xDC].as_chunks::<24>().0.get(slot) else {
+        return false;
+    };
+    let Ok(id) = u16::try_from(long(entry, 4)) else {
+        return false;
+    };
+    let (Ok(item), Ok(effect), Ok(rarity)) = (
+        resources.item(word(record, 0)),
+        resources.effect(id),
+        resources.rarity(record[0x30]),
+    ) else {
+        return false;
+    };
+    let Ok(group) = resources.group(word(effect, 2)) else {
+        return false;
+    };
+    if !matches!(item[386], 1..=3)
+        || entry[13] & 0x40 != 0
+        || entry[14] & 1 != 0
+        || long(rarity, 0x20).checked_sub(1) != Some(u32::from(entry[12]))
+        || group[0x6D] == 1
+    {
+        return false;
+    }
+    let effect_flags = long(effect, 0x1C);
+    let star = effect[0x20] & 8 != 0;
+    if entry[14] & 2 != 0 {
+        // Fixed transition chains 4FB9 -> 7056 -> E121 and 7444 -> 2A1E -> AE01.
+        let fixed_variant = matches!(id, 0x7056 | 0xE121 | 0x2A1E | 0xAE01);
+        // Journey 5 can temper Grace tiers through tier 4. The record does
+        // not carry the journey at the time of tempering.
+        let reachable_tier = [0x44, 0x48, 0x4C]
+            .into_iter()
+            .any(|offset| f32::from_bits(long(effect, offset)) > 0.0);
+        let pool = reachable_tier && mode_gate(
+            effect_flags,
+            word(effect, 0x50),
+            item_grace_kind(long(item, 0xB0)),
+            long(record, 0x18) & 0x10_0000 != 0,
+            7,
+        ) && f32::from_bits(long(effect, 0x28 + 4 * usize::from(record[0x30]))) > 0.0;
+        if effect_flags & 2 == 0 || star != (entry[14] & 4 != 0) || !(pool || fixed_variant) {
+            return false;
+        }
+    } else {
+        let col = usize::from(word(item, 0x15C));
+        if col >= 64
+            || word(effect, 0x58 + 2 * col) == 0
+            || star
+            || entry[14] & 4 != 0
+            || effect_flags & 0x10 != 0
+            || effect_flags & 0xC0 == 0
+            || effect_flags & 4 != 0 && long(item, 0xB0) & 0x800 == 0
+            || effect_flags & 8 != 0 && long(item, 0xB0) & 0x1000 == 0
+        {
+            return false;
+        }
+    }
+
+    let flags = long(record, 0x18);
+    let familiar = entry[14] & 16 != 0;
+    let active =
+        familiarity_cap(item, record[0x30]) > 0 && (long(record, 20) > 0 || flags & 1 != 0);
+    resources
+        .normalize_slot(
+            id,
+            entry[12],
+            effective_level(item, word(record, 6), flags),
+            active && familiar,
+            secondary(item),
+        )
+        .is_ok_and(|value| slot_matches(entry, value))
+}
+
+pub fn slot_matches(entry: &[u8; 24], value: NormalizedSlot) -> bool {
+    value.value as u32 == long(entry, 8)
+        && value.familiarity == (entry[14] & 16 != 0)
+        && value.group == word(entry, 0)
+        && value.category == entry[13] & 63
+}
+
 pub fn write_level(old: u16, requested: u16, flags: u32) -> u16 {
     if flags & 0x200000 != 0 {
         old
@@ -709,6 +820,41 @@ impl Resources {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn fixed_level_and_set_bonus_plus_rules() -> Result<()> {
+        let mut item = [0; 416];
+        item[386] = 1;
+        assert_eq!(effective_level(&item, 200, 0x20_0000), 0);
+        assert_eq!(
+            Grade::new(5)?.value_level(effective_level(&item, 200, 0x20_0000)),
+            10
+        );
+        assert_eq!(
+            Grade::new(4)?.value_level(effective_level(&item, 200, 0x20_0000)),
+            0
+        );
+        assert_eq!(
+            set_bonus_plus_check(&item, 5, 0x8_0000),
+            SetBonusPlusCheck::Invalid
+        );
+        item[0x154] = 1;
+        assert_eq!(
+            set_bonus_plus_check(&item, 4, 0x8_0000),
+            SetBonusPlusCheck::Invalid
+        );
+        assert_eq!(
+            set_bonus_plus_check(&item, 5, 0),
+            SetBonusPlusCheck::Missing
+        );
+        assert_eq!(
+            set_bonus_plus_check(&item, 5, 0x8_0000),
+            SetBonusPlusCheck::Valid
+        );
+        item[386] = 9;
+        assert_eq!(effective_level(&item, 201, 0x20_0000), 200);
+        Ok(())
+    }
+
     use super::*;
     #[test]
     fn level_and_grade_boundaries() -> Result<()> {

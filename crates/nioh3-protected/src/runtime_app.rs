@@ -1494,14 +1494,9 @@ mod imp {
                 let after = nioh3_save::character::equipment_fields(&replacement)
                     .map_err(HostError::from_save)?;
                 let is_pc3 = nioh3_runtime::pc30001::is_pc3_version(&executable.version);
-                let mut reviewed =
-                    crate::save_app::equipment_json_for(slot_index, &after, None, is_pc3);
-                if is_pc3 {
-                    let installed = crate::pc30001::installed()?;
-                    reviewed["type_class"] =
-                        json!(crate::item_kinds::installed_class(installed, after.item_id));
-                    reviewed["audit"] = installed.audit(&replacement, false);
-                }
+                let reviewed = Self::equipment_edit_review(
+                    &self.data_root, slot_index, &after, &replacement, is_pc3,
+                )?;
                 equipment_changes.push(json!({
                     "slot_index": slot_index,
                     "before": crate::save_app::equipment_json_for(slot_index, &before, None, is_pc3),
@@ -2198,6 +2193,25 @@ mod imp {
         ) -> Result<Value, HostError> {
             let operation_id = param_str(params, "operation_id")?;
             let snapshot = if operation == "live_add_recover" {
+        pub(super) fn equipment_edit_review(
+            data_root: &std::path::Path,
+            slot: usize,
+            fields: &nioh3_save::character::EquipmentFields,
+            replacement: &[u8],
+            pc3: bool,
+        ) -> Result<Value, HostError> {
+            let mut reviewed = crate::save_app::equipment_json_for(slot, fields, None, pc3);
+            if pc3 {
+                let installed = crate::pc30001::installed()?;
+                reviewed["type_class"] =
+                    json!(crate::item_kinds::installed_class(installed, fields.item_id));
+                reviewed["audit"] = installed.audit(replacement, false);
+            } else {
+                reviewed["audit"] = crate::equipment_rules::audit_json(data_root, replacement);
+            }
+            Ok(reviewed)
+        }
+
                 self.live_add_application()?.recover(&operation_id)
             } else {
                 // These application methods only read or claim the durable journal.
@@ -3342,6 +3356,24 @@ mod live_add_selection_tests {
             committed_slot[offset..offset + 4].copy_from_slice(&EQUIPMENT_NOT_WORN.to_le_bytes());
         }
         let fields = equipment_fields(&committed_slot).unwrap();
+    #[test]
+    fn legacy_live_edit_preview_attaches_the_inventory_audit() {
+        use nioh3_save::character::{equipment_fields, EQUIPMENT_RECORD_BYTES};
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let mut record = [0; EQUIPMENT_RECORD_BYTES];
+        record[..2].copy_from_slice(&37792u16.to_le_bytes());
+        for slot in record[0x34..0xDC].as_chunks_mut::<24>().0 {
+            slot[4..8].fill(0xff);
+        }
+        let fields = equipment_fields(&record).unwrap();
+        let expected = crate::equipment_rules::audit_json(&root, &record);
+        assert!(!expected.is_null());
+        let preview =
+            RuntimeApplication::equipment_edit_review(&root, 4, &fields, &record, false).unwrap();
+        assert_eq!(preview["slot_index"], 4);
+        assert_eq!(preview["audit"], expected);
+    }
+
         assert_eq!(
             crate::save_app::equipment_json_for(452, &fields, None, false)["worn"],
             false
