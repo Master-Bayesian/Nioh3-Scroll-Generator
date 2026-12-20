@@ -1,3 +1,6 @@
+> [!NOTE]
+> **Historical documentation scoped strictly to PC v2.x (pre-DLC2).** The records below apply only to executable `PC v2.00.02` and must not be reused as current PC 3.x offsets, tables, or legality rules. For current DLC2 builds, see [PC v3.00.01](../pc-v3.00.01/README.md) and [PC v3.00.02](../pc-v3.00.02/README.md).
+
 # PC v2.00.02 knowledge index
 
 Target executable: Nioh 3 PC v2.00.02. The strongest verified product context

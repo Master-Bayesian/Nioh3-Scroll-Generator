@@ -101,6 +101,24 @@ pub fn resolve_selected_generation_bundle(
     data_root: &Path,
     file_version: (u16, u16, u16, u16),
 ) -> Result<SelectedGenerationBundle, Box<dyn Error>> {
+    if crate::is_pc3_supported_version(file_version) {
+        let (exe, _verified) = crate::installed_pc30001()?;
+        let source = nioh3_pc30001::archive_digest(&exe)?;
+        let dotted = format!(
+            "{}.{}.{}.{}",
+            file_version.0, file_version.1, file_version.2, file_version.3
+        );
+        let identity =
+            |label: &str| format!("{:x}", Sha256::digest(format!("{dotted}/{label}/{source}")));
+        return Ok(SelectedGenerationBundle {
+            file_version,
+            versioned_resource_dir: crate::PC30001_DIRECTORY,
+            bundle_digest: identity("installed-bundle"),
+            versioned_digest: identity("installed-version"),
+            // No product data-root files participate in this selection.
+            files: Vec::new(),
+        });
+    }
     // Reject an unknown version before anything below the data root is opened.
     let versioned_resource_dir = super::r4_resource_dir_for_file_version(file_version)?;
 
@@ -1400,7 +1418,7 @@ mod tests {
 
     #[test]
     fn product_bundle_identity_is_version_bound() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../nioh3_scroll_editor/data");
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
         if !root.is_dir() {
             return;
         }

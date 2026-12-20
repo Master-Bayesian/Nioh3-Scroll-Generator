@@ -6,6 +6,7 @@ import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { createServer } from "node:net";
 import assert from "node:assert/strict";
+import { dismissBetaStartupNotice } from "./onefile-acceptance.mjs";
 
 const seed = Number(process.env.NIOH3_SEARCH_SEED || 226061463);
 const searchTimeoutMs = Number(process.env.NIOH3_SEARCH_TIMEOUT_MS || 15 * 60 * 1000);
@@ -13,8 +14,6 @@ const cancelWatchMs = Number(process.env.NIOH3_CANCEL_WATCH_MS || 8000);
 const output = resolve(
   process.env.NIOH3_UI_OUTPUT || "deliverables/search-continuation-v075",
 );
-const python = process.env.NIOH3_PYTHON;
-assert(python, "NIOH3_PYTHON must name the prepared project environment");
 await mkdir(output, { recursive: true });
 const pause = (ms) => new Promise((done) => setTimeout(done, ms));
 
@@ -92,9 +91,9 @@ async function launchTauri() {
     stdio: ["ignore", "pipe", "pipe"],
     env: {
       ...process.env,
-      NIOH3_PYTHON: python,
       NIOH3_TAURI_TEST_ROOT: join(root, "profile"),
       NIOH3_TAURI_TEST_DEBUG_PORT: String(port),
+      NIOH3_DISABLE_TELEMETRY: "1",
       NIOH3_STATE_ROOT: join(root, "state"),
       LOCALAPPDATA: join(root, "local"),
     },
@@ -123,6 +122,7 @@ try {
   await page
     .getByText("请选择筛选条件。", { exact: true })
     .waitFor({ timeout: 60000 });
+  await dismissBetaStartupNotice(page);
   report.steps.connected = true;
 
   await openPanel("特殊规则");

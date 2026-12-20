@@ -66,7 +66,7 @@ async function fixture(label, poisoned) {
     if (/^NIOH3_/i.test(name) || /^WEBVIEW2_/i.test(name) || name.toLowerCase() === 'appdata') delete env[name];
   }
   Object.assign(env, {LOCALAPPDATA: join(area, 'local'), APPDATA: join(area, 'roaming'),
-    NIOH3_TAURI_TEST_ROOT: profile, NIOH3_TAURI_TEST_DEBUG_PORT: String(port)});
+    NIOH3_TAURI_TEST_ROOT: profile, NIOH3_TAURI_TEST_DEBUG_PORT: String(port), NIOH3_DISABLE_TELEMETRY: '1'});
   // Product libraries must come from the payload, not a checkout/tool on PATH.
   for (const name of Object.keys(env)) if (name.toLowerCase() === 'path') delete env[name];
   env.PATH = [join(env.SystemRoot, 'System32'), env.SystemRoot].join(';');
@@ -198,9 +198,9 @@ try {
     await launch(poisoned, 'cold-poisoned');
     // Delete only three named members of this harness's cache after normal close.
     const missing = ['worker/nioh3-search-worker.exe', 'worker/runtime/bin/nioh3_effect_preimage_accelerator.dll',
-      'worker/runtime/nioh3_scroll_editor/data/texts.json'];
+      'worker/runtime/data/texts.json'];
     const manifest = JSON.parse(await readFile(join(poisoned.runtime,'build-manifest.json'),'utf8'));
-    const resource = manifest.files.find(m => m.path.startsWith('worker/runtime/nioh3_scroll_editor/data/') && m.path.endsWith('.json'));
+    const resource = manifest.files.find(m => m.path.startsWith('worker/runtime/data/') && m.path.endsWith('.json'));
     assert(resource); missing[2] = resource.path;
     for (const member of missing) {const path = join(poisoned.runtime, member); assertInside(poisoned.runtime,path); await unlink(path);}
     report.deletedOwnedCacheMembers = missing;

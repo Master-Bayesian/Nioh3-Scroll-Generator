@@ -63,7 +63,9 @@
 
 - Windows x64
 - Microsoft Edge WebView2 Runtime
-- 使用游戏连接功能时，需要受支持的《仁王3》PC 版本
+- 使用游戏连接或本地存档解析功能时，需要受支持的《仁王3》PC 版本：
+  - **当前 DLC2 版本：** `PC v3.00.02`（`3.0.2.0`）已完成受控实机写入与全新进程冷重载验收（保留可执行文件指纹校验与各项安全门禁；原生绘卷生成仍保持禁用）；`PC v3.00.01`（`3.0.1.0`）仍保留 `pc_v3_00_01_live_write_unaccepted` 提示，尚未完成实机写入验收。两者离线生成、规则表加载与 GPU 融合搜索（PC3 ABI v3）均基于已校验的游戏可执行文件与档案。
+  - **历史 PC 2.x 版本（DLC2 之前）：** `PC v2.00.02`、`PC v2.01`（`2.0.1.0`）与 `PC v2.02`（`2.0.2.0`）。
 
 程序会自动准备并校验运行所需的缓存，旧缓存有数量和体积限制。你的设置与存档备份会独立保留。
 
@@ -105,4 +107,10 @@
 - QQ 群：`1106302479`
 - 作者：MasterBayesian、Saber_Li
 
-按游戏版本整理的逆向记录见 [docs/knowledge/versions](docs/knowledge/versions/pc-v2.00.02/README.md)，功能说明见[功能目录](docs/product/FEATURES.md)。
+按游戏版本整理的逆向与验收记录（见[文档目录](docs/README.md)）：
+
+- **当前 PC 3.x（DLC2）：**[PC v3.00.01（3.0.1.0）](docs/knowledge/versions/pc-v3.00.01/README.md) · [PC v3.00.02（3.0.2.0）](docs/knowledge/versions/pc-v3.00.02/README.md)
+  - 机制与数值手册：[绘卷与装备生成规则](docs/knowledge/versions/pc-v3.00.01/scroll-and-equipment-generation.md) · [绘卷掉落/画龙点睛/添画/合轴](docs/knowledge/versions/pc-v3.00.01/scroll-painting-and-rarity.md) · [神宝词条与强化/地狱武技](docs/knowledge/versions/pc-v3.00.01/ethereal-weapons-and-gear-rules.md) · [恩宠/难行石/饰品限定武技](docs/knowledge/versions/pc-v3.00.01/dlc2-endgame-tables-and-graces.md) · [战斗与伤害机制](docs/knowledge/versions/pc-v3.00.01/combat-damage-mechanics.md) · [PC 2.02→3.0.x 改动对比](docs/knowledge/versions/pc-v3.00.01/pc202-to-pc30001-combat-diff.md)
+- **历史 PC 2.x（DLC2 之前）：**[PC v2.00.02](docs/knowledge/versions/pc-v2.00.02/README.md) · [PC v2.01（2.0.1.0）](docs/knowledge/versions/pc-v2.01/README.md) · [PC v2.02（2.0.2.0）](docs/knowledge/versions/pc-v2.02/README.md)
+
+功能说明见[功能目录](docs/product/FEATURES.md)。

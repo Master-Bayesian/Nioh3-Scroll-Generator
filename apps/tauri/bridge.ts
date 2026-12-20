@@ -2,7 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { createDiagnosticInvoker } from '../desktop/src/invoke-with-diagnostics';
 const call = createDiagnosticInvoker((channel, value = null) => invoke('desktop_request', { channel, value })) as (channel: string, value?: unknown) => Promise<any>;
 window.nioh = {
-  handshake: () => call('core:handshake'), searchCatalog: (rarity, locale) => call('core:catalog', { rarity, locale }),
+  handshake: () => call('core:handshake'), searchCatalog: (rarity, locale, options) => call('core:catalog', { rarity, locale, ...options }),
   resolveRecommendedLevel: v => call('core:recommended-level', v), checkFeasibility: q => call('core:feasibility', q), startSearch: p => call('core:start', p),
   currentSearch: () => call('core:current'), snapshot: id => call('core:snapshot', id), cancelSearch: id => call('core:cancel', id), restartWorker: () => call('core:restart'),
 };
@@ -20,6 +20,11 @@ window.review = {
   openSaveFolder: p => call('review:save-folder', p), log: p => call('review:log', p), copyLog: () => call('review:copy-log'), exportFeedback: () => call('review:feedback'),windowAction: p => call('review:window', p),
   retain: p => call('review:retain', p), release: p => call('review:release', p), preview: p => call('review:preview', p), prepareCart: p => call('review:prepare-cart', p),
   openBackupFolder: () => call('review:backup-folder'), openLink: p => call('review:link', p), copyText: p => call('review:copy', p),
+  telemetry: {
+    status: () => call('telemetry:status'),
+    setEnabled: enabled => call('telemetry:set-enabled', { enabled }),
+    ping: p => call('telemetry:ping', p),
+  },
 };
 document.addEventListener('mousedown', e => {
   if (e.button === 0 && (e.target as Element).closest('.topbar') && !(e.target as Element).closest('button,input,a,select')) void call('review:window', 'drag');

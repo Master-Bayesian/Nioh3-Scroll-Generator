@@ -1,4 +1,4 @@
-//! PC 2.02 title definition join and absolute counter edits.
+//! PC 2.02 and 3.00.02 title definition join and absolute counter edits.
 //! Counter kinds 0 and 2 run the game's normal title evaluation.
 
 use crate::inventory::InventoryMemory;
@@ -30,8 +30,33 @@ fn catalog() -> &'static Value {
     })
 }
 
+fn catalog_30002() -> &'static Value {
+    static V3: OnceLock<Value> = OnceLock::new();
+    V3.get_or_init(|| {
+        // The first 421 titles and first 23 ranks match the legacy catalog.
+        // The full joined rows are checked against the live tables before use.
+        let Ok(mut result) =
+            serde_json::from_str::<Value>(include_str!("title_progress_30002.json"))
+        else {
+            return Value::Null;
+        };
+        for key in ["titles", "ranks"] {
+            let (Some(previous), Some(added)) = (catalog()[key].as_array(), result[key].as_array())
+            else {
+                return Value::Null;
+            };
+            result[key] = Value::Array(previous.iter().chain(added).cloned().collect());
+        }
+        result
+    })
+}
+
 pub(crate) fn verify(m: &dyn InventoryMemory) -> Result<(), RuntimeError> {
-    let sites = catalog()["sites"]
+    verify_profile(m, catalog())
+}
+
+fn verify_profile(m: &dyn InventoryMemory, profile: &Value) -> Result<(), RuntimeError> {
+    let sites = profile["sites"]
         .as_object()
         .ok_or_else(|| invalid("Title signature catalog is missing"))?;
     for (rva, expected) in sites {
@@ -101,6 +126,7 @@ pub struct Snapshot {
     pub owner: u64,
     pub record: u64,
     body: u64,
+    pc3: bool,
     pub rows: Vec<Title>,
 }
 
@@ -130,13 +156,17 @@ impl Snapshot {
     }
 
     pub fn json(&self) -> Value {
-        let definitions = catalog()["titles"]
+        self.render(if self.pc3 { catalog_30002() } else { catalog() })
+    }
+
+    fn render(&self, catalog: &Value) -> Value {
+        let definitions = catalog["titles"]
             .as_array()
             .map(Vec::as_slice)
             .unwrap_or_default();
         json!({"title_progress": {
             "snapshot_id": self.id(), "process_id": self.pid, "process_birth": self.birth.to_string(),
-            "ranks": catalog()["ranks"],
+            "ranks": catalog["ranks"],
             "titles": self.rows.iter().zip(definitions).map(|(row, definition)| json!({
                 "id": row.id, "category_id": row.category, "name": definition["name"],
                 "condition": definition["description"], "group": format!("{}:{}", row.kind,row.key),
@@ -148,16 +178,60 @@ impl Snapshot {
 }
 
 pub(crate) fn once(m: &dyn InventoryMemory) -> Result<Snapshot, RuntimeError> {
+    read_rows(m, false)
+}
+
+pub fn snapshot_30002(m: &dyn InventoryMemory) -> Result<Snapshot, RuntimeError> {
+    verify_profile(m, catalog_30002())?;
+    let first = read_rows(m, true)?;
+    if first != read_rows(m, true)? || first.birth != m.recheck_creation_filetime()? {
+        return Err(invalid("Title progress changed during inspection"));
+    }
+    Ok(first)
+}
+
+fn read_rows(m: &dyn InventoryMemory, pc3: bool) -> Result<Snapshot, RuntimeError> {
     let module = m.module_base();
     let process = m.process();
-    let owner = crate::character::locate_player(m)?;
-    if ptr(m, ptr(m, module + crate::prestige::POINTER_RVA)?)? != owner {
+    let owner = if pc3 {
+        crate::character::locate_player_30002(m)?
+    } else {
+        crate::character::locate_player(m)?
+    };
+    if ptr(
+        m,
+        ptr(
+            m,
+            module
+                + if pc3 {
+                    crate::pc30001::V30002_PLAYER + 0x10
+                } else {
+                    crate::prestige::POINTER_RVA
+                },
+        )?,
+    )? != owner
+    {
         return Err(invalid("Title ownership differs from the loaded character"));
     }
-    let record = ptr(m, module + RECORD)?;
+    let record = ptr(
+        m,
+        module
+            + if pc3 {
+                crate::pc30001::V30002_PLAYER + 0x28
+            } else {
+                RECORD
+            },
+    )?;
     let body = ptr(m, record)?;
-    let manager = ptr(m, module + MANAGER)?;
-    let definitions = catalog()["titles"]
+    let manager = ptr(m, module + if pc3 { 0x48EC640 } else { MANAGER })?;
+    if pc3 && (manager != module + 0x4F12150 || ptr(m, module + 0x48FAF88)? != module + 0x4F1C5E0) {
+        return Err(invalid("Unexpected title parameter or evaluation owner"));
+    }
+    let profile = if pc3 { catalog_30002() } else { catalog() };
+    if pc3 {
+        table(m, manager, 0x7E8, 26, 28, &profile["rank_table_sha256"])?;
+    }
+    let definitions = profile["titles"]
         .as_array()
         .ok_or_else(|| invalid("Title names are missing"))?;
     let title_rows = table(
@@ -166,20 +240,26 @@ pub(crate) fn once(m: &dyn InventoryMemory) -> Result<Snapshot, RuntimeError> {
         0x7F8,
         definitions.len(),
         0x58,
-        &catalog()["title_table_sha256"],
+        &profile["title_table_sha256"],
     )?;
     let parameters = table(
         m,
         manager,
         0x9D0,
-        171,
+        if pc3 { 196 } else { 171 },
         0x14,
-        &catalog()["condition_table_sha256"],
+        &profile["condition_table_sha256"],
     )?;
     let counts = bytes(m, body + 0x10, 0x384 * 8)?;
     let flags = bytes(m, body + 0x1C30, 0x200)?;
+    let pages = crate::prestige::MapPages::new(m);
+    let m: &dyn InventoryMemory = &pages;
     let defeats = Map::read(m, body + 0x1E30, 16384)?;
-    let claimed = Map::read(m, owner + 0x5E28, definitions.len() as u64)?;
+    let claimed = Map::read(
+        m,
+        owner + if pc3 { 0x5E90 } else { 0x5E28 },
+        definitions.len() as u64,
+    )?;
     let mut rows = Vec::with_capacity(definitions.len());
     for (definition, raw) in definitions.iter().zip(title_rows.chunks_exact(0x58)) {
         let index = definition["parameter_index"]
@@ -236,7 +316,9 @@ pub(crate) fn once(m: &dyn InventoryMemory) -> Result<Snapshot, RuntimeError> {
             || definition["threshold"] != threshold
             || definition["fame"] != fame
         {
-            return Err(invalid("Title condition metadata differs from the game tables"));
+            return Err(invalid(
+                "Title condition metadata differs from the game tables",
+            ));
         }
         let acquired = claimed
             .find(m, &id.to_le_bytes())?
@@ -260,6 +342,7 @@ pub(crate) fn once(m: &dyn InventoryMemory) -> Result<Snapshot, RuntimeError> {
         owner,
         record,
         body,
+        pc3,
         rows,
     })
 }
@@ -274,7 +357,14 @@ pub fn snapshot(m: &dyn InventoryMemory) -> Result<Snapshot, RuntimeError> {
 }
 
 #[cfg(any(windows, test))]
-pub(crate) fn action(base: u64, scratch: u64, record: u64, title: &Title, target: u32) -> Vec<u8> {
+pub(crate) fn action(
+    base: u64,
+    scratch: u64,
+    record: u64,
+    title: &Title,
+    target: u32,
+    pc3: bool,
+) -> Vec<u8> {
     let mut code = Vec::new();
     let mut refused = Vec::new();
     fn immediate(code: &mut Vec<u8>, op: &[u8], value: u64) {
@@ -299,12 +389,30 @@ pub(crate) fn action(base: u64, scratch: u64, record: u64, title: &Title, target
     };
     if title.kind == 0 {
         immediate(&mut code, &[0x49, 0xB8], u64::from(target));
-        send(&mut code, base, 0x605034, Some(record), Some(title.key));
+        send(
+            &mut code,
+            base,
+            if pc3 { 0x5810E8 } else { 0x605034 },
+            Some(record),
+            Some(title.key),
+        );
     } else {
-        send(&mut code, base, 0x604F80, Some(record), None);
+        send(
+            &mut code,
+            base,
+            if pc3 { 0x581910 } else { 0x604F80 },
+            Some(record),
+            None,
+        );
         code.extend_from_slice(&[0x84, 0xC0]);
         branch(&mut code, 0x84);
-        send(&mut code, base, 0x622FF0, Some(record), Some(title.key));
+        send(
+            &mut code,
+            base,
+            if pc3 { 0x5821BC } else { 0x622FF0 },
+            Some(record),
+            Some(title.key),
+        );
         code.extend_from_slice(&[0x48, 0x85, 0xC0]);
         branch(&mut code, 0x84);
         code.extend_from_slice(&[0x81, 0x78, 0xF8]);
@@ -315,9 +423,19 @@ pub(crate) fn action(base: u64, scratch: u64, record: u64, title: &Title, target
         branch(&mut code, 0x85);
         code.extend_from_slice(&[0xC7, 0]);
         code.extend_from_slice(&target.to_le_bytes());
-        immediate(&mut code, &[0x48, 0xB8], base + INDEX);
+        immediate(
+            &mut code,
+            &[0x48, 0xB8],
+            base + if pc3 { 0x48FAF88 } else { INDEX },
+        );
         code.extend_from_slice(&[0x48, 0x8B, 0x08]);
-        send(&mut code, base, 0x622DAC, None, Some(title.key));
+        send(
+            &mut code,
+            base,
+            if pc3 { 0xA7F834 } else { 0x622DAC },
+            None,
+            Some(title.key),
+        );
     }
     immediate(&mut code, &[0x48, 0xB8], scratch + ACK);
     code.extend_from_slice(&[0xC7, 0, 1, 0, 0, 0]);
@@ -339,6 +457,7 @@ mod tests {
             owner: 0x10000,
             record: 0x20000,
             body: 0x30000,
+            pc3: false,
             rows: vec![
                 Title {
                     id: 30556,
@@ -375,6 +494,24 @@ mod tests {
     }
 
     #[test]
+    fn pc30002_catalog_and_dispatch_are_version_specific() {
+        let profile = catalog_30002();
+        let rows = profile["titles"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        assert_eq!(rows.len(), 477);
+        assert_eq!(rows.iter().filter(|r| r["kind"] == 1).count(), 30);
+        assert_eq!(profile["ranks"][25]["fame"], 1250);
+        let s = fixture();
+        for (row, expected) in [(0, 0x5810E8u64), (1, 0xA7F834)] {
+            let code = action(0, 0x1000, s.record, &s.rows[row], 1, true);
+            assert!(code.windows(8).any(|w| w == expected.to_le_bytes()));
+            assert!(profile["sites"][format!("{expected:x}")].is_array());
+        }
+    }
+
+    #[test]
     fn limits_are_per_title_and_event_conditions_are_read_only() {
         let snapshot = fixture();
         assert!(snapshot.prepare(30556, 50000).is_ok());
@@ -393,8 +530,8 @@ mod tests {
         let scratch = 0x160000000;
         let ordinary = snapshot.prepare(30556, 50000).expect("editable count");
         let indexed = snapshot.prepare(2829, 50).expect("editable enemy count");
-        let ordinary = action(base, scratch, snapshot.record, ordinary, 50000);
-        let indexed = action(base, scratch, snapshot.record, indexed, 50);
+        let ordinary = action(base, scratch, snapshot.record, ordinary, 50000, false);
+        let indexed = action(base, scratch, snapshot.record, indexed, 50, false);
         let has = |code: &[u8], rva: u64| {
             code.windows(8)
                 .any(|window| window == (base + rva).to_le_bytes())

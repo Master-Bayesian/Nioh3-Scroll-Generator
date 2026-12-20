@@ -89,6 +89,34 @@ pub const PC_V202_INVENTORY_LAYOUT_CANDIDATE: InventoryLayout = InventoryLayout 
     inventory_global_mode: Some(INVENTORY_GLOBAL_MODE_MANAGER_OBJECT),
 };
 
+pub const PC_V30001_INVENTORY_LAYOUT: InventoryLayout = InventoryLayout {
+    insertion_rva: crate::mutation::native_abi::PC_V30001_LIVE_ADD.insertion_rva,
+    manager_pointer_rva: crate::mutation::native_abi::PC_V30001_LIVE_ADD.manager_pointer_rva,
+    container_offset: crate::mutation::native_abi::PC_V30001_LIVE_ADD.container_offset,
+    capacity_offset: crate::mutation::native_abi::PC_V30001_LIVE_ADD.capacity_offset,
+    serial_index_offset: crate::mutation::native_abi::PC_V30001_LIVE_ADD.serial_index_offset,
+    capacity: crate::mutation::native_abi::PC_V30001_LIVE_ADD.capacity,
+    record_size: crate::mutation::native_abi::PC_V30001_LIVE_ADD.record_size,
+    serial_counter_offset: crate::mutation::native_abi::PC_V30001_LIVE_ADD.serial_counter_offset,
+    inventory_global_mode: Some(INVENTORY_GLOBAL_MODE_MANAGER_OBJECT),
+};
+
+pub const PC_V30002_INVENTORY_LAYOUT: InventoryLayout = InventoryLayout {
+    insertion_rva: crate::mutation::native_abi::PC_V30002_LIVE_ADD.insertion_rva,
+    manager_pointer_rva: crate::mutation::native_abi::PC_V30002_LIVE_ADD.manager_pointer_rva,
+    container_offset: crate::mutation::native_abi::PC_V30002_LIVE_ADD.container_offset,
+    capacity_offset: crate::mutation::native_abi::PC_V30002_LIVE_ADD.capacity_offset,
+    serial_index_offset: crate::mutation::native_abi::PC_V30002_LIVE_ADD.serial_index_offset,
+    capacity: crate::mutation::native_abi::PC_V30002_LIVE_ADD.capacity,
+    record_size: crate::mutation::native_abi::PC_V30002_LIVE_ADD.record_size,
+    serial_counter_offset: crate::mutation::native_abi::PC_V30002_LIVE_ADD.serial_counter_offset,
+    inventory_global_mode: Some(INVENTORY_GLOBAL_MODE_MANAGER_OBJECT),
+};
+
+fn is_pc3_inventory_layout(layout: &InventoryLayout) -> bool {
+    *layout == PC_V30001_INVENTORY_LAYOUT || *layout == PC_V30002_INVENTORY_LAYOUT
+}
+
 /// The accepted `(inventory layout, display version)` pairs.
 ///
 /// The pair is the binding: a display version alone never authorizes a layout,
@@ -96,7 +124,17 @@ pub const PC_V202_INVENTORY_LAYOUT_CANDIDATE: InventoryLayout = InventoryLayout 
 /// product pair; `PC v2.02` is the opt-in research candidate, whose layout is
 /// only reachable through an executor whose own gate already proved the pinned
 /// executable identity.
-const ACCEPTED_INVENTORY_PAIRS: [(&InventoryLayout, &str, &str); 2] = [
+const ACCEPTED_INVENTORY_PAIRS: [(&InventoryLayout, &str, &str); 4] = [
+    (
+        &PC_V30001_INVENTORY_LAYOUT,
+        crate::pc30001::DISPLAY,
+        crate::mutation::native_abi::PC_V30001_LIVE_ADD.profile_id,
+    ),
+    (
+        &PC_V30002_INVENTORY_LAYOUT,
+        crate::pc30001::V30002_DISPLAY,
+        crate::mutation::native_abi::PC_V30002_LIVE_ADD.profile_id,
+    ),
     (
         &PC_V201_INVENTORY_LAYOUT,
         crate::mutation::native_abi::PRODUCT_DISPLAY_VERSION,
@@ -384,6 +422,93 @@ pub fn fnv(serial: u64) -> u64 {
     value
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SerialMap {
+    Equipment,
+    Scroll,
+}
+
+/// Walk and recheck every node and bucket, including reserved keys. Their
+/// mapped values are not stable slot identities. Only occupied entries belong
+/// in the normalized NativeIndex used by preview and persistence evidence.
+pub fn capture_pc30001_index<M: InventoryProcess + ?Sized>(
+    memory: &mut M,
+    data: u64,
+    map: SerialMap,
+) -> Result<(u64, u64, Vec<IndexEntry>), RuntimeError> {
+    use crate::pc30001::Container;
+    let (kind, index) = match map {
+        SerialMap::Equipment => (Container::Equipment, crate::pc30001::EQUIPMENT_INDEX),
+        SerialMap::Scroll => (
+            Container::ScrollMain,
+            PC_V30001_INVENTORY_LAYOUT.serial_index_offset,
+        ),
+    };
+    let (offset, stride, capacity) = kind.layout();
+    let start = data
+        .checked_add(offset)
+        .filter(|_| data != 0 && data.checked_add(index + 0x40).is_some())
+        .ok_or_else(|| invalid("Invalid inventory root"))?;
+    let size = stride * capacity;
+    let cap = start + size as u64;
+    if read_u64(memory, cap)? != capacity as u64 {
+        return Err(invalid("Unexpected indexed container capacity"));
+    }
+    let raw = memory.read(start, size)?;
+    if raw.len() != size {
+        return Err(invalid("Short indexed container"));
+    }
+    let (_, buckets, entries) = inspect_index(memory, data + index)?;
+    let entries = occupied_index(map, &raw, entries)?;
+    if raw != memory.read(start, size)? || read_u64(memory, cap)? != capacity as u64 {
+        return Err(invalid("Indexed container changed"));
+    }
+    Ok((entries.len() as u64, buckets, entries))
+}
+
+fn occupied_index(
+    map: SerialMap,
+    raw: &[u8],
+    entries: Vec<IndexEntry>,
+) -> Result<Vec<IndexEntry>, RuntimeError> {
+    let stride = match map {
+        SerialMap::Equipment => 0xF0,
+        SerialMap::Scroll => 0xE8,
+    };
+    let mut occupied = BTreeMap::new();
+    for (slot, record) in raw.chunks_exact(stride).enumerate() {
+        if record[..2] == [0, 0] {
+            continue;
+        }
+        let serial = u64_at(record, SERIAL_OFFSET)?;
+        if matches!(serial, 0 | u64::MAX) || occupied.insert(serial, slot as u32).is_some() {
+            return Err(invalid("Invalid occupied serial"));
+        }
+    }
+    let mut result = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for entry in entries {
+        let key = entry
+            .serial
+            .parse::<u64>()
+            .map_err(|_| invalid("Invalid serial key"))?;
+        if !seen.insert(key) {
+            return Err(invalid("Duplicate serial key"));
+        }
+        if key == u64::MAX || (map == SerialMap::Scroll && key == 0) {
+            continue;
+        }
+        if occupied.remove(&key) != Some(entry.slot) {
+            return Err(invalid("Serial does not match indexed slot"));
+        }
+        result.push(entry);
+    }
+    if !occupied.is_empty() {
+        return Err(invalid("Missing occupied serial"));
+    }
+    Ok(result)
+}
+
 fn u64_at(raw: &[u8], offset: usize) -> Result<u64, RuntimeError> {
     let slice = raw
         .get(offset..offset + 8)
@@ -518,8 +643,11 @@ pub fn capture_index<M: InventoryProcess + ?Sized>(
         return Err(invalid("Unexpected inventory owner"));
     }
     let creation_time = memory.creation_time()?;
-    let (node_count, bucket_count, entries) =
-        inspect_index(memory, data + layout.serial_index_offset)?;
+    let (node_count, bucket_count, entries) = if is_pc3_inventory_layout(layout) {
+        capture_pc30001_index(memory, data, SerialMap::Scroll)?
+    } else {
+        inspect_index(memory, data + layout.serial_index_offset)?
+    };
     if resolve_inventory_pointers(memory, layout)? != pointers {
         return Err(invalid("Inventory owner changed"));
     }
@@ -568,6 +696,15 @@ pub fn capture_read_only<M: InventoryProcess + ?Sized>(
 ) -> Result<(Inventory, NativeIndex), RuntimeError> {
     let inventory = capture_inventory(memory, layout, game_version)?;
     let index = capture_index(memory, layout, game_version)?;
+    if is_pc3_inventory_layout(layout)
+        && (inventory.entries.len() != index.entries.len()
+            || inventory
+                .entries
+                .iter()
+                .any(|e| index.slot_of(&e.serial) != Some(e.slot_index as u32)))
+    {
+        return Err(invalid("Scroll inventory changed between captures"));
+    }
     Ok((inventory, index))
 }
 
@@ -1225,5 +1362,45 @@ mod tests {
         assert_eq!(PC_V201_INVENTORY_LAYOUT.insertion_rva, 0x54_D294);
         assert_eq!(PC_V201_INVENTORY_LAYOUT.manager_pointer_rva, 0x474D4E0);
         assert_ne!(PC_V201_INVENTORY_LAYOUT, PC_V202_INVENTORY_LAYOUT_CANDIDATE);
+    }
+    #[test]
+    fn pc30001_closed_session_counts_and_sentinels() -> Result<(), crate::RuntimeError> {
+        use super::{occupied_index, IndexEntry, SerialMap};
+        for (map, stride, slots, count, keys, nodes) in [
+            (SerialMap::Equipment, 0xF0, 2500, 607, vec![u64::MAX], 608),
+            (SerialMap::Scroll, 0xE8, 400, 24, vec![0, u64::MAX], 26),
+        ] {
+            let mut data = vec![0u8; slots * stride];
+            let mut entries = Vec::new();
+            for (slot, row) in data.chunks_exact_mut(stride).take(count).enumerate() {
+                row[0] = 7;
+                let serial = 10000 + slot as u64;
+                row[0x28..0x30].copy_from_slice(&serial.to_le_bytes());
+                entries.push(IndexEntry {
+                    serial: serial.to_string(),
+                    slot: slot as u32,
+                });
+            }
+            for key in keys {
+                entries.push(IndexEntry {
+                    serial: key.to_string(),
+                    slot: (slots - 1) as u32,
+                });
+            }
+            assert_eq!(entries.len(), nodes);
+            assert_eq!(occupied_index(map, &data, entries.clone())?.len(), count);
+            let mut bad = entries.clone();
+            bad[0].slot += 1;
+            assert!(occupied_index(map, &data, bad).is_err());
+            let mut missing = entries.clone();
+            missing.remove(0);
+            assert!(occupied_index(map, &data, missing).is_err());
+            entries.push(IndexEntry {
+                serial: "0".into(),
+                slot: 0,
+            });
+            assert!(occupied_index(map, &data, entries).is_err());
+        }
+        Ok(())
     }
 }

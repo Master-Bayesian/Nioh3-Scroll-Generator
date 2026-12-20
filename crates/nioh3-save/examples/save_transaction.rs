@@ -373,10 +373,10 @@ fn run() -> Result<(), String> {
             for entry in edits {
                 let slot_index =
                     number(entry, "slot_index")?.ok_or("an edit needs slot_index")? as usize;
-                let offset = slot_index
-                    .checked_mul(SCROLL_RECORD_BYTES)
-                    .and_then(|value| value.checked_add(0x17_6CCE))
-                    .ok_or("slot index overflow")?;
+                let offset = nioh3_save::UserLayout::detect(transform.plaintext())
+                    .map_err(|e| e.to_string())?
+                    .scroll(slot_index)
+                    .ok_or("slot outside the inventory region")?;
                 let current = transform
                     .plaintext()
                     .get(offset..offset + SCROLL_RECORD_BYTES)
@@ -421,10 +421,10 @@ fn run() -> Result<(), String> {
             for entry in entries {
                 let slot_index =
                     number(entry, "slot_index")?.ok_or("an edit needs slot_index")? as usize;
-                let offset = slot_index
-                    .checked_mul(SCROLL_RECORD_BYTES)
-                    .and_then(|value| value.checked_add(0x17_6CCE))
-                    .ok_or("slot index overflow")?;
+                let offset = nioh3_save::UserLayout::detect(transform.plaintext())
+                    .map_err(|e| e.to_string())?
+                    .scroll(slot_index)
+                    .ok_or("slot outside the inventory region")?;
                 let current = transform
                     .plaintext()
                     .get(offset..offset + SCROLL_RECORD_BYTES)
@@ -638,7 +638,7 @@ fn run() -> Result<(), String> {
                 .reconcile(&plan_id)
                 .map_err(|error| error.to_string())?
             {
-                Some(receipt) => println!("{}", receipt.outcome),
+                Some(receipt) => println!("{}", receipt.outcome.reconciled_label()),
                 None => println!("none"),
             }
             Ok(())
@@ -710,10 +710,10 @@ fn run() -> Result<(), String> {
             for entry in entries {
                 let slot_index =
                     number(entry, "slot_index")?.ok_or("an edit needs slot_index")? as usize;
-                let offset = slot_index
-                    .checked_mul(SCROLL_RECORD_BYTES)
-                    .and_then(|value| value.checked_add(0x17_6CCE))
-                    .ok_or("slot index overflow")?;
+                let offset = nioh3_save::UserLayout::detect(transform.plaintext())
+                    .map_err(|e| e.to_string())?
+                    .scroll(slot_index)
+                    .ok_or("slot outside the inventory region")?;
                 let current = transform
                     .plaintext()
                     .get(offset..offset + SCROLL_RECORD_BYTES)
@@ -790,10 +790,10 @@ fn run() -> Result<(), String> {
             for entry in entries {
                 let slot_index =
                     number(entry, "slot_index")?.ok_or("an edit needs slot_index")? as usize;
-                let offset = slot_index
-                    .checked_mul(SCROLL_RECORD_BYTES)
-                    .and_then(|value| value.checked_add(0x17_6CCE))
-                    .ok_or("slot index overflow")?;
+                let offset = nioh3_save::UserLayout::detect(transform.plaintext())
+                    .map_err(|e| e.to_string())?
+                    .scroll(slot_index)
+                    .ok_or("slot outside the inventory region")?;
                 let current = transform
                     .plaintext()
                     .get(offset..offset + SCROLL_RECORD_BYTES)

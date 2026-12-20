@@ -1,20 +1,16 @@
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::{
-    collections::HashMap,
-    path::Path,
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc,
-    },
-    time::Duration,
-};
+use std::{collections::HashMap, path::Path, sync::Arc, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     process::{Child, ChildStdin, Command},
     sync::{oneshot, Mutex},
 };
 use uuid::Uuid;
+
+#[path = "worker_schemas.rs"]
+mod worker_schemas;
+use worker_schemas::compile_schemas;
 
 pub type Reply = Result<Value, String>;
 
@@ -33,6 +29,15 @@ const PROTECTED_ROLES: [&str; 2] = ["save", "runtime"];
 const HOST_BUSY: &str = "BUSY: protected operation is still running";
 /// Up to three seconds of waiting for a short background job to finish.
 const BUSY_RETRIES: u32 = 40;
+const INTERNAL_JOB_POLL_LIMIT: Duration = Duration::from_secs(180);
+
+fn worker_error(value: &Value) -> String {
+    format!(
+        "{}: {}",
+        value["code"].as_str().unwrap_or("WORKER_ERROR"),
+        value["message"].as_str().unwrap_or("")
+    )
+}
 const BUSY_RETRY_MILLIS: u64 = 75;
 
 /// Strip the Windows extended-length prefix so a canonicalized path can be
@@ -82,20 +87,21 @@ pub enum RustLaunchMode {
     Packaged,
 }
 
-/// The read-only search backend one launch uses.
-///
-/// A shipped package that carries no staged backend manifest runs the shipped
-/// Python worker. A package staged with `-WorkerBackend rust` declares the Rust
-/// worker in that manifest and then runs it. A development launch may name the
-/// Rust development binary; nothing selects it implicitly, and a declared but
-/// unusable binary is a named failure rather than a silent Python fallback that
-/// would read as a passing migration test.
+/// The worker one role launches. Search and the protected roles take different
+/// argv, so the role's launch carries its own shape.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SearchBackend {
-    /// The shipped `nioh3_scroll_editor.search_worker`, or its packaged EXE.
-    Python,
-    /// The Rust read-only worker, packaged or development.
-    Rust(RustSearchLaunch),
+pub enum RoleLaunch {
+    Search(RustSearchLaunch),
+    Protected(RustProtectedLaunch),
+}
+
+impl RoleLaunch {
+    const fn mode(&self) -> RustLaunchMode {
+        match self {
+            Self::Search(launch) => launch.mode,
+            Self::Protected(launch) => launch.mode,
+        }
+    }
 }
 
 /// Everything the Rust read-only worker launch needs.
@@ -117,8 +123,7 @@ pub struct RustSearchLaunch {
 impl RustSearchLaunch {
     /// The exact argv the binary requires for its launch mode.
     ///
-    /// The Rust worker is not a drop-in replacement for the Python module: it
-    /// refuses to start without exactly one launch-mode acknowledgement and it
+    /// The worker refuses to start without exactly one launch-mode acknowledgement and it
     /// loads the product data manifest, the shipped contracts and the
     /// accelerator identity from its own arguments.
     pub fn arguments(&self) -> Vec<String> {
@@ -337,7 +342,6 @@ pub fn staged_backend_manifest(root: &Path) -> Result<Option<StagedBackendManife
     let data_root = data_root.ok_or("WORKER_BACKEND_MALFORMED: no data root")?;
     let application_root = data_root
         .parent()
-        .and_then(Path::parent)
         .map(Path::to_path_buf)
         .unwrap_or_else(|| root.to_path_buf());
     let accelerator = resolve(
@@ -417,7 +421,9 @@ pub fn initialize_game_install(data: &Path) {
         let executable = crate::game_install::selected(data)?;
         Ok(crate::game_version::GameFileVersionSource::new(
             crate::game_version::WindowsFileVersionReader,
-            crate::game_version::GameVersionSource::with_selected_executable(executable),
+            crate::game_version::GameVersionSource {
+                development_executable: executable,
+            },
         ))
     });
     #[cfg(test)]
@@ -513,8 +519,7 @@ pub fn packaged_rust_launch(
 /// Resolve the read-only search backend for one launch.
 ///
 /// A package that carries a staged Rust manifest runs its declared Rust worker.
-/// Otherwise the shipped Python worker is kept, so a stray variable in a user's
-/// environment cannot change the released product. In development
+/// A package without one fails closed. In development
 /// `NIOH3_RUST_SEARCH_WORKER` selects the Rust worker explicitly and the three
 /// optional variables override its paths; the defaults are the working-tree
 /// paths the binary needs.
@@ -522,14 +527,18 @@ pub fn search_backend(
     root: &Path,
     packaged: bool,
     env: &RustSearchEnv,
-) -> Result<SearchBackend, String> {
+) -> Result<RustSearchLaunch, String> {
     if packaged {
-        let Some(manifest) = staged_backend_manifest(root)? else {
-            return Ok(SearchBackend::Python);
-        };
+        let manifest = staged_backend_manifest(root)?.ok_or(MISSING_MANIFEST)?;
+        if crate::pc30001::installed().is_some() {
+            let (path, launch) =
+                packaged_rust_launch(&manifest, "offline_search", nioh3_pc30001::VERSION)?;
+            verify_declared_binary(&manifest, "offline_search", &path)?;
+            return Ok(launch);
+        }
         let version = packaged_game_file_version()?;
         let (_, launch) = packaged_rust_launch(&manifest, "offline_search", &version)?;
-        return Ok(SearchBackend::Rust(launch));
+        return Ok(launch);
     }
     let Some(named) = env
         .executable
@@ -537,7 +546,9 @@ pub fn search_backend(
         .map(str::trim)
         .filter(|value| !value.is_empty())
     else {
-        return Ok(SearchBackend::Python);
+        return Err(
+            "RUST_WORKER_MISSING: set NIOH3_RUST_SEARCH_WORKER to the built search worker".into(),
+        );
     };
     let executable = std::path::PathBuf::from(named);
     if !executable.is_file() {
@@ -552,30 +563,22 @@ pub fn search_backend(
             .map(std::path::PathBuf::from)
             .unwrap_or_else(|| root.join(fallback))
     };
-    Ok(SearchBackend::Rust(RustSearchLaunch {
+    Ok(RustSearchLaunch {
         mode: RustLaunchMode::Development,
         executable,
-        data_root: path(&env.data_root, "nioh3_scroll_editor/data"),
+        data_root: path(&env.data_root, "data"),
         contract_dir: path(&env.contract_dir, "packages/contracts"),
         accelerator: path(&env.accelerator, "bin/nioh3_seed_accelerator.dll"),
-        game_file_version: env.game_file_version.clone(),
-        legacy_test_context: env.legacy_test_context,
-    }))
+        game_file_version: if crate::pc30001::installed().is_some() {
+            Some(nioh3_pc30001::VERSION.to_owned())
+        } else {
+            env.game_file_version.clone()
+        },
+        legacy_test_context: crate::pc30001::installed().is_none() && env.legacy_test_context,
+    })
 }
 
-/// The protected backend one launch uses.
-///
-/// Production always keeps the shipped protected worker. A development launch
-/// may explicitly name the Rust protected binary instead; nothing selects it
-/// implicitly, and a missing file is a named failure rather than a silent
-/// Python fallback that would read as a passing migration signal.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ProtectedBackend {
-    /// The shipped `nioh3_scroll_editor.protected_worker`, or its packaged EXE.
-    Python,
-    /// `crates/nioh3-protected`'s development binary.
-    Rust(RustProtectedLaunch),
-}
+const MISSING_MANIFEST: &str = "WORKER_BACKEND_MISSING: the package declares no Rust worker";
 
 /// Everything the development Rust protected launch needs that is not already
 /// supplied per role (the state root is the host's own data directory).
@@ -666,11 +669,9 @@ pub fn protected_backend(
     root: &Path,
     packaged: bool,
     env: &RustProtectedEnv,
-) -> Result<ProtectedBackend, String> {
+) -> Result<RustProtectedLaunch, String> {
     if packaged {
-        let Some(manifest) = staged_backend_manifest(root)? else {
-            return Ok(ProtectedBackend::Python);
-        };
+        let manifest = staged_backend_manifest(root)?.ok_or(MISSING_MANIFEST)?;
         let version = packaged_game_file_version()?;
         let (_, search) = packaged_rust_launch(&manifest, "save", &version)?;
         // Both protected roles must resolve to the same declared binary and the
@@ -679,7 +680,7 @@ pub fn protected_backend(
         if runtime.executable != search.executable {
             return Err("WORKER_BACKEND_ROLE_BINARY: protected roles disagree".into());
         }
-        return Ok(ProtectedBackend::Rust(RustProtectedLaunch {
+        return Ok(RustProtectedLaunch {
             mode: search.mode,
             executable: search.executable,
             data_root: search.data_root,
@@ -687,7 +688,7 @@ pub fn protected_backend(
             accelerator: search.accelerator,
             game_file_version: search.game_file_version,
             legacy_test_context: search.legacy_test_context,
-        }));
+        });
     }
     let Some(named) = env
         .executable
@@ -695,7 +696,7 @@ pub fn protected_backend(
         .map(str::trim)
         .filter(|value| !value.is_empty())
     else {
-        return Ok(ProtectedBackend::Python);
+        return Err("RUST_PROTECTED_WORKER_MISSING: set NIOH3_RUST_PROTECTED_WORKER to the built protected worker".into());
     };
     let executable = std::path::PathBuf::from(named);
     if !executable.is_file() {
@@ -710,15 +711,15 @@ pub fn protected_backend(
             .map(std::path::PathBuf::from)
             .unwrap_or_else(|| root.join(fallback))
     };
-    Ok(ProtectedBackend::Rust(RustProtectedLaunch {
+    Ok(RustProtectedLaunch {
         mode: RustLaunchMode::Development,
         executable,
-        data_root: path(&env.data_root, "nioh3_scroll_editor/data"),
+        data_root: path(&env.data_root, "data"),
         contract_dir: path(&env.contract_dir, "packages/contracts"),
         accelerator: path(&env.accelerator, "bin/nioh3_seed_accelerator.dll"),
         game_file_version: env.game_file_version.clone(),
         legacy_test_context: env.legacy_test_context,
-    }))
+    })
 }
 
 /// Resolve only the requested protected role. A packaged runtime starts with
@@ -729,18 +730,43 @@ pub fn protected_backend_for_role(
     role: &str,
     packaged: bool,
     env: &RustProtectedEnv,
-) -> Result<ProtectedBackend, String> {
+) -> Result<RustProtectedLaunch, String> {
     if !PROTECTED_ROLES.contains(&role) {
         return Err("INVALID_ROLE".into());
+    }
+    if role == "save" && crate::pc30001::installed().is_some() {
+        if packaged {
+            let manifest = staged_backend_manifest(root)?.ok_or(MISSING_MANIFEST)?;
+            let (executable, launch) =
+                packaged_rust_launch(&manifest, role, nioh3_pc30001::VERSION)?;
+            verify_declared_binary(&manifest, role, &executable)?;
+            return Ok(RustProtectedLaunch {
+                mode: launch.mode,
+                executable,
+                data_root: launch.data_root,
+                contract_dir: launch.contract_dir,
+                accelerator: launch.accelerator,
+                game_file_version: launch.game_file_version,
+                legacy_test_context: false,
+            });
+        }
+        let mut launch = protected_backend(root, false, env)?;
+        launch.legacy_test_context = false;
+        launch.game_file_version = Some(nioh3_pc30001::VERSION.to_owned());
+        return Ok(launch);
+    }
+    if role == "runtime" && !packaged && crate::pc30001::installed().is_some() {
+        let mut launch = protected_backend(root, false, env)?;
+        launch.game_file_version = None;
+        launch.legacy_test_context = false;
+        return Ok(launch);
     }
     if role != "runtime" || !packaged {
         // Preserve explicit development version/legacy opt-ins and save's
         // existing resolver. Neither is an implicit production fallback.
         return protected_backend(root, packaged, env);
     }
-    let Some(manifest) = staged_backend_manifest(root)? else {
-        return Ok(ProtectedBackend::Python);
-    };
+    let manifest = staged_backend_manifest(root)?.ok_or(MISSING_MANIFEST)?;
     let executable = manifest
         .roles
         .get(role)
@@ -749,7 +775,7 @@ pub fn protected_backend_for_role(
     // The broker uses this resolver directly, so actual launch admission also
     // verifies staged bytes rather than relying on the diagnostic resolver.
     verify_declared_binary(&manifest, role, &executable)?;
-    Ok(ProtectedBackend::Rust(RustProtectedLaunch {
+    Ok(RustProtectedLaunch {
         mode: RustLaunchMode::Packaged,
         executable,
         data_root: manifest.data_root,
@@ -757,7 +783,7 @@ pub fn protected_backend_for_role(
         accelerator: manifest.accelerator,
         game_file_version: None,
         legacy_test_context: false,
-    }))
+    })
 }
 
 /// Development selectors must not veto the packaged argv or redirect its DLLs.
@@ -769,6 +795,8 @@ pub(crate) fn isolate_packaged_worker_environment(command: &mut Command, package
             "NIOH3_RUST_PROTECTED_WORKER",
             "NIOH3_SEED_ACCELERATOR",
             "NIOH3_EFFECT_PREIMAGE_ACCELERATOR",
+            "NIOH3_SAVE_HOST_FAULT",
+            "NIOH3_SAVE_LEDGER_FAULT",
         ] {
             command.env_remove(name);
         }
@@ -784,274 +812,47 @@ pub struct Worker {
     child: Mutex<Child>,
     input: Mutex<Option<ChildStdin>>,
     pending: Mutex<HashMap<String, oneshot::Sender<Reply>>>,
-    dead: AtomicBool,
-    safely_closed: AtomicBool,
+    lifecycle: std::sync::Mutex<Lifecycle>,
     request_schema: jsonschema::Validator,
     response_schema: jsonschema::Validator,
     contract_digest: String,
     identity: Mutex<Option<Value>>,
 }
 
+/// Where one worker process stands. `SafelyClosed` is final; a protected host
+/// that is `Lost` may still own a write until its process has exited.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Lifecycle {
+    Serving,
+    Lost,
+    SafelyClosed,
+}
+
 /// The executable plus argv one role launches with.
-///
-/// A Rust search launch replaces the `offline_search` command line; the protected
-/// roles take the Rust protected command line only when that backend was
-/// selected, and otherwise keep the shipped worker and its `--role` argument.
-/// The shipped Python search worker takes the same `--game-file-version` flag
-/// and value, so every role binds to the one version this session resolved.
-/// The root arguments come from the resolved launch, never from the working
-/// directory, so a packaged host cannot pass the packaged EXE a working-tree
-/// path.
 pub(crate) fn launch_command(
-    root: &Path,
     role: &str,
-    packaged: bool,
-    backend: &SearchBackend,
-    protected: &ProtectedBackend,
+    launch: &RoleLaunch,
     state_root: &Path,
 ) -> (std::path::PathBuf, Vec<String>) {
-    if let ProtectedBackend::Rust(launch) = protected {
-        if role != "offline_search" {
-            return (
-                launch.executable.clone(),
-                launch.arguments(role, state_root),
-            );
-        }
-    }
-    if let SearchBackend::Rust(launch) = backend {
-        return (launch.executable.clone(), launch.arguments());
-    }
-    let executable = if packaged {
-        root.join(if role == "offline_search" {
-            "worker/nioh3-search-worker.exe"
-        } else {
-            "worker/nioh3-protected-worker.exe"
-        })
-    } else {
-        std::path::PathBuf::from(std::env::var("NIOH3_PYTHON").unwrap_or_else(|_| "python".into()))
-    };
-    let mut arguments = Vec::new();
-    if !packaged {
-        arguments.push("-u".to_string());
-        arguments.push("-m".to_string());
-        arguments.push(
-            if role == "offline_search" {
-                "nioh3_scroll_editor.search_worker"
-            } else {
-                "nioh3_scroll_editor.protected_worker"
-            }
-            .to_string(),
-        );
-    }
-    if role != "offline_search" {
-        arguments.push("--role".to_string());
-        arguments.push(role.to_string());
-    }
-    // The shipped Python search worker takes the same identity flag and the same
-    // four-part spelling as its Rust replacement, so one session's resolved
-    // version reaches every role whichever graph runs. A packaged launch always
-    // carries that exact value; only an explicit development selection may carry
-    // the non-production legacy opt-in.
-    if role == "offline_search" {
-        if let Err(error) = push_python_identity(&mut arguments, packaged) {
-            // A packaged host that cannot name this session's resolved version
-            // would spawn a worker whose identity is undefined. Type the failure
-            // onto the argv so the worker refuses to start instead of accepting
-            // jobs, or worse, reading it as the non-production legacy opt-in.
-            arguments.push("--game-file-version".to_string());
-            arguments.push(error.identity_token());
-        }
-    }
-    (executable, arguments)
-}
-
-/// The Python search worker's identity selection for one launch.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum PythonIdentity {
-    /// The exact installed version this session resolved.
-    Version(String),
-    /// The explicit, visibly non-production development opt-in.
-    LegacyTestContext,
-    /// No selection; the worker refuses to start, which is the fail-closed shape.
-    None,
-}
-
-/// A packaged host that cannot name this session's resolved version.
-///
-/// The structure preserves the resolver's structured failure so the diagnostic
-/// still says why, and the identity token is deliberately not a version: no
-/// worker parser accepts it, so a launch that carries it fails closed before
-/// accepting any job.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct GameVersionUnavailable {
-    code: String,
-    detail: String,
-}
-
-impl GameVersionUnavailable {
-    /// The exact string the argv carries in place of a version.
-    fn identity_token(&self) -> String {
-        format!("GAME_VERSION_UNAVAILABLE:{}:{}", self.code, self.detail)
-    }
-}
-
-/// Append the Python search worker's identity selection to `arguments`.
-///
-/// A packaged host has already resolved and cached the installed version before
-/// any role is constructed, so the packaged branch repeats that exact value. A
-/// development host follows the explicit environment selection: a named version
-/// is passed through, and only the explicit, visibly non-production opt-in uses
-/// the legacy flag.
-fn push_python_identity(
-    arguments: &mut Vec<String>,
-    packaged: bool,
-) -> Result<(), GameVersionUnavailable> {
-    let selection = if packaged {
-        // `launch_command` is reached for a packaged role only through a resolver
-        // that already established this session's value, so this error arm is
-        // unreachable in production. It still names the failure rather than
-        // inventing a version, so a plumbing regression cannot look like a launch.
-        match packaged_game_file_version() {
-            Ok(version) => PythonIdentity::Version(version),
-            Err(error) => {
-                let (code, detail) = error.split_once(':').unwrap_or((error.as_str(), ""));
-                return Err(GameVersionUnavailable {
-                    code: code.trim().to_string(),
-                    detail: detail.trim().to_string(),
-                });
-            }
-        }
-    } else {
-        let env = rust_search_env();
-        // A test harness that starts this development graph binds the identity
-        // explicitly on its own thread; every other caller follows the environment
-        // selection the operator named.
-        #[cfg(test)]
-        let selected = TEST_DEVELOPMENT_GAME_FILE_VERSION
-            .with(|cell| cell.borrow().clone())
-            .or(env.game_file_version);
-        #[cfg(not(test))]
-        let selected = env.game_file_version;
-        python_identity_from_development(selected, env.legacy_test_context)
-    };
-    push_python_identity_selection(arguments, &selection);
-    Ok(())
-}
-
-#[cfg(test)]
-thread_local! {
-    // The development identity one test harness bound on its own thread. The
-    // development Python search graph otherwise reads its identity from
-    // `NIOH3_RUST_SEARCH_GAME_FILE_VERSION`, and a parallel test must not write
-    // process-wide state, so a harness that needs that graph to start with an
-    // identity binds the value it names here instead. The binding belongs to the
-    // thread that made it - the async tests that use it run on one thread - and
-    // is restored when the guard drops.
-    static TEST_DEVELOPMENT_GAME_FILE_VERSION: std::cell::RefCell<Option<String>> =
-        const { std::cell::RefCell::new(None) };
-}
-
-/// Bind `version` as this thread's explicit development identity.
-///
-/// Test support only: the packaged resolver never consults the binding, and no
-/// non-test build contains it.
-#[cfg(test)]
-pub fn bind_development_game_file_version_for_test(
-    version: &str,
-) -> DevelopmentGameFileVersionBinding {
-    let previous =
-        TEST_DEVELOPMENT_GAME_FILE_VERSION.with(|cell| cell.replace(Some(version.to_string())));
-    DevelopmentGameFileVersionBinding { previous }
-}
-
-/// Restores the binding that was in force when a test bound an identity.
-#[cfg(test)]
-pub struct DevelopmentGameFileVersionBinding {
-    previous: Option<String>,
-}
-
-#[cfg(test)]
-impl Drop for DevelopmentGameFileVersionBinding {
-    fn drop(&mut self) {
-        let previous = self.previous.take();
-        TEST_DEVELOPMENT_GAME_FILE_VERSION.with(|cell| *cell.borrow_mut() = previous);
-    }
-}
-
-/// The development selection a caller named explicitly, if any.
-fn python_identity_from_development(
-    game_file_version: Option<String>,
-    legacy_test_context: bool,
-) -> PythonIdentity {
-    match game_file_version {
-        Some(version) => PythonIdentity::Version(version),
-        None if legacy_test_context => PythonIdentity::LegacyTestContext,
-        None => PythonIdentity::None,
-    }
-}
-
-/// The exact argv the Python search worker receives for one selection.
-fn push_python_identity_selection(arguments: &mut Vec<String>, selection: &PythonIdentity) {
-    match selection {
-        PythonIdentity::Version(version) => {
-            arguments.push("--game-file-version".to_string());
-            arguments.push(version.clone());
-        }
-        PythonIdentity::LegacyTestContext => arguments.push("--legacy-test-context".to_string()),
-        PythonIdentity::None => {}
-    }
-}
-
-/// The development identity argv for one explicit selection. Test support only.
-#[cfg(test)]
-pub fn push_python_identity_for_test(
-    arguments: &mut Vec<String>,
-    packaged: bool,
-    game_file_version: Option<&str>,
-    legacy_test_context: bool,
-) {
-    let result = if packaged {
-        push_python_identity(arguments, true)
-    } else {
-        let selection = python_identity_from_development(
-            game_file_version.map(str::to_string),
-            legacy_test_context,
-        );
-        push_python_identity_selection(arguments, &selection);
-        Ok(())
-    };
-    // `launch_command` types an unresolved packaged identity onto the argv; a
-    // direct caller gets the same shape so the test observes what production
-    // would spawn rather than a shorter argv.
-    if let Err(error) = result {
-        arguments.push("--game-file-version".to_string());
-        arguments.push(error.identity_token());
+    match launch {
+        RoleLaunch::Search(search) => (search.executable.clone(), search.arguments()),
+        RoleLaunch::Protected(protected) => (
+            protected.executable.clone(),
+            protected.arguments(role, state_root),
+        ),
     }
 }
 
 /// Which backend graph this launch resolved to, for diagnostics and support.
-pub fn backend_identifier(
-    packaged: bool,
-    backend: &SearchBackend,
-    protected: &ProtectedBackend,
-) -> String {
-    let rust = |mode: RustLaunchMode| match mode {
+pub fn backend_identifier(launch: &RoleLaunch) -> &'static str {
+    match launch.mode() {
         RustLaunchMode::Packaged => "rust-packaged",
         RustLaunchMode::Development => "rust-development",
-    };
-    match (backend, protected) {
-        (SearchBackend::Rust(launch), _) => rust(launch.mode).to_string(),
-        (_, ProtectedBackend::Rust(launch)) => rust(launch.mode).to_string(),
-        _ if packaged => "python-packaged".to_string(),
-        _ => "python-development".to_string(),
     }
 }
 
 /// Sha256 of the spawned executable, or `None` when it cannot be read.
 ///
-/// A published worker EXE hashes fine; the development Python fallback is a bare
-/// `python` on `PATH`, which may not be a regular file, so absence is reported
-/// rather than judged.
 fn binary_digest(executable: &Path) -> Option<String> {
     let bytes = std::fs::read(executable).ok()?;
     Some(format!("{:x}", Sha256::digest(&bytes)))
@@ -1098,6 +899,24 @@ pub fn verify_declared_binary(
     Ok(())
 }
 
+/// The launch one role resolves to.
+pub fn role_launch(root: &Path, role: &str, packaged: bool) -> Result<RoleLaunch, String> {
+    match role {
+        "offline_search" => Ok(RoleLaunch::Search(search_backend(
+            root,
+            packaged,
+            &rust_search_env(),
+        )?)),
+        "save" | "runtime" => Ok(RoleLaunch::Protected(protected_backend_for_role(
+            root,
+            role,
+            packaged,
+            &rust_protected_env(),
+        )?)),
+        _ => Err("INVALID_ROLE".into()),
+    }
+}
+
 /// The exact command line a packaged host resolves for one role.
 ///
 /// This is the single entry point the packaged acceptance drives, so the argv a
@@ -1110,23 +929,12 @@ pub fn resolve_role_launch(
     packaged: bool,
     state_root: &Path,
 ) -> Result<(std::path::PathBuf, Vec<String>), String> {
-    let (search, protected) = match role {
-        "offline_search" => (
-            search_backend(root, packaged, &rust_search_env())?,
-            ProtectedBackend::Python,
-        ),
-        "save" | "runtime" => (
-            SearchBackend::Python,
-            protected_backend_for_role(root, role, packaged, &rust_protected_env())?,
-        ),
-        _ => return Err("INVALID_ROLE".into()),
-    };
-    // Offline/search-save identity remains explicit even for the legacy Python
-    // graph. Runtime does not consult this cache or borrow its generation data.
-    if packaged && role != "runtime" {
+    let launch = role_launch(root, role, packaged)?;
+    // Runtime does not consult the installed version or borrow its generation data.
+    if packaged && role != "runtime" && crate::pc30001::installed().is_none() {
         packaged_game_file_version()?;
     }
-    let launch = launch_command(root, role, packaged, &search, &protected, state_root);
+    let launch = launch_command(role, &launch, state_root);
     // Runtime's role resolver already verifies its binary before broker spawn.
     if packaged && role != "runtime" {
         if let Some(manifest) = staged_backend_manifest(root)? {
@@ -1139,15 +947,38 @@ pub fn resolve_role_launch(
 impl Worker {
     /// A broken pipe alone is not permission to replace a protected owner.
     pub async fn can_replace(&self) -> bool {
-        if self.safely_closed.load(Ordering::SeqCst) {
-            return true;
+        match self.lifecycle() {
+            Lifecycle::Serving => false,
+            Lifecycle::SafelyClosed => true,
+            Lifecycle::Lost => self.child.lock().await.try_wait().ok().flatten().is_some(),
         }
-        self.dead.load(Ordering::SeqCst)
-            && self.child.lock().await.try_wait().ok().flatten().is_some()
+    }
+    fn lifecycle(&self) -> Lifecycle {
+        *self.lifecycle.lock().expect("worker lifecycle lock")
+    }
+    fn lose(&self) {
+        let mut lifecycle = self.lifecycle.lock().expect("worker lifecycle lock");
+        if *lifecycle == Lifecycle::Serving {
+            *lifecycle = Lifecycle::Lost;
+        }
     }
     #[cfg(test)]
     pub async fn disconnect_for_test(&self) {
         self.fail("TEST_TRANSPORT_LOST").await;
+    }
+
+    /// Simulate a failed read side while the fixture's stdin remains open.
+    /// An EOF-driven clean exit cannot mask whether the broker actually reaps it.
+    #[cfg(test)]
+    pub async fn disconnect_with_held_input_for_test(&self) {
+        let held_input = self
+            .input
+            .lock()
+            .await
+            .take()
+            .expect("fixture worker input");
+        self.fail("TEST_TRANSPORT_LOST_WITH_OPEN_INPUT").await;
+        drop(held_input);
     }
 
     /// The recorded exit status once this worker's process has exited.
@@ -1180,8 +1011,8 @@ impl Worker {
             .try_lock()
             .ok()
             .and_then(|guard| guard.as_ref().map(|v| v["capabilities"].clone()));
-        json!({"role":self.role,"connection":if self.safely_closed.load(Ordering::SeqCst){"closed"}
-            else if self.dead.load(Ordering::SeqCst){"unavailable"}else if context.is_some(){"ready"}else{"starting"},
+        json!({"role":self.role,"connection":match self.lifecycle(){Lifecycle::SafelyClosed=>"closed",
+            Lifecycle::Lost=>"unavailable",Lifecycle::Serving if context.is_some()=>"ready",Lifecycle::Serving=>"starting"},
             "backend":self.backend,"binarySha256":self.binary_sha256,
             "contextDigest":context,"contractDigest":self.contract_digest,"pendingRequests":pending,"capabilities":capabilities})
     }
@@ -1190,8 +1021,7 @@ impl Worker {
         role: &str,
         packaged: bool,
         data: std::path::PathBuf,
-        backend: &SearchBackend,
-        protected: &ProtectedBackend,
+        launch: &RoleLaunch,
     ) -> Result<Arc<Self>, String> {
         let prefix = if role == "offline_search" {
             ""
@@ -1204,25 +1034,23 @@ impl Worker {
         let response =
             std::fs::read(root.join(format!("packages/contracts/{prefix}response.schema.json")))
                 .map_err(|e| e.to_string())?;
-        let mut digest = Sha256::new();
-        digest.update(&request);
-        digest.update(&response);
-        let parse = |bytes: &[u8]| -> Result<jsonschema::Validator, String> {
-            jsonschema::validator_for(
-                &serde_json::from_slice::<Value>(bytes).map_err(|e| e.to_string())?,
-            )
-            .map_err(|e| e.to_string())
-        };
-        let (executable, arguments) =
-            launch_command(root, role, packaged, backend, protected, &data);
+        let schemas = compile_schemas(
+            role,
+            &request,
+            &response,
+            crate::pc30001::installed().is_some(),
+        )?;
+        let (executable, arguments) = launch_command(role, launch, &data);
         let mut command = Command::new(&executable);
         isolate_packaged_worker_environment(&mut command, packaged);
+        command.env_remove("NIOH3_PC30001_EXECUTABLE");
+        if let Some(path) = crate::pc30001::installed() {
+            command.env("NIOH3_PC30001_EXECUTABLE", path);
+        }
         command.args(&arguments);
         command
             .current_dir(root)
             .env("NIOH3_STATE_ROOT", &data)
-            .env("PYTHONUTF8", "1")
-            .env("PYTHONIOENCODING", "utf-8")
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped());
@@ -1255,16 +1083,15 @@ impl Worker {
         });
         let worker = Arc::new(Self {
             role: role.into(),
-            backend: backend_identifier(packaged, backend, protected),
+            backend: backend_identifier(launch).to_string(),
             binary_sha256: binary_digest(&executable),
             child: Mutex::new(child),
             input: Mutex::new(input),
             pending: Mutex::new(HashMap::new()),
-            dead: AtomicBool::new(false),
-            safely_closed: AtomicBool::new(false),
-            request_schema: parse(&request)?,
-            response_schema: parse(&response)?,
-            contract_digest: format!("{:x}", digest.finalize()),
+            lifecycle: std::sync::Mutex::new(Lifecycle::Serving),
+            request_schema: schemas.request,
+            response_schema: schemas.response,
+            contract_digest: schemas.digest,
             identity: Mutex::new(None),
         });
         let reader = worker.clone();
@@ -1295,11 +1122,7 @@ impl Worker {
                             let reply = if value["ok"] == true {
                                 Ok(value["result"].clone())
                             } else {
-                                Err(format!(
-                                    "{}: {}",
-                                    value["error"]["code"].as_str().unwrap_or("WORKER_ERROR"),
-                                    value["error"]["message"].as_str().unwrap_or("")
-                                ))
+                                Err(worker_error(&value["error"]))
                             };
                             let _ = sender.send(reply);
                         } else {
@@ -1317,7 +1140,7 @@ impl Worker {
         Ok(worker)
     }
     async fn fail(&self, error: &str) {
-        self.dead.store(true, Ordering::SeqCst);
+        self.lose();
         for (_, sender) in self.pending.lock().await.drain() {
             let _ = sender.send(Err(error.to_string()));
         }
@@ -1327,7 +1150,7 @@ impl Worker {
         }
     }
     async fn request(&self, method: &str, params: Value) -> Reply {
-        if self.dead.load(Ordering::SeqCst) {
+        if self.lifecycle() != Lifecycle::Serving {
             return Err("WORKER_UNAVAILABLE: do not replay writes".into());
         }
         let id = Uuid::new_v4().to_string();
@@ -1342,7 +1165,13 @@ impl Worker {
         let (sender, receiver) = oneshot::channel();
         {
             let mut pending = self.pending.lock().await;
-            if pending.len() >= 8 {
+            // A timed-out request keeps its id for a late reply, but no caller
+            // waits on it any more, so it does not take up a slot.
+            let waiting = pending
+                .values()
+                .filter(|sender| !sender.is_closed())
+                .count();
+            if waiting >= 8 {
                 return Err("TOO_MANY_REQUESTS".into());
             }
             pending.insert(id.clone(), sender);
@@ -1414,35 +1243,354 @@ impl Worker {
     }
     pub async fn run(&self, method: &str, params: Value) -> Reply {
         let mut job = self.call(method, params).await?;
-        while job["state"] == "running" || job["state"] == "cancel_requested" {
-            tokio::time::sleep(Duration::from_millis(80)).await;
-            job = self
-                .call("job.snapshot", json!({"job_id":job["job_id"]}))
-                .await?;
+        let deadline = tokio::time::Instant::now() + INTERNAL_JOB_POLL_LIMIT;
+        loop {
+            match job["state"].as_str() {
+                Some("queued" | "running" | "cancel_requested") => {
+                    if tokio::time::Instant::now() >= deadline {
+                        return Err(format!(
+                            "WORKER_JOB_PENDING: {method} job {} remains active; inspect its status",
+                            job["job_id"]
+                        ));
+                    }
+                    // A poll already in flight keeps its normal transport timeout.
+                    // The job and its owner remain available through job.current.
+                    tokio::time::sleep(Duration::from_millis(80)).await;
+                    job = self
+                        .call("job.snapshot", json!({"job_id":job["job_id"]}))
+                        .await?;
+                }
+                Some("failed") => return Err(worker_error(&job["error"])),
+                Some("completed" | "cancelled") => return Ok(job["result"].clone()),
+                _ => return Err(format!("UNKNOWN_JOB_STATE: {}", job["state"])),
+            }
         }
-        if job["state"] == "failed" {
-            return Err(job["error"].to_string());
-        }
-        Ok(job["result"].clone())
     }
     pub async fn close(&self) -> bool {
-        if self.safely_closed.load(Ordering::SeqCst) {
+        if self.lifecycle() == Lifecycle::SafelyClosed {
             return true;
         }
         if self.role == "offline_search" {
             self.fail("OFFLINE_WORKER_CLOSED").await;
             return true;
         }
-        if self.dead.load(Ordering::SeqCst) {
-            return false;
+        if self.lifecycle() == Lifecycle::Lost {
+            return self.can_replace().await;
         }
         match self.call("shutdown", json!({})).await {
             Ok(value) if value["safe_to_shutdown"] == true => {
-                self.safely_closed.store(true, Ordering::SeqCst);
+                *self.lifecycle.lock().expect("worker lifecycle lock") = Lifecycle::SafelyClosed;
                 self.input.lock().await.take();
                 true
             }
-            _ => false,
+            _ => self.can_replace().await,
         }
+    }
+}
+
+#[cfg(test)]
+mod installed_tests {
+    use super::*;
+    fn schemas(role: &str, enabled: bool) -> worker_schemas::Schemas {
+        let prefix = if role == "offline_search" {
+            ""
+        } else {
+            "protected-"
+        };
+        let read = |kind: &str| {
+            std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+                "../../../packages/contracts/{prefix}{kind}.schema.json"
+            )))
+            .unwrap()
+        };
+        compile_schemas(role, &read("request"), &read("response"), enabled).unwrap()
+    }
+
+    #[test]
+    fn installed_contracts_preserve_raw_digest_and_validate_bounds() {
+        for role in ["offline_search", "save", "runtime"] {
+            let installed = schemas(role, true);
+            let legacy = schemas(role, false);
+            assert_eq!(installed.digest, legacy.digest);
+            let mut frame = if role == "offline_search" {
+                json!({"protocol":1,"id":"q","method":"candidate.preview","params":{"level":200,"playthrough":5,"rarity":5,"revision":2,"record_type":0xd523,"calamity_extra":true,"seed":42,"pity":0,"preservation_threshold":10000,"counter":4,"reroll_slot":2}})
+            } else {
+                json!({"protocol":1,"id":"q","method":format!("{role}.equipment_rules"),"params":{"item_id":1,"level":200,"rarity":5,"mode_mask":4}})
+            };
+            assert!(!legacy.request.is_valid(&frame));
+            assert!(installed.request.is_valid(&frame), "{role}");
+            let mut unknown = frame.clone();
+            unknown["params"]["unknown"] = json!(true);
+            assert!(!installed.request.is_valid(&unknown));
+            frame["params"]["level"] = json!(201);
+            assert!(!installed.request.is_valid(&frame));
+            frame["params"]["level"] = json!(200);
+            frame["params"]["mode_mask"] = json!(3);
+            assert!(!installed.request.is_valid(&frame));
+            if role != "offline_search" {
+                let mut character = json!({"protocol":1,"id":"r","ok":true,"result":{
+                    "source":"runtime","game_version":"3.0.1.0","process_id":41,"currencies":{"amrita":0,"gold":0},
+                    "equipment_slots":1,"equipment":[{"slot_index":0,"item_id":0x8d5b,"appearance_id":0,"quantity":1,
+                    "level":200,"level_before_forge":200,"plus":0,"familiarity":0,"inventory_key":1,"seed":42,"rarity":5,
+                    "effects":[],"audit":{"natural":false,"findings":[{"code":"not_in_pool","slot":0}]}}]}});
+                assert!(installed.response.is_valid(&character));
+                character["result"]["equipment"][0]["audit"]["findings"][0]["unknown"] = json!(1);
+                assert!(!installed.response.is_valid(&character));
+                let report = json!({"protocol":1,"id":"r","ok":true,"result":{"compatibility":{
+                    "present":true,"game_version":"3.0.1.0","reference_match":false,"warning":true,
+                    "accepted":false,"backup":null,"plan":null,"hard_blocks":[],
+                    "differences":[{"code":"live_write_acceptance_pending","expected":"verified_reference",
+                        "actual":"pc_v3_00_01_live_write_unaccepted"}]}}});
+                assert!(installed.response.is_valid(&report));
+                for (pointer, value) in [
+                    ("/differences/0/code", json!("unknown")),
+                    ("/differences/0/actual", json!(1)),
+                    ("/differences", json!([])),
+                    ("/hard_blocks", json!([{"unknown":true}])),
+                    ("/reference_match", json!(true)),
+                ] {
+                    let mut invalid = report.clone();
+                    *invalid["result"]["compatibility"]
+                        .pointer_mut(pointer)
+                        .unwrap() = value;
+                    assert!(!installed.response.is_valid(&invalid), "{pointer}");
+                }
+                let mut invalid = report;
+                invalid["result"]["compatibility"]["unknown"] = json!(true);
+                assert!(!installed.response.is_valid(&invalid));
+                let report_302 = json!({"protocol":1,"id":"r","ok":true,"result":{"compatibility":{
+                    "present":true,"game_version":"3.0.2.0","reference_match":true,"warning":false,
+                    "accepted":false,"backup":null,"plan":null,"hard_blocks":[],"differences":[]}}});
+                assert!(installed.response.is_valid(&report_302));
+            }
+        }
+    }
+
+    #[test]
+    fn installed_worker_frames() {
+        use crate::pc30001_test_input::{game, input};
+        use std::io::{Read, Write};
+        let (Some(game), Some(search), Some(protected)) = (
+            game(),
+            input("NIOH3_RUST_SEARCH_WORKER", None),
+            input("NIOH3_RUST_PROTECTED_WORKER", None),
+        ) else {
+            return;
+        };
+        let mut completed = Vec::new();
+        let mut prediction = Value::Null;
+        let mut saved = Value::Null;
+        for (role, executable) in [
+            ("offline_search", &search),
+            ("save", &protected),
+            ("runtime", &protected),
+        ] {
+            let schemas = schemas(role, true);
+            let mut command = std::process::Command::new(executable);
+            command.env("NIOH3_PC30001_EXECUTABLE", &game);
+            if role == "offline_search" {
+                command.arg("--dev-preview-only");
+            } else {
+                command
+                    .args(["--dev-protected-only", "--role", role, "--state-root"])
+                    .arg(std::env::temp_dir().join(format!("w2c-{role}-{}", std::process::id())));
+            }
+            if role != "runtime" {
+                command.args(["--game-file-version", "3.0.1.0"]);
+            }
+            let mut child = command
+                .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.."))
+                .args([
+                    "--data-root",
+                    "data",
+                    "--contract-dir",
+                    "packages/contracts",
+                ])
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .unwrap();
+            let mut input = child.stdin.take().unwrap();
+            let mut output = child.stdout.take().unwrap();
+            let mut send = |method: &str, params: Value| {
+                let frame = json!({"protocol":1,"id":"test","method":method,"params":params});
+                assert!(schemas.request.is_valid(&frame), "{method}: {params}");
+                let bytes = serde_json::to_vec(&frame).unwrap();
+                input
+                    .write_all(&(bytes.len() as u32).to_le_bytes())
+                    .unwrap();
+                input.write_all(&bytes).unwrap();
+                let mut size = [0; 4];
+                output.read_exact(&mut size).unwrap();
+                let mut response = vec![0; u32::from_le_bytes(size) as usize];
+                output.read_exact(&mut response).unwrap();
+                let reply: Value = serde_json::from_slice(&response).unwrap();
+                assert_eq!(reply["id"], "test");
+                assert_eq!(reply["ok"], true, "{method}: {}", reply["error"]);
+                assert!(schemas.response.is_valid(&reply), "{method} invalid");
+                reply["result"].clone()
+            };
+            let handshake = send("handshake", json!({}));
+            assert_eq!(handshake["contract_digest"], schemas.digest);
+            if role == "offline_search" {
+                let query = json!({"playthrough":5,"calamity_extra":true,"revision":2,"rarity":5,"level":200,
+                    "primary_effect_ids":[],"required_secondary_ids":[],"required_secondary_id_groups":[],
+                    "grace_effect_id":null,"minimum_roll_percent_by_effect_id":[],"auxiliary":{
+                    "required_terrain_effect_keys":[],"required_terrain_effect_key_groups":[],
+                    "required_special_rule_keys":[],"required_special_rule_key_groups":[],
+                    "required_enemy_lookup_keys":[],"required_enemy_lookup_key_groups":[]}});
+                send("search.feasibility", json!({"query":query}));
+                let mut job = send(
+                    "search.start",
+                    json!({"context_digest":handshake["context"]["context_digest"],
+                    "query":query,"result_count":1,"page_trials":4096,"job_trials":4096,
+                    "allow_cpu_fallback":true,"resume_token":null}),
+                );
+                let deadline = std::time::Instant::now() + Duration::from_secs(30);
+                while job["state"] != "completed" {
+                    assert!(
+                        job["state"] != "failed" && std::time::Instant::now() < deadline,
+                        "{}",
+                        job["error"]
+                    );
+                    std::thread::sleep(Duration::from_millis(10));
+                    job = send("job.snapshot", json!({"job_id":job["job_id"]}));
+                }
+                assert_eq!(job["candidates"].as_array().unwrap().len(), 1);
+                let hit = &job["candidates"][0];
+                assert_eq!(hit["record_type"], 0xd523);
+                assert_eq!(hit["evidence"], "bounded_installed_replay");
+                assert!(!hit["stage_one_effects"].as_array().unwrap().is_empty());
+                assert_eq!(hit["mode_mask"], 4);
+                let transfer = send(
+                    "candidate.export",
+                    json!({"job_id":job["job_id"],"candidate_id":hit["candidate_id"]}),
+                );
+                assert_eq!(transfer["level"], 200);
+                assert_eq!(transfer["stage_one_effects"], hit["stage_one_effects"]);
+                for ng in 1..=5 {
+                    for revision in [1, 2] {
+                        let mut p = json!({"playthrough":ng,"rarity":5,"revision":revision,"calamity_extra":ng==5&&revision==2,"locale":"zh-CN"});
+                        let catalog = send("search.catalog", p.clone());
+                        let mask = if ng != 5 {
+                            1
+                        } else if revision == 2 {
+                            4
+                        } else {
+                            2
+                        };
+                        assert_eq!(catalog["revision"], revision);
+                        assert_eq!(catalog["mode_mask"], mask);
+                        assert!(!catalog["ordinary_effects"].as_array().unwrap().is_empty());
+                        p.as_object_mut().unwrap().remove("locale");
+                        p["seed"] = json!(42);
+                        p["level"] = json!(200);
+                        let result = send("candidate.preview", p);
+                        let candidate = &result["candidate"];
+                        assert_eq!(candidate["revision"], revision);
+                        assert_eq!(candidate["mode_mask"], mask);
+                        assert_eq!(candidate["playthrough"], ng);
+                        assert_eq!(result["transfer"]["level"], 200);
+                        if mask == 4 {
+                            assert_eq!(candidate["seed"], 0x3000_002a);
+                            prediction = completion_input(&result["transfer"]);
+                        }
+                        let transfer =
+                            json!({"protocol":1,"id":"test","ok":true,"result":result["transfer"]});
+                        assert!(schemas.response.is_valid(&transfer));
+                        for (key, bad) in [("mode_mask", 3), ("level", 201), ("unknown", 1)] {
+                            let mut invalid = transfer.clone();
+                            invalid["result"][key] = json!(bad);
+                            assert!(!schemas.response.is_valid(&invalid), "{key}");
+                        }
+                    }
+                }
+            } else {
+                let facts = send(
+                    &format!("{role}.equipment_rules"),
+                    json!({"item_id":0x8d5b,"rarity":5,"level":200,"mode_mask":4}),
+                );
+                assert_eq!(facts["installed_rules"]["value_level"], 210);
+                assert_eq!(facts["installed_rules"]["level_cap"], 200);
+                assert_eq!(
+                    facts["installed_rules"]["restricted_skill_keys"]
+                        .as_array()
+                        .unwrap()
+                        .len(),
+                    50
+                );
+                assert_eq!(
+                    facts["installed_rules"]["soul_plus_prices"]
+                        .as_array()
+                        .unwrap()
+                        .len(),
+                    121
+                );
+                let values = send(
+                    &format!("{role}.effect_values"),
+                    json!({"effect_id":28203,"rarity":5,"level":200}),
+                );
+                assert_eq!(values["by_roll"].as_array().unwrap().len(), 101);
+                let result = send(
+                    &format!("{role}.scroll_completion_predict"),
+                    prediction.clone(),
+                );
+                let detail = &result["completion_prediction"];
+                assert_eq!(detail["seed"], 0x3000_002a);
+                assert_eq!(detail["attempts"], 3);
+                assert!(detail["branches"].as_array().unwrap().len() > 1);
+                if role == "save" {
+                    saved = result;
+                } else {
+                    assert_eq!(result, saved);
+                    let status = send("runtime.compatibility", json!({"action":"inspect"}));
+                    assert!(status["compatibility"]["present"].is_boolean());
+                }
+            }
+            send("shutdown", json!({}));
+            drop(input);
+            assert!(child.wait().unwrap().success());
+            eprintln!("Verified installed worker role {role}");
+            completed.push(role);
+        }
+        assert_eq!(completed, ["offline_search", "save", "runtime"]);
+    }
+
+    // Populate a disposable scroll from the real search transfer for both protected roles.
+    fn completion_input(transfer: &Value) -> Value {
+        let mut record = [0u8; 232];
+        record[..2].copy_from_slice(&0xd523u16.to_le_bytes());
+        record[6] = 200;
+        record[15] = 2;
+        record[32..36].copy_from_slice(&0x3000_002au32.to_le_bytes());
+        record[48..52].copy_from_slice(&[5, 5, 0, 3]);
+        let effects = transfer["effects"].as_array().unwrap();
+        assert!((1..=7).contains(&effects.len()));
+        for (i, slot) in record[52..220]
+            .as_chunks_mut::<24>()
+            .0
+            .iter_mut()
+            .enumerate()
+        {
+            slot[4..8].fill(255);
+            if let Some(effect) = effects.get(i) {
+                for (bytes, key) in slot.as_chunks_mut::<4>().0.iter_mut().zip([
+                    "prefix",
+                    "effect_id",
+                    "value",
+                    "metadata",
+                    "tail_0",
+                    "tail_1",
+                ]) {
+                    let word = effect[key].as_i64().unwrap() as u32;
+                    bytes.copy_from_slice(&word.to_le_bytes());
+                }
+            }
+        }
+        let hex = record
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>();
+        json!({"record_hex":hex,"context_digest":transfer["context_digest"]})
     }
 }

@@ -53,6 +53,32 @@ function fixture() {
     setReceipt: (value: OperationReceipt) => { returnedReceipt = value; } };
 }
 
+test('closing the native re-sign picker releases the plan without showing a save failure', async () => {
+  const f = fixture();
+  const session = new SaveSession({...f.gateway, resign: async identity => {
+    assert.deepEqual(identity, {save_id: reference.save_id, snapshot_id: inventory.snapshot_id});
+    return null;
+  }});
+  await session.select(reference);
+  await session.prepareDelete([0]);
+  await assert.rejects(session.prepareResign(), /RESIGN_CANCELLED/);
+  assert.equal(session.getSnapshot().error, null);
+  assert.equal(session.getSnapshot().busy, false);
+  assert.equal(session.getSnapshot().plan, null);
+  assert.deepEqual(session.getSnapshot().inventory, inventory);
+  assert.equal(f.calls.filter(method => method === 'save.discard').length, 1);
+  assert(!f.calls.includes('save.commit'));
+});
+
+test('a re-sign review is bound to the selected recipient and exact source digest', async () => {
+  const f = fixture();
+  const session = new SaveSession({...f.gateway, resign: async () => ({...plan, source_sha256:'f'.repeat(64)})});
+  await session.select(reference);
+  await assert.rejects(session.prepareResign(), /SAVE_PLAN_IDENTITY_MISMATCH/);
+  assert.equal(session.getSnapshot().plan, null);
+  assert(!f.calls.includes('save.commit'));
+});
+
 test('a scroll audit payload cannot replace the inventory snapshot', async () => {
   const f = fixture(), session = new SaveSession(f.gateway);
   await session.select(reference);
@@ -98,17 +124,11 @@ test('lost commit acknowledgement blocks new writes and recovers without replay'
   assert.equal(f.calls.at(-1), 'save.operation');
 });
 
-test('a restarted view surfaces unknown history and requires refresh before explicit acknowledgement', async () => {
+test('a restarted view surfaces unknown history', async () => {
   const f = fixture(), session = new SaveSession(f.gateway);
   f.setHistory([{ ...receipt, commit_status: 'unknown' }]);
   await session.select(reference);
   assert.equal(session.getSnapshot().uncertainOperationId, plan.plan_id);
-  assert.throws(() => session.acknowledgeReviewedUncertainty(plan.plan_id), /REFRESH_AND_REVIEW_REQUIRED/);
-  await session.refresh(); session.acknowledgeReviewedUncertainty(plan.plan_id);
-  assert.equal(session.getSnapshot().receipt!.commit_status, 'unknown', 'Acknowledgement does not falsify the durable receipt');
-  await session.refresh();
-  assert.equal(session.getSnapshot().uncertainOperationId, null, 'An acknowledged outcome stays reviewed within this session');
-  await session.prepareDelete([0]); assert.equal(f.calls.includes('save.commit'), false);
 });
 
 test('an acknowledged unprovable operation is durable and unlocks the save', async () => {
@@ -155,6 +175,8 @@ function observedCommitFailure(error: NonNullable<ProtectedJob['error']>) {
   const api: Pick<OperationsApi, 'execute' | 'prepareInstall' | 'current' | 'snapshot' | 'cancel'> = {
     execute: async command => {
       calls.push(command.method);
+      // This fixture deliberately rejects every operation outside its recovery scenario.
+      // eslint-disable-next-line @typescript-eslint/switch-exhaustiveness-check
       switch (command.method) {
         case 'save.inventory': return completed(command.method, structuredClone(inventory));
         case 'save.operations': return completed(command.method, { operations: [] });

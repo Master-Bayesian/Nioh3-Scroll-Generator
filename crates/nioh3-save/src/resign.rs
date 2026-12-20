@@ -10,10 +10,11 @@
 use nioh3_domain::record::ScrollRecordBytes;
 
 use crate::codec::patch_user_checksum;
-use crate::crypto::{decrypt_container, encrypt_container};
+use crate::crypto::encrypt_container;
 use crate::error::SaveReadError;
 use crate::inventory::{account_id_from_record, rebind_account_id};
-use crate::layout::{slot_offset, SCROLL_RECORD_BYTES, SCROLL_SLOT_COUNT, USER_SAVE_BYTES};
+use crate::layout::{SCROLL_RECORD_BYTES, SCROLL_SLOT_COUNT};
+use crate::{DecryptedSave, UserLayout};
 
 /// Offset of the header's Steam account id in a decrypted user save.
 pub const HEADER_ACCOUNT_OFFSET: usize = 0x10;
@@ -43,29 +44,78 @@ pub fn header_account(decrypted: &[u8]) -> Result<u64, SaveReadError> {
 
 /// Re-sign an encrypted user save container to `to_account`.
 pub fn resign_user_save(container: &[u8], to_account: u64) -> Result<Resigned, SaveReadError> {
-    let mut clear = decrypt_container(container)?;
-    if clear.len() != USER_SAVE_BYTES {
-        return Err(SaveReadError::ContainerLength {
-            actual: clear.len(),
-        });
+    resign_checked(container, to_account, None)
+}
+
+/// The caller selects the newest format understood by the installed game.
+/// An import keeps the donor's native layout regardless of the previous slot.
+pub fn resign_for_layout(
+    container: &[u8],
+    to_account: u64,
+    game: UserLayout,
+) -> Result<Resigned, SaveReadError> {
+    resign_checked(container, to_account, Some(game))
+}
+
+fn refused(reason: &str) -> SaveReadError {
+    SaveReadError::InvalidTransform {
+        message: reason.to_owned(),
     }
-    let from_account = header_account(&clear)?;
+}
+
+fn resign_checked(
+    container: &[u8],
+    to_account: u64,
+    game: Option<UserLayout>,
+) -> Result<Resigned, SaveReadError> {
+    let source = DecryptedSave::from_container(container)?;
+    let layout = source.layout();
+    match (game, layout) {
+        (Some(UserLayout::Legacy), UserLayout::Pc30001) => {
+            return Err(refused("RESIGN_LAYOUT_MISMATCH"))
+        }
+        (Some(UserLayout::Pc30001), UserLayout::Legacy) => {
+            crate::codec::verify_user_checksum(source.as_bytes())?;
+        }
+        _ => {}
+    }
+    let from_account = header_account(source.as_bytes())?;
+    if layout == UserLayout::Pc30001 || game == Some(UserLayout::Pc30001) {
+        // The high word is the namespace of a desktop individual account.
+        // A short account number must never erase the upper four bytes.
+        for account in [from_account, to_account] {
+            if account >> 32 != 0x0110_0001 || account as u32 == 0 {
+                return Err(refused("RESIGN_ACCOUNT_INVALID"));
+            }
+        }
+    }
+    let mut clear = source.as_bytes().to_vec();
     clear[HEADER_ACCOUNT_OFFSET..HEADER_ACCOUNT_OFFSET + 8]
         .copy_from_slice(&to_account.to_le_bytes());
     let mut rebound_scrolls = 0;
-    if from_account != to_account {
+    if from_account != to_account && from_account != 0 {
         for slot in 0..SCROLL_SLOT_COUNT {
-            let Some(offset) = slot_offset(slot) else {
-                continue;
-            };
-            let window = &clear[offset..offset + SCROLL_RECORD_BYTES];
+            let offset = layout
+                .scroll(slot)
+                .ok_or(SaveReadError::SlotIndex { index: slot })?;
+            let window = source.raw_record(slot)?;
             let record = ScrollRecordBytes::from_slice(window).map_err(|_| {
                 SaveReadError::ContainerLength {
                     actual: clear.len(),
                 }
             })?;
-            if from_account == 0 || account_id_from_record(&record) != from_account {
+            if account_id_from_record(&record) != from_account {
                 continue;
+            }
+            if layout == UserLayout::Pc30001 {
+                if record.record_type() == 0 {
+                    // An empty slot can retain stale owner bytes after deletion.
+                    continue;
+                }
+                if layout.difficulty(record.record_type()).is_none() || !matches!(window[15], 1 | 2)
+                {
+                    return Err(refused("RESIGN_UNKNOWN_RECORD"));
+                }
             }
             let rebound = rebind_account_id(&record, to_account);
             clear[offset..offset + SCROLL_RECORD_BYTES].copy_from_slice(rebound.as_bytes());
@@ -73,8 +123,12 @@ pub fn resign_user_save(container: &[u8], to_account: u64) -> Result<Resigned, S
         }
     }
     patch_user_checksum(&mut clear)?;
+    let output = DecryptedSave::new(clear)?;
+    if output.layout() != layout || header_account(output.as_bytes())? != to_account {
+        return Err(refused("RESIGN_VALIDATION_FAILED"));
+    }
     Ok(Resigned {
-        container: encrypt_container(&clear)?,
+        container: encrypt_container(output.as_bytes())?,
         from_account,
         rebound_scrolls,
     })
@@ -84,7 +138,8 @@ pub fn resign_user_save(container: &[u8], to_account: u64) -> Result<Resigned, S
 #[allow(clippy::unwrap_used, clippy::indexing_slicing)]
 mod tests {
     use super::*;
-    use crate::layout::USER_SAVE_MAGIC;
+    use crate::crypto::decrypt_container;
+    use crate::layout::{slot_offset, USER_SAVE_BYTES, USER_SAVE_MAGIC};
 
     const OLD: u64 = 76_561_198_000_000_001;
     const NEW: u64 = 76_561_198_999_999_999;

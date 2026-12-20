@@ -161,8 +161,127 @@ pub const PC_V202_EQUIPMENT_ADD: LiveAddLayout = LiveAddLayout {
     ..PC_V202_LIVE_ADD_CANDIDATE
 };
 
+pub const PC_V30001_LIVE_ADD: LiveAddLayout = LiveAddLayout {
+    profile_id: "pc-v3.00.01-live-add-r1",
+    dispatch_rva: 0x138F900,
+    dispatch_return_rva: 0x25FFFD,
+    dispatch_signature: [0x40, 0x53, 0x57, 0x48, 0x83, 0xEC, 0x38],
+    builder_rva: 0x24FD98C,
+    builder_size: 0x2A2,
+    insertion_rva: 0x582204,
+    insertion_size: 0xF63,
+    slot_lookup_rva: 0x348800,
+    manager_pointer_rva: crate::pc30001::MANAGER,
+    scheduler_pointer_rva: 0x4EA7BB8,
+    container_offset: 0x224A60,
+    capacity_offset: 0x16A80,
+    serial_counter_offset: 8,
+    serial_index_offset: 0x23B5E8,
+    scheduler_pending_offset: 0x1430,
+    scheduler_ready_offset: 0x16F2,
+    queue_begin_offset: 0x70,
+    queue_end_offset: 0x78,
+    record_size: SCROLL_RECORD_SIZE,
+    descriptor_size: DESCRIPTOR_SIZE,
+    capacity: 400,
+};
+pub const PC_V30002_LIVE_ADD: LiveAddLayout = LiveAddLayout {
+    profile_id: "pc-v3.00.02-live-add-r1",
+    dispatch_rva: 0x1390B80,
+    dispatch_return_rva: 0x25FFFD,
+    dispatch_signature: [0x40, 0x53, 0x57, 0x48, 0x83, 0xEC, 0x38],
+    builder_rva: 0x24FEEB8,
+    builder_size: 0x2A2,
+    insertion_rva: 0x582204,
+    insertion_size: 0xF63,
+    slot_lookup_rva: 0x348800,
+    manager_pointer_rva: crate::pc30001::V30002_MANAGER,
+    scheduler_pointer_rva: 0x4EA8BB8,
+    container_offset: 0x224A60,
+    capacity_offset: 0x16A80,
+    serial_counter_offset: 8,
+    serial_index_offset: 0x23B5E8,
+    scheduler_pending_offset: 0x1430,
+    scheduler_ready_offset: 0x16F2,
+    queue_begin_offset: 0x70,
+    queue_end_offset: 0x78,
+    record_size: SCROLL_RECORD_SIZE,
+    descriptor_size: DESCRIPTOR_SIZE,
+    capacity: 400,
+};
+pub const PC_V30001_EQUIPMENT_ADD: LiveAddLayout = LiveAddLayout {
+    profile_id: "pc-v3.00.01-equipment-add-r1",
+    builder_rva: 0x34762C,
+    builder_size: 0x264,
+    container_offset: 0x10,
+    capacity_offset: 0x927C0,
+    serial_index_offset: crate::pc30001::EQUIPMENT_INDEX,
+    record_size: 0xF0,
+    capacity: 2500,
+    ..PC_V30001_LIVE_ADD
+};
+pub const PC_V30002_EQUIPMENT_ADD: LiveAddLayout = LiveAddLayout {
+    profile_id: "pc-v3.00.02-equipment-add-r1",
+    builder_rva: 0x34762C,
+    builder_size: 0x264,
+    container_offset: 0x10,
+    capacity_offset: 0x927C0,
+    serial_index_offset: crate::pc30001::EQUIPMENT_INDEX,
+    record_size: 0xF0,
+    capacity: 2500,
+    ..PC_V30002_LIVE_ADD
+};
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EquipmentAbi {
+    Pc202,
+    Pc30001,
+    Pc30002,
+}
+impl EquipmentAbi {
+    pub const fn for_game_version(version: (u16, u16, u16, u16)) -> Option<Self> {
+        match version {
+            (2, 0, 2, 0) => Some(Self::Pc202),
+            (3, 0, 1, 0) => Some(Self::Pc30001),
+            (3, 0, 2, 0) => Some(Self::Pc30002),
+            _ => None,
+        }
+    }
+    pub const fn layout(self) -> LiveAddLayout {
+        match self {
+            Self::Pc202 => PC_V202_EQUIPMENT_ADD,
+            Self::Pc30001 => PC_V30001_EQUIPMENT_ADD,
+            Self::Pc30002 => PC_V30002_EQUIPMENT_ADD,
+        }
+    }
+    pub const fn player(self) -> (u64, u64) {
+        match self {
+            Self::Pc202 => (
+                crate::character::PLAYER_POINTER_RVA,
+                crate::character::PLAYER_VTABLE_RVA,
+            ),
+            Self::Pc30001 => (crate::pc30001::PLAYER, crate::pc30001::PLAYER_VTABLE),
+            Self::Pc30002 => (
+                crate::pc30001::V30002_PLAYER,
+                crate::pc30001::V30002_PLAYER_VTABLE,
+            ),
+        }
+    }
+    pub const fn pc3_build(self) -> Option<crate::pc30001::Pc3Build> {
+        match self {
+            Self::Pc202 => None,
+            Self::Pc30001 => Some(crate::pc30001::Pc3Build::V30001),
+            Self::Pc30002 => Some(crate::pc30001::Pc3Build::V30002),
+        }
+    }
+    pub fn for_layout(layout: &LiveAddLayout) -> Option<Self> {
+        [Self::Pc202, Self::Pc30001, Self::Pc30002]
+            .into_iter()
+            .find(|a| a.layout() == *layout)
+    }
+}
+
 pub fn is_equipment_layout(layout: &LiveAddLayout) -> bool {
-    *layout == PC_V202_EQUIPMENT_ADD
+    EquipmentAbi::for_layout(layout).is_some()
 }
 
 /// The generation seed word for a 16-bit equipment seed.
@@ -179,6 +298,21 @@ pub fn equipment_generation_prefix(
     rarity: u8,
     seed: u16,
 ) -> Vec<u8> {
+    equipment_generation_prefix_for(EquipmentAbi::Pc202, memory, base, item, rarity, seed)
+}
+
+pub fn equipment_generation_prefix_for(
+    abi: EquipmentAbi,
+    memory: u64,
+    base: u64,
+    item: u16,
+    rarity: u8,
+    seed: u16,
+) -> Vec<u8> {
+    let (init_effect, init_context, generate) = match abi {
+        EquipmentAbi::Pc202 => (0x551314, 0x5513C8, 0x557F34),
+        EquipmentAbi::Pc30001 | EquipmentAbi::Pc30002 => (0x348918, 0x348A80, 0x202288),
+    };
     let descriptor = memory + DISPATCH_DESCRIPTOR_OFFSET;
     let context = memory + 0xA00;
     let mut code = Vec::new();
@@ -193,7 +327,7 @@ pub fn equipment_generation_prefix(
     };
     for slot in 0..7 {
         mov_rcx(&mut code, descriptor + 0x24 + slot * 0x18);
-        call(&mut code, 0x551314);
+        call(&mut code, init_effect);
     }
     mov_rcx(&mut code, context);
     code.push(0xBA);
@@ -204,21 +338,30 @@ pub fn equipment_generation_prefix(
     // (as natural records and the 2026-09-26 live preview hold it).
     emit_hex(&mut code, "41 B9");
     code.extend_from_slice(&equipment_seed_word(seed).to_le_bytes());
-    call(&mut code, 0x5513C8);
-    // The verified item-grant route has zero drop-source context.
+    call(&mut code, init_context);
+    // Clear the drop-source context.
     emit_hex(&mut code, "49 BA");
     code.extend_from_slice(&context.to_le_bytes());
-    emit_hex(
-        &mut code,
-        "49 C7 42 08 00 00 00 00 41 C7 42 10 00 00 00 00 41 C7 42 18 00 00 00 00",
-    );
+    match abi {
+        EquipmentAbi::Pc202 => {
+            emit_hex(
+                &mut code,
+                "49 C7 42 08 00 00 00 00 41 C7 42 10 00 00 00 00 41 C7 42 18 00 00 00 00",
+            );
+        }
+        // Ordinary grants must leave the Hell conversion flag clear and preserve +0x24..+0x3F.
+        EquipmentAbi::Pc30001 | EquipmentAbi::Pc30002 => emit_hex(
+            &mut code,
+            "49 C7 42 08 00 00 00 00 41 C7 42 10 00 00 00 00 41 C7 42 14 00 00 00 00 41 C7 42 18 00 00 00 00",
+        ),
+    }
     mov_rcx(&mut code, descriptor + 0x20);
     emit_hex(&mut code, "48 BA");
     code.extend_from_slice(&(descriptor + 0x24).to_le_bytes());
     emit_hex(&mut code, "49 B8");
     code.extend_from_slice(&context.to_le_bytes());
     emit_hex(&mut code, "45 33 C9");
-    call(&mut code, 0x557F34);
+    call(&mut code, generate);
     code
 }
 
@@ -256,8 +399,69 @@ pub struct BuilderIdentityLayout {
     pub code: &'static [(u64, &'static str)],
 }
 
-/// PC v2.02 ambient-identity chain, decoded from the pinned runtime `.text`
-/// ([`PC_V202_CANDIDATE_TEXT_SHA256`]).
+/// PC 3.00.02 identity chain, matched from PC 3.00.01 and verified read-only.
+pub const PC_V30002_BUILDER_IDENTITY: BuilderIdentityLayout = BuilderIdentityLayout {
+    session_pointer_rva: 0x4F3F5D0,
+    session_state_offset: 0xD8,
+    online_gate_rva: 0x48ECA90,
+    identity_ready_rva: 0x48FAF20,
+    identity_rva: 0x4EC8D18,
+    code: &[
+        (
+            0x338C04,
+            "488b0dc569c00433c04885c9740d8a81d80000002c02a8fd0f94c0c3",
+        ),
+        (
+            0x568D0C,
+            "4883ec28803d793d3804007411e83ec4ddff488bc84883c428e90a00000033c04883c428c3",
+        ),
+        (
+            0x568D34,
+            "8164240cffff0fffba00ff00000fb7411083642408006623c2c644240f00ba000100008164240c0000f0ff663bc20f84e4c3ddff488b442408c3",
+        ),
+        (
+            0x34514C,
+            "8a4112fec83c017704488b01c333c0c3",
+        ),
+        (
+            0x34515C,
+            "4883ec28803db95d5b04000f84df227a01488d05a43bb8044883c428c3",
+        ),
+    ],
+};
+
+/// PC 3.00.01 identity chain, split at each B3 entry point.
+pub const PC_V30001_BUILDER_IDENTITY: BuilderIdentityLayout = BuilderIdentityLayout {
+    session_pointer_rva: 0x4F3E5D0,
+    session_state_offset: 0xD8,
+    online_gate_rva: 0x48EBA71,
+    identity_ready_rva: 0x48F9F10,
+    identity_rva: 0x4EC7D18,
+    code: &[
+        (
+            0x338C04,
+            "488b0dc559c00433c04885c9740d8a81d80000002c02a8fd0f94c0c3",
+        ),
+        (
+            0x568D0C,
+            "4883ec28803d5a2d3804007411e83ec4ddff488bc84883c428e90a00000033c04883c428c3",
+        ),
+        (
+            0x568D34,
+            "8164240cffff0fffba00ff00000fb7411083642408006623c2c644240f00ba000100008164240c0000f0ff663bc20f84e4c3ddff488b442408c3",
+        ),
+        (
+            0x34514C,
+            "8a4112fec83c017704488b01c333c0c3",
+        ),
+        (
+            0x34515C,
+            "4883ec28803da94d5b04000f845f107a01488d05a42bb8044883c428c3",
+        ),
+    ],
+};
+
+/// PC v2.02 ambient-identity chain, decoded from the pinned runtime text.
 pub const PC_V202_BUILDER_IDENTITY: BuilderIdentityLayout = BuilderIdentityLayout {
     session_pointer_rva: 0x4BD0B08,
     session_state_offset: 0xD8,
@@ -322,7 +526,11 @@ pub const PC_V201_BUILDER_IDENTITY: BuilderIdentityLayout = BuilderIdentityLayou
 /// Both accepted builders carry the same `J == A` bit-25 guard, so neither
 /// may be expected to produce a fixed flag word for every player.
 pub fn builder_identity_for(layout: &LiveAddLayout) -> Option<&'static BuilderIdentityLayout> {
-    if layout.profile_id == PC_V202_LIVE_ADD_CANDIDATE.profile_id {
+    if *layout == PC_V30001_LIVE_ADD {
+        Some(&PC_V30001_BUILDER_IDENTITY)
+    } else if *layout == PC_V30002_LIVE_ADD {
+        Some(&PC_V30002_BUILDER_IDENTITY)
+    } else if layout.profile_id == PC_V202_LIVE_ADD_CANDIDATE.profile_id {
         Some(&PC_V202_BUILDER_IDENTITY)
     } else if layout.profile_id == PC_V201_LIVE_ADD.profile_id {
         Some(&PC_V201_BUILDER_IDENTITY)
@@ -356,14 +564,15 @@ pub const CANDIDATE_DISPLAY_VERSION: &str = "PC v2.02";
 /// [`CANDIDATE_DISPLAY_VERSION`] and [`PC_V202_CANDIDATE_EXECUTABLE_SHA256`] -
 /// so nothing is renamed, the recorded `pc-v2.02-live-add-candidate` profile id
 /// and any durable receipt that names it stay valid, and the product selects
-/// byte-for-byte the binding that was tested. Every other version selects
-/// nothing and the host keeps refusing.
+/// byte-for-byte the binding that was tested. PC 3.00.01 has its own ABI.
 pub fn live_add_binding_for_game_version(
     version: (u16, u16, u16, u16),
 ) -> Option<(&'static LiveAddLayout, &'static str)> {
     match version {
         (2, 0, 1, 0) => Some((&PC_V201_LIVE_ADD, PRODUCT_DISPLAY_VERSION)),
         (2, 0, 2, 0) => Some((&PC_V202_LIVE_ADD_CANDIDATE, CANDIDATE_DISPLAY_VERSION)),
+        (3, 0, 1, 0) => Some((&PC_V30001_LIVE_ADD, crate::pc30001::DISPLAY)),
+        (3, 0, 2, 0) => Some((&PC_V30002_LIVE_ADD, crate::pc30001::V30002_DISPLAY)),
         _ => None,
     }
 }
@@ -561,6 +770,9 @@ pub fn build_dispatch_code_with_prefix(
             code.extend_from_slice(&(memory + DISPATCH_SOURCE_OFFSET).to_le_bytes());
             emit_hex(&mut code, "49 B9");
             code.extend_from_slice(&(memory + DISPATCH_SLOT_OFFSET).to_le_bytes());
+            // Win64 argument five is always caller RSP+0x20. The new callee
+            // saves eight registers and uses RBP = entry RSP - 0x158, so
+            // [RBP+0x180] is entry RSP+0x28 (not a caller displacement).
             emit_hex(&mut code, "C7 44 24 20 00 00 00 00 48 B8");
             code.extend_from_slice(&insertion.function_address.to_le_bytes());
             emit_hex(&mut code, "FF D0 48 A3");
@@ -882,7 +1094,53 @@ pub fn build_explicit_playthrough_seed_range_wrapper(
     builder.emit_hex("49 09 C2");
     builder.emit_hex("4C 89 54 24 78");
     builder.emit_hex("8A 43 0F");
-    builder.emit_hex("88 84 24 82 00 00 00");
+    let targets = [
+        PlaythroughChainRvas {
+            init_compact: 0x1D7E630,
+            reset_compact: 0x1DCF520,
+            effective_level: 0x715854,
+            init_generation_context: 0x348A80,
+            incomplete_record: 0x250415C,
+            generate_effects: 0x202288,
+            assemble_scroll: PC_V30001_LIVE_ADD.builder_rva,
+            playthrough_vector: 0x2043C8,
+            playthrough_manager_pointer: 0x4EB3D40,
+        },
+        PlaythroughChainRvas {
+            init_compact: 0x1D7F8B0,
+            reset_compact: 0x1DD07A0,
+            effective_level: 0x715854,
+            init_generation_context: 0x348A80,
+            incomplete_record: 0x2505688,
+            generate_effects: 0x202288,
+            assemble_scroll: PC_V30002_LIVE_ADD.builder_rva,
+            playthrough_vector: 0x2043C8,
+            playthrough_manager_pointer: 0x4EB4D40,
+        },
+    ];
+    let pc30001 = targets.contains(chain);
+    if !pc30001
+        && targets.iter().any(|target| {
+            chain.assemble_scroll == target.assemble_scroll
+                || chain.init_generation_context == target.init_generation_context
+                || chain.playthrough_manager_pointer == target.playthrough_manager_pointer
+                || chain.playthrough_vector == target.playthrough_vector
+                || chain.generate_effects == target.generate_effects
+                || chain.effective_level == target.effective_level
+                || chain.init_compact == target.init_compact
+                || chain.reset_compact == target.reset_compact
+                || chain.incomplete_record == target.incomplete_record
+        })
+    {
+        return Err(abi("Mixed PC 3.00.01 generation chain"));
+    }
+    if pc30001 {
+        builder.emit_hex("88 84 24 83 00 00 00");
+        // Canonical regeneration clamps rarity to 4.
+        builder.emit_hex("B9 04 00 00 00 44 3A C1 44 0F 47 C1 44 88 44 24 6C");
+    } else {
+        builder.emit_hex("88 84 24 82 00 00 00");
+    }
 
     builder.emit_hex("48 8D 4C 24 20");
     builder.emit_hex("0F B7 13");
@@ -900,15 +1158,29 @@ pub fn build_explicit_playthrough_seed_range_wrapper(
     builder.emit_hex("48 8D 94 24 60 01 00 00");
     builder.emit_call(module_base + chain.playthrough_vector);
     builder.emit_hex("0F 10 00");
-    builder.emit_hex("0F 11 44 24 44");
-    builder.emit_hex("44 88 7C 24 40");
+    if pc30001 {
+        builder.emit_hex("0F 11 44 24 48 44 88 7C 24 44");
+        // Canonical context: revision dword +0x38 and mode byte +0x3C.
+        builder.emit_hex("0F B6 43 0F 89 44 24 58 C6 44 24 5C 01");
+    } else {
+        builder.emit_hex("0F 11 44 24 44");
+        builder.emit_hex("44 88 7C 24 40");
+    }
 
     builder.emit_hex("48 89 D9");
     builder.emit_call(module_base + chain.incomplete_record);
-    builder.emit_hex("C7 44 24 3C 00 00 00 00");
+    builder.emit_hex(if pc30001 {
+        "C7 44 24 40 00 00 00 00"
+    } else {
+        "C7 44 24 3C 00 00 00 00"
+    });
     builder.emit_hex("84 C0");
     builder.jump32("0F 84", "incomplete_ready");
-    builder.emit_hex("C7 44 24 3C 00 00 80 3F");
+    builder.emit_hex(if pc30001 {
+        "C7 44 24 40 00 00 80 3F"
+    } else {
+        "C7 44 24 3C 00 00 80 3F"
+    });
     builder.mark("incomplete_ready");
 
     builder.emit_hex("48 8D 4C 24 70");

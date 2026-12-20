@@ -3779,6 +3779,10 @@ export type ProtectedRequest =
             | []
             | [
                 {
+                  /**
+                   * The equipment effect slot. Legacy requests use the array position when omitted.
+                   */
+                  index?: number;
                   effect_id: number;
                   value: number;
                   star?: boolean;
@@ -3786,11 +3790,19 @@ export type ProtectedRequest =
               ]
             | [
                 {
+                  /**
+                   * The equipment effect slot. Legacy requests use the array position when omitted.
+                   */
+                  index?: number;
                   effect_id: number;
                   value: number;
                   star?: boolean;
                 },
                 {
+                  /**
+                   * The equipment effect slot. Legacy requests use the array position when omitted.
+                   */
+                  index?: number;
                   effect_id: number;
                   value: number;
                   star?: boolean;
@@ -3798,16 +3810,28 @@ export type ProtectedRequest =
               ]
             | [
                 {
+                  /**
+                   * The equipment effect slot. Legacy requests use the array position when omitted.
+                   */
+                  index?: number;
                   effect_id: number;
                   value: number;
                   star?: boolean;
                 },
                 {
+                  /**
+                   * The equipment effect slot. Legacy requests use the array position when omitted.
+                   */
+                  index?: number;
                   effect_id: number;
                   value: number;
                   star?: boolean;
                 },
                 {
+                  /**
+                   * The equipment effect slot. Legacy requests use the array position when omitted.
+                   */
+                  index?: number;
                   effect_id: number;
                   value: number;
                   star?: boolean;
@@ -3815,21 +3839,37 @@ export type ProtectedRequest =
               ]
             | [
                 {
+                  /**
+                   * The equipment effect slot. Legacy requests use the array position when omitted.
+                   */
+                  index?: number;
                   effect_id: number;
                   value: number;
                   star?: boolean;
                 },
                 {
+                  /**
+                   * The equipment effect slot. Legacy requests use the array position when omitted.
+                   */
+                  index?: number;
                   effect_id: number;
                   value: number;
                   star?: boolean;
                 },
                 {
+                  /**
+                   * The equipment effect slot. Legacy requests use the array position when omitted.
+                   */
+                  index?: number;
                   effect_id: number;
                   value: number;
                   star?: boolean;
                 },
                 {
+                  /**
+                   * The equipment effect slot. Legacy requests use the array position when omitted.
+                   */
+                  index?: number;
                   effect_id: number;
                   value: number;
                   star?: boolean;
@@ -3837,26 +3877,46 @@ export type ProtectedRequest =
               ]
             | [
                 {
+                  /**
+                   * The equipment effect slot. Legacy requests use the array position when omitted.
+                   */
+                  index?: number;
                   effect_id: number;
                   value: number;
                   star?: boolean;
                 },
                 {
+                  /**
+                   * The equipment effect slot. Legacy requests use the array position when omitted.
+                   */
+                  index?: number;
                   effect_id: number;
                   value: number;
                   star?: boolean;
                 },
                 {
+                  /**
+                   * The equipment effect slot. Legacy requests use the array position when omitted.
+                   */
+                  index?: number;
                   effect_id: number;
                   value: number;
                   star?: boolean;
                 },
                 {
+                  /**
+                   * The equipment effect slot. Legacy requests use the array position when omitted.
+                   */
+                  index?: number;
                   effect_id: number;
                   value: number;
                   star?: boolean;
                 },
                 {
+                  /**
+                   * The equipment effect slot. Legacy requests use the array position when omitted.
+                   */
+                  index?: number;
                   effect_id: number;
                   value: number;
                   star?: boolean;
@@ -3864,31 +3924,55 @@ export type ProtectedRequest =
               ]
             | [
                 {
+                  /**
+                   * The equipment effect slot. Legacy requests use the array position when omitted.
+                   */
+                  index?: number;
                   effect_id: number;
                   value: number;
                   star?: boolean;
                 },
                 {
+                  /**
+                   * The equipment effect slot. Legacy requests use the array position when omitted.
+                   */
+                  index?: number;
                   effect_id: number;
                   value: number;
                   star?: boolean;
                 },
                 {
+                  /**
+                   * The equipment effect slot. Legacy requests use the array position when omitted.
+                   */
+                  index?: number;
                   effect_id: number;
                   value: number;
                   star?: boolean;
                 },
                 {
+                  /**
+                   * The equipment effect slot. Legacy requests use the array position when omitted.
+                   */
+                  index?: number;
                   effect_id: number;
                   value: number;
                   star?: boolean;
                 },
                 {
+                  /**
+                   * The equipment effect slot. Legacy requests use the array position when omitted.
+                   */
+                  index?: number;
                   effect_id: number;
                   value: number;
                   star?: boolean;
                 },
                 {
+                  /**
+                   * The equipment effect slot. Legacy requests use the array position when omitted.
+                   */
+                  index?: number;
                   effect_id: number;
                   value: number;
                   star?: boolean;
@@ -3896,41 +3980,86 @@ export type ProtectedRequest =
               ]
             | [
                 {
+                  /**
+                   * The equipment effect slot. Legacy requests use the array position when omitted.
+                   */
+                  index?: number;
                   effect_id: number;
                   value: number;
                   star?: boolean;
                 },
                 {
+                  /**
+                   * The equipment effect slot. Legacy requests use the array position when omitted.
+                   */
+                  index?: number;
                   effect_id: number;
                   value: number;
                   star?: boolean;
                 },
                 {
+                  /**
+                   * The equipment effect slot. Legacy requests use the array position when omitted.
+                   */
+                  index?: number;
                   effect_id: number;
                   value: number;
                   star?: boolean;
                 },
                 {
+                  /**
+                   * The equipment effect slot. Legacy requests use the array position when omitted.
+                   */
+                  index?: number;
                   effect_id: number;
                   value: number;
                   star?: boolean;
                 },
                 {
+                  /**
+                   * The equipment effect slot. Legacy requests use the array position when omitted.
+                   */
+                  index?: number;
                   effect_id: number;
                   value: number;
                   star?: boolean;
                 },
                 {
+                  /**
+                   * The equipment effect slot. Legacy requests use the array position when omitted.
+                   */
+                  index?: number;
                   effect_id: number;
                   value: number;
                   star?: boolean;
                 },
                 {
+                  /**
+                   * The equipment effect slot. Legacy requests use the array position when omitted.
+                   */
+                  index?: number;
                   effect_id: number;
                   value: number;
                   star?: boolean;
                 }
               ];
+          /**
+           * Supported effect generation with zero drop-source flags; martial-skill selection is independent.
+           */
+          generation_context?: "reward_zero_flags" | "hell_conversion_zero_flags";
+          /**
+           * @minItems 4
+           * @maxItems 4
+           */
+          generation_progress?: [number, number, number, number];
+          /**
+           * The original pre-forge level bound by the searched candidate; level is the reviewed stored level.
+           */
+          generation_level?: number;
+          /**
+           * Binds the reviewed generated effects and complete supported input; required with the context for seeded hell additions.
+           */
+          candidate_digest?: string;
         }[];
       };
     }
@@ -3943,6 +4072,7 @@ export type ProtectedRequest =
         rarity: number;
         level: number;
         hell?: boolean;
+        familiarity_active?: boolean;
       };
     }
   | {
@@ -3950,9 +4080,11 @@ export type ProtectedRequest =
       id: string;
       method: "runtime.effect_values";
       params: {
+        item_id?: number;
         effect_id: number;
         rarity: number;
         level: number;
+        familiarity_active?: boolean;
       };
     }
   | {
@@ -6244,6 +6376,33 @@ export type ProtectedRequest =
               )
             ];
         limit?: number;
+        /**
+         * Search the hell conversion of the item: the rarity must be one the character's progress gives a hell weapon.
+         */
+        hell?: boolean;
+        /**
+         * Admitted kind-2 skill keys from the character save for skill-restricted accessories.
+         *
+         * @maxItems 64
+         */
+        admitted_skills?: number[];
+      };
+    }
+  | {
+      protocol: 1;
+      id: string;
+      method: "runtime.equipment_grace_seeds";
+      params: {
+        item_id: number;
+        rarity: number;
+        difficulty: number;
+        /**
+         * @minItems 4
+         * @maxItems 4
+         */
+        progress: [number, number, number, number];
+        limit?: number;
+        grace_id: number;
       };
     }
   | {

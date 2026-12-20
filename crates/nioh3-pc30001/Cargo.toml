@@ -1,0 +1,21 @@
+[workspace]
+
+[package]
+name = "nioh3-pc30001"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+publish = false
+description = "Version-bound PC 3.00.01 catalog and offline inventory adapter"
+
+[dependencies]
+flate2 = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+nioh3-save = { path = "../nioh3-save" }
+
+[lints.clippy]
+wildcard_enum_match_arm = "deny"
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"

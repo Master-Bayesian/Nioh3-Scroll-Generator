@@ -44,6 +44,8 @@ pub fn challenge_capacity_rva(display_version: &str) -> Option<u64> {
     match display_version {
         CHALLENGE_DISPLAY_VERSION => Some(CAPACITY_RVA),
         "PC v2.02" => Some(PC_V202_CAPACITY_RVA),
+        crate::pc30001::DISPLAY => Some(crate::pc30001::CAPACITY_GETTER),
+        crate::pc30001::V30002_DISPLAY => Some(crate::pc30001::V30002_CAPACITY_GETTER),
         _ => None,
     }
 }
@@ -96,6 +98,7 @@ impl ChallengeOverrideProfile {
 enum SessionCode {
     Auxiliary(OverrideProfile),
     Challenge(ChallengeOverrideProfile),
+    Pc30001Challenge(ChallengeOverrideProfile, u8),
 }
 
 /// One installed temporary hook.
@@ -144,6 +147,11 @@ impl<F: SessionMemory> OverrideSession<F> {
         factory: F,
     ) -> Result<Self, RuntimeError> {
         profile.validate()?;
+        if crate::pc30001::is_pc3_display(&runtime_profile.display_version) {
+            return Err(RuntimeError::InvalidOverrideProfile {
+                detail: "PC 3.00.01 requires an explicit capacity selector".into(),
+            });
+        }
         if challenge_capacity_rva(&runtime_profile.display_version).is_none() {
             return Err(RuntimeError::InvalidOverrideProfile {
                 detail: "Challenge capacity override requires verified PC v2.01 or PC v2.02"
@@ -152,6 +160,29 @@ impl<F: SessionMemory> OverrideSession<F> {
         }
         Ok(Self::new(
             SessionCode::Challenge(profile),
+            SessionSite::ChallengeCapacity,
+            pid,
+            GAME_MODULE_NAME.to_string(),
+            runtime_profile,
+            factory,
+        ))
+    }
+
+    pub fn challenge_with_selector(
+        profile: ChallengeOverrideProfile,
+        selector: u8,
+        pid: u32,
+        runtime_profile: NativeRuntimeProfile,
+        factory: F,
+    ) -> Result<Self, RuntimeError> {
+        profile.validate()?;
+        if !crate::pc30001::is_pc3_display(&runtime_profile.display_version) {
+            return Err(RuntimeError::InvalidOverrideProfile {
+                detail: "Selector requires PC 3.00.01".into(),
+            });
+        }
+        Ok(Self::new(
+            SessionCode::Pc30001Challenge(profile, selector),
             SessionSite::ChallengeCapacity,
             pid,
             GAME_MODULE_NAME.to_string(),
@@ -257,7 +288,7 @@ impl<F: SessionMemory> OverrideSession<F> {
             return Ok(());
         }
         let module_base = self.factory.module_base(self.pid, &self.module_name)?;
-        let (hook_rva, hook_bytes) = self.site_bytes();
+        let (hook_rva, hook_bytes) = self.site_bytes()?;
         self.hook_address = module_base + hook_rva;
         self.hook_bytes = hook_bytes;
 
@@ -341,6 +372,15 @@ impl<F: SessionMemory> OverrideSession<F> {
                 Some(self.counter_address),
                 &hook_bytes,
             )?,
+            SessionCode::Pc30001Challenge(profile, selector) => {
+                super::trampoline::build_pc30001_challenge_trampoline(
+                    profile.seed,
+                    *selector,
+                    profile.capacity,
+                    self.hook_address + hook_bytes.len() as u64,
+                    self.counter_address,
+                )?
+            }
             SessionCode::Challenge(profile) => build_challenge_trampoline(
                 profile.seed,
                 profile.capacity,
@@ -466,19 +506,26 @@ impl<F: SessionMemory> OverrideSession<F> {
         self.installed_once = false;
     }
 
-    fn site_bytes(&self) -> (u64, Vec<u8>) {
-        match self.site {
-            SessionSite::DescriptorComplete => (
+    fn site_bytes(&self) -> Result<(u64, Vec<u8>), RuntimeError> {
+        match self.code {
+            SessionCode::Auxiliary(_) => Ok((
                 self.runtime_profile.descriptor_complete.rva,
                 self.runtime_profile.descriptor_complete.signature.clone(),
-            ),
-            // `challenge` refuses any other version, so the fallback is never
-            // reached; it keeps the shipped v2.01 site rather than inventing one.
-            SessionSite::ChallengeCapacity => (
+            )),
+            SessionCode::Pc30001Challenge(_, _) => {
                 challenge_capacity_rva(&self.runtime_profile.display_version)
-                    .unwrap_or(CAPACITY_RVA),
-                CAPACITY_SIGNATURE.to_vec(),
-            ),
+                    .map(|rva| (rva, crate::pc30001::CAPACITY_SIGNATURE.to_vec()))
+                    .ok_or_else(|| RuntimeError::InvalidOverrideProfile {
+                        detail: "Unverified capacity getter".into(),
+                    })
+            }
+            SessionCode::Challenge(_) => {
+                challenge_capacity_rva(&self.runtime_profile.display_version)
+                    .map(|rva| (rva, CAPACITY_SIGNATURE.to_vec()))
+                    .ok_or_else(|| RuntimeError::InvalidOverrideProfile {
+                        detail: "Unverified capacity getter".into(),
+                    })
+            }
         }
     }
 

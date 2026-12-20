@@ -12,9 +12,119 @@
 //! have taken, and a route must never answer a request the product refuses.
 
 use nioh3_domain::effect::{EffectTableIndex, NativeWeightContext};
+use nioh3_pc30001::{
+    scroll_engine::{playthrough, CandidateFilter, ScrollContext, SlotRequest, CALAMITY},
+    Resources,
+};
 
 use crate::grace_map::CATEGORY_TO_TYPE;
 use crate::query::SearchQuery;
+
+pub(crate) const STAR_EFFECT_UNAVAILABLE: &str = "STAR_EFFECT_UNAVAILABLE";
+
+fn star_sources(
+    ctx: ScrollContext,
+    promotion: (u32, u32),
+    mut contains_star: impl FnMut(ScrollContext, u16, Option<SlotRequest>) -> Result<bool, String>,
+) -> Result<bool, String> {
+    let (trials, threshold) = promotion;
+    if playthrough(ctx.item)? >= 3 && trials > 0 && threshold > 0 {
+        for special in [false, true]
+            .into_iter()
+            .take(if ctx.item == CALAMITY { 2 } else { 1 })
+        {
+            if contains_star(
+                ctx,
+                59,
+                Some(SlotRequest {
+                    bonus: true,
+                    special,
+                }),
+            )? {
+                return Ok(true);
+            }
+        }
+    }
+    if ctx.grade.get() == 4 {
+        for grade in [4, 5] {
+            let replacement = ScrollContext::new(ctx.item, grade)?;
+            for column in 59..=62 {
+                if contains_star(replacement, column, None)? {
+                    return Ok(true);
+                }
+            }
+        }
+    }
+    Ok(false)
+}
+
+/// An upper bound across stage lotteries and R4 replacement branches.
+/// Fresh caps and empty prior groups admit every seed-specific subset.
+pub(crate) fn installed_star_supply(
+    resources: &Resources,
+    ctx: ScrollContext,
+    promotion: (u32, u32),
+) -> Result<bool, String> {
+    star_sources(ctx, promotion, |context, column, stage| {
+        let pool = resources.candidates(
+            context,
+            CandidateFilter {
+                column,
+                old: None,
+                prior_groups: &[],
+                caps: &resources.capacities(context.grade),
+                stage,
+            },
+        )?;
+        for (id, _) in pool {
+            if !matches!(id, 1 | u16::MAX) && resources.effect(id)?[32] & 8 != 0 {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    })
+}
+
+#[cfg(test)]
+mod star_tests {
+    use super::*;
+
+    #[test]
+    fn star_supply_uses_stage_and_replacement_supersets() {
+        for item in [0x1e82, 0x516d] {
+            for grade in [3, 5] {
+                let ctx = ScrollContext::new(item, grade).unwrap();
+                assert!(!star_sources(ctx, (1, 100), |_, _, _| panic!("early stage")).unwrap());
+            }
+        }
+        let ordinary = ScrollContext::new(0xdd82, 5).unwrap();
+        for promotion in [(0, 100), (1, 0)] {
+            assert!(
+                !star_sources(ordinary, promotion, |_, _, _| panic!("disabled promotion")).unwrap()
+            );
+        }
+        let calamity = ScrollContext::new(CALAMITY, 5).unwrap();
+        let only_special = |_: ScrollContext, column, stage: Option<SlotRequest>| {
+            assert_eq!(column, 59);
+            let stage = stage.unwrap();
+            assert!(stage.bonus);
+            Ok(stage.special)
+        };
+        assert!(!star_sources(ordinary, (1, 100), only_special).unwrap());
+        assert!(star_sources(calamity, (1, 100), only_special).unwrap());
+        let early_r4 = ScrollContext::new(0x1e82, 4).unwrap();
+        assert!(star_sources(early_r4, (0, 0), |ctx, column, stage| {
+            assert!(stage.is_none());
+            Ok(ctx.grade.get() == 5 && column == 62)
+        })
+        .unwrap());
+        assert!(!star_sources(calamity, (1, 100), |_, _, _| Ok(false)).unwrap());
+        assert_eq!(
+            star_sources(calamity, (1, 100), |_, _, _| Err("table read".into())),
+            Err("table read".into())
+        );
+    }
+}
 
 /// The promoted/deep slot flag (`normalization_flags & 0x08`).
 const PROMOTED_SLOT_FLAG: u32 = 0x08;
@@ -349,9 +459,8 @@ mod tests {
     }
 
     fn tables() -> EffectTableIndex {
-        let bytes =
-            nioh3_data::load_effect_resource(&repo_root().join("nioh3_scroll_editor").join("data"))
-                .expect("effect resource loads");
+        let bytes = nioh3_data::load_effect_resource(&repo_root().join("data"))
+            .expect("effect resource loads");
         EffectTableIndex::from_resource(&bytes).expect("effect tables decode")
     }
 
@@ -449,7 +558,7 @@ mod tests {
 
     fn tables_v202() -> EffectTableIndex {
         let bytes = nioh3_data::load_effect_resource_for_file_version(
-            &repo_root().join("nioh3_scroll_editor").join("data"),
+            &repo_root().join("data"),
             (2, 0, 2, 0),
         )
         .expect("v2.02 effect resource loads");

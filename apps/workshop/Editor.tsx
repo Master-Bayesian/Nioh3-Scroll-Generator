@@ -1,3 +1,6 @@
+import {installedPool} from "./installed-catalog";
+import { pc30001, scrollTitle } from "../tauri/pc30001-data";
+import { sameSnapshot } from "../desktop/src/save-session";
 import { Notice } from "./Notice";
 import {CountEditor} from "./CountEditor";
 import {ScrollCompletion} from "./ScrollCompletion";
@@ -24,6 +27,7 @@ import type { CountEdit } from "../../packages/contracts/protected-responses";
 type WriteMode = "live" | "save";
 const WRITE_MODE_KEY = "nioh3-scroll-edit-mode";
 function storedWriteMode(): WriteMode {
+  if (pc30001) return "save";
   try {
     return localStorage.getItem(WRITE_MODE_KEY) === "save" ? "save" : "live";
   } catch {
@@ -40,6 +44,15 @@ const rawData = rawCatalog as {
   patterns: number[][];
   sets: number[][];
 };
+const installedValues = new Map<string,number[]>();
+async function readValues(id:number,rarity:number,level:number) {
+  const key=[id,rarity,level].join(":");
+  if(installedValues.has(key) || id===EMPTY_EFFECT || !Number.isInteger(id) ||
+    ![3,4,5].includes(rarity) || !Number.isInteger(level) || level<1 || level>200)return;
+  const result=await window.operations.execute({method:"save.effect_values",params:{effect_id:id,rarity,level}});
+  if(result && "values" in result && result.effect_id===id && result.level===level && result.rarity===rarity)
+    installedValues.set(key,result.values.map(v=>v.value).sort((a,b)=>a-b));
+}
 function nativeValues(
   id: string,
   rarity: number,
@@ -47,13 +60,14 @@ function nativeValues(
 ): number[] | undefined {
   const pattern = rawData.effects[id];
   if (
-    pattern === undefined ||
+    (!pc30001 && pattern === undefined) ||
     !Number.isInteger(level) ||
     level < 0 ||
-    level > 180 ||
+    level > (pc30001 ? 200 : 180) ||
     ![3, 4, 5].includes(rarity)
   )
     return;
+  if(pc30001)return installedValues.get([id,rarity,level].join(":"));
   return rawData.sets[rawData.patterns[pattern][level * 3 + rarity - 3]];
 }
 /** The natural "min–max" of one effect at this rarity and level, or "". */
@@ -81,7 +95,7 @@ function storedEffectScope(): EffectScope {
 }
 const effectNames = new Map(data.editorEffects.map((e) => [e.id, e.name]));
 /** Growth effects (R3 slot 5) are not part of the search contexts. */
-const growthIds = [
+const growthIds = pc30001 ? ["1"] : [
   ...new Set(
     data.samples.flatMap((s) =>
       s.effects.filter((e) => e.role === "成长词条").map((e) => e.id),
@@ -89,12 +103,12 @@ const growthIds = [
   ),
 ];
 type Contexts = Record<string, { effects: { id: string }[]; graces: { id: string }[] }>;
-function scopeCandidates(scope: EffectScope, ng: string, rarity: string): PickerCandidate[] {
+function scopeCandidates(scope: EffectScope, ng: string, rarity: string, pool?:Contexts[string]): PickerCandidate[] {
   if (scope === "all") return data.editorEffects.map((e) => ({ id: Number(e.id) }));
   const contexts = data.contexts as Contexts;
   const chosen =
     scope === "context"
-      ? [contexts[`${ng}-${rarity}`]].filter(Boolean)
+      ? [pool ?? contexts[`${ng}-${rarity}`]].filter(Boolean)
       : Object.values(contexts);
   const ids = new Set<string>();
   for (const context of chosen)
@@ -133,7 +147,7 @@ function temporaryFromSample(s: Sample): Temporary {
     enemies: [...s.enemySlotKeys],
     originalEnemies: [...s.enemySlotKeys],
     capacity: s.capacity,
-    terrain:
+    terrain:s.terrainId ||
       data.terrains.find(
         (t) =>
           !t.aggregate &&
@@ -239,6 +253,10 @@ export function Editor({ cart }: { cart: Sample[] }) {
   draftIdentity.current = JSON.stringify([
     draft,
     current.saveEntry?.slot_index,
+    current.saveEntry?.record_hex,
+    writeMode,
+    saveState?.selected?.save_id,
+    saveState?.inventory?.source_sha256,
     saveState?.inventory?.snapshot_id,
   ]);
   const [message, setMessage] = useState(""),
@@ -250,7 +268,30 @@ export function Editor({ cart }: { cart: Sample[] }) {
   useEffect(() => {
     if (review) reviewPrompt.current?.scrollIntoView?.({ block: "nearest" });
   }, [review]);
-  const [records, setRecords] = useState<Record<string, Draft>>({});
+  // A verified live overlay belongs to these exact file bytes and this read only.
+  // It is never the baseline for editing the save file.
+  const records = useRef<Record<string, Draft>>({});
+  const displayedInventory = useRef(saveState?.inventory);
+  function recordKey(sample: Sample) {
+    const source = displayedInventory.current;
+    return desktop ? JSON.stringify([source?.save_id, source?.source_sha256, source?.snapshot_id,
+      sample.saveEntry?.slot_index, sample.saveEntry?.record_hex]) : sample.seed;
+  }
+  function ownsCurrentRecord(latest = saveState?.inventory) {
+    const shown = displayedInventory.current;
+    const entry = latest?.entries.find(entry => entry.slot_index === current.saveEntry?.slot_index);
+    return !!shown && !!latest && sameSnapshot(shown, latest) &&
+      !!entry && entry.record_hex === current.saveEntry?.record_hex;
+  }
+  function requireCurrentRecord() {
+    const latest = saveSession?.getSnapshot().inventory;
+    if (!latest || !ownsCurrentRecord(latest)) throw Error("SAVE_VIEW_STALE");
+    return latest;
+  }
+  function baselineFor(sample: Sample, mode = writeMode) {
+    const overlay = !desktop || mode === "live" ? records.current[recordKey(sample)] : undefined;
+    return overlay ?? fromSample(sample);
+  }
   useEffect(() => {
     setReview(false);
     setReviewedPlan(null);
@@ -258,6 +299,11 @@ export function Editor({ cart }: { cart: Sample[] }) {
     setSaveStateConfirmed(false);
   }, [draft, writeMode]);
   function setWriteMode(next: WriteMode) {
+    if (next === writeMode) return;
+    const baseline = baselineFor(current, next);
+    setSaved(baseline);
+    // Keep unsaved edits visible; an applied live overlay alone is not a file draft.
+    if (!changed) setDraftRaw(baseline);
     setWriteModeRaw(next);
     try {
       localStorage.setItem(WRITE_MODE_KEY, next);
@@ -295,8 +341,23 @@ export function Editor({ cart }: { cart: Sample[] }) {
     setTemporaryRaw(next);
   }
   useEffect(() => {
-    if (!desktop || !saveState?.inventory) return;
-    const entries = saveState.inventory.entries.map(entrySample);
+    if (!desktop) return;
+    activeRead.current++;
+    // The editor stays mounted behind the other tabs. A refresh or restore
+    // by another view invalidates its previous change notice as well.
+    if (pc30001 && !backendBusy) setMessage("");
+    records.current = {};
+    displayedInventory.current = saveState?.inventory;
+    setPending(null);
+    setReview(false);
+    setReviewedPlan(null);
+    setLivePlan(null);
+    setSaveStateConfirmed(false);
+    setUndoStack([]);
+    setRedoStack([]);
+    setDeleteLockedPrompt(0);
+    setDeleteLockedConfirmed(false);
+    const entries = saveState?.inventory?.entries.map(entrySample) ?? [];
     setInventory(entries);
     if (entries.length)
       choose(
@@ -304,8 +365,8 @@ export function Editor({ cart }: { cart: Sample[] }) {
           (s) => s.saveEntry?.slot_index === current.saveEntry?.slot_index,
         ) || entries[0],
       );
-    else setMessage("当前存档没有绘卷。");
-  }, [saveState?.inventory?.snapshot_id]);
+    else if (saveState?.inventory) setMessage("当前存档没有绘卷。");
+  }, [saveState?.selected?.save_id, saveState?.inventory]);
   // The preview shows the dungeon content of the drafted seed and playthrough;
   // a changed seed is read again shortly after typing stops.
   const [previewSample, setPreviewSample] = useState<Sample | null>(null);
@@ -317,7 +378,7 @@ export function Editor({ cart }: { cart: Sample[] }) {
       ng = Number(draft.ng);
     if (
       !desktop ||
-      (draft.seed === current.seed && ng === (current.playthrough || 3)) ||
+      (draft.seed === current.seed && ng === (current.playthrough || 3) && (!pc30001 || Number(draft.rarity)===current.rarity)) ||
       !Number.isInteger(seed) ||
       seed < 0 ||
       seed > 0xffffffff ||
@@ -328,7 +389,7 @@ export function Editor({ cart }: { cart: Sample[] }) {
       return;
     let live = true;
     const timer = setTimeout(() => {
-      enrichEntry({ ...current, seed: String(seed), playthrough: ng })
+      enrichEntry({ ...current, seed: String(seed), playthrough: ng, rarity:pc30001 ? Number(draft.rarity) : current.rarity })
         .then((sample) => live && setPreviewSample(sample))
         .catch(() => live && setPreviewFailed(true));
     }, 400);
@@ -336,9 +397,9 @@ export function Editor({ cart }: { cart: Sample[] }) {
       live = false;
       clearTimeout(timer);
     };
-  }, [draft.seed, draft.ng, current]);
+  }, [draft.seed, draft.ng, draft.rarity, current]);
   const seedChanged =
-    draft.seed !== current.seed || Number(draft.ng) !== (current.playthrough || 3);
+    draft.seed !== current.seed || Number(draft.ng) !== (current.playthrough || 3) || (pc30001 && Number(draft.rarity)!==current.rarity);
   // Never show the old seed's content under a new seed.
   const shown =
     desktop && seedChanged
@@ -367,7 +428,7 @@ export function Editor({ cart }: { cart: Sample[] }) {
     });
   function choose(s: Sample) {
     setCurrent(s);
-    const next = records[s.seed] || fromSample(s);
+    const next = baselineFor(s);
     setSaved(next);
     setDraftRaw(next);
     setUndoStack([]);
@@ -383,7 +444,7 @@ export function Editor({ cart }: { cart: Sample[] }) {
           setCurrent(enriched);
           setTemporaryRaw(temporaryFromSample(enriched));
         })
-        .catch((e) => setMessage(errorText(e)));
+        .catch((e) => { if (activeRead.current === read) setMessage(errorText(e)); });
     }
   }
   async function validate() {
@@ -404,8 +465,9 @@ export function Editor({ cart }: { cart: Sample[] }) {
         Number(draft.rarity) > 5
       )
         throw Error("请选择有效周目与稀有度");
-      if (Number(draft.level) < 0 || Number(draft.level) > 180)
-        throw Error("绘卷等级应为 0–180");
+      const keepStoredLevel = pc30001 && Number(draft.level) === current.saveEntry?.header.level;
+      if (!keepStoredLevel && (Number(draft.level) < 0 || Number(draft.level) > (pc30001 ? 200 : 180)))
+        throw Error(pc30001 ? "绘卷等级应为 0–200" : "绘卷等级应为 0–180");
       if (!(draft.recommended in data.levels))
         throw Error("请填写有效的敌人等级");
       // A record stored above the current bound stays editable: when the
@@ -430,22 +492,23 @@ export function Editor({ cart }: { cart: Sample[] }) {
           if (
             !slot[k].trim() ||
             !Number.isInteger(v) ||
-            v < 0 ||
+            v < (pc30001 && k==="raw" ? -0x80000000 : 0) ||
             v > 0xffffffff
           )
             throw Error("词条字段应为 0–4294967295 的整数");
         }
       if (desktop) {
         if (!current.saveEntry) throw Error("请先读取真实存档。");
+        const source = requireCurrentRecord();
         setBackendBusy(true);
         // An untouched recommended level keeps its stored raw value, so it
         // needs no conversion; only a changed level asks the search worker.
         let recommendedRaw = storedRaw;
         if (!preservingStoredRaw) {
           setMessage("正在转换推荐等级…");
-          const level = await window.nioh.resolveRecommendedLevel(
-            Number(draft.recommended),
-          );
+          const level = pc30001
+            ? {status: "exact", selected_internal_level: (data.levels as Record<string, number | null>)[draft.recommended] ?? null}
+            : await window.nioh.resolveRecommendedLevel(Number(draft.recommended));
           if (
             level.status !== "exact" ||
             level.selected_internal_level === null
@@ -466,7 +529,7 @@ export function Editor({ cart }: { cart: Sample[] }) {
           effects: draft.slots.map((slot, i) => ({
             slot_index: i,
             effect_id: Number(slot.id),
-            value: Number(slot.raw),
+            value: pc30001 ? Number(slot.raw) >>> 0 : Number(slot.raw),
             prefix: Number(slot.prefix),
             metadata: Number(slot.metadata),
             tail_0: Number(slot.tail0),
@@ -476,6 +539,8 @@ export function Editor({ cart }: { cart: Sample[] }) {
             ? { marks: { locked: draft.locked, favorite: draft.favorite } }
             : {}),
         } as ProtectedParams<"save.prepare_edit">["edits"][number];
+        if (identity !== draftIdentity.current) throw Error("SAVE_VIEW_STALE");
+        requireCurrentRecord();
         if (writeMode === "live") {
           const inventory = saveState?.inventory;
           if (!inventory) throw Error("请先读取真实存档。");
@@ -497,7 +562,7 @@ export function Editor({ cart }: { cart: Sample[] }) {
           setLivePlan({ operation_id: plan.operation_id, plan_digest: plan.plan_digest });
         } else {
           setMessage("正在生成写入计划…");
-          const plan = await saveSession!.prepareEdit([edit]);
+          const plan = await saveSession!.prepareEdit([edit], source);
           if (identity !== draftIdentity.current)
             throw Error("内容已改变，请重新核对修改。");
           setReviewedPlan(plan.plan_id);
@@ -539,6 +604,7 @@ export function Editor({ cart }: { cart: Sample[] }) {
         ...current,
         seed: String(seed),
         playthrough: ng,
+        rarity:pc30001 ? Number(draft.rarity) : current.rarity,
       });
       setTemporary(temporaryFromSample(sample));
       setMessage("已预览当前种子的副本内容。");
@@ -562,6 +628,17 @@ export function Editor({ cart }: { cart: Sample[] }) {
       setMessage(errorText(e));
     }
   }
+  const [,refreshValues]=useState(0);
+  const ids=draft.slots.map(slot=>slot.id).join(",");
+  useEffect(()=>{
+    if(!pc30001 || !current.saveEntry)return;
+    let active=true;
+    void Promise.allSettled([...new Set(ids.split(","))].map(id=>readValues(Number(id),Number(draft.rarity),Number(draft.level))))
+      .then(()=>{if(active)refreshValues(v=>v+1);});
+    return ()=>{active=false;};
+  },[ids,draft.rarity,draft.level,current.saveEntry]);
+  const ng=Number(draft.ng);
+  const pool=pc30001 ? installedPool(ng,Number(draft.rarity),!!(Number(draft.seed)&0x20000000),current.revision) : undefined;
   const slotNative = (slot: Slot) =>
     slot.id === String(EMPTY_EFFECT)
       ? undefined
@@ -569,8 +646,8 @@ export function Editor({ cart }: { cart: Sample[] }) {
   const slotRange = (slot: Slot) =>
     slot.id === String(EMPTY_EFFECT) ? "" : nativeRange(slot.id, Number(draft.rarity), Number(draft.level));
   const candidates = React.useMemo(
-    () => scopeCandidates(effectScope, draft.ng, draft.rarity),
-    [effectScope, draft.ng, draft.rarity],
+    () => scopeCandidates(effectScope, draft.ng, draft.rarity, pool),
+    [effectScope, draft.ng, draft.rarity, pool],
   );
   const inScope = React.useMemo(
     () => new Set(candidates.map((c) => String(c.id))),
@@ -670,7 +747,7 @@ export function Editor({ cart }: { cart: Sample[] }) {
       setPending(s);
       return;
     }
-    const base = isCurrent ? draft : records[s.seed] || fromSample(s);
+    const base = isCurrent ? draft : baselineFor(s);
     const next =
       mark === "favorite"
         ? { ...base, favorite: !base.favorite, locked: base.favorite ? base.locked : true }
@@ -795,8 +872,11 @@ export function Editor({ cart }: { cart: Sample[] }) {
   }
   async function applyLive() {
     if (!livePlan) return;
+    const identity = draftIdentity.current;
+    const key = recordKey(current);
     setBackendBusy(true);
     try {
+      requireCurrentRecord();
       let result = countEditOf(
         await runtimeObserver!.run(() =>
           window.operations.execute({
@@ -815,11 +895,13 @@ export function Editor({ cart }: { cart: Sample[] }) {
             }),
           ),
         );
+      if (identity !== draftIdentity.current) return;
+      requireCurrentRecord();
       setReview(false);
       setLivePlan(null);
       if (result.state === "verified") {
         setSaved(structuredClone(draft));
-        setRecords({ ...records, [current.seed]: structuredClone(draft) });
+        records.current[key] = structuredClone(draft);
         setMessage(
           "已写入游戏。在游戏里重新打开绘卷菜单即可看到；到神社休息（游戏存档）后才会写进存档文件。",
         );
@@ -837,6 +919,7 @@ export function Editor({ cart }: { cart: Sample[] }) {
     if (!reviewedPlan || !saveStateConfirmed) return;
     setBackendBusy(true);
     try {
+      requireCurrentRecord();
       const receipt = await saveSession!.commit(reviewedPlan);
       setReview(false);
       setReviewedPlan(null);
@@ -857,6 +940,8 @@ export function Editor({ cart }: { cart: Sample[] }) {
     }
   }
   async function prepareDelete() {
+    try { requireCurrentRecord(); }
+    catch (error) { setMessage(errorText(error)); return; }
     const targets = deleteSlots.length ? deleteSlots : current.saveEntry ? [current.saveEntry.slot_index] : [];
     const locked = inventory.filter(
       (s) => s.saveEntry && targets.includes(s.saveEntry.slot_index) && s.saveEntry.locked,
@@ -870,12 +955,16 @@ export function Editor({ cart }: { cart: Sample[] }) {
     setBackendBusy(true);
     try {
       if (!current.saveEntry) return;
+      const source = requireCurrentRecord();
+      const identity = draftIdentity.current;
       const plan = await saveSession!.prepareDelete(
         (deleteSlots.length ? deleteSlots : [current.saveEntry.slot_index]) as [
           number,
           ...number[],
         ],
+        source,
       );
+      if (identity !== draftIdentity.current) return;
       setReviewedPlan(plan.plan_id);
       setReview(true);
       setSaveStateConfirmed(false);
@@ -886,13 +975,14 @@ export function Editor({ cart }: { cart: Sample[] }) {
       setBackendBusy(false);
     }
   }
-  if (desktop && !saveState?.inventory?.entries.length)
+  // Do not mount mutation controls with a previous selection during source transitions.
+  if (desktop && (!saveState?.inventory?.entries.length || !ownsCurrentRecord()))
     return (
       <section className="editor-empty">
         <h2>选择存档中的绘卷</h2>
         <SavePicker />
         <p>
-          {saveState?.inventory
+          {saveState?.inventory && !saveState.inventory.entries.length
             ? "当前存档没有绘卷，可以先从购物车添加。"
             : "读取后可编辑词条和修改副本内容。"}
         </p>
@@ -1199,6 +1289,7 @@ export function Editor({ cart }: { cart: Sample[] }) {
                           value={s.id}
                           candidates={candidates}
                           label={effectLabel}
+                          accessibleName={localize("词条") + " " + (i + 1)}
                           onPick={(candidate) => replaceEffect(i, candidate)}
                           placeholder="空槽"
                         />
@@ -1362,7 +1453,7 @@ export function Editor({ cart }: { cart: Sample[] }) {
                     Math.min(4, roles[String(key)]) === 4
                       ? roles[String(key)]
                       : 0;
-                  const allowed = data.enemies
+                  const allowed = (pool ?? data).enemies
                     .map((e) => ({
                       ...e,
                       key: e.keys.find(
@@ -1425,7 +1516,7 @@ export function Editor({ cart }: { cart: Sample[] }) {
                     setTemporary({ ...temporary, terrain: e.target.value })
                   }
                 >
-                  {data.terrains
+                  {(pool ?? data).terrains
                     .filter((t) => !t.aggregate)
                     .map((t) => (
                       <option key={t.option_id} value={t.option_id}>
@@ -1467,7 +1558,7 @@ export function Editor({ cart }: { cart: Sample[] }) {
                       }
                     >
                       <option value={0}>无</option>
-                      {data.rules.map((r) => (
+                      {(pool ?? data).rules.map((r) => (
                         <optgroup key={r.id} label={r.name}>
                           {r.variants.map((v) => (
                             <option key={v.key} value={v.key}>
@@ -1544,6 +1635,7 @@ export function Editor({ cart }: { cart: Sample[] }) {
             disabled={!changed}
             onClick={() => {
               setDraft(structuredClone(saved));
+              if (pc30001) setMessage("");
               setReview(false);
             }}
           >
@@ -1562,7 +1654,7 @@ export function Editor({ cart }: { cart: Sample[] }) {
         <h2>修改预览</h2>
         <p>绘卷 ID {draft.seed}</p>
         <div className={"scroll rarity-" + draft.rarity}>
-          <h2>百境百怪绘卷</h2>
+          <h2>{scrollTitle(current.saveEntry?.record_hex) ?? "百境百怪绘卷"}</h2>
           <p>
             等级 {draft.level} · 敌人等级 {draft.recommended}
           </p>
@@ -1603,7 +1695,7 @@ export function Editor({ cart }: { cart: Sample[] }) {
               <strong>
                 {shown.enemies.length
                   ? data.terrains.find(
-                      (t) =>
+                      (t) => shown.terrainId ? t.option_id===shown.terrainId :
                         !t.aggregate &&
                         t.effect_keys.length === shown.terrainKeys.length &&
                         t.effect_keys.every((k) => shown.terrainKeys.includes(k)),
@@ -1613,7 +1705,7 @@ export function Editor({ cart }: { cart: Sample[] }) {
             </p>
             <p className="scroll-rule">
               <span>可挑战次数上限</span>
-              <strong>{shown.enemies.length ? shown.capacity : "—"}</strong>
+              <strong>{pc30001 || shown.enemies.length ? shown.capacity : "—"}</strong>
             </p>
           </section>
         </div>
@@ -1643,7 +1735,7 @@ export function Editor({ cart }: { cart: Sample[] }) {
                     checked={saveStateConfirmed}
                     onChange={(e) => setSaveStateConfirmed(e.target.checked)}
                   />
-                  游戏已回到标题界面
+                  {"游戏已回到标题界面"}
                 </label>
                 <button
                   disabled={!saveStateConfirmed || !reviewedPlan || backendBusy}
@@ -1656,10 +1748,7 @@ export function Editor({ cart }: { cart: Sample[] }) {
               <button
                 onClick={() => {
                   setSaved(structuredClone(draft));
-                  setRecords({
-                    ...records,
-                    [current.seed]: structuredClone(draft),
-                  });
+                  records.current[recordKey(current)] = structuredClone(draft);
                   setReview(false);
                   setMessage("修改已应用到本次预览。");
                 }}

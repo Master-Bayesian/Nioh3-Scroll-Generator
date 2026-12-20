@@ -3,11 +3,13 @@
 //! Offline enemy generation with exact numerical replay. Resource loading and
 //! transport remain outside this crate; the production backend is not switched.
 
+#![allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub mod auxiliary;
 pub mod context;
 pub mod effect;
 pub mod enemy;
 pub mod equipment;
+mod equipment_constraints;
 pub mod equipment_generation;
 pub mod install_materialize;
 pub mod preview;

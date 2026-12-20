@@ -24,6 +24,7 @@
 //!   the context filters the pool and the hash key's low byte otherwise.
 
 use crate::enemy::EnemyError;
+use crate::equipment_generation::DropGracePreference;
 use crate::rng::LcgStream;
 use crate::sequence::random_int;
 
@@ -126,6 +127,41 @@ pub fn legal_special_rule_keys(
         .filter(|(_, row)| read_u16(&row[..], weight_offset) > 0)
         .map(|(key, _)| *key)
         .collect())
+}
+
+/// Same-playthrough scroll rules that can supply the native B11A drop stat.
+pub fn scroll_drop_grace_preferences(
+    playthrough: u8,
+    tables: &SpecialRuleTables,
+) -> Result<Vec<DropGracePreference>, EnemyError> {
+    const PREFERRED_GRACE_STAT: u16 = 0xB11A;
+    let legal_keys = legal_special_rule_keys(playthrough, tables)?;
+    let mut preferences = Vec::new();
+    for (&key, row) in tables.rule_keys.iter().zip(&tables.rules) {
+        if !legal_keys.contains(&key)
+            || read_u16(row, RULE_KEY_OFFSET) != key
+            || read_u16(row, RULE_GROUP_KEY_OFFSET) != PREFERRED_GRACE_STAT
+        {
+            continue;
+        }
+        let effect_id = read_u16(row, RULE_EFFECT_KEY_OFFSET);
+        let magnitude = f32::from_le_bytes([
+            row[RULE_VALUE_OFFSET],
+            row[RULE_VALUE_OFFSET + 1],
+            row[RULE_VALUE_OFFSET + 2],
+            row[RULE_VALUE_OFFSET + 3],
+        ]);
+        if effect_id != 0 && (1.0..=1000.0).contains(&magnitude) {
+            let preference = DropGracePreference {
+                effect_id,
+                threshold: (magnitude as u32) * 10,
+            };
+            if !preferences.contains(&preference) {
+                preferences.push(preference);
+            }
+        }
+    }
+    Ok(preferences)
 }
 
 /// `generate_special_rules`: native RVA 0x1028880.

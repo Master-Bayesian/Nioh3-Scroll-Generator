@@ -307,14 +307,60 @@ pub fn snapshot(
     memory: &dyn InventoryMemory,
     request: &InventoryRequest,
 ) -> Result<Value, RuntimeError> {
-    let base = memory.module_base();
-    verify_sites(memory, base)?;
+    snapshot_for_version(memory, request, INVENTORY_GAME_VERSION)
+}
 
-    let before = read_container(memory, base)?;
+pub fn snapshot_for_version(
+    memory: &dyn InventoryMemory,
+    request: &InventoryRequest,
+    version: &str,
+) -> Result<Value, RuntimeError> {
+    let base = memory.module_base();
+    let (global, sites) = match version {
+        INVENTORY_GAME_VERSION => (GLOBAL_SLOT_RVA, inventory_sites()),
+        crate::pc30001::VERSION => (
+            crate::pc30001::MANAGER,
+            [
+                site("inventory_ref1", 0x2667630, "4c 8b 0d 69 c7 84 02"),
+                site("inventory_ref2", 0x57DDA5, "48 8b 0d f4 5f 93 04"),
+                site(
+                    "container_leaf",
+                    0x30292C,
+                    "4c 8b 01 49 83 c0 10 8b c2 49 3b 80 c0 27 09 00",
+                ),
+                site(
+                    "standalone_getter",
+                    0x30294C,
+                    "8b c2 48 3b 81 c0 27 09 00 73 0b 48 69 c0 f0 00 00 00",
+                ),
+            ],
+        ),
+        crate::pc30001::V30002_VERSION => (
+            crate::pc30001::V30002_MANAGER,
+            [
+                site("inventory_ref1", 0x2668BC8, "4c 8b 0d d1 c1 84 02"),
+                site("inventory_ref2", 0x57DDA5, "48 8b 0d f4 6f 93 04"),
+                site(
+                    "container_leaf",
+                    0x30292C,
+                    "4c 8b 01 49 83 c0 10 8b c2 49 3b 80 c0 27 09 00",
+                ),
+                site(
+                    "standalone_getter",
+                    0x30294C,
+                    "8b c2 48 3b 81 c0 27 09 00 73 0b 48 69 c0 f0 00 00 00",
+                ),
+            ],
+        ),
+        _ => return Err(chain("Unverified inventory version")),
+    };
+    verify_sites(memory, base, sites)?;
+
+    let before = read_container(memory, base, global)?;
     let count = u32::try_from(before.count).unwrap_or(u32::MAX);
     let (rows, next_start) = read_page(memory, &before, count, request)?;
 
-    let after = read_container(memory, base)?;
+    let after = read_container(memory, base, global)?;
     if after.global_slot != before.global_slot {
         return Err(chain("the inventory global slot changed between reads"));
     }
@@ -346,7 +392,7 @@ pub fn snapshot(
 
     Ok(json!({
         "status": "observed",
-        "game_version": INVENTORY_GAME_VERSION,
+        "game_version": version,
         "observed_at": utc_now_rfc3339(),
         "process": {
             "pid": declared.pid,
@@ -363,8 +409,11 @@ pub fn snapshot(
 }
 
 /// Verify the four declared sites against the live image.
-fn verify_sites(memory: &dyn InventoryMemory, base: u64) -> Result<usize, RuntimeError> {
-    let sites = inventory_sites();
+fn verify_sites(
+    memory: &dyn InventoryMemory,
+    base: u64,
+    sites: [ProfileSite; 4],
+) -> Result<usize, RuntimeError> {
     for site in &sites {
         let address = base
             .checked_add(site.rva)
@@ -384,9 +433,10 @@ fn verify_sites(memory: &dyn InventoryMemory, base: u64) -> Result<usize, Runtim
 fn read_container(
     memory: &dyn InventoryMemory,
     base: u64,
+    global: u64,
 ) -> Result<ContainerContract, RuntimeError> {
     let slot_address = base
-        .checked_add(GLOBAL_SLOT_RVA)
+        .checked_add(global)
         .ok_or_else(|| chain("the global slot address overflowed"))?;
     let global_slot = u64_at(&memory.read(slot_address, 8)?);
     if global_slot == 0 {
@@ -403,6 +453,11 @@ fn read_container(
         .checked_add(COUNT_DISPLACEMENT)
         .ok_or_else(|| chain("the count address overflowed"))?;
     let count = u64_at(&memory.read(count_address, 8)?);
+    if (global == crate::pc30001::MANAGER || global == crate::pc30001::V30002_MANAGER)
+        && count != SLOT_SAFETY_CEILING
+    {
+        return Err(chain("Unexpected equipment capacity"));
+    }
     if count > SLOT_SAFETY_CEILING {
         return Err(chain(format!(
             "the observed slot count {count} exceeds the {SLOT_SAFETY_CEILING} safety ceiling, \

@@ -75,7 +75,7 @@ export function PrestigeEditor({ onBusy }: { onBusy?: (value: boolean) => void }
     catch {
       if (mounted.current) setMessage(savedOperation("points") || savedOperation("progress")
         ? "操作结果尚未确认，请先核对上次操作。"
-        : "未能读取或修改人物数据。请在支持的 PC v2.02 版本中加载角色后重试。");
+        : "未能读取或修改人物数据。请在支持的游戏版本中加载角色后重试。");
     } finally {
       running.current = false;
       if (mounted.current) setBusy(false);
@@ -262,7 +262,7 @@ export function PrestigeEditor({ onBusy }: { onBusy?: (value: boolean) => void }
               return <li key={title.id} data-title-id={title.id} className="prestige-title-row">
                 <div className="prestige-title-info"><strong>{title.name}</strong><p>{title.condition}</p></div>
                 <div className="prestige-progress">
-                  <span>{title.editable ? <>{format(count)} <small>/ {format(title.threshold)}</small></>
+                  <span>{!title.group.startsWith("1:") ? <>{format(count)} <small>/ {format(title.threshold)}</small></>
                     : count ? "条件达成" : "条件未达成"}</span>
                   <progress aria-label={title.name} value={count} max={title.threshold} />
                 </div>
@@ -270,7 +270,7 @@ export function PrestigeEditor({ onBusy }: { onBusy?: (value: boolean) => void }
                 {title.editable
                   ? <button className="prestige-edit-title" aria-label={`修改进度：${title.name}`} disabled={locked}
                     onClick={() => progress && open({ mode: "progress", snapshot: progress, title, category: selected })}>修改进度</button>
-                  : <span className="prestige-edit-title character-muted">事件条件</span>}
+                  : <span className="prestige-edit-title character-muted">{title.group.startsWith("1:") ? "事件条件" : "只读"}</span>}
               </li>;
             })}
           </ul>

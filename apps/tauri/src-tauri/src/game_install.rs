@@ -100,6 +100,60 @@ fn compatibility(version: Option<GameFileVersion>) -> Value {
             "The executable identity could not be read. The identity_error contains the exact discovery or version-resource failure.");
     };
     let tuple = version.tuple();
+    if let Some((expected_version, display_version, data_version, runtime_profile, reason)) =
+        match tuple {
+            (3, 0, 1, 0) => Some((
+                "3.0.1.0",
+                "PC v3.00.01",
+                "PC v3.00.01",
+                "pc_v3_00_01",
+                "Verified local PC 3.00.01 archives support offline scroll generation, equipment rules and save editing. Live features remain experimental and require reviewed backup consent pending live-game write acceptance.",
+            )),
+            (3, 0, 2, 0) => Some((
+                "3.0.2.0",
+                "PC v3.00.02",
+                "PC v3.00.02",
+                "pc_v3_00_02",
+                "Verified local PC 3.00.02 archives and relocated runtime bindings support offline scroll generation, equipment rules, save editing and read-only live checks. Live writes remain experimental and require reviewed backup consent pending live-game write acceptance.",
+            )),
+            _ => None,
+        }
+    {
+        return json!({
+            "status":"known",
+            "version_mismatch":false,
+            "expected_version":expected_version,
+            "display_version":display_version,
+            "data_version":data_version,
+            "resource_directory":nioh3_data::r4_resource_dir_for_file_version(tuple).ok(),
+            "runtime_profile":runtime_profile,
+            "features":{
+                "offline_scroll_generation":"supported",
+                "character_read_edit":"experimental",
+                "native_scroll_add":"experimental",
+                "native_equipment_add":"experimental",
+            },
+            "reason":reason,
+        });
+    }
+    if tuple.0 == 3 {
+        return json!({
+            "status":"mismatch",
+            "version_mismatch":true,
+            "expected_version":"3.0.2.0",
+            "display_version":format!("PC v{}.{}.{}", tuple.0, tuple.1, tuple.2),
+            "data_version":"PC v3.00.02",
+            "resource_directory":nioh3_data::PC30001_DIRECTORY,
+            "runtime_profile":Value::Null,
+            "features":{
+                "offline_scroll_generation":"experimental",
+                "character_read_edit":"experimental",
+                "native_scroll_add":"unsupported",
+                "native_equipment_add":"unsupported",
+            },
+            "reason":"Detected game FILEVERSION does not match the adapted PC 3.00.02 (3.0.2.0) build. Offline scroll search and save editing run in version-mismatch compatibility mode while installed archives validate, and may have bugs; back up your save before making changes. Live memory features remain disabled until updated native addresses are verified.",
+        });
+    }
     let Ok(resource_directory) = nioh3_data::r4_resource_dir_for_file_version(tuple) else {
         return unavailable_compatibility("unknown", "unsupported",
             "No generation resource bundle or runtime layout/ABI profile is registered for this exact FILEVERSION. Inspection does not prove matching structure, and no other version's tables or native addresses are substituted.");
@@ -130,6 +184,8 @@ fn compatibility(version: Option<GameFileVersion>) -> Value {
     };
     json!({
         "status":"known",
+        "version_mismatch":false,
+        "expected_version":Value::Null,
         "display_version":display_version,
         "data_version":data_version,
         "resource_directory":resource_directory,
@@ -145,8 +201,11 @@ fn compatibility(version: Option<GameFileVersion>) -> Value {
 }
 
 fn unavailable_compatibility(status: &str, feature: &str, reason: &str) -> Value {
+    let mismatch = status == "unknown";
     json!({
         "status":status,
+        "version_mismatch":mismatch,
+        "expected_version":if mismatch { json!("3.0.2.0") } else { Value::Null },
         "display_version":Value::Null,
         "data_version":Value::Null,
         "resource_directory":Value::Null,
@@ -226,6 +285,69 @@ mod tests {
         fn read(&self, _path: &Path) -> Result<GameFileVersion, String> {
             self.0.clone()
         }
+    }
+
+    #[test]
+    fn pc3_profile_distinguishes_offline_and_experimental_features() {
+        let info = compatibility(Some(GameFileVersion::parse("3.0.1.0").unwrap()));
+        assert_eq!(info["status"], "known");
+        assert_eq!(info["display_version"], "PC v3.00.01");
+        assert_eq!(info["resource_directory"], "pc30001-installed-archive");
+        assert_eq!(info["runtime_profile"], "pc_v3_00_01");
+        assert_eq!(info["features"]["offline_scroll_generation"], "supported");
+        for key in [
+            "character_read_edit",
+            "native_scroll_add",
+            "native_equipment_add",
+        ] {
+            assert_eq!(info["features"][key], "experimental");
+        }
+    }
+
+    #[test]
+    fn pc30002_profile_distinguishes_offline_and_experimental_features() {
+        let version = GameFileVersion::parse("3.0.2.0").unwrap();
+        let info = compatibility(Some(version));
+        assert_eq!(info["status"], "known");
+        assert_eq!(info["version_mismatch"], false);
+        assert_eq!(info["expected_version"], "3.0.2.0");
+        assert_eq!(info["display_version"], "PC v3.00.02");
+        assert_eq!(info["data_version"], "PC v3.00.02");
+        assert_eq!(info["resource_directory"], "pc30001-installed-archive");
+        assert_eq!(info["runtime_profile"], "pc_v3_00_02");
+        assert_eq!(info["features"]["offline_scroll_generation"], "supported");
+        for key in [
+            "character_read_edit",
+            "native_scroll_add",
+            "native_equipment_add",
+        ] {
+            assert_eq!(info["features"][key], "experimental");
+        }
+        assert!(version.ensure_supported().is_ok());
+    }
+
+    #[test]
+    fn pc3_mismatched_version_reports_mismatch_and_disables_live_features() {
+        let version = GameFileVersion::parse("3.0.3.0").unwrap();
+        let info = compatibility(Some(version));
+        assert_eq!(info["status"], "mismatch");
+        assert_eq!(info["version_mismatch"], true);
+        assert_eq!(info["expected_version"], "3.0.2.0");
+        assert_eq!(info["display_version"], "PC v3.0.3");
+        assert_eq!(info["data_version"], "PC v3.00.02");
+        assert_eq!(info["resource_directory"], nioh3_data::PC30001_DIRECTORY);
+        assert!(info["runtime_profile"].is_null());
+        assert_eq!(
+            info["features"]["offline_scroll_generation"],
+            "experimental"
+        );
+        assert_eq!(info["features"]["character_read_edit"], "experimental");
+        assert_eq!(info["features"]["native_scroll_add"], "unsupported");
+        assert_eq!(info["features"]["native_equipment_add"], "unsupported");
+        assert!(
+            version.ensure_supported().is_err(),
+            "inspection never widens native worker startup"
+        );
     }
 
     #[test]

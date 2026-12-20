@@ -1,4 +1,6 @@
-import { useUiLocale, setUiLocale, localize } from "./presentation";
+import { calamityScroll, deepShura, installedPool, normalShura, scrollTypeLabel, standardBattleScroll } from "./installed-catalog";
+import { installedTitle, pc30001, pc30001Problem } from "../tauri/pc30001-data";
+import { useUiLocale, setUiLocale, currentLocale, localize } from "./presentation";
 import { ScrollCard } from "./ScrollCard";
 import {
   decideUpdatePrompt,
@@ -9,6 +11,7 @@ import { Updates, UpdateNotice } from "./Updates";
 import { StarIcon } from "./StarIcon";
 import { SectionHelp } from "./SectionHelp";
 import { BrandMark } from "./BrandMark";
+import { BetaStartupNotice, shouldShowStartupBetaNotice } from "./BetaStartupNotice";
 import React, {
   createContext,
   useContext,
@@ -43,6 +46,14 @@ import { CharacterEditor } from "./CharacterEditor";
 import { PlayerEditor } from "./PlayerEditor";
 import { RuntimeCompatibility } from "./RuntimeCompatibility";
 import { GameInstallation, GameVersionHint } from "./GameInstallation";
+import type { GameInstallationInspection, TelemetryStatus } from "../desktop/src/review-api";
+import {
+  loadTelemetryStatus,
+  resolveTelemetryGameVersion,
+  resolveUpdateChannel,
+  sendStartupTelemetry,
+  updateTelemetryEnabled,
+} from "./telemetry";
 import { DesktopCartActions, SavePicker } from "./CartActions";
 import { FeedbackSaved, Notice } from "./Notice";
 import { errorText, publicError } from "./public-errors";
@@ -61,6 +72,8 @@ import { searchNativePage } from "./native-search";
 import { runtimeObserver, saveSession } from "./save-workspace";
 import { terminal } from "../desktop/src/search-controller";
 import { searchStartParams, searchStatusText } from "./search-policy";
+import { isKnownIdPreview, knownIdPreviewState, knownIdUseBlocked, parseKnownScrollId } from "./known-id-preview";
+import { resultSourceLabel, type ResultOrigin } from "./result-source";
 import { useConditionDrag } from "./condition-drag";
 import { useTheme, type Theme } from "./theme";
 const hex = (id: string) =>
@@ -79,19 +92,22 @@ function score(sample: Sample, mode: string) {
 }
 function collectionSearchText(sample: Sample): string {
   const terrain = data.terrains.find(
-    (candidate) =>
+    (candidate) => sample.terrainId ? candidate.option_id===sample.terrainId :
       !candidate.aggregate &&
       candidate.effect_keys.length === sample.terrainKeys.length &&
       candidate.effect_keys.every((key) => sample.terrainKeys.includes(key)),
   )?.name;
+  const type = scrollTypeLabel(sample);
   const values = [
+    type?.type || "",
+    type?.tier || "",
     sample.seed,
     `R${sample.rarity}`,
     sample.level || 180,
     sample.capacity,
-    (sample.playthrough || 3) === 3
+    installedTitle(sample.record_type) || ((sample.playthrough || 3) === 3
       ? "百境百怪绘卷 · 顿悟"
-      : `${sample.playthrough} 周目战绘卷`,
+      : `${sample.playthrough} 周目战绘卷`),
     ...sample.effects.flatMap((effect) => [effect.name, effect.role]),
     ...(sample.enemyOccurrences?.map((enemy) => enemy.name) || sample.enemies),
     ...sample.rules.flatMap((rule) => [rule.name, rule.value]),
@@ -383,6 +399,7 @@ function App() {
   const [connected, setConnected] = useState(!desktop),
     [allowCpu, setAllowCpu] = useState(false),
     [resumeAvailable, setResumeAvailable] = useState(false);
+  const [starFilterSupported, setStarFilterSupported] = useState(false);
   const pendingQuery = useRef<Query | null>(null);
   const [cache, setCache] = useState<{ id: string; key: string } | null>(null);
   const cacheKey = () =>
@@ -439,7 +456,7 @@ function App() {
   const observedJob = useRef("");
   const sorting = useRef("primary");
   useEffect(() => {
-    if (!searchController) return;
+    if (!searchController || pc30001Problem) return;
     const controller = searchController;
     let disposed = false;
     const update = () => {
@@ -447,6 +464,7 @@ function App() {
       if (disposed) return;
       if (nativeBusy.current) return;
       setConnected(!!state.handshake);
+      setStarFilterSupported(pc30001 && state.handshake?.capabilities.star_effect_filter === true);
       setBusy(state.busy || !!(state.job && !terminal(state.job)));
       if (state.error) {
         setStatus(state.error);
@@ -487,11 +505,11 @@ function App() {
       );
       if (viewed >= 0) setIndex(viewed);
       setResumeAvailable(!!job.resume_token);
-      setResultSource("真实搜索结果");
+      setResultOrigin("search");
       setStatus(searchStatusText(job));
     };
     const unsubscribe = controller.subscribe(update);
-    void Promise.all([3, 4, 5].map(loadDesktopCatalog))
+    void Promise.all([3, 4, 5].map(rarity=>loadDesktopCatalog(rarity)))
       .then(() => controller.connect())
       .catch((e) => setStatus(String(e)));
     return () => {
@@ -581,17 +599,68 @@ function App() {
   function stepResult(delta: number) {
     setIndex((i) => Math.max(0, Math.min(results.length - 1, i + delta)));
   }
-  const [page, setPage] = useState("search"),
+  const [page, setPage] = useState(pc30001Problem ? "editor" : "search"),
     [sortMode, setSortMode] = useState("primary"),
     [popup, setPopup] = useState("");
   useEffect(() => setFeedbackState(""), [popup]);
   const [appVersion, setAppVersion] = useState("");
+  const [betaNoticeOpen, setBetaNoticeOpen] = useState(false);
+  const betaNoticeShown = useRef(false);
+  const betaNoticeOpenRef = useRef(false);
+  const pendingBetaNotice = useRef(false);
+  const pendingFlushFrame = useRef<number | null>(null);
+  const modalObserver = useRef<MutationObserver | null>(null);
+  const modalCloseListener = useRef<((event: Event) => void) | null>(null);
+  function setBetaNoticeVisibility(next: boolean) {
+    betaNoticeOpenRef.current = next;
+    setBetaNoticeOpen(next);
+  }
+  const [installInfo, setInstallInfo] = useState<GameInstallationInspection | null>(null);
+  const [telemetryStatus, setTelemetryStatus] = useState<TelemetryStatus | null>(null);
+  const telemetrySent = useRef(false);
   useEffect(() => {
     if (!desktop) return;
+    let live = true;
     void window.support
       .diagnostics()
-      .then((report) => setAppVersion(report.version))
+      .then((report) => {
+        if (live) setAppVersion(report.version);
+      })
       .catch(() => {});
+    if (window.review?.telemetry) {
+      void loadTelemetryStatus(window.review.telemetry).then((status) => {
+        if (live && status) setTelemetryStatus(status);
+      });
+    }
+    void window.review
+      .gameInstallation("inspect")
+      .then((info) => {
+        if (!live) return;
+        if (info) {
+          setInstallInfo(info);
+          if (info.compatibility.status === "mismatch") setInstallMode("save");
+        }
+        if (!telemetrySent.current && window.review?.telemetry) {
+          telemetrySent.current = true;
+          void sendStartupTelemetry(window.review.telemetry, {
+            channel: resolveUpdateChannel(),
+            locale: currentLocale(),
+            game_version: resolveTelemetryGameVersion(info),
+          });
+        }
+      })
+      .catch(() => {
+        if (!live || telemetrySent.current || !window.review?.telemetry) return;
+        telemetrySent.current = true;
+        void sendStartupTelemetry(window.review.telemetry, {
+          channel: resolveUpdateChannel(),
+          locale: currentLocale(),
+          game_version: "unknown",
+        });
+      });
+    return () => {
+      live = false;
+    };
   }, []);
   const logs = useRef<string[]>([]);
   useEffect(() => {
@@ -650,18 +719,26 @@ function App() {
       setToast("请在 QQ 中搜索群号 " + data.qq + " 加入。");
     }
   }
-  const [resultSource, setResultSource] = useState(desktop ? "" : "未筛选示例");
+  const [resultOrigin, setResultOrigin] = useState<ResultOrigin>(desktop ? "none" : "sample");
+  const resultSource = resultSourceLabel(resultOrigin);
+  const draftType = pc30001 ? scrollTypeLabel(q) : undefined;
+  const submittedType = pc30001 ? scrollTypeLabel(submitted) : undefined;
   const dialog = useRef<HTMLDialogElement>(null),
     pendingUpdatePrompt = useRef(false),
     cancel = useRef(false),
     generation = useRef(0);
   const dialogBackdropDismiss = useDialogBackdropDismiss();
-  const context =
+  const pool = pc30001 && installedPool(q.ng,q.rarity,q.calamityExtra,q.revision);
+  const catalog = pool || data;
+  const context = pool ||
     data.contexts[`${q.ng}-${q.rarity}` as keyof typeof data.contexts];
   const change = <K extends keyof Query>(key: K, value: Query[K]) =>
     setQ((prev) => ({ ...prev, [key]: value }));
   const dirty = JSON.stringify(q) !== JSON.stringify(submitted);
   const selected = results[index];
+  const knownPreview = knownIdPreviewState({ origin: resultOrigin, input: direct,
+    candidateSeed: selected?.seed, displayed: submitted, current: q, pending: busy });
+  const knownPreviewBlocked = knownIdUseBlocked(knownPreview);
   // Results arrive while a search runs and are re-sorted each time; the scroll
   // being viewed keeps its place instead of being swapped out underneath.
   const viewedSeed = useRef<string | null>(null);
@@ -671,35 +748,150 @@ function App() {
       "effects",
       q.effects.map((e, j) => (i === j ? { ...e, ...p } : e)),
     );
+  function hasBlockingDialog(): boolean {
+    if (dialog.current?.open || betaNoticeOpenRef.current) return true;
+    return Boolean(document.querySelector("dialog[open]"));
+  }
+  function stopModalWatch() {
+    if (modalObserver.current) {
+      modalObserver.current.disconnect();
+      modalObserver.current = null;
+    }
+    if (modalCloseListener.current) {
+      document.removeEventListener("close", modalCloseListener.current, true);
+      modalCloseListener.current = null;
+    }
+  }
+  function cancelScheduledFlush() {
+    if (pendingFlushFrame.current !== null) {
+      cancelAnimationFrame(pendingFlushFrame.current);
+      pendingFlushFrame.current = null;
+    }
+  }
+  function ensureModalWatch() {
+    if (!pendingBetaNotice.current && !pendingUpdatePrompt.current) {
+      stopModalWatch();
+      return;
+    }
+    if (!modalCloseListener.current) {
+      const onAnyDialogClose = (event: Event) => {
+        if (event.target instanceof HTMLDialogElement) {
+          scheduleFlushPendingDialogs();
+        }
+      };
+      modalCloseListener.current = onAnyDialogClose;
+      document.addEventListener("close", onAnyDialogClose, true);
+    }
+    if (
+      !modalObserver.current &&
+      typeof MutationObserver !== "undefined" &&
+      document.body
+    ) {
+      const observer = new MutationObserver((records) => {
+        const relevant = records.some((record) =>
+          record.type === "attributes"
+            ? record.target instanceof HTMLDialogElement
+            : record.removedNodes.length > 0,
+        );
+        if (relevant) scheduleFlushPendingDialogs();
+      });
+      observer.observe(document.body, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["open"],
+      });
+      modalObserver.current = observer;
+    }
+  }
+  function flushPendingDialogs() {
+    pendingFlushFrame.current = null;
+    if (hasBlockingDialog()) {
+      ensureModalWatch();
+      return;
+    }
+    if (pendingBetaNotice.current && !betaNoticeShown.current) {
+      pendingBetaNotice.current = false;
+      betaNoticeShown.current = true;
+      setBetaNoticeVisibility(true);
+      if (!pendingUpdatePrompt.current) stopModalWatch();
+      return;
+    }
+    if (pendingUpdatePrompt.current) {
+      const decision = decideUpdatePrompt(false, true);
+      pendingUpdatePrompt.current = false;
+      if (decision.action === "reopen") {
+        open("检查更新");
+      }
+    }
+    if (!pendingBetaNotice.current && !pendingUpdatePrompt.current) {
+      stopModalWatch();
+    }
+  }
+  function scheduleFlushPendingDialogs() {
+    if (!pendingBetaNotice.current && !pendingUpdatePrompt.current) {
+      stopModalWatch();
+      return;
+    }
+    if (hasBlockingDialog()) {
+      ensureModalWatch();
+      return;
+    }
+    if (pendingFlushFrame.current !== null) return;
+    pendingFlushFrame.current = requestAnimationFrame(flushPendingDialogs);
+  }
   function open(name: string) {
     setModal(name);
     if (!dialog.current?.open) dialog.current?.showModal();
   }
   function openUpdatePrompt() {
     const decision = decideUpdatePrompt(
-      Boolean(dialog.current?.open),
+      hasBlockingDialog(),
       pendingUpdatePrompt.current,
     );
     if (decision.action === "defer") {
       pendingUpdatePrompt.current = true;
+      ensureModalWatch();
       return;
     }
     pendingUpdatePrompt.current = false;
     open("检查更新");
   }
+  function handleBetaNoticeClose() {
+    setBetaNoticeVisibility(false);
+    scheduleFlushPendingDialogs();
+  }
   function handleDialogClose() {
     setModal("");
     setDirectAdd(null);
-    if (pendingUpdatePrompt.current) {
-      const decision = decideUpdatePrompt(false, true);
-      pendingUpdatePrompt.current = false;
-      if (decision.action === "reopen") {
-        requestAnimationFrame(() => open("检查更新"));
-      }
-    }
+    scheduleFlushPendingDialogs();
   }
+  useEffect(() => {
+    if (
+      !appVersion ||
+      betaNoticeShown.current ||
+      !shouldShowStartupBetaNotice(appVersion)
+    ) {
+      return;
+    }
+    if (hasBlockingDialog()) {
+      pendingBetaNotice.current = true;
+      ensureModalWatch();
+      return;
+    }
+    pendingBetaNotice.current = false;
+    betaNoticeShown.current = true;
+    setBetaNoticeVisibility(true);
+    if (!pendingUpdatePrompt.current) stopModalWatch();
+  }, [appVersion]);
+  useEffect(() => {
+    return () => {
+      cancelScheduledFlush();
+      stopModalWatch();
+    };
+  }, []);
   async function addCurrent() {
-    if (!selected || retainingCurrent) return;
+    if (!selected || retainingCurrent || busy || knownPreviewBlocked) return;
     const sample = selected;
     const mode = installMode;
     const query = { ...q };
@@ -715,7 +907,21 @@ function App() {
       setRetainingCurrent(false);
     }
   }
-  function swapContext(ng: number, rarity: number) {
+  function swapContext(ng: number, rarity: number, extra = !!q.calamityExtra, revision = q.revision ?? 2) {
+    if(pc30001){
+      const calamityExtra=ng===5 && q.ng===5 && extra;
+      const next=installedPool(ng,rarity,calamityExtra,revision);
+      if(!next)return;
+      void loadDesktopCatalog(rarity,{playthrough:ng as 1|2|3|4|5,calamity_extra:calamityExtra,revision});
+      setQ(prev=>({...prev,ng,rarity,revision,calamityExtra,record_type:undefined,
+        effects:prev.effects.filter(e=>next.effects.some(v=>v.id===e.id)),
+        graces:prev.graces.filter(id=>next.graces.some(v=>v.id===id)),
+        enemies:prev.enemies.filter(e=>e.keys.every(k=>next.enemies.some(v=>v.keys.includes(k)))),
+        rules:prev.rules.filter(r=>r.keys.every(k=>next.rules.some(v=>v.keys.includes(k)))),
+        terrains:prev.terrains.filter(id=>next.terrains.some(t=>t.option_id===id))}));
+      setStatus("周目／稀有度已切换，目录已更新。");
+      return;
+    }
     if (ng !== 3) setInstallMode("save");
     const c = data.contexts[`${ng}-${rarity}` as keyof typeof data.contexts];
     const kept = q.effects
@@ -757,7 +963,7 @@ function App() {
     cancel.current = false;
     setBusy(true);
     setResumeAvailable(false);
-    setResultSource(knownSeed ? "种子预览" : "原生搜索结果");
+    setResultOrigin(knownSeed ? "known_id" : "native_search");
     setSubmitted(structuredClone(q));
     const found: Sample[] = [];
     setResults([]);
@@ -797,13 +1003,17 @@ function App() {
   // The worker's own structural preflight, asked as the conditions change, so
   // an impossible combination is explained while the player is still picking
   // instead of after a search. The worker stays the only judge.
-  const [conditionProblem, setConditionProblem] = useState("");
+  const [preflight, setPreflight] = useState<{ draft: Query; problem: string } | null>(null);
+  const starFilterUnsupported = !!q.requireStarEffect && !starFilterSupported;
+  const conditionProblem = starFilterUnsupported
+    ? "当前搜索服务不支持星号词条筛选。"
+    : connected && preflight?.draft === q ? preflight.problem : "";
   // UI-016: the worker's reason names the clashing effects as 0xNNNN ids; the
   // selected rows with those ids are marked.
   const [conflictIds, setConflictIds] = useState<string[]>([]);
   useEffect(() => {
-    if (!desktop || q.ng >= 4 || !connected) {
-      setConditionProblem("");
+    if (!desktop || (!pc30001 && q.ng >= 4) || !connected || starFilterUnsupported) {
+      setPreflight(null);
       setConflictIds([]);
       return;
     }
@@ -811,10 +1021,11 @@ function App() {
     try {
       query = workerQuery(q);
     } catch {
-      setConditionProblem("");
+      setPreflight(null);
       setConflictIds([]);
       return;
     }
+    setConflictIds([]);
     let stale = false;
     const timer = setTimeout(() => {
       void window.nioh
@@ -823,7 +1034,7 @@ function App() {
           if (stale) return;
           const reason =
             result.checked && !result.feasible && result.reason ? result.reason : "";
-          setConditionProblem(reason ? publicError(reason) : "");
+          setPreflight({ draft: q, problem: reason ? publicError(reason) : "" });
           setConflictIds(
             (reason.match(/0x[0-9a-f]{4,8}\b/gi) || []).map((id) =>
               String(Number.parseInt(id, 16)),
@@ -833,7 +1044,7 @@ function App() {
         .catch(() => {
           // A preflight that cannot answer must not block searching.
           if (!stale) {
-            setConditionProblem("");
+            setPreflight(null);
             setConflictIds([]);
           }
         });
@@ -842,9 +1053,9 @@ function App() {
       stale = true;
       clearTimeout(timer);
     };
-  }, [q, connected]);
+  }, [q, connected, starFilterUnsupported]);
   async function search(next = false) {
-    const problem = queryProblem(q, desktop);
+    const problem = (next ? "" : conditionProblem) || queryProblem(q, desktop);
     if (problem) {
       setStatus(problem);
       return;
@@ -866,7 +1077,7 @@ function App() {
     // NG4/NG5 stay native unless a measured rarity-5 map is cached.
     if (
       desktop &&
-      q.ng >= 4 &&
+      (!pc30001 && q.ng >= 4) &&
       !(q.rarity === 5 && cache?.key === cacheKey())
     ) {
       await nativeSearch(next);
@@ -885,7 +1096,7 @@ function App() {
           query,
           contextDigest:
             searchController.getSnapshot().handshake!.context.context_digest,
-          cacheId: q.ng >= 4 && cache ? cache.id : null,
+          cacheId: (!pc30001 && q.ng >= 4) && cache ? cache.id : null,
           resultCount: q.count,
           allowCpuFallback: allowCpu,
         }));
@@ -915,7 +1126,7 @@ function App() {
     }
     matched.sort((a, b) => score(b, sortMode) - score(a, sortMode));
     const start = next ? offset + q.count : 0;
-    setResultSource("已按条件筛选");
+    setResultOrigin("demo_search");
     setMatchedCount(matched.length);
     setResults(matched.slice(start, start + q.count));
     setIndex(0);
@@ -986,7 +1197,7 @@ function App() {
         )}
         <Select
           label={e.name + "数值门槛"}
-          disabled={q.ng >= 4}
+          disabled={(!pc30001 && q.ng >= 4)}
           value={e.roll}
           options={[
             ["0", "数值不限"],
@@ -1013,6 +1224,7 @@ function App() {
     );
   };
   const count =
+    Number(!!q.requireStarEffect) +
     q.effects.length +
     q.enemies.length +
     q.rules.length +
@@ -1035,7 +1247,7 @@ function App() {
     (e) => effectChosen(e.id),
   );
   const enemyRows = chosenFirst(
-    data.enemies.filter(
+    catalog.enemies.filter(
       (e) =>
         (tier === "全部" || e.tier.includes(tier.replace("手", ""))) &&
         `${e.name} ${localize(e.name)} ${hex(e.id)}`
@@ -1044,7 +1256,7 @@ function App() {
     ),
     (e) => enemyChosen(e.id),
   );
-  const ruleRows = data.rules.filter((r) =>
+  const ruleRows = catalog.rules.filter((r) =>
     `${r.name} ${localize(`${r.name} ${r.variants.map((v) => v.label).join(" ")}`)}`
       .toLowerCase()
       .includes(ruleFind.toLowerCase()),
@@ -1102,7 +1314,7 @@ function App() {
           <button
             className={page === "search" ? "active" : ""}
             onClick={() => setPage("search")}
-            disabled={playerBusy}
+            disabled={playerBusy || !!pc30001Problem}
             aria-label="绘卷搜索"
             title="绘卷搜索"
           >
@@ -1120,7 +1332,7 @@ function App() {
           <button
             className={page === "backups" ? "active" : ""}
             onClick={() => setPage("backups")}
-            disabled={playerBusy}
+            disabled={playerBusy || !!pc30001Problem}
             aria-label="存档管理"
           >
             <span>存档管理</span>
@@ -1128,7 +1340,7 @@ function App() {
           <button
             className={page === "favorites" ? "active" : ""}
             onClick={() => setPage("favorites")}
-            disabled={playerBusy}
+            disabled={playerBusy || !!pc30001Problem}
             aria-label="收藏夹"
           >
             <span>收藏夹</span>
@@ -1137,7 +1349,7 @@ function App() {
           <button
             className={page === "equipment" ? "active" : ""}
             onClick={() => setPage("equipment")}
-            disabled={playerBusy}
+            disabled={playerBusy || !!pc30001Problem}
             aria-label="装备与道具"
             title="装备与道具"
           >
@@ -1238,7 +1450,24 @@ function App() {
           </div>
         )}
       </header>
-      {desktop&&<RuntimeCompatibility/>}
+      <div className="shell-banners">
+        {pc30001Problem && <Notice tone="error" text="当前游戏版本号或数据文件与本工具适配版本不一致，可能出现 bug，请先备份存档并检查游戏安装目录或等待工具更新。" />}
+        {desktop && !pc30001Problem && installInfo?.compatibility.status === "mismatch" && (
+          <aside className="version-mismatch-banner" role="status" data-version-mismatch={installInfo.file_version || "mismatch"}>
+            <span className="version-mismatch-text">
+              <strong>游戏版本号不一致</strong>：
+              <span>当前检测到</span> <code>{installInfo.file_version}</code>，
+              <span>本工具适配版本为</span> <code>{installInfo.compatibility.expected_version || "3.0.2.0"}</code>。
+              <span>继续使用可能出现 bug，操作前请务必先备份存档（实时内存功能暂未适配，请使用存档模式）。</span>
+            </span>
+            <div className="version-mismatch-actions">
+              <button type="button" onClick={() => setPopup("game")}>查看版本详情</button>
+              <button type="button" onClick={() => void window.review.openBackupFolder().catch(() => {})}>打开备份目录</button>
+            </div>
+          </aside>
+        )}
+        {desktop&&!pc30001Problem&&<RuntimeCompatibility hideMismatchBanner={installInfo?.compatibility.status === "mismatch"}/>}
+      </div>
       <div className="search-page" hidden={page !== "search"}>
           <PanelContext.Provider
             value={{
@@ -1406,7 +1635,7 @@ function App() {
                 <Panel
                   title="敌人"
                   tone="blue"
-                  help="低／中／高指敌人生成池，不代表难度。添加敌人表示结果中至少包含它；游戏仍可能生成其他敌人。只有原生规则允许的低手敌人才提供地狱附身开关。"
+                  help={pc30001 ? "敌人分组来自当前绘卷目录。只有游戏规则允许的敌人才可选择地狱附身。" : "低／中／高指敌人生成池，不代表难度。添加敌人表示结果中至少包含它；游戏仍可能生成其他敌人。只有原生规则允许的低手敌人才提供地狱附身开关。"}
                   extra={
                     <button className="subtle" onClick={() => open("敌人组合")}>
                       组合说明
@@ -1476,14 +1705,14 @@ function App() {
                     </div>
                   </div>
                   <footer className="catalog-footer">
-                    {enemyRows.length} / {data.enemies.length} 个敌人
+                    {enemyRows.length} / {catalog.enemies.length} 个敌人
                   </footer>
                 </Panel>
                 <Panel
                   title="特殊规则"
                   tone="rose"
                   help="按类型查找，再选择具体对象与数值。任意变体覆盖该项全部数值；选择精确变体会替换该项旧选择。最多组合三项特殊规则。"
-                  extra={<span className="count">{data.rules.length} 组</span>}
+                  extra={<span className="count">{catalog.rules.length} 组</span>}
                 >
                   <Finder
                     label="搜索规则、部位、符咒或恩宠"
@@ -1543,7 +1772,7 @@ function App() {
                             />
                             <button
                               onClick={() => {
-                                const families = data.rules.filter(
+                                const families = catalog.rules.filter(
                                   (r) => r.category === category,
                                 );
                                 const variant =
@@ -1654,13 +1883,13 @@ function App() {
                   help="地形条件之间取任一；精确项代表完整结果，不是地图场景。挑战次数筛选种子决定的初始上限，不是剩余次数。"
                 >
                   <div className="terrain-options">
-                    {data.terrains
+                    {catalog.terrains
                       .filter((t) => t.aggregate)
                       .map((t) => (
                         <button
                           className={
                             "terrain-all " +
-                            (data.terrains
+                            (catalog.terrains
                               .filter(
                                 (v) =>
                                   !v.aggregate &&
@@ -1674,7 +1903,7 @@ function App() {
                           }
                           key={t.option_id}
                           onClick={() => {
-                            const ids = data.terrains
+                            const ids = catalog.terrains
                               .filter(
                                 (v) =>
                                   !v.aggregate &&
@@ -1694,7 +1923,7 @@ function App() {
                           {t.name} · 全选
                         </button>
                       ))}
-                    {data.terrains
+                    {catalog.terrains
                       .filter((t) => !t.aggregate)
                       .map((t) => (
                         <button
@@ -1778,6 +2007,17 @@ function App() {
                 拖动词条到一起分组，拖出取消分组
               </span>
             </div>
+            {starFilterSupported && (
+              <div className="star-filter-control">
+                <label>
+                  <input type="checkbox" checked={!!q.requireStarEffect}
+                    aria-describedby="star-filter-help"
+                    onChange={(e) => change("requireStarEffect", e.target.checked || undefined)} />
+                  至少一个星号词条
+                </label>
+                <small id="star-filter-help">匹配预览中至少有一个带星号的主词条或副词条的绘卷。</small>
+              </div>
+            )}
             {conditionProblem && (
               <Notice
                 text={conditionProblem}
@@ -1815,6 +2055,12 @@ function App() {
                 ) : null}
               </div>
               <div className="other-conditions">
+                {q.requireStarEffect && (
+                  <button className="chip" aria-label="移除星号词条筛选"
+                    onClick={() => change("requireStarEffect", undefined)}>
+                    <span>至少一个星号词条</span> <span aria-hidden="true">×</span>
+                  </button>
+                )}
                 {q.graces.length > 0 && (
                   <div className="grace-group">
                     <small>恩宠 · 任选一个</small>
@@ -1869,7 +2115,7 @@ function App() {
                           )
                         }
                       />
-                      {q.ng === 3 && enemyCanBePossessed(e) && (
+                      {(pc30001 || q.ng === 3) && enemyCanBePossessed(e) && (
                         <ToggleSwitch
                           compact
                           label="地狱附身"
@@ -1914,7 +2160,7 @@ function App() {
                         {!r.id.startsWith("category:") && (
                           <>
                             {" · "}
-                            {data.rules
+                            {catalog.rules
                               .find((f) => f.id === r.id)
                               ?.variants.find(
                                 (v) => String(v.key) === r.variant,
@@ -1998,7 +2244,7 @@ function App() {
                     }
                   >
                     地形任一 ·{" "}
-                    {data.terrains.find((t) => t.option_id === id)?.name} ×
+                    {catalog.terrains.find((t) => t.option_id === id)?.name} ×
                   </button>
                 ))}
                 {q.capacities.map((n) => (
@@ -2018,10 +2264,10 @@ function App() {
               </div>
             </div>
           </section>
-          {desktop && q.ng >= 4 && (
+          {desktop && (!pc30001 && q.ng >= 4) && (
             <div className="native-search-source">
               <SavePicker />
-              {q.ng >= 4 && q.rarity === 5 && (
+              {(!pc30001 && q.ng >= 4) && q.rarity === 5 && (
                 <div>
                   <button
                     disabled={busy}
@@ -2049,7 +2295,10 @@ function App() {
           )}
           <section className="search-dock">
             <div className="search-fields">
-              <label>
+              {pc30001 && <label>绘卷修订<Select label="绘卷修订" value={q.revision ?? 2}
+                options={[["2","修订 2（当前）"],["1","修订 1（旧版）"]]}
+                onChange={v=>swapContext(q.ng,q.rarity,q.calamityExtra,v==="1"?1:2)} /></label>}
+              <label className={pc30001 ? "installed-journey" : undefined}>
                 周目
                 <Select
                   label="周目"
@@ -2058,12 +2307,17 @@ function App() {
                     ["1", "一周目"],
                     ["2", "二周目"],
                     ["3", "三周目"],
-                    ["4", "四周目（研究）"],
-                    ["5", "五周目（研究）"],
+                    ["4", pc30001 ? standardBattleScroll : "四周目（研究）"],
+                    ["5", pc30001 ? calamityScroll : "五周目（研究）"],
                   ]}
                   onChange={(v) => swapContext(Number(v), q.rarity)}
                 />
               </label>
+              {pc30001 && q.ng===5 && <label>战界层级<Select label="战界层级" value={q.calamityExtra?1:0}
+                options={[["0",normalShura],["1",deepShura]]}
+                onChange={v=>swapContext(q.ng,q.rarity,v==="1")} /></label>}
+              {pc30001 && q.ng===4 && <p className="scroll-type-help">四周目使用普通战绘卷。</p>}
+              {pc30001 && q.ng===5 && <p className="scroll-type-help">五周目使用战界绘卷。修罗 20 层及以下属于普通修罗，第 21 层起属于深层修罗。</p>}
               <label>
                 稀有度
                 <Select
@@ -2082,8 +2336,8 @@ function App() {
                 <input
                   aria-label="绘卷等级"
                   type="number"
-                  min="0"
-                  max="180"
+                  min={pc30001 ? "1" : "0"}
+                  max={pc30001 ? "200" : "180"}
                   value={q.level}
                   onChange={(e) => change("level", e.target.valueAsNumber)}
                 />
@@ -2094,7 +2348,7 @@ function App() {
                   aria-label="推荐等级"
                   type="number"
                   min="142"
-                  max="356"
+                  max={pc30001 ? Math.max(...Object.keys(data.levels).map(Number)) : 356}
                   value={q.recommended}
                   onChange={(e) =>
                     change("recommended", e.target.valueAsNumber)
@@ -2147,10 +2401,11 @@ function App() {
                 disabled={
                   busy ||
                   dirty ||
+                  starFilterUnsupported ||
                   (desktop
                     ? !resumeAvailable
                     : offset + results.length >= matchedCount ||
-                      resultSource !== "已按条件筛选")
+                      resultOrigin !== "demo_search")
                 }
                 onClick={() => void search(true)}
               >
@@ -2167,7 +2422,20 @@ function App() {
                 取消
               </button>
             </div>
-            <div className="direct-seed">
+            <div className="known-id-context" aria-label="已知 ID 使用的设置">
+              <strong>按 ID 查看沿用上方设置</strong>
+              <div className="known-id-values">
+                <span>生成：</span>{draftType ? <span>{draftType.type}</span> : <span><b>周目</b> {q.ng}</span>}
+                {pc30001 && <span>{q.revision===1 ? "修订 1（旧版）" : "修订 2（当前）"}</span>}
+                {draftType?.tier && <span>{draftType.tier}</span>}<span><b>稀有度</b> R{q.rarity}</span><span><b>绘卷等级</b> {q.level}</span>
+              </div>
+              <div className="known-id-values">
+                <span>显示与添加：</span><span><b>推荐等级</b> {q.recommended}</span>
+                <span><b>转手次数</b> {q.transfers === -1 ? "保留原值" : q.transfers}</span>
+              </div>
+              <small>候选数量、词条和辅助筛选仅用于搜索。</small>
+            </div>
+            <div className="direct-seed" data-preview-state={knownPreview.kind}>
               <label>
                 已知绘卷 ID
                 <input
@@ -2180,24 +2448,33 @@ function App() {
               <button
                 disabled={busy}
                 onClick={() => {
+                  const seed = parseKnownScrollId(direct);
+                  if (seed === null) {
+                    setStatus("请输入 0–4294967295 范围内的绘卷 ID。");
+                    return;
+                  }
+                  // Bind the result to the values used for this request even
+                  // when the form changes before its response arrives.
+                  const requested = structuredClone(q);
                   if (desktop) {
-                    if (q.ng >= 4) {
+                    if (!pc30001 && requested.ng >= 4) {
                       void nativeSearch(false, true);
                       return;
                     }
                     setBusy(true);
                     void previewSeed(
-                      Number(direct),
-                      q.rarity,
-                      q.level,
+                      seed,
+                      requested.rarity,
+                      requested.level,
                       false,
-                      q.enemyVariant,
-                      q.ng,
+                      requested.enemyVariant,
+                      requested.ng,
+                      {revision:requested.revision,calamity_extra:requested.calamityExtra,record_type:requested.record_type},
                     )
                       .then((sample) => {
                         setResults([sample]);
-                        setSubmitted(structuredClone(q));
-                        setResultSource("种子预览");
+                        setSubmitted(requested);
+                        setResultOrigin("known_id");
                         setIndex(0);
                         setResumeAvailable(false);
                       })
@@ -2206,19 +2483,22 @@ function App() {
                     return;
                   }
                   const sample = data.samples.find(
-                    (s) => s.seed === direct && s.rarity === q.rarity,
+                    (s) => Number(s.seed) === seed && s.rarity === requested.rarity,
                   );
                   if (sample) {
-                    setResultSource("已知种子预览");
+                    setResultOrigin("demo_known_id");
                     setResults([sample]);
                     setIndex(0);
-                    setSubmitted(structuredClone(q));
+                    setSubmitted(requested);
                     setStatus("已找到该绘卷。");
                   } else setStatus("此预览暂不支持该绘卷 ID。");
                 }}
               >
                 查看
               </button>
+              {knownPreview.kind === "stale" && (
+                <p className="known-id-stale" role="status">ID 或生成设置已变化，请重新查看；当前预览仍使用先前设置。</p>
+              )}
             </div>
           </section>
           <div className="status">
@@ -2251,7 +2531,7 @@ function App() {
             </button>
             <Select
               label="结果排序"
-              disabled={submitted.ng >= 4}
+              disabled={!pc30001 && submitted.ng >= 4}
               value={sortMode}
               options={[
                 ["primary", "主词条评分 ↓"],
@@ -2264,9 +2544,17 @@ function App() {
           <div className="result-context">
             {!resultSource
               ? ""
-              : dirty
-                ? "条件已修改，请重新搜索"
-                : `${resultSource} · ${submitted.ng} 周目 · R${submitted.rarity} ${colors[submitted.rarity]}`}
+              : knownPreview.kind === "pending"
+                ? "正在生成 ID 预览…"
+                : knownPreview.kind === "stale"
+                  ? "生成设置已修改，请重新查看该 ID"
+                : dirty && !isKnownIdPreview(resultOrigin)
+                  ? "条件已修改，请重新搜索"
+                : submittedType ? <>
+                    <span>{resultSource}</span> · <span>{submittedType.type}</span>
+                    {submittedType.tier && <> · <span>{submittedType.tier}</span></>}
+                    {" · R" + submitted.rarity} <span>{colors[submitted.rarity]}</span>
+                  </> : `${resultSource} · ${submitted.ng} 周目 · R${submitted.rarity} ${colors[submitted.rarity]}`}
           </div>
           {results.length > 0 && (
             <div className="result-paging">
@@ -2356,7 +2644,7 @@ function App() {
                     onClick={() => {
                       setResults([]);
                       setIndex(0);
-                      setResultSource("");
+                      setResultOrigin("none");
                     }}
                   >
                     清空预览
@@ -2378,7 +2666,7 @@ function App() {
                     aria-pressed={cart.some(
                       (sample) => cartKey(sample) === cartKey(selected),
                     )}
-                    disabled={cartPending.includes(cartKey(selected))}
+                    disabled={busy || knownPreviewBlocked || cartPending.includes(cartKey(selected))}
                     onClick={() => {
                       if (
                         cart.some(
@@ -2436,7 +2724,7 @@ function App() {
             {desktop && installMode === "save" && <SavePicker compact />}
             <button
               className="install-current"
-              disabled={!selected || retainingCurrent}
+              disabled={!selected || retainingCurrent || busy || knownPreviewBlocked}
               onClick={() => void addCurrent()}
             >
               添加当前绘卷
@@ -2445,7 +2733,7 @@ function App() {
         </aside>
       </div>
       <div className="editor-host" hidden={page !== "editor"}>
-        <Editor cart={cart} />
+        {!pc30001Problem && <Editor cart={cart} />}
       </div>
       {popup && (
         <>
@@ -2489,7 +2777,7 @@ function App() {
                     <li>游戏进程内存：只在你使用“游戏内实时修改”或实时添加时读写。</li>
                     <li>本工具自己的数据目录：设置、收藏、备份和日志。</li>
                   </ul>
-                  <p>联网只用于检查和下载更新（连接 GitHub），不会上传存档或个人信息。“反馈问题”生成的文件保存在你自己的电脑上，由你决定是否发送。</p>
+                  <p>联网仅用于检查和下载更新（连接 GitHub），以及默认开启的每日匿名活跃统计（仅发送随机匿名哈希、软件版本、更新通道、界面语言和游戏版本，可在设置中随时关闭），不会上传 Steam ID、IP、存档或个人信息。“反馈问题”生成的文件保存在你自己的电脑上，由你决定是否发送。</p>
                   <h3>关于报毒</h3>
                   <p>修改游戏存档和内存的工具，常被杀毒软件按“行为可疑”拦截，被拦截不一定代表文件有害。官方下载的文件可以在 GitHub 发布页核对 SHA-256；如果仍不放心，可以把文件提交到 VirusTotal 等多引擎扫描网站自行检查。</p>
                   <p className="about-source">源码公开在 GitHub 上，欢迎查看。</p>
@@ -2515,6 +2803,25 @@ function App() {
                     checked={allowCpu}
                     onChange={setAllowCpu}
                   />
+                )}
+                {desktop && window.review?.telemetry && (
+                  <div className="telemetry-setting">
+                    <ToggleSwitch
+                      label="匿名使用统计"
+                      checked={telemetryStatus?.enabled ?? true}
+                      disabled={!telemetryStatus || telemetryStatus.disabledByEnv}
+                      onChange={(checked) => {
+                        void updateTelemetryEnabled(window.review?.telemetry, checked).then((next) => {
+                          if (next) setTelemetryStatus(next);
+                        });
+                      }}
+                    />
+                    <p className="menu-note">
+                      {telemetryStatus?.disabledByEnv
+                        ? "已通过环境变量禁用匿名使用统计。"
+                        : "默认开启，每天仅发送一次随机匿名哈希、软件版本、更新通道、界面语言和已检测的游戏版本，绝不收集 Steam ID、IP 或存档文件，可随时关闭。"}
+                    </p>
+                  </div>
                 )}
                 <hr />
                 {desktop && (
@@ -2682,6 +2989,23 @@ function App() {
           ×
         </button>
       </div>
+      <BetaStartupNotice
+        open={betaNoticeOpen}
+        version={appVersion}
+        onClose={handleBetaNoticeClose}
+        onOpenBackups={() => {
+          if (!pc30001Problem) setPage("backups");
+        }}
+        onOpenGithub={() => {
+          if (desktop) void window.review.openLink("github");
+          else window.open(data.github, "_blank", "noopener");
+        }}
+        onJoinGroup={() => {
+          void joinGroup();
+          if (desktop) void window.review.openLink("qq");
+          else window.open(qqUrl, "_blank", "noopener");
+        }}
+      />
       <dialog
         ref={dialog}
         {...dialogBackdropDismiss}

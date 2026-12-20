@@ -23,6 +23,7 @@ import { createHash } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import { createServer } from 'node:net';
 import assert from 'node:assert/strict';
+import { dismissBetaStartupNotice } from './onefile-acceptance.mjs';
 
 const DEFAULT_WORKSPACE = 'D:/Nioh3_v080_deliverables/tmp/v081-equipment-browser-verify';
 const DEFAULT_OUTPUT =
@@ -44,7 +45,7 @@ assert.ok(existsSync(executable), `the rebuilt debug host must exist: ${executab
 const protectedWorker = process.env.NIOH3_RUST_PROTECTED_WORKER;
 assert.ok(
   protectedWorker && existsSync(protectedWorker),
-  'NIOH3_RUST_PROTECTED_WORKER must name the rebuilt protected worker; without it the read would fall back to the Python worker',
+  'NIOH3_RUST_PROTECTED_WORKER must name the rebuilt protected worker',
 );
 
 await mkdir(join(workspace, 'profile'), { recursive: true });
@@ -85,6 +86,7 @@ const child = spawn(executable, ['--user-data-dir', join(workspace, 'profile')],
     ...process.env,
     NIOH3_TAURI_TEST_ROOT: join(workspace, 'profile'),
     NIOH3_TAURI_TEST_DEBUG_PORT: String(port),
+    NIOH3_DISABLE_TELEMETRY: '1',
     NIOH3_STATE_ROOT: join(workspace, 'state'),
     LOCALAPPDATA: join(workspace, 'local'),
   },
@@ -145,6 +147,7 @@ try {
   });
   try {
     await page.waitForFunction(() => !!document.querySelector('#root .shell'), null, { timeout: 60000 });
+    await dismissBetaStartupNotice(page);
   } catch (error) {
     evidence.pageDiagnostics = await page
       .evaluate(() => ({

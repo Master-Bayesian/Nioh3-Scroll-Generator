@@ -48,6 +48,9 @@ fn response_frames(bytes: &[u8]) -> Vec<Value> {
     while offset + 4 <= bytes.len() {
         let size = u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap()) as usize;
         let end = offset + 4 + size;
+        if end > bytes.len() {
+            break;
+        }
         output.push(serde_json::from_slice(&bytes[offset + 4..end]).expect("valid response"));
         offset = end;
     }
@@ -115,7 +118,7 @@ fn a_stale_live_add_lock_is_cleared_at_start_and_on_request() {
     std::fs::write(&lock, b"").unwrap();
     std::fs::write(&receipt, b"{}").unwrap();
 
-    let data = repo_root().join("nioh3_scroll_editor").join("data");
+    let data = repo_root().join("data");
     let contracts = repo_root().join("packages").join("contracts");
     let engine = Engine::load(
         &data,

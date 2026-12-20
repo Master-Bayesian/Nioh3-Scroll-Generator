@@ -1,43 +1,18 @@
-# Nioh 3 Studio 0.8.9
+# Nioh 3 Studio 0.8.19
 
-Download `Nioh3Studio-0.8.9-win-x64.exe` and run it directly, or use the signed
-in-app updater. No manual extraction, Python, Node.js, Electron or Cheat Engine
-setup is required. Microsoft Edge WebView2 remains a Windows prerequisite.
+This Windows stable release consolidates PC 3.00.01 (`3.0.1.0`) and PC 3.00.02 (`3.0.2.0`) support, supersedes the `0.8.18-beta.x` pre-release line directly (`0.8.18-beta.x` installations left on the default `Stable` update channel auto-upgrade to `0.8.19`; installations manually switched to the `Beta` channel should switch back to `Stable` and check again or download `Nioh3Studio-0.8.19-win-x64.exe` directly), and preserves the existing PC 2.02 path for matching game files. Update inside Studio or run `Nioh3Studio-0.8.19-win-x64.exe` with Microsoft Edge WebView2 installed.
 
-- A new interface: navigation moves to a bar at the top, with light and dark
-  themes, a three-column scroll search and cards that grow with their text.
-  Long names, rules and translations wrap instead of being cut off, down to the
-  smallest window.
-- The game's own marks: the star on a scroll or a piece of equipment is the
-  game's Favorite mark, and the lock is its Protect mark. Both can be set or
-  cleared in a save file or in the running game; favorites sort to the top.
-  Deleting a protected scroll asks again.
-- Find the scroll under the game's inventory cursor in the scroll list.
-- The scroll editor uses the same effect table as the equipment page, with a
-  choice of which effects to offer, and its preview shows enemies, rules,
-  terrain and the attempt limit.
-- The save picker shows what the game's load menu shows: playthrough, level,
-  play time and when it was saved.
-- Restoring a backup made by an in-game edit works again. These backups hold
-  only the main save; restoring one now puts back just that file.
-- If the program cannot start because antivirus software locked or quarantined
-  its files, the message says so first, can open the log folder, and offers
-  the portable ZIP from GitHub.
+## Highlights
 
-## Supported scope and known limitations
+- **PC 3.00.01 and 3.00.02 compatibility:** Reads verified local game tables for both builds (`1,533 / 1,534` mapped `archive_03` tables are SHA-256 identical between `3.0.1.0` and `3.0.2.0`). Controlled live writes and fresh-PID cold-reload checks are accepted for PC `3.0.2.0` (including the `+0x100` held consumable carry-cap guard, locked equipment edits, `equipment_add` preview `worn` fix, and `--game-file-version 3.0.2.0` save-role selector). PC `3.0.1.0` retains its live-write warning.
+- **PC3 ABI v3 GPU search (DirectCompute-first Auto):** Fused PC3 ABI v3 search runs across DirectCompute and CUDA, with `Auto` now preferring DirectCompute first while keeping explicit CUDA and DirectCompute overrides available.
+- **NG4/NG5 scroll and star-effect filters:** Distinguishes NG4 Standard Battle Scroll and NG5 Calamity Scroll (Normal Shura through floor 20, Deep Shura from floor 21), adds an optional finalized-preview filter for at least one starred ordinary effect, marks starred slots on cards (including slot 7), and preserves the filter across search continuation.
+- **Enhanced Martial Arts (`record +0x12`):** Supports the `353` legal Enhanced Martial Arts skills across 16 melee families on PC 3.x Ethereal (rarity 5+) non-Hell weapons, including loadout codes and favorites. Hints reflect verified `fn_068476C` channels: physical and elemental HP damage `+50%` (independent multiplier, unaffected by familiarity), Ki damage `+20%` (including Yokai max Ki reduction, no HP bonus), and `+0%` extra bonus when overridden by Hell Martial Art rules.
+- **Updater, telemetry, and startup notice:** Updates `beta -> stable` eligibility so updated `0.8.19+` builds on the `Beta` channel automatically discover future `Stable` releases (earlier `0.8.18-beta.x` builds manually set to `Beta` should switch back to `Stable` and check again or download the stable EXE once). Adds opt-out anonymous daily usage statistics in Settings (at most one heartbeat per UTC day and app version, sending only a SHA-256 hash of a random per-install UUID, app version, channel, UI locale, and sanitized game version — no raw ID, IP, Steam ID, username, machine name, or save data). Keeps the early-stable startup notice enabled for `0.8.19` with backup and feedback links.
 
-The primary target is PC v2.02 (`2.0.2.0`). PC v2.01 (`2.0.1.0`) retains its
-existing offline and registered scroll/count paths; seeded native equipment
-addition is unsupported. PC v2.00.02 (`2.0.0.2`) retains its existing offline
-scope. Unknown executable versions or missing resource/layout/ABI evidence are
-refused; this release does not guarantee every DLC1 build or distribution
-variant.
+## Important notes and limits
 
-Item marks are known only for scrolls and equipment; stars on consumable items
-stay in this program. Menu recognition in one reported environment remains
-unresolved. Changing terrain with a temporary scroll edit can leave a mission
-without enemies (issue #29); when that happens is not yet known.
-
-Return to the title screen before editing a save file, then load it in game.
-Keep an independent full-account backup. Automatic backups, single-writer locks,
-rollback, native validation and protected-operation recovery remain enabled.
+1. **Keep independent backups:** Back up your full save folder separately before editing saves or using live features.
+2. **PC `3.0.1.0` live writes remain unaccepted:** Controlled live-write acceptance covers PC `3.0.2.0` only; exact executable SHA-256 verification and runtime safety checks remain enforced.
+3. **Native scroll generation remains disabled on PC 3.x:** `product_enablement_allowed` remains `false` in the PC 3.x research profiles. Terrain override gameplay hits were not separately triggered during acceptance (armed and stopped cleanly only).
+4. **Updater and legacy saves:** Re-signing supports recognized PC 2.x and PC 3.x layouts; ordinary field edits on legacy saves require saving once in game. The PC 2.02 path remains available for matching game files.

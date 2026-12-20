@@ -1,7 +1,19 @@
+import type { CatalogOptions, InstalledFields } from './worker-client';
 import type {JobSnapshot} from '../../../packages/contracts/responses';
 import type {ProtectedResult} from './operations-api';
-export type CandidateView=JobSnapshot['candidates'][number];
+export type CandidateView=JobSnapshot['candidates'][number] & InstalledFields;
 export type GameFeatureSupport='supported'|'experimental'|'unsupported'|'unavailable';
+export interface TelemetryStatus {
+ enabled:boolean;
+ disabledByEnv:boolean;
+ lastSentDay:string|null;
+ lastSentVersion:string|null;
+}
+export interface TelemetryApi {
+ status():Promise<TelemetryStatus>;
+ setEnabled(enabled:boolean):Promise<TelemetryStatus>;
+ ping(params:{channel:'stable'|'beta';locale:'zh-CN'|'en-US'|'ja-JP';game_version:string}):Promise<{queued:boolean}>;
+}
 export interface GameInstallationInspection {
  executable:string|null;
  file_version:string|null;
@@ -9,7 +21,9 @@ export interface GameInstallationInspection {
  source:'selected'|'automatic';
  identity_error:{code:string;message:string}|null;
  compatibility:{
-  status:'known'|'unknown'|'unavailable';
+  status:'known'|'mismatch'|'unknown'|'unavailable';
+  version_mismatch?:boolean;
+  expected_version?:string|null;
   display_version:string|null;
   data_version:string|null;
   resource_directory:string|null;
@@ -32,10 +46,11 @@ export interface ReviewApi {
  windowAction(action:'minimize'|'maximize'|'close'):Promise<void>;
  retain(params:{job_id:string;candidate_id:string;source?:'runtime'|'search'}):Promise<{reference_id:string}>;
  release(referenceId:string):Promise<void>;
- preview(params:{seed:number;rarity:3|4|5;level:number;retain?:boolean;playthrough?:1|2|3}):Promise<{candidate:CandidateView;reference_id:string|null}>;
+ preview(params:CatalogOptions & {seed:number;rarity:3|4|5;level:number;retain?:boolean;counter?:number;pity?:number;preservation_threshold?:number;reroll_slot?:number}):Promise<{candidate:CandidateView;reference_id:string|null}>;
  prepareCart(params:{mode:'save'|'live';save_id:string;snapshot_id:string;references:string[];recommended_level:number;transfer_count:number}):Promise<ProtectedResult>;
  openBackupFolder():Promise<void>;
  openLink(name:'github'|'qq'|'updates'):Promise<void>;
  copyText(text:string):Promise<void>;
+ telemetry?:TelemetryApi;
 }
 declare global {interface Window {review:ReviewApi}}

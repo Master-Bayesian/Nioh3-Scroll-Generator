@@ -1334,3 +1334,6 @@ extern "C" __declspec(dllexport) int match_effect_constraints_d3d11(
     }
     return 1;
 }
+
+#include "native_pc3_search_host.inl"
+#include "native_directcompute_seed.inl"

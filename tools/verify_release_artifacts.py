@@ -22,7 +22,6 @@ import argparse
 import base64
 import hashlib
 import json
-import os
 import re
 import struct
 import urllib.error
@@ -47,6 +46,13 @@ MAX_DOWNLOAD_BYTES = 60 * 1024 * 1024
 RESERVED_DEVICE_NAMES = {"CON", "PRN", "AUX", "NUL"} | {
     f"{prefix}{index}" for prefix in ("COM", "LPT") for index in "123456789\u00b9\u00b2\u00b3"
 }
+
+
+def release_channel(version: str) -> str:
+    """Derive the publication channel from exactly the signer input grammar."""
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-(?:beta|rc)\.[0-9]+)?", version):
+        raise ValueError(f"Invalid release version: {version!r}")
+    return "beta" if "-" in version else "stable"
 
 
 def asset_names(version: str) -> list[str]:
@@ -86,21 +92,14 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
-def _auth_headers() -> dict[str, str]:
-    headers = {"User-Agent": "nioh3-release-verify", "Accept": "application/vnd.github+json"}
-    token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
-    if token:
-        headers["Authorization"] = f"Bearer {token}"
-    return headers
-
-
 def fetch(url: str) -> bytes:
-    request = urllib.request.Request(url, headers=_auth_headers())
+    # Public verification must work with the same privileges as a player.
+    request = urllib.request.Request(url, headers={"User-Agent": "nioh3-release-verify"})
     with urllib.request.urlopen(request, timeout=120) as response:
         return response.read()
 
 
-def fetch_json(url: str) -> dict:
+def fetch_json(url: str) -> dict | list:
     return json.loads(fetch(url).decode("utf-8"))
 
 
@@ -303,7 +302,8 @@ def verify_local(directory: Path, version: str, expected_sha: str, repository: s
     asset = manifest.get("asset", {})
     report.record("manifest_schema", manifest.get("schema") == MANIFEST_SCHEMA, str(manifest.get("schema")))
     report.record("manifest_version", manifest.get("version") == version, str(manifest.get("version")))
-    report.record("manifest_channel_stable", manifest.get("channel") == "stable", str(manifest.get("channel")))
+    channel = release_channel(version)
+    report.record(f"manifest_channel_{channel}", manifest.get("channel") == channel, str(manifest.get("channel")))
     report.record("manifest_platform", manifest.get("platform") == "win32-x64", str(manifest.get("platform")))
     report.record("manifest_asset_name", asset.get("name") == zip_name, str(asset.get("name")))
     report.record("manifest_asset_size", asset.get("size") == assets[zip_name]["bytes"], str(asset.get("size")))
@@ -332,9 +332,27 @@ def verify_local(directory: Path, version: str, expected_sha: str, repository: s
 def verify_public(directory: Path, version: str, expected_sha: str, repository: str, download_dir: Path | None, report: Report) -> dict:
     """Verify the live GitHub release, and optionally a fresh public re-download."""
     expected_names = asset_names(version)
-    summary: dict = {}
+    channel = release_channel(version)
+    beta = channel == "beta"
+    summary: dict = {"channel": channel}
+    endpoint = f"https://api.github.com/repos/{repository}/releases"
     try:
-        latest = fetch_json(f"https://api.github.com/repos/{repository}/releases/latest")
+        if beta:
+            stable = fetch_json(f"{endpoint}/latest")
+            report.record("stable_remains_distinct", stable.get("draft") is False
+                          and stable.get("prerelease") is False
+                          and re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", stable.get("tag_name", "")) is not None,
+                          stable.get("tag_name"))
+            summary["stable_id"] = stable.get("id")
+            summary["stable_tag"] = stable.get("tag_name")
+            releases = fetch_json(f"{endpoint}?per_page=20")
+            listed = [entry for entry in releases[:20] if entry.get("tag_name") == f"v{version}"]
+            report.record("beta_client_discovery", len(listed) == 1
+                          and listed[0].get("prerelease") is True and listed[0].get("draft") is False
+                          and any(asset.get("name") == "tauri-update.json" and
+                                  asset.get("browser_download_url") == tag_url(repository, version, "tauri-update.json")
+                                  for asset in listed[0].get("assets", [])), f"{len(listed)} listed")
+        latest = fetch_json(f"{endpoint}/tags/v{version}" if beta else f"{endpoint}/latest")
         report.record("latest_reachable", True, f"id={latest.get('id')}")
     except (urllib.error.URLError, urllib.error.HTTPError, json.JSONDecodeError) as error:
         report.record("latest_reachable", False, f"{type(error).__name__}: {error}")
@@ -342,7 +360,8 @@ def verify_public(directory: Path, version: str, expected_sha: str, repository: 
 
     report.record("latest_tag", latest.get("tag_name") == f"v{version}", str(latest.get("tag_name")))
     report.record("latest_not_draft", latest.get("draft") is False, str(latest.get("draft")))
-    report.record("latest_not_prerelease", latest.get("prerelease") is False, str(latest.get("prerelease")))
+    report.record("beta_prerelease" if beta else "latest_not_prerelease", latest.get("prerelease") is beta,
+                  str(latest.get("prerelease")))
     published = sorted(entry["name"] for entry in latest.get("assets", []))
     report.record("latest_asset_names", published == sorted(expected_names), ",".join(published))
 
@@ -354,9 +373,11 @@ def verify_public(directory: Path, version: str, expected_sha: str, repository: 
         report.record("public_asset_digests_match", not mismatched, ", ".join(mismatched) if mismatched else f"{len(comparable)} digests match")
 
     try:
-        latest_manifest = fetch_json(f"https://github.com/{repository}/releases/latest/download/tauri-update.json")
+        manifest_url = (tag_url(repository, version, "tauri-update.json") if beta else
+                        f"https://github.com/{repository}/releases/latest/download/tauri-update.json")
+        latest_manifest = fetch_json(manifest_url)
         report.record("latest_download_manifest_version", latest_manifest.get("version") == version, str(latest_manifest.get("version")))
-        report.record("latest_download_manifest_channel", latest_manifest.get("channel") == "stable", str(latest_manifest.get("channel")))
+        report.record("latest_download_manifest_channel", latest_manifest.get("channel") == channel, str(latest_manifest.get("channel")))
     except (urllib.error.URLError, urllib.error.HTTPError, json.JSONDecodeError) as error:
         report.record("latest_download_manifest_version", False, f"{type(error).__name__}: {error}")
 
@@ -396,7 +417,9 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     public = args.public or args.public_download_dir is not None
-    if not re.fullmatch(r"\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?", args.version):
+    try:
+        release_channel(args.version)
+    except ValueError:
         parser.error(f"--version is not a release version: {args.version!r}")
     if not re.fullmatch(r"[0-9a-f]{40}", args.expected_sha):
         parser.error(f"--expected-sha is not a full lowercase commit: {args.expected_sha!r}")

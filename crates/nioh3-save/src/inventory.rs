@@ -15,8 +15,8 @@ use nioh3_domain::record::ScrollRecordBytes;
 
 use crate::error::SaveReadError;
 use crate::layout::{
-    slot_offset, CATEGORY_TO_TYPE, RECORD_INVENTORY_KEY_OFFSET, SCROLL_RECORD_BYTES,
-    SCROLL_SLOT_COUNT, TEMPLATE_RECORD_TYPE,
+    CATEGORY_TO_TYPE, RECORD_INVENTORY_KEY_OFFSET, SCROLL_RECORD_BYTES, SCROLL_SLOT_COUNT,
+    TEMPLATE_RECORD_TYPE,
 };
 use crate::paths::account_id_from_save_path;
 use crate::save::DecryptedSave;
@@ -215,7 +215,7 @@ impl SaveInventory {
     pub fn scroll_entries(&self, include_unmapped: bool) -> Vec<ScrollInventoryEntry> {
         let mut entries = Vec::new();
         for slot_index in 0..SCROLL_SLOT_COUNT {
-            let Some(offset) = slot_offset(slot_index) else {
+            let Some(offset) = self.save.layout().scroll(slot_index) else {
                 continue;
             };
             let Ok(raw) = self.save.raw_record(slot_index) else {
@@ -243,8 +243,11 @@ impl SaveInventory {
 
     /// One occupied entry by slot index.
     pub fn entry(&self, slot_index: usize) -> Result<ScrollInventoryEntry, SaveReadError> {
-        let offset =
-            slot_offset(slot_index).ok_or(SaveReadError::SlotIndex { index: slot_index })?;
+        let offset = self
+            .save
+            .layout()
+            .scroll(slot_index)
+            .ok_or(SaveReadError::SlotIndex { index: slot_index })?;
         let raw = self.save.raw_record(slot_index)?;
         let record = ScrollRecordBytes::from_slice(raw)?;
         if record.record_type() == 0 {
@@ -282,6 +285,11 @@ impl SaveInventory {
         if playthrough >= 4 {
             let mut synthetic: [u8; SCROLL_RECORD_BYTES] = *base.as_bytes();
             synthetic[0..2].copy_from_slice(&record_type.to_le_bytes());
+            if self.save.layout() == crate::UserLayout::Pc30001 {
+                synthetic[0x0E] = 0;
+                synthetic[0x18] &= !0x04;
+                synthetic[0x1A] &= !0x02;
+            }
             return ScrollRecordBytes::from_slice(&synthetic).map_err(SaveReadError::from);
         }
         Err(SaveReadError::TemplateUnavailable { playthrough })

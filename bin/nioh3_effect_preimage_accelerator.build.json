@@ -1,0 +1,20 @@
+{
+  "schema": "nioh3-directcompute-build/v1",
+  "seed_search_abi": 1,
+  "pc3_seed_search_abi": 3,
+  "pc3_build_id": "sha256:92465521b8069c024d233124c4d6e28ee643b55b62b42f701656f95f214b2e57",
+  "pc3_sources": {
+    "research/native_effect_preimage_accelerator.cpp": "2fa78dd7fa2a109cdc8806c077b03c145f20fdcfebd27a382e317647153cf61d",
+    "research/native_directcompute_seed.inl": "876f02e8ceeadb945ae3f1a75b82fb31c83b282b1047ecbfb451d2365f68b6ee",
+    "research/native_seed_search.hlsl": "ec8741580b3656d6ef681dea10cfcb6e7bd21410e0c3a6c49b86e305a37a6bd0",
+    "research/native_pc3_search_abi.h": "c256f40867720d52617dd825745e58e93e4decec0e771d485044b3f0f1eaefe3",
+    "research/native_pc3_search_host.inl": "b1850ee357e79732e8b701f02e53d6aaa6c8b096d148dffcb0a530be215c4fbd",
+    "research/native_pc3_search_device.inl": "77ad6e5dcabdf73917789d63d72342caf5d2e7f5e91c32739b5adb5e69ca47b1"
+  },
+  "sources": {
+    "research/native_effect_preimage_accelerator.cpp": "2fa78dd7fa2a109cdc8806c077b03c145f20fdcfebd27a382e317647153cf61d",
+    "research/native_directcompute_seed.inl": "876f02e8ceeadb945ae3f1a75b82fb31c83b282b1047ecbfb451d2365f68b6ee",
+    "research/native_seed_search.hlsl": "ec8741580b3656d6ef681dea10cfcb6e7bd21410e0c3a6c49b86e305a37a6bd0"
+  },
+  "binary_sha256": "51224b08ed1ed631add0348d7780ae5e74d234f9c276aaa98092e2421e2bb80e"
+}

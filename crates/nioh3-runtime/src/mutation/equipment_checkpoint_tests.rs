@@ -185,3 +185,14 @@ fn a_full_held_inventory_is_refused_before_any_slot_past_the_game_limit() {
         "{error}"
     );
 }
+
+#[test]
+fn held_limit_applies_across_versions_and_modes() {
+    let mut container = vec![0u8; 0x927C0];
+    for slot in container.as_chunks_mut::<0xF0>().0.iter_mut().take(2000) {
+        slot[0] = 1;
+    }
+    assert!(require_insertion_room(&container, EquipmentAbi::Pc30001, 1).is_err());
+    assert!(require_insertion_room(&container, EquipmentAbi::Pc30001, 0).is_err());
+    assert!(require_insertion_room(&container, EquipmentAbi::Pc202, 0).is_err());
+}

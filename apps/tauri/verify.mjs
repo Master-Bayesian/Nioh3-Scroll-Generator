@@ -8,9 +8,11 @@ import { tmpdir } from 'node:os';
 import { createServer } from 'node:net';
 import { createInterface } from 'node:readline';
 import assert from 'node:assert/strict';
+import {syntheticSave} from './synthetic-save.mjs';
+import {dismissBetaStartupNotice} from './onefile-acceptance.mjs';
 const clipboardPrelude = 'Add-Type -AssemblyName System.Windows.Forms; $ErrorActionPreference="Stop"; ';
 function readClipboardText() {
-  return Buffer.from(execFileSync('powershell.exe',['-NoProfile','-STA','-Command',clipboardPrelude+'[Console]::Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([Windows.Forms.Clipboard]::GetText())))'],{windowsHide:true,encoding:'utf8',timeout:10000}),'base64').toString('utf8');
+  return Buffer.from(execFileSync('pwsh.exe',['-NoLogo','-NonInteractive','-NoProfile','-STA','-Command',clipboardPrelude+'[Console]::Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([Windows.Forms.Clipboard]::GetText())))'],{windowsHide:true,encoding:'utf8',timeout:45000}),'base64').toString('utf8');
 }
 async function preserveClipboard() {
   // Keep every available format in one STA process, including images and files.
@@ -28,27 +30,34 @@ async function preserveClipboard() {
       }
     }}
     [Console]::WriteLine('ready')
-    $null=[Console]::ReadLine()
+    [Console]::Out.Flush()
+    # A redirected console input can stall the host before it runs -Command.
+    # A private signal file carries no clipboard contents.
+    $watch=[Diagnostics.Stopwatch]::StartNew()
+    while(![IO.File]::Exists($env:NIOH3_RESTORE_SIGNAL)){
+      if($watch.Elapsed.TotalMinutes -gt 25){throw 'Restore signal not received'}
+      [Threading.Thread]::Sleep(100)
+    }
     if($count){[Windows.Forms.Clipboard]::SetDataObject($snapshot,$true)}else{[Windows.Forms.Clipboard]::Clear()}
     [Console]::WriteLine('restored')
   `;
-  const helper=spawn('powershell.exe',['-NoProfile','-STA','-Command',script],{windowsHide:true,stdio:['pipe','pipe','pipe']});
+  const signal=join(root,'restore-clipboard.signal');
+  const helper=spawn('pwsh.exe',['-NoLogo','-NonInteractive','-NoProfile','-STA','-Command',script],{windowsHide:true,env:{...process.env,NIOH3_RESTORE_SIGNAL:signal},stdio:['ignore','pipe','pipe']});
   let errors='';helper.stderr.on('data',data=>errors+=data);
   const lines=createInterface({input:helper.stdout})[Symbol.asyncIterator]();
   const next=async expected=>{
     let timer;
     try {
-      const result=await Promise.race([lines.next(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Clipboard preservation timed out')),10000);})]);
+      const result=await Promise.race([lines.next(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Clipboard helper timed out waiting for '+expected)),45000);})]);
       assert.equal(result.value,expected,`Clipboard preservation failed: ${errors}`);
     } finally {clearTimeout(timer);}
   };
   try {await next('ready');}catch(error){helper.kill();throw error;}
-  return async()=>{try{helper.stdin.end('restore\n');await next('restored');}finally{helper.kill();}};
+  return async()=>{try{await writeFile(signal,'restore',{flag:'wx'});await next('restored');}finally{helper.kill();}};
 }
 const root = await realpath(await mkdtemp(join(tmpdir(), 'nioh3-tauri-ui-')));
 const output = resolve('deliverables/frontend-v2/tauri-acceptance'); await mkdir(output, {recursive:true});
-const python = process.env.NIOH3_PYTHON || 'python';
-const fixture = JSON.parse(execFileSync(python, ['apps/desktop/tests/fixtures/create-restore-save.py', root], {windowsHide:true,encoding:'utf8',timeout:45000}));
+const fixture = syntheticSave('restore', root);
 const beforeRestore = await readFile(fixture.path), expectedRestore = await readFile(fixture.backup_path);
 assert.notDeepEqual(beforeRestore,expectedRestore,'Restore acceptance requires different source and backup bytes');
 const expectedVersion = JSON.parse(await readFile('package.json','utf8')).version;
@@ -57,7 +66,7 @@ const port=server.address().port; await new Promise(r=>server.close(r));
 // Clipboard content remains only in memory, outside acceptance artifacts.
 const restoreClipboard = await preserveClipboard();
 const child = spawn(resolve(process.env.NIOH3_TAURI_EXE || 'apps/tauri/src-tauri/target/debug/nioh3-studio.exe'), ['--user-data-dir',join(root,'profile')], {
-  windowsHide:true, stdio:['ignore','pipe','pipe'], env:{...process.env,NIOH3_PYTHON:python,NIOH3_TAURI_TEST_ROOT:join(root,'profile'),NIOH3_TAURI_TEST_DEBUG_PORT:String(port),NIOH3_STATE_ROOT:join(root,'state'),LOCALAPPDATA:join(root,'local')}
+  windowsHide:true, stdio:['ignore','pipe','pipe'], env:{...process.env,NIOH3_TAURI_TEST_ROOT:join(root,'profile'),NIOH3_TAURI_TEST_DEBUG_PORT:String(port),NIOH3_DISABLE_TELEMETRY:'1',NIOH3_STATE_ROOT:join(root,'state'),LOCALAPPDATA:join(root,'local')}
 });
 let stderr=''; child.stderr.on('data',b=>stderr=(stderr+b).slice(-32000));
 let browser;
@@ -78,6 +87,7 @@ try {
   await p.getByText('请选择筛选条件。',{exact:true}).waitFor({timeout:45000});
   await p.locator('.app-version').waitFor();
   assert.equal(await p.locator('.app-version').innerText(),`v${expectedVersion}`);
+  await dismissBetaStartupNotice(p);
   assert.equal(await p.locator('.selected-body .selected-row').count(),0,'Fresh startup has no preselected effects');
   await p.locator('.catalog-tab',{hasText:'特殊规则'}).click();
   await p.locator('.rule-category').filter({hasText:'一难横行'}).click();
@@ -108,6 +118,8 @@ try {
   assert.doesNotMatch(await p.locator('.result-detail .scroll').innerText(), /RUBY|\^(?:20|21|FE|FF)~/);
   await p.screenshot({path:join(output,'japanese-search.png'),timeout:15000});
   await p.reload();
+  await p.locator('.app-version').waitFor({timeout:45000});
+  await dismissBetaStartupNotice(p);
   await p.locator('nav.nav > button').nth(1).click();await p.locator('.inventory-list button').first().waitFor({timeout:30000});
   const privateRefused=await p.evaluate(async()=>{try{await window.operations.execute({method:'save.template',params:{}});return false}catch{return true}});
   assert.equal(privateRefused,true);
@@ -208,7 +220,7 @@ try {
   assert.ok(feedbackText.includes('"version": "'+expectedVersion+'"'));
   assert.match(feedbackText,/"workers":/);
   assert.deepEqual(await readFile(fixture.path),deletedSave,'The rejected read request must not change the save');
-  await writeFile(join(output,'verification.json'),JSON.stringify({webview2:true,pythonHandshake:true,realSeed:76634363,favorites:true,isolatedInventory:true,privateMethodRefused:true,backupRestore:{confirmationGate:true,prepareReadOnly:true,exactBytes:true,automaticCheckpoint:true,committedJournal:true,inventoryReadback:true,scope:'Synthetic save only; no running-game restoration acceptance'},permanentEdit:{titleScreenConfirmation:true,prepareReadOnly:true,automaticBackup:true,scope:'Synthetic save only; no running-game editing acceptance'},scrollDelete:{titleScreenConfirmation:true,prepareReadOnly:true,automaticBackup:true,emptyInventoryReadback:true,scope:'Synthetic save only; no running-game deletion acceptance'},failureFeedback:{clipboardPreserved:true,loggedFailure:true,feedbackFile:true,workerFailureContext:true,diagnosticVersion:true,readOnlyFailure:true},gameWrites:0},null,2));
+  await writeFile(join(output,'verification.json'),JSON.stringify({webview2:true,workerHandshake:true,realSeed:76634363,favorites:true,isolatedInventory:true,privateMethodRefused:true,backupRestore:{confirmationGate:true,prepareReadOnly:true,exactBytes:true,automaticCheckpoint:true,committedJournal:true,inventoryReadback:true,scope:'Synthetic save only; no running-game restoration acceptance'},permanentEdit:{titleScreenConfirmation:true,prepareReadOnly:true,automaticBackup:true,scope:'Synthetic save only; no running-game editing acceptance'},scrollDelete:{titleScreenConfirmation:true,prepareReadOnly:true,automaticBackup:true,emptyInventoryReadback:true,scope:'Synthetic save only; no running-game deletion acceptance'},failureFeedback:{clipboardPreserved:true,loggedFailure:true,feedbackFile:true,workerFailureContext:true,diagnosticVersion:true,readOnlyFailure:true},gameWrites:0},null,2));
   await p.evaluate(()=>window.review.windowAction('close'));
   console.log('TAURI_WEBVIEW2_SEARCH_FAVORITES_INVENTORY_RESTORE_OK');
 } catch(error) {

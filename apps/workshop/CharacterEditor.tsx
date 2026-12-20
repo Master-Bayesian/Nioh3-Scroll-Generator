@@ -1,4 +1,15 @@
-import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import {DropMode, type DropMask} from "./DropMode";
+import { installedSkillNames, pc30001 } from "../tauri/pc30001-data";
+import {
+  canEditEnhancedSkill,
+  enhancedBonusHintKey,
+  enhancedBonusShortTag,
+  type EnhancedRulesFields,
+  type EnhancedSkillEntry,
+  type EnhancedSkillFields,
+} from "./enhanced-skill";
+type EquipmentFieldsWithEnhanced = CharacterEquipment & EnhancedSkillFields;
+import React, { useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import type {
   CharacterEquipment,
   CharacterItem,
@@ -26,8 +37,14 @@ import { errorText, publicError, stripErrorPrefix } from "./public-errors";
 import { localize } from "./presentation";
 import { SavePicker } from "./CartActions";
 import { runtimeObserver, saveObserver, saveSession } from "./save-workspace";
+import { equipmentSeedReducer } from "./equipment-seed-state";
 
 type Mode = "live" | "save";
+type DraftRulesState =
+  | { kind: "idle" }
+  | { kind: "checking"; identity: string }
+  | { kind: "ready"; identity: string; rules: EquipmentRules }
+  | { kind: "unverified"; identity: string };
 type Tab = "equipment" | "items";
 /** Change what the character already has, or add new equipment. */
 type Section = "edit" | "add";
@@ -44,12 +61,14 @@ interface ItemRow {
 const HELL_SKILL_NAMES: Record<string, string> = hellSkillNames.skills;
 const CONTAINER_LABEL: Record<Container, string> = { held: "持有", storage: "仓库" };
 type LegalValue = EffectValues["values"][number];
+const NO_EFFECT_VALUES: (EffectValues | null)[] = [];
 type Finding = NonNullable<CharacterEquipment["audit"]>["findings"][number];
 interface Candidate {
   id: number;
   star?: boolean;
   min?: number;
   max?: number;
+  best?: NonNullable<EquipmentRules["random_pool"]>[number]["best"];
   /** Group and conflict masks of a drawn (random or hell) candidate. */
   group?: number;
   masks?: number[];
@@ -59,18 +78,29 @@ function excludes(a: Candidate, b: Candidate) {
   if (a.group == null || b.group == null || !a.masks || !b.masks) return false;
   return a.group === b.group || (a.masks[0] & b.masks[0]) !== 0 || (a.masks[1] & b.masks[1]) !== 0;
 }
+type DraftRole = "set" | "grace" | "hell" | "innate" | "random";
+const GENERATION_ORDER: Record<DraftRole, number> = { set: 0, grace: 0, hell: 1, innate: 2, random: 3 };
+const isDrawn = (role: DraftRole | undefined) => role === "hell" || role === "random";
+const usesCapacity = (role: DraftRole | undefined) => role === "innate" || isDrawn(role);
+
 /** One item to add to a save (`save.prepare_character_edit` `add`). */
 interface NewEquipmentRequest {
+  mode_mask?: DropMask;
   item_id: number;
   level: number;
   plus: number;
   rarity: number;
   hell?: boolean;
   hell_skill?: number;
-  effects?: { effect_id: number; value: number; star?: boolean }[];
-  /** Generate the item as the game does from this seed (legal adds). */
+  enhanced_skill?: number;
+  effects?: { index: number; effect_id: number; value: number; star?: boolean }[];
+  /** Generate the item as the game does from this seed. */
   seed?: number;
   difficulty?: number;
+  generation_context?: EquipmentSeeds["generation_context"];
+  generation_level?: number;
+  generation_progress?: [number, number, number, number];
+  candidate_digest?: string;
 }
 /** One wanted effect: ids that read the same, any of which counts. */
 interface WantedEffect {
@@ -102,7 +132,7 @@ for (const row of data.editorEffects as { id: string; name: string }[]) {
 const EFFECT_SOURCES: Record<string, string> = effectSources.sources;
 const NO_DROP = "非装备掉落";
 function sourceOf(id: number) {
-  return EFFECT_SOURCES[String(id)] ?? "";
+  return pc30001 ? "" : EFFECT_SOURCES[String(id)] ?? "";
 }
 /** Every effect, same names together and rows no drop can carry last. */
 const ALL_EFFECTS: Candidate[] = [...effectNames.keys()]
@@ -158,6 +188,16 @@ const ROLE_LABEL: Record<string, string> = {
 const FINDING_LABEL: Record<string, string> = {
   unknown_item: "物品不在当前版本的物品表中",
   unsupported_rarity: "稀有度超出自然范围",
+  unverified_route: "这件装备的获得或加工方式需要进一步验证",
+  skill_state_required: "需要角色的技能状态才能确认这些词条",
+  multiple_skill_slots: "技能限定词条位置超过一个",
+  invalid_hell_skill: "地狱武技不适用于这件装备。",
+  invalid_enhanced_skill: "强化武技不适用于这件装备。",
+  invalid_level: "装备等级超出允许范围。",
+  invalid_plus: "装备的 + 值超出允许范围。",
+  invalid_familiarity: "爱用度超出允许范围。",
+  unverified_acquisition: "游戏能重现这组词条，原件的取得条件还未证实。",
+  reward_requires_dlc: "词条与原生掉落一致。这条途径需要对应 DLC，存档中没有当时的授权记录。",
   effect_count: "词条数量与该稀有度不符",
   unknown_effect: "词条 ID 不存在",
   missing_innate: "缺少该物品自带的固有词条",
@@ -172,12 +212,18 @@ const FINDING_LABEL: Record<string, string> = {
   multiple_stars: "星号词条超过一条",
   star_flag_mismatch: "星号标记与词条不一致",
   group_conflict: "与另一条词条互斥",
+  category_capacity: "同类词条超过自然生成上限",
   value_not_natural: "数值不是自然生成能出现的值",
   value_above_formula: "数值高于公式（可能有额外加成）",
   roll_out_of_range: "分位超出该稀有度范围",
   replaced_effect: "词条被替换过，游戏自己生成不会留下这种痕迹",
 };
 const VERDICT_LABEL: Record<string, string> = { natural: "自然", unverified: "待确认", unnatural: "非自然" };
+const VERDICT_SUMMARY: Record<string, string> = {
+  natural: "，判定为自然",
+  unverified: "，判定为待确认",
+  unnatural: "，判定为非自然",
+};
 const VERDICT_ORDER = ["unnatural", "unverified", "natural"];
 type SortKey = "level" | "rarity";
 
@@ -197,7 +243,7 @@ function looksLikeTitlePlaceholder(character: Character) {
   );
 }
 
-function verdictOf(entry: CharacterEquipment): string | null {
+function verdictOf(entry: Pick<CharacterEquipment, "audit">): string | null {
   const audit = entry.audit;
   if (!audit) return null;
   return audit.verdict ?? (audit.natural ? "natural" : "unnatural");
@@ -217,12 +263,13 @@ interface Draft {
   familiarity: string;
   hell: boolean;
   hell_skill: number;
+  enhanced_skill: number;
   /** The game's protection (lock) and 喜好项目 (favourite) marks. */
   locked: boolean;
   favorite: boolean;
   effects: DraftEffect[];
 }
-function draftOf(row: CharacterEquipment): Draft {
+function draftOf(row: CharacterEquipment & EnhancedSkillFields): Draft {
   return {
     level: String(row.level),
     level_before_forge: String(row.level_before_forge),
@@ -231,6 +278,7 @@ function draftOf(row: CharacterEquipment): Draft {
     familiarity: familiarityText(row.familiarity),
     hell: row.hell ?? false,
     hell_skill: row.hell_skill ?? 0,
+    enhanced_skill: row.enhanced_skill ?? 0,
     locked: !!row.locked,
     favorite: !!row.favorite,
     effects: row.effects.map(effect => ({
@@ -259,8 +307,8 @@ function markerOf(row: CharacterEquipment, draft: Draft, index: number, keepsMar
 function patchOf(row: CharacterEquipment, draft: Draft, keepsMarker: (index: number) => boolean = () => false) {
   const patch: Record<string, unknown> = {};
   const fields: [keyof Draft & keyof CharacterEquipment, number, number][] = [
-    ["level", 1, 65535],
-    ["level_before_forge", 1, 65535],
+    ["level", 1, pc30001 ? 200 : 65535],
+    ["level_before_forge", 1, pc30001 ? 200 : 65535],
     ["plus", 0, 65535],
     ["rarity", 0, 255],
   ];
@@ -274,6 +322,10 @@ function patchOf(row: CharacterEquipment, draft: Draft, keepsMarker: (index: num
   if (familiarity !== row.familiarity) patch.familiarity = familiarity;
   if (draft.hell !== (row.hell ?? false)) patch.hell = draft.hell;
   if (draft.hell_skill !== (row.hell_skill ?? 0)) patch.hell_skill = draft.hell_skill;
+  const targetRarity = parseAmount(draft.rarity, 255) ?? row.rarity;
+  const rowEnhanced = (row as EquipmentFieldsWithEnhanced).enhanced_skill ?? 0;
+  const targetEnhanced = !draft.hell && targetRarity >= 5 ? draft.enhanced_skill : 0;
+  if (pc30001 && targetEnhanced !== rowEnhanced) patch.enhanced_skill = targetEnhanced;
   if (draft.locked !== !!row.locked) patch.locked = draft.locked;
   if (draft.favorite !== !!row.favorite) patch.favorite = draft.favorite;
   const effects = [];
@@ -327,23 +379,49 @@ const FIELD_LABEL: [keyof CharacterEquipment, string][] = [
 
 
 const valueCache = new Map<string, Promise<EffectValues | null>>();
-function legalValues(effectId: number, rarity: number, level: number): Promise<EffectValues | null> {
-  const key = effectId + ":" + rarity + ":" + level;
+function legalValues(
+  effectId: number,
+  rarity: number,
+  level: number,
+  itemId: number | undefined,
+  familiarityActive = false,
+): Promise<EffectValues | null> {
+  const key = [itemId, effectId, rarity, level, familiarityActive ? 1 : 0].join(":");
   let pending = valueCache.get(key);
   if (!pending) {
     pending = window.operations
-      .execute({ method: "runtime.effect_values", params: { effect_id: effectId, rarity, level } })
-      .then(result => (result && "values" in result ? (result as EffectValues) : null))
-      .catch(() => null);
+      .execute({
+        method: pc30001 ? "save.effect_values" : "runtime.effect_values",
+        params: {
+          effect_id: effectId,
+          rarity,
+          level,
+          item_id: itemId,
+          ...(familiarityActive ? { familiarity_active: true } : {}),
+        },
+      })
+      .then(result => {
+        if (result && "values" in result && "effect_id" in result && "rarity" in result && "level" in result
+          && result.effect_id === effectId && result.rarity === rarity && result.level === level) {
+          return result;
+        }
+        valueCache.delete(key);
+        return null;
+      })
+      .catch(() => {
+        valueCache.delete(key);
+        return null;
+      });
     valueCache.set(key, pending);
   }
   return pending;
 }
 
 export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
-  const [mode, setMode] = useState<Mode>("live");
+  const [dropMask,setDropMask]=useState<DropMask>(1);
+  const [mode, setMode] = useState<Mode>(pc30001 ? "save" : "live");
   const [character, setCharacter] = useState<Character | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [taskRunning, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [currencyDraft, setCurrencyDraft] = useState<Record<Currency, string>>({ amrita: "", gold: "" });
   const [query, setQuery] = useState("");
@@ -353,9 +431,11 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   const [selected, setSelected] = useState<number | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [modded, setModded] = useState(false);
-  const [rules, setRules] = useState<EquipmentRules | null>(null);
-  const [values, setValues] = useState<(EffectValues | null)[]>([]);
-  const [plan, setPlan] = useState<{ plan_id: string; preview: Record<string, unknown> } | null>(null);
+  const [ruleState, setRuleState] = useState<DraftRulesState>({ kind: "idle" });
+  const [valueState, setValueState] = useState<{ identity: string; entries: (EffectValues | null)[] } | null>(null);
+  type StagedGear = { patch: Record<string, unknown>; draft: Draft; modded: boolean };
+  const [plan, setPlan] = useState<{ plan_id: string; preview: Record<string, unknown>; gear: Map<number, StagedGear> } | null>(null);
+  const staged = (slot: number) => plan?.gear.get(slot);
   // A new plan is shown where the player is looking, not above a scrolled side panel (UI-026).
   const planRef = useRef<HTMLElement | null>(null);
   useEffect(() => {
@@ -384,15 +464,14 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   const [addSchool, setAddSchool] = useState("");
   const equipmentFavorites = useEquipmentFavorites();
   /** Items waiting to be added together in one plan. */
-  const [queue, setQueue] = useState<{ key: number; request: NewEquipmentRequest; modded: boolean }[]>([]);
+  const [queue, setQueue] = useState<{ key: number; request: NewEquipmentRequest; modded: boolean; candidate?: EquipmentSeeds["outcomes"][number] }[]>([]);
   const queueKey = useRef(0);
   /** The player confirmed the game is at the title screen. */
   const [titleConfirmed, setTitleConfirmed] = useState(false);
   /** Legal adds: the effects wanted, the difficulty, and the seed search. */
   const [wanted, setWanted] = useState<WantedEffect[]>([]);
   const [difficulty, setDifficulty] = useState<number | null>(null);
-  const [seedResult, setSeedResult] = useState<(EquipmentSeeds & { plus: number }) | null>(null);
-  const [chosenSeed, setChosenSeed] = useState<number | null>(null);
+  const [seedState, dispatchSeed] = useReducer(equipmentSeedReducer, { phase: "idle", identity: "" });
   const seedRequestId = useRef(0);
   /** The slot to select once the character is read again after an add. */
   const pendingSelect = useRef<number | null>(null);
@@ -401,6 +480,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     saveSession ? saveSession.getSnapshot : () => null,
   );
 
+  const busy = taskRunning || (mode === "save" && !!save?.busy);
   const effectText = (id: number) => {
     if (id === EMPTY_EFFECT) return "（空）";
     const name = effectNames.get(id);
@@ -420,8 +500,8 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   };
   const skillText = (id: number) => {
     if (!id) return "无";
-    const name = HELL_SKILL_NAMES[String(id)];
-    if (!name) return "其他武技 " + hex(id);
+    const name = installedSkillNames.get(id) ?? HELL_SKILL_NAMES[String(id)];
+    if (!name) return pc30001 ? hex(id) : "其他武技 " + hex(id);
     return showIds ? name + " " + hex(id) : name;
   };
   const candidateLabel = (candidate: Candidate) => {
@@ -556,14 +636,22 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   // Opening the page, switching mode or picking a save reads the character once;
   // the toolbar button re-reads it.
   const saveId = mode === "save" ? save?.selected?.save_id ?? null : null;
+  const characterMatchesSave = character?.mode === "save" && "save_id" in character &&
+    !!save?.selected && !!save.inventory && save.inventory.save_id === save.selected.save_id &&
+    character.save_id === save.selected.save_id && character.source_sha256 === save.inventory.source_sha256;
+  const automaticCharacterLoad = useRef("");
   useEffect(() => {
-    if (character || busy || (mode === "save" && (!saveId || save?.busy || !save?.inventory))) return;
+    const currentCharacter = character && (mode !== "save" || characterMatchesSave);
+    if (currentCharacter || busy || (mode === "save" && (!saveId || save?.busy || !save?.inventory))) return;
+    const identity = JSON.stringify([mode, saveId, save?.inventory?.source_sha256 ?? null]);
+    if (automaticCharacterLoad.current === identity) return;
+    automaticCharacterLoad.current = identity;
     void load();
-  }, [mode, saveId, save?.busy]);
+  }, [mode, saveId, save?.busy, save?.inventory?.source_sha256, busy, characterMatchesSave]);
   const revealRef = useRef<{ tab: Tab; key: number } | null>(null);
   const missingRef = useRef<string | null>(null);
   const dirty =
-    !!(draft && row && JSON.stringify(draft) !== JSON.stringify(draftOf(row))) ||
+    !!(draft && row && JSON.stringify(draft) !== JSON.stringify(staged(row.slot_index)?.draft ?? draftOf(row))) ||
     !!(itemRow && JSON.stringify(itemDraft) !== JSON.stringify(itemDraftOf(itemRow)));
   const latest = useRef({ selected, selectedItem, dirty, character, busy, filtered, filteredItems, itemRows });
   latest.current = { selected, selectedItem, dirty, character, busy, filtered, filteredItems, itemRows };
@@ -575,7 +663,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       setFollowNote("游戏内选中的物品不在已读取的列表中，正在重新读取");
       if (missingRef.current !== key) {
         missingRef.current = key;
-        load("live");
+        void load("live");
       }
     };
     const timer = window.setInterval(async () => {
@@ -661,20 +749,57 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   }, [filtered, filteredItems, selected, selectedItem]);
 
   const rarity = draft ? parseAmount(draft.rarity, 255) : null;
-  const level = draft ? parseAmount(draft.level, 65535) : null;
+  const level = draft ? parseAmount(draft.level, pc30001 ? 200 : 65535) : null;
   const draftHell = draft?.hell ?? false;
+  const familiarityCapForRarity = rarity !== null ? ([30000, 55000, 75000, 90000, 99900, 99900][rarity] ?? 99900) : 99900;
+  const draftFamiliarity = draft ? parseFamiliarity(draft.familiarity) : null;
+  const fullFamiliarity = !adding && draftFamiliarity !== null && draftFamiliarity >= familiarityCapForRarity;
+  const slotFamiliarityActive = (index: number) => {
+    if (adding || !draftFamiliarity) return false;
+    if (fullFamiliarity) return true;
+    const original = row?.effects[index];
+    const currentId = draft ? parseEffectId(draft.effects[index]?.id ?? "") : null;
+    return original?.familiarity_applied === true && currentId === original.effect_id;
+  };
+  const ruleIdentity = row && rarity !== null && level !== null
+    ? JSON.stringify([row.slot_index, row.item_id, rarity, level, draftHell, fullFamiliarity, dropMask, mode])
+    : null;
+  const rules = ruleState.kind === "ready" && ruleState.identity === ruleIdentity ? ruleState.rules : null;
 
-  // Rules follow the item, rarity, level and hell state being edited.
   useEffect(() => {
-    setRules(null);
-    if (!row || rarity === null || level === null) return;
+    if (!row || rarity === null || level === null || ruleIdentity === null) {
+      setRuleState({ kind: "idle" });
+      return;
+    }
     let live = true;
+    setRuleState({ kind: "checking", identity: ruleIdentity });
     window.operations
-      .execute({ method: "runtime.equipment_rules", params: { item_id: row.item_id, rarity, level, hell: draftHell } })
-      .then(result => { if (live && result && "known" in result) setRules(result as EquipmentRules); })
-      .catch(() => {});
+      .execute({
+        method: pc30001 && mode==="save" ? "save.equipment_rules" : "runtime.equipment_rules",
+        params: {
+          item_id: row.item_id,
+          ...(pc30001 ? {mode_mask:dropMask} : {}),
+          rarity,
+          level,
+          hell: draftHell,
+          ...(fullFamiliarity ? { familiarity_active: true } : {}),
+        },
+      })
+      .then(result => {
+        if (!live) return;
+        if (result && "known" in result && result.known && result.roles &&
+          result.item_id === row.item_id &&
+          (result.rarity === undefined || result.rarity === rarity) &&
+          (result.level === undefined || result.level === level) &&
+          (result.hell === undefined || result.hell === draftHell)) {
+          setRuleState({ kind: "ready", identity: ruleIdentity, rules: result });
+        } else {
+          setRuleState({ kind: "unverified", identity: ruleIdentity });
+        }
+      })
+      .catch(() => { if (live) setRuleState({ kind: "unverified", identity: ruleIdentity }); });
     return () => { live = false; };
-  }, [row?.slot_index, row?.item_id, rarity, level, draftHell]);
+  }, [ruleIdentity]);
 
   // A new item takes the slot layout natural generation gives it: innate and
   // set slots are fixed, the others keep what was already picked.
@@ -692,16 +817,21 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   }, [adding, newItem, rolesKey, rules]);
 
   // Legal values of every chosen effect.
-  const effectKey = draft?.effects.map(effect => effect.id).join(",") ?? "";
+  const effectKey = draft?.effects.map((effect, index) => effect.id + (slotFamiliarityActive(index) ? ":f" : "")).join(",") ?? "";
+  const valueIdentity = JSON.stringify([row?.item_id, rarity, level, effectKey]);
+  const values = valueState?.identity === valueIdentity ? valueState.entries : NO_EFFECT_VALUES;
   useEffect(() => {
-    if (!draft || rarity === null || level === null || rarity > 5) { setValues([]); return; }
+    if (!draft || rarity === null || level === null || rarity > 5) return;
     let live = true;
-    Promise.all(draft.effects.map(effect => {
+    Promise.all(draft.effects.map((effect, index) => {
       const id = parseEffectId(effect.id);
-      return id === null || id === EMPTY_EFFECT || id > 0xffff ? Promise.resolve(null) : legalValues(id, rarity, level);
-    })).then(list => { if (live) setValues(list); });
+      return id === null || id === EMPTY_EFFECT || id > 0xffff
+        ? Promise.resolve(null)
+        : legalValues(id, rarity, level, row?.item_id, slotFamiliarityActive(index));
+    })).then(entries => { if (live) setValueState({ identity: valueIdentity, entries }); })
+      .catch(() => { if (live) setValueState(null); });
     return () => { live = false; };
-  }, [effectKey, rarity, level]);
+  }, [valueIdentity]);
 
   // A new item's effects start at their best natural value.
   useEffect(() => {
@@ -719,31 +849,47 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   }, [values]);
 
   /** The generator's player state, read from the save. */
-  const generation = character && "generation" in character ? character.generation ?? null : null;
+  const generation = characterMatchesSave && character && "generation" in character ? character.generation ?? null : null;
+  const admittedSkills = generation?.admitted_skills;
   /** A legal add is generated from a seed, as the game does. */
-  const seedMode = adding && !modded;
+  const seedMode = adding && !modded && mode === "save" && character?.mode === "save";
   const draftPlus = draft ? parseAmount(draft.plus, 65535) : null;
   const wantedKey = wanted.map(entry => entry.key).join(";");
   const seedDifficulty = generation?.difficulties.find(entry => entry.difficulty === (difficulty ?? generation.difficulty));
   const seedSearchIdentity = JSON.stringify({
+    mode,
+    section,
+    legal: seedMode,
+    ...(pc30001 ? {mode_mask:dropMask} : {}),
+    save_id: save?.selected?.save_id ?? null,
+    source_sha256: character && "source_sha256" in character ? character.source_sha256 : null,
+    snapshot_id: save?.inventory?.snapshot_id ?? null,
+    snapshot_sha256: save?.inventory?.source_sha256 ?? null,
     item_id: newItem?.item_id ?? null,
     rarity: draft ? parseAmount(draft.rarity, 5) : null,
-    level: draft ? parseAmount(draft.level, 180) : null,
+    level: draft ? parseAmount(draft.level, pc30001 ? 200 : 180) : null,
     plus: draftPlus,
     difficulty: seedDifficulty?.difficulty ?? null,
     progress: seedDifficulty?.progress ?? null,
+    hell: draftHell,
+    admitted_skills: admittedSkills ?? null,
     want: wanted.map(entry => entry.ids),
     limit: 40,
   });
   const currentSeedSearchIdentity = useRef(seedSearchIdentity);
   currentSeedSearchIdentity.current = seedSearchIdentity;
+  const currentSeedState = seedState.identity === seedSearchIdentity ? seedState : null;
+  const seedResult = currentSeedState && "result" in currentSeedState ? currentSeedState.result : null;
+  const selectedOutcome = currentSeedState?.phase === "selected"
+    ? currentSeedState.result.outcomes.find(outcome => outcome.candidate_digest === currentSeedState.candidateDigest) ?? null
+    : null;
+  const seedSkills = seedResult?.hell ? seedResult.hell_skills : rules?.hell_skills ?? [];
+  const validSeedSkill = !draftHell || !!draft && seedSkills.includes(draft.hell_skill);
   useEffect(() => setDifficulty(generation?.difficulty ?? null), [generation?.difficulty]);
-  useEffect(() => setWanted([]), [newItem?.item_id]);
-  // A search answers one item, rarity, level, + and difficulty; any change needs a new one.
+  // A response cannot survive a change of draft, generation route, source or mode.
   useEffect(() => {
     seedRequestId.current += 1;
-    setSeedResult(null);
-    setChosenSeed(null);
+    dispatchSeed({ type: "invalidate", identity: seedSearchIdentity });
   }, [seedSearchIdentity]);
 
   /** Effects a legal add can ask for, rows that read the same merged into one choice. */
@@ -753,17 +899,44 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     const pool: Candidate[] = (rules.random_pool ?? []).map(entry => ({
       id: entry.effect_id, star: entry.star, min: entry.min, max: entry.max, group: entry.group, masks: entry.masks,
     }));
+    const skillPool: Candidate[] = rules.affix_context?.skill_state_required && Array.isArray(admittedSkills)
+      ? (rules.skill_pool ?? [])
+        .filter(entry => entry.skill_key == null || admittedSkills.includes(entry.skill_key))
+        .map(entry => ({
+          id: entry.effect_id, star: entry.star, min: entry.min, max: entry.max, group: entry.group, masks: entry.masks,
+        }))
+      : [];
+    const hellPool: Candidate[] = draftHell ? (rules.hell_pool ?? []).map(entry => ({
+      id: entry.effect_id, star: entry.star, min: entry.min, max: entry.max, group: entry.group, masks: entry.masks,
+    })) : [];
     const graces: Candidate[] = rarity !== null && rarity >= 4 && rules.set_effect == null && !rules.soul_core
       ? (rules.graces ?? []).map(id => ({ id }))
       : [];
-    for (const candidate of [...pool, ...graces]) {
+    const fixedSet: Candidate[] = rules.set_effect == null || !rules.roles?.some(role => role === "set") ? [] : [{ id: rules.set_effect }];
+    for (const candidate of [...pool, ...skillPool, ...hellPool, ...graces, ...fixedSet]) {
       const key = effectNames.get(candidate.id) + "|" + !!candidate.star + "|" + candidate.min + "|" + candidate.max;
       const option = options.get(key);
       if (option) option.ids.push(candidate.id);
       else options.set(key, { candidate, ids: [candidate.id] });
     }
     return options;
-  }, [rules, rarity]);
+  }, [rules, rarity, draftHell, admittedSkills]);
+  // Keep wanted effects that are still offered, including when their displayed range changes.
+  // Rules are temporarily null while a different item or generation condition is loading.
+  useEffect(() => {
+    if (!rules?.known || rules.item_id !== newItem?.item_id ||
+      (rules.rarity != null && rules.rarity !== rarity) ||
+      (rules.level != null && rules.level !== level) ||
+      (rules.hell != null && rules.hell !== draftHell)) return;
+    setWanted(previous => {
+      const next: WantedEffect[] = [];
+      for (const entry of previous) {
+        const option = [...wantOptions.entries()].find(([, option]) => option.ids.some(id => entry.ids.includes(id)));
+        if (option && !next.some(kept => kept.key === option[0])) next.push({ key: option[0], ids: option[1].ids });
+      }
+      return JSON.stringify(previous) === JSON.stringify(next) ? previous : next;
+    });
+  }, [wantOptions, rules, newItem?.item_id, rarity, level, draftHell]);
   const wantCandidates = useMemo(() => {
     const chosen = wanted.flatMap(entry => wantOptions.get(entry.key)?.candidate ?? []);
     return [...wantOptions.entries()]
@@ -778,6 +951,9 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       return;
     }
   }
+
+  const skillSlot = (index: number) => rules?.affix_context?.skill_state_required === true
+    && row?.effects[index]?.skill_slot === true;
 
   /** Natural candidates for one slot, or every effect in modded mode. */
   function candidatesFor(index: number, natural = false): Candidate[] {
@@ -794,13 +970,15 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     else if (role === "set") list = rules.set_effect == null ? [] : [{ id: rules.set_effect }];
     else if (role === "grace") list = (rules.graces ?? []).map(id => ({ id }));
     else if (role === "hell")
-      list = (rules.hell_pool ?? []).map(entry => ({ id: entry.effect_id, min: entry.min, max: entry.max, group: entry.group, masks: entry.masks }));
+      list = (rules.hell_pool ?? []).map(entry => ({ id: entry.effect_id, min: entry.min, max: entry.max, best: entry.best, group: entry.group, masks: entry.masks }));
     else if (role === "random")
-      list = (rules.random_pool ?? []).map(entry => ({ id: entry.effect_id, star: entry.star, min: entry.min, max: entry.max, group: entry.group, masks: entry.masks }));
+      list = ((skillSlot(index) ? rules.skill_pool : rules.random_pool) ?? []).map(entry => ({
+        id: entry.effect_id, star: entry.star, min: entry.min, max: entry.max, best: entry.best, group: entry.group, masks: entry.masks,
+      }));
     if (natural) return list;
     // Drop candidates the other drawn slots exclude.
-    const others = drawnOthers(index);
-    list = list.filter(candidate => !others.some(other => excludes(candidate, other)));
+    list = list.filter(candidate => draftGroupConflict(index, candidate.id) === undefined
+      && !categoryOverflow(index, candidate.id));
     // Same name, marker and range read identically; keep one of them.
     const seen = new Set<string>();
     return list.filter(candidate => {
@@ -811,19 +989,65 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     });
   }
 
-  /** The drawn (random or hell) effects of every slot but `index`, with their exclusion keys. */
-  function drawnOthers(index: number): Candidate[] {
-    if (!draft || !rules?.roles) return [];
-    const keyed = new Map<number, Candidate>();
-    for (const entry of [...(rules.random_pool ?? []), ...(rules.hell_pool ?? [])])
-      keyed.set(entry.effect_id, { id: entry.effect_id, group: entry.group, masks: entry.masks });
-    return draft.effects.flatMap((effect, slot) => {
-      const role = rules.roles?.[slot];
-      const id = parseEffectId(effect.id);
-      if (slot === index || (role !== "random" && role !== "hell") || id === null) return [];
-      const key = keyed.get(id);
-      return key ? [key] : [];
+  function categoryOverflow(index: number, id: number, earlierOnly = false) {
+    const capacity = rules?.category_limits;
+    const role = rules?.roles?.[index];
+    if (!draft || !capacity || role !== "random") return undefined;
+    const category = capacity.effects[id];
+    if (category === undefined) return undefined;
+    const limit = capacity.limits[category];
+    if (limit === undefined) return undefined;
+    const occupied = draft.effects.flatMap((effect, slot) => {
+      const otherRole = rules?.roles?.[slot];
+      if (slot === index || !usesCapacity(otherRole) || (earlierOnly && otherRole === "random" && slot >= index)) return [];
+      const otherId = parseEffectId(effect.id);
+      return otherId !== null && capacity.effects[otherId] === category ? [slot] : [];
     });
+    return occupied.length >= limit ? { limit, other: occupied[0] } : undefined;
+  }
+
+  function categoryFindingText(slot: number, effectId: number, other?: { slot: number; effectId: number }) {
+    const label = "#" + (slot + 1) + " " + effectText(effectId);
+    const pair = other ? label + " / #" + (other.slot + 1) + " " + effectText(other.effectId) : label;
+    return pair + " · " + localize(FINDING_LABEL.category_capacity);
+  }
+
+  const drawKeys = useMemo(() => new Map(
+    [...(rules?.random_pool ?? []), ...(rules?.skill_pool ?? []), ...(rules?.hell_pool ?? [])].map(entry => [entry.effect_id, entry]),
+  ), [rules]);
+
+  function draftGroupConflict(index: number, id: number, earlierOnly = false) {
+    const role = rules?.roles?.[index];
+    if (!draft || !role) return undefined;
+    const keyOf = (effectId: number, placement: DraftRole): Candidate | undefined => {
+      if (isDrawn(placement)) {
+        const row = drawKeys.get(effectId);
+        return row && { id: effectId, group: row.group, masks: row.masks };
+      }
+      const fixed = rules?.category_limits?.fixed_keys?.[effectId];
+      return fixed && { id: effectId, group: fixed[0], masks: [fixed[1], fixed[2]] };
+    };
+    const mine = keyOf(id, role);
+    if (!mine) return undefined;
+    const otherSlot = draft.effects.findIndex((entry, slot) => {
+      const otherRole = rules?.roles?.[slot];
+      const otherId = parseEffectId(entry.id);
+      if (slot === index || !otherRole || otherId === null) return false;
+      const other = keyOf(otherId, otherRole);
+      if (!other) return false;
+      const mineComesFirst = GENERATION_ORDER[role] < GENERATION_ORDER[otherRole]
+        || (role === otherRole && index < slot);
+      if (earlierOnly && mineComesFirst) return false;
+      const earlierRole = mineComesFirst ? role : otherRole;
+      const laterRole = mineComesFirst ? otherRole : role;
+      if (!isDrawn(laterRole)) return false;
+      if (earlierRole === "set" || earlierRole === "grace") {
+        return !!mine.masks && !!other.masks
+          && ((mine.masks[0] & other.masks[0]) !== 0 || (mine.masks[1] & other.masks[1]) !== 0);
+      }
+      return excludes(mine, other);
+    });
+    return otherSlot < 0 ? undefined : otherSlot;
   }
 
   function setEffect(index: number, next: Partial<DraftEffect>) {
@@ -837,8 +1061,8 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     const id = candidate.id;
     setEffect(index, {
       id: id === EMPTY_EFFECT ? "" : hex(id),
-      value: candidate.max != null && !modded ? String(candidate.max) : draft?.effects[index].value ?? "",
-      roll: null,
+      value: !modded && candidate.best ? String(candidate.best.value) : draft?.effects[index].value ?? "",
+      roll: !modded ? candidate.best?.roll ?? null : null,
       star: id === EMPTY_EFFECT ? null : candidate.star ?? null,
     });
   }
@@ -846,14 +1070,20 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   /** Match a changed value to its roll; restoring the source value clears the edit. */
   function valueFields(index: number, text: string): Partial<DraftEffect> {
     const before = row?.effects[index];
-    const restored = before?.effect_id === parseEffectId(draft?.effects[index].id ?? "") && String(before?.value) === text;
+    const audit = row?.audit;
+    const wrongRoll = [...(audit?.findings ?? []), ...(audit?.unverified ?? [])].some(finding =>
+      finding.slot === index && (finding.code === "value_not_natural" || finding.code === "roll_out_of_range"));
+    const restored = !wrongRoll && before?.effect_id === parseEffectId(draft?.effects[index].id ?? "")
+      && String(before?.value) === text;
     const match = values[index]?.values.find(entry => String(entry.value) === text.trim());
     return { value: text, roll: restored ? null : match?.roll_max ?? null, star: restored ? null : values[index]?.star ?? null };
   }
 
   function chooseValue(index: number, text: string) {
-    if (draft?.effects[index].value === text) return;
-    setEffect(index, valueFields(index, text));
+    const current = draft?.effects[index];
+    const next = valueFields(index, text);
+    if (current && current.value === next.value && current.roll === next.roll) return;
+    setEffect(index, next);
   }
 
   function best(index: number): LegalValue | undefined {
@@ -866,7 +1096,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     const effects = draft.effects.map((effect, index) => {
       const role = rules?.roles?.[index];
       const top = best(index);
-      if (!top || role === "set" || role === "grace" || effect.value === String(top.value)) return effect;
+      if (!top || role === "set" || role === "grace") return effect;
       return { ...effect, ...valueFields(index, String(top.value)) };
     });
     setDraft({ ...draft, effects });
@@ -892,9 +1122,10 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   }, [draft, row, rules, values]);
 
   /** Why the draft is not natural; empty when it is. */
-  const draftNotes = useMemo(() => {
+  const generalDraftNotes = useMemo(() => {
     if (!draft || !rules?.known) return [] as string[];
     const notes: string[] = [];
+    const observedInnates = new Set<number>();
     const used = draft.effects.filter(effect => parseEffectId(effect.id) !== EMPTY_EFFECT).length;
     if (rules.roles && used !== rules.roles.length) notes.push("词条数量与该稀有度不符" + " (" + used + "/" + rules.roles.length + ")");
     draft.effects.forEach((effect, index) => {
@@ -903,6 +1134,10 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       if (!candidatesFor(index, true).some(candidate => candidate.id === id))
         notes.push("#" + (index + 1) + " " + "该词条不会自然出现在这个位置");
       const role = rules.roles?.[index];
+      if (role === "innate") {
+        if (observedInnates.has(id)) notes.push("#" + (index + 1) + " " + FINDING_LABEL.missing_innate);
+        observedInnates.add(id);
+      }
       if (role === "set" || role === "grace") return;
       const legal = values[index]?.values;
       if (legal && !legal.some(entry => String(entry.value) === effect.value.trim()))
@@ -910,10 +1145,10 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     });
     draft.effects.forEach((effect, index) => {
       const id = parseEffectId(effect.id);
-      const mine = candidatesFor(index, true).find(candidate => candidate.id === id);
-      const clash = mine && draft.effects.findIndex((other, slot) =>
-        slot < index && drawnOthers(index).some(key => key.id === parseEffectId(other.id) && excludes(mine, key)));
-      if (clash != null && clash >= 0) notes.push("#" + (index + 1) + " 与 #" + (clash + 1) + " 互斥，游戏不会同时生成这两条");
+      if (id === null || id === EMPTY_EFFECT) return;
+      const clash = draftGroupConflict(index, id, true);
+      if (clash !== undefined) notes.push("#" + (index + 1) + " 与 #" + (clash + 1) + " 互斥，游戏不会同时生成这两条");
+
     });
     // An unedited slot that only had its id swapped; writing it again repairs the marker.
     for (const finding of row?.audit?.findings ?? [])
@@ -927,15 +1162,64 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     if (draft.hell && !rules.hell_capable) notes.push("这件装备不会自然成为地狱武器");
     if (draft.hell && !(rules.hell_skills ?? []).includes(draft.hell_skill))
       notes.push("这个地狱武技不会出现在这类武器上");
+    const enhancedList = (rules as EnhancedRulesFields).enhanced_skills;
+    if (pc30001 && !draft.hell && draft.enhanced_skill > 0) {
+      const targetRarity = parseAmount(draft.rarity, 255) ?? 0;
+      if (targetRarity < 5 || !enhancedList?.some(entry => entry.skill === draft.enhanced_skill))
+        notes.push("这个强化武技不适用于当前装备或稀有度");
+    }
     return notes;
   }, [draft, rules, values, modded, row]);
+
+  const draftCategoryNotes = draft?.effects.flatMap((effect, index) => {
+    const id = parseEffectId(effect.id);
+    if (id === null || id === EMPTY_EFFECT) return [];
+    const overflow = categoryOverflow(index, id, true);
+    if (!overflow) return [];
+    const other = overflow.limit === 1 ? overflow.other : undefined;
+    const otherId = other === undefined ? null : parseEffectId(draft.effects[other].id);
+    return [categoryFindingText(index, id,
+      other !== undefined && otherId !== null ? { slot: other, effectId: otherId } : undefined)];
+  }) ?? [];
+  const affixContext = rules?.affix_context;
+  const templateNeedsSkillState = affixContext?.skill_state_required === true;
+  const seedSearchSupported = rules?.known === true
+    && (!templateNeedsSkillState || Array.isArray(admittedSkills))
+    && (!draftHell || rules.hell_capable);
+  const draftNeedsRoll = !adding && !!draft?.effects.some((effect, index) => {
+    const id = parseEffectId(effect.id);
+    const role = rules?.roles?.[index];
+    const original = row?.effects[index];
+    return id !== null && id !== EMPTY_EFFECT && role !== "set" && role !== "grace"
+      && effect.roll === null && (id !== original?.effect_id || effect.value.trim() !== String(original?.value));
+  });
+  const draftEnvironmentNotes: string[] = [];
+  if (draft && affixContext && !rules?.soul_core) {
+    let possible = 3;
+    draft.effects.forEach((effect, index) => {
+      const role = rules.roles?.[index];
+      if (role !== "random" && role !== "hell") return;
+      const id = parseEffectId(effect.id);
+      if (id === null) return;
+      const eligible = affixContext.environment_by_effect[id];
+      if (eligible === undefined) return;
+      const remaining = possible & eligible;
+      if (remaining === 0) draftEnvironmentNotes.push("#" + (index + 1) + " " + "该词条与已有词条需要不同的生成情境");
+      else possible = remaining;
+    });
+  }
+  const draftStaticNotes = [...generalDraftNotes, ...draftCategoryNotes, ...draftEnvironmentNotes];
+  const draftNotes = [
+    ...draftStaticNotes,
+    ...(draftNeedsRoll && !draftStaticNotes.length ? ["词条数值尚未确认"] : []),
+  ];
 
   /** Turn the draft into (or out of) a hell weapon, keeping a legal skill. */
   function setHell(on: boolean) {
     if (!draft) return;
     const skills = rules?.hell_skills ?? [];
-    const skill = on ? (skills.includes(draft.hell_skill) ? draft.hell_skill : skills[0] ?? draft.hell_skill) : 0;
-    setDraft({ ...draft, hell: on, hell_skill: skill });
+    const skill = on ? (skills.includes(draft.hell_skill) ? draft.hell_skill : seedMode ? 0 : skills[0] ?? draft.hell_skill) : 0;
+    setDraft({ ...draft, hell: on, hell_skill: skill, enhanced_skill: on ? 0 : draft.enhanced_skill });
   }
 
   function adopt(next: Character) {
@@ -1000,10 +1284,14 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
         // read it again with the character; otherwise a save the game wrote
         // after the first read stays "changed" however often this reloads.
         await saveSession!.refresh();
+        const snapshot = saveSession!.getSnapshot().inventory;
         const result = await saveObserver!.run(() =>
           window.operations.execute({ method: "save.character", params: { save_id: selectedSave.save_id } }),
         );
         if (!result || !("equipment_slots" in result) || !("save_id" in result)) throw new Error("UNEXPECTED_CHARACTER_SNAPSHOT");
+        const current = saveSession!.getSnapshot();
+        if (current.selected?.save_id !== selectedSave.save_id || current.inventory?.snapshot_id !== snapshot?.snapshot_id ||
+          current.inventory?.source_sha256 !== (result as SaveCharacter).source_sha256) return;
         adopt({ ...(result as SaveCharacter), mode: "save" });
       }
     });
@@ -1073,7 +1361,27 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       const refreshed = await window.operations.execute({ method: "runtime.character_snapshot", params: {} });
       if (refreshed && "source" in refreshed && refreshed.source === "runtime") adopt({ ...refreshed, mode: "live" });
     } else {
+      if (!characterMatchesSave) throw new Error("SAVE_VIEW_STALE");
       const { remove, add, ...rest } = edit;
+      const gear = new Map(plan?.gear);
+      if (edit.equipment && draft && row) {
+        if (plan && !gear.size) throw new Error("请先写入或放弃当前修改计划。");
+        const change = edit.equipment[0];
+        if (Object.keys(change.patch).length) {
+          gear.set(change.slot_index, {patch: change.patch, draft: structuredClone(draft), modded});
+        } else {
+          gear.delete(change.slot_index);
+        }
+        rest.equipment = Array.from(gear, ([slot_index, entry]) => ({slot_index, patch: entry.patch}));
+      } else if (gear.size) {
+        throw new Error("请先写入或放弃当前修改计划。");
+      }
+      setTitleConfirmed(false);
+      if (edit.equipment && !gear.size) {
+        await saveSession!.discard();
+        setPlan(null);
+        return;
+      }
       type SaveEdit = Parameters<NonNullable<typeof saveSession>["prepareCharacterEdit"]>[0];
       const result = await saveSession!.prepareCharacterEdit({
         ...rest,
@@ -1082,8 +1390,8 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
         ...(add?.length ? { add: add as unknown as NonNullable<SaveEdit["add"]> } : {}),
       });
       if (!("plan_id" in result)) throw new Error("UNEXPECTED_CHARACTER_PLAN");
-      setPlan({ plan_id: result.plan_id, preview: result.preview as Record<string, unknown> });
-      setMessage("已生成修改计划。核对右侧内容，让游戏回到标题界面后勾选确认，再点“写入存档”。");
+      setPlan({ gear, plan_id: result.plan_id, preview: result.preview as Record<string, unknown> });
+      setMessage(gear.size ? "已加入修改计划。可继续选择其他装备，最后统一写入存档。" : "已生成修改计划。核对右侧内容，让游戏回到标题界面后勾选确认，再点“写入存档”。");
     }
   }
 
@@ -1100,27 +1408,51 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   function applyEquipment() {
     return run(async () => {
       if (!row || !draft) return;
-      if (draftNotes.length && !modded) throw new Error("当前修改不符合自然规则。如需保留，请切换到“魔改”。");
+      // Preserve metadata-only edits (lock/favorite/+value) on items the backend
+      // already audited natural (e.g. Stone of Penance or authored rewards).
+      const onlySafeMetaChanged = !adding && row.audit?.verdict === "natural"
+        && draft.level.trim() === String(row.level)
+        && draft.level_before_forge.trim() === String(row.level_before_forge)
+        && draft.rarity.trim() === String(row.rarity)
+        && parseFamiliarity(draft.familiarity) === row.familiarity
+        && draft.hell === (row.hell ?? false)
+        && draft.hell_skill === (row.hell_skill ?? 0)
+        && draft.enhanced_skill === ((row as EquipmentFieldsWithEnhanced).enhanced_skill ?? 0)
+        && draft.effects.every((effect, index) => {
+          const before = row.effects[index];
+          const id = parseEffectId(effect.id);
+          return before && id === before.effect_id
+            && (id === EMPTY_EFFECT || effect.value.trim() === String(before.value))
+            && effect.roll === null;
+        });
+      if (!modded && !onlySafeMetaChanged) {
+        if (!rules?.roles) throw new Error("装备规则尚未确认，无法按合法模式写入。");
+        if (draftStaticNotes.length) throw new Error("当前修改不符合自然规则。如需保留，请切换到“魔改”。");
+        if (draftNeedsRoll) throw new Error("词条数值尚未确认，请从合法范围选择数值。");
+      }
       if (row.slot_index === NEW_SLOT) {
-        const level = parseAmount(draft.level, 65535);
+        const level = parseAmount(draft.level, pc30001 ? 200 : 65535);
         const plus = parseAmount(draft.plus, 65535);
         const rarity = parseAmount(draft.rarity, 5);
         if (level === null || level < 1 || plus === null || rarity === null) throw new Error("请输入有效的数值。");
         const effects: NewEquipmentRequest["effects"] = [];
-        for (const effect of draft.effects) {
+        for (const [index, effect] of draft.effects.entries()) {
           const id = parseEffectId(effect.id);
           if (id === EMPTY_EFFECT) continue;
           const value = parseAmount(effect.value || "0", 4294967295);
           if (id === null || id > 0xffff || value === null) throw new Error("请输入有效的词条和数值。");
-          effects.push({ effect_id: id, value, ...(effect.star !== null ? { star: effect.star } : {}) });
+          effects.push({ index, effect_id: id, value, ...(effect.star !== null ? { star: effect.star } : {}) });
         }
         if (queue.length >= ADD_LIMIT) throw new Error("待添加清单最多 " + ADD_LIMIT + " 件。请先写入存档，再继续添加。");
+        const enhancedList = (rules as EnhancedRulesFields | null)?.enhanced_skills;
+        const canEnhanced = canEditEnhancedSkill({ pc3: pc30001, hell: draft.hell, rarity, enhancedSkills: enhancedList });
         const request: NewEquipmentRequest = {
           item_id: row.item_id,
           level,
           plus,
           rarity,
           ...(draft.hell ? { hell: true, hell_skill: draft.hell_skill } : {}),
+          ...(canEnhanced && draft.enhanced_skill > 0 ? { enhanced_skill: draft.enhanced_skill } : {}),
           effects,
         };
         setQueue([...queue, { key: ++queueKey.current, request, modded: modded || draftNotes.length > 0 }]);
@@ -1130,62 +1462,78 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       }
       const result = patchOf(row, draft, keepsMarker);
       if ("error" in result) throw new Error(result.error);
-      if (!Object.keys(result.patch).length) throw new Error("没有需要修改的内容。");
+      if (!Object.keys(result.patch).length && !staged(row.slot_index)) throw new Error("没有需要修改的内容。");
       await submit({ equipment: [{ slot_index: row.slot_index, patch: result.patch }] });
     });
   }
 
   /** Run the game's generator over every seed and keep the ones with every wanted effect. */
-  function findSeeds() {
-    return run(async () => {
-      if (!row || !draft) return;
-      if (!generation) throw new Error("没有从存档里读到难度和进度，不能按游戏规则生成。请点“重新读取”后再试；仍然不行的话，可以改用“魔改”添加。");
-      const level = parseAmount(draft.level, 180);
+  async function findSeeds() {
+    if (!row || !draft || !seedMode || !seedSearchSupported || !generation) return;
+    const requestId = ++seedRequestId.current;
+    const requestIdentity = seedSearchIdentity;
+    const current = () => requestId === seedRequestId.current && requestIdentity === currentSeedSearchIdentity.current;
+    dispatchSeed({ type: "start", identity: requestIdentity, requestId });
+    setMessage("");
+    try {
+      const level = parseAmount(draft.level, pc30001 ? 200 : 180);
       const plus = parseAmount(draft.plus, 65535);
       const rarity = parseAmount(draft.rarity, 5);
-      if (level === null || level < 1 || plus === null || rarity === null) throw new Error("请填写有效的等级（1–180）、+ 数值和稀有度（0–5）。");
+      if (level === null || level < 1 || plus === null || rarity === null) throw new Error(pc30001 ? "请填写有效的等级（1–200）、+ 数值和稀有度（0–5）。" : "请填写有效的等级（1–180）、+ 数值和稀有度（0–5）。");
       const chosen = generation.difficulties.find(entry => entry.difficulty === (difficulty ?? generation.difficulty));
       if (!chosen) throw new Error("存档里没有这个难度的进度。请换一个难度后重新查找。");
       const params = {
         item_id: row.item_id, rarity, level, plus,
+        ...(pc30001 ? {mode_mask:dropMask} : {}),
         difficulty: chosen.difficulty,
         progress: chosen.progress as [number, number, number, number],
+        hell: draft.hell,
         want: wanted.map(entry => entry.ids) as never,
         limit: 40,
+        ...(templateNeedsSkillState && Array.isArray(admittedSkills) ? { admitted_skills: admittedSkills } : {}),
       };
-      const requestId = ++seedRequestId.current;
-      const requestIdentity = JSON.stringify(params);
-      setSeedResult(null);
-      setChosenSeed(null);
-      let result: Awaited<ReturnType<typeof window.operations.execute>>;
-      try {
-        result = await window.operations.execute({ method: "runtime.equipment_seeds", params });
-      } catch (error) {
-        if (requestId !== seedRequestId.current || requestIdentity !== currentSeedSearchIdentity.current) return;
-        throw error;
-      }
-      if (requestId !== seedRequestId.current || requestIdentity !== currentSeedSearchIdentity.current) return;
+      const result = await window.operations.execute({ method: pc30001 ? "save.equipment_seeds" : "runtime.equipment_seeds", params });
+      if (!current()) return;
       if (!result || !("outcomes" in result) || !("matches" in result)) throw new Error("UNEXPECTED_SEED_SEARCH");
       const found = result as EquipmentSeeds;
-      setSeedResult({ ...found, plus });
-      setChosenSeed(found.outcomes[0]?.seed ?? null);
-    });
+      if (found.item_id !== row.item_id || found.rarity !== rarity || found.generation_level !== level || found.hell !== draft.hell ||
+        found.generation_context !== (draft.hell ? "hell_conversion_zero_flags" : "reward_zero_flags") ||
+        found.difficulty !== chosen.difficulty || JSON.stringify(found.progress) !== JSON.stringify(chosen.progress) ||
+        found.outcomes.some(outcome => !/^[0-9a-f]{64}$/.test(outcome.candidate_digest)))
+        throw new Error("UNEXPECTED_SEED_SEARCH");
+      dispatchSeed({ type: "resolve", identity: requestIdentity, requestId, result: structuredClone(found) });
+    } catch (error) {
+      if (!current()) return;
+      dispatchSeed({ type: "reject", identity: requestIdentity, requestId, message: errorText(error) });
+    }
   }
 
   /** Queue the item the chosen seed gives. */
   function addSeeded() {
     return run(async () => {
-      if (!row || !seedResult || chosenSeed === null) return;
+      if (!draft || !seedMode || !seedResult || !selectedOutcome) return;
+      if (seedResult.hell && !seedResult.hell_skills.includes(draft.hell_skill))
+        throw new Error("这个地狱武技不会出现在这类武器上");
       if (queue.length >= ADD_LIMIT) throw new Error("待添加清单最多 " + ADD_LIMIT + " 件。请先写入存档，再继续添加。");
+      const enhancedList = (rules as EnhancedRulesFields | null)?.enhanced_skills;
+      const canEnhanced = canEditEnhancedSkill({ pc3: pc30001, hell: seedResult.hell, rarity: seedResult.rarity, enhancedSkills: enhancedList });
       const request: NewEquipmentRequest = {
-        item_id: row.item_id,
+        item_id: seedResult.item_id,
+        ...(pc30001 ? {mode_mask:dropMask} : {}),
         level: seedResult.level,
         plus: seedResult.plus,
         rarity: seedResult.rarity,
-        seed: chosenSeed,
+        seed: selectedOutcome.seed,
         difficulty: seedResult.difficulty,
+        generation_context: seedResult.generation_context,
+        generation_level: seedResult.generation_level,
+        generation_progress: [...seedResult.progress] as [number, number, number, number],
+        candidate_digest: selectedOutcome.candidate_digest,
+        hell: seedResult.hell,
+        ...(seedResult.hell ? { hell_skill: draft.hell_skill } : {}),
+        ...(canEnhanced && draft.enhanced_skill > 0 ? { enhanced_skill: draft.enhanced_skill } : {}),
       };
-      setQueue([...queue, { key: ++queueKey.current, request, modded: false }]);
+      setQueue([...queue, { key: ++queueKey.current, request, modded: false, candidate: structuredClone(selectedOutcome) }]);
       setPlan(null);
       setMessage("已加入待添加清单。可以继续挑选其他装备，全部选好后点“生成修改计划”。");
     });
@@ -1294,7 +1642,10 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       lines.push("新增 " + itemText(item.item_id) + "（Lv." + item.level + (item.plus ? " +" + item.plus : "") +
         "，稀有度 " + item.rarity + (item.hell ? "，地狱武器" : "") + "）" +
         (change.seeded ? "，按游戏发放物品的规则生成" : "") +
-        (change.audit ? (change.audit.natural ? "，判定为自然" : "，判定为非自然") : ""));
+        (change.audit ? (VERDICT_SUMMARY[verdictOf(change) ?? "unverified"] ?? VERDICT_SUMMARY.unverified) : ""));
+      if (item.hell) lines.push("地狱武技：" + skillText(item.hell_skill ?? 0));
+      if (!item.hell && ((item as EquipmentFieldsWithEnhanced).enhanced_skill ?? 0) > 0)
+        lines.push("强化武技：" + skillText((item as EquipmentFieldsWithEnhanced).enhanced_skill ?? 0));
       item.effects.forEach((effect, index) => {
         if (effect.effect_id !== EMPTY_EFFECT)
           lines.push("　#" + (index + 1) + " " + effectText(effect.effect_id) + " " + effect.value);
@@ -1308,11 +1659,17 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     for (const change of items)
       lines.push(itemText(change.item_id) + " " + CONTAINER_LABEL[change.container] + "数量：" + change.before + " → " + change.after);
     for (const change of equipment) {
-      const prefix = itemText(change.before.item_id);
+      const prefix = itemText(change.before.item_id) + (equipment.length > 1 ? " [" + (change.slot_index + 1) + "]" : "");
+      const verdict = verdictOf(change.after);
+      if (verdict) lines.push(prefix + (VERDICT_SUMMARY[verdict] ?? VERDICT_SUMMARY.unverified));
       if ((change.before.hell ?? false) !== (change.after.hell ?? false))
         lines.push(prefix + " 地狱武器：" + (change.before.hell ? "是" : "否") + " → " + (change.after.hell ? "是" : "否"));
       if ((change.before.hell_skill ?? 0) !== (change.after.hell_skill ?? 0))
         lines.push(prefix + " 地狱武技：" + skillText(change.before.hell_skill ?? 0) + " → " + skillText(change.after.hell_skill ?? 0));
+      const beforeEnhanced = (change.before as EquipmentFieldsWithEnhanced).enhanced_skill ?? 0;
+      const afterEnhanced = (change.after as EquipmentFieldsWithEnhanced).enhanced_skill ?? 0;
+      if (beforeEnhanced !== afterEnhanced)
+        lines.push(prefix + " 强化武技：" + skillText(beforeEnhanced) + " → " + skillText(afterEnhanced));
       // The game's marks: a plan that only changes them must still show what it does.
       if ((change.before.locked ?? false) !== (change.after.locked ?? false))
         lines.push(prefix + " 保护：" + (change.before.locked ? "是" : "否") + " → " + (change.after.locked ? "是" : "否"));
@@ -1332,30 +1689,43 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     return lines;
   }
 
-  function findingText(finding: Finding) {
+  function findingText(finding: Finding, equipment?: CharacterEquipment) {
     const slot = finding.slot == null ? "" : "#" + (finding.slot + 1) + " ";
+    if (finding.code === "category_capacity" && equipment && finding.slot != null) {
+      const effect = equipment.effects.find(entry => entry.index === finding.slot);
+      const other = finding.expected === 1 ? equipment.effects.find(entry => entry.index === finding.other) : undefined;
+      if (effect) return categoryFindingText(effect.index, effect.effect_id,
+        other ? { slot: other.index, effectId: other.effect_id } : undefined);
+    }
     if (finding.code === "replaced_effect" && finding.original != null)
       return slot + "词条被替换过（槽位里还留着原词条「" + effectText(finding.original) + "」的标记），游戏自己生成不会这样";
     return slot + (FINDING_LABEL[finding.code] ?? finding.code);
   }
-  function verdictCell(entry: CharacterEquipment) {
+  function verdictCell(entry: CharacterEquipment, showDraft = false) {
+    if (showDraft && dirty && (rules?.category_limits || rules?.affix_context)) {
+      if (!draftNotes.length) return null;
+      const verdict = draftStaticNotes.length ? "unnatural" : "unverified";
+      return <span className={"character-verdict " + verdict} title={draftNotes.join("\n")}>{VERDICT_LABEL[verdict]}</span>;
+    }
     const audit = entry.audit;
     const verdict = verdictOf(entry);
     if (!audit || !verdict) return <span title="规则未载入">—</span>;
-    const reasons = [...audit.findings, ...(audit.unverified ?? [])].map(findingText).join("\n");
+    const reasons = [...audit.findings, ...(audit.unverified ?? [])].map(finding => findingText(finding, entry)).join("\n");
     return <span className={"character-verdict " + verdict} title={reasons}>{VERDICT_LABEL[verdict]}</span>;
   }
 
   if (!desktop) return <main className="equipment-page"><Notice text="请在桌面版中使用此功能。" /></main>;
   const selectEquipment = (entry: CharacterEquipment) => {
     setSelected(entry.slot_index);
-    setDraft(draftOf(entry));
-    setModded(false);
+    const pending = staged(entry.slot_index);
+    setDraft(pending ? structuredClone(pending.draft) : draftOf(entry));
+    setModded(pending?.modded ?? false);
     setNewItem(null);
   };
   /** Switch between changing what the character has and adding new equipment. */
   const openSection = (next: Section) => {
     if (next === section) return;
+    if (plan?.gear.size) { setMessage("请先写入或放弃当前修改计划。"); return; }
     setSection(next);
     setSelected(next === "add" ? NEW_SLOT : null);
     setNewItem(null);
@@ -1365,7 +1735,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   const chooseNewItem = (itemId: number) => {
     // Start at the highest level the character's equipment has reached.
     const level = Math.max(0, ...(character?.equipment ?? []).map(entry => entry.level)) || 170;
-    const item: CharacterEquipment = {
+    const item: EquipmentFieldsWithEnhanced = {
       slot_index: NEW_SLOT,
       item_id: itemId,
       appearance_id: itemId,
@@ -1379,18 +1749,15 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       rarity: 4,
       hell: false,
       hell_skill: 0,
+      enhanced_skill: 0,
       effects: [],
     };
-    // The previous item's rules must not lay out this one: its innate effect
-    // would be kept in a slot that is random here.
-    setRules(null);
-    setValues([]);
     setNewItem(item);
     setDraft(draftOf(item));
   };
   /** Load a saved favorite into the add editor; its values are kept, so it starts in 魔改. */
   const chooseFavorite = (favorite: EquipmentFavorite) => {
-    const item: CharacterEquipment = {
+    const item: CharacterEquipment & EnhancedSkillFields = {
       slot_index: NEW_SLOT,
       item_id: favorite.item_id,
       appearance_id: favorite.item_id,
@@ -1404,10 +1771,9 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       rarity: favorite.rarity,
       hell: favorite.hell,
       hell_skill: favorite.hell_skill,
+      enhanced_skill: !favorite.hell && favorite.rarity >= 5 ? favorite.enhanced_skill ?? 0 : 0,
       effects: favorite.effects.map((effect, index) => ({ index, ...effect })) as CharacterEquipment["effects"],
     };
-    setRules(null);
-    setValues([]);
     setNewItem(item);
     setDraft(draftOf(item));
     setModded(true);
@@ -1438,13 +1804,14 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       setMessage(errorText(error));
     }
   };
-  /** Queue every listed favorite as 魔改 additions, e.g. a whole imported loadout. */
+  /** Queue every listed favorite using its saved fields. */
   const queueFavorites = (favorites: EquipmentFavorite[]) => {
     try {
       if (queue.length + favorites.length > ADD_LIMIT)
         throw new Error("待添加清单最多 " + ADD_LIMIT + " 件，现在还能加入 " + Math.max(0, ADD_LIMIT - queue.length) + " 件。请用搜索缩小范围，或先写入存档再继续。");
       const entries = favorites.map(favorite => {
-        const effects = favorite.effects.filter(effect => effect.effect_id !== EMPTY_EFFECT);
+        const effects = favorite.effects.map((effect, index) => ({ ...effect, index }))
+          .filter(effect => effect.effect_id !== EMPTY_EFFECT);
         if (favorite.rarity > 5 || effects.some(effect => effect.effect_id > 0xffff))
           throw new Error(itemCatalog[String(favorite.item_id)]?.[0] + " 的数值无法写入存档，请点它在右侧检查。");
         const request: NewEquipmentRequest = {
@@ -1453,7 +1820,8 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
           plus: favorite.plus,
           rarity: favorite.rarity,
           ...(favorite.hell ? { hell: true, hell_skill: favorite.hell_skill } : {}),
-          effects: effects.map(effect => ({ effect_id: effect.effect_id, value: effect.value, ...(effect.star != null ? { star: effect.star } : {}) })),
+          ...(!favorite.hell && favorite.rarity >= 5 && (favorite.enhanced_skill ?? 0) > 0 ? { enhanced_skill: favorite.enhanced_skill } : {}),
+          effects: effects.map(effect => ({ index: effect.index, effect_id: effect.effect_id, value: effect.value, ...(effect.star != null ? { star: effect.star } : {}) })),
         };
         return { key: ++queueKey.current, request, modded: true };
       });
@@ -1521,6 +1889,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
                     {itemLabel(entry.item_id)}
                     {entry.hell ? <span className="character-hell">地狱</span> : null}
                     {entry.worn ? <span className="character-worn" title="正在装备中，不能移除">装备中</span> : null}
+                    {staged(entry.slot_index) && <span className="character-dirty">已加入计划</span>}
                     {entry.slot_index === selected && dirty ? <span className="character-dirty" title="右侧有未应用的修改">未应用</span> : null}
                     {showIds ? <small> #{entry.slot_index}</small> : null}
                   </span>
@@ -1538,7 +1907,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
                     onClick={event => {
                       event.stopPropagation();
                       if (dirty && entry.slot_index !== selected) { setMessage("右侧有未应用的修改，请先应用或放弃。"); return; }
-                      const base = entry.slot_index === selected && draft ? draft : draftOf(entry);
+                      const base = entry.slot_index === selected && draft ? draft : staged(entry.slot_index)?.draft ?? draftOf(entry);
                       setSelected(entry.slot_index);
                       setModded(false);
                       setNewItem(null);
@@ -1621,7 +1990,9 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       {addKind === FAVORITES_MAJOR && (
         <div className="loadout-import">
           <input value={loadoutCode} onChange={event => setLoadoutCode(event.target.value)} data-field="loadout-code"
-            onKeyDown={event => { if (event.key === "Enter") importLoadout(); }}
+            onKeyDown={event => {
+              if (event.key === "Enter" && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) importLoadout();
+            }}
             placeholder="粘贴配装码（N3E1- 开头）" aria-label="配装码" />
           <button type="button" data-action="import-loadout" disabled={!loadoutCode.trim()} onClick={importLoadout}>导入</button>
           <button type="button" data-action="copy-favorites-loadout" disabled={!equipmentFavorites.length}
@@ -1690,10 +2061,13 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       <h3>待添加清单（{queue.length} / {ADD_LIMIT}）</h3>
       <ul className="character-plan-lines">
         {queue.map(entry => (
-          <li key={entry.key}>
+          <li key={entry.key} data-equipment-request={JSON.stringify(entry.request)}
+            data-seeded-candidate={entry.candidate ? JSON.stringify(entry.candidate) : undefined}>
             {itemLabel(entry.request.item_id)}（Lv.{entry.request.level}，稀有度 {entry.request.rarity}
             {entry.request.hell ? "，地狱武器" : ""}
             {entry.request.seed != null ? "，第 " + entry.request.difficulty + " 难度生成" : ""}）
+            {entry.request.hell ? <span> 地狱武技：{skillText(entry.request.hell_skill ?? 0)}</span> : null}
+            {!entry.request.hell && (entry.request.enhanced_skill ?? 0) > 0 ? <span> 强化武技：{skillText(entry.request.enhanced_skill ?? 0)}</span> : null}
             {entry.modded ? <span className="character-unnatural">魔改</span> : <span className="character-muted">合法</span>}
             <button type="button" className="character-queue-remove" aria-label="从清单移除"
               onClick={() => { setQueue(queue.filter(other => other.key !== entry.key)); setPlan(null); }} disabled={busy}>×</button>
@@ -1716,11 +2090,13 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
           : "当前生成路线下，这件装备有 " + seedResult.matches + " 种种子结果。") +
           "下面按随机词条的分位和星级评分列出前 " + seedResult.outcomes.length + " 个，点选一个后加入清单。";
   const seedPanel = (
-    <div className="seed-panel">
-      {!generation ? (
+    <div className="seed-panel" data-seed-phase={currentSeedState?.phase ?? "idle"} aria-busy={currentSeedState?.phase === "searching"}>
+      {templateNeedsSkillState && !Array.isArray(admittedSkills) ? (
+        <p className="equipment-notes">没有从存档里读到技能状态，暂无法按词条查找这件饰品。可以重新读取存档，或切换到“魔改”添加。</p>
+      ) : !generation ? (
         <p className="character-remove-note">没有从存档里读到难度和进度，不能按游戏规则生成。请点“重新读取”后再试；仍然不行的话，可以改用“魔改”添加。</p>
       ) : null}
-      <div className="seed-want">
+      {seedSearchSupported && <div className="seed-want">
         <span className="seed-want-label">想要的词条（可不选，最多 7 个）</span>
         <div className="seed-want-chips">
           {wanted.map(entry => (
@@ -1730,23 +2106,27 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
             </span>
           ))}
           {wanted.length < 7 ? (
-            <EffectPicker value="" candidates={wantCandidates} label={candidateLabel} onPick={pickWanted} placeholder="点这里添加想要的词条" />
+            <EffectPicker value="" candidates={wantCandidates} label={candidateLabel} onPick={pickWanted} accessibleName="点这里添加想要的词条" placeholder="点这里添加想要的词条" />
           ) : null}
         </div>
-      </div>
+      </div>}
       <div className="character-actions">
-        <button className="primary" onClick={findSeeds} disabled={busy || !generation || !rules?.known}>查找</button>
+        <button className="primary" data-action="find-equipment-seeds" onClick={() => void findSeeds()}
+          disabled={busy || currentSeedState?.phase === "searching" || !generation || !seedSearchSupported}>查找</button>
         {seedResult ? (
-          <button onClick={addSeeded} disabled={busy || chosenSeed === null}>加入待添加清单</button>
+          <button data-action="queue-equipment-seed" onClick={addSeeded} disabled={busy || !selectedOutcome || !validSeedSkill}>加入待添加清单</button>
         ) : null}
       </div>
+      {currentSeedState?.phase === "error" ? <p className="character-remove-note" role="alert">{currentSeedState.message}</p> : null}
       {seedResult ? <p className="seed-summary">{seedSummary}</p> : null}
       {seedResult?.outcomes.length ? (
         <ul className="seed-outcomes" role="listbox" aria-label="生成结果">
           {seedResult.outcomes.map(outcome => (
-            <li key={outcome.seed}>
-              <button type="button" role="option" aria-selected={chosenSeed === outcome.seed}
-                className={chosenSeed === outcome.seed ? "chosen" : ""} onClick={() => setChosenSeed(outcome.seed)}>
+            <li key={outcome.candidate_digest}>
+              <button type="button" role="option" aria-selected={selectedOutcome?.candidate_digest === outcome.candidate_digest}
+                data-candidate-digest={outcome.candidate_digest}
+                className={selectedOutcome?.candidate_digest === outcome.candidate_digest ? "chosen" : ""}
+                onClick={() => dispatchSeed({ type: "select", identity: seedSearchIdentity, candidateDigest: outcome.candidate_digest })}>
                 {outcome.effects.map((effect, index) => (
                   <span key={index} className={"seed-effect" + (wanted.some(entry => entry.ids.includes(effect.effect_id)) ? " wanted" : "")}>
                     {effect.star ? "✦ " : ""}{effectText(effect.effect_id)}
@@ -1788,14 +2168,15 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
         </h3>
         {adding ? null : <span className={"character-draft-state" + (dirty ? " changed" : "")}
           data-draft-state={dirty ? "changed" : "unchanged"}>{dirty ? "有未应用的修改" : "尚未修改"}</span>}
-        {adding ? null : verdictCell(row)}
+        {adding ? null : verdictCell(row, true)}
+        {pc30001 && <DropMode value={dropMask} onChange={setDropMask} disabled={busy} />}
         <div className="character-edit-modes" role="tablist">
           <button className={!modded ? "active" : ""} onClick={() => setModded(false)}>{adding ? "合法" : "合法修改"}</button>
           <button className={modded ? "active" : ""} onClick={() => setModded(true)}>魔改</button>
         </div>
       </div>
       <p className="equipment-notes">
-        {modded
+        {pc30001 && modded ? "魔改允许自定义词条和数值，结果可能无法自然获得。" : modded
           ? "魔改：任何词条、任何数值都可以填写，不受游戏生成规则约束，结果可能无法自然获得。同名词条后面的〔〕注明它会出现在哪类装备的哪种位置，以及它的数值（稀有度 4、等级 180 时）；“非装备掉落”表示掉落的装备上不会出现。"
           : adding
             ? "合法：按游戏发放物品的规则生成，不包含敌人或地区掉落加成。选好词条后搜索全部 65536 个种子；“无匹配”仅表示当前难度、进度和稀有度下，这条生成路线没有符合条件的结果。选中的装备会按种子生成后写入存档。"
@@ -1811,7 +2192,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
             <input inputMode="numeric" value={draft[key as keyof Draft] as string} onChange={event => setDraft({ ...draft, [key]: event.target.value })} />
           </label>
         ))}
-        {seedMode && generation ? (
+        {seedMode && seedSearchSupported && generation ? (
           <label>
             <span>掉落难度</span>
             <select value={difficulty ?? generation.difficulty} onChange={event => setDifficulty(Number(event.target.value))}>
@@ -1837,10 +2218,10 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
           </label>
         </div>
       )}
-      {!seedMode && (itemGroups(row.item_id, row.type_class)[0] === "武器" || rules?.hell_capable || draft.hell) && (
+      {(seedMode ? rules?.hell_capable || draft.hell : itemGroups(row.item_id, row.type_class)[0] === "武器" || rules?.hell_capable || draft.hell) && (
         <div className="character-hell-row">
           <label className="character-toggle">
-            <input type="checkbox" checked={draft.hell}
+            <input type="checkbox" checked={draft.hell} data-action="toggle-hell-equipment"
               disabled={!draft.hell && !rules?.hell_capable && !modded}
               onChange={event => setHell(event.target.checked)} />
             地狱武器
@@ -1848,10 +2229,11 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
           {draft.hell && (
             <select value={draft.hell_skill} aria-label="地狱武技"
               onChange={event => setDraft({ ...draft, hell_skill: Number(event.target.value) })}>
-              {[...new Set([...(rules?.hell_skills ?? []), ...(draft.hell_skill ? [draft.hell_skill] : [])])].map(skill => (
+              {seedMode ? <option value={0}>{skillText(0)}</option> : null}
+              {[...new Set([...(seedMode ? seedSkills : rules?.hell_skills ?? []), ...(!seedMode && draft.hell_skill ? [draft.hell_skill] : [])])].map(skill => (
                 <option key={skill} value={skill}>
                   {skillText(skill)}
-                  {(rules?.hell_skills ?? []).includes(skill) ? "" : "（不会自然出现）"}
+                  {(seedMode ? seedSkills : rules?.hell_skills ?? []).includes(skill) ? "" : "（不会自然出现）"}
                 </option>
               ))}
             </select>
@@ -1861,12 +2243,50 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
               ? ""
               : !rules.hell_capable
                 ? "这件装备不会自然成为地狱武器，只能在魔改模式下切换。"
-                : draft.hell && !row.hell
+                : !seedMode && draft.hell && !row.hell
                   ? "切换后第一个位置变为地狱词条，请在下方选择。"
                   : ""}
           </span>
         </div>
       )}
+      {(() => {
+        const enhancedList: readonly EnhancedSkillEntry[] = (rules as EnhancedRulesFields | null)?.enhanced_skills ?? [];
+        const targetRarity = parseAmount(draft.rarity, 255) ?? 0;
+        const eligible = canEditEnhancedSkill({ pc3: pc30001, hell: draft.hell, rarity: targetRarity, enhancedSkills: enhancedList });
+        if (!eligible && !(pc30001 && draft.enhanced_skill > 0)) return null;
+        const selectedEntry = enhancedList.find(entry => entry.skill === draft.enhanced_skill);
+        const unexpected = draft.enhanced_skill > 0 && !selectedEntry;
+        return (
+          <div className="character-hell-row">
+            <label className="character-toggle">
+              强化武技
+              <select value={draft.enhanced_skill} aria-label="强化武技" data-action="select-enhanced-skill"
+                onChange={event => setDraft({ ...draft, enhanced_skill: Number(event.target.value) })}>
+                <option value={0}>无</option>
+                {enhancedList.map(entry => (
+                  <option key={entry.skill} value={entry.skill}>
+                    {skillText(entry.skill)} ({enhancedBonusShortTag(entry.bonus_kind)})
+                  </option>
+                ))}
+                {unexpected ? (
+                  <option value={draft.enhanced_skill}>
+                    {skillText(draft.enhanced_skill)}（不会自然出现）
+                  </option>
+                ) : null}
+              </select>
+            </label>
+            <span className="character-muted">
+              {selectedEntry
+                ? enhancedBonusHintKey(selectedEntry.bonus_kind)
+                : unexpected
+                  ? "这个强化武技不适用于当前装备或稀有度"
+                  : !eligible
+                    ? "只有非地狱的稀有度 5 近战武器可携带强化武技。"
+                    : ""}
+            </span>
+          </div>
+        );
+      })()}
       {seedMode ? seedPanel : <>
       <table className="equipment-effects character-effects">
         <thead><tr><th>位置</th><th>词条</th><th>数值</th><th>合法范围</th></tr></thead>
@@ -1881,7 +2301,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
             return (
               <tr key={index}>
                 <td>{role ? ROLE_LABEL[role] ?? role : "—"}</td>
-                <td><EffectPicker value={effect.id} star={row && (keepsMarker(index) || row.effects[index]?.effect_id === parseEffectId(effect.id)) ? markerOf(row, draft, index, true) : undefined} candidates={candidatesFor(index)} label={candidateLabel} onPick={candidate => pickEffect(index, candidate)} /></td>
+                <td><EffectPicker value={effect.id} star={row && (keepsMarker(index) || row.effects[index]?.effect_id === parseEffectId(effect.id)) ? markerOf(row, draft, index, true) : undefined} candidates={candidatesFor(index)} label={candidateLabel} accessibleName={localize("词条") + " " + (index + 1)} onPick={candidate => pickEffect(index, candidate)} /></td>
                 <td>
                   {id === EMPTY_EFFECT ? null : fixed ? <span className="character-muted">—</span> : (
                     <span className="character-value">
@@ -1915,7 +2335,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       {adding && !seedMode ? (
         <div className="character-actions">
           <button onClick={maximize} disabled={busy || !values.some(Boolean)}>全部取理论最高</button>
-          <button className="primary" onClick={applyEquipment} disabled={busy || !rules?.known}>
+          <button className="primary" data-action="queue-manual-equipment" onClick={applyEquipment} disabled={busy || !rules?.known}>
             {modded ? "加入待添加清单（魔改）" : "加入待添加清单"}
           </button>
         </div>
@@ -1928,8 +2348,8 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       {adding ? null : <>
       <div className="character-actions">
         <button onClick={maximize} disabled={busy || !values.some(Boolean)}>全部取理论最高</button>
-        <button className="primary" onClick={applyEquipment} disabled={busy}>{modded ? "写入魔改" : "写入"}</button>
-        {dirty ? <button onClick={() => setDraft(draftOf(row))} disabled={busy}>还原</button> : null}
+        <button className="primary" onClick={applyEquipment} disabled={busy}>{mode === "save" ? staged(row.slot_index) ? "更新计划" : "加入修改计划" : modded ? "写入魔改" : "写入"}</button>
+        {dirty ? <button onClick={() => setDraft(structuredClone(staged(row.slot_index)?.draft ?? draftOf(row)))} disabled={busy}>还原</button> : null}
         <button className="danger" onClick={() => { setRemoveNote(""); removeDialog.current?.showModal(); }}
           disabled={busy || (character?.mode === "live" && !!row.worn)}
           title={character?.mode === "live" && row.worn ? "这件装备正在装备中，请先在游戏里卸下" : undefined}>移除</button>
@@ -1954,7 +2374,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
             <>
               <p>确定要从存档里移除「{itemLabel(row.item_id)}」（Lv.{row.level}）吗？</p>
               {row.worn && <p>它正在装备中，移除时会一并从装备栏卸下。</p>}
-              <p>点“确认移除”后会先生成修改计划；核对后点“写入存档”才会真正写入。写入前会自动备份原存档，游戏停在标题界面即可，无需关闭。</p>
+              <p>点“确认移除”后会先生成修改计划；核对后点“写入存档”才会真正写入。{"写入前会自动备份原存档，游戏停在标题界面即可，无需关闭。"}</p>
             </>
           )}
           <div className="character-actions">
@@ -2010,19 +2430,24 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
 
   const planPanel = plan ? (
     <section className="character-plan character-save-plan" ref={planRef}>
-      <h3>修改计划</h3>
+      <h3>修改计划{plan.gear.size > 0 && <small> · {plan.gear.size} 件装备</small>}</h3>
       <div className="character-plan-details">
         <ul className="character-plan-lines">{planLines(plan.preview).map((line, index) => <li key={index}>{line}</li>)}</ul>
       </div>
       <div className="character-plan-footer">
         <label className="character-toggle character-title-confirm">
           <input data-action="confirm-character-plan" type="checkbox" checked={titleConfirmed} disabled={busy || !!save?.busy} onChange={event => setTitleConfirmed(event.target.checked)} />
-          游戏已回到标题界面
+          {"游戏已回到标题界面"}
         </label>
         <p className="equipment-notes">游戏在读档状态下会自己保存，写入的内容会被覆盖或被拒绝。写入后进游戏重新读取这个存档即可看到。</p>
         <div className="character-plan-actions">
-          <button data-action="commit-character-plan" className="primary" onClick={commitPlan} disabled={busy || !!save?.busy || !titleConfirmed}>写入存档</button>
-          <button data-action="discard-character-plan" onClick={() => { setPlan(null); setTitleConfirmed(false); void saveSession!.discard(); }} disabled={busy || !!save?.busy}>放弃</button>
+          <button data-action="commit-character-plan" className="primary" onClick={commitPlan} disabled={busy || !!save?.busy || !titleConfirmed || save?.plan?.plan_id !== plan.plan_id || (plan.gear.size > 0 && dirty)}>写入存档</button>
+          <button data-action="discard-character-plan" onClick={() => void run(async () => {
+            await saveSession!.discard();
+            if (row && plan.gear.size) setDraft(draftOf(row));
+            setPlan(null);
+            setTitleConfirmed(false);
+          })} disabled={busy || !!save?.busy}>放弃</button>
         </div>
       </div>
     </section>
@@ -2078,7 +2503,9 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
           text="游戏可能还停在标题界面：现在读到的是标题画面背后的占位角色（没有精华和金钱，装备全是 1 级）。请先读档进入游戏，再点“重新读取”。如果已经读档进入游戏，可以忽略这条提示。"
         />
       )}
-      <Notice text={message} />
+      {!(mode === "save" && save?.error && message && stripErrorPrefix(save.error) === stripErrorPrefix(message)) && (
+        <Notice text={message} />
+      )}
       {section === "add" && mode === "live" ? (
         <LiveEquipmentAdd onBusy={setBusy} />
       ) : character && section === "add" ? (

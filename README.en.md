@@ -21,7 +21,11 @@ WebView2 Runtime, normally already present on Windows.
 
 ## What you can do
 
-The unpublished development source adds a top-level **Player Editor** for the
+The development **Player Editor** includes title progress on PC 2.02 and
+3.00.02. PC 3.00.02 has 477 titles, including 56 shown by ID. Event conditions
+are read-only. Live title writes and rewards still need validation.
+
+The following additional Player Editor features require the
 exact supported PC v2.02 build: nine categories of prestige points, Amrita stored
 in Silabar Ingot, spendable Glory, per-clan rank and Soul Fragments. Each edit
 shows current and target values for review, requires confirmation and reads back

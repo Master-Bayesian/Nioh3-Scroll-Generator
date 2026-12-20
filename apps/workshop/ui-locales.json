@@ -2656,9 +2656,9 @@
       "Too many special rules are selected (32 at most). Select fewer and search again.",
       "特殊ルールの選択が多すぎます（最大 32 件）。減らしてから検索してください。"
     ],
-    "没有可用的显卡搜索加速，已停止搜索。请更新显卡驱动后重试；也可以在“设置”里打开“允许使用 CPU 搜索”（会慢很多）。": [
-      "No GPU search acceleration is available, so the search stopped. Update your graphics driver and retry, or turn on \"Allow CPU search\" in Settings (much slower).",
-      "GPU による検索高速化が利用できないため、検索を中止しました。グラフィックドライバーを更新して再試行するか、「設定」で「CPU 検索を許可」をオンにしてください（大幅に遅くなります）。"
+    "当前搜索无法使用显卡加速，已停止搜索。可以在“设置”里打开“允许使用 CPU 搜索”（会慢很多）；也可以展开技术详情或导出反馈文件，以确认具体的兼容性问题。": [
+      "GPU acceleration is unavailable for this search, so the search stopped. You can enable \"Allow CPU search\" in Settings (much slower), or expand the technical details or export feedback to identify the compatibility issue.",
+      "この検索では GPU 高速化を利用できないため、検索を中止しました。「設定」で「CPU 検索を許可」をオンにする（大幅に遅くなります）か、技術詳細を開くかフィードバックを出力して互換性の問題を確認してください。"
     ],
     "游戏里的同一处代码已被其他程序（例如 Cheat Engine 脚本）修改，本工具不会覆盖它。请先关闭相关脚本或重启游戏再试。": [
       "Another program (such as a Cheat Engine script) has changed the same game code, and this tool will not overwrite it. Disable that script or restart the game, then try again.",
@@ -3416,6 +3416,34 @@
       "Conflicts with another effect",
       "他の効果と排他"
     ],
+    "同类词条超过自然生成上限": [
+      "Too many effects in this category for a natural drop",
+      "同じカテゴリの特殊効果が自然生成の上限を超えています"
+    ],
+    "这件装备的获得或加工方式需要进一步验证": [
+      "This item's acquisition or reforging route needs verification",
+      "この装備の入手または加工経路は追加確認が必要です"
+    ],
+    "游戏能重现这组词条，原件的取得条件还未证实。": [
+      "The game reproduces these effects. The original item's acquisition conditions are still unverified.",
+      "特殊効果を再現できました。元の装備の入手条件は未確認です。"
+    ],
+    "词条与原生掉落一致。这条途径需要对应 DLC，存档中没有当时的授权记录。": [
+      "The effects match a native drop that requires DLC. The save does not record the entitlement at the time of acquisition.",
+      "特殊効果はゲーム内のドロップ結果と一致します。この経路には対応するDLCが必要ですが、入手時の利用権はセーブデータに記録されません。"
+    ],
+    "需要角色的技能状态才能确认这些词条": [
+      "The character's skill state is required to verify these effects",
+      "これらの特殊効果を確認するにはキャラクターのスキル状態が必要です"
+    ],
+    "该词条与已有词条需要不同的生成情境": [
+      "This effect and an existing effect require different generation contexts",
+      "この特殊効果と既存の特殊効果では生成条件が異なります"
+    ],
+    "装备规则尚未确认，无法按合法模式写入。": [
+      "Equipment rules are unverified. Writing in legal mode is unavailable.",
+      "装備ルールが未確認のため、合法モードでは書き込めません。"
+    ],
     "数值不是自然生成能出现的值": [
       "Value cannot occur naturally",
       "自然には出ない数値"
@@ -4155,6 +4183,10 @@
     "，判定为自然": [
       ", audited as natural",
       "、判定：自然"
+    ],
+    "，判定为待确认": [
+      ", audited as unverified",
+      "、判定：未確認"
     ],
     "，判定为非自然": [
       ", audited as unnatural",
@@ -5748,9 +5780,21 @@
       "The tool's own data folder: settings, favorites, backups and logs.",
       "ツール自身のデータフォルダー：設定、お気に入り、バックアップ、ログ。"
     ],
-    "联网只用于检查和下载更新（连接 GitHub），不会上传存档或个人信息。“反馈问题”生成的文件保存在你自己的电脑上，由你决定是否发送。": [
-      "It goes online only to check for and download updates (from GitHub) and never uploads saves or personal information. The file \"Report a problem\" creates stays on your computer; you decide whether to send it.",
-      "ネット接続は更新の確認とダウンロード（GitHub）だけで、セーブや個人情報をアップロードすることはありません。「問題を報告」で作るファイルはあなたのパソコンに保存され、送るかどうかはあなたが決めます。"
+    "联网仅用于检查和下载更新（连接 GitHub），以及默认开启的每日匿名活跃统计（仅发送随机匿名哈希、软件版本、更新通道、界面语言和游戏版本，可在设置中随时关闭），不会上传 Steam ID、IP、存档或个人信息。“反馈问题”生成的文件保存在你自己的电脑上，由你决定是否发送。": [
+      "It goes online only to check for and download updates (from GitHub) and for daily anonymous active-user stats enabled by default (sending only a random anonymous hash, app version, update channel, UI language, and game version; can be disabled anytime in Settings). It never uploads Steam ID, IP, saves, or personal information. The file \"Report a problem\" creates stays on your computer; you decide whether to send it.",
+      "ネット接続は更新の確認とダウンロード（GitHub）、および既定でオンの毎日の匿名アクティブ統計（ランダムな匿名ハッシュ・アプリバージョン・更新チャネル・UI言語・ゲームバージョンのみ送信、設定でいつでもオフ可能）だけです。Steam ID、IP、セーブ、個人情報をアップロードすることはありません。「問題を報告」で作るファイルはあなたのパソコンに保存され、送るかどうかはあなたが決めます。"
+    ],
+    "匿名使用统计": [
+      "Anonymous usage stats",
+      "匿名利用統計"
+    ],
+    "已通过环境变量禁用匿名使用统计。": [
+      "Anonymous usage stats are disabled by an environment variable.",
+      "匿名利用統計は環境変数によって無効化されています。"
+    ],
+    "默认开启，每天仅发送一次随机匿名哈希、软件版本、更新通道、界面语言和已检测的游戏版本，绝不收集 Steam ID、IP 或存档文件，可随时关闭。": [
+      "Enabled by default. Sends only a random anonymous hash, app version, update channel, UI language, and detected game version once per day. Never collects Steam ID, IP, or save files. You can turn this off anytime.",
+      "既定でオンです。1日に1回、ランダムな匿名ハッシュ・アプリバージョン・更新チャネル・UI言語・検出されたゲームバージョンだけを送信します。Steam ID、IP、セーブファイルは収集しません。いつでもオフにできます。"
     ],
     "关于报毒": [
       "About antivirus warnings",
@@ -6928,9 +6972,9 @@
       "The outcome is unconfirmed. Check the previous operation first.",
       "変更結果を確認できていません。前回の操作を確認してください。"
     ],
-    "未能读取或修改人物数据。请在支持的 PC v2.02 版本中加载角色后重试。": [
-      "Could not read or edit character data. Load a character in PC v2.02 and retry.",
-      "キャラクターデータを取得または変更できませんでした。対応するPC版v2.02でキャラクターを読み込んでから再試行してください。"
+    "未能读取或修改人物数据。请在支持的游戏版本中加载角色后重试。": [
+      "Could not read or edit character data. Load a character in a supported build and retry.",
+      "キャラクターデータを取得または変更できませんでした。対応バージョンでキャラクターを読み込んでから再試行してください。"
     ],
     "当前类别的恩惠点数": [
       "Prestige Points for the current category",
@@ -7067,6 +7111,674 @@
     "确认写入": [
       "Confirm edit",
       "変更を確定"
+    ],
+    "已知 ID 使用的设置": [
+      "Settings used for a known ID",
+      "既知 ID に使用する設定"
+    ],
+    "按 ID 查看沿用上方设置": [
+      "Viewing an ID uses the settings above",
+      "ID の表示には上の設定を使用します"
+    ],
+    "生成：": [
+      "Generation:",
+      "生成："
+    ],
+    "显示与添加：": [
+      "Display and addition:",
+      "表示と追加："
+    ],
+    "保留原值": [
+      "Keep the original value",
+      "元の値を維持"
+    ],
+    "候选数量、词条和辅助筛选仅用于搜索。": [
+      "Result count, effect filters and mission filters apply only to search.",
+      "候補数・効果・ミッションの絞り込みは検索にのみ使用します。"
+    ],
+    "请输入 0–4294967295 范围内的绘卷 ID。": [
+      "Enter a scroll ID from 0 to 4294967295.",
+      "0～4294967295 の絵巻 ID を入力してください。"
+    ],
+    "ID 或生成设置已变化，请重新查看；当前预览仍使用先前设置。": [
+      "The ID or generation settings changed. View the ID again; this preview still uses the previous settings.",
+      "ID または生成設定が変更されています。もう一度表示してください。現在のプレビューは以前の設定を使用しています。"
+    ],
+    "正在生成 ID 预览…": [
+      "Generating the ID preview…",
+      "ID のプレビューを生成中…"
+    ],
+    "生成设置已修改，请重新查看该 ID": [
+      "Generation settings changed; view this ID again",
+      "生成設定が変更されています。この ID をもう一度表示してください"
+    ],
+    "地狱附身状态暂未确认。": [
+      "Crucible Wraith status has not been confirmed.",
+      "地獄憑き状態は未確認です。"
+    ],
+    "仅显示基础敌人；常世同行追加敌人和附身状态暂未确认。": [
+      "Base enemies shown; Expedition extras and Crucible Wraith status are unconfirmed.",
+      "基本の敵のみ表示。常世同行の追加の敵と地獄憑き状態は未確認です。"
+    ],
+    "敌人信息暂未确认。": [
+      "Enemy information has not been confirmed.",
+      "敵情報は未確認です。"
+    ],
+    "无敌人": [
+      "No enemies",
+      "敵なし"
+    ],
+    "这件装备在游戏里不会变成地狱武器。请取消“地狱武器”，或换一把可以成为地狱武器的近战武器。": [
+      "This equipment cannot become a Crucible weapon. Turn off Crucible weapon or choose an eligible melee weapon.",
+      "この装備は地獄武器になりません。「地獄武器」をオフにするか、対応する近接武器を選んでください。"
+    ],
+    "地狱武器的稀有度由所选难度的进度决定：进度靠后时是 4 或 3，较早时只能是 3（最早是 2）。请改稀有度后重新查找。": [
+      "Crucible weapon rarity depends on progress at the selected difficulty: 4 or 3 later, 3 earlier, or 2 at the start. Adjust rarity and search again.",
+      "地獄武器の希少度は選んだ難易度の進行度で決まります。後半は4または3、序盤は3、最初期は2です。希少度を変更して再検索してください。"
+    ],
+    "请为这把地狱武器选择一个它在当前等级能出现的地狱武技，然后重新添加。": [
+      "Choose a Crucible Art available to this weapon at its current level, then add it again.",
+      "この地獄武器で現在のレベルに対応する地獄武技を選び、追加し直してください。"
+    ],
+    "所选装备的搜索结果或生成条件已变化。请重新搜索并选择结果，再加入清单。": [
+      "The selected equipment search result or generation conditions changed. Search again and choose a result before adding it.",
+      "選択した装備の検索結果または生成条件が変わりました。再検索して結果を選んでから、追加してください。"
+    ],
+    "按词条查找种子": [
+      "Find seeds by effects",
+      "特殊効果からシードを検索"
+    ],
+    "搜索使用目标存档的难度和进度，不包含敌人或地区掉落加成；实际词条以游戏生成的预览为准。": [
+      "Search uses the target save's difficulty and progress, without enemy or region drop bonuses. Check the effects in the game's preview.",
+      "検索には対象セーブの難易度と進行状況を使用します。敵や地域のドロップ補正は含まれません。実際の特殊効果はゲームのプレビューで確認してください。"
+    ],
+    "请先选择当前角色的目标存档，再按词条查找。": [
+      "Select the current character's target save to search by effects.",
+      "特殊効果から検索するには、現在のキャラクターの対象セーブを選択してください。"
+    ],
+    "这件物品暂不支持按词条查找，可手动填写种子后生成实时预览。": [
+      "Effect search is unavailable for this item. Enter a seed manually to generate a live preview.",
+      "このアイテムは特殊効果から検索できません。シードを手入力するとリアルタイムプレビューを生成できます。"
+    ],
+    "这件饰品可按恩宠查找种子，其他词条在游戏预览中显示。": [
+      "Search for a grace on this accessory. The game preview shows its other effects.",
+      "この装飾品は恩寵でシードを検索できます。他の特殊効果はゲームのプレビューで確認できます。"
+    ],
+    "想要的恩宠": [
+      "Desired grace",
+      "欲しい恩寵"
+    ],
+    "目标存档的生成条件下没有这个恩宠。可以换个恩宠，或在神社保存进度后重新读取存档。": [
+      "This grace is unavailable with the selected save's generation conditions. Choose another grace or save at a shrine and reload the save.",
+      "対象セーブの生成条件ではこの恩寵は出現しません。別の恩寵を選ぶか、社で保存してからセーブを再読み込みしてください。"
+    ],
+    "无法读取目标存档的难度和进度，请重新读取后再查找。": [
+      "Could not read the target save's difficulty and progress. Reload it and search again.",
+      "対象セーブの難易度と進行状況を読み取れませんでした。再読み込みしてから検索してください。"
+    ],
+    "目标存档难度": [
+      "Target save difficulty",
+      "対象セーブの難易度"
+    ],
+    "匹配种子数": [
+      "Matching seeds",
+      "一致したシード数"
+    ],
+    "目标存档已变化。请在上方点“重新读取”，再查找。": [
+      "The target save has changed. Click Reload above, then search again.",
+      "対象セーブが更新されました。上の「再読み込み」を押してから再検索してください。"
+    ],
+    "目标存档的生成条件下没有匹配结果。可减少所选词条，或到神社保存当前进度后点“重新读取”，再查找。": [
+      "No matches under the target save's generation conditions. Select fewer effects, or save at a shrine, click Reload above, and search again.",
+      "対象セーブの生成条件では一致する結果がありません。特殊効果を減らすか、社で進行状況を保存してから上の「再読み込み」を押し、再検索してください。"
+    ],
+    "本次要求的词条": [
+      "Required effects for this addition",
+      "今回の追加で必要な特殊効果"
+    ],
+    "游戏预览未包含全部所选词条，不能确认添加。请取消本次添加，核对目标存档与当前角色及进度后重新查找。": [
+      "The game's preview is missing selected effects, so addition cannot be confirmed. Cancel, check the target save against the current character and progress, then search again.",
+      "ゲームのプレビューに選択した特殊効果が揃っていないため、追加を確定できません。今回の追加をキャンセルし、対象セーブと現在のキャラクター・進行状況を確認してから再検索してください。"
+    ],
+    "查找中…": [
+      "Searching…",
+      "検索中…"
+    ],
+    "无法核对已保存的词条条件。请取消本次添加，然后重新准备。": [
+      "The saved effect requirements cannot be verified. Cancel this addition and prepare it again.",
+      "保存済みの特殊効果条件を確認できません。今回の追加をキャンセルして、もう一度準備してください。"
+    ],
+    "技能限定词条位置超过一个": [
+      "More than one skill-restricted effect slot",
+      "スキル限定の特殊効果枠が複数あります"
+    ],
+    "词条数值尚未确认，请从合法范围选择数值。": [
+      "The effect value is unverified. Choose a value from the legal range.",
+      "特殊効果の数値を確認できません。適正な範囲から選んでください。"
+    ],
+    "词条数值尚未确认": [
+      "Effect value is unverified",
+      "特殊効果の値は未確認です"
+    ],
+    "没有从存档里读到难度和进度。可以重新读取存档，或直接填写词条。": [
+      "Difficulty and progress could not be read. Reload the save or enter effects directly.",
+      "難易度と進行度を読み取れませんでした。「再読み込み」でセーブを読み直すか、特殊効果を直接入力してください。"
+    ],
+    "在左侧选择装备，填写词条或按词条查找种子，再加入待添加清单。": [
+      "Select equipment on the left, enter effects or search seeds, then add it to the queue.",
+      "左側で装備を選び、特殊効果の入力かシード検索を行ってから追加リストに入れてください。"
+    ],
+    "把下面列出的收藏装备全部加入待添加清单": [
+      "Queue all favorite equipment listed below",
+      "下に表示されたお気に入り装備をすべて追加リストに入れる"
+    ],
+    "填写词条或按种子生成": [
+      "Enter effects or generate from a seed",
+      "特殊効果を入力するかシードから生成"
+    ],
+    "这件装备不会自然成为地狱武器。": [
+      "This equipment does not naturally become a hell weapon.",
+      "この装備は自然に地獄武器になりません。"
+    ],
+    "件装备加入待添加清单。确认无误后点“生成修改计划”。": [
+      " items to the queue. Review them, then select “Create plan”.",
+      "件を追加リストに入れました。確認後に「変更プランを作成」を選択してください。"
+    ],
+    "按种子生成": [
+      "Generated from seed",
+      "シードから生成"
+    ],
+    "当前版本无法按词条查找这件饰品。可以直接填写词条。": [
+      "This version cannot search seeds by effect for this accessory. You can enter effects directly.",
+      "このバージョンでは、この小物を特殊効果から検索できません。特殊効果は直接入力できます。"
+    ],
+    "没有从存档里读到技能状态，暂无法按词条查找这件饰品。可以直接填写词条。": [
+      "Skill state could not be read from the save. Seed search for this accessory is unavailable; you can enter effects directly.",
+      "セーブからスキル状態を読み取れなかったため、この小物のシード検索はできません。特殊効果は直接入力できます。"
+    ],
+    "没有从存档里读到技能状态，暂无法按词条查找这件饰品。可以重新读取存档，或切换到“魔改”添加。": [
+      "Skill state could not be read from the save. Seed search for this accessory is unavailable; reload the save or switch to Modded to add it.",
+      "セーブからスキル状態を読み取れなかったため、この小物のシード検索はできません。セーブを再読み込みするか、「改造」に切り替えて追加してください。"
+    ],
+    "无法从目标存档读取技能状态，当前仅支持选择单个恩宠查找，或先在神社保存后再重新读取。": [
+      "Skill state could not be read from the target save. Choose a single grace to search, or save at a shrine and reload.",
+      "対象セーブからスキル状態を読み取れませんでした。恩寵を1つ選んで検索するか、社でセーブ後に再読み込みしてください。"
+    ],
+    "游戏已关闭，确认用所选文件替换当前存档位": [
+      "The game is closed. Replace the selected slot with this save.",
+      "ゲームを終了しました。選択したセーブで現在のスロットを置き換えます。"
+    ],
+    "当前游戏版本无法读取较新版本的存档。": [
+      "The installed game cannot read a save from a newer version.",
+      "現在のゲームでは新しいバージョンのセーブを読み込めません。"
+    ],
+    "账号目录或来源账号无效，请检查所选的存档文件和目标目录。": [
+      "Check the source save and the account folder of the destination.",
+      "読み込み元と保存先のアカウントフォルダーを確認してください。"
+    ],
+    "来源存档含有暂不支持的绘卷，未改签。": [
+      "An unsupported scroll in the source prevented re-signing.",
+      "読み込み元に未対応の絵巻があるため、再署名できませんでした。"
+    ],
+    "来源文件校验失败，未修改目标存档。": [
+      "The source file failed verification. The selected save is unchanged.",
+      "ファイルの検証に失敗しました。保存先は変更されていません。"
+    ],
+    "改签支持旧版和新版存档。请先回到标题界面，目标会自动备份。旧档保留原格式，由游戏读档时更新。其他玩家分享的绘卷保留原主人。": [
+      "Return to the title screen first. Re-signing supports older and current saves and backs up the destination. The game upgrades older saves on load. Shared scrolls keep their owners.",
+      "タイトル画面に戻ってください。新旧のセーブデータを再署名でき、保存先は自動でバックアップされます。旧形式はゲームで読み込むと更新されます。共有された絵巻の持ち主は変わりません。"
+    ],
+    "请先写入或放弃当前修改计划。": [
+      "Write or discard the current plan first.",
+      "現在の変更計画を書き込むか破棄してください。"
+    ],
+    "已加入修改计划。可继续选择其他装备，最后统一写入存档。": [
+      "Added to the plan. Select more equipment, then write all changes together.",
+      "変更計画に追加しました。他の装備も選んでから一括で書き込めます。"
+    ],
+    "已加入计划": [
+      "In plan",
+      "計画に追加済み"
+    ],
+    "更新计划": [
+      "Update plan",
+      "計画を更新"
+    ],
+    "加入修改计划": [
+      "Add to plan",
+      "変更計画に追加"
+    ],
+    "件装备": [
+      "equipment items",
+      "点の装備"
+    ],
+    "请核对修改计划，关闭游戏后再确认写入。": [
+      "Review the changes and close the game before confirming.",
+      "変更内容を確認し、ゲームを終了してから書き込んでください。"
+    ],
+    "请关闭游戏后再写入存档。": [
+      "Close the game before writing the save.",
+      "ゲームを終了してから書き込んでください。"
+    ],
+    "正在适配": [
+      "In progress",
+      "対応中"
+    ],
+    "判定正在适配": [
+      "Validation in progress",
+      "判定は対応中"
+    ],
+    "合法修改 · 正在适配": [
+      "Legal edits · In progress",
+      "通常編集 · 対応中"
+    ],
+    "此版本仅提供已持有装备的数值编辑，自然掉落判定正在适配。": [
+      "You can edit existing equipment. Natural drop validation is still in progress.",
+      "所持中の装備を編集できます。自然ドロップの判定は対応中です。"
+    ],
+    "理论最高 · 正在适配": [
+      "Max values · In progress",
+      "理論値 · 対応中"
+    ],
+    "点“确认移除”后会先生成修改计划；核对后点“写入存档”才会真正写入。": [
+      "Confirm removal to preview your changes. Review them before choosing Write save.",
+      "削除の確認で変更案を作成します。内容を確認してからセーブデータを書き込んでください。"
+    ],
+    "写入前会自动备份原存档，游戏停在标题界面即可，无需关闭。": [
+      "Your save is backed up automatically. You can leave the game at the title screen.",
+      "書き込み前に自動でバックアップします。タイトル画面のままで構いません。"
+    ],
+    "· 正在适配": [
+      "· In progress",
+      "· 対応中"
+    ],
+    "PC 3.00.01 部分功能正在适配。写入前请关闭游戏，原存档会自动备份。": [
+      "Some features are still in progress for PC 3.00.01. Close the game before writing. Your save is backed up automatically.",
+      "PC 3.00.01 の一部機能は対応中です。書き込み前にゲームを終了してください。セーブデータは自動でバックアップされます。"
+    ],
+    "绘卷等级应为 0–200": [
+      "Scroll level must be 0–200",
+      "絵巻のレベルは0～200で指定してください"
+    ],
+    "修改挑战次数 · 正在适配": [
+      "Attempts · In progress",
+      "挑戦回数の変更 · 対応中"
+    ],
+    "游戏已关闭": [
+      "Game closed",
+      "ゲームは終了しています"
+    ],
+    "读取存档后可编辑已有绘卷。": [
+      "Load a save to edit your scrolls.",
+      "セーブを読み込むと、所持している絵巻を編集できます。"
+    ],
+    "可以修改等级、转手次数、保护和词条。种子、周目和稀有度正在适配。": [
+      "You can edit levels, transfers, locks and effects. Seed, difficulty and rarity changes are still in progress.",
+      "レベル、譲渡回数、保護、特殊効果を編集できます。シード、周回、希少度の変更は対応中です。"
+    ],
+    "洗词条与添画预测 · 正在适配": [
+      "Reroll & painting prediction · In progress",
+      "特殊効果の入れ替え・添画予測 · 対応中"
+    ],
+    "游戏仍在运行。请完全关闭游戏后再写入，存档没有改动。": [
+      "The game is running. Close the game before writing. Your save was not changed.",
+      "ゲームを終了してから書き込んでください。セーブデータは変更されていません。"
+    ],
+    "请先用 PC 3.00.01 载入这个角色并存档一次，然后重新读取。": [
+      "Load this character in PC 3.00.01, save once, then reload the save here.",
+      "PC 3.00.01 でこのキャラクターを読み込んで一度セーブし、再読み込みしてください。"
+    ],
+    "这项功能正在适配当前游戏版本。": [
+      "This feature is being updated for your game version.",
+      "この機能は現在のゲームバージョンに対応中です。"
+    ],
+    "游戏文件与 PC 3.00.01 不匹配，请检查游戏安装目录。": [
+      "These files do not match PC 3.00.01. Check the selected game folder.",
+      "ゲームファイルが PC 3.00.01 と一致しません。インストール先を確認してください。"
+    ],
+    "四周目": [
+      "Fourth playthrough",
+      "4周目"
+    ],
+    "五周目": [
+      "Fifth playthrough",
+      "5周目"
+    ],
+    "绘卷修订": [
+      "Scroll revision",
+      "絵巻の版"
+    ],
+    "修订 2（当前）": [
+      "Revision 2 (current)",
+      "第2版（現行）"
+    ],
+    "修订 1（旧版）": [
+      "Revision 1 (legacy)",
+      "第1版（旧版）"
+    ],
+    "战界": [
+      "Calamity",
+      "戦界"
+    ],
+    "普通战界（修罗 ≤20）": [
+      "Normal Calamity (Shura ≤20)",
+      "通常戦界（修羅 ≤20）"
+    ],
+    "深层战界（修罗 >20，含新恩宠）": [
+      "Deep Calamity (Shura >20, new Graces)",
+      "深層戦界（修羅 >20、新恩寵あり）"
+    ],
+    "绘卷等级应为 1–200。": [
+      "Scroll level must be 1–200.",
+      "絵巻のレベルは1～200で指定してください。"
+    ],
+    "请选择可转换的推荐等级。": [
+      "Select a supported recommended level.",
+      "変換可能な推奨レベルを選択してください。"
+    ],
+    "掉落模式": [
+      "Drop mode",
+      "ドロップモード"
+    ],
+    "普通": [
+      "Normal",
+      "通常"
+    ],
+    "修罗 ≤20": [
+      "Shura ≤20",
+      "修羅 ≤20"
+    ],
+    "修罗 >20": [
+      "Shura >20",
+      "修羅 >20"
+    ],
+    "地狱武技不适用于这件装备。": [
+      "This Hell martial skill is unavailable for this equipment.",
+      "この装備にはこの地獄武技を使用できません。"
+    ],
+    "装备等级超出允许范围。": [
+      "Equipment level is out of range.",
+      "装備レベルが範囲外です。"
+    ],
+    "装备的 + 值超出允许范围。": [
+      "Equipment + value is out of range.",
+      "装備の＋値が範囲外です。"
+    ],
+    "爱用度超出允许范围。": [
+      "Familiarity is out of range.",
+      "愛用度が範囲外です。"
+    ],
+    "请填写有效的等级（1–200）、+ 数值和稀有度（0–5）。": [
+      "Enter a valid level (1–200), + value and rarity (0–5).",
+      "有効なレベル（1～200）、＋値、希少度（0～5）を入力してください。"
+    ],
+    "魔改允许自定义词条和数值，结果可能无法自然获得。": [
+      "Custom effects and values may produce equipment that cannot drop naturally.",
+      "効果と数値を自由に設定できます。自然入手できない装備になる場合があります。"
+    ],
+    "实时写入验收状态": [
+      "Live write verification",
+      "リアルタイム書き込みの検証状況"
+    ],
+    "PC 3.00.01 尚未完成实机写入验收": [
+      "Live writes have yet to be verified in game on PC 3.00.01",
+      "PC 3.00.01 ではゲーム内書き込みの実機検証が完了していません"
+    ],
+    "PC 3.00.02 尚未完成实机写入验收": [
+      "Live writes have yet to be verified in game on PC 3.00.02",
+      "PC 3.00.02 ではゲーム内書き込みの実機検証が完了していません"
+    ],
+    "实时写入前须验证备份并确认风险。": [
+      "Verify the backup and acknowledge the risk before writing to the running game.",
+      "リアルタイム書き込みにはバックアップの検証とリスクの確認が必要です。"
+    ],
+    "无法在当前 PC 3.00.01 游戏资源下预测这张绘卷，请核对版本和绘卷数据。": [
+      "This scroll cannot be predicted with the current PC 3.00.01 resources. Check the version and scroll data.",
+      "現在の PC 3.00.01 のゲームデータではこの絵巻を予測できません。バージョンと絵巻データを確認してください。"
+    ],
+    "地形": [
+      "Terrain",
+      "地形"
+    ],
+    "敌人分组来自当前绘卷目录。只有游戏规则允许的敌人才可选择地狱附身。": [
+      "Enemy groups follow the current scroll catalog. Crucible Wraith is available for eligible enemies.",
+      "敵の分類は現在の絵巻の一覧に基づきます。地獄憑きは対象の敵にのみ指定できます。"
+    ],
+    "上次操作未写入或已取消。现在可以点“核对添加”继续。": [
+      "The previous action did not write or was cancelled. You can now click \"Review addition\".",
+      "前回の操作は書き込まれなかったかキャンセルされました。「追加内容を確認」をクリックして続行できます。"
+    ],
+    "上次有一笔实时添加尚未完成核对。请点下方“核对未确认操作”，确认后再点击“核对添加”。": [
+      "A previous live addition has not been reconciled yet. Click \"Reconcile unconfirmed action\" below before preparing a new addition.",
+      "前回のリアルタイム追加の確認が完了していません。下の「未確認の操作を確認」を押してから「追加内容を確認」をクリックしてください。"
+    ],
+    "仍无法确认上次那笔实时添加的结果，请检查游戏是否仍在角色存档中并重试。": [
+      "Still unable to confirm the previous live addition. Check that the game is loaded into your character save and try again.",
+      "前回のリアルタイム追加の結果を確認できませんでした。ゲームがキャラクターセーブを読み込んでいることを確認して再試行してください。"
+    ],
+    "写入期间游戏背包发生了变化，本次核对已中止。请先点“核对上次实时添加”，并在游戏背包里查看绘卷状态。": [
+      "Your in-game inventory changed during live verification. Click \"Check previous live addition\" and inspect the scroll in your bag first.",
+      "確認中にゲーム内の所持品が変化したため検証を中止しました。先に「前回のリアルタイム追加を確認」を押し、所持品内の絵巻を確認してください。"
+    ],
+    "已核对确认上次那张绘卷已经进入背包。现在可以点“核对添加”继续。": [
+      "Confirmed that the previous scroll entered your bag. You can now click \"Review addition\".",
+      "前回の絵巻が所持品に追加されたことを確認しました。「追加内容を確認」をクリックして続行できます。"
+    ],
+    "已适配版本": [
+      "Adapted version",
+      "対応済みバージョン"
+    ],
+    "张；其余操作中游戏已执行添加，但核对期间背包或游戏进程发生了变化。请先在游戏背包里查看是否已经收到对应绘卷，避免重复添加。": [
+      "scrolls; the game acknowledged the remaining insertion, but the bag or process changed before verification. Check your in-game bag before adding again.",
+      "枚；残りの追加もゲーム側で実行されましたが、確認中に所持品またはプロセスが変化しました。重複を防ぐため、再追加前にゲーム内の所持品を確認してください。"
+    ],
+    "当前所选难度的主线进度不足以生成这个稀有度的地狱武器。请先切换到一个已有进度的难度（或推进当前难度进度）后再查找。": [
+      "Story progress on the selected difficulty is not high enough for a Hell weapon of this rarity. Switch to a difficulty with progress or advance further and try again.",
+      "選択した難易度の進行度がこのレア度の地獄武器を生成する条件に達していません。進行済みの難易度に切り替えるか、進行度を進めてから再度検索してください。"
+    ],
+    "当前检测到": [
+      "Detected",
+      "検出されたバージョン"
+    ],
+    "当前游戏版本号不支持这项操作，继续使用可能出现 bug，操作前请先备份存档。请查看兼容提示中的功能范围，改用存档模式或等待工具更新。": [
+      "This operation is not supported for your current game version. Bugs may occur, so back up your save first. Check the supported scope in the compatibility notice, switch to save mode, or wait for a tool update.",
+      "現在のゲームバージョンはこの操作に対応していません。不具合が発生する可能性があるため、先にセーブデータをバックアップしてください。互換性案内で対応範囲を確認し、セーブモードを使うかツールの更新をお待ちください。"
+    ],
+    "当前游戏版本号与本工具适配版本不一致，使用过程中可能出现 bug，操作前请务必先备份存档。": [
+      "The running game version does not match the adapted version. Bugs may occur during use, so back up your save before proceeding.",
+      "実行中のゲームバージョンは対応バージョンと一致しません。使用中に不具合が発生する可能性があるため、操作前に必ずセーブデータをバックアップしてください。"
+    ],
+    "当前游戏版本号与本工具适配版本不一致，继续使用可能出现 bug，操作前请务必先备份存档。实时内存功能暂未适配此版本，请改用存档模式或等待工具更新。": [
+      "The detected game version does not match the adapted version. Bugs may occur, so back up your save before continuing. Live memory features are not adapted for this build; switch to save mode or wait for a tool update.",
+      "現在のゲームバージョンは本ツールの対応バージョンと一致しません。不具合が発生する可能性があるため、必ずセーブデータをバックアップしてください。リアルタイム機能はこのバージョンに未対応のため、セーブモードを使うかツールの更新をお待ちください。"
+    ],
+    "当前游戏版本号与本工具适配版本不一致，继续使用可能出现 bug，操作前请务必先备份存档。离线搜索与存档编辑按兼容模式运行，实时内存功能暂未适配此版本。": [
+      "The detected game version does not match the version adapted for this tool. Bugs may occur, so back up your save before making changes. Offline search and save editing run in compatibility mode; live memory features are not adapted for this build.",
+      "検出されたゲームのバージョンは本ツールの対応バージョンと一致しません。不具合（バグ）が発生する可能性があるため、操作前に必ずセーブデータをバックアップしてください。オフライン検索とセーブ編集は互換モードで動作し、リアルタイムメモリ機能はこのバージョンに未対応です。"
+    ],
+    "当前游戏版本号与本工具适配版本不一致，继续使用可能出现 bug，操作前请务必先备份存档，并检查工具更新。": [
+      "The game version does not match the adapted version. Bugs may occur, so always back up your save first and check for tool updates.",
+      "ゲームのバージョンが対応バージョンと一致しません。不具合が発生する可能性があるため、操作前に必ずセーブデータをバックアップし、ツールの更新を確認してください。"
+    ],
+    "当前游戏版本号或数据文件与本工具适配版本不一致，可能出现 bug，请先备份存档并检查游戏安装目录或等待工具更新。": [
+      "The game version or data files do not match the version adapted for this tool. Bugs may occur; back up your save, check the game install folder, or wait for a tool update.",
+      "ゲームのバージョンまたはデータファイルが本ツールの対応バージョンと一致しません。不具合が発生する可能性があります。セーブデータをバックアップのうえ、インストール先を確認するかツールの更新をお待ちください。"
+    ],
+    "打开备份目录": [
+      "Open backup folder",
+      "バックアップフォルダを開く"
+    ],
+    "未取得未确认操作的核对结果。": [
+      "Could not retrieve the reconciliation result for the unconfirmed action.",
+      "未確認の操作の確認結果を取得できませんでした。"
+    ],
+    "本工具适配版本为": [
+      "adapted for",
+      "本ツールの対応バージョン"
+    ],
+    "查看版本详情": [
+      "Version details",
+      "バージョンの詳細"
+    ],
+    "核对未确认操作": [
+      "Reconcile unconfirmed action",
+      "未確認の操作を確認"
+    ],
+    "检测到当前游戏版本号与本工具适配版本不一致，继续操作可能出现 bug，请先备份存档。当前没有匹配的数据和运行时配置，不会借用其他版本继续操作。请核对是否选中了当前运行的 Nioh3.exe，或等待工具更新。": [
+      "Detected game version does not match the tool's adapted version. Bugs may occur, so please back up your save first. No matching data or runtime configuration exists for this build, and no other version's tables will be substituted. Check the selected Nioh3.exe or wait for a tool update.",
+      "検出されたゲームのバージョンは本ツールの対応バージョンと一致しません。不具合が発生する可能性があるため、先にセーブデータをバックアップしてください。対応するデータとランタイム設定がないため、他バージョンの設定は流用しません。選択した Nioh3.exe を確認するか、ツールの更新をお待ちください。"
+    ],
+    "检测到游戏版本号与工具适配版本不一致，继续使用可能出现 bug，操作前请务必先备份存档。": [
+      "Detected game version does not match the adapted version. Bugs may occur, so always back up your save first.",
+      "ゲームのバージョンが対応バージョンと一致しません。不具合（バグ）が発生する可能性があるため、操作前に必ずセーブデータをバックアップしてください。"
+    ],
+    "游戏已确认接收过上次那张绘卷，但核对前背包或游戏进程已经变化。请先在游戏背包里确认那张绘卷在不在，再点“核对添加”避免重复。": [
+      "The game acknowledged the previous scroll insertion, but the inventory or game process changed before verification. Check your in-game bag before clicking \"Review addition\" to avoid duplicates.",
+      "ゲーム側で前回の絵巻追加は受理されましたが、確認前に所持品またはゲームプロセスが変化しました。重複を防ぐため、ゲーム内の所持品を確認してから「追加内容を確認」を押してください。"
+    ],
+    "游戏版本不一致": [
+      "Game version mismatch",
+      "ゲームのバージョンが一致しません"
+    ],
+    "游戏版本号不一致": [
+      "Game version mismatch",
+      "ゲームのバージョンが一致しません"
+    ],
+    "版本不一致": [
+      "Version mismatch",
+      "バージョン不一致"
+    ],
+    "绘卷词条数据校验未通过，未写入修改。请重新读取存档后再试；若仍出现，请导出反馈文件发给开发者。": [
+      "Scroll effect validation failed; no changes were written. Reload the save and try again, or export the support file for the developer.",
+      "絵巻の効果データの検証に失敗したため変更を書き込みませんでした。セーブを再読み込みして再試行するか、サポートファイルを書き出して開発者に送ってください。"
+    ],
+    "继续使用可能出现 bug，操作前请务必先备份存档（实时内存功能暂未适配，请使用存档模式）。": [
+      "Bugs may occur while using an unadapted build. Always back up your save before making changes (live memory features are disabled; use save mode).",
+      "未検証のバージョンでは不具合（バグ）が発生する可能性があります。操作前に必ずセーブデータをバックアップしてください（リアルタイム機能は未対応のためセーブモードをご利用ください）。"
+    ],
+    "这张绘卷的当前状态暂不支持实时修改。": [
+      "The current state of this scroll does not support live editing.",
+      "この絵巻の現在の状態はリアルタイム編集に対応していません。"
+    ],
+    "至少一个星号词条": [
+      "At least one starred effect",
+      "星付き効果が1つ以上"
+    ],
+    "匹配预览中至少有一个带星号的主词条或副词条的绘卷。": [
+      "Match scrolls with a starred main or secondary effect in the preview.",
+      "プレビューの主効果または副効果に星付き効果が1つ以上ある絵巻を検索します。"
+    ],
+    "移除星号词条筛选": [
+      "Remove starred-effect filter",
+      "星付き効果の条件を解除"
+    ],
+    "星号词条": [
+      "Starred effect",
+      "星付き効果"
+    ],
+    "当前绘卷类型和稀有度无法生成星号词条。": [
+      "This scroll type and rarity cannot generate a starred effect.",
+      "この絵巻の種類と希少度では星付き効果が出現しません。"
+    ],
+    "当前搜索服务不支持星号词条筛选。": [
+      "The connected search worker does not support starred-effect filtering.",
+      "接続中の検索サービスでは星付き効果で絞り込めません。"
+    ],
+    "四周目 · 普通战绘卷": [
+      "NG4 · Standard Battle Scroll",
+      "4周目 · 通常の戦絵巻"
+    ],
+    "五周目 · 战界绘卷": [
+      "NG5 · Calamity Scroll",
+      "5周目 · 戦界の絵巻"
+    ],
+    "战界层级": [
+      "Calamity tier",
+      "戦界の階層"
+    ],
+    "普通修罗（≤20）": [
+      "Normal Shura (≤20)",
+      "通常修羅（≤20）"
+    ],
+    "深层修罗（>20）": [
+      "Deep Shura (>20)",
+      "深層修羅（>20）"
+    ],
+    "四周目使用普通战绘卷。": [
+      "NG4 uses Standard Battle Scrolls.",
+      "4周目では通常の戦絵巻を使用します。"
+    ],
+    "五周目使用战界绘卷。修罗 20 层及以下属于普通修罗，第 21 层起属于深层修罗。": [
+      "NG5 uses Calamity Scrolls. Shura floor 20 and below is Normal Shura. Deep Shura starts at floor 21.",
+      "5周目では戦界の絵巻を使用します。修羅の20層以下は通常修羅、21層以降は深層修羅です。"
+    ],
+    "测试版启动提示": [
+      "Beta startup notice",
+      "テスト版起動のお知らせ"
+    ],
+    "当前仍是 Beta 测试版本": [
+      "This is still a Beta test build",
+      "現在はまだベータテスト版です"
+    ],
+    "本构建仍处于 Beta 测试阶段，部分功能仍在验证与完善中，使用过程中可能遇到异常。": [
+      "This build is still in Beta testing. Some features are still being verified, and unexpected issues may occur.",
+      "このビルドはまだベータテスト中です。一部の機能は検証中のため、予期しない不具合が発生する可能性があります。"
+    ],
+    "请先备份存档": [
+      "Back up your saves first",
+      "先にセーブデータをバックアップしてください"
+    ],
+    "在编辑存档或使用游戏内实时内存功能前，请务必先备份存档。你可以随时在“存档管理”中创建备份与恢复。": [
+      "Always back up your save files before editing saves or using live memory features. You can create and restore backups anytime in Saves.",
+      "セーブデータの編集やゲーム内リアルタイムメモリ機能を使う前に、必ずセーブデータをバックアップしてください。「セーブ管理」からいつでもバックアップと復元ができます。"
+    ],
+    "欢迎反馈 Bug 与建议": [
+      "Bug reports and feedback welcome",
+      "バグ報告・ご意見をお待ちしています"
+    ],
+    "如遇到报错或异常，可导出反馈文件并附带操作步骤，通过 GitHub Issues 或作者 QQ 群提交反馈。": [
+      "If you encounter errors or unexpected behavior, export a feedback bundle with reproduction steps and submit it via GitHub Issues or the QQ group.",
+      "エラーや不具合を見つけた場合は、フィードバックファイルを書き出し、再現手順とあわせて GitHub Issues または作者の QQ グループへご連絡ください。"
+    ],
+    "打开存档管理": [
+      "Open Saves",
+      "セーブ管理を開く"
+    ],
+    "我知道了": [
+      "Got it",
+      "了解しました"
+    ],
+    "强化武技": [
+      "Enhanced Martial Art",
+      "強化武技"
+    ],
+    "强化武技：": [
+      "Enhanced Martial Art: ",
+      "強化武技："
+    ],
+    "强化武技不适用于这件装备。": [
+      "This Enhanced Martial Art does not apply to this equipment.",
+      "この強化武技はこの装備には適用できません。"
+    ],
+    "这个强化武技不适用于当前装备或稀有度": [
+      "This Enhanced Martial Art does not apply to this equipment or rarity.",
+      "この強化武技は現在の装備またはレア度には適用できません。"
+    ],
+    "只有非地狱的稀有度 5 近战武器可携带强化武技。": [
+      "Only non-Hell rarity 5 melee weapons can carry an Enhanced Martial Art.",
+      "地獄武器ではないレア度5の近接武器のみ強化武技を付与できます。"
+    ],
+    "该武技物理与属性 HP 伤害 +50%（独立乘区，不随爱用度变化）": [
+      "Physical & elemental HP damage +50% (independent multiplier, unaffected by familiarity)",
+      "この武技の物理・属性HPダメージ +50%（独立乗算、愛用度非依存）"
+    ],
+    "精力伤害 +20%（含妖怪精力上限削减，不增加 HP 伤害）": [
+      "Ki damage +20% (also boosts Yokai max Ki damage; no HP damage bonus)",
+      "気力ダメージ +20%（妖怪の気力上限削り含む、HPダメージ増加なし）"
+    ],
+    "可自然掉落，但会被地狱武技判定覆盖（额外战斗加成 +0%）": [
+      "Can roll naturally, but overridden by Crucible Art check (+0% extra combat bonus).",
+      "自然に抽選されますが、地獄武技判定に上書きされます（追加戦闘ボーナス +0%）。"
     ]
   },
   "game": {

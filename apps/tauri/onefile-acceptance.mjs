@@ -9,6 +9,38 @@ import assert from 'node:assert/strict';
 
 export const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 export const digest = bytes => createHash('sha256').update(bytes).digest('hex');
+const EARLY_STABLE_NOTICE_VERSIONS = new Set(['0.8.18', '0.8.19']);
+export const isBetaVersion = version => typeof version === 'string' && /-beta(?:\.\d+)?$/i.test(version.trim());
+export const shouldShowStartupBetaNotice = version => {
+  if (typeof version !== 'string') return false;
+  const trimmed = version.trim();
+  return Boolean(trimmed) && (isBetaVersion(trimmed) || EARLY_STABLE_NOTICE_VERSIONS.has(trimmed.replace(/^v/i, '')));
+};
+/**
+ * Wait for and dismiss the automatic beta startup notice on beta/early-release builds.
+ * Suites that assert the notice copy itself should check it before calling this.
+ */
+export async function dismissBetaStartupNotice(page, diagnostics = undefined) {
+  const report = diagnostics ?? await page.evaluate(async () => {
+    if (typeof window.support?.diagnostics !== 'function') {
+      throw new Error('Desktop diagnostics API is unavailable');
+    }
+    return window.support.diagnostics();
+  });
+  const version = typeof report?.version === 'string' ? report.version.trim() : '';
+  assert.ok(version, 'Desktop diagnostics did not return a usable version');
+  const notice = page.locator('dialog[data-beta-startup-notice="true"]');
+  if (shouldShowStartupBetaNotice(version)) {
+    await notice.waitFor({state: 'visible', timeout: 10000});
+  } else if (!(await notice.count())) {
+    return false;
+  } else {
+    await notice.waitFor({state: 'visible', timeout: 5000});
+  }
+  await notice.locator('[data-action="beta-notice-confirm"]').click();
+  await notice.waitFor({state: 'detached', timeout: 5000});
+  return true;
+}
 export async function inspectOnefile(path) {
   const bytes = await readFile(path), footer = bytes.subarray(-56);
   assert.equal(footer.subarray(0, 16).toString('ascii'), 'NIOH3_ONEFILE_V1');
@@ -29,7 +61,7 @@ export async function isolatedEnvironment(root) {
   await new Promise(resolve => server.close(resolve));
   const profile = join(root, 'profile');
   const env = {...process.env, LOCALAPPDATA: join(root, 'local'), NIOH3_STATE_ROOT: join(root, 'state'),
-    NIOH3_TAURI_TEST_ROOT: profile, NIOH3_TAURI_TEST_DEBUG_PORT: String(port)};
+    NIOH3_TAURI_TEST_ROOT: profile, NIOH3_TAURI_TEST_DEBUG_PORT: String(port), NIOH3_DISABLE_TELEMETRY: '1'};
   // The real launcher, rather than a test shell, must set its process context.
   for (const key of ['NIOH3_ONEFILE_EXE', 'NIOH3_ONEFILE_PID', 'NIOH3_ONEFILE_PAYLOAD_SHA256']) delete env[key];
   return {env, profile, port};
@@ -51,6 +83,7 @@ export async function connect(port, child) {
   await page.getByText('请选择筛选条件。', {exact:true}).waitFor({timeout:45000});
   const diagnostics = await page.evaluate(() => window.support.diagnostics());
   assert.equal(diagnostics.packageVerification.ok, true, JSON.stringify(diagnostics.packageVerification));
+  await dismissBetaStartupNotice(page, diagnostics);
   let ready;
   for (let index = 0; index < 100; index++) {
     ready = await page.evaluate(() => window.review.update({action:'status', channel:'stable'}));

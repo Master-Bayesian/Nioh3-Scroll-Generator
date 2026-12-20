@@ -26,6 +26,14 @@ if(!serve)await writeFile(join(output,'stylesheet.css'),css);
 const keys=[50152,19338,41583,29207,60307,1486,18917,50326,41813];
 const testRanks=Array.from({length:23},(_,level)=>({level,fame:level?level*28+12:0,points:level*50}));
 const catalog=serve?JSON.parse(await readFile(new URL('../../crates/nioh3-runtime/src/title_progress_catalog.json',import.meta.url),'utf8')):null;
+const pc30002=serve&&process.argv.includes('--pc30002');
+if(pc30002){
+ const extension=JSON.parse(await readFile(new URL('../../crates/nioh3-runtime/src/title_progress_30002.json',import.meta.url),'utf8'));
+ catalog.titles.push(...extension.titles);
+ catalog.ranks.push(...extension.ranks);
+ assert.equal(new Set(catalog.titles.map(row=>row.id)).size,477);
+ assert.equal(catalog.ranks.at(-1).fame,1250);
+}
 const ranks=catalog?.ranks??testRanks;
 const testTitles=[
  {id:2829,category_id:29207,name:'狩猎饿鬼者',condition:'打倒了一定以上数量的饿鬼。',group:'2:6953',count:'37',threshold:50,fame:17,editable:true,acquired:false},
@@ -54,7 +62,7 @@ const groups=keys.map((category_id,index)=>{
  const fame=[301,124,210,198,138,81,247,132,180][index];
  const spent=[284,106,220,224,80,68,154,118,224][index];
  const {level:rank,points:earned}=ranks.findLast(row=>row.fame<=fame);
- return {category_id,rank,fame,earned,spent,available:earned-spent,editable:true};
+ return {category_id,rank,fame,earned,spent,available:earned-spent,editable:!pc30002};
 });
 const scriptJson=value=>JSON.stringify(value).replaceAll('<','\\u003c');
 const bridge=`

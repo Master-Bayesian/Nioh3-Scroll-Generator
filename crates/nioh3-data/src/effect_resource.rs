@@ -23,7 +23,7 @@ use super::{
     TABLE_HEADER_BYTES,
 };
 
-/// Shipped Grace maps, relative to the product `nioh3_scroll_editor/data` root.
+/// Shipped Grace maps, relative to the product `data` root.
 pub const GRACE_MAP_PATHS: [(u8, &str); 2] = [
     (4, "grace_output_map_e604_r4_current.json"),
     (5, "grace_output_map_e604_r5_current.json"),
@@ -40,7 +40,7 @@ const BONUS_CURVE_ROW_BYTES: usize = 0x58;
 
 /// Load every M2.1 effect resource below `data_root`.
 ///
-/// `data_root` is the product `nioh3_scroll_editor/data` directory. Missing,
+/// `data_root` is the product `data` directory. Missing,
 /// undeclared, duplicated, escaping, schema-mismatched, or digest-mismatched
 /// resources are reported as errors instead of being silently substituted.
 ///
@@ -64,10 +64,121 @@ pub fn load_effect_resource_for_file_version(
     data_root: &Path,
     file_version: (u16, u16, u16, u16),
 ) -> Result<EffectResourceBytes, Box<dyn Error>> {
+    if is_pc3_supported_version(file_version) {
+        let (_, resources) = installed_pc30001()?;
+        return pc30001_bytes(&resources);
+    }
     load_effect_resource_from_dir(
         data_root,
         super::r4_resource_dir_for_file_version(file_version)?,
     )
+}
+
+pub const PC30001_VERSION: (u16, u16, u16, u16) = (3, 0, 1, 0);
+pub const PC30002_VERSION: (u16, u16, u16, u16) = (3, 0, 2, 0);
+pub const PC30001_DIRECTORY: &str = "pc30001-installed-archive";
+
+pub const fn is_pc3_supported_version(version: (u16, u16, u16, u16)) -> bool {
+    matches!(version, PC30001_VERSION | PC30002_VERSION)
+}
+
+pub fn installed_pc30001() -> Result<(std::path::PathBuf, nioh3_pc30001::Resources), String> {
+    let path = std::env::var_os("NIOH3_PC30001_EXECUTABLE")
+        .filter(|p| !p.is_empty())
+        .map(std::path::PathBuf::from)
+        .ok_or("RESOURCE_MISMATCH: NIOH3_PC30001_EXECUTABLE is required")?;
+    let r = nioh3_pc30001::Resources::load(&path).map_err(|e| format!("RESOURCE_MISMATCH: {e}"))?;
+    Ok((path, r))
+}
+
+/// Invert the inclusive (sum + 1) binary32 lottery into a dense partition.
+pub fn pc30001_grace_map(
+    r: &nioh3_pc30001::Resources,
+    item: u16,
+    rarity: u8,
+    mask: u8,
+) -> Result<Option<GraceMap>, String> {
+    use nioh3_pc30001::scroll_engine::{ScrollContext, CALAMITY};
+    let ctx = ScrollContext::new(item, rarity)?;
+    if !matches!((item, mask), (CALAMITY, 2 | 4)) && (item == CALAMITY || mask != 1) {
+        return Err("invalid Grace mode".into());
+    }
+    let pool = r.grace_pool(ctx.weight()?, mask, u32::MAX, false)?;
+    if pool.is_empty() {
+        return Ok(None);
+    }
+    let bound = pool.iter().map(|p| p.1).sum::<u32>() + 1;
+    let mut ranges = Vec::new();
+    let mut start = 0u32;
+    let mut cumulative = 0;
+    for (id, weight) in pool {
+        cumulative += weight;
+        let mut end = start;
+        while end < 65536 && ((end as f32 / 65536.0 * bound as f32) as u32) <= cumulative {
+            end += 1;
+        }
+        if end > start {
+            ranges.push(GraceRange {
+                start: start as u16,
+                end: (end - 1) as u16,
+                effect_id: id.into(),
+            });
+        }
+        start = end;
+    }
+    let map = GraceMap {
+        format: GRACE_MAP_FORMAT.into(),
+        game_version: nioh3_pc30001::VERSION.into(),
+        record_type: item.into(),
+        rarity,
+        capture_state: format!("installed-mode-{mask}"),
+        effect_slot: rarity + 1,
+        ranges,
+    };
+    map.validate().map_err(|e| format!("{e:?}"))?;
+    Ok(Some(map))
+}
+
+// Expose native widths to raw-resource callers. Never feed these bytes into
+// the legacy fixed-stride EffectTableIndex. Typed execution uses Resources.
+fn pc30001_bytes(r: &nioh3_pc30001::Resources) -> Result<EffectResourceBytes, Box<dyn Error>> {
+    fn table<const N: usize>(t: &nioh3_pc30001::resources::Table<N>) -> EffectTableBytes {
+        EffectTableBytes {
+            row_size: N,
+            rows: t.raw().to_vec(),
+        }
+    }
+    let mut grace_maps = Vec::new();
+    for (item, mask) in [
+        (0xe604, 1),
+        (0x1e82, 1),
+        (0x516d, 1),
+        (0xdd82, 1),
+        (0xd523, 2),
+        (0xd523, 4),
+    ] {
+        for rarity in [4, 5] {
+            if let Some(map) = pc30001_grace_map(r, item, rarity, mask)? {
+                grace_maps.push(map)
+            }
+        }
+    }
+    Ok(EffectResourceBytes {
+        schema: PC30001_DIRECTORY.into(),
+        item: table(&r.item),
+        effect_group: table(&r.effect_group),
+        category: table(&r.category),
+        category_count_multiplier: table(&r.category_count_multiplier),
+        level_curve: table(&r.level_curve),
+        effect: table(&r.effect),
+        optional_multiplier: table(&r.optional_multiplier),
+        rarity_roll: table(&r.rarity_roll),
+        special_context: table(&r.selector_headers),
+        bonus_curve_rows: r.bonus_curve.raw().to_vec(),
+        bonus_curve_index: Vec::new(),
+        playthrough_progress: Vec::new(),
+        grace_maps,
+    })
 }
 
 fn load_effect_resource_from_dir(
@@ -325,9 +436,50 @@ mod tests {
     use super::*;
     use crate::{sha256_hex_upper, R4_RESOURCE_DIR_V202};
 
+    #[test]
+    fn installed_grace_partitions_match_every_draw() {
+        use nioh3_pc30001::scroll_engine::{draw_weighted, ScrollContext, Stream};
+        let Some(ref exe) = crate::pc30001_test_input::game() else {
+            return;
+        };
+        let r = nioh3_pc30001::Resources::load(exe).unwrap();
+        let raw = pc30001_bytes(&r).unwrap();
+        assert_eq!(raw.level_curve.rows.len(), 501 * 10);
+        assert_eq!(raw.bonus_curve_rows.len(), 682 * 84);
+        assert_eq!(raw.grace_maps.len(), 10);
+        assert!(raw.grace_maps.iter().any(|m| m.record_type == 0xdd82
+            && m.rarity == 5
+            && m.capture_state == "installed-mode-1"));
+        for map in &raw.grace_maps {
+            let mask = map
+                .capture_state
+                .strip_prefix("installed-mode-")
+                .unwrap()
+                .parse()
+                .unwrap();
+            let ctx = ScrollContext::new(map.record_type as u16, map.rarity).unwrap();
+            let pool = r
+                .grace_pool(ctx.weight().unwrap(), mask, u32::MAX, false)
+                .unwrap();
+            if mask == 1 && map.record_type == 0xdd82 && map.rarity == 5 {
+                assert_eq!(pool.len(), 20);
+                for id in [0xedde, 0x29af] {
+                    assert!(pool.iter().any(|entry| entry.0 == id));
+                }
+            }
+            for v in 0..=u16::MAX {
+                let state = u32::from(v) << 16;
+                let seed = state.wrapping_sub(1).wrapping_mul(0xa5e2a705);
+                let actual = draw_weighted(&pool, &mut Stream::new(seed)).unwrap();
+                assert_eq!(map.grace_id_for_first_u16(v), Some(actual.into()));
+            }
+        }
+        assert!(pc30001_grace_map(&r, 0xe604, 5, 4).is_err());
+    }
+
     /// The shipped product data root inside this checkout.
     fn shipped_data_root() -> PathBuf {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../nioh3_scroll_editor/data")
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data")
     }
 
     fn scratch_dir(name: &str) -> PathBuf {

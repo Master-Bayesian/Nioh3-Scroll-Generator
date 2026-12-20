@@ -1,0 +1,1470 @@
+{
+  "schema": "nioh3-pc202-equipment-original-whole-loop-replays/v1",
+  "game_version": "2.0.2.0",
+  "native_lottery_rva": "0x557F34",
+  "native_builder_rva": "0x5515FC",
+  "native_affix_ctor": "0x551314",
+  "original_program_sha256": "cda860c622303af8ed20d903830ad9a2beb935cb98233c995b4a4d2fd297046f",
+  "native_table_sha256": {
+    "item": "f680966b0a21ab64eadf31a26e80f83e2eeeaac1446e305bb87b9e64617b53ce",
+    "category": "d241b12ad80d134eefd79e497da888b547ca5d1c3913b6230d67eb652bf433d7",
+    "effect_group": "331e0320da0a4e552684962cac56d2b70edde063b568f62468450e51ec802629",
+    "effect": "d25d988c5c2a39d079b3d02933eaf6292421b92c5b84f5bf097ac1b8b8792912",
+    "category_count_multiplier": "b2e7fd2aceae4b499cfd4c86c851daa1ef784801ebea108c63619527f95e7ca2",
+    "optional_multiplier": "df3f3f261b84c416f12dc9433bfc5427069b9e6e1ac9528eb1f4d01a3b8b7eea",
+    "level_curve": "e5e098e176c1f299c8a53b7388c02cf26d02edffaabf1ca366783e13ddac9921",
+    "rarity_roll": "ee21d1749973973fcda962c13f18fd9c874260dd12f4ee47d66de2ce4772796f",
+    "difficulty": "40dcaeec30a72e870b38554234b9557ecb60c95f4eb4114bbb8e5dd26a2014dd"
+  },
+  "slot_preserved_input_bits": [
+    0,
+    0,
+    255,
+    255,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    255,
+    0,
+    0,
+    254,
+    255,
+    0,
+    0,
+    0,
+    0
+  ],
+  "digest_definition": "SHA-256 over seven physical slots of 24 bytes each. For each byte j, output stored[j] & ~slot_preserved_input_bits[j]. Both the original-builder result and the independent saved fixture must hash to the recorded digest.",
+  "scope": "Positive rows are reachability witnesses. Only rows labeled exact_logged_seed_context carry a historical input recorded before the lottery. Source controls do not determine the historical enemy or exact active scroll.",
+  "seed_context": "Player class 3, progress [6510,7710,0,7710], effective area zero; preferred effect, when present, uses 150.0 at B11A from native rule C1A5.",
+  "positives": [
+    {
+      "item": "0xC928",
+      "seed": "0xE93B",
+      "source": "hell1",
+      "population": "last-nine",
+      "flags": 5,
+      "threshold": 10000,
+      "mode": 0,
+      "preferred_effect": 0,
+      "exact_logged_seed_context": false,
+      "expected_native_written_168bitset_sha256": "1a09cd5b844abf80dd3aff16814e6b0862b4fda03f1e47e8efc34853b593b1b9",
+      "promotion_tickets": [
+        {
+          "ticket": 7770,
+          "threshold": 10000,
+          "success": true
+        }
+      ],
+      "grace_tickets": []
+    },
+    {
+      "item": "0xE696",
+      "seed": "0x2855",
+      "source": "hell1",
+      "population": "last-nine",
+      "flags": 5,
+      "threshold": 10000,
+      "mode": 0,
+      "preferred_effect": 0,
+      "exact_logged_seed_context": false,
+      "expected_native_written_168bitset_sha256": "1ec4c17f4d404730179a55b3e650b21f1adeb1a9476c04de1646f9b91eb30979",
+      "promotion_tickets": [
+        {
+          "ticket": 3504,
+          "threshold": 10000,
+          "success": true
+        }
+      ],
+      "grace_tickets": []
+    },
+    {
+      "item": "0xA36B",
+      "seed": "0xD4CF",
+      "source": "hell1",
+      "population": "last-nine",
+      "flags": 5,
+      "threshold": 10000,
+      "mode": 0,
+      "preferred_effect": 0,
+      "exact_logged_seed_context": false,
+      "expected_native_written_168bitset_sha256": "84de8366f0191945fa7aeef428cf74168b1f3c37f5292b103d2a91a01c783d99",
+      "promotion_tickets": [
+        {
+          "ticket": 9019,
+          "threshold": 10000,
+          "success": true
+        }
+      ],
+      "grace_tickets": []
+    },
+    {
+      "item": "0xDC25",
+      "seed": "0x74FF",
+      "source": "hell2",
+      "population": "last-nine",
+      "flags": 5,
+      "threshold": 10000,
+      "mode": 0,
+      "preferred_effect": 0,
+      "exact_logged_seed_context": false,
+      "expected_native_written_168bitset_sha256": "f1105e02f0fd40c0571b2e7f9d6b77ff178e2bf67ce2b212c4dbbc05af48eaa6",
+      "promotion_tickets": [
+        {
+          "ticket": 3811,
+          "threshold": 10000,
+          "success": true
+        }
+      ],
+      "grace_tickets": []
+    },
+    {
+      "item": "0x9BB6",
+      "seed": "0x682F",
+      "source": "hell2",
+      "population": "last-nine",
+      "flags": 5,
+      "threshold": 10000,
+      "mode": 0,
+      "preferred_effect": 18412,
+      "exact_logged_seed_context": false,
+      "expected_native_written_168bitset_sha256": "901182f4df05fa8a5e05b067da56021bb46e7906cb82f220fa0813b47a9741c6",
+      "promotion_tickets": [
+        {
+          "ticket": 8920,
+          "threshold": 10000,
+          "success": true
+        }
+      ],
+      "grace_tickets": [
+        {
+          "ticket": 8150,
+          "threshold": 1500,
+          "success": false
+        }
+      ]
+    },
+    {
+      "item": "0x4BF7",
+      "seed": "0x2F50",
+      "source": "hell1",
+      "population": "last-nine",
+      "flags": 1,
+      "threshold": 0,
+      "mode": 3,
+      "preferred_effect": 18412,
+      "exact_logged_seed_context": false,
+      "expected_native_written_168bitset_sha256": "42d31e8a8c5dca940f6cb8401cc9f5692c3cdc7bc6a9256c852aa7440e22f64e",
+      "promotion_tickets": [
+        {
+          "ticket": 9897,
+          "threshold": 600,
+          "success": false
+        }
+      ],
+      "grace_tickets": [
+        {
+          "ticket": 9494,
+          "threshold": 1500,
+          "success": false
+        }
+      ]
+    },
+    {
+      "item": "0x4BF7",
+      "seed": "0x794B",
+      "source": "hell1",
+      "population": "last-nine",
+      "flags": 1,
+      "threshold": 0,
+      "mode": 3,
+      "preferred_effect": 18412,
+      "exact_logged_seed_context": false,
+      "expected_native_written_168bitset_sha256": "03ac6bd4cdfc3850e229b3759c5eaf4dd19383c38dc181feacbcd970f9188389",
+      "promotion_tickets": [
+        {
+          "ticket": 6911,
+          "threshold": 600,
+          "success": false
+        }
+      ],
+      "grace_tickets": [
+        {
+          "ticket": 9377,
+          "threshold": 1500,
+          "success": false
+        }
+      ]
+    },
+    {
+      "item": "0x93A0",
+      "seed": "0x403F",
+      "source": "hell2",
+      "population": "last-nine",
+      "flags": 1,
+      "threshold": 0,
+      "mode": 3,
+      "preferred_effect": 18412,
+      "exact_logged_seed_context": true,
+      "expected_native_written_168bitset_sha256": "34fdf9d168008be5cf1553ef7ccc11699c1cbd9439d865ce719d572b9feba677",
+      "promotion_tickets": [
+        {
+          "ticket": 8770,
+          "threshold": 600,
+          "success": false
+        }
+      ],
+      "grace_tickets": [
+        {
+          "ticket": 6463,
+          "threshold": 1500,
+          "success": false
+        }
+      ]
+    },
+    {
+      "item": "0x93A0",
+      "seed": "0x49B0",
+      "source": "hell2",
+      "population": "last-nine",
+      "flags": 1,
+      "threshold": 0,
+      "mode": 3,
+      "preferred_effect": 18412,
+      "exact_logged_seed_context": true,
+      "expected_native_written_168bitset_sha256": "8e28fe0894bd81bee1311d387f60c0c6099365a1075fcc24107f47eff38fe114",
+      "promotion_tickets": [
+        {
+          "ticket": 8857,
+          "threshold": 600,
+          "success": false
+        }
+      ],
+      "grace_tickets": [
+        {
+          "ticket": 9450,
+          "threshold": 1500,
+          "success": false
+        }
+      ]
+    },
+    {
+      "item": "0x069B",
+      "seed": "0x6B52",
+      "source": "hell1",
+      "population": "direct-2000-control",
+      "flags": 5,
+      "threshold": 2000,
+      "mode": 0,
+      "preferred_effect": 0,
+      "exact_logged_seed_context": true,
+      "expected_native_written_168bitset_sha256": "3e362ae98eed26528edbeb6a14bfe7ae801b61bcbcc8289fe83e61bc282c3071",
+      "promotion_tickets": [
+        {
+          "ticket": 5900,
+          "threshold": 2000,
+          "success": false
+        }
+      ],
+      "grace_tickets": []
+    },
+    {
+      "item": "0x4BF7",
+      "seed": "0x04BE",
+      "source": "hell1",
+      "population": "previous-nine",
+      "flags": 0,
+      "threshold": 0,
+      "mode": 0,
+      "preferred_effect": 18412,
+      "exact_logged_seed_context": false,
+      "expected_native_written_168bitset_sha256": "6edd1d68c93ed7e53c143ddbd2712047548eb6cc557c6ffd80bc2bfc736a7875",
+      "promotion_tickets": [
+        {
+          "ticket": 294,
+          "threshold": 300,
+          "success": true
+        }
+      ],
+      "grace_tickets": [
+        {
+          "ticket": 4459,
+          "threshold": 1500,
+          "success": false
+        }
+      ]
+    },
+    {
+      "item": "0x9C3C",
+      "seed": "0x1536",
+      "source": "hell1",
+      "population": "previous-nine",
+      "flags": 0,
+      "threshold": 0,
+      "mode": 0,
+      "preferred_effect": 18412,
+      "exact_logged_seed_context": false,
+      "expected_native_written_168bitset_sha256": "6452c5c22df9a06fe80fc3f76f5eaeacf4dd2f649bc950cc277ab8a9630c1348",
+      "promotion_tickets": [
+        {
+          "ticket": 4878,
+          "threshold": 300,
+          "success": false
+        }
+      ],
+      "grace_tickets": [
+        {
+          "ticket": 7275,
+          "threshold": 1500,
+          "success": false
+        }
+      ]
+    },
+    {
+      "item": "0x67F8",
+      "seed": "0x47A2",
+      "source": "hell1",
+      "population": "previous-nine",
+      "flags": 0,
+      "threshold": 0,
+      "mode": 0,
+      "preferred_effect": 18412,
+      "exact_logged_seed_context": false,
+      "expected_native_written_168bitset_sha256": "5c69d67b21897b7a8ac4791603bdcc5463a818630f84fcb095cfed5b00075d5d",
+      "promotion_tickets": [
+        {
+          "ticket": 8456,
+          "threshold": 300,
+          "success": false
+        }
+      ],
+      "grace_tickets": [
+        {
+          "ticket": 5887,
+          "threshold": 1500,
+          "success": false
+        }
+      ]
+    },
+    {
+      "item": "0xF523",
+      "seed": "0x86C4",
+      "source": "hell1",
+      "population": "previous-nine",
+      "flags": 0,
+      "threshold": 0,
+      "mode": 0,
+      "preferred_effect": 18412,
+      "exact_logged_seed_context": false,
+      "expected_native_written_168bitset_sha256": "1e93c7ad0d9ea9517699e89a06c0fd7f922af6522c4848da8fc476374f2a6479",
+      "promotion_tickets": [
+        {
+          "ticket": 3257,
+          "threshold": 300,
+          "success": false
+        }
+      ],
+      "grace_tickets": [
+        {
+          "ticket": 8709,
+          "threshold": 1500,
+          "success": false
+        }
+      ]
+    },
+    {
+      "item": "0x5095",
+      "seed": "0xFBF4",
+      "source": "hell2",
+      "population": "previous-nine",
+      "flags": 0,
+      "threshold": 0,
+      "mode": 0,
+      "preferred_effect": 18412,
+      "exact_logged_seed_context": false,
+      "expected_native_written_168bitset_sha256": "dc9e804ad476e437a09ce51e85f4bc46ed4a4ec8b8a16009097e1c09a9d0a8ed",
+      "promotion_tickets": [
+        {
+          "ticket": 2856,
+          "threshold": 300,
+          "success": false
+        }
+      ],
+      "grace_tickets": [
+        {
+          "ticket": 1499,
+          "threshold": 1500,
+          "success": true
+        }
+      ]
+    },
+    {
+      "item": "0x1B0F",
+      "seed": "0xA8A9",
+      "source": "hell2",
+      "population": "previous-nine",
+      "flags": 0,
+      "threshold": 0,
+      "mode": 0,
+      "preferred_effect": 18412,
+      "exact_logged_seed_context": false,
+      "expected_native_written_168bitset_sha256": "55993e1f7f3a0a6aa5b2775d9ec5836413a2a918a7097ca29ce77bb941ed7483",
+      "promotion_tickets": [
+        {
+          "ticket": 4570,
+          "threshold": 300,
+          "success": false
+        }
+      ],
+      "grace_tickets": [
+        {
+          "ticket": 6419,
+          "threshold": 1500,
+          "success": false
+        }
+      ]
+    },
+    {
+      "item": "0xE61E",
+      "seed": "0x2A6B",
+      "source": "hell2",
+      "population": "previous-nine",
+      "flags": 0,
+      "threshold": 0,
+      "mode": 0,
+      "preferred_effect": 18412,
+      "exact_logged_seed_context": false,
+      "expected_native_written_168bitset_sha256": "fcb5f4c393823283a61b190602041e897ee0e9a9d40ded089df9b65000b08094",
+      "promotion_tickets": [
+        {
+          "ticket": 40,
+          "threshold": 300,
+          "success": true
+        }
+      ],
+      "grace_tickets": [
+        {
+          "ticket": 4011,
+          "threshold": 1500,
+          "success": false
+        }
+      ]
+    },
+    {
+      "item": "0xE29B",
+      "seed": "0x6EAB",
+      "source": "hell2",
+      "population": "previous-nine",
+      "flags": 3,
+      "threshold": 0,
+      "mode": 0,
+      "preferred_effect": 18412,
+      "exact_logged_seed_context": false,
+      "expected_native_written_168bitset_sha256": "9c8b992b2acfb1856d2a4b7462d56bdc774a7bc1dd77ed2fd7a75e2a01323289",
+      "promotion_tickets": [
+        {
+          "ticket": 2433,
+          "threshold": 2600,
+          "success": true
+        }
+      ],
+      "grace_tickets": [
+        {
+          "ticket": 3044,
+          "threshold": 1500,
+          "success": false
+        }
+      ]
+    },
+    {
+      "item": "0x01A8",
+      "seed": "0xD974",
+      "source": "hell2",
+      "population": "previous-nine",
+      "flags": 0,
+      "threshold": 0,
+      "mode": 0,
+      "preferred_effect": 18412,
+      "exact_logged_seed_context": false,
+      "expected_native_written_168bitset_sha256": "047e6dc48de5796dcf25efff05a05e0a89549dbffcaf25b0c8c03d137678efe9",
+      "promotion_tickets": [
+        {
+          "ticket": 1040,
+          "threshold": 300,
+          "success": false
+        }
+      ],
+      "grace_tickets": [
+        {
+          "ticket": 230,
+          "threshold": 1500,
+          "success": true
+        }
+      ]
+    }
+  ],
+  "negative_source_controls": [
+    {
+      "change": "clear-forced-override",
+      "item": "0xC928",
+      "seed": "0xE93B",
+      "flags": 1,
+      "threshold": 0,
+      "mode": 0,
+      "preferred_effect": 0,
+      "differ_at_six_display_fields": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "differ_at_native_written_bits": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "original_fault_native_written_digest": "8bffbf95caa2070d0939dcb94eea66b70ca122d19f057683c3f3d4ebaec185ea",
+      "original_fault_native_written_slot_hex": [
+        "552d000013bb00000a0000005c9708000000000000000000",
+        "e6b200002eb7000036000000590300000000000000000000",
+        "793c0000333b0000020000005c1400000000000000000000",
+        "f786000007510000100000005a1200000000000000000000",
+        "4f260000062d000000000000004c01000000000000000000",
+        "00000000ffffffff00000000000000000000000000000000",
+        "00000000ffffffff00000000000000000000000000000000"
+      ],
+      "original_positive_native_written_slot_hex": [
+        "d0a7000056db00008e000000589f04000000000000000000",
+        "c85c0000545e00000e000000590300000000000000000000",
+        "1c4300000f400000210000005c1400000000000000000000",
+        "30bf0000efd70000110000005d1200000000000000000000",
+        "4f260000062d000000000000004c09000000000000000000",
+        "00000000ffffffff00000000000000000000000000000000",
+        "00000000ffffffff00000000000000000000000000000000"
+      ],
+      "actual_byte_deltas": [
+        [
+          0,
+          0,
+          208,
+          85
+        ],
+        [
+          0,
+          1,
+          167,
+          45
+        ],
+        [
+          0,
+          4,
+          86,
+          19
+        ],
+        [
+          0,
+          5,
+          219,
+          187
+        ],
+        [
+          0,
+          8,
+          142,
+          10
+        ],
+        [
+          0,
+          12,
+          88,
+          92
+        ],
+        [
+          0,
+          13,
+          159,
+          151
+        ],
+        [
+          0,
+          14,
+          4,
+          8
+        ],
+        [
+          1,
+          0,
+          200,
+          230
+        ],
+        [
+          1,
+          1,
+          92,
+          178
+        ],
+        [
+          1,
+          4,
+          84,
+          46
+        ],
+        [
+          1,
+          5,
+          94,
+          183
+        ],
+        [
+          1,
+          8,
+          14,
+          54
+        ],
+        [
+          2,
+          0,
+          28,
+          121
+        ],
+        [
+          2,
+          1,
+          67,
+          60
+        ],
+        [
+          2,
+          4,
+          15,
+          51
+        ],
+        [
+          2,
+          5,
+          64,
+          59
+        ],
+        [
+          2,
+          8,
+          33,
+          2
+        ],
+        [
+          3,
+          0,
+          48,
+          247
+        ],
+        [
+          3,
+          1,
+          191,
+          134
+        ],
+        [
+          3,
+          4,
+          239,
+          7
+        ],
+        [
+          3,
+          5,
+          215,
+          81
+        ],
+        [
+          3,
+          8,
+          17,
+          16
+        ],
+        [
+          3,
+          12,
+          93,
+          90
+        ],
+        [
+          4,
+          14,
+          9,
+          1
+        ]
+      ]
+    },
+    {
+      "change": "force-8920-excludes-ticket",
+      "item": "0x9BB6",
+      "seed": "0x682F",
+      "flags": 5,
+      "threshold": 8920,
+      "mode": 0,
+      "preferred_effect": 18412,
+      "differ_at_six_display_fields": [
+        1,
+        2,
+        3
+      ],
+      "differ_at_native_written_bits": [
+        1,
+        2,
+        3
+      ],
+      "original_fault_native_written_digest": "75f3ead092b52bd82caf27c1a0665a3009bf9a2f71d49642568b5a5aa23bba41",
+      "original_fault_native_written_slot_hex": [
+        "697f00009fc100000a000000644500000000000000000000",
+        "15af0000959900000e000000539c00000000000000000000",
+        "4dd20000b86e0000210000005c1c00000000000000000000",
+        "ec720000f7aa000005000000580600000000000000000000",
+        "f2030000e523000000000000000c02000000000000000000",
+        "00000000ffffffff00000000000000000000000000000000",
+        "00000000ffffffff00000000000000000000000000000000"
+      ],
+      "original_positive_native_written_slot_hex": [
+        "697f00009fc100000a000000644500000000000000000000",
+        "8df30000d4f5000099000000579704000000000000000000",
+        "454500008708000010000000561c00000000000000000000",
+        "16be000087ce000005000000540600000000000000000000",
+        "f2030000e523000000000000000c02000000000000000000",
+        "00000000ffffffff00000000000000000000000000000000",
+        "00000000ffffffff00000000000000000000000000000000"
+      ],
+      "actual_byte_deltas": [
+        [
+          1,
+          0,
+          141,
+          21
+        ],
+        [
+          1,
+          1,
+          243,
+          175
+        ],
+        [
+          1,
+          4,
+          212,
+          149
+        ],
+        [
+          1,
+          5,
+          245,
+          153
+        ],
+        [
+          1,
+          8,
+          153,
+          14
+        ],
+        [
+          1,
+          12,
+          87,
+          83
+        ],
+        [
+          1,
+          13,
+          151,
+          156
+        ],
+        [
+          1,
+          14,
+          4,
+          0
+        ],
+        [
+          2,
+          0,
+          69,
+          77
+        ],
+        [
+          2,
+          1,
+          69,
+          210
+        ],
+        [
+          2,
+          4,
+          135,
+          184
+        ],
+        [
+          2,
+          5,
+          8,
+          110
+        ],
+        [
+          2,
+          8,
+          16,
+          33
+        ],
+        [
+          2,
+          12,
+          86,
+          92
+        ],
+        [
+          3,
+          0,
+          22,
+          236
+        ],
+        [
+          3,
+          1,
+          190,
+          114
+        ],
+        [
+          3,
+          4,
+          135,
+          247
+        ],
+        [
+          3,
+          5,
+          206,
+          170
+        ],
+        [
+          3,
+          12,
+          84,
+          88
+        ]
+      ]
+    },
+    {
+      "change": "remove-preference",
+      "item": "0x9BB6",
+      "seed": "0x682F",
+      "flags": 5,
+      "threshold": 10000,
+      "mode": 0,
+      "preferred_effect": 0,
+      "differ_at_six_display_fields": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "differ_at_native_written_bits": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "original_fault_native_written_digest": "da05befc37da07cc042edc6ef6e90a8dd6fc55f991b4b5e5f4ba39538fa7b408",
+      "original_fault_native_written_slot_hex": [
+        "697f00009fc100000a000000644500000000000000000000",
+        "ec720000f7aa000005000000588600000000000000000000",
+        "05d40000c9e400005900000059170c000000000000000000",
+        "f0930000896e00000a000000541c00000000000000000000",
+        "26120000e9b1000000000000000c02000000000000000000",
+        "00000000ffffffff00000000000000000000000000000000",
+        "00000000ffffffff00000000000000000000000000000000"
+      ],
+      "original_positive_native_written_slot_hex": [
+        "697f00009fc100000a000000644500000000000000000000",
+        "8df30000d4f5000099000000579704000000000000000000",
+        "454500008708000010000000561c00000000000000000000",
+        "16be000087ce000005000000540600000000000000000000",
+        "f2030000e523000000000000000c02000000000000000000",
+        "00000000ffffffff00000000000000000000000000000000",
+        "00000000ffffffff00000000000000000000000000000000"
+      ],
+      "actual_byte_deltas": [
+        [
+          1,
+          0,
+          141,
+          236
+        ],
+        [
+          1,
+          1,
+          243,
+          114
+        ],
+        [
+          1,
+          4,
+          212,
+          247
+        ],
+        [
+          1,
+          5,
+          245,
+          170
+        ],
+        [
+          1,
+          8,
+          153,
+          5
+        ],
+        [
+          1,
+          12,
+          87,
+          88
+        ],
+        [
+          1,
+          13,
+          151,
+          134
+        ],
+        [
+          1,
+          14,
+          4,
+          0
+        ],
+        [
+          2,
+          0,
+          69,
+          5
+        ],
+        [
+          2,
+          1,
+          69,
+          212
+        ],
+        [
+          2,
+          4,
+          135,
+          201
+        ],
+        [
+          2,
+          5,
+          8,
+          228
+        ],
+        [
+          2,
+          8,
+          16,
+          89
+        ],
+        [
+          2,
+          12,
+          86,
+          89
+        ],
+        [
+          2,
+          13,
+          28,
+          23
+        ],
+        [
+          2,
+          14,
+          0,
+          12
+        ],
+        [
+          3,
+          0,
+          22,
+          240
+        ],
+        [
+          3,
+          1,
+          190,
+          147
+        ],
+        [
+          3,
+          4,
+          135,
+          137
+        ],
+        [
+          3,
+          5,
+          206,
+          110
+        ],
+        [
+          3,
+          8,
+          5,
+          10
+        ],
+        [
+          3,
+          13,
+          6,
+          28
+        ],
+        [
+          4,
+          0,
+          242,
+          38
+        ],
+        [
+          4,
+          1,
+          3,
+          18
+        ],
+        [
+          4,
+          4,
+          229,
+          233
+        ],
+        [
+          4,
+          5,
+          35,
+          177
+        ]
+      ]
+    },
+    {
+      "change": "remove-conversion",
+      "item": "0x93A0",
+      "seed": "0x403F",
+      "flags": 1,
+      "threshold": 0,
+      "mode": 0,
+      "preferred_effect": 18412,
+      "differ_at_six_display_fields": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "differ_at_native_written_bits": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "original_fault_native_written_digest": "0f8ea5647eab4c2f20dfea25c36686013b273d5ed031c2ad2d28d3200ba6bc48",
+      "original_fault_native_written_slot_hex": [
+        "b16a00006c0f000013000000644500000000000000000000",
+        "7d680000f1540000260000005c8300000000000000000000",
+        "01d200000553000008000000558900000000000000000000",
+        "4654000066a100000f000000551200000000000000000000",
+        "f2030000e523000000000000000c02000000000000000000",
+        "00000000ffffffff00000000000000000000000000000000",
+        "00000000ffffffff00000000000000000000000000000000"
+      ],
+      "original_positive_native_written_slot_hex": [
+        "7aeb0000eb4f00004c0000005a0300000000000000000000",
+        "98420000357c000013000000558500000000000000000000",
+        "4654000066a100000f000000551200000000000000000000",
+        "8df30000266800000d000000581700000000000000000000",
+        "f2030000e523000000000000000c02000000000000000000",
+        "00000000ffffffff00000000000000000000000000000000",
+        "00000000ffffffff00000000000000000000000000000000"
+      ],
+      "actual_byte_deltas": [
+        [
+          0,
+          0,
+          122,
+          177
+        ],
+        [
+          0,
+          1,
+          235,
+          106
+        ],
+        [
+          0,
+          4,
+          235,
+          108
+        ],
+        [
+          0,
+          5,
+          79,
+          15
+        ],
+        [
+          0,
+          8,
+          76,
+          19
+        ],
+        [
+          0,
+          12,
+          90,
+          100
+        ],
+        [
+          0,
+          13,
+          3,
+          69
+        ],
+        [
+          1,
+          0,
+          152,
+          125
+        ],
+        [
+          1,
+          1,
+          66,
+          104
+        ],
+        [
+          1,
+          4,
+          53,
+          241
+        ],
+        [
+          1,
+          5,
+          124,
+          84
+        ],
+        [
+          1,
+          8,
+          19,
+          38
+        ],
+        [
+          1,
+          12,
+          85,
+          92
+        ],
+        [
+          1,
+          13,
+          133,
+          131
+        ],
+        [
+          2,
+          0,
+          70,
+          1
+        ],
+        [
+          2,
+          1,
+          84,
+          210
+        ],
+        [
+          2,
+          4,
+          102,
+          5
+        ],
+        [
+          2,
+          5,
+          161,
+          83
+        ],
+        [
+          2,
+          8,
+          15,
+          8
+        ],
+        [
+          2,
+          13,
+          18,
+          137
+        ],
+        [
+          3,
+          0,
+          141,
+          70
+        ],
+        [
+          3,
+          1,
+          243,
+          84
+        ],
+        [
+          3,
+          4,
+          38,
+          102
+        ],
+        [
+          3,
+          5,
+          104,
+          161
+        ],
+        [
+          3,
+          8,
+          13,
+          15
+        ],
+        [
+          3,
+          12,
+          88,
+          85
+        ],
+        [
+          3,
+          13,
+          23,
+          18
+        ]
+      ]
+    },
+    {
+      "change": "remove-converter-preference",
+      "item": "0x4BF7",
+      "seed": "0x794B",
+      "flags": 1,
+      "threshold": 0,
+      "mode": 3,
+      "preferred_effect": 0,
+      "differ_at_six_display_fields": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "differ_at_native_written_bits": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "original_fault_native_written_digest": "03fe5c396963946cb91fb309f19b745b5561c508b2e4544a584c1bf7d4b330ff",
+      "original_fault_native_written_slot_hex": [
+        "e99a00009037000032000000541200000000000000000000",
+        "ad720000ba1c00001f000000589400000000000000000000",
+        "3f870000269900002a0000005e8300000000000000000000",
+        "01d2000005530000080000005e0900000000000000000000",
+        "cde30000ce7e000000000000000c02000000000000000000",
+        "00000000ffffffff00000000000000000000000000000000",
+        "00000000ffffffff00000000000000000000000000000000"
+      ],
+      "original_positive_native_written_slot_hex": [
+        "e99a00009037000032000000551200000000000000000000",
+        "8c210000f53000000e000000568300000000000000000000",
+        "58b30000c509000028000000620900000000000000000000",
+        "29e400007e070000020000005d1900000000000000000000",
+        "b1a10000bdba000000000000000c02000000000000000000",
+        "00000000ffffffff00000000000000000000000000000000",
+        "00000000ffffffff00000000000000000000000000000000"
+      ],
+      "actual_byte_deltas": [
+        [
+          0,
+          12,
+          85,
+          84
+        ],
+        [
+          1,
+          0,
+          140,
+          173
+        ],
+        [
+          1,
+          1,
+          33,
+          114
+        ],
+        [
+          1,
+          4,
+          245,
+          186
+        ],
+        [
+          1,
+          5,
+          48,
+          28
+        ],
+        [
+          1,
+          8,
+          14,
+          31
+        ],
+        [
+          1,
+          12,
+          86,
+          88
+        ],
+        [
+          1,
+          13,
+          131,
+          148
+        ],
+        [
+          2,
+          0,
+          88,
+          63
+        ],
+        [
+          2,
+          1,
+          179,
+          135
+        ],
+        [
+          2,
+          4,
+          197,
+          38
+        ],
+        [
+          2,
+          5,
+          9,
+          153
+        ],
+        [
+          2,
+          8,
+          40,
+          42
+        ],
+        [
+          2,
+          12,
+          98,
+          94
+        ],
+        [
+          2,
+          13,
+          9,
+          131
+        ],
+        [
+          3,
+          0,
+          41,
+          1
+        ],
+        [
+          3,
+          1,
+          228,
+          210
+        ],
+        [
+          3,
+          4,
+          126,
+          5
+        ],
+        [
+          3,
+          5,
+          7,
+          83
+        ],
+        [
+          3,
+          8,
+          2,
+          8
+        ],
+        [
+          3,
+          12,
+          93,
+          94
+        ],
+        [
+          3,
+          13,
+          25,
+          9
+        ],
+        [
+          4,
+          0,
+          177,
+          205
+        ],
+        [
+          4,
+          1,
+          161,
+          227
+        ],
+        [
+          4,
+          4,
+          189,
+          206
+        ],
+        [
+          4,
+          5,
+          186,
+          126
+        ]
+      ]
+    }
+  ],
+  "older_snapshot_control": {
+    "count": 900,
+    "matches_7_semantic": 900,
+    "matches_all_native_written_affix_bits": 900
+  }
+}

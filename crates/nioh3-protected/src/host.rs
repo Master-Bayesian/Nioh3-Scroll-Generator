@@ -501,9 +501,15 @@ fn dispatch(
                     | "runtime.player_status"
                     | "runtime.menu_selection"
                     | "runtime.reset_live_add_lock"
+                    | "save.equipment_rules"
+                    | "save.effect_values"
+                    | "save.equipment_seeds"
+                    | "save.equipment_grace_seeds"
+                    | "save.scroll_completion_predict"
                     | "runtime.equipment_rules"
                     | "runtime.effect_values"
                     | "runtime.equipment_seeds"
+                    | "runtime.equipment_grace_seeds"
                     | "runtime.scroll_completion_predict"
             ) {
                 let mut guard = lock(application).map_err(HostError::rejected)?;

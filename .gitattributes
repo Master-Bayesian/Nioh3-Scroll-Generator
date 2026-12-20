@@ -11,11 +11,14 @@ packages/contracts/*.ts text eol=lf
 
 # Native build identities hash the exact source bytes on every checkout.
 *.cu text eol=lf
+*.cuh text eol=lf
 *.cpp text eol=lf
 *.h text eol=lf
 
 # Capture provenance pins this CE source file's exact bytes.
 research/owned_breakpoint_lifecycle_ce.lua text eol=lf
+research/possessed_enemy_capture/selector_source_v202_ce.lua text eol=lf
+research/possessed_enemy_capture/selector_source_v202_fixture.lua text eol=lf
 
 *.bin binary
 *.dll binary
@@ -29,3 +32,17 @@ third_party/rust-notices/**/provenance.json text eol=lf
 # Frozen evidence fixtures retain their captured byte identity.
 tests/fixtures/m23c-application/catalog_reference_zh.json -text whitespace=cr-at-eol
 tests/fixtures/game-version-update-20260919/reports/resource-comparison-v2.02-ng3.json -text whitespace=cr-at-eol
+
+# DirectCompute source identities are byte-exact across Windows checkouts.
+*.hlsl text eol=lf
+*.inl text eol=lf
+
+# Keep the versioned skill package identical to its installed deployment.
+skills/nioh3-ci-quality/** text eol=lf
+docs/engineering/ci-quality.md text eol=lf
+
+# CI identities and plans are portable across source checkouts.
+tools/ci/*.mjs text eol=lf
+tools/ci/*.json text eol=lf
+.github/workflows/tests.yml text eol=lf
+.github/actions/ci-*/action.yml text eol=lf

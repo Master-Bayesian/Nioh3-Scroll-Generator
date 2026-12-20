@@ -97,6 +97,11 @@ pub struct EnemyOccurrenceItem {
 /// One validated, digest-bound search query.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SearchQuery {
+    pub record_type: Option<u16>,
+    pub revision: u8,
+    pub calamity_extra: bool,
+    pub installed: bool,
+    pub require_star_effect: bool,
     pub playthrough: u8,
     pub rarity: u8,
     pub level: u16,
@@ -123,6 +128,20 @@ pub struct SearchQuery {
 impl SearchQuery {
     /// Validate one schema-checked `query` object.
     pub fn from_payload(payload: &Value) -> Result<Self, RequestError> {
+        Self::for_version(payload, false)
+    }
+    pub(crate) fn for_version(payload: &Value, installed: bool) -> Result<Self, RequestError> {
+        let require_star_effect = match payload.get("require_star_effect") {
+            None => false,
+            Some(value) if installed => value.as_bool().ok_or_else(|| {
+                RequestError::invalid_request_message("require_star_effect must be boolean")
+            })?,
+            Some(_) => {
+                return Err(RequestError::invalid_request_message(
+                    "require_star_effect requires an installed PC 3.x worker",
+                ))
+            }
+        };
         let enemy_variant = match payload.get("enemy_variant").and_then(Value::as_str) {
             None | Some("solo") => EnemyVariant::Solo,
             Some("expedition") => EnemyVariant::Expedition,
@@ -156,7 +175,8 @@ impl SearchQuery {
         let playthrough = u8_value(payload, "playthrough")?;
         let rarity = u8_value(payload, "rarity")?;
         let level = u16_value(payload, "level")?;
-        if playthrough != 3
+        if !installed
+            && playthrough != 3
             && (enemy_variant != EnemyVariant::Solo || !enemy_occurrence_groups.is_empty())
         {
             return Err(RequestError::invalid_request_message(
@@ -235,6 +255,17 @@ impl SearchQuery {
             .unwrap_or_default();
 
         Ok(Self {
+            record_type: payload
+                .get("record_type")
+                .and_then(integral)
+                .map(|v| v as u16),
+            revision: payload.get("revision").and_then(integral).unwrap_or(2) as u8,
+            calamity_extra: payload
+                .get("calamity_extra")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            installed: false,
+            require_star_effect,
             playthrough,
             rarity,
             level,
@@ -588,6 +619,30 @@ mod tests {
         );
         assert_eq!(parsed.enemy_variant, EnemyVariant::Solo);
         assert_eq!(parsed.digest.len(), 64);
+    }
+
+    #[test]
+    fn installed_star_filter_is_optional_boolean_and_digest_bound() {
+        let omitted = query(json!({}));
+        let installed = SearchQuery::for_version(&omitted, true).unwrap();
+        assert!(!installed.require_star_effect);
+        assert_eq!(
+            installed.digest,
+            SearchQuery::from_payload(&omitted).unwrap().digest
+        );
+        for flag in [true, false] {
+            let payload = query(json!({"require_star_effect": flag}));
+            let parsed = SearchQuery::for_version(&payload, true).unwrap();
+            assert_eq!(parsed.require_star_effect, flag);
+            assert_ne!(parsed.digest, installed.digest);
+            assert!(SearchQuery::from_payload(&payload).is_err());
+        }
+        for value in [Value::Null, json!(0), json!("true")] {
+            assert!(
+                SearchQuery::for_version(&query(json!({"require_star_effect": value})), true)
+                    .is_err()
+            );
+        }
     }
 
     #[test]

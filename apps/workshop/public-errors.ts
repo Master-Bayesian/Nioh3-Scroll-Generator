@@ -57,7 +57,7 @@ function infeasibleConditions(detail: string): string {
  * as a hint, never as a failure to report.
  */
 export function isUserCorrectable(message: string): boolean {
-  return /no solution in the native generation structure|原生生成结构中无解|no legal native path|compiled no plan family|has no draw-1 preimage|at most 32 scratch keys|FAVORITES_CAPACITY_REACHED|CART_CAPACITY_REACHED|Possessed is available only|Unequip the item in game before removing it/i.test(
+  return /STAR_EFFECT_UNAVAILABLE|STAR_EFFECT_FILTER_UNSUPPORTED|no solution in the native generation structure|原生生成结构中无解|no legal native path|compiled no plan family|has no draw-1 preimage|at most 32 scratch keys|FAVORITES_CAPACITY_REACHED|CART_CAPACITY_REACHED|Possessed is available only|Unequip the item in game before removing it/i.test(
     message,
   );
 }
@@ -66,7 +66,7 @@ export function isUserCorrectable(message: string): boolean {
  * The save file changed since this view read it (the game saved, or the save
  * worker restarted). Reading the save again is the whole remedy.
  */
-const STALE_SNAPSHOT = /Snapshot expired|Save changed after preview/i;
+const STALE_SNAPSHOT = /SAVE_VIEW_STALE|Snapshot expired|Save changed after preview/i;
 
 export function isStaleSnapshotError(message: string): boolean {
   return STALE_SNAPSHOT.test(message);
@@ -82,11 +82,23 @@ export function isLiveAddLockError(message: string): boolean {
 
 /** User-facing next steps; the broker keeps full technical errors in rolling logs. */
 export function publicError(message: string): string {
+  if (message.includes("STAR_EFFECT_UNAVAILABLE"))
+    return "当前绘卷类型和稀有度无法生成星号词条。";
+  if (message.includes("STAR_EFFECT_FILTER_UNSUPPORTED"))
+    return "当前搜索服务不支持星号词条筛选。";
   if (hasCjk(message)) message = stripErrorPrefix(message);
   const infeasible = message.match(/no solution in the native generation structure: ([\s\S]*)$/);
   if (infeasible) return infeasibleConditions(infeasible[1]);
   const cases: [RegExp, string][] = [
     [/EQUIPMENT_INVENTORY_FULL/, "背包里的装备已满（2000 件）。请先在游戏里分解、出售或存入仓库，空出位置后再添加。"],
+    [/Hell grade exceeds progress/i, "当前所选难度的主线进度不足以生成这个稀有度的地狱武器。请先切换到一个已有进度的难度（或推进当前难度进度）后再查找。"],
+    [/RESIGN_LAYOUT_MISMATCH/, "当前游戏版本无法读取较新版本的存档。"],
+    [/RESIGN_ACCOUNT_INVALID/, "账号目录或来源账号无效，请检查所选的存档文件和目标目录。"],
+    [/RESIGN_UNKNOWN_RECORD/, "来源存档含有暂不支持的绘卷，未改签。"],
+    [/RESIGN_VALIDATION_FAILED/, "来源文件校验失败，未修改目标存档。"],
+    [/PC30001_SAVE_REQUIRED/, "请先用 PC 3.00.01 载入这个角色并存档一次，然后重新读取。"],
+    [/UNVERIFIED_FOR_PC30001|PC30001_UNVERIFIED_OPERATION|GENERATION_UNVERIFIED/, "这项功能正在适配当前游戏版本。"],
+    [/PC30001_INVALID_DATA/, "当前游戏版本号或数据文件与本工具适配版本不一致，可能出现 bug，请先备份存档并检查游戏安装目录或等待工具更新。"],
     [/RESET_GAME_RUNNING/, "游戏正在运行。请先关闭游戏，再点“确认重置”。"],
     [/RESET_WORKER_BUSY/, "工具还有操作没有结束。请等它完成，或关闭并重新打开工具后再重置。"],
     [/RESET_ARCHIVE_FAILED/, "有文件正被占用，无法移走。请关闭并重新打开工具后再重置；仍不行时请导出反馈文件发给开发者。"],
@@ -113,7 +125,7 @@ export function publicError(message: string): string {
     ],
     [
       /SEARCH_BACKEND_UNAVAILABLE|accelerator refused to run|accelerator is (?:unavailable|missing)|CPU fallback is disabled/i,
-      "没有可用的显卡搜索加速，已停止搜索。请更新显卡驱动后重试；也可以在“设置”里打开“允许使用 CPU 搜索”（会慢很多）。",
+      "当前搜索无法使用显卡加速，已停止搜索。可以在“设置”里打开“允许使用 CPU 搜索”（会慢很多）；也可以展开技术详情或导出反馈文件，以确认具体的兼容性问题。",
     ],
     [
       /HOOK_MODIFIED|was changed by another program/i,
@@ -208,13 +220,13 @@ export function publicError(message: string): string {
       "无法读取《仁王3》游戏程序的版本信息。请在设置中重新选择实际的 Nioh3.exe，并确认文件完整。",
     ],
     [/GAME_EXECUTABLE_SELECTION_INVALID|GAME_INSTALL_CONFIG_INVALID/,"游戏程序路径记录无效，请在设置中重新选择实际的 Nioh3.exe。"],
-    [/GAME_VERSION_UNSUPPORTED/,"当前游戏版本尚未支持，请检查更新。"],
+    [/GAME_VERSION_UNSUPPORTED/,"当前游戏版本号与本工具适配版本不一致，继续使用可能出现 bug，操作前请务必先备份存档，并检查工具更新。"],
     [/COMPATIBILITY_CONFIRMATION_REQUIRED/,"检测到旧版本或不同的游戏程序，请核对兼容提示和存档备份后继续。"],
     [/COMPATIBILITY_PLAN_EXPIRED|COMPATIBILITY_PLAN_MISMATCH/,"兼容计划已失效。请重新准备并验证备份，再核对新计划。"],
     [/COMPATIBILITY_BACKUP_REQUIRED|COMPATIBILITY_BACKUP_UNVERIFIED/,"存档备份尚未通过验证，无法确认兼容计划。请查看兼容提示，解决备份问题后重试。"],
     [/COMPATIBILITY_AUDIT_FAILED/,"兼容确认记录未能安全保存，尚未获得继续权限。请查看兼容提示并重新准备。"],
     [/COMPATIBILITY_RESOURCE_CONTEXT_CHANGED/,"当前游戏版本与工作室已加载的数据不一致。请在下方选择当前运行的 Nioh3.exe，再重新打开工作室并准备计划。游戏无需关闭。"],
-    [/COMPATIBILITY_FEATURE_UNSUPPORTED/,"当前版本的兼容计划不支持这项操作。请查看兼容提示中的功能范围，或在设置中选择受支持版本。"],
+    [/COMPATIBILITY_FEATURE_UNSUPPORTED/,"当前游戏版本号不支持这项操作，继续使用可能出现 bug，操作前请先备份存档。请查看兼容提示中的功能范围，改用存档模式或等待工具更新。"],
     [/not the digest this surface pins|EXECUTABLE_DIGEST_MISMATCH/,"这份游戏程序与已验证版本不同。请查看兼容提示，核对存档备份后再继续实时操作。"],
     [
       /no contiguous run of \d+ free scroll slots|All 400 scroll slots/i,
@@ -273,7 +285,18 @@ export function publicError(message: string): string {
       "请让游戏回到标题界面后重试写入存档。本次没有修改存档。",
     ],
     [/Stop temporary overrides before editing remaining count/, "请先停止临时修改，再核对当前次数。"],
-    [/Current scroll state is not supported for count editing/, "这张绘卷的当前状态暂不支持修改次数。"],
+    [
+      /Current scroll state is not supported for (?:count|live) editing/i,
+      "这张绘卷的当前状态暂不支持实时修改。",
+    ],
+    [
+      /Unknown or inconsistent scroll effect/i,
+      "绘卷词条数据校验未通过，未写入修改。请重新读取存档后再试；若仍出现，请导出反馈文件发给开发者。",
+    ],
+    [
+      /An existing record changed|Another container byte changed/i,
+      "写入期间游戏背包发生了变化，本次核对已中止。请先点“核对上次实时添加”，并在游戏背包里查看绘卷状态。",
+    ],
     [/FAVORITES_CAPACITY_REACHED/, "收藏夹最多保存 50 张绘卷。"],
     [/CART_CAPACITY_REACHED/, "购物车最多保存 50 张绘卷。"],
     [
@@ -387,8 +410,20 @@ export function publicError(message: string): string {
       "这个角色还没有玩过所选难度，这个难度的掉落不算自然。请换一个难度后重新查找。",
     ],
     [
-      /A hell weapon cannot be generated from a seed/,
-      "地狱武器不能按种子生成。请取消“地狱武器”，或改用“魔改”添加。",
+      /This item never becomes a hell weapon/,
+      "这件装备在游戏里不会变成地狱武器。请取消“地狱武器”，或换一把可以成为地狱武器的近战武器。",
+    ],
+    [
+      /A hell weapon has the rarity the character's progress gives it/,
+      "地狱武器的稀有度由所选难度的进度决定：进度靠后时是 4 或 3，较早时只能是 3（最早是 2）。请改稀有度后重新查找。",
+    ],
+    [
+      /Choose a hell martial skill this weapon can have at this level/,
+      "请为这把地狱武器选择一个它在当前等级能出现的地狱武技，然后重新添加。",
+    ],
+    [
+      /Choose a searched hell weapon before adding it|The searched equipment candidate is incomplete|The equipment generation conditions changed|The searched equipment candidate changed/,
+      "所选装备的搜索结果或生成条件已变化。请重新搜索并选择结果，再加入清单。",
     ],
     [
       /This seed gives the item no effects/,

@@ -1,0 +1,154 @@
+import test from "node:test";
+import {mkdtemp} from "node:fs/promises";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import assert from "node:assert/strict";
+import { installPC30001, scrollTitle, type GameData, type GameLanguage } from "../../tauri/pc30001-data";
+import { candidateSample, formQuery, loadDesktopCatalog, previewSeed, workerQuery } from "../../workshop/desktop-bridge";
+import { remembered } from "../../workshop/RuntimeCompatibility";
+import { hydrateCatalog, installedPool, scrollTypeLabel, standardBattleScroll, calamityScroll, normalShura, deepShura } from "../../workshop/installed-catalog";
+import { initialQuery, matches, queryProblem } from "../../workshop/model";
+import { knownIdPreviewState } from "../../workshop/known-id-preview";
+import { searchStartParams } from "../../workshop/search-policy";
+import { sampleKey, FavoritesStore } from "../src/favorites-store";
+import labels from "../../workshop/ui-locales.json";
+import type { CandidateTransfer } from "../../../packages/contracts/responses";
+
+test("a pending live write always needs review even with an exact saved fingerprint",()=>{
+  const descriptor=Object.getOwnPropertyDescriptor(globalThis,"localStorage");
+  const saved=new Map([["nioh3-compatibility-skip","3.0.1.0|abc"]]);
+  Object.defineProperty(globalThis,"localStorage",{configurable:true,value:{getItem:(key:string)=>saved.get(key)??null}});
+  try{
+    const fingerprint={code:"executable_sha256",actual:"abc",expected:"reference"};
+    const pending={code:"live_write_acceptance_pending",actual:"pc_v3_00_01_live_write_unaccepted",expected:"verified_reference"};
+    const report={game_version:"3.0.1.0",differences:[fingerprint,pending]};
+    assert.equal(remembered(report),false);
+    assert.equal(remembered({...report,differences:[fingerprint]}),false);
+    saved.set("nioh3-compatibility-skip","3.0.2.0|abc");
+    const pending302={code:"live_write_acceptance_pending",actual:"pc_v3_00_02_live_write_unaccepted",expected:"verified_reference"};
+    const report302={game_version:"3.0.2.0",differences:[fingerprint,pending302]};
+    assert.equal(remembered(report302),false);
+    assert.equal(remembered({...report302,differences:[fingerprint]}),true);
+    saved.set("nioh3-compatibility-skip","2.0.2.0|abc");
+    assert.equal(remembered({...report,game_version:"2.0.2.0"}),false);
+    assert.equal(remembered({game_version:"2.0.2.0",differences:[fingerprint]}),true);
+  }finally{
+    if(descriptor)Object.defineProperty(globalThis,"localStorage",descriptor);
+    else Reflect.deleteProperty(globalThis,"localStorage");
+  }
+});
+
+function fixture(locale: GameLanguage): GameData {
+  const items:GameData["items"]={}, effects:GameData["effects"]={};
+  for(let i=0;i<3785;i++){
+    const id=i===0?0xdd82:i===1?0xd523:i;
+    items[id]={id,name:locale+" item "+id,mode:18,category:0,subtype:0,school:0,set_id:0,core:false,placeholder:false};
+  }
+  for(let id=0;id<3997;id++)effects[id]={id,name:locale+" effect "+id,argument:null,group:0,category:0,star:false};
+  return {locale,items,effects,levels:{first:1,last:1,displayed:[350]},possessed_keys:[81],
+    rules:[{id:82,name:locale+" rule",qualifier:"",raw_percent:50,raw_value:0}],
+    enemies:[{id:81,name:locale+" enemy"}]};
+}
+
+test("PC 3 pools, previews and favorites preserve installed identities",async()=>{
+  assert.equal(initialQuery().level,180);
+  assert.equal("revision" in workerQuery(initialQuery()),false);
+  assert.equal('require_star_effect' in workerQuery({ ...initialQuery(), requireStarEffect: true }), false);
+  installPC30001(fixture("zh-CN"),fixture("en-US"),fixture("ja-JP"));
+  assert.equal(scrollTitle("82dd"),"zh-CN item "+0xdd82);
+  assert.equal(scrollTitle("23d5"),"zh-CN item "+0xd523);
+  const q={...initialQuery(),ng:5,rarity:5,revision:1 as const,calamityExtra:true};
+  assert.equal(q.level,200);
+  assert.equal(queryProblem(q,true),"");
+  assert.ok(queryProblem({...q,level:0},true));
+  assert.equal(queryProblem({...q,level:1},true),"");
+  assert.ok(queryProblem({...q,level:201},true));
+  const query=workerQuery(q);
+  assert.equal(query.calamity_extra,true);
+  assert.equal(Object.hasOwn(query, "require_star_effect"), false);
+  const starred = workerQuery({ ...q, requireStarEffect: true });
+  assert.deepEqual(starred, { ...query, require_star_effect: true });
+  assert.equal(formQuery(searchStartParams({
+    query: starred, contextDigest: "", resultCount: 1, allowCpuFallback: false,
+  })).requireStarEffect, true);
+  const restored=formQuery(searchStartParams({query,contextDigest:"",resultCount:1,allowCpuFallback:false}));
+  assert.equal(restored.revision,1);
+  assert.equal(restored.calamityExtra,true);
+  const profile={playthrough:5 as const,revision:1 as const,calamity_extra:true,record_type:0xd523};
+  const candidate={...profile,seed:0x3000002a,rarity:5,mode_mask:4,installable:true,
+    candidate_id:"test",context_digest:"a".repeat(64),effects:[{slot:1,effect_id:11,metadata:0},
+      {slot:5,effect_id:2,metadata:0x60000},{slot:6,effect_id:1,metadata:0x840000},
+      {slot:7,effect_id:14,metadata:0x40000},{slot:8,effect_id:0xffffffff,metadata:0x40000}],
+    auxiliary:{terrain:{value:42,display_effect_keys:[]},enemy_groups:[],special_rules:[]}};
+  const calls: unknown[]=[];
+  Object.defineProperty(globalThis,"window",{configurable:true,value:{
+    nioh:{searchCatalog:async(rarity:number,locale:string,options:typeof profile)=>{
+      calls.push([rarity,locale,options]);
+      return {...options,context_digest:"a".repeat(64),mode_mask:options.calamity_extra?4:2,
+        ordinary_effects:[{effect_id:1,name:"one"}],grace_effects:options.calamity_extra?[{effect_id:2,name:"two"}]:[],
+        enemy_options:[{lookup_key:81,name:"enemy",role:1}],special_rule_options:[{key:82,name:"rule"}],
+        terrain_options:[{option_id:"terrain:2A",name:"Terrain 2A",aggregate:false,effect_keys:[]}]};
+    }},
+    review:{preview:async(params:unknown)=>{calls.push(params);return {candidate,reference_id:"test"};}}
+  }});
+  try{
+    await loadDesktopCatalog(5,{...profile,calamity_extra:false});
+    const catalog=await loadDesktopCatalog(5,profile);
+    assert.throws(()=>hydrateCatalog(5,profile,{...catalog,revision:2}),/PC30001_CONTEXT_MISMATCH/);
+    assert.throws(()=>hydrateCatalog(5,profile,{...catalog,ordinary_effects:[]}),/PC30001_CONTEXT_MISMATCH/);
+    assert.throws(()=>hydrateCatalog(5,profile,{...catalog,terrain_options:[{...catalog.terrain_options![0],option_id:"bad:2A"}]}),/PC30001_TERRAIN_MISMATCH/);
+    const sample=await previewSeed(42,5,200,true,"solo",5,profile);
+    assert.equal(calls.length,3);
+    assert.deepEqual(calls[2],{...profile,seed:42,rarity:5,level:200,retain:true});
+    assert.equal(installedPool(5,5,false,1)?.graces.length,0);
+    assert.equal(installedPool(5,5,true,1)?.graces.length,1);
+    assert.deepEqual(installedPool(5,5,true,1)?.enemies[0].possessedKeys,[81]);
+    assert.equal(sample.effects[1].role,"恩宠");
+    assert.deepEqual(sample.effects.map(e => e.star), [undefined, undefined, undefined, true]);
+    assert.equal(matches(sample, { ...q, requireStarEffect: true }), true);
+    assert.equal(matches({ ...sample, effects: sample.effects.slice(0, 3) }, { ...q, requireStarEffect: true }), false);
+    assert.deepEqual(scrollTypeLabel({ng: 4}), {type: standardBattleScroll});
+    assert.deepEqual(scrollTypeLabel({ng: 5}), {type: calamityScroll, tier: normalShura});
+    assert.deepEqual(scrollTypeLabel(q), {type: calamityScroll, tier: deepShura});
+    const savedHeader = { ...sample, playthrough: 4 };
+    assert.deepEqual(scrollTypeLabel(savedHeader), {type: calamityScroll, tier: deepShura});
+    assert.deepEqual(scrollTypeLabel({ ...savedHeader, mode_mask: undefined }), {type: calamityScroll, tier: deepShura});
+    assert.deepEqual(scrollTypeLabel({ ...savedHeader, mode_mask: 2 }), {type: calamityScroll});
+    assert.deepEqual(scrollTypeLabel({ ...savedHeader, mode_mask: 99 }), {type: calamityScroll});
+    assert.equal(scrollTypeLabel({ ...savedHeader, record_type: 0xdead }), undefined);
+    assert.equal(sample.terrainId,"terrain:2A");
+    assert.equal(sample.backend?.installable,true);
+    assert.equal(sampleKey(sample),"5:5:200:805306410:r1:m4:extra");
+    assert.equal(sampleKey({seed:"42",rarity:4,revision:2,mode_mask:1}),"3:4:180:42");
+    const transfer={...candidate,level:200} as unknown as CandidateTransfer;
+    const path=join(await mkdtemp(join(tmpdir(),"pc30001-favorites-")),"favorites.json");
+    const store=new FavoritesStore(path);
+    await store.add(sample,transfer);
+    assert.throws(()=>store.add(sample,{...transfer,mode_mask:2}),/FAVORITE_INVALID/);
+    const saved=await new FavoritesStore(path).list();
+    assert.equal(saved.length,1);
+    assert.deepEqual(saved[0].transfer,transfer);
+    assert.equal(saved[0].sample.backend,undefined);
+    const state={origin:"known_id" as const,input:"42",candidateSeed:sample.seed,displayed:q,current:q,pending:false};
+    assert.equal(knownIdPreviewState(state).kind,"current");
+    const changedFilter = { ...q, requireStarEffect: true };
+    assert.equal(knownIdPreviewState({ ...state, current: changedFilter }).kind, "current");
+    assert.equal(knownIdPreviewState({...state,current:{...q,revision:2}}).kind,"stale");
+    assert.equal(knownIdPreviewState({...state,current:{...q,calamityExtra:false}}).kind,"stale");
+    await assert.rejects(loadDesktopCatalog(5,{...profile,record_type:0xdd82}),/PC30001_CONTEXT_MISMATCH/);
+    await assert.rejects(loadDesktopCatalog(5,{...profile,playthrough:4}),/PC30001_CONTEXT_MISMATCH/);
+    assert.equal(installedPool(5,5,true,2),undefined);
+    for(const bad of [{revision:2},{context_digest:"b".repeat(64)},{record_type:0xdd82},{effects:[]}]){
+      assert.throws(()=>candidateSample({...candidate,...bad} as unknown as Parameters<typeof candidateSample>[0],200),/PC30001_CONTEXT_MISMATCH/);
+    }
+    await loadDesktopCatalog(4,profile);
+    const r4=candidateSample({...candidate,rarity:4} as unknown as Parameters<typeof candidateSample>[0],200);
+    assert.equal(r4.revision,1);
+    for(const locale of ["en-US","ja-JP"] as const){
+      const names:Record<string,string>=labels.game[locale];
+      assert.equal(names["zh-CN enemy"],locale+" enemy");
+      assert.equal(names["zh-CN rule"],locale+" rule");
+      assert.equal(names["zh-CN effect 2"],locale+" effect 2");
+    }
+  }finally{Reflect.deleteProperty(globalThis,"window");}
+});

@@ -11,6 +11,7 @@ name = "nioh3_data"
 path = "src/lib.rs"
 
 [dependencies]
+nioh3-pc30001 = { path = "../nioh3-pc30001" }
 nioh3-domain = { path = "../nioh3-domain" }
 serde_json = "1"
 sha2 = "0.10"

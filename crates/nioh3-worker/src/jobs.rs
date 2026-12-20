@@ -166,7 +166,18 @@ impl JobStore {
     pub fn register_cache(&self, cache_json: &str) -> Result<Value, RequestError> {
         let payload: Value = serde_json::from_str(cache_json)
             .map_err(|error| RequestError::invalid_request_message(error.to_string()))?;
-        let mapping = grace_map::from_cache_payload(&payload, Some(&self.context_digest))
+        let mapping = grace_map::parse_version(
+            &payload,
+            Some(&self.context_digest),
+            if self.source.installed() {
+                nioh3_pc30001::VERSION
+            } else {
+                grace_map::EXPECTED_GAME_VERSION
+            },
+        )
+        .map_err(RequestError::invalid_request_message)?;
+        self.source
+            .check_map(&mapping, &payload)
             .map_err(RequestError::invalid_request_message)?;
         let cache_id = hex_lower(&Sha256::digest(cache_json.as_bytes()));
         let mut inner = self.inner.lock().expect("job store");
@@ -183,12 +194,14 @@ impl JobStore {
     ///
     /// Read-only and independent of the running job: it neither claims the
     /// worker nor touches any job. A query this preflight cannot judge (the
-    /// save-bound NG4/NG5 route, or tables that failed to load) answers
+    /// legacy save-bound NG4/NG5 route, or tables that failed to load) answers
     /// `checked: false` rather than a guess.
     pub fn feasibility(&self, query_payload: &Value) -> Result<Value, RequestError> {
-        let mut query = SearchQuery::from_payload(query_payload)?;
+        let mut query = SearchQuery::for_version(query_payload, self.source.installed())?;
         let unchecked = serde_json::json!({ "checked": false, "feasible": true, "reason": null });
-        if query.playthrough > 3 || self.source.resolve_query(&mut query).is_err() {
+        if (!self.source.installed() && query.playthrough > 3)
+            || self.source.resolve_query(&mut query).is_err()
+        {
             return Ok(unchecked);
         }
         let Some(factory) = &self.factory else {
@@ -238,7 +251,7 @@ impl JobStore {
                 "Refresh the worker handshake before searching",
             ));
         }
-        let mut query = match SearchQuery::from_payload(query_payload) {
+        let mut query = match SearchQuery::for_version(query_payload, self.source.installed()) {
             Ok(query) => query,
             Err(error) => {
                 self.alive.store(false, Ordering::Release);
@@ -265,7 +278,18 @@ impl JobStore {
                 .as_ref()
                 .and_then(|cache_id| inner.maps.get(cache_id).cloned())
         };
-        if query.playthrough > 3 {
+        if query.installed {
+            if params.cache_id.is_some()
+                && !mapping
+                    .as_ref()
+                    .is_some_and(|m| crate::pc30001::cache_matches(m, &query))
+            {
+                self.alive.store(false, Ordering::Release);
+                return Err(RequestError::invalid_request_message(
+                    "Cache does not match installed scroll mode",
+                ));
+            }
+        } else if query.playthrough > 3 {
             let expected_record_type = CATEGORY_TO_TYPE
                 .get(usize::from(query.playthrough))
                 .copied();
@@ -285,18 +309,22 @@ impl JobStore {
                 "NG3 uses its certified bundled map",
             ));
         }
-        let binding = binding(
+        let mut binding = binding(
             &query.digest,
             &params.context_digest,
             params.allow_cpu_fallback,
             params.continue_until_complete,
             params.cache_id.as_deref(),
         );
-        let cursor = match self.decode_cursor(params.resume_token.as_deref(), &binding) {
-            Ok(cursor) => cursor,
-            Err(error) => {
-                self.alive.store(false, Ordering::Release);
-                return Err(error);
+        let legacy_cursor = if query.installed {
+            None
+        } else {
+            match self.decode_cursor(params.resume_token.as_deref(), &binding) {
+                Ok(cursor) => Some(cursor),
+                Err(error) => {
+                    self.alive.store(false, Ordering::Release);
+                    return Err(error);
+                }
             }
         };
         // The table-derived compilation runs at start, so an unsupported filter
@@ -305,7 +333,9 @@ impl JobStore {
         let collector = match &self.factory {
             Some(factory) => {
                 let compiled = match (&mapping, query.playthrough) {
-                    (Some(cache), 4 | 5) => factory.cached_collector(&query, cache),
+                    (Some(cache), 4 | 5) if !query.installed => {
+                        factory.cached_collector(&query, cache)
+                    }
                     _ => factory.collector(&query),
                 }
                 .map_err(|error| match error.code.as_str() {
@@ -327,6 +357,21 @@ impl JobStore {
                 }
             }
             None => None,
+        };
+
+        if let Some(identity) = collector.as_ref().and_then(|c| c.continuation_identity()) {
+            binding.push(':');
+            binding.push_str(identity);
+        }
+        let cursor = match legacy_cursor {
+            Some(cursor) => cursor,
+            None => match self.decode_cursor(params.resume_token.as_deref(), &binding) {
+                Ok(cursor) => cursor,
+                Err(error) => {
+                    self.alive.store(false, Ordering::Release);
+                    return Err(error);
+                }
+            },
         };
 
         self.cancel.store(false, Ordering::SeqCst);
@@ -390,11 +435,28 @@ impl JobStore {
                 "Candidate is no longer retained by this search job",
             ));
         };
-        Ok(payload::transfer_json(
-            candidate,
-            &self.context_digest,
-            inner.level,
-        ))
+        let mut transfer = payload::transfer_json(candidate, &self.context_digest, inner.level);
+        if self.source.installed() {
+            let stored = inner
+                .job
+                .as_ref()
+                .and_then(|job| {
+                    job.candidates
+                        .iter()
+                        .find(|v| v["candidate_id"] == candidate_id)
+                })
+                .ok_or_else(RequestError::job_not_found)?;
+            for key in [
+                "revision",
+                "record_type",
+                "mode_mask",
+                "stage_one_effects",
+                "installable",
+            ] {
+                transfer[key] = stored[key].clone();
+            }
+        }
+        Ok(transfer)
     }
 
     /// `SearchJobs.cancel`.
@@ -750,7 +812,7 @@ fn candidate_ready(candidate: &Candidate) -> bool {
 ///
 /// These are enforced here and never assumed to be native-filtered, because the
 /// compiled pivot deliberately does not narrow on them.
-fn accepts(query: &SearchQuery, materialized: &MaterializedCandidate) -> bool {
+pub(crate) fn accepts(query: &SearchQuery, materialized: &MaterializedCandidate) -> bool {
     if materialized.auxiliary_match != Some(true) {
         return false;
     }
@@ -758,7 +820,17 @@ fn accepts(query: &SearchQuery, materialized: &MaterializedCandidate) -> bool {
         return false;
     }
     let candidate = &materialized.candidate;
-    if !query.initial_challenge_counts.is_empty()
+    if query.require_star_effect
+        && !candidate.effects.iter().any(|effect| {
+            !matches!(effect.effect_id, 1 | u32::MAX)
+                && effect.metadata & 0x0002_0000 == 0
+                && effect.metadata & 0x0004_0000 != 0
+        })
+    {
+        return false;
+    }
+    if !query.installed
+        && !query.initial_challenge_counts.is_empty()
         && !query.initial_challenge_counts.contains(
             &(nioh3_domain::sequence::generate_challenge_attempt_count(candidate.seed) as u8),
         )
@@ -774,9 +846,16 @@ fn accepts(query: &SearchQuery, materialized: &MaterializedCandidate) -> bool {
     } else {
         query.grace_effect_ids.clone()
     };
-    if !graces.is_empty()
-        && !candidate_grace(candidate).is_some_and(|effect_id| graces.contains(&effect_id))
-    {
+    let grace = if query.installed {
+        candidate
+            .effects
+            .iter()
+            .find(|e| e.metadata & 0x20000 != 0)
+            .map(|e| e.effect_id)
+    } else {
+        candidate_grace(candidate)
+    };
+    if !graces.is_empty() && !grace.is_some_and(|effect_id| graces.contains(&effect_id)) {
         return false;
     }
     if !query.grouped_rolls.is_empty() {
@@ -1367,6 +1446,130 @@ mod tests {
             .expect("judged");
         assert_eq!(unjudged["checked"], false);
         assert_eq!(unjudged["feasible"], true);
+    }
+
+    #[test]
+    fn star_filter_checks_only_ordinary_final_occurrences() {
+        let mut payload = query_payload(4, "flat");
+        payload["require_star_effect"] = json!(true);
+        payload["effect_occurrences"] = json!([
+            {"scope":"primary","alternatives":[{"effect_id":64956,"minimum_roll_percent":70}]},
+            {"scope":"secondary","alternatives":[{"effect_id":44,"minimum_roll_percent":75},
+                                                 {"effect_id":45,"minimum_roll_percent":90}]}
+        ]);
+        let mut q = SearchQuery::for_version(&payload, true).unwrap();
+        q.installed = true;
+        let mut hit = FakeSource {
+            auxiliary_match: Some(true),
+            enemy_occurrence_match: Some(true),
+        }
+        .materialize(&q, 42, 1, None)
+        .unwrap();
+        let mut secondary = hit.candidate.effects[0];
+        secondary.slot = 2;
+        secondary.effect_id = 44;
+        hit.candidate.effects.push(secondary);
+        hit.payload["stage_one_effects"] = json!([{"effect_id":44,"metadata":0x40000}]);
+        assert!(!accepts(&q, &hit), "stage-only star");
+        for (effect_id, metadata) in [(1, 0x84 << 16), (u32::MAX, 0x40000), (46, 0x60000)] {
+            let excluded = CandidateEffect {
+                slot: 3,
+                effect_id,
+                metadata,
+                ..secondary
+            };
+            hit.candidate.effects.push(excluded);
+            assert!(!accepts(&q, &hit), "excluded {effect_id}");
+            hit.candidate.effects.pop();
+        }
+        hit.candidate.effects[0].metadata = 0x40000;
+        assert!(accepts(&q, &hit), "primary star");
+        hit.candidate.effects[0].metadata = 0;
+        hit.candidate.effects[1].metadata = 0x40000;
+        assert!(accepts(&q, &hit), "star satisfies the OR group");
+        hit.candidate.effects[1].roll_percent = Some(50);
+        assert!(
+            !accepts(&q, &hit),
+            "star does not bypass the roll threshold"
+        );
+        hit.candidate.effects[1] = secondary;
+        q.require_star_effect = false;
+        assert!(
+            accepts(&q, &hit),
+            "ordinary filters permit the same unstarred record"
+        );
+    }
+
+    struct InstalledSource;
+
+    impl CandidateSource for InstalledSource {
+        fn installed(&self) -> bool {
+            true
+        }
+
+        fn resolve_query(&self, query: &mut SearchQuery) -> Result<(), CollectorError> {
+            query.installed = true;
+            Ok(())
+        }
+
+        fn materialize(
+            &self,
+            query: &SearchQuery,
+            seed: u32,
+            trial: u64,
+            grace: Option<&nioh3_domain::effect::GraceMap>,
+        ) -> Result<MaterializedCandidate, CollectorError> {
+            FakeSource {
+                enemy_occurrence_match: Some(true),
+                auxiliary_match: Some(true),
+            }
+            .materialize(query, seed, trial, grace)
+        }
+    }
+
+    #[test]
+    fn installed_feasibility_and_star_resume_binding() {
+        let store = Arc::new(
+            JobStore::new(
+                CONTEXT,
+                Some(Arc::new(InfeasibleFactory)),
+                Arc::new(InstalledSource),
+            )
+            .unwrap(),
+        );
+        let mut payload = query_payload(4, "flat");
+        for playthrough in [4, 5] {
+            payload["playthrough"] = json!(playthrough);
+            assert_eq!(store.feasibility(&payload).unwrap()["checked"], true);
+            assert_eq!(store.feasibility(&payload).unwrap()["feasible"], false);
+            assert!(!store.alive.load(Ordering::Acquire));
+            let legacy = open_store_with(Some(Arc::new(InfeasibleFactory)));
+            assert_eq!(legacy.feasibility(&payload).unwrap()["checked"], false);
+        }
+        let store = Arc::new(
+            JobStore::new(
+                CONTEXT,
+                Some(Arc::new(FixedFactory(ramped_pages(1, 10)))),
+                Arc::new(InstalledSource),
+            )
+            .unwrap(),
+        );
+        payload["require_star_effect"] = json!(true);
+        let started = store.start(&payload, &bounded_params()).unwrap();
+        let done = wait_terminal(&store, &started.job_id);
+        let token = done.resume_token.unwrap();
+        payload["require_star_effect"] = json!(false);
+        assert_eq!(
+            store
+                .start(&payload, &resume_bounded(&token))
+                .unwrap_err()
+                .code,
+            "INVALID_RESUME_TOKEN"
+        );
+        payload["require_star_effect"] = json!(true);
+        let resumed = store.start(&payload, &resume_bounded(&token)).unwrap();
+        assert_eq!(resumed.start_cursor, done.cursor);
+        wait_terminal(&store, &resumed.job_id);
     }
 
     fn open_store_with(factory: Option<Arc<dyn SearchFactory>>) -> Arc<JobStore> {

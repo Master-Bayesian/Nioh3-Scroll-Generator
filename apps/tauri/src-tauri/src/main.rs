@@ -4,7 +4,9 @@ mod game_install;
 mod game_version;
 mod onefile;
 mod package;
+mod pc30001;
 mod storage;
+mod telemetry;
 #[cfg(test)]
 mod tests;
 mod update;
@@ -61,8 +63,10 @@ async fn qq_protocol() -> Option<String> {
 }
 
 struct State {
+    pc30001: Option<Arc<pc30001::Binding>>,
     broker: Arc<Broker>,
     updater: Arc<update::Updater>,
+    telemetry: Arc<telemetry::Telemetry>,
     packaged: bool,
     update_ready: AtomicBool,
     apply_update: AtomicBool,
@@ -145,10 +149,26 @@ async fn desktop_request(
         return Err("APPLICATION_CLOSING".into());
     }
     let broker = &state.broker;
+    if channel == "pc30001:available" {
+        return Ok(Value::Bool(state.pc30001.is_some()));
+    }
+    if let Some(binding) = &state.pc30001 {
+        if channel == "pc30001:catalog" {
+            return binding.catalog(value).await;
+        }
+        if !pc30001::allowed(&channel, &value) {
+            return Err("PC30001_UNVERIFIED_OPERATION".to_owned());
+        }
+    }
     match channel.as_str() {
         "support:ready" => {
             if state.packaged && !state.update_ready.load(Ordering::SeqCst) {
-                broker.dispatch("core:handshake", Value::Null).await?;
+                if state.pc30001.is_some() {
+                    broker.dispatch("core:handshake", Value::Null).await?;
+                    broker.host("save").await?.handshake().await?;
+                } else {
+                    broker.dispatch("core:handshake", Value::Null).await?;
+                }
                 if let Err(error) = state.updater.cleanup(&broker.root) {
                     storage::log(&broker.data, "update-cleanup-deferred", &error);
                 }
@@ -430,6 +450,28 @@ async fn desktop_request(
                 Ok(report)
             }
         }
+        "telemetry:status" => {
+            let status = state.telemetry.status().await;
+            serde_json::to_value(status).map_err(|e| e.to_string())
+        }
+        "telemetry:set-enabled" => {
+            let enabled = value
+                .as_bool()
+                .or_else(|| value["enabled"].as_bool())
+                .ok_or("INVALID_TELEMETRY_ENABLED")?;
+            let status = state.telemetry.set_enabled(enabled).await?;
+            serde_json::to_value(status).map_err(|e| e.to_string())
+        }
+        "telemetry:ping" => {
+            let channel = value["channel"].as_str().unwrap_or("stable").to_owned();
+            let locale = value["locale"].as_str().unwrap_or("zh-CN").to_owned();
+            let game_version = value["game_version"]
+                .as_str()
+                .unwrap_or("unknown")
+                .to_owned();
+            let queued = state.telemetry.spawn_ping(channel, locale, game_version);
+            Ok(json!({ "queued": queued }))
+        }
         "review:update" => {
             let action = value["action"].as_str().ok_or("INVALID_UPDATE_ACTION")?;
             let channel = value["channel"]
@@ -445,7 +487,7 @@ async fn desktop_request(
                     state.updater.action(action, channel).await?;
                 }
                 "apply" => {
-                    if !state.packaged || state.updater.ready.lock().await.is_none() {
+                    if !state.packaged || !state.updater.is_ready().await {
                         return Err("UPDATE_NOT_READY".into());
                     }
                     state.apply_update.store(true, Ordering::SeqCst);
@@ -538,6 +580,7 @@ fn main() {
             }
             storage::log(&data, "startup", env!("CARGO_PKG_VERSION"));
             worker::initialize_game_install(&data);
+            let pc30001 = pc30001::Binding::for_install(&data);
             // Record the resolved worker graph at startup. A packaged acceptance
             // can then read the identity of the worker the *host* resolved
             // instead of inferring it from a separately spawned binary.
@@ -563,10 +606,13 @@ fn main() {
                 );
             }
             let updater = update::Updater::new(data.join("updates"));
+            let telemetry = telemetry::Telemetry::new(data.clone());
             let webview_data = data.join("webview");
             app.manage(State {
+                pc30001,
                 broker: Arc::new(Broker::new(root.clone(), data, packaged)),
                 updater,
+                telemetry,
                 packaged,
                 update_ready: AtomicBool::new(!packaged),
                 apply_update: AtomicBool::new(false),
@@ -640,3 +686,7 @@ fn main() {
         .run(tauri::generate_context!())
         .expect("Tauri application startup failed");
 }
+
+#[cfg(test)]
+#[path = "../../../../tools/pc30001_test_input.rs"]
+mod pc30001_test_input;

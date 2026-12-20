@@ -109,6 +109,14 @@ impl RequestError {
 /// A validated request in the order the Python worker dispatches it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Request {
+    InstalledPreview {
+        id: String,
+        params: Value,
+    },
+    InstalledCatalog {
+        id: String,
+        params: Value,
+    },
     Handshake {
         id: String,
     },
@@ -177,7 +185,9 @@ pub enum Request {
 impl Request {
     pub fn id(&self) -> &str {
         match self {
-            Request::Handshake { id }
+            Request::InstalledPreview { id, .. }
+            | Request::InstalledCatalog { id, .. }
+            | Request::Handshake { id }
             | Request::CandidatePreview { id, .. }
             | Request::SearchStart { id, .. }
             | Request::SearchFeasibility { id, .. }
@@ -227,7 +237,28 @@ pub fn parse_request(payload: &Value, schema: &RequestSchema) -> Result<Request,
         .expect("schema requires method");
     let params = object.get("params").expect("schema requires params");
 
+    let extended = [
+        "record_type",
+        "revision",
+        "calamity_extra",
+        "counter",
+        "pity",
+        "preservation_threshold",
+        "reroll_slot",
+    ]
+    .iter()
+    .any(|key| params.get(key).is_some());
     match method {
+        "candidate.preview" if extended => Ok(Request::InstalledPreview {
+            id,
+            params: params.clone(),
+        }),
+        "search.catalog" if extended || integer(params, "playthrough") != 3 => {
+            Ok(Request::InstalledCatalog {
+                id,
+                params: params.clone(),
+            })
+        }
         "handshake" => Ok(Request::Handshake { id }),
         "shutdown" => Ok(Request::Shutdown { id }),
         "candidate.preview" => Ok(Request::CandidatePreview {

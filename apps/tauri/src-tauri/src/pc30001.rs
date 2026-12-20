@@ -1,0 +1,238 @@
+//! PC 3.00.01 adds verified catalog and inventory capabilities to the original
+//! Studio. Identifying an installation never grants generation or live writes.
+#[cfg(not(test))]
+use crate::game_version::{discover_game_executable, FileVersionReader, WindowsFileVersionReader};
+use nioh3_pc30001::{Catalog, Locale};
+use serde_json::{json, Value};
+use std::{
+    path::{Path, PathBuf},
+    sync::{Arc, OnceLock},
+};
+
+static SELECTED: OnceLock<Option<PathBuf>> = OnceLock::new();
+pub fn installed() -> Option<&'static Path> {
+    SELECTED.get().and_then(Option::as_deref)
+}
+pub struct Binding {
+    executable: PathBuf,
+}
+
+impl Binding {
+    pub fn for_install(data: &Path) -> Option<Arc<Self>> {
+        #[cfg(test)]
+        {
+            let _ = data;
+            None
+        }
+        #[cfg(not(test))]
+        {
+            let path = SELECTED.get_or_init(|| {
+                let path = match crate::game_install::selected(data).ok()? {
+                    Some(path) => path,
+                    None => discover_game_executable().ok()?,
+                };
+                let version = WindowsFileVersionReader.read(&path).ok()?;
+                (version.tuple().0 == 3).then_some(path)
+            });
+            path.as_ref().map(|executable| {
+                Arc::new(Self {
+                    executable: executable.clone(),
+                })
+            })
+        }
+    }
+    pub async fn catalog(&self, value: Value) -> Result<Value, String> {
+        let locale: Locale = serde_json::from_value(value).map_err(|_| "INVALID_LOCALE")?;
+        let executable = self.executable.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let catalog = Catalog::load(&executable, locale)?;
+            let mut result = serde_json::to_value(&catalog).map_err(|e| e.to_string())?;
+            if matches!(catalog.locale, Locale::Chinese) {
+                let resources = nioh3_pc30001::Resources::load(&executable)?;
+                let keys: std::collections::BTreeSet<_> = [
+                    nioh3_pc30001::Revision::Original,
+                    nioh3_pc30001::Revision::Expanded,
+                ]
+                .into_iter()
+                .flat_map(|rev| resources.roster(rev))
+                .map(|row| u32::from_le_bytes(row[4..8].try_into().unwrap()))
+                .filter(|id| {
+                    resources.wraith_gate(nioh3_pc30001::resources::EnemyDatabase::Alternate, *id)
+                })
+                .collect();
+                result["possessed_keys"] = json!(keys);
+            }
+            let curve = &catalog.scrolls;
+            let levels: Vec<_> = (curve.min_level..=curve.max_level)
+                .map(|v| curve.displayed(v))
+                .collect();
+            result["levels"] =
+                json!({"first":curve.min_level,"last":curve.max_level,"displayed":levels});
+            Ok(result)
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
+}
+
+pub fn allowed(channel: &str, value: &Value) -> bool {
+    match channel {
+        "support:ready"
+        | "support:diagnostics"
+        | "support:export"
+        | "support:reset"
+        | "preferences:locale"
+        | "preferences:set-locale"
+        | "review:window"
+        | "review:copy"
+        | "review:game-installation"
+        | "review:backup-folder"
+        | "review:save-folder"
+        | "review:log"
+        | "review:favorites"
+        | "review:release"
+        | "review:copy-log"
+        | "review:feedback"
+        | "review:data-directory"
+        | "review:update"
+        | "review:link"
+        | "telemetry:status"
+        | "telemetry:set-enabled"
+        | "telemetry:ping"
+        | "operations:resign"
+        | "operations:select"
+        | "core:handshake"
+        | "core:catalog"
+        | "core:feasibility"
+        | "core:recommended-level"
+        | "core:start"
+        | "core:current"
+        | "core:snapshot"
+        | "core:cancel"
+        | "core:restart"
+        | "review:retain"
+        | "review:preview"
+        | "review:prepare-cart"
+        | "review:auxiliary"
+        | "operations:install"
+        | "operations:live-add"
+        | "operations:prepare-count"
+        | "operations:prepare-scroll-edit"
+        | "operations:bind-cache" => true,
+        "operations:execute" => value["method"].as_str().is_some_and(|m| {
+            (m.starts_with("save.") && m != "save.prepare_resign")
+                || (m.starts_with("runtime.")
+                    && !matches!(
+                        m,
+                        "runtime.generate" | "runtime.search" | "runtime.capture_grace"
+                    ))
+                || m == "catalog.import_names"
+        }),
+        "operations:current" => value == "save" || value == "runtime",
+        "operations:snapshot" | "operations:cancel" => {
+            value["role"] == "save" || value["role"] == "runtime"
+        }
+        "operations:generate" | "operations:native-search" | "operations:capture-grace" => false,
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn adapted_channels_only() {
+        for method in [
+            "save.inventory",
+            "runtime.character_edit",
+            "catalog.import_names",
+        ] {
+            assert!(allowed("operations:execute", &json!({"method":method})));
+        }
+        for method in [
+            "save.prepare_resign",
+            "catalog.unknown",
+            "runtime.generate",
+            "runtime.search",
+            "runtime.capture_grace",
+        ] {
+            assert!(!allowed("operations:execute", &json!({"method":method})));
+        }
+        for role in ["save", "runtime"] {
+            assert!(allowed("operations:current", &json!(role)));
+            assert!(allowed("operations:snapshot", &json!({"role":role})));
+        }
+        for name in [
+            "core:start",
+            "review:preview",
+            "operations:install",
+            "operations:live-add",
+            "operations:resign",
+        ] {
+            assert!(allowed(name, &Value::Null));
+        }
+        for name in [
+            "operations:generate",
+            "operations:native-search",
+            "operations:capture-grace",
+            "pc30001:request",
+        ] {
+            assert!(!allowed(name, &Value::Null));
+        }
+    }
+
+    #[tokio::test]
+    async fn installed_catalog_locales_have_matching_scroll_ids() {
+        let Some(path) = crate::pc30001_test_input::game() else {
+            return;
+        };
+        let binding = Binding { executable: path };
+        let mut previous = None;
+        for locale in ["zh-CN", "en-US", "ja-JP"] {
+            let catalog = binding.catalog(json!(locale)).await.unwrap();
+            assert_eq!(catalog["items"].as_object().unwrap().len(), 3785);
+            assert_eq!(catalog["effects"].as_object().unwrap().len(), 3997);
+            for kind in [0xdd82, 0xd523] {
+                let row = &catalog["items"][kind.to_string()];
+                assert_eq!(row["placeholder"], false);
+                assert!(!row["name"].as_str().unwrap().is_empty());
+            }
+            if locale == "zh-CN" {
+                assert!(!catalog["possessed_keys"].as_array().unwrap().is_empty());
+            }
+            let ids = ["rules", "enemies"].map(|k| {
+                catalog[k]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|v| v["id"].as_u64().unwrap())
+                    .collect::<Vec<_>>()
+            });
+            assert!(ids.iter().all(|keys| !keys.is_empty()));
+            if let Some(old) = previous {
+                assert_eq!(old, ids);
+            }
+            previous = Some(ids);
+        }
+    }
+
+    #[test]
+    fn installed_hell_skill_coverage() {
+        let Some(path) = crate::pc30001_test_input::game() else {
+            return;
+        };
+        let resources = nioh3_pc30001::Resources::load(Path::new(&path)).unwrap();
+        let names: Value =
+            serde_json::from_str(include_str!("../../../workshop/hell-skill-names.json")).unwrap();
+        let ids: Vec<_> = resources
+            .hell_martial_skills()
+            .map(|row| row.skill)
+            .collect();
+        assert_eq!(ids.len(), 43);
+        let missing: Vec<_> = ids
+            .into_iter()
+            .filter(|id| !names["skills"][id.to_string()].is_string())
+            .collect();
+        assert!(missing.is_empty(), "Missing skill IDs {missing:?}");
+    }
+}

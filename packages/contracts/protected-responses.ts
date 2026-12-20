@@ -17,6 +17,7 @@ export type ProtectedResponse =
         | EquipmentRules
         | EffectValues
         | EquipmentSeeds
+        | EquipmentGraceSeeds
         | MenuSelection
         | LiveAddLockReset
         | InventorySnapshot
@@ -76,6 +77,28 @@ export type EnemyStatePreviews = {
   solo: EnemyStatePreview;
   expedition: EnemyStatePreview;
 } | null;
+/**
+ * Weighted candidates for the marked skill slot, before checking the character's skills.
+ *
+ * @maxItems 4096
+ */
+export type RandomPool = {
+  effect_id: number;
+  star: boolean;
+  min?: number;
+  max?: number;
+  best?: {
+    value: number;
+    roll: number;
+  };
+  group?: number;
+  /**
+   * @minItems 2
+   * @maxItems 2
+   */
+  masks?: [number, number];
+  skill_key?: number;
+}[];
 
 export interface ProtectedJob {
   job_id: string;
@@ -372,9 +395,17 @@ export interface CharacterEquipment {
     verdict?: "natural" | "unverified" | "unnatural";
     natural: boolean;
     /**
-     * Natural because the game's generator reproduces the record from its own seed.
+     * A supported native source and any recorded transformation reproduce all seven affixes.
      */
     replayed?: boolean;
+    /**
+     * The seven native affix slots match, with the initial acquisition still unverified.
+     */
+    affixes_replayed?: boolean;
+    /**
+     * Post-generation writer in the replay witness.
+     */
+    native_operation?: "soul_core_commit" | "blacksmith_commit" | "penance_return";
     /**
      * @maxItems 64
      */
@@ -407,6 +438,14 @@ export interface CharacterEquipmentEffect {
    * The entry's star marker, as the game shows it.
    */
   star?: boolean;
+  /**
+   * The physical entry carries a nonzero familiarity bonus (+0x0E bit 0x10).
+   */
+  familiarity_applied?: boolean;
+  /**
+   * The physical entry uses the restricted skill lottery.
+   */
+  skill_slot?: boolean;
 }
 export interface LiveCharacterEdit {
   character_edit: {
@@ -577,6 +616,10 @@ export interface SaveCharacter {
             progress: [number, number, number, number];
           }
         ];
+    /**
+     * @maxItems 64
+     */
+    admitted_skills?: number[];
   } | null;
 }
 export interface CharacterCurrencies {
@@ -1431,6 +1474,52 @@ export interface EquipmentRules {
    * A soul core, whose random effects are re-rolled keeping each slot's star marker.
    */
   soul_core?: boolean;
+  /**
+   * Maximum stored familiarity in hundredths for this item and rarity (0 when the item cannot carry familiarity).
+   */
+  familiarity_cap?: number;
+  /**
+   * Missing skill-state requirement and eligible runtime environment bits by drawn effect ID.
+   */
+  affix_context?: {
+    skill_state_required: boolean;
+    environment_by_effect: {
+      /**
+       * This interface was referenced by `undefined`'s JSON-Schema definition
+       * via the `patternProperty` "^[0-9]+$".
+       */
+      [k: string]: number;
+    };
+  };
+  /**
+   * Equipment generation capacity by category, category by effect ID, and fixed-effect exclusion keys.
+   */
+  category_limits?: {
+    limits: {
+      /**
+       * This interface was referenced by `undefined`'s JSON-Schema definition
+       * via the `patternProperty` "^[0-9]+$".
+       */
+      [k: string]: number;
+    };
+    effects: {
+      /**
+       * This interface was referenced by `undefined`'s JSON-Schema definition
+       * via the `patternProperty` "^[0-9]+$".
+       */
+      [k: string]: number;
+    };
+    fixed_keys?: {
+      /**
+       * @minItems 3
+       * @maxItems 3
+       *
+       * This interface was referenced by `undefined`'s JSON-Schema definition
+       * via the `patternProperty` "^[0-9]+$".
+       */
+      [k: string]: [number, number, number];
+    };
+  };
   roles?:
     | []
     | ["innate" | "hell" | "random" | "set" | "grace"]
@@ -1488,13 +1577,19 @@ export interface EquipmentRules {
     star: boolean;
     min?: number;
     max?: number;
+    best?: {
+      value: number;
+      roll: number;
+    };
     group?: number;
     /**
      * @minItems 2
      * @maxItems 2
      */
     masks?: [number, number];
+    skill_key?: number;
   }[];
+  skill_pool?: RandomPool;
   /**
    * @maxItems 4096
    */
@@ -1503,12 +1598,17 @@ export interface EquipmentRules {
     star: boolean;
     min?: number;
     max?: number;
+    best?: {
+      value: number;
+      roll: number;
+    };
     group?: number;
     /**
      * @minItems 2
      * @maxItems 2
      */
     masks?: [number, number];
+    skill_key?: number;
   }[];
   /**
    * @maxItems 4096
@@ -1539,6 +1639,13 @@ export interface EquipmentSeeds {
   rarity: number;
   level: number;
   difficulty: number;
+  hell: boolean;
+  /**
+   * Hell martial skills the conversion can give this weapon at this level; empty unless hell.
+   *
+   * @maxItems 64
+   */
+  hell_skills: number[];
   seeds: number;
   empty: number;
   matches: number;
@@ -1558,7 +1665,7 @@ export interface EquipmentSeeds {
             value: number;
             roll: number;
             star: boolean;
-            role: "innate" | "random" | "grace" | "set";
+            role: "innate" | "hell" | "random" | "grace" | "set";
           }
         ]
       | [
@@ -1567,14 +1674,14 @@ export interface EquipmentSeeds {
             value: number;
             roll: number;
             star: boolean;
-            role: "innate" | "random" | "grace" | "set";
+            role: "innate" | "hell" | "random" | "grace" | "set";
           },
           {
             effect_id: number;
             value: number;
             roll: number;
             star: boolean;
-            role: "innate" | "random" | "grace" | "set";
+            role: "innate" | "hell" | "random" | "grace" | "set";
           }
         ]
       | [
@@ -1583,21 +1690,21 @@ export interface EquipmentSeeds {
             value: number;
             roll: number;
             star: boolean;
-            role: "innate" | "random" | "grace" | "set";
+            role: "innate" | "hell" | "random" | "grace" | "set";
           },
           {
             effect_id: number;
             value: number;
             roll: number;
             star: boolean;
-            role: "innate" | "random" | "grace" | "set";
+            role: "innate" | "hell" | "random" | "grace" | "set";
           },
           {
             effect_id: number;
             value: number;
             roll: number;
             star: boolean;
-            role: "innate" | "random" | "grace" | "set";
+            role: "innate" | "hell" | "random" | "grace" | "set";
           }
         ]
       | [
@@ -1606,28 +1713,28 @@ export interface EquipmentSeeds {
             value: number;
             roll: number;
             star: boolean;
-            role: "innate" | "random" | "grace" | "set";
+            role: "innate" | "hell" | "random" | "grace" | "set";
           },
           {
             effect_id: number;
             value: number;
             roll: number;
             star: boolean;
-            role: "innate" | "random" | "grace" | "set";
+            role: "innate" | "hell" | "random" | "grace" | "set";
           },
           {
             effect_id: number;
             value: number;
             roll: number;
             star: boolean;
-            role: "innate" | "random" | "grace" | "set";
+            role: "innate" | "hell" | "random" | "grace" | "set";
           },
           {
             effect_id: number;
             value: number;
             roll: number;
             star: boolean;
-            role: "innate" | "random" | "grace" | "set";
+            role: "innate" | "hell" | "random" | "grace" | "set";
           }
         ]
       | [
@@ -1636,35 +1743,35 @@ export interface EquipmentSeeds {
             value: number;
             roll: number;
             star: boolean;
-            role: "innate" | "random" | "grace" | "set";
+            role: "innate" | "hell" | "random" | "grace" | "set";
           },
           {
             effect_id: number;
             value: number;
             roll: number;
             star: boolean;
-            role: "innate" | "random" | "grace" | "set";
+            role: "innate" | "hell" | "random" | "grace" | "set";
           },
           {
             effect_id: number;
             value: number;
             roll: number;
             star: boolean;
-            role: "innate" | "random" | "grace" | "set";
+            role: "innate" | "hell" | "random" | "grace" | "set";
           },
           {
             effect_id: number;
             value: number;
             roll: number;
             star: boolean;
-            role: "innate" | "random" | "grace" | "set";
+            role: "innate" | "hell" | "random" | "grace" | "set";
           },
           {
             effect_id: number;
             value: number;
             roll: number;
             star: boolean;
-            role: "innate" | "random" | "grace" | "set";
+            role: "innate" | "hell" | "random" | "grace" | "set";
           }
         ]
       | [
@@ -1673,42 +1780,42 @@ export interface EquipmentSeeds {
             value: number;
             roll: number;
             star: boolean;
-            role: "innate" | "random" | "grace" | "set";
+            role: "innate" | "hell" | "random" | "grace" | "set";
           },
           {
             effect_id: number;
             value: number;
             roll: number;
             star: boolean;
-            role: "innate" | "random" | "grace" | "set";
+            role: "innate" | "hell" | "random" | "grace" | "set";
           },
           {
             effect_id: number;
             value: number;
             roll: number;
             star: boolean;
-            role: "innate" | "random" | "grace" | "set";
+            role: "innate" | "hell" | "random" | "grace" | "set";
           },
           {
             effect_id: number;
             value: number;
             roll: number;
             star: boolean;
-            role: "innate" | "random" | "grace" | "set";
+            role: "innate" | "hell" | "random" | "grace" | "set";
           },
           {
             effect_id: number;
             value: number;
             roll: number;
             star: boolean;
-            role: "innate" | "random" | "grace" | "set";
+            role: "innate" | "hell" | "random" | "grace" | "set";
           },
           {
             effect_id: number;
             value: number;
             roll: number;
             star: boolean;
-            role: "innate" | "random" | "grace" | "set";
+            role: "innate" | "hell" | "random" | "grace" | "set";
           }
         ]
       | [
@@ -1717,52 +1824,78 @@ export interface EquipmentSeeds {
             value: number;
             roll: number;
             star: boolean;
-            role: "innate" | "random" | "grace" | "set";
+            role: "innate" | "hell" | "random" | "grace" | "set";
           },
           {
             effect_id: number;
             value: number;
             roll: number;
             star: boolean;
-            role: "innate" | "random" | "grace" | "set";
+            role: "innate" | "hell" | "random" | "grace" | "set";
           },
           {
             effect_id: number;
             value: number;
             roll: number;
             star: boolean;
-            role: "innate" | "random" | "grace" | "set";
+            role: "innate" | "hell" | "random" | "grace" | "set";
           },
           {
             effect_id: number;
             value: number;
             roll: number;
             star: boolean;
-            role: "innate" | "random" | "grace" | "set";
+            role: "innate" | "hell" | "random" | "grace" | "set";
           },
           {
             effect_id: number;
             value: number;
             roll: number;
             star: boolean;
-            role: "innate" | "random" | "grace" | "set";
+            role: "innate" | "hell" | "random" | "grace" | "set";
           },
           {
             effect_id: number;
             value: number;
             roll: number;
             star: boolean;
-            role: "innate" | "random" | "grace" | "set";
+            role: "innate" | "hell" | "random" | "grace" | "set";
           },
           {
             effect_id: number;
             value: number;
             roll: number;
             star: boolean;
-            role: "innate" | "random" | "grace" | "set";
+            role: "innate" | "hell" | "random" | "grace" | "set";
           }
         ];
+    candidate_digest: string;
   }[];
+  plus: number;
+  /**
+   * @minItems 4
+   * @maxItems 4
+   */
+  progress: [number, number, number, number];
+  /**
+   * Supported effect generation with zero drop-source flags; martial-skill selection is independent.
+   */
+  generation_context: "reward_zero_flags" | "hell_conversion_zero_flags";
+  generation_level: number;
+}
+/**
+ * Initial grace draw candidates for a live preview. Carries no generated item record.
+ */
+export interface EquipmentGraceSeeds {
+  kind: "live_grace_seeds";
+  grace_id: number;
+  difficulty: number;
+  seeds: 65536;
+  matches: number;
+  /**
+   * @maxItems 200
+   */
+  candidate_seeds: number[];
 }
 export interface MenuSelection {
   process_id: number;

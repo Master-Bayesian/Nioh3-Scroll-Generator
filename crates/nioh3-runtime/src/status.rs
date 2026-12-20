@@ -9,6 +9,9 @@
 //! `override_state`, `hit_count`, `pending_remote_calls`, `safe_to_shutdown`
 //! and `error`.
 
+// The status facade shares the same versioned visibility and cursor checks.
+pub use crate::character::read_menu_selection_with_layout;
+
 use serde_json::{json, Value};
 
 /// Protected-contract method name this model answers.

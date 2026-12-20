@@ -9,6 +9,7 @@ use super::live_fakes::{
     InventoryFixture, LiveAddFaults, NoCatalogPolicy,
 };
 use super::*;
+use crate::error::RuntimeError;
 use crate::mutation::inventory::capture_inventory;
 use crate::mutation::inventory::RECORD_SIZE;
 use serde_json::{json, Value};
@@ -1183,4 +1184,271 @@ fn an_online_builder_output_keeps_the_own_identity_flag() {
         .execute(&prepared.snapshot.operation_id, &digest)
         .expect("execute");
     assert_eq!(receipt.state, OperationState::Verified);
+}
+
+struct NewMarkerClearExecutor {
+    inner: FakeLiveAddExecutor,
+    clear_slot: Option<usize>,
+}
+
+impl LiveAddExecutor for NewMarkerClearExecutor {
+    fn inspect(&mut self) -> Result<(Value, Inventory, NativeIndex), RuntimeError> {
+        self.inner.inspect()
+    }
+    fn preview(&mut self, plan: &Value, assembly_record: &[u8]) -> Result<Value, RuntimeError> {
+        self.inner.preview(plan, assembly_record)
+    }
+    fn insert(&mut self, plan: &Value) -> Result<Value, RuntimeError> {
+        let receipt = self.inner.insert(plan)?;
+        if let Some(slot) = self.clear_slot.take() {
+            let data = self.inner.fixture.data()?;
+            let flag_addr = data
+                + self.inner.fixture.layout.container_offset
+                + (slot * RECORD_SIZE + 0x18) as u64;
+            let raw = self.inner.fixture.memory.read(flag_addr, 1)?;
+            assert_ne!(raw[0] & 0x02, 0, "fixture slot must carry NEW flag");
+            self.inner.fixture.memory.write(flag_addr, &[raw[0] & !0x02]);
+        }
+        Ok(receipt)
+    }
+    fn readback(&mut self) -> Result<(Inventory, NativeIndex), RuntimeError> {
+        self.inner.readback()
+    }
+    fn recover(
+        &mut self,
+        operation_id: &str,
+        pid: u32,
+        process_creation_time: Option<&str>,
+    ) -> Result<Value, RuntimeError> {
+        self.inner.recover(operation_id, pid, process_creation_time)
+    }
+    fn settled_receipt(&mut self, operation_id: &str) -> Result<Option<Value>, RuntimeError> {
+        self.inner.settled_receipt(operation_id)
+    }
+    fn require_process_instance(
+        &mut self,
+        pid: u32,
+        process_creation_time: Option<&str>,
+    ) -> Result<(), RuntimeError> {
+        self.inner
+            .require_process_instance(pid, process_creation_time)
+    }
+    fn submission_absent(&mut self, operation_id: &str) -> bool {
+        self.inner.submission_absent(operation_id)
+    }
+    fn preview_children(&mut self, parent_operation_id: &str) -> Result<Vec<Value>, RuntimeError> {
+        self.inner.preview_children(parent_operation_id)
+    }
+    fn safe_to_shutdown(&mut self) -> bool {
+        self.inner.safe_to_shutdown()
+    }
+}
+
+struct DriftOtherSlotExecutor {
+    inner: FakeLiveAddExecutor,
+    drift_slot: Option<usize>,
+}
+
+impl LiveAddExecutor for DriftOtherSlotExecutor {
+    fn inspect(&mut self) -> Result<(Value, Inventory, NativeIndex), RuntimeError> {
+        self.inner.inspect()
+    }
+    fn preview(&mut self, plan: &Value, assembly_record: &[u8]) -> Result<Value, RuntimeError> {
+        self.inner.preview(plan, assembly_record)
+    }
+    fn insert(&mut self, plan: &Value) -> Result<Value, RuntimeError> {
+        let receipt = self.inner.insert(plan)?;
+        if let Some(slot) = self.drift_slot.take() {
+            let data = self.inner.fixture.data()?;
+            // Mutate a non-NEW byte on a pre-existing scroll while keeping the
+            // inserted slot and refreshed native serial index valid.
+            let seed_addr = data
+                + self.inner.fixture.layout.container_offset
+                + (slot * RECORD_SIZE + 0x20) as u64;
+            let raw = self.inner.fixture.memory.read(seed_addr, 1)?;
+            self.inner.fixture.memory.write(seed_addr, &[raw[0] ^ 0xFF]);
+        }
+        Ok(receipt)
+    }
+    fn readback(&mut self) -> Result<(Inventory, NativeIndex), RuntimeError> {
+        self.inner.readback()
+    }
+    fn recover(
+        &mut self,
+        operation_id: &str,
+        pid: u32,
+        process_creation_time: Option<&str>,
+    ) -> Result<Value, RuntimeError> {
+        self.inner.recover(operation_id, pid, process_creation_time)
+    }
+    fn settled_receipt(&mut self, operation_id: &str) -> Result<Option<Value>, RuntimeError> {
+        self.inner.settled_receipt(operation_id)
+    }
+    fn require_process_instance(
+        &mut self,
+        pid: u32,
+        process_creation_time: Option<&str>,
+    ) -> Result<(), RuntimeError> {
+        self.inner
+            .require_process_instance(pid, process_creation_time)
+    }
+    fn submission_absent(&mut self, operation_id: &str) -> bool {
+        self.inner.submission_absent(operation_id)
+    }
+    fn preview_children(&mut self, parent_operation_id: &str) -> Result<Vec<Value>, RuntimeError> {
+        self.inner.preview_children(parent_operation_id)
+    }
+    fn safe_to_shutdown(&mut self) -> bool {
+        self.inner.safe_to_shutdown()
+    }
+}
+
+#[test]
+fn benign_new_marker_clear_on_existing_scroll_allows_batch_to_complete() {
+    let root = scratch("live-add-new-dot-clear");
+    let save = save_path(&root);
+    let fixture = InventoryFixture::new(&[(0, 0x1000, 0x11)], 0x1001, 5);
+    std::fs::write(&save, decrypted_save(&fixture).expect("saved")).expect("save");
+    let executor = NewMarkerClearExecutor {
+        inner: FakeLiveAddExecutor::new(fixture),
+        clear_slot: Some(0),
+    };
+    let mut application = LiveAddApplication::new(
+        &root,
+        CONTEXT_DIGEST,
+        Box::new(executor),
+        Box::new(FakeSaveBackup::new(&root)),
+        Box::new(NoCatalogPolicy::default()),
+    )
+    .expect("application");
+    let candidates = batch_candidates(2);
+    let plan = LiveAddBatch::prepare(&mut application, &candidates, &save).expect("prepare");
+    let batch_id = plan["batch_id"].as_str().expect("batch_id");
+    let batch_digest = plan["plan_digest"].as_str().expect("digest");
+    let status =
+        LiveAddBatch::execute(&mut application, batch_id, batch_digest, &mut || false, &mut |_| {})
+            .expect("execute");
+    assert_eq!(status["state"], json!("complete"));
+    let children = status["results"].as_array().expect("results");
+    assert_eq!(children.len(), 2);
+    assert_eq!(children[0]["state"], json!("verified"));
+    assert_eq!(children[1]["state"], json!("verified"));
+    assert_eq!(
+        children[0]["receipt"]["new_marker_cleared_slots"],
+        json!([0])
+    );
+}
+
+#[test]
+fn recover_settles_scroll_as_dispatched_unverified_when_other_slot_drifted() {
+    let root = scratch("live-add-recover-drift");
+    let save = save_path(&root);
+    let fixture = InventoryFixture::new(&[(0, 0x2000, 0x22)], 0x2001, 6);
+    std::fs::write(&save, decrypted_save(&fixture).expect("saved")).expect("save");
+    let executor = DriftOtherSlotExecutor {
+        inner: FakeLiveAddExecutor::new(fixture),
+        drift_slot: Some(0),
+    };
+    let mut application = LiveAddApplication::new(
+        &root,
+        CONTEXT_DIGEST,
+        Box::new(executor),
+        Box::new(FakeSaveBackup::new(&root)),
+        Box::new(NoCatalogPolicy::default()),
+    )
+    .expect("application");
+    let candidates = batch_candidates(2);
+    let plan = LiveAddBatch::prepare(&mut application, &candidates, &save).expect("prepare");
+    let batch_id = plan["batch_id"].as_str().expect("batch_id");
+    let batch_digest = plan["plan_digest"].as_str().expect("digest");
+    let error = LiveAddBatch::execute(
+        &mut application,
+        batch_id,
+        batch_digest,
+        &mut || false,
+        &mut |_| {},
+    )
+    .expect_err("existing scroll non-NEW drift must keep execution strict");
+    assert_eq!(error.message(), "An existing record changed");
+
+    let stuck = LiveAddBatch::status(&application, batch_id).expect("status");
+    assert_eq!(stuck["state"], json!("uncertain"));
+    let child_id = stuck["children"][0]["operation_id"]
+        .as_str()
+        .expect("child_id")
+        .to_string();
+    assert_eq!(stuck["children"][0]["state"], json!("uncertain"));
+
+    // A new prepare is blocked while child_id is Uncertain.
+    let mut blocked_payload = candidate_payload(
+        CONTEXT_DIGEST,
+        0x0C30,
+        4,
+        &assembly_record(0x1E82, 0x0C30, 4),
+        None,
+        CandidateStage::FinalRecord,
+    )
+    .expect("payload");
+    assert!(matches!(
+        application.prepare(&blocked_payload, &save, None),
+        Err(RuntimeError::LiveAddUncertain { ref operation_id }) if operation_id == &child_id
+    ));
+
+    // Recover proves the inserted slot & native serial index match and settles
+    // to DispatchedUnverified instead of leaving a permanent deadlock.
+    let recovered = application.recover(&child_id).expect("recover");
+    assert_eq!(recovered.state, OperationState::DispatchedUnverified);
+    assert_eq!(
+        recovered.receipt.as_ref().and_then(|r| r["unverified_reason"].as_str()),
+        Some("inventory_changed")
+    );
+    assert_eq!(
+        recovered.receipt.as_ref().and_then(|r| r["native_insertion_acknowledged"].as_bool()),
+        Some(true)
+    );
+    assert_eq!(
+        recovered.receipt.as_ref().and_then(|r| r["dispatch_and_cleanup_verified"].as_bool()),
+        Some(true)
+    );
+
+    let batch_after = LiveAddBatch::status(&application, batch_id).expect("status");
+    assert_eq!(batch_after["state"], json!("partial"));
+
+    // Subsequent prepare is unblocked and succeeds without replaying child_id.
+    let next = application
+        .prepare(&blocked_payload, &save, None)
+        .expect("unblocked prepare");
+    assert_eq!(next.snapshot.state, OperationState::Prepared);
+    let _ = blocked_payload.take();
+}
+
+#[test]
+fn recover_settles_scroll_as_dispatched_unverified_after_game_restart() {
+    let root = scratch("live-add-recover-restart");
+    let save = save_path(&root);
+    let fixture = InventoryFixture::new(&[(0, 0x4000, 0x44)], 0x4001, 8);
+    std::fs::write(&save, decrypted_save(&fixture).expect("saved")).expect("save");
+    let faults = LiveAddFaults {
+        pid_reuse: true,
+        ..LiveAddFaults::default()
+    };
+    let mut application = fixture_application(
+        &root,
+        FakeLiveAddExecutor::with_faults(fixture, faults),
+        FakeSaveBackup::new(&root),
+    );
+    let (prepared, digest) = prepared(&mut application, &save, 0x0C11);
+    let operation_id = prepared.snapshot.operation_id.clone();
+    assert!(application.execute(&operation_id, &digest).is_err());
+    assert_eq!(
+        application.status(&operation_id).expect("status").state,
+        OperationState::Uncertain
+    );
+    let recovered = application.recover(&operation_id).expect("recover");
+    assert_eq!(recovered.state, OperationState::DispatchedUnverified);
+    assert_eq!(
+        recovered.receipt.as_ref().and_then(|r| r["unverified_reason"].as_str()),
+        Some("game_process_changed")
+    );
+    assert!(application.ownership().expect("ownership").unresolved.is_empty());
 }

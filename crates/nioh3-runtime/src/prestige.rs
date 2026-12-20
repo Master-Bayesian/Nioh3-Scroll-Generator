@@ -1,4 +1,4 @@
-//! PC v2.02 title-prestige budgets. Only one category's earned-budget u32 is
+//! PC v2.02 title-prestige budgets and PC 3.00.02 read-only summaries. Only one category's earned-budget u32 is
 //! writable; title flags, fame, ranks, bonus levels and allocations are read-only.
 //! Evidence: deliverables/prestige-research-20261014 in the research checkout.
 use crate::character::{locate_player, LiveEditOutcome};
@@ -98,7 +98,11 @@ pub(crate) struct Map {
     mask: u64,
 }
 impl Map {
-    pub(crate) fn read(m: &dyn InventoryMemory, address: u64, max: u64) -> Result<Self, RuntimeError> {
+    pub(crate) fn read(
+        m: &dyn InventoryMemory,
+        address: u64,
+        max: u64,
+    ) -> Result<Self, RuntimeError> {
         let sentinel = ptr(m, address + 8)?;
         let buckets = ptr(m, address + 0x18)?;
         let count = u64::from_le_bytes(
@@ -122,7 +126,11 @@ impl Map {
             mask,
         })
     }
-    pub(crate) fn find(&self, m: &dyn InventoryMemory, key: &[u8]) -> Result<Option<u64>, RuntimeError> {
+    pub(crate) fn find(
+        &self,
+        m: &dyn InventoryMemory,
+        key: &[u8],
+    ) -> Result<Option<u64>, RuntimeError> {
         let hash = key.iter().fold(0xcbf29ce484222325u64, |h, b| {
             (h ^ u64::from(*b)).wrapping_mul(0x100000001b3)
         });
@@ -212,8 +220,54 @@ impl Snapshot {
     }
 }
 
-fn once(m: &dyn InventoryMemory) -> Result<Snapshot, RuntimeError> {
-    for (rva, expected) in SITES {
+// Hash-map lookups revisit the same bucket and node pages hundreds of times.
+// Drop every cached page before the independent second pass or any dispatch.
+pub(crate) struct MapPages<'a> {
+    source: &'a dyn InventoryMemory,
+    pages: std::cell::RefCell<std::collections::BTreeMap<u64, Vec<u8>>>,
+}
+
+impl<'a> MapPages<'a> {
+    pub(crate) fn new(source: &'a dyn InventoryMemory) -> Self {
+        Self {
+            source,
+            pages: Default::default(),
+        }
+    }
+}
+
+impl InventoryMemory for MapPages<'_> {
+    fn module_base(&self) -> u64 {
+        self.source.module_base()
+    }
+    fn process(&self) -> crate::inventory::InventoryProcess {
+        self.source.process()
+    }
+    fn recheck_creation_filetime(&self) -> Result<u64, RuntimeError> {
+        self.source.recheck_creation_filetime()
+    }
+    fn read(&self, address: u64, size: usize) -> Result<Vec<u8>, RuntimeError> {
+        let page = address & !4095;
+        let offset = (address - page) as usize;
+        if size <= 4096 - offset {
+            let mut pages = self.pages.borrow_mut();
+            if !pages.contains_key(&page) && pages.len() < 256 {
+                if let Ok(data) = self.source.read(page, 4096) {
+                    if data.len() == 4096 {
+                        pages.insert(page, data);
+                    }
+                }
+            }
+            if let Some(data) = pages.get(&page) {
+                return Ok(data[offset..offset + size].to_vec());
+            }
+        }
+        self.source.read(address, size)
+    }
+}
+
+fn once(m: &dyn InventoryMemory, pc3: bool) -> Result<Snapshot, RuntimeError> {
+    for (rva, expected) in if pc3 { &[] } else { SITES } {
         if bytes(m, m.module_base() + rva, expected.len())? != *expected {
             return Err(RuntimeError::SignatureMismatch {
                 site: "prestige_budget".into(),
@@ -221,14 +275,30 @@ fn once(m: &dyn InventoryMemory) -> Result<Snapshot, RuntimeError> {
             });
         }
     }
-    let wrapper = ptr(m, m.module_base() + POINTER_RVA)?;
+    let wrapper = ptr(
+        m,
+        m.module_base()
+            + if pc3 {
+                crate::pc30001::V30002_PLAYER + 0x10
+            } else {
+                POINTER_RVA
+            },
+    )?;
     let owner = ptr(m, wrapper)?;
     // Independent known player/inventory roots must identify the same object.
-    if owner != locate_player(m)? {
+    if owner
+        != if pc3 {
+            crate::character::locate_player_30002(m)?
+        } else {
+            locate_player(m)?
+        }
+    {
         return Err(invalid("prestige owner is not the loaded player"));
     }
-    let category_map = Map::read(m, owner + 0x5e68, 9)?;
-    let bonus_map = Map::read(m, owner + 0x5ea8, 36)?;
+    let pages = MapPages::new(m);
+    let m: &dyn InventoryMemory = &pages;
+    let category_map = Map::read(m, owner + if pc3 { 0x5ed0 } else { 0x5e68 }, 9)?;
+    let bonus_map = Map::read(m, owner + if pc3 { 0x5f10 } else { 0x5ea8 }, 36)?;
     let mut categories = Vec::new();
     let mut nodes = BTreeSet::new();
     for id in CATEGORIES {
@@ -241,7 +311,7 @@ fn once(m: &dyn InventoryMemory) -> Result<Snapshot, RuntimeError> {
         } else {
             (0, 0, 0)
         };
-        if rank > 22 || fame > 1100 {
+        if rank > 25 || fame > 1250 || (!pc3 && (rank > 22 || fame > 1100)) {
             return Err(invalid("unknown fame state"));
         }
         categories.push(Category {
@@ -310,11 +380,26 @@ fn once(m: &dyn InventoryMemory) -> Result<Snapshot, RuntimeError> {
 }
 
 pub fn snapshot(m: &dyn InventoryMemory) -> Result<Snapshot, RuntimeError> {
-    let first = once(m)?;
+    capture(m, false)
+}
+
+pub fn inspect_30002(m: &dyn InventoryMemory) -> Result<Value, RuntimeError> {
+    let mut result = capture(m, true)?.json();
+    for category in result["prestige"]["categories"]
+        .as_array_mut()
+        .ok_or_else(|| invalid("missing categories"))?
+    {
+        category["editable"] = json!(false);
+    }
+    Ok(result)
+}
+
+fn capture(m: &dyn InventoryMemory, pc3: bool) -> Result<Snapshot, RuntimeError> {
+    let first = once(m, pc3)?;
     if m.recheck_creation_filetime()? != first.birth {
         return Err(invalid("process instance changed"));
     }
-    let second = once(m)?;
+    let second = once(m, pc3)?;
     if first != second || m.recheck_creation_filetime()? != first.birth {
         return Err(invalid("prestige changed while reading; reload"));
     }

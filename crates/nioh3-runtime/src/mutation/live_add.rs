@@ -13,12 +13,15 @@
 use crate::error::RuntimeError;
 use crate::mutation::count::{exclusive_json, new_operation_id, read_bytes, sha256_hex};
 use crate::mutation::descriptor::{
-    assembly_descriptor, assembly_record_in_context, new_assembly_record,
+    assembly_descriptor_for, assembly_record_in_context_for_display,
+    new_assembly_record_for_display,
 };
-use crate::mutation::evidence::{preview_rejection_complete, verify, verify_persistence};
+use crate::mutation::evidence::{
+    preview_rejection_complete, verify, verify_persistence, verify_scroll_insertion_acknowledged,
+};
 use crate::mutation::inventory::{
-    index_entries, index_resolves, inventory_json, inventory_slots, Inventory, NativeIndex,
-    RECORD_SIZE,
+    hex_decode, index_entries, index_resolves, inventory_json, inventory_slots, Inventory,
+    NativeIndex, RECORD_SIZE,
 };
 use crate::mutation::operations::{LiveAddOperations, OperationSnapshot, OperationState};
 use serde_json::{json, Map, Value};
@@ -154,7 +157,11 @@ impl InstallationCandidate {
             effects.push(CandidateEffect {
                 slot: field("slot")?,
                 effect_id: field("effect_id")?,
-                value: field("value")?,
+                value: item["value"]
+                    .as_i64()
+                    .filter(|v| (i64::from(i32::MIN)..=i64::from(u32::MAX)).contains(v))
+                    .map(|v| v as u32)
+                    .ok_or_else(error)?,
                 metadata: field("metadata")?,
                 prefix: field("prefix")?,
                 tail_0: field("tail_0")?,
@@ -233,7 +240,14 @@ impl InstallationCandidate {
     /// The catalog-dependent branches (`EFFECT_SEQUENCE_ONLY` materialization
     /// and unresolved effect slots) belong to [`CatalogPolicy`].
     pub fn record_blocker(&self) -> Result<Option<&'static str>, RuntimeError> {
-        if matches!(self.playthrough, Some(4) | Some(5)) {
+        self.record_blocker_with_ng45(false)
+    }
+
+    pub fn record_blocker_with_ng45(
+        &self,
+        allow_ng45: bool,
+    ) -> Result<Option<&'static str>, RuntimeError> {
+        if !allow_ng45 && matches!(self.playthrough, Some(4) | Some(5)) {
             return Ok(Some(
                 "四、五周目候选仅供研究预览，禁止通过生成候选安装写入存档。",
             ));
@@ -299,6 +313,12 @@ pub trait LiveAddExecutor {
         pid: u32,
         process_creation_time: Option<&str>,
     ) -> Result<Value, RuntimeError>;
+
+    /// Read a durable settled native receipt without requiring the original
+    /// process lifetime to still be alive. Never dispatches.
+    fn settled_receipt(&mut self, _operation_id: &str) -> Result<Option<Value>, RuntimeError> {
+        Ok(None)
+    }
 
     /// `LiveAddAdapter.require_process_instance`, a hard refusal when the
     /// current process lifetime is not the planned one.
@@ -456,7 +476,9 @@ impl LiveAddApplication {
     ) -> Result<(InstallationCandidate, Vec<u8>), RuntimeError> {
         let candidate = InstallationCandidate::from_payload(payload, &self.context_digest)?;
         candidate.require_search_candidate_ready()?;
-        if let Some(blocker) = candidate.record_blocker()? {
+        if let Some(blocker) = candidate.record_blocker_with_ng45(
+            crate::pc30001::is_pc3_display(self.executor.display_version()),
+        )? {
             return Err(candidate_rejected(blocker));
         }
         if let Some(blocker) = self.policy.catalog_blocker(&candidate)? {
@@ -467,7 +489,10 @@ impl LiveAddApplication {
                 "Materialize and finalize the candidate before live addition",
             ));
         }
-        let assembly = new_assembly_record(candidate.install_record())?;
+        let assembly = new_assembly_record_for_display(
+            candidate.install_record(),
+            self.executor.display_version(),
+        )?;
         Ok((candidate, assembly))
     }
 
@@ -483,7 +508,15 @@ impl LiveAddApplication {
         // The builder metadata depends on the inspected process (PC v2.02 sets
         // bit 25 only for its ambient identity), so the record every native
         // gate compares is built from this plan's context, never a constant.
-        let assembly = assembly_record_in_context(candidate.install_record(), &context)?;
+        let mut assembly = assembly_record_in_context_for_display(
+            candidate.install_record(),
+            &context,
+            self.executor.display_version(),
+        )?;
+        // The new compact builder maps a zero revision to 2 before preview.
+        if crate::pc30001::is_pc3_display(self.executor.display_version()) && assembly[0x0F] == 0 {
+            assembly[0x0F] = 2;
+        }
         for operation_id in self.operations.unresolved_ids()? {
             // A preview child owns no insertion plan: it is discovered by its own
             // durable record and recovered through the preview route, so it must
@@ -520,7 +553,7 @@ impl LiveAddApplication {
         let serial = context
             .get("serial")
             .and_then(Value::as_u64)
-            .ok_or_else(|| rejected("Prepared live-add plan expired; prepare a new plan"))?
+            .ok_or(RuntimeError::LiveAddPlanExpired)?
             .to_string();
         // Existing records may share a serial (the game loads such saves); the
         // index must resolve each to one of its slots, and the serial this
@@ -545,7 +578,7 @@ impl LiveAddApplication {
         let mut plan: Map<String, Value> = context
             .as_object()
             .cloned()
-            .ok_or_else(|| rejected("Prepared live-add plan expired; prepare a new plan"))?;
+            .ok_or(RuntimeError::LiveAddPlanExpired)?;
         plan.insert(
             "parent_operation_id".to_string(),
             json!(operation_id.clone()),
@@ -692,7 +725,11 @@ impl LiveAddApplication {
         plan.insert("operation_id".to_string(), json!(operation_id.clone()));
         plan.insert(
             "descriptor_hex".to_string(),
-            json!(hex(&assembly_descriptor(&assembly, true)?)),
+            json!(hex(&assembly_descriptor_for(
+                &assembly,
+                true,
+                self.executor.display_version()
+            )?)),
         );
         plan.insert("expected_record_hex".to_string(), json!(hex(&assembly)));
         plan.insert(
@@ -838,9 +875,7 @@ impl LiveAddApplication {
             "insertion_code_hex",
         ] {
             if current.get(field) != plan.get(field) {
-                return Err(rejected(
-                    "Prepared live-add plan expired; prepare a new plan",
-                ));
+                return Err(RuntimeError::LiveAddPlanExpired);
             }
         }
         let source_sha256 = plan
@@ -1028,10 +1063,144 @@ impl LiveAddApplication {
             .get("process_creation_time")
             .and_then(Value::as_str)
             .map(str::to_string);
-        let execution = self
-            .executor
-            .recover(operation_id, pid, creation.as_deref())?;
-        self.finish(&plan, &execution)
+        match self.executor.recover(operation_id, pid, creation.as_deref()) {
+            Ok(execution) => match self.finish(&plan, &execution) {
+                Ok(verified) => Ok(verified),
+                Err(finish_error) => {
+                    let process_changed = Self::is_process_lifetime_error(&finish_error);
+                    if let Some(settled) = self.try_settle_scroll_dispatched_unverified(
+                        &plan,
+                        &execution,
+                        process_changed,
+                    )? {
+                        return Ok(settled);
+                    }
+                    Err(finish_error)
+                }
+            },
+            Err(recover_error) => {
+                if Self::is_process_lifetime_error(&recover_error) {
+                    if let Some(execution) = self.executor.settled_receipt(operation_id)? {
+                        if let Some(settled) =
+                            self.try_settle_scroll_dispatched_unverified(&plan, &execution, true)?
+                        {
+                            return Ok(settled);
+                        }
+                    }
+                }
+                Err(recover_error)
+            }
+        }
+    }
+
+    fn is_process_lifetime_error(error: &RuntimeError) -> bool {
+        matches!(
+            error,
+            RuntimeError::ProcessInstanceChanged { .. } | RuntimeError::ProcessGone { .. }
+        ) || error.message().contains("PROCESS_INSTANCE_CHANGED")
+    }
+
+    /// Settle an uncertain scroll insertion as `DispatchedUnverified` during
+    /// explicit recovery ONLY when native dispatch + insertion receipt are
+    /// proven and either the game process restarted or the inserted slot and
+    /// native serial index both match while unrelated inventory slots moved on.
+    fn try_settle_scroll_dispatched_unverified(
+        &mut self,
+        plan: &Value,
+        execution: &Value,
+        process_changed: bool,
+    ) -> Result<Option<OperationSnapshot>, RuntimeError> {
+        let Ok(destination) = verify_scroll_insertion_acknowledged(plan, execution) else {
+            return Ok(None);
+        };
+        let operation_id = plan
+            .get("operation_id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| rejected("Stored plan content changed"))?;
+        let plan_slot = plan
+            .get("slot")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| rejected("Stored plan content changed"))? as usize;
+        let plan_serial = plan
+            .get("serial")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| rejected("Stored plan content changed"))?;
+        let plan_creation = plan
+            .get("process_creation_time")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+
+        if process_changed {
+            let receipt = json!({
+                "schema": "nioh3-live-add-verification/v1",
+                "operation_id": operation_id,
+                "state": "dispatched_unverified",
+                "serial": plan_serial.to_string(),
+                "slot": plan_slot,
+                "native_insertion_acknowledged": true,
+                "dispatch_and_cleanup_verified": true,
+                "unverified_reason": "game_process_changed",
+                "native_receipt": execution,
+            });
+            return self.operations.complete(operation_id, &receipt).map(Some);
+        }
+
+        let (after, index_after) = self.executor.readback()?;
+        if after.process_creation_time != plan_creation
+            || index_after.process_creation_time != plan_creation
+        {
+            let receipt = json!({
+                "schema": "nioh3-live-add-verification/v1",
+                "operation_id": operation_id,
+                "state": "dispatched_unverified",
+                "serial": plan_serial.to_string(),
+                "slot": plan_slot,
+                "native_insertion_acknowledged": true,
+                "dispatch_and_cleanup_verified": true,
+                "unverified_reason": "game_process_changed",
+                "native_receipt": execution,
+            });
+            return self.operations.complete(operation_id, &receipt).map(Some);
+        }
+
+        let serial_text = plan_serial.to_string();
+        let slot_entries: Vec<_> = after
+            .entries
+            .iter()
+            .filter(|entry| entry.slot_index == plan_slot)
+            .collect();
+        if slot_entries.len() != 1 || slot_entries[0].serial != serial_text {
+            return Ok(None);
+        }
+        let slot_raw = hex_decode(&slot_entries[0].record_hex)?;
+        if slot_raw.len() != RECORD_SIZE
+            || crate::mutation::count::stable_identity(&slot_raw)
+                != crate::mutation::count::stable_identity(&destination)
+        {
+            return Ok(None);
+        }
+        let index_map = match index_entries(&index_after.to_json()) {
+            Ok(map) => map,
+            Err(_) => return Ok(None),
+        };
+        if index_map.get(&serial_text) != Some(&(plan_slot as u32)) {
+            return Ok(None);
+        }
+
+        let receipt = json!({
+            "schema": "nioh3-live-add-verification/v1",
+            "operation_id": operation_id,
+            "state": "dispatched_unverified",
+            "serial": serial_text,
+            "slot": plan_slot,
+            "inserted_slot_and_index_verified": true,
+            "native_insertion_acknowledged": true,
+            "dispatch_and_cleanup_verified": true,
+            "unverified_reason": "inventory_changed",
+            "native_receipt": execution,
+        });
+        self.operations.complete(operation_id, &receipt).map(Some)
     }
 
     /// `LiveAddApplication.cancel`.

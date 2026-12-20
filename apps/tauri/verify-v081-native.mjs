@@ -34,6 +34,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, readdir, copyFile, writeFile } from 'node:fs/promises';
 import { join, resolve, dirname } from 'node:path';
 import assert from 'node:assert/strict';
+import { dismissBetaStartupNotice } from './onefile-acceptance.mjs';
 
 const DELIVERY_ROOT = 'D:/Nioh3_v080_deliverables';
 const DEFAULT_TARGET = `${DELIVERY_ROOT}/build-cache/tauri-target`;
@@ -163,6 +164,7 @@ const child = spawn(host, ['--user-data-dir', profileRoot], {
     ...process.env,
     NIOH3_TAURI_TEST_ROOT: profileRoot,
     NIOH3_TAURI_TEST_DEBUG_PORT: String(port),
+    NIOH3_DISABLE_TELEMETRY: '1',
     NIOH3_STATE_ROOT: stateRoot,
     LOCALAPPDATA: localRoot,
     NIOH3_RUST_SEARCH_WORKER: searchWorker,
@@ -239,6 +241,7 @@ try {
   assert.ok(page, 'WebView2 opened without a page target');
   page.on('pageerror', (error) => evidence.failures.push(`pageerror: ${error.message}`));
   await page.waitForFunction(() => !!document.querySelector('#root .shell'), null, { timeout: 60000 });
+  await dismissBetaStartupNotice(page);
   const installProbe = async () => page.evaluate(() => {
     window.__v081Verify = { calls: [], snapshots: [], auxiliary: [] };
     const execute = window.operations.execute.bind(window.operations);
@@ -336,6 +339,8 @@ try {
 
   // Reload proves browser persistence, then capture the two other native locales.
   await page.reload();
+  await page.waitForFunction(() => !!document.querySelector('#root .shell'), null, { timeout: 30000 });
+  await dismissBetaStartupNotice(page);
   // A full WebView reload creates a fresh JS context; reinstall the real bridge
   // probe before the post-reload search/audit flow.
   await installProbe();

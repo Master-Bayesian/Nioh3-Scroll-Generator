@@ -329,7 +329,7 @@ fn once(m: &dyn InventoryMemory, now: u64) -> Result<Snapshot, RuntimeError> {
     }
     let mut ingot_owned = false;
     for container in crate::character::LiveItemContainer::ALL {
-        let array = crate::character::read_item_array(m, owner, container)
+        let array = crate::character::read_player_items(m, owner, container)
             .map_err(|_| fail("item ownership layout unavailable"))?;
         ingot_owned |= array
             .chunks_exact(crate::character::ITEM_RECORD_BYTES)

@@ -23,6 +23,19 @@ use crate::transaction::{is_operation_id, is_safe_component, is_sha256, SaveRole
 pub const BACKUP_MANIFEST_SCHEMA: &str = "nioh3-scroll-backup/v2";
 /// Save-layout profile the manifest must declare.
 pub const SAVE_SCHEMA_PROFILE: &str = "nioh3-pc-v2.00.02-v2.01/save-layout-v1";
+/// Isolate new-layout checkpoints from every historical reader.
+pub const PC30001_SCHEMA_PROFILE: &str = "nioh3-pc-v3.00.01/save-layout-v2";
+
+pub fn schema_profile(layout: crate::UserLayout) -> &'static str {
+    match layout {
+        crate::UserLayout::Legacy => SAVE_SCHEMA_PROFILE,
+        crate::UserLayout::Pc30001 => PC30001_SCHEMA_PROFILE,
+    }
+}
+
+fn known_profile(profile: &str) -> bool {
+    matches!(profile, SAVE_SCHEMA_PROFILE | PC30001_SCHEMA_PROFILE)
+}
 
 /// One backed-up file, mirroring the reference `backup_files` rows.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -155,7 +168,7 @@ pub fn read_backup_manifest(
             message: "the manifest does not declare the v2 schema".to_string(),
         });
     }
-    if manifest.save_schema_profile != SAVE_SCHEMA_PROFILE {
+    if !known_profile(&manifest.save_schema_profile) {
         return Err(SaveReadError::TamperedRecord {
             kind: "backup manifest",
             message: "the manifest save-layout profile differs from this build".to_string(),
@@ -321,7 +334,16 @@ pub fn authenticate_restore_source(
         }
         if role == SaveRole::Main {
             let plaintext = crate::crypto::decrypt_container(&bytes)?;
-            let _ = crate::save::DecryptedSave::new(plaintext)?;
+            let source = crate::save::DecryptedSave::new(plaintext)?;
+            if schema_profile(source.layout()) != manifest.save_schema_profile {
+                return Err(SaveReadError::TamperedRecord {
+                    kind: "restore source",
+                    message: "the backup revision disagrees with its declared layout".to_owned(),
+                });
+            }
+            // An import replaces the entire character. Restore the authenticated
+            // preimage using its own layout, even if the imported file is older.
+            // Account, slot, role, manifest, file hashes and revision are bound above.
         }
         files.push(AuthenticatedRestoreFile {
             identity: RestoreSourceFileIdentity {
@@ -366,7 +388,7 @@ fn validate_manifest_header(manifest: &BackupManifest) -> Result<(), SaveReadErr
             message: "the manifest does not declare the v2 schema".to_string(),
         });
     }
-    if manifest.save_schema_profile != SAVE_SCHEMA_PROFILE {
+    if !known_profile(&manifest.save_schema_profile) {
         return Err(SaveReadError::TamperedRecord {
             kind: "backup manifest",
             message: "the manifest save-layout profile differs from this build".to_string(),

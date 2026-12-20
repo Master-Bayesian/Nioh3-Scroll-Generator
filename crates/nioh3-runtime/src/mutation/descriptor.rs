@@ -43,7 +43,14 @@ fn rejected(detail: &str) -> RuntimeError {
 /// order and owned/seen/equipped flags are not descriptor inputs; native
 /// insertion assigns their destination values.
 pub fn new_assembly_record(record: &[u8]) -> Result<Vec<u8>, RuntimeError> {
-    assembly_descriptor(record, false)?;
+    new_assembly_record_for_display(record, crate::mutation::native_abi::PRODUCT_DISPLAY_VERSION)
+}
+
+pub fn new_assembly_record_for_display(
+    record: &[u8],
+    display: &str,
+) -> Result<Vec<u8>, RuntimeError> {
+    assembly_descriptor_for(record, false, display)?;
     let mut result = record.to_vec();
     result[0x18..0x1C].copy_from_slice(&ASSEMBLY_FLAGS.to_le_bytes());
     result[0x1C..0x20].copy_from_slice(&0u32.to_le_bytes());
@@ -69,7 +76,19 @@ pub fn new_assembly_record_for_ambient(
     record: &[u8],
     ambient: u64,
 ) -> Result<Vec<u8>, RuntimeError> {
-    let descriptor = assembly_descriptor(record, false)?;
+    new_assembly_record_for_ambient_for_display(
+        record,
+        ambient,
+        crate::mutation::native_abi::PRODUCT_DISPLAY_VERSION,
+    )
+}
+
+pub fn new_assembly_record_for_ambient_for_display(
+    record: &[u8],
+    ambient: u64,
+    display: &str,
+) -> Result<Vec<u8>, RuntimeError> {
+    let descriptor = assembly_descriptor_for(record, false, display)?;
     let mut identity = u64::from_le_bytes(
         descriptor[0x18..0x20]
             .try_into()
@@ -83,7 +102,7 @@ pub fn new_assembly_record_for_ambient(
     } else {
         ASSEMBLY_FLAGS & !BUILDER_OWN_IDENTITY_FLAG
     };
-    let mut result = new_assembly_record(record)?;
+    let mut result = new_assembly_record_for_display(record, display)?;
     result[0x18..0x1C].copy_from_slice(&flags.to_le_bytes());
     Ok(result)
 }
@@ -95,21 +114,51 @@ pub fn new_assembly_record_for_ambient(
 /// builder has no reviewed identity chain and keeps the fixed metadata. A
 /// present field must be a decimal `u64`; anything else is refused.
 pub fn assembly_record_in_context(record: &[u8], context: &Value) -> Result<Vec<u8>, RuntimeError> {
+    assembly_record_in_context_for_display(
+        record,
+        context,
+        crate::mutation::native_abi::PRODUCT_DISPLAY_VERSION,
+    )
+}
+
+pub fn assembly_record_in_context_for_display(
+    record: &[u8],
+    context: &Value,
+    display: &str,
+) -> Result<Vec<u8>, RuntimeError> {
     match context.get(BUILDER_AMBIENT_IDENTITY_FIELD) {
-        None => new_assembly_record(record),
+        None => new_assembly_record_for_display(record, display),
         Some(value) => {
             let ambient = value
                 .as_str()
                 .filter(|text| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit()))
                 .and_then(|text| text.parse::<u64>().ok())
-                .ok_or_else(|| rejected("Prepared live-add plan expired; prepare a new plan"))?;
-            new_assembly_record_for_ambient(record, ambient)
+                .ok_or(RuntimeError::LiveAddPlanExpired)?;
+            new_assembly_record_for_ambient_for_display(record, ambient, display)
         }
     }
 }
 
 /// Port of `assembly_descriptor`.
 pub fn assembly_descriptor(record: &[u8], allocate_serial: bool) -> Result<Vec<u8>, RuntimeError> {
+    assembly_descriptor_for(
+        record,
+        allocate_serial,
+        crate::mutation::native_abi::PRODUCT_DISPLAY_VERSION,
+    )
+}
+
+pub fn assembly_descriptor_for(
+    record: &[u8],
+    allocate_serial: bool,
+    display: &str,
+) -> Result<Vec<u8>, RuntimeError> {
+    let revision = match display {
+        d if crate::pc30001::is_pc3_display(d) => 0x23,
+        crate::mutation::native_abi::PRODUCT_DISPLAY_VERSION
+        | crate::mutation::native_abi::CANDIDATE_DISPLAY_VERSION => 0x22,
+        _ => return Err(rejected("Unsupported assembly ABI")),
+    };
     if record.len() != RECORD_SIZE {
         return Err(rejected(
             "Expected one canonical scroll installation record",
@@ -118,7 +167,22 @@ pub fn assembly_descriptor(record: &[u8], allocate_serial: bool) -> Result<Vec<u
     let record_type = u16_at(record, 0);
     let seed = u32_at(record, 0x20);
     let flags = u32_at(record, 0x18);
-    if !matches!(record_type, 0x1E82 | 0x516D | 0xE604) || seed == 0 || flags & 0x80_0000 == 0 {
+    if crate::pc30001::is_pc3_display(display) {
+        if !matches!(record_type, 0x1E82 | 0x516D | 0xE604 | 0xDD82 | 0xD523)
+            || seed == 0
+            || record[0x0f] > 2
+            || u16_at(record, 6) > 200
+            || flags & 0x80_0000 == 0
+            || (record_type != 0xD523 && seed & 0x3000_0000 != 0)
+        {
+            return Err(rejected(
+                "Expected a seeded nonstackable PC 3.00.01 scroll with valid revision, level and mode bits",
+            ));
+        }
+    } else if !matches!(record_type, 0x1E82 | 0x516D | 0xE604)
+        || seed == 0
+        || flags & 0x80_0000 == 0
+    {
         return Err(rejected(
             "Live assembly requires a seeded nonstackable NG1-NG3 scroll",
         ));
@@ -138,7 +202,7 @@ pub fn assembly_descriptor(record: &[u8], allocate_serial: bool) -> Result<Vec<u
         | ((u16_at(record, 2) as u64) << 48);
     descriptor[0x18..0x20].copy_from_slice(&identity.to_le_bytes());
     descriptor[0x21] = if allocate_serial { 0 } else { 1 };
-    descriptor[0x22] = record[0x0F];
+    descriptor[revision] = record[0x0F];
     descriptor[0x24..DESCRIPTOR_SIZE].copy_from_slice(&record[0x34..0xDC]);
     Ok(descriptor)
 }

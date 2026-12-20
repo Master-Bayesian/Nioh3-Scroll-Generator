@@ -36,7 +36,7 @@ pub fn handshake_result(
     context: &EngineContext,
     capabilities: Capabilities,
 ) -> Value {
-    json!({
+    let mut result = json!({
         "protocol": crate::protocol::PROTOCOL_VERSION,
         "contract_digest": contract_digest,
         "role": "offline_search",
@@ -47,6 +47,7 @@ pub fn handshake_result(
             // Real probes: the shipped seed-accelerator and effect-preimage
             // helpers are loaded and asked, exactly like the Python worker.
             "cuda_pivot_and_auxiliary": capabilities.cuda_pivot_and_auxiliary,
+            "directcompute_pivot_and_auxiliary": capabilities.directcompute_pivot_and_auxiliary,
             "directcompute_effect_filter": capabilities.directcompute_effect_filter,
             // The save-bound NG4/NG5 cached route is ported, so the playthroughs
             // it serves are advertised exactly like the shipped worker's. NG3
@@ -57,7 +58,27 @@ pub fn handshake_result(
             "save_write": false,
             "runtime_calls": false,
         },
-    })
+    });
+    if matches!(
+        result["context"]["game_file_version"].as_str(),
+        Some("3.0.1.0" | "3.0.2.0")
+    ) {
+        let caps = &mut result["capabilities"];
+        caps["playthroughs"] = json!([1, 2, 3, 4, 5]);
+        caps["revisions"] = json!([1, 2]);
+        caps["star_effect_filter"] = json!(true);
+        caps["max_effect_level"] = json!(200);
+        caps["cuda_pivot"] = json!(capabilities.cuda_pivot_and_auxiliary);
+        caps["directcompute_pivot"] = json!(capabilities.directcompute_pivot_and_auxiliary);
+        for key in [
+            "cuda_pivot_and_auxiliary",
+            "directcompute_pivot_and_auxiliary",
+            "directcompute_effect_filter",
+        ] {
+            caps[key] = json!(false);
+        }
+    }
+    result
 }
 
 /// A success frame: `{"protocol":1,"id":<id>,"ok":true,"result":<result>}`.
@@ -204,7 +225,7 @@ pub fn current_job_json(view: Option<&JobView>) -> Value {
     })
 }
 
-fn effect_json(effect: &CandidateEffect) -> Value {
+pub(crate) fn effect_json(effect: &CandidateEffect) -> Value {
     json!({
         "slot": effect.slot,
         "effect_id": effect.effect_id,

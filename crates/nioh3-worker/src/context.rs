@@ -27,7 +27,9 @@ use crate::native::AcceleratorIdentity;
 use nioh3_data::{resolve_selected_generation_bundle, SelectedGenerationBundle};
 
 /// `GENERATION_ALGORITHM_VERSION` from the shipped core services.
-pub const GENERATION_ALGORITHM_VERSION: &str = "scroll-generation-v0.7-native-completion-1";
+// Revision 2 includes the independently validated PC v2.02 selector-1 solo
+// enemy-state composition. Cached revision-1 unknown states must be refreshed.
+pub const GENERATION_ALGORITHM_VERSION: &str = "scroll-generation-v0.7-native-completion-2";
 /// `OPERATION_POLICY_VERSION` from the shipped core services.
 pub const OPERATION_POLICY_VERSION: &str = "operation-policy-v1";
 /// `SUPPORTED_GAME_PROFILE` from the shipped core services.
@@ -37,7 +39,7 @@ pub const SUPPORTED_GAME_PROFILE: &str = "pc-v2.00.02-v2.01";
 /// This value mirrors `nioh3_scroll_editor/version.py`, which the Python worker
 /// imports directly. A unit test re-reads that file so the two cannot drift
 /// silently; the value is never inferred or defaulted at runtime.
-pub const PRODUCT_VERSION: &str = "0.8.9";
+pub const PRODUCT_VERSION: &str = "0.8.19";
 
 /// Fail-closed context errors, mirroring `CoreErrorCode.RESOURCE_MISMATCH`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -98,7 +100,7 @@ pub struct ResolvedGenerationContext {
     pub bundle_digest: String,
     /// Identity over only the files below the versioned resource directory.
     pub versioned_digest: String,
-    /// Whole-root digest, retained as proof/diagnostic only.
+    /// Runtime resource namespace digest, including only PC2 profiles for PC2.
     pub resources_digest: String,
     pub algorithm_version: String,
     pub policy_version: String,
@@ -355,6 +357,11 @@ pub fn capture_resolved_context_from_bundle(
     accelerator: Option<AcceleratorIdentity>,
     bundle: &SelectedGenerationBundle,
 ) -> Result<ResolvedGenerationContext, ContextError> {
+    let game_profile = match file_version {
+        GameFileVersion(3, 0, 1, 0) => "pc-v3.00.01-installed",
+        GameFileVersion(3, 0, 2, 0) => "pc-v3.00.02-installed",
+        _ => game_profile,
+    };
     let (major, minor, patch, build) = bundle.file_version;
     if GameFileVersion(major, minor, patch, build) != file_version {
         return Err(ContextError::resource_mismatch(format!(
@@ -363,7 +370,11 @@ pub fn capture_resolved_context_from_bundle(
             file_version.dotted()
         )));
     }
-    let resources_digest = runtime_resource_digest(data_root)?;
+    let resources_digest = if major == 2 {
+        resource_digest(data_root, true)?
+    } else {
+        runtime_resource_digest(data_root)?
+    };
     let seed_accelerator_abi = accelerator.as_ref().map(|identity| i64::from(identity.abi));
     let seed_accelerator_build_id = accelerator.map(|identity| identity.build_id);
 
@@ -488,7 +499,7 @@ pub fn capture_legacy_context(
     data_root: &Path,
     accelerator: Option<AcceleratorIdentity>,
 ) -> Result<LegacyGenerationContext, ContextError> {
-    let resources_digest = runtime_resource_digest(data_root)?;
+    let resources_digest = resource_digest(data_root, true)?;
     let seed_accelerator_abi = accelerator.as_ref().map(|identity| i64::from(identity.abi));
     let seed_accelerator_build_id = accelerator.map(|identity| identity.build_id);
     let canonical = legacy_identity_payload(
@@ -520,6 +531,13 @@ pub fn capture_legacy_context(
 /// each entry contributes `<len u32 le> || relative POSIX path || file SHA-256`
 /// with the *original* relative spelling.
 pub fn runtime_resource_digest(data_root: &Path) -> Result<String, ContextError> {
+    resource_digest(data_root, false)
+}
+
+// PC2 retains its shipped resource namespace when the PC3 executable
+// profile coexists. Keep every other input (including unrelated additions)
+// and leave the whole-root diagnostic API unchanged.
+fn resource_digest(data_root: &Path, pc2: bool) -> Result<String, ContextError> {
     let root = data_root.canonicalize().map_err(|error| {
         ContextError::resource_mismatch(format!(
             "runtime data directory is missing: {} ({error})",
@@ -548,8 +566,21 @@ pub fn runtime_resource_digest(data_root: &Path) -> Result<String, ContextError>
             .expect("collected paths stay below the data root")
             .to_string_lossy()
             .replace('\\', "/");
+        if pc2
+            && matches!(
+                relative.as_str(),
+                "game_versions/pc_v3_00_01.json" | "game_versions/pc_v3_00_02.json"
+            )
+        {
+            continue;
+        }
         let sort_key = relative.to_ascii_lowercase();
         ordered.push((sort_key, relative, path));
+    }
+    if ordered.is_empty() {
+        return Err(ContextError::resource_mismatch(
+            "runtime data directory is empty",
+        ));
     }
     ordered.sort_by(|left, right| left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1)));
 
@@ -620,31 +651,14 @@ mod tests {
 
     /// The product version this crate compiles against must be the shipped one.
     #[test]
-    fn product_version_matches_shipped_version_module() {
-        let source = include_str!("../../../nioh3_scroll_editor/version.py");
-        let expected = source
+    fn product_version_matches_the_package_version() {
+        let package = include_str!("../../../package.json");
+        let expected = package
             .lines()
-            .find_map(|line| line.strip_prefix("APP_VERSION = \""))
+            .find_map(|line| line.trim().strip_prefix("\"version\": \""))
             .and_then(|rest| rest.split('"').next())
-            .expect("version.py declares APP_VERSION");
+            .expect("package.json declares a version");
         assert_eq!(PRODUCT_VERSION, expected);
-    }
-
-    /// The ported constants must equal the shipped module's literals.
-    #[test]
-    fn identity_constants_match_shipped_core_services() {
-        let source = include_str!("../../../nioh3_scroll_editor/core_services.py");
-        for (name, value) in [
-            ("GENERATION_ALGORITHM_VERSION", GENERATION_ALGORITHM_VERSION),
-            ("OPERATION_POLICY_VERSION", OPERATION_POLICY_VERSION),
-            ("SUPPORTED_GAME_PROFILE", SUPPORTED_GAME_PROFILE),
-        ] {
-            let needle = format!("{name} = \"{value}\"");
-            assert!(
-                source.contains(&needle),
-                "core_services.py no longer declares {needle}"
-            );
-        }
     }
 
     /// The explicit legacy capture still folds exactly the seven pre-version
@@ -818,31 +832,31 @@ mod tests {
     #[test]
     fn production_canonical_payload_and_digest_are_pinned_goldens() {
         const V202_CANONICAL: &str = concat!(
-            "{\"algorithm_version\":\"scroll-generation-v0.7-native-completion-1\",",
+            "{\"algorithm_version\":\"scroll-generation-v0.7-native-completion-2\",",
             "\"bundle_digest\":\"d1fb81af3bfc8e577239c2facdb097c320c9ab8b0a88e9fea792b1819c5584b2\",",
             "\"game_file_version\":\"2.0.2.0\",",
             "\"game_profile\":\"pc-v2.00.02-v2.01\",",
             "\"policy_version\":\"operation-policy-v1\",",
-            "\"product_version\":\"0.8.9\",",
-            "\"resources_digest\":\"411866d772e8e2450c1f4becd4c5e79761600f7766ab0659438bcbde21997048\",",
+            "\"product_version\":\"0.8.19\",",
+            "\"resources_digest\":\"4d24196b669fd43970550133c251e90b723fe0a4a2c66e8e17dfd2e1c2c91262\",",
             "\"seed_accelerator_abi\":null,",
             "\"seed_accelerator_build_id\":null,",
             "\"versioned_digest\":\"09fa65803a0c058880f4d38900290b152eab89febb03615ce2576f4b020b358b\",",
             "\"versioned_resource_dir\":\"r4_finalizer/pc_v2_02/resource_v1\"}",
         );
         const V202_CONTEXT_DIGEST: &str =
-            "ac0d1d6523afe212873601098aae30c4f4d9d154b49e78c5ec10acf9376b4f4c";
+            "ddab783c549d471bb6d79497de7e2bd1f6ef403b6df8271f0d8a9e7a5fb10947";
         const LEGACY_CANONICAL: &str = concat!(
-            "{\"algorithm_version\":\"scroll-generation-v0.7-native-completion-1\",",
+            "{\"algorithm_version\":\"scroll-generation-v0.7-native-completion-2\",",
             "\"game_profile\":\"pc-v2.00.02-v2.01\",",
             "\"policy_version\":\"operation-policy-v1\",",
-            "\"product_version\":\"0.8.9\",",
-            "\"resources_digest\":\"411866d772e8e2450c1f4becd4c5e79761600f7766ab0659438bcbde21997048\",",
+            "\"product_version\":\"0.8.19\",",
+            "\"resources_digest\":\"4d24196b669fd43970550133c251e90b723fe0a4a2c66e8e17dfd2e1c2c91262\",",
             "\"seed_accelerator_abi\":null,",
             "\"seed_accelerator_build_id\":null}",
         );
         const LEGACY_DIGEST: &str =
-            "92f683e4cd06dffa23f477cf5d755f67672f6a749b83a6e01985353b3edd398f";
+            "d8d94f4262f84081535a7ae03a45cc8efe747ff3d928926354d578d07ce3f460";
 
         let context = capture_resolved_context(
             SUPPORTED_GAME_PROFILE,
@@ -1098,6 +1112,6 @@ mod tests {
     }
 
     fn product_data_root() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../nioh3_scroll_editor/data")
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data")
     }
 }

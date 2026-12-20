@@ -1,6 +1,6 @@
 [package]
 name = "nioh3-studio"
-version = "0.8.9"
+version = "0.8.19"
 license = "GPL-3.0-only"
 edition = "2021"
 
@@ -25,6 +25,7 @@ base64 = "0.22"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 nioh3-data = { path = "../../../crates/nioh3-data" }
+nioh3-pc30001 = { path = "../../../crates/nioh3-pc30001" }
 nioh3-runtime = { path = "../../../crates/nioh3-runtime" }
 
 [target.'cfg(windows)'.dependencies]

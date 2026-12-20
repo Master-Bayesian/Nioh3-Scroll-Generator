@@ -5,9 +5,7 @@
 use super::count::{exclusive_json, is_canonical_uuid, new_operation_id, read_json, sha256_hex};
 use super::evidence::{verify_dispatch, verify_dispatch_evidence};
 use super::inventory::hex_decode;
-use super::native_abi::{
-    hex, PC_V202_CANDIDATE_EXECUTABLE_SHA256, PC_V202_EQUIPMENT_ADD as LAYOUT,
-};
+use super::native_abi::{hex, EquipmentAbi, PC_V202_CANDIDATE_EXECUTABLE_SHA256};
 use super::native_executor::{
     settled, DispatchMode, LiveAddTransport, NativeDebugTransport, SAVE_GENERATION_SERIAL_MAX,
 };
@@ -35,6 +33,15 @@ fn require_held_room(container: &[u8]) -> Result<(), RuntimeError> {
         )));
     }
     Ok(())
+}
+
+/// The held limit applies regardless of the captured insertion mode.
+fn require_insertion_room(
+    container: &[u8],
+    _abi: EquipmentAbi,
+    _mode: u64,
+) -> Result<(), RuntimeError> {
+    require_held_room(container)
 }
 
 fn rejected(text: impl Into<String>) -> RuntimeError {
@@ -114,6 +121,7 @@ fn verify_equipment_checkpoint(id: &str, checkpoint: &Value) -> Result<(), Runti
 }
 
 pub struct EquipmentAddition {
+    abi: EquipmentAbi,
     compatible_executable: bool,
     transport: NativeDebugTransport,
     operations: LiveAddOperations,
@@ -124,14 +132,23 @@ pub struct EquipmentAddition {
 }
 impl EquipmentAddition {
     pub fn new(pid: u32, state_root: &Path) -> Result<Self, RuntimeError> {
+        Self::new_for_abi(pid, state_root, EquipmentAbi::Pc202)
+    }
+
+    pub fn new_for_abi(
+        pid: u32,
+        state_root: &Path,
+        abi: EquipmentAbi,
+    ) -> Result<Self, RuntimeError> {
         let root = state_root.join("equipment-add");
         let requests = root.join("requests");
         std::fs::create_dir_all(&requests).map_err(|e| rejected(e.to_string()))?;
         Ok(Self {
+            abi,
             compatible_executable: false,
             transport: NativeDebugTransport::new(
                 pid,
-                LAYOUT,
+                abi.layout(),
                 "Nioh3.exe",
                 &state_root.join("live-add/native-executor"),
             )?,
@@ -167,7 +184,7 @@ impl EquipmentAddition {
         let mut app = Self::new(pid, state_root)?;
         app.transport = NativeDebugTransport::new(
             pid,
-            LAYOUT,
+            EquipmentAbi::Pc202.layout(),
             "runtime_mutation_helper.exe",
             &state_root.join("live-add/native-executor"),
         )?;
@@ -267,14 +284,19 @@ impl EquipmentAddition {
             }
             return Err(rejected("The owned helper identity changed"));
         }
-        if !self.compatible_executable
+        let expected = match self.abi {
+            EquipmentAbi::Pc202 => PC_V202_CANDIDATE_EXECUTABLE_SHA256,
+            EquipmentAbi::Pc30001 => crate::pc30001::SHA256,
+            EquipmentAbi::Pc30002 => crate::pc30001::V30002_SHA256,
+        };
+        if (!self.compatible_executable || self.abi.pc3_build().is_some())
             && !self
                 .transport
                 .executable_sha256()?
-                .is_some_and(|hash| hash.eq_ignore_ascii_case(PC_V202_CANDIDATE_EXECUTABLE_SHA256))
+                .is_some_and(|hash| hash.eq_ignore_ascii_case(expected))
         {
             return Err(rejected(
-                "Equipment addition requires the supported PC 2.0.2.0 executable",
+                "Equipment addition requires the pinned executable",
             ));
         }
         Ok(())
@@ -288,22 +310,25 @@ impl EquipmentAddition {
     }
     fn capture_once(&mut self) -> Result<Value, RuntimeError> {
         let base = self.transport.module_base()?;
-        let manager = self.read_u64(base + LAYOUT.manager_pointer_rva)?;
+        let layout = self.abi.layout();
+        let (player_global, vtable) = self.abi.player();
+        let manager = self.read_u64(base + layout.manager_pointer_rva)?;
         if manager == 0 {
             return Err(rejected("No character is loaded"));
         }
         let data = self.read_u64(manager)?;
-        let player = self.read_u64(base + crate::character::PLAYER_POINTER_RVA)?;
+        let player = self.read_u64(base + player_global)?;
         if data == 0
             || player == 0
-            || self.read_u64(player)? != base + crate::character::PLAYER_VTABLE_RVA
-            || player + crate::character::EQUIPMENT_OFFSET != data + LAYOUT.container_offset
+            || self.read_u64(player)? != base + vtable
+            || (self.abi == EquipmentAbi::Pc202
+                && player + crate::character::EQUIPMENT_OFFSET != data + layout.container_offset)
         {
             return Err(rejected(
                 "Equipment player layout does not match this build",
             ));
         }
-        if self.read_u64(data + 0x10 + LAYOUT.capacity_offset)? != 2500 {
+        if self.read_u64(data + 0x10 + layout.capacity_offset)? != 2500 {
             return Err(rejected("Equipment capacity changed"));
         }
         let serial = self.read_u64(data + 8)?;
@@ -322,41 +347,98 @@ impl EquipmentAddition {
         let container = self.transport.read(data + 0x10, 2500 * 0xF0)?;
         let builder = self
             .transport
-            .read(base + LAYOUT.builder_rva, LAYOUT.builder_size as usize)?;
+            .read(base + layout.builder_rva, layout.builder_size as usize)?;
         let insertion = self
             .transport
-            .read(base + LAYOUT.insertion_rva, LAYOUT.insertion_size as usize)?;
+            .read(base + layout.insertion_rva, layout.insertion_size as usize)?;
         let mut native_chain = Vec::new();
-        for (rva, size) in [
-            (0x551314, 0x26),
-            (0x5513C8, 0x234),
-            (0x557F34, 0x200),
-            (0x552DD0, 0x128),
-            (0x54C380, 0x41),
-        ] {
-            native_chain
-                .push(json!({"rva":rva,"code_hex":hex(&self.transport.read(base+rva,size)?)}));
-        }
-        for (rva, signature) in [
-            (0x551314, "4883EC2833C0668901488941048841"),
-            (0x557F34, "488BC44889582055"),
-            (0x5515FC, "48895C240848896C2410488974241857"),
-            (0x54D324, "40555356574154415541564157488DAC"),
-        ] {
-            #[cfg(feature = "test-helper")]
-            if self.helper_binding {
-                continue;
+        let mut held_mode = 1;
+        match self.abi.pc3_build() {
+            Some(build) => {
+                let mode = self.read_u64(base + build.equipment_mode())?;
+                held_mode = if mode == 0 {
+                    0
+                } else {
+                    u32::from_le_bytes(
+                        self.transport
+                            .read(mode + 0x30, 4)?
+                            .try_into()
+                            .map_err(|_| rejected("Short mode"))?,
+                    )
+                };
+                super::native_executor::validate_equipment_index(&mut self.transport, base, data)?;
+                let sites: &[(u64, usize, &str)] = match build {
+                    crate::pc30001::Pc3Build::V30001 => &[
+                        (0x348918, 0x20, "4883ec2833c06689014889410488410c"),
+                        (0x348A80, 0x48, "40534883ec20488bd966891144884102"),
+                        (0x202288, 0xED9, "488bc448895820555657415441554156"),
+                        (0x348550, 0x128, "0fb7026689010fb74202668941020fb7"),
+                        (0x7210F0, 0x41, "4883ec284533d24c8bda4584c00f84dd"),
+                        (0x3475DC, 0x27, "4883ec28f74118000020007515b8c800"),
+                        (0xA4FCDC, 0x28F, "488bc455535657415441554156415748"),
+                        (0x2043C8, 0xA4, "4883ec48488b055d2b5e044833c44889"),
+                        (0x34762C, 0x264, "48895c240848896c2410488974241857"),
+                        (0x582204, 0xF63, "40555356574154415541564157488dac"),
+                        (0x25FFFD, 7, "488b0db440c504"),
+                        (0x348800, 0x10, "8bc2483b81806a0100720333c0c34869"),
+                    ],
+                    crate::pc30001::Pc3Build::V30002 => &[
+                        (0x348918, 0x20, "4883ec2833c06689014889410488410c"),
+                        (0x348A80, 0x48, "40534883ec20488bd966891144884102"),
+                        (0x202288, 0xED9, "488bc448895820555657415441554156"),
+                        (0x348550, 0x128, "0fb7026689010fb74202668941020fb7"),
+                        (0x7210F0, 0x41, "4883ec284533d24c8bda4584c00f845d"),
+                        (0x3475DC, 0x27, "4883ec28f74118000020007515b8c800"),
+                        (0xA4FCDC, 0x28F, "488bc455535657415441554156415748"),
+                        (0x2043C8, 0xA4, "4883ec48488b055d3b5e044833c44889"),
+                        (0x34762C, 0x264, "48895c240848896c2410488974241857"),
+                        (0x582204, 0xF63, "40555356574154415541564157488dac"),
+                        (0x25FFFD, 7, "488b0db450c504"),
+                        (0x348800, 0x10, "8bc2483b81806a0100720333c0c34869"),
+                    ],
+                };
+                for &(rva, size, signature) in sites {
+                    let bytes = self.transport.read(base + rva, size)?;
+                    if !bytes.starts_with(&hex_decode(signature)?) {
+                        return Err(rejected("Equipment generation code identity changed"));
+                    }
+                    native_chain.push(json!({"rva":rva,"code_hex":hex(&bytes)}));
+                }
             }
-            let bytes = hex_decode(signature)?;
-            if self.transport.read(base + rva, bytes.len())? != bytes {
-                return Err(rejected("Equipment generation code identity changed"));
+            None => {
+                for (rva, size) in [
+                    (0x551314, 0x26),
+                    (0x5513C8, 0x234),
+                    (0x557F34, 0x200),
+                    (0x552DD0, 0x128),
+                    (0x54C380, 0x41),
+                ] {
+                    native_chain.push(
+                        json!({"rva":rva,"code_hex":hex(&self.transport.read(base+rva,size)?)}),
+                    );
+                }
+                for (rva, signature) in [
+                    (0x551314, "4883EC2833C0668901488941048841"),
+                    (0x557F34, "488BC44889582055"),
+                    (0x5515FC, "48895C240848896C2410488974241857"),
+                    (0x54D324, "40555356574154415541564157488DAC"),
+                ] {
+                    #[cfg(feature = "test-helper")]
+                    if self.helper_binding {
+                        continue;
+                    }
+                    let bytes = hex_decode(signature)?;
+                    if self.transport.read(base + rva, bytes.len())? != bytes {
+                        return Err(rejected("Equipment generation code identity changed"));
+                    }
+                }
             }
         }
         Ok(
-            json!({"pid":self.pid(),"process_creation_time":self.transport.creation_time()?,"module_base":base,
-            "manager":manager,"data":data,"serial":serial,"acquisition_order":acquisition_order,"scheduler_owner":self.read_u64(base+LAYOUT.scheduler_pointer_rva)?,
+            json!({"held_mode":held_mode,"pid":self.pid(),"process_creation_time":self.transport.creation_time()?,"module_base":base,
+            "manager":manager,"data":data,"serial":serial,"acquisition_order":acquisition_order,"scheduler_owner":self.read_u64(base+layout.scheduler_pointer_rva)?,
             "container_hex":hex(&container),"builder_code_hex":hex(&builder),"insertion_code_hex":hex(&insertion),
-            "native_chain":native_chain,"function_address":base+LAYOUT.insertion_rva}),
+            "native_chain":native_chain,"function_address":base+layout.insertion_rva}),
         )
     }
     fn capture(&mut self) -> Result<Value, RuntimeError> {
@@ -393,6 +475,9 @@ impl EquipmentAddition {
             u8::try_from(number(input, "rarity")?).map_err(|_| rejected("Invalid rarity"))?;
         let seed = u16::try_from(number(input, "seed")?)
             .map_err(|_| rejected("Invalid equipment seed"))?;
+        if self.abi.pc3_build().is_some() && level > crate::pc30001::EQUIPMENT_LEVEL_CAP {
+            return Err(rejected("Stored level exceeds 200"));
+        }
         if level == 0 || level > 65535 || plus > 65535 || rarity > 5 {
             return Err(rejected("Invalid equipment generation inputs"));
         }
@@ -412,7 +497,7 @@ impl EquipmentAddition {
             }
         }
         let bytes = hex_decode(text(&capture, "container_hex")?)?;
-        require_held_room(&bytes)?;
+        require_insertion_room(&bytes, self.abi, number(&capture, "held_mode")?)?;
         let slot = bytes
             .as_chunks::<0xF0>()
             .0
@@ -524,8 +609,11 @@ impl EquipmentAddition {
                 ));
             }
         }
+        if self.abi.pc3_build().is_some() && current["held_mode"] != plan["held_mode"] {
+            return Err(rejected("Equipment mode changed after preview"));
+        }
         let bytes = hex_decode(text(&current, "container_hex")?)?;
-        require_held_room(&bytes)?;
+        require_insertion_room(&bytes, self.abi, number(&current, "held_mode")?)?;
         let free = |slot: usize| bytes[slot * 0xF0] == 0 && bytes[slot * 0xF0 + 1] == 0;
         let planned_slot = number(&plan, "slot")? as usize;
         let slot = if free(planned_slot) {

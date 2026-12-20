@@ -5,19 +5,17 @@ import { spawn, execFileSync } from 'node:child_process';
 import { mkdtemp, mkdir, readFile, readdir, realpath, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
-import { closeSession, isolatedEnvironment, pause } from './onefile-acceptance.mjs';
+import { closeSession, dismissBetaStartupNotice, isolatedEnvironment, pause } from './onefile-acceptance.mjs';
 import { verifySectionHelp } from '../workshop/verify-section-help.mjs';
 import { addKnownEnemyVariantsToCart, verifyCollectionLayout } from '../workshop/verify-collection-layout.mjs';
+import {syntheticSave} from './synthetic-save.mjs';
 
 const root = await realpath(await mkdtemp(join(tmpdir(), 'nioh3-add-layout-')));
 const output = resolve(process.env.NIOH3_UI_OUTPUT || 'deliverables/frontend-v2/add-layout-acceptance');
 await mkdir(output, { recursive: true });
-const python = process.env.NIOH3_PYTHON || 'python';
-const fixture = JSON.parse(execFileSync(python, [resolve('apps/desktop/tests/fixtures/create-save.py'),
-  join(root, 'local', 'KoeiTecmo', 'NIOH3', 'Savedata')], { windowsHide: true, encoding: 'utf8', timeout: 45000 }));
+const fixture = syntheticSave('save', join(root, 'local', 'KoeiTecmo', 'NIOH3', 'Savedata'));
 const original = await readFile(fixture.path);
 const { env, profile, port } = await isolatedEnvironment(root);
-env.NIOH3_PYTHON = python;
 const executable = resolve(process.env.NIOH3_TAURI_EXE || 'apps/tauri/src-tauri/target/debug/nioh3-studio.exe');
 const child = spawn(executable, ['--user-data-dir', profile], {
   windowsHide: true, env, stdio: ['ignore', 'pipe', 'pipe'],
@@ -178,6 +176,7 @@ try {
   const diagnostics = await page.evaluate(() => window.support.diagnostics());
   if (process.env.NIOH3_TAURI_EXE && process.env.NIOH3_UI_SOURCE_BUILD !== '1')
     assert.equal(diagnostics.packageVerification?.ok, true);
+  await dismissBetaStartupNotice(page, diagnostics);
   page.on('pageerror', error => errors.push(error.message));
   page.setDefaultTimeout(15000);
   await page.evaluate(() => {
@@ -311,7 +310,7 @@ try {
 
   await page.getByRole('button', { name: '设置', exact: true }).click();
   const showIdsSwitch = page.getByRole('switch', { name: '显示词条与敌人 ID', exact: true });
-  check('Only the two Settings booleans are exposed as switches', await page.getByRole('switch').count() === 2 &&
+  check('Only the Settings booleans are exposed as switches', await page.getByRole('switch').count() === 3 &&
     await page.getByRole('checkbox', { name: '勾选绘卷', exact: false }).count() === 0);
   await showIdsSwitch.focus();
   await page.keyboard.press('Space');
@@ -330,7 +329,7 @@ try {
         outlineWidth: style.outlineWidth, boxShadow: style.boxShadow,
         thumbWidth: thumb.width, thumbHeight: thumb.height, thumbTransform: thumb.transform } };
   }));
-  assert.equal(settingsSwitches.length, 2, 'Both Settings switches are inspected');
+  assert.equal(settingsSwitches.length, 3, 'All three Settings switches are inspected');
   for (const value of settingsSwitches) {
     assert.equal(value.role, 'switch');
     assert(value.label.right < value.control.left && Math.abs(value.label.centerY - value.control.centerY) <= 1,
@@ -357,12 +356,12 @@ try {
     `Preview effect name and ID remain legible without crossing rows: ${JSON.stringify(value)}`);
   }
   await page.screenshot({ path: join(output, 'settings-switches.png') });
-  await page.getByRole('button', { name: '关闭侧边菜单', exact: true }).click();
+  await page.getByRole('button', { name: '关闭侧边菜单', exact: true }).click({ position: { x: 16, y: 16 } });
   await page.getByRole('button', { name: '设置', exact: true }).click();
   assert.equal(await showIdsSwitch.isChecked(), true, 'Settings switch state persists when the panel reopens');
   await showIdsSwitch.focus();
   await page.keyboard.press('Space');
-  await page.getByRole('button', { name: '关闭侧边菜单', exact: true }).click();
+  await page.getByRole('button', { name: '关闭侧边菜单', exact: true }).click({ position: { x: 16, y: 16 } });
   check('Settings switches keep keyboard, focus, and panel-state behavior', true);
 
   const beforeDirect = await readFile(fixture.path), beforeDirectBackups = await backupIds();
@@ -409,7 +408,7 @@ try {
       await allowCpuSwitch.locator('xpath=following-sibling::i').click();
     }
     assert.equal(await allowCpuSwitch.isChecked(), true, 'Visible CPU-search switch enables CPU search');
-    await page.getByRole('button', { name: '关闭侧边菜单', exact: true }).click();
+    await page.getByRole('button', { name: '关闭侧边菜单', exact: true }).click({ position: { x: 16, y: 16 } });
   }
   await page.locator('.primary-button').click();
   await page.waitForFunction(() => document.querySelectorAll('.number-rail button').length === 25 &&

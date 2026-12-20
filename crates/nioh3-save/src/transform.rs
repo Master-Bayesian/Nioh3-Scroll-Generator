@@ -199,7 +199,8 @@ impl SaveTransformHost {
     }
 
     fn require_slot(&self, slot_index: usize) -> Result<&[u8], SaveReadError> {
-        let offset = crate::layout::slot_offset(slot_index)
+        let offset = crate::UserLayout::detect(&self.plaintext)?
+            .scroll(slot_index)
             .ok_or(SaveReadError::SlotIndex { index: slot_index })?;
         self.plaintext
             .get(offset..offset + SCROLL_RECORD_BYTES)
@@ -252,8 +253,9 @@ impl SaveTransformHost {
         let mut edited = self.plaintext.clone();
         let mut slots = Vec::with_capacity(edits.len());
         for edit in edits {
-            let offset =
-                crate::layout::slot_offset(edit.slot_index).ok_or(SaveReadError::SlotIndex {
+            let offset = crate::UserLayout::detect(&self.plaintext)?
+                .scroll(edit.slot_index)
+                .ok_or(SaveReadError::SlotIndex {
                     index: edit.slot_index,
                 })?;
             edited[offset..offset + SCROLL_RECORD_BYTES].copy_from_slice(&edit.replacement);
@@ -377,7 +379,8 @@ impl SaveTransformHost {
         }
         let slots: Vec<usize> = (first_slot..last_exclusive).collect();
         for slot_index in &slots {
-            let offset = crate::layout::slot_offset(*slot_index)
+            let offset = crate::UserLayout::detect(&self.plaintext)?
+                .scroll(*slot_index)
                 .ok_or(SaveReadError::SlotIndex { index: *slot_index })?;
             let record = edited.get(offset..offset + SCROLL_RECORD_BYTES).ok_or(
                 SaveReadError::InventoryRegionTruncated {
@@ -459,7 +462,8 @@ pub fn read_checksum(decrypted: &[u8]) -> Result<u32, SaveReadError> {
 pub fn has_duplicate_generation_serials(decrypted: &[u8]) -> Result<bool, SaveReadError> {
     let mut seen: Vec<u32> = Vec::new();
     for slot_index in 0..crate::layout::SCROLL_SLOT_COUNT {
-        let offset = crate::layout::slot_offset(slot_index)
+        let offset = crate::UserLayout::detect(decrypted)?
+            .scroll(slot_index)
             .ok_or(SaveReadError::SlotIndex { index: slot_index })?;
         let record = decrypted.get(offset..offset + SCROLL_RECORD_BYTES).ok_or(
             SaveReadError::InventoryRegionTruncated {
@@ -493,7 +497,8 @@ fn next_free_slot(decrypted: &[u8]) -> Result<Option<usize>, SaveReadError> {
     let mut free: Vec<usize> = Vec::new();
     let mut occupied_tail: Option<usize> = None;
     for slot_index in 0..crate::layout::SCROLL_SLOT_COUNT {
-        let offset = crate::layout::slot_offset(slot_index)
+        let offset = crate::UserLayout::detect(decrypted)?
+            .scroll(slot_index)
             .ok_or(SaveReadError::SlotIndex { index: slot_index })?;
         let record = decrypted.get(offset..offset + SCROLL_RECORD_BYTES).ok_or(
             SaveReadError::InventoryRegionTruncated {
@@ -665,6 +670,9 @@ pub fn validate_user_save(decrypted: &[u8]) -> Result<(), SaveReadError> {
     }
     if !decrypted.starts_with(USER_SAVE_MAGIC) {
         return Err(SaveReadError::SaveMagic);
+    }
+    if crate::UserLayout::detect(decrypted)? == crate::UserLayout::Pc30001 {
+        crate::codec::verify_user_checksum(decrypted)?;
     }
     Ok(())
 }

@@ -17,7 +17,7 @@
   matching public release (no mutation) or performs the command-scoped annotated
   tag, the atomic ref push, and the draft -> public release creation, followed by
   a public re-download verification. It never overwrites an existing tag, asset,
-  or update feed, and any draft, prerelease or partial asset set stops with a
+  or update feed. Drafts, wrong channels and partial asset sets stop with a
   diagnostic instead of being retried or replaced.
 
 .EXAMPLE
@@ -128,8 +128,14 @@ function ConvertFrom-RemoteUrl([string]$url) {
     return ''
 }
 
-if ($Version -notmatch '^\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?$') { Fail "invalid -Version '$Version'" }
-if ($ExpectedSha -notmatch '^[0-9a-f]{40}$') { Fail 'invalid -ExpectedSha (expected a full lowercase commit)' }
+if ($Version -cnotmatch '^[0-9]+\.[0-9]+\.[0-9]+(?:-(?:beta|rc)\.[0-9]+)?$') { Fail "invalid -Version '$Version'" }
+# The production signer uses exactly these two prerelease suffixes.
+$isBeta = $Version.Contains('-')
+$channel = if ($isBeta) { 'beta' } else { 'stable' }
+$draftFlags = @()
+if ($isBeta) { $draftFlags = @('--prerelease', '--latest=false') }
+$publishFlags = if ($isBeta) { @('--prerelease', '--latest=false') } else { @('--latest') }
+if ($ExpectedSha -cnotmatch '^[0-9a-f]{40}$') { Fail 'invalid -ExpectedSha (expected a full lowercase commit)' }
 if ($RunId -notmatch '^\d+$') { Fail "invalid -RunId '$RunId'" }
 if ([string]::IsNullOrWhiteSpace($Repository)) { Fail 'invalid -Repository' }
 if (-not (Test-Path -LiteralPath $verifier -PathType Leaf)) { Fail "verifier is missing: $verifier" }
@@ -163,7 +169,8 @@ if ($runApi.ExitCode -ne 0 -or $runApi.Status -ne 200) {
 $run = Get-ApiBody $runApi.Text | ConvertFrom-Json
 if ($run.head_sha -ne $ExpectedSha) { Fail "run $RunId belongs to $($run.head_sha), not $ExpectedSha" }
 if ($run.conclusion -ne 'success') { Fail "run $RunId conclusion is '$($run.conclusion)', not success" }
-if ([string]::IsNullOrWhiteSpace($run.path) -or ($run.path -notmatch 'release\.yml$')) {
+if ($run.path -cne '.github/workflows/release.yml' -or $run.event -ne 'workflow_dispatch' -or
+    $run.head_branch -ne 'main' -or $run.head_repository.full_name -ne $Repository) {
     Fail "run $RunId is '$($run.path)', not the release.yml preparation workflow"
 }
 
@@ -195,6 +202,17 @@ if (-not $report.passed) { Fail "artifact verification reported failures; see $r
 $checks = $report.checks.Count
 $assetTable = @{}
 foreach ($property in $report.assets.PSObject.Properties) { $assetTable[$property.Name] = $property.Value }
+if ($isBeta) {
+    $inventory = Get-Content -LiteralPath (Join-Path $assetsDir 'test-inventory.json') -Raw | ConvertFrom-Json
+    $outerName = "Nioh3Studio-$Version-win-x64.exe"
+    if ($inventory.schema -cne 'nioh3-release-test-inventory/v1' -or
+        $inventory.workflowRunId -cne $RunId -or $inventory.sourceCommit -cne $ExpectedSha -or
+        $inventory.version -cne $Version -or $inventory.profile -cnotin @('release','extended') -or
+        $inventory.outer.name -cne $outerName -or $inventory.outer.sha256 -cne $assetTable[$outerName].sha256 -or
+        $inventory.outer.bytes -ne $assetTable[$outerName].bytes -or !$inventory.reports.Count) {
+        Fail 'The packaged acceptance inventory does not identify the selected run and executable.'
+    }
+}
 Write-Host "Verified $checks checks over the six assets"
 
 Write-Host 'Refreshing origin/main and the version tag'
@@ -240,12 +258,26 @@ if ($tagState -eq 'different') { Fail "tag v$Version already exists at $tagCommi
 # A new tag requires main to fast-forward to the candidate. An already-published
 # tag accepts a main that has moved on with later documentation commits, as long
 # as the candidate is part of main's history.
-if ($tagState -ne 'same') {
+if ($isBeta) {
+    if (-not $candidateAncestor) { Fail 'A beta must be signed from an existing main commit and cannot advance main.' }
+} elseif ($tagState -ne 'same') {
     if (-not $mainAncestor) { Fail "origin/main is not an ancestor of $ExpectedSha (non fast-forward; resolve the product/docs split before publishing)" }
 } elseif (-not ($mainAncestor -or $candidateAncestor)) {
     Fail "neither origin/main nor $ExpectedSha is an ancestor of the other; the candidate is unrelated to main"
 }
-$mainPushRequired = $mainAncestor -and -not $candidateAncestor
+$mainPushRequired = -not $isBeta -and $mainAncestor -and -not $candidateAncestor
+
+function Get-StableIdentity {
+    $stableApi = Invoke-GhApi "repos/$Repository/releases/latest"
+    if ($stableApi.ExitCode -ne 0 -or $stableApi.Status -ne 200) { Fail 'Cannot verify the stable release identity.' }
+    $stable = Get-ApiBody $stableApi.Text | ConvertFrom-Json
+    $feed = @($stable.assets | Where-Object { $_.name -ceq 'tauri-update.json' })
+    if ($stable.prerelease -ne $false -or $stable.draft -ne $false -or
+        $stable.tag_name -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+$' -or $feed.Count -ne 1 -or
+        $feed[0].digest -cnotmatch '^sha256:[0-9a-f]{64}$') { Fail 'Stable release or manifest is ambiguous.' }
+    return "$($stable.id)/$($stable.tag_name)/$($feed[0].digest)"
+}
+$stableBefore = if ($isBeta) { Get-StableIdentity } else { $null }
 
 $releaseApi = Invoke-GhApi "repos/$Repository/releases/tags/v$Version"
 $releaseState = 'absent'
@@ -259,8 +291,8 @@ if ($releaseApi.Status -eq 404) {
     $releaseAssetNames = Get-SortedNames @($release.assets | ForEach-Object { $_.name })
     if ($release.draft) {
         $releaseState = 'draft'
-    } elseif ($release.prerelease) {
-        $releaseState = 'prerelease'
+    } elseif ($release.prerelease -ne $isBeta -or $tagState -eq 'absent') {
+        $releaseState = 'wrong-channel-or-tag'
     } else {
         $digests = @{}
         foreach ($entry in $release.assets) { if ($entry.digest) { $digests[$entry.name] = $entry.digest } }
@@ -282,12 +314,14 @@ $plannedMutations = @()
 if ($releaseState -eq 'absent') {
     if ($tagState -eq 'absent') { $plannedMutations += ('git ' + ($tagArguments -join ' ')) }
     if ($pushArguments.Count) { $plannedMutations += ('git ' + ($pushArguments -join ' ')) }
-    $plannedMutations += "gh release create v$Version --repo $Repository --draft --verify-tag (upload the six verified assets)"
-    $plannedMutations += "gh release edit v$Version --repo $Repository --draft=false --latest"
+    $plannedMutations += "gh release create v$Version --repo $Repository --draft --verify-tag $($draftFlags -join ' ') (upload the six verified assets)"
+    $plannedMutations += "gh release edit v$Version --repo $Repository --draft=false $($publishFlags -join ' ')"
 }
 
 $plan = [ordered]@{
     generated_at_utc  = (Get-Date).ToUniversalTime().ToString('o')
+    channel           = $channel
+    stable_before     = $stableBefore
     mode              = if ($Publish) { 'publish' } else { 'plan' }
     repository        = $Repository
     origin            = $origin.Output
@@ -316,8 +350,8 @@ Write-Host "Plan written to $planPath (tag=$tagState release=$releaseState)"
 if ($releaseState -eq 'draft') {
     Fail "a DRAFT release already exists for v$Version; it is partial state, not a matching public release. Inspect and resolve it manually instead of overwriting it."
 }
-if ($releaseState -eq 'prerelease') {
-    Fail "release v$Version exists as a PRERELEASE; it is not the matching public release. Inspect it manually."
+if ($releaseState -eq 'wrong-channel-or-tag') {
+    Fail "release v$Version exists without a matching $channel channel and tag."
 }
 if ($releaseState -eq 'mismatched') {
     Fail "release v$Version already exists with assets [$($releaseAssetNames -join ', ')] that do not match the verified bytes; inspect and resolve it manually instead of overwriting assets."
@@ -345,11 +379,19 @@ $notesPath = Join-Path $outputRoot 'release-notes.md'
 if ([string]::IsNullOrWhiteSpace($notes)) { $notes = "Nioh 3 Studio v$Version" }
 Set-Content -LiteralPath $notesPath -Value $notes -Encoding utf8
 
+function Assert-StableUnchanged {
+    if ($isBeta -and (Get-StableIdentity) -ne $stableBefore) {
+        Write-PublishResult 'published-unverified' 'Stable release identity changed.'
+        Fail 'The stable release changed. Review the release state.'
+    }
+}
+
 if ($releaseState -eq 'matching') {
     Write-Host 'An existing public release already matches the verified bytes; verifying only.'
     $publicDir = New-FreshPublicDirectory $outputRoot
     & $pythonRunner -Python $Python -ScriptPath $verifierRelative -ScriptArgument (@($verifyBaseArguments) + @('--report', $publicReportPath, '--public', '--public-download-dir', $publicDir)) | Out-Null
     if ($LASTEXITCODE -ne 0) { Write-PublishResult 'existing-matching-unverified' 'public re-download verification failed'; Fail 'existing matching release failed public verification; see public-verify-report.json' }
+    Assert-StableUnchanged
     Write-PublishResult 'existing-matching-release' 'verified only; nothing was mutated'
     exit 0
 }
@@ -369,10 +411,27 @@ try {
 
     $assetPaths = $expectedNames | ForEach-Object { Join-Path $assetsDir $_ }
     $create = Invoke-Gh (@('release', 'create', "v$Version", '--repo', $Repository, '--draft', '--verify-tag',
-            '--title', "Nioh 3 Studio v$Version", '--notes-file', $notesPath) + $assetPaths)
+            '--title', "Nioh 3 Studio v$Version", '--notes-file', $notesPath) + $draftFlags + $assetPaths)
     if ($create.ExitCode -ne 0) { Fail "draft release creation or asset upload failed: $($create.Output)" }
 
-    $promote = Invoke-Gh @('release', 'edit', "v$Version", '--repo', $Repository, '--draft=false', '--latest')
+    if ($isBeta) {
+        $draftApi = Invoke-GhApi "repos/$Repository/releases?per_page=100"
+        if ($draftApi.ExitCode -ne 0 -or $draftApi.Status -ne 200) { Fail 'Unable to check the release draft.' }
+        $drafts = @(Get-ApiBody $draftApi.Text | ConvertFrom-Json | Where-Object { $_.tag_name -ceq "v$Version" })
+        if ($drafts.Count -ne 1) { Fail 'No unambiguous draft found for the beta tag.' }
+        $draft = $drafts[0]
+        if (!$draft.draft -or !$draft.prerelease -or @($draft.assets).Count -ne $expectedNames.Count) {
+            Fail 'The draft does not match the expected beta release.'
+        }
+        foreach ($name in $expectedNames) {
+            $entry = @($draft.assets | Where-Object { $_.name -ceq $name })
+            if ($entry.Count -ne 1 -or $entry[0].digest -ne "sha256:$($assetTable[$name].sha256)") {
+                Fail "The uploaded draft does not match the signed asset $name"
+            }
+        }
+        if ((Get-StableIdentity) -ne $stableBefore) { Fail 'Stable release changed during staging.' }
+    }
+    $promote = Invoke-Gh (@('release', 'edit', "v$Version", '--repo', $Repository, '--draft=false') + $publishFlags)
     if ($promote.ExitCode -ne 0) { Fail "could not make the release public/latest: $($promote.Output)" }
 } catch {
     Write-PublishResult 'publish-failed' $_.Exception.Message
@@ -385,5 +444,6 @@ if ($LASTEXITCODE -ne 0) {
     Write-PublishResult 'published-unverified' 'public re-download verification failed after publication'
     Fail 'publication completed but the public re-download verification failed; see public-verify-report.json'
 }
-Write-PublishResult 'published-verified' 'main, tag, and public release created and re-verified from the public downloads'
+Assert-StableUnchanged
+Write-PublishResult 'published-verified' "$channel tag and release verified from public downloads"
 Write-Host 'Publication complete and re-verified from the public downloads.'

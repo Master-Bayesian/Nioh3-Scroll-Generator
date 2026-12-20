@@ -431,6 +431,76 @@ fn u64_at(raw: &[u8], offset: usize) -> u64 {
     u64::from_le_bytes(bytes)
 }
 
+/// True only when `before_raw` and `after_raw` are identical `RECORD_SIZE` scroll
+/// records except that the game cleared the `NEW`-item indicator bit (`0x02` at `+0x18`).
+pub fn is_benign_new_marker_clear(before_raw: &[u8], after_raw: &[u8]) -> bool {
+    before_raw.len() == RECORD_SIZE
+        && after_raw.len() == RECORD_SIZE
+        && (before_raw[0x18] & 0x02) != 0
+        && after_raw[0x18] == (before_raw[0x18] & !0x02)
+        && before_raw[..0x18] == after_raw[..0x18]
+        && before_raw[0x19..] == after_raw[0x19..]
+}
+
+/// Verify that a native scroll insertion receipt and dispatch frame prove the
+/// game acknowledged inserting `plan`'s record at `plan["slot"]` with `plan["serial"]`.
+pub fn verify_scroll_insertion_acknowledged(
+    plan: &Value,
+    execution: &Value,
+) -> Result<Vec<u8>, RuntimeError> {
+    verify_dispatch(execution)?;
+    let mode = execution.get("mode").and_then(Value::as_str);
+    let operation_id = text(
+        plan,
+        "operation_id",
+        "Insertion acknowledgement does not match the plan",
+    )?;
+    let plan_slot = field_u64(plan, "slot")?;
+    let plan_serial = field_u64(plan, "serial")?;
+    let plan_pid = field_u64(plan, "pid")?;
+    let plan_creation = plan.get("process_creation_time").and_then(Value::as_str);
+    let execution_pid = execution
+        .get("pid")
+        .and_then(Value::as_u64)
+        .unwrap_or(u64::MAX);
+    let execution_creation = execution
+        .get("process_creation_time")
+        .and_then(Value::as_str)
+        .or(plan_creation);
+    if mode != Some("single_native_insertion")
+        || execution.get("operation_id").and_then(Value::as_str) != Some(operation_id.as_str())
+        || execution.get("status").and_then(Value::as_u64) != Some(3)
+        || execution.get("slot").and_then(Value::as_u64) != Some(plan_slot)
+        || execution_pid != plan_pid
+        || execution_creation != plan_creation
+    {
+        return Err(failed("Insertion acknowledgement does not match the plan"));
+    }
+    let destination = record_hex(execution, "destination_hex", "Partial insertion receipt")?;
+    let source = record_hex(execution, "source_hex", "Partial insertion receipt")?;
+    let remainder = record_hex(execution, "remainder_hex", "Partial insertion receipt")?;
+    if remainder[0] != 0 || remainder[1] != 0 {
+        return Err(failed(
+            "Destination or remainder disagrees with the receipt",
+        ));
+    }
+    if u64_at(&source, SERIAL_OFFSET) != plan_serial {
+        return Err(failed("Builder source serial differs"));
+    }
+    if u32_at(&destination, 0x18) != (u32_at(&source, 0x18) | 0x0400_0080) {
+        return Err(failed(
+            "Native insertion flags differ from the accepted scroll path",
+        ));
+    }
+    if source[..0x18] != destination[..0x18]
+        || source[0x20..0x24] != destination[0x20..0x24]
+        || source[0x28..0xE4] != destination[0x28..0xE4]
+    {
+        return Err(failed("Native insertion changed generated content"));
+    }
+    Ok(destination)
+}
+
 /// Port of `live_add_evidence.verify`.
 ///
 /// `plan` is the stored plan JSON; the inventories and indexes are the captures
@@ -495,11 +565,24 @@ pub fn verify(
     {
         return Err(failed("Expected exactly one newly allocated serial"));
     }
-    if old
-        .iter()
-        .any(|(slot, entry)| new.get(slot).is_none_or(|other| other != entry))
-    {
-        return Err(failed("An existing record changed"));
+    let mut benign_new_clears: BTreeMap<usize, Vec<u8>> = BTreeMap::new();
+    for (slot, entry) in &old {
+        let Some(other) = new.get(slot) else {
+            return Err(failed("An existing record changed"));
+        };
+        if other != entry {
+            let before_raw = hex_decode(&entry.record_hex)?;
+            let after_raw = hex_decode(&other.record_hex)?;
+            if other.slot_index == entry.slot_index
+                && other.serial == entry.serial
+                && other.seed == entry.seed
+                && is_benign_new_marker_clear(&before_raw, &after_raw)
+            {
+                benign_new_clears.insert(*slot, after_raw);
+            } else {
+                return Err(failed("An existing record changed"));
+            }
+        }
     }
     let added = new
         .get(&added_slots[0])
@@ -565,9 +648,12 @@ pub fn verify(
     {
         return Err(failed("Native insertion changed generated content"));
     }
-    let mut predicted = baseline[..start].to_vec();
-    predicted.extend_from_slice(&destination);
-    predicted.extend_from_slice(&baseline[start + RECORD_SIZE..]);
+    let mut predicted = baseline;
+    predicted[start..start + RECORD_SIZE].copy_from_slice(&destination);
+    for (slot, after_raw) in &benign_new_clears {
+        let slot_start = *slot * RECORD_SIZE;
+        predicted[slot_start..slot_start + RECORD_SIZE].copy_from_slice(after_raw);
+    }
     if sha256_hex(&predicted) != after.container_sha256 {
         return Err(failed("Another container byte changed"));
     }
@@ -598,7 +684,7 @@ pub fn verify(
     if !index_resolves(&new_index, &new) {
         return Err(failed("Native index does not resolve occupied records"));
     }
-    Ok(json!({
+    let mut receipt = json!({
         "schema": "nioh3-live-add-verification/v1",
         "operation_id": operation_id,
         "serial": serial,
@@ -613,7 +699,16 @@ pub fn verify(
             "One observed mission-thread insertion; not all-state concurrency acceptance.",
             "Persistence requires independent normal save and reload evidence.",
         ],
-    }))
+    });
+    if !benign_new_clears.is_empty() {
+        if let Some(object) = receipt.as_object_mut() {
+            object.insert(
+                "new_marker_cleared_slots".to_string(),
+                json!(benign_new_clears.keys().copied().collect::<Vec<_>>()),
+            );
+        }
+    }
+    Ok(receipt)
 }
 
 /// Port of `live_add_evidence.verify_persistence`.

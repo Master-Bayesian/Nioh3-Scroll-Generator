@@ -48,10 +48,18 @@ export interface SaveSessionState {
   planExpiresAt: number | null;
   receipt: OperationReceipt | null;
   uncertainOperationId: string | null;
-  refreshedAfterUncertainty: boolean;
   busy: boolean;
   error: string | null;
 }
+/** The exact save generation that supplied the records reviewed by this view. */
+export type ViewSnapshot = Pick<SaveInventory, 'save_id' | 'source_sha256' | 'snapshot_id'>;
+
+export function sameSnapshot(shown: ViewSnapshot, current: ViewSnapshot) {
+  return shown.save_id === current.save_id &&
+    shown.source_sha256 === current.source_sha256 &&
+    shown.snapshot_id === current.snapshot_id;
+}
+
 type Edit = ProtectedParams<'save.prepare_edit'>['edits'][number];
 export function editFromEntry(entry: SaveInventory['entries'][number]): Edit {
   return structuredClone({ slot_index: entry.slot_index, header: entry.header, effects: entry.effects });
@@ -60,9 +68,8 @@ export function editFromEntry(entry: SaveInventory['entries'][number]): Edit {
 /** Save identity, snapshot and reviewed plan are independent of a view's draft. */
 export class SaveSession {
   private state: SaveSessionState = { selected: null, inventory: null, plan: null, planExpiresAt: null,
-    receipt: null, uncertainOperationId: null, refreshedAfterUncertainty: false, busy: false, error: null };
+    receipt: null, uncertainOperationId: null, busy: false, error: null };
   private listeners = new Set<() => void>();
-  private acknowledgedOutcomes = new Set<string>();
   constructor(private gateway: SaveGateway, private clock = Date.now) {}
   getSnapshot = () => this.state;
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
@@ -73,7 +80,13 @@ export class SaveSession {
     if (this.state.busy) throw new Error('BUSY: save workflow is already running');
     this.update({ busy: true, error: null });
     try { return await action(); }
-    catch (error) { this.update({ error: String(error) }); throw error; }
+    catch (error) {
+      // A native dialog cancellation is a terminal non-write, not an I/O failure.
+      if (!(error instanceof Error && error.message === 'RESIGN_CANCELLED')) {
+        this.update({ error: String(error) });
+      }
+      throw error;
+    }
     finally { this.update({ busy: false }); }
   }
   private snapshot() {
@@ -97,13 +110,11 @@ export class SaveSession {
     const history = await this.gateway.execute({ method: 'save.operations', params: { save_id: result.save_id } });
     if (!('operations' in history)) throw new Error('OPERATION_HISTORY_EXPECTED');
     const unresolved = history.operations.find(receipt => receipt.save_id === result.save_id &&
-      !this.acknowledgedOutcomes.has(receipt.operation_id) &&
       (receipt.commit_status === 'unknown' || receipt.commit_status === 'executing'));
     const previousUncertainty = this.state.uncertainOperationId;
     this.update({ inventory: structuredClone(result),
       uncertainOperationId: previousUncertainty || unresolved?.operation_id || null,
-      receipt: unresolved || this.state.receipt,
-      refreshedAfterUncertainty: !!previousUncertainty });
+      receipt: unresolved || this.state.receipt});
     return result;
   }
   select(reference: SaveReference) {
@@ -116,9 +127,12 @@ export class SaveSession {
   refresh() {
     return this.perform(async () => { await this.discardPlan(); this.update({ inventory: null }); return this.loadInventory(); });
   }
-  private async prepare(action: (snapshot: SaveInventory) => Promise<Result>) {
+  private async prepare(action: (snapshot: SaveInventory) => Promise<Result>, view?: ViewSnapshot) {
     return this.perform(async () => {
-      this.requireReviewedOutcome(); const snapshot = this.snapshot(); await this.discardPlan();
+      this.requireReviewedOutcome();
+      const snapshot = this.snapshot();
+      if (view && !sameSnapshot(view, snapshot)) throw new Error('SAVE_VIEW_STALE');
+      await this.discardPlan();
       const result = await action(snapshot);
       if (!('plan_id' in result) || result.save_id !== snapshot.save_id || result.source_sha256 !== snapshot.source_sha256) {
         throw new Error('SAVE_PLAN_IDENTITY_MISMATCH');
@@ -127,15 +141,15 @@ export class SaveSession {
       return result;
     });
   }
-  prepareEdit(edits: ProtectedParams<'save.prepare_edit'>['edits']) {
+  prepareEdit(edits: ProtectedParams<'save.prepare_edit'>['edits'], view?: ViewSnapshot) {
     const draft = structuredClone(edits);
     return this.prepare(snapshot => this.gateway.execute({ method: 'save.prepare_edit', params: {
-      save_id: snapshot.save_id, snapshot_id: snapshot.snapshot_id, edits: draft } }));
+      save_id: snapshot.save_id, snapshot_id: snapshot.snapshot_id, edits: draft } }), view);
   }
-  prepareDelete(slots: ProtectedParams<'save.prepare_delete'>['slots']) {
+  prepareDelete(slots: ProtectedParams<'save.prepare_delete'>['slots'], view?: ViewSnapshot) {
     const selected = structuredClone(slots);
     return this.prepare(snapshot => this.gateway.execute({ method: 'save.prepare_delete', params: {
-      save_id: snapshot.save_id, snapshot_id: snapshot.snapshot_id, slots: selected } }));
+      save_id: snapshot.save_id, snapshot_id: snapshot.snapshot_id, slots: selected } }), view);
   }
   /** Pick another save and plan replacing the selected one with it, re-signed to this account. */
   /** Throws RESIGN_CANCELLED when the player closes the picker. */
@@ -169,7 +183,7 @@ export class SaveSession {
       }
       if (!this.state.planExpiresAt || this.clock() >= this.state.planExpiresAt) throw new Error('SAVE_PLAN_EXPIRED');
       // Once submitted, an interrupted transport must not make this plan reusable.
-      this.update({ plan: null, planExpiresAt: null, inventory: null, uncertainOperationId: plan.plan_id, refreshedAfterUncertainty: false });
+      this.update({ plan: null, planExpiresAt: null, inventory: null, uncertainOperationId: plan.plan_id});
       try {
         const result = await this.gateway.execute({ method: 'save.commit', params: { plan_id: plan.plan_id } }, plan.plan_id);
         return this.acceptReceipt(result, plan.plan_id);
@@ -179,7 +193,7 @@ export class SaveSession {
         // Lost responses and all other errors keep the existing recovery fence.
         const message = error instanceof Error ? error.message : String(error);
         if (/^(?:(?:OPERATION_REJECTED|OPERATION_FAILED):\s*)?(?:Save changed after preparation; no write attempted|Plan expired; prepare a new plan)$/.test(message))
-          this.update({ uncertainOperationId: null, receipt: null, refreshedAfterUncertainty: false });
+          this.update({ uncertainOperationId: null, receipt: null});
         throw error;
       }
     });
@@ -213,19 +227,11 @@ export class SaveSession {
       const result = await this.gateway.execute({ method: 'save.operation', params: { plan_id: id, acknowledge: true } }, id);
       const receipt = this.acceptReceipt(result, id);
       if (!this.state.uncertainOperationId) {
-        this.update({ inventory: null, refreshedAfterUncertainty: false });
+        this.update({ inventory: null});
         await this.loadInventory();
       }
       return receipt;
     });
-  }
-  acknowledgeReviewedUncertainty(operationId: string) {
-    if (this.state.busy || this.state.uncertainOperationId !== operationId || !this.state.refreshedAfterUncertainty) {
-      throw new Error('REFRESH_AND_REVIEW_REQUIRED');
-    }
-    // User acknowledgement only. It does not rewrite the durable unknown receipt.
-    this.acknowledgedOutcomes.add(operationId);
-    this.update({ uncertainOperationId: null, refreshedAfterUncertainty: false });
   }
   discard() { return this.perform(() => this.discardPlan()); }
 }

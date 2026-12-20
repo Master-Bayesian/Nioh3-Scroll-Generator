@@ -1,7 +1,7 @@
 //! Bounded native-resource adapter for the offline enemy generation slice.
 //!
 //! The adapter reads only the current product resources below a supplied
-//! `nioh3_scroll_editor/data` directory. Every consumed binary blob is verified
+//! `data` directory. Every consumed binary blob is verified
 //! against its manifest size and SHA-256 before typed rows are exposed. The
 //! enemy-state capture is JSON with no sidecar digest, so it is gated by its
 //! capture identity hash plus the observed-lookup and schema checks instead.
@@ -17,7 +17,8 @@ use std::{
 
 use nioh3_domain::auxiliary::{SpecialRuleTables, RULE_CONFLICT_ROW_BYTES, SPECIAL_RULE_ROW_BYTES};
 use nioh3_domain::enemy::{
-    ContextTables, CurseGate, Eligibility, EnemyStateTables, RosterTables, ENEMY_TEXT_SHA256,
+    ContextTables, CurseGate, DescriptorSelectorSupport, Eligibility, EnemyStateTables,
+    RosterTables, ENEMY_TEXT_SHA256,
 };
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
@@ -25,10 +26,19 @@ use sha2::{Digest, Sha256};
 mod effect_resource;
 /// Offline, read-only normalization of the v0.8.1 equipment catalog artifacts.
 pub mod equipment_catalog;
+pub mod equipment_core_drop;
+mod equipment_drop_rng;
+pub mod equipment_forge;
+pub mod equipment_reward;
+pub mod equipment_temper;
 #[cfg(test)]
 mod install_materialize_parity;
 mod selected_bundle;
 
+pub use effect_resource::{
+    installed_pc30001, is_pc3_supported_version, pc30001_grace_map, PC30001_DIRECTORY,
+    PC30001_VERSION, PC30002_VERSION,
+};
 pub use effect_resource::{
     load_effect_resource, load_effect_resource_for_file_version, GRACE_MAP_FORMAT,
     GRACE_MAP_GAME_VERSION, GRACE_MAP_PATHS, GRACE_MAP_RECORD_TYPE,
@@ -37,9 +47,9 @@ pub use selected_bundle::{
     resolve_selected_generation_bundle, BundleFile, SelectedGenerationBundle,
 };
 
-/// Resource directory, relative to the supplied `nioh3_scroll_editor/data` root.
+/// Resource directory, relative to the supplied `data` root.
 pub const AUXILIARY_RESOURCE_DIR: &str = "auxiliary_generation/pc_v2_00_02/resource_v3";
-/// Resource directory, relative to the supplied `nioh3_scroll_editor/data` root.
+/// Resource directory, relative to the supplied `data` root.
 pub const R4_RESOURCE_DIR: &str = "r4_finalizer/pc_v2_00_02/resource_v1";
 /// Versioned offline resource owned by PC v2.02, whose two changed tables make
 /// the shipped payload non-reusable.
@@ -50,8 +60,13 @@ pub const R4_RESOURCE_DIR_V202: &str = "r4_finalizer/pc_v2_02/resource_v1";
 /// loaders stay explicit, and an unknown live identity is still rejected by its
 /// own fail-closed path.
 pub const CURRENT_RESOURCE_VERSION: (u16, u16, u16, u16) = (2, 0, 2, 0);
-/// Enemy-state capture, relative to the supplied `nioh3_scroll_editor/data` root.
+/// Enemy-state capture, relative to the supplied `data` root.
 pub const ENEMY_STATE_TABLES_PATH: &str = "enemy_states/pc_v2_01/native_tables.json";
+/// Frozen replay inputs independently compared with all 1022 current native
+/// enemy keys, all 20 declared placement slices and source configuration.
+/// See `data/enemy_states/pc_v2_02/selector_one_certification.json`.
+const PC202_SELECTOR_ONE_TABLE_SHA256: &str =
+    "1634c08164905d5a980d2ffcf9805c5c34055ad0480850669c77c10a385350c2";
 
 const AUXILIARY_SCHEMA: &str = "nioh3-auxiliary-generation-resource/v3";
 const R4_SCHEMA: &str = "nioh3-r4-finalizer-resource/v1";
@@ -258,7 +273,7 @@ type PositionsByTerrain = BTreeMap<u8, Vec<[u8; ENEMY_STATE_ROW_STRIDE]>>;
 
 /// Load every enemy-generation resource below `data_root`.
 ///
-/// `data_root` is the product `nioh3_scroll_editor/data` directory. Missing,
+/// `data_root` is the product `data` directory. Missing,
 /// undeclared, or digest-mismatched files are reported as errors instead of
 /// being silently substituted.
 pub fn load_enemy_resources(data_root: &Path) -> Result<EnemyResources, Box<dyn Error>> {
@@ -285,7 +300,7 @@ pub struct PreviewResources {
 
 /// Load every resource the complete offline preview composition needs.
 ///
-/// `data_root` is the product `nioh3_scroll_editor/data` directory. The
+/// `data_root` is the product `data` directory. The
 /// special-rule and rule-conflict tables are read from the same verified
 /// auxiliary resource the roster uses; a missing, undeclared, or
 /// digest-mismatched blob is an error rather than a silent substitution.
@@ -316,6 +331,7 @@ pub fn r4_resource_dir_for_file_version(
     match file_version {
         (2, 0, 0, 2) | (2, 0, 1, 0) => Ok(R4_RESOURCE_DIR),
         (2, 0, 2, 0) => Ok(R4_RESOURCE_DIR_V202),
+        version if is_pc3_supported_version(version) => Ok(PC30001_DIRECTORY),
         other => Err(format!(
             "no offline generation resource for executable version {}.{}.{}.{}",
             other.0, other.1, other.2, other.3
@@ -324,11 +340,27 @@ pub fn r4_resource_dir_for_file_version(
     }
 }
 
+/// Load the hash-checked special rules shared by supported generations.
+pub fn load_special_rule_tables_for_file_version(
+    data_root: &Path,
+    file_version: (u16, u16, u16, u16),
+) -> Result<SpecialRuleTables, Box<dyn Error>> {
+    if is_pc3_supported_version(file_version) {
+        return Err("PC 3.00.01 uses revision-specific installed ScrollMath rules".into());
+    }
+    r4_resource_dir_for_file_version(file_version)?;
+    let root = canonical_dir(data_root, "product data directory")?;
+    load_rule_tables(&declared_resource_root(&root, AUXILIARY_RESOURCE_DIR)?)
+}
+
 /// Load the preview resources bound to one exact executable version.
 pub fn load_preview_resources_for_file_version(
     data_root: &Path,
     file_version: (u16, u16, u16, u16),
 ) -> Result<PreviewResources, Box<dyn Error>> {
+    if is_pc3_supported_version(file_version) {
+        return Err("PC 3.00.01 uses installed_pc30001, not legacy preview strides".into());
+    }
     let root = canonical_dir(data_root, "product data directory")?;
     let auxiliary_root = declared_resource_root(&root, AUXILIARY_RESOURCE_DIR)?;
     let roster = load_roster_resource(&auxiliary_root)?;
@@ -336,7 +368,13 @@ pub fn load_preview_resources_for_file_version(
     let resource_dir = r4_resource_dir_for_file_version(file_version)?;
     let context = load_context_resource(&declared_resource_root(&root, resource_dir)?)?;
     let states_path = declared_path(&root, ENEMY_STATE_TABLES_PATH, "enemy-state capture")?;
-    let states = load_enemy_states_file(&states_path)?;
+    let state_bytes = fs::read(&states_path)?;
+    let mut states = parse_enemy_state_tables(&state_bytes)?;
+    if file_version == (2, 0, 2, 0)
+        && format!("{:x}", Sha256::digest(&state_bytes)) == PC202_SELECTOR_ONE_TABLE_SHA256
+    {
+        states.descriptor_selector_support = DescriptorSelectorSupport::Pc202SoloSelectorOne;
+    }
     Ok(PreviewResources {
         roster,
         context,
@@ -381,6 +419,7 @@ pub fn parse_enemy_state_tables(bytes: &[u8]) -> Result<EnemyStateTables, Box<dy
     let config = parse_config_row(&document)?;
 
     Ok(EnemyStateTables {
+        descriptor_selector_support: DescriptorSelectorSupport::DefaultOnly,
         text_sha256,
         positions_by_terrain: positions,
         eligibility,
@@ -812,7 +851,9 @@ fn parse_u16_keys(name: &str, row_count: usize, data: &[u8]) -> Result<Vec<u16>,
         .into());
     }
     Ok(data
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|chunk| u16::from_le_bytes([chunk[0], chunk[1]]))
         .collect())
 }
@@ -833,7 +874,7 @@ fn parse_parameter_gate(
         .into());
     }
     let mut gate = BTreeMap::new();
-    for chunk in data.chunks_exact(ENEMY_PARAMETER_GATE_ENTRY_BYTES) {
+    for chunk in data.as_chunks::<ENEMY_PARAMETER_GATE_ENTRY_BYTES>().0 {
         let key = u32::from_le_bytes(chunk[0..4].try_into().unwrap());
         let parameter_type = u32::from_le_bytes(chunk[4..8].try_into().unwrap());
         if gate.insert(key, parameter_type).is_some() {
@@ -1034,7 +1075,7 @@ fn decode_hex(text: &str, label: &str) -> Result<Vec<u8>, Box<dyn Error>> {
         return Err(format!("{label}: hex payload has an odd number of digits").into());
     }
     let mut out = Vec::with_capacity(digits.len() / 2);
-    for pair in digits.chunks_exact(2) {
+    for pair in digits.as_chunks::<2>().0 {
         let high = match hex_digit(pair[0]) {
             Some(value) => value,
             None => return Err(format!("{label}: invalid hex payload").into()),
@@ -1074,7 +1115,7 @@ mod tests {
 
     /// Product data root of this checkout, derived from the crate location.
     fn product_data_root() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../nioh3_scroll_editor/data")
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data")
     }
 
     struct TempDir {
@@ -1572,13 +1613,21 @@ mod tests {
                 R4_RESOURCE_DIR
             );
         }
+        assert_eq!(
+            r4_resource_dir_for_file_version((3, 0, 1, 0)).expect("v3.00.01"),
+            PC30001_DIRECTORY
+        );
+        assert_eq!(
+            r4_resource_dir_for_file_version((3, 0, 2, 0)).expect("v3.00.02"),
+            PC30001_DIRECTORY
+        );
+        assert!(r4_resource_dir_for_file_version((3, 0, 3, 0)).is_err());
         assert!(r4_resource_dir_for_file_version((2, 1, 0, 0)).is_err());
     }
 
     #[test]
     fn v202_preview_resources_load_the_changed_tables() {
-        let data_root =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../nioh3_scroll_editor/data");
+        let data_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
         if !data_root.is_dir() {
             return;
         }
@@ -1589,3 +1638,7 @@ mod tests {
         assert_eq!(candidate.context.optional_multipliers.len(), 2954);
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tools/pc30001_test_input.rs"]
+mod pc30001_test_input;

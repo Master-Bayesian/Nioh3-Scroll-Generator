@@ -139,6 +139,7 @@ function readFrame(stream) {
       const size = buffer.readUInt32LE(0);
       if (buffer.length < 4 + size) return;
       stream.off('data', onData);
+      stream.off('error', reject);
       accept(JSON.parse(buffer.subarray(4, 4 + size).toString('utf8')));
     };
     stream.on('data', onData);
@@ -417,6 +418,10 @@ export async function verifyWorkerIdentity({
   }
   const environment = {...process.env};
   if (localAppData) environment.LOCALAPPDATA = resolve(localAppData);
+  // Match the desktop's packaged launch even when the parent tests development workers.
+  delete environment.NIOH3_RUST_SEARCH_WORKER;
+  delete environment.NIOH3_RUST_PROTECTED_WORKER;
+  if (environment.NIOH3_PARITY_GAME_FILE_VERSION !== "3.0.1.0") delete environment.NIOH3_PC30001_EXECUTABLE;
   delete environment.NIOH3_PYTHON;
   if (environment.PATH) {
     // No ambient Python: the packaged worker must start from its own resources.

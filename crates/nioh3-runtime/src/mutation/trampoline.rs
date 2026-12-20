@@ -34,6 +34,23 @@ pub struct OverrideProfile {
     pub terrain_value: Option<u8>,
 }
 
+impl EnemyGroup {
+    /// Source row offsets differ from the output group (+4/+8).
+    pub fn from_source(row: &[u8], display: &str) -> Result<Self, RuntimeError> {
+        let invalid = || RuntimeError::InvalidOverrideProfile {
+            detail: "Unsupported or short enemy source row".into(),
+        };
+        let role_offset = match display {
+            d if crate::pc30001::is_pc3_display(d) => 0x15,
+            "PC v2.01" | "PC v2.02" => 0x1A,
+            _ => return Err(invalid()),
+        };
+        let role = u32::from(*row.get(role_offset).ok_or_else(invalid)?);
+        let lookup_key = u32::from_le_bytes(row[4..8].try_into().map_err(|_| invalid())?);
+        Ok(Self { lookup_key, role })
+    }
+}
+
 impl OverrideProfile {
     /// `RuntimeAuxiliaryOverrideProfile.__post_init__`.
     pub fn validate(&self) -> Result<(), RuntimeError> {
@@ -190,6 +207,42 @@ pub fn build_challenge_trampoline(
     counter_address: u64,
     original_instruction: &[u8],
 ) -> Result<Vec<u8>, RuntimeError> {
+    build_capacity(
+        seed,
+        capacity,
+        return_address,
+        counter_address,
+        original_instruction,
+        None,
+    )
+}
+
+/// PC 3.00.01 consumes both CL (record revision) and EDX (seed).
+pub fn build_pc30001_challenge_trampoline(
+    seed: u32,
+    selector: u8,
+    capacity: u8,
+    return_address: u64,
+    counter_address: u64,
+) -> Result<Vec<u8>, RuntimeError> {
+    build_capacity(
+        seed,
+        capacity,
+        return_address,
+        counter_address,
+        &crate::pc30001::CAPACITY_SIGNATURE,
+        Some(selector),
+    )
+}
+
+fn build_capacity(
+    seed: u32,
+    capacity: u8,
+    return_address: u64,
+    counter_address: u64,
+    original_instruction: &[u8],
+    selector: Option<u8>,
+) -> Result<Vec<u8>, RuntimeError> {
     if !(1..=7).contains(&capacity) {
         return Err(RuntimeError::InvalidOverrideProfile {
             detail: "capacity must be from 1 to 7".to_string(),
@@ -201,7 +254,12 @@ pub fn build_challenge_trampoline(
         });
     }
     let mut code = Vec::with_capacity(64);
-    code.extend_from_slice(&[0x9C, 0x81, 0xFA]);
+    code.push(0x9C);
+    if let Some(revision) = selector {
+        // cmp cl,imm8; jne normal (skip seed gate and 20-byte match).
+        code.extend_from_slice(&[0x80, 0xF9, revision, 0x75, 28]);
+    }
+    code.extend_from_slice(&[0x81, 0xFA]);
     code.extend_from_slice(&seed.to_le_bytes());
     let mut matched = Vec::with_capacity(24);
     matched.push(0x50);
@@ -210,8 +268,12 @@ pub fn build_challenge_trampoline(
     matched.extend_from_slice(&[0xF0, 0x48, 0xFF, 0x00]);
     matched.push(0x58);
     matched.push(0x9D);
-    matched.push(0xB8);
-    matched.extend_from_slice(&(capacity as u32).to_le_bytes());
+    if selector.is_some() {
+        matched.extend_from_slice(&[0xB0, capacity]);
+    } else {
+        matched.push(0xB8);
+        matched.extend_from_slice(&(capacity as u32).to_le_bytes());
+    }
     matched.push(0xC3);
     code.push(0x75); // jnz normal
     code.push(matched.len() as u8);

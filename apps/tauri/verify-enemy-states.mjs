@@ -6,14 +6,13 @@ import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { createServer } from "node:net";
 import assert from "node:assert/strict";
+import { dismissBetaStartupNotice } from "./onefile-acceptance.mjs";
 
 const root = await realpath(await mkdtemp(join(tmpdir(), "nioh3-enemy-ui-")));
 const output = resolve(
   process.env.NIOH3_UI_OUTPUT || "deliverables/enemy-states-ui-20260914",
 );
 await mkdir(output, { recursive: true });
-const python = process.env.NIOH3_PYTHON;
-assert(python, "NIOH3_PYTHON must name the prepared project environment");
 
 const server = createServer();
 await new Promise((done) => server.listen(0, "127.0.0.1", done));
@@ -28,9 +27,9 @@ const child = spawn(executable, ["--user-data-dir", join(root, "profile")], {
   stdio: ["ignore", "pipe", "pipe"],
   env: {
     ...process.env,
-    NIOH3_PYTHON: python,
     NIOH3_TAURI_TEST_ROOT: join(root, "profile"),
     NIOH3_TAURI_TEST_DEBUG_PORT: String(port),
+    NIOH3_DISABLE_TELEMETRY: "1",
     NIOH3_STATE_ROOT: join(root, "state"),
     LOCALAPPDATA: join(root, "local"),
   },
@@ -194,6 +193,7 @@ try {
   await page
     .getByText("请选择筛选条件。", { exact: true })
     .waitFor({ timeout: 45000 });
+  await dismissBetaStartupNotice(page);
   assert.equal(await page.locator(".intro").count(), 0);
   assert.equal(
     await page.getByText("装备在身上：筛选词条与恩宠", { exact: true }).count(),
@@ -215,7 +215,7 @@ try {
   );
   await page.getByRole("button", { name: "设置", exact: true }).click();
   assert.equal(await page.getByText("界面字号", { exact: true }).count(), 0);
-  await page.locator(".popup-dismiss").click();
+  await page.locator(".popup-dismiss").click({ position: { x: 16, y: 16 } });
   await page.getByRole("button", { name: "敌人", exact: true }).click();
 
   assert.equal(await page.locator(".enemy-variant-choice").count(), 0);

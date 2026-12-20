@@ -56,9 +56,11 @@ use nioh3_save::codec::prepare_candidate_for_install;
 use nioh3_save::crypto::{SYSTEM_CONTAINER_BYTES, USER_CONTAINER_BYTES};
 use nioh3_save::error::SaveReadError;
 use nioh3_save::inventory::{SaveInventory, ScrollInventoryEntry};
-use nioh3_save::resign::resign_user_save;
+use nioh3_save::resign::resign_for_layout;
 use nioh3_save::save::DecryptedSave;
-use nioh3_save::transaction::{PlanCommand, PlanKind, SavePlan, SaveTransactionHost};
+use nioh3_save::transaction::{
+    PlanCommand, PlanKind, ReceiptOutcome, SavePlan, SaveTransactionHost,
+};
 use nioh3_save::transform::{
     patch_local_scroll_header, patch_local_scroll_record, read_local_effect_slots, EffectPatch,
     HeaderPatch, InstallRequest, LocalEffectSlot, SlotEdit,
@@ -104,12 +106,56 @@ const ACKNOWLEDGED_WARNING: &str =
     "The outcome could not be proven from the bytes on disk; the user reviewed the save \
      and accepted its current contents";
 
+/// The outer ledger's word for one operation, as published to the client.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CommitStatus {
+    Executing,
+    Committed,
+    CommittedWithWarning,
+    NotCommitted,
+    Unknown,
+    Acknowledged,
+}
+
+impl CommitStatus {
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Executing => "executing",
+            Self::Committed => "committed",
+            Self::CommittedWithWarning => "committed_with_warning",
+            Self::NotCommitted => "not_committed",
+            Self::Unknown => "unknown",
+            Self::Acknowledged => "acknowledged",
+        }
+    }
+
+    fn of(receipt: &Value) -> Option<Self> {
+        match receipt.get("commit_status").and_then(Value::as_str)? {
+            "executing" => Some(Self::Executing),
+            "committed" => Some(Self::Committed),
+            "committed_with_warning" => Some(Self::CommittedWithWarning),
+            "not_committed" => Some(Self::NotCommitted),
+            "unknown" => Some(Self::Unknown),
+            "acknowledged" => Some(Self::Acknowledged),
+            _ => None,
+        }
+    }
+
+    /// Whether this record still leaves its save's outcome open.
+    const fn is_unresolved(self) -> bool {
+        match self {
+            Self::Executing | Self::Unknown => true,
+            Self::Committed
+            | Self::CommittedWithWarning
+            | Self::NotCommitted
+            | Self::Acknowledged => false,
+        }
+    }
+}
+
 /// Whether an outer receipt still leaves its save's outcome open.
 fn is_unresolved_status(receipt: &Value) -> bool {
-    matches!(
-        receipt.get("commit_status").and_then(Value::as_str),
-        Some("unknown" | "executing")
-    )
+    CommitStatus::of(receipt).is_some_and(CommitStatus::is_unresolved)
 }
 const AUDIT_COVERAGE_SCOPE: &str = "generated_effect_projection";
 const AUDIT_STATUS_INSUFFICIENT: &str = "insufficient_data";
@@ -146,13 +192,17 @@ struct Plan {
     expires_at: Instant,
 }
 
+mod pc30001;
+pub(crate) use pc30001::pc30001_edit_scroll;
+use pc30001::SaveSource;
+
 /// The save role application.
 pub struct SaveApplication {
+    fault_mode: SaveFaultMode,
     state_root: PathBuf,
     transaction_root: PathBuf,
     data_root: PathBuf,
-    context: EngineContext,
-    curve: RecommendedLevelCurve,
+    source: SaveSource,
     saves: HashMap<String, PathBuf>,
     snapshots: HashMap<String, Snapshot>,
     plans: HashMap<String, Plan>,
@@ -166,6 +216,13 @@ pub struct SaveApplication {
     preview_resources: Option<ResourceCache<PreviewResources>>,
     /// The shipped effect tables plus their measured Grace maps.
     materialization: Option<ResourceCache<MaterializationResources>>,
+}
+
+#[derive(Default)]
+enum SaveFaultMode {
+    #[default]
+    Disabled,
+    Development,
 }
 
 /// The verified tables one installation record is materialized from.
@@ -206,12 +263,20 @@ impl SaveApplication {
     ) -> Result<Self, HostError> {
         let curve = nioh3_worker::recommended_level::load(data_root)
             .map_err(|error| HostError::coded("RESOURCE_MISMATCH", error.to_string()))?;
-        Ok(Self {
+        Ok(Self::with_source(
+            state_root,
+            data_root,
+            SaveSource::Generation { context, curve },
+        ))
+    }
+
+    fn with_source(state_root: PathBuf, data_root: &Path, source: SaveSource) -> Self {
+        Self {
+            fault_mode: SaveFaultMode::Disabled,
             transaction_root: state_root.join("protected-internal"),
             state_root,
             data_root: data_root.to_path_buf(),
-            context,
-            curve,
+            source,
             saves: HashMap::new(),
             snapshots: HashMap::new(),
             plans: HashMap::new(),
@@ -219,7 +284,13 @@ impl SaveApplication {
             inventory_cache: HashMap::new(),
             preview_resources: None,
             materialization: None,
-        })
+        }
+    }
+
+    /// Enable fault selectors for an explicitly acknowledged development launch.
+    pub fn with_development_faults(mut self) -> Self {
+        self.fault_mode = SaveFaultMode::Development;
+        self
     }
 
     fn host(&self) -> SaveTransactionHost {
@@ -228,7 +299,11 @@ impl SaveApplication {
         // bundles live in the canonical public root the shipped host uses, so a
         // user's existing backups are discovered and restored in place.
         let backup_root = self.backup_root();
-        match host_fault_point() {
+        let fault = match self.fault_mode {
+            SaveFaultMode::Disabled => None,
+            SaveFaultMode::Development => host_fault_point(),
+        };
+        match fault {
             Some(point) => {
                 SaveTransactionHost::with_faults(&self.transaction_root, fault_set_for(point))
                     .with_backup_root(backup_root)
@@ -327,8 +402,22 @@ impl SaveApplication {
         let (before, inventory) = self.current_inventory(save_id)?;
         let snapshot_id = new_snapshot_id();
         let mut entries = Vec::new();
+        self.source
+            .layout_gate(inventory.decrypted().layout(), false)?;
+        // An old save may be the source or destination of a pre-conversion
+        // import. Its scroll revision byte predates the PC3 generator profile.
+        let legacy_curve = if self.source.installed().is_some()
+            && inventory.decrypted().layout() == nioh3_save::UserLayout::Legacy
+        {
+            Some(
+                nioh3_worker::recommended_level::load(&self.data_root)
+                    .map_err(|e| HostError::coded("RESOURCE_MISMATCH", e.to_string()))?,
+            )
+        } else {
+            None
+        };
         for entry in inventory.scroll_entries(false) {
-            entries.push(self.entry_json(&entry)?);
+            entries.push(self.entry_json(&entry, legacy_curve.as_ref())?);
         }
         let response = json!({
             "save_id": save_id,
@@ -389,6 +478,7 @@ impl SaveApplication {
                 "Save changed while reading the character",
             ));
         }
+        self.source.layout_gate(decrypted.layout(), false)?;
         let plain = decrypted.as_bytes();
         let mut currencies = serde_json::Map::new();
         for currency in Currency::ALL {
@@ -397,7 +487,20 @@ impl SaveApplication {
                 .unwrap_or(Value::Null);
             currencies.insert(currency.label().to_string(), value);
         }
-        let progress = nioh3_save::character::generation_progress(plain);
+        let legacy = self.source.installed().is_none().then(|| {
+            (
+                nioh3_save::character::generation_progress(plain),
+                nioh3_save::character::EquipmentDropHistory::from_plain(plain),
+            )
+        });
+        let installed_generation = self.source.installed().map(|s| {
+            let learned = nioh3_save::character::learned_skill_keys(plain)
+                .map(|keys| keys.intersection(&s.equipment.skills).copied().collect());
+            crate::equipment_seeds::generation_json(
+                nioh3_save::character::generation_progress(plain).as_ref(),
+                learned.as_ref(),
+            )
+        });
         let mut equipment = Vec::new();
         for slot_index in 0..EQUIPMENT_SLOT_COUNT {
             let record = equipment_record(plain, slot_index).map_err(HostError::from_save)?;
@@ -405,13 +508,24 @@ impl SaveApplication {
                 continue;
             }
             let fields = equipment_fields(record).map_err(HostError::from_save)?;
-            let class = crate::item_kinds::type_class(&self.data_root, fields.item_id);
-            let mut row = equipment_json(slot_index, &fields, class);
-            row["audit"] = crate::equipment_rules::audit_json_replayed(
-                &self.data_root,
-                record,
-                progress.as_ref(),
-            );
+            let class = match self.source.installed() {
+                Some(source) => {
+                    crate::item_kinds::installed_class(source.equipment, fields.item_id)
+                }
+                None => crate::item_kinds::type_class(&self.data_root, fields.item_id),
+            };
+            let mut row = equipment_json_for(slot_index, &fields, class, self.source.installed().is_some());
+            if let Some((progress, unlocks)) = &legacy {
+                row["audit"] = crate::equipment_rules::audit_with_drop_history(
+                    &self.data_root,
+                    record,
+                    progress.as_ref(),
+                    Some(unlocks),
+                );
+            }
+            if let Some(source) = self.source.installed() {
+                row["audit"] = source.equipment.audit(record, false);
+            }
             row["hell"] = json!(record.get(0x1A).is_some_and(|flags| flags & 0x10 != 0));
             equipment.push(row);
         }
@@ -421,8 +535,10 @@ impl SaveApplication {
             "currencies": currencies,
             "equipment_slots": EQUIPMENT_SLOT_COUNT,
             "equipment": equipment,
-            "items": save_items_json(plain),
-            "generation": crate::equipment_seeds::generation_json(progress.as_ref()),
+            "items": save_items_json(plain, &self.data_root, self.source.installed().map(|s| s.equipment)),
+            "generation": installed_generation.or_else(||legacy.as_ref().map(|(progress,unlocks)|crate::equipment_seeds::generation_json(
+                progress.as_ref(),unlocks.admitted_accessory_skills(),
+            ))),
         }))
     }
 
@@ -441,6 +557,7 @@ impl SaveApplication {
             ));
         }
         let decrypted = DecryptedSave::from_container(&bytes).map_err(HostError::from_save)?;
+        self.source.layout_gate(decrypted.layout(), true)?;
         let plain = decrypted.as_bytes();
         let mut edits = Vec::new();
         let mut currency_changes = Vec::new();
@@ -465,6 +582,12 @@ impl SaveApplication {
                 });
             }
         }
+        let audit_context = std::cell::LazyCell::new(|| {
+            (
+                nioh3_save::character::generation_progress(plain),
+                nioh3_save::character::EquipmentDropHistory::from_plain(plain),
+            )
+        });
         let mut equipment_changes = Vec::new();
         for requested in params
             .get("equipment")
@@ -483,7 +606,6 @@ impl SaveApplication {
                     .ok_or_else(HostError::invalid_request)?,
             )
             .map_err(|_| HostError::invalid_request())?;
-            crate::equipment_rules::fill_effect_markers(&self.data_root, &mut patch);
             let original = equipment_record(plain, slot_index)
                 .map_err(HostError::from_save)?
                 .to_vec();
@@ -492,16 +614,38 @@ impl SaveApplication {
                     "Only occupied equipment slots may be edited",
                 ));
             }
+            if let Some(install) = self.source.installed() {
+                install.gear_patch(&original, &mut patch)?;
+            } else {
+                crate::equipment_rules::fill_effect_markers_for_record(
+                    &self.data_root,
+                    &original,
+                    &mut patch,
+                );
+            }
             let replacement = patch_equipment(&original, &patch).map_err(HostError::from_save)?;
             if replacement == original {
                 continue;
             }
             let before = equipment_fields(&original).map_err(HostError::from_save)?;
             let after = equipment_fields(&replacement).map_err(HostError::from_save)?;
+            let mut reviewed = equipment_json_for(slot_index, &after, None, self.source.installed().is_some());
+            if self.source.installed().is_none() {
+                let (progress, history) = &*audit_context;
+                reviewed["audit"] = crate::equipment_rules::audit_with_drop_history(
+                    &self.data_root,
+                    &replacement,
+                    progress.as_ref(),
+                    Some(history),
+                );
+            }
+            if let Some(source) = self.source.installed() {
+                reviewed["audit"] = source.equipment.audit(&replacement, false);
+            }
             equipment_changes.push(json!({
                 "slot_index": slot_index,
-                "before": equipment_json(slot_index, &before, None),
-                "after": equipment_json(slot_index, &after, None),
+                "before": equipment_json_for(slot_index, &before, None, self.source.installed().is_some()),
+                "after": reviewed,
             }));
             edits.push(CharacterEdit::Equipment {
                 slot_index,
@@ -533,8 +677,14 @@ impl SaveApplication {
             let original = item_record(plain, container, slot_index)
                 .map_err(HostError::from_save)?
                 .to_vec();
+            let bounds = crate::item_kinds::quantity_bounds(
+                &self.data_root,
+                self.source.installed().map(|s| s.equipment),
+                container,
+                &original,
+            );
             let replacement =
-                patch_item_quantity(&original, quantity).map_err(HostError::from_save)?;
+                patch_item_quantity(&original, quantity, bounds).map_err(HostError::from_save)?;
             if replacement == original {
                 continue;
             }
@@ -583,7 +733,7 @@ impl SaveApplication {
             let before = equipment_fields(&original).map_err(HostError::from_save)?;
             removed.push(json!({
                 "slot_index": slot_index,
-                "before": equipment_json(slot_index, &before, None),
+                "before": equipment_json_for(slot_index, &before, None, self.source.installed().is_some()),
             }));
             edits.push(CharacterEdit::RemoveEquipment {
                 slot_index,
@@ -596,6 +746,7 @@ impl SaveApplication {
             .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default();
+        let pc = self.source.installed().map(|s| s.equipment);
         if requested_adds.len() > 16 {
             return Err(HostError::rejected("Add at most 16 items at a time"));
         }
@@ -603,9 +754,11 @@ impl SaveApplication {
             let (mut key, mut serial) = equipment_counters(plain).map_err(HostError::from_save)?;
             let mut taken: Vec<usize> = edits
                 .iter()
-                .filter_map(|edit| match edit {
-                    CharacterEdit::RemoveEquipment { slot_index, .. } => Some(*slot_index),
-                    _ => None,
+                .filter_map(|edit| {
+                    let CharacterEdit::RemoveEquipment { slot_index, .. } = edit else {
+                        return None;
+                    };
+                    Some(*slot_index)
                 })
                 .collect();
             // The game keeps at most 2000 held items (shown as n/2000) although
@@ -623,24 +776,40 @@ impl SaveApplication {
             }
             // Seeded adds use the character's own difficulty and progress,
             // read from this save, whatever the request carried.
-            let progress = nioh3_save::character::generation_progress(plain);
+            let (progress, unlocks) = if pc.is_some() {
+                (nioh3_save::character::generation_progress(plain), None)
+            } else {
+                let (progress, history) = &*audit_context;
+                (progress.clone(), Some(history))
+            };
+            let learned = pc.and_then(|e| {
+                nioh3_save::character::learned_skill_keys(plain)
+                    .map(|keys| keys.intersection(&e.skills).copied().collect())
+            });
             for requested in &requested_adds {
                 let seeded = requested.get("seed").is_some();
                 let new = if seeded {
                     None
                 } else {
-                    Some(crate::equipment_rules::new_equipment(
+                    Some(crate::equipment_rules::new_equipment_for(
                         &self.data_root,
                         requested,
+                        pc,
                     )?)
                 };
                 let generated = if seeded {
                     let state =
                         crate::equipment_seeds::state_from_save(progress.as_ref(), requested)?;
-                    Some(crate::equipment_seeds::generated_record(
+                    Some(crate::equipment_seeds::generated_record_with_skills_for(
                         &self.data_root,
                         requested,
                         state,
+                        if pc.is_some() {
+                            learned.as_ref()
+                        } else {
+                            unlocks.and_then(|history| history.admitted_accessory_skills())
+                        },
+                        pc,
                     )?)
                 } else {
                     None
@@ -662,14 +831,52 @@ impl SaveApplication {
                 }
                 .map_err(HostError::from_save)?;
                 let after = equipment_fields(&record).map_err(HostError::from_save)?;
-                added.push(json!({
-                    "slot_index": slot_index,
-                    "after": equipment_json(slot_index, &after, None),
-                    "audit": crate::equipment_rules::audit_json_replayed(
+                let audit = if let Some(e) = pc {
+                    let replayed = if seeded {
+                        let state =
+                            crate::equipment_seeds::state_from_save(progress.as_ref(), requested)?;
+                        let mut replay = requested.clone();
+                        replay["seed"] = json!(after.seed);
+                        let expected = crate::equipment_seeds::generated_record_with_skills_for(
+                            &self.data_root,
+                            &replay,
+                            state,
+                            learned.as_ref(),
+                            Some(e),
+                        )?;
+                        let stored = record
+                            .as_slice()
+                            .try_into()
+                            .map_err(|_| HostError::invalid_request())?;
+                        if !crate::equipment_seeds::same_affixes(&expected, stored) {
+                            return Err(HostError::rejected(
+                                "PC3 seeded addition failed affix replay",
+                            ));
+                        }
+                        true
+                    } else {
+                        false
+                    };
+                    e.audit(&record, replayed)
+                } else if seeded {
+                    crate::equipment_rules::audit_with_seed_replay(
                         &self.data_root,
                         &record,
                         progress.as_ref(),
-                    ),
+                        unlocks,
+                    )
+                } else {
+                    crate::equipment_rules::audit_with_drop_history(
+                        &self.data_root,
+                        &record,
+                        progress.as_ref(),
+                        unlocks,
+                    )
+                };
+                added.push(json!({
+                    "slot_index": slot_index,
+                    "after": equipment_json_for(slot_index, &after, None, pc.is_some()),
+                    "audit": audit,
                     "seeded": seeded,
                 }));
                 edits.push(CharacterEdit::AddEquipment {
@@ -722,17 +929,19 @@ impl SaveApplication {
             .current_snapshot_hash(save_id, snapshot_id)?
             .to_lowercase();
         let (_, inventory) = self.snapshot_copy(save_id, snapshot_id)?;
-        let context = audit_context_payload(&self.context);
-        let context_reason = audit_context_reason(&self.context);
-        let resources = if context_reason.is_none() {
-            Some(self.materialization_resources()?)
+        let context = audit_context_payload(self.source.generation()?);
+        let context_reason = audit_context_reason(self.source.generation()?);
+        let mut replay = if let SaveSource::Pc30001(installed) = &mut self.source {
+            AuditReplay::Installed(installed)
+        } else if let Some(reason) = context_reason {
+            AuditReplay::Unavailable(reason)
         } else {
-            None
+            AuditReplay::Generation(self.materialization_resources()?)
         };
         let rows = inventory
             .scroll_entries(false)
-            .into_iter()
-            .map(|entry| audit_entry(&entry, context_reason, resources))
+            .iter()
+            .map(|entry| audit_entry(entry, &mut replay))
             .collect::<Result<Vec<_>, HostError>>()?;
         Ok(json!({
             "save_id": save_id,
@@ -745,18 +954,34 @@ impl SaveApplication {
         }))
     }
 
-    fn entry_json(&self, entry: &ScrollInventoryEntry) -> Result<Value, HostError> {
+    fn entry_json(
+        &self,
+        entry: &ScrollInventoryEntry,
+        legacy: Option<&RecommendedLevelCurve>,
+    ) -> Result<Value, HostError> {
         let record = *entry.record_bytes();
-        let header = local_header(&record)?;
+        let header = if legacy.is_some() {
+            local_header(&record)?
+        } else {
+            self.source.local_header(&record)?
+        };
         let effects = read_local_effect_slots(&record).map_err(HostError::from_save)?;
         let seed = header["seed"].as_u64().unwrap_or(0) as u32;
         let recommended = header["recommended_level"].as_u64().unwrap_or(0) as i32;
-        let canonical = self.curve.canonical_internal_level(recommended);
+        let (canonical, displayed, attempts) = if let Some(curve) = legacy {
+            let raw = curve.canonical_internal_level(recommended);
+            (
+                raw,
+                curve.displayed_level(raw),
+                generate_challenge_attempt_count(seed),
+            )
+        } else {
+            self.source.derived(&record, seed, recommended)?
+        };
         let derived = json!({
-            "initial_challenge_capacity":
-                nioh3_domain::sequence::generate_challenge_attempt_count(seed),
+            "initial_challenge_capacity": attempts,
             "remaining_challenge_attempts": record[0x33],
-            "recommended_displayed_level": self.curve.displayed_level(canonical),
+            "recommended_displayed_level": displayed,
             "recommended_raw_was_clamped": recommended != canonical,
             // The stored raw value is reported unchanged so an editor can keep
             // it when nothing else changed instead of rewriting an over-cap record.
@@ -789,7 +1014,7 @@ impl SaveApplication {
             "template_hex": hex(template.as_bytes()),
             "save_fingerprint": snapshot.inventory.decrypted().sha256(),
             "source_sha256": snapshot.source_sha256.to_lowercase(),
-            "context_digest": self.context.digest(),
+            "context_digest": self.source.generation()?.digest(),
         }))
     }
 
@@ -871,8 +1096,8 @@ impl SaveApplication {
     /// never inferred: the host resolved it through the same
     /// `ContextSelection::Production` path the worker uses, so an unregistered
     /// version already failed closed at startup.
-    fn resource_binding(&self) -> ResourceBinding {
-        let version = match &self.context {
+    fn resource_binding(&self) -> Result<ResourceBinding, HostError> {
+        let version = match self.source.generation()? {
             EngineContext::Production(context) => Some((
                 context.game_file_version.0,
                 context.game_file_version.1,
@@ -881,10 +1106,10 @@ impl SaveApplication {
             )),
             EngineContext::LegacyTest(_) => None,
         };
-        ResourceBinding {
-            cache_identity: self.context.digest().to_string(),
+        Ok(ResourceBinding {
+            cache_identity: self.source.generation()?.digest().to_string(),
             version,
-        }
+        })
     }
 
     /// `load_preview_resources`, loaded on first use like the shipped caches.
@@ -893,7 +1118,7 @@ impl SaveApplication {
     /// resource directory, so a production context must read the same versioned
     /// directory the worker's preview used instead of the shipped legacy one.
     fn preview_resources(&mut self) -> Result<&PreviewResources, HostError> {
-        let binding = self.resource_binding();
+        let binding = self.resource_binding()?;
         if !matches!(&self.preview_resources, Some(cache) if cache.binding == binding) {
             let loaded = match binding.version {
                 Some(version) => {
@@ -920,7 +1145,7 @@ impl SaveApplication {
     /// production candidate is materialized from the tables its search-side
     /// preview was composed with.
     fn materialization_resources(&mut self) -> Result<&MaterializationResources, HostError> {
-        let binding = self.resource_binding();
+        let binding = self.resource_binding()?;
         if !matches!(&self.materialization, Some(cache) if cache.binding == binding) {
             let effect = match binding.version {
                 Some(version) => {
@@ -945,6 +1170,9 @@ impl SaveApplication {
     /// `SaveApplication.auxiliary_preview`: the complete offline auxiliary
     /// object for one displayed Seed, serialized exactly like `json.dumps`.
     fn auxiliary_preview(&mut self, seed: u32, playthrough: u8) -> Result<Value, HostError> {
+        if let SaveSource::Pc30001(installed) = &mut self.source {
+            return installed.auxiliary_preview(seed, playthrough);
+        }
         let resources = self.preview_resources()?;
         let tables = PreviewTables {
             roster: &resources.roster,
@@ -1019,7 +1247,7 @@ impl SaveApplication {
         self.current_snapshot_hash(save_id, snapshot_id)?;
         let (_source_hash, inventory) = self.snapshot_copy(save_id, snapshot_id)?;
         let fingerprint = inventory.decrypted().sha256();
-        let digest = self.context.digest().to_string();
+        let digest = self.source.generation()?.digest().to_string();
         let path =
             grace_map_cache_path(&self.state_root, &fingerprint, playthrough, rarity, &digest);
         let payload = read_json_file(&path)?;
@@ -1027,9 +1255,10 @@ impl SaveApplication {
             .map_err(HostError::rejected)?;
         let stored = payload
             .get("context_fingerprint")
-            .map(|value| match value {
-                Value::String(text) => text.clone(),
-                other => other.to_string(),
+            .map(|value| {
+                value
+                    .as_str()
+                    .map_or_else(|| value.to_string(), str::to_string)
             })
             .unwrap_or_default();
         if stored.trim().to_lowercase() != fingerprint.trim().to_lowercase() {
@@ -1077,10 +1306,19 @@ impl SaveApplication {
         self.current_snapshot_hash(save_id, snapshot_id)?;
         let (_source_hash, inventory) = self.snapshot_copy(save_id, snapshot_id)?;
         let save_path = python_path_string(&self.save_path(save_id)?);
-        let context_digest = self.context.digest().to_string();
+        let context_digest = self.source.generation()?.digest().to_string();
 
         let mut exported = Vec::with_capacity(payloads.len());
-        {
+        if let SaveSource::Pc30001(installed) = &mut self.source {
+            for payload in payloads {
+                exported.push(installed.materialize_for_live(
+                    &inventory,
+                    payload,
+                    recommended_level,
+                    transfer_count,
+                )?);
+            }
+        } else {
             let resources = self.materialization_resources()?;
             for payload in payloads {
                 let source = import_candidate(payload, &context_digest)?;
@@ -1142,6 +1380,8 @@ impl SaveApplication {
         edits: &Value,
     ) -> Result<Value, HostError> {
         let (source_hash, inventory) = self.snapshot_copy(save_id, snapshot_id)?;
+        self.source
+            .layout_gate(inventory.decrypted().layout(), true)?;
         let edits = edits
             .as_array()
             .ok_or_else(|| HostError::rejected("Expected an edit list"))?;
@@ -1163,11 +1403,11 @@ impl SaveApplication {
                 .entry(slot_index)
                 .map_err(|_| HostError::rejected("Only occupied scroll slots may be edited"))?;
             let original = *entry.record_bytes();
-            let after_header = header_json(&header_patch(edit)?);
-            let replacement = scroll_record_edit(&original, edit)?;
+            let replacement = self.source.edit_scroll(&original, edit)?;
+            let after_header = self.source.local_header(&replacement)?;
             changes.push(json!({
                 "slot_index": slot_index,
-                "before_header": local_header(&original)?,
+                "before_header": self.source.local_header(&original)?,
                 "after_header": after_header,
                 "changed_offsets": original
                     .iter()
@@ -1206,6 +1446,8 @@ impl SaveApplication {
         slots: &Value,
     ) -> Result<Value, HostError> {
         let (source_hash, inventory) = self.snapshot_copy(save_id, snapshot_id)?;
+        self.source
+            .layout_gate(inventory.decrypted().layout(), true)?;
         let slots = slots
             .as_array()
             .ok_or_else(|| HostError::rejected("Delete requires distinct occupied scroll slots"))?;
@@ -1254,7 +1496,12 @@ impl SaveApplication {
         recommended_level: u16,
         transfer_count: u32,
     ) -> Result<([u8; RECORD_BYTES], Value), HostError> {
-        let context_digest = self.context.digest().to_string();
+        let context_digest = self.source.generation()?.digest().to_string();
+        self.source
+            .layout_gate(inventory.decrypted().layout(), true)?;
+        if let SaveSource::Pc30001(pc) = &mut self.source {
+            return pc.install(inventory, candidate, recommended_level, transfer_count);
+        }
         let source = import_candidate(candidate, &context_digest)?;
         require_installable(&source)?;
         if can_materialize_for_install(&source) {
@@ -1364,7 +1611,14 @@ impl SaveApplication {
         snapshot_id: &str,
         source_path: &str,
     ) -> Result<Value, HostError> {
-        let (source_hash, _inventory) = self.snapshot_copy(save_id, snapshot_id)?;
+        let (source_hash, inventory) = self.snapshot_copy(save_id, snapshot_id)?;
+        let target = inventory.decrypted().layout();
+        self.source.layout_gate(target, false)?;
+        let game = if self.source.installed().is_some() {
+            nioh3_save::UserLayout::Pc30001
+        } else {
+            nioh3_save::UserLayout::Legacy
+        };
         let save_path = self.save_path(save_id)?;
         let account = nioh3_save::paths::account_id_from_save_path(&save_path)
             .map_err(HostError::from_save)?;
@@ -1375,7 +1629,8 @@ impl SaveApplication {
                 "The chosen file is not a Nioh 3 character save (SAVEDATA.BIN)",
             ));
         }
-        let resigned = resign_user_save(&container, account).map_err(HostError::from_save)?;
+        let resigned =
+            resign_for_layout(&container, account, game).map_err(HostError::from_save)?;
         let plan = self
             .host()
             .plan(
@@ -1407,7 +1662,9 @@ impl SaveApplication {
         snapshot_id: &str,
         backup_id: &str,
     ) -> Result<Value, HostError> {
-        let (source_hash, _inventory) = self.snapshot_copy(save_id, snapshot_id)?;
+        let (source_hash, inventory) = self.snapshot_copy(save_id, snapshot_id)?;
+        self.source
+            .layout_gate(inventory.decrypted().layout(), false)?;
         let allowed = self.backups(save_id)?;
         let permitted = allowed["backups"].as_array().is_some_and(|entries| {
             entries
@@ -1450,6 +1707,17 @@ impl SaveApplication {
         let mut backups = Vec::new();
         for entry in entries {
             if entry.account_id != Some(account) || entry.save_slot_index != Some(slot) {
+                continue;
+            }
+            if let Ok(manifest) =
+                nioh3_save::read_backup_manifest(&self.state_root, &entry.backup_id)
+            {
+                if manifest.save_schema_profile == nioh3_save::backup::PC30001_SCHEMA_PROFILE
+                    && self.source.installed().is_none()
+                {
+                    continue;
+                }
+            } else if self.source.installed().is_some() {
                 continue;
             }
             // The timestamp is the backup directory's modification time in Unix
@@ -1518,6 +1786,7 @@ impl SaveApplication {
     fn operation(&mut self, plan_id: &str, acknowledge: bool) -> Result<Value, HostError> {
         if let Some(receipt) = self.receipts.get(plan_id) {
             if !is_unresolved_status(receipt) {
+                self.retry_core_commit(plan_id, receipt);
                 return Ok(receipt.clone());
             }
         }
@@ -1533,7 +1802,7 @@ impl SaveApplication {
         let mut value: Value = serde_json::from_str(&text).map_err(|error| {
             HostError::rejected(format!("operation ledger is not JSON: {error}"))
         })?;
-        if value.get("commit_status").and_then(Value::as_str) == Some("executing") {
+        if CommitStatus::of(&value) == Some(CommitStatus::Executing) {
             self.project_core_authority(plan_id, &mut value);
             // The projected word becomes the durable record so the ledger and the
             // public receipt cannot disagree after a restart. It stays a
@@ -1550,8 +1819,50 @@ impl SaveApplication {
         if is_unresolved_status(&value) {
             self.settle(plan_id, &mut value, acknowledge);
         }
+        self.retry_core_commit(plan_id, &value);
         self.receipts.insert(plan_id.to_string(), value.clone());
         Ok(value)
+    }
+
+    /// A warning may be cached even if its terminal ledger write failed.
+    /// Establish durable outer authority before releasing the core fence.
+    fn retry_core_commit(&self, plan_id: &str, receipt: &Value) {
+        if CommitStatus::of(receipt) != Some(CommitStatus::CommittedWithWarning) {
+            return;
+        }
+        let settle = || -> Result<(), HostError> {
+            let path = self.ledger_dir().join(format!("{plan_id}.json"));
+            let bytes = std::fs::read(&path)
+                .map_err(|error| HostError::rejected(format!("{}: {error}", path.display())))?;
+            let durable: Value = serde_json::from_slice(&bytes).map_err(|error| {
+                HostError::rejected(format!("operation ledger is not JSON: {error}"))
+            })?;
+            if durable["operation_id"] != plan_id {
+                return Err(HostError::rejected("Operation ledger id mismatch"));
+            }
+            match CommitStatus::of(&durable) {
+                Some(CommitStatus::Executing) => self.write_ledger(plan_id, receipt, true)?,
+                Some(CommitStatus::Committed | CommitStatus::CommittedWithWarning) => {}
+                Some(
+                    CommitStatus::Unknown | CommitStatus::NotCommitted | CommitStatus::Acknowledged,
+                )
+                | None => {
+                    return Err(HostError::rejected(
+                        "Outer operation ledger does not establish a commit",
+                    ));
+                }
+            }
+            self.host()
+                .record_outer_commit(plan_id)
+                .map_err(HostError::from_save)?;
+            Ok(())
+        };
+        if let Err(error) = settle() {
+            eprintln!(
+                "protected save host: could not settle the core record of {plan_id}: {}",
+                error.message
+            );
+        }
     }
 
     /// Settle an `unknown` outer receipt from the bytes on disk, or record the
@@ -1578,11 +1889,15 @@ impl SaveApplication {
                 reviewed.as_deref(),
                 acknowledge,
             ) {
-                Ok(Some(receipt)) => match receipt.outcome.as_str() {
-                    "committed" | "not_committed" | "acknowledged" => {
-                        Some((receipt.outcome.clone(), receipt.message.clone()))
+                Ok(Some(receipt)) => match receipt.outcome {
+                    ReceiptOutcome::Committed
+                    | ReceiptOutcome::NotCommitted
+                    | ReceiptOutcome::Acknowledged => {
+                        Some((commit_word(receipt.outcome), receipt.message.clone()))
                     }
-                    _ => None,
+                    ReceiptOutcome::Pending
+                    | ReceiptOutcome::Uncertain
+                    | ReceiptOutcome::Discarded => None,
                 },
                 Ok(None) => {
                     let current = std::fs::read(save_path)
@@ -1594,7 +1909,7 @@ impl SaveApplication {
                     );
                     if unchanged {
                         Some((
-                            "not_committed".to_string(),
+                            CommitStatus::NotCommitted,
                             Some(
                                 "Settled from the bytes on disk: the save still holds the \
                                  reviewed source generation"
@@ -1603,7 +1918,7 @@ impl SaveApplication {
                         ))
                     } else if acknowledge {
                         Some((
-                            "acknowledged".to_string(),
+                            CommitStatus::Acknowledged,
                             Some(ACKNOWLEDGED_WARNING.to_string()),
                         ))
                     } else {
@@ -1619,7 +1934,7 @@ impl SaveApplication {
                 }
             },
             None if acknowledge => Some((
-                "acknowledged".to_string(),
+                CommitStatus::Acknowledged,
                 Some(ACKNOWLEDGED_WARNING.to_string()),
             )),
             None => None,
@@ -1627,12 +1942,12 @@ impl SaveApplication {
         let Some((outcome, message)) = settled else {
             return;
         };
-        value["commit_status"] = json!(outcome);
+        value["commit_status"] = json!(outcome.label());
         value["warning"] = json!(message);
         if let Some(details) = value.get_mut("details").and_then(Value::as_object_mut) {
             details.insert(
                 "resolution".to_string(),
-                json!(if outcome == "acknowledged" {
+                json!(if outcome == CommitStatus::Acknowledged {
                     "acknowledged"
                 } else {
                     "proven"
@@ -1658,7 +1973,7 @@ impl SaveApplication {
         let receipt = match self.host().receipt(plan_id) {
             Ok(Some(receipt)) => receipt,
             Ok(None) | Err(_) => {
-                value["commit_status"] = json!("unknown");
+                value["commit_status"] = json!(CommitStatus::Unknown.label());
                 value["warning"] = json!(STALE_INTENT_WARNING);
                 return;
             }
@@ -1666,31 +1981,27 @@ impl SaveApplication {
         // The core's own words are the authority; the outer code only carries
         // them. A core that still reads `pending` stays `unknown` because the
         // operation never reached a terminal state.
-        let projected = match receipt.outcome.as_str() {
-            "committed" => "committed",
-            "not_committed" => "not_committed",
-            _ => "unknown",
-        };
-        value["commit_status"] = json!(projected);
+        let projected = commit_word(receipt.outcome);
+        value["commit_status"] = json!(projected.label());
         value["warning"] = match receipt.message.as_deref().map(str::trim) {
             Some(message) if !message.is_empty() => json!(message),
             // A non-terminal core cannot explain itself, so the operator keeps
             // the shipped warning rather than a silent null.
-            _ if projected == "unknown" => json!(STALE_INTENT_WARNING),
+            _ if projected == CommitStatus::Unknown => json!(STALE_INTENT_WARNING),
             _ => Value::Null,
         };
         // Only a terminal outcome may publish the core's installed facts: a
         // `pending` or `uncertain` core never confirmed an installation, so
         // naming an `installed_sha256` for it would report something the core
         // did not record. The reviewed target generation stays distinct from it.
-        if projected != "unknown" {
+        if projected != CommitStatus::Unknown {
             if let Some(details) = value.get_mut("details").and_then(Value::as_object_mut) {
                 details.insert(
                     "installed_sha256".to_string(),
                     json!(receipt.installed_sha256),
                 );
                 details.insert("backup_id".to_string(), json!(receipt.backup_id));
-                details.insert("core_outcome".to_string(), json!(receipt.outcome));
+                details.insert("core_outcome".to_string(), json!(receipt.outcome.label()));
             }
         }
     }
@@ -1732,10 +2043,7 @@ impl SaveApplication {
                 // The display window is 128 receipts, but an unresolved
                 // operation is never hidden by it: the client decides whether a
                 // write is still uncertain from this list.
-                let unresolved = matches!(
-                    receipt.get("commit_status").and_then(Value::as_str),
-                    Some("unknown" | "executing")
-                );
+                let unresolved = is_unresolved_status(&receipt);
                 if receipts.len() < 128 || unresolved {
                     receipts.push(receipt);
                 }
@@ -1777,7 +2085,7 @@ impl SaveApplication {
         let intent = json!({
             "operation_id": plan_id,
             "save_id": save_id,
-            "commit_status": "executing",
+            "commit_status": CommitStatus::Executing.label(),
             "warning": Value::Null,
             "details": {
                 "save_path": python_path_string(&save_path),
@@ -1786,7 +2094,17 @@ impl SaveApplication {
         });
         self.write_ledger(plan_id, &intent, false)?;
         let core_started = std::time::Instant::now();
-        let core = self.host().commit(&save_plan);
+        let gate = self
+            .source
+            .installed()
+            .map(|pc| pc.check_write())
+            .transpose();
+        let core = match gate {
+            Ok(_) => self.host().commit(&save_plan),
+            Err(error) => Err(SaveReadError::InvalidTransform {
+                message: error.message,
+            }),
+        };
         if host_timing_enabled() {
             eprintln!(
                 "host-timing\tcore-commit\t{}",
@@ -1800,15 +2118,15 @@ impl SaveApplication {
         // rather than as a retryable not-committed result.
         let (mut commit_status, mut warning, core_outcome) = match core {
             Ok(receipt) => (
-                commit_word(&receipt.outcome).to_string(),
+                commit_word(receipt.outcome),
                 receipt.message.clone(),
-                receipt.outcome.clone(),
+                receipt.outcome.label().to_string(),
             ),
             // The core wrote the target and read it back, but its own terminal
             // record did not land. The plan is consumed, so the operation id
             // must not be retried.
             Err(SaveReadError::CommitCompletedWithWarning { warning, .. }) => (
-                "committed_with_warning".to_string(),
+                CommitStatus::CommittedWithWarning,
                 Some(warning),
                 "committed_with_warning".to_string(),
             ),
@@ -1816,14 +2134,17 @@ impl SaveApplication {
             // not. `unknown` is the honest published word; fabricating either
             // success or a retryable failure would be worse than the raw error.
             Err(SaveReadError::CommitUncertain { message }) => (
-                "unknown".to_string(),
+                CommitStatus::Unknown,
                 Some(message),
                 "uncertain".to_string(),
             ),
             // Every other core error happened before the target could move (or
             // could be proven not to have moved), so the shipped refusal stays a
             // refusal and no receipt is invented for it.
-            Err(error) => return Err(HostError::from_save(error)),
+            Err(error) => {
+                self.record_refused_commit(plan_id, &error);
+                return Err(HostError::from_save(error));
+            }
         };
         // The two error arms still have a durable core record whenever the core
         // managed to write one; re-read it so the published facts come from the
@@ -1838,7 +2159,7 @@ impl SaveApplication {
         let mut result = json!({
             "operation_id": plan_id,
             "save_id": save_id,
-            "commit_status": commit_status,
+            "commit_status": commit_status.label(),
             "warning": warning,
             "details": {
                 "save_path": python_path_string(&save_path),
@@ -1859,15 +2180,15 @@ impl SaveApplication {
             // ledger update never demotes a completed write. `committed` becomes
             // `committed_with_warning` and the failure is appended to the
             // warning; any other status keeps its own word and gains the note.
-            if commit_status == "committed" {
-                commit_status = "committed_with_warning".to_string();
+            if commit_status == CommitStatus::Committed {
+                commit_status = CommitStatus::CommittedWithWarning;
             }
             let note = format!("Operation ledger update failed: {}", error.message);
             warning = Some(match warning.as_deref().map(str::trim) {
                 Some(existing) if !existing.is_empty() => format!("{existing} {note}"),
                 _ => note,
             });
-            result["commit_status"] = json!(commit_status);
+            result["commit_status"] = json!(commit_status.label());
             result["warning"] = json!(warning);
             eprintln!(
                 "protected save host: could not persist the terminal receipt for {plan_id}: {}",
@@ -1879,6 +2200,37 @@ impl SaveApplication {
             self.snapshots.remove(&plan.save_id);
         }
         Ok(result)
+    }
+
+    /// Close the outer intent of a commit the core refused.
+    ///
+    /// No core receipt, or a `not_committed` one, means the target never moved,
+    /// so the intent written before the core ran must not read as a claimed
+    /// write. Any other core state keeps the intent for recovery.
+    fn record_refused_commit(&self, plan_id: &str, error: &SaveReadError) {
+        let untouched = match self.host().receipt(plan_id) {
+            Ok(None) => true,
+            Ok(Some(receipt)) => receipt.outcome == ReceiptOutcome::NotCommitted,
+            Err(_) => false,
+        };
+        if !untouched {
+            return;
+        }
+        let path = self.ledger_dir().join(format!("{plan_id}.json"));
+        let Some(mut value) = std::fs::read_to_string(path)
+            .ok()
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        else {
+            return;
+        };
+        value["commit_status"] = json!(CommitStatus::NotCommitted.label());
+        value["warning"] = json!(error.to_string());
+        if let Err(failure) = self.write_ledger(plan_id, &value, true) {
+            eprintln!(
+                "protected save host: could not close the refused intent for {plan_id}: {}",
+                failure.message
+            );
+        }
     }
 
     /// Persist one outer ledger record.
@@ -1895,7 +2247,11 @@ impl SaveApplication {
         let temporary = path.with_extension("tmp");
         let text = serde_json::to_string(result)
             .map_err(|error| HostError::rejected(error.to_string()))?;
-        let fault = if terminal { take_ledger_fault() } else { None };
+        let fault = match self.fault_mode {
+            SaveFaultMode::Disabled => None,
+            SaveFaultMode::Development if terminal => take_ledger_fault(),
+            SaveFaultMode::Development => None,
+        };
         if fault == Some(LedgerFault::Temp) {
             return Err(ledger_fault_error(plan_id, "temp"));
         }
@@ -1954,10 +2310,13 @@ impl RoleApplication for SaveApplication {
     }
 
     fn context_payload(&self) -> Value {
-        crate::app::protected_context_payload(&self.context)
+        self.source.handshake()
     }
 
-    fn direct(&mut self, method: &str, _params: &Value) -> Result<Value, HostError> {
+    fn direct(&mut self, method: &str, params: &Value) -> Result<Value, HostError> {
+        if self.source.installed().is_some() {
+            return self.dispatch(method.trim_start_matches("save."), params.clone());
+        }
         Err(HostError::rejected(format!(
             "INVALID_REQUEST: {method} is not an inline protected method"
         )))
@@ -1991,7 +2350,20 @@ impl RoleApplication for SaveApplication {
 impl SaveApplication {
     /// One dispatched save operation, timed by [`RoleApplication::run`].
     fn dispatch(&mut self, operation: &str, params: Value) -> Result<Value, HostError> {
+        self.source.authorize_operation(operation)?;
         match operation {
+            "equipment_rules" | "equipment_seeds" | "equipment_grace_seeds" | "effect_values"
+                if self.source.installed().is_some() =>
+            {
+                crate::pc30001::query(&self.data_root, operation, &params)
+            }
+            "scroll_completion_predict" if self.source.installed().is_some() => {
+                crate::scroll_completion::prediction_json(
+                    &self.data_root,
+                    self.source.generation()?,
+                    &params,
+                )
+            }
             "register" => {
                 let path = param_str(&params, "path")?;
                 self.register(&path)
@@ -2150,20 +2522,31 @@ impl SaveApplication {
 }
 
 /// One occupied item record for the character page.
-pub(crate) fn item_json(container: ItemContainer, slot_index: usize, record: &[u8]) -> Value {
+pub(crate) fn item_json(
+    container: ItemContainer,
+    slot_index: usize,
+    record: &[u8],
+    data_root: &Path,
+    installed: Option<&crate::pc30001::Equipment>,
+) -> Value {
+    let bounds = crate::item_kinds::quantity_bounds(data_root, installed, container, record);
     json!({
         "container": container.label(),
         "slot_index": slot_index,
         "item_id": u16::from_le_bytes([record[0], record[1]]),
         "quantity": item_quantity(record),
-        "limit": item_quantity_limit(record),
+        "limit": item_quantity_limit(record, bounds),
         "record_sha256": format!("{:x}", Sha256::digest(record)),
     })
 }
 
 /// Every occupied held and stored item, or `null` when an array header does
 /// not match the expected layout.
-fn save_items_json(plain: &[u8]) -> Value {
+fn save_items_json(
+    plain: &[u8],
+    data_root: &Path,
+    installed: Option<&crate::pc30001::Equipment>,
+) -> Value {
     let mut items = Vec::new();
     for container in ItemContainer::ALL {
         let Ok(region) = item_region(plain, container) else {
@@ -2171,32 +2554,42 @@ fn save_items_json(plain: &[u8]) -> Value {
         };
         for (slot_index, record) in region.as_chunks::<ITEM_RECORD_BYTES>().0.iter().enumerate() {
             if !equipment_slot_is_empty(record) {
-                items.push(item_json(container, slot_index, record));
+                items.push(item_json(
+                    container, slot_index, record, data_root, installed,
+                ));
             }
         }
     }
     Value::Array(items)
 }
 
-pub(crate) fn equipment_json(
+pub(crate) fn equipment_json_for(
     slot_index: usize,
     fields: &EquipmentFields,
     type_class: Option<u32>,
+    include_enhanced_skill: bool,
 ) -> Value {
     let effects: Vec<Value> = fields
         .effects
         .iter()
         .enumerate()
         .map(|(index, (effect_id, value))| {
-            json!({
+            let mut effect = json!({
                 "index": index,
                 "effect_id": effect_id,
                 "value": value,
                 "star": fields.stars.get(index).copied().unwrap_or(false),
-            })
+            });
+            if fields.familiarity_slots.get(index) == Some(&true) {
+                effect["familiarity_applied"] = json!(true);
+            }
+            if fields.skill_slots.get(index) == Some(&true) {
+                effect["skill_slot"] = json!(true);
+            }
+            effect
         })
         .collect();
-    json!({
+    let mut value = json!({
         "slot_index": slot_index,
         "item_id": fields.item_id,
         "appearance_id": fields.appearance_id,
@@ -2215,7 +2608,11 @@ pub(crate) fn equipment_json(
         "favorite": fields.favorite,
         "type_class": type_class,
         "effects": effects,
-    })
+    });
+    if include_enhanced_skill {
+        value["enhanced_skill"] = json!(fields.enhanced_skill);
+    }
+    value
 }
 
 fn effects_json(record: &[u8; RECORD_BYTES]) -> Result<Vec<Value>, HostError> {
@@ -2265,7 +2662,12 @@ fn audit_context_payload(context: &EngineContext) -> Value {
 fn audit_context_reason(context: &EngineContext) -> Option<&'static str> {
     match context {
         EngineContext::Production(context)
-            if context.game_file_version == GameFileVersion(2, 0, 2, 0) =>
+            if matches!(
+                context.game_file_version,
+                GameFileVersion(2, 0, 2, 0)
+                    | GameFileVersion(3, 0, 1, 0)
+                    | GameFileVersion(3, 0, 2, 0)
+            ) =>
         {
             None
         }
@@ -2400,10 +2802,15 @@ fn audit_replay(
     }
 }
 
+enum AuditReplay<'a> {
+    Generation(&'a MaterializationResources),
+    Installed(&'a mut pc30001::Installed),
+    Unavailable(&'static str),
+}
+
 fn audit_entry(
     entry: &ScrollInventoryEntry,
-    context_reason: Option<&'static str>,
-    resources: Option<&MaterializationResources>,
+    source: &mut AuditReplay<'_>,
 ) -> Result<Value, HostError> {
     let record = entry.record();
     let record_type = entry.record_type();
@@ -2413,43 +2820,43 @@ fn audit_entry(
         .transpose()
         .map_err(|error| HostError::rejected(format!("audit projection failed: {error}")))?;
     let mut reasons = vec!["normal_input_domain_unproven".to_string()];
-    if let Some(reason) = context_reason {
+    if let AuditReplay::Unavailable(reason) = source {
         reasons.push(reason.to_string());
     }
-    if record_type != nioh3_domain::sequence::NG3_RECORD_TYPE {
+    let replay = if let AuditReplay::Installed(pc) = source {
+        observed_projection
+            .as_ref()
+            .map(|observed| pc.audit_replay(entry, observed))
+    } else if record_type != nioh3_domain::sequence::NG3_RECORD_TYPE {
         reasons.push("unsupported_record_type".to_string());
+        None
     } else if playthrough != Some(nioh3_domain::sequence::NG3_PLAYTHROUGH) {
         reasons.push("unsupported_playthrough".to_string());
+        None
     } else if !matches!(entry.rarity(), 3 | 4) {
         reasons.push("unsupported_rarity".to_string());
-    }
-
-    let mut attempted = false;
-    let mut matched = false;
-    let mut matched_phase = None;
-    let mut phase_results = Vec::new();
-    if context_reason.is_none()
-        && record_type == nioh3_domain::sequence::NG3_RECORD_TYPE
-        && playthrough == Some(nioh3_domain::sequence::NG3_PLAYTHROUGH)
-        && matches!(entry.rarity(), 3 | 4)
-    {
-        attempted = true;
-        if let (Some(resources), Some(observed)) = (resources, observed_projection.as_ref()) {
-            match audit_replay(entry, resources, observed) {
-                Ok(phases) => {
-                    phase_results = phases;
-                    matched_phase = phase_results.iter().find_map(|phase| {
-                        (phase["matched"] == Value::Bool(true))
-                            .then(|| phase["phase"].as_str().unwrap_or_default().to_string())
-                    });
-                    matched = matched_phase.is_some();
-                }
-                Err(error) => reasons.push(format!("replay_error:{error}")),
-            }
-        } else {
-            reasons.push("context_unavailable_for_replay".to_string());
+        None
+    } else if let AuditReplay::Generation(resources) = source {
+        observed_projection
+            .as_ref()
+            .map(|observed| audit_replay(entry, resources, observed))
+    } else {
+        None
+    };
+    let attempted = replay.is_some();
+    let phase_results = match replay {
+        Some(Ok(phases)) => phases,
+        Some(Err(error)) => {
+            reasons.push(format!("replay_error:{error}"));
+            Vec::new()
         }
-    }
+        None => Vec::new(),
+    };
+    let matched_phase = phase_results.iter().find_map(|phase| {
+        (phase["matched"] == Value::Bool(true))
+            .then(|| phase["phase"].as_str().unwrap_or_default().to_string())
+    });
+    let matched = matched_phase.is_some();
     if attempted {
         if matched {
             reasons.push("replay_match".to_string());
@@ -2686,9 +3093,8 @@ fn host_timing_enabled() -> bool {
 /// The save-core fault point one process should inject, if any.
 ///
 /// Acceptance and diagnosis drive the save-core fault gate from outside the
-/// process; the shipped host exposes no protocol field for it, so the selector
-/// travels in the environment exactly like `NIOH3_SAVE_HOST_TIMING`. It is unset
-/// in every ordinary run, which leaves the host fault-free.
+/// process, using the environment of an explicitly acknowledged development
+/// launch. Ordinary launches ignore fault selectors.
 fn host_fault_point() -> Option<nioh3_save::transaction::FaultPoint> {
     let value = std::env::var("NIOH3_SAVE_HOST_FAULT").ok()?;
     nioh3_save::transaction::FaultPoint::ALL
@@ -2706,15 +3112,14 @@ fn fault_set_for(
 }
 
 /// The published word for one save-core outcome.
-///
-/// `committed` and `not_committed` are the core's own terminal words; anything
-/// else (a `pending` intent, an `uncertain` rollback) has no proven outcome and
-/// is published as `unknown` instead of being rounded to a success.
-fn commit_word(outcome: &str) -> &'static str {
+fn commit_word(outcome: ReceiptOutcome) -> CommitStatus {
     match outcome {
-        "committed" => "committed",
-        "not_committed" => "not_committed",
-        _ => "unknown",
+        ReceiptOutcome::Committed => CommitStatus::Committed,
+        ReceiptOutcome::NotCommitted => CommitStatus::NotCommitted,
+        ReceiptOutcome::Acknowledged => CommitStatus::Acknowledged,
+        ReceiptOutcome::Pending | ReceiptOutcome::Uncertain | ReceiptOutcome::Discarded => {
+            CommitStatus::Unknown
+        }
     }
 }
 
@@ -2789,6 +3194,38 @@ struct TransferredEffect {
     roll_percent: Option<i64>,
 }
 
+fn transferred_effects(payload: &Value) -> Result<Vec<TransferredEffect>, HostError> {
+    let identity_error =
+        || HostError::rejected("Candidate identity does not match the transferred payload");
+    let mut effects = Vec::new();
+    for item in payload
+        .get("effects")
+        .and_then(Value::as_array)
+        .ok_or_else(identity_error)?
+    {
+        let field = |key: &str| -> Result<u32, HostError> {
+            item.get(key)
+                .and_then(Value::as_u64)
+                .map(|value| value as u32)
+                .ok_or_else(identity_error)
+        };
+        effects.push(TransferredEffect {
+            slot: field("slot")?,
+            effect_id: field("effect_id")?,
+            value: item
+                .get("value")
+                .and_then(Value::as_i64)
+                .ok_or_else(identity_error)?,
+            metadata: field("metadata")?,
+            prefix: field("prefix")?,
+            tail_0: field("tail_0")?,
+            tail_1: field("tail_1")?,
+            roll_percent: item.get("roll_percent").and_then(Value::as_i64),
+        });
+    }
+    Ok(effects)
+}
+
 /// `candidate_transfer.import_candidate`.
 fn import_candidate(
     payload: &Value,
@@ -2829,32 +3266,7 @@ fn import_candidate(
         Some(value) => Some(unhex(value).map_err(|_| identity_error())?),
         None => None,
     };
-    let mut effects = Vec::new();
-    for item in payload
-        .get("effects")
-        .and_then(Value::as_array)
-        .ok_or_else(identity_error)?
-    {
-        let field = |key: &str| -> Result<u32, HostError> {
-            item.get(key)
-                .and_then(Value::as_u64)
-                .map(|value| value as u32)
-                .ok_or_else(identity_error)
-        };
-        effects.push(TransferredEffect {
-            slot: field("slot")?,
-            effect_id: field("effect_id")?,
-            value: item
-                .get("value")
-                .and_then(Value::as_i64)
-                .ok_or_else(identity_error)?,
-            metadata: field("metadata")?,
-            prefix: field("prefix")?,
-            tail_0: field("tail_0")?,
-            tail_1: field("tail_1")?,
-            roll_percent: item.get("roll_percent").and_then(Value::as_i64),
-        });
-    }
+    let effects = transferred_effects(payload)?;
     let candidate = TransferredCandidate {
         seed: number("seed")? as u32,
         playthrough: payload
@@ -3585,7 +3997,7 @@ fn hex(bytes: &[u8]) -> String {
     rendered
 }
 
-fn unhex(text: &str) -> Result<Vec<u8>, HostError> {
+pub(crate) fn unhex(text: &str) -> Result<Vec<u8>, HostError> {
     if !text.len().is_multiple_of(2) {
         return Err(HostError::invalid_request());
     }

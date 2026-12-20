@@ -88,6 +88,7 @@ pub struct Materializer {
     context_digest: String,
     resource_version: Option<(u16, u16, u16, u16)>,
     resources: Mutex<Option<Arc<LoadedResources>>>,
+    installed_resources: std::sync::OnceLock<Result<crate::pc30001::Installed, String>>,
 }
 
 impl Materializer {
@@ -112,11 +113,22 @@ impl Materializer {
             context_digest: context_digest.to_string(),
             resource_version,
             resources: Mutex::new(None),
+            installed_resources: Default::default(),
         }
     }
 
     pub fn resource_version(&self) -> Option<(u16, u16, u16, u16)> {
         self.resource_version
+    }
+
+    pub(crate) fn pc(&self) -> Result<&crate::pc30001::Installed, EngineError> {
+        if !self.installed() {
+            return Err(EngineError::new("INVALID_REQUEST", "Requires PC 3.00.01"));
+        }
+        self.installed_resources
+            .get_or_init(|| crate::pc30001::Installed::load(&self.context_digest))
+            .as_ref()
+            .map_err(|e| EngineError::new("RESOURCE_MISMATCH", e))
     }
 
     fn resources(&self) -> Result<Arc<LoadedResources>, EngineError> {
@@ -195,6 +207,13 @@ impl Materializer {
         playthrough: u8,
         joint_search_trial: Option<u64>,
     ) -> Result<(Candidate, Value, Value, ComposedPreview), EngineError> {
+        if self.installed() {
+            let input = serde_json::json!({"seed":seed,"rarity":rarity,"level":level,"playthrough":playthrough});
+            return self
+                .pc()?
+                .compose(&input, joint_search_trial)
+                .map_err(crate::pc30001::invalid);
+        }
         if !(1..=NG3_PLAYTHROUGH).contains(&playthrough) {
             return Err(EngineError::new(
                 "INVALID_REQUEST",
@@ -314,10 +333,31 @@ impl Materializer {
 }
 
 impl CandidateSource for Materializer {
+    fn installed(&self) -> bool {
+        self.resource_version
+            .is_some_and(nioh3_data::is_pc3_supported_version)
+    }
+    fn check_map(
+        &self,
+        map: &crate::grace_map::GraceOutputMap,
+        payload: &Value,
+    ) -> Result<(), String> {
+        if self.installed() {
+            self.pc().map_err(|e| e.message)?.check_map(map, payload)?;
+        }
+        Ok(())
+    }
     /// Resolve terrain options and check Grace choices against this context's
     /// own tables, exactly as `SearchQuery.from_payload` does with the shipped
     /// resolver and Grace maps.
     fn resolve_query(&self, query: &mut crate::query::SearchQuery) -> Result<(), CollectorError> {
+        if self.installed() {
+            return self
+                .pc()
+                .map_err(|e| CollectorError::new(e.code, e.message))?
+                .resolve(query)
+                .map_err(|e| CollectorError::new("INVALID_REQUEST", e));
+        }
         let resources = self
             .resources()
             .map_err(|error| CollectorError::new(error.code, error.message))?;
@@ -366,6 +406,13 @@ impl CandidateSource for Materializer {
         trial: u64,
         grace: Option<&nioh3_domain::effect::GraceMap>,
     ) -> Result<MaterializedCandidate, CollectorError> {
+        if self.installed() {
+            return self
+                .pc()
+                .map_err(|e| CollectorError::new(e.code, e.message))?
+                .materialize(query, seed, trial)
+                .map_err(|e| CollectorError::new("SEARCH_FAILED", e));
+        }
         let resources = self
             .resources()
             .map_err(|error| CollectorError::new(error.code, error.message))?;
@@ -466,7 +513,7 @@ fn rejected_candidate(seed: u32, rarity: u8, trial: u64, playthrough: u8) -> Can
 /// *replaces* the caller's enemy keys and groups with compiled prefilters, so the
 /// caller's own enemy keys are deliberately not re-checked here; the real
 /// occurrence semantics are enforced by [`enemy_occurrence_groups_match`].
-fn auxiliary_criteria_match(
+pub(crate) fn auxiliary_criteria_match(
     query: &crate::query::SearchQuery,
     auxiliary_preview: &AuxiliaryPreview,
 ) -> bool {
@@ -538,7 +585,7 @@ fn hits_every_group(actual: &[u32], groups: &[Vec<u32>]) -> bool {
 /// The status is `no_match` if any group is `no_match`, else `unknown` if any
 /// group is `unknown`, else `match`; only `match` accepts a candidate, so an
 /// unknown Possessed/Curse state never hides behind a false positive.
-fn enemy_occurrence_groups_match(
+pub(crate) fn enemy_occurrence_groups_match(
     query: &crate::query::SearchQuery,
     composition: &ComposedPreview,
 ) -> bool {
@@ -717,12 +764,9 @@ impl Engine {
         selection: ContextSelection,
     ) -> Result<Self, EngineError> {
         let contract_digest = contract_digest(contract_dir)?;
-        let schema = RequestSchema::load(contract_dir)
+        let mut schema = RequestSchema::load(contract_dir)
             .map_err(|error| EngineError::new("RESOURCE_MISMATCH", error))?;
-        let application_root = data_root
-            .parent()
-            .and_then(Path::parent)
-            .unwrap_or_else(|| Path::new("."));
+        let application_root = data_root.parent().unwrap_or_else(|| Path::new("."));
         let accelerator = probe_seed_accelerator(application_root, accelerator_path.as_deref());
         let (context, resource_version) = match selection {
             ContextSelection::Production(file_version) => {
@@ -757,23 +801,37 @@ impl Engine {
         };
         let context_digest = context.digest().to_string();
         let capabilities = capabilities::probe(application_root, accelerator_path.as_deref(), None);
-        let recommended_level = recommended_level::load(data_root)?;
+        let installed = resource_version.is_some_and(nioh3_data::is_pc3_supported_version);
         let materializer = Arc::new(Materializer::with_resource_version(
             data_root,
             &context_digest,
             resource_version,
         ));
+        let recommended_level = if installed {
+            schema.enable_pc30001();
+            RecommendedLevelCurve::installed(&materializer.pc()?.r.scroll_math)
+        } else {
+            recommended_level::load(data_root)?
+        };
         let jobs = JobStore::new(
             &context_digest,
             // The compiler reads the same resource bundle the materializer
             // composes from, so a search never filters on one version's
             // tables and publishes candidates built from another's.
-            collector::native_factory(
-                application_root,
-                accelerator_path.as_deref(),
-                data_root,
-                materializer.resource_version(),
-            ),
+            if installed {
+                Some(Arc::new(crate::pc30001::Factory::new(
+                    application_root,
+                    accelerator_path.as_deref(),
+                    materializer.clone(),
+                )))
+            } else {
+                collector::native_factory(
+                    application_root,
+                    accelerator_path.as_deref(),
+                    data_root,
+                    materializer.resource_version(),
+                )
+            },
             Arc::clone(&materializer) as Arc<dyn CandidateSource>,
         )
         .ok_or_else(|| {
@@ -838,6 +896,21 @@ impl Engine {
                     &id,
                     serde_json::json!({"stopped": true}),
                 ))
+            }
+            Request::InstalledCatalog { ref params, .. }
+            | Request::InstalledPreview { ref params, .. } => {
+                if !self.negotiated {
+                    return self.failure(&id, RequestError::handshake_required());
+                }
+                let result=self.materializer.pc().and_then(|pc| if matches!(request,Request::InstalledCatalog{..}){
+                    pc.catalog(params,&self.recommended_level)
+                }else{
+                    pc.compose(params,None).map(|(_,candidate,transfer,_)|serde_json::json!({"candidate":candidate,"transfer":transfer})).map_err(crate::pc30001::invalid)
+                });
+                Outcome::Reply(match result {
+                    Ok(v) => payload::success_frame(&id, v),
+                    Err(e) => payload::error_frame(&id, e.code, &e.message),
+                })
             }
             Request::CandidatePreview {
                 seed,
@@ -993,6 +1066,12 @@ impl Engine {
 
     /// `search.catalog`, composed from the loaded tables and name catalogs.
     fn catalog_payload(&self, rarity: u8, locale: &str) -> Result<Value, EngineError> {
+        if self.materializer.installed() {
+            return self.materializer.pc()?.catalog(
+                &serde_json::json!({"rarity":rarity,"locale":locale,"playthrough":3}),
+                &self.recommended_level,
+            );
+        }
         let catalog = self.catalog()?;
         self.materializer.inspect(|index, effect, preview| {
             catalog.payload(catalog::CatalogInputs {
@@ -1113,8 +1192,7 @@ mod tests {
     fn an_auxiliary_rejection_skips_the_rest_of_the_composition() {
         use crate::query::SearchQuery;
 
-        let data_root =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../nioh3_scroll_editor/data");
+        let data_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
         let materializer = Materializer::new(&data_root, "engine-test-context");
 
         let payload = |rule_keys: Value, rule_groups: Value| {
@@ -1182,8 +1260,7 @@ mod tests {
     /// shipped PC v2.00.02 payload.
     #[test]
     fn completed_preview_uses_the_release_version_and_legacy_stays_explicit() {
-        let data_root =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../nioh3_scroll_editor/data");
+        let data_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
         let current = Materializer::new(&data_root, "engine-test-context");
         assert_eq!(
             current.resource_version(),
@@ -1219,8 +1296,7 @@ mod tests {
     fn resource_version_selects_the_engine_effect_tables() {
         use std::hash::{Hash, Hasher};
 
-        let data_root =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../nioh3_scroll_editor/data");
+        let data_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
 
         let observed = |materializer: &Materializer| {
             materializer
@@ -1269,8 +1345,7 @@ mod tests {
     /// per identity rather than weakened.
     #[test]
     fn selected_versions_do_not_share_production_authority() {
-        let data_root =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../nioh3_scroll_editor/data");
+        let data_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
         let v2_00_02 = capture_resolved_context(
             crate::context::SUPPORTED_GAME_PROFILE,
             &data_root,
@@ -1294,11 +1369,11 @@ mod tests {
         );
         assert_eq!(
             v2_00_02.context_digest,
-            "f11c75378eaf08122ca63e0309d15a0664a50b0e36d90fa2f639313d680001b2"
+            "5e8a548ae7294655b55dc1874fd8908c6e56b15fc6dc7fd3a342c4ee128399c4"
         );
         assert_eq!(
             v2_02.context_digest,
-            "ac0d1d6523afe212873601098aae30c4f4d9d154b49e78c5ec10acf9376b4f4c"
+            "ddab783c549d471bb6d79497de7e2bd1f6ef403b6df8271f0d8a9e7a5fb10947"
         );
         // The pre-version proof field is shared; only the primary digest differs,
         // which is exactly why the legacy digest cannot authorize reuse.

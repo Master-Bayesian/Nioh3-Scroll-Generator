@@ -1,6 +1,7 @@
+import {pc30001} from "../tauri/pc30001-data";
 import {collectionKey} from "./collections";
 import { Notice } from "./Notice";
-import { isStaleSnapshotError } from "./public-errors";
+import { errorText, isStaleSnapshotError } from "./public-errors";
 import { PreparedLiveBatchOwner } from "./prepared-live-batch";
 import React, { useState, useSyncExternalStore, useEffect, useRef } from "react";
 import {
@@ -150,7 +151,7 @@ export function SavePicker({ compact = false, refresh = true }: { compact?: bool
         <button
           disabled={state.busy}
           onClick={() =>
-            void saveSession!.refresh().catch((e) => setError(String(e)))
+            void saveSession!.refresh().then(() => setError(""), (e) => setError(String(e)))
           }
         >
           重新读取
@@ -240,6 +241,7 @@ export function DesktopCartActions({
     () => !!localStorage.getItem("nioh3-review-live-batch"),
   );
   const [inspectFailed, setInspectFailed] = useState(false);
+  const [blockedOperationId, setBlockedOperationId] = useState<string | null>(null);
   const preparedOwner = useRef<PreparedLiveBatchOwner | null>(null);
   if (!preparedOwner.current) {
     preparedOwner.current = new PreparedLiveBatchOwner(async batch => {
@@ -297,7 +299,7 @@ export function DesktopCartActions({
     setMessage("");
     try {
       if (uncertain) throw Error("请先核对上次添加结果。");
-      if (mode === "live" && samples.some((s) => (s.playthrough || 3) > 3))
+      if (!pc30001 && mode === "live" && samples.some((s) => (s.playthrough || 3) > 3))
         throw Error("四、五周目的研究候选不能添加。");
       let inventory = state.inventory;
       if (!inventory) throw Error("请先选择并读取存档。");
@@ -362,11 +364,60 @@ export function DesktopCartActions({
         if (!await preparedOwner.current!.adopt(result.live_batch)) return;
         setPlan({ signature: preparedSignature, batch: result.live_batch, count: samples.length });
       }
+      setBlockedOperationId(null);
       setTitleConfirmed(false);
     } catch (error) {
       if (preparedOwner.current!.closed)
         void window.review.log(`Closed addition view preparation: ${String(error)}`).catch(() => {});
-      else setMessage(String(error));
+      else {
+        const text = String(error);
+        const blocked = text.match(
+          /Uncertain insertion ([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i,
+        );
+        if (blocked) {
+          setBlockedOperationId(blocked[1]);
+          setMessage("上次有一笔实时添加尚未完成核对。请点下方“核对未确认操作”，确认后再点击“核对添加”。");
+        } else {
+          setMessage(text);
+        }
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function recoverBlockedOperation() {
+    if (!blockedOperationId || busy) return;
+    setBusy(true);
+    try {
+      await runtimeObserver!.recover();
+      const recovered = await runtimeObserver!.run(() =>
+        window.operations.execute({
+          method: "runtime.live_add_recover",
+          params: { operation_id: blockedOperationId },
+        }),
+      );
+      if (!recovered || !("live_add" in recovered)) {
+        throw Error("未取得未确认操作的核对结果。");
+      }
+      const nextState = recovered.live_add.state as
+        | typeof recovered.live_add.state
+        | "dispatched_unverified";
+      if (nextState !== "uncertain") {
+        setBlockedOperationId(null);
+        setUncertain(false);
+        setInspectFailed(false);
+        if (nextState === "dispatched_unverified") {
+          setMessage("游戏已确认接收过上次那张绘卷，但核对前背包或游戏进程已经变化。请先在游戏背包里确认那张绘卷在不在，再点“核对添加”避免重复。");
+        } else if (nextState === "verified") {
+          setMessage("已核对确认上次那张绘卷已经进入背包。现在可以点“核对添加”继续。");
+        } else {
+          setMessage("上次操作未写入或已取消。现在可以点“核对添加”继续。");
+        }
+      } else {
+        setMessage("仍无法确认上次那笔实时添加的结果，请检查游戏是否仍在角色存档中并重试。");
+      }
+    } catch (error) {
+      setMessage(errorText(error));
     } finally {
       setBusy(false);
     }
@@ -485,10 +536,16 @@ export function DesktopCartActions({
           }),
         );
         setMessage("上次计划尚未执行，已取消，可以重新核对添加。");
-      } else
+      } else if (batch.state === "partial") {
+        setMessage(
+          `已验证添加 ${batch.verified_count} / ${batch.count} 张；其余操作中游戏已执行添加，但核对期间背包或游戏进程发生了变化。请先在游戏背包里查看是否已经收到对应绘卷，避免重复添加。`,
+        );
+      } else {
         setMessage(
           `已验证添加 ${batch.verified_count} / ${batch.count} 张；${batch.state === "complete" ? "已完成" : batch.state === "cancelled" ? "已取消" : "请核对剩余操作，避免重复添加"}`,
         );
+      }
+      setBlockedOperationId(null);
       setUncertain(batch.state === "uncertain");
       // A check that still cannot settle offers the same way out as a failed one.
       setInspectFailed(batch.state === "uncertain");
@@ -567,6 +624,11 @@ export function DesktopCartActions({
       {uncertain && (
         <button disabled={busy} onClick={() => void inspect()}>
           核对上次实时添加
+        </button>
+      )}
+      {blockedOperationId && !uncertain && (
+        <button disabled={busy} onClick={() => void recoverBlockedOperation()}>
+          核对未确认操作
         </button>
       )}
       {uncertain && inspectFailed && !busy && (

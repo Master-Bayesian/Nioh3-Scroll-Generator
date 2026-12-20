@@ -192,7 +192,11 @@ impl InventoryFixture {
             record[0x1C..0x20].copy_from_slice(&acquisition_order.to_le_bytes());
             memory.write(container + (*slot * RECORD_SIZE) as u64, &record);
         }
-        Self::seed_index(&mut memory, data + layout.serial_index_offset, records);
+        let mut index = records.to_vec();
+        if crate::pc30001::is_pc3_display(display_version) {
+            index.extend([(0, 0, 0), (399, u64::MAX, 0)]);
+        }
+        Self::seed_index(&mut memory, data + layout.serial_index_offset, &index);
         Self {
             layout,
             display_version,
@@ -318,6 +322,9 @@ impl InventoryFixture {
                     },
                 )?);
             records.push((slot, serial, 0u32));
+        }
+        if crate::pc30001::is_pc3_display(self.display_version) {
+            records.extend([(0, 0, 0), (399, u64::MAX, 0)]);
         }
         Self::seed_index(
             &mut self.memory,
@@ -901,6 +908,10 @@ impl LiveAddExecutor for FakeLiveAddExecutor {
             .ok_or_else(|| RuntimeError::LiveAddRejected {
                 detail: format!("no native receipt for {operation_id}"),
             })
+    }
+
+    fn settled_receipt(&mut self, operation_id: &str) -> Result<Option<Value>, RuntimeError> {
+        Ok(self.receipts.get(operation_id).cloned())
     }
 
     fn require_process_instance(

@@ -1,8 +1,55 @@
+import {installedTitle,pc30001} from "../tauri/pc30001-data";
 import React from "react";
 import { data, type Sample } from "./model";
 import { copyText } from "./desktop-bridge";
+import { enemyDisplayState, type EnemyDisplayState } from "./enemy-preview";
+import { scrollTypeLabel } from "./installed-catalog";
+
 const hex = (id: string) =>
   "0x" + Number(id).toString(16).toUpperCase().padStart(4, "0");
+
+function EnemyRows({ state, variant }: {
+  state: EnemyDisplayState;
+  variant: Sample["enemyVariant"];
+}) {
+  switch (state.kind) {
+    case "detailed":
+      return state.occurrences.map((enemy, i) => (
+        <span
+          className="enemy-occurrence"
+          key={i}
+          title={`第 ${enemy.waveIndex + 1} 波 · ${enemy.name}`}
+        >
+          <span>
+            {enemy.waveIndex + 1} · {enemy.name}
+            {enemy.possessed !== "no" && (
+              <small
+                className={"enemy-state-marker" + (enemy.possessed === "yes" ? "" : " is-unknown")}
+                title={enemy.possessed === "yes" ? "地狱附身" : "附身未知"}
+                aria-label={enemy.possessed === "yes" ? "地狱附身" : "附身未知"}
+              >
+                {enemy.possessed === "yes" ? "附身" : "?"}
+              </small>
+            )}
+          </span>
+        </span>
+      ));
+    case "base_only":
+      return <>
+        {state.names.map((name, i) => <span key={i}>◇ {name}</span>)}
+        {state.statesUnavailable && <p className="enemy-preview-note">
+          {variant === "expedition"
+            ? "仅显示基础敌人；常世同行追加敌人和附身状态暂未确认。"
+            : "地狱附身状态暂未确认。"}
+        </p>}
+      </>;
+    case "empty":
+      return <span>无敌人</span>;
+    case "unknown":
+      return <span>敌人信息暂未确认。</span>;
+  }
+}
+
 export function ScrollCard({
   sample,
   level,
@@ -13,12 +60,15 @@ export function ScrollCard({
   showIds?: boolean;
 }) {
   const scrollTitle =
-    (sample.playthrough || 3) === 3
+    installedTitle(sample.record_type) || ((sample.playthrough || 3) === 3
       ? "百境百怪绘卷 · 顿悟"
-      : `${sample.playthrough} 周目战绘卷`;
+      : `${sample.playthrough} 周目战绘卷`);
+  const type = scrollTypeLabel(sample);
+  const slotCount = sample.record_type ? Math.max(6, sample.effects.length) : 6;
+  const enemyDisplay = enemyDisplayState(sample);
   return (
     <article
-      className={"scroll rarity-" + sample.rarity}
+      className={"scroll rarity-" + sample.rarity + (slotCount > 6 ? " scroll-extra-slots" : "")}
       aria-label={"绘卷 " + sample.seed}
     >
       <header>
@@ -27,6 +77,7 @@ export function ScrollCard({
             Lv.{sample.level || 180} <span>稀有度 {sample.rarity}</span>
           </small>
           <h2 className="scroll-title" title={scrollTitle}>{scrollTitle}</h2>
+          {type && <p className="scroll-type"><span>{type.type}</span>{type.tier && <span>{type.tier}</span>}</p>}
         </div>
         <span className="rarity-mark">R{sample.rarity}</span>
       </header>
@@ -42,7 +93,7 @@ export function ScrollCard({
       </div>
       <section>
         <h3>特殊效果</h3>
-        {Array.from({ length: 6 }, (_, i) => sample.effects[i]).map((e, i) =>
+        {Array.from({ length: slotCount }, (_, i) => sample.effects[i]).map((e, i) =>
           e ? (
             <div
               className={
@@ -52,7 +103,8 @@ export function ScrollCard({
             >
               <span className="slot-mark">{i === 0 ? "◆" : "◇"}</span>
               <div>
-                <span>{e.name}</span>
+                <span>{e.star === true && (e.role === "主词条" || e.role === "副词条") &&
+                  <span className="scroll-effect-star" role="img" aria-label="星号词条"><span aria-hidden="true">★</span></span>}{e.name}</span>
                 {showIds && (
                   <small>
                     {hex(e.id)} · {e.role}
@@ -64,7 +116,7 @@ export function ScrollCard({
                   ? "恩宠"
                   : e.role === "成长词条"
                     ? "成长"
-                    : sample.playthrough && sample.playthrough !== 3
+                    : !pc30001 && sample.playthrough && sample.playthrough !== 3
                       ? "原始数值 " + e.raw
                       : "评分 " + e.roll + "/100"}
               </strong>
@@ -80,36 +132,8 @@ export function ScrollCard({
         <h3>
           出现敌人
         </h3>
-        <div className="enemy-lines">
-          {sample.enemyOccurrences
-            ? sample.enemyOccurrences.map((enemy, i) => (
-                <span
-                  className="enemy-occurrence"
-                  key={i}
-                  title={`第 ${enemy.waveIndex + 1} 波 · ${enemy.name}`}
-                >
-                  <span>
-                    {enemy.waveIndex + 1} · {enemy.name}
-                    {enemy.possessed !== "no" && (
-                      <small
-                        className={
-                          "enemy-state-marker" +
-                          (enemy.possessed === "yes" ? "" : " is-unknown")
-                        }
-                        title={
-                          enemy.possessed === "yes" ? "地狱附身" : "附身未知"
-                        }
-                        aria-label={
-                          enemy.possessed === "yes" ? "地狱附身" : "附身未知"
-                        }
-                      >
-                        {enemy.possessed === "yes" ? "附身" : "?"}
-                      </small>
-                    )}
-                  </span>
-                </span>
-              ))
-            : sample.enemies.map((n, i) => <span key={i}>◇ {n}</span>)}
+        <div className="enemy-lines" data-enemy-preview={enemyDisplay.kind}>
+          <EnemyRows state={enemyDisplay} variant={sample.enemyVariant} />
         </div>
       </section>
       <section>
@@ -131,7 +155,7 @@ export function ScrollCard({
         <span>地形影响</span>
         <strong>
           {data.terrains.find(
-            (t) =>
+            (t) => sample.terrainId ? sample.terrainId===t.option_id :
               !t.aggregate &&
               t.effect_keys.length === sample.terrainKeys.length &&
               t.effect_keys.every((k) => sample.terrainKeys.includes(k)),

@@ -18,6 +18,9 @@ pub const ITEM_ROW_BYTES: usize = 0x1A0;
 pub const EFFECT_ROW_BYTES: usize = 0xD8;
 pub const EFFECT_GROUP_ROW_BYTES: usize = 0x70;
 pub const CATEGORY_ROW_BYTES: usize = 0x6C;
+pub(crate) const ACCESSORY_CATEGORY_COLUMN: usize = 7;
+pub(crate) const EQUIPMENT_CATEGORY_COLUMNS: usize = 10;
+pub(crate) const GRACE_EFFECT_FLAG: u32 = 0x02;
 pub const CATEGORY_COUNT_MULTIPLIER_ROW_BYTES: usize = 0x20;
 pub const OPTIONAL_MULTIPLIER_ROW_BYTES: usize = 0x20;
 pub const RARITY_ROLL_ROW_BYTES: usize = 248;
@@ -197,6 +200,19 @@ impl GraceMap {
             return Err(EffectError::GraceMapMetadata {
                 field: "game_version",
             });
+        }
+        if matches!(self.game_version.as_str(), "3.0.1.0" | "3.0.2.0") {
+            let valid = matches!(
+                (self.record_type, self.capture_state.as_str()),
+                (0x1e82 | 0x516d | 0xe604 | 0xdd82, "installed-mode-1")
+                    | (0xd523, "installed-mode-2" | "installed-mode-4")
+            );
+            if !valid || !matches!(self.rarity, 4 | 5) || self.effect_slot != self.rarity + 1 {
+                return Err(EffectError::GraceMapMetadata {
+                    field: "installed_context",
+                });
+            }
+            return self.validate_partition();
         }
         if self.capture_state != GRACE_MAP_CAPTURE_STATE {
             return Err(EffectError::GraceMapMetadata {
@@ -526,6 +542,10 @@ impl<'a> GroupRow<'a> {
         u16_at(self.raw, 0x24)
     }
 
+    fn skill_key(&self) -> u16 {
+        u16_at(self.raw, 0x14)
+    }
+
     pub fn conflict_mask_0(&self) -> u32 {
         u32_at(self.raw, 0x54)
     }
@@ -548,6 +568,8 @@ pub struct ScrollItemDefinition {
 pub struct EffectGroupDefinition {
     pub group_key: u16,
     pub category_key: u16,
+    /// Installed skill selected by the marked accessory lottery, or zero.
+    pub skill_key: u16,
     pub conflict_mask_0: u32,
     pub conflict_mask_1: u32,
 }
@@ -559,6 +581,7 @@ pub struct CategoryDefinition {
     pub row_index: usize,
     pub category_key: u16,
     pub rarity_capacities: [u16; 6],
+    pub equipment_capacities: [u16; EQUIPMENT_CATEGORY_COLUMNS],
     pub mode12_lottery_weight: u16,
     pub mode12_capacity: u16,
     pub mode12_count_multiplier_key: u16,
@@ -731,8 +754,8 @@ pub struct EffectTableIndex {
     /// Playthrough selectors 1..=5 as four `u32` progress values each; the
     /// vector index is `selector - 1`.
     pub playthrough_progress: Vec<[u32; 4]>,
-    /// Level-curve rows: three `u16` selectors per curve level.
-    pub level_curve: Vec<[u16; 3]>,
+    /// Level-curve rows: five `u16` selectors per curve level (PC v2.02 RVA 0x551B40 + 0x19D1CBA).
+    pub level_curve: Vec<[u16; 5]>,
     base_pools: BasePoolCache,
     /// Seed-independent rarity-4 finalizer rows (see `crate::r4_finalizer`).
     pub(crate) finalizer_pools: crate::r4_finalizer::FinalizerPoolCache,
@@ -850,6 +873,7 @@ impl EffectTableIndex {
                 EffectGroupDefinition {
                     group_key: group.group_key(),
                     category_key: group.category_key(),
+                    skill_key: group.skill_key(),
                     conflict_mask_0: group.conflict_mask_0(),
                     conflict_mask_1: group.conflict_mask_1(),
                 },
@@ -871,6 +895,9 @@ impl EffectTableIndex {
                     row_index: index,
                     category_key: u16_at(row, 0x08),
                     rarity_capacities,
+                    equipment_capacities: std::array::from_fn(|column| {
+                        u16_at(row, 0x26 + 6 * column)
+                    }),
                     mode12_lottery_weight: u16_at(row, 0x5A),
                     mode12_capacity: u16_at(row, 0x5C),
                     mode12_count_multiplier_key: u16_at(row, 0x5E),
@@ -1007,7 +1034,9 @@ impl EffectTableIndex {
         }
         let playthrough_progress = resource
             .playthrough_progress
-            .chunks_exact(16)
+            .as_chunks::<16>()
+            .0
+            .iter()
             .map(|chunk| {
                 let mut values = [0u32; 4];
                 for (slot, value) in values.iter_mut().enumerate() {
@@ -1025,7 +1054,13 @@ impl EffectTableIndex {
         let mut level_curve = Vec::with_capacity(resource.level_curve.row_count());
         for index in 0..resource.level_curve.row_count() {
             let row = resource.level_curve.row(index).expect("row in range");
-            level_curve.push([u16_at(row, 0), u16_at(row, 2), u16_at(row, 4)]);
+            level_curve.push([
+                u16_at(row, 0),
+                u16_at(row, 2),
+                u16_at(row, 4),
+                u16_at(row, 6),
+                u16_at(row, 8),
+            ]);
         }
 
         Ok(Self {
@@ -1213,7 +1248,8 @@ impl EffectTableIndex {
             .ok_or(EffectError::UnsupportedRarity { rarity })
     }
 
-    /// Level-curve lookup at RVA 0x571570, on header-stripped 10-byte rows.
+    /// Level-curve lookup at RVA 0x551B40 (cold branch 0x19D1CBA for selectors 3 and 4),
+    /// on header-stripped 10-byte rows.
     pub fn curve_scale(&self, level: u16, selector: u16) -> Result<i32, EffectError> {
         let Some(row) = self.level_curve.get(usize::from(level)) else {
             return Ok(0);
@@ -1704,6 +1740,15 @@ fn progress_value_for(progress: &[u32; 4], threshold: u16) -> u32 {
     progress[progress_bucket(threshold)]
 }
 
+/// Category 0x1A uses the rarity cap even when the item column says zero.
+pub(crate) fn effective_category_capacity(category: u16, rarity: u16, item: u16) -> u16 {
+    if category == 0x1A {
+        rarity
+    } else {
+        rarity.min(item)
+    }
+}
+
 pub(crate) fn groups_conflict(
     candidate: &EffectGroupDefinition,
     existing: &EffectGroupDefinition,
@@ -2123,9 +2168,11 @@ pub(crate) mod test_support {
         let mut resource = synthetic_resource_with(0.007);
         resource.effect = effect_table(3, 0x40);
         let index = EffectTableIndex::from_resource(&resource).expect("indexes");
+        assert_eq!(index.curve_scale(0, 3), Ok(0));
+        assert_eq!(index.curve_scale(0, 4), Ok(0));
         assert_eq!(
-            index.curve_scale(0, 3),
-            Err(EffectError::CurveSelector { selector: 3 })
+            index.curve_scale(0, 5),
+            Err(EffectError::CurveSelector { selector: 5 })
         );
         assert_eq!(index.curve_scale(400, 0), Ok(0));
     }

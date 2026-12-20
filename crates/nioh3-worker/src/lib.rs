@@ -1,24 +1,15 @@
-//! Development-only read-only preview worker for the Nioh 3 backend migration.
+//! Shipped read-only search and candidate generation worker for Nioh 3 Studio.
 //!
-//! This crate owns the application layer the shipped Python worker keeps in
-//! `nioh3_scroll_editor/core_services.py`, `candidate_transfer.py` and
-//! `worker_transport.py`: the `GenerationContext` identity binding, candidate
-//! identity, the bounded length-prefixed frame transport, request validation
-//! and the handshake/preview responses.
-//!
-//! Pure generation stays in `nioh3-domain` and resource loading in
-//! `nioh3-data`; nothing here is wired into the shipped Tauri host, and the
-//! binary refuses to serve unless it is explicitly started for development.
-//!
-//! M2.3b adds `jobs` (the single-owner search job), `query` (typed, digest-bound
-//! search parameters) and `schema` (the shipped request schema evaluated in
-//! process), plus the candidate materialization `collector` drives. The native
-//! bounded collector itself is `native_search`/`search_backend`.
+//! This crate owns the framed protocol, generation context, search jobs,
+//! preview and candidate materialization used by the Tauri host. Pure game
+//! rules live in nioh3-domain and resource loading lives in nioh3-data.
+//! The worker admits packaged and explicitly acknowledged development launches.
 
 pub mod capabilities;
 pub mod catalog;
 pub mod collector;
 pub mod context;
+pub mod direct_seed;
 pub mod effect_batch;
 pub mod effect_path;
 pub mod engine;
@@ -29,6 +20,7 @@ pub mod model;
 pub mod native;
 pub mod native_search;
 pub mod payload;
+mod pc30001;
 pub mod preimage;
 pub mod protocol;
 pub mod query;
@@ -38,6 +30,8 @@ pub mod schema;
 pub mod search_backend;
 pub mod terrain;
 pub mod transport;
+#[cfg(feature = "workshop-export")]
+pub mod workshop;
 
 pub use capabilities::Capabilities;
 pub use catalog::{Catalog, CatalogInputs};
@@ -64,6 +58,12 @@ pub use schema::RequestSchema;
 pub use search_backend::{CollectedPage, NativePivotQuery, PageRequest, SearchBackend};
 pub use transport::{read_frame, write_frame, TransportError, MAX_FRAME_BYTES};
 
+/// Run the offline PC3 benchmark example without exposing internal plans.
+#[doc(hidden)]
+pub fn run_pc3_fused_bench(args: impl IntoIterator<Item = String>) -> Result<(), String> {
+    pc30001::run_fused_bench(args)
+}
+
 /// Serializes the tests that drive the real accelerator DLLs.
 ///
 /// The library's execution policy, forced-CUDA-failure hook and diagnostics
@@ -74,3 +74,7 @@ pub(crate) fn accelerator_test_lock() -> std::sync::MutexGuard<'static, ()> {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     LOCK.lock().unwrap_or_else(|error| error.into_inner())
 }
+
+#[cfg(test)]
+#[path = "../../../tools/pc30001_test_input.rs"]
+mod pc30001_test_input;

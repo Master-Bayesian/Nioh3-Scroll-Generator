@@ -22,7 +22,7 @@ use nioh3_worker::GameFileVersion;
 
 const USAGE: &str = "\
 usage: nioh3-protected-worker --role <save|runtime> \
---state-root <DIR> --data-root <DIR> --contract-dir <DIR> [--accelerator <DLL>]
+--state-root <DIR> --data-root <DIR> --contract-dir <DIR> [--accelerator <DLL>] [--pc30001-executable <Nioh3.exe>]
 
 Serves the protected save or runtime surface of the Nioh 3 backend over the
 shipped framed-JSON protocol. This binary is not selectable as the production
@@ -39,10 +39,12 @@ non-production opt-in. Runtime can start without generation resources; its gener
 #[derive(Debug)]
 struct Options {
     role: Role,
+    development: bool,
     state_root: PathBuf,
     data_root: PathBuf,
     contract_dir: PathBuf,
     accelerator: Option<PathBuf>,
+    pc30001_executable: Option<PathBuf>,
     selection: Option<ContextSelection>,
 }
 
@@ -73,6 +75,7 @@ fn development_selected() -> bool {
 
 /// `Ok(None)` means the caller asked for help.
 fn parse_options(args: &[String], development_selected: bool) -> Result<Option<Options>, String> {
+    let mut pc30001_executable = None;
     let mut dev_only = false;
     let mut role = None;
     let mut state_root = None;
@@ -121,6 +124,13 @@ fn parse_options(args: &[String], development_selected: bool) -> Result<Option<O
                     args.get(index).ok_or("--contract-dir needs a value")?,
                 ));
             }
+            "--pc30001-executable" => {
+                index += 1;
+                pc30001_executable = Some(PathBuf::from(
+                    args.get(index)
+                        .ok_or("--pc30001-executable needs a value")?,
+                ));
+            }
             "--accelerator" => {
                 index += 1;
                 accelerator = Some(PathBuf::from(
@@ -156,7 +166,9 @@ fn parse_options(args: &[String], development_selected: bool) -> Result<Option<O
     });
     let role = role.ok_or("--role is required")?;
     Ok(Some(Options {
+        pc30001_executable,
         role,
+        development: dev_only,
         state_root: state_root.ok_or("--state-root (or NIOH3_STATE_ROOT) is required")?,
         data_root: data_root.ok_or("--data-root is required")?,
         contract_dir: contract_dir.ok_or("--contract-dir is required")?,
@@ -207,15 +219,36 @@ fn parse_game_file_version(raw: &str) -> Result<GameFileVersion, String> {
 }
 
 fn run(options: &Options) -> ExitCode {
-    let contract = match Contract::load(&options.contract_dir) {
+    if let Some(exe) = &options.pc30001_executable {
+        env::set_var("NIOH3_PC30001_EXECUTABLE", exe);
+    }
+    let mut contract = match Contract::load(&options.contract_dir) {
         Ok(contract) => contract,
         Err(error) => {
             eprintln!("protected worker startup failed: {error}");
             return ExitCode::from(1);
         }
     };
-    let application: Box<dyn RoleApplication> = match options.role {
-        Role::Runtime => match RuntimeApplication::deferred(
+    let pc3_selection = match options.selection {
+        Some(ContextSelection::Production(GameFileVersion(a, b, c, d)))
+            if nioh3_data::is_pc3_supported_version((a, b, c, d)) =>
+        {
+            Some(GameFileVersion(a, b, c, d))
+        }
+        _ => None,
+    };
+    if pc3_selection.is_some()
+        || (options.role == Role::Runtime
+            && options.selection.is_none()
+            && env::var_os("NIOH3_PC30001_EXECUTABLE").is_some())
+    {
+        if let Err(error) = contract.enable_pc30001() {
+            eprintln!("PC 3.00.01 contract: {error}");
+            return ExitCode::FAILURE;
+        }
+    }
+    let application: Box<dyn RoleApplication> = match (options.role, pc3_selection) {
+        (Role::Runtime, _) => match RuntimeApplication::deferred(
             options.state_root.clone(),
             &options.data_root,
             &options.contract_dir,
@@ -228,7 +261,27 @@ fn run(options: &Options) -> ExitCode {
                 return ExitCode::from(1);
             }
         },
-        Role::Save => {
+        (Role::Save, Some(version)) => {
+            let Some(source) = env::var_os("NIOH3_PC30001_EXECUTABLE") else {
+                eprintln!("PC30001_SOURCE_MISSING");
+                return ExitCode::from(1);
+            };
+            match SaveApplication::from_pc30001_with_contract(
+                options.state_root.clone(),
+                &options.data_root,
+                PathBuf::from(source),
+                version,
+                &options.contract_dir,
+                options.accelerator.clone(),
+            ) {
+                Ok(application) => Box::new(application),
+                Err(error) => {
+                    eprintln!("PC 3.00.01 startup failed: {error}");
+                    return ExitCode::from(1);
+                }
+            }
+        }
+        (Role::Save, None) => {
             let Some(selection) = options.selection else {
                 eprintln!("Save generation context is required");
                 return ExitCode::from(1);
@@ -250,6 +303,9 @@ fn run(options: &Options) -> ExitCode {
                 &options.data_root,
                 engine.context().clone(),
             ) {
+                Ok(application) if options.development => {
+                    Box::new(application.with_development_faults())
+                }
                 Ok(application) => Box::new(application),
                 Err(error) => {
                     eprintln!("save startup failed: {error}");

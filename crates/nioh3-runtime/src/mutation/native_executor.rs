@@ -26,7 +26,7 @@ use crate::mutation::count::{
     is_canonical_uuid, new_operation_id, read_bytes, read_json, sha256_hex,
 };
 use crate::mutation::descriptor::{
-    assembly_descriptor, verify_assembly_preview, BUILDER_AMBIENT_IDENTITY_FIELD,
+    assembly_descriptor_for, verify_assembly_preview, BUILDER_AMBIENT_IDENTITY_FIELD,
 };
 use crate::mutation::evidence::{
     preview_fingerprints_agree, preview_owner_fingerprint, preview_rejection_decided,
@@ -231,13 +231,9 @@ pub struct LiveAddBinding {
     pub executable_sha256: Option<&'static str>,
 }
 
-/// The only accepted bindings: the shipped product build and the pinned PC v2.02
-/// research candidate.
-///
-/// The candidate entry is opt-in research. Nothing in the product names it, and
-/// a run that selects it must also make the transport prove
-/// [`PC_V202_CANDIDATE_EXECUTABLE_SHA256`] before any read or dispatch.
-pub const ACCEPTED_LIVE_ADD_BINDINGS: [LiveAddBinding; 2] = [
+/// Exact version and layout pairs. PC 3.00.01 always requires the pinned
+/// executable hash, even when an older compatibility exception was requested.
+pub const ACCEPTED_LIVE_ADD_BINDINGS: [LiveAddBinding; 4] = [
     LiveAddBinding {
         layout: &PC_V201_LIVE_ADD,
         display_version: PRODUCT_DISPLAY_VERSION,
@@ -247,6 +243,16 @@ pub const ACCEPTED_LIVE_ADD_BINDINGS: [LiveAddBinding; 2] = [
         layout: &PC_V202_LIVE_ADD_CANDIDATE,
         display_version: CANDIDATE_DISPLAY_VERSION,
         executable_sha256: Some(PC_V202_CANDIDATE_EXECUTABLE_SHA256),
+    },
+    LiveAddBinding {
+        layout: &crate::mutation::native_abi::PC_V30001_LIVE_ADD,
+        display_version: crate::pc30001::DISPLAY,
+        executable_sha256: Some(crate::pc30001::SHA256),
+    },
+    LiveAddBinding {
+        layout: &crate::mutation::native_abi::PC_V30002_LIVE_ADD,
+        display_version: crate::pc30001::V30002_DISPLAY,
+        executable_sha256: Some(crate::pc30001::V30002_SHA256),
     },
 ];
 
@@ -331,6 +337,26 @@ pub struct TransportInventoryView<'a, T: LiveAddTransport + ?Sized> {
     transport: &'a mut T,
     module_base: u64,
     creation_time: String,
+}
+
+#[cfg(windows)]
+pub(super) fn validate_equipment_index<T: LiveAddTransport>(
+    transport: &mut T,
+    module_base: u64,
+    data: u64,
+) -> Result<(), RuntimeError> {
+    let creation_time = transport.creation_time()?;
+    let mut view = TransportInventoryView {
+        transport,
+        module_base,
+        creation_time,
+    };
+    crate::mutation::inventory::capture_pc30001_index(
+        &mut view,
+        data,
+        crate::mutation::inventory::SerialMap::Equipment,
+    )?;
+    Ok(())
 }
 
 impl<T: LiveAddTransport + ?Sized> InventoryProcess for TransportInventoryView<'_, T> {
@@ -423,27 +449,33 @@ impl<T: LiveAddTransport> NativeLiveAddExecutor<T> {
     /// executable identity, so a v2.01 layout with the candidate version (or the
     /// inverse) is refused before any read or dispatch.
     fn require_accepted_binding(&mut self) -> Result<&'static str, RuntimeError> {
+        let pc30001 = self.layout == crate::mutation::native_abi::PC_V30001_LIVE_ADD
+            || self.layout == crate::mutation::native_abi::PC_V30002_LIVE_ADD
+            || crate::pc30001::is_pc3_display(&self.display_version);
         let candidate_run = self.layout == PC_V202_LIVE_ADD_CANDIDATE
             || self.display_version == CANDIDATE_DISPLAY_VERSION;
         let refusal = |detail: &'static str| dispatch_error(detail);
         let Some(binding) = accepted_live_add_binding(&self.layout, &self.display_version) else {
-            return Err(if candidate_run {
+            return Err(if pc30001 {
+                refusal("PC 3.00.01 live addition requires the pinned ABI and transport")
+            } else if candidate_run {
                 refusal("Candidate live addition requires the pinned PC v2.02 layout and version")
             } else {
                 refusal("Live addition requires accepted PC v2.01")
             });
         };
         if self.transport.profile_id() != binding.layout.profile_id {
-            return Err(if candidate_run {
+            return Err(if pc30001 {
+                refusal("PC 3.00.01 live addition requires the pinned ABI and transport")
+            } else if candidate_run {
                 refusal("Candidate live addition requires the pinned PC v2.02 executable")
             } else {
                 refusal("Live addition requires accepted PC v2.01")
             });
         }
-        if let Some(expected) = binding
-            .executable_sha256
-            .filter(|_| !self.compatible_executable)
-        {
+        if let Some(expected) = binding.executable_sha256.filter(|_| {
+            !self.compatible_executable || crate::pc30001::is_pc3_display(binding.display_version)
+        }) {
             // The pinned identity is a hex digest, so a transport may render it in
             // either case: the real one returns `sha256_hex` (lower case) while the
             // pinned constant is upper case. Absent proof and a different digest
@@ -454,6 +486,9 @@ impl<T: LiveAddTransport> NativeLiveAddExecutor<T> {
                 .as_deref()
                 .is_some_and(|actual| actual.eq_ignore_ascii_case(expected));
             if !matches {
+                if crate::pc30001::is_pc3_display(binding.display_version) {
+                    return Err(refusal("PC 3.00.01 executable hash mismatch"));
+                }
                 return Err(refusal(
                     "Candidate live addition requires the pinned PC v2.02 executable",
                 ));
@@ -792,7 +827,11 @@ impl<T: LiveAddTransport> LiveAddExecutor for NativeLiveAddExecutor<T> {
     /// fresh identities, so the pinned child is never replayed.
     fn preview(&mut self, plan: &Value, assembly_record: &[u8]) -> Result<Value, RuntimeError> {
         let expected_record = hex(assembly_record);
-        let descriptor = hex(&assembly_descriptor(assembly_record, false)?);
+        let descriptor = hex(&assembly_descriptor_for(
+            assembly_record,
+            false,
+            &self.display_version,
+        )?);
         let pid = plan.get("pid").and_then(Value::as_u64).unwrap_or(0) as u32;
         let pinned = plan
             .get("preview_operation_id")
@@ -966,6 +1005,27 @@ impl<T: LiveAddTransport> LiveAddExecutor for NativeLiveAddExecutor<T> {
         // release the old allocation/debugger/thread owner, and a settled
         // receipt that outlives its owner is not proof either.
         Err(retained_owner_error(operation_id, &released))
+    }
+
+    fn settled_receipt(&mut self, operation_id: &str) -> Result<Option<Value>, RuntimeError> {
+        self.refresh_pending();
+        if let Some(pending) = &self.pending {
+            if pending != operation_id {
+                return Err(rejected("Another native operation still owns the adapter"));
+            }
+        }
+        let receipt = self.transport.status(operation_id)?;
+        if self.owner_released(&receipt) {
+            if self.pending.as_deref() == Some(operation_id) {
+                self.clear_pending();
+            }
+            return Ok(Some(if settled(&receipt) {
+                normalize(receipt)
+            } else {
+                receipt
+            }));
+        }
+        Ok(None)
     }
 
     fn require_process_instance(
@@ -2113,12 +2173,18 @@ mod windows_transport {
         }
 
         fn dispatch(&mut self, mode: DispatchMode, params: &Value) -> Result<Value, RuntimeError> {
-            if mode == DispatchMode::TitleProgress
-                && (self.expected_creation.is_none()
-                    || self.executable_sha256()?.as_deref()
-                        != Some(crate::mutation::native_abi::PC_V202_CANDIDATE_EXECUTABLE_SHA256))
-            {
-                return Err(rejected("Title progress requires the reviewed PC 2.02 executable"));
+            if mode == DispatchMode::TitleProgress {
+                use crate::mutation::native_abi::*;
+                let expected = if self.layout == PC_V202_EQUIPMENT_ADD {
+                    PC_V202_CANDIDATE_EXECUTABLE_SHA256
+                } else if self.layout == PC_V30002_EQUIPMENT_ADD {
+                    crate::pc30001::V30002_SHA256
+                } else {
+                    return Err(rejected("Unsupported title progress layout"));
+                };
+                if self.expected_creation.is_none() || !self.executable_sha256()?.is_some_and(|sha| sha.eq_ignore_ascii_case(expected)) {
+                    return Err(rejected("Title progress requires the reviewed executable"));
+                }
             }
             let operation_id = params
                 .get("operation_id")
@@ -2324,7 +2390,7 @@ mod windows_transport {
     }
 
     fn title_capture<S: DebugSession>(
-        session: &mut S, base: u64, params: &Value,
+        session: &mut S, base: u64, params: &Value, pc3: bool,
     ) -> Result<crate::title_progress::Snapshot, RuntimeError> {
         let pid = session.pid();
         let creation_filetime = params["process_creation_time"].as_str().and_then(|v| v.parse().ok())
@@ -2334,7 +2400,7 @@ mod windows_transport {
             base,
             process: crate::inventory::InventoryProcess { pid, creation_filetime },
         };
-        crate::title_progress::snapshot(&memory)
+        if pc3 { crate::title_progress::snapshot_30002(&memory) } else { crate::title_progress::snapshot(&memory) }
     }
 
     /// The shipped `_run` loop, in the synchronous shape this crate publishes:
@@ -2349,7 +2415,19 @@ mod windows_transport {
         params: &Value,
         receipt: &mut Value,
     ) -> Result<(), RuntimeError> {
-        let equipment = crate::mutation::native_abi::is_equipment_layout(layout);
+        use crate::mutation::native_abi::{
+            EquipmentAbi, PC_V30001_LIVE_ADD, PC_V30002_LIVE_ADD,
+        };
+        let equipment_abi = EquipmentAbi::for_layout(layout);
+        let equipment = equipment_abi.is_some();
+        let pc3_build = if *layout == PC_V30001_LIVE_ADD {
+            Some(crate::pc30001::Pc3Build::V30001)
+        } else if *layout == PC_V30002_LIVE_ADD {
+            Some(crate::pc30001::Pc3Build::V30002)
+        } else {
+            equipment_abi.and_then(EquipmentAbi::pc3_build)
+        };
+        let pc30001 = pc3_build.is_some();
         let mut allocation: Option<u64> = None;
         let mut allocated_once = false;
         let mut redirected = false;
@@ -2378,15 +2456,27 @@ mod windows_transport {
             if manager == 0 || data == 0 {
                 return Err(dispatch_error("Inventory owner is not loaded"));
             }
+            if pc30001
+                && (read_session_u64(
+                    session,
+                    data + layout.container_offset + layout.capacity_offset,
+                )? != u64::from(layout.capacity)
+                    || session.read(
+                        base + layout.insertion_rva + crate::pc30001::FIFTH_ARGUMENT_SITE,
+                        6,
+                    )? != crate::pc30001::FIFTH_ARGUMENT_COMPARE)
+            {
+                return Err(dispatch_error("PC 3.00.01 insertion ABI changed"));
+            }
             let container = data + layout.container_offset;
             let mut expected_record = None;
             let title = if mode == DispatchMode::TitleProgress {
-                if !equipment {
-                    return Err(rejected("Title progress needs the exact PC 2.02 scheduler"));
+                if !matches!(equipment_abi, Some(EquipmentAbi::Pc202 | EquipmentAbi::Pc30002)) {
+                    return Err(rejected("Unsupported title scheduler"));
                 }
                 let read_uint = |key: &str| params[key].as_u64().and_then(|value| u32::try_from(value).ok())
                     .ok_or_else(|| rejected(format!("Missing title {key}")));
-                let before = title_capture(session, base, params)?;
+                let before = title_capture(session, base, params, pc30001)?;
                 if params["snapshot_id"] != before.id() { return Err(rejected("Title progress changed before preparation")); }
                 let desired = read_uint("target")?;
                 let selected = before.prepare(read_uint("title_id")?, desired)?.clone();
@@ -2510,7 +2600,7 @@ mod windows_transport {
                 }
                 preview_builder_code_sha256 = Some(sha256_hex(&builder));
             }
-            let address = session.allocate(if equipment {
+            let address = session.allocate(if equipment || pc30001 {
                 4096
             } else {
                 REMOTE_CODE_SIZE as usize
@@ -2539,14 +2629,15 @@ mod windows_transport {
                     .map(|expected| expected.get(0x30..0x32) == Some(&[0x05, 0x05][..]))
                     .unwrap_or(false);
             let prefix = if let Some((before, selected, desired)) = &title {
-                crate::title_progress::action(base, address, before.record, selected, *desired)
-            } else if equipment {
+                crate::title_progress::action(base, address, before.record, selected, *desired, pc30001)
+            } else if let Some(abi) = equipment_abi {
                 params
                     .get("native_equipment_seed")
                     .and_then(Value::as_u64)
                     .map(|seed| {
                         let raw = descriptor.as_deref().unwrap_or_default();
-                        crate::mutation::native_abi::equipment_generation_prefix(
+                        crate::mutation::native_abi::equipment_generation_prefix_for(
+                            abi,
                             address,
                             base,
                             u16::from_le_bytes([raw[0], raw[1]]),
@@ -2716,7 +2807,7 @@ mod windows_transport {
                     context.dr6 &= !1;
                     context.eflags |= 0x10000;
                     if !redirected {
-                        if equipment {
+                        if equipment || pc30001 {
                             let scheduler =
                                 read_session_u64(session, base + layout.scheduler_pointer_rva)?;
                             let caller = read_session_u64(session, context.rsp)?;
@@ -2727,9 +2818,13 @@ mod windows_transport {
                             // transport do).
                             let idle = scheduler != 0
                                 && context.rcx != 0
+                                && pc3_build.is_none_or(|build| {
+                                    read_session_u64(session, base + build.dispatch_owner())
+                                        .is_ok_and(|owner| owner == context.rcx)
+                                })
                                 && caller == base + layout.dispatch_return_rva
                                 && (title.is_none() || (armed && context.rsp % 16 == 8
-                                    && context.rcx == read_session_u64(session, base + crate::title_progress::PICKUP_QUEUE)?))
+                                    && context.rcx == read_session_u64(session, base + if pc30001 { crate::pc30001::V30002_DISPATCH_OWNER } else { crate::title_progress::PICKUP_QUEUE })?))
                                 && read_session_u32(
                                     session,
                                     scheduler + layout.scheduler_pending_offset,
@@ -2748,16 +2843,30 @@ mod windows_transport {
                                 session.resume(&event, true)?;
                                 continue;
                             }
-                            let player = read_session_u64(
-                                session,
-                                base + crate::character::PLAYER_POINTER_RVA,
-                            )?;
-                            if player == 0
-                                || read_session_u64(session, player)?
-                                    != base + crate::character::PLAYER_VTABLE_RVA
-                                || player + crate::character::EQUIPMENT_OFFSET != container
-                            {
-                                return Err(dispatch_error("Equipment player ownership changed"));
+                            if let Some(abi) = equipment_abi {
+                                let (global, vtable) = abi.player();
+                                let player = read_session_u64(session, base + global)?;
+                                if player == 0
+                                    || read_session_u64(session, player)? != base + vtable
+                                    || (abi == EquipmentAbi::Pc202
+                                        && player + crate::character::EQUIPMENT_OFFSET != container)
+                                {
+                                    return Err(dispatch_error(
+                                        "Equipment player ownership changed",
+                                    ));
+                                }
+                                if let Some(build) = abi.pc3_build().filter(|_| title.is_none()) {
+                                    let pointer =
+                                        read_session_u64(session, base + build.equipment_mode())?;
+                                    let current = if pointer == 0 {
+                                        0
+                                    } else {
+                                        read_session_u32(session, pointer + 0x30)?
+                                    };
+                                    if params["held_mode"] != current {
+                                        return Err(dispatch_error("Equipment mode changed"));
+                                    }
+                                }
                             }
                         }
                         // The accepted idle window: recheck every owner before
@@ -2802,7 +2911,7 @@ mod windows_transport {
                         }
                         diagnostics.entry_hits_accepted += 1;
                         if let Some((before, _, _)) = &title {
-                            if &title_capture(session, base, params)? != before {
+                            if &title_capture(session, base, params, pc30001)? != before {
                                 diagnostics.stop_reason = STOP_OWNERSHIP_FAILURE;
                                 failure = Some(dispatch_error("Title progress changed before dispatch"));
                                 break;
@@ -2953,7 +3062,7 @@ mod windows_transport {
                     if let Some((before, selected, desired)) = &title {
                         acknowledged = true;
                         let executed = read_session_u32(session, address + crate::title_progress::ACK)? == 1;
-                        let after = title_capture(session, base, params)?;
+                        let after = title_capture(session, base, params, pc30001)?;
                         let row = after.get(selected.id)?;
                         if after.owner != before.owner || after.record != before.record {
                             return Err(dispatch_error("The loaded character changed during title dispatch"));
@@ -3062,14 +3171,15 @@ mod windows_transport {
                         let slot = read_session_u32(session, address + DISPATCH_SLOT_OFFSET)?;
                         let remainder = session
                             .read(address + DISPATCH_REMAINDER_OFFSET, layout.record_size)?;
-                        let destination = if equipment && (status != 3 || slot >= layout.capacity) {
-                            Vec::new()
-                        } else {
-                            session.read(
-                                container + u64::from(slot) * layout.record_size as u64,
-                                layout.record_size,
-                            )?
-                        };
+                        let destination =
+                            if (equipment || pc30001) && (status != 3 || slot >= layout.capacity) {
+                                Vec::new()
+                            } else {
+                                session.read(
+                                    container + u64::from(slot) * layout.record_size as u64,
+                                    layout.record_size,
+                                )?
+                            };
                         if let Some(object) = receipt.as_object_mut() {
                             object.insert("slot".to_string(), json!(slot));
                             object.insert("remainder_hex".to_string(), json!(hex(&remainder)));

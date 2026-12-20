@@ -32,6 +32,16 @@ pub struct RecommendedLevelResolution {
 }
 
 impl RecommendedLevelCurve {
+    pub(crate) fn installed(math: &nioh3_pc30001::ScrollMath) -> Self {
+        Self {
+            minimum_internal_level: math.min_level,
+            maximum_internal_level: math.max_level,
+            points: math.levels.clone(),
+            canonical_displayed: (math.min_level..=math.max_level)
+                .map(|v| math.displayed(v))
+                .collect(),
+        }
+    }
     /// `RecommendedLevelCurve.canonical_internal_level`: plain clamping.
     pub fn canonical_internal_level(&self, requested: i32) -> i32 {
         requested.clamp(self.minimum_internal_level, self.maximum_internal_level)
@@ -228,7 +238,7 @@ mod tests {
     use super::*;
 
     fn curve() -> RecommendedLevelCurve {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../nioh3_scroll_editor/data");
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
         load(&root).expect("load the shipped recommended-level curve")
     }
 

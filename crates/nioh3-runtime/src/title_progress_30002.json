@@ -1,0 +1,750 @@
+{
+  "titles": [
+    {
+      "id": 52888,
+      "category_id": 50152,
+      "index": 421,
+      "parameter_index": 171,
+      "kind": 0,
+      "key": 803,
+      "threshold": 50,
+      "fame": 40,
+      "name": "ID 52888",
+      "description": "#0:803"
+    },
+    {
+      "id": 18316,
+      "category_id": 50152,
+      "index": 422,
+      "parameter_index": 171,
+      "kind": 0,
+      "key": 803,
+      "threshold": 250,
+      "fame": 50,
+      "name": "ID 18316",
+      "description": "#0:803"
+    },
+    {
+      "id": 10206,
+      "category_id": 50152,
+      "index": 423,
+      "parameter_index": 171,
+      "kind": 0,
+      "key": 803,
+      "threshold": 750,
+      "fame": 60,
+      "name": "ID 10206",
+      "description": "#0:803"
+    },
+    {
+      "id": 27807,
+      "category_id": 19338,
+      "index": 424,
+      "parameter_index": 172,
+      "kind": 0,
+      "key": 804,
+      "threshold": 50,
+      "fame": 40,
+      "name": "ID 27807",
+      "description": "#0:804"
+    },
+    {
+      "id": 65276,
+      "category_id": 19338,
+      "index": 425,
+      "parameter_index": 172,
+      "kind": 0,
+      "key": 804,
+      "threshold": 250,
+      "fame": 50,
+      "name": "ID 65276",
+      "description": "#0:804"
+    },
+    {
+      "id": 64278,
+      "category_id": 19338,
+      "index": 426,
+      "parameter_index": 172,
+      "kind": 0,
+      "key": 804,
+      "threshold": 750,
+      "fame": 60,
+      "name": "ID 64278",
+      "description": "#0:804"
+    },
+    {
+      "id": 25033,
+      "category_id": 41583,
+      "index": 427,
+      "parameter_index": 122,
+      "kind": 0,
+      "key": 154,
+      "threshold": 85,
+      "fame": 20,
+      "name": "ID 25033",
+      "description": "#0:154"
+    },
+    {
+      "id": 59714,
+      "category_id": 41583,
+      "index": 428,
+      "parameter_index": 173,
+      "kind": 0,
+      "key": 805,
+      "threshold": 10,
+      "fame": 30,
+      "name": "ID 59714",
+      "description": "#0:805"
+    },
+    {
+      "id": 13368,
+      "category_id": 41583,
+      "index": 429,
+      "parameter_index": 173,
+      "kind": 0,
+      "key": 805,
+      "threshold": 30,
+      "fame": 35,
+      "name": "ID 13368",
+      "description": "#0:805"
+    },
+    {
+      "id": 25540,
+      "category_id": 41583,
+      "index": 430,
+      "parameter_index": 174,
+      "kind": 0,
+      "key": 806,
+      "threshold": 10,
+      "fame": 30,
+      "name": "ID 25540",
+      "description": "#0:806"
+    },
+    {
+      "id": 889,
+      "category_id": 41583,
+      "index": 431,
+      "parameter_index": 174,
+      "kind": 0,
+      "key": 806,
+      "threshold": 30,
+      "fame": 35,
+      "name": "ID 889",
+      "description": "#0:806"
+    },
+    {
+      "id": 26584,
+      "category_id": 29207,
+      "index": 432,
+      "parameter_index": 188,
+      "kind": 0,
+      "key": 828,
+      "threshold": 3,
+      "fame": 30,
+      "name": "ID 26584",
+      "description": "#0:828"
+    },
+    {
+      "id": 27621,
+      "category_id": 29207,
+      "index": 433,
+      "parameter_index": 3,
+      "kind": 2,
+      "key": 42812,
+      "threshold": 50,
+      "fame": 24,
+      "name": "ID 27621",
+      "description": "#2:42812"
+    },
+    {
+      "id": 4423,
+      "category_id": 29207,
+      "index": 434,
+      "parameter_index": 3,
+      "kind": 2,
+      "key": 37882,
+      "threshold": 30,
+      "fame": 24,
+      "name": "ID 4423",
+      "description": "#2:37882"
+    },
+    {
+      "id": 11268,
+      "category_id": 29207,
+      "index": 435,
+      "parameter_index": 3,
+      "kind": 2,
+      "key": 31884,
+      "threshold": 30,
+      "fame": 24,
+      "name": "ID 11268",
+      "description": "#2:31884"
+    },
+    {
+      "id": 52438,
+      "category_id": 29207,
+      "index": 436,
+      "parameter_index": 3,
+      "kind": 2,
+      "key": 38347,
+      "threshold": 20,
+      "fame": 24,
+      "name": "ID 52438",
+      "description": "#2:38347"
+    },
+    {
+      "id": 17017,
+      "category_id": 29207,
+      "index": 437,
+      "parameter_index": 3,
+      "kind": 2,
+      "key": 61450,
+      "threshold": 10,
+      "fame": 24,
+      "name": "ID 17017",
+      "description": "#2:61450"
+    },
+    {
+      "id": 53650,
+      "category_id": 60307,
+      "index": 438,
+      "parameter_index": 186,
+      "kind": 0,
+      "key": 826,
+      "threshold": 4,
+      "fame": 8,
+      "name": "ID 53650",
+      "description": "#0:826"
+    },
+    {
+      "id": 19133,
+      "category_id": 60307,
+      "index": 439,
+      "parameter_index": 3,
+      "kind": 2,
+      "key": 57764,
+      "threshold": 1,
+      "fame": 8,
+      "name": "ID 19133",
+      "description": "#2:57764"
+    },
+    {
+      "id": 30303,
+      "category_id": 60307,
+      "index": 440,
+      "parameter_index": 3,
+      "kind": 2,
+      "key": 5686,
+      "threshold": 1,
+      "fame": 8,
+      "name": "ID 30303",
+      "description": "#2:5686"
+    },
+    {
+      "id": 61214,
+      "category_id": 60307,
+      "index": 441,
+      "parameter_index": 3,
+      "kind": 2,
+      "key": 20074,
+      "threshold": 1,
+      "fame": 8,
+      "name": "ID 61214",
+      "description": "#2:20074"
+    },
+    {
+      "id": 320,
+      "category_id": 60307,
+      "index": 442,
+      "parameter_index": 3,
+      "kind": 2,
+      "key": 31878,
+      "threshold": 1,
+      "fame": 8,
+      "name": "ID 320",
+      "description": "#2:31878"
+    },
+    {
+      "id": 25647,
+      "category_id": 60307,
+      "index": 443,
+      "parameter_index": 3,
+      "kind": 2,
+      "key": 52729,
+      "threshold": 1,
+      "fame": 11,
+      "name": "ID 25647",
+      "description": "#2:52729"
+    },
+    {
+      "id": 751,
+      "category_id": 60307,
+      "index": 444,
+      "parameter_index": 3,
+      "kind": 2,
+      "key": 9565,
+      "threshold": 1,
+      "fame": 11,
+      "name": "ID 751",
+      "description": "#2:9565"
+    },
+    {
+      "id": 35567,
+      "category_id": 60307,
+      "index": 445,
+      "parameter_index": 3,
+      "kind": 2,
+      "key": 21572,
+      "threshold": 1,
+      "fame": 8,
+      "name": "ID 35567",
+      "description": "#2:21572"
+    },
+    {
+      "id": 51019,
+      "category_id": 60307,
+      "index": 446,
+      "parameter_index": 3,
+      "kind": 2,
+      "key": 61252,
+      "threshold": 1,
+      "fame": 8,
+      "name": "ID 51019",
+      "description": "#2:61252"
+    },
+    {
+      "id": 51512,
+      "category_id": 60307,
+      "index": 447,
+      "parameter_index": 3,
+      "kind": 2,
+      "key": 53401,
+      "threshold": 1,
+      "fame": 8,
+      "name": "ID 51512",
+      "description": "#2:53401"
+    },
+    {
+      "id": 32060,
+      "category_id": 60307,
+      "index": 448,
+      "parameter_index": 3,
+      "kind": 2,
+      "key": 29138,
+      "threshold": 1,
+      "fame": 8,
+      "name": "ID 32060",
+      "description": "#2:29138"
+    },
+    {
+      "id": 37645,
+      "category_id": 60307,
+      "index": 449,
+      "parameter_index": 3,
+      "kind": 2,
+      "key": 24686,
+      "threshold": 1,
+      "fame": 8,
+      "name": "ID 37645",
+      "description": "#2:24686"
+    },
+    {
+      "id": 47380,
+      "category_id": 60307,
+      "index": 450,
+      "parameter_index": 179,
+      "kind": 1,
+      "key": 117,
+      "threshold": 1,
+      "fame": 11,
+      "name": "ID 47380",
+      "description": "#1:117"
+    },
+    {
+      "id": 59988,
+      "category_id": 60307,
+      "index": 451,
+      "parameter_index": 180,
+      "kind": 1,
+      "key": 118,
+      "threshold": 1,
+      "fame": 11,
+      "name": "ID 59988",
+      "description": "#1:118"
+    },
+    {
+      "id": 31678,
+      "category_id": 60307,
+      "index": 452,
+      "parameter_index": 181,
+      "kind": 1,
+      "key": 119,
+      "threshold": 1,
+      "fame": 11,
+      "name": "ID 31678",
+      "description": "#1:119"
+    },
+    {
+      "id": 26014,
+      "category_id": 60307,
+      "index": 453,
+      "parameter_index": 184,
+      "kind": 1,
+      "key": 88,
+      "threshold": 1,
+      "fame": 11,
+      "name": "ID 26014",
+      "description": "#1:88"
+    },
+    {
+      "id": 5217,
+      "category_id": 60307,
+      "index": 454,
+      "parameter_index": 182,
+      "kind": 1,
+      "key": 120,
+      "threshold": 1,
+      "fame": 12,
+      "name": "ID 5217",
+      "description": "#1:120"
+    },
+    {
+      "id": 48613,
+      "category_id": 1486,
+      "index": 455,
+      "parameter_index": 175,
+      "kind": 0,
+      "key": 807,
+      "threshold": 10,
+      "fame": 35,
+      "name": "ID 48613",
+      "description": "#0:807"
+    },
+    {
+      "id": 19581,
+      "category_id": 1486,
+      "index": 456,
+      "parameter_index": 175,
+      "kind": 0,
+      "key": 807,
+      "threshold": 25,
+      "fame": 40,
+      "name": "ID 19581",
+      "description": "#0:807"
+    },
+    {
+      "id": 3811,
+      "category_id": 1486,
+      "index": 457,
+      "parameter_index": 175,
+      "kind": 0,
+      "key": 807,
+      "threshold": 50,
+      "fame": 45,
+      "name": "ID 3811",
+      "description": "#0:807"
+    },
+    {
+      "id": 16092,
+      "category_id": 1486,
+      "index": 458,
+      "parameter_index": 187,
+      "kind": 0,
+      "key": 827,
+      "threshold": 4,
+      "fame": 30,
+      "name": "ID 16092",
+      "description": "#0:827"
+    },
+    {
+      "id": 47178,
+      "category_id": 18917,
+      "index": 459,
+      "parameter_index": 193,
+      "kind": 0,
+      "key": 833,
+      "threshold": 3,
+      "fame": 25,
+      "name": "ID 47178",
+      "description": "#0:833"
+    },
+    {
+      "id": 51345,
+      "category_id": 18917,
+      "index": 460,
+      "parameter_index": 185,
+      "kind": 0,
+      "key": 825,
+      "threshold": 10,
+      "fame": 25,
+      "name": "ID 51345",
+      "description": "#0:825"
+    },
+    {
+      "id": 39752,
+      "category_id": 18917,
+      "index": 461,
+      "parameter_index": 191,
+      "kind": 0,
+      "key": 831,
+      "threshold": 20,
+      "fame": 25,
+      "name": "ID 39752",
+      "description": "#0:831"
+    },
+    {
+      "id": 39634,
+      "category_id": 18917,
+      "index": 462,
+      "parameter_index": 192,
+      "kind": 0,
+      "key": 832,
+      "threshold": 8,
+      "fame": 25,
+      "name": "ID 39634",
+      "description": "#0:832"
+    },
+    {
+      "id": 42534,
+      "category_id": 18917,
+      "index": 463,
+      "parameter_index": 194,
+      "kind": 0,
+      "key": 834,
+      "threshold": 4,
+      "fame": 25,
+      "name": "ID 42534",
+      "description": "#0:834"
+    },
+    {
+      "id": 18843,
+      "category_id": 18917,
+      "index": 464,
+      "parameter_index": 195,
+      "kind": 0,
+      "key": 835,
+      "threshold": 4,
+      "fame": 25,
+      "name": "ID 18843",
+      "description": "#0:835"
+    },
+    {
+      "id": 17694,
+      "category_id": 50326,
+      "index": 465,
+      "parameter_index": 61,
+      "kind": 0,
+      "key": 21,
+      "threshold": 50,
+      "fame": 50,
+      "name": "ID 17694",
+      "description": "#0:21"
+    },
+    {
+      "id": 7095,
+      "category_id": 50326,
+      "index": 466,
+      "parameter_index": 183,
+      "kind": 1,
+      "key": 121,
+      "threshold": 1,
+      "fame": 30,
+      "name": "ID 7095",
+      "description": "#1:121"
+    },
+    {
+      "id": 47223,
+      "category_id": 50326,
+      "index": 467,
+      "parameter_index": 176,
+      "kind": 0,
+      "key": 814,
+      "threshold": 10,
+      "fame": 15,
+      "name": "ID 47223",
+      "description": "#0:814"
+    },
+    {
+      "id": 37441,
+      "category_id": 50326,
+      "index": 468,
+      "parameter_index": 176,
+      "kind": 0,
+      "key": 814,
+      "threshold": 30,
+      "fame": 20,
+      "name": "ID 37441",
+      "description": "#0:814"
+    },
+    {
+      "id": 3903,
+      "category_id": 50326,
+      "index": 469,
+      "parameter_index": 177,
+      "kind": 0,
+      "key": 809,
+      "threshold": 10,
+      "fame": 15,
+      "name": "ID 3903",
+      "description": "#0:809"
+    },
+    {
+      "id": 61116,
+      "category_id": 50326,
+      "index": 470,
+      "parameter_index": 177,
+      "kind": 0,
+      "key": 809,
+      "threshold": 30,
+      "fame": 20,
+      "name": "ID 61116",
+      "description": "#0:809"
+    },
+    {
+      "id": 47046,
+      "category_id": 41813,
+      "index": 471,
+      "parameter_index": 60,
+      "kind": 0,
+      "key": 15,
+      "threshold": 10,
+      "fame": 10,
+      "name": "ID 47046",
+      "description": "#0:15"
+    },
+    {
+      "id": 19782,
+      "category_id": 41813,
+      "index": 472,
+      "parameter_index": 60,
+      "kind": 0,
+      "key": 15,
+      "threshold": 25,
+      "fame": 15,
+      "name": "ID 19782",
+      "description": "#0:15"
+    },
+    {
+      "id": 5004,
+      "category_id": 41813,
+      "index": 473,
+      "parameter_index": 60,
+      "kind": 0,
+      "key": 15,
+      "threshold": 50,
+      "fame": 25,
+      "name": "ID 5004",
+      "description": "#0:15"
+    },
+    {
+      "id": 57210,
+      "category_id": 41813,
+      "index": 474,
+      "parameter_index": 5,
+      "kind": 0,
+      "key": 81,
+      "threshold": 25,
+      "fame": 35,
+      "name": "ID 57210",
+      "description": "#0:81"
+    },
+    {
+      "id": 17997,
+      "category_id": 41813,
+      "index": 475,
+      "parameter_index": 178,
+      "kind": 0,
+      "key": 810,
+      "threshold": 50,
+      "fame": 30,
+      "name": "ID 17997",
+      "description": "#0:810"
+    },
+    {
+      "id": 50094,
+      "category_id": 41813,
+      "index": 476,
+      "parameter_index": 178,
+      "kind": 0,
+      "key": 810,
+      "threshold": 100,
+      "fame": 35,
+      "name": "ID 50094",
+      "description": "#0:810"
+    }
+  ],
+  "ranks": [
+    {
+      "level": 23,
+      "fame": 1150,
+      "points": 1300
+    },
+    {
+      "level": 24,
+      "fame": 1200,
+      "points": 1400
+    },
+    {
+      "level": 25,
+      "fame": 1250,
+      "points": 1500
+    }
+  ],
+  "title_table_sha256": "430555014968a6f4e89002273eda80629a8356cfab5c66170a2084c4a157d683",
+  "condition_table_sha256": "3fa44dd6f3d9ab2f18c68d1228bc5dbb084a95db26eb84a2a85f699e5b3842d5",
+  "rank_table_sha256": "1835a8afd96fb7af51cccffd35b310f373bb08b5c8c1fcc5f74e2f5ee7017089",
+  "sites": {
+    "5810e8": [
+      219,
+      "d672803f31e76a3846584112f92702815d7b9355043e3c2c24efe28bf9f86985"
+    ],
+    "581910": [
+      33,
+      "6ffda845ed32cf59b3d7fbed1ae051da5778af356c792f5b80f2f1f5b904f460"
+    ],
+    "5821bc": [
+      45,
+      "e705651f72038ba71cac64b859aa5c63f4e1c1fb197f5f65b9fc2a23e542a5f7"
+    ],
+    "a7f834": [
+      86,
+      "cf3d37b6fe26bcf3f61950b6d6ef09b79190feb488b551da736058bf6649979e"
+    ],
+    "581488": [
+      208,
+      "9ffc68baa9b737853b32c79b156734fc7262af78e62f875280d41784df0a1ab2"
+    ],
+    "581674": [
+      48,
+      "f88c4c8246fae4bd2df923fec7864fd3e72bca864ddeb153a59f793b5d4f6bd8"
+    ],
+    "58142c": [
+      56,
+      "e74881671d8d82f5af58fbcf49755d74c1c0981e10f5938c8300ca4d6a157a89"
+    ],
+    "5811c4": [
+      215,
+      "771931c247208bab529aad7db2bd38d26b83598262ef837cfb274f63d5972fb5"
+    ],
+    "582198": [
+      34,
+      "a3e507de98d29c4ebce24cd309258d862d01682f8e9ae80cde23725dd3086b1b"
+    ],
+    "25ffee": [
+      15,
+      "533d1ded0b49504952d747ac1f7a2c142f46bf4f05bd9f3aaca4638ceda9241b"
+    ],
+    "1390b80": [
+      7,
+      "625a1b950b857f22f870a2775097dc9d8396258747fe18ccc095fab8169c1853"
+    ],
+    "57f9f0": [
+      24,
+      "07c66ba244152d3123798c8604fba76809be749ad3c4118e5da19539eb25e281"
+    ],
+    "5818ec": [
+      36,
+      "66295733bdc0bd12a362666c1fbe56b64f2c4156cc0244c8d6ce7ed5c62bd84d"
+    ]
+  }
+}

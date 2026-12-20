@@ -1,3 +1,4 @@
+import { pc30001 } from "../tauri/pc30001-data";
 import { Notice } from "./Notice";
 import React, {
   useEffect,
@@ -81,6 +82,8 @@ function ConnectedBackups() {
       loadedSnapshot.current !== state.inventory.snapshot_id
     ) {
       loadedSnapshot.current = state.inventory.snapshot_id;
+      setResign(null);
+      setResignConfirmed(false);
       void load();
       setPlan(null);
       setConfirmed(false);
@@ -89,6 +92,8 @@ function ConnectedBackups() {
   async function prepare() {
     setBusy(true);
     try {
+      setResign(null);
+      setResignConfirmed(false);
       const p = await saveSession!.prepareRestore(selected[0]);
       setPlan({ id: p.plan_id, backup: selected[0] });
       setConfirmed(false);
@@ -125,12 +130,26 @@ function ConnectedBackups() {
     setBusy(true);
     setResign(null);
     setResignConfirmed(false);
+    setPlan(null);
+    setConfirmed(false);
     try {
       const p = await saveSession!.prepareResign();
       setResign({ id: p.plan_id, preview: (p as { preview?: Record<string, unknown> }).preview ?? {} });
       setMessage("");
     } catch (e) {
       if (!String(e).includes("RESIGN_CANCELLED")) setMessage(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function cancelResign() {
+    setBusy(true);
+    try {
+      await saveSession!.discard();
+      setResign(null);
+      setResignConfirmed(false);
+    } catch (error) {
+      setMessage(errorText(error));
     } finally {
       setBusy(false);
     }
@@ -333,7 +352,7 @@ function ConnectedBackups() {
               checked={confirmed}
               onChange={(e) => setConfirmed(e.target.checked)}
             />
-            游戏已回到标题界面
+            {"游戏已回到标题界面"}
           </label>
           <button
             disabled={!confirmed || locked}
@@ -345,10 +364,12 @@ function ConnectedBackups() {
       )}
       <section className="resign-panel">
         <h3>存档改签</h3>
-        <p>
-          把其他账号（或朋友分享）的角色存档导入到上方选中的存档位，并改成当前账号的签名，之后就能在这个账号下读取。
-          这个存档位原来的内容会先自动备份。别人分享给你的绘卷保持原主人不变。
-        </p>
+        {pc30001 ? <p>改签支持旧版和新版存档。请先回到标题界面，目标会自动备份。旧档保留原格式，由游戏读档时更新。其他玩家分享的绘卷保留原主人。</p> : (
+          <p>
+            把其他账号（或朋友分享）的角色存档导入到上方选中的存档位，并改成当前账号的签名，之后就能在这个账号下读取。
+            这个存档位原来的内容会先自动备份。别人分享给你的绘卷保持原主人不变。
+          </p>
+        )}
         <button disabled={locked || !state.inventory} onClick={() => void prepareResign()}>
           选择要导入的存档…
         </button>
@@ -362,12 +383,12 @@ function ConnectedBackups() {
             </dl>
             <label>
               <input type="checkbox" checked={resignConfirmed} onChange={(e) => setResignConfirmed(e.target.checked)} />
-              游戏已回到标题界面，确认用这个存档替换上方选中的存档位
+              {"游戏已回到标题界面，确认用这个存档替换上方选中的存档位"}
             </label>
             <button className="primary" disabled={!resignConfirmed || locked} onClick={() => void commitResign()}>
               确认改签
             </button>
-            <button disabled={locked} onClick={() => { setResign(null); void saveSession!.discard(); }}>取消</button>
+            <button disabled={locked} onClick={() => void cancelResign()}>取消</button>
           </div>
         )}
       </section>

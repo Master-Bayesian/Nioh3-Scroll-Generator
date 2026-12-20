@@ -58,6 +58,44 @@ impl RequestSchema {
         Ok(Self { root })
     }
 
+    /// Extend only the installed version's in-memory request contract.
+    pub(crate) fn enable_pc30001(&mut self) {
+        use serde_json::json;
+        for branch in self.root["oneOf"].as_array_mut().unwrap() {
+            let method = branch["properties"]["method"]["const"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned();
+            let props = &mut branch["properties"]["params"]["properties"];
+            let fields = match method.as_str() {
+                "candidate.preview" | "search.catalog" => props,
+                "search.start" | "search.feasibility" => {
+                    let query = &mut props["query"]["properties"];
+                    query["require_star_effect"] = json!({"type":"boolean"});
+                    query
+                }
+                _ => continue,
+            };
+            fields["playthrough"] = json!({"enum":[1,2,3,4,5]});
+            fields["record_type"] = json!({"enum":[0x1e82,0x516d,0xe604,0xdd82,0xd523]});
+            fields["revision"] = json!({"enum":[0,1,2]});
+            fields["calamity_extra"] = json!({"type":"boolean"});
+            if method != "search.catalog" {
+                fields["level"]["maximum"] = json!(200);
+            }
+            if method == "candidate.preview" {
+                for (key, max) in [
+                    ("counter", 65535),
+                    ("pity", 255),
+                    ("preservation_threshold", 10000),
+                    ("reroll_slot", 6),
+                ] {
+                    fields[key] = json!({"type":"integer","minimum":0,"maximum":max});
+                }
+            }
+        }
+    }
+
     /// `jsonschema.Draft7Validator(schema).is_valid(payload)` for one `oneOf`.
     ///
     /// The shipped schema is a `oneOf` over the protocol methods, so exactly one
@@ -353,6 +391,64 @@ mod tests {
             .accepts(&json!({"protocol": 1, "id": "", "method": "job.current", "params": {}})));
         assert!(!schema
             .accepts(&json!({"protocol": 1, "id": "a", "method": "not.a.method", "params": {}})));
+    }
+
+    #[test]
+    fn installed_search_schema_scope_for_star_filter() {
+        let legacy = schema();
+        let mut installed = legacy.clone();
+        installed.enable_pc30001();
+        let query = json!({
+            "playthrough": 3, "rarity": 4, "level": 180,
+            "primary_effect_ids": [], "required_secondary_ids": [], "required_secondary_id_groups": [],
+            "grace_effect_id": null, "minimum_roll_percent_by_effect_id": [],
+            "auxiliary": {
+                "required_terrain_effect_keys": [], "required_terrain_effect_key_groups": [],
+                "required_special_rule_keys": [], "required_special_rule_key_groups": [],
+                "required_enemy_lookup_keys": [], "required_enemy_lookup_key_groups": []
+            }
+        });
+        for method in ["search.start", "search.feasibility"] {
+            let params = if method == "search.start" {
+                json!({"query":query,"context_digest":"a".repeat(64),"result_count":1,
+                       "page_trials":65536,"job_trials":65536,"allow_cpu_fallback":true,"resume_token":null})
+            } else {
+                json!({"query":query})
+            };
+            let envelope = json!({"protocol":1,"id":"star","method":method,"params":params});
+            assert!(installed.accepts(&envelope), "{envelope}");
+            assert!(legacy.accepts(&envelope), "{envelope}");
+            for value in [
+                json!(true),
+                json!(false),
+                Value::Null,
+                json!(0),
+                json!("true"),
+            ] {
+                let mut frame = envelope.clone();
+                frame["params"]["query"]["require_star_effect"] = value.clone();
+                assert_eq!(installed.accepts(&frame), value.is_boolean(), "{frame}");
+                assert!(!legacy.accepts(&frame), "{frame}");
+            }
+            let mut frame = envelope;
+            frame["params"]["require_star_effect"] = json!(true);
+            assert!(!installed.accepts(&frame), "{frame}");
+        }
+        for (method, params) in [
+            (
+                "candidate.preview",
+                json!({"seed":42,"playthrough":3,"rarity":4,"level":180}),
+            ),
+            (
+                "search.catalog",
+                json!({"playthrough":3,"rarity":4,"locale":"en-US"}),
+            ),
+        ] {
+            let mut frame = json!({"protocol":1,"id":"star","method":method,"params":params});
+            assert!(installed.accepts(&frame), "{frame}");
+            frame["params"]["require_star_effect"] = json!(true);
+            assert!(!installed.accepts(&frame), "{frame}");
+        }
     }
 
     #[test]

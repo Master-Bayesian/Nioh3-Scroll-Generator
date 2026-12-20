@@ -17,6 +17,7 @@ export interface EquipmentFavorite {
   rarity: number;
   hell: boolean;
   hell_skill: number;
+  enhanced_skill?: number;
   effects: { effect_id: number; value: number; star?: boolean }[];
 }
 
@@ -46,9 +47,11 @@ function write(next: EquipmentFavorite[]) {
 }
 
 /** The same item with the same values is one favorite. */
-export function favoriteKey(item: Pick<CharacterEquipment, "item_id" | "level" | "plus" | "rarity"> & { effects: readonly { effect_id: number; value: number; star?: boolean }[]; hell?: boolean; hell_skill?: number }) {
-  return [item.item_id, item.level, item.plus, item.rarity, item.hell ? item.hell_skill ?? 0 : "-",
-    ...item.effects.map(effect => effect.effect_id + ":" + effect.value + (effect.star ? "*" : ""))].join("|");
+export function favoriteKey(item: Pick<CharacterEquipment, "item_id" | "level" | "plus" | "rarity"> & { effects: readonly { effect_id: number; value: number; star?: boolean }[]; hell?: boolean; hell_skill?: number; enhanced_skill?: number }) {
+  const base = [item.item_id, item.level, item.plus, item.rarity, item.hell ? item.hell_skill ?? 0 : "-",
+    ...item.effects.map(effect => effect.effect_id + ":" + effect.value + (effect.star ? "*" : ""))];
+  if (!item.hell && item.enhanced_skill) base.push("e:" + item.enhanced_skill);
+  return base.join("|");
 }
 
 export function useEquipmentFavorites() {
@@ -62,7 +65,7 @@ export function useEquipmentFavorites() {
 }
 
 /** Add the item as it is now, or remove it if it is already saved. Returns whether it is saved afterwards. */
-export function toggleEquipmentFavorite(item: CharacterEquipment): boolean {
+export function toggleEquipmentFavorite(item: CharacterEquipment & { enhanced_skill?: number }): boolean {
   const key = favoriteKey(item);
   const current = read();
   if (current.some(entry => entry.key === key)) {
@@ -70,6 +73,7 @@ export function toggleEquipmentFavorite(item: CharacterEquipment): boolean {
     return false;
   }
   if (current.length >= FAVORITE_LIMIT) throw new Error("装备收藏最多 " + FAVORITE_LIMIT + " 件，请先移除一些。");
+  const enhanced = !item.hell && item.enhanced_skill ? item.enhanced_skill : 0;
   write([{
     key,
     saved_at: Date.now(),
@@ -80,6 +84,7 @@ export function toggleEquipmentFavorite(item: CharacterEquipment): boolean {
     rarity: item.rarity,
     hell: !!item.hell,
     hell_skill: item.hell_skill ?? 0,
+    ...(enhanced > 0 ? { enhanced_skill: enhanced } : {}),
     effects: item.effects.map(effect => ({ effect_id: effect.effect_id, value: effect.value, ...(effect.star != null ? { star: effect.star } : {}) })),
   }, ...current]);
   return true;

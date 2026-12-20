@@ -19,9 +19,17 @@ use sha2::{Digest, Sha256};
 
 /// File name the product loads from `<application root>/bin`.
 pub const PREIMAGE_LIBRARY: &str = "nioh3_effect_preimage_accelerator.dll";
-/// SHA-256 of the verified shipped artifact (232,448 bytes).
+/// SHA-256 of the verified shipped effect and seed DirectCompute helper.
 pub const PREIMAGE_SHA256: &str =
-    "28d027b526eaa758025e52d8586a8ecdcaa575a3130e1aab46ba7e65b5a9eeac";
+    "51224b08ed1ed631add0348d7780ae5e74d234f9c276aaa98092e2421e2bb80e";
+
+// This shipped ABI 1 artifact predates the optional PC3 exports.
+const LEGACY_PREIMAGE_SHA256: &str =
+    "4a6cac5739bacef968935ce80b169c680f8a671cc828df14bd3a9d3ae4b101a7";
+
+pub(crate) fn verified_preimage_sha256(digest: &str) -> bool {
+    matches!(digest, PREIMAGE_SHA256 | LEGACY_PREIMAGE_SHA256)
+}
 /// `ERROR_RESULT`: the collecting export reports failure with this count.
 pub const ERROR_RESULT: u64 = u64::MAX;
 /// `-2`: the forward matcher reports a missing DirectCompute backend.
@@ -356,7 +364,7 @@ impl PreimageAccelerator {
             )));
         }
         let actual = file_sha256(&path)?;
-        if actual != PREIMAGE_SHA256 {
+        if !verified_preimage_sha256(&actual) {
             return Err(PreimageError::HashMismatch {
                 path: path.display().to_string(),
                 expected: PREIMAGE_SHA256.to_string(),
@@ -935,6 +943,11 @@ mod platform {
     }
 }
 
+/// The vendor selection shared by effect and seed DirectCompute operations.
+pub(crate) fn configured_vendor_id() -> u32 {
+    platform::configured_vendor_id()
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
@@ -959,7 +972,7 @@ mod tests {
     }
 
     fn data_root() -> PathBuf {
-        repo_root().join("nioh3_scroll_editor").join("data")
+        repo_root().join("data")
     }
 
     fn shipped_tables() -> nioh3_domain::effect::EffectTableIndex {

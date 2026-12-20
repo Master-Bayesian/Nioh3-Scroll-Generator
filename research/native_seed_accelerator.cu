@@ -2818,3 +2818,162 @@ extern "C" __declspec(dllexport) std::uint64_t collect_natural_pivot_seeds(
         output_trials,
         output_capacity);
 }
+
+
+#include "native_pc3_search_host.inl"
+#include "native_pc3_search_device.inl"
+
+namespace {
+namespace pc3 = pc3_host;
+
+__global__ void pc3_cuda_enumerate(const uint* words, pc3::Dispatch d, const uint* seeds,
+                                  P3Record* records, uint* compact) {
+    const uint i=blockDim.x*blockIdx.x+threadIdx.x;
+    if (i>=d.count) return;
+    P3Plan plan{words};
+    const uint seed=d.filtering ? seeds[d.offset+i] : p3Enumerate(plan,d.family,d.flat+i);
+    if (p3Natural(seed))
+        records[atomicAdd(compact,1)]={seed,d.offset+i,P3_NATURAL,0,0};
+}
+
+__global__ void pc3_cuda_effects(const uint* words, P3Record* records, const uint* compact, bool filtering) {
+    const uint i=blockDim.x*blockIdx.x+threadIdx.x;
+    if (i>=*compact) return;
+    P3Record r=records[i];
+    p3Effects({words},r,filtering);
+    records[i]=r;
+}
+
+__global__ void pc3_cuda_auxiliary(const uint* words, P3Record* records, const uint* compact) {
+    const uint i=blockDim.x*blockIdx.x+threadIdx.x;
+    if (i>=*compact) return;
+    P3Record r=records[i];
+    if (!(r.flags&P3_FAULT)) p3Auxiliary({words},r);
+    records[i]=r;
+}
+
+__global__ void pc3_cuda_finish(pc3::Dispatch d, const P3Record* records, const uint* compact,
+                               uint* stats, uint* output) {
+    const uint i=blockDim.x*blockIdx.x+threadIdx.x;
+    if (i>=*compact) return;
+    const P3Record r=records[i];
+    for (uint bit=0; bit<5; ++bit)
+        if (r.flags & (1u<<bit)) atomicAdd(stats+bit+1,1);
+    if (r.flags&P3_FAULT) {
+        atomicMax(stats+6,P3_NONE-r.offset);
+    } else if ((r.flags&P3_MATCH)==P3_MATCH) {
+        uint slot=atomicAdd(stats,1);
+        if (d.filtering) {
+            output[r.offset]=1;
+        } else if (slot<d.capacity) {
+            output[2*slot]=r.seed;
+            output[2*slot+1]=r.offset;
+        }
+    }
+}
+
+__global__ void pc3_cuda_self_test(uint* output) {
+    output[threadIdx.x]=p3SelfTestValue(threadIdx.x);
+}
+
+template<typename T> struct Pc3CudaBuffer {
+    T* ptr=nullptr;
+    Pc3CudaBuffer() = default;
+    Pc3CudaBuffer(const Pc3CudaBuffer&) = delete;
+    Pc3CudaBuffer& operator=(const Pc3CudaBuffer&) = delete;
+    ~Pc3CudaBuffer() { if (ptr) cudaFree(ptr); }
+    cudaError_t allocate(size_t n) { return cudaMalloc(&ptr,n*sizeof(T)); }
+};
+
+struct Pc3CudaStream {
+    cudaStream_t stream=nullptr;
+    ~Pc3CudaStream() { if (stream) cudaStreamDestroy(stream); }
+};
+
+uint pc3_run_cuda(const pc3::Plan& plan, bool filtering, uint64_t start, uint64_t stop,
+                 uint capacity, const uint* seeds, void* output, Pc3PageInfo& info) {
+    uint stats[pc3::counters]={};
+    if (start==stop) return pc3::complete(info,start,stop,capacity,stats);
+    Pc3CudaStream stream;
+    Pc3CudaBuffer<uint> words, seed_buffer, results, totals, compact;
+    Pc3CudaBuffer<P3Record> records;
+    const auto count=static_cast<uint>(stop-start);
+    const uint output_words=filtering ? count : std::max(1u,capacity*2);
+    auto check=[&](cudaError_t code) {
+        if (code==cudaSuccess) return true;
+        info.native_code=static_cast<uint>(code);
+        return false;
+    };
+    info.native_stage=Pc3Upload;
+    if (!check(cudaStreamCreateWithFlags(&stream.stream,cudaStreamNonBlocking)) ||
+        !check(words.allocate(plan.size)) || !check(results.allocate(output_words)) ||
+        !check(totals.allocate(pc3::counters)) || !check(compact.allocate(1)) ||
+        !check(records.allocate(std::min(count,pc3::dispatch_limit))) ||
+        !check(cudaMemcpyAsync(words.ptr,plan.words,plan.size*sizeof(uint),
+                               cudaMemcpyHostToDevice,stream.stream)) ||
+        !check(cudaMemsetAsync(totals.ptr,0,sizeof(stats),stream.stream))) return Pc3DeviceFailure;
+    if (filtering && (!check(seed_buffer.allocate(count)) ||
+        !check(cudaMemcpyAsync(seed_buffer.ptr,seeds,count*sizeof(uint),cudaMemcpyHostToDevice,stream.stream)) ||
+        !check(cudaMemsetAsync(results.ptr,0,output_words*sizeof(uint),stream.stream)))) return Pc3DeviceFailure;
+
+    info.native_stage=Pc3Dispatch;
+    for (uint64_t first=start; first<stop;) {
+        const auto d=pc3::dispatch(plan,first,stop,start,capacity,filtering);
+        const uint grid=(d.count+pc3::lanes-1)/pc3::lanes;
+        if (!check(cudaMemsetAsync(compact.ptr,0,sizeof(uint),stream.stream))) return Pc3DeviceFailure;
+        pc3_cuda_enumerate<<<grid,pc3::lanes,0,stream.stream>>>(words.ptr,d,seed_buffer.ptr,records.ptr,compact.ptr);
+        if (!check(cudaGetLastError())) return Pc3DeviceFailure;
+        pc3_cuda_effects<<<grid,pc3::lanes,0,stream.stream>>>(words.ptr,records.ptr,compact.ptr,filtering);
+        if (!check(cudaGetLastError())) return Pc3DeviceFailure;
+        pc3_cuda_auxiliary<<<grid,pc3::lanes,0,stream.stream>>>(words.ptr,records.ptr,compact.ptr);
+        if (!check(cudaGetLastError())) return Pc3DeviceFailure;
+        pc3_cuda_finish<<<grid,pc3::lanes,0,stream.stream>>>(d,records.ptr,compact.ptr,totals.ptr,results.ptr);
+        if (!check(cudaGetLastError())) return Pc3DeviceFailure;
+        first+=d.count;
+    }
+    if (!check(cudaStreamSynchronize(stream.stream))) return Pc3DeviceFailure;
+    info.native_stage=Pc3Readback;
+    if (!check(cudaMemcpy(stats,totals.ptr,sizeof(stats),cudaMemcpyDeviceToHost))) return Pc3DeviceFailure;
+    if (!stats[6] && stats[0]<=capacity) {
+        const size_t result_words=filtering ? count : 2u*stats[0];
+        if (result_words && !check(cudaMemcpy(output,results.ptr,result_words*sizeof(uint),
+                                             cudaMemcpyDeviceToHost))) return Pc3DeviceFailure;
+    }
+    return pc3::complete(info,start,stop,capacity,stats);
+}
+} // namespace
+
+extern "C" __declspec(dllexport) uint32_t pc3_seed_search_abi_version() {
+    return PC3_SEED_SEARCH_ABI;
+}
+extern "C" __declspec(dllexport) uint32_t pc3_seed_search_probe(uint32_t, Pc3Caps* caps) {
+    if (!caps || caps->struct_bytes!=sizeof(Pc3Caps)) return Pc3Invalid;
+    *caps={}; caps->struct_bytes=sizeof(Pc3Caps);
+    Pc3CudaBuffer<uint> results;
+    if (results.allocate(4)!=cudaSuccess) return Pc3DeviceFailure;
+    pc3_cuda_self_test<<<1,4>>>(results.ptr);
+    uint observed[4]={};
+    if (cudaGetLastError()!=cudaSuccess ||
+        cudaMemcpy(observed,results.ptr,sizeof(observed),cudaMemcpyDeviceToHost)!=cudaSuccess)
+        return Pc3DeviceFailure;
+    if (!pc3::probe_answers(observed)) return Pc3EvaluationFault;
+    pc3::caps(*caps,1);
+    return Pc3Ok;
+}
+extern "C" __declspec(dllexport) uint32_t pc3_seed_search_collect(
+    const uint32_t* words, uint32_t size, const Pc3Window* w, Pc3Hit* hits, Pc3PageInfo* info) {
+    if (!pc3::begin(info,1) || !pc3::window(w,hits)) return Pc3Invalid;
+    const pc3::Plan plan{words,size};
+    const auto status=pc3::validate(plan,false,w->start_flat,w->stop_flat);
+    if (status!=Pc3Ok) return status;
+    return pc3_run_cuda(plan,false,w->start_flat,w->stop_flat,w->output_capacity,nullptr,hits,*info);
+}
+extern "C" __declspec(dllexport) uint32_t pc3_seed_search_filter(
+    const uint32_t* words, uint32_t size, uint32_t, const uint32_t* seeds, uint32_t count,
+    uint32_t* outcomes, Pc3PageInfo* info) {
+    if (!pc3::begin(info,1) || (count && (!seeds || !outcomes))) return Pc3Invalid;
+    const pc3::Plan plan{words,size};
+    const auto status=pc3::validate(plan,true,0,count);
+    if (status!=Pc3Ok) return status;
+    return pc3_run_cuda(plan,true,0,count,count,seeds,outcomes,*info);
+}

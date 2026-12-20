@@ -1,0 +1,398 @@
+//! Installed-only PC 3.00.01. The worker owns the snapshot and binds every
+//! preview and search to it. No legacy resource index participates.
+use crate::{
+    collector::MaterializedCandidate,
+    engine::{self, ComposedPreview, EngineError},
+    grace_map::GraceOutputMap,
+    model::{Candidate, CandidateEffect, RecordStage},
+    payload,
+    query::SearchQuery,
+    recommended_level::RecommendedLevelCurve,
+};
+use nioh3_domain::effect::GraceMap;
+use nioh3_pc30001::{
+    scroll_engine::{self as sc, ScrollContext, Stream},
+    Catalog, Locale, Resources, Revision,
+};
+use serde_json::{json, Value};
+use std::{collections::BTreeMap, path::PathBuf, sync::Mutex};
+mod generation;
+mod roster;
+mod search;
+pub(crate) use search::{bench::run as run_fused_bench, Factory};
+type Result<T> = std::result::Result<T, String>;
+type Output = (Candidate, Value, Value, ComposedPreview);
+pub(crate) fn invalid(e: String) -> EngineError {
+    EngineError::new("INVALID_REQUEST", e)
+}
+fn mismatch(e: String) -> EngineError {
+    EngineError::new("RESOURCE_MISMATCH", e)
+}
+fn num<T: TryFrom<i64>>(v: &Value, key: &str, default: T) -> Result<T> {
+    let Some(value) = v.get(key) else {
+        return Ok(default);
+    };
+    crate::schema::integral(value)
+        .and_then(|n| T::try_from(n).ok())
+        .ok_or_else(|| format!("invalid {key}"))
+}
+fn word(r: &[u8], i: usize) -> u16 {
+    u16::from_le_bytes([r[i], r[i + 1]])
+}
+fn long(r: &[u8], i: usize) -> u32 {
+    u32::from_le_bytes([r[i], r[i + 1], r[i + 2], r[i + 3]])
+}
+fn float(r: &[u8], i: usize) -> f32 {
+    f32::from_bits(long(r, i))
+}
+fn index(v: u32, n: u32) -> u32 {
+    ((v as f32 / 65536.0 * n as f32) as u32).min(n - 1)
+}
+
+#[derive(Clone, Copy)]
+struct Profile {
+    ctx: ScrollContext,
+    revision: Revision,
+    category: u8,
+    seed: u32,
+    mask: u8,
+    level: u16,
+}
+impl Profile {
+    fn parse(v: &Value) -> Result<Self> {
+        let supplied = num(v, "playthrough", 3u8)?;
+        let item = num(
+            v,
+            "record_type",
+            *crate::grace_map::CATEGORY_TO_TYPE
+                .get(supplied as usize)
+                .ok_or("invalid playthrough")?,
+        )?;
+        let ng = sc::playthrough(item)?;
+        let category = if item == sc::CALAMITY { 5 } else { ng };
+        if v.get("playthrough").is_some() && supplied != category && supplied != ng {
+            return Err("scroll type and playthrough disagree".into());
+        }
+        let ctx = ScrollContext::new(item, num(v, "rarity", 0)?)?;
+        let revision = sc::assembly_revision(num(v, "revision", 2)?)?;
+        let extra = match v.get("calamity_extra") {
+            None => false,
+            Some(value) => value.as_bool().ok_or("invalid Calamity mode")?,
+        };
+        let level = num(v, "level", 200u16)?;
+        if !(1..=200).contains(&level) {
+            return Err("invalid level".into());
+        }
+        if extra && item != sc::CALAMITY {
+            return Err("extra mode requires Calamity".into());
+        }
+        let seed = sc::assembly_seed(item, num(v, "seed", 0)?, extra);
+        if item != sc::CALAMITY && seed & 0x30000000 != 0 {
+            return Err("Calamity bits on ordinary scroll".into());
+        }
+        Ok(Self {
+            ctx,
+            revision,
+            category,
+            seed,
+            mask: sc::grace_mask(item, seed),
+            level,
+        })
+    }
+    fn revision_number(self) -> u8 {
+        match self.revision {
+            Revision::Original => 1,
+            Revision::Expanded => 2,
+        }
+    }
+}
+fn query_params(q: &SearchQuery, seed: u32) -> Value {
+    let mut v = json!({"playthrough":q.playthrough,"rarity":q.rarity,"level":q.level,"revision":q.revision,"calamity_extra":q.calamity_extra,"seed":seed});
+    if let Some(id) = q.record_type {
+        v["record_type"] = json!(id);
+    }
+    v
+}
+pub(crate) struct Installed {
+    pub r: Resources,
+    path: PathBuf,
+    digest: String,
+    maps: BTreeMap<(u16, u8, u8), GraceMap>,
+    catalogs: Mutex<BTreeMap<String, Catalog>>,
+    fused_resources: std::sync::OnceLock<bool>,
+}
+impl Installed {
+    pub fn load(digest: &str) -> Result<Self> {
+        let (path, r) = nioh3_data::installed_pc30001()?;
+        let mut maps = BTreeMap::new();
+        for (item, mask) in [
+            (0x1e82, 1),
+            (0x516d, 1),
+            (0xe604, 1),
+            (0xdd82, 1),
+            (sc::CALAMITY, 2),
+            (sc::CALAMITY, 4),
+        ] {
+            for g in [4, 5] {
+                if let Some(map) = nioh3_data::pc30001_grace_map(&r, item, g, mask)? {
+                    maps.insert((item, g, mask), map);
+                }
+            }
+        }
+        Ok(Self {
+            r,
+            path,
+            digest: digest.into(),
+            maps,
+            catalogs: Default::default(),
+            fused_resources: Default::default(),
+        })
+    }
+    fn has_fused_resources(&self) -> bool {
+        use sha2::{Digest, Sha256};
+        // PC 3.0.2.0 executable and the parameter bytes actually loaded for this worker.
+        const QUALIFIED_EXECUTABLE: &str =
+            "1756a19a31bad186c96e5e2fbefd4513aeaaa83a428cca127b1e742ada4c19f2";
+        const QUALIFIED_PARAMETERS: &str =
+            "b9d673c9fe3539c3e8ec70bd9e6cdf26e50aa32cf6f0cfbae9df9938653223d6";
+        *self.fused_resources.get_or_init(|| {
+            self.r.parameter_digest() == QUALIFIED_PARAMETERS
+                && std::fs::File::open(&self.path).is_ok_and(|mut executable| {
+                    let mut digest = Sha256::new();
+                    std::io::copy(&mut executable, &mut digest).is_ok()
+                        && format!("{:x}", digest.finalize()) == QUALIFIED_EXECUTABLE
+                })
+        })
+    }
+    fn map(&self, p: Profile) -> Option<&GraceMap> {
+        self.maps.get(&(p.ctx.item, p.ctx.grade.get(), p.mask))
+    }
+    pub fn check_map(&self, m: &GraceOutputMap, v: &Value) -> Result<()> {
+        let mask = num(v, "mode_mask", 1u8)?;
+        let map = self
+            .maps
+            .get(&(m.record_type, m.rarity, mask))
+            .ok_or("unknown Grace mode")?;
+        if m.playthrough != map.capture_state
+            || m.effect_slot != map.effect_slot
+            || m.to_domain_map()?.ranges != map.ranges
+        {
+            return Err("Cache differs from verified installed Grace partition".into());
+        }
+        Ok(())
+    }
+    pub fn resolve(&self, q: &mut SearchQuery) -> Result<()> {
+        let p = Profile::parse(&query_params(q, 0))?;
+        q.installed = true;
+        q.playthrough = p.category;
+        q.record_type = Some(p.ctx.item);
+        for id in q.grace_effect_ids.iter().chain(q.grace_effect_id.iter()) {
+            if !self
+                .map(p)
+                .is_some_and(|m| m.ranges.iter().any(|a| a.effect_id == *id))
+            {
+                return Err("Grace outside selected rarity or mode".into());
+            }
+        }
+        let rows = roster::terrains(&self.r, p.revision);
+        for option in &q.terrain_selection_ids {
+            let i = rows
+                .iter()
+                .position(|row| roster::option_id(row) == *option)
+                .ok_or("unknown installed terrain")?;
+            q.auxiliary.terrain_row_indices.push(i as u32);
+        }
+        if q.enemy_variant == crate::query::EnemyVariant::Expedition {
+            return Err("Expedition substitution is not verified for this version".into());
+        }
+        Ok(())
+    }
+    pub fn materialize(
+        &self,
+        q: &SearchQuery,
+        seed: u32,
+        trial: u64,
+    ) -> Result<MaterializedCandidate> {
+        let (candidate, payload, _, composition) =
+            self.compose(&query_params(q, seed), Some(trial))?;
+        let ordinary: Vec<_> = candidate
+            .effects
+            .iter()
+            .filter(|e| e.metadata & 0x20000 == 0 && e.effect_id != 1)
+            .collect();
+        let roll_ok = |e: &&CandidateEffect| {
+            q.minimum_roll_percent_by_effect_id
+                .iter()
+                .chain(&q.grouped_rolls)
+                .all(|(id, min)| e.effect_id != *id || e.roll_percent.is_some_and(|n| n >= *min))
+        };
+        let offset = usize::from(!q.primary_effect_ids.is_empty());
+        let contains = |id: &u32| {
+            ordinary
+                .iter()
+                .skip(offset)
+                .any(|e| e.effect_id == *id && roll_ok(e))
+        };
+        let matches = (offset == 0
+            || ordinary
+                .first()
+                .is_some_and(|e| q.primary_effect_ids.contains(&e.effect_id) && roll_ok(e)))
+            && q.required_secondary_ids.iter().all(contains)
+            && q.required_secondary_id_groups
+                .iter()
+                .all(|g| g.iter().any(contains))
+            && (q.initial_challenge_counts.is_empty()
+                || q.initial_challenge_counts
+                    .contains(&(composition.initial_challenge_capacity as u8)))
+            && engine::auxiliary_criteria_match(q, &composition.auxiliary);
+        Ok(MaterializedCandidate {
+            candidate,
+            payload,
+            auxiliary_match: Some(matches),
+            enemy_occurrence_match: Some(engine::enemy_occurrence_groups_match(q, &composition)),
+        })
+    }
+    pub fn compose(&self, v: &Value, trial: Option<u64>) -> Result<Output> {
+        let p = Profile::parse(v)?;
+        let composition = roster::compose(&self.r, p)?;
+        let generation = generation::Generation {
+            r: &self.r,
+            p,
+            mode: composition.auxiliary.mode,
+        };
+        let stage = generation.stage(self.map(p))?;
+        let effects = generation.finalize(&stage)?;
+        let candidate = Candidate {
+            seed: p.seed,
+            rarity: p.ctx.grade.get(),
+            playthrough: Some(p.category),
+            record_stage: RecordStage::InstalledPreview {
+                revision: p.revision_number(),
+                level: p.level,
+            },
+            record: Vec::new(),
+            installation_record: None,
+            effects,
+            joint_search_trial: trial,
+        };
+        let mut data = payload::candidate_payload_json(&candidate, &self.digest, &composition);
+        let mut transfer = payload::transfer_json(&candidate, &self.digest, p.level);
+        for obj in [&mut data, &mut transfer] {
+            obj["revision"] = json!(p.revision_number());
+            obj["record_type"] = json!(p.ctx.item);
+            obj["mode_mask"] = json!(p.mask);
+            obj["installable"] = json!(true);
+            obj["stage_one_effects"] =
+                json!(stage.iter().map(payload::effect_json).collect::<Vec<_>>());
+        }
+        data["evidence"] = json!("bounded_installed_replay");
+        data["auxiliary"]["mode"] = json!(composition.auxiliary.mode);
+        data["auxiliary"]["selector"] = json!(composition.auxiliary.descriptor_selector);
+        data["auxiliary"]["descriptor_flags"] = json!(composition.auxiliary.descriptor_flags);
+        if trial.is_none() {
+            data["completion"] = generation.predict(
+                &candidate.effects,
+                v,
+                composition.initial_challenge_capacity,
+            )?;
+        }
+        Ok((candidate, data, transfer, composition))
+    }
+    pub fn catalog(
+        &self,
+        v: &Value,
+        level: &RecommendedLevelCurve,
+    ) -> std::result::Result<Value, EngineError> {
+        let p = Profile::parse(v).map_err(invalid)?;
+        let locale = v["locale"].as_str().unwrap_or_default();
+        let mut catalogs = self.catalogs.lock().unwrap_or_else(|e| e.into_inner());
+        if !catalogs.contains_key(locale) {
+            let loc = match locale {
+                "en-US" => Locale::English,
+                "zh-CN" => Locale::Chinese,
+                "ja-JP" => Locale::Japanese,
+                _ => return Err(invalid("unsupported locale".into())),
+            };
+            catalogs.insert(
+                locale.into(),
+                Catalog::load(&self.path, loc).map_err(mismatch)?,
+            );
+        }
+        let c = &catalogs[locale];
+        let ng = sc::playthrough(p.ctx.item).map_err(invalid)?;
+        let mut ids = std::collections::BTreeSet::new();
+        for column in 59..=62 {
+            for bonus in [true, false] {
+                for special in [false, true] {
+                    if special && p.ctx.item != sc::CALAMITY {
+                        continue;
+                    }
+                    let pool = self
+                        .r
+                        .candidates(
+                            p.ctx,
+                            sc::CandidateFilter {
+                                column,
+                                old: None,
+                                prior_groups: &[],
+                                caps: &self.r.capacities(p.ctx.grade),
+                                stage: Some(sc::SlotRequest { bonus, special }),
+                            },
+                        )
+                        .map_err(mismatch)?;
+                    ids.extend(pool.into_iter().map(|x| x.0));
+                }
+            }
+        }
+        let effect = |id: u16| json!({"effect_id":id,"name":c.effects.get(&id).map(|e|e.name.clone()).unwrap_or_else(||format!("{id:04X}"))});
+        let ordinary = ids.into_iter().map(effect).collect::<Vec<_>>();
+        let grace = self
+            .map(p)
+            .into_iter()
+            .flat_map(|m| &m.ranges)
+            .map(|a| effect(a.effect_id as u16))
+            .collect::<Vec<_>>();
+        let enemies=self.r.roster(p.revision).iter().filter(|r|r[18]&(1<<(ng-1))!=0).map(|r|{let id=long(r,4);json!({"lookup_key":id,"role":r[21],"name":c.enemies.iter().find(|e|e.id==id).map(|e|e.name.clone()).unwrap_or_else(||format!("{id:X}"))})}).collect::<Vec<_>>();
+        let terrain=roster::terrains(&self.r,p.revision).iter().map(|r|json!({"option_id":roster::option_id(r),"name":format!("Terrain {:02X}",r[8]),"effect_keys":roster::keys(r),"aggregate":false})).collect::<Vec<_>>();
+        let bit = if ng == 4 { p.mask << 1 } else { 0 };
+        let mut families: BTreeMap<&str, Vec<u16>> = BTreeMap::new();
+        let rules = c
+            .rules
+            .iter()
+            .filter(|e| {
+                (!e.expanded || p.revision == Revision::Expanded)
+                    && e.weights[ng as usize - 1] > 0
+                    && e.flags & 1 != 0
+                    && (e.flags & 14 == 0 || e.flags & bit != 0)
+            })
+            .map(|e| {
+                families.entry(&e.name).or_default().push(e.id);
+                json!({"key":e.id,"name":e.name,"variant":e})
+            })
+            .collect::<Vec<_>>();
+        let families = families
+            .into_iter()
+            .map(|(name, keys)| json!({"name":name,"keys":keys}))
+            .collect::<Vec<_>>();
+        Ok(
+            json!({"context_digest":self.digest,"ordinary_effects":ordinary,"grace_effects":grace,"terrain_options":terrain,"enemy_options":enemies,"special_rule_options":rules,"special_rule_families":families,"recommended_level":level.metadata(),"record_type":p.ctx.item,"revision":p.revision_number(),"mode_mask":p.mask}),
+        )
+    }
+}
+pub(crate) fn cache_matches(m: &GraceOutputMap, q: &SearchQuery) -> bool {
+    m.rarity == q.rarity
+        && Some(m.record_type) == q.record_type
+        && m.playthrough
+            == format!(
+                "installed-mode-{}",
+                if q.playthrough == 5 {
+                    if q.calamity_extra {
+                        4
+                    } else {
+                        2
+                    }
+                } else {
+                    1
+                }
+            )
+}

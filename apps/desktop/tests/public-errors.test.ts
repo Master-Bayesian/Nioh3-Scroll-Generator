@@ -223,6 +223,9 @@ test("character editing refusals are explained in the player's terms", () => {
     ["OPERATION_REJECTED: Save changed since it was read; reload the character", /存档文件刚刚发生了变化/],
     ["OPERATION_REJECTED: Only occupied equipment slots may be edited", /装备格是空的/],
     ["OPERATION_REJECTED: Nothing to change", /没有需要修改的内容/],
+    ["OPERATION_REJECTED: This item never becomes a hell weapon", /不会变成地狱武器/],
+    ["OPERATION_REJECTED: A hell weapon has the rarity the character's progress gives it", /改稀有度/],
+    ["OPERATION_REJECTED: Choose a hell martial skill this weapon can have at this level", /地狱武技/],
   ];
   for (const [raw, expected] of cases) assert.match(publicError(raw), expected, raw);
 });
@@ -252,6 +255,7 @@ test("a save the game wrote after preview is a stale snapshot, not a failure to 
 test("refusals the player can clear say which step clears them", () => {
   const cases: [string, RegExp][] = [
     ["Save changed after preparation; no write attempted", /重新读取/],
+    ["Hell grade exceeds progress", /进度.*地狱武器/],
     ["Inventory changed between batch items", /停下来/],
     ["Insufficient scroll capacity", /空位/],
     ["Inventory data is not loaded", /进入角色/],
