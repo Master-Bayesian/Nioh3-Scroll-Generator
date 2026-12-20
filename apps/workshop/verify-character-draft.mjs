@@ -151,9 +151,19 @@ const liveCharacter = {
   equipment: [equipment(42), equipment(43), { ...equipment(44), item_id: 0xbd6b, type_class: 54 }, { ...equipment(45), item_id: 0xfffe, type_class: 54 }, accessory, conflictingAccessory, mixedEnvironment, restrictedSkill, dlcReward, originPending, pendingAccessory, ninjaMixed, starMaximum, storedWrongRoll],
   items: [{ container: 'held', slot_index: 3, item_id: 8001, quantity: 5, limit: 99, record_sha256: 'c'.repeat(64) }],
 };
+const pc3 = new URLSearchParams(location.search).has('pc3');
+const fixedSet = (slot, rarity, set_bonus_plus, verdict) => ({
+  ...equipment(slot), rarity, set_bonus_plus, locked: false, favorite: false,
+  effects: [{ index: 0, effect_id: 15, value: 0, star: false }],
+  audit: { natural: verdict === 'natural', verdict, findings: [] },
+});
+const saveEquipment = pc3 ? [
+  fixedSet(42, 4, false, 'natural'), fixedSet(43, 5, false, 'unverified'),
+  fixedSet(44, 5, true, 'natural'), fixedSet(45, 4, true, 'unnatural'),
+] : [equipment(42), equipment(43)];
 const saveCharacter = {
   save_id: saveId, source_sha256: sourceSha, currencies: { amrita: 0, gold: 0 },
-  equipment_slots: 2, equipment: [equipment(42), equipment(43)], items: [], generation,
+  equipment_slots: saveEquipment.length, equipment: saveEquipment, items: [], generation,
 };
 const candidate = (effect_id, group, best = { value: 100, roll: 2 }, star = false) =>
   ({ effect_id, star, min: best.value, max: best.value, best, group, masks: [0, 0] });
@@ -186,6 +196,16 @@ window.__seed.execute = async (command) => {
   if (method === 'save.inventory') return structuredClone(emptyInventory);
   if (method === 'save.operations') return { operations: [] };
   if (method === 'save.character') return structuredClone(saveCharacter);
+  if (method === 'save.equipment_rules' && pc3) {
+    if (window.__seed.holdSetRules) {
+      window.__seed.holdSetRules = false;
+      await new Promise(resolve => { window.__seed.releaseSetRules = resolve; });
+    }
+    return {
+      ...rules(params.item_id), rarity: params.rarity, roles: ['set'], set_effect: 15, familiarity_cap: 99900,
+      set_bonus_plus_eligible: params.rarity === 5 && !window.__seed.ineligibleSetRules,
+    };
+  }
   if (method === 'runtime.equipment_rules') {
     if (params.item_id === 0xfffe) return { item_id: params.item_id, known: false };
     if (params.item_id === 0xf5ca) return {
@@ -299,7 +319,11 @@ let session;
 try {
   if (!options.exe) {
   const built = await build({
-    entryPoints: [join(repoRoot, 'apps/workshop/main.tsx')],
+    stdin: { contents: `
+      import { markUnavailable } from '../tauri/pc30001-data';
+      import './main';
+      if (new URLSearchParams(location.search).has('pc3')) markUnavailable('');
+    `, resolveDir: join(repoRoot, 'apps/workshop'), loader: 'ts' },
     bundle: true,
     write: false,
     outdir: 'out',
@@ -360,7 +384,7 @@ try {
   }
   const browserErrors = [];
   evidence.browserErrors = browserErrors;
-  async function openEditor(locale, liveMode = 'ready') {
+  async function openEditor(locale, liveMode = 'ready', query = '') {
     const page = nativePage || await context.newPage();
     if (nativePage) {
       // A fresh document gives each locale an independent effect-value cache and fixture.
@@ -379,11 +403,12 @@ try {
       const titles = { 'zh-CN': '简体中文', 'en-US': 'English', 'ja-JP': '日本語' };
       await page.locator('.language-button').click();
       await page.locator('.side-popup button').filter({ hasText: titles[locale] }).click();
-    } else await page.goto(serverUrl);
+    } else await page.goto(serverUrl + query);
     await page.waitForSelector('#root .shell', { timeout: 30000 });
     await page.locator('nav.nav > button').nth(4).click();
     await page.locator('.character-page').waitFor({ timeout: 15000 });
-    await page.waitForFunction(() => window.__seed.calls.some((call) => call.method === 'runtime.character_snapshot'));
+    const snapshotMethod = query === '?pc3' ? 'save.character' : 'runtime.character_snapshot';
+    await page.waitForFunction(method => window.__seed.calls.some(call => call.method === method), snapshotMethod);
     return page;
   }
 
@@ -682,6 +707,88 @@ try {
     await page.locator('.character-save-plan').waitFor({state:'hidden'});
     assert.equal(await plus.inputValue(),'0');
     record('Same-name gear retains separate slots, replaces one staged draft and discards together',true);
+    await page.close();
+  }
+  if (!nativePage && runLabel !== 'before') {
+    const page = await openEditor('zh-CN', 'ready', '?pc3');
+    await page.evaluate(() => { window.__seed.batch = 1; });
+    const detail = page.locator('.character-detail');
+    const rarity = detail.locator('.character-fields input').nth(3);
+    const setPlus = detail.getByRole('checkbox', { name: /^套装\+/ });
+    const lock = detail.getByRole('checkbox', { name: /^保护/ });
+    const enabledSetPlus = setPlus.and(page.locator(':enabled'));
+    const apply = detail.locator('.character-actions button.primary');
+    const select = slot => page.locator('[data-row="equipment-' + slot + '"]').click();
+    const modded = detail.locator('.character-edit-modes button').nth(1);
+    const checkSetPlus = async (name, checked, enabled) => {
+      await setPlus.waitFor();
+      requireCheck(name, await setPlus.isChecked() === checked && await setPlus.isEnabled() === enabled);
+    };
+    const stage = async (name, slot, expected) => {
+      const count = await page.evaluate(() => window.__seed.batch);
+      await apply.click();
+      await page.waitForFunction(count => window.__seed.batch === count + 1, count);
+      await detail.locator('[data-draft-state="unchanged"]').waitFor();
+      const patch = await page.evaluate(slot => {
+        const edit = window.__seed.calls.findLast(call => call.method === 'save.prepare_character_edit');
+        return edit.params.equipment.find(entry => entry.slot_index === slot).patch;
+      }, slot);
+      assert.deepEqual(patch, expected, name);
+      record(name, true, patch);
+    };
+
+    await select(42);
+    await rarity.fill('5');
+    await setPlus.check();
+    await setPlus.uncheck();
+    await setPlus.check();
+    await rarity.fill('4');
+    await checkSetPlus('R4 rarity revert immediately clears and disables the pending repair', false, false);
+    await rarity.fill('5');
+    await enabledSetPlus.waitFor();
+    await checkSetPlus('Returning to eligible R5 does not revive the cancelled repair', false, true);
+    await setPlus.check();
+    await rarity.fill('4');
+    await lock.check();
+    await stage('Reverted R4 accepts a lock-only patch with Set Bonus+ omitted', 42, { locked: true });
+
+    await select(43);
+    await setPlus.check();
+    await checkSetPlus('Legal mode allows cancelling a checked missing-bit R5 repair', true, true);
+    await setPlus.uncheck();
+    await lock.check();
+    await stage('R5 repair cancellation accepts a lock-only patch with Set Bonus+ omitted', 43, { locked: true });
+
+    await select(44);
+    await checkSetPlus('Legal mode protects a stored R5 Set Bonus+', true, false);
+    await modded.click();
+    await setPlus.uncheck();
+    await stage('Modded mode stages an explicit clear of a stored R5 Set Bonus+', 44, { set_bonus_plus: false });
+
+    await select(45);
+    await checkSetPlus('Imported R4 keeps its stored Set Bonus+ visible and disabled', true, false);
+    await modded.click();
+    await checkSetPlus('Modded mode leaves an ineligible imported R4 Set Bonus+ disabled', true, false);
+    await lock.check();
+    await stage('Imported R4 accepts a lock-only patch with Set Bonus+ omitted', 45, { locked: true });
+
+    await select(43);
+    await setPlus.check();
+    await page.evaluate(() => {
+      window.__seed.holdSetRules = true;
+      window.__seed.ineligibleSetRules = true;
+    });
+    const level = detail.locator('.character-fields input').first();
+    await level.fill('181');
+    await page.waitForFunction(() => !!window.__seed.releaseSetRules);
+    await checkSetPlus('Waiting for rules disables the control without showing a trapped repair', false, false);
+    await page.evaluate(() => { window.__seed.releaseSetRules(); });
+    await detail.getByText('合法上限：999', { exact: true }).waitFor();
+    await stage('Resolved ineligible rules drop the pending repair from the patch', 43, { level: 181, locked: true });
+    await page.evaluate(() => { window.__seed.ineligibleSetRules = false; });
+    await level.fill('180');
+    await enabledSetPlus.waitFor();
+    await checkSetPlus('Fresh eligible rules do not restore an abandoned repair', false, true);
     await page.close();
   }
   if (nativePage && runLabel !== 'before') {

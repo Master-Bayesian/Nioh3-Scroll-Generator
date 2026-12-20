@@ -54,9 +54,21 @@ export function pc3LegalChangesFit(
   });
 }
 
-export function setBonusPlusChange(stored: boolean | undefined, draft: boolean, downgraded: boolean): boolean | undefined {
-  const target = downgraded ? false : draft;
-  return target === (stored ?? false) ? undefined : target;
+export function setBonusPlusAfterRarityChange(
+  stored: boolean, storedRarity: number, draft: boolean, newRarity: number | null, wasDowngraded: boolean,
+): boolean {
+  if (newRarity === null) return draft;
+  if (newRarity >= PC3_RARITY_CAP) return wasDowngraded ? stored : draft;
+  return stored && newRarity >= storedRarity;
+}
+
+export function setBonusPlusControl(stored: boolean, draft: boolean, targetEligible: boolean, modded: boolean, downgraded: boolean) {
+  const disabled = !targetEligible || (stored && !modded);
+  return { disabled, checked: !downgraded && (disabled ? stored : draft) };
+}
+
+export function setBonusPlusChange(stored: boolean, draft: boolean): boolean | undefined {
+  return draft === stored ? undefined : draft;
 }
 
 export const setBonusPlusStatus = (enabled: boolean) => enabled ? "套装+：有" : "套装+：无";

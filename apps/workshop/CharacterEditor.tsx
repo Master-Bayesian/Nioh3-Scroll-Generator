@@ -42,7 +42,7 @@ import { localize, localizeFormat } from "./presentation";
 import {
   PC3_EDIT_RANGE_ERROR, PC3_LEVEL_CAP, PC3_MODDED_FAMILIARITY_CAP, PC3_OUT_OF_RANGE,
   PC3_RANGE_LABELS, PC3_RARITY_CAP, pc3LegalChangesFit, pc3LegalRange, pc3PlusCap,
-  setBonusPlusChange, setBonusPlusStatus,
+  setBonusPlusAfterRarityChange, setBonusPlusChange, setBonusPlusControl, setBonusPlusStatus,
   type Pc3BoundField, type Pc3EquipmentRulesFields, type Pc3SetBonusPlusField,
 } from "./pc3-equipment-edit";
 
@@ -354,7 +354,7 @@ function patchOf(row: CharacterEquipment, draft: Draft, keepsMarker: (index: num
   const targetEnhanced = !draft.hell && targetRarity >= 5 ? draft.enhanced_skill : 0;
   if (pc30001 && targetEnhanced !== rowEnhanced) patch.enhanced_skill = targetEnhanced;
   if (pc30001) {
-    const setPlus = setBonusPlusChange(row.set_bonus_plus, draft.set_bonus_plus, targetRarity < 5 && targetRarity < row.rarity);
+    const setPlus = setBonusPlusChange(Boolean(row.set_bonus_plus), draft.set_bonus_plus);
     if (setPlus !== undefined) patch.set_bonus_plus = setPlus;
   }
   if (draft.locked !== !!row.locked) patch.locked = draft.locked;
@@ -837,9 +837,21 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     rarity,
     familiarity: draftFamiliarity,
   };
-  const setPlusDowngraded = !!row && rarity !== null && rarity < 5 && rarity < row.rarity;
-  const draftSetPlus = !!draft?.set_bonus_plus && !setPlusDowngraded;
-  const setPlusEligible = rules?.set_bonus_plus_eligible === true;
+  const storedSetPlus = Boolean(row?.set_bonus_plus);
+  const setPlusDowngraded = !!row && rarity !== null && rarity < PC3_RARITY_CAP && rarity < row.rarity;
+  const setPlusEligible = rarity === PC3_RARITY_CAP && rules?.set_bonus_plus_eligible === true;
+  const draftSetPlus = draft?.set_bonus_plus ?? false;
+  const setPlusControl = setBonusPlusControl(storedSetPlus, draftSetPlus, setPlusEligible, modded, setPlusDowngraded);
+  const rulesResolved = rules !== null || (ruleState.kind === "unverified" && ruleState.identity === ruleIdentity);
+
+  useEffect(() => {
+    if (!pc30001 || adding || draftSetPlus === setPlusControl.checked) return;
+    // Preserve staged edits while rules are loading. A resolved ineligible
+    // target or Legal protection restores the stored bit.
+    if (rulesResolved || (storedSetPlus && !modded)) {
+      setDraft(current => current && { ...current, set_bonus_plus: setPlusControl.checked });
+    }
+  }, [adding, draftSetPlus, modded, rulesResolved, setPlusControl.checked, storedSetPlus]);
 
   useEffect(() => {
     if (!row || rarity === null || level === null || ruleIdentity === null) {
@@ -1523,11 +1535,12 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
             && (id === EMPTY_EFFECT || effect.value.trim() === String(before.value))
             && effect.roll === null;
         });
-      const setPlusPatch = setBonusPlusChange(row.set_bonus_plus, draft.set_bonus_plus, setPlusDowngraded);
+      const setPlusPatch = setBonusPlusChange(storedSetPlus, draft.set_bonus_plus);
       if (pc30001 && !adding) {
         if (!modded && (!draftBounds || !pc3LegalChangesFit(row, draftBounds, rules?.familiarity_cap)))
           throw new Error(PC3_EDIT_RANGE_ERROR);
-        if ((setPlusPatch === true && !setPlusEligible) || (setPlusPatch === false && !modded && !setPlusDowngraded))
+        if ((setPlusPatch === true && !setPlusEligible)
+          || (setPlusPatch === false && !setPlusDowngraded && (!modded || !setPlusEligible)))
           throw new Error("EQUIPMENT_SET_BONUS_PLUS_UNSUPPORTED");
       }
       const setPlusRepair = pc30001 && setPlusPatch === true && setPlusEligible;
@@ -2350,7 +2363,10 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
               const newRarity = key === "rarity" ? parseAmount(value, 255) : null;
               const clearEnhanced = pc30001 && newRarity !== null && newRarity < 5 && draft.enhanced_skill > 0;
               if (clearEnhanced) setEnhancedClearReason("rarity");
-              setDraft({ ...draft, [key]: value, ...(clearEnhanced ? { enhanced_skill: 0 } : {}) });
+              const setPlus = pc30001 && key === "rarity"
+                ? setBonusPlusAfterRarityChange(storedSetPlus, row.rarity, draft.set_bonus_plus, newRarity, setPlusDowngraded)
+                : draft.set_bonus_plus;
+              setDraft({ ...draft, [key]: value, set_bonus_plus: setPlus, ...(clearEnhanced ? { enhanced_skill: 0 } : {}) });
             }} />
             {pc30001 && <small className="character-muted">{field === "familiarity"
               ? bounds ? localizeFormat("合法上限：{max}", { max: familiarityText(bounds.max) }) : "合法上限待确认"
@@ -2377,10 +2393,9 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
         <div className="character-hell-row">
           {adding ? <span>{setBonusPlusStatus(setPlusEligible)}</span> : <>
             <label className="character-toggle">
-              <input type="checkbox" checked={draftSetPlus}
-                disabled={draftSetPlus ? !modded : !setPlusEligible}
+              <input type="checkbox" checked={setPlusControl.checked} disabled={setPlusControl.disabled}
                 onChange={event => setDraft({ ...draft, set_bonus_plus: event.target.checked })} />
-              {setBonusPlusStatus(draftSetPlus)}
+              {setBonusPlusStatus(setPlusControl.checked)}
             </label>
             {setPlusDowngraded && row.set_bonus_plus && <span className="character-muted">套装+ 将清除</span>}
           </>}
