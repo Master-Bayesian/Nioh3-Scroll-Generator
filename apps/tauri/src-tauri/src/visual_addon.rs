@@ -7,9 +7,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
+    collections::HashMap,
     fs::{self, File, OpenOptions},
     io::{Read, Write},
     path::{Path, PathBuf},
+    sync::{Mutex, OnceLock},
     time::Duration,
 };
 use tauri_plugin_dialog::DialogExt;
@@ -115,7 +117,7 @@ fn durable_rename(old: &Path, new: &Path) -> std::io::Result<()> {
     fs::rename(old, new)
 }
 
-fn pe_export(bytes: &[u8], expected: &[u8]) -> bool {
+fn pe_export(bytes: &[u8], expected: &[u8], text: Option<&[u8]>) -> bool {
     fn u16_at(bytes: &[u8], at: usize) -> Option<u16> {
         Some(u16::from_le_bytes(bytes.get(at..at + 2)?.try_into().ok()?))
     }
@@ -142,26 +144,51 @@ fn pe_export(bytes: &[u8], expected: &[u8]) -> bool {
                     .then_some(u32_at(bytes, section + 20)? + delta)
             })
         };
-        let exports = offset(u32_at(bytes, optional + 112)?)?;
-        let names = offset(u32_at(bytes, exports + 32)?)?;
+        let matches_string = |at: usize, expected: &[u8]| {
+            bytes.get(at..at + expected.len()) == Some(expected)
+                && bytes.get(at + expected.len()) == Some(&0)
+        };
+        let export_rva = u32_at(bytes, optional + 112)?;
+        let exports = offset(export_rva)?;
+        let names = u32_at(bytes, exports + 32)?;
         let names_count = u32_at(bytes, exports + 24)?.min(bytes.len() / 4);
-        Some((0..names_count).any(|index| {
-            u32_at(bytes, names + index * 4)
+        let index = (0..names_count).find(|index| {
+            offset(names + index * 4)
+                .and_then(|entry| u32_at(bytes, entry))
                 .and_then(offset)
-                .is_some_and(|name| {
-                    bytes.get(name..name + expected.len()) == Some(expected)
-                        && bytes.get(name + expected.len()) == Some(&0)
-                })
-        }))
+                .is_some_and(|name| matches_string(name, expected))
+        })?;
+        let Some(text) = text else { return Some(true) };
+
+        // These data exports hold pointers. The on-disk pointers are preferred-base
+        // virtual addresses, so resolve them through the file's section table.
+        let ordinals = u32_at(bytes, exports + 36)?;
+        let ordinal = usize::from(u16_at(bytes, offset(ordinals + index * 2)?)?);
+        (ordinal < u32_at(bytes, exports + 20)?).then_some(())?;
+        let functions = u32_at(bytes, exports + 28)?;
+        let pointer_rva = u32_at(bytes, offset(functions + ordinal * 4)?)?;
+        let export_size = u32_at(bytes, optional + 116)?;
+        (pointer_rva != 0 && !((export_rva..export_rva + export_size).contains(&pointer_rva)))
+            .then_some(())?;
+        let u64_at = |at: usize| Some(u64::from_le_bytes(bytes.get(at..at + 8)?.try_into().ok()?));
+        let pointer = u64_at(offset(pointer_rva)?)?;
+        let base = u64_at(optional + 24)?;
+        let text_rva = u32::try_from(pointer.checked_sub(base)?).ok()?;
+        Some(matches_string(offset(text_rva as usize)?, text))
     };
     read().unwrap_or(false)
 }
 
 fn reshade(bytes: &[u8]) -> bool {
-    pe_export(bytes, b"ReShadeRegisterAddon")
+    pe_export(bytes, b"ReShadeRegisterAddon", None)
 }
 fn addon(bytes: &[u8]) -> bool {
-    pe_export(bytes, b"NAME") && pe_export(bytes, b"DESCRIPTION")
+    pe_export(bytes, b"NAME", Some(b"RenoDX for Nioh 3 SDR"))
+        && pe_export(
+            bytes,
+            b"DESCRIPTION",
+            Some(b"Nioh 3 Studio native SDR controls"),
+        )
 }
 
 #[derive(Serialize)]
@@ -190,6 +217,22 @@ impl DxgiStatus {
 enum AddonStatus {
     Missing,
     Installed { sha256: String, managed: bool },
+    Unrecognized { sha256: String },
+}
+impl AddonStatus {
+    fn new(current: Option<&[u8]>, managed_hash: Option<&str>) -> Self {
+        match current {
+            None => Self::Missing,
+            Some(bytes) if addon(bytes) => {
+                let sha256 = digest(bytes);
+                let managed = managed_hash == Some(sha256.as_str());
+                Self::Installed { sha256, managed }
+            }
+            Some(bytes) => Self::Unrecognized {
+                sha256: digest(bytes),
+            },
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -253,6 +296,7 @@ struct InstallOptions {
     import_addon: bool,
     download: Option<Download>,
     confirm_replace_unknown_dxgi: Option<String>,
+    confirm_replace_unknown_addon: Option<String>,
     #[serde(default)]
     move_other_addons: Vec<OtherAddon>,
 }
@@ -364,8 +408,32 @@ fn release_url(url: &reqwest::Url) -> bool {
         })
 }
 
+fn https_without_credentials_or_port(raw: &str) -> Option<reqwest::Url> {
+    // URL parsing normalizes away an explicit HTTPS default port and empty userinfo.
+    let (scheme, rest) = raw.split_once("://")?;
+    let authority = rest.split(['/', '?', '#']).next()?;
+    (scheme.eq_ignore_ascii_case("https")
+        && !authority.is_empty()
+        && !authority.contains(['@', ':', '\\'])
+        && !raw
+            .bytes()
+            .any(|byte| byte.is_ascii_control() || byte == b' '))
+    .then_some(())?;
+    reqwest::Url::parse(raw).ok()
+}
+
+fn asset_redirect(location: &str) -> Option<reqwest::Url> {
+    let url = https_without_credentials_or_port(location)?;
+    matches!(
+        url.host_str(),
+        Some("release-assets.githubusercontent.com" | "objects.githubusercontent.com")
+    )
+    .then_some(url)
+}
+
 async fn download_asset(source: &Download) -> Result<Vec<u8>, String> {
-    let url = reqwest::Url::parse(&source.url).map_err(|_| invalid("VISUAL_DOWNLOAD_INVALID"))?;
+    let url = https_without_credentials_or_port(&source.url)
+        .ok_or_else(|| invalid("VISUAL_DOWNLOAD_INVALID"))?;
     if !release_url(&url)
         || source.sha256.len() != 64
         || !source.sha256.bytes().all(|byte| byte.is_ascii_hexdigit())
@@ -374,29 +442,27 @@ async fn download_asset(source: &Download) -> Result<Vec<u8>, String> {
     }
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(90))
-        .redirect(reqwest::redirect::Policy::custom(|attempt| {
-            let url = attempt.url();
-            if attempt.previous().len() <= 2
-                && url.scheme() == "https"
-                && matches!(
-                    url.host_str(),
-                    Some("release-assets.githubusercontent.com" | "objects.githubusercontent.com")
-                )
-            {
-                attempt.follow()
-            } else {
-                attempt.stop()
-            }
-        }))
+        .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(io)?;
-    let mut response = client
-        .get(url)
-        .send()
-        .await
-        .map_err(io)?
-        .error_for_status()
-        .map_err(io)?;
+    let mut url = url;
+    let mut redirects = 0;
+    let mut response = loop {
+        let response = client.get(url).send().await.map_err(io)?;
+        if !response.status().is_redirection() {
+            break response.error_for_status().map_err(io)?;
+        }
+        if redirects == 2 || !matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
+            return Err(invalid("VISUAL_DOWNLOAD_INVALID"));
+        }
+        url = response
+            .headers()
+            .get(reqwest::header::LOCATION)
+            .and_then(|header| header.to_str().ok())
+            .and_then(asset_redirect)
+            .ok_or_else(|| invalid("VISUAL_DOWNLOAD_INVALID"))?;
+        redirects += 1;
+    };
     if !response.status().is_success()
         || response
             .content_length()
@@ -441,13 +507,19 @@ fn plan_install(
         return Err(invalid("VISUAL_RESHADE_REQUIRED"));
     }
     let current = read_file(&game.join(ADDON), FILE_LIMIT)?;
+    let status = AddonStatus::new(current.as_deref(), None);
     if let Some(bytes) = sdr {
+        if let AddonStatus::Unrecognized { sha256 } = &status {
+            if options.confirm_replace_unknown_addon.as_ref() != Some(sha256) {
+                return Err(invalid("VISUAL_CONFIRM_ADDON"));
+            }
+        }
         plans.push(Plan {
             name: ADDON.into(),
             expected: current.as_deref().map(digest),
             bytes: Some(bytes),
         });
-    } else if current.is_none() {
+    } else if !matches!(status, AddonStatus::Installed { .. }) {
         return Err(invalid("VISUAL_ADDON_REQUIRED"));
     }
     let others = other_addons(game)?;
@@ -490,8 +562,12 @@ fn run(
     let game = executable
         .parent()
         .ok_or_else(|| invalid("VISUAL_GAME_DIR_REQUIRED"))?;
+    // Keep disk save, publish, and status reads ordered even across concurrent IPC calls.
+    static LIVE: OnceLock<Mutex<HashMap<PathBuf, live::LatestPublish>>> = OnceLock::new();
+    let mut tracked = LIVE.get_or_init(Mutex::default).lock().map_err(io)?;
+    let latest = tracked.entry(executable.clone()).or_default();
     if matches!(request, Request::LiveStatus) {
-        return live_status(&executable, None);
+        return Ok(live_status(&executable, &pids()?, latest));
     }
     let store = Store::open(game.to_owned(), root)?;
     match request {
@@ -506,7 +582,7 @@ fn run(
         Request::Recover => store.recover(&stopped)?,
         Request::SaveSettings { settings } => {
             let words = settings::save(game, &settings)?;
-            let mut result = live_status(&executable, Some(&words))?;
+            let mut result = publish_saved(&executable, latest, &words);
             result["settings"] = json!(settings);
             result["settings_invalid"] = json!(false);
             return Ok(result);
@@ -519,51 +595,53 @@ fn run(
             };
             settings.apply(preset);
             let words = settings::save(game, &settings)?;
-            let mut result = live_status(&executable, Some(&words))?;
+            let mut result = publish_saved(&executable, latest, &words);
             result["settings"] = json!(settings);
             result["settings_invalid"] = json!(false);
             return Ok(result);
         }
     }
-    inspect(&store, &executable)
+    inspect(&store, &executable, latest)
 }
 
-fn live_status(
+fn publish_saved(
     executable: &Path,
-    payload: Option<&[u32; settings::WORD_COUNT]>,
-) -> Result<Value, String> {
-    let pids = match pids() {
-        Ok(ids) => ids,
-        Err(_) if payload.is_some() => {
-            return Ok(json!({"live_published": false, "live_acknowledged": false}))
+    latest: &mut live::LatestPublish,
+    words: &[u32; settings::WORD_COUNT],
+) -> Value {
+    match pids() {
+        Ok(ids) => {
+            latest.record(live::publish(executable, &ids, words));
+            live_status(executable, &ids, latest)
         }
-        Err(error) => return Err(error),
-    };
-    let live_published = payload.is_some_and(|words| live::publish(executable, &pids, words));
-    Ok(json!({
-        "game_running": !pids.is_empty(),
-        "live_published": live_published,
-        "live_acknowledged": live::acknowledged(executable, &pids),
-    }))
+        Err(_) => {
+            latest.record(None);
+            json!({ "live_sync": live::Status::SavedOnly })
+        }
+    }
 }
 
-fn inspect(store: &Store, executable: &Path) -> Result<Value, String> {
+fn live_status(executable: &Path, pids: &[u32], latest: &live::LatestPublish) -> Value {
+    json!({
+        "game_running": !pids.is_empty(),
+        "live_sync": latest.status(|expected| live::acknowledged(executable, pids, expected)),
+    })
+}
+
+fn inspect(
+    store: &Store,
+    executable: &Path,
+    latest: &live::LatestPublish,
+) -> Result<Value, String> {
     let game = &store.game;
     let pids = pids()?;
     let dxgi = read_file(&game.join(DXGI), FILE_LIMIT)?;
     let active = store.active()?;
-    let sdr = match read_file(&game.join(ADDON), FILE_LIMIT)? {
-        None => AddonStatus::Missing,
-        Some(bytes) => {
-            let sha256 = digest(&bytes);
-            let managed = active
-                .as_ref()
-                .and_then(|manifest| store.managed_hash(manifest, ADDON))
-                .as_ref()
-                == Some(&sha256);
-            AddonStatus::Installed { sha256, managed }
-        }
-    };
+    let current = read_file(&game.join(ADDON), FILE_LIMIT)?;
+    let managed_hash = active
+        .as_ref()
+        .and_then(|manifest| store.managed_hash(manifest, ADDON));
+    let sdr = AddonStatus::new(current.as_deref(), managed_hash.as_deref());
     let loaded = settings::load(game);
     Ok(json!({
         "game_dir": game.to_string_lossy().trim_start_matches(r"\\?\"),
@@ -575,7 +653,7 @@ fn inspect(store: &Store, executable: &Path) -> Result<Value, String> {
         "pending_recovery": store.pending()?,
         "settings_invalid": loaded.is_err(),
         "settings": loaded.ok().flatten().unwrap_or_else(|| settings::Settings::preset(settings::Preset::One)),
-        "live_acknowledged": live::acknowledged(executable, &pids),
+        "live_sync": latest.status(|expected| live::acknowledged(executable, &pids, expected)),
     }))
 }
 

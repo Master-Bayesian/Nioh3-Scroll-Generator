@@ -66,6 +66,89 @@ fn pe_with_export(name: &[u8]) -> Vec<u8> {
     data
 }
 
+fn pe_with_addon_strings(name: &[u8], description: &[u8]) -> Vec<u8> {
+    let mut data = pe_with_export(b"NAME");
+    let base = 0x1_8000_0000_u64;
+    data[0x70..0x78].copy_from_slice(&base.to_le_bytes());
+    for (offset, value) in [
+        (0xcc, 0x80_u32),
+        (0x214, 2),
+        (0x218, 2),
+        (0x21c, 0x1060),
+        (0x224, 0x1070),
+        (0x244, 0x10f0),
+        (0x260, 0x1080),
+        (0x264, 0x1088),
+    ] {
+        data[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+    }
+    data[0x2f0..0x2fb].copy_from_slice(b"DESCRIPTION");
+    data[0x272..0x274].copy_from_slice(&1_u16.to_le_bytes());
+    data[0x280..0x288].copy_from_slice(&(base + 0x1090).to_le_bytes());
+    data[0x288..0x290].copy_from_slice(&(base + 0x10c0).to_le_bytes());
+    data[0x290..0x290 + name.len()].copy_from_slice(name);
+    data[0x2c0..0x2c0 + description.len()].copy_from_slice(description);
+    data
+}
+
+#[test]
+fn addon_requires_package_strings_and_explicit_replacement_consent() {
+    let fixture = Fixture::new();
+    fixture.put(DXGI, &pe_with_export(b"ReShadeRegisterAddon"));
+    let valid = pe_with_addon_strings(
+        b"RenoDX for Nioh 3 SDR",
+        b"Nioh 3 Studio native SDR controls",
+    );
+    let unrelated = pe_with_addon_strings(b"Another add-on", b"Unrelated graphics controls");
+    assert!(pe_export(&unrelated, b"NAME", None));
+    assert!(pe_export(&unrelated, b"DESCRIPTION", None));
+    assert!(matches!(
+        AddonStatus::new(Some(&valid), None),
+        AddonStatus::Installed { .. }
+    ));
+    for current in [&[][..], &unrelated] {
+        let sha256 = digest(current);
+        assert!(matches!(
+            AddonStatus::new(Some(current), Some(&sha256)),
+            AddonStatus::Unrecognized { sha256: hash } if hash == sha256
+        ));
+        fixture.put(ADDON, current);
+        let game = &fixture.store.game;
+        assert_eq!(
+            plan_install(game, &InstallOptions::default(), None, Some(valid.clone()))
+                .err()
+                .unwrap(),
+            "VISUAL_CONFIRM_ADDON"
+        );
+        assert_eq!(
+            plan_install(game, &InstallOptions::default(), None, None)
+                .err()
+                .unwrap(),
+            "VISUAL_ADDON_REQUIRED"
+        );
+        let options = InstallOptions {
+            confirm_replace_unknown_addon: Some(sha256),
+            ..Default::default()
+        };
+        let plans = plan_install(game, &options, None, Some(valid.clone())).unwrap();
+        fixture.store.apply(plans, false, &|| Ok(())).unwrap();
+        assert_eq!(fixture.get(ADDON).as_deref(), Some(valid.as_slice()));
+        fixture.store.uninstall(&|| Ok(())).unwrap();
+        assert_eq!(fixture.get(ADDON).as_deref(), Some(current));
+    }
+}
+
+#[test]
+fn verifies_external_addon_when_requested() {
+    if let Some(path) = std::env::var_os("NIOH3_TEST_RENODX_ADDON") {
+        let bytes = fs::read(path).unwrap();
+        assert!(matches!(
+            AddonStatus::new(Some(&bytes), None),
+            AddonStatus::Installed { .. }
+        ));
+    }
+}
+
 #[test]
 fn dxgi_uses_pe_exports_and_rejects_truncated_files() {
     assert!(matches!(DxgiStatus::new(None), DxgiStatus::Missing));
@@ -120,9 +203,15 @@ fn manifest_restores_originals_after_update_and_protects_modified_files() {
         ..Default::default()
     };
     let allow = || Ok(());
+    let v1 = pe_with_addon_strings(
+        b"RenoDX for Nioh 3 SDR",
+        b"Nioh 3 Studio native SDR controls",
+    );
+    let mut v2 = v1.clone();
+    v2.push(2);
     store
         .apply(
-            plan_install(game, &options, Some(reshade.clone()), Some(b"v1".to_vec())).unwrap(),
+            plan_install(game, &options, Some(reshade.clone()), Some(v1)).unwrap(),
             false,
             &allow,
         )
@@ -132,7 +221,7 @@ fn manifest_restores_originals_after_update_and_protects_modified_files() {
     assert!(store.active().unwrap().is_some());
     store
         .apply(
-            plan_install(game, &InstallOptions::default(), None, Some(b"v2".to_vec())).unwrap(),
+            plan_install(game, &InstallOptions::default(), None, Some(v2.clone())).unwrap(),
             false,
             &allow,
         )
@@ -144,7 +233,7 @@ fn manifest_restores_originals_after_update_and_protects_modified_files() {
         .starts_with("VISUAL_FILES_CHANGED"));
     assert_eq!(fixture.get(ADDON).unwrap(), b"manual replacement");
     assert!(fixture.get("custom.addon64").is_none());
-    fixture.put(ADDON, b"v2");
+    fixture.put(ADDON, &v2);
     store.uninstall(&allow).unwrap();
     assert_eq!(fixture.get(DXGI).unwrap(), b"unknown");
     assert_eq!(fixture.get("custom.addon64").unwrap(), b"keep");
@@ -231,5 +320,40 @@ fn verified_asset_urls_are_scoped_to_renodx_releases() {
         ),
     ] {
         assert_eq!(release_url(&reqwest::Url::parse(&url).unwrap()), expected);
+    }
+    assert!(
+        https_without_credentials_or_port(&prefix.replace("github.com", "github.com:443"))
+            .is_none()
+    );
+}
+
+#[test]
+fn asset_redirect_checks_raw_authority_before_url_normalization() {
+    for (location, accepted) in [
+        (
+            "https://release-assets.githubusercontent.com/file?signature=abc",
+            true,
+        ),
+        ("https://objects.githubusercontent.com/file", true),
+        (
+            "https://release-assets.githubusercontent.com:443/file",
+            false,
+        ),
+        (
+            "https://release-assets.githubusercontent.com:444/file",
+            false,
+        ),
+        ("https://@objects.githubusercontent.com/file", false),
+        (
+            "https://user:pass@objects.githubusercontent.com/file",
+            false,
+        ),
+        (
+            "https://objects.githubusercontent.com.example.com/file",
+            false,
+        ),
+        ("http://objects.githubusercontent.com/file", false),
+    ] {
+        assert_eq!(asset_redirect(location).is_some(), accepted, "{location}");
     }
 }

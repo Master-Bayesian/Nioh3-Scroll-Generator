@@ -32,7 +32,15 @@ jobs:
         env:
           MANAGED_PYTHON: ${{ steps.python.outputs.python-path }}
         run: |
-          packages/renodx-nioh3-sdr/scripts/build.ps1 -UpstreamRoot renodx-upstream -BuildRoot "$env:RUNNER_TEMP/renodx-sdr" -PythonExe $env:MANAGED_PYTHON -Version $env:GITHUB_REF_NAME
+          $version = if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            if ($env:GITHUB_REF_NAME -cnotmatch '^renodx-[a-zA-Z0-9._-]+$') {
+              throw 'Invalid RenoDX release tag.'
+            }
+            $env:GITHUB_REF_NAME
+          } else {
+            "dev-$($env:GITHUB_SHA.Substring(0, 12))"
+          }
+          packages/renodx-nioh3-sdr/scripts/build.ps1 -UpstreamRoot renodx-upstream -BuildRoot "$env:RUNNER_TEMP/renodx-sdr" -PythonExe $env:MANAGED_PYTHON -Version $version
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: renodx-nioh3-sdr-win-x64

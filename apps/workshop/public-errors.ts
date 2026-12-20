@@ -96,6 +96,7 @@ export function publicError(message: string): string {
     [/VISUAL_RESHADE_(INVALID|REQUIRED)/, "请导入支持完整插件功能的 ReShade DLL。"],
     [/VISUAL_ADDON_(INVALID|REQUIRED)/, "请选择有效的 64 位 RenoDX SDR 插件。"],
     [/VISUAL_CONFIRM_DXGI/, "请确认是否备份并替换现有 DXGI 插件。"],
+    [/VISUAL_CONFIRM_ADDON/, "请确认是否备份并替换无法识别的 RenoDX 文件。"],
     [/VISUAL_OTHER_ADDONS_CONSENT/, "请逐项确认要备份的其他插件。"],
     [/VISUAL_FILES_CHANGED/, "文件已在工作室外更改，请核对当前文件和备份。"],
     [/VISUAL_RECOVERY_REQUIRED/, "上一次文件操作需要恢复，请关闭游戏后重试恢复。"],

@@ -16,14 +16,14 @@ export interface VisualAddonInspection {
   game_dir?: string | null;
   game_running: boolean;
   dxgi?: {status: "Missing"} | {status: "Reshade" | "UnknownNonReshade"; sha256: string};
-  addon?: {status: "Missing"} | {status: "Installed"; sha256: string; managed: boolean};
+  addon?: {status: "Missing"} | {status: "Installed"; sha256: string; managed: boolean}
+    | {status: "Unrecognized"; sha256: string};
   other_addons?: OtherAddon[];
   active_backup?: string | null;
   pending_recovery?: boolean;
   settings_invalid?: boolean;
   settings?: VisualAddonSettings;
-  live_published?: boolean;
-  live_acknowledged?: boolean;
+  live_sync?: "idle" | "saved_only" | "pending" | "acknowledged";
 }
 
 export type VisualAddonRequest =
@@ -32,4 +32,4 @@ export type VisualAddonRequest =
   | {action: "apply_preset"; preset: "one" | "off"}
   | {action: "install" | "update"; import_reshade: boolean; import_addon: boolean;
      download?: {url: string; sha256: string}; confirm_replace_unknown_dxgi?: string;
-     move_other_addons: OtherAddon[]};
+     confirm_replace_unknown_addon?: string; move_other_addons: OtherAddon[]};

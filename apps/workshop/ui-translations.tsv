@@ -1832,6 +1832,11 @@ ReShade 官网 · BSD-3-Clause	ReShade official website · BSD-3-Clause	ReShade 
 请选择有效的 64 位 RenoDX SDR 插件。	Select a valid 64-bit RenoDX SDR add-on.	有効な 64 ビット版 RenoDX SDR アドオンを選択してください。
 请确认是否备份并替换现有 DXGI 插件。	Confirm backup and replacement of the existing DXGI proxy.	既存の DXGI プロキシのバックアップと置き換えを確認してください。
 请逐项确认要备份的其他插件。	Confirm each other add-on to back up.	バックアップする他のアドオンを個別に確認してください。
+检测到无法识别的插件	Unrecognized add-on detected	認識できないアドオンを検出
+备份并替换无法识别的 RenoDX 文件	Back up and replace the unrecognized RenoDX file	認識できない RenoDX ファイルをバックアップして置き換える
+请确认是否备份并替换无法识别的 RenoDX 文件。	Confirm backup and replacement of the unrecognized RenoDX file.	認識できない RenoDX ファイルのバックアップと置き換えを確認してください。
+设置已保存，实时同步失败。	Settings saved. Live sync failed.	設定は保存されました。リアルタイム同期に失敗しました。
+正在等待游戏确认最新设置…	Waiting for the game to confirm the latest settings…	ゲームが最新の設定を確認するのを待っています…
 文件已在工作室外更改，请核对当前文件和备份。	A file changed outside Studio. Check the current files and backups.	Studio 外でファイルが変更されました。現在のファイルとバックアップを確認してください。
 上一次文件操作需要恢复，请关闭游戏后重试恢复。	The previous file operation needs recovery. Close the game and retry recovery.	前回のファイル操作は復旧が必要です。ゲームを終了して復旧を再試行してください。
 请填写项目发布的 RenoDX 资产链接和 SHA-256。	Enter the project's RenoDX release asset URL and SHA-256.	プロジェクトが公開した RenoDX アセットの URL と SHA-256 を入力してください。

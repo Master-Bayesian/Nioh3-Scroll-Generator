@@ -7332,6 +7332,26 @@
       "Confirm each other add-on to back up.",
       "バックアップする他のアドオンを個別に確認してください。"
     ],
+    "检测到无法识别的插件": [
+      "Unrecognized add-on detected",
+      "認識できないアドオンを検出"
+    ],
+    "备份并替换无法识别的 RenoDX 文件": [
+      "Back up and replace the unrecognized RenoDX file",
+      "認識できない RenoDX ファイルをバックアップして置き換える"
+    ],
+    "请确认是否备份并替换无法识别的 RenoDX 文件。": [
+      "Confirm backup and replacement of the unrecognized RenoDX file.",
+      "認識できない RenoDX ファイルのバックアップと置き換えを確認してください。"
+    ],
+    "设置已保存，实时同步失败。": [
+      "Settings saved. Live sync failed.",
+      "設定は保存されました。リアルタイム同期に失敗しました。"
+    ],
+    "正在等待游戏确认最新设置…": [
+      "Waiting for the game to confirm the latest settings…",
+      "ゲームが最新の設定を確認するのを待っています…"
+    ],
     "文件已在工作室外更改，请核对当前文件和备份。": [
       "A file changed outside Studio. Check the current files and backups.",
       "Studio 外でファイルが変更されました。現在のファイルとバックアップを確認してください。"

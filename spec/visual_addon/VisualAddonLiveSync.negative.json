@@ -1,0 +1,7 @@
+[
+  {
+    "name": "keep-previous-publish-on-failure",
+    "overrides": { "InvalidateOnFailure": false },
+    "expected": "Invariant NoStaleAcknowledgement is violated"
+  }
+]

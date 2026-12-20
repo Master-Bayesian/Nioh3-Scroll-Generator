@@ -1,6 +1,45 @@
 use super::settings::WORD_COUNT;
 use std::path::Path;
 
+#[derive(Clone, Copy)]
+pub(super) struct Expected {
+    generation: u32,
+    pid: u32,
+    birth: u64,
+}
+
+#[derive(Default)]
+pub(super) enum LatestPublish {
+    #[default]
+    None,
+    SavedOnly,
+    Published(Expected),
+}
+
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Status {
+    Idle,
+    SavedOnly,
+    Pending,
+    Acknowledged,
+}
+
+impl LatestPublish {
+    pub(super) fn record(&mut self, expected: Option<Expected>) {
+        *self = expected.map_or(Self::SavedOnly, Self::Published);
+    }
+
+    pub(super) fn status(&self, acknowledged: impl FnOnce(Expected) -> bool) -> Status {
+        match *self {
+            Self::None => Status::Idle,
+            Self::SavedOnly => Status::SavedOnly,
+            Self::Published(expected) if acknowledged(expected) => Status::Acknowledged,
+            Self::Published(_) => Status::Pending,
+        }
+    }
+}
+
 #[cfg(windows)]
 mod windows {
     use super::*;
@@ -15,15 +54,17 @@ mod windows {
         },
     };
     use windows_sys::Win32::{
-        Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE, WAIT_ABANDONED, WAIT_OBJECT_0},
+        Foundation::{
+            CloseHandle, FILETIME, HANDLE, INVALID_HANDLE_VALUE, WAIT_ABANDONED, WAIT_OBJECT_0,
+        },
         System::{
             Memory::{
                 CreateFileMappingW, MapViewOfFile, UnmapViewOfFile, FILE_MAP_ALL_ACCESS,
                 MEMORY_MAPPED_VIEW_ADDRESS, PAGE_READWRITE,
             },
             Threading::{
-                CreateMutexW, OpenProcess, QueryFullProcessImageNameW, ReleaseMutex,
-                WaitForSingleObject, PROCESS_QUERY_LIMITED_INFORMATION,
+                CreateMutexW, GetProcessTimes, OpenProcess, QueryFullProcessImageNameW,
+                ReleaseMutex, WaitForSingleObject, PROCESS_QUERY_LIMITED_INFORMATION,
             },
         },
     };
@@ -144,7 +185,13 @@ mod windows {
         {
             return None;
         }
-        Some((*pid, nioh3_runtime::process_creation_filetime(*pid).ok()??))
+        let [mut birth, mut exit, mut kernel, mut user] = [FILETIME::default(); 4];
+        let ok =
+            unsafe { GetProcessTimes(handle.0, &mut birth, &mut exit, &mut kernel, &mut user) };
+        (ok != 0).then_some((
+            *pid,
+            u64::from(birth.dwHighDateTime) << 32 | u64::from(birth.dwLowDateTime),
+        ))
     }
 
     fn shared() -> &'static Mutex<Option<Mapping>> {
@@ -156,54 +203,121 @@ mod windows {
         executable: &Path,
         pids: &[u32],
         words: &[u32; WORD_COUNT],
-    ) -> bool {
-        let Some((pid, start)) = instance(executable, pids) else {
-            return false;
-        };
-        let Ok(mut mapping) = shared().lock() else {
-            return false;
-        };
+    ) -> Option<Expected> {
+        let (pid, birth) = instance(executable, pids)?;
+        let mut mapping = shared().lock().ok()?;
         if mapping.is_none() {
             *mapping = Mapping::open(NAME);
         }
-        let Some(mapping) = mapping.as_ref() else {
-            return false;
-        };
-        let writer = unsafe { CreateMutexW(std::ptr::null(), 0, wide(WRITER).as_ptr()) };
+        let mapping = mapping.as_ref()?;
+        write_with_mutex(mapping, WRITER, 250, pid, birth, words)
+    }
+
+    fn write_with_mutex(
+        mapping: &Mapping,
+        writer_name: &str,
+        timeout_ms: u32,
+        pid: u32,
+        birth: u64,
+        words: &[u32; WORD_COUNT],
+    ) -> Option<Expected> {
+        let writer = unsafe { CreateMutexW(std::ptr::null(), 0, wide(writer_name).as_ptr()) };
         if writer.is_null() {
-            return false;
+            return None;
         }
         let writer = Handle(writer);
         if !matches!(
-            unsafe { WaitForSingleObject(writer.0, 250) },
+            unsafe { WaitForSingleObject(writer.0, timeout_ms) },
             WAIT_OBJECT_0 | WAIT_ABANDONED
         ) {
-            return false;
+            return None;
         }
-        mapping.write(pid, start, words);
+        let generation = mapping.write(pid, birth, words);
         unsafe { ReleaseMutex(writer.0) };
-        true
+        Some(Expected {
+            generation,
+            pid,
+            birth,
+        })
     }
 
-    pub(in super::super) fn acknowledged(executable: &Path, pids: &[u32]) -> bool {
-        let Some((pid, start)) = instance(executable, pids) else {
+    pub(in super::super) fn acknowledged(
+        executable: &Path,
+        pids: &[u32],
+        expected: Expected,
+    ) -> bool {
+        if instance(executable, pids) != Some((expected.pid, expected.birth)) {
             return false;
-        };
+        }
         let Ok(mapping) = shared().lock() else {
             return false;
         };
         let Some(mapping) = mapping.as_ref() else {
             return false;
         };
-        let block = mapping.block();
+        block_acknowledged(mapping.block(), expected)
+    }
+
+    fn block_acknowledged(block: &Block, expected: Expected) -> bool {
         let sequence = block.sequence.load(SeqCst);
         sequence != 0
             && sequence & 1 == 0
-            && block.pid.load(SeqCst) == pid
-            && block.start_low.load(SeqCst) == start as u32
-            && block.start_high.load(SeqCst) == (start >> 32) as u32
+            // Serial number comparison across the 32-bit sequence wrap.
+            && sequence.wrapping_sub(expected.generation) < (1 << 31)
+            && block.version.load(SeqCst) == super::super::settings::VERSION
+            && block.pid.load(SeqCst) == expected.pid
+            && block.start_low.load(SeqCst) == expected.birth as u32
+            && block.start_high.load(SeqCst) == (expected.birth >> 32) as u32
             && block.acknowledged.load(SeqCst) == sequence
             && block.sequence.load(SeqCst) == sequence
+    }
+
+    #[test]
+    fn writer_timeout_after_previous_ack_keeps_latest_settings_saved_only() {
+        let name = format!("{NAME}.test.{}", uuid::Uuid::new_v4());
+        let writer_name = format!("{name}.writer");
+        let mapping = Mapping::open(&name).unwrap();
+        let mut latest = LatestPublish::default();
+        let a = write_with_mutex(&mapping, &writer_name, 0, 42, 123, &[1; WORD_COUNT]).unwrap();
+        latest.record(Some(a));
+        let block = mapping.block();
+        block.acknowledged.store(a.generation, SeqCst);
+        let status =
+            |latest: &LatestPublish| latest.status(|expected| block_acknowledged(block, expected));
+        assert_eq!(status(&latest), Status::Acknowledged);
+
+        let writer = unsafe { CreateMutexW(std::ptr::null(), 1, wide(&writer_name).as_ptr()) };
+        assert!(!writer.is_null());
+        let writer = Handle(writer);
+        let failed = std::thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    let sender = Mapping::open(&name).unwrap();
+                    write_with_mutex(&sender, &writer_name, 0, 42, 123, &[2; WORD_COUNT])
+                })
+                .join()
+                .unwrap()
+        });
+        unsafe { ReleaseMutex(writer.0) };
+        assert!(failed.is_none());
+        latest.record(failed);
+        assert_eq!(status(&latest), Status::SavedOnly);
+        assert!(block_acknowledged(block, a));
+
+        let c = write_with_mutex(&mapping, &writer_name, 0, 42, 123, &[3; WORD_COUNT]).unwrap();
+        latest.record(Some(c));
+        assert_eq!(status(&latest), Status::Pending);
+        block.acknowledged.store(c.generation, SeqCst);
+        assert_eq!(status(&latest), Status::Acknowledged);
+        assert!(!block_acknowledged(
+            block,
+            Expected {
+                generation: c.generation + 2,
+                ..c
+            }
+        ));
+        assert!(!block_acknowledged(block, Expected { birth: 456, ..c }));
+        assert!(block_acknowledged(block, a));
     }
 
     #[test]
@@ -229,10 +343,10 @@ mod windows {
 #[cfg(windows)]
 pub(super) use windows::{acknowledged, publish};
 #[cfg(not(windows))]
-pub(super) fn publish(_: &Path, _: &[u32], _: &[u32; WORD_COUNT]) -> bool {
-    false
+pub(super) fn publish(_: &Path, _: &[u32], _: &[u32; WORD_COUNT]) -> Option<Expected> {
+    None
 }
 #[cfg(not(windows))]
-pub(super) fn acknowledged(_: &Path, _: &[u32]) -> bool {
+pub(super) fn acknowledged(_: &Path, _: &[u32], _: Expected) -> bool {
     false
 }

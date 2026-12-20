@@ -41,15 +41,20 @@ export function VisualAddonPanel() {
   const [saving, setSaving] = useState(false);
   const [consent, setConsent] = useState<Record<string, string>>({});
   const [unknown, setUnknown] = useState<string>();
+  const [unknownAddon, setUnknownAddon] = useState<string>();
   const [download, setDownload] = useState(false);
   const [url, setUrl] = useState("");
   const [sha256, setSha256] = useState("");
   const queued = useRef<VisualAddonSettings | null>(null);
   const writing = useRef(false);
   const mounted = useRef(false);
+  const acting = useRef(false);
+  const statusRevision = useRef(0);
   const request = window.review.visualAddon;
 
   async function action(params: VisualAddonRequest) {
+    acting.current = true;
+    statusRevision.current++;
     setBusy(true);
     setError("");
     try {
@@ -59,10 +64,12 @@ export function VisualAddonPanel() {
         if (result.settings) setSettings(result.settings);
         setConsent({});
         setUnknown(undefined);
+        setUnknownAddon(undefined);
       }
     } catch (failure) {
       setError(errorText(failure));
     } finally {
+      acting.current = false;
       setBusy(false);
     }
   }
@@ -79,14 +86,18 @@ export function VisualAddonPanel() {
     let disposed = false;
     let pending = false;
     const timer = window.setInterval(() => {
-      if (pending || writing.current) return;
+      if (pending || writing.current || acting.current) return;
       pending = true;
+      const revision = statusRevision.current;
+      const isCurrent = () => !disposed && revision === statusRevision.current;
       void request({ action: "live_status" }).then((status) => {
-        if (!disposed && status && !writing.current) setInfo((previous) => previous && {
-          ...previous, game_running: status.game_running, live_acknowledged: status.live_acknowledged,
+        if (isCurrent() && status) setInfo((previous) => previous && {
+          ...previous, game_running: status.game_running, live_sync: status.live_sync,
         });
       }).catch(() => {
-        if (!disposed) setInfo((previous) => previous && { ...previous, live_acknowledged: false });
+        if (isCurrent()) setInfo((previous) => previous?.live_sync === "acknowledged"
+          ? { ...previous, live_sync: "pending" }
+          : previous);
       }).finally(() => { pending = false; });
     }, 700);
     return () => { disposed = true; window.clearInterval(timer); };
@@ -98,6 +109,7 @@ export function VisualAddonPanel() {
     queued.current = next;
     if (writing.current) return;
     writing.current = true;
+    statusRevision.current++;
     setSaving(true);
     try {
       while (queued.current) {
@@ -106,8 +118,8 @@ export function VisualAddonPanel() {
         try {
           const result = await request({ action: "save_settings", settings: latest });
           if (mounted.current && result) setInfo((previous) => previous && {
-            ...previous, settings_invalid: false, game_running: result.game_running,
-            live_acknowledged: result.live_acknowledged,
+            ...previous, settings_invalid: false, game_running: result.game_running ?? previous.game_running,
+            live_sync: result.live_sync,
           });
         } catch (failure) {
           if (mounted.current) setError(errorText(failure));
@@ -123,9 +135,11 @@ export function VisualAddonPanel() {
   const allConsented = others.every((other) => consent[other.name] === other.sha256);
   const requiresReshade = info?.dxgi?.status !== "Reshade";
   const needsAddon = info?.addon?.status === "Missing";
+  const addonHash = info?.addon?.status === "Unrecognized" ? info.addon.sha256 : undefined;
   const dxgiHash = info?.dxgi?.status === "UnknownNonReshade" ? info.dxgi.sha256 : undefined;
   const fileDisabled = busy || saving || !info?.game_dir || info.game_running || info.pending_recovery;
-  const canInstall = !fileDisabled && allConsented && (!dxgiHash || unknown === dxgiHash);
+  const canInstall = !fileDisabled && allConsented && (!dxgiHash || unknown === dxgiHash)
+    && (!addonHash || unknownAddon === addonHash);
   const canTune = !!info?.game_dir && !!settings;
   function install(importAddon: boolean) {
     void action({
@@ -134,6 +148,7 @@ export function VisualAddonPanel() {
       import_addon: importAddon,
       download: importAddon ? undefined : { url: url.trim(), sha256: sha256.trim() },
       confirm_replace_unknown_dxgi: unknown,
+      confirm_replace_unknown_addon: unknownAddon,
       move_other_addons: others.filter((file) => consent[file.name] === file.sha256),
     });
   }
@@ -149,12 +164,16 @@ export function VisualAddonPanel() {
       {info?.game_dir && <>
         <dl>
           <dt>ReShade</dt><dd>{info.dxgi?.status === "Reshade" ? "已安装" : info.dxgi?.status === "Missing" ? "未安装" : "检测到其他 DXGI 插件"}</dd>
-          <dt>RenoDX SDR</dt><dd>{info.addon?.status === "Installed" ? "已安装" : "未安装"}</dd>
+          <dt>RenoDX SDR</dt><dd>{info.addon?.status === "Installed" ? "已安装" : addonHash ? "检测到无法识别的插件" : "未安装"}</dd>
         </dl>
         {info.game_running && <p>安装、更新或还原前，请关闭游戏。</p>}
         {dxgiHash && <label className="visual-addon-check">
           <input type="checkbox" checked={unknown === dxgiHash} onChange={(event) => setUnknown(event.target.checked ? dxgiHash : undefined)} />
           <span>备份并替换现有的非 ReShade dxgi.dll <code title={dxgiHash}>{dxgiHash.slice(0, 12)}</code></span>
+        </label>}
+        {addonHash && <label className="visual-addon-check">
+          <input type="checkbox" checked={unknownAddon === addonHash} onChange={(event) => setUnknownAddon(event.target.checked ? addonHash : undefined)} />
+          <span>备份并替换无法识别的 RenoDX 文件 <code title={addonHash}>{addonHash.slice(0, 12)}</code></span>
         </label>}
         {others.map((file) => <label className="visual-addon-check" key={file.name}>
           <input type="checkbox" checked={consent[file.name] === file.sha256} onChange={(event) => setConsent({ ...consent, [file.name]: event.target.checked ? file.sha256 : "" })} />
@@ -182,7 +201,12 @@ export function VisualAddonPanel() {
     </section>
     <section>
       <h3>预设与滑块</h3>
-      <p role="status">{saving ? "正在保存护眼设置…" : info?.live_acknowledged ? "游戏已接收最新设置" : info?.game_running ? "游戏运行中，调整滑块后检测实时同步" : "设置将于游戏启动时载入"}</p>
+      <p role="status">{saving ? "正在保存护眼设置…"
+        : info?.live_sync === "acknowledged" ? "游戏已接收最新设置"
+        : !info?.game_running ? "设置将于游戏启动时载入"
+        : info.live_sync === "saved_only" ? "设置已保存，实时同步失败。"
+        : info.live_sync === "pending" ? "正在等待游戏确认最新设置…"
+        : "游戏运行中，调整滑块后检测实时同步"}</p>
       {info?.settings_invalid && <p role="alert">护眼设置文件无效，请重置为预设 1。</p>}
       {canTune && settings && <>
         <div className="visual-addon-actions">

@@ -99,21 +99,43 @@ bool Valid(const Words& words) {
   return true;
 }
 
+uint32_t UnsignedField(const nlohmann::json& value, uint32_t maximum) {
+  if (!value.is_number_unsigned()) return maximum + 1;
+  const auto number = value.get<uint64_t>();
+  return number <= maximum ? static_cast<uint32_t>(number) : maximum + 1;
+}
+
 bool Parse(std::string_view json, Words& result) {
-  const auto value = nlohmann::json::parse(json, nullptr, false);
-  if (!value.is_object()) return false;
+  size_t fields = 0;
+  const auto count_fields = [&](int depth, nlohmann::json::parse_event_t event, nlohmann::json&) {
+    if (depth == 1 && event == nlohmann::json::parse_event_t::key) ++fields;
+    return true;
+  };
+  const auto value = nlohmann::json::parse(json, count_fields, false);
+  // Require all six supported fields and reject duplicate keys.
+  if (!value.is_object() || value.size() != 6 || fields != value.size()) return false;
   try {
-    if (value.at("version").get<uint32_t>() != VERSION) return false;
-    const auto groups = value.at("groups").get<std::array<bool, 6>>();
-    const auto sliders = value.at("values").get<std::array<float, WORD_COUNT - 1>>();
-    const auto tone = value.at("tone_map").get<uint32_t>();
-    const auto emissive = value.at("emissive_red").get<uint32_t>();
+    if (UnsignedField(value.at("version"), VERSION) != VERSION) return false;
+    const auto& groups = value.at("groups");
+    const auto& sliders = value.at("values");
+    if (!groups.is_array() || groups.size() != 6
+        || !sliders.is_array() || sliders.size() != ranges.size()) return false;
+    const auto tone = UnsignedField(value.at("tone_map"), 5);
+    const auto emissive = UnsignedField(value.at("emissive_red"), 3);
     if (tone > 5 || emissive > 3) return false;
+
     Words candidate{};
-    for (size_t i = 0; i < groups.size(); ++i) candidate[0] |= uint32_t(groups[i]) << i;
+    for (size_t i = 0; i < groups.size(); ++i) {
+      candidate[0] |= uint32_t(groups[i].get<bool>()) << i;
+    }
     candidate[0] |= (uint32_t(value.at("perceptual_grain").get<bool>()) << 7)
                     | (emissive << 8) | (tone << 10);
-    for (size_t i = 0; i < sliders.size(); ++i) candidate[i + 1] = std::bit_cast<uint32_t>(sliders[i]);
+    for (size_t i = 0; i < sliders.size(); ++i) {
+      if (!sliders[i].is_number()) return false;
+      const auto number = sliders[i].get<double>();
+      if (!std::isfinite(number) || number < ranges[i][0] || number > ranges[i][1]) return false;
+      candidate[i + 1] = std::bit_cast<uint32_t>(static_cast<float>(number));
+    }
     if (!Valid(candidate)) return false;
     result = candidate;
     return true;
