@@ -1279,7 +1279,20 @@ mod imp {
             })?;
             let process = Self::open_identity_reader(&identity)?;
             let memory = nioh3_runtime::inventory::ProcessInventoryMemory::new(&process);
-            nioh3_runtime::prestige::snapshot(&memory, build).map_err(HostError::from_runtime)
+            nioh3_runtime::prestige::snapshot(&memory, build).map_err(|error| {
+                use nioh3_runtime::RuntimeError;
+                if matches!(
+                    error,
+                    RuntimeError::PrestigeStateInvalid { .. }
+                        | RuntimeError::PrestigeCharacterUnloaded
+                ) {
+                    HostError::coded(error.code(), error.to_string())
+                } else if matches!(error, RuntimeError::SignatureMismatch { .. }) {
+                    HostError::coded("PRESTIGE_UNSUPPORTED", error.to_string())
+                } else {
+                    HostError::from_runtime(error)
+                }
+            })
         }
 
         fn prestige_edit(&mut self, params: &Value) -> Result<Value, HostError> {

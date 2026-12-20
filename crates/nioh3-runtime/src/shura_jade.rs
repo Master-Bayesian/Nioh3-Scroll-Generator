@@ -8,13 +8,23 @@ use crate::player_build::PlayerBuild;
 use crate::player_resources::Patch;
 use crate::RuntimeError;
 use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
 
 const STAT_GLOBAL: u64 = 0x4eb50e8;
 const STAT_COUNT: usize = 0x384;
 const STAT_INDEX: usize = 0x330;
 const MAX_QUANTITY: u32 = 9999;
+const MAX_CUMULATIVE: u32 = 9999;
+const SPEND_MAP_OFFSET: u64 = 0x5e30;
+const SPEND_LOOP_RVA: u64 = 0x1149199;
+const SPEND_LOOP: [u8; 23] = [
+    0x48, 0x8b, 0x88, 0x38, 0x5e, 0, 0, 0x48, 0x8b, 0x01, 0x48, 0x3b, 0xc1, 0x74, 0x08, 0x03, 0x50,
+    0x18, 0x48, 0x8b, 0x00, 0xeb, 0xf3,
+];
+const SPEND_NODE_LIMIT: u64 = 6;
+const BOON_KEYS: [u32; 6] = [0x67f9, 0x5f35, 0x0360, 0xfd37, 0x3b1e, 0x59e5];
 const ITEM_ID: [u8; 2] = 0x6a7fu16.to_le_bytes();
-const SITES: [(u64, [u8; 16]); 3] = [
+const SITES: [(u64, [u8; 16]); 5] = [
     (
         0x23e3318,
         [
@@ -36,6 +46,20 @@ const SITES: [(u64, [u8; 16]); 3] = [
             0x38,
         ],
     ),
+    (
+        0x5824ee,
+        [
+            0x48, 0x8b, 0x0d, 0xf3, 0x2b, 0x93, 0x04, 0xba, 0x30, 0x03, 0, 0, 0x44, 0x8b, 0xc0,
+            0xe8,
+        ],
+    ),
+    (
+        0x5810be,
+        [
+            0x48, 0x8b, 0x01, 0x44, 0x0f, 0xb7, 0xca, 0x4e, 0x8b, 0x54, 0xc8, 0x10, 0x49, 0x8b,
+            0xc2, 0x48,
+        ],
+    ),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,12 +76,13 @@ pub struct Snapshot {
     pub birth: u64,
     pub quantity: Option<u32>,
     pub count_a: u32,
-    pub unlocked: bool,
+    pub notification_pending: Option<bool>,
     pub count_b: u32,
     pub stat: u64,
     owner: u64,
     wrapper: u64,
-    stat_address: u64,
+    stat_target: StatTarget,
+    spend_ledger: Option<SpendLedger>,
     stack_address: Option<u64>,
     stack_record: Option<[u8; ITEM_RECORD_BYTES]>,
 }
@@ -86,6 +111,93 @@ fn pointer(memory: &dyn InventoryMemory, address: u64) -> Result<u64, RuntimeErr
     Ok(value)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct StatTarget {
+    manager: u64,
+    table: u64,
+}
+
+impl StatTarget {
+    fn address(self) -> u64 {
+        self.table + 0x10 + (STAT_INDEX * 8) as u64
+    }
+}
+
+fn resolve_stat(memory: &dyn InventoryMemory) -> Result<(StatTarget, u64), RuntimeError> {
+    let manager = pointer(memory, memory.module_base() + STAT_GLOBAL)?;
+    let table = pointer(memory, manager)?;
+    let byte_len = STAT_COUNT * 8;
+    let start = table + 0x10;
+    if start + byte_len as u64 > 0x8000_0000_0000 {
+        return Err(fail("invalid stat table bounds"));
+    }
+    let data = memory.read(start, byte_len)?;
+    if data.len() != byte_len {
+        return Err(fail("stat table is truncated"));
+    }
+    let index = STAT_INDEX * 8;
+    let value = data[index..index + 8]
+        .try_into()
+        .map(u64::from_le_bytes)
+        .map_err(|_| fail("stat table is truncated"))?;
+    Ok((StatTarget { manager, table }, value))
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct SpendLedger {
+    sentinel: u64,
+    entries: Vec<(u64, u32, u32)>,
+    paid: u64,
+}
+
+fn read_spend_ledger(
+    memory: &dyn InventoryMemory,
+    owner: u64,
+) -> Result<SpendLedger, RuntimeError> {
+    if word(memory, memory.module_base() + SPEND_LOOP_RVA)? != SPEND_LOOP {
+        return Err(RuntimeError::SignatureMismatch {
+            site: "shura_jade_spend_loop".into(),
+            rva: SPEND_LOOP_RVA,
+        });
+    }
+    let map = owner + SPEND_MAP_OFFSET;
+    let sentinel = pointer(memory, map + 8)?;
+    let count = u64::from_le_bytes(word(memory, map + 0x10)?);
+    if count > SPEND_NODE_LIMIT {
+        return Err(fail("spend map exceeds the verified bounds"));
+    }
+    let mut node = pointer(memory, sentinel)?;
+    let mut previous = sentinel;
+    let mut seen = BTreeSet::new();
+    let mut keys = BTreeSet::new();
+    let mut entries = Vec::new();
+    let mut paid = 0u64;
+    for _ in 0..count {
+        if node == sentinel || !seen.insert(node) || pointer(memory, node + 8)? != previous {
+            return Err(fail("invalid spend map links"));
+        }
+        let key = u32::from_le_bytes(word(memory, node + 0x10)?);
+        if !BOON_KEYS.contains(&key) || !keys.insert(key) {
+            return Err(fail("unknown or duplicate War Realm Boon key"));
+        }
+        let amount = u32::from_le_bytes(word(memory, node + 0x18)?);
+        paid = paid
+            .checked_add(u64::from(amount))
+            .ok_or_else(|| fail("spend subtotal exceeds the verified bounds"))?;
+        entries.push((node, key, amount));
+        previous = node;
+        node = pointer(memory, node)?;
+    }
+    if node != sentinel || pointer(memory, sentinel + 8)? != previous {
+        return Err(fail("spend map does not close at its sentinel"));
+    }
+    Ok(SpendLedger {
+        sentinel,
+        entries,
+        paid,
+    })
+}
+
 fn read_once(memory: &dyn InventoryMemory) -> Result<Snapshot, RuntimeError> {
     let build = PlayerBuild::Pc30002;
     let base = memory.module_base();
@@ -103,20 +215,7 @@ fn read_once(memory: &dyn InventoryMemory) -> Result<Snapshot, RuntimeError> {
     if pointer(memory, wrapper)? != owner {
         return Err(fail("player roots disagree"));
     }
-    let stat_table = pointer(memory, base + STAT_GLOBAL)?
-        .checked_add(0x10)
-        .filter(|start| start + (STAT_COUNT * 8) as u64 <= 0x8000_0000_0000)
-        .ok_or_else(|| fail("invalid stat table bounds"))?;
-    let stat_data = memory.read(stat_table, STAT_COUNT * 8)?;
-    if stat_data.len() != STAT_COUNT * 8 {
-        return Err(fail("stat table is truncated"));
-    }
-    let index = STAT_INDEX * 8;
-    let stat = stat_data
-        .get(index..index + 8)
-        .and_then(|bytes| bytes.try_into().ok())
-        .map(u64::from_le_bytes)
-        .ok_or_else(|| fail("stat table is truncated"))?;
+    let (stat_target, stat) = resolve_stat(memory)?;
 
     let held = LiveItemContainer::Held;
     let items =
@@ -137,22 +236,27 @@ fn read_once(memory: &dyn InventoryMemory) -> Result<Snapshot, RuntimeError> {
         }
     }
 
-    let [flag] = word(memory, owner + 0x5e74)?;
-    if flag > 1 {
-        return Err(fail("unrecognized cumulative boon unlock flag"));
-    }
+    let notification_pending = word(memory, owner + 0x5e74)
+        .ok()
+        .and_then(|flag| match flag {
+            [0] => Some(false),
+            [1] => Some(true),
+            _ => None,
+        });
+    let spend_ledger = read_spend_ledger(memory, owner).ok();
     let process = memory.process();
     Ok(Snapshot {
         pid: process.pid,
         birth: process.creation_filetime,
         quantity: stack.map(|(quantity, _, _)| quantity),
         count_a: u32::from_le_bytes(word(memory, owner + 0x5e70)?),
-        unlocked: flag == 1,
+        notification_pending,
         count_b: u32::from_le_bytes(word(memory, owner + 0x5e78)?),
         stat,
         owner,
         wrapper,
-        stat_address: stat_table + index as u64,
+        stat_target,
+        spend_ledger,
         stack_address: stack.map(|(_, address, _)| address),
         stack_record: stack.map(|(_, _, record)| record),
     })
@@ -173,10 +277,14 @@ pub fn snapshot(
 }
 
 impl Snapshot {
+    pub fn paid(&self) -> Option<u64> {
+        self.spend_ledger.as_ref().map(|ledger| ledger.paid)
+    }
+
     pub fn id(&self) -> String {
         format!(
             "{:x}",
-            Sha256::digest(format!("nioh3-shura-jade/v1:{self:?}"))
+            Sha256::digest(format!("nioh3-shura-jade/v2:{self:?}"))
         )
     }
 
@@ -211,6 +319,12 @@ impl Snapshot {
             }
             Edit::Quantity(_) => return Err(fail("quantity exceeds 9999")),
             Edit::CountA(n) => {
+                let paid = self
+                    .paid()
+                    .ok_or_else(|| fail("War Realm Boon spend ledger unavailable"))?;
+                if u64::from(n) < paid {
+                    return Err(fail("War Realm Boon budget is below the amount spent"));
+                }
                 next.count_a = n;
                 push(
                     self.owner + 0x5e70,
@@ -218,7 +332,7 @@ impl Snapshot {
                     &n.to_le_bytes(),
                 );
             }
-            Edit::CountB(n) => {
+            Edit::CountB(n) if n <= MAX_CUMULATIVE => {
                 next.count_b = n;
                 push(
                     self.owner + 0x5e78,
@@ -226,21 +340,16 @@ impl Snapshot {
                     &n.to_le_bytes(),
                 );
             }
+            Edit::CountB(_) => return Err(fail("cumulative acquisition exceeds 9999")),
             Edit::Stat(n) => {
                 next.stat = n;
                 push(
-                    self.stat_address,
+                    self.stat_target.address(),
                     &self.stat.to_le_bytes(),
                     &n.to_le_bytes(),
                 );
             }
         }
-        next.unlocked |= next.count_a > 0;
-        push(
-            self.owner + 0x5e74,
-            &[u8::from(self.unlocked)],
-            &[u8::from(next.unlocked)],
-        );
         if patches.is_empty() {
             return Err(fail("nothing to change"));
         }
@@ -262,10 +371,10 @@ fn target_still_matches(
     {
         return Ok(false);
     }
-    if patch.address == reviewed.stat_address
-        && pointer(memory, base + STAT_GLOBAL)? + 0x10 + (STAT_INDEX * 8) as u64
-            != reviewed.stat_address
-    {
+    if resolve_stat(memory)?.0 != reviewed.stat_target {
+        return Ok(false);
+    }
+    if read_spend_ledger(memory, reviewed.owner).ok() != reviewed.spend_ledger {
         return Ok(false);
     }
     if Some(patch.address) == reviewed.stack_address {

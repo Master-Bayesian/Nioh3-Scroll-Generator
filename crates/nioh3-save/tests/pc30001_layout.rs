@@ -334,9 +334,32 @@ fn jade_fixture(slot: usize, stat_array: usize) -> Vec<u8> {
     put(&mut data, held + 4, 19);
     put(&mut data, held + 0x18, character::ITEM_WIDE_COUNT_FLAG);
     let counter = 0x43_a689;
+    let ledger = counter - 372;
+    put(&mut data, ledger, 0xfb55_cef0);
+    put(&mut data, ledger + 4, 364);
+    put(&mut data, ledger + 8, 10);
+    for (index, key) in [0x67f9, 0x5f35, 0x0360, 0xfd37, 0x3b1e, 0x59e5, 0, 0, 0, 0]
+        .into_iter()
+        .enumerate()
+    {
+        let row = ledger + 12 + index * 36;
+        for (column, (tag, value)) in [
+            (0x388f_86a2, key),
+            (0x1274_ac5c, if index == 0 { 1 } else { 0 }),
+            (0xc848_2764, if index == 0 { 30 } else { 0 }),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            put(&mut data, row + 12 * column, tag);
+            put(&mut data, row + 12 * column + 4, 4);
+            put(&mut data, row + 12 * column + 8, value);
+        }
+    }
     for (delta, word) in [
         (0, 0xd0b5_55fa),
         (4, 4),
+        (8, 80),
         (12, 0x85c4_fdb4),
         (16, 1),
         (21, 0x6291_8096),
@@ -362,15 +385,20 @@ fn shura_jade_reads_shifted_stat_arrays_and_rejects_corrupt_or_ambiguous_tlvs() 
             (
                 before.quantity,
                 before.count_a,
-                before.unlocked,
+                before.notification_pending,
+                before.paid,
                 before.count_b,
                 before.stat
             ),
-            (Some(19), 0, false, 81, Some(0))
+            (Some(19), 80, Some(false), Some(30), 81, Some(0))
         );
         assert!(before.replacement(Edit::Quantity(10_000)).is_err());
-        let positive = before.replacement(Edit::CountA(2)).unwrap();
-        assert!(positive.replacement(Edit::CountA(0)).unwrap().unlocked);
+        assert!(before.replacement(Edit::CountA(29)).is_err());
+        assert!(before.replacement(Edit::Quantity(19)).is_err());
+        assert!(before.replacement(Edit::CountB(10000)).is_err());
+        let equal_to_spent = before.replacement(Edit::CountA(30)).unwrap();
+        assert_eq!(equal_to_spent.notification_pending, Some(false));
+        assert_eq!(equal_to_spent.paid, Some(30));
     }
     let stat = 0x12_0315;
     let mut broken = jade_fixture(31, stat);
@@ -432,4 +460,34 @@ fn shura_jade_transaction_revalidates_preview_and_retains_exact_backup() {
     patch_user_checksum(&mut expected).unwrap();
     assert_eq!(readback.as_bytes(), expected);
     std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn shura_jade_disables_only_budget_edits_when_saved_ledger_is_unresolved() {
+    use nioh3_save::shura_jade::{snapshot, Edit};
+
+    let counter = 0x43_a689;
+    let ledger = counter - 372;
+    let data = jade_fixture(1, 0x12_1001);
+    for (at, value) in [
+        (ledger, 0),
+        (ledger + 4, 365),
+        (ledger + 8, 9),
+        (ledger + 12 + 36 + 8, 0x67f9),
+        (ledger + 12 + 24, 0),
+    ] {
+        let mut broken = data.clone();
+        put(&mut broken, at, value);
+        patch_user_checksum(&mut broken).unwrap();
+        let before = snapshot(&broken).unwrap();
+        assert_eq!(before.paid, None);
+        assert!(before.replacement(Edit::CountA(99)).is_err());
+        let after = before.replacement(Edit::Quantity(0)).unwrap();
+        assert_eq!(after.quantity, Some(0));
+        assert_eq!(after.notification_pending, Some(false));
+        assert_eq!(
+            (after.count_a, after.count_b, after.stat),
+            (80, 81, Some(0))
+        );
+    }
 }

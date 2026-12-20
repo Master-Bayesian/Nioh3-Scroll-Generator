@@ -7240,9 +7240,13 @@
       "The result is uncertain. Check the previous operation before another write.",
       "結果を確認できていません。再度書き込む前に前回の操作を確認してください。"
     ],
-    "未能读取或修改恩惠点数。请确认已进入游戏，使用支持的 PC 2.0.2.0 / 3.0.2.0 版本后重新读取。": [
-      "Could not read or edit prestige points. Load a character in the supported PC 2.0.2.0 / 3.0.2.0 build, then reload.",
-      "恩恵ポイントを読込・変更できません。対応するPC 2.0.2.0 / 3.0.2.0でキャラクターを読み込んでから再読込してください。"
+    "当前角色的称号恩惠数据超出已验证范围，无法读取点数。": [
+      "Prestige points could not be read because this character’s prestige data is outside the verified range.",
+      "キャラクターの称号の恩恵データが確認済みの範囲外のため、ポイントを読み込めません。"
+    ],
+    "当前游戏程序与称号恩惠编辑器不兼容。支持已验证的 PC 2.0.2.0 和 3.0.2.0。": [
+      "This executable is incompatible with the prestige editor. Verified PC 2.0.2.0 and 3.0.2.0 builds are supported.",
+      "このゲーム実行ファイルは称号の恩恵エディターに対応していません。確認済みのPC 2.0.2.0と3.0.2.0に対応します。"
     ],
     "恩惠点数已写入并核对。请在游戏中确认效果，并正常存档。": [
       "Prestige points were written and read back. Check the result in the game and save normally.",
@@ -7800,21 +7804,85 @@
       "Shura Blood Jade and Cumulative Boon",
       "修羅の血玉と累計恩恵"
     ],
-    "持有修罗血玉": [
-      "Held Shura Blood Jade",
-      "修羅の血玉の所持数"
+    "道具栏修罗血玉": [
+      "Shura Blood Jade in Inventory",
+      "道具欄の修羅の血玉"
     ],
-    "累计恩惠计数 A": [
-      "Cumulative Boon Count A",
-      "累計恩恵カウント A"
+    "战界恩惠强化总额度": [
+      "War Realm Boon Budget",
+      "戦界恩恵の強化総枠"
     ],
-    "累计恩惠计数 B": [
-      "Cumulative Boon Count B",
-      "累計恩恵カウント B"
+    "战界恩惠已消耗": [
+      "Spent on War Realm Boons",
+      "戦界恩恵の消費数"
     ],
-    "统计镜像 0x330": [
-      "Stat mirror 0x330",
-      "統計ミラー 0x330"
+    "战界恩惠可用血玉石": [
+      "Blood Jade Available for War Realm Boons",
+      "戦界恩恵に使える血玉"
+    ],
+    "血玉石累计获得数量": [
+      "Cumulative Blood Jade Acquired",
+      "血玉の累計獲得数"
+    ],
+    "累积恩惠进度": [
+      "Cumulative Boon Progress",
+      "累計恩恵の進行度"
+    ],
+    "修罗血玉获取统计": [
+      "Blood Jade Acquisition Statistic",
+      "修羅の血玉の獲得統計"
+    ],
+    "战界恩惠待查看标记": [
+      "War Realm Boon Notification Pending",
+      "戦界恩恵の未確認フラグ"
+    ],
+    "仅修改道具栏中现有堆栈的数量。": [
+      "Changes the quantity in the existing inventory stack.",
+      "道具欄にある既存のスタック数を変更します。"
+    ],
+    "可用血玉石等于强化总额度减去已消耗数量。": [
+      "Available Blood Jade equals the upgrade budget minus the amount spent.",
+      "使える血玉の数は、強化総枠から消費数を引いた値です。"
+    ],
+    "用于计算累积恩惠档位、下一档门槛和攻防加成。": [
+      "Determines Cumulative Boon progress, the next threshold and the Attack and Defense bonuses.",
+      "累計恩恵の段階、次の到達条件、攻撃力と防御力の加算値を決めます。"
+    ],
+    "单独记录获取量，修改后可用余额与累积恩惠进度保持原值。": [
+      "Tracks acquisitions separately. Editing it leaves the available balance and Cumulative Boon progress unchanged.",
+      "獲得数を別に記録します。この値を変えても、残数と累計恩恵の進行度は変わりません。"
+    ],
+    "下一档门槛": [
+      "Next Threshold",
+      "次の到達条件"
+    ],
+    "已达最高档": [
+      "Maximum Tier Reached",
+      "最高段階に到達済み"
+    ],
+    "攻击力加成": [
+      "Attack Bonus",
+      "攻撃力加算"
+    ],
+    "防御力加成": [
+      "Defense Bonus",
+      "防御力加算"
+    ],
+    "待查看": [
+      "Pending",
+      "未確認"
+    ],
+    "未标记": [
+      "Clear",
+      "フラグなし"
+    ],
+    "战界恩惠强化总额度不能低于已消耗数量。": [
+      "The War Realm Boon budget must cover the amount spent.",
+      "戦界恩恵の強化総枠は消費数以上にしてください。"
+    ],
+    "无法验证已消耗数量，暂不能修改强化总额度。": [
+      "The amount spent could not be verified. The upgrade budget is unavailable for editing.",
+      "消費数を確認できないため、強化総枠を編集できません。"
     ],
     "未持有": [
       "Not owned",
@@ -7831,10 +7899,6 @@
     "未解锁": [
       "Locked",
       "未解放"
-    ],
-    "累计恩惠解锁": [
-      "Cumulative Boon Unlock",
-      "累計恩恵の解放"
     ],
     "存档已变化，请重新读取修罗血玉。": [
       "The save changed. Read Shura Blood Jade again.",

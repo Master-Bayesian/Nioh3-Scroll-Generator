@@ -869,10 +869,39 @@ fn shura_jade_routes_preserve_raw_digest() -> Result<(), String> {
         assert!(schemas.request.is_valid(&edit));
         edit["params"]["address"] = json!(123);
         assert!(!schemas.request.is_valid(&edit));
-        assert!(schemas.response.is_valid(&json!({"protocol":1,"id":"jade","ok":true,"result":{
+        let mut snapshot = json!({"protocol":1,"id":"jade","ok":true,"result":{
             "save_id":"9".repeat(64),"source_sha256":"A".repeat(64),
-            "shura_jade":{"owned":false,"quantity":null,"count_a":0,"unlocked":false,"count_b":0,"stat":"0"}
-        }})));
+            "shura_jade":{"owned":false,"quantity":null,"count_a":240,"unlocked":false,"count_b":231,"stat":"257"}
+        }});
+        assert!(schemas.response.is_valid(&snapshot));
+        let values = snapshot["result"]["shura_jade"].as_object_mut().ok_or("expected Jade values")?;
+        values.extend([
+            ("notification_pending".into(), json!(false)),
+            ("paid".into(), json!(110)),
+            ("available".into(), json!(130)),
+            ("cumulative_tier".into(), json!(22)),
+            ("next_threshold".into(), json!(257)),
+            ("attack_bonus".into(), json!(33)),
+            ("defense_bonus".into(), json!(33)),
+        ]);
+        assert!(schemas.response.is_valid(&snapshot));
+        snapshot["result"]["shura_jade"]["paid"] = Value::Null;
+        snapshot["result"]["shura_jade"]["available"] = Value::Null;
+        assert!(schemas.response.is_valid(&snapshot));
+        snapshot["result"]["shura_jade"]["cumulative_tier"] = json!(101);
+        assert!(!schemas.response.is_valid(&snapshot));
+
+        let category_ids = [50152, 19338, 41583, 29207, 60307, 1486, 18917, 50326, 41813];
+        let categories: Vec<_> = category_ids.into_iter().map(|id| json!({
+            "category_id":id,"rank":25,"fame":1250,"earned":100,"spent":20,"available":80,"editable":true
+        })).collect();
+        let mut prestige = json!({"protocol":1,"id":"prestige","ok":true,"result":{"prestige":{
+            "process_id":42,"process_birth":"77","snapshot_id":"a".repeat(64),
+            "max_budget":2000,"experimental":true,"categories":categories
+        }}});
+        assert!(schemas.response.is_valid(&prestige));
+        prestige["result"]["prestige"]["categories"][0]["rank"] = json!(26);
+        assert!(!schemas.response.is_valid(&prestige));
     }
     Ok(())
 }

@@ -106,6 +106,10 @@ pub enum RuntimeError {
     /// safety ceiling, a root that moved between reads, a page buffer that did
     /// not re-read byte-equal). Nothing is published as a snapshot.
     InventoryChain { detail: String },
+    /// Prestige requires a loaded character and its initialized owner pointers.
+    PrestigeCharacterUnloaded,
+    /// Verified prestige data failed its state checks.
+    PrestigeStateInvalid { detail: String },
     /// A bounded heap read is not inside one committed, readable region.
     ///
     /// The read-only adapter refuses the read instead of widening it: the
@@ -221,6 +225,8 @@ impl RuntimeError {
             Self::InvalidCount { .. } => "INVALID_COUNT",
             Self::CountSourceChanged { .. } => "COUNT_SOURCE_CHANGED",
             Self::InventoryChain { .. } => "INVENTORY_CHAIN",
+            Self::PrestigeCharacterUnloaded => "PRESTIGE_CHARACTER_UNLOADED",
+            Self::PrestigeStateInvalid { .. } => "PRESTIGE_STATE_INVALID",
             Self::RegionNotReadable { .. } => "REGION_NOT_READABLE",
             Self::InvalidInventoryRequest { .. } => "INVALID_INVENTORY_REQUEST",
             Self::CountInstanceChanged => "COUNT_INSTANCE_CHANGED",
@@ -348,6 +354,8 @@ impl RuntimeError {
                 format!("Remaining count must be an integer from 0 to 7, not {value}")
             }
             Self::CountSourceChanged { detail } => detail.clone(),
+            Self::PrestigeCharacterUnloaded => "no character is loaded for prestige".into(),
+            Self::PrestigeStateInvalid { detail } => format!("prestige: {detail}"),
             Self::InventoryChain { detail } => detail.clone(),
             Self::RegionNotReadable { address, size } => format!(
                 "read of {size:#x} bytes at {address:#x} is not inside one committed, readable region"

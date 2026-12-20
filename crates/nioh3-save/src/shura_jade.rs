@@ -5,9 +5,16 @@ use crate::codec::{
 };
 use crate::{SaveReadError, UserLayout};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 
 const ITEM: [u8; 2] = 0x6a7fu16.to_le_bytes();
 const MAX_QUANTITY: u32 = 9999;
+const MAX_CUMULATIVE: u32 = 9999;
+const SPEND_LEDGER_TAG: u32 = 0xfb55_cef0;
+const SPEND_ENTRY_TAGS: [u32; 3] = [0x388f_86a2, 0x1274_ac5c, 0xc848_2764];
+const SPEND_ENTRY_BYTES: usize = 36;
+const SPEND_ENTRY_LIMIT: usize = 10;
+const BOON_KEYS: [u32; 6] = [0x67f9, 0x5f35, 0x0360, 0xfd37, 0x3b1e, 0x59e5];
 const STAT_COUNT: usize = 0x384;
 const STAT_INDEX: usize = 0x330;
 const TAGS: [u32; 4] = [0xd0b555fa, 0x85c4fdb4, 0x62918096, 0x36f6c11e];
@@ -24,7 +31,8 @@ pub enum Edit {
 pub struct Snapshot {
     pub quantity: Option<u32>,
     pub count_a: u32,
-    pub unlocked: bool,
+    pub notification_pending: Option<bool>,
+    pub paid: Option<u64>,
     pub count_b: u32,
     pub stat: Option<u64>,
 }
@@ -32,7 +40,8 @@ pub struct Snapshot {
 struct Fields {
     quantity: Option<usize>,
     count_a: usize,
-    flag: usize,
+    flag: Option<usize>,
+    paid: Option<u64>,
     count_b: usize,
     stat: Option<usize>,
 }
@@ -48,6 +57,46 @@ fn word<const N: usize>(bytes: &[u8], at: usize) -> Result<[u8; N], SaveReadErro
         .get(at..at + N)
         .and_then(|data| data.try_into().ok())
         .ok_or_else(|| invalid("truncated field"))
+}
+
+// The DLC2 ledger is a counted TLV ending exactly at the budget TLV.
+fn read_spend_ledger(body: &[u8], at: usize, budget_tag: usize) -> Result<u64, SaveReadError> {
+    let width = u32::from_le_bytes(word(body, at + 4)?) as usize;
+    let count = u32::from_le_bytes(word(body, at + 8)?) as usize;
+    if count != SPEND_ENTRY_LIMIT
+        || width != 4 + count * SPEND_ENTRY_BYTES
+        || at + 8 + width != budget_tag
+    {
+        return Err(invalid("invalid War Realm Boon spend ledger framing"));
+    }
+    let mut seen = BTreeSet::new();
+    let mut paid = 0u64;
+    for row in body[at + 12..budget_tag].as_chunks::<SPEND_ENTRY_BYTES>().0 {
+        let mut values = [0; 3];
+        for (index, tag) in SPEND_ENTRY_TAGS.into_iter().enumerate() {
+            let offset = index * 12;
+            if u32::from_le_bytes(word(row, offset)?) != tag
+                || u32::from_le_bytes(word(row, offset + 4)?) != 4
+            {
+                return Err(invalid("invalid War Realm Boon spend ledger entry"));
+            }
+            values[index] = u32::from_le_bytes(word(row, offset + 8)?);
+        }
+        let [key, level, amount] = values;
+        if key == 0 && level == 0 && amount == 0 {
+            continue; // Unused serialized slots.
+        }
+        if !BOON_KEYS.contains(&key) || !seen.insert(key) {
+            return Err(invalid("unknown or duplicate War Realm Boon key"));
+        }
+        paid = paid
+            .checked_add(u64::from(amount))
+            .ok_or_else(|| invalid("War Realm Boon spend subtotal exceeds the verified bounds"))?;
+    }
+    if seen.len() != BOON_KEYS.len() {
+        return Err(invalid("War Realm Boon spend ledger is incomplete"));
+    }
+    Ok(paid)
 }
 
 fn locate(plain: &[u8]) -> Result<Fields, SaveReadError> {
@@ -80,13 +129,17 @@ fn locate(plain: &[u8]) -> Result<Fields, SaveReadError> {
         Ok(tag + 8)
     };
     let count_a = scalar(0, 4)?;
-    let flag = scalar(1, 1)?;
+    let flag = scalar(1, 1).ok();
     let count_b = scalar(2, 4)?;
-    let scalar_ranges = [
-        (count_a - 8, count_a + 4),
-        (flag - 8, flag + 1),
-        (count_b - 8, count_b + 4),
-    ];
+    let budget_tag = count_a - 8;
+    let ledger_tag = budget_tag
+        .checked_sub(12 + SPEND_ENTRY_LIMIT * SPEND_ENTRY_BYTES)
+        .filter(|&at| word(body, at).is_ok_and(|raw| u32::from_le_bytes(raw) == SPEND_LEDGER_TAG));
+    let paid = ledger_tag.and_then(|at| read_spend_ledger(body, at, budget_tag).ok());
+    let mut scalar_ranges = vec![(count_a - 8, count_a + 4), (count_b - 8, count_b + 4)];
+    if let Some(flag) = flag {
+        scalar_ranges.push((flag - 8, flag + 1));
+    }
     for (index, &(start, end)) in scalar_ranges.iter().enumerate() {
         if scalar_ranges[..index]
             .iter()
@@ -101,6 +154,7 @@ fn locate(plain: &[u8]) -> Result<Fields, SaveReadError> {
             if u32::from_le_bytes(word(body, tag + 4)?) as usize != byte_len + 4
                 || u32::from_le_bytes(word(body, tag + 8)?) as usize != STAT_COUNT
                 || tag + 12 + byte_len > body.len()
+                || ledger_tag.is_some_and(|at| tag < budget_tag && at < tag + 12 + byte_len)
                 || scalar_ranges
                     .iter()
                     .any(|&(start, end)| tag < end && start < tag + 12 + byte_len)
@@ -134,7 +188,8 @@ fn locate(plain: &[u8]) -> Result<Fields, SaveReadError> {
     Ok(Fields {
         quantity,
         count_a: USER_CHECKSUM_BODY_START + count_a,
-        flag: USER_CHECKSUM_BODY_START + flag,
+        flag: flag.map(|at| USER_CHECKSUM_BODY_START + at),
+        paid,
         count_b: USER_CHECKSUM_BODY_START + count_b,
         stat,
     })
@@ -146,16 +201,19 @@ impl Fields {
             .quantity
             .map(|at| word(plain, at).map(u32::from_le_bytes))
             .transpose()?;
-        let [flag] = word(plain, self.flag)?;
-        if quantity.is_some_and(|n| n > MAX_QUANTITY) || flag > 1 {
-            return Err(invalid(
-                "stack quantity or unlock flag outside its verified range",
-            ));
+        let notification_pending = self.flag.and_then(|at| match plain.get(at) {
+            Some(0) => Some(false),
+            Some(1) => Some(true),
+            _ => None,
+        });
+        if quantity.is_some_and(|n| n > MAX_QUANTITY) {
+            return Err(invalid("stack quantity outside its verified range"));
         }
         Ok(Snapshot {
             quantity,
             count_a: u32::from_le_bytes(word(plain, self.count_a)?),
-            unlocked: flag == 1,
+            notification_pending,
+            paid: self.paid,
             count_b: u32::from_le_bytes(word(plain, self.count_b)?),
             stat: self
                 .stat
@@ -182,13 +240,19 @@ impl Snapshot {
                 ))
             }
             Edit::CountA(n) => {
+                let paid = self
+                    .paid
+                    .ok_or_else(|| invalid("War Realm Boon spend ledger unavailable"))?;
+                if u64::from(n) < paid {
+                    return Err(invalid("War Realm Boon budget is below the amount spent"));
+                }
                 next.count_a = n;
             }
-            Edit::CountB(n) => next.count_b = n,
+            Edit::CountB(n) if n <= MAX_CUMULATIVE => next.count_b = n,
+            Edit::CountB(_) => return Err(invalid("cumulative acquisition exceeds 9999")),
             Edit::Stat(n) if self.stat.is_some() => next.stat = Some(n),
             Edit::Stat(_) => return Err(invalid("the stat array is absent")),
         }
-        next.unlocked |= next.count_a > 0;
         if self == next {
             return Err(invalid("nothing to change"));
         }
@@ -220,7 +284,6 @@ pub(crate) fn apply(plain: &[u8], edit: Edit) -> Result<(Vec<u8>, (u32, u32)), S
             edited[at..at + 8].copy_from_slice(&value.to_le_bytes());
         }
     }
-    edited[fields.flag] = u8::from(next.unlocked);
     let checksum = patch_user_checksum(&mut edited)?;
     if snapshot(&edited)? != next {
         return Err(invalid("edited values failed readback"));
