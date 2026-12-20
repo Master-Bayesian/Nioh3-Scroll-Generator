@@ -485,6 +485,15 @@ fn dispatch(
                 }
                 return Ok((control.snapshot(), false));
             }
+            if method == "runtime.skill_capacity_markers" {
+                // This bounded slot operation uses the protected runtime lock
+                // once the job owner has released it.
+                if !jobs.idle() {
+                    return Err(HostError::rejected("SKILL_MARKER_RUNTIME_BUSY"));
+                }
+                let mut guard = lock(application).map_err(HostError::rejected)?;
+                return Ok((guard.direct(method, &params)?, false));
+            }
             // A read-only inventory page is answered inline like `runtime.status`:
             // it owns no native call and must not occupy the single-owner job
             // machine or block a running write.
@@ -501,6 +510,7 @@ fn dispatch(
                     | "runtime.shura_jade_status"
                     | "runtime.menu_selection"
                     | "runtime.reset_live_add_lock"
+                    | "save.skill_capacity"
                     | "save.equipment_rules"
                     | "save.effect_values"
                     | "save.equipment_seeds"

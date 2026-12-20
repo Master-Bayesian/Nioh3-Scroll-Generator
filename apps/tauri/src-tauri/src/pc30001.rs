@@ -98,6 +98,7 @@ pub fn allowed(channel: &str, value: &Value) -> bool {
         | "review:copy"
         | "review:game-installation"
         | "review:visual-addon"
+        | "review:skill-capacity-map"
         | "review:backup-folder"
         | "review:save-folder"
         | "review:log"
@@ -165,6 +166,7 @@ mod tests {
     fn adapted_channels_only() {
         for method in [
             "save.inventory",
+            "save.skill_capacity",
             "runtime.character_edit",
             "runtime.prestige_snapshot",
             "runtime.prestige_status",
@@ -180,6 +182,7 @@ mod tests {
             "runtime.shura_jade_edit",
             "save.shura_jade_snapshot",
             "save.shura_jade_prepare",
+            "runtime.skill_capacity_markers",
             "catalog.import_names",
         ] {
             assert!(allowed("operations:execute", &json!({"method":method})));

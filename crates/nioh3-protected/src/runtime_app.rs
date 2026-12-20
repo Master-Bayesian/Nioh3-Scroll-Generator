@@ -94,6 +94,8 @@ pub struct RuntimeApplication {
     /// `enemy_role_by_lookup_key` over the shipped roster, loaded once.
     #[cfg(windows)]
     roster_roles: Option<std::collections::BTreeMap<u32, u8>>,
+    #[cfg(windows)]
+    skill_markers: nioh3_runtime::skill_capacity_live::MarkerSession,
     /// The reviewed live-addition application, created on first use.
     #[cfg(windows)]
     live_add: Option<nioh3_runtime::mutation::LiveAddApplication>,
@@ -473,6 +475,8 @@ impl RuntimeApplication {
             host: nioh3_runtime::mutation::WindowsMutationHost::new(),
             #[cfg(windows)]
             roster_roles: None,
+            #[cfg(windows)]
+            skill_markers: Default::default(),
             #[cfg(windows)]
             live_add: None,
             #[cfg(windows)]
@@ -1123,6 +1127,85 @@ mod imp {
                 ));
             }
             Ok(process)
+        }
+
+        /// Inspect or update a catalog-bound marker data slot.
+        fn skill_markers(&mut self, params: &Value) -> Result<Value, HostError> {
+            use nioh3_runtime::skill_capacity_live::{GameMarkerMemory, Marker, MarkerError};
+            let action = params["action"]
+                .as_str()
+                .ok_or_else(HostError::invalid_request)?;
+            let writes = matches!(action, "place" | "clear");
+            let target = if writes {
+                let object = params["object_id"]
+                    .as_u64()
+                    .ok_or_else(HostError::invalid_request)?;
+                let catalog: Value =
+                    serde_json::from_str(include_str!("../data/skill_capacity_catalog_v302.json"))
+                        .map_err(|error| HostError::rejected(error.to_string()))?;
+                let point = catalog["map_points"]
+                    .as_array()
+                    .and_then(|points| {
+                        points
+                            .iter()
+                            .find(|point| point["object_id"].as_u64() == Some(object))
+                    })
+                    .ok_or_else(HostError::invalid_request)?;
+                let era = match point["era"].as_str() {
+                    Some("战国") => 0x96,
+                    Some("平安") => 0xB1,
+                    Some("幕末") => 0xE0,
+                    Some("江户") => 0x35,
+                    Some("岛原 (DLC2)") => 0xEA,
+                    _ => return Err(HostError::invalid_request()),
+                };
+                let icon_id = match (point["category"].as_str(), point["item_type"].as_str()) {
+                    (Some("common"), Some("scroll")) => 21655,
+                    (Some("common"), Some("note")) => 40480,
+                    (Some("samurai"), Some("scroll")) => 20367,
+                    (Some("samurai"), Some("note")) => 25196,
+                    (Some("ninja"), Some("scroll")) => 22988,
+                    (Some("ninja"), Some("note")) => 31364,
+                    _ => return Err(HostError::invalid_request()),
+                };
+                let coord = |name: &str| {
+                    point[name]
+                        .as_f64()
+                        .map(f64::round)
+                        .filter(|n| (0.0..=f64::from(u32::MAX)).contains(n))
+                        .map(|n| n as u32)
+                        .ok_or_else(HostError::invalid_request)
+                };
+                Some(Marker {
+                    era,
+                    icon_id,
+                    x: coord("x")?,
+                    z: coord("z")?,
+                })
+            } else if action == "inspect" {
+                None
+            } else {
+                return Err(HostError::invalid_request());
+            };
+            let map_error = |error: MarkerError| HostError::coded(error.code(), error.to_string());
+            let identity = self.admit_runtime_feature("live_skill_capacity_markers")?;
+            let memory = GameMarkerMemory::open(identity.pid, identity.creation_filetime, writes)
+                .map_err(map_error)?;
+            if let Some(target) = target {
+                let outcome = self
+                    .skill_markers
+                    .change(&memory, target, action == "clear")
+                    .map_err(map_error)?;
+                return Ok(json!({"skill_marker_outcome":outcome.as_str()}));
+            }
+            let status = self.skill_markers.inspect(&memory).map_err(map_error)?;
+            let markers: Vec<_> = status.markers.into_iter().map(|visible| {
+                let marker = visible.marker;
+                json!({"era":marker.era,"icon_id":marker.icon_id,"x":marker.x,"z":marker.z,"owned":visible.owned})
+            }).collect();
+            Ok(
+                json!({"skill_markers":{"eras":status.eras,"markers":markers,"uncertain":status.uncertain}}),
+            )
         }
 
         /// Read-only structural evidence, never a native binding or write grant.
@@ -3134,6 +3217,9 @@ mod imp {
             }
             if method == "runtime.character_snapshot" {
                 return self.character_snapshot();
+            }
+            if method == "runtime.skill_capacity_markers" {
+                return self.skill_markers(params);
             }
             if method == "runtime.menu_selection" {
                 return self.menu_selection();

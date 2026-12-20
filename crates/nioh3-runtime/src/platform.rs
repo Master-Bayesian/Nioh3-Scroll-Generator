@@ -291,11 +291,10 @@ mod imp {
     /// `MEM_COMMIT`.
     const MEM_COMMIT: u32 = 0x1000;
 
-    /// The extent of the committed, readable region that contains `address`.
-    ///
-    /// `VirtualQueryEx` answers the region containing the address, so a read
-    /// that leaves this extent is refused before it is attempted.
-    fn query_readable_region(handle: HANDLE, address: u64) -> Option<(u64, u64)> {
+    fn query_memory_region(
+        handle: HANDLE,
+        address: u64,
+    ) -> Option<windows_sys::Win32::System::Memory::MEMORY_BASIC_INFORMATION> {
         use windows_sys::Win32::System::Memory::{VirtualQueryEx, MEMORY_BASIC_INFORMATION};
         let mut info: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
         let written = unsafe {
@@ -306,9 +305,15 @@ mod imp {
                 std::mem::size_of::<MEMORY_BASIC_INFORMATION>(),
             )
         };
-        if written == 0 {
-            return None;
-        }
+        (written != 0).then_some(info)
+    }
+
+    /// The extent of the committed, readable region that contains `address`.
+    ///
+    /// `VirtualQueryEx` answers the region containing the address, so a read
+    /// that leaves this extent is refused before it is attempted.
+    fn query_readable_region(handle: HANDLE, address: u64) -> Option<(u64, u64)> {
+        let info = query_memory_region(handle, address)?;
         if info.State != MEM_COMMIT {
             return None;
         }
@@ -803,6 +808,31 @@ mod imp {
             }
             let length = (size as usize).min(buffer.len());
             Ok(String::from_utf16_lossy(&buffer[..length]))
+        }
+
+        /// Refuse image, mapped, guarded and executable pages for data-slot writes.
+        pub(crate) fn require_private_writable_data(
+            &self,
+            address: u64,
+            size: usize,
+        ) -> Result<(), RuntimeError> {
+            use windows_sys::Win32::System::Memory::{MEM_PRIVATE, PAGE_READWRITE};
+            let failure = RuntimeError::RegionNotReadable { address, size };
+            let region =
+                query_memory_region(self.handle.raw(), address).ok_or_else(|| failure.clone())?;
+            let base = region.BaseAddress as u64;
+            if region.State != MEM_COMMIT
+                || region.Type != MEM_PRIVATE
+                || region.Protect != PAGE_READWRITE
+                || address < base
+                || !address
+                    .checked_add(size as u64)
+                    .zip(base.checked_add(region.RegionSize as u64))
+                    .is_some_and(|(end, limit)| end <= limit)
+            {
+                return Err(failure);
+            }
+            Ok(())
         }
 
         /// Read `size` bytes at an absolute address inside one committed,

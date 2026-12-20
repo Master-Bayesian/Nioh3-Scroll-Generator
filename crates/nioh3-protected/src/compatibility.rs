@@ -96,7 +96,7 @@ fn differences(identity: &ExecutableIdentity) -> Vec<Difference> {
     }
     result
 }
-fn feature_flags(identity: &ExecutableIdentity) -> [(&'static str, bool); 12] {
+fn feature_flags(identity: &ExecutableIdentity) -> [(&'static str, bool); 13] {
     let pc3 = nioh3_runtime::pc30001::is_pc3_version(&identity.version);
     [
         ("offline_search", identity.supported()),
@@ -113,6 +113,7 @@ fn feature_flags(identity: &ExecutableIdentity) -> [(&'static str, bool); 12] {
             identity.player_build() == Some(nioh3_runtime::player_build::PlayerBuild::Pc30002),
         ),
         ("live_equipment_add", identity.version == "2.0.2.0" || pc3),
+        ("live_skill_capacity_markers", identity.version == "3.0.2.0" && identity.reference()),
         (
             "live_count_edit",
             identity.version == "2.0.1.0" || identity.version == "2.0.2.0" || pc3,
@@ -730,4 +731,22 @@ fn pc30002_matches_reference_when_hash_matches_and_blocks_mismatch() {
     assert_eq!(diffs[0].code, "executable_sha256");
     assert_eq!(diffs[0].expected, nioh3_runtime::pc30001::V30002_SHA256);
     assert!(session.require(&id).is_err());
+}
+
+
+#[test]
+fn skill_capacity_markers_require_the_exact_pc302_reference() {
+    let mut identity = ExecutableIdentity {
+        pid: 1,
+        creation_filetime: 2,
+        path: "fixture.exe".into(),
+        version: "3.0.2.0".into(),
+        sha256: nioh3_runtime::pc30001::V30002_SHA256.to_owned(),
+    };
+    assert!(validate_feature(&identity, "live_skill_capacity_markers").is_ok());
+    identity.sha256 = "a".repeat(64);
+    assert!(validate_feature(&identity, "live_skill_capacity_markers").is_err());
+    identity.version = "3.0.1.0".into();
+    identity.sha256 = nioh3_runtime::pc30001::SHA256.to_owned();
+    assert!(validate_feature(&identity, "live_skill_capacity_markers").is_err());
 }

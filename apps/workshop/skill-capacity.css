@@ -1,0 +1,94 @@
+.skill-capacity-page {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  overflow: auto;
+}
+.skill-capacity-page > * { flex-shrink: 0; }
+.skill-capacity-toolbar, .skill-capacity-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.skill-capacity-toolbar { justify-content: space-between; }
+.skill-capacity-summary, .skill-capacity-tables {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 310px), 1fr));
+  gap: 10px;
+}
+.skill-capacity-card, .skill-capacity-summary section {
+  border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
+  border-radius: 7px;
+  padding: 10px;
+  min-width: 0;
+}
+.skill-capacity-summary strong { font-size: 21px; margin-left: 6px; }
+.skill-capacity-gap {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  border-left: 3px solid #b18844;
+  padding: 6px 12px;
+}
+.skill-capacity-map-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(220px, 1fr);
+  gap: 12px;
+  margin-top: 8px;
+}
+.skill-capacity-map {
+  width: 100%;
+  max-height: 560px;
+  border: 1px solid color-mix(in srgb, currentColor 24%, transparent);
+  border-radius: 5px;
+  background: repeating-linear-gradient(0deg, transparent 0 39px, #81a09830 39px 40px),
+    repeating-linear-gradient(90deg, transparent 0 39px, #81a09830 39px 40px), #1e3339;
+}
+.skill-capacity-map rect {
+  fill: #1b3a4260;
+  stroke: #92bfb8;
+  vector-effect: non-scaling-stroke;
+  cursor: pointer;
+}
+.skill-capacity-map rect.selected { fill: #629b8ac0; }
+.skill-capacity-map text {
+  fill: #f0f5ed;
+  stroke: #141f26;
+  stroke-width: 22px;
+  paint-order: stroke;
+  font-size: 145px;
+  pointer-events: none;
+}
+.skill-capacity-map circle { stroke: #142832; vector-effect: non-scaling-stroke; }
+.skill-capacity-map circle[class^="missing-"] { cursor: pointer; }
+.skill-capacity-map .missing-common { fill: #f8faf5; }
+.skill-capacity-map .missing-samurai { fill: #f6ce73; }
+.skill-capacity-map .missing-ninja { fill: #93d8f7; }
+.skill-capacity-map .game-marker { fill: #eb94e5; pointer-events: none; }
+.skill-capacity-points { display: flex; flex-direction: column; gap: 7px; }
+.skill-capacity-points h4 { margin: 0; }
+.skill-capacity-points select { margin-left: 6px; }
+.skill-capacity-points ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 390px;
+  overflow-y: auto;
+}
+.skill-capacity-points li + li { margin-top: 5px; }
+.skill-capacity-points li button { width: 100%; text-align: left; }
+.skill-capacity-points li button span { display: block; font-size: 11px; }
+.skill-capacity-page button[aria-pressed="true"] { outline: 2px solid #559d8d; outline-offset: -2px; }
+.skill-capacity-tables table { width: 100%; border-collapse: collapse; margin-top: 5px; }
+.skill-capacity-tables th, .skill-capacity-tables td {
+  text-align: left;
+  padding: 5px 8px;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 16%, transparent);
+}
+@media (max-width: 780px) {
+  .skill-capacity-map-layout { grid-template-columns: minmax(0, 1fr); }
+  .skill-capacity-points ul { max-height: 220px; }
+}

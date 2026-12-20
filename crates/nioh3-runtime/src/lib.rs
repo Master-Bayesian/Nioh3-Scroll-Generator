@@ -19,6 +19,7 @@ pub mod player_resources;
 pub mod prestige;
 pub mod profile;
 pub mod shura_jade;
+pub mod skill_capacity_live;
 pub mod status;
 
 pub use error::RuntimeError;
