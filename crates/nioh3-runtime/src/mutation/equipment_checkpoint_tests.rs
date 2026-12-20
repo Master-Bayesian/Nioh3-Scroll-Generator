@@ -198,16 +198,33 @@ fn held_limit_applies_across_versions_and_modes() {
 }
 
 #[test]
-fn verified_receipt_hashes_the_container_after_the_enhanced_skill_write() {
+fn native_skill_reroll_allows_only_the_claimed_override_and_hashes_final_bytes() {
     let slot = 1;
     let offset = slot * 0xF0;
     let mut before = vec![0x5a; 3 * 0xF0];
     before[offset..offset + 0xF0].fill(0);
     before[offset + 0x30] = 5;
-    let skill = 0x0606u16;
+    let skill = 0x91B3u16;
+    let reviewed = with_enhanced_skill(&before[offset..offset + 0xF0], skill).unwrap();
+    let native = with_enhanced_skill(&reviewed, 0x1234).unwrap();
+    assert!(!equipment_matches(&native, &reviewed, None));
+    assert!(equipment_matches(&reviewed, &reviewed, None));
+    for index in 0..0xF0 {
+        let mut changed = native.clone();
+        changed[index] ^= 1;
+        assert_eq!(
+            equipment_matches(&changed, &reviewed, Some(skill)),
+            (0x12..0x14).contains(&index)
+        );
+    }
+    assert!(equipment_matches(&native, &reviewed, Some(skill)));
+    before[offset..offset + 0xF0].copy_from_slice(&native);
     let replacement = with_enhanced_skill(&before[offset..offset + 0xF0], skill).unwrap();
     let mut after = before.clone();
     after[offset + 0x12..offset + 0x14].copy_from_slice(&skill.to_le_bytes());
+    assert_eq!(&before[offset..offset + 0xF0], native);
+    assert_eq!(replacement, reviewed);
+    assert_eq!(&after[offset..offset + 0xF0], reviewed);
     let before_digest = sha256_hex(&before);
 
     let receipt = verified_equipment_receipt(ID, slot, &json!({}), before, Some(&replacement));

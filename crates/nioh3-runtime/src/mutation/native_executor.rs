@@ -2577,6 +2577,11 @@ mod windows_transport {
             } else {
                 Vec::new()
             };
+            let skill_override = if equipment && mode == DispatchMode::Insert {
+                crate::mutation::equipment_add::requested_enhanced_skill(params)?
+            } else {
+                None
+            };
             let code = crate::mutation::native_abi::build_dispatch_code_with_prefix(
                 address,
                 target,
@@ -2592,7 +2597,7 @@ mod windows_transport {
                 preserve_rarity5,
                 &prefix,
                 if equipment && mode == DispatchMode::Insert {
-                    Some(address + 0xC00)
+                    Some((address + 0xC00, skill_override))
                 } else {
                     None
                 },
@@ -2995,11 +3000,18 @@ mod windows_transport {
                         };
                         let actual_serial =
                             u64::from_le_bytes(source[0x28..0x30].try_into().unwrap_or_default());
-                        let end = if equipment { layout.record_size } else { 0xE4 };
-                        let header_end = if equipment { 0x28 } else { 0x24 };
-                        let differs = source[..header_end] != expected[..header_end]
-                            || source[0x30..end] != expected[0x30..end]
-                            || actual_serial != wanted;
+                        let differs = if equipment && mode == DispatchMode::Insert {
+                            !crate::mutation::equipment_add::equipment_matches(
+                                &source,
+                                expected,
+                                skill_override,
+                            )
+                        } else {
+                            let end = if equipment { layout.record_size } else { 0xE4 };
+                            let header_end = if equipment { 0x28 } else { 0x24 };
+                            source[..header_end] != expected[..header_end]
+                                || source[0x30..end] != expected[0x30..end]
+                        } || actual_serial != wanted;
                         record_review = Some(if differs { "mismatch" } else { "matched" });
                         if differs {
                             failure = Some(dispatch_error(

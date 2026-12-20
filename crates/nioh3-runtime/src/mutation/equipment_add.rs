@@ -123,7 +123,19 @@ fn verify_equipment_checkpoint(id: &str, checkpoint: &Value) -> Result<(), Runti
 const ENHANCED_SKILL_OFFSET: usize = 0x12;
 const ENHANCED_SKILL_END: usize = ENHANCED_SKILL_OFFSET + 2;
 
-fn requested_enhanced_skill(plan: &Value) -> Result<Option<u16>, RuntimeError> {
+pub(super) fn equipment_matches(source: &[u8], expected: &[u8], skill: Option<u16>) -> bool {
+    source.len() == 0xF0
+        && expected.len() == 0xF0
+        && match skill {
+            None => source == expected,
+            Some(_) => {
+                source[..ENHANCED_SKILL_OFFSET] == expected[..ENHANCED_SKILL_OFFSET]
+                    && source[ENHANCED_SKILL_END..] == expected[ENHANCED_SKILL_END..]
+            }
+        }
+}
+
+pub(super) fn requested_enhanced_skill(plan: &Value) -> Result<Option<u16>, RuntimeError> {
     plan.get("enhanced_skill")
         .map(|value| {
             value

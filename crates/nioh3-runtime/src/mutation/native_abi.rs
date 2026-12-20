@@ -689,7 +689,7 @@ pub fn build_dispatch_code_with_prefix(
     insertion: Option<InsertionArgs>,
     preserve_rarity5: bool,
     prefix: &[u8],
-    equipment_expected: Option<u64>,
+    equipment_expected: Option<(u64, Option<u16>)>,
 ) -> Result<Vec<u8>, RuntimeError> {
     let mut code: Vec<u8> = Vec::with_capacity(0x300);
     let mut jumps: Vec<usize> = Vec::new();
@@ -735,11 +735,16 @@ pub fn build_dispatch_code_with_prefix(
             code.extend_from_slice(&(memory + DISPATCH_SOURCE_OFFSET).to_le_bytes());
             emit_hex(&mut code, "4C 39 D0");
             reject_unless_equal(&mut code, &mut jumps);
-            if let Some(expected) = equipment_expected {
+            if let Some((expected, skill_override)) = equipment_expected {
                 // Compare all 240 bytes while the game thread is stopped in
                 // this shim. A changed builder output never reaches insertion.
                 emit_hex(&mut code, "49 BB");
                 code.extend_from_slice(&expected.to_le_bytes());
+                if skill_override.is_some() {
+                    // Mirror the native word into the scratch comparison copy only.
+                    // mov dx,[r10+12h]; mov [r11+12h],dx. CAS owns the final value.
+                    emit_hex(&mut code, "66 41 8B 52 12 66 41 89 53 12");
+                }
                 emit_hex(&mut code, "31 C9");
                 let loop_at = code.len();
                 emit_hex(&mut code, "41 8A 14 0A 41 3A 14 0B");
