@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from "react";
-import { localize } from "./presentation";
+import { localize, useUiLocale } from "./presentation";
+import { ScrollEffectLabel, scrollEffectMetadata, scrollEffectName, scrollEffectRarity } from "./scroll-effect-labels";
 
 /** The effect id that marks an empty slot. */
 export const EMPTY_EFFECT = 0xffffffff;
@@ -8,7 +9,6 @@ export interface PickerCandidate {
   star?: boolean;
   disabledReason?: string;
 }
-const searchable = (text: string) => text + " " + localize(text);
 export function hex(value: number) {
   return "0x" + value.toString(16).toUpperCase().padStart(4, "0");
 }
@@ -24,13 +24,13 @@ export function parseEffectId(text: string): number | null {
  * Effect picker: opening it always lists every candidate; only text typed after
  * opening filters the list, so the current effect never hides the others.
  */
-export function EffectPicker<C extends PickerCandidate>({ value, star, candidates, label, badge, onPick, accessibleName, placeholder = "（空）" }: {
+export function EffectPicker<C extends PickerCandidate>({ value, star, candidates, label, scrollEffects = false, onPick, accessibleName, placeholder = "（空）" }: {
   value: string;
   /** The saved star marker of the current effect, when it is unchanged. */
   star?: boolean;
   candidates: C[];
   label: (candidate: C) => string;
-  badge?: (id: number) => string | undefined;
+  scrollEffects?: boolean;
   onPick: (candidate: C | PickerCandidate) => void;
   accessibleName: string;
   placeholder?: string;
@@ -38,6 +38,7 @@ export function EffectPicker<C extends PickerCandidate>({ value, star, candidate
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState("");
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
+  const locale = useUiLocale();
   const listId = useId();
   const box = useRef<HTMLDivElement>(null);
   const current = parseEffectId(value);
@@ -50,10 +51,20 @@ export function EffectPicker<C extends PickerCandidate>({ value, star, candidate
   const shown = useMemo(() => {
     const needle = filter.trim().toLowerCase();
     const list = needle
-      ? candidates.filter(candidate => searchable(label(candidate) + " " + hex(candidate.id)).toLowerCase().includes(needle))
+      ? candidates.filter(candidate => {
+        const name = label(candidate);
+        const localized = scrollEffects ? scrollEffectName({ id: candidate.id, name }) : localize(name);
+        return (name + " " + localized + " " + hex(candidate.id)).toLowerCase().includes(needle);
+      })
       : candidates;
     return list.slice(0, 400);
-  }, [candidates, filter, label]);
+  }, [candidates, filter, label, locale, scrollEffects]);
+  const metadata = open && scrollEffects
+    ? scrollEffectMetadata(shown.map(candidate => ({ id: candidate.id, name: label(candidate) })))
+    : undefined;
+  const displayedName = current !== null && scrollEffects && current !== EMPTY_EFFECT
+    ? scrollEffectName({ id: current, name: currentLabel })
+    : localize(currentLabel);
   const options: (C | PickerCandidate)[] = [{ id: EMPTY_EFFECT }, ...shown];
   const activeOption = open && activeIndex !== null ? options[activeIndex] : undefined;
   const optionId = (index: number) => listId + "-option-" + index;
@@ -84,12 +95,12 @@ export function EffectPicker<C extends PickerCandidate>({ value, star, candidate
     <div className="effect-picker" ref={box}>
       <input
         role="combobox"
-        aria-label={current === null || current === EMPTY_EFFECT ? accessibleName : `${accessibleName} ${localize(currentLabel)} ${hex(current)}`}
+        aria-label={current === null || current === EMPTY_EFFECT ? accessibleName : `${accessibleName} ${displayedName} ${hex(current)}`}
         aria-autocomplete="list"
         aria-expanded={open}
         aria-controls={open ? listId : undefined}
         aria-activedescendant={activeOption && activeIndex !== null ? optionId(activeIndex) : undefined}
-        value={open ? filter : localize(currentLabel)}
+        value={open ? filter : displayedName}
         placeholder={open ? "输入名称筛选" : placeholder}
         onFocus={reveal}
         onClick={reveal}
@@ -127,30 +138,37 @@ export function EffectPicker<C extends PickerCandidate>({ value, star, candidate
           }
         }}
       />
-      {!open && current !== null && badge?.(current) && <small className="effect-tier">{badge(current)}</small>}
       {open && (
-        <ul id={listId} className="effect-picker-list" role="listbox" aria-label={accessibleName}>
-          {options.map((candidate, index) => (
-            <li key={index === 0 ? "empty" : candidate.id} role="presentation">
-              <button
-                id={optionId(index)}
-                type="button"
-                role="option"
-                tabIndex={-1}
-                aria-disabled={candidate.disabledReason ? true : undefined}
-                aria-describedby={candidate.disabledReason ? optionId(index) + '-reason' : undefined}
-                aria-label={index === 0 ? undefined : `${localize(label(candidate as C))} ${hex(candidate.id)} ${localize(badge?.(candidate.id) ?? '')}`.trim()}
-                aria-selected={activeIndex === null ? candidate.id === current : activeIndex === index}
-                className={activeIndex === index ? "keyboard-active" : candidate.id === current ? "current" : ""}
-                onMouseDown={event => event.preventDefault()}
-                onClick={() => pick(candidate)}
-              >
-                {index === 0 ? "（空）" : label(candidate as C)}
-                {!!badge?.(candidate.id) && <small className="effect-tier">{badge(candidate.id)}</small>}
-              </button>
-              {candidate.disabledReason && <small className="option-restriction" id={optionId(index) + '-reason'}>{candidate.disabledReason}</small>}
-            </li>
-          ))}
+        <ul id={listId} className={"effect-picker-list" + (scrollEffects ? " scroll-effect-options" : "")} role="listbox" aria-label={accessibleName}>
+          {options.map((candidate, index) => {
+            const option = { id: candidate.id, name: index === 0 ? "（空）" : label(candidate as C) };
+            const detail = metadata?.get(candidate.id);
+            const name = scrollEffects ? scrollEffectName(option) : localize(option.name);
+            const rarity = scrollEffects ? scrollEffectRarity(candidate.id) : undefined;
+            const accessibleLabel = [
+              name, detail && localize(detail), hex(candidate.id), rarity && localize(rarity.label),
+            ].filter(Boolean).join(" ");
+            return (
+              <li key={index === 0 ? "empty" : candidate.id} role="presentation">
+                <button
+                  id={optionId(index)}
+                  type="button"
+                  role="option"
+                  tabIndex={-1}
+                  aria-disabled={candidate.disabledReason ? true : undefined}
+                  aria-describedby={candidate.disabledReason ? optionId(index) + '-reason' : undefined}
+                  aria-label={index === 0 ? undefined : accessibleLabel}
+                  aria-selected={activeIndex === null ? candidate.id === current : activeIndex === index}
+                  className={activeIndex === index ? "keyboard-active" : candidate.id === current ? "current" : ""}
+                  onMouseDown={event => event.preventDefault()}
+                  onClick={() => pick(candidate)}
+                >
+                  {scrollEffects && index !== 0 ? <ScrollEffectLabel effect={option} metadata={detail} /> : option.name}
+                </button>
+                {candidate.disabledReason && <small className="option-restriction" id={optionId(index) + '-reason'}>{candidate.disabledReason}</small>}
+              </li>
+            );
+          })}
           {shown.length === 0 && <li className="effect-picker-empty" role="presentation">没有匹配的词条</li>}
         </ul>
       )}

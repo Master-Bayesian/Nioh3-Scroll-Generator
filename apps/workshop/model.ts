@@ -97,9 +97,6 @@ export function canBePrimary(effect: Pick<SelectedEffect,'id'|'allowed_positions
   return effect.allowed_positions?.includes(1) ?? !installedEffects.get(Number(effect.id))?.scroll_special;
 }
 export const primaryAllowed = (q: Query) => q.unrestricted || q.effects.slice(0,q.primaryCount).every(canBePrimary);
-export function effectTierLabel(id:string|number): string | undefined {
-  if(installedEffects.get(Number(id))?.display_tier === 'unknown')return '稀有层级未知';
-}
 export function ruleValueLabel(key:number,value:string):string {
   return installedRules.get(key)?.suffix[currentLocale()] ?? value;
 }

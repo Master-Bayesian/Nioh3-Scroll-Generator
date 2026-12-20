@@ -7,7 +7,8 @@ import { installPC30001, installedEffects, installedSkillNames, scrollTitle, typ
 import { candidateSample, formQuery, loadDesktopCatalog, previewSeed, workerQuery } from "../../workshop/desktop-bridge";
 import { remembered } from "../../workshop/RuntimeCompatibility";
 import { graceRestriction, hydrateCatalog, installedPool, scrollTypeLabel, terrainGroups, selectedTerrainGroups, standardBattleScroll, calamityScroll, normalShura, deepShura } from "../../workshop/installed-catalog";
-import { effectTierLabel, initialQuery, matches, primaryAllowed, queryProblem, ruleValueLabel } from "../../workshop/model";
+import { initialQuery, matches, primaryAllowed, queryProblem, ruleValueLabel } from "../../workshop/model";
+import { scrollEffectMetadata, scrollEffectRarity } from "../../workshop/scroll-effect-labels";
 import { knownIdPreviewState } from "../../workshop/known-id-preview";
 import { searchStartParams } from "../../workshop/search-policy";
 import { sampleKey, FavoritesStore } from "../src/favorites-store";
@@ -49,7 +50,7 @@ function fixture(locale: GameLanguage): GameData {
     const id=i===0?0x5a80:i===31?0xae5a:i===32?0x3097:i;
     const ultimate=i===31||i===32;
     effects[id]={id,name:ultimate?locale+" Ultimate Skill":locale+" effect "+id,argument:null,group:ultimate?0x89de:0,category:0,star:ultimate,
-      raw_rarity_tier:ultimate?4:0,journey_start:i===32?4:i===31?3:1,scroll_special:i===0,scroll_weights:[100]};
+      raw_rarity_tier:ultimate?4:id>=2 && id<=7?id-2:0,journey_start:i===32?4:i===31?3:1,scroll_special:i===0,scroll_weights:[100]};
   }
   return {locale,items,effects,terrain_effect_names:{36:locale+" crucible"},levels:{first:1,last:1,displayed:[350]},possessed_keys:[81],
     rules:[{id:82,name:locale+" rule",qualifier:"",presentation:{kind:"percent",value:5},suffix:locale==='ja-JP'?"＋5%":"+5%"}],
@@ -82,9 +83,19 @@ test("PC 3 pools, previews and favorites preserve installed identities",async()=
   assert.equal("revision" in workerQuery(initialQuery()),false);
   assert.equal('require_star_effect' in workerQuery({ ...initialQuery(), requireStarEffect: true }), false);
   installPC30001(fixture("zh-CN"),fixture("en-US"),fixture("ja-JP"));
-  assert.equal(installedEffects.get(0xae5a)?.name,"zh-CN Ultimate Skill（三周目起 · AE5A）");
-  assert.equal(installedEffects.get(0x3097)?.name,"zh-CN Ultimate Skill（四周目起 · 3097）");
-  assert.equal(effectTierLabel(0xae5a),"稀有层级未知");
+  assert.equal(installedEffects.get(0xae5a)?.name, "zh-CN Ultimate Skill");
+  assert.equal(installedEffects.get(0x3097)?.name, "zh-CN Ultimate Skill");
+  const ultimateSkill = { id: 0xae5a, name: "zh-CN Ultimate Skill" };
+  assert.deepEqual([...scrollEffectMetadata([ultimateSkill, ultimateSkill])], []);
+  assert.deepEqual([...scrollEffectMetadata([ultimateSkill, { ...ultimateSkill, id: 0x3097 }])], [
+    [0xae5a, "三周目起 · AE5A"],
+    [0x3097, "四周目起 · 3097"],
+  ]);
+  assert.equal(installedEffects.get(0xae5a)?.raw_rarity_tier, 4);
+  assert.equal(scrollEffectRarity(0xae5a)?.color, "green");
+  assert.equal(scrollEffectRarity(0xffff), undefined);
+  assert.deepEqual([2,3,4,5,6,7].map(id => scrollEffectRarity(id)?.color),
+    ["white", "yellow", "blue", "purple", "green", "orange"]);
   assert.equal(ruleValueLabel(82,"50%"),"+5%");
   assert.equal(scrollTitle("82dd"),"zh-CN item "+0xdd82);
   assert.equal(scrollTitle("23d5"),"zh-CN item "+0xd523);
@@ -198,8 +209,7 @@ test("PC 3 pools, previews and favorites preserve installed identities",async()=
       assert.equal(names["zh-CN enemy"],locale+" enemy");
       assert.equal(names["zh-CN rule"],locale+" rule");
       assert.equal(names["zh-CN effect 2"],locale+" effect 2");
-      assert.equal(names["zh-CN Ultimate Skill（三周目起 · AE5A）"],locale==='en-US'
-        ? "en-US Ultimate Skill (Playthrough 3+ · AE5A)" : "ja-JP Ultimate Skill（3周目以降 · AE5A）");
+      assert.equal(installedEffects.get(0xae5a)?.names[locale], locale + " Ultimate Skill");
     }
   }finally{Reflect.deleteProperty(globalThis,"window");}
 });

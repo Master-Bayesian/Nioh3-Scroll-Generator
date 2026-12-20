@@ -8904,6 +8904,30 @@
       "Rarity tier unknown",
       "希少度の段階不明"
     ],
+    "稀有度 · 白色": [
+      "Rarity · Common",
+      "希少度 · 白"
+    ],
+    "稀有度 · 黄色": [
+      "Rarity · Uncommon",
+      "希少度 · 黄"
+    ],
+    "稀有度 · 蓝色": [
+      "Rarity · Rare",
+      "希少度 · 青"
+    ],
+    "稀有度 · 紫色": [
+      "Rarity · Exotic",
+      "希少度 · 紫"
+    ],
+    "稀有度 · 绿色": [
+      "Rarity · Divine",
+      "希少度 · 緑"
+    ],
+    "稀有度 · 橙色": [
+      "Rarity · Ethereal",
+      "希少度 · 橙"
+    ],
     "该词条只能在第 2 槽自然生成": [
       "This effect can appear naturally only in Slot 2.",
       "この特殊効果は第2枠にのみ自然に出現します。"

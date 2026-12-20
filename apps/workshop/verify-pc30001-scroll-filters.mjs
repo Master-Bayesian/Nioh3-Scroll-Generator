@@ -6,6 +6,30 @@ import { join, resolve } from 'node:path';
 import { build } from 'esbuild';
 import { chromium } from 'playwright';
 import { verifySectionHelp } from './verify-section-help.mjs';
+import { arcTone, withDarkTheme } from './dark-theme.mjs';
+
+const pickerScreenshots = process.env.NIOH3_SCROLL_PICKER_SCREENSHOTS;
+const rarityTiers = {
+  0x2ad6: 4, 0x1355: 1, 0xd584: 4, 0x28c4: 2, 0xdbab: 4, 0x28d1: 2, 0x97d9: 4,
+  0x190a: 2, 0xecd8: 4, 0x23e8: 4, 0x5ce4: 4, 0xae5a: 4, 0x3097: 4, 0x600f: 1, 0x8b3c: 4,
+};
+const pickerEffects = [
+  [0x2ad6, ['神宝掉落率', 'Ethereal Item Drop Rate', '神宝のドロップ率'], 4],
+  [0x1355, ['灵力增加量', 'Spirit Force Charge', '霊力加算量'], 1],
+  [0xd584, ['灵力增加量', 'Spirit Force Charge', '霊力加算量'], 4],
+  [0x28c4, ['绝妙追杀', 'Finishing Flair', '詰めの巧み'], 1],
+  [0xdbab, ['绝妙追杀', 'Finishing Flair', '詰めの巧み'], 4],
+  [0x28d1, ['九十九化身持续时间延长', 'Living Artifact Duration', '九十九化身の持続時間延長'], 1],
+  [0x97d9, ['九十九化身持续时间延长', 'Living Artifact Duration', '九十九化身の持続時間延長'], 4],
+  [0x190a, ['阴阳术伤害', 'Onmyo Magic Damage', '陰陽術ダメージ'], 1],
+  [0xecd8, ['阴阳术伤害', 'Onmyo Magic Damage', '陰陽術ダメージ'], 4],
+  [0x23e8, ['刚之深奥', 'Ultimate Stamina', '剛の深奥'], 3],
+  [0x5ce4, ['刚之深奥', 'Ultimate Stamina', '剛の深奥'], 4],
+  [0xae5a, ['技之深奥', 'Ultimate Skill', '技の深奥'], 3],
+  [0x3097, ['技之深奥', 'Ultimate Skill', '技の深奥'], 4],
+  [0x600f, ['伤害反映（阴阳术术力）', 'Damage Bonus (Onmyo Magic Power)', 'ダメージ反映（陰陽術術力）'], 1],
+  [0x8b3c, ['伤害反映（阴阳术术力）', 'Damage Bonus (Onmyo Magic Power)', 'ダメージ反映（陰陽術術力）'], 4],
+];
 
 const terrainLabels = {
   'zh-CN': ['地狱', '火', '地狱（部分：D4）'],
@@ -32,12 +56,16 @@ const bundle = await build({
           items[id] = { id, name: locale + ' item ' + id, mode: 18, category: 0, subtype: 0,
             school: 0, set_id: 0, core: false, placeholder: false };
         }
+        const picker = ${JSON.stringify(pickerEffects)};
+        const columns = ['zh-CN', 'en-US', 'ja-JP'];
+        const extras = [[0xf000, picker.find(([id]) => id === 0x1355)[1], 1]];
+        const special = [...picker, ...extras, [0x5a80, ['极意指引', 'Guidance', '導き'], 1]];
         for (let i = 0; i < 3997; i++) {
-          const id = i === 3996 ? 0x5a80 : i;
-          const duplicate = id === 21 || id === 22;
-          effects[id] = { id, name: locale + (duplicate ? ' duplicate' : ' effect ' + id), argument: null, group: 0,
-            category: 0, star: id === 14, raw_rarity_tier: 2, journey_start: id === 22 ? 4 : 1,
-            scroll_special: id === 0x5a80, scroll_weights: [100] };
+          const entry = special[i - (3997 - special.length)];
+          const [id, names, journey] = entry ?? [i, null, 1];
+          effects[id] = { id, name: names?.[columns.indexOf(locale)] ?? locale + ' effect ' + id, argument: null, group: 0,
+            category: 0, star: id === 14, raw_rarity_tier: id === 15 ? 255 : (${JSON.stringify(rarityTiers)}[id] ?? 2), journey_start: journey,
+            scroll_special: id === 0x5a80, scroll_weights: id >= 0xf000 ? [0] : [100] };
         }
         return { locale, items, effects, levels: { first: 1, last: 1, displayed: [350] },
           terrain_effect_names: { 36: crucible, 57: scorched }, possessed_keys: [81], rules: [{ id: 82, name: locale + ' rule', qualifier: '',
@@ -59,7 +87,7 @@ const bundle = await build({
   loader: { '.woff2': 'dataurl' }, define: { 'process.env.NODE_ENV': '"production"' },
 });
 const js = bundle.outputFiles.find(file => file.path.endsWith('.js')).text;
-const css = bundle.outputFiles.find(file => file.path.endsWith('.css')).text;
+const css = withDarkTheme(bundle.outputFiles.find(file => file.path.endsWith('.css')).text, arcTone);
 const html = '<!doctype html><meta charset="utf-8"><style>' + css + '</style>' +
   '<div id="root"></div><script type="module" src="/workshop.js"></script>';
 const server = createServer((request, response) => {
@@ -72,8 +100,9 @@ const server = createServer((request, response) => {
 await new Promise(ready => server.listen(0, '127.0.0.1', ready));
 const origin = 'http://127.0.0.1:' + server.address().port;
 
-function mockDesktop({ locale, installed, capability, restore, terrains }) {
+function mockDesktop({ locale, installed, capability, restore, terrains, theme, pickerEntries, onlyPickerEffects }) {
   localStorage.setItem('nioh3-ui-locale', locale);
+  localStorage.setItem('nioh3-theme', theme);
   const log = (method, params) => state.requests.push({ method, params: structuredClone(params) });
   const state = window.scrollFilters = {
     installed, requests: [], rejected: [], hold: false, absence: false, manualCancel: false,
@@ -119,7 +148,9 @@ function mockDesktop({ locale, installed, capability, restore, terrains }) {
       log('search.catalog', { rarity, locale, ...options });
       return {
         context_digest: digest, record_type: record[playthrough], revision, mode_mask: mask(playthrough, calamity_extra),
-        ordinary_effects: [11,12,13,14,15,21,22,...(playthrough === 5 ? [0x5a80] : [])]
+        ordinary_effects: [...pickerEntries.filter(([, journey]) => playthrough === 4 || journey === 1 ||
+          (playthrough === 3 && journey === 3)).map(([id]) => id),
+          ...(onlyPickerEffects ? [] : [11,12,13,14,15]), ...(playthrough === 5 ? [0x5a80] : [])]
           .map(effect_id => ({ effect_id, name: 'Effect ' + effect_id,
             allowed_positions: effect_id === 0x5a80 ? [2] : playthrough === 5 ? [1,3,4] : [1,2,3,4] })),
         grace_effects: [{ effect_id: 16, name: 'Grace' }],
@@ -224,7 +255,8 @@ async function open(locale, viewport, options = {}) {
     [scorchedId, [36, 57]],
     ...emptyTerrainIds.map(id => [id, []]),
   ];
-  await context.addInitScript(mockDesktop, { locale, installed: true, capability: true, terrains, ...options });
+  await context.addInitScript(mockDesktop, { locale, installed: true, capability: true, terrains,
+    theme: 'light', pickerEntries: pickerEffects.map(([id, , journey]) => [id, journey]), ...options });
   activePage = await context.newPage();
   activePage.setDefaultTimeout(6000);
   activePage.on('pageerror', error => report.failures.push(String(error)));
@@ -241,9 +273,53 @@ async function close(page, name) {
   activePage = undefined;
 }
 async function screenshot(page, name) {
+  if (pickerScreenshots) return;
   const path = join(output, name + '.png');
   await page.screenshot({ path });
   report.screenshots.push(path);
+}
+
+async function verifyEffectPicker(page, locale, index, theme) {
+  const list = page.locator('.effects-list');
+  const prefix = locale + ' ' + theme;
+  const rowFor = id => list.locator('[data-effect-id="' + id + '"]');
+  const t = key => labels.get(key)?.[index] || key;
+  check(prefix + ' active theme', await page.locator('html').getAttribute('data-theme'), theme);
+  check(prefix + ' unknown badge omitted', await list.locator('.effect-tier').count(), 0);
+  check(prefix + ' unknown label omitted', (await list.innerText()).includes(t('稀有层级未知')), false);
+  for (const [id, names, journey] of pickerEffects) {
+    const row = rowFor(id);
+    const title = row.locator('.scroll-effect-title');
+    const meta = row.locator('.scroll-effect-meta');
+    const duplicate = pickerEffects.filter(candidate => candidate[1][index] === names[index]).length > 1;
+    const code = id.toString(16).toUpperCase();
+    check(prefix + ' exact localized title ' + code, await title.innerText(), names[index]);
+    const rarity = row.locator('.scroll-effect-rarity');
+    check(prefix + ' native rarity ' + code, await rarity.getAttribute('data-color'),
+      ['white', 'yellow', 'blue', 'purple', 'green', 'orange'][rarityTiers[id]]);
+    check(prefix + ' accessible rarity ' + code, await rarity.getAttribute('aria-label'),
+      t('稀有度 · ' + ['白色', '黄色', '蓝色', '紫色', '绿色', '橙色'][rarityTiers[id]]));
+    check(prefix + ' 8px rarity marker ' + code, (await rarity.boundingBox()).width, 8);
+    check(prefix + ' scoped metadata ' + code, await meta.count(), Number(duplicate));
+    if (duplicate) {
+      const scope = { 1: '一周目起', 3: '三周目起', 4: '四周目起' }[journey];
+      check(prefix + ' metadata text ' + code, await meta.innerText(), t(scope) + ' · ' + code);
+    }
+    const box = await row.boundingBox();
+    check(prefix + ' minimum row height ' + code, box.height >= 36);
+    check(prefix + ' compact row ' + code + ' (' + box.height + 'px)', box.height <= 44);
+    if (id === 0xae5a)
+      check(prefix + ' short duplicate fits on one line', await row.locator('.scroll-effect-meta').evaluate(el =>
+        Math.abs(el.getBoundingClientRect().top - el.previousElementSibling.getBoundingClientRect().top) < 4));
+  }
+  check(prefix + ' right-aligned actions', await list.locator('.scroll-picker-row button').evaluateAll(buttons =>
+    Math.max(...buttons.map(button => button.getBoundingClientRect().right)) -
+    Math.min(...buttons.map(button => button.getBoundingClientRect().right)) <= 1));
+  const finder = page.getByRole('textbox', { name: t('搜索词条名称或 ID') });
+  await finder.fill('0xECD8');
+  check(prefix + ' ID search', await list.locator('.scroll-picker-row').count(), 1);
+  check(prefix + ' a narrowed list has no duplicate tag', await list.locator('.scroll-effect-meta').count(), 0);
+  await finder.fill('');
 }
 
 async function verifyTerrainSubmission(page, start, name, expected) {
@@ -373,6 +449,7 @@ try {
       if (tierLabel) await card.locator('.scroll-type').getByText(t(tierLabel), { exact: true }).waitFor();
       check(id + ' ordinary star only', await star.count(), 1);
       check(id + ' seventh effect rendered', await card.locator('.effect-line').count(), 7);
+      check(id + ' card omits unknown effect rarity', await card.locator('.scroll-effect-rarity').count(), 6);
       const maskBits = ng === 4 ? 0 : extra ? 0x30000000 : 0x10000000;
       check(id + ' result canonical seed', await card.locator('footer strong').innerText(), String(maskBits | 42));
       const context = page.locator('.result-context');
@@ -411,6 +488,9 @@ try {
 
     const effects = page.locator('.effects-list button');
     await page.locator('.catalog-tab').first().click();
+    const unknown = page.locator('.effects-list [data-effect-id="15"]');
+    await unknown.waitFor();
+    check(locale + ' unknown raw tier has no dot', await unknown.locator('.scroll-effect-rarity').count(), 0);
 
     const guidance = page.locator('.effects-list').getByRole('button',{name:/0x5A80/});
     check(locale + ' Guidance disallows primary',await guidance.getAttribute('aria-disabled'),'true');
@@ -426,10 +506,6 @@ try {
     await page.keyboard.press('Enter');
     check(locale + ' restricted Grace cannot be selected',await page.locator('.grace-chip').count(),0);
     await page.locator('.catalog-tab').first().click();
-    for (const id of ['0015','0016'])
-      check(locale + ' duplicates have named IDs ' + id,
-        await page.locator('.effects-list').getByRole('button',{name:new RegExp('· '+id)}).count(),1);
-    check(locale + ' unknown tier badge',await page.locator('.effects-list .effect-tier').first().innerText(),t('稀有层级未知'));
     await effects.first().click();
     await guidance.click();
     const primaryCount=page.getByRole('combobox',name('主词条可选数量'));
@@ -491,6 +567,31 @@ try {
     check(locale + ' partial terrain chip removed', await partialChip.count(), 0);
     await verifyTerrainSubmission(partial, partialStart, locale + ' hydrated ID removed', []);
     await close(partial, locale + '-partial-terrain');
+  }
+
+  for (const theme of ['light', 'dark']) {
+    for (const [index, locale] of locales.entries()) {
+      const page = await open(locale, viewports[0], { theme, onlyPickerEffects: true });
+      const t = key => labels.get(key)?.[index] || key;
+      await page.locator('.catalog-tab').first().click();
+      for (const id of [0x1355, 0x28c4, 0x28d1]) {
+        const row = page.locator('.effects-list [data-effect-id="' + id + '"]');
+        await row.waitFor();
+        check(locale + ' confirmed single name in NG3 ' + id.toString(16), await row.locator('.scroll-effect-meta').count(), 0);
+      }
+      await page.getByRole('combobox', { name: t('周目'), exact: true }).selectOption('4');
+      await page.locator('.effects-list [data-effect-id="10966"]').waitFor();
+      await verifyEffectPicker(page, locale, index, theme);
+      await page.locator('.effects-list [data-effect-id="6410"] button').click();
+      check(locale + ' selected duplicate metadata', await page.locator('.selected-row .scroll-effect-meta').innerText(), t('一周目起') + ' · 190A');
+      await page.locator('.effects-list [data-effect-id="6410"] button').click();
+      if (pickerScreenshots && locale === 'zh-CN') {
+        const path = join(pickerScreenshots, 'scroll-picker-' + theme + '.png');
+        await page.screenshot({ path, animations: 'disabled' });
+        report.screenshots.push(path);
+      }
+      await close(page, locale + ' ' + theme + ' picker');
+    }
   }
 
   for (const [installed, capability, submitted] of [

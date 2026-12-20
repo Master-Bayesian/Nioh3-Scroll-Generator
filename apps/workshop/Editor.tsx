@@ -7,7 +7,7 @@ import {ScrollCompletion} from "./ScrollCompletion";
 import { localize } from "./presentation";
 import { useDialogBackdropDismiss } from "./use-dialog-backdrop-dismiss";
 import React, { useEffect, useState, useRef } from "react";
-import { data, effectTierLabel, ruleValueLabel, type Sample, toRecordTransferCount } from "./model";
+import { data, ruleValueLabel, type Sample, toRecordTransferCount } from "./model";
 import { desktop } from "./desktop-bridge";
 import {
   saveSession,
@@ -16,6 +16,7 @@ import {
   enrichEntry,
 } from "./save-workspace";
 import { EMPTY_EFFECT, EffectPicker, hex, type PickerCandidate } from "./EffectPicker";
+import { ScrollEffectLabel } from "./scroll-effect-labels";
 import { LockMark, StarIcon } from "./StarIcon";
 import { pinnedFirst, togglePinned, usePinned } from "./pinned";
 import { SavePicker } from "./CartActions";
@@ -1296,7 +1297,7 @@ export function Editor({ cart }: { cart: Sample[] }) {
                           value={s.id}
                           candidates={candidates}
                           label={effectLabel}
-                          badge={effectTierLabel}
+                          scrollEffects
                           accessibleName={localize("词条") + " " + (i + 1)}
                           onPick={(candidate) => replaceEffect(i, candidate)}
                           placeholder="空槽"
@@ -1669,7 +1670,7 @@ export function Editor({ cart }: { cart: Sample[] }) {
           {draft.slots.map((s, i) => (
             <div className="effect-line" key={i}>
               <span>{i + 1}</span>
-              <div>{s.id===String(EMPTY_EFFECT) ? s.name : effectLabel({id:Number(s.id)})}{effectTierLabel(s.id) && <small className="effect-tier">{effectTierLabel(s.id)}</small>}</div>
+              <div>{s.id===String(EMPTY_EFFECT) ? s.name : <ScrollEffectLabel effect={{ id: s.id, name: s.name }} />}</div>
               <strong title="原始数值">
                 {s.raw}
                 {slotRange(s) && <small className="value-range">范围 {slotRange(s)}</small>}

@@ -1352,16 +1352,6 @@ html .search-page .search-fields label.installed-journey { grid-column:span 2; }
 .scroll-effect-star { display:inline-block; margin-inline-end:4px; }
 .result-scroll .scroll.scroll-extra-slots > section:first-of-type { grid-auto-rows:minmax(20px,auto); }
 
-.effect-tier {
-  display: inline-block;
-  margin-inline-start: 0.45em;
-  padding: 0.05em 0.35em;
-  border: 1px solid currentColor;
-  border-radius: 0.3em;
-  font-size: 0.72em;
-  white-space: nowrap;
-}
-
 .option-restriction {
   display: block;
 }

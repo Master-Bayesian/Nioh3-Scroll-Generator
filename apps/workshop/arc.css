@@ -671,6 +671,65 @@ html .search-page .catalog-row{flex-wrap:wrap;height:auto;row-gap:2px}
 html .search-page .catalog-row>span{flex:1 1 110px;min-width:0;overflow-wrap:break-word}
 html .search-page .catalog-row>em{display:flex;flex-wrap:wrap;align-items:center;gap:4px;white-space:nowrap;flex:0 1 auto}
 html .search-page .catalog-row>button{flex:none;white-space:nowrap}
+html .search-page .catalog-row.scroll-picker-row{
+  display:flex;
+  flex-wrap:nowrap;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+  min-height:38px;
+  padding-block:4px;
+  line-height:1.35;
+}
+html .search-page .scroll-picker-row>span{flex:1 1 auto}
+html .search-page .scroll-picker-row>button{min-width:30px}
+.scroll-effect-label{overflow-wrap:anywhere}
+.scroll-effect-rarity{
+  display:inline-block;
+  width:8px;
+  height:8px;
+  margin-inline-end:6px;
+  border-radius:50%;
+  vertical-align:1px;
+  background:var(--effect-rarity);
+}
+.scroll-effect-rarity[data-color=white]{
+  --effect-rarity:rgb(249 249 247);
+  box-shadow:inset 0 0 0 1px var(--a-mute);
+}
+.scroll-effect-rarity[data-color=yellow]{--effect-rarity:var(--k-sand)}
+.scroll-effect-rarity[data-color=blue]{--effect-rarity:var(--k-blue)}
+.scroll-effect-rarity[data-color=purple]{--effect-rarity:var(--r3)}
+.scroll-effect-rarity[data-color=green]{--effect-rarity:var(--r4)}
+.scroll-effect-rarity[data-color=orange]{--effect-rarity:var(--r5)}
+.scroll-effect-meta{margin-inline-start:4px;font-size:11px;font-weight:500;color:var(--a-mute);white-space:nowrap}
+html .scroll .effect-line>div>.scroll-effect-label{display:inline}
+html .search-page .selected-name:has(.scroll-effect-label){
+  min-width:0;
+  white-space:normal;
+}
+html .editor-page .scroll-effect-options{
+  background:var(--a-card);
+  border-color:var(--a-line2);
+  color:var(--a-text);
+  border-radius:10px;
+  box-shadow:var(--a-shadow);
+}
+html .editor-page .scroll-effect-options button{
+  display:flex;
+  align-items:center;
+  min-height:38px;
+  padding:4px 8px;
+  color:var(--a-text);
+  font-size:13px;
+}
+html .editor-page .scroll-effect-options button:hover,
+html .editor-page .scroll-effect-options button.current{background:var(--a-fill)}
+html .editor-page .scroll-effect-options .option-restriction{
+  padding:0 8px 4px;
+  color:var(--a-mute);
+  font-size:11px;
+}
 html .search-page .tier-tabs{flex-wrap:wrap}
 html .search-page .tier-tabs button{white-space:nowrap}
 /* Long text: tab labels, header actions, enemy names and theme choices wrap instead of escaping. */

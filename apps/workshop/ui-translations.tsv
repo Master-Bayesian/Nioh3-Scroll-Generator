@@ -2225,6 +2225,12 @@ ReShade 官网 · BSD-3-Clause	ReShade official website · BSD-3-Clause	ReShade 
 四周目起	Playthrough 4+	4周目以降
 周目未确认	Playthrough unknown	周回不明
 稀有层级未知	Rarity tier unknown	希少度の段階不明
+稀有度 · 白色	Rarity · Common	希少度 · 白
+稀有度 · 黄色	Rarity · Uncommon	希少度 · 黄
+稀有度 · 蓝色	Rarity · Rare	希少度 · 青
+稀有度 · 紫色	Rarity · Exotic	希少度 · 紫
+稀有度 · 绿色	Rarity · Divine	希少度 · 緑
+稀有度 · 橙色	Rarity · Ethereal	希少度 · 橙
 该词条只能在第 2 槽自然生成	This effect can appear naturally only in Slot 2.	この特殊効果は第2枠にのみ自然に出現します。
 该恩宠无法在当前周目下自然生成	This Grace cannot appear naturally in the current playthrough.	この恩寵は現在の周回では自然に出現しません。
 该恩宠无法在当前稀有度下自然生成	This Grace cannot appear naturally at the current rarity.	この恩寵は現在の希少度では自然に出現しません。
