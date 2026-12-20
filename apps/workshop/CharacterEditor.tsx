@@ -10,7 +10,7 @@ import {
   type EnhancedSkillFields,
 } from "./enhanced-skill";
 type EquipmentFieldsWithEnhanced = CharacterEquipment & EnhancedSkillFields;
-import React, { useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
+import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import type {
   CharacterEquipment,
   CharacterItem,
@@ -29,6 +29,8 @@ import { fillTemplateSlots, plainGameText } from "./game-text";
 import { Notice } from "./Notice";
 import { LiveCharacterAuthority } from "./live-character-authority";
 import { LiveEquipmentAdd } from "./LiveEquipmentAdd";
+import { EquipmentUnlockModal } from "./EquipmentUnlockModal";
+import type { EquipmentUnlockCounts } from "../desktop/src/operations-api";
 import { LockMark, StarIcon } from "./StarIcon";
 import { pinnedFirst, togglePinned, usePinned } from "./pinned";
 import { EMPTY_EFFECT, EffectPicker, hex, parseEffectId } from "./EffectPicker";
@@ -670,28 +672,28 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     currencyDraft[key] !== String(character.currencies[key] ?? ""));
   const latest = useRef({ selected, selectedItem, dirty, dirtyCurrencies, character, busy, filtered, filteredItems, itemRows });
   latest.current = { selected, selectedItem, dirty, dirtyCurrencies, character, busy, filtered, filteredItems, itemRows };
+  const invalidateLiveSnapshot = useCallback(() => {
+    const snapshot = latest.current;
+    const preserve = snapshot.character?.mode === "live" && (snapshot.dirty || snapshot.dirtyCurrencies);
+    authority.invalidate(preserve);
+    if (snapshot.character?.mode !== "live") return;
+    setFollowNote("");
+    if (preserve) {
+      setReviewLiveDraft(true);
+      return;
+    }
+    latest.current.character = null;
+    setCharacter(null);
+    setSelected(null);
+    setSelectedItem(null);
+    setDraft(null);
+    setItemDraft(itemDraftOf(null));
+    setMessage(errorText(new Error("CHARACTER_PROCESS_STALE")));
+  }, [authority]);
   useEffect(() => {
-    const invalidateLiveSnapshot = () => {
-      const snapshot = latest.current;
-      const preserve = snapshot.character?.mode === "live" && (snapshot.dirty || snapshot.dirtyCurrencies);
-      authority.invalidate(preserve);
-      if (snapshot.character?.mode !== "live") return;
-      setFollowNote("");
-      if (preserve) {
-        setReviewLiveDraft(true);
-        return;
-      }
-      latest.current.character = null;
-      setCharacter(null);
-      setSelected(null);
-      setSelectedItem(null);
-      setDraft(null);
-      setItemDraft(itemDraftOf(null));
-      setMessage(errorText(new Error("CHARACTER_PROCESS_STALE")));
-    };
     window.addEventListener("nioh3:compatibility-accepted", invalidateLiveSnapshot);
     return () => window.removeEventListener("nioh3:compatibility-accepted", invalidateLiveSnapshot);
-  }, [authority]);
+  }, [invalidateLiveSnapshot]);
   useEffect(() => {
     if (reviewLiveDraft || !follow || mode !== "live" || !character || section === "add") return;
     const revision = authority.revision;
@@ -1699,6 +1701,19 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     const removed = (preview.removed ?? []) as { slot_index: number; before: CharacterEquipment }[];
     const added = (preview.added ?? []) as { slot_index: number; after: CharacterEquipment; audit?: CharacterEquipment["audit"] | null; seeded?: boolean }[];
     const lines: string[] = [];
+    const unlock = preview.equipment_unlock as { before: EquipmentUnlockCounts; after: EquipmentUnlockCounts } | undefined;
+    if (unlock) {
+      for (const [label, locked, favorite] of [
+        ["背包（未装备）", "bag_unequipped_locked", "bag_unequipped_favorite"],
+        ["当前装备中", "equipped_locked", "equipped_favorite"],
+        ["仓库", "storehouse_locked", "storehouse_favorite"],
+      ] as const) {
+        if (unlock.before[locked] !== unlock.after[locked]) {
+          lines.push(label + " · " + "受保护" + " " + unlock.before[locked] + " → " + unlock.after[locked]
+            + " · " + "喜好项目" + " " + unlock.before[favorite] + " → " + unlock.after[favorite]);
+        }
+      }
+    }
     for (const change of added) {
       const item = change.after;
       lines.push("新增 " + itemText(item.item_id) + "（Lv." + item.level + (item.plus ? " +" + item.plus : "") +
@@ -1934,6 +1949,24 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
             只看收藏
           </label>
           <span className="equipment-range">{filtered.length} / {character?.equipment.length ?? 0}</span>
+          {character?.mode === "save" && saveId && (
+            <EquipmentUnlockModal key={saveId} mode="save" saveId={saveId}
+              disabled={busy || !characterMatchesSave || !!save?.plan || !!save?.uncertainOperationId}
+              onBusy={setBusy}
+              onPrepared={next => {
+                setTitleConfirmed(false);
+                setPlan({ gear: new Map(), plan_id: next.plan_id, preview: next.preview });
+              }} />
+          )}
+          {character?.mode === "live" && "process_id" in character && (
+            <EquipmentUnlockModal key={character.process_id} mode="live" processId={character.process_id}
+              backupPath={save?.selected?.path} backupBusy={!!save?.busy}
+              disabled={busy || authority.reviewRequired || looksLikeTitlePlaceholder(character)}
+              onBusy={setBusy} onSnapshotChanged={() => {
+                invalidateLiveSnapshot();
+                void load("live");
+              }} />
+          )}
           <button type="button" className="loadout-copy" data-action="copy-worn-loadout"
             disabled={!character?.equipment.some(entry => entry.worn)}
             title="把当前穿戴中的全部装备复制成一段配装码，可以发给别人导入"
@@ -2626,7 +2659,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     <main className="equipment-page character-page">
       {reviewLiveDraft ? <>
         <div className="character-draft-review">
-          <Notice tone="warning" text="重新确认兼容模式后，已停止对此角色的实时写入。可查看或复制未应用的修改，放弃后才能重新读取。" />
+          <Notice tone="warning" text="角色实时快照已失效，实时写入已停止。可查看或复制未应用的修改，放弃草稿后可重新读取。" />
           <button data-action="copy-stale-live-draft" onClick={() => void copyText(JSON.stringify({
             currencies: currencyDraft,
             equipment: row && draft ? { slot_index: row.slot_index, item_id: row.item_id, draft } : null,

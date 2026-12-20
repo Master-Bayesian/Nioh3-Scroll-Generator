@@ -550,6 +550,61 @@ impl SaveApplication {
         }))
     }
 
+    fn equipment_unlock_preview(&self, params: &Value) -> Result<Value, HostError> {
+        let save_id = param_str(params, "save_id")?;
+        let bytes = read_save_bytes(&self.save_path(&save_id)?)?;
+        let decrypted = DecryptedSave::from_container(&bytes).map_err(HostError::from_save)?;
+        self.source.layout_gate(decrypted.layout(), false)?;
+        let counts = nioh3_save::character::equipment_unlock::preview(decrypted.as_bytes())
+            .map_err(HostError::from_save)?;
+        let mut preview = crate::equipment_unlock_preview(&counts);
+        preview["source_sha256"] = json!(sha256_bytes(&bytes).to_ascii_uppercase());
+        Ok(json!({"equipment_unlock_preview": preview}))
+    }
+
+    fn prepare_equipment_unlock(&mut self, params: &Value) -> Result<Value, HostError> {
+        use nioh3_save::character::equipment_unlock::{self, UnlockOptions};
+        use nioh3_save::{PlanKind, ProductPlanData};
+
+        let save_id = param_str(params, "save_id")?;
+        let source_hash = param_str(params, "source_sha256")?.to_ascii_uppercase();
+        let path = self.save_path(&save_id)?;
+        let bytes = read_save_bytes(&path)?;
+        if sha256_bytes(&bytes).to_ascii_uppercase() != source_hash {
+            return Err(HostError::rejected(
+                "Save changed since equipment unlock preview",
+            ));
+        }
+        let decrypted = DecryptedSave::from_container(&bytes).map_err(HostError::from_save)?;
+        self.source.layout_gate(decrypted.layout(), true)?;
+        let options: UnlockOptions = serde_json::from_value(params["options"].clone())
+            .map_err(|_| HostError::invalid_request())?;
+        let before =
+            equipment_unlock::preview(decrypted.as_bytes()).map_err(HostError::from_save)?;
+        let mut plain = decrypted.as_bytes().to_vec();
+        equipment_unlock::clear(&mut plain, options).map_err(HostError::from_save)?;
+        let after = equipment_unlock::preview(&plain).map_err(HostError::from_save)?;
+        if before == after {
+            return Err(HostError::rejected("No selected equipment is protected"));
+        }
+        let plan = self
+            .host()
+            .plan_product(
+                PlanKind::Edit,
+                &path,
+                &source_hash,
+                ProductPlanData::EquipmentUnlock { options },
+            )
+            .map_err(HostError::from_save)?;
+        Ok(self.plan_payload(
+            &save_id,
+            &source_hash,
+            "edit",
+            plan,
+            json!({"equipment_unlock": {"before": before, "after": after}}),
+        ))
+    }
+
     /// `save.prepare_character_edit`: currency and modded equipment edits.
     ///
     /// Each edit is gated on the value read from the named source generation;
@@ -2379,6 +2434,8 @@ impl SaveApplication {
             "discover" => Ok(self.discover()),
             "inventory" => self.inventory(&param_str(&params, "save_id")?),
             "character" => self.character(&param_str(&params, "save_id")?),
+            "equipment_unlock_preview" => self.equipment_unlock_preview(&params),
+            "prepare_equipment_unlock_all" => self.prepare_equipment_unlock(&params),
             "prepare_character_edit" => self.prepare_character_edit(&params),
             "audit_scrolls" => self.audit_scrolls(
                 &param_str(&params, "save_id")?,

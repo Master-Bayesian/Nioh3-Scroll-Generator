@@ -54,3 +54,15 @@ pub use save_app::SaveApplication;
 #[cfg(test)]
 #[path = "../../../tools/pc30001_test_input.rs"]
 mod pc30001_test_input;
+
+fn equipment_unlock_preview(
+    counts: &nioh3_save::character::equipment_unlock::UnlockCounts,
+) -> serde_json::Value {
+    let mut preview = serde_json::json!(counts);
+    preview["storehouse_status"] = serde_json::json!(if counts.storehouse_verified {
+        "verified"
+    } else {
+        "layout_unverified"
+    });
+    preview
+}

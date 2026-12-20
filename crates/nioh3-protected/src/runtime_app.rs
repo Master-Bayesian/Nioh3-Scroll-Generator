@@ -1378,6 +1378,130 @@ mod imp {
             })
         }
 
+        fn equipment_unlock_preview(&mut self) -> Result<Value, HostError> {
+            use nioh3_runtime::character::{character_layout, equipment_unlock};
+            use nioh3_runtime::inventory::ProcessInventoryMemory;
+
+            let executable = self.admit_runtime_feature("live_character")?;
+            let version =
+                character_layout(&executable.version).ok_or_else(HostError::invalid_request)?;
+            let process = Self::open_supported_reader_for(&executable)?;
+            let memory = ProcessInventoryMemory::new(&process);
+            let snapshot =
+                equipment_unlock::capture(&memory, version).map_err(HostError::from_runtime)?;
+            let counts = nioh3_save::character::equipment_unlock::scan_records(
+                &snapshot.bag,
+                snapshot.storehouse.as_deref(),
+            );
+            let mut preview = crate::equipment_unlock_preview(&counts);
+            preview["process_id"] = json!(snapshot.process.pid);
+            preview["creation_filetime"] = json!(snapshot.process.creation_filetime.to_string());
+            preview["container_sha256"] = json!(snapshot.digest());
+            Ok(json!({"equipment_unlock_preview": preview}))
+        }
+
+        fn equipment_unlock_all(&mut self, params: &Value) -> Result<Value, HostError> {
+            use nioh3_runtime::character::character_layout;
+            use nioh3_runtime::character::equipment_unlock::{
+                self, EquipmentFlags, EquipmentFlagsEdit, UnlockOutcome,
+            };
+            use nioh3_runtime::inventory::ProcessInventoryMemory;
+            use nioh3_runtime::mutation::memory::{TargetProcess, WindowsProcess};
+            use nioh3_save::character::{equipment_unlock::UnlockOptions, EQUIPMENT_RECORD_BYTES};
+            use nioh3_save::layout::STOREHOUSE_EQUIPMENT_STRIDE;
+
+            let executable = self.admit_runtime_feature("live_character")?;
+            if !self.safe_to_shutdown()? {
+                return Err(HostError::rejected(
+                    "Equipment unlock requires an idle runtime host",
+                ));
+            }
+            if params["process_id"].as_u64() != Some(u64::from(executable.pid))
+                || params["creation_filetime"]
+                    .as_str()
+                    .and_then(|s| s.parse::<u64>().ok())
+                    != Some(executable.creation_filetime)
+            {
+                return Err(super::stale_character_process());
+            }
+            let options: UnlockOptions = serde_json::from_value(params["options"].clone())
+                .map_err(|_| HostError::invalid_request())?;
+            let version =
+                character_layout(&executable.version).ok_or_else(HostError::invalid_request)?;
+            let process = Self::open_supported_reader_for(&executable)?;
+            let memory = ProcessInventoryMemory::new(&process);
+            let reviewed =
+                equipment_unlock::capture(&memory, version).map_err(HostError::from_runtime)?;
+            if params["container_sha256"] != reviewed.digest() {
+                return Err(HostError::rejected("Equipment changed since preview"));
+            }
+            if options.include_storehouse && reviewed.storehouse.is_none() {
+                return Err(HostError::rejected("Storehouse layout is unverified"));
+            }
+
+            let mut edits = Vec::new();
+            for (container, stride) in [
+                (EquipmentFlags::Bag, EQUIPMENT_RECORD_BYTES),
+                (EquipmentFlags::Storehouse, STOREHOUSE_EQUIPMENT_STRIDE),
+            ] {
+                if let Some(bytes) = reviewed.records(container) {
+                    for (slot, record) in bytes.chunks_exact(stride).enumerate() {
+                        if options.targets(record, container == EquipmentFlags::Storehouse) {
+                            edits.push(EquipmentFlagsEdit { container, slot });
+                        }
+                    }
+                }
+            }
+            if edits.is_empty() {
+                return Err(HostError::rejected("No selected equipment is protected"));
+            }
+
+            let _admission = nioh3_runtime::mutation::native_executor::AdmissionLock::acquire(
+                &super::native_executor_directory(&self.state_root),
+            )
+            .map_err(HostError::from_runtime)?;
+            let source =
+                match params["save_path"].as_str() {
+                    Some(path) => PathBuf::from(path),
+                    None => match crate::compatibility::automatic_sources()?.as_slice() {
+                        [source] => source.clone(),
+                        _ => return Err(HostError::coded(
+                            "EQUIPMENT_UNLOCK_BACKUP_SOURCE_REQUIRED",
+                            "Select the active character's SAVEDATA.BIN for the live checkpoint",
+                        )),
+                    },
+                };
+            let id = param_str(params, "operation_id")?;
+            crate::runtime_backup::prepare_equipment_checkpoint(&self.state_root, &source, &id)
+                .map_err(HostError::from_runtime)?;
+
+            let mut writer = WindowsProcess::open_field_write(executable.pid)
+                .map_err(HostError::from_runtime)?;
+            let outcome = equipment_unlock::apply(
+                &memory,
+                &mut writer,
+                version,
+                &reviewed,
+                &edits,
+                options.also_remove_favorite,
+            );
+            writer.close();
+            let result = match outcome {
+                UnlockOutcome::Verified { unlocked } => json!({
+                    "state": "verified", "verified_unlocked": unlocked, "remaining_locked": 0,
+                }),
+                UnlockOutcome::Rejected(error) => return Err(HostError::rejected(error)),
+                UnlockOutcome::Uncertain(partial) => json!({
+                    "state": "uncertain", "verified_unlocked": partial.verified_unlocked,
+                    "remaining_locked": partial.remaining_locked,
+                    "first_failed_container": partial.first_failed_container.label(),
+                    "first_failed_slot": partial.first_failed_slot,
+                    "failure_code": partial.failure_code.as_str(), "error": partial.error,
+                }),
+            };
+            Ok(json!({"equipment_unlock": result}))
+        }
+
         /// `runtime.character_edit`: compare-and-swap writes of currencies and
         /// modded equipment fields into the running game, and removal of
         /// unworn equipment.
@@ -2832,6 +2956,8 @@ mod imp {
             }
             match operation {
                 "status" => self.status(),
+                "equipment_unlock_preview" => self.equipment_unlock_preview(),
+                "equipment_unlock_all" => self.equipment_unlock_all(&params),
                 "character_edit" => self.character_edit(&params),
                 "stop_override" => self.stop_override(),
                 "start_override" => {

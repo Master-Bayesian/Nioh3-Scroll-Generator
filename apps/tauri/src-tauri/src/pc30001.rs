@@ -75,6 +75,17 @@ impl Binding {
     }
 }
 
+#[test]
+fn equipment_unlock_operations_are_public() {
+    for method in [
+        "save.equipment_unlock_preview", "save.prepare_equipment_unlock_all",
+        "runtime.equipment_unlock_preview", "runtime.equipment_unlock_all",
+    ] {
+        assert!(allowed("operations:execute", &serde_json::json!({"method":method,"params":{}})));
+        assert!(!allowed("operations:execute", &serde_json::json!({"method":method})));
+    }
+}
+
 pub fn allowed(channel: &str, value: &Value) -> bool {
     match channel {
         "support:ready"
@@ -120,6 +131,15 @@ pub fn allowed(channel: &str, value: &Value) -> bool {
         | "operations:prepare-scroll-edit"
         | "operations:bind-cache" => true,
         "operations:execute" => value["method"].as_str().is_some_and(|m| {
+            if matches!(
+                m,
+                "save.equipment_unlock_preview"
+                    | "save.prepare_equipment_unlock_all"
+                    | "runtime.equipment_unlock_preview"
+                    | "runtime.equipment_unlock_all"
+            ) {
+                return value["params"].is_object();
+            }
             (m.starts_with("save.") && m != "save.prepare_resign")
                 || (m.starts_with("runtime.")
                     && !matches!(

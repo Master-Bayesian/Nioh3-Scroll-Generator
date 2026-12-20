@@ -15,6 +15,11 @@ pub const SCROLL_RECORD_BYTES: usize = 0xE8;
 pub const SCROLL_GROUP_OFFSET: usize = 0x17_6CCE;
 /// Fixed number of inventory slots in the scroll region.
 pub const SCROLL_SLOT_COUNT: usize = 400;
+/// Storehouse equipment is distinct from stored consumables and bag equipment.
+pub const STOREHOUSE_EQUIPMENT_TAG: u32 = 0xFE42_2A50;
+pub const STOREHOUSE_EQUIPMENT_SLOTS: usize = 4000;
+pub const STOREHOUSE_EQUIPMENT_STRIDE: usize = 0xE8;
+
 /// Native record type per mapped category; index 0 is the empty category.
 pub const CATEGORY_TO_TYPE: [u16; 6] = [0x0000, 0x1E82, 0x516D, 0xE604, 0xDD82, 0xD523];
 /// The category whose record carries the verified current-NG3 Grace context.

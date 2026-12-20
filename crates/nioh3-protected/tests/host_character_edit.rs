@@ -2741,3 +2741,125 @@ fn manual_yasakani_addition_commits_and_reloads_without_seed_search() {
         .unwrap();
     }
 }
+
+#[test]
+fn equipment_unlock_uses_verified_backup_and_recoverable_save_commit() {
+    let temp = build_root().join("tmp");
+    std::fs::create_dir_all(&temp).unwrap();
+    let temp = temp.canonicalize().unwrap();
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = temp.join(format!("wave3-test-equipment-unlock-{nonce}"));
+    std::fs::create_dir(&root).unwrap();
+    let save_path = fixture_save(&root);
+    let mut clear = decrypt_container(&std::fs::read(&save_path).unwrap()).unwrap();
+    let bag = equipment_offset(SLOT).unwrap();
+    let worn = equipment_offset(SLOT + 1).unwrap();
+    let storehouse = 0x18_D75A;
+    for (offset, value) in [
+        (storehouse - 12, 0xFE42_2A50u32),
+        (storehouse - 8, 0xE2904),
+        (storehouse - 4, 0xE2900),
+    ] {
+        clear[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+    }
+    for offset in [bag, worn, storehouse] {
+        clear[offset..offset + 2].copy_from_slice(&42u16.to_le_bytes());
+        clear[offset + 0x18..offset + 0x1C].copy_from_slice(&[0x85, 0x42, 0x02, 0x10]);
+    }
+    clear[bag + 0xE8..bag + 0xF0].copy_from_slice(&[0x11, 0, 0, 0, 0x11, 0, 0, 0]);
+    nioh3_save::patch_user_checksum(&mut clear).unwrap();
+    let original = encrypt_container(&clear).unwrap();
+    std::fs::write(&save_path, &original).unwrap();
+
+    let data = repo_root().join("data");
+    let contracts = repo_root().join("packages/contracts");
+    let engine = Engine::load(
+        &data,
+        &contracts,
+        None,
+        ContextSelection::Production(GameFileVersion(2, 0, 2, 0)),
+    )
+    .unwrap();
+    let state = root.join("state");
+    let start = || {
+        AcceptanceHost::new(Box::new(
+            SaveApplication::new(state.clone(), &data, engine.context().clone()).unwrap(),
+        ))
+    };
+    let mut host = start();
+    let hello = host.exchange("handshake", json!({}));
+    assert_eq!(
+        hello["result"]["contract_digest"],
+        "e72032aba64cbeb56f679a3d4d03372965f99c6dda565bc3fae45b5a1dbacef7"
+    );
+    let id = host.job("save.register", json!({"path":save_path}))["result"]["save_id"].clone();
+    let preview_job = host.job("save.equipment_unlock_preview", json!({"save_id":id}));
+    let preview = &preview_job["result"]["equipment_unlock_preview"];
+    assert_eq!(preview["bag_unequipped_locked"], 1);
+    assert_eq!(preview["equipped_locked"], 1);
+    assert_eq!(preview["storehouse_locked"], 1);
+    assert_eq!(preview["storehouse_status"], "verified");
+    assert_eq!(
+        preview["source_sha256"],
+        digest(&original).to_ascii_uppercase()
+    );
+    assert_eq!(std::fs::read(&save_path).unwrap(), original);
+
+    let mut params = json!({
+        "save_id":id, "source_sha256":"a".repeat(64),
+        "options":{"include_bag":true, "include_storehouse":true},
+    });
+    let stale = host.job("save.prepare_equipment_unlock_all", params.clone());
+    assert_eq!(stale["state"], "failed", "{stale}");
+    assert_eq!(std::fs::read(&save_path).unwrap(), original);
+    params["source_sha256"] = preview["source_sha256"].clone();
+    let planned = host.job("save.prepare_equipment_unlock_all", params);
+    let after = &planned["result"]["preview"]["equipment_unlock"]["after"];
+    assert_eq!(after["bag_unequipped_locked"], 0, "{planned}");
+    assert_eq!(after["equipped_locked"], 1);
+    assert_eq!(after["storehouse_locked"], 0);
+    assert_eq!(after["storehouse_favorite"], 1);
+    assert_eq!(std::fs::read(&save_path).unwrap(), original);
+    let plan_id = &planned["result"]["plan_id"];
+    let committed = host.job("save.commit", json!({"plan_id":plan_id}));
+    assert_eq!(
+        committed["result"]["commit_status"], "committed",
+        "{committed}"
+    );
+    let backup_id = committed["result"]["details"]["backup_id"]
+        .as_str()
+        .unwrap();
+    let backup = nioh3_save::backups_root(&state)
+        .join(backup_id)
+        .join("SAVEDATA.BIN");
+    assert_eq!(std::fs::read(backup).unwrap(), original);
+
+    let updated = decrypt_container(&std::fs::read(&save_path).unwrap()).unwrap();
+    nioh3_save::codec::verify_user_checksum(&updated).unwrap();
+    for offset in [bag, storehouse] {
+        assert_eq!(
+            &updated[offset + 0x18..offset + 0x1C],
+            &[0x81, 0x42, 0x02, 0x10]
+        );
+    }
+    assert_eq!(
+        &updated[worn..worn + EQUIPMENT_RECORD_BYTES],
+        &clear[worn..worn + EQUIPMENT_RECORD_BYTES]
+    );
+    host.close();
+
+    let mut reopened = start();
+    assert_eq!(reopened.exchange("handshake", json!({}))["ok"], true);
+    let recovered = reopened.job("save.operation", json!({"plan_id":plan_id}));
+    assert_eq!(
+        recovered["result"]["commit_status"], "committed",
+        "{recovered}"
+    );
+    reopened.close();
+    let resolved = root.canonicalize().unwrap();
+    assert_eq!(resolved.parent(), Some(temp.as_path()));
+    std::fs::remove_dir_all(resolved).unwrap();
+}

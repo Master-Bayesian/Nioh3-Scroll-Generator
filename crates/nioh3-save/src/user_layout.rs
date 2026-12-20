@@ -6,7 +6,8 @@ use crate::character::{
 };
 use crate::error::SaveReadError;
 use crate::layout::{
-    SCROLL_GROUP_OFFSET, SCROLL_RECORD_BYTES, SCROLL_SLOT_COUNT, USER_SAVE_BYTES, USER_SAVE_MAGIC,
+    SCROLL_GROUP_OFFSET, SCROLL_RECORD_BYTES, SCROLL_SLOT_COUNT, STOREHOUSE_EQUIPMENT_SLOTS,
+    STOREHOUSE_EQUIPMENT_STRIDE, STOREHOUSE_EQUIPMENT_TAG, USER_SAVE_BYTES, USER_SAVE_MAGIC,
 };
 
 /// Two validated inventory layouts. This does not authorize a generation engine.
@@ -112,6 +113,17 @@ impl UserLayout {
             Self::Pc30001 => 0x27_0306,
         }
     }
+    /// Storehouse is optional even on recognized save revisions. Expose a range
+    /// only when the complete array framing matches the detected layout.
+    pub fn storehouse_equipment(self, bytes: &[u8]) -> Option<std::ops::Range<usize>> {
+        let start = match self {
+            Self::Legacy => 0x18_D75A,
+            Self::Pc30001 => 0x18_D9FA,
+        };
+        let size = STOREHOUSE_EQUIPMENT_SLOTS * STOREHOUSE_EQUIPMENT_STRIDE;
+        has_array(bytes, start, STOREHOUSE_EQUIPMENT_TAG, size).then_some(start..start + size)
+    }
+
     pub const fn item_start(self, c: ItemContainer) -> usize {
         match (self, c) {
             (Self::Legacy, container) => container.save_offset(),

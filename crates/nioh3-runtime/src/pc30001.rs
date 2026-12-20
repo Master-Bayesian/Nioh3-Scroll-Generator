@@ -225,6 +225,8 @@ pub enum Container {
     Equipment,
     Held,
     Storehouse,
+    /// Stored consumables and materials. Kept under its historical name for
+    /// callers; Storehouse is the distinct 4000-record equipment array.
     ScrollAux,
     ScrollMain,
 }

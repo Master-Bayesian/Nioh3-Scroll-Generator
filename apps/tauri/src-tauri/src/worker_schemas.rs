@@ -13,6 +13,144 @@ fn allow_scroll_dispatched_unverified(response: &mut Value) {
     }
 }
 
+fn extend_equipment_unlock(request: &mut Value, response: &mut Value) -> Result<(), String> {
+    fn object(properties: Value, required: &[&str]) -> Value {
+        json!({
+            "type": "object", "additionalProperties": false,
+            "properties": properties, "required": required,
+        })
+    }
+
+    let save_id = json!({"type":"string", "pattern":"^[0-9a-f]{32,64}$"});
+    let digest = json!({"type":"string", "pattern":"^[0-9a-f]{64}$"});
+    let source_digest = json!({"type":"string", "pattern":"^[0-9a-fA-F]{64}$"});
+    let pid = json!({"type":"integer", "minimum":1, "maximum":u32::MAX});
+    let filetime = json!({"type":"string", "pattern":"^[0-9]{1,20}$"});
+    let options = object(
+        json!({
+            "include_bag":{"type":"boolean"}, "include_storehouse":{"type":"boolean"},
+            "exclude_equipped":{"type":"boolean"}, "also_remove_favorite":{"type":"boolean"},
+        }),
+        &["include_bag", "include_storehouse"],
+    );
+    let methods = [
+        (
+            "save.equipment_unlock_preview",
+            object(json!({"save_id":save_id}), &["save_id"]),
+        ),
+        (
+            "save.prepare_equipment_unlock_all",
+            object(
+                json!({
+                    "save_id":save_id, "source_sha256":source_digest, "options":options,
+                }),
+                &["save_id", "source_sha256", "options"],
+            ),
+        ),
+        ("runtime.equipment_unlock_preview", object(json!({}), &[])),
+        (
+            "runtime.equipment_unlock_all",
+            object(
+                json!({
+                    "process_id":pid, "creation_filetime":filetime, "container_sha256":digest,
+                    "options":options, "save_path":{"type":"string", "minLength":1, "maxLength":1024},
+                    "operation_id":{"type":"string", "pattern":"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"},
+                }),
+                &[
+                    "process_id",
+                    "creation_filetime",
+                    "container_sha256",
+                    "options",
+                    "operation_id",
+                ],
+            ),
+        ),
+    ];
+    let variants = request["oneOf"]
+        .as_array_mut()
+        .ok_or("missing request variants")?;
+    let job = &mut response["definitions"]["ProtectedJob"]["properties"];
+    let job_kinds = job["kind"]["enum"]
+        .as_array_mut()
+        .ok_or("missing job kinds")?;
+    for (method, params) in methods {
+        variants.push(object(
+            json!({
+                "protocol":{"const":1}, "id":{"type":"string","minLength":1,"maxLength":64},
+                "method":{"const":method}, "params":params,
+            }),
+            &["protocol", "id", "method", "params"],
+        ));
+        job_kinds.push(json!(method));
+    }
+
+    let count = json!({"type":"integer", "minimum":0, "maximum":6500});
+    let mut preview = object(
+        json!({
+            "bag_unequipped_locked":count, "bag_unequipped_favorite":count,
+            "equipped_locked":count, "equipped_favorite":count,
+            "storehouse_locked":count, "storehouse_favorite":count,
+            "storehouse_verified":{"type":"boolean"},
+            "storehouse_status":{"enum":["verified","layout_unverified"]},
+            "source_sha256":source_digest, "process_id":pid, "creation_filetime":filetime,
+            "container_sha256":digest,
+        }),
+        &[
+            "bag_unequipped_locked",
+            "bag_unequipped_favorite",
+            "equipped_locked",
+            "equipped_favorite",
+            "storehouse_locked",
+            "storehouse_favorite",
+            "storehouse_verified",
+            "storehouse_status",
+        ],
+    );
+    preview["oneOf"] = json!([
+        {"required":["source_sha256"], "not":{"anyOf":[{"required":["process_id"]},
+            {"required":["creation_filetime"]}, {"required":["container_sha256"]}]}},
+        {"required":["process_id","creation_filetime","container_sha256"], "not":{"required":["source_sha256"]}},
+    ]);
+    let verified = object(
+        json!({
+            "state":{"const":"verified"}, "verified_unlocked":count, "remaining_locked":{"const":0},
+        }),
+        &["state", "verified_unlocked", "remaining_locked"],
+    );
+    let uncertain = object(
+        json!({
+            "state":{"const":"uncertain"}, "verified_unlocked":count, "remaining_locked":count,
+            "first_failed_container":{"enum":["bag","storehouse"]}, "first_failed_slot":count,
+            "failure_code":{"enum":[
+                "owner_check_failed","owner_changed","capacity_check_failed","record_read_failed",
+                "record_changed_before_write","write_failed","readback_failed","readback_mismatch"
+            ]},
+            "error":{"type":"string"},
+        }),
+        &[
+            "state",
+            "verified_unlocked",
+            "remaining_locked",
+            "first_failed_container",
+            "first_failed_slot",
+            "failure_code",
+            "error",
+        ],
+    );
+    let results = job["result"]["anyOf"]
+        .as_array_mut()
+        .ok_or("missing job result variants")?;
+    results.push(object(
+        json!({"equipment_unlock_preview":preview}),
+        &["equipment_unlock_preview"],
+    ));
+    results.push(object(
+        json!({"equipment_unlock":{"oneOf":[verified,uncertain]}}),
+        &["equipment_unlock"],
+    ));
+    Ok(())
+}
+
 pub(super) struct Schemas {
     pub request: jsonschema::Validator,
     pub response: jsonschema::Validator,
@@ -32,6 +170,7 @@ pub(super) fn compile_schemas(
     let mut response = parse(response_bytes)?;
     if matches!(role, "save" | "runtime") {
         allow_scroll_dispatched_unverified(&mut response);
+        extend_equipment_unlock(&mut request, &mut response)?;
     }
     if pc30001 {
         match role {
@@ -521,5 +660,54 @@ fn extend_search(request: &mut Value, response: &mut Value) -> Result<(), String
         })
         .ok_or("missing preview schema")?;
     preview["properties"]["candidate"] = schema;
+    Ok(())
+}
+
+#[test]
+fn equipment_unlock_schema_accepts_jobs_without_changing_raw_digest() -> Result<(), String> {
+    let request_bytes =
+        include_bytes!("../../../../packages/contracts/protected-request.schema.json");
+    let response_bytes =
+        include_bytes!("../../../../packages/contracts/protected-response.schema.json");
+    let request = json!({
+        "protocol":1, "id":"unlock", "method":"runtime.equipment_unlock_all",
+        "params":{
+            "process_id":42,"creation_filetime":"133000000000000000",
+            "container_sha256":"a".repeat(64),
+            "operation_id":"d7987766-db02-4af1-91c8-bc3a73652f10",
+            "options":{"include_bag":true,"include_storehouse":false}
+        }
+    });
+    let mut malformed = request.clone();
+    malformed["params"]["creation_filetime"] = json!(133000000000000000u64);
+    let result = json!({
+        "protocol":1, "id":"unlock", "ok":true,
+        "result":{
+            "job_id":"a".repeat(32), "kind":"runtime.equipment_unlock_all",
+            "state":"completed", "sequence":2, "cancellable":false, "progress":null,
+            "error":null, "result":{"equipment_unlock":{
+                "state":"uncertain", "verified_unlocked":2, "remaining_locked":3,
+                "first_failed_container":"storehouse","first_failed_slot":17,
+                "failure_code":"write_failed","error":"fixture"
+            }}
+        }
+    });
+    let mut invalid_result = result.clone();
+    invalid_result["result"]["result"]["equipment_unlock"]["first_failed_container"] =
+        json!("storage");
+    let mut invalid_code = result.clone();
+    invalid_code["result"]["result"]["equipment_unlock"]["failure_code"] = json!("unknown");
+    for pc30001 in [false, true] {
+        let schemas = compile_schemas("runtime", request_bytes, response_bytes, pc30001)?;
+        assert_eq!(
+            schemas.digest,
+            "e72032aba64cbeb56f679a3d4d03372965f99c6dda565bc3fae45b5a1dbacef7"
+        );
+        assert!(schemas.request.is_valid(&request));
+        assert!(!schemas.request.is_valid(&malformed));
+        assert!(schemas.response.is_valid(&result));
+        assert!(!schemas.response.is_valid(&invalid_result));
+        assert!(!schemas.response.is_valid(&invalid_code));
+    }
     Ok(())
 }
