@@ -1,0 +1,178 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
+import { test } from "node:test";
+
+const gateDoc = "docs/engineering/EXPLICIT_CONTRACTS_GATE.md";
+const pc3Host = "crates/nioh3-protected/src/pc30001.rs";
+const pc3Workshop = "apps/workshop/pc3-equipment-edit.ts";
+const protectedContract = "crates/nioh3-protected/src/contract.rs";
+const brokerSchemas = "apps/tauri/src-tauri/src/worker_schemas.rs";
+const validators = ["patch", "check_hell", "check_enhanced_skill"] as const;
+const expectedBounds = {
+  PC3_LEVEL_CAP: 200,
+  PC3_PLUS_CAP: 120,
+  PC3_RARITY_CAP: 5,
+  PC3_MODDED_FAMILIARITY_CAP: 2_147_483_647,
+} as const;
+
+const repoFile = (path: string) => new URL("../../../" + path, import.meta.url);
+const readSource = (path: string) => readFileSync(repoFile(path), "utf8");
+
+function assertGateRouter(docExists: boolean, router: string): void {
+  assert.ok(docExists, "Missing " + gateDoc);
+  assert.ok(router.includes(gateDoc), "AGENTS.md must route to " + gateDoc);
+}
+
+// Preserve offsets while hiding nested comments and Rust literals from brace scanning.
+// A character literal consumes a closing quote, unlike a lifetime such as 'static.
+function rustCode(source: string, keepLiterals = false): string {
+  const opaque = /\/\/[^\r\n]*|\/\*|\b[bc]?r(#*)"|"(?:\\[\s\S]|[^"\\])*"|'(?:[^'\\\r\n]|\\(?:x[\da-fA-F]{2}|u\{[\da-fA-F_]+\}|[\s\S]))'/g;
+  const parts: string[] = [];
+  let offset = 0;
+  for (let token = opaque.exec(source); token; token = opaque.exec(source)) {
+    const comment = token[0].startsWith("/");
+    if (token[0] === "/*") {
+      const marks = /\/\*|\*\//g;
+      marks.lastIndex = opaque.lastIndex;
+      for (let depth = 1; depth > 0;) {
+        const mark = marks.exec(source);
+        assert.ok(mark, "Unclosed Rust block comment");
+        depth += mark[0] === "/*" ? 1 : -1;
+      }
+      opaque.lastIndex = marks.lastIndex;
+    } else if (token[1] !== undefined) {
+      const close = '"' + token[1];
+      const end = source.indexOf(close, opaque.lastIndex);
+      assert.ok(end >= 0, "Unclosed Rust raw string literal");
+      opaque.lastIndex = end + close.length;
+    }
+    parts.push(source.slice(offset, token.index));
+    const span = source.slice(token.index, opaque.lastIndex);
+    parts.push(keepLiterals && !comment ? span : span.replace(/[^\r\n]/g, " "));
+    offset = opaque.lastIndex;
+  }
+  parts.push(source.slice(offset));
+  return parts.join("");
+}
+
+function rustFunctionBody(source: string, name: string): string {
+  const code = rustCode(source);
+  const signature = new RegExp("\\bfn\\s+" + name + "\\s*\\(", "g");
+  const matches = [...code.matchAll(signature)];
+  assert.equal(matches.length, 1, "Expected exactly one Rust function named " + name);
+  const start = code.indexOf("{", matches[0].index + matches[0][0].length);
+  assert.ok(start >= 0, "Missing Rust body for " + name);
+  let depth = 1;
+  for (let end = start + 1; end < code.length; end++) {
+    if (code[end] === "{") depth++;
+    if (code[end] === "}" && --depth === 0) return source.slice(start + 1, end);
+  }
+  assert.fail("Unclosed Rust body for " + name);
+}
+
+function assertDomainErrors(source: string, names: readonly string[]): void {
+  for (const name of names) {
+    const body = rustCode(rustFunctionBody(source, name));
+    // Reject function references passed to combinators as well as direct calls.
+    assert.doesNotMatch(body, /\bHostError\s*::\s*(?:r#)?invalid_request\b/,
+      "fn " + name + " must use domain-typed errors");
+  }
+}
+
+function capture(source: string, pattern: RegExp, label: string): string {
+  const matches = [...source.matchAll(pattern)];
+  assert.equal(matches.length, 1, "Expected exactly one source value for " + label);
+  return matches[0][1];
+}
+
+function numericLiteral(literal: string): number {
+  return Number(literal.replaceAll("_", ""));
+}
+
+function assertBoundsParity(host: string, workshop: string): void {
+  // The host spells out the generation limits in validate and the owned-edit
+  // familiarity ceiling in patch. The workshop uses named constants for all four.
+  const generation = rustCode(rustFunctionBody(host, "validate"), true);
+  const patch = rustCode(rustFunctionBody(host, "patch"));
+  const familiarity = capture(patch,
+    /patch\s*\.\s*familiarity\s*\.\s*is_some_and\s*\(\s*\|value\|\s*value\s*>\s*(i32\s*::\s*MAX\s+as\s+u32|[0-9_]+(?:_?u32)?)\s*\)/g,
+    "patch familiarity ceiling");
+  const hostBounds = {
+    PC3_LEVEL_CAP: numericLiteral(capture(generation, /1\s*\.\.=\s*([0-9_]+)\s*\)\s*\.contains\s*\(&v\)/g, "validate level cap")),
+    PC3_PLUS_CAP: numericLiteral(capture(generation, /\bn\s*>\s*([0-9_]+)\s*\|\|\s*n\s*>\s*0\s*&&\s*rarity\b/g, "validate plus cap")),
+    PC3_RARITY_CAP: numericLiteral(capture(generation, /p\["rarity"\]\s*\.as_u64\(\)\s*\.filter\(\|g\|\s*\*g\s*<=\s*([0-9_]+)\s*\)/g, "validate rarity cap")),
+    PC3_MODDED_FAMILIARITY_CAP: familiarity.startsWith("i32") ? 2 ** 31 - 1 : numericLiteral(familiarity.replace(/u32$/, "")),
+  };
+  const workshopBounds = Object.fromEntries(Object.keys(expectedBounds).map((name) => {
+    const declaration = new RegExp("^[\\t ]*(?:export\\s+)?const\\s+" + name + "\\s*=\\s*([0-9_]+)\\s*;", "gm");
+    return [name, numericLiteral(capture(workshop, declaration, name))];
+  }));
+  assert.deepEqual(workshopBounds, hostBounds, "PC3 numeric bounds drifted between workshop and host");
+  assert.deepEqual(hostBounds, expectedBounds, "PC3 numeric bounds changed from the E0 baseline");
+}
+
+function assertSchemaDigestParity(
+  request: Buffer, response: Buffer, workerSource: string, brokerSource: string,
+): void {
+  const digest = createHash("sha256").update(request).update(response).digest("hex");
+  const workerTest = rustCode(rustFunctionBody(workerSource, "pc3_contract_extensions_preserve_base_digest"), true);
+  const brokerTest = rustCode(rustFunctionBody(brokerSource, "pc3_protected_schemas_preserve_base_digest"), true);
+  const workerPin = capture(workerTest,
+    /assert_eq!\s*\(\s*c\s*\.\s*digest\(\)\s*,\s*"([0-9a-f]{64})"\s*,?\s*\)/g, protectedContract);
+  const brokerPin = capture(brokerTest,
+    /assert_eq!\s*\(\s*installed\s*\.\s*digest\s*,\s*"([0-9a-f]{64})"\s*,?\s*\)/g, brokerSchemas);
+  assert.equal(digest, workerPin, "Raw protected schema digest differs from " + protectedContract);
+  assert.equal(digest, brokerPin, "Raw protected schema digest differs from " + brokerSchemas);
+}
+
+const readSchemas = () => ([
+  readFileSync(repoFile("packages/contracts/protected-request.schema.json")),
+  readFileSync(repoFile("packages/contracts/protected-response.schema.json")),
+] as const);
+
+test("the explicit contracts gate is present and linked from AGENTS.md", () => {
+  assertGateRouter(existsSync(repoFile(gateDoc)), readSource("AGENTS.md"));
+});
+
+test("PC3 owned-edit validators use domain errors", () => {
+  assertDomainErrors(readSource(pc3Host), validators);
+});
+
+test("the validator detector ignores Rust literals and comments and rejects a generic error", () => {
+  const body = [
+    "fn patch(&'static self) {",
+    "  let _ = '}';",
+    '  let _ = "} HostError::invalid_request()";',
+    '  let _ = br##"} \\" HostError::invalid_request()"##;',
+    "  /* } /* nested comment */ HostError::invalid_request() */",
+    "  // } HostError::invalid_request()",
+    "  if ready { return Ok(()); }",
+  ].join("\n");
+  assert.doesNotThrow(() => assertDomainErrors(body + "\n}", ["patch"]));
+  assert.throws(() => assertDomainErrors(
+    body + "\n  return Err(HostError::invalid_request());\n}", ["patch"],
+  ), /fn patch must use domain-typed errors/);
+});
+
+test("PC3 workshop and host numeric bounds agree", () => {
+  assertBoundsParity(readSource(pc3Host), readSource(pc3Workshop));
+});
+
+test("the bound detector rejects a workshop plus cap of 121", () => {
+  const drifted = readSource(pc3Workshop).replace(/(const PC3_PLUS_CAP\s*=\s*)120\b/, (_, declaration: string) => declaration + "121");
+  assert.throws(() => assertBoundsParity(readSource(pc3Host), drifted), /PC3 numeric bounds drifted/);
+});
+
+test("raw protected schemas match the worker and Tauri digest pins", () => {
+  assertSchemaDigestParity(...readSchemas(), readSource(protectedContract), readSource(brokerSchemas));
+});
+
+test("the digest detector rejects a modified schema byte", () => {
+  const [request, response] = readSchemas();
+  const changed = Buffer.from(request);
+  changed[0] ^= 1;
+  assert.throws(() => assertSchemaDigestParity(
+    changed, response, readSource(protectedContract), readSource(brokerSchemas),
+  ), /Raw protected schema digest differs/);
+});
