@@ -65,12 +65,11 @@ function useMapPack(folder: string) {
   };
 }
 
-function useMapNavigation(entry: EraIndex, surface: Surface) {
+function useMapNavigation(entry: EraIndex, surface: Surface, scope: RegionKey | undefined, onScopeChange: (scope: RegionKey | undefined) => void) {
   const initial = entry.targets.find(target => !target.completed && target.kind === "point") ??
     entry.targets.find(target => !target.completed) ?? entry.targets[0];
   const [opened, setOpened] = useState(() => new Set<RegionKey>(initial ? [initial.region] : []));
   const [groups, setGroups] = useState(() => new Set(initial ? [sourceGroup(initial)] : []));
-  const [scope, setScope] = useState<RegionKey>();
   const home = {x: surface.width / 2, y: surface.height / 2, scale: 1};
   const [camera, setCamera] = useState<Camera>(home);
   const toggleRegion = (key: RegionKey, open: boolean) => setOpened(previous => {
@@ -99,7 +98,7 @@ function useMapNavigation(entry: EraIndex, surface: Surface) {
   }
   function chooseRegion(region: Region) {
     toggleRegion(region.key, true);
-    setScope(region.key);
+    onScopeChange(region.key);
     fit(region.bounds);
   }
   function center(target: Target) {
@@ -113,7 +112,7 @@ function useMapNavigation(entry: EraIndex, surface: Surface) {
   return {
     opened, groups, scope, camera, setCamera, chooseRegion, toggleRegion, toggleGroup, center,
     reset: () => setCamera(home),
-    allRegions: () => { setScope(undefined); setCamera(home); },
+    allRegions: () => { onScopeChange(undefined); setCamera(home); },
   };
 }
 
@@ -121,7 +120,9 @@ type MapProps = {
   entry: EraIndex;
   surface: Surface;
   targets: Target[];
-  selectedKey?: string;
+  selected?: Target;
+  regionScope?: RegionKey;
+  onRegionScopeChange: (scope: RegionKey | undefined) => void;
   onSelect: (target: Target) => void;
   collected?: Target;
   active: boolean;
@@ -136,17 +137,28 @@ export function CapacityMap(props: Omit<MapProps, "surface" | "mapTools"> & {cal
   return <MapWorkspace key={props.entry.era.folder} {...props} surface={surface} mapTools={mapTools} />;
 }
 
-function MapWorkspace({entry, surface, targets, selectedKey, onSelect, collected, active, markers, mapTools, empty}: MapProps) {
-  const nav = useMapNavigation(entry, surface);
-  const [pane, setPane] = useState<"map" | "list">("map");
-  const [focusKey, setFocusKey] = useState<string>();
+type Pane = "map" | "list";
+
+function MapWorkspace({entry, surface, targets, selected, regionScope, onRegionScopeChange, onSelect, collected, active, markers, mapTools, empty}: MapProps) {
+  const nav = useMapNavigation(entry, surface, regionScope, onRegionScopeChange);
+  const [pane, setPane] = useState<Pane>("map");
+  const [focusRequest, setFocusRequest] = useState<{pane: Pane; key: string}>();
+  const paneSwitch = useRef<HTMLDivElement>(null);
+  const map = useRef<HTMLElement>(null);
   const list = useRef<HTMLDivElement>(null);
+  const returnRowKey = useRef<string>(undefined);
   const collectedFocus = useRef<string>(undefined);
-  const inScope = (target: Target) => nav.scope === undefined || nav.scope === target.region;
-  const visible = targets.filter(inScope);
-  const keys = new Set(visible.map(target => target.key));
+  const inScope = (target: Target) => regionScope === undefined || regionScope === target.region;
+  const keys = new Set(targets.map(target => target.key));
   const regionFor = (target: Target) => entry.regions.find(region => region.key === target.region)?.name ?? "";
-  const selected = visible.find(target => target.key === selectedKey);
+
+  function showList() {
+    setPane("list");
+    if (selected && returnRowKey.current === selected.key) {
+      setFocusRequest({pane: "list", key: selected.key});
+    }
+    returnRowKey.current = undefined;
+  }
 
   function activate(target: Target, from: "map" | "list") {
     onSelect(target);
@@ -154,14 +166,25 @@ function MapWorkspace({entry, surface, targets, selectedKey, onSelect, collected
     if (from === "map") {
       nav.toggleRegion(target.region, true);
       nav.toggleGroup(sourceGroup(target), true);
+      returnRowKey.current = undefined;
       setPane("list");
-      setFocusKey(target.key);
+      setFocusRequest({pane: "list", key: target.key});
+    } else if (target.kind === "point" && paneSwitch.current?.getClientRects().length) {
+      // CSS shows the pane switch only in the single-pane layout.
+      returnRowKey.current = target.key;
+      setPane("map");
+      setFocusRequest({pane: "map", key: target.key});
     }
   }
 
   useLayoutEffect(() => {
-    if (!focusKey || !active) return;
-    const row = list.current?.querySelector<HTMLButtonElement>(`[data-capacity-target="${focusKey}"]`);
+    if (!focusRequest || !active) return;
+    setFocusRequest(undefined);
+    if (focusRequest.pane === "map") {
+      map.current?.querySelector<SVGGElement>(`[data-capacity-pin="${focusRequest.key}"]`)?.focus();
+      return;
+    }
+    const row = list.current?.querySelector<HTMLButtonElement>(`[data-capacity-target="${focusRequest.key}"]`);
     if (row && list.current) {
       const viewport = list.current.getBoundingClientRect();
       const bounds = row.getBoundingClientRect();
@@ -169,8 +192,7 @@ function MapWorkspace({entry, surface, targets, selectedKey, onSelect, collected
       else if (bounds.bottom > viewport.bottom) list.current.scrollTop += bounds.bottom - viewport.bottom;
       row.focus({preventScroll: true});
     }
-    setFocusKey(undefined);
-  }, [focusKey, active]);
+  }, [focusRequest, active]);
   useLayoutEffect(() => {
     if (!collected) {
       collectedFocus.current = undefined;
@@ -193,9 +215,9 @@ function MapWorkspace({entry, surface, targets, selectedKey, onSelect, collected
       {mapTools.pack.kind === "verified" && <button onClick={mapTools.toggle}>
         {mapTools.schematic ? "显示地图包" : "显示示意图"}
       </button>}
-      <div className="capacity-pane-switch" aria-label="地图或列表">
+      <div className="capacity-pane-switch" ref={paneSwitch} aria-label="地图或列表">
         <button aria-pressed={pane === "map"} onClick={() => setPane("map")}>地图</button>
-        <button aria-pressed={pane === "list"} onClick={() => setPane("list")}>列表</button>
+        <button aria-pressed={pane === "list"} onClick={showList}>列表</button>
       </div>
     </div>
     {mapTools.importError && <details className="capacity-import-error">
@@ -203,8 +225,8 @@ function MapWorkspace({entry, surface, targets, selectedKey, onSelect, collected
       无法导入地图包，请检查文件和 SHA-256 清单。
     </details>}
     <div className="capacity-map-layout">
-      <section className="capacity-map-card" aria-label="时代地图">
-        <MapDrawing surface={surface} entry={entry} targets={visible} selected={selected}
+      <section className="capacity-map-card" ref={map} aria-label="时代地图">
+        <MapDrawing surface={surface} entry={entry} targets={targets} selected={selected}
           nav={nav} image={mapTools.image} onImageError={mapTools.failDisplay} markers={markers}
           onPin={target => activate(target, "map")} regionFor={regionFor} />
         <div className="capacity-map-controls">
@@ -225,7 +247,7 @@ function MapWorkspace({entry, surface, targets, selectedKey, onSelect, collected
           <button onClick={nav.allRegions} aria-pressed={nav.scope === undefined}>全部区域</button>
         </header>
         <div className="capacity-region-list" ref={list}>
-          {empty(entry.targets.filter(target => inScope(target) && !target.completed).length, visible.length)}
+          {empty(entry.targets.filter(target => inScope(target) && !target.completed).length, targets.length)}
           {entry.regions.filter(region => nav.scope === undefined || nav.scope === region.key).map(region => {
             const available = region.targets.filter(target => keys.has(target.key));
             const missing = region.targets.filter(target => !target.completed).length;
@@ -250,12 +272,12 @@ function MapWorkspace({entry, surface, targets, selectedKey, onSelect, collected
                     {rows.map(target => <li key={target.key}>
                       <button className="capacity-target" data-capacity-target={target.key}
                         aria-label={targetLabel(target, region.name)}
-                        aria-pressed={target.key === selectedKey} onClick={() => activate(target, "list")}>
+                        aria-pressed={target.key === selected?.key} onClick={() => activate(target, "list")}>
                         <strong>{target.kind === "point" ? sourceLabels[source] : localizeFormat("探索等级 {level}/4 · 第 {tier} 阶", {level: target.level, tier: target.tier})}</strong>
                         <Reward reward={target.reward} />
                         <small>{target.completed ? "已领取" : "未领取"}</small>
                       </button>
-                      {target.kind === "point" && target.key === selectedKey && <details className="capacity-coordinates">
+                      {target.kind === "point" && target.key === selected?.key && <details className="capacity-coordinates">
                         <summary>坐标</summary>
                         {Math.round(target.point.x)}, {Math.round(target.point.z)}
                       </details>}
@@ -327,7 +349,7 @@ function MapDrawing({surface, entry, targets, selected, nav, image, onImageError
       const to = project(surface, bounds.max_x, bounds.max_z);
       const center = project(surface, bounds.cx, bounds.cz);
       return <g key={region.key} role="button" tabIndex={0} aria-label={region.name}
-        aria-pressed={nav.scope === region.key} className="capacity-map-region"
+        aria-pressed={nav.scope === region.key} className="capacity-map-region" data-capacity-map-region={region.key}
         onClick={() => nav.chooseRegion(region)} onKeyDown={event => activateKey(event, () => nav.chooseRegion(region))}>
         <rect x={from.x} y={from.y} width={to.x - from.x} height={to.y - from.y} />
         <text transform={`translate(${center.x} ${center.y}) scale(${factor})`} textAnchor="middle">{region.name}</text>

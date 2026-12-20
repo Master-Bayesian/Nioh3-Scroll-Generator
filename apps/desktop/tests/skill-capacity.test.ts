@@ -290,8 +290,16 @@ test("Workshop capacity flow exercises the desktop bridge, map fallback and loca
       }
       await row.press("Enter");
       assert.equal(await pin.getAttribute("aria-pressed"), "true");
-      assert.ok(await row.evaluate(node => node.matches(":focus")));
-      if (index === 2) await paneSwitch.getByRole("button", {name: t("地图"), exact: true}).click();
+      if (index === 2) {
+        assert.ok(await pin.isVisible());
+        assert.ok(await pin.evaluate(node => node.matches(":focus")));
+        await paneSwitch.getByRole("button", {name: t("列表"), exact: true}).click();
+        assert.ok(await row.isVisible());
+        assert.ok(await row.evaluate(node => node.matches(":focus")));
+        await paneSwitch.getByRole("button", {name: t("地图"), exact: true}).click();
+      } else {
+        assert.ok(await row.evaluate(node => node.matches(":focus")));
+      }
       await unassignedPin.press("Space");
       const unassignedRow = page.locator('[data-capacity-target="point:45"]');
       await unassignedRow.waitFor();
@@ -329,9 +337,44 @@ test("Workshop capacity flow exercises the desktop bridge, map fallback and loca
         assert.equal(await place.isEnabled(), false);
         await state.update("window.getCapacityFixture().live.eras = [0x96]");
         await read.click();
+        const announcement = page.locator("#capacity-panel-map .capacity-sr-only");
+        const regionHeading = page.locator('[data-capacity-region="1002"]');
+        const regionShape = page.locator('[data-capacity-map-region="1002"]');
+        const placementCalls = () => page.evaluate<BrowserState["markerCalls"]>(
+          "window.getCapacityFixture().markerCalls.filter(call => call.action === 'place')",
+        );
+        for (const chooseRegion of [
+          () => regionHeading.click(),
+          async () => {
+            await button("重置地图").click();
+            await regionShape.locator("rect").click({position: {x: 5, y: 5}});
+          },
+        ]) {
+          assert.ok(await pin.isVisible());
+          assert.equal(await announcement.textContent(), await pin.getAttribute("aria-label"));
+          assert.ok(await place.isEnabled());
+          await chooseRegion();
+          assert.equal(await regionShape.getAttribute("aria-pressed"), "true");
+          assert.equal(await pin.count(), 0);
+          assert.equal(await place.count(), 0);
+          assert.equal(await announcement.textContent(), "");
+          assert.deepEqual(await placementCalls(), []);
+          await button("全部区域").click();
+          assert.ok(await pin.isVisible());
+          assert.equal(await pin.getAttribute("aria-pressed"), "false");
+          assert.equal(await place.count(), 0);
+          assert.equal(await announcement.textContent(), "");
+          await row.click();
+          assert.ok(await place.isEnabled());
+        }
         await place.click();
         await clear.waitFor();
         assert.equal(await clear.count(), 1);
+        assert.deepEqual(await placementCalls(), [{action: "place", object_id: 44}]);
+        await regionHeading.click();
+        assert.equal(await pin.count(), 0);
+        assert.ok(await clear.isEnabled());
+        await button("全部区域").click();
         await state.update("window.getCapacityFixture().live.uncertain = true");
         await read.click();
         await textVisible(page, t("记号写入未能确认，请在游戏中检查地图。"));

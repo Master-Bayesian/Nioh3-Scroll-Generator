@@ -8,7 +8,7 @@ import {CapacityMarkers, useCapacityMarkers} from "./SkillCapacityMarkers";
 import {MissionRewards, SudamaRewards} from "./SkillCapacityRewards";
 import {categories, targetLabel} from "./skill-capacity-labels";
 import {capacityIndex, firstMissingEra, sourceLabels} from "./skill-capacity-model";
-import type {Era, EraIndex, Report} from "./skill-capacity-model";
+import type {Era, EraIndex, RegionKey, Report} from "./skill-capacity-model";
 import "./skill-capacity.css";
 
 type ReadState = "reading" | "ready" | "failed";
@@ -144,13 +144,24 @@ function CapacityReport({report}: {report: SkillCapacityResult}) {
   const [search, setSearch] = useState("");
   const [shopGroup, setShopGroup] = useState("");
   const [selection, setSelection] = useState<Partial<Record<Era["folder"], string>>>({});
+  const [regionView, setRegionView] = useState<{era: Era; region: RegionKey}>();
   const markerController = useCapacityMarkers();
+  if (regionView && regionView.era !== era) setRegionView(undefined);
+  const regionScope = regionView?.era === era ? regionView.region : undefined;
   const selectedKey = selection[era.folder];
-  const selected = entry.targets.find(target => target.key === selectedKey);
-  const matches = entry.targets.filter(target => (!source || source === target.source) &&
+  const regionTargets = entry.targets.filter(target => regionScope === undefined || target.region === regionScope);
+  const scopedSelection = regionTargets.find(target => target.key === selectedKey);
+  const visibleTargets = regionTargets.filter(target => (!source || source === target.source) &&
     (!reward || reward === target.reward.category) && (!missingOnly || !target.completed));
-  const collected = missingOnly && selected?.completed ? selected : undefined;
-  const mapSelection = matches.find(target => target.key === selectedKey);
+  const collected = missingOnly && scopedSelection?.completed ? scopedSelection : undefined;
+  const visibleSelection = module === "map" ? visibleTargets.find(target => target.key === selectedKey) : undefined;
+
+  function changeRegionScope(region: RegionKey | undefined) {
+    setRegionView(region === undefined ? undefined : {era, region});
+    if (region !== undefined && entry.targets.find(target => target.key === selectedKey)?.region !== region) {
+      setSelection(previous => ({...previous, [era.folder]: undefined}));
+    }
+  }
   const markers = markerController.live
     ? markerController.live.markers.filter(marker => marker.era === era.marker)
     : progress.markers.filter(marker => marker.group_value === era.marker);
@@ -205,9 +216,10 @@ function CapacityReport({report}: {report: SkillCapacityResult}) {
       </div>
       <section className="capacity-module-panel" id="capacity-panel-map"
         role="tabpanel" aria-labelledby="capacity-module-map" hidden={module !== "map"}>
-        <p className="capacity-sr-only" role="status">{collected ? "已领取选中的奖励，已从未完成列表移除。" : mapSelection ?
-          targetLabel(mapSelection, entry.regions.find(region => region.key === mapSelection.region)?.name ?? "") : ""}</p>
-        <CapacityMap entry={entry} calibration={report.map_calibration} targets={matches} selectedKey={selectedKey}
+        <p className="capacity-sr-only" role="status">{collected ? "已领取选中的奖励，已从未完成列表移除。" : visibleSelection ?
+          targetLabel(visibleSelection, entry.regions.find(region => region.key === visibleSelection.region)?.name ?? "") : ""}</p>
+        <CapacityMap entry={entry} calibration={report.map_calibration} targets={visibleTargets} selected={visibleSelection}
+          regionScope={regionScope} onRegionScopeChange={changeRegionScope}
           onSelect={target => setSelection(previous => ({...previous, [era.folder]: target.key}))}
           collected={collected} markers={markers} active={module === "map"} empty={empty} />
       </section>
@@ -222,6 +234,6 @@ function CapacityReport({report}: {report: SkillCapacityResult}) {
       </section>
     </div>
     <CapacityMarkers controller={markerController} index={index} entry={entry} report={progress}
-      selected={module === "map" ? mapSelection : undefined} />
+      visibleSelection={visibleSelection} />
   </>;
 }

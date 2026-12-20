@@ -77,15 +77,15 @@ export function useCapacityMarkers() {
   return {live, busy, message, change};
 }
 
-export function CapacityMarkers({controller, index, entry, report, selected}: {
+export function CapacityMarkers({controller, index, entry, report, visibleSelection}: {
   controller: ReturnType<typeof useCapacityMarkers>; index: EraIndex[]; entry: EraIndex;
-  report: Report; selected?: Target;
+  report: Report; visibleSelection?: Target;
 }) {
   const {live, busy, message, change} = controller;
   const owned = index.filter(({eligible}) => eligible).flatMap(({era}) =>
     [...skillMapPoints(report.map_points, era.name, era.marker, live).owned.values()].map(point => ({era, point})));
   const initialized = live?.eras.includes(entry.era.marker);
-  const point = selected?.kind === "point" && !selected.completed ? selected.point : undefined;
+  const point = visibleSelection?.kind === "point" && !visibleSelection.completed ? visibleSelection.point : undefined;
   const warning = live?.uncertain ? uncertain : "";
   return <section className="capacity-markers" aria-label="会话记号">
     <div className="capacity-marker-heading">
