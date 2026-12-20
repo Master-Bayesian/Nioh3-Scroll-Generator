@@ -1148,7 +1148,9 @@ def test_round3_finding3_custom_profile_lock_and_uncovered_refusal(prune_sandbox
     uncov_ci_rlib = _write_sized(target_uncov / "ci" / "deps" / "foo.rlib", 4096, age_hours=72)
     _write_sized(target_uncov / "ci" / ".cargo-lock", 0, age_hours=72)
     _write_sized(target_uncov / "x86_64-pc-windows-msvc" / "ci" / ".cargo-lock", 0, age_hours=72)
-    _write_sized(target_uncov / "x86_64-pc-windows-msvc" / "ci" / "deps" / "bar.rlib", 2048, age_hours=72)
+    nested_ci = target_uncov / "x86_64-pc-windows-msvc" / "ci"
+    nested_payload = _write_sized(nested_ci / "deps" / "bar.rlib", 2048, age_hours=72)
+    sibling_payload = _write_sized(nested_ci / "sibling.rlib", 1024, age_hours=72)
     _write_sized(target_uncov / "debug" / "deps" / "sibling.rlib", 1024, age_hours=72)
     ps_uncovered = f"""
 $ErrorActionPreference = 'Stop'
@@ -1174,6 +1176,7 @@ foreach ($fn in $ast.FindAll({{ param($n) $n -is [System.Management.Automation.L
 }}
 $covered = [System.Collections.Generic.HashSet[string]]::new($pathComparer)
 $null = $covered.Add('{target_uncov / "debug"}')
+$null = $covered.Add('{nested_ci.parent}')
 $preserve = [System.Collections.Generic.HashSet[string]]::new($pathComparer)
 $deferred = [System.Collections.Generic.HashSet[string]]::new($pathComparer)
 $null = $deferred.Add('{target_uncov}')
@@ -1197,6 +1200,8 @@ $null = $deferred.Add('{target_uncov}')
     assert uncov_data["skippedCount"] >= 2
     assert uncov_data["ciExists"] is True
     assert uncov_data["targetExists"] is True
+    assert nested_payload.read_bytes() == b"x" * 2048
+    assert sibling_payload.read_bytes() == b"x" * 1024
 
     # Re-age target_uncov to keep it out of (b)'s assertion (or remove it after verification).
     _safe_cleanup(target_uncov)
@@ -1206,6 +1211,74 @@ $null = $deferred.Add('{target_uncov}')
     assert summary_idle["rollbackFailed"] is False
     assert summary_idle["reclaimedBytes"] >= 4096 + 2048 + 1024
     assert not target.exists(), f"Expected disposable target with custom ci profile to be completely removed: {target}"
+
+
+@pytest.mark.parametrize(
+    ("deps_has_lock", "ci_relative", "lock_name"),
+    [
+        (True, Path("ci"), ".cargo-lock"),
+        (False, Path("ci"), ".cargo-lock"),
+        (False, Path("extra") / "nested" / "ci", ".cargo-build-lock"),
+    ],
+    ids=["deps-profile", "ordinary-deps", "deep-build-lock"],
+)
+def test_round4_nested_lock_contention_preserves_entire_target(
+    prune_sandbox: Path, deps_has_lock: bool, ci_relative: Path, lock_name: str
+) -> None:
+    pwsh = shutil.which("pwsh")
+    assert pwsh is not None
+    root = prune_sandbox / "root-r4-ambiguous-profile"
+    target = root / "build-cache" / "tauri-target" / "protected-pc30001-1-1"
+    triple = target / "x86_64-pc-windows-msvc"
+    deps = triple / "deps"
+    ci = triple / ci_relative
+    ci_lock = _write_sized(ci / lock_name, 0, age_hours=72)
+    if deps_has_lock:
+        _write_sized(deps / ".cargo-lock", 0, age_hours=72)
+
+    deps_payload = deps / "deps" / "foo.rlib" if deps_has_lock else deps / "payload.rlib"
+    payloads = [
+        _write_sized(deps_payload, 4096, age_hours=72),
+        _write_sized(ci / "deps" / "bar.rlib", 2048, age_hours=72),
+        _write_sized(ci / "sibling.rlib", 1024, age_hours=72),
+    ]
+    for directory, _, _ in os.walk(target, topdown=False):
+        _set_dir_age(Path(directory), age_hours=72)
+
+    def snapshot() -> dict[Path, int]:
+        return {
+            path.relative_to(target): path.stat().st_mtime_ns
+            for path in [target, *target.rglob("*")]
+        }
+
+    before = snapshot()
+    ready = prune_sandbox / "r4-ci-ready.flag"
+    release = prune_sandbox / "r4-ci-release.flag"
+    holder_script = (
+        f"$fs = [System.IO.File]::Open('{ci_lock}', "
+        "[System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::ReadWrite); "
+        "try { $fs.Lock(0, [int64]::MaxValue); "
+        f"[System.IO.File]::WriteAllText('{ready}', 'ready'); "
+        f"while (-not (Test-Path -LiteralPath '{release}')) {{ Start-Sleep -Milliseconds 50 }} "
+        "} finally { $fs.Dispose() }"
+    )
+    holder = subprocess.Popen([pwsh, "-NoProfile", "-Command", holder_script])
+    try:
+        deadline = time.monotonic() + 10
+        while not ready.exists() and holder.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert ready.exists(), f"Nested Cargo lock holder failed: {holder.poll()}"
+
+        summary = _run_pruner(root, "-MaxCacheGiB", "0", "-MinFreeGiB", "999999")
+        stage3 = next(stage for stage in summary["stages"] if stage["stage"] == "stage3_isolated_targets")
+        assert stage3["skippedBecauseWithinBudget"] is False
+        assert stage3["reclaimedBytes"] == 0
+        assert summary["skippedCount"] > 0
+        assert snapshot() == before
+        assert [path.read_bytes() for path in payloads] == [b"x" * size for size in (4096, 2048, 1024)]
+    finally:
+        release.write_text("go", encoding="utf-8")
+        holder.wait(timeout=10)
 
 
 def test_round3_finding5_rollback_failure_surfaces_errors_and_retains_state(prune_sandbox: Path) -> None:

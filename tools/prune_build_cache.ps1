@@ -1613,7 +1613,11 @@ function Add-RollbackErrors {
 }
 
 function Get-CargoProfileIndicatorStatus {
-    param([string]$DirPath)
+    param(
+        [string]$DirPath,
+        [bool]$ExactCoverage,
+        [System.Collections.Generic.HashSet[string]]$HeldLockPaths
+    )
     if ((Get-ReparsePointStatus -Path $DirPath) -ne 'Normal') {
         return 'Error'
     }
@@ -1621,15 +1625,21 @@ function Get-CargoProfileIndicatorStatus {
     $enumOpts.RecurseSubdirectories = $false
     $enumOpts.IgnoreInaccessible = $false
     $enumOpts.AttributesToSkip = [System.IO.FileAttributes]::None
+    $hasMarker = $false
     $enumerator = $null
     try {
         $enumerator = [System.IO.Directory]::EnumerateFileSystemEntries($DirPath, '*', $enumOpts).GetEnumerator()
         while ($enumerator.MoveNext()) {
             $name = [System.IO.Path]::GetFileName($enumerator.Current)
+            if ($name -in @('.cargo-lock', '.cargo-build-lock') -and
+                (-not $ExactCoverage -or $null -eq $HeldLockPaths -or -not $HeldLockPaths.Contains($enumerator.Current))) {
+                return 'UncoveredLock'
+            }
             if ($cargoProfileMarkerSet.Contains($name)) {
-                return 'Profile'
+                $hasMarker = $true
             }
         }
+        if ($hasMarker) { return 'Profile' }
         return 'NotProfile'
     } catch {
         return 'Error'
@@ -1664,83 +1674,55 @@ function Get-CargoTargetProfileDirs {
     param([string]$TargetDir)
     $targetNorm = Get-NormalizedFullPath -Path $TargetDir
     $profiles = [System.Collections.Generic.List[string]]::new()
-    $seen = [System.Collections.Generic.HashSet[string]]::new($pathComparer)
+    $pending = [System.Collections.Generic.Stack[object]]::new()
+    $pending.Push([pscustomobject]@{ Path = $targetNorm; Depth = 0 })
     $enumOpts = [System.IO.EnumerationOptions]::new()
     $enumOpts.RecurseSubdirectories = $false
     $enumOpts.IgnoreInaccessible = $false
     $enumOpts.AttributesToSkip = [System.IO.FileAttributes]::None
 
-    foreach ($p in @('debug', 'release')) {
-        $candidate = Join-Path $targetNorm $p
-        if (Test-Path -LiteralPath $candidate) {
-            if ((Get-ReparsePointStatus -Path $candidate) -ne 'Normal') {
-                return $null
+    # A profile marker on a parent does not rule out nested profiles or locks.
+    # Walk every directory, even below the usual <triple>\<profile> depth.
+    while ($pending.Count -gt 0) {
+        $item = $pending.Pop()
+        if ((Get-ReparsePointStatus -Path $item.Path) -ne 'Normal') {
+            return $null
+        }
+        $name = [System.IO.Path]::GetFileName($item.Path)
+        $isProfile = $item.Depth -le 2 -and $name -in @('debug', 'release')
+        $entryEnum = $null
+        try {
+            $directory = [System.IO.DirectoryInfo]::new($item.Path)
+            $entryEnum = $directory.EnumerateFileSystemInfos('*', $enumOpts).GetEnumerator()
+            while ($entryEnum.MoveNext()) {
+                $entry = $entryEnum.Current
+                if ($entry.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+                    return $null
+                }
+                $isDirectory = ($entry.Attributes -band [System.IO.FileAttributes]::Directory) -ne 0
+                if ($entry.Name -in @('.cargo-lock', '.cargo-build-lock')) {
+                    if ($isDirectory) {
+                        return $null
+                    }
+                    $isProfile = $true
+                } elseif ($item.Depth -le 2 -and $cargoProfileMarkerSet.Contains($entry.Name)) {
+                    $isProfile = $true
+                }
+                if ($isDirectory) {
+                    $pending.Push([pscustomobject]@{ Path = $entry.FullName; Depth = $item.Depth + 1 })
+                }
             }
-            if (Test-Path -LiteralPath $candidate -PathType Container) {
-                $norm = Get-NormalizedFullPath -Path $candidate
-                if ($seen.Add($norm)) { $profiles.Add($norm) }
+        } catch {
+            return $null
+        } finally {
+            if ($null -ne $entryEnum) {
+                try { $entryEnum.Dispose() } catch {}
             }
         }
-    }
 
-    $subEnum = $null
-    try {
-        $subEnum = [System.IO.Directory]::EnumerateDirectories($targetNorm, '*', $enumOpts).GetEnumerator()
-        while ($subEnum.MoveNext()) {
-            $sub = $subEnum.Current
-            $subName = [System.IO.Path]::GetFileName($sub)
-            if ([string]::Equals($subName, 'debug', [System.StringComparison]::OrdinalIgnoreCase) -or
-                [string]::Equals($subName, 'release', [System.StringComparison]::OrdinalIgnoreCase)) {
-                continue
-            }
-            if ((Get-ReparsePointStatus -Path $sub) -ne 'Normal') {
-                return $null
-            }
-            $subStatus = Get-CargoProfileIndicatorStatus -DirPath $sub
-            if ($subStatus -eq 'Error') {
-                return $null
-            }
-            if ($subStatus -eq 'Profile') {
-                $norm = Get-NormalizedFullPath -Path $sub
-                if ($seen.Add($norm)) { $profiles.Add($norm) }
-                continue
-            }
-            # Non-profile direct child may be a target-triple directory (<triple>\<profile>).
-            $nestedEnum = $null
-            try {
-                $nestedEnum = [System.IO.Directory]::EnumerateDirectories($sub, '*', $enumOpts).GetEnumerator()
-                while ($nestedEnum.MoveNext()) {
-                    $nested = $nestedEnum.Current
-                    $nestedName = [System.IO.Path]::GetFileName($nested)
-                    if ((Get-ReparsePointStatus -Path $nested) -ne 'Normal') {
-                        return $null
-                    }
-                    if ([string]::Equals($nestedName, 'debug', [System.StringComparison]::OrdinalIgnoreCase) -or
-                        [string]::Equals($nestedName, 'release', [System.StringComparison]::OrdinalIgnoreCase)) {
-                        $norm = Get-NormalizedFullPath -Path $nested
-                        if ($seen.Add($norm)) { $profiles.Add($norm) }
-                        continue
-                    }
-                    $nestedStatus = Get-CargoProfileIndicatorStatus -DirPath $nested
-                    if ($nestedStatus -eq 'Error') {
-                        return $null
-                    }
-                    if ($nestedStatus -eq 'Profile') {
-                        $norm = Get-NormalizedFullPath -Path $nested
-                        if ($seen.Add($norm)) { $profiles.Add($norm) }
-                    }
-                }
-            } finally {
-                if ($null -ne $nestedEnum) {
-                    try { $nestedEnum.Dispose() } catch {}
-                }
-            }
-        }
-    } catch {
-        return $null
-    } finally {
-        if ($null -ne $subEnum) {
-            try { $subEnum.Dispose() } catch {}
+        # Enter-CargoTargetLock always handles the target root separately.
+        if ($item.Depth -gt 0 -and $isProfile) {
+            $profiles.Add($item.Path)
         }
     }
 
@@ -2263,9 +2245,13 @@ function Remove-DirectorySafely {
             $hadIncomplete = $true
             continue
         }
-        if ($null -ne $CoveredProfileDirs -and -not (Test-IsCoveredProfilePath -CandidatePath $curr -TargetRoot $normDir -CoveredProfileDirs $CoveredProfileDirs)) {
-            $profStatus = Get-CargoProfileIndicatorStatus -DirPath $curr
-            if ($profStatus -ne 'NotProfile') {
+        if ($null -ne $CoveredProfileDirs) {
+            # Check direct locks on both visits, before queuing children or deleting files.
+            # An ancestor's lock cannot cover a lock file in this directory.
+            $exactCoverage = $CoveredProfileDirs.Contains($curr) -or [string]::Equals($curr, $normDir, $pathComparison)
+            $profStatus = Get-CargoProfileIndicatorStatus -DirPath $curr -ExactCoverage $exactCoverage -HeldLockPaths $PreservePaths
+            if ($profStatus -in @('UncoveredLock', 'Error') -or
+                ($profStatus -eq 'Profile' -and -not (Test-IsCoveredProfilePath -CandidatePath $curr -TargetRoot $normDir -CoveredProfileDirs $CoveredProfileDirs))) {
                 Write-Warning "Skipping uncovered or newly appearing Cargo profile directory ($profStatus): $curr"
                 $script:SkippedCount++
                 $hadIncomplete = $true
@@ -2275,8 +2261,11 @@ function Remove-DirectorySafely {
 
         if (-not $item.Expanded) {
             $stack.Push([pscustomobject]@{ Path = $curr; Expanded = $true })
+            $subEnum = $null
             try {
-                foreach ($sub in [System.IO.Directory]::EnumerateDirectories($curr, '*', $enumOpts)) {
+                $subEnum = [System.IO.Directory]::EnumerateDirectories($curr, '*', $enumOpts).GetEnumerator()
+                while ($subEnum.MoveNext()) {
+                    $sub = $subEnum.Current
                     $subStatus = Get-ReparsePointStatus -Path $sub
                     if ($subStatus -ne 'Normal') {
                         Write-Warning "Skipping nested reparse point or unreadable directory: $sub"
@@ -2290,6 +2279,10 @@ function Remove-DirectorySafely {
                 Write-Warning "Cannot enumerate directory: $curr ($($_.Exception.Message))"
                 $script:SkippedCount++
                 $hadIncomplete = $true
+            } finally {
+                if ($null -ne $subEnum) {
+                    try { $subEnum.Dispose() } catch {}
+                }
             }
             continue
         }
@@ -2326,10 +2319,10 @@ function Remove-DirectorySafely {
                         $leafName = [System.IO.Path]::GetFileName($normFile)
                         if ([string]::Equals($leafName, '.cargo-lock', [System.StringComparison]::OrdinalIgnoreCase) -or
                             [string]::Equals($leafName, '.cargo-build-lock', [System.StringComparison]::OrdinalIgnoreCase)) {
-                            Write-Warning "Skipping uncovered Cargo lock file during Stage 3 traversal: $normFile"
+                            Write-Warning "Stopping file deletion beside a newly appearing Cargo lock: $normFile"
                             $script:SkippedCount++
                             $hadIncomplete = $true
-                            continue
+                            break
                         }
                     }
                     if (Test-IsProtectedFilePath -FilePath $normFile -RootFull $RootFull -ProtectAnyExeUnderRelease) {
