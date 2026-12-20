@@ -746,6 +746,50 @@ mod tests {
     }
 
     #[test]
+    fn missing_or_empty_effect_subject_text_never_uses_an_unrelated_label() {
+        let id = 0xA098_u16;
+        let item_message = 1_u32;
+        let family_message = 0x03DC_556A_u32;
+        let mut group = [0_u8; 112];
+        let mut item = [0_u8; 416];
+        item[0x68..0x6c].copy_from_slice(&item_message.to_le_bytes());
+        let items = BTreeMap::from([(id, item.as_slice())]);
+        group[0x14..0x16].copy_from_slice(&id.to_le_bytes());
+        group[0x18..0x1a].copy_from_slice(&id.to_le_bytes());
+        group[0x20..0x24].copy_from_slice(&0x1909_u32.to_le_bytes());
+
+        for (key, subject) in [
+            (0x035F_FF6A_u32, EffectSubject::Skill(id)),
+            (0x0363_79A0, EffectSubject::Item(id)),
+            (0x0376_DC37, EffectSubject::WeaponFamily(0x1909)),
+        ] {
+            group[0x2c..0x30].copy_from_slice(&key.to_le_bytes());
+            assert_eq!(EffectSubject::from_group(&group), Some(subject));
+            let mut texts = BTreeMap::from([
+                (item_message, "Item".to_string()),
+                (family_message, "Sword".to_string()),
+            ]);
+            let mut skills = BTreeMap::from([(id, "Skill".to_string())]);
+            assert!(effect_argument(&group, &texts, &skills, &items).is_some());
+
+            let label = match subject {
+                EffectSubject::Skill(_) => skills.remove(&id),
+                EffectSubject::Item(_) => texts.remove(&item_message),
+                EffectSubject::WeaponFamily(_) => texts.remove(&family_message),
+            };
+            assert!(label.is_some());
+            assert_eq!(effect_argument(&group, &texts, &skills, &items), None);
+
+            match subject {
+                EffectSubject::Skill(_) => skills.insert(id, String::new()),
+                EffectSubject::Item(_) => texts.insert(item_message, String::new()),
+                EffectSubject::WeaponFamily(_) => texts.insert(family_message, String::new()),
+            };
+            assert_eq!(effect_argument(&group, &texts, &skills, &items), None);
+        }
+    }
+
+    #[test]
     fn installed_bare_affix_arguments() -> Result<()> {
         let Some(exe) = crate::pc30001_test_input::game() else {
             return Ok(());

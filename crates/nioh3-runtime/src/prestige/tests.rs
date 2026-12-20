@@ -274,6 +274,27 @@ fn recycled_write_handle_is_refused() {
     assert!(w.writes.is_empty());
 }
 #[test]
+fn spent_above_earned_reports_invalid_prestige_state_without_writing() {
+    let build = PlayerBuild::Pc30002;
+    let memory = Memory::for_build(build);
+    let reviewed = snapshot(&memory, build).unwrap();
+    let category = &reviewed.categories[0];
+    let earned_address = category.node.unwrap() + 0x1c;
+    memory.put(earned_address, &(category.spent - 1).to_le_bytes());
+
+    let error = snapshot(&memory, build).unwrap_err();
+    assert!(matches!(error, RuntimeError::PrestigeStateInvalid { .. }));
+    assert_eq!(error.code(), "PRESTIGE_STATE_INVALID");
+
+    let mut writer = writer(&memory);
+    assert!(matches!(
+        apply(&memory, &mut writer, &reviewed, category.id, 123),
+        LiveEditOutcome::Rejected(_)
+    ));
+    assert!(writer.writes.is_empty());
+}
+
+#[test]
 fn invalid_budget_and_unknown_category_never_write() {
     let m = Memory::fixture();
     let s = snapshot(&m, PlayerBuild::Pc202).unwrap();

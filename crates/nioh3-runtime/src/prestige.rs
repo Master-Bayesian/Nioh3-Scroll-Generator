@@ -120,6 +120,11 @@ fn invalid(detail: &str) -> RuntimeError {
         detail: format!("prestige: {detail}"),
     }
 }
+fn invalid_state(detail: &str) -> RuntimeError {
+    RuntimeError::PrestigeStateInvalid {
+        detail: detail.into(),
+    }
+}
 fn bytes(m: &dyn InventoryMemory, at: u64, n: usize) -> Result<Vec<u8>, RuntimeError> {
     let result = m.read(at, n)?;
     if result.len() != n {
@@ -314,7 +319,7 @@ fn once(m: &dyn InventoryMemory, build: PlayerBuild) -> Result<Snapshot, Runtime
         let node = category_map.find(m, &id.to_le_bytes())?;
         let (rank, fame, earned) = if let Some(p) = node {
             if !nodes.insert(p) {
-                return Err(invalid("duplicate category node"));
+                return Err(invalid_state("duplicate category node"));
             }
             (word(m, p + 0x14)?, word(m, p + 0x18)?, word(m, p + 0x1c)?)
         } else {
@@ -339,7 +344,7 @@ fn once(m: &dyn InventoryMemory, build: PlayerBuild) -> Result<Snapshot, Runtime
         });
     }
     if nodes.len() as u64 != category_map.count {
-        return Err(invalid("unknown category records"));
+        return Err(invalid_state("unknown category records"));
     }
     let mut bonuses = Vec::new();
     nodes.clear();
@@ -347,7 +352,7 @@ fn once(m: &dyn InventoryMemory, build: PlayerBuild) -> Result<Snapshot, Runtime
         let node = bonus_map.find(m, &key.to_le_bytes())?;
         let (level, allocated) = if let Some(p) = node {
             if !nodes.insert(p) {
-                return Err(invalid("duplicate bonus node"));
+                return Err(invalid_state("duplicate bonus node"));
             }
             (word(m, p + 0x18)?, word(m, p + 0x1c)?)
         } else {
@@ -367,19 +372,19 @@ fn once(m: &dyn InventoryMemory, build: PlayerBuild) -> Result<Snapshot, Runtime
             }
         }
         if allocated > 500 || level != derived {
-            return Err(invalid("inconsistent bonus allocation"));
+            return Err(invalid_state("inconsistent bonus allocation"));
         }
         categories[category].spent += allocated;
         bonuses.push((key, node, level, allocated));
     }
     if nodes.len() as u64 != bonus_map.count {
-        return Err(invalid("unknown bonus records"));
+        return Err(invalid_state("unknown bonus records"));
     }
     if categories
         .iter()
         .any(|r| r.earned < r.spent || (r.node.is_none() && r.spent != 0))
     {
-        return Err(invalid("point budget is below allocated points"));
+        return Err(invalid_state("point budget is below allocated points"));
     }
     let process = m.process();
     Ok(Snapshot {

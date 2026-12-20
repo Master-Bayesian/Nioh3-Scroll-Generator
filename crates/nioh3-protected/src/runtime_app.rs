@@ -1281,13 +1281,11 @@ mod imp {
             let memory = nioh3_runtime::inventory::ProcessInventoryMemory::new(&process);
             nioh3_runtime::prestige::snapshot(&memory, build).map_err(|error| {
                 use nioh3_runtime::RuntimeError;
-                if matches!(
-                    error,
-                    RuntimeError::PrestigeStateInvalid { .. }
-                        | RuntimeError::PrestigeCharacterUnloaded
-                ) {
+                if let RuntimeError::PrestigeStateInvalid { .. }
+                | RuntimeError::PrestigeCharacterUnloaded = error
+                {
                     HostError::coded(error.code(), error.to_string())
-                } else if matches!(error, RuntimeError::SignatureMismatch { .. }) {
+                } else if let RuntimeError::SignatureMismatch { .. } = error {
                     HostError::coded("PRESTIGE_UNSUPPORTED", error.to_string())
                 } else {
                     HostError::from_runtime(error)
