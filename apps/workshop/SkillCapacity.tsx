@@ -1,312 +1,239 @@
-import React, {useEffect, useRef, useState, useSyncExternalStore} from "react";
-import type {
-  SkillCapacityResult, SkillCategory, SkillItemKind, SkillMarkerCommand, SkillMarkerOutcome,
-  SkillMarkerStatus, SkillPoint,
-} from "../desktop/src/skill-capacity-api";
-import {skillMapPoints} from "../desktop/src/skill-capacity-api";
+import React, {useEffect, useMemo, useState, useSyncExternalStore} from "react";
+import type {SkillCapacityResult} from "../desktop/src/skill-capacity-api";
 import {SavePicker} from "./CartActions";
 import {saveSession} from "./save-workspace";
-import {useUiLocale} from "./presentation";
+import {localizeFormat, useUiLocale} from "./presentation";
+import {CapacityMap} from "./SkillCapacityMap";
+import {CapacityMarkers, useCapacityMarkers} from "./SkillCapacityMarkers";
+import {MissionRewards, SudamaRewards} from "./SkillCapacityRewards";
+import {categories, targetLabel} from "./skill-capacity-labels";
+import {capacityIndex, firstMissingEra, sourceLabels} from "./skill-capacity-model";
+import type {Era, EraIndex, RegionKey, Report} from "./skill-capacity-model";
 import "./skill-capacity.css";
 
-const eras = [
-  {name:"战国", folder:"sengoku", marker:0x96},
-  {name:"平安", folder:"heian", marker:0xb1},
-  {name:"幕末", folder:"bakumatsu", marker:0xe0},
-  {name:"江户", folder:"edo", marker:0x35},
-  {name:"岛原 (DLC2)", folder:"shimabara", marker:0xea},
-] as const;
-type Era = (typeof eras)[number];
+type ReadState = "reading" | "ready" | "failed";
 
-const categories: Record<SkillCategory, string> = {common:"共通", samurai:"武士", ninja:"忍者"};
-const itemNames: Record<SkillCategory, Record<SkillItemKind, string>> = {
-  common: {scroll:"武人传书", note:"武人手记"},
-  samurai: {scroll:"武士传书", note:"武士手记"},
-  ninja: {scroll:"忍者传书", note:"忍者手记"},
-};
-const markerMessages: Record<SkillMarkerOutcome, string> = {
-  placed:"已在游戏地图放置记号。",
-  cleared:"已清除本次连接放置的记号。",
-  already_present:"此位置已有游戏记号。",
-  not_owned:"此位置没有可清除的本次连接记号。",
-};
-
-function markerError(error: unknown, writing: boolean) {
-  const message = String(error);
-  if (message.includes("SKILL_MARKER_ERA_NOT_INITIALIZED"))
-    return "请先在游戏内为该时代放置一个记号。";
-  if (message.includes("SKILL_MARKER_SESSION_CHANGED"))
-    return "游戏地图已变化，请重新读取实时记号。";
-  if (message.includes("SKILL_MARKER_UNCERTAIN"))
-    return "记号写入未能确认，请在游戏中检查地图。";
-  if (message.includes("SKILL_MARKER_RUNTIME_BUSY"))
-    return "游戏实时操作正在进行，请稍后读取记号。";
-  if (message.includes("SKILL_MARKER_SLOT_UNAVAILABLE"))
-    return "该时代的记号栏已满。";
-  if (/SKILL_MARKER_UNSUPPORTED|COMPATIBILITY_FEATURE_UNSUPPORTED|no running process|not found/i.test(message))
-    return "实时记号需要运行经过验证的 PC 3.0.2.0 游戏。";
-  return writing ? "记号写入未能确认，请在游戏中检查地图。" : "无法读取或更新游戏记号。";
+function CapacityTitle({refresh, busy}: {refresh?: () => void; busy?: boolean}) {
+  return <header className="skill-capacity-toolbar">
+    <div><h2>技能容量</h2><small>贡献者 RUAAVICTOR</small></div>
+    <div className="capacity-actions">
+      <SavePicker compact refresh={false} />
+      {refresh && <button data-capacity-refresh disabled={busy} onClick={refresh}>刷新技能容量</button>}
+    </div>
+  </header>;
 }
 
 export function SkillCapacity() {
   useUiLocale();
   const {selected} = useSyncExternalStore(saveSession!.subscribe, saveSession!.getSnapshot);
-  return (
-    <main className="skill-capacity-page">
-      <header className="skill-capacity-toolbar">
-        <div><h2>技能容量</h2><small>贡献者 RUAAVICTOR</small></div>
-        <SavePicker compact refresh={false} />
-      </header>
-      {selected ? <SaveReport key={selected.save_id} saveId={selected.save_id} /> : <p>请选择角色存档</p>}
-    </main>
-  );
+  return <main className="skill-capacity-page">
+    {selected ? <SaveReport key={selected.save_id} saveId={selected.save_id} /> :
+      <><CapacityTitle /><p>请选择角色存档</p></>}
+  </main>;
 }
 
-function SaveReport({saveId}:{saveId:string}) {
+function SaveReport({saveId}: {saveId: string}) {
   const [report, setReport] = useState<SkillCapacityResult>();
   const [revision, setRevision] = useState(0);
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(true);
+  const [state, setState] = useState<ReadState>("reading");
   useEffect(() => {
     let active = true;
-    setBusy(true);
-    setError("");
-    void window.operations.execute({method:"save.skill_capacity",params:{save_id:saveId}}).then(result => {
+    void window.operations.execute({method: "save.skill_capacity", params: {save_id: saveId}}).then(result => {
       if (!("skill_capacity" in result)) throw new Error("SKILL_CAPACITY_RESPONSE");
-      if (active) setReport(result);
-    }).catch(() => {
       if (active) {
-        setReport(undefined);
-        setError("无法读取此存档的技能容量。");
+        setReport(result);
+        setState("ready");
       }
-    }).finally(() => { if (active) setBusy(false); });
+    }).catch(() => {
+      if (active) setState("failed");
+    });
     return () => { active = false; };
   }, [saveId, revision]);
-  return (
-    <>
-      <div className="skill-capacity-toolbar">
-        <button disabled={busy} onClick={()=>setRevision(value=>value + 1)}>刷新技能容量</button>
-        {busy && <p role="status">正在读取技能容量…</p>}
-        {error && <p role="alert">{error}</p>}
-      </div>
-      {report && <CapacityReport report={report} />}
-    </>
-  );
+  return <>
+    <CapacityTitle busy={state === "reading"} refresh={() => {
+      setState("reading");
+      setRevision(value => value + 1);
+    }} />
+    {state === "reading" && <p className="capacity-status" role="status">正在读取技能容量…</p>}
+    {state === "failed" && <p className="capacity-status" role="alert">
+      {report ? "刷新失败，仍显示上一次读取的技能容量。" : "无法读取此存档的技能容量。"}
+    </p>}
+    {report && <CapacityReport report={report} />}
+  </>;
 }
 
-function CapacityReport({report}:{report:SkillCapacityResult}) {
-  const progress = report.skill_capacity;
-  const [eraName, setEraName] = useState<Era["name"]>("战国");
-  const availableEras = eras.filter(era=>era.folder !== "shimabara" || progress.dlc2);
-  const era = availableEras.find(value=>value.name === eraName) ?? eras[0];
-  return (
-    <>
-      <div className="skill-capacity-summary">
-        {progress.summary.map(row => <section key={row.category}>
-          <h3>{categories[row.category]} <strong>{row.total}</strong></h3>
-          <div><span>未结算手记</span> {row.notes_held}/4</div>
-          <div><span>持有传书</span> {row.scrolls_held}</div>
-        </section>)}
-      </div>
-      {progress.summary.some(row=>row.gap_notes !== 0) && <p className="skill-capacity-gap" role="status">
-        <strong>容量记录差额（按手记计）</strong>
-        {progress.summary.filter(row=>row.gap_notes !== 0).map(row=><span key={row.category}>
-          {categories[row.category]} {row.gap_notes > 0 ? "+" : ""}{row.gap_notes}
-        </span>)}
-      </p>}
-      <section className="skill-capacity-card">
-        <div className="skill-capacity-toolbar">
-          <h3>时代地图</h3>
-          <div className="skill-capacity-actions" aria-label="选择时代">
-            {availableEras.map(candidate => <button key={candidate.folder}
-              aria-pressed={candidate.name === era.name} onClick={()=>setEraName(candidate.name)}>
-              {candidate.name}
-            </button>)}
+function Summary({summary}: {summary: Report["summary"]}) {
+  const gaps = summary.filter(row => row.gap_notes !== 0);
+  return <>
+    <div className="skill-capacity-summary">
+      {Object.keys(categories).map(category => {
+        const row = summary.find(row => row.category === category);
+        if (!row) return null;
+        return <section key={row.category} data-category={row.category}>
+          <header><h3>{categories[row.category]}</h3><strong>{row.total}</strong></header>
+          <div className="capacity-note-label">
+            <span className="capacity-note-meter" aria-hidden="true">
+              {[1, 2, 3, 4].map(step => <i key={step} data-filled={row.notes_held >= step} />)}
+            </span>
+            <span>{localizeFormat("持有手记 {count}（每 4 本增加 1 点）", {count: row.notes_held})}</span>
           </div>
-        </div>
-        <EraMap key={era.name} era={era} report={report} />
-      </section>
-      <div className="skill-capacity-tables">
-        <section className="skill-capacity-card">
-          <h3>任务首通</h3>
-          <table><thead><tr><th>任务</th><th>周目</th><th>容量奖励</th><th>进度</th></tr></thead>
-            <tbody>{progress.missions.filter(mission=>mission.era === era.name).flatMap(mission =>
-              mission.slots.map(slot=><tr key={mission.id + ":" + slot.playthrough}>
-                <th scope="row">{mission.name}</th><td>{slot.playthrough}</td>
-                <td>{slot.items.map((item,index)=><div key={index}>{itemNames[item.category][item.item_type]} ×{item.count}</div>)}</td>
-                <td>{slot.cleared ? "已领取" : "未领取"}</td>
-              </tr>)
-            )}</tbody>
-          </table>
-        </section>
-        <section className="skill-capacity-card">
-          <h3>魑魅交换</h3>
-          <table><thead><tr><th>容量奖励</th><th>价格</th><th>已兑换</th><th>剩余</th></tr></thead>
-            <tbody>{progress.shops.map(shop=><tr key={shop.id}>
-              <th scope="row">{itemNames[shop.category][shop.item_type]}</th>
-              <td>{shop.price}</td><td>{shop.bought}</td><td>{shop.remaining ?? "—"}</td>
-            </tr>)}</tbody>
-          </table>
-        </section>
-      </div>
-    </>
-  );
+          <small>{localizeFormat("持有传书 {count}", {count: row.scrolls_held})}</small>
+        </section>;
+      })}
+    </div>
+    {gaps.length > 0 && <p className="skill-capacity-gap" role="status">
+      <strong>容量记录差额（按手记计）</strong>
+      {gaps.map(row => <span key={row.category}>{categories[row.category]} {row.gap_notes > 0 ? "+" : ""}{row.gap_notes}</span>)}
+    </p>}
+  </>;
 }
 
-function EraMap({era, report}:{era:Era;report:SkillCapacityResult}) {
-  const [selected, setSelected] = useState<SkillPoint>();
-  const [regionId, setRegionId] = useState<number>();
-  const [image, setImage] = useState<string>();
-  const [imageRevision, setImageRevision] = useState(0);
-  const [showSchematic, setShowSchematic] = useState(false);
-  const [mapError, setMapError] = useState("");
-  const [importing, setImporting] = useState(false);
-  const [live, setLive] = useState<SkillMarkerStatus>();
-  const [liveMessage, setLiveMessage] = useState("");
-  const [liveBusy, setLiveBusy] = useState(false);
-  const active = useRef(true);
-  useEffect(()=>{
-    active.current = true;
-    return () => { active.current = false; };
-  },[]);
-  useEffect(()=>{
-    let current = true;
-    void window.review.skillCapacityMap({action:"image",era:era.folder}).then(result=>{
-      if (current && result && "image" in result) setImage(result.image ?? undefined);
-    }).catch(()=>{
-      if (current) {
-        setImage(undefined);
-        setMapError("无法校验本地地图包，已显示示意图。");
-      }
-    });
-    return () => { current = false; };
-  },[era.folder,imageRevision]);
-  async function importMap() {
-    setImporting(true);
-    setMapError("");
-    try {
-      const result = await window.review.skillCapacityMap({action:"import"});
-      if (result && active.current) {
-        setShowSchematic(false);
-        setImageRevision(value=>value + 1);
-      }
-    } catch {
-      if (active.current) setMapError("无法导入地图包，请检查文件和 SHA-256 清单。");
-    } finally {
-      if (active.current) setImporting(false);
-    }
-  }
-  async function changeMarkers(params:SkillMarkerCommand) {
-    setLiveBusy(true);
-    setLiveMessage("");
-    try {
-      const result = await window.operations.execute({method:"runtime.skill_capacity_markers",params});
-      if (!active.current) return;
-      if ("skill_markers" in result) {
-        setLive(result.skill_markers);
-        return;
-      }
-      if (!("skill_marker_outcome" in result)) throw new Error("SKILL_MARKER_RESPONSE");
-      setLiveMessage(markerMessages[result.skill_marker_outcome]);
-      const updated = await window.operations.execute({method:"runtime.skill_capacity_markers",params:{action:"inspect"}})
-        .catch(() => null);
-      if (active.current) setLive(updated && "skill_markers" in updated ? updated.skill_markers : undefined);
-    } catch (error) {
-      if (active.current) {
-        setLive(undefined);
-        setLiveMessage(markerError(error, params.action !== "inspect"));
-      }
-    } finally {
-      if (active.current) setLiveBusy(false);
-    }
-  }
-  const surface = report.map_calibration.eras[era.name];
-  const project = (x:number,z:number) => [(x - surface.fit.x0) * surface.fit.s, (z - surface.fit.z0) * surface.fit.s] as const;
-  const regions = report.map_calibration.regions.filter(region=>region.era === era.name);
-  const {missing, owned} = skillMapPoints(report.skill_capacity.map_points, era.name, era.marker, live);
-  const selectedPoint = missing.find(point=>point.object_id === selected?.object_id);
-  const selectedRegion = report.skill_capacity.regions.find(region=>region.id === regionId);
-  const markers = live ? live.markers.filter(marker=>marker.era === era.marker) :
-    report.skill_capacity.markers.filter(marker=>marker.group_value === era.marker);
+const modules = [
+  {id: "map", name: "地图与探索"},
+  {id: "mission", name: "任务奖励"},
+  {id: "sudama", name: "魑魅交换"},
+] as const;
+type Module = (typeof modules)[number]["id"];
 
-  return (
-    <>
-      <div className="skill-capacity-actions">
-        <button disabled={importing} onClick={()=>void importMap()}>导入本地地图包</button>
-        <button disabled={liveBusy} onClick={()=>void changeMarkers({action:"inspect"})}>读取实时记号</button>
-        {image && <button onClick={()=>setShowSchematic(value=>!value)}>
-          {showSchematic ? "显示地图包" : "显示示意图"}
-        </button>}
+function tabKeys(event: React.KeyboardEvent<HTMLDivElement>) {
+  const steps: Record<string, number> = {ArrowLeft: -1, ArrowRight: 1};
+  if (!(event.key in steps) && event.key !== "Home" && event.key !== "End") return;
+  const tabs = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('button[role="tab"]:enabled')];
+  const current = tabs.indexOf(event.target as HTMLButtonElement);
+  if (current < 0) return;
+  event.preventDefault();
+  const next = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 :
+    (current + steps[event.key] + tabs.length) % tabs.length;
+  tabs[next].focus();
+  tabs[next].click();
+}
+
+function EraTabs({index, era, select}: {index: EraIndex[]; era: Era; select: (era: Era) => void}) {
+  return <div className="capacity-era-section">
+    <div className="capacity-era-tabs" role="tablist" aria-label="选择时代" onKeyDown={tabKeys}>
+      {index.map(({era: candidate, eligible, targets, completed, missing}) => <button key={candidate.folder}
+        role="tab" id={`capacity-era-${candidate.folder}`} aria-controls="capacity-era-panel"
+        aria-selected={candidate === era} tabIndex={candidate === era ? 0 : -1}
+        disabled={!eligible} onClick={() => select(candidate)}>
+        <strong>{candidate.folder === "shimabara" ? "岛原 · DLC2" : candidate.name}</strong>
+        {!eligible ? <small className="capacity-dlc" title="需要游戏版本 3.0.1.0 或更高版本">3.0.1.0+</small> : targets.length ? <>
+          <progress aria-label="地图与探索进度" value={completed} max={targets.length} />
+          <span className="capacity-era-count">
+            <span>{localizeFormat("{done}/{total} 已完成", {done: completed, total: targets.length})}</span>
+            <span data-missing={missing > 0}>{localizeFormat("{count} 项未完成", {count: missing})}</span>
+          </span>
+        </> : <small>无追踪项目</small>}
+      </button>)}
+    </div>
+    <small className="capacity-era-scope">进度包含地图收集品和探索奖励</small>
+  </div>;
+}
+
+function CapacityReport({report}: {report: SkillCapacityResult}) {
+  const progress = report.skill_capacity;
+  const index = useMemo(() => capacityIndex(report), [report]);
+  const [eraChoice, setEraChoice] = useState<Era>(() => firstMissingEra(index));
+  const entry = index.find(entry => entry.era === eraChoice && entry.eligible) ?? index[0];
+  const {era} = entry;
+  const [module, setModule] = useState<Module>("map");
+  const [missingOnly, setMissingOnly] = useState(true);
+  const [source, setSource] = useState("");
+  const [reward, setReward] = useState("");
+  const [allMissionEras, setAllMissionEras] = useState(false);
+  const [playthrough, setPlaythrough] = useState("");
+  const [search, setSearch] = useState("");
+  const [shopGroup, setShopGroup] = useState("");
+  const [selection, setSelection] = useState<Partial<Record<Era["folder"], string>>>({});
+  const [regionView, setRegionView] = useState<{era: Era; region: RegionKey}>();
+  const markerController = useCapacityMarkers();
+  if (regionView && regionView.era !== era) setRegionView(undefined);
+  const regionScope = regionView?.era === era ? regionView.region : undefined;
+  const selectedKey = selection[era.folder];
+  const regionTargets = entry.targets.filter(target => regionScope === undefined || target.region === regionScope);
+  const scopedSelection = regionTargets.find(target => target.key === selectedKey);
+  const visibleTargets = regionTargets.filter(target => (!source || source === target.source) &&
+    (!reward || reward === target.reward.category) && (!missingOnly || !target.completed));
+  const collected = missingOnly && scopedSelection?.completed ? scopedSelection : undefined;
+  const visibleSelection = module === "map" ? visibleTargets.find(target => target.key === selectedKey) : undefined;
+
+  function changeRegionScope(region: RegionKey | undefined) {
+    setRegionView(region === undefined ? undefined : {era, region});
+    if (region !== undefined && entry.targets.find(target => target.key === selectedKey)?.region !== region) {
+      setSelection(previous => ({...previous, [era.folder]: undefined}));
+    }
+  }
+  const markers = markerController.live
+    ? markerController.live.markers.filter(marker => marker.era === era.marker)
+    : progress.markers.filter(marker => marker.group_value === era.marker);
+  const sources = [...new Set(index.flatMap(entry => entry.targets.map(target => target.source)))];
+  const playthroughs = [...new Set(progress.missions.flatMap(mission => mission.slots.map(slot => slot.playthrough)))].sort((a,b) => a-b);
+  const shopGroups = [...new Set(progress.shops.map(shop => shop.group))].sort((a,b) => a-b);
+  function empty(missing: number, visible: number, unknown = 0) {
+    if (missingOnly && missing === 0) return <div className="capacity-empty">
+      <span>{unknown ? "此范围没有确认未完成的项目。" : "此范围没有待完成项目。"}</span><button onClick={() => setMissingOnly(false)}>显示全部</button>
+    </div>;
+    return visible === 0 ? <p className="capacity-empty">无匹配项目</p> : null;
+  }
+
+  return <>
+    <Summary summary={progress.summary} />
+    <EraTabs index={index} era={era} select={setEraChoice} />
+    <div className="capacity-era-panel" role="tabpanel" id="capacity-era-panel" aria-labelledby={`capacity-era-${era.folder}`}>
+      <div className="capacity-module-tabs" role="tablist" aria-label="技能容量分类" onKeyDown={tabKeys}>
+        {modules.map(item => <button key={item.id} role="tab" id={`capacity-module-${item.id}`}
+          aria-selected={module === item.id} aria-controls={`capacity-panel-${item.id}`}
+          tabIndex={module === item.id ? 0 : -1} onClick={() => setModule(item.id)}>{item.name}</button>)}
       </div>
-      {mapError && <p role="alert">{mapError}</p>}
-      {liveMessage && <p role="status">{liveMessage}</p>}
-      {live?.uncertain && <p role="alert">记号写入未能确认，请在游戏中检查地图。</p>}
-      <div className="skill-capacity-map-layout">
-        <svg role="img" aria-label="时代地图" className="skill-capacity-map"
-          viewBox={["0", "0", surface.width, surface.height].join(" ")}>
-          {image && !showSchematic && <image href={image} width={surface.width} height={surface.height} preserveAspectRatio="none"
-            onError={()=>{setImage(undefined);setMapError("无法校验本地地图包，已显示示意图。");}} />}
-          {regions.map(region=>{
-            const [x,y] = project(region.min_x,region.min_z);
-            const [right,bottom] = project(region.max_x,region.max_z);
-            const [cx,cy] = project(region.cx,region.cz);
-            return <g key={region.id} onClick={()=>setRegionId(region.id)}>
-              <rect className={regionId===region.id ? "selected" : ""} x={x} y={y} width={right-x} height={bottom-y}/>
-              <text x={cx} y={cy} textAnchor="middle">{region.name}</text>
-            </g>;
-          })}
-          {markers.map((marker,index)=>{
-            const [cx,cy] = project(marker.x,marker.z);
-            return <circle key={index} cx={cx} cy={cy} r={45} className="game-marker" />;
-          })}
-          {missing.map((point,index)=>{
-            const [cx,cy] = project(point.x,point.z);
-            return <circle key={point.object_id + ":" + index} cx={cx} cy={cy}
-              r={selectedPoint?.object_id === point.object_id ? 95 : 65} className={"missing-" + point.category}
-              onClick={()=>setSelected(point)}><title>{itemNames[point.category][point.item_type]}</title></circle>;
-          })}
-        </svg>
-        <section className="skill-capacity-points">
-          <label>区域
-            <select value={regionId ?? ""} onChange={event=>setRegionId(Number(event.target.value) || undefined)}>
-              <option value="">全部区域</option>
-              {regions.map(region=><option key={region.id} value={region.id}>{region.name}</option>)}
-            </select>
-          </label>
-          {selectedRegion && <div>
-            <p>{selectedRegion.name} · {selectedRegion.score} <span>探索进度</span></p>
-            {selectedRegion.rewards.map(({reward,claimed,tier},index)=><div key={index}>
-              {itemNames[reward.category][reward.item_type]} ×{reward.count} · {tier}/4 · <span>{claimed ? "已领取" : "未领取"}</span>
-            </div>)}
-          </div>}
-          <h4>未拾取收集品 <small>{missing.length}</small></h4>
-          <ul>
-            {missing.map((point,index)=><li key={point.object_id + ":" + index}>
-              <button aria-pressed={selectedPoint?.object_id === point.object_id} onClick={()=>setSelected(point)}>
-                <strong>{itemNames[point.category][point.item_type]}</strong>
-                <span>{point.kind} · {Math.round(point.x)}, {Math.round(point.z)}</span>
-              </button>
-            </li>)}
-          </ul>
-          {live && !live.eras.includes(era.marker) && <p>请先在游戏内为该时代放置一个记号。</p>}
-          {live && selectedPoint && <div className="skill-capacity-actions">
-            <button disabled={liveBusy || live.uncertain || !live.eras.includes(era.marker) || owned.has(selectedPoint.object_id)}
-              onClick={()=>void changeMarkers({action:"place",object_id:selectedPoint.object_id})}>放置游戏记号</button>
-          </div>}
-          {live && owned.size > 0 && <>
-            <h4>本会话放置的记号</h4>
-            <ul>
-              {[...owned.values()].map(point=><li key={point.object_id}>
-                <button disabled={liveBusy || live.uncertain}
-                  onClick={()=>void changeMarkers({action:"clear",object_id:point.object_id})}>
-                  <strong>清除游戏记号</strong>
-                  <span>{itemNames[point.category][point.item_type]} · {Math.round(point.x)}, {Math.round(point.z)}</span>
-                </button>
-              </li>)}
-            </ul>
-          </>}
-        </section>
+      <div className="capacity-filters">
+        <label className="capacity-missing-toggle">
+          <input type="checkbox" checked={missingOnly} onChange={event => setMissingOnly(event.target.checked)} />
+          仅显示未完成
+        </label>
+        {module === "map" && <>
+          <label>来源类型<select aria-label="来源类型" value={source} onChange={event => setSource(event.target.value)}>
+            <option value="">全部来源</option>
+            {sources.map(source => <option key={source} value={source}>{sourceLabels[source]}</option>)}
+          </select></label>
+          <label>奖励类别<select aria-label="奖励类别" value={reward} onChange={event => setReward(event.target.value)}>
+            <option value="">全部类别</option>
+            {Object.entries(categories).map(([key, name]) => <option key={key} value={key}>{name}</option>)}
+          </select></label>
+        </>}
+        {module === "mission" && <>
+          <label>时代<select aria-label="时代" value={allMissionEras ? "all" : "active"} onChange={event => setAllMissionEras(event.target.value === "all")}>
+            <option value="active">{era.name}</option><option value="all">全部时代</option>
+          </select></label>
+          <label>周目<select aria-label="周目" value={playthrough} onChange={event => setPlaythrough(event.target.value)}>
+            <option value="">全部周目</option>
+            {playthroughs.map(count => <option key={count} value={count}>{localizeFormat("第 {count} 周目", {count})}</option>)}
+          </select></label>
+          <label>任务名称<input type="search" value={search} onChange={event => setSearch(event.target.value)} /></label>
+        </>}
+        {module === "sudama" && <label>交换组<select aria-label="交换组" value={shopGroup} onChange={event => setShopGroup(event.target.value)}>
+          <option value="">全部交换组</option>
+          {shopGroups.map(group => <option key={group} value={group}>{localizeFormat("交换组 {group}", {group})}</option>)}
+        </select></label>}
       </div>
-    </>
-  );
+      <section className="capacity-module-panel" id="capacity-panel-map"
+        role="tabpanel" aria-labelledby="capacity-module-map" hidden={module !== "map"}>
+        <p className="capacity-sr-only" role="status">{collected ? "已领取选中的奖励，已从未完成列表移除。" : visibleSelection ?
+          targetLabel(visibleSelection, entry.regions.find(region => region.key === visibleSelection.region)?.name ?? "") : ""}</p>
+        <CapacityMap entry={entry} calibration={report.map_calibration} targets={visibleTargets} selected={visibleSelection}
+          regionScope={regionScope} onRegionScopeChange={changeRegionScope}
+          onSelect={target => setSelection(previous => ({...previous, [era.folder]: target.key}))}
+          collected={collected} markers={markers} active={module === "map"} empty={empty} />
+      </section>
+      <section className="capacity-module-panel" id="capacity-panel-mission"
+        role="tabpanel" aria-labelledby="capacity-module-mission" hidden={module !== "mission"}>
+        {module === "mission" && <MissionRewards index={index} report={progress} era={era} allEras={allMissionEras}
+          playthrough={playthrough} search={search} missingOnly={missingOnly} empty={empty} />}
+      </section>
+      <section className="capacity-module-panel" id="capacity-panel-sudama"
+        role="tabpanel" aria-labelledby="capacity-module-sudama" hidden={module !== "sudama"}>
+        {module === "sudama" && <SudamaRewards shops={progress.shops} group={shopGroup} missingOnly={missingOnly} empty={empty} />}
+      </section>
+    </div>
+    <CapacityMarkers controller={markerController} index={index} entry={entry} report={progress}
+      visibleSelection={visibleSelection} />
+  </>;
 }
