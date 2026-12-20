@@ -293,7 +293,21 @@ impl SearchBackend {
     /// ABI/policy/symbol validation; the worker must still answer `handshake`
     /// and must fail search closed.
     pub fn load(application_root: &Path, override_path: Option<&Path>) -> Option<Self> {
-        let accelerator = Accelerator::load(application_root, override_path).map(Arc::new);
+        Self::load_with_preference(
+            application_root,
+            override_path,
+            crate::direct_seed::SeedBackendPreference::from_environment()?,
+        )
+    }
+
+    pub(crate) fn load_with_preference(
+        application_root: &Path,
+        override_path: Option<&Path>,
+        preference: crate::direct_seed::SeedBackendPreference,
+    ) -> Option<Self> {
+        let accelerator =
+            Accelerator::load_with_preference(application_root, override_path, preference)
+                .map(Arc::new);
         // The seed accelerator stays the primary helper: without it no bounded
         // search can run, so the worker reports the backend as absent exactly as
         // before. The effect-preimage helper is optional per route, so its own

@@ -1,6 +1,8 @@
 //! Only decided window prefixes can update the public job cursor.
 use super::*;
 
+const MAX_HITS_PER_WINDOW: u32 = 4096;
+
 struct Selected {
     start: u64,
     end: u64,
@@ -8,9 +10,73 @@ struct Selected {
 
 enum Dispatched {
     Complete(Selected, Vec<PivotMatch>, pc3::PageInfo),
-    Overflow(Selected),
+    Overflow(Selected, pc3::PageInfo),
     Cancelled,
     Failed(pc3::DispatchError),
+}
+
+/// An overflow can resize its current window once before it is complete.
+enum Capacity {
+    Initial(u32),
+    Retry { hits: u32 },
+}
+
+impl Capacity {
+    fn limit(&self) -> u32 {
+        match *self {
+            Self::Initial(limit) | Self::Retry { hits: limit } => limit,
+        }
+    }
+
+    fn after_overflow(
+        self,
+        window: Selected,
+        info: pc3::PageInfo,
+    ) -> std::result::Result<(Selected, Self), CollectorError> {
+        if info.total_hits <= u64::from(self.limit()) {
+            return Err(failed("PC3 overflow count fits capacity"));
+        }
+        let Self::Initial(initial) = self else {
+            return Err(failed("PC3 overflowed the same window twice"));
+        };
+        if info.total_hits <= u64::from(MAX_HITS_PER_WINDOW) {
+            return Ok((
+                window,
+                Self::Retry {
+                    hits: info.total_hits as u32,
+                },
+            ));
+        }
+        let width = window.end - window.start;
+        if width <= 1 {
+            return Err(failed("PC3 singleton overflow"));
+        }
+        Ok((
+            Selected {
+                start: window.start,
+                end: window.start + width / 2,
+            },
+            Self::Initial(initial),
+        ))
+    }
+
+    fn validate_completion(
+        &self,
+        hits: &[PivotMatch],
+        info: &pc3::PageInfo,
+    ) -> std::result::Result<(), CollectorError> {
+        if info.total_hits > u64::from(self.limit()) || hits.len() as u64 != info.total_hits {
+            return Err(failed(
+                "PC3 completion count disagrees with capacity or returned hits",
+            ));
+        }
+        if let Self::Retry { hits } = *self {
+            if info.total_hits != u64::from(hits) {
+                return Err(failed("PC3 completion count changed on retry"));
+            }
+        }
+        Ok(())
+    }
 }
 
 struct Decided {
@@ -33,10 +99,7 @@ impl Selected {
         }
         match page {
             Ok(pc3::Page::Complete(hits, info)) => Dispatched::Complete(self, hits, info),
-            Ok(pc3::Page::Overflow(info)) => {
-                debug_assert!(info.total_hits > u64::from(capacity));
-                Dispatched::Overflow(self)
-            }
+            Ok(pc3::Page::Overflow(info)) => Dispatched::Overflow(self, info),
             Err(error) => Dispatched::Failed(error),
         }
     }
@@ -71,7 +134,7 @@ impl Scan {
         let start = b.start_after_trial.min(size);
         let end = start.saturating_add(b.max_trials_per_batch).min(size);
         let mut cursor = start;
-        let capacity = b.result_count.clamp(1, 4096) as u32;
+        let initial_capacity = b.result_count.clamp(1, MAX_HITS_PER_WINDOW as usize) as u32;
         let mut matches = Vec::new();
         let mut report = IntersectionReport {
             start_after_trial: start,
@@ -87,19 +150,15 @@ impl Scan {
                 start: cursor,
                 end: (cursor + pc3::WINDOW_TRIALS).min(end),
             };
+            let mut capacity = Capacity::Initial(initial_capacity);
             let (window, raw, info) = loop {
-                match selected.dispatch(device, plan, capacity, cancelled) {
-                    Dispatched::Complete(window, hits, info) => break (window, hits, info),
-                    Dispatched::Overflow(window) => {
-                        // Discard every hit from overflow and decide the lower half first.
-                        let width = window.end - window.start;
-                        if width <= 1 {
-                            return Err(failed("PC3 singleton overflow"));
-                        }
-                        selected = Selected {
-                            start: window.start,
-                            end: window.start + width / 2,
-                        };
+                match selected.dispatch(device, plan, capacity.limit(), cancelled) {
+                    Dispatched::Complete(window, hits, info) => {
+                        capacity.validate_completion(&hits, &info)?;
+                        break (window, hits, info);
+                    }
+                    Dispatched::Overflow(window, info) => {
+                        (selected, capacity) = capacity.after_overflow(window, info)?;
                     }
                     Dispatched::Cancelled => break 'collect,
                     Dispatched::Failed(error) => {
@@ -261,4 +320,54 @@ pub(super) fn rotated_trial(pivot: &Pivot, seed: u32) -> Option<u64> {
     let row = values.binary_search(&((state >> 16) as u16)).ok()?;
     let bucket = (row + values.len() - low % values.len()) % values.len();
     Some((low * values.len() + bucket) as u64 + 1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn page_info(total_hits: u64) -> pc3::PageInfo {
+        let mut info = pc3::PageInfo::default();
+        info.total_hits = total_hits;
+        info
+    }
+
+    #[test]
+    fn overflow_retries_identical_window_once_and_validates_count() {
+        let window = Selected { start: 3, end: 30 };
+        let (retry, capacity) = Capacity::Initial(1)
+            .after_overflow(window, page_info(2))
+            .unwrap();
+        assert_eq!((retry.start, retry.end, capacity.limit()), (3, 30, 2));
+        let hits = vec![
+            PivotMatch { trial: 4, seed: 1 },
+            PivotMatch { trial: 5, seed: 2 },
+        ];
+        assert!(capacity.validate_completion(&hits, &page_info(2)).is_ok());
+        assert!(capacity
+            .validate_completion(&hits[..1], &page_info(1))
+            .is_err());
+        assert!(capacity
+            .validate_completion(&hits[..1], &page_info(2))
+            .is_err());
+        assert!(capacity.validate_completion(&hits, &page_info(3)).is_err());
+        assert!(capacity.after_overflow(retry, page_info(3)).is_err());
+    }
+
+    #[test]
+    fn overflow_splits_only_initial_oversized_windows() {
+        let window = Selected {
+            start: 3,
+            end: 16_387,
+        };
+        let (lower, capacity) = Capacity::Initial(8)
+            .after_overflow(window, page_info(4097))
+            .unwrap();
+        assert_eq!((lower.start, lower.end, capacity.limit()), (3, 8195, 8));
+        assert!(capacity.after_overflow(lower, page_info(8)).is_err());
+        let singleton = Selected { start: 3, end: 4 };
+        assert!(Capacity::Initial(8)
+            .after_overflow(singleton, page_info(4097))
+            .is_err());
+    }
 }

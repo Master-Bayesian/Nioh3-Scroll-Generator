@@ -6,18 +6,17 @@ use crate::query::{
 use nioh3_domain::enemy::Possession;
 
 fn fixture() -> Option<(Installed, pc3::Device)> {
+    let backend = match SeedBackendPreference::from_environment() {
+        Some(SeedBackendPreference::Cuda) => pc3::Backend::Cuda,
+        Some(SeedBackendPreference::DirectCompute) => pc3::Backend::DirectCompute,
+        _ => return None,
+    };
     let game = crate::pc30001_test_input::game()?;
     assert_eq!(
         std::env::var_os("NIOH3_PC30001_EXECUTABLE").as_deref(),
         Some(game.as_os_str()),
         "explicit read-only installed executable path required"
     );
-    let backend = match SeedBackendPreference::from_environment() {
-        Some(SeedBackendPreference::Cuda) => pc3::Backend::Cuda,
-        Some(SeedBackendPreference::DirectCompute) => pc3::Backend::DirectCompute,
-        _ if std::env::var_os("NIOH3_REQUIRE_PC30001_TESTS").is_none() => return None,
-        _ => return None, // The general suite has its own installed parity controls.
-    };
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let device = pc3::Device::load(&root, None, backend)
         .expect("forced PC3 device and v3 known-answer probe");
@@ -388,9 +387,22 @@ fn public_collector_overflow_cancel_resume() {
     let Some((pc, device)) = fixture() else {
         return;
     };
-    let q = query(&pc, 2, 5, 5, true);
+    let mut q = query(&pc, 2, 4, 5, true);
     let p = Profile::parse(&query_params(&q, 0)).unwrap();
+    let natural = compile(&pc.r, p, &q, pc.map(p), true).unwrap();
+    // A dense R4 window still uses the qualified primary gate. Derive the
+    // allowed IDs from forward composition across this fixed trial interval.
+    q.primary_effect_ids = (1..=512)
+        .filter_map(|trial| window::pivot_seed(&natural, trial).unwrap())
+        .map(|seed| {
+            let (candidate, ..) = pc.compose(&query_params(&q, seed), Some(1)).unwrap();
+            candidate.effects[0].effect_id
+        })
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect();
     let pivot = compile(&pc.r, p, &q, pc.map(p), true).unwrap();
+    assert!(matches!(pivot, Pivot::R4Primary { .. }));
     let plan = plan::Plan::compile(&pc.r, p, &q, &pivot, pc.map(p)).unwrap();
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let source = Arc::new(engine::Materializer::with_resource_version(
@@ -399,6 +411,7 @@ fn public_collector_overflow_cancel_resume() {
         Some(nioh3_data::PC30001_VERSION),
     ));
     let scan = Scan {
+        preference: SeedBackendPreference::from_environment().unwrap(),
         backend: None,
         continuation: Some(plan.identity()),
         fused: Some((Arc::new(device), plan)),
@@ -451,27 +464,53 @@ fn public_collector_overflow_cancel_resume() {
     }
     assert!(expected.len() > 1);
     assert_eq!(expected, actual);
-    if pc3::Backend::DirectCompute
-        == match SeedBackendPreference::from_environment().unwrap() {
-            SeedBackendPreference::DirectCompute => pc3::Backend::DirectCompute,
-            _ => pc3::Backend::Cuda,
-        }
-    {
+    request.start_after_trial = 0;
+    request.max_trials_per_batch = 512;
+    let pinned = Factory::new(&root, None, scan.source.clone());
+    let pinned = pinned.collector(&q).unwrap();
+    assert_eq!(pinned.continuation_identity(), scan.continuation_identity());
+
+    if scan.preference == SeedBackendPreference::DirectCompute {
         let missing = root.join("bin/missing-test-cuda.dll");
         assert!(!missing.exists());
-        let factory = Factory::new(&root, Some(&missing), scan.source.clone());
+        let mut factory = Factory::new(&root, Some(&missing), scan.source.clone());
         assert!(factory.legacy.is_none());
-        let collector = factory.collector(&q).unwrap();
-        request.start_after_trial = 0;
-        request.max_trials_per_batch = 512;
-        assert_eq!(
-            collector
-                .collect(&request, &mut |_| {}, &|| false)
-                .unwrap()
-                .matches,
-            expected[..1]
-        );
+        let forced = factory.collector(&q).unwrap();
+        factory.preference = Some(SeedBackendPreference::Auto);
+        let auto = factory.collector(&q).unwrap();
+        for collector in [forced, auto] {
+            assert_eq!(
+                collector.continuation_identity(),
+                scan.continuation_identity()
+            );
+            assert_eq!(
+                collector
+                    .collect(&request, &mut |_| {}, &|| false)
+                    .unwrap()
+                    .matches,
+                expected[..1]
+            );
+        }
     }
+
+    let missing_root = root.join("bin/missing-test-pc3-root");
+    assert!(!missing_root.exists());
+    let mut factory = Factory::new(&missing_root, None, scan.source.clone());
+    request.allow_cpu_fallback = true;
+    factory.preference = Some(SeedBackendPreference::DirectCompute);
+    let forced = factory.collector(&q).unwrap();
+    assert_eq!(forced.continuation_identity(), scan.continuation_identity());
+    let error = forced
+        .collect(&request, &mut |_| {}, &|| false)
+        .unwrap_err();
+    assert!(error.message.contains("RefusedDirectCompute"));
+
+    factory.preference = Some(SeedBackendPreference::Auto);
+    let auto = factory.collector(&q).unwrap();
+    assert_eq!(auto.continuation_identity(), scan.continuation_identity());
+    let cpu = auto.collect(&request, &mut |_| {}, &|| false).unwrap();
+    assert_eq!(cpu.matches, expected[..1]);
+    assert_eq!(cpu.next_start_after_trial, Some(expected[0].trial));
     eprintln!(
         "Capacity-one publication, cancellation and resume: {} ordered hits, 0 mismatches",
         actual.len()
