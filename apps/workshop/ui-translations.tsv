@@ -70,6 +70,7 @@
 规则组合	Rule matching	ルールの組み合わせ
 移除规则	Remove rule	ルールを削除
 地形任一 ·	Any terrain ·	いずれかの地形 ·
+（部分：{}）	 (partial: {})	（一部：{}）
 挑战	Attempts	挑戦
 次 ×	times ×	回 ×
 装备加成筛选	Equipment bonus filters	装備効果の条件

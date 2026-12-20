@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { installPC30001, installedEffects, scrollTitle, type GameData, type GameLanguage } from "../../tauri/pc30001-data";
 import { candidateSample, formQuery, loadDesktopCatalog, previewSeed, workerQuery } from "../../workshop/desktop-bridge";
 import { remembered } from "../../workshop/RuntimeCompatibility";
-import { graceRestriction, hydrateCatalog, installedPool, scrollTypeLabel, terrainGroups, standardBattleScroll, calamityScroll, normalShura, deepShura } from "../../workshop/installed-catalog";
+import { graceRestriction, hydrateCatalog, installedPool, scrollTypeLabel, terrainGroups, selectedTerrainGroups, standardBattleScroll, calamityScroll, normalShura, deepShura } from "../../workshop/installed-catalog";
 import { effectTierLabel, initialQuery, matches, primaryAllowed, queryProblem, ruleValueLabel } from "../../workshop/model";
 import { knownIdPreviewState } from "../../workshop/known-id-preview";
 import { searchStartParams } from "../../workshop/search-policy";
@@ -55,6 +55,27 @@ function fixture(locale: GameLanguage): GameData {
     enemies:[{id:81,name:locale+" enemy"}]};
 }
 
+test("selected terrain chips preserve exact-effect groups and partial IDs", () => {
+  const crucible = { name: "The Crucible", ids: ["terrain:D4", "terrain:37", "terrain:74"] };
+  const scorched = { name: "The Crucible + Scorched", ids: ["terrain:2D"] };
+  const empty = { name: "No terrain effects", ids: ["terrain:8E", "terrain:A3"] };
+  const groups = [crucible, scorched, empty];
+  assert.deepEqual(selectedTerrainGroups(groups, []), []);
+  assert.deepEqual(selectedTerrainGroups(groups, [...empty.ids, ...crucible.ids, ...scorched.ids]), [
+    { ...empty, partial: false },
+    { ...crucible, partial: false },
+    { ...scorched, partial: false },
+  ]);
+  const selected = ["terrain:D4", ...scorched.ids, "terrain:74", "terrain:A3", "terrain:FF"];
+  assert.deepEqual(selectedTerrainGroups(groups, selected), [
+    { ...crucible, ids: ["terrain:D4", "terrain:74"], partial: true },
+    { ...scorched, partial: false },
+    { ...empty, ids: ["terrain:A3"], partial: true },
+    { name: "terrain:FF", ids: ["terrain:FF"], partial: false },
+  ]);
+  assert.deepEqual(selected, ["terrain:D4", "terrain:2D", "terrain:74", "terrain:A3", "terrain:FF"]);
+});
+
 test("PC 3 pools, previews and favorites preserve installed identities",async()=>{
   assert.equal(initialQuery().level,180);
   assert.equal("revision" in workerQuery(initialQuery()),false);
@@ -83,6 +104,12 @@ test("PC 3 pools, previews and favorites preserve installed identities",async()=
   const restored=formQuery(searchStartParams({query,contextDigest:"",resultCount:1,allowCpuFallback:false}));
   assert.equal(restored.revision,1);
   assert.equal(restored.calamityExtra,true);
+  const partialTerrain = ["terrain:D4"];
+  const partialQuery = workerQuery({ ...q, terrains: partialTerrain });
+  assert.deepEqual(partialQuery.terrain_selection_ids, partialTerrain);
+  assert.deepEqual(formQuery(searchStartParams({
+    query: partialQuery, contextDigest: "", resultCount: 1, allowCpuFallback: false,
+  })).terrains, partialTerrain);
   const profile={playthrough:5 as const,revision:1 as const,calamity_extra:true,record_type:0xd523};
   const candidate={...profile,seed:0x3000002a,rarity:5,mode_mask:4,installable:true,
     candidate_id:"test",context_digest:"a".repeat(64),effects:[{slot:1,effect_id:11,metadata:0},

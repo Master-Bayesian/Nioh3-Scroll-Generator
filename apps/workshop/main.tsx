@@ -1,6 +1,6 @@
-import { calamityScroll, deepShura, installedPool, normalShura, scrollTypeLabel, standardBattleScroll, terrainGroups } from "./installed-catalog";
+import { calamityScroll, deepShura, installedPool, normalShura, scrollTypeLabel, selectedTerrainGroups, standardBattleScroll, terrainGroups } from "./installed-catalog";
 import { installedTitle, pc30001, pc30001Problem } from "../tauri/pc30001-data";
-import { useUiLocale, setUiLocale, currentLocale, localize } from "./presentation";
+import { useUiLocale, setUiLocale, currentLocale, localize, localizeTerrainGroup } from "./presentation";
 import { ScrollCard } from "./ScrollCard";
 import {
   decideUpdatePrompt,
@@ -736,6 +736,14 @@ function App() {
   const dialogBackdropDismiss = useDialogBackdropDismiss();
   const pool = pc30001 && installedPool(q.ng,q.rarity,q.calamityExtra,q.revision);
   const catalog = pool || data;
+  const exactTerrainGroups = pool ? terrainGroups(pool.terrains) : [];
+  const terrainChips = pool
+    ? selectedTerrainGroups(exactTerrainGroups, q.terrains)
+    : q.terrains.map(id => ({
+        name: catalog.terrains.find(terrain => terrain.option_id === id)?.name ?? id,
+        ids: [id],
+        partial: false,
+      }));
   const familyValueLabel=(category:string,value:string)=>{
     const [key]=ruleFamilyKeys(category,value,catalog.rules);
     return ruleVariantLabel(key,value);
@@ -1256,7 +1264,7 @@ function App() {
     q.effects.length +
     q.enemies.length +
     q.rules.length +
-    q.terrains.length +
+    terrainChips.length +
     q.capacities.length +
     q.graces.length;
   // UI-018: what is already chosen lists first, so it can be found and unpicked.
@@ -1519,7 +1527,7 @@ function App() {
                 {(
                   [
                     ["装备加成 · 装备在身上", [["主副词条", "主副词条", "sand", q.effects.length], ["恩宠", "恩宠", "purple", q.graces.length]]],
-                    ["副本刷取 · 刷副本时", [["敌人", "敌人", "blue", q.enemies.length], ["特殊规则", "特殊规则", "rose", q.rules.length], ["地形影响与挑战次数", "地形 · 次数", "teal", q.terrains.length + q.capacities.length]]],
+                    ["副本刷取 · 刷副本时", [["敌人", "敌人", "blue", q.enemies.length], ["特殊规则", "特殊规则", "rose", q.rules.length], ["地形影响与挑战次数", "地形 · 次数", "teal", terrainChips.length + q.capacities.length]]],
                   ] as [string, [string, string, string, number][]][]
                 ).map(([group, tabs]) => (
                   <div className="catalog-tab-group" key={group}>
@@ -1927,10 +1935,10 @@ function App() {
                   help="地形条件之间取任一；精确项代表完整结果，不是地图场景。挑战次数筛选种子决定的初始上限，不是剩余次数。"
                 >
                   <div className="terrain-options">
-                    {pool && terrainGroups(pool.terrains).map(({name,ids}) => {
+                    {exactTerrainGroups.map(({name,ids}) => {
                       const selected=ids.every(id=>q.terrains.includes(id));
                       return <button key={ids[0]} aria-pressed={selected} className={selected ? 'selected' : ''}
-                        onClick={()=>change('terrains',selected ? q.terrains.filter(id=>!ids.includes(id)) : [...new Set([...q.terrains,...ids])])}>{name}</button>;
+                        onClick={()=>change('terrains',selected ? q.terrains.filter(id=>!ids.includes(id)) : [...new Set([...q.terrains,...ids])])}><>{localizeTerrainGroup(name)}</></button>;
                     })}
                     {!pool && catalog.terrains
                       .filter((t) => t.aggregate)
@@ -2280,19 +2288,22 @@ function App() {
                     </div>
                   )}
                 </ConditionGroups>
-                {q.terrains.map((id) => (
+                {terrainChips.map(({ name, ids, partial }) => (
                   <button
                     className="chip"
-                    key={id}
+                    key={ids[0]}
                     onClick={() =>
                       change(
                         "terrains",
-                        q.terrains.filter((x) => x !== id),
+                        q.terrains.filter(id => !ids.includes(id)),
                       )
                     }
                   >
-                    地形任一 ·{" "}
-                    {catalog.terrains.find((t) => t.option_id === id)?.name} ×
+                    地形任一 · {pool ? <>{localizeTerrainGroup(name)}</> : name}
+                    {partial && localize("（部分：{}）").replace(
+                      "{}",
+                      ids.map(id => id.slice("terrain:".length).toUpperCase()).join(localize("、")),
+                    )} ×
                   </button>
                 ))}
                 {q.capacities.map((n) => (

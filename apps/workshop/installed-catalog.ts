@@ -37,6 +37,17 @@ export function terrainGroups(terrains:Pool['terrains']) {
   }
   return [...groups.values()];
 }
+
+export function selectedTerrainGroups(groups: ReturnType<typeof terrainGroups>, selectedIds: string[]) {
+  const remaining = new Set(selectedIds);
+  return selectedIds.flatMap(id => {
+    if (!remaining.has(id)) return [];
+    const group = groups.find(group => group.ids.includes(id));
+    const ids = group?.ids.filter(member => remaining.has(member)) ?? [id];
+    for (const member of ids) remaining.delete(member);
+    return [{ name: group?.name ?? id, ids, partial: !!group && ids.length < group.ids.length }];
+  });
+}
 const pools = new Map<string, Pool>();
 const recordTypes = [0,0x1e82,0x516d,0xe604,0xdd82,0xd523];
 export const standardBattleScroll = "四周目 · 普通战绘卷";
