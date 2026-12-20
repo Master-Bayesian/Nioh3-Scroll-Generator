@@ -11,6 +11,31 @@ pub(crate) struct StateRoots {
     pub(crate) data: PathBuf,
 }
 
+impl StateRoots {
+    pub(crate) fn migrate_legacy_broker_files(&self, previous: &Path) -> io::Result<()> {
+        for (name, root) in [
+            ("favorites.json", &self.data),
+            ("v2-preferences.json", &self.profile),
+        ] {
+            let source = previous.join(name);
+            let target = root.join(name);
+            if !target.exists()
+                && fs::metadata(&source)
+                    .is_ok_and(|metadata| metadata.is_file() && metadata.len() <= 4_000_000)
+            {
+                let mut source = fs::File::open(source)?;
+                let mut target = match fs::File::create_new(target) {
+                    Ok(file) => file,
+                    Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+                    Err(error) => return Err(error),
+                };
+                io::copy(&mut source, &mut target)?;
+            }
+        }
+        Ok(())
+    }
+}
+
 pub(crate) fn resolve(
     default: PathBuf,
     legacy_settings: Option<&Path>,
@@ -56,6 +81,42 @@ mod tests {
     use super::*;
     use nioh3_data::state_settings::SETTINGS_FILENAME;
     use serde_json::json;
+
+    #[test]
+    fn legacy_favorites_migrate_to_relocated_data_without_overwriting() {
+        let fixture =
+            std::env::temp_dir().join(format!("nioh3-legacy-broker-{}", uuid::Uuid::new_v4()));
+        let profile = fixture.join("a");
+        let relocated = fixture.join("b");
+        let legacy = fixture.join("legacy");
+        fs::create_dir_all(&legacy).unwrap();
+        fs::write(
+            legacy.join(SETTINGS_FILENAME),
+            json!({"data_root": relocated}).to_string(),
+        )
+        .unwrap();
+        fs::write(legacy.join("favorites.json"), "legacy favorites").unwrap();
+        fs::write(legacy.join("v2-preferences.json"), "legacy preferences").unwrap();
+
+        let roots = resolve(profile.clone(), Some(&legacy), None, None).unwrap();
+        roots.migrate_legacy_broker_files(&legacy).unwrap();
+        let favorites = relocated.join("favorites.json");
+        assert_eq!(fs::read_to_string(&favorites).unwrap(), "legacy favorites");
+        assert!(!profile.join("favorites.json").exists());
+        assert!(!relocated.join("v2-preferences.json").exists());
+        assert_eq!(
+            fs::read_to_string(profile.join("v2-preferences.json")).unwrap(),
+            "legacy preferences"
+        );
+
+        fs::write(&favorites, "existing favorites").unwrap();
+        roots.migrate_legacy_broker_files(&legacy).unwrap();
+        assert_eq!(
+            fs::read_to_string(&favorites).unwrap(),
+            "existing favorites"
+        );
+        fs::remove_dir_all(fixture).unwrap();
+    }
 
     #[test]
     fn startup_resolves_relocation_and_isolates_profile_overrides() {

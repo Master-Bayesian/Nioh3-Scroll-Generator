@@ -10,10 +10,10 @@ const out=join(evidence,'browser-'+new Date().toISOString().replace(/[:.]/g,'-')
 await mkdir(out,{recursive:true});
 const tmp=join(evidence,'tmp');await mkdir(tmp,{recursive:true});
 const root=await mkdtemp(join(tmp,'compatibility-ui-'));
-const bundle=await build({stdin:{contents:'import React from "react";import{createRoot}from"react-dom/client";import{RuntimeCompatibility}from"./apps/workshop/RuntimeCompatibility";import{GameInstallation}from"./apps/workshop/GameInstallation";import{Notice}from"./apps/workshop/Notice";import{setUiLocale}from"./apps/workshop/presentation";import"./apps/workshop/style.css";window.setLocale=setUiLocale;const runtime=createRoot(document.getElementById("runtime"));window.mountRuntime=()=>{window.runtimeMounted=true;runtime.render(<RuntimeCompatibility/>);};window.closeRuntime=()=>{window.runtimeMounted=false;runtime.render(null);};window.mountRuntime();const install=createRoot(document.getElementById("installation"));let generation=0;window.mountInstallation=(startup=false)=>{generation++;install.render(startup?<Notice key={generation} text={typeof startup==="string"?startup:"GAME_VERSION_UNSUPPORTED: fixture version"}/>:<GameInstallation key={generation}/>);};window.mountInstallation();',resolveDir:process.cwd(),loader:'tsx'},bundle:true,write:false,outdir:'out',format:'iife',platform:'browser',jsx:'transform',jsxFactory:'localizedElement',tsconfigRaw:{compilerOptions:{jsx:'react',jsxFactory:'localizedElement'}},inject:[resolve('apps/workshop/presentation-jsx.ts')],define:{'process.env.NODE_ENV':'"production"'}});
+const bundle=await build({stdin:{contents:'import React from "react";import{createRoot}from"react-dom/client";import{RuntimeCompatibility}from"./apps/workshop/RuntimeCompatibility";import{GameInstallation}from"./apps/workshop/GameInstallation";import{Notice}from"./apps/workshop/Notice";import{setUiLocale}from"./apps/workshop/presentation";import"./apps/workshop/style.css";window.setLocale=setUiLocale;const runtime=createRoot(document.getElementById("runtime"));let runtimeMount=0;window.mountRuntime=()=>{window.runtimeMounted=true;runtime.render(<RuntimeCompatibility key={++runtimeMount}/>);};window.closeRuntime=()=>{window.runtimeMounted=false;runtime.render(null);};window.mountRuntime();const install=createRoot(document.getElementById("installation"));let generation=0;window.mountInstallation=(startup=false)=>{generation++;install.render(startup?<Notice key={generation} text={typeof startup==="string"?startup:"GAME_VERSION_UNSUPPORTED: fixture version"}/>:<GameInstallation key={generation}/>);};window.mountInstallation();',resolveDir:process.cwd(),loader:'tsx'},bundle:true,write:false,outdir:'out',format:'iife',platform:'browser',jsx:'transform',jsxFactory:'localizedElement',tsconfigRaw:{compilerOptions:{jsx:'react',jsxFactory:'localizedElement'}},inject:[resolve('apps/workshop/presentation-jsx.ts')],define:{'process.env.NODE_ENV':'"production"'}});
 const fixture=()=>{
  window.nioh={};
- window.testCase={windowCalls:[],closeError:null,closeDelay:false,verified:true,version:'2.0.1.0',outcome:'unique',calls:[],installCalls:[],plan:null,serial:0,active:0,maxActive:0,accepted:false,events:0,delay:false,acceptError:null};
+ window.testCase={windowCalls:[],closeError:null,closeDelay:false,verified:true,pid:4242,version:'2.0.1.0',outcome:'unique',calls:[],installCalls:[],plan:null,serial:0,active:0,maxActive:0,accepted:false,events:0,delay:false,acceptError:null};
  window.addEventListener('nioh3:compatibility-accepted',()=>window.testCase.events++);
  window.review={windowAction:async action=>{
   const f=window.testCase;f.windowCalls.push(action);
@@ -45,7 +45,7 @@ const fixture=()=>{
    }
    if(f.reference)return{compatibility:{present:true,reference_match:true,warning:false,accepted:false,plan:null,backup:null,differences:[],hard_blocks:[],game_version:'2.0.2.0',executable:'D:/fixture/Nioh3.exe'}};
    const hard_blocks=known?f.verified?[]:[{code:'backup_unverified',detail:'No automatic save found'}]:[{code:'unsupported_version',detail:'No matching resource or runtime profile for '+f.version}];
-   return{compatibility:{present:true,operation_scoped_features:known?(f.version==='2.0.2.0'?['live_scroll_add','live_equipment_add']:f.version==='2.0.1.0'?['live_scroll_add']:[]):[],warning:true,accepted:f.accepted,game_version:f.version,executable:'D:/fixture/Nioh3.exe',differences:[{code:'executable_sha256',expected:'a'.repeat(64),actual:'b'.repeat(64)},{code:'game_version',expected:'2.0.2.0',actual:f.version},{code:'character_layout_evidence',expected:'verified_reference',actual:'experimental_version_selected'}],hard_blocks,plan:f.plan?structuredClone(f.plan):null,backup:p.action==='inspect'?null:{attempted:true,verified:f.verified,paths:f.verified?['D:/fixture-backup/00-SAVEDATA.BIN']:[],files:f.verified?[{source:'D:/fixture-save/account-123/SAVEDATA00/SAVEDATA.BIN',copy:'D:/fixture-backup/00-SAVEDATA.BIN',bytes:64,sha256:'c'.repeat(64)}]:[],error:f.verified?null:'No automatic save found'},...(!known?{probe:{status:'structure_only',outcome:f.outcome,candidates:[{profile_version:'2.0.1.0',matched:f.outcome==='unique'||f.outcome==='multiple',error:null},{profile_version:'2.0.2.0',matched:f.outcome==='multiple',error:null}],note:'Read-only fixture probe; no write authorization'}}:{})}};
+   return{compatibility:{present:true,operation_scoped_features:known?(f.version==='2.0.2.0'?['live_scroll_add','live_equipment_add']:f.version==='2.0.1.0'?['live_scroll_add']:[]):[],warning:true,accepted:f.accepted,process_id:f.pid,process_creation_time:f.pid*100,game_version:f.version,executable:'D:/fixture/Nioh3.exe',differences:[{code:'executable_sha256',expected:'a'.repeat(64),actual:'b'.repeat(64)},{code:'game_version',expected:'2.0.2.0',actual:f.version},{code:'character_layout_evidence',expected:'verified_reference',actual:'experimental_version_selected'}],hard_blocks,plan:f.plan?structuredClone(f.plan):null,backup:p.action==='inspect'?null:{attempted:true,verified:f.verified,paths:f.verified?['D:/fixture-backup/00-SAVEDATA.BIN']:[],files:f.verified?[{source:'D:/fixture-save/account-123/SAVEDATA00/SAVEDATA.BIN',copy:'D:/fixture-backup/00-SAVEDATA.BIN',bytes:64,sha256:'c'.repeat(64)}]:[],error:f.verified?null:'No automatic save found'},...(!known?{probe:{status:'structure_only',outcome:f.outcome,candidates:[{profile_version:'2.0.1.0',matched:f.outcome==='unique'||f.outcome==='multiple',error:null},{profile_version:'2.0.2.0',matched:f.outcome==='multiple',error:null}],note:'Read-only fixture probe; no write authorization'}}:{})}};
   }finally{f.active--;}
  }};
 };
@@ -95,9 +95,23 @@ try{
   await open();await risk.check();await backed.check();await page.locator('[data-action=compatibility-skip]').check();await accept.click();await dialog.waitFor({state:'detached'});
   check(locale+' skip remembers this version',await page.evaluate(()=>!!localStorage.getItem('nioh3-compatibility-skip')));
   const beforeQuiet=await page.evaluate(()=>window.testCase.calls.length);
-  await page.evaluate(()=>window.dispatchEvent(new Event('nioh3:compatibility-required')));
-  await page.waitForFunction(count=>window.testCase.calls.length>=count+2&&window.testCase.active===0,beforeQuiet);
-  check(locale+' remembered version accepts without the dialog',await dialog.count()===0&&await page.evaluate(count=>{const calls=window.testCase.calls.slice(count);return calls[0].params.action==='prepare'&&calls[1].params.action==='accept'&&calls[1].params.plan_id===window.testCase.plan.plan_id;},beforeQuiet));
+  await page.evaluate(()=>{window.testCase.accepted=false;window.mountRuntime();});
+  await page.waitForFunction(count=>window.testCase.calls.length>=count+3&&window.testCase.active===0,beforeQuiet);
+  check(locale+' fresh mount automatically accepts remembered consent',await dialog.count()===0&&await page.evaluate(count=>{
+   const calls=window.testCase.calls.slice(count);
+   return calls.map(call=>call.params.action).join()==='inspect,prepare,accept'&&calls[2].params.plan_id===window.testCase.plan.plan_id;
+  },beforeQuiet));
+  const afterQuiet=await page.evaluate(()=>window.testCase.calls.length);
+  await page.evaluate(()=>{
+   const f=window.testCase;
+   window.dispatchEvent(new CustomEvent('nioh3:compatibility-detected',{detail:{
+    present:true,warning:true,process_id:f.pid,process_creation_time:f.pid*100,
+    executable:'D:/fixture/Nioh3.exe',game_version:f.version,differences:[{code:'executable_sha256',actual:'b'.repeat(64)}],
+   }}));
+  });
+  await page.locator('.runtime-compatibility-banner').waitFor();
+  check(locale+' repeated detection does not reprepare the same process',
+   await page.evaluate(count=>window.testCase.calls.length===count,afterQuiet));
   await page.evaluate(()=>{window.testCase.verified=false;});
   await page.evaluate(()=>window.mountInstallation("COMPATIBILITY_CONFIRMATION_REQUIRED: fixture review"));
   const beforeManual=await page.evaluate(()=>window.testCase.calls.length);
@@ -106,10 +120,9 @@ try{
   check(locale+' manual review opens with remembered fingerprint and exposes failed backup',
    await dialog.innerText().then(text=>text.includes('No automatic save found'))&&await accept.isDisabled()&&
    await page.evaluate(count=>window.testCase.calls.slice(count).map(call=>call.params.action).join()==='prepare',beforeManual));
-  await close();await page.evaluate(()=>window.mountRuntime());
-  await page.waitForFunction(()=>window.testCase.calls.at(-1)?.params.action==='inspect'&&window.testCase.active===0);
+  await close();
   const beforeBlocked=await page.evaluate(()=>window.testCase.calls.length);
-  await page.evaluate(()=>window.dispatchEvent(new Event('nioh3:compatibility-required')));
+  await page.evaluate(()=>{window.testCase.accepted=false;window.mountRuntime();});
   await dialog.waitFor();await ready();
   check(locale+' remembered version still shows a failed backup',await page.evaluate(count=>window.testCase.calls.slice(count).every(call=>call.params.action!=='accept'),beforeBlocked)&&await accept.isDisabled());
   await page.evaluate(()=>{window.testCase.verified=true;localStorage.removeItem('nioh3-compatibility-skip');});
@@ -158,6 +171,27 @@ try{
   check(locale+' reference return preserves caller inputs without accepting or writing',await page.locator('#caller-input').inputValue()==='Retain selected equipment and value 321'&&await page.evaluate(count=>window.testCase.events===count,eventsBeforeReference));
   await page.evaluate(()=>{window.testCase.reference=false;});
  }
+ const raceStart=await page.evaluate(()=>{
+  const f=window.testCase;
+  f.version='2.0.1.0';f.verified=true;f.delay=true;f.pid++;
+  localStorage.setItem('nioh3-compatibility-skip',f.version+'|'+'b'.repeat(64));
+  window.mountInstallation("COMPATIBILITY_CONFIRMATION_REQUIRED: fixture review");
+  const detection={present:true,warning:true,process_id:f.pid,process_creation_time:f.pid*100,
+   executable:'D:/fixture/Nioh3.exe',game_version:f.version,differences:[{code:'executable_sha256',actual:'b'.repeat(64)}]};
+  window.dispatchEvent(new CustomEvent('nioh3:compatibility-detected',{detail:detection}));
+  return f.calls.length;
+ });
+ await page.waitForFunction(()=>window.testCase.active===1&&typeof window.testCase.release==='function');
+ await page.locator('#installation .notice button').filter({hasText:/查看兼容提示|Review compatibility|互換性の注意を確認/}).click();
+ await dialog.waitFor();
+ await page.evaluate(()=>{localStorage.removeItem('nioh3-compatibility-skip');window.testCase.release();});
+ await ready();
+ check('manual review preempts detected automatic preparation',await accept.isDisabled()&&await page.evaluate(count=>
+  window.testCase.calls.slice(count).map(call=>call.params.action).join()==='prepare,prepare',raceStart));
+ await close();
+ await page.evaluate(()=>window.mountRuntime());
+ await page.waitForFunction(()=>window.testCase.calls.at(-1)?.params.action==='inspect'&&window.testCase.active===0);
+ await page.evaluate(()=>window.testCase.release=null);
  await page.evaluate(()=>{window.testCase.version='2.0.1.0';window.testCase.verified=true;window.testCase.delay=true;window.dispatchEvent(new Event('nioh3:compatibility-required'));});
  await page.waitForFunction(()=>typeof window.testCase.release==='function');
  await page.waitForFunction(()=>document.querySelector('.compatibility-dialog')?.open===true);

@@ -711,6 +711,34 @@ try {
     await page.locator('[data-row="equipment-42"]').waitFor();
     requireCheck('explicit reload fetches a new live snapshot after compatibility acceptance',
       await page.evaluate(count => window.__seed.calls.filter(call => call.method === 'runtime.character_snapshot').length === count + 1, before));
+    await page.locator('[data-row="equipment-42"]').click();
+    const level=page.locator('.character-detail .character-fields input').first();
+    const original=await level.inputValue();
+    await level.fill('193');
+    await page.locator('[data-draft-state="changed"]').waitFor();
+    const write=page.locator('.character-detail').getByRole('button',{name:'写入',exact:true});
+    const counts=()=>page.evaluate(()=>({
+      snapshots:window.__seed.calls.filter(call=>call.method==='runtime.character_snapshot').length,
+      writes:window.__seed.calls.filter(call=>call.method==='runtime.character_edit').length,
+    }));
+    const beforeDirty=await counts();
+    await page.evaluate(()=>{
+      window.dispatchEvent(new Event('nioh3:compatibility-accepted'));
+      window.dispatchEvent(new Event('nioh3:compatibility-accepted'));
+    });
+    const discard=page.locator('[data-action="discard-stale-live-draft"]');
+    await discard.waitFor();
+    await write.evaluate(button=>button.click());
+    requireCheck('dirty live draft remains visible and cannot write or reload implicitly',
+      await level.inputValue()==='193'&&await level.isDisabled()&&await write.isDisabled()&&
+      await page.locator('[data-draft-state="changed"]').isVisible()&&
+      JSON.stringify(await counts())===JSON.stringify(beforeDirty));
+    await discard.click();
+    await page.locator('[data-row="equipment-42"]').click();
+    const afterDirty=await counts();
+    requireCheck('explicit discard reloads live character without replaying edits',
+      await level.inputValue()===original&&await level.isEnabled()&&
+      afterDirty.snapshots===beforeDirty.snapshots+1&&afterDirty.writes===beforeDirty.writes);
     await page.close();
   }
   record('no browser page errors', browserErrors.length === 0, browserErrors);

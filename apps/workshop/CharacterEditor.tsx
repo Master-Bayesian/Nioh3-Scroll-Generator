@@ -26,6 +26,7 @@ import effectSources from "./effect-sources.json";
 import { copyText, desktop } from "./desktop-bridge";
 import { fillTemplateSlots, plainGameText } from "./game-text";
 import { Notice } from "./Notice";
+import { LiveCharacterAuthority } from "./live-character-authority";
 import { LiveEquipmentAdd } from "./LiveEquipmentAdd";
 import { LockMark, StarIcon } from "./StarIcon";
 import { pinnedFirst, togglePinned, usePinned } from "./pinned";
@@ -623,6 +624,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     storage: entry?.storage?.quantity == null ? "" : String(entry.storage.quantity),
   });
   function selectItem(entry: ItemRow) {
+    if (authority.reviewRequired) return;
     setSelectedItem(entry.item_id);
     setItemDraft(itemDraftOf(entry));
   }
@@ -640,7 +642,8 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     !!save?.selected && !!save.inventory && save.inventory.save_id === save.selected.save_id &&
     character.save_id === save.selected.save_id && character.source_sha256 === save.inventory.source_sha256;
   const automaticCharacterLoad = useRef("");
-  const liveRevision = useRef(0);
+  const authority = useRef(new LiveCharacterAuthority()).current;
+  const [reviewLiveDraft, setReviewLiveDraft] = useState(false);
   useEffect(() => {
     const currentCharacter = character && (mode !== "save" || characterMatchesSave);
     if (currentCharacter || busy || (mode === "save" && (!saveId || save?.busy || !save?.inventory))) return;
@@ -654,25 +657,35 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   const dirty =
     !!(draft && row && JSON.stringify(draft) !== JSON.stringify(staged(row.slot_index)?.draft ?? draftOf(row))) ||
     !!(itemRow && JSON.stringify(itemDraft) !== JSON.stringify(itemDraftOf(itemRow)));
-  const latest = useRef({ selected, selectedItem, dirty, character, busy, filtered, filteredItems, itemRows });
-  latest.current = { selected, selectedItem, dirty, character, busy, filtered, filteredItems, itemRows };
+  const dirtyCurrencies = character?.mode === "live" && (["amrita", "gold"] as const).some(key =>
+    currencyDraft[key] !== String(character.currencies[key] ?? ""));
+  const latest = useRef({ selected, selectedItem, dirty, dirtyCurrencies, character, busy, filtered, filteredItems, itemRows });
+  latest.current = { selected, selectedItem, dirty, dirtyCurrencies, character, busy, filtered, filteredItems, itemRows };
   useEffect(() => {
     const invalidateLiveSnapshot = () => {
-      liveRevision.current++;
-      if (latest.current.character?.mode !== "live") return;
+      const snapshot = latest.current;
+      const preserve = snapshot.character?.mode === "live" && (snapshot.dirty || snapshot.dirtyCurrencies);
+      authority.invalidate(preserve);
+      if (snapshot.character?.mode !== "live") return;
+      setFollowNote("");
+      if (preserve) {
+        setReviewLiveDraft(true);
+        return;
+      }
       latest.current.character = null;
       setCharacter(null);
       setSelected(null);
       setSelectedItem(null);
       setDraft(null);
-      setFollowNote("");
+      setItemDraft(itemDraftOf(null));
       setMessage(errorText(new Error("CHARACTER_PROCESS_STALE")));
     };
     window.addEventListener("nioh3:compatibility-accepted", invalidateLiveSnapshot);
     return () => window.removeEventListener("nioh3:compatibility-accepted", invalidateLiveSnapshot);
-  }, []);
+  }, [authority]);
   useEffect(() => {
-    if (!follow || mode !== "live" || !character || section === "add") return;
+    if (reviewLiveDraft || !follow || mode !== "live" || !character || section === "add") return;
+    const revision = authority.revision;
     let inFlight = false;
     let stopped = false;
     const reloadOnce = (key: string) => {
@@ -683,11 +696,11 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       }
     };
     const timer = window.setInterval(async () => {
-      if (inFlight || latest.current.busy) return;
+      if (inFlight || !authority.permits(revision) || latest.current.busy) return;
       inFlight = true;
       try {
         const result = await window.operations.execute({ method: "runtime.menu_selection", params: {} });
-        if (stopped || !result || !("menu_open" in result)) return;
+        if (stopped || !authority.permits(revision) || !result || !("menu_open" in result)) return;
         const now = latest.current;
         if (!result.menu_open) { setFollowNote("游戏内的持有物品菜单未打开"); return; }
         if (result.item_id == null) { setFollowNote("持有物品菜单已打开，请在游戏中选中一件物品"); return; }
@@ -733,6 +746,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
         setDraft(draftOf(entry));
         setModded(false);
       } catch (error) {
+        if (stopped || !authority.permits(revision)) return;
         setFollow(false);
         setFollowNote("");
         setMessage(String(error instanceof Error ? error.message : error));
@@ -741,7 +755,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       }
     }, 300);
     return () => { stopped = true; window.clearInterval(timer); };
-  }, [follow, mode, character, section]);
+  }, [follow, mode, character, section, reviewLiveDraft, authority]);
   // In the single-column layout the editor sits below the list; bring it up.
   useEffect(() => {
     if (selected == null && selectedItem == null) return;
@@ -1274,18 +1288,19 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   }
 
   function load(target: Mode = mode) {
+    if (target === "live" && authority.reviewRequired) return;
     return run(async () => {
       setPlan(null);
       if (target === "live") {
-        const revision = liveRevision.current;
+        const revision = authority.revision;
         try {
           const result = await window.operations.execute({ method: "runtime.character_snapshot", params: {} });
-          if (revision !== liveRevision.current) return;
+          if (!authority.permits(revision)) return;
           if (!result || !("source" in result) || result.source !== "runtime") throw new Error("UNEXPECTED_CHARACTER_SNAPSHOT");
           if(result.compatibility)window.dispatchEvent(new CustomEvent("nioh3:compatibility-detected",{detail:result.compatibility}));
-          adopt({ ...result, mode: "live" });
+          if (authority.permits(revision)) adopt({ ...result, mode: "live" });
         } catch (error) {
-          if (revision !== liveRevision.current) return;
+          if (!authority.permits(revision)) return;
           const detail = errorText(error);
           const missing = /no running process matches Nioh3\.exe/i.test(detail);
           if (!missing && !/character layout: no character is loaded/i.test(detail)) throw error;
@@ -1316,7 +1331,21 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     });
   }
 
+  function discardAndReloadLiveDraft() {
+    authority.discardDraft();
+    setReviewLiveDraft(false);
+    latest.current.character = null;
+    setCharacter(null);
+    setSelected(null);
+    setSelectedItem(null);
+    setDraft(null);
+    setItemDraft(itemDraftOf(null));
+    setCurrencyDraft({ amrita: "", gold: "" });
+    void load("live");
+  }
+
   function switchMode(next: Mode) {
+    if (authority.reviewRequired) return;
     // The current mode's button changes nothing; clearing here would leave an
     // empty page with no reload.
     if (next === mode) return;
@@ -1340,7 +1369,8 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   }) {
     if (!character || character !== latest.current.character) return;
     if (character.mode === "live") {
-      const revision = liveRevision.current;
+      if (authority.reviewRequired) return;
+      const revision = authority.revision;
       const live = character as LiveCharacter & { mode: Mode };
       const equipment = (edit.equipment ?? []).map(item => ({
         ...item,
@@ -1358,7 +1388,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       const expected: Record<string, number> = {};
       for (const key of Object.keys(edit.currencies ?? {})) expected[key] = Number(live.currencies[key as Currency]);
       const result = await runtimeObserver!.run(() => {
-        if (revision !== liveRevision.current) throw new Error("CHARACTER_PROCESS_STALE");
+        if (!authority.permits(revision)) throw new Error("CHARACTER_PROCESS_STALE");
         return window.operations.execute({
           method: "runtime.character_edit",
           params: {
@@ -1370,6 +1400,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
           },
         });
       });
+      if (!authority.permits(revision)) return;
       const outcome = result && "character_edit" in result ? result.character_edit : null;
       if (!outcome) throw new Error("UNEXPECTED_CHARACTER_EDIT");
       if (outcome.state === "verified" && remove.length) {
@@ -1379,9 +1410,8 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       } else if (outcome.state === "verified") setMessage("已写入游戏。到神社存档即可保存到存档文件。");
       else if (outcome.state === "rejected") setMessage("没有写入：" + (outcome.error ?? ""));
       else setMessage("写入结果不确定，请重新读取后核对：" + (outcome.error ?? ""));
-      if (revision !== liveRevision.current) return;
       const refreshed = await window.operations.execute({ method: "runtime.character_snapshot", params: {} });
-      if (revision === liveRevision.current && refreshed && "source" in refreshed && refreshed.source === "runtime") adopt({ ...refreshed, mode: "live" });
+      if (authority.permits(revision) && refreshed && "source" in refreshed && refreshed.source === "runtime") adopt({ ...refreshed, mode: "live" });
     } else {
       if (!characterMatchesSave) throw new Error("SAVE_VIEW_STALE");
       const { remove, add, ...rest } = edit;
@@ -1738,6 +1768,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
 
   if (!desktop) return <main className="equipment-page"><Notice text="请在桌面版中使用此功能。" /></main>;
   const selectEquipment = (entry: CharacterEquipment) => {
+    if (authority.reviewRequired) return;
     setSelected(entry.slot_index);
     const pending = staged(entry.slot_index);
     setDraft(pending ? structuredClone(pending.draft) : draftOf(entry));
@@ -1746,7 +1777,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   };
   /** Switch between changing what the character has and adding new equipment. */
   const openSection = (next: Section) => {
-    if (next === section) return;
+    if (authority.reviewRequired || next === section) return;
     if (plan?.gear.size) { setMessage("请先写入或放弃当前修改计划。"); return; }
     setSection(next);
     setSelected(next === "add" ? NEW_SLOT : null);
@@ -2475,8 +2506,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     </section>
   ) : null;
 
-  return (
-    <main className="equipment-page character-page">
+  const characterControls = <>
       <div className="character-sections" role="tablist" aria-label="功能">
         <button role="tab" aria-selected={section === "edit"} className={section === "edit" ? "active" : ""}
           onClick={() => openSection("edit")} disabled={busy}>
@@ -2558,6 +2588,22 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
           </aside>
         </div>
       )}
+  </>;
+
+  return (
+    <main className="equipment-page character-page">
+      {reviewLiveDraft ? <>
+        <div className="character-draft-review">
+          <Notice tone="warning" text="重新确认兼容模式后，已停止对此角色的实时写入。可查看或复制未应用的修改，放弃后才能重新读取。" />
+          <button data-action="copy-stale-live-draft" onClick={() => void copyText(JSON.stringify({
+            currencies: currencyDraft,
+            equipment: row && draft ? { slot_index: row.slot_index, item_id: row.item_id, draft } : null,
+            item: itemRow ? { item_id: itemRow.item_id, draft: itemDraft } : null,
+          }, null, 2)).catch(error => setMessage(errorText(error)))}>复制未应用的修改</button>
+          <button data-action="discard-stale-live-draft" disabled={busy} onClick={discardAndReloadLiveDraft}>重新读取实时状态（放弃草稿）</button>
+        </div>
+        <fieldset className="character-controls" aria-label="角色编辑" disabled>{characterControls}</fieldset>
+      </> : characterControls}
     </main>
   );
 }

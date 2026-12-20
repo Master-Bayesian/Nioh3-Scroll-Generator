@@ -527,7 +527,7 @@ html .editor-review .editor-review-pending{margin:0;font-size:12px;color:var(--a
 /* ---------- equipment page (UI-002, UI-003) ---------- */
 /* Both columns stay side by side down to the minimum window width; each scrolls on its own instead of the right one wrapping below. */
 html .equipment-page.character-page{display:flex;flex-direction:column;overflow:hidden}
-html .character-page>.character-body{display:grid;grid-template-columns:minmax(0,1fr) minmax(360px,1fr);grid-template-rows:minmax(0,1fr);align-items:stretch;flex:1;min-height:0;gap:14px}
+html :is(.character-page,.character-controls)>.character-body{display:grid;grid-template-columns:minmax(0,1fr) minmax(360px,1fr);grid-template-rows:minmax(0,1fr);align-items:stretch;flex:1;min-height:0;gap:14px}
 html .character-page .character-list{display:flex;flex-direction:column;min-height:0;overflow:hidden;padding:16px}
 html .character-page .character-side{display:flex;flex-direction:column;min-height:0;overflow:auto;padding:16px 18px}
 html .character-page .character-side>.character-detail,html .character-page .character-side>.character-empty{flex:none;overflow:visible;margin:0}

@@ -7,6 +7,7 @@ import "../desktop/src/operations-api";
 
 type Report={
  present?:boolean;warning?:boolean;accepted?:boolean;reference_match?:boolean;game_version?:string;executable?:string;
+ process_id?:number;process_creation_time?:number;sha256?:string;
  backup?:{attempted:boolean;verified:boolean;paths:string[];files?:{source:string;copy:string;bytes:number;sha256:string}[];error?:string|null}|null;
  operation_scoped_features?:string[];
  differences?:{code:string;expected:string;actual:string}[];
@@ -29,6 +30,7 @@ const describe=(code:string)=>labels[code]||code;
 /** "Don't show again for this version": the game version plus the executable fingerprint the player accepted. */
 const SKIP_KEY="nioh3-compatibility-skip";
 const fingerprint=(report:Report|null)=>report?.game_version?report.game_version+"|"+(report.differences?.find(difference=>difference.code==="executable_sha256")?.actual??""):"";
+const reportIdentity=(report:Report)=>JSON.stringify([report.executable,report.process_id,report.process_creation_time,report.sha256,fingerprint(report)]);
 const requiresReview=(report:Report|null)=>report?.game_version==="3.0.1.0" || !!report?.differences?.some(d=>d.code==="live_write_acceptance_pending");
 export function remembered(report:Report|null){
  if(requiresReview(report))return false;
@@ -43,8 +45,7 @@ export function RuntimeCompatibility({hideMismatchBanner=false}:{hideMismatchBan
  const [report,setReport]=useState<Report|null>(null),[open,setOpen]=useState(false),[busy,setBusy]=useState(false),[message,setMessage]=useState("");
  const [risk,setRisk]=useState(false),[backed,setBacked]=useState(false),[closing,setClosing]=useState(false),[skip,setSkip]=useState(false);
  const exiting=useRef(false);
- // The event listener is registered once; it reads the latest report through this ref.
- const latestReport=useRef<Report|null>(null);latestReport.current=report;
+ const attempted=useRef(new Set<string>()),deferredDetection=useRef<Report|null>(null);
  const epoch=useRef(0),queue=useRef(Promise.resolve()),mounted=useRef(true),dialog=useRef<HTMLDialogElement>(null),visible=useRef(false),pending=useRef(false);
  const canAccept=!!report?.present&&!!report.backup?.verified&&!!report.plan?.plan_id&&!report.hard_blocks?.length;
  const referenceMatched=!busy&&report?.reference_match===true&&!report.warning&&!report.hard_blocks?.length;
@@ -80,11 +81,11 @@ export function RuntimeCompatibility({hideMismatchBanner=false}:{hideMismatchBan
  }
  function show(){
   if(exiting.current||visible.current&&pending.current)return;
+  deferredDetection.current=null;
   visible.current=true;setOpen(true);setSkip(false);action("prepare");
  }
  function prompt(){
   if(exiting.current)return;
-  if(!visible.current&&remembered(latestReport.current)){quietAccept();return;}
   show();
  }
  /**
@@ -92,23 +93,28 @@ export function RuntimeCompatibility({hideMismatchBanner=false}:{hideMismatchBan
   * the same plan (fresh verified backup included) without the dialog. Any
   * block, failed backup or a different fingerprint opens the dialog instead.
   */
- function quietAccept(){
-  if(pending.current)return;
+ function quietAccept(identity:string){
+  attempted.current.add(identity);
   const request=++epoch.current;
   pending.current=true;setBusy(true);setMessage("");
   queue.current=queue.current.then(async()=>{
    let fallback=true;
+   if(request!==epoch.current||exiting.current)return;
    try{
     const prepared=await window.operations.execute({method:"runtime.compatibility",params:{action:"prepare"}});
     if(!mounted.current||request!==epoch.current||exiting.current)return;
     const plan=("compatibility" in prepared)?prepared.compatibility as Report:null;
     if(plan)setReport(plan);
-    if(plan?.present&&plan.backup?.verified&&plan.plan?.plan_id&&!plan.hard_blocks?.length&&remembered(plan)){
+    if(plan?.present&&plan.backup?.verified&&plan.plan?.plan_id&&!plan.hard_blocks?.length&&reportIdentity(plan)===identity&&remembered(plan)){
      const result=await window.operations.execute({method:"runtime.compatibility",params:{action:"accept",plan_id:plan.plan.plan_id,confirmed:true,backup_confirmed:true}});
-     if(!mounted.current||request!==epoch.current||exiting.current)return;
+     if(!mounted.current||exiting.current)return;
      const accepted=("compatibility" in result)?result.compatibility as Report:null;
+     // An acceptance already submitted can finish after a manual review opens.
+     // Notify live editors, while leaving the newer modal and its plan in control.
+     if(accepted?.accepted)window.dispatchEvent(new Event("nioh3:compatibility-accepted"));
+     if(request!==epoch.current)return;
      if(accepted)setReport(accepted);
-     if(accepted?.accepted){fallback=false;window.dispatchEvent(new Event("nioh3:compatibility-accepted"));}
+     fallback=!accepted?.accepted;
     }
    }catch(error){
     if(mounted.current&&request===epoch.current)setMessage(errorText(error));
@@ -135,12 +141,28 @@ export function RuntimeCompatibility({hideMismatchBanner=false}:{hideMismatchBan
  useEffect(()=>{
   if(!desktop)return;
   mounted.current=true;action("inspect");
-  const detected=(event:Event)=>{if(!visible.current&&!pending.current)setReport((event as CustomEvent<Report>).detail);};
+  const detected=(event:Event)=>{
+   if(visible.current||exiting.current)return;
+   const next=(event as CustomEvent<Report>).detail;
+   if(pending.current)deferredDetection.current=next;
+   else setReport(next);
+  };
   window.addEventListener("nioh3:compatibility-required",prompt);
   window.addEventListener("nioh3:compatibility-review",show);
   window.addEventListener("nioh3:compatibility-detected",detected);
   return()=>{mounted.current=false;++epoch.current;window.removeEventListener("nioh3:compatibility-required",prompt);window.removeEventListener("nioh3:compatibility-review",show);window.removeEventListener("nioh3:compatibility-detected",detected);};
  },[]);
+ useEffect(()=>{
+  if(!desktop||open||visible.current||busy||pending.current||exiting.current)return;
+  const detected=deferredDetection.current;
+  deferredDetection.current=null;
+  if(detected&&(!report||reportIdentity(detected)!==reportIdentity(report))){
+   setReport(detected);return;
+  }
+  if(!report?.present||!report.warning||report.accepted||!remembered(report))return;
+  const identity=reportIdentity(report);
+  if(!attempted.current.has(identity))quietAccept(identity);
+ },[report,busy,open]);
  useEffect(()=>{if(open&&!dialog.current?.open)dialog.current?.showModal();},[open]);
  if(!desktop)return null;
  const isVersionMismatch=!!(report?.differences?.some(d=>d.code==="game_version")||report?.hard_blocks?.some(b=>b.code==="unsupported_version"));

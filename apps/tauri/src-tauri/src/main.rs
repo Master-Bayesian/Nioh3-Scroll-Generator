@@ -563,25 +563,15 @@ fn main() {
                 profile,
                 test_root,
             )?;
-            let profile_root = roots.profile;
-            let data = roots.data;
             // Copy only small broker-owned files, never the Chromium profile.
             if !isolated {
                 if let Some(roaming) = std::env::var_os("APPDATA") {
                     let previous = std::path::PathBuf::from(roaming).join("nioh3-scroll-editor-v2");
-                    for name in ["favorites.json", "v2-preferences.json"] {
-                        let source = previous.join(name);
-                        let target = profile_root.join(name);
-                        if !target.exists()
-                            && std::fs::metadata(&source)
-                                .map(|m| m.is_file() && m.len() <= 4_000_000)
-                                .unwrap_or(false)
-                        {
-                            std::fs::copy(source, target)?;
-                        }
-                    }
+                    roots.migrate_legacy_broker_files(&previous)?;
                 }
             }
+            let profile_root = roots.profile;
+            let data = roots.data;
             storage::log(&data, "startup", env!("CARGO_PKG_VERSION"));
             worker::initialize_game_install(&profile_root);
             let pc30001 = pc30001::Binding::for_install(&profile_root);

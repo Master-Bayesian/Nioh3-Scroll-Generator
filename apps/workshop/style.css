@@ -1089,7 +1089,8 @@ dialog:has(.favorites-review) > header { flex: 0 0 auto; }
 /* One-screen character page: the list area takes the remaining height and is paged to fit it. */
 @media (min-width:1101px){
 .equipment-page.character-page{display:flex;flex-direction:column;overflow:hidden}
-.character-page>.character-body{flex:1;min-height:0;grid-template-rows:minmax(0,1fr);align-items:stretch}
+.character-controls{display:flex;flex:1;flex-direction:column;min-width:0;min-height:0;margin:0;padding:0;border:0}
+:is(.character-page,.character-controls)>.character-body{flex:1;min-height:0;grid-template-rows:minmax(0,1fr);align-items:stretch}
 .character-list{display:flex;flex-direction:column;min-height:0}
 .character-list>.character-filters,.character-list>.character-tabs,.character-list>.character-pager{flex-shrink:0}
 .character-table-wrap{flex:1;min-height:0;overflow:auto}

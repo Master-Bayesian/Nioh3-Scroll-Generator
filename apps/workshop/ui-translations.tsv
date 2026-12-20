@@ -1755,3 +1755,7 @@ PC 3.00.02 尚未完成实机写入验收	Live writes have yet to be verified in
 该武技物理与属性 HP 伤害 +50%（独立乘区，不随爱用度变化）	Physical & elemental HP damage +50% (independent multiplier, unaffected by familiarity)	この武技の物理・属性HPダメージ +50%（独立乗算、愛用度非依存）
 精力伤害 +20%（含妖怪精力上限削减，不增加 HP 伤害）	Ki damage +20% (also boosts Yokai max Ki damage; no HP damage bonus)	気力ダメージ +20%（妖怪の気力上限削り含む、HPダメージ増加なし）
 可自然掉落，但会被地狱武技判定覆盖（额外战斗加成 +0%）	Can roll naturally, but overridden by Crucible Art check (+0% extra combat bonus).	自然に抽選されますが、地獄武技判定に上書きされます（追加戦闘ボーナス +0%）。
+重新确认兼容模式后，已停止对此角色的实时写入。可查看或复制未应用的修改，放弃后才能重新读取。	Compatibility was confirmed again and live writes for this character are blocked. Review or copy your unapplied edits, then discard the draft to reload.	互換モードの再確認により、このキャラクターへの書き込みが停止されました。未適用の変更を確認またはコピーし、下書きを破棄してから再読み込みしてください。
+复制未应用的修改	Copy Unapplied Edits	未適用の変更をコピー
+重新读取实时状态（放弃草稿）	Reload Live State (Discard Draft)	ゲームの状態を再読み込み（下書きを破棄）
+角色编辑	Character Editor	キャラクター編集
