@@ -1,6 +1,40 @@
 import type { ProtectedParams } from './protected-client';
 import type { ProtectedResponse, ProtectedJob } from '../../../packages/contracts/protected-responses';
-export type ProtectedResult = Extract<ProtectedResponse, { ok: true }>['result'];
+export interface EquipmentUnlockOptions {
+  include_bag: boolean;
+  include_storehouse: boolean;
+  exclude_equipped: boolean;
+  also_remove_favorite: boolean;
+}
+
+export interface EquipmentUnlockCounts {
+  bag_unequipped_locked: number;
+  bag_unequipped_favorite: number;
+  equipped_locked: number;
+  equipped_favorite: number;
+  storehouse_locked: number;
+  storehouse_favorite: number;
+  storehouse_verified: boolean;
+}
+
+type LiveEquipmentUnlockIdentity = {
+  process_id: number;
+  creation_filetime: string;
+  container_sha256: string;
+};
+
+export type EquipmentUnlockPreview = EquipmentUnlockCounts & {
+  storehouse_status: 'verified' | 'layout_unverified';
+} & ({ source_sha256: string } | LiveEquipmentUnlockIdentity);
+
+export type EquipmentUnlockResult =
+  | { state: 'verified'; verified_unlocked: number; remaining_locked: 0 }
+  | { state: 'uncertain'; verified_unlocked: number; remaining_locked: number;
+      first_failed_container: 'bag' | 'storehouse'; first_failed_slot: number; error: string };
+
+export type ProtectedResult = Extract<ProtectedResponse, { ok: true }>['result']
+  | { equipment_unlock_preview: EquipmentUnlockPreview }
+  | { equipment_unlock: EquipmentUnlockResult };
 
 // The renderer cannot register arbitrary paths, obtain templates, or submit raw records.
 export type PublicOperation =
@@ -12,6 +46,11 @@ export type PublicOperation =
   | { method: 'save.inventory'; params: ProtectedParams<'save.inventory'> }
   | { method: 'save.audit_scrolls'; params: ProtectedParams<'save.audit_scrolls'> }
   | { method: 'save.character'; params: ProtectedParams<'save.character'> }
+  | { method: 'save.equipment_unlock_preview'; params: { save_id: string } }
+  | { method: 'save.prepare_equipment_unlock_all'; params: { save_id: string; source_sha256: string; options: EquipmentUnlockOptions } }
+  | { method: 'runtime.equipment_unlock_preview'; params: Record<string, never> }
+  | { method: 'runtime.equipment_unlock_all'; params: LiveEquipmentUnlockIdentity & {
+      operation_id: string; save_path?: string; options: EquipmentUnlockOptions } }
   | { method: 'save.prepare_character_edit'; params: ProtectedParams<'save.prepare_character_edit'> }
   | { method: 'save.prepare_edit'; params: ProtectedParams<'save.prepare_edit'> }
   | { method: 'save.prepare_delete'; params: ProtectedParams<'save.prepare_delete'> }

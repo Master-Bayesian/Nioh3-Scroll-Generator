@@ -7023,6 +7023,102 @@
     "可自然掉落，但会被地狱武技判定覆盖（额外战斗加成 +0%）": [
       "Can roll naturally, but overridden by Crucible Art check (+0% extra combat bonus).",
       "自然に抽選されますが、地獄武技判定に上書きされます（追加戦闘ボーナス +0%）。"
+    ],
+    "重新确认兼容模式后，已停止对此角色的实时写入。可查看或复制未应用的修改，放弃后才能重新读取。": [
+      "Compatibility was confirmed again and live writes for this character are blocked. Review or copy your unapplied edits, then discard the draft to reload.",
+      "互換モードの再確認により、このキャラクターへの書き込みが停止されました。未適用の変更を確認またはコピーし、下書きを破棄してから再読み込みしてください。"
+    ],
+    "复制未应用的修改": [
+      "Copy Unapplied Edits",
+      "未適用の変更をコピー"
+    ],
+    "重新读取实时状态（放弃草稿）": [
+      "Reload Live State (Discard Draft)",
+      "ゲームの状態を再読み込み（下書きを破棄）"
+    ],
+    "角色编辑": [
+      "Character Editor",
+      "キャラクター編集"
+    ],
+    "一键解锁受保护装备": [
+      "Unlock All Protected Equipment",
+      "保護された装備を一括解除"
+    ],
+    "背包（未装备）": [
+      "Bag (Unequipped)",
+      "所持品（未装備）"
+    ],
+    "当前装备中": [
+      "Currently Equipped",
+      "装備中"
+    ],
+    "背包": [
+      "Bag",
+      "所持品"
+    ],
+    "受保护": [
+      "Protected",
+      "保護中"
+    ],
+    "排除当前装备中的装备": [
+      "Exclude currently equipped items",
+      "装備中のアイテムを除外"
+    ],
+    "同时移出喜好项目": [
+      "Also remove from Favorites",
+      "お気に入りからも外す"
+    ],
+    "仓库布局尚未验证，暂仅支持解锁背包。": [
+      "Only the Bag can be unlocked because the Storehouse layout could not be verified.",
+      "蔵のレイアウトを確認できないため、所持品のみ解除できます。"
+    ],
+    "解锁仅清除保护标记（+0x18 的 0x04 位）。词条、等级和强化武技保持原样。": [
+      "Unlocking clears the protection flag (+0x18, bit mask 0x04). Effects, levels, and enhanced skills are preserved.",
+      "装備の保護フラグ（+0x18 の 0x04 ビット）を解除します。特殊効果、レベル、強化武技は維持されます。"
+    ],
+    "到神社存档后，实时修改才会写入存档文件。": [
+      "Save at a shrine to persist live changes.",
+      "リアルタイムの変更を保存するには、社でセーブしてください。"
+    ],
+    "正在处理装备保护状态…": [
+      "Processing equipment protection…",
+      "装備の保護状態を処理中…"
+    ],
+    "生成解锁计划": [
+      "Prepare Unlock Plan",
+      "解除プランを作成"
+    ],
+    "确认解锁": [
+      "Confirm Unlock",
+      "解除を確定"
+    ],
+    "已验证解锁": [
+      "Verified unlocks",
+      "解除確認済み"
+    ],
+    "仍受保护或未确认": [
+      "Still protected or unverified",
+      "保護中または未確認"
+    ],
+    "首个失败槽位": [
+      "First failed slot",
+      "最初に失敗したスロット"
+    ],
+    "批次已停止。请先在游戏内核对装备保护状态。": [
+      "The batch stopped. Check equipment protection in the game before continuing.",
+      "一括解除を停止しました。ゲーム内で装備の保護状態を確認してください。"
+    ],
+    "喜好项目": [
+      "Favorites",
+      "お気に入り"
+    ],
+    "解锁前会备份选中的存档。请选择当前游戏角色的存档。": [
+      "Unlocking backs up the selected save first. Choose the save for the character loaded in the game.",
+      "解除の前に選択したセーブをバックアップします。現在のキャラクターのセーブを選択してください。"
+    ],
+    "请在解锁窗口选择当前角色的存档，再重新核对。": [
+      "Select the active character's save in the unlock dialog and review the preview again.",
+      "解除ダイアログで現在のキャラクターのセーブを選択し、再度確認してください。"
     ]
   },
   "game": {

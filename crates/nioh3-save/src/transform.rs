@@ -275,6 +275,16 @@ impl SaveTransformHost {
         Ok(self.finish(edited, slots, checksum))
     }
 
+    /// Clear protection marks in a reviewed save without changing item data.
+    pub fn unlock_equipment(
+        &self,
+        options: crate::character::equipment_unlock::UnlockOptions,
+    ) -> Result<PlannedWrite, SaveReadError> {
+        let mut edited = self.plaintext.clone();
+        let checksum = crate::character::equipment_unlock::clear(&mut edited, options)?;
+        Ok(self.finish(edited, Vec::new(), checksum))
+    }
+
     /// Clear occupied records in place without compacting the array.
     ///
     /// Mirrors `prepare_delete` / `delete_many`.

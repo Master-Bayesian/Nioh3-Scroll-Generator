@@ -8,6 +8,8 @@
 //! (`docs/knowledge/V082_LIVE_CHARACTER_EQUIPMENT_RESEARCH_20260926.md`).
 
 use crate::error::SaveReadError;
+
+pub mod equipment_unlock;
 use serde::{Deserialize, Serialize};
 
 /// First byte of the owned-equipment array.

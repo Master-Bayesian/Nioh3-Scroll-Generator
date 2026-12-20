@@ -455,6 +455,8 @@ impl SaveSource {
             | "prepare_install_many"
             | "template"
             | "prepare_edit"
+            | "equipment_unlock_preview"
+            | "prepare_equipment_unlock_all"
             | "prepare_character_edit"
             | "prepare_resign"
             | "prepare_restore"

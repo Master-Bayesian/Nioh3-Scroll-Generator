@@ -15,6 +15,8 @@ use crate::error::RuntimeError;
 use crate::inventory::{InventoryMemory, CONTAINER_BIAS, GLOBAL_SLOT_RVA};
 use crate::mutation::memory::TargetProcess;
 
+pub mod equipment_unlock;
+
 /// The only build this layout was observed on.
 pub const CHARACTER_GAME_VERSION: &str = "2.0.2.0";
 /// Module global holding the player data object.
@@ -95,11 +97,9 @@ const STOREHOUSE_EQUIPMENT_SLOTS: usize = 4000;
 const ITEM_RECORD_FLAGS: u32 = 0x20_0000 | 0x80_0000 | 0x80;
 
 /// The held and stored item arrays inside the player object. Live order:
-/// equipment, held items, storehouse equipment (4000), stored items; the save
-/// omits the storehouse equipment between them, so the live storage offset
-/// cannot be taken from the save layout (it pointed at storehouse equipment
-/// and the capacity check refused it, 2026-09-27). Records are identical to
-/// the save's (`nioh3_save::character::ItemContainer`).
+/// equipment, held items, storehouse equipment (4000), stored items. The live
+/// offsets cannot be taken from the save layout. Item records are identical
+/// to the save's (`nioh3_save::character::ItemContainer`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LiveItemContainer {
     /// 持有.
@@ -935,6 +935,7 @@ mod tests {
 
     struct Fake {
         bytes: RefCell<BTreeMap<u64, u8>>,
+        fail_field_write: std::cell::Cell<Option<u64>>,
         creation: u64,
     }
 
@@ -942,6 +943,7 @@ mod tests {
         fn new() -> Self {
             let fake = Self {
                 bytes: RefCell::new(BTreeMap::new()),
+                fail_field_write: std::cell::Cell::new(None),
                 creation: 77,
             };
             fake.put(BASE + PLAYER_POINTER_RVA, &PLAYER.to_le_bytes());
@@ -1011,6 +1013,9 @@ mod tests {
         }
         fn write(&mut self, address: u64, data: &[u8]) -> Result<(), RuntimeError> {
             self.writes.push((address, data.to_vec()));
+            if self.fake.fail_field_write.get() == Some(address) {
+                return Err(layout("injected field write failure"));
+            }
             self.fake.put(address, data);
             Ok(())
         }
@@ -1239,6 +1244,138 @@ mod tests {
                 item_id: 0x24AF
             }
         );
+    }
+
+    #[test]
+    fn equipment_unlock_reports_partial_failure_and_stops_before_next_slot() {
+        use equipment_unlock::{apply, capture, EquipmentFlags, EquipmentFlagsEdit, UnlockOutcome};
+
+        let fake = Fake::new();
+        let bag = PLAYER + EQUIPMENT_OFFSET;
+        let storehouse = bag - CONTAINER_BIAS + 0xE7740;
+        for address in [bag, storehouse, storehouse + 0xE8] {
+            fake.put(address, &[1, 0]);
+            fake.put(address + 0x18, &[0x85, 0x35, 0x32, 0x07]);
+        }
+        let reviewed = capture(&fake, CURRENT_CHARACTER_LAYOUT).unwrap();
+        let edits = [
+            EquipmentFlagsEdit {
+                container: EquipmentFlags::Bag,
+                slot: 0,
+            },
+            EquipmentFlagsEdit {
+                container: EquipmentFlags::Storehouse,
+                slot: 0,
+            },
+            EquipmentFlagsEdit {
+                container: EquipmentFlags::Storehouse,
+                slot: 1,
+            },
+        ];
+        let mut writer = Writer {
+            fake: &fake,
+            writes: Vec::new(),
+            creation: fake.creation,
+        };
+        fake.fail_field_write.set(Some(storehouse + 0x18));
+        let outcome = apply(
+            &fake,
+            &mut writer,
+            CURRENT_CHARACTER_LAYOUT,
+            &reviewed,
+            &edits,
+            true,
+        );
+        let UnlockOutcome::Uncertain(partial) = outcome else {
+            panic!("{outcome:?}")
+        };
+        assert_eq!(partial.verified_unlocked, 1);
+        assert_eq!(partial.remaining_locked, 2);
+        assert_eq!(partial.first_failed_container, EquipmentFlags::Storehouse);
+        assert_eq!(partial.first_failed_slot, 0);
+        assert_eq!(
+            writer.writes,
+            [
+                (bag + 0x1A, vec![0x30]),
+                (bag + 0x18, vec![0x81]),
+                (storehouse + 0x1A, vec![0x30]),
+                (storehouse + 0x18, vec![0x81]),
+            ]
+        );
+        assert_eq!(fake.read(bag + 0x18, 4).unwrap(), [0x81, 0x35, 0x30, 0x07]);
+        assert_eq!(
+            fake.read(storehouse + 0x18, 4).unwrap(),
+            [0x85, 0x35, 0x30, 0x07]
+        );
+        assert_eq!(
+            fake.read(storehouse + 0xE8 + 0x18, 4).unwrap(),
+            [0x85, 0x35, 0x32, 0x07]
+        );
+        writer.writes.clear();
+        assert!(matches!(
+            apply(
+                &fake,
+                &mut writer,
+                CURRENT_CHARACTER_LAYOUT,
+                &reviewed,
+                &edits,
+                true,
+            ),
+            UnlockOutcome::Rejected(_)
+        ));
+        assert!(writer.writes.is_empty());
+    }
+
+    #[test]
+    fn equipment_unlock_refuses_unverified_storehouse_and_allows_bag() {
+        use equipment_unlock::{apply, capture, EquipmentFlags, EquipmentFlagsEdit, UnlockOutcome};
+
+        let fake = Fake::new();
+        let bag = PLAYER + EQUIPMENT_OFFSET;
+        let capacity = bag - CONTAINER_BIAS + 0x1CA040;
+        fake.put(bag, &[1, 0]);
+        fake.put(bag + 0x18, &[0x04, 0x00, 0x02, 0x00]);
+        fake.put(capacity, &3999u64.to_le_bytes());
+        let reviewed = capture(&fake, CURRENT_CHARACTER_LAYOUT).unwrap();
+        assert!(reviewed.storehouse.is_none());
+        let mut writer = Writer {
+            fake: &fake,
+            writes: Vec::new(),
+            creation: fake.creation,
+        };
+        let storehouse = EquipmentFlagsEdit {
+            container: EquipmentFlags::Storehouse,
+            slot: 0,
+        };
+        assert!(matches!(
+            apply(
+                &fake,
+                &mut writer,
+                CURRENT_CHARACTER_LAYOUT,
+                &reviewed,
+                &[storehouse],
+                false,
+            ),
+            UnlockOutcome::Rejected(_)
+        ));
+        assert!(writer.writes.is_empty());
+        let bag_edit = EquipmentFlagsEdit {
+            container: EquipmentFlags::Bag,
+            slot: 0,
+        };
+        assert_eq!(
+            apply(
+                &fake,
+                &mut writer,
+                CURRENT_CHARACTER_LAYOUT,
+                &reviewed,
+                &[bag_edit],
+                false,
+            ),
+            UnlockOutcome::Verified { unlocked: 1 }
+        );
+        assert_eq!(writer.writes, [(bag + 0x18, vec![0])]);
+        assert_eq!(fake.read(bag + 0x1A, 1).unwrap(), [0x02]);
     }
 
     #[test]

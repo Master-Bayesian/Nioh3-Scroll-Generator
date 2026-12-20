@@ -127,6 +127,139 @@ fn allow_scroll_dispatched_unverified(response: &mut Value) {
     }
 }
 
+fn extend_equipment_unlock(request: &mut Value, response: &mut Value) -> Result<(), String> {
+    fn object(properties: Value, required: &[&str]) -> Value {
+        json!({
+            "type": "object", "additionalProperties": false,
+            "properties": properties, "required": required,
+        })
+    }
+
+    let save_id = json!({"type":"string", "pattern":"^[0-9a-f]{32,64}$"});
+    let digest = json!({"type":"string", "pattern":"^[0-9a-f]{64}$"});
+    let source_digest = json!({"type":"string", "pattern":"^[0-9a-fA-F]{64}$"});
+    let pid = json!({"type":"integer", "minimum":1, "maximum":u32::MAX});
+    let filetime = json!({"type":"string", "pattern":"^[0-9]{1,20}$"});
+    let options = object(
+        json!({
+            "include_bag":{"type":"boolean"}, "include_storehouse":{"type":"boolean"},
+            "exclude_equipped":{"type":"boolean"}, "also_remove_favorite":{"type":"boolean"},
+        }),
+        &["include_bag", "include_storehouse"],
+    );
+    let methods = [
+        (
+            "save.equipment_unlock_preview",
+            object(json!({"save_id":save_id}), &["save_id"]),
+        ),
+        (
+            "save.prepare_equipment_unlock_all",
+            object(
+                json!({
+                    "save_id":save_id, "source_sha256":source_digest, "options":options,
+                }),
+                &["save_id", "source_sha256", "options"],
+            ),
+        ),
+        ("runtime.equipment_unlock_preview", object(json!({}), &[])),
+        (
+            "runtime.equipment_unlock_all",
+            object(
+                json!({
+                    "process_id":pid, "creation_filetime":filetime, "container_sha256":digest,
+                    "options":options, "save_path":{"type":"string", "minLength":1, "maxLength":1024},
+                    "operation_id":{"type":"string", "pattern":"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"},
+                }),
+                &[
+                    "process_id",
+                    "creation_filetime",
+                    "container_sha256",
+                    "options",
+                    "operation_id",
+                ],
+            ),
+        ),
+    ];
+    let variants = request["oneOf"]
+        .as_array_mut()
+        .ok_or("missing request variants")?;
+    let job = &mut response["definitions"]["ProtectedJob"]["properties"];
+    let job_kinds = job["kind"]["enum"]
+        .as_array_mut()
+        .ok_or("missing job kinds")?;
+    for (method, params) in methods {
+        variants.push(object(
+            json!({
+                "protocol":{"const":1}, "id":{"type":"string","minLength":1,"maxLength":64},
+                "method":{"const":method}, "params":params,
+            }),
+            &["protocol", "id", "method", "params"],
+        ));
+        job_kinds.push(json!(method));
+    }
+
+    let count = json!({"type":"integer", "minimum":0, "maximum":6500});
+    let mut preview = object(
+        json!({
+            "bag_unequipped_locked":count, "bag_unequipped_favorite":count,
+            "equipped_locked":count, "equipped_favorite":count,
+            "storehouse_locked":count, "storehouse_favorite":count,
+            "storehouse_verified":{"type":"boolean"},
+            "storehouse_status":{"enum":["verified","layout_unverified"]},
+            "source_sha256":source_digest, "process_id":pid, "creation_filetime":filetime,
+            "container_sha256":digest,
+        }),
+        &[
+            "bag_unequipped_locked",
+            "bag_unequipped_favorite",
+            "equipped_locked",
+            "equipped_favorite",
+            "storehouse_locked",
+            "storehouse_favorite",
+            "storehouse_verified",
+            "storehouse_status",
+        ],
+    );
+    preview["oneOf"] = json!([
+        {"required":["source_sha256"], "not":{"anyOf":[{"required":["process_id"]},
+            {"required":["creation_filetime"]}, {"required":["container_sha256"]}]}},
+        {"required":["process_id","creation_filetime","container_sha256"], "not":{"required":["source_sha256"]}},
+    ]);
+    let verified = object(
+        json!({
+            "state":{"const":"verified"}, "verified_unlocked":count, "remaining_locked":{"const":0},
+        }),
+        &["state", "verified_unlocked", "remaining_locked"],
+    );
+    let uncertain = object(
+        json!({
+            "state":{"const":"uncertain"}, "verified_unlocked":count, "remaining_locked":count,
+            "first_failed_container":{"enum":["bag","storehouse"]}, "first_failed_slot":count,
+            "error":{"type":"string"},
+        }),
+        &[
+            "state",
+            "verified_unlocked",
+            "remaining_locked",
+            "first_failed_container",
+            "first_failed_slot",
+            "error",
+        ],
+    );
+    let results = job["result"]["anyOf"]
+        .as_array_mut()
+        .ok_or("missing job result variants")?;
+    results.push(object(
+        json!({"equipment_unlock_preview":preview}),
+        &["equipment_unlock_preview"],
+    ));
+    results.push(object(
+        json!({"equipment_unlock":{"oneOf":[verified,uncertain]}}),
+        &["equipment_unlock"],
+    ));
+    Ok(())
+}
+
 /// The loaded protected contract.
 pub struct Contract {
     digest: String,
@@ -146,7 +279,9 @@ impl Contract {
             serde_json::from_slice::<Value>(bytes).map_err(|error| error.to_string())
         };
         let mut schemas = [parse(&request_bytes)?, parse(&response_bytes)?];
-        allow_scroll_dispatched_unverified(&mut schemas[1]);
+        let [request, response] = &mut schemas;
+        allow_scroll_dispatched_unverified(response);
+        extend_equipment_unlock(request, response)?;
         let request = jsonschema::validator_for(&schemas[0]).map_err(|error| error.to_string())?;
         let response = jsonschema::validator_for(&schemas[1]).map_err(|error| error.to_string())?;
         let mut digest = Sha256::new();
@@ -329,5 +464,50 @@ fn installed_contract() -> Result<(), String> {
     let mut bad_rules = rules_resp.clone();
     bad_rules["result"]["enhanced_skills"][0]["bonus_kind"] = json!("unknown");
     assert!(!c.response_valid(&bad_rules));
+    Ok(())
+}
+
+#[test]
+fn equipment_unlock_schema_accepts_jobs_without_changing_raw_digest() -> Result<(), String> {
+    let mut contract =
+        Contract::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/contracts"))?;
+    let request = json!({
+        "protocol":1, "id":"unlock", "method":"runtime.equipment_unlock_all",
+        "params":{
+            "process_id":42,"creation_filetime":"133000000000000000",
+            "container_sha256":"a".repeat(64),
+            "operation_id":"d7987766-db02-4af1-91c8-bc3a73652f10",
+            "options":{"include_bag":true,"include_storehouse":false}
+        }
+    });
+    let mut malformed = request.clone();
+    malformed["params"]["creation_filetime"] = json!(133000000000000000u64);
+    let result = json!({
+        "protocol":1, "id":"unlock", "ok":true,
+        "result":{
+            "job_id":"a".repeat(32), "kind":"runtime.equipment_unlock_all",
+            "state":"completed", "sequence":2, "cancellable":false, "progress":null,
+            "error":null, "result":{"equipment_unlock":{
+                "state":"uncertain", "verified_unlocked":2, "remaining_locked":3,
+                "first_failed_container":"storehouse","first_failed_slot":17,"error":"fixture"
+            }}
+        }
+    });
+    let mut invalid_result = result.clone();
+    invalid_result["result"]["result"]["equipment_unlock"]["first_failed_container"] =
+        json!("storage");
+    for pc30001 in [false, true] {
+        if pc30001 {
+            contract.enable_pc30001()?;
+        }
+        assert_eq!(
+            contract.digest(),
+            "e72032aba64cbeb56f679a3d4d03372965f99c6dda565bc3fae45b5a1dbacef7"
+        );
+        assert!(contract.request_valid(&request));
+        assert!(!contract.request_valid(&malformed));
+        assert!(contract.response_valid(&result));
+        assert!(!contract.response_valid(&invalid_result));
+    }
     Ok(())
 }
