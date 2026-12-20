@@ -24,6 +24,7 @@ Run `./tools/check_models.ps1 -Model PcSaveAdmission` for the focused check, the
 
 ## Run the applicable gates
 
+- Follow the [Explicit Contracts Engineering Gate](EXPLICIT_CONTRACTS_GATE.md) for domain boundaries, edit modes, wire contracts, native structs or descriptors, and community PR integration.
 - Run `npm run typecheck`, `npm run lint`, `npm test` and `npm run check:quality`. The last command exercises valid, faulty and disabled-rule controls. Check localized UI with `node tools/audit_v2_ui_locales.mjs`.
 - Run `cargo clippy --all-targets -- -D warnings` and the affected tests for each changed crate. Include the `test-fake` profile where supported. Verify the actual worker processes and framed responses when a protocol changes.
 - Run `./tools/run_python_tests.ps1 -ScriptPath tools/audit_documentation.py` for documentation changes. Pass `-Python` with the prepared interpreter when needed. Keep reproducible evidence under the external `deliverables/` tree.

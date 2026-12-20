@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 
-const gateDoc = "docs/engineering/EXPLICIT_CONTRACTS_GATE.md";
+const engineeringDocs = "docs/engineering/";
+const gateDocName = "EXPLICIT_CONTRACTS_GATE.md";
+const gateDoc = engineeringDocs + gateDocName;
+const engineeringDiscipline = engineeringDocs + "ENGINEERING_DISCIPLINE.md";
 const pc3Host = "crates/nioh3-protected/src/pc30001.rs";
 const pc3Workshop = "apps/workshop/pc3-equipment-edit.ts";
 const protectedContract = "crates/nioh3-protected/src/contract.rs";
@@ -21,7 +25,7 @@ const readSource = (path: string) => readFileSync(repoFile(path), "utf8");
 
 function assertGateRouter(docExists: boolean, router: string): void {
   assert.ok(docExists, "Missing " + gateDoc);
-  assert.ok(router.includes(gateDoc), "AGENTS.md must route to " + gateDoc);
+  assert.ok(router.includes("](" + gateDocName + ")"), engineeringDiscipline + " must link to " + gateDoc);
 }
 
 // Preserve offsets while hiding nested comments and Rust literals from brace scanning.
@@ -131,8 +135,16 @@ const readSchemas = () => ([
   readFileSync(repoFile("packages/contracts/protected-response.schema.json")),
 ] as const);
 
-test("the explicit contracts gate is present and linked from AGENTS.md", () => {
-  assertGateRouter(existsSync(repoFile(gateDoc)), readSource("AGENTS.md"));
+test("the explicit contracts gate is present and linked from engineering discipline", () => {
+  assertGateRouter(existsSync(repoFile(gateDoc)), readSource(engineeringDiscipline));
+});
+
+test("the local AGENTS.md is untracked", () => {
+  const tracked = execFileSync("git", ["ls-files", "--", "AGENTS.md"], {
+    cwd: repoFile(""),
+    encoding: "utf8",
+  });
+  assert.equal(tracked, "", "Root AGENTS.md must stay local and gitignored");
 });
 
 test("PC3 owned-edit validators use domain errors", () => {

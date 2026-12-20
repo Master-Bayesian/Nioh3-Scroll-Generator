@@ -3,6 +3,7 @@
 `docs/` holds the repository's public documentation.
 
 - [Engineering discipline](engineering/ENGINEERING_DISCIPLINE.md) covers state models, validation and acceptance evidence.
+- [Explicit Contracts Engineering Gate](engineering/EXPLICIT_CONTRACTS_GATE.md) covers domain and interface changes.
 - [Product feature catalog](product/FEATURES.md) records shipped user-visible
   behavior, safety boundaries, and implementation anchors. Version records live
   under `product/releases/`.
