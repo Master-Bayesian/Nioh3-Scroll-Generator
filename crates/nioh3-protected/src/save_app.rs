@@ -636,7 +636,8 @@ impl SaveApplication {
         self.source.layout_gate(decrypted.layout(), true)?;
         let original =
             nioh3_save::shura_jade::snapshot(decrypted.as_bytes()).map_err(HostError::from_save)?;
-        let edit = crate::shura_jade::requested_edit(params)?.into();
+        let intent = crate::shura_jade::requested_edit(params)?;
+        let edit = intent.into();
         let updated = original.replacement(edit).map_err(HostError::from_save)?;
         let plan = self
             .host()
@@ -649,7 +650,7 @@ impl SaveApplication {
             plan,
             json!({
                 "shura_jade": {"before": crate::shura_jade::save_values(original),
-                              "after": crate::shura_jade::save_values(updated)},
+                              "after": crate::shura_jade::save_values(updated), "intent": intent.intent()},
             }),
         ))
     }

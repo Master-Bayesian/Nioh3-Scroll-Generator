@@ -75,9 +75,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
+name = "nioh3-domain"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "nioh3-runtime"
 version = "0.1.0"
 dependencies = [
+ "nioh3-domain",
  "serde_json",
  "sha2",
  "windows-sys",

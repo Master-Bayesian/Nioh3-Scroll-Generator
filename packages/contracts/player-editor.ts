@@ -208,7 +208,12 @@ export interface PlayerEdit {
 export type PlayerEditorResult = PrestigeSnapshot | PrestigeEdit | PlayerResources | PlayerEdit | SaveShuraJade | LiveShuraJade | ShuraJadeEdit;
 
 export type ShuraJadeField = "quantity" | "count_a" | "count_b" | "stat";
-export type ShuraJadeChange = { field: ShuraJadeField; value: string };
+export type ShuraJadeChange = { field: ShuraJadeField; value: string } | { kind: "gain"; delta: string };
+export interface ShuraJadeReview {
+  before: ShuraJadeValues;
+  after: ShuraJadeValues;
+  intent?: ShuraJadeChange;
+}
 
 type ProcessReview = { process_id: number; process_birth: string; snapshot_id: string };
 type SaveReview = { save_id: string; source_sha256: string };
@@ -244,6 +249,7 @@ export interface ShuraJadeEdit {
   shura_jade_edit: {
     operation_id: string | null;
     state: "verified" | "rejected" | "uncertain" | "not_applied" | "expired";
+    intent?: ShuraJadeChange;
     before: ShuraJadeValues | null;
     after: ShuraJadeValues | null;
     error: string | null;

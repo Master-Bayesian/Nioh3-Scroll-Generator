@@ -1,5 +1,5 @@
 import type { SaveInventory, SavePlan, SaveReference, OperationReceipt, ProtectedJob } from '../../../packages/contracts/protected-responses';
-import type { SaveShuraJade, ShuraJadeChange } from "../../../packages/contracts/player-editor";
+import type { SaveShuraJade, ShuraJadeChange, ShuraJadeReview } from "../../../packages/contracts/player-editor";
 import type { ProtectedParams } from './protected-client';
 import type { EquipmentUnlockOptions, OperationsApi, PublicOperation } from './operations-api';
 import { OperationController } from './operation-controller';
@@ -184,8 +184,8 @@ export class SaveSession {
       save_id: view.save_id, source_sha256: view.source_sha256, options,
     } }), snapshot);
   }
-  prepareShuraJade(edit: ShuraJadeChange, reviewed: SaveShuraJade) {
-    return this.prepare(snapshot => {
+  async prepareShuraJade(edit: ShuraJadeChange, reviewed: SaveShuraJade) {
+    const plan = await this.prepare(snapshot => {
       if (snapshot.save_id !== reviewed.save_id || snapshot.source_sha256 !== reviewed.source_sha256) {
         throw new Error('STALE_SHURA_JADE_REVIEW');
       }
@@ -193,6 +193,11 @@ export class SaveSession {
         ...edit, save_id: reviewed.save_id, source_sha256: reviewed.source_sha256,
       } });
     });
+    const review = plan.preview.shura_jade as ShuraJadeReview | undefined;
+    if (!review?.before || !review.after) {
+      throw new Error('SHURA_JADE_REVIEW_EXPECTED');
+    }
+    return { ...plan, review: { shura_jade: review } };
   }
   commit(reviewedPlanId: string) {
     return this.perform(async () => {

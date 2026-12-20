@@ -1,5 +1,6 @@
 //! Public Blood Jade values and durable live edit receipts.
 use crate::{player_receipts, HostError};
+use nioh3_domain::shura_jade::{GainError, BONUS_PER_TIER, MAX_DELTA, MIN_DELTA, THRESHOLDS};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
@@ -11,9 +12,26 @@ pub(crate) enum Edit {
     CountA(u32),
     CountB(u32),
     Stat(u64),
+    Gain(u32),
 }
 
 pub(crate) fn requested_edit(params: &Value) -> Result<Edit, HostError> {
+    if params["kind"] == "gain" {
+        let delta = params["delta"]
+            .as_str()
+            .filter(|value| {
+                !value.starts_with('0') && value.bytes().all(|byte| byte.is_ascii_digit())
+            })
+            .and_then(|value| value.parse::<u32>().ok())
+            .filter(|delta| (MIN_DELTA..=MAX_DELTA).contains(delta))
+            .ok_or_else(|| {
+                HostError::coded(
+                    GainError::DeltaInvalid.code(),
+                    GainError::DeltaInvalid.to_string(),
+                )
+            })?;
+        return Ok(Edit::Gain(delta));
+    }
     let value = params["value"]
         .as_str()
         .filter(|text| {
@@ -22,15 +40,28 @@ pub(crate) fn requested_edit(params: &Value) -> Result<Edit, HostError> {
                 && text.bytes().all(|b| b.is_ascii_digit())
                 && (*text == "0" || !text.starts_with('0'))
         })
-        .and_then(|text| text.parse::<u64>().ok())
         .ok_or_else(HostError::invalid_request)?;
-    let small = || u32::try_from(value).map_err(|_| HostError::invalid_request());
+    let overflow = || HostError::coded(GainError::Overflow.code(), GainError::Overflow.to_string());
+    let value = value.parse::<u64>().map_err(|_| overflow())?;
+    let small = || u32::try_from(value).map_err(|_| overflow());
     match params["field"].as_str() {
         Some("quantity") => Ok(Edit::Quantity(small()?)),
         Some("count_a") => Ok(Edit::CountA(small()?)),
         Some("count_b") => Ok(Edit::CountB(small()?)),
         Some("stat") => Ok(Edit::Stat(value)),
         _ => Err(HostError::invalid_request()),
+    }
+}
+
+impl Edit {
+    pub(crate) fn intent(self) -> Value {
+        match self {
+            Self::Quantity(n) => json!({"field":"quantity","value":n.to_string()}),
+            Self::CountA(n) => json!({"field":"count_a","value":n.to_string()}),
+            Self::CountB(n) => json!({"field":"count_b","value":n.to_string()}),
+            Self::Stat(n) => json!({"field":"stat","value":n.to_string()}),
+            Self::Gain(n) => json!({"kind":"gain","delta":n.to_string()}),
+        }
     }
 }
 
@@ -41,6 +72,7 @@ impl From<Edit> for nioh3_save::shura_jade::Edit {
             Edit::CountA(n) => Self::CountA(n),
             Edit::CountB(n) => Self::CountB(n),
             Edit::Stat(n) => Self::Stat(n),
+            Edit::Gain(n) => Self::Gain(n),
         }
     }
 }
@@ -52,19 +84,10 @@ impl From<Edit> for nioh3_runtime::shura_jade::Edit {
             Edit::CountA(n) => Self::CountA(n),
             Edit::CountB(n) => Self::CountB(n),
             Edit::Stat(n) => Self::Stat(n),
+            Edit::Gain(n) => Self::Gain(n),
         }
     }
 }
-
-// PC 3.0.2.0 archive_03[990], in native reward order.
-const CUMULATIVE_THRESHOLDS: [u32; 100] = [
-    1, 2, 4, 6, 9, 12, 16, 20, 25, 30, 41, 53, 66, 80, 95, 111, 128, 146, 165, 185, 207, 231, 257,
-    285, 315, 347, 381, 417, 455, 495, 537, 581, 627, 675, 725, 777, 831, 887, 945, 1005, 1067,
-    1131, 1197, 1265, 1335, 1407, 1481, 1557, 1635, 1715, 1797, 1881, 1967, 2055, 2145, 2237, 2331,
-    2427, 2525, 2625, 2728, 2834, 2943, 3055, 3170, 3288, 3409, 3533, 3660, 3790, 3923, 4059, 4198,
-    4340, 4485, 4633, 4784, 4938, 5095, 5255, 5419, 5587, 5759, 5935, 6115, 6299, 6487, 6679, 6875,
-    7075, 7295, 7535, 7795, 8075, 8365, 8665, 8965, 9265, 9565, 9999,
-];
 
 fn values(
     quantity: Option<u32>,
@@ -74,7 +97,7 @@ fn values(
     count_b: u32,
     stat: Option<u64>,
 ) -> Value {
-    let tier = CUMULATIVE_THRESHOLDS.partition_point(|&threshold| threshold <= count_b);
+    let tier = THRESHOLDS.partition_point(|&threshold| threshold <= count_b);
     json!({
         "owned": quantity.is_some(), "quantity": quantity, "count_a": count_a,
         // Carry the historical key for persisted receipt compatibility.
@@ -82,8 +105,8 @@ fn values(
         "notification_pending": notification_pending, "count_b": count_b,
         "stat": stat.map(|n| n.to_string()), "paid": paid,
         "available": paid.and_then(|amount| u64::from(count_a).checked_sub(amount)),
-        "cumulative_tier": tier, "next_threshold": CUMULATIVE_THRESHOLDS.get(tier),
-        "attack_bonus": 3 * tier.div_ceil(2), "defense_bonus": 3 * (tier / 2),
+        "cumulative_tier": tier, "next_threshold": THRESHOLDS.get(tier),
+        "attack_bonus": BONUS_PER_TIER as usize * tier.div_ceil(2), "defense_bonus": BONUS_PER_TIER as usize * (tier / 2),
     })
 }
 
@@ -103,10 +126,14 @@ fn receipt_path(root: &Path, id: &str) -> PathBuf {
 }
 
 fn public(receipt: Value) -> Value {
-    json!({"shura_jade_edit":{
+    let mut result = json!({"shura_jade_edit":{
         "operation_id": receipt["operation_id"], "state": receipt["state"],
         "before": receipt["before"], "after": receipt["after"], "error": receipt["error"],
-    }})
+    }});
+    if let Some(intent) = receipt.get("intent") {
+        result["shura_jade_edit"]["intent"] = intent.clone();
+    }
+    result
 }
 
 pub(crate) fn status(root: &Path, params: &Value) -> Result<Value, HostError> {
@@ -191,7 +218,8 @@ mod live {
         }
         player_receipts::assert_no_pending(root)?;
         let id = player_receipts::operation_id(params)?;
-        let edit = requested_edit(params)?.into();
+        let intent = requested_edit(params)?;
+        let edit = intent.into();
         let before = read()?;
         if params["confirmed"] != true
             || params["process_id"] != before.pid
@@ -208,7 +236,7 @@ mod live {
         }
         let (after, _) = before.plan(edit).map_err(HostError::from_runtime)?;
         let mut receipt = json!({
-            "operation_id":id, "state":"uncertain", "request_digest":request_digest(params),
+            "operation_id":id, "state":"uncertain", "request_digest":request_digest(params), "intent":intent.intent(),
             "process_id":before.pid, "process_birth":before.birth.to_string(),
             "before_id":before.id(), "after_id":after.id(), "before":public_values(&before),
             "after":public_values(&after), "error":null,
@@ -400,4 +428,80 @@ mod tests {
         ));
         std::fs::remove_dir_all(root).unwrap();
     }
+}
+
+#[cfg(test)]
+#[test]
+#[allow(clippy::unwrap_used, clippy::panic)]
+fn gain_receipt_binds_digest_and_recovers_only_exact_images() {
+    use nioh3_runtime::{
+        character::LiveEditOutcome,
+        player_build::PlayerBuild,
+        player_resources::test_fixture::{Writer, OWNER},
+        shura_jade::{apply, snapshot, test_fixture::fixture},
+    };
+    let root = std::env::temp_dir().join(format!("nioh3-jade-gain-receipt-{}", std::process::id()));
+    for (index, state) in ["before", "after", "acknowledged"].into_iter().enumerate() {
+        let root = root.join(state);
+        let memory = fixture();
+        let read = || snapshot(&memory, PlayerBuild::Pc30002).map_err(HostError::from_runtime);
+        let before = read().unwrap();
+        let id = format!("ab123456-1111-4111-8111-{:012}", index);
+        let request = json!({"operation_id":id,"process_id":before.pid,"process_birth":before.birth.to_string(),
+            "snapshot_id":before.id(),"kind":"gain","delta":"7","confirmed":true});
+        let receipt = live::execute(&root, &request, read, |reviewed, edit| {
+            let durable = player_receipts::load(&receipt_path(&root, &id)).unwrap();
+            assert_eq!(durable["state"], "uncertain");
+            assert_eq!(durable["intent"], json!({"kind":"gain","delta":"7"}));
+            assert_eq!(durable["before_id"], reviewed.id());
+            assert_eq!(durable["after_id"], reviewed.plan(edit).unwrap().0.id());
+            assert!(durable["request_digest"].is_string());
+            if state != "before" {
+                assert_eq!(
+                    apply(&memory, &mut Writer::new(&memory), reviewed, edit),
+                    LiveEditOutcome::Verified
+                );
+                if state == "acknowledged" {
+                    memory.put(OWNER + 0x5e74, &[0]);
+                }
+            }
+            LiveEditOutcome::Uncertain("Injected interruption".into())
+        })
+        .unwrap();
+        assert_eq!(receipt["shura_jade_edit"]["state"], "uncertain");
+        let mut mismatched = request.clone();
+        mismatched["delta"] = json!("8");
+        assert!(live::execute(
+            &root,
+            &mismatched,
+            || panic!("duplicate read"),
+            |_, _| panic!("duplicate write")
+        )
+        .is_err());
+        assert_eq!(
+            live::execute(
+                &root,
+                &request,
+                || panic!("replay read"),
+                |_, _| panic!("replay write")
+            )
+            .unwrap(),
+            receipt
+        );
+        let actual = read().unwrap();
+        let recovered =
+            live::recover(&root, &json!({"operation_id":id}), read, |_, _| Ok(false)).unwrap();
+        let expected = match state {
+            "before" => "not_applied",
+            "after" => "verified",
+            _ => "uncertain",
+        };
+        assert_eq!(recovered["shura_jade_edit"]["state"], expected);
+        assert_eq!(read().unwrap(), actual);
+        assert_eq!(
+            player_receipts::assert_no_pending(&root).is_err(),
+            expected == "uncertain"
+        );
+    }
+    std::fs::remove_dir_all(root).unwrap();
 }

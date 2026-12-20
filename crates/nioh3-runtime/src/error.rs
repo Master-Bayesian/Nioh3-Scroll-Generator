@@ -16,6 +16,7 @@ use std::fmt;
 pub enum RuntimeError {
     /// The crate was built for a non-Windows target.
     UnsupportedPlatform,
+    ShuraJadeGain(nioh3_domain::shura_jade::GainError),
     /// No running process matched the image name. Not a failure.
     ProcessAbsent { image: String },
     /// More than one process matched the image name; ownership is ambiguous.
@@ -195,6 +196,7 @@ impl RuntimeError {
     /// Stable machine code for reports, tests and the future worker boundary.
     pub fn code(&self) -> &'static str {
         match self {
+            Self::ShuraJadeGain(error) => error.code(),
             Self::UnsupportedPlatform => "UNSUPPORTED_PLATFORM",
             Self::ProcessAbsent { .. } => "PROCESS_ABSENT",
             Self::AmbiguousProcess { .. } => "AMBIGUOUS_PROCESS",
@@ -261,6 +263,7 @@ impl RuntimeError {
     /// English operator-facing text. Stable messages are shared with Python.
     pub fn message(&self) -> String {
         match self {
+            Self::ShuraJadeGain(error) => error.to_string(),
             Self::UnsupportedPlatform => "the runtime adapter requires Windows".to_string(),
             Self::ProcessAbsent { image } => {
                 format!("no running process matches {image}")

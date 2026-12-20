@@ -75,6 +75,7 @@ pub enum SaveReadError {
     AllocationValue { field: &'static str },
     /// A product transform was handed inputs the shipped reference refuses.
     InvalidTransform { message: String },
+    ShuraJadeGain(nioh3_domain::shura_jade::GainError),
     /// A stored plan or receipt failed validation as untrusted input.
     TamperedRecord { kind: &'static str, message: String },
     /// A transaction step was refused because the plan's target does not match.
@@ -97,6 +98,7 @@ pub enum SaveReadError {
 impl fmt::Display for SaveReadError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::ShuraJadeGain(error) => error.fmt(formatter),
             Self::SaveLength { expected, actual } => write!(
                 formatter,
                 "expected a {expected:#x}-byte decrypted user save, got {actual:#x}"

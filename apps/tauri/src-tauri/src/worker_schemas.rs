@@ -915,6 +915,23 @@ fn shura_jade_routes_preserve_raw_digest() -> Result<(), String> {
             "field":"count_a","value":"1","confirmed":true
         }});
         assert!(schemas.request.is_valid(&edit));
+        for legacy in [&prepare, &edit] {
+            let mut gain = legacy.clone();
+            let params = gain["params"].as_object_mut().ok_or("expected Jade params")?;
+            params.remove("field");
+            params.remove("value");
+            params.insert("kind".into(), json!("gain"));
+            params.insert("delta".into(), json!("7"));
+            assert!(schemas.request.is_valid(&gain));
+            for delta in ["0", "10000", "01"] {
+                gain["params"]["delta"] = json!(delta);
+                assert!(!schemas.request.is_valid(&gain));
+            }
+            gain["params"]["delta"] = json!("7");
+            gain["params"]["field"] = json!("stat");
+            gain["params"]["value"] = json!("7");
+            assert!(!schemas.request.is_valid(&gain));
+        }
         edit["params"]["address"] = json!(123);
         assert!(!schemas.request.is_valid(&edit));
         let mut snapshot = json!({"protocol":1,"id":"jade","ok":true,"result":{
@@ -936,6 +953,21 @@ fn shura_jade_routes_preserve_raw_digest() -> Result<(), String> {
         snapshot["result"]["shura_jade"]["paid"] = Value::Null;
         snapshot["result"]["shura_jade"]["available"] = Value::Null;
         assert!(schemas.response.is_valid(&snapshot));
+        let mut capped = snapshot["result"]["shura_jade"].clone();
+        capped["count_b"] = json!(10003);
+        capped["cumulative_tier"] = json!(100);
+        capped["next_threshold"] = Value::Null;
+        capped["attack_bonus"] = json!(150);
+        capped["defense_bonus"] = json!(150);
+        let mut receipt = json!({"protocol":1,"id":"jade","ok":true,"result":{"shura_jade_edit":{
+            "operation_id":"ab123456-1111-4111-8111-111111111111",
+            "state":"uncertain","before":snapshot["result"]["shura_jade"],"after":capped,"error":null
+        }}});
+        assert!(schemas.response.is_valid(&receipt));
+        receipt["result"]["shura_jade_edit"]["intent"] = json!({"kind":"gain","delta":"7"});
+        assert!(schemas.response.is_valid(&receipt));
+        receipt["result"]["shura_jade_edit"]["intent"]["field"] = json!("count_b");
+        assert!(!schemas.response.is_valid(&receipt));
         snapshot["result"]["shura_jade"]["cumulative_tier"] = json!(101);
         assert!(!schemas.response.is_valid(&snapshot));
 

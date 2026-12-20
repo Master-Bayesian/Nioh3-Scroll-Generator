@@ -104,12 +104,12 @@ fn stat_targets_the_table_and_rejects_a_replaced_root() {
     let before = snapshot(&m, PlayerBuild::Pc30002).unwrap();
     assert_eq!(before.stat, 257);
     let edit = Edit::Stat(260);
-    let (_, patches) = before.plan(edit).unwrap();
+    let (next, patches) = before.plan(edit).unwrap();
     let patch = &patches[0];
     assert_eq!(patch.address, TABLE + 0x1990);
     assert_eq!(patch.before, 257u64.to_le_bytes());
     assert_eq!(patch.after, 260u64.to_le_bytes());
-    assert!(target_still_matches(&m, &before, patch).unwrap());
+    assert!(target_still_matches(&m, &before, &next, &[], &patches, edit).unwrap());
 
     let replacement = TABLE + 0x5000;
     m.put(
@@ -117,7 +117,7 @@ fn stat_targets_the_table_and_rejects_a_replaced_root() {
         &m.read(TABLE + 0x10, STAT_COUNT * 8).unwrap(),
     );
     m.put(MANAGER, &replacement.to_le_bytes());
-    assert!(!target_still_matches(&m, &before, patch).unwrap());
+    assert!(!target_still_matches(&m, &before, &next, &[], &patches, edit).unwrap());
     let mut writer = Writer::new(&m);
     assert!(matches!(
         apply(&m, &mut writer, &before, edit),
@@ -149,9 +149,10 @@ fn budget_requires_the_reviewed_spend_ledger() {
     assert!(before.plan(Edit::CountB(10000)).is_err());
     assert!(before.plan(Edit::Quantity(25)).is_err());
     assert!(before.plan(Edit::Stat(257)).is_err());
-    let (_, patches) = before.plan(Edit::CountA(210)).unwrap();
+    let edit = Edit::CountA(210);
+    let (next, patches) = before.plan(edit).unwrap();
     m.put(NODE + 0x18, &211u32.to_le_bytes());
-    assert!(!target_still_matches(&m, &before, &patches[0]).unwrap());
+    assert!(!target_still_matches(&m, &before, &next, &[], &patches, edit).unwrap());
     m.put(NODE + 0x18, &210u32.to_le_bytes());
     let replacement = NODE + 0x40;
     m.put(replacement, &m.read(NODE, 16).unwrap());
@@ -159,7 +160,7 @@ fn budget_requires_the_reviewed_spend_ledger() {
     m.put(replacement + 0x18, &210u32.to_le_bytes());
     m.put(SENTINEL, &replacement.to_le_bytes());
     m.put(SENTINEL + 8, &replacement.to_le_bytes());
-    assert!(!target_still_matches(&m, &before, &patches[0]).unwrap());
+    assert!(!target_still_matches(&m, &before, &next, &[], &patches, edit).unwrap());
 
     m.put(BASE + SPEND_LOOP_RVA, &[0; SPEND_LOOP.len()]);
     assert!(snapshot(&m, PlayerBuild::Pc30002).unwrap().paid().is_none());
@@ -177,4 +178,135 @@ fn budget_requires_the_reviewed_spend_ledger() {
     assert_eq!(after.quantity, Some(0));
     assert_eq!((after.count_a, after.count_b, after.stat), (260, 231, 257));
     assert_eq!(after.notification_pending, Some(false));
+}
+
+#[test]
+fn gain_orders_writes_and_skips_an_already_pending_notification() {
+    let m = fixture();
+    for expected in [5, 4] {
+        let before = snapshot(&m, PlayerBuild::Pc30002).unwrap();
+        let (after, patches) = before.plan(Edit::Gain(7)).unwrap();
+        let addresses = [
+            before.stack_address.unwrap(),
+            OWNER + 0x5e70,
+            OWNER + 0x5e78,
+            TABLE + 0x1990,
+            OWNER + 0x5e74,
+        ];
+        assert_eq!(
+            patches
+                .iter()
+                .map(|patch| patch.address)
+                .collect::<Vec<_>>(),
+            addresses[..expected]
+        );
+        let mut writer = Writer::new(&m);
+        assert_eq!(
+            apply(&m, &mut writer, &before, Edit::Gain(7)),
+            LiveEditOutcome::Verified
+        );
+        assert_eq!(writer.writes.len(), expected);
+        assert_eq!(snapshot(&m, PlayerBuild::Pc30002).unwrap(), after);
+        assert_eq!(
+            (after.quantity, after.count_a, after.count_b, after.stat),
+            (
+                before.quantity.map(|n| n + 7),
+                before.count_a + 7,
+                before.count_b + 7,
+                before.stat + 7
+            )
+        );
+    }
+}
+
+#[test]
+fn gain_stops_at_each_failed_write_and_on_immediate_readback_mismatch() {
+    for step in 0..5 {
+        let m = fixture();
+        let before = snapshot(&m, PlayerBuild::Pc30002).unwrap();
+        let mut writer = Writer::new(&m);
+        writer.fail_at = Some(step + 1);
+        assert!(matches!(
+            apply(&m, &mut writer, &before, Edit::Gain(7)),
+            LiveEditOutcome::Uncertain(_)
+        ));
+        assert_eq!(writer.writes.len(), step + 1);
+        if step < 4 {
+            assert_eq!(word::<1>(&m, OWNER + 0x5e74).unwrap(), [0]);
+        }
+    }
+    let m = fixture();
+    let before = snapshot(&m, PlayerBuild::Pc30002).unwrap();
+    let mut writer = Writer::new(&m);
+    writer.drop_write = true;
+    assert!(matches!(
+        apply(&m, &mut writer, &before, Edit::Gain(7)),
+        LiveEditOutcome::Uncertain(_)
+    ));
+    assert_eq!(writer.writes.len(), 1);
+}
+
+#[test]
+fn gain_rechecks_the_entire_prefix_and_suffix_at_every_dispatch() {
+    use crate::inventory::InventoryProcess;
+    use std::cell::Cell;
+
+    struct ChangeAt<'a> {
+        memory: &'a Memory,
+        check: Cell<usize>,
+        trigger: usize,
+        address: u64,
+    }
+
+    impl InventoryMemory for ChangeAt<'_> {
+        fn module_base(&self) -> u64 {
+            self.memory.module_base()
+        }
+        fn process(&self) -> InventoryProcess {
+            self.memory.process()
+        }
+        fn read(&self, address: u64, size: usize) -> Result<Vec<u8>, RuntimeError> {
+            self.memory.read(address, size)
+        }
+        fn recheck_creation_filetime(&self) -> Result<u64, RuntimeError> {
+            let check = self.check.get();
+            self.check.set(check + 1);
+            if check == self.trigger {
+                self.memory.put(self.address, &[2]);
+            }
+            self.memory.recheck_creation_filetime()
+        }
+    }
+
+    for step in 0..5 {
+        for prefix in [false, true] {
+            let m = fixture();
+            let before = snapshot(&m, PlayerBuild::Pc30002).unwrap();
+            let address = if prefix && step > 0 {
+                // Change metadata alongside the written count, keeping the count bytes.
+                before.stack_address.unwrap() + 0x1c
+            } else {
+                // Change the final suffix byte before any earlier field can be dispatched.
+                OWNER + 0x5e74
+            };
+            let memory = ChangeAt {
+                memory: &m,
+                check: Cell::new(0),
+                trigger: step + 1,
+                address,
+            };
+            let mut writer = Writer::new(&m);
+            let result = apply(&memory, &mut writer, &before, Edit::Gain(7));
+            if step == 0 {
+                assert!(matches!(result, LiveEditOutcome::Rejected(_)));
+            } else {
+                assert!(matches!(result, LiveEditOutcome::Uncertain(_)));
+            }
+            assert_eq!(writer.writes.len(), step);
+            assert!(writer
+                .writes
+                .iter()
+                .all(|(address, _)| *address != OWNER + 0x5e74));
+        }
+    }
 }

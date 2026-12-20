@@ -4,7 +4,8 @@ import type {
 } from "../../packages/contracts/player-editor";
 import { SavePicker } from "./CartActions";
 import { Notice } from "./Notice";
-import { localize } from "./presentation";
+import { localize, localizeFormat } from "./presentation";
+import { jadeAbsoluteLimits, jadeGainAvailability, jadeGainMessages, jadeProgress, previewJadeGain } from "./shura-jade-model";
 import { runtimeObserver, saveObserver, saveSession } from "./save-workspace";
 
 const fields: ShuraJadeField[] = ["quantity", "count_a", "count_b", "stat"];
@@ -20,20 +21,16 @@ const hints: Record<ShuraJadeField, string> = {
   count_b: "用于计算累积恩惠档位、下一档门槛和攻防加成。",
   stat: "单独记录获取量，修改后可用余额与累积恩惠进度保持原值。",
 };
-const limits: Record<ShuraJadeField, bigint> = {
-  quantity: 9999n,
-  count_a: 4294967295n,
-  count_b: 9999n,
-  stat: 18446744073709551615n,
-};
 const pendingKey = "nioh3-shura-jade-pending";
 type Mode = "save" | "live";
 type Review = {
   before: ShuraJadeValues;
   after: ShuraJadeValues;
+  phase: "reviewing" | "confirmed";
+  change: ShuraJadeChange;
 } & (
   | { mode: "save"; planId: string }
-  | { mode: "live"; snapshot: LiveShuraJade; change: ShuraJadeChange }
+  | { mode: "live"; snapshot: LiveShuraJade }
 );
 
 function pendingOperation() {
@@ -58,15 +55,26 @@ function editable(values: ShuraJadeValues, field: ShuraJadeField) {
   return values[field] !== null && (field !== "count_a" || values.paid != null);
 }
 
-function ChangeList({ before, after }: { before: ShuraJadeValues; after: ShuraJadeValues }) {
+function ChangeList({before, after, showGainProjection}: {
+  before: ShuraJadeValues; after: ShuraJadeValues; showGainProjection: boolean;
+}) {
   return <dl>
     {fields.filter(field => before[field] !== after[field]).map(field => <div key={field}>
       <dt>{localize(labels[field])}</dt>
       <dd>{valueText(before, field)} → {valueText(after, field)}</dd>
     </div>)}
-    {before.count_a !== after.count_a && <div>
+    {(showGainProjection || before.count_a !== after.count_a) && <div>
       <dt>战界恩惠可用血玉石</dt>
       <dd>{projectedText(before.available)} → {projectedText(after.available)}</dd>
+    </div>}
+    {(showGainProjection || before.count_b !== after.count_b) && <>
+      <div><dt>累积恩惠进度</dt><dd>{projectedText(after.cumulative_tier)}/100</dd></div>
+      <div><dt>下一档门槛</dt><dd>{after.next_threshold === null ? "已达最高档" : projectedText(after.next_threshold)}</dd></div>
+      <div><dt>攻击力加成</dt><dd>+{projectedText(after.attack_bonus)}</dd></div>
+      <div><dt>防御力加成</dt><dd>+{projectedText(after.defense_bonus)}</dd></div>
+    </>}
+    {before.notification_pending === false && after.notification_pending === true && <div>
+      <dt>战界恩惠待查看标记</dt><dd>待查看</dd>
     </div>}
   </dl>;
 }
@@ -79,7 +87,7 @@ export function ShuraJadeEditor({ onBusy }: { onBusy: (busy: boolean) => void })
   const [field, setField] = useState<ShuraJadeField>("count_a");
   const [draft, setDraft] = useState("");
   const [review, setReview] = useState<Review | null>(null);
-  const [confirmed, setConfirmed] = useState(false);
+  const [delta, setDelta] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState(pendingOperation);
@@ -98,7 +106,10 @@ export function ShuraJadeEditor({ onBusy }: { onBusy: (busy: boolean) => void })
     try {
       await action();
     } catch (error) {
-      setMessage(String(error));
+      const message = String(error);
+      const gainCode = (Object.keys(jadeGainMessages) as (keyof typeof jadeGainMessages)[])
+        .find(code => message.includes(code));
+      setMessage(gainCode ? localize(jadeGainMessages[gainCode]) : message);
     } finally {
       running.current = false;
       setBusy(false);
@@ -117,7 +128,7 @@ export function ShuraJadeEditor({ onBusy }: { onBusy: (busy: boolean) => void })
   async function read() {
     setLoaded(null);
     setReview(null);
-    setConfirmed(false);
+    setDelta("");
     if (mode === "save") {
       const inventory = await session.refresh();
       const result = await saveObserver!.run(() => window.operations.execute({
@@ -142,10 +153,21 @@ export function ShuraJadeEditor({ onBusy }: { onBusy: (busy: boolean) => void })
     }
   }
 
-  function prepare() {
+  async function reviewChange(change: ShuraJadeChange, after: ShuraJadeValues) {
+    if (!current) return;
+    const phase = "reviewing";
+    if ("save_id" in current) {
+      const plan = await session.prepareShuraJade(change, current);
+      setReview({mode: "save", phase, change, planId: plan.plan_id, ...plan.review.shura_jade});
+    } else {
+      setReview({mode: "live", phase, snapshot: current, change, before: current.shura_jade, after});
+    }
+  }
+
+  function prepareAdvanced() {
     void run(async () => {
       if (!current || !editable(current.shura_jade, field)) return;
-      if (!/^(0|[1-9][0-9]{0,19})$/.test(draft) || BigInt(draft) > limits[field]) {
+      if (!/^(0|[1-9][0-9]{0,19})$/.test(draft) || BigInt(draft) > jadeAbsoluteLimits[field]) {
         throw Error(localize("请输入允许范围内的整数。"));
       }
       const before = current.shura_jade;
@@ -153,29 +175,22 @@ export function ShuraJadeEditor({ onBusy }: { onBusy: (busy: boolean) => void })
       const after: ShuraJadeValues = { ...before, [field]: value };
       if (field === "count_a" && before.paid != null) {
         if (after.count_a < before.paid) {
-          throw Error("战界恩惠强化总额度不能低于已消耗数量。");
+          throw Error(localize(jadeGainMessages.JADE_BUDGET_UNDERFLOW));
         }
         after.available = after.count_a - before.paid;
       }
       if (before[field] === after[field]) {
         throw Error(localize("没有需要修改的内容。"));
       }
-      const change: ShuraJadeChange = { field, value: draft };
-      if ("save_id" in current) {
-        const plan = await session.prepareShuraJade(change, current);
-        setReview({ mode: "save", planId: plan.plan_id, before, after });
-      } else {
-        setReview({ mode: "live", snapshot: current, change, before, after });
-      }
-      setConfirmed(false);
+      if (field === "count_b") Object.assign(after, jadeProgress(after.count_b));
+      await reviewChange({field, value: draft}, after);
     });
   }
 
   function apply() {
     void run(async () => {
-      if (!displayedReview || !confirmed) return;
+      if (displayedReview?.phase !== "confirmed") return;
       setReview(null);
-      setConfirmed(false);
       setLoaded(null);
       if (displayedReview.mode === "save") {
         const result = await session.commit(displayedReview.planId);
@@ -214,13 +229,18 @@ export function ShuraJadeEditor({ onBusy }: { onBusy: (busy: boolean) => void })
   }
 
   const disabled = busy || save.busy || Boolean(displayedReview);
-  return <section className="player-resources" aria-label="修罗血玉与累计恩惠">
+  const writeFenced = mode === "live" ? !!pending : !!save.uncertainOperationId;
+  const gainAvailability = current && jadeGainAvailability(current.shura_jade);
+  const gain = current && delta ? previewJadeGain(current.shura_jade, delta) : null;
+  const gainIssue = gainAvailability?.kind === "blocked" ? gainAvailability : gain?.kind === "blocked" ? gain : null;
+  return <section className="player-resources jade-resources" aria-label="修罗血玉与累计恩惠">
     <header className="character-toolbar">
       <h2>修罗血玉与累计恩惠</h2>
       <label>编辑模式
         <select value={mode} disabled={disabled} onChange={event => {
           setMode(event.target.value === "live" ? "live" : "save");
           setLoaded(null);
+          setDelta("");
           setMessage("");
         }}>
           <option value="save">存档模式</option>
@@ -257,49 +277,68 @@ export function ShuraJadeEditor({ onBusy }: { onBusy: (busy: boolean) => void })
           <div><dt>防御力加成</dt><dd>{current.shura_jade.defense_bonus === undefined
             ? unavailable : `+${current.shura_jade.defense_bonus}`}</dd></div>
         </dl>
-        {current.shura_jade.notification_pending != null && <details>
-          <summary>战界恩惠待查看标记</summary>
-          <p>{current.shura_jade.notification_pending ? "待查看" : "未标记"}</p>
-        </details>}
       </div>
-      <form className="player-resource-card" onSubmit={event => { event.preventDefault(); prepare(); }}>
-        <h3>修改数值</h3>
-        <label>修改项目
-          <select value={field} disabled={disabled} onChange={event => {
-            const selected = event.target.value as ShuraJadeField;
-            setField(selected);
-            setDraft(String(current.shura_jade[selected] ?? ""));
-          }}>
-            {fields.map(key => <option key={key} value={key} disabled={!editable(current.shura_jade, key)}>
-              {localize(labels[key])}
-            </option>)}
-          </select>
-        </label>
-        <label>新数值
-          <input inputMode="numeric" value={draft} maxLength={20} disabled={disabled || !editable(current.shura_jade, field)}
-            onChange={event => setDraft(event.target.value)} />
-        </label>
-        <p className="character-hint">{hints[field]}</p>
-        {field === "count_a" && current.shura_jade.paid == null && <p className="character-hint">
-          无法验证已消耗数量，暂不能修改强化总额度。
-        </p>}
-        <button type="submit" disabled={disabled || (mode === "live" ? !!pending : !!save.uncertainOperationId) ||
-          !editable(current.shura_jade, field)}>核对修改</button>
-      </form>
+      <div className="player-resource-card jade-edit-card">
+        <form onSubmit={event => {
+          event.preventDefault();
+          if (gain?.kind === "preview") void run(() => reviewChange({kind: "gain", delta}, gain.after));
+        }}>
+          <h3>增加修罗血玉</h3>
+          <label>增加数量
+            <input inputMode="numeric" value={delta} disabled={disabled || writeFenced || gainAvailability?.kind !== "ready"}
+              aria-describedby="jade-gain-limit" onChange={event => setDelta(event.target.value)} />
+          </label>
+          <p id="jade-gain-limit" className="character-hint">
+            {localizeFormat("当前最多可同步增加 {count} 个", {count: gainAvailability?.maximum ?? 0})}
+          </p>
+          {gainIssue && <p className="character-hint" role="status">{localize(jadeGainMessages[gainIssue.code])}</p>}
+          {gain?.kind === "preview" && <>
+            <h4>增加后预览</h4>
+            <ChangeList before={current.shura_jade} after={gain.after} showGainProjection />
+          </>}
+          <button type="submit" disabled={disabled || writeFenced || gain?.kind !== "preview"}>核对增加</button>
+        </form>
+        <details className="jade-advanced">
+          <summary>高级：单项微调</summary>
+          <form onSubmit={event => { event.preventDefault(); prepareAdvanced(); }}>
+            <label>修改项目
+              <select value={field} disabled={disabled} onChange={event => {
+                const selected = event.target.value as ShuraJadeField;
+                setField(selected);
+                setDraft(String(current.shura_jade[selected] ?? ""));
+              }}>
+                {fields.map(key => <option key={key} value={key} disabled={!editable(current.shura_jade, key)}>
+                  {localize(labels[key])}
+                </option>)}
+              </select>
+            </label>
+            <label>新数值
+              <input inputMode="numeric" value={draft} maxLength={20} disabled={disabled || !editable(current.shura_jade, field)}
+                onChange={event => setDraft(event.target.value)} />
+            </label>
+            <p className="character-hint">{hints[field]}</p>
+            {field === "count_a" && current.shura_jade.paid == null && <p className="character-hint">
+              无法验证已消耗数量，暂不能修改强化总额度。
+            </p>}
+            <button type="submit" disabled={disabled || writeFenced || !editable(current.shura_jade, field)}>核对修改</button>
+          </form>
+        </details>
+      </div>
     </div>}
     {displayedReview && <section className="player-review" aria-label="核对修罗血玉修改">
       <h3>核对修罗血玉修改</h3>
-      <ChangeList before={displayedReview.before} after={displayedReview.after} />
-      <label><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />
+      <ChangeList before={displayedReview.before} after={displayedReview.after}
+        showGainProjection={"kind" in displayedReview.change} />
+      <label><input type="checkbox" checked={displayedReview.phase === "confirmed"} onChange={event =>
+        setReview({...displayedReview, phase: event.target.checked ? "confirmed" : "reviewing"})} />
         {displayedReview.mode === "save" ? "我已退出游戏并核对修改。" : "我已核对实时修改。"}
       </label>
       <div className="character-actions">
-        <button disabled={!confirmed || busy} onClick={apply}>
+        <button disabled={displayedReview.phase !== "confirmed" || busy} onClick={apply}>
           {displayedReview.mode === "save" ? "写入存档" : "写入游戏"}
         </button>
         <button disabled={busy} onClick={() => void run(async () => {
           setReview(null);
-          setConfirmed(false);
           if (displayedReview.mode === "save") await session.discard();
         })}>取消</button>
       </div>

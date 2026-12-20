@@ -2,13 +2,14 @@
 use crate::character::{item_quantity, item_region, ItemContainer, ITEM_RECORD_BYTES};
 use crate::codec::{
     patch_user_checksum, verify_user_checksum, USER_CHECKSUM_BODY_END, USER_CHECKSUM_BODY_START,
+    USER_CHECKSUM_VALUE_OFFSET,
 };
 use crate::{SaveReadError, UserLayout};
+use nioh3_domain::shura_jade::{Balances, HELD_CAP as MAX_QUANTITY};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
 const ITEM: [u8; 2] = 0x6a7fu16.to_le_bytes();
-const MAX_QUANTITY: u32 = 9999;
 const MAX_CUMULATIVE: u32 = 9999;
 const SPEND_LEDGER_TAG: u32 = 0xfb55_cef0;
 const SPEND_ENTRY_TAGS: [u32; 3] = [0x388f_86a2, 0x1274_ac5c, 0xc848_2764];
@@ -25,6 +26,7 @@ pub enum Edit {
     CountA(u32),
     CountB(u32),
     Stat(u64),
+    Gain(u32),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -252,6 +254,23 @@ impl Snapshot {
             Edit::CountB(_) => return Err(invalid("cumulative acquisition exceeds 9999")),
             Edit::Stat(n) if self.stat.is_some() => next.stat = Some(n),
             Edit::Stat(_) => return Err(invalid("the stat array is absent")),
+            Edit::Gain(delta) => {
+                let gain = Balances {
+                    quantity: self.quantity,
+                    count_a: self.count_a,
+                    paid: self.paid,
+                    count_b: self.count_b,
+                    stat: self.stat,
+                    notification_pending: self.notification_pending,
+                }
+                .gain(delta)
+                .map_err(SaveReadError::ShuraJadeGain)?;
+                next.quantity = Some(gain.quantity);
+                next.count_a = gain.count_a;
+                next.count_b = gain.count_b;
+                next.stat = Some(gain.stat);
+                next.notification_pending = Some(true);
+            }
         }
         if self == next {
             return Err(invalid("nothing to change"));
@@ -262,8 +281,10 @@ impl Snapshot {
 
 pub(crate) fn apply(plain: &[u8], edit: Edit) -> Result<(Vec<u8>, (u32, u32)), SaveReadError> {
     let fields = locate(plain)?;
-    let next = fields.snapshot(plain)?.replacement(edit)?;
+    let before = fields.snapshot(plain)?;
+    let next = before.replacement(edit)?;
     let mut edited = plain.to_vec();
+    let mut gain_ranges = None;
     match edit {
         Edit::Quantity(value) => {
             let at = fields
@@ -283,10 +304,105 @@ pub(crate) fn apply(plain: &[u8], edit: Edit) -> Result<(Vec<u8>, (u32, u32)), S
                 .ok_or_else(|| invalid("the stat array is absent"))?;
             edited[at..at + 8].copy_from_slice(&value.to_le_bytes());
         }
+        Edit::Gain(_) => {
+            let mut writes = vec![
+                (
+                    fields
+                        .quantity
+                        .ok_or_else(|| invalid("the held stack is absent"))?,
+                    next.quantity
+                        .ok_or_else(|| invalid("planned quantity is absent"))?
+                        .to_le_bytes()
+                        .to_vec(),
+                ),
+                (fields.count_a, next.count_a.to_le_bytes().to_vec()),
+                (fields.count_b, next.count_b.to_le_bytes().to_vec()),
+                (
+                    fields
+                        .stat
+                        .ok_or_else(|| invalid("the stat array is absent"))?,
+                    next.stat
+                        .ok_or_else(|| invalid("planned stat is absent"))?
+                        .to_le_bytes()
+                        .to_vec(),
+                ),
+            ];
+            let flag = fields
+                .flag
+                .ok_or_else(|| invalid("the notification field is absent"))?;
+            let mut ranges: Vec<_> = writes
+                .iter()
+                .map(|(at, bytes)| (*at, at + bytes.len()))
+                .collect();
+            ranges.extend([
+                (flag, flag + 1),
+                (USER_CHECKSUM_VALUE_OFFSET, USER_CHECKSUM_VALUE_OFFSET + 4),
+            ]);
+            ranges.sort_unstable();
+            if ranges.windows(2).any(|pair| pair[0].1 > pair[1].0) {
+                return Err(invalid("overlapping gain fields"));
+            }
+            if before.notification_pending == Some(false) {
+                writes.push((flag, vec![1]));
+            } else {
+                ranges.retain(|&(start, _)| start != flag);
+            }
+            for (at, bytes) in writes {
+                edited[at..at + bytes.len()].copy_from_slice(&bytes);
+            }
+            gain_ranges = Some(ranges);
+        }
     }
     let checksum = patch_user_checksum(&mut edited)?;
+    if let Some(ranges) = gain_ranges {
+        let mut end = 0;
+        for (next_start, next_end) in ranges.into_iter().chain([(plain.len(), plain.len())]) {
+            if plain[end..next_start] != edited[end..next_start] {
+                return Err(invalid("non-target save bytes changed"));
+            }
+            end = next_end;
+        }
+    }
     if snapshot(&edited)? != next {
         return Err(invalid("edited values failed readback"));
     }
     Ok((edited, checksum))
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires a local already-decoded DLC2 save"]
+fn staged_shura_jade_gain_in_memory() -> Result<(), Box<dyn std::error::Error>> {
+    let path = std::env::var("NIOH3_SHURA_JADE_PLAINTEXT")?;
+    let set = std::env::var("NIOH3_SHURA_JADE_FIXTURE_SET")?;
+    let original = std::fs::read(&path)?;
+    let (edited, _) = apply(&original, Edit::Gain(7))?;
+    assert_eq!(std::fs::read(&path)?, original);
+    let actual = snapshot(&edited)?;
+    let expected = match set.as_str() {
+        "1" => (Some(127), 247, 247, Some(247), Some(110)),
+        "2" => (Some(61), 231, 231, Some(231), Some(150)),
+        _ => return Err("unknown fixture set".into()),
+    };
+    assert_eq!(
+        (
+            actual.quantity,
+            actual.count_a,
+            actual.count_b,
+            actual.stat,
+            actual.paid
+        ),
+        expected
+    );
+    assert_eq!(actual.notification_pending, Some(true));
+    let tier = nioh3_domain::shura_jade::THRESHOLDS.partition_point(|&n| n <= actual.count_b);
+    assert_eq!(tier, 22);
+    if set == "2" {
+        assert_eq!(
+            actual.paid.map(|paid| u64::from(actual.count_a) - paid),
+            Some(81)
+        );
+        assert_eq!((3 * tier.div_ceil(2), 3 * (tier / 2)), (33, 33));
+    }
+    Ok(())
 }

@@ -145,6 +145,9 @@ dependencies = [
 [[package]]
 name = "nioh3-domain"
 version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
 
 [[package]]
 name = "nioh3-pc30001"

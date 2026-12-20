@@ -73,14 +73,19 @@ impl HostError {
 
     /// A refused save adapter error, reported with its own message.
     pub fn from_save(error: nioh3_save::SaveReadError) -> Self {
+        if let nioh3_save::SaveReadError::ShuraJadeGain(gain) = error {
+            return Self::coded(gain.code(), gain.to_string());
+        }
         Self::rejected(error.to_string())
     }
 
     /// A refused runtime adapter error, reported with its own message.
     ///
-    /// The crate-internal machine code is deliberately *not* promoted to the
-    /// wire: the shipped host would report `OPERATION_REJECTED` here.
+    /// Promote typed Jade gain rejections; other runtime failures keep the legacy code.
     pub fn from_runtime(error: nioh3_runtime::RuntimeError) -> Self {
+        if let nioh3_runtime::RuntimeError::ShuraJadeGain(gain) = error {
+            return Self::coded(gain.code(), gain.to_string());
+        }
         Self::rejected(error.to_string())
     }
 }

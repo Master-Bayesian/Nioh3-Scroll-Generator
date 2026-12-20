@@ -2337,3 +2337,15 @@ ReShade 官网 · BSD-3-Clause	ReShade official website · BSD-3-Clause	ReShade 
 4周目	4th Playthrough	4周目
 已兑完	Fully exchanged	交換完了
 已兑换 {bought}/{limit}	Exchanged {bought}/{limit}	交換済み {bought}/{limit}
+增加修罗血玉	Gain Shura Blood Jade	修羅の血玉を増やす
+增加数量	Amount to gain	増加数
+当前最多可同步增加 {count} 个	Maximum simultaneous gain: {count}	同時に増やせる上限：{count} 個
+增加后预览	Preview after gain	増加後のプレビュー
+核对增加	Review gain	増加内容を確認
+高级：单项微调	Advanced: Edit individual fields	詳細設定：項目ごとに調整
+请先在游戏中获得 1 个修罗血玉，再重新读取。	Acquire one Shura Blood Jade in game, then read again.	ゲーム内で修羅の血玉を 1 個入手してから、再読み込みしてください。
+无法验证已消耗数量，暂不能同步增加。	The amount spent could not be verified. Simultaneous gain is unavailable.	消費数を確認できないため、同時に増やすことができません。
+无法读取修罗血玉获取统计，暂不能同步增加。	The acquisition statistic could not be read. Simultaneous gain is unavailable.	修羅の血玉の獲得統計を読み込めないため、同時に増やすことができません。
+无法读取战界恩惠待查看标记，暂不能同步增加。	The War Realm Boon notification status could not be read. Simultaneous gain is unavailable.	戦界の恩恵の通知状態を読み込めないため、同時に増やすことができません。
+道具栏修罗血玉数量将超过上限。	The held Shura Blood Jade stack would exceed its limit.	所持している修羅の血玉が上限を超えます。
+同步增加将超出强化额度、累计获得量或获取统计的范围。	The gain would exceed a supported budget, cumulative count, or statistic limit.	増加すると、強化予算、累計獲得数、または獲得統計の上限を超えます。

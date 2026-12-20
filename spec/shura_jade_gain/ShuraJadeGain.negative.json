@@ -1,0 +1,30 @@
+[
+  {
+    "name": "dispatch-without-intent",
+    "overrides": {
+      "RequireIntent": false
+    },
+    "expected": "Invariant WriteHasDurableIntent is violated"
+  },
+  {
+    "name": "out-of-order-write",
+    "overrides": {
+      "RequireOrder": false
+    },
+    "expected": "Invariant OrderedPrefixWrite is violated"
+  },
+  {
+    "name": "verify-partial",
+    "overrides": {
+      "RequireFullReadback": false
+    },
+    "expected": "Invariant VerifiedMatchesReview is violated"
+  },
+  {
+    "name": "recovery-replay",
+    "overrides": {
+      "ReadOnlyRecovery": false
+    },
+    "expected": "Invariant NoRecoveryWrites is violated"
+  }
+]

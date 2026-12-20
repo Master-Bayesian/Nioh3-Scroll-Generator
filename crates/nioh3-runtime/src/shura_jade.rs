@@ -7,13 +7,13 @@ use crate::mutation::memory::TargetProcess;
 use crate::player_build::PlayerBuild;
 use crate::player_resources::Patch;
 use crate::RuntimeError;
+use nioh3_domain::shura_jade::{Balances, HELD_CAP as MAX_QUANTITY};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 
 const STAT_GLOBAL: u64 = 0x4eb50e8;
 const STAT_COUNT: usize = 0x384;
 const STAT_INDEX: usize = 0x330;
-const MAX_QUANTITY: u32 = 9999;
 const MAX_CUMULATIVE: u32 = 9999;
 const SPEND_MAP_OFFSET: u64 = 0x5e30;
 const SPEND_LOOP_RVA: u64 = 0x1149199;
@@ -68,6 +68,7 @@ pub enum Edit {
     CountA(u32),
     CountB(u32),
     Stat(u64),
+    Gain(u32),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -218,8 +219,7 @@ fn read_once(memory: &dyn InventoryMemory) -> Result<Snapshot, RuntimeError> {
     let (stat_target, stat) = resolve_stat(memory)?;
 
     let held = LiveItemContainer::Held;
-    let items =
-        read_item_array(memory, roots, held).map_err(|detail| fail(&detail))?;
+    let items = read_item_array(memory, roots, held).map_err(|detail| fail(&detail))?;
     let mut stack = None;
     for (slot, record) in items.as_chunks::<ITEM_RECORD_BYTES>().0.iter().enumerate() {
         if record[..2] != ITEM_ID {
@@ -349,6 +349,53 @@ impl Snapshot {
                     &n.to_le_bytes(),
                 );
             }
+            Edit::Gain(delta) => {
+                let gain = Balances {
+                    quantity: self.quantity,
+                    count_a: self.count_a,
+                    paid: self.paid(),
+                    count_b: self.count_b,
+                    stat: Some(self.stat),
+                    notification_pending: self.notification_pending,
+                }
+                .gain(delta)
+                .map_err(RuntimeError::ShuraJadeGain)?;
+                let address = self
+                    .stack_address
+                    .ok_or_else(|| fail("held Blood Jade stack is absent"))?;
+                let mut record = self
+                    .stack_record
+                    .ok_or_else(|| fail("held Blood Jade record is absent"))?;
+                let quantity = gain.quantity.to_le_bytes();
+                push(address, &record[4..8], &quantity);
+                record[4..8].copy_from_slice(&quantity);
+                push(
+                    self.owner + 0x5e70,
+                    &self.count_a.to_le_bytes(),
+                    &gain.count_a.to_le_bytes(),
+                );
+                push(
+                    self.owner + 0x5e78,
+                    &self.count_b.to_le_bytes(),
+                    &gain.count_b.to_le_bytes(),
+                );
+                push(
+                    self.stat_target.address(),
+                    &self.stat.to_le_bytes(),
+                    &gain.stat.to_le_bytes(),
+                );
+                push(
+                    self.owner + 0x5e74,
+                    &[u8::from(gain.previous_notification)],
+                    &[1],
+                );
+                next.quantity = Some(gain.quantity);
+                next.stack_record = Some(record);
+                next.count_a = gain.count_a;
+                next.count_b = gain.count_b;
+                next.stat = gain.stat;
+                next.notification_pending = Some(true);
+            }
         }
         if patches.is_empty() {
             return Err(fail("nothing to change"));
@@ -360,7 +407,10 @@ impl Snapshot {
 fn target_still_matches(
     memory: &dyn InventoryMemory,
     reviewed: &Snapshot,
-    patch: &Patch,
+    next: &Snapshot,
+    written: &[Patch],
+    remaining: &[Patch],
+    edit: Edit,
 ) -> Result<bool, RuntimeError> {
     let build = PlayerBuild::Pc30002;
     let base = memory.module_base();
@@ -371,17 +421,51 @@ fn target_still_matches(
     {
         return Ok(false);
     }
-    if resolve_stat(memory)?.0 != reviewed.stat_target {
+    let roots = locate_roots(memory, build.character_layout())?;
+    if roots.player != reviewed.owner || resolve_stat(memory)?.0 != reviewed.stat_target {
         return Ok(false);
     }
     if read_spend_ledger(memory, reviewed.owner).ok() != reviewed.spend_ledger {
         return Ok(false);
     }
-    if Some(patch.address) == reviewed.stack_address {
-        let record = word::<ITEM_RECORD_BYTES>(memory, patch.address - 4)?;
-        return Ok(reviewed.stack_record == Some(record));
+    if let Some(address) = reviewed.stack_address {
+        let held = LiveItemContainer::Held;
+        let Some(offset) = address.checked_sub(roots.items(held) + 4) else {
+            return Ok(false);
+        };
+        if offset % ITEM_RECORD_BYTES as u64 != 0
+            || offset / ITEM_RECORD_BYTES as u64 >= held.slots() as u64
+        {
+            return Ok(false);
+        }
+        let expected = if written.iter().any(|patch| patch.address == address) {
+            next.stack_record
+        } else {
+            reviewed.stack_record
+        };
+        if expected != Some(word::<ITEM_RECORD_BYTES>(memory, address - 4)?) {
+            return Ok(false);
+        }
     }
-    Ok(memory.read(patch.address, patch.before.len())? == patch.before)
+    // An already-set notification has no patch but remains part of a gain's identity.
+    if matches!(edit, Edit::Gain(_))
+        && reviewed.notification_pending == Some(true)
+        && word::<1>(memory, reviewed.owner + 0x5e74)? != [1]
+    {
+        return Ok(false);
+    }
+    for (patch, bytes) in written
+        .iter()
+        .map(|patch| (patch, &patch.after))
+        .chain(remaining.iter().map(|patch| (patch, &patch.before)))
+    {
+        if Some(patch.address) != reviewed.stack_address
+            && memory.read(patch.address, bytes.len())? != *bytes
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// Write only the reviewed fields. Any failure after attempted dispatch is uncertain.
@@ -405,8 +489,10 @@ pub fn apply(
         Ok(plan) => plan,
         Err(error) => return LiveEditOutcome::Rejected(error.to_string()),
     };
-    for (index, patch) in patches.into_iter().enumerate() {
-        if !target_still_matches(memory, reviewed, &patch).unwrap_or(false) {
+    for (index, patch) in patches.iter().enumerate() {
+        let (written, remaining) = patches.split_at(index);
+        if !target_still_matches(memory, reviewed, &next, written, remaining, edit).unwrap_or(false)
+        {
             return if index == 0 {
                 LiveEditOutcome::Rejected(
                     "Blood Jade targets changed before the first write".into(),
@@ -417,6 +503,12 @@ pub fn apply(
         }
         if let Err(error) = writer.write(patch.address, &patch.after) {
             return LiveEditOutcome::Uncertain(error.to_string());
+        }
+        if !memory
+            .read(patch.address, patch.after.len())
+            .is_ok_and(|bytes| bytes == patch.after)
+        {
+            return LiveEditOutcome::Uncertain("Blood Jade patch failed immediate readback".into());
         }
     }
     match snapshot(memory, PlayerBuild::Pc30002) {

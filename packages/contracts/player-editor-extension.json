@@ -466,50 +466,96 @@
           "const": "runtime.shura_jade_edit"
         },
         "params": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "operation_id": {
-              "type": "string",
-              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
-            },
-            "process_id": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 4294967295
-            },
-            "process_birth": {
-              "type": "string",
-              "pattern": "^(0|[1-9][0-9]{0,19})$"
-            },
-            "snapshot_id": {
-              "type": "string",
-              "pattern": "^[0-9a-f]{64}$"
-            },
-            "field": {
-              "enum": [
-                "quantity",
-                "count_a",
-                "count_b",
-                "stat"
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "operation_id": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                },
+                "process_id": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 4294967295
+                },
+                "process_birth": {
+                  "type": "string",
+                  "pattern": "^(0|[1-9][0-9]{0,19})$"
+                },
+                "snapshot_id": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                "field": {
+                  "enum": [
+                    "quantity",
+                    "count_a",
+                    "count_b",
+                    "stat"
+                  ]
+                },
+                "value": {
+                  "type": "string",
+                  "pattern": "^(0|[1-9][0-9]{0,19})$"
+                },
+                "confirmed": {
+                  "const": true
+                }
+              },
+              "required": [
+                "operation_id",
+                "process_id",
+                "process_birth",
+                "snapshot_id",
+                "field",
+                "value",
+                "confirmed"
               ]
             },
-            "value": {
-              "type": "string",
-              "pattern": "^(0|[1-9][0-9]{0,19})$"
-            },
-            "confirmed": {
-              "const": true
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "operation_id": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                },
+                "process_id": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 4294967295
+                },
+                "process_birth": {
+                  "type": "string",
+                  "pattern": "^(0|[1-9][0-9]{0,19})$"
+                },
+                "snapshot_id": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                "confirmed": {
+                  "const": true
+                },
+                "kind": {
+                  "const": "gain"
+                },
+                "delta": {
+                  "type": "string",
+                  "pattern": "^[1-9][0-9]{0,3}$"
+                }
+              },
+              "required": [
+                "operation_id",
+                "process_id",
+                "process_birth",
+                "snapshot_id",
+                "confirmed",
+                "kind",
+                "delta"
+              ]
             }
-          },
-          "required": [
-            "operation_id",
-            "process_id",
-            "process_birth",
-            "snapshot_id",
-            "field",
-            "value",
-            "confirmed"
           ]
         }
       },
@@ -572,35 +618,66 @@
           "const": "save.shura_jade_prepare"
         },
         "params": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "save_id": {
-              "type": "string",
-              "pattern": "^[0-9a-f]{32,64}$"
-            },
-            "source_sha256": {
-              "type": "string",
-              "pattern": "^[0-9a-fA-F]{64}$"
-            },
-            "field": {
-              "enum": [
-                "quantity",
-                "count_a",
-                "count_b",
-                "stat"
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "save_id": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{32,64}$"
+                },
+                "source_sha256": {
+                  "type": "string",
+                  "pattern": "^[0-9a-fA-F]{64}$"
+                },
+                "field": {
+                  "enum": [
+                    "quantity",
+                    "count_a",
+                    "count_b",
+                    "stat"
+                  ]
+                },
+                "value": {
+                  "type": "string",
+                  "pattern": "^(0|[1-9][0-9]{0,19})$"
+                }
+              },
+              "required": [
+                "save_id",
+                "source_sha256",
+                "field",
+                "value"
               ]
             },
-            "value": {
-              "type": "string",
-              "pattern": "^(0|[1-9][0-9]{0,19})$"
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "save_id": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{32,64}$"
+                },
+                "source_sha256": {
+                  "type": "string",
+                  "pattern": "^[0-9a-fA-F]{64}$"
+                },
+                "kind": {
+                  "const": "gain"
+                },
+                "delta": {
+                  "type": "string",
+                  "pattern": "^[1-9][0-9]{0,3}$"
+                }
+              },
+              "required": [
+                "save_id",
+                "source_sha256",
+                "kind",
+                "delta"
+              ]
             }
-          },
-          "required": [
-            "save_id",
-            "source_sha256",
-            "field",
-            "value"
           ]
         }
       },
@@ -1540,6 +1617,49 @@
                 },
                 {
                   "type": "null"
+                }
+              ]
+            },
+            "intent": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "field": {
+                      "enum": [
+                        "quantity",
+                        "count_a",
+                        "count_b",
+                        "stat"
+                      ]
+                    },
+                    "value": {
+                      "type": "string",
+                      "pattern": "^(0|[1-9][0-9]{0,19})$"
+                    }
+                  },
+                  "required": [
+                    "field",
+                    "value"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "const": "gain"
+                    },
+                    "delta": {
+                      "type": "string",
+                      "pattern": "^[1-9][0-9]{0,3}$"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "delta"
+                  ]
                 }
               ]
             }

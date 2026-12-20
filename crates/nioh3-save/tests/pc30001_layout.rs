@@ -491,3 +491,157 @@ fn shura_jade_disables_only_budget_edits_when_saved_ledger_is_unresolved() {
         );
     }
 }
+
+#[test]
+fn shura_jade_gain_commits_exact_bytes_and_rejects_stale_source() {
+    use nioh3_save::shura_jade::{snapshot, Edit};
+    use nioh3_save::{encrypt_container, sha256_hex, SaveTransactionHost};
+
+    let root = std::env::temp_dir().join(format!("nioh3-jade-gain-{}", std::process::id()));
+    let path = root.join("76561198000000123/SAVEDATA00/SAVEDATA.BIN");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let stat = 0x12_1001;
+    let counter = 0x43_a689;
+    let held = UserLayout::Pc30001.item_start(ItemContainer::Held) + ITEM_RECORD_BYTES;
+    let original = jade_fixture(1, stat);
+    let source = encrypt_container(&original).unwrap();
+    std::fs::write(&path, &source).unwrap();
+    let hash = sha256_hex(&source);
+    let host = SaveTransactionHost::new(&root.join("state"));
+    let stale = host.plan_shura_jade(&path, &hash, Edit::Gain(3)).unwrap();
+    let gain = host.plan_shura_jade(&path, &hash, Edit::Gain(7)).unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), source);
+    host.commit(&gain).unwrap();
+    assert!(host.commit(&stale).is_err());
+    assert!(host.plan_shura_jade(&path, &hash, Edit::Gain(1)).is_err());
+    let edited = DecryptedSave::from_container(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(
+        snapshot(edited.as_bytes()).unwrap(),
+        snapshot(&original)
+            .unwrap()
+            .replacement(Edit::Gain(7))
+            .unwrap()
+    );
+    let mut expected = original;
+    for (offset, value) in [(held + 4, 26), (counter + 8, 87), (counter + 29, 88)] {
+        put(&mut expected, offset, value);
+    }
+    expected[counter + 20] = 1;
+    let stat_at = stat + 12 + 0x330 * 8;
+    expected[stat_at..stat_at + 8].copy_from_slice(&7u64.to_le_bytes());
+    patch_user_checksum(&mut expected).unwrap();
+    assert_eq!(edited.as_bytes(), expected);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn shura_jade_gain_rejects_unknown_fields_and_overflow_without_clamping() {
+    use nioh3_save::shura_jade::{snapshot, Edit, Snapshot};
+    use nioh3_save::SaveReadError;
+
+    let mut data = jade_fixture(1, 0x12_1001);
+    data[0x43_a689 + 20] = 2;
+    patch_user_checksum(&mut data).unwrap();
+    let code = |before: Snapshot, delta| {
+        let rejection = before.replacement(Edit::Gain(delta)).unwrap_err();
+        let SaveReadError::ShuraJadeGain(error) = rejection else {
+            panic!("unexpected rejection: {rejection}");
+        };
+        error.code()
+    };
+    let unknown = snapshot(&data).unwrap();
+    assert_eq!(code(unknown, 5), "JADE_NOTIFICATION_UNAVAILABLE");
+    let before = Snapshot {
+        notification_pending: Some(false),
+        ..unknown
+    };
+    for (value, delta, expected) in [
+        (before, 0, "JADE_GAIN_DELTA_INVALID"),
+        (before, 10_000, "JADE_GAIN_DELTA_INVALID"),
+        (
+            Snapshot {
+                quantity: None,
+                ..before
+            },
+            5,
+            "JADE_STACK_ABSENT",
+        ),
+        (
+            Snapshot {
+                quantity: Some(9998),
+                ..before
+            },
+            5,
+            "JADE_HELD_CAPACITY",
+        ),
+        (
+            Snapshot {
+                paid: None,
+                ..before
+            },
+            5,
+            "JADE_LEDGER_UNAVAILABLE",
+        ),
+        (
+            Snapshot {
+                count_a: 29,
+                ..before
+            },
+            5,
+            "JADE_BUDGET_UNDERFLOW",
+        ),
+        (
+            Snapshot {
+                stat: None,
+                ..before
+            },
+            5,
+            "JADE_STAT_UNAVAILABLE",
+        ),
+        (
+            Snapshot {
+                count_a: i32::MAX as u32 + 30,
+                ..before
+            },
+            5,
+            "JADE_OVERFLOW",
+        ),
+        (
+            Snapshot {
+                count_a: u32::MAX,
+                ..before
+            },
+            5,
+            "JADE_OVERFLOW",
+        ),
+        (
+            Snapshot {
+                count_b: u32::MAX,
+                ..before
+            },
+            5,
+            "JADE_OVERFLOW",
+        ),
+        (
+            Snapshot {
+                stat: Some(u64::MAX),
+                ..before
+            },
+            5,
+            "JADE_OVERFLOW",
+        ),
+    ] {
+        assert_eq!(code(value, delta), expected);
+    }
+    let gain = Snapshot {
+        quantity: Some(0),
+        count_b: 9998,
+        ..before
+    }
+    .replacement(Edit::Gain(5))
+    .unwrap();
+    assert_eq!(
+        (gain.quantity, gain.count_b, gain.notification_pending),
+        (Some(5), 10003, Some(true))
+    );
+}

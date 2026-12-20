@@ -27,3 +27,8 @@ html .player-editor .notice-success { border-left-color: var(--a-ok); }
 @media (max-width: 1100px) { .player-editor-sections { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 620px) { .player-editor-sections { grid-template-columns: minmax(0, 1fr); } }
 .player-resources > fieldset { border: 0; padding: 0; margin: 12px 0; min-inline-size: 0; }
+
+.jade-resources .player-resource-grid { align-items: start; }
+.jade-advanced { margin-top: 16px; }
+.jade-advanced summary { cursor: pointer; }
+.jade-edit-card h4 { margin: 16px 0 8px; }
