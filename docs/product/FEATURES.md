@@ -42,6 +42,20 @@ The initial entries below are grounded in the current player README and current 
 
 ## In-development capabilities (not shipped)
 
+### Player Editor
+
+The desktop Player Editor reads and edits existing prestige budgets, stored Amrita, Soul Fragments, spendable Glory, and clan ranks on the pinned PC 2.0.2.0 and PC 3.0.2.0 executables. The runtime checks native signatures and independent player roots, binds each review to the process lifetime, and records an attempt before writing. Glory requires matching balance mirrors and sequence markers. Recovery only reads game state. Older executable builds and modified binaries fail closed.
+
+Implementation and offline regression coverage live in [nioh3-runtime](../../crates/nioh3-runtime/src/player_resources.rs), [prestige](../../crates/nioh3-runtime/src/prestige.rs), and the [protected contract tests](../../crates/nioh3-protected/tests/player_resources_contract.rs). Live write and in-game persistence acceptance are pending.
+
+### Shura Blood Jade and Cumulative Boon
+
+In the Player Editor, select the Shura Blood Jade tab and read the current save or the pinned PC 3.0.2.0 process. Review and confirm one field at a time. Held quantity uses an existing stack in the range 0–9999. A positive count A sets the one-byte unlock flag, and an active flag is preserved. Count B and the stat mirror are shown separately. The exact gameplay meaning of claimed rewards remains unverified.
+
+Save edits use the ordinary verified backup and transaction receipt. Live editing checks the same process and both snapshots, shares the player edit admission lock, and exposes read-only recovery for an uncertain write. The [PlayerEdit model](../../spec/player_edit/PlayerEdit.tla) maps RecordIntent to the synced receipt, Dispatch and Verify to the runtime field write and readback, and Recover and Expire to receipt reconciliation. The [SaveCommit model](../../spec/save_commit/SaveCommit.tla) covers the reused disk transaction.
+
+Implementation is in [save](../../crates/nioh3-save/src/shura_jade.rs), [runtime](../../crates/nioh3-runtime/src/shura_jade.rs), and [Workshop](../../apps/workshop/ShuraJadeEditor.tsx). Acceptance in a running game remains pending.
+
 The entries below mix historical development evidence with the stated version
 scope. Their individual status is authoritative: v0.8.2 editing is shipped,
 while new v0.8.3 additions remain unpublished. No current-source test or old

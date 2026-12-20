@@ -4,6 +4,8 @@ import type { ProtectedJob } from '../../../packages/contracts/protected-respons
 const publicKinds = new Set<string>([
   'runtime.count_prepare','runtime.scroll_edit_prepare','runtime.count_execute','runtime.count_status','runtime.count_recover',
   'save.recycle_backups', 'save.discover', 'save.register', 'save.inventory', 'save.prepare_edit', 'save.prepare_delete',
+  'runtime.player_edit', 'runtime.player_recover', 'runtime.prestige_edit', 'runtime.prestige_recover',
+  'runtime.shura_jade_edit', 'runtime.shura_jade_recover', 'save.shura_jade_snapshot', 'save.shura_jade_prepare',
   'save.character', 'save.prepare_character_edit', 'runtime.character_edit',
   'save.equipment_unlock_preview', 'save.prepare_equipment_unlock_all',
   'runtime.equipment_unlock_preview', 'runtime.equipment_unlock_all',

@@ -1,0 +1,9 @@
+[
+  {
+    "name": "dispatch-without-intent",
+    "overrides": {
+      "RequireDurableIntent": false
+    },
+    "expected": "Invariant WriteHasDurableIntent is violated"
+  }
+]

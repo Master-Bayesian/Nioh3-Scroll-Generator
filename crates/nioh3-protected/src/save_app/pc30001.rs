@@ -457,6 +457,8 @@ impl SaveSource {
             | "prepare_edit"
             | "equipment_unlock_preview"
             | "prepare_equipment_unlock_all"
+            | "shura_jade_snapshot"
+            | "shura_jade_prepare"
             | "prepare_character_edit"
             | "prepare_resign"
             | "prepare_restore"

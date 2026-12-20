@@ -151,6 +151,43 @@ fn extend_equipment_unlock(request: &mut Value, response: &mut Value) -> Result<
     Ok(())
 }
 
+fn extend_player_editor(request: &mut Value, response: &mut Value) -> Result<(), String> {
+    let extension: Value = serde_json::from_str(include_str!(
+        "../../../../packages/contracts/player-editor-extension.json"
+    ))
+    .map_err(|error| error.to_string())?;
+    let requests = extension["requests"]
+        .as_array()
+        .ok_or("missing player requests")?;
+    request["oneOf"]
+        .as_array_mut()
+        .ok_or("missing request variants")?
+        .extend(requests.iter().cloned());
+    let definitions = extension["definitions"]
+        .as_object()
+        .ok_or("missing player responses")?;
+    for (name, definition) in definitions {
+        let reference = json!({"$ref": format!("#/definitions/{name}")});
+        response["definitions"][name] = definition.clone();
+        response["oneOf"][0]["properties"]["result"]["anyOf"]
+            .as_array_mut()
+            .ok_or("missing response variants")?
+            .push(reference.clone());
+        response["definitions"]["ProtectedJob"]["properties"]["result"]["anyOf"]
+            .as_array_mut()
+            .ok_or("missing job result variants")?
+            .push(reference);
+    }
+    let kinds = extension["job_kinds"]
+        .as_array()
+        .ok_or("missing player job kinds")?;
+    response["definitions"]["ProtectedJob"]["properties"]["kind"]["enum"]
+        .as_array_mut()
+        .ok_or("missing job kinds")?
+        .extend(kinds.iter().cloned());
+    Ok(())
+}
+
 pub(super) struct Schemas {
     pub request: jsonschema::Validator,
     pub response: jsonschema::Validator,
@@ -171,6 +208,7 @@ pub(super) fn compile_schemas(
     if matches!(role, "save" | "runtime") {
         allow_scroll_dispatched_unverified(&mut response);
         extend_equipment_unlock(&mut request, &mut response)?;
+        extend_player_editor(&mut request, &mut response)?;
     }
     if pc30001 {
         match role {
@@ -708,6 +746,38 @@ fn equipment_unlock_schema_accepts_jobs_without_changing_raw_digest() -> Result<
         assert!(schemas.response.is_valid(&result));
         assert!(!schemas.response.is_valid(&invalid_result));
         assert!(!schemas.response.is_valid(&invalid_code));
+    }
+    Ok(())
+}
+
+#[test]
+fn shura_jade_routes_preserve_raw_digest() -> Result<(), String> {
+    let request = include_bytes!("../../../../packages/contracts/protected-request.schema.json");
+    let response = include_bytes!("../../../../packages/contracts/protected-response.schema.json");
+    for role in ["runtime", "save"] {
+        let schemas = compile_schemas(role, request, response, false)?;
+        assert_eq!(
+            schemas.digest,
+            "e72032aba64cbeb56f679a3d4d03372965f99c6dda565bc3fae45b5a1dbacef7"
+        );
+        let mut prepare = json!({"protocol":1,"id":"jade","method":"save.shura_jade_prepare","params":{
+            "save_id":"9".repeat(64),"source_sha256":"A".repeat(64),"field":"stat","value":"18446744073709551615"
+        }});
+        assert!(schemas.request.is_valid(&prepare));
+        prepare["params"]["value"] = json!(1);
+        assert!(!schemas.request.is_valid(&prepare));
+        let mut edit = json!({"protocol":1,"id":"jade","method":"runtime.shura_jade_edit","params":{
+            "operation_id":"ab123456-1111-4111-8111-111111111111",
+            "process_id":42,"process_birth":"77","snapshot_id":"a".repeat(64),
+            "field":"count_a","value":"1","confirmed":true
+        }});
+        assert!(schemas.request.is_valid(&edit));
+        edit["params"]["address"] = json!(123);
+        assert!(!schemas.request.is_valid(&edit));
+        assert!(schemas.response.is_valid(&json!({"protocol":1,"id":"jade","ok":true,"result":{
+            "save_id":"9".repeat(64),"source_sha256":"A".repeat(64),
+            "shura_jade":{"owned":false,"quantity":null,"count_a":0,"unlocked":false,"count_b":0,"stat":"0"}
+        }})));
     }
     Ok(())
 }

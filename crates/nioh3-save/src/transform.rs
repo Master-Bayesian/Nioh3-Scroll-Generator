@@ -285,6 +285,14 @@ impl SaveTransformHost {
         Ok(self.finish(edited, Vec::new(), checksum))
     }
 
+    pub(crate) fn edit_shura_jade(
+        &self,
+        edit: crate::shura_jade::Edit,
+    ) -> Result<PlannedWrite, SaveReadError> {
+        let (edited, checksum) = crate::shura_jade::apply(&self.plaintext, edit)?;
+        Ok(self.finish(edited, Vec::new(), checksum))
+    }
+
     /// Clear occupied records in place without compacting the array.
     ///
     /// Mirrors `prepare_delete` / `delete_many`.

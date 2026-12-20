@@ -35,6 +35,9 @@ pub mod jobs;
 pub mod maps;
 pub mod oracle;
 mod pc30001;
+mod player_receipts;
+mod player_resources;
+mod prestige;
 pub mod runtime_app;
 pub mod runtime_backup;
 pub mod save_app;
@@ -42,6 +45,7 @@ pub mod scan;
 #[cfg(feature = "test-fake")]
 pub mod scan_bench_api;
 pub mod scroll_completion;
+mod shura_jade;
 
 pub use app::{FinalizePlan, FinalizeStep, JobContext, Role, RoleApplication};
 pub use contract::Contract;

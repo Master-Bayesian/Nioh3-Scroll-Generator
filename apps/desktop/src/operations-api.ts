@@ -1,5 +1,6 @@
 import type { ProtectedParams } from './protected-client';
 import type { ProtectedResponse, ProtectedJob } from '../../../packages/contracts/protected-responses';
+import type { PlayerEditorOperation, PlayerEditorResult } from "../../../packages/contracts/player-editor";
 export interface EquipmentUnlockOptions {
   include_bag: boolean;
   include_storehouse: boolean;
@@ -44,11 +45,13 @@ export type EquipmentUnlockResult =
       failure_code: EquipmentUnlockFailureCode; error: string };
 
 export type ProtectedResult = Extract<ProtectedResponse, { ok: true }>['result']
+  | PlayerEditorResult
   | { equipment_unlock_preview: EquipmentUnlockPreview }
   | { equipment_unlock: EquipmentUnlockResult };
 
 // The renderer cannot register arbitrary paths, obtain templates, or submit raw records.
 export type PublicOperation =
+  | PlayerEditorOperation
   | { method: 'catalog.import_names'; params: ProtectedParams<'catalog.import_names'> }
   | {method:'runtime.count_recover';params:ProtectedParams<'runtime.count_recover'>}
   | {method:'runtime.count_execute';params:ProtectedParams<'runtime.count_execute'>}

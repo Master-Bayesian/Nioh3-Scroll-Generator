@@ -522,7 +522,12 @@ impl SaveApplication {
                 }
                 None => crate::item_kinds::type_class(&self.data_root, fields.item_id),
             };
-            let mut row = equipment_json_for(slot_index, &fields, class, self.source.installed().is_some());
+            let mut row = equipment_json_for(
+                slot_index,
+                &fields,
+                class,
+                self.source.installed().is_some(),
+            );
             if let Some((progress, unlocks)) = &legacy {
                 row["audit"] = crate::equipment_rules::audit_with_drop_history(
                     &self.data_root,
@@ -602,6 +607,50 @@ impl SaveApplication {
             "edit",
             plan,
             json!({"equipment_unlock": {"before": before, "after": after}}),
+        ))
+    }
+
+    fn shura_jade_snapshot(&self, save_id: &str) -> Result<Value, HostError> {
+        let bytes = read_save_bytes(&self.save_path(save_id)?)?;
+        let decrypted = DecryptedSave::from_container(&bytes).map_err(HostError::from_save)?;
+        self.source.layout_gate(decrypted.layout(), false)?;
+        let snapshot =
+            nioh3_save::shura_jade::snapshot(decrypted.as_bytes()).map_err(HostError::from_save)?;
+        Ok(json!({
+            "save_id": save_id, "source_sha256": sha256_bytes(&bytes).to_uppercase(),
+            "shura_jade": crate::shura_jade::save_values(snapshot),
+        }))
+    }
+
+    fn shura_jade_prepare(&mut self, params: &Value) -> Result<Value, HostError> {
+        let save_id = param_str(params, "save_id")?;
+        let source_hash = param_str(params, "source_sha256")?;
+        let save_path = self.save_path(&save_id)?;
+        let bytes = read_save_bytes(&save_path)?;
+        if !source_hash.eq_ignore_ascii_case(&sha256_bytes(&bytes)) {
+            return Err(HostError::rejected(
+                "Save changed since the Blood Jade review",
+            ));
+        }
+        let decrypted = DecryptedSave::from_container(&bytes).map_err(HostError::from_save)?;
+        self.source.layout_gate(decrypted.layout(), true)?;
+        let original =
+            nioh3_save::shura_jade::snapshot(decrypted.as_bytes()).map_err(HostError::from_save)?;
+        let edit = crate::shura_jade::requested_edit(params)?.into();
+        let updated = original.replacement(edit).map_err(HostError::from_save)?;
+        let plan = self
+            .host()
+            .plan_shura_jade(&save_path, &source_hash, edit)
+            .map_err(HostError::from_save)?;
+        Ok(self.plan_payload(
+            &save_id,
+            &source_hash,
+            "edit",
+            plan,
+            json!({
+                "shura_jade": {"before": crate::shura_jade::save_values(original),
+                              "after": crate::shura_jade::save_values(updated)},
+            }),
         ))
     }
 
@@ -692,7 +741,8 @@ impl SaveApplication {
             }
             let before = equipment_fields(&original).map_err(HostError::from_save)?;
             let after = equipment_fields(&replacement).map_err(HostError::from_save)?;
-            let mut reviewed = equipment_json_for(slot_index, &after, None, self.source.installed().is_some());
+            let mut reviewed =
+                equipment_json_for(slot_index, &after, None, self.source.installed().is_some());
             if self.source.installed().is_none() {
                 let (progress, history) = &*audit_context;
                 reviewed["audit"] = crate::equipment_rules::audit_with_drop_history(
@@ -2437,6 +2487,8 @@ impl SaveApplication {
             "equipment_unlock_preview" => self.equipment_unlock_preview(&params),
             "prepare_equipment_unlock_all" => self.prepare_equipment_unlock(&params),
             "prepare_character_edit" => self.prepare_character_edit(&params),
+            "shura_jade_snapshot" => self.shura_jade_snapshot(&param_str(&params, "save_id")?),
+            "shura_jade_prepare" => self.shura_jade_prepare(&params),
             "audit_scrolls" => self.audit_scrolls(
                 &param_str(&params, "save_id")?,
                 &param_str(&params, "snapshot_id")?,
@@ -4098,9 +4150,13 @@ mod tests {
                 seed_accelerator_build_id: None,
                 context_digest: String::new(),
             };
-            SaveApplication::new(root, &resources, EngineContext::LegacyTest(Box::new(context)))
-                .unwrap()
-                .with_settings_root(profile.clone())
+            SaveApplication::new(
+                root,
+                &resources,
+                EngineContext::LegacyTest(Box::new(context)),
+            )
+            .unwrap()
+            .with_settings_root(profile.clone())
         };
         let initial = open(profile.clone());
         assert_eq!(initial.backup_root(), profile.join("backups"));
@@ -4125,7 +4181,10 @@ mod tests {
             second,
         );
         relocated.data_directory("reset", None).unwrap();
-        assert_eq!(nioh3_data::state_settings::read_data_root(&profile).unwrap(), profile);
+        assert_eq!(
+            nioh3_data::state_settings::read_data_root(&profile).unwrap(),
+            profile
+        );
         std::fs::remove_dir_all(&root).unwrap();
     }
 
