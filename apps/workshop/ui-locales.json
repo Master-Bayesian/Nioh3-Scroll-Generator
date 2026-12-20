@@ -7208,6 +7208,10 @@
       "Place game marker",
       "ゲーム内に目印を置く"
     ],
+    "本会话放置的记号": [
+      "Markers placed this session",
+      "このセッションで置いた目印"
+    ],
     "清除游戏记号": [
       "Clear game marker",
       "ゲーム内の目印を消去"

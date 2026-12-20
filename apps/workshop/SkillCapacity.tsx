@@ -3,6 +3,7 @@ import type {
   SkillCapacityResult, SkillCategory, SkillItemKind, SkillMarkerCommand, SkillMarkerOutcome,
   SkillMarkerStatus, SkillPoint,
 } from "../desktop/src/skill-capacity-api";
+import {skillMapPoints} from "../desktop/src/skill-capacity-api";
 import {SavePicker} from "./CartActions";
 import {saveSession} from "./save-workspace";
 import {useUiLocale} from "./presentation";
@@ -222,13 +223,11 @@ function EraMap({era, report}:{era:Era;report:SkillCapacityResult}) {
   const surface = report.map_calibration.eras[era.name];
   const project = (x:number,z:number) => [(x - surface.fit.x0) * surface.fit.s, (z - surface.fit.z0) * surface.fit.s] as const;
   const regions = report.map_calibration.regions.filter(region=>region.era === era.name);
-  const missing = report.skill_capacity.map_points.filter(point=>point.era === era.name && !point.opened);
+  const {missing, owned} = skillMapPoints(report.skill_capacity.map_points, era.name, era.marker, live);
   const selectedPoint = missing.find(point=>point.object_id === selected?.object_id);
   const selectedRegion = report.skill_capacity.regions.find(region=>region.id === regionId);
   const markers = live ? live.markers.filter(marker=>marker.era === era.marker) :
     report.skill_capacity.markers.filter(marker=>marker.group_value === era.marker);
-  const owned = live && selectedPoint && live.markers.some(marker=>marker.owned && marker.era === era.marker &&
-    marker.x === Math.round(selectedPoint.x) && marker.z === Math.round(selectedPoint.z));
 
   return (
     <>
@@ -291,11 +290,21 @@ function EraMap({era, report}:{era:Era;report:SkillCapacityResult}) {
           </ul>
           {live && !live.eras.includes(era.marker) && <p>请先在游戏内为该时代放置一个记号。</p>}
           {live && selectedPoint && <div className="skill-capacity-actions">
-            <button disabled={liveBusy || live.uncertain || !live.eras.includes(era.marker) || !!owned}
+            <button disabled={liveBusy || live.uncertain || !live.eras.includes(era.marker) || owned.has(selectedPoint.object_id)}
               onClick={()=>void changeMarkers({action:"place",object_id:selectedPoint.object_id})}>放置游戏记号</button>
-            <button disabled={liveBusy || live.uncertain || !owned}
-              onClick={()=>void changeMarkers({action:"clear",object_id:selectedPoint.object_id})}>清除游戏记号</button>
           </div>}
+          {live && owned.size > 0 && <>
+            <h4>本会话放置的记号</h4>
+            <ul>
+              {[...owned.values()].map(point=><li key={point.object_id}>
+                <button disabled={liveBusy || live.uncertain}
+                  onClick={()=>void changeMarkers({action:"clear",object_id:point.object_id})}>
+                  <strong>清除游戏记号</strong>
+                  <span>{itemNames[point.category][point.item_type]} · {Math.round(point.x)}, {Math.round(point.z)}</span>
+                </button>
+              </li>)}
+            </ul>
+          </>}
         </section>
       </div>
     </>

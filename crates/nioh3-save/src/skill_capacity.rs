@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::{DecryptedSave, SaveReadError, UserLayout};
+use crate::{user_layout::PC30001_REVISION, DecryptedSave, SaveReadError};
 
 const CAPACITY: u32 = 0x6EEA_1A44;
 const BAG: u32 = 0xE255_E585;
@@ -114,9 +114,28 @@ struct Enemy {
     items: Vec<Reward>,
 }
 
+#[derive(Clone, Copy, Deserialize, PartialEq, PartialOrd)]
+enum CatalogVersion {
+    #[serde(rename = "2.0.2.0")]
+    Pc202,
+    #[serde(rename = "3.0.1.0")]
+    Pc301,
+}
+
+impl CatalogVersion {
+    fn from_revision(revision: u32) -> Option<Self> {
+        match revision {
+            0x0202_0000 => Some(Self::Pc202),
+            PC30001_REVISION => Some(Self::Pc301),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Deserialize)]
 struct CatalogEntry<T> {
     expansion: Expansion,
+    min_version: CatalogVersion,
     #[serde(flatten)]
     row: T,
 }
@@ -130,10 +149,38 @@ struct Catalog {
     enemies: Vec<CatalogEntry<Enemy>>,
 }
 
-fn supported<T>(entries: Vec<CatalogEntry<T>>, dlc2: bool) -> impl Iterator<Item = T> {
+impl Catalog {
+    fn load(source: &str) -> Result<Self, SaveReadError> {
+        let catalog: Self = serde_json::from_str(source).map_err(invalid)?;
+        validate_versions(&catalog.regions)?;
+        validate_versions(&catalog.shops)?;
+        validate_versions(&catalog.map_points)?;
+        validate_versions(&catalog.missions)?;
+        validate_versions(&catalog.enemies)?;
+        Ok(catalog)
+    }
+}
+
+fn validate_versions<T>(entries: &[CatalogEntry<T>]) -> Result<(), SaveReadError> {
+    for entry in entries {
+        let expected = match entry.expansion {
+            Expansion::Base => CatalogVersion::Pc202,
+            Expansion::Dlc2 => CatalogVersion::Pc301,
+        };
+        if entry.min_version != expected {
+            return Err(invalid("catalog expansion and minimum version disagree"));
+        }
+    }
+    Ok(())
+}
+
+fn supported<T>(
+    entries: Vec<CatalogEntry<T>>,
+    version: Option<CatalogVersion>,
+) -> impl Iterator<Item = T> {
     entries
         .into_iter()
-        .filter(move |e| dlc2 || e.expansion == Expansion::Base)
+        .filter(move |entry| Some(entry.min_version) <= version)
         .map(|entry| entry.row)
 }
 
@@ -329,7 +376,11 @@ fn summary(capacity: &[u8], bag: &[u8]) -> Result<Vec<Summary>, SaveReadError> {
     Ok(summary)
 }
 
-fn read_skills(tlv: &[u8], catalog: Catalog, dlc2: bool) -> Result<Value, SaveReadError> {
+fn read_skills(
+    tlv: &[u8],
+    catalog: Catalog,
+    version: Option<CatalogVersion>,
+) -> Result<Value, SaveReadError> {
     let blocks = blocks(tlv)?;
     let required = |tag| {
         blocks
@@ -352,7 +403,7 @@ fn read_skills(tlv: &[u8], catalog: Catalog, dlc2: bool) -> Result<Value, SaveRe
         .unwrap_or_default();
 
     let mut regions = Vec::new();
-    for region in supported(catalog.regions, dlc2) {
+    for region in supported(catalog.regions, version) {
         let (score, claimed) = match exploration.get(&region.region_key) {
             Some(row) => (u32_at(row, 20)?, u32::from(u16_at(row, 44)?)),
             None => (0, 0),
@@ -379,7 +430,7 @@ fn read_skills(tlv: &[u8], catalog: Catalog, dlc2: bool) -> Result<Value, SaveRe
     }
 
     let mut shops = Vec::new();
-    for shop in supported(catalog.shops, dlc2) {
+    for shop in supported(catalog.shops, version) {
         let bought = shop_table
             .get(&shop.shop_key)
             .map(|r| u32_at(r, 18))
@@ -395,7 +446,7 @@ fn read_skills(tlv: &[u8], catalog: Catalog, dlc2: bool) -> Result<Value, SaveRe
 
     let mut seen = BTreeSet::new();
     let mut map_points = Vec::new();
-    for point in supported(catalog.map_points, dlc2) {
+    for point in supported(catalog.map_points, version) {
         let (opened, ng_states) = match objects.get(&point.object_id) {
             Some(row) => {
                 let states = &row[37..41];
@@ -418,7 +469,7 @@ fn read_skills(tlv: &[u8], catalog: Catalog, dlc2: bool) -> Result<Value, SaveRe
     }
 
     let mut missions = Vec::new();
-    for mission in supported(catalog.missions, dlc2) {
+    for mission in supported(catalog.missions, version) {
         let mut slots = Vec::new();
         for slot in mission.slots {
             if slot.slot > 4 {
@@ -441,7 +492,7 @@ fn read_skills(tlv: &[u8], catalog: Catalog, dlc2: bool) -> Result<Value, SaveRe
     }
 
     let mut enemies = Vec::new();
-    for enemy in supported(catalog.enemies, dlc2) {
+    for enemy in supported(catalog.enemies, version) {
         let defeated = enemy_a
             .get(&enemy.enemy_id)
             .map(|row| row[24..32].iter().any(|&value| value != 0));
@@ -458,7 +509,7 @@ fn read_skills(tlv: &[u8], catalog: Catalog, dlc2: bool) -> Result<Value, SaveRe
     }
 
     Ok(
-        json!({"dlc2":dlc2,"summary":summary,"regions":regions,"shops":shops,
+        json!({"dlc2":version == Some(CatalogVersion::Pc301),"summary":summary,"regions":regions,"shops":shops,
         "map_points":map_points,"missions":missions,"enemies":enemies,"markers":markers}),
     )
 }
@@ -466,12 +517,13 @@ fn read_skills(tlv: &[u8], catalog: Catalog, dlc2: bool) -> Result<Value, SaveRe
 /// Analyze the progress recorded in one validated save. Unlockable catalog
 /// entries follow its on-disk revision, independently of the installed game.
 pub fn analyze(save: &DecryptedSave, catalog: &str) -> Result<Value, SaveReadError> {
-    let catalog = serde_json::from_str(catalog).map_err(invalid)?;
+    let catalog = Catalog::load(catalog)?;
     let tlv = save
         .as_bytes()
         .get(0x190..)
         .ok_or_else(|| invalid("save header"))?;
-    read_skills(tlv, catalog, save.layout() == UserLayout::Pc30001)
+    let version = CatalogVersion::from_revision(u32_at(save.as_bytes(), 8)?);
+    read_skills(tlv, catalog, version)
 }
 
 #[cfg(test)]
@@ -549,17 +601,17 @@ mod tests {
         exploration_item["tier"] = json!(2);
         let map_point = json!({"object_id":44,"save_key":45,"era":"Sengoku","kind":"pickup",
             "category":"common","item_type":"scroll","count":1,"mask_bit":256,"x":300,"z":400,
-            "expansion":"base"});
+            "expansion":"base","min_version":"2.0.2.0"});
         let catalog = json!({
             "regions":[{"region_id":1,"region_key":42,"name":"Region","era":"Sengoku","thresholds":[20,50,90,100],
-                "rewards":[exploration_item],"expansion":"base"},
-                {"region_id":2,"region_key":99,"name":"DLC","era":"Shimabara","thresholds":[20,50,90,100],"rewards":[],"expansion":"dlc2"}],
+                "rewards":[exploration_item],"expansion":"base","min_version":"2.0.2.0"},
+                {"region_id":2,"region_key":99,"name":"DLC","era":"Shimabara","thresholds":[20,50,90,100],"rewards":[],"expansion":"dlc2","min_version":"3.0.1.0"}],
             "shops":[{"source_id":"shop","shop_key":43,"group":0,"category":"common","item_type":"note",
-                "price":4,"limit_candidate":3,"expansion":"base"}],
+                "price":4,"limit_candidate":3,"expansion":"base","min_version":"2.0.2.0"}],
             "map_points":[map_point.clone(),map_point],
             "missions":[{"mission_key":46,"name":"Mission","era":"Sengoku",
-                "slots":[{"slot":1,"playthrough":2,"items":[item.clone()]}],"expansion":"base"}],
-            "enemies":[{"enemy_id":0x12_1234,"items":[item],"expansion":"dlc2"}]
+                "slots":[{"slot":1,"playthrough":2,"items":[item.clone()]}],"expansion":"base","min_version":"2.0.2.0"}],
+            "enemies":[{"enemy_id":0x12_1234,"items":[item],"expansion":"dlc2","min_version":"3.0.1.0"}]
         });
         (bytes, catalog.to_string())
     }
@@ -568,8 +620,16 @@ mod tests {
     fn reads_all_ten_tags_and_accounts_for_only_eligible_rewards(
     ) -> Result<(), Box<dyn std::error::Error>> {
         let (bytes, catalog) = sample();
-        let base = read_skills(&bytes, serde_json::from_str(&catalog)?, false)?;
-        let dlc = read_skills(&bytes, serde_json::from_str(&catalog)?, true)?;
+        let base = read_skills(
+            &bytes,
+            Catalog::load(&catalog)?,
+            Some(CatalogVersion::Pc202),
+        )?;
+        let dlc = read_skills(
+            &bytes,
+            Catalog::load(&catalog)?,
+            Some(CatalogVersion::Pc301),
+        )?;
         assert_eq!(base["summary"][0]["total"], 19);
         assert_eq!(base["summary"][0]["notes_held"], 3);
         assert_eq!(base["summary"][0]["scrolls_held"], 2);
@@ -588,16 +648,53 @@ mod tests {
     }
 
     #[test]
+    fn filters_by_save_revision_even_with_the_same_legacy_layout() -> Result<(), SaveReadError> {
+        let (bytes, catalog) = sample();
+        for (revision, expected_regions) in
+            [(0x0201_0000, 0), (0x0202_0000, 1), (PC30001_REVISION, 2)]
+        {
+            let report = read_skills(
+                &bytes,
+                Catalog::load(&catalog)?,
+                CatalogVersion::from_revision(revision),
+            )?;
+            assert_eq!(
+                report["regions"].as_array().map(Vec::len),
+                Some(expected_regions)
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_inconsistent_catalog_expansion_and_minimum_version(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let (_, catalog) = sample();
+        let mut catalog: Value = serde_json::from_str(&catalog)?;
+        catalog["map_points"][0]["min_version"] = json!("3.0.1.0");
+        assert!(Catalog::load(&catalog.to_string()).is_err());
+        catalog["map_points"][0]["min_version"] = json!("2.0.2.0");
+        catalog["enemies"][0]["min_version"] = json!("2.0.2.0");
+        assert!(Catalog::load(&catalog.to_string()).is_err());
+        Ok(())
+    }
+
+    #[test]
     fn rejects_truncated_and_duplicate_progress_blocks() -> Result<(), Box<dyn std::error::Error>> {
         let (mut bytes, catalog) = sample();
         assert!(read_skills(
             &bytes[..bytes.len() - 1],
-            serde_json::from_str(&catalog)?,
-            true
+            Catalog::load(&catalog)?,
+            Some(CatalogVersion::Pc301)
         )
         .is_err());
         tlv(&mut bytes, CAPACITY, &[0; 76]);
-        assert!(read_skills(&bytes, serde_json::from_str(&catalog)?, true).is_err());
+        assert!(read_skills(
+            &bytes,
+            Catalog::load(&catalog)?,
+            Some(CatalogVersion::Pc301)
+        )
+        .is_err());
         Ok(())
     }
 }

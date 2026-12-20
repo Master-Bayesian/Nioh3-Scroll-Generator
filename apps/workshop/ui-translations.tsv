@@ -1802,6 +1802,7 @@ PC 3.00.02 尚未完成实机写入验收	Live writes have yet to be verified in
 未拾取收集品	Uncollected items	未回収のアイテム
 放置游戏记号	Place game marker	ゲーム内に目印を置く
 清除游戏记号	Clear game marker	ゲーム内の目印を消去
+本会话放置的记号	Markers placed this session	このセッションで置いた目印
 武人传书	Warrior's Scroll	武人の伝書
 武士传书	Samurai's Scroll	侍の伝書
 忍者传书	Ninja's Scroll	忍者の伝書
