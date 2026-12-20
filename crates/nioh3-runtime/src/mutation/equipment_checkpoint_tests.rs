@@ -205,6 +205,27 @@ fn skill_write_uses_the_decimal_filetime_captured_by_the_transport() {
 }
 
 #[test]
+fn set_bonus_plus_is_checked_in_the_descriptor_and_inserted_record() {
+    let mut record = [0; 0xF0];
+    for rarity in [4, 5] {
+        let descriptor = preview_descriptor(0x8D5B, 200, 0, rarity, false);
+        assert_eq!(descriptor[0x11], 0);
+        assert!(set_bonus_plus_matches(&descriptor, &record, false));
+    }
+    let mut descriptor = preview_descriptor(0x8D5B, 200, 0, 5, true);
+    assert_eq!(descriptor[0x11], 1);
+    assert!(!set_bonus_plus_matches(&descriptor, &record, true));
+    record[0x1A] = 0x08;
+    assert!(set_bonus_plus_matches(&descriptor, &record, true));
+    descriptor[0x11] = 0;
+    assert!(!set_bonus_plus_matches(&descriptor, &record, true));
+
+    let mut inserted = record;
+    inserted[0x1A] ^= 0x08;
+    assert!(!equipment_matches(&inserted, &record, Some(0x91B3)));
+}
+
+#[test]
 fn native_skill_reroll_allows_only_the_claimed_override_and_hashes_final_bytes() {
     let slot = 1;
     let offset = slot * 0xF0;

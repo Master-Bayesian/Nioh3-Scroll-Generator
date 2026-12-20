@@ -226,10 +226,46 @@ fn require_character_process(
     Ok(())
 }
 
+#[cfg(any(windows, test))]
+fn with_reviewed_equipment<T>(
+    original: &[u8],
+    reviewed_sha: &str,
+    edit: impl FnOnce() -> Result<T, HostError>,
+) -> Result<T, HostError> {
+    use sha2::{Digest, Sha256};
+
+    if !format!("{:x}", Sha256::digest(original)).eq_ignore_ascii_case(reviewed_sha) {
+        return Err(HostError::coded(
+            "CHARACTER_EQUIPMENT_STALE",
+            "The equipment changed in game since it was read; reload and try again",
+        ));
+    }
+    edit()
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod compatibility_identity_tests {
-    use super::{require_character_process, require_same_runtime_identity};
+    use super::{require_character_process, require_same_runtime_identity, with_reviewed_equipment};
+
+    #[test]
+    fn stale_equipment_is_rejected_before_patch_validation() {
+        use sha2::{Digest, Sha256};
+
+        let record = b"current equipment record";
+        let invalid_patch = || Err::<(), _>(crate::HostError::coded(
+            "EQUIPMENT_RARITY_UNSUPPORTED", "Rarity 6",
+        ));
+        assert_eq!(
+            with_reviewed_equipment(record, &"a".repeat(64), invalid_patch).unwrap_err().code,
+            Some("CHARACTER_EQUIPMENT_STALE"),
+        );
+        let reviewed = format!("{:X}", Sha256::digest(record));
+        assert_eq!(
+            with_reviewed_equipment(record, &reviewed, invalid_patch).unwrap_err().code,
+            Some("EQUIPMENT_RARITY_UNSUPPORTED"),
+        );
+    }
 
     #[test]
     fn stale_character_process_is_rejected_before_opening_write_handle() {
@@ -1892,33 +1928,28 @@ mod imp {
                     .get("expected_record_sha256")
                     .and_then(Value::as_str)
                     .ok_or_else(HostError::invalid_request)?;
-                let mut patch: nioh3_save::character::EquipmentPatch = serde_json::from_value(
-                    requested
-                        .get("patch")
-                        .cloned()
-                        .ok_or_else(HostError::invalid_request)?,
-                )
-                .map_err(|_| HostError::invalid_request())?;
                 let original = read
                     .record(slot_index)
                     .ok_or_else(HostError::invalid_request)?
                     .to_vec();
-                if nioh3_runtime::pc30001::is_pc3_version(&executable.version) {
-                    crate::pc30001::installed()?.patch(&original, &mut patch)?;
-                } else {
-                    crate::equipment_rules::fill_effect_markers_for_record(
-                        &self.data_root,
-                        &original,
-                        &mut patch,
-                    );
-                }
-                if !format!("{:x}", Sha256::digest(&original)).eq_ignore_ascii_case(reviewed_sha) {
-                    return Err(HostError::rejected(
-                        "The equipment changed in game since it was read; reload and try again",
-                    ));
-                }
-                let replacement = nioh3_save::character::patch_equipment(&original, &patch)
-                    .map_err(HostError::from_save)?;
+                let replacement = super::with_reviewed_equipment(&original, reviewed_sha, || {
+                    let mut patch: nioh3_save::character::EquipmentPatch = serde_json::from_value(
+                        requested.get("patch").cloned().ok_or_else(HostError::invalid_request)?,
+                    )
+                    .map_err(|_| HostError::invalid_request())?;
+                    if nioh3_runtime::pc30001::is_pc3_version(&executable.version) {
+                        crate::pc30001::installed()?.patch(&original, &mut patch)?;
+                    } else {
+                        crate::pc30001::reject_legacy_set_bonus_plus(&patch)?;
+                        crate::equipment_rules::fill_effect_markers_for_record(
+                            &self.data_root,
+                            &original,
+                            &mut patch,
+                        );
+                    }
+                    nioh3_save::character::patch_equipment(&original, &patch)
+                        .map_err(HostError::from_save)
+                })?;
                 if replacement == original {
                     continue;
                 }
@@ -3379,26 +3410,28 @@ mod imp {
                         value.as_u64().and_then(|n| u16::try_from(n).ok())
                             .ok_or_else(HostError::invalid_request)
                     }).transpose()?;
-                    let rules = if nioh3_runtime::pc30001::is_pc3_version(&approved.version) {
+                    let (rules, set_bonus_plus) = if nioh3_runtime::pc30001::is_pc3_version(&approved.version) {
                         crate::pc30001::validate(&params)?;
+                        let rarity = params["rarity"].as_u64().unwrap_or_default() as u8;
                         let e = crate::pc30001::installed()?;
                         e.check_hell(item_id, 0, false, 0, 0)?;
                         if let Some(skill) = enhanced_skill {
                             e.check_enhanced_skill(
                                 item_id,
-                                params["rarity"].as_u64().unwrap_or_default() as u8,
+                                rarity,
                                 false,
                                 skill,
                                 0,
                             )?;
                         }
-                        e.rules()
+                        let template = e.r.item(item_id).map_err(HostError::rejected)?;
+                        (e.rules(), nioh3_pc30001::equipment_rules::set_bonus_plus_eligible(template, rarity))
                     } else {
                         if enhanced_skill.is_some() {
                             return Err(HostError::coded("INVALID_ENHANCED_SKILL", "Enhanced martial arts require PC 3.x"));
                         }
-                        crate::equipment_rules::rules(&self.data_root)
-                            .ok_or_else(|| HostError::rejected("Equipment tables unavailable"))?
+                        (crate::equipment_rules::rules(&self.data_root)
+                            .ok_or_else(|| HostError::rejected("Equipment tables unavailable"))?, false)
                     };
                     if rules.item(item_id).is_none() {
                         return Err(HostError::rejected(
@@ -3425,6 +3458,7 @@ mod imp {
                     .map_err(HostError::from_runtime)?;
                     let mut params = params;
                     params["save_checkpoint"] = checkpoint;
+                    params["set_bonus_plus"] = json!(set_bonus_plus);
                     let result = self
                         .equipment_application(None, Some(&approved))?
                         .prepare(&id, &params)

@@ -64,7 +64,8 @@ const fixture=()=>{
    if(window.__fault){const unknown=window.__fault==='unknown';window.__states[id]=empty(id,unknown?'uncertain':'rejected_before_dispatch');window.__fault=null;throw Error(unknown?'RESPONSE_LOST: fixture status unresolved':"EQUIPMENT_BACKUP_SOURCE_REQUIRED: More than one save was found. Select the current character's SAVEDATA.BIN backup path, then prepare again; no native preview has run.");}
    window.__states[id]={operation_id:id,plan_digest:'a'.repeat(64),state:'prepared',process_id:42,slot_index:3,error:null,
    preview:{slot_index:3,item_id:p.item_id,appearance_id:p.item_id,quantity:1,level:p.level,level_before_forge:p.level,plus:p.plus,familiarity:0,inventory_key:0,seed:p.seed,rarity:p.rarity,effects:(window.__previewEffects??[44634,44635]).map(effect_id=>({effect_id,value:150,star:false})),
-    ...(p.enhanced_skill===undefined?{}:{enhanced_skill:p.enhanced_skill,enhanced_skill_bonus_kind:'hell_override_no_extra'})}};
+    ...(p.enhanced_skill===undefined?{}:{enhanced_skill:p.enhanced_skill,enhanced_skill_bonus_kind:'hell_override_no_extra'}),
+    ...(location.search.includes('pc3')?{set_bonus_plus:p.rarity===5}:{})}};
   }else if(command.method==='runtime.equipment_add_execute'){
    if(p.confirmed!==true||p.plan_digest!=='a'.repeat(64))throw Error('NOT_CONFIRMED');
    if(window.__unverifiedSkill){
@@ -306,6 +307,21 @@ try{
   await enhanced.locator('[data-action=pick-equipment]').first().click();
   const rarity=enhanced.locator('[data-field=rarity]');
   const arts=enhanced.locator('[data-action=select-live-add-enhanced-skill]');
+  const pc3Prepare=enhanced.locator('[data-action=prepare-equipment]');
+  const level=enhanced.locator('[data-field=level]');
+  const plus=enhanced.locator('[data-field=plus]');
+  await level.fill('201');
+  check(locale+' PC3 level 201 prevents native preview',await pc3Prepare.isDisabled() && await level.getAttribute('aria-invalid')==='true');
+  await level.fill('200');
+  await plus.fill('121');
+  check(locale+' PC3 plus 121 prevents native preview',await pc3Prepare.isDisabled() && await plus.getAttribute('aria-invalid')==='true');
+  await plus.fill('120');
+  check(locale+' PC3 plus 120 is accepted at R4',await pc3Prepare.isEnabled());
+  await rarity.fill('2');
+  check(locale+' PC3 low-rarity plus prevents native preview',await pc3Prepare.isDisabled() && await plus.getAttribute('aria-invalid')==='true');
+  await plus.fill('0');
+  check(locale+' PC3 plus 0 is accepted at R2',await pc3Prepare.isEnabled());
+  await rarity.fill('4');
   check(locale+' PC3 R4 has no Enhanced Martial Art selector',await arts.count()===0);
   await rarity.fill('5');
   await arts.waitFor();
@@ -313,7 +329,7 @@ try{
   check(locale+' PC3 selector displays all supported combat bonus tags',
     ['+0%','+50%','+20%'].every(tag=>labels.some(label=>label.includes(tag))));
   await arts.selectOption(String(0x0606));
-  check(locale+' +0% warning is visible',(await enhanced.locator('.live-equipment-fields .equipment-notes').innerText()).includes('+0%'));
+  check(locale+' +0% warning is visible',(await enhanced.locator('.live-equipment-fields > p.equipment-notes').innerText()).includes('+0%'));
   await rarity.fill('4');
   check(locale+' downgrade removes the selector',await arts.count()===0);
   await rarity.fill('5');
@@ -325,6 +341,10 @@ try{
   check(locale+' exact skill reaches the reviewed preview',
    await enhanced.evaluate(()=>window.__calls.find(call=>call.method==='runtime.equipment_add_prepare').params.enhanced_skill===0x0606)
    && (await enhanced.locator('.live-equipment-preview').innerText()).includes('+0%'));
+  check(locale+' PC3 review displays Set Bonus+',
+    (await enhanced.locator('.live-equipment-preview').innerText()).includes(({
+      'zh-CN':'套装+：有','en-US':'Set Bonus+: On','ja-JP':'揃え効果+：あり',
+    })[locale]));
   await enhanced.locator('[data-action=confirm-equipment]').check();
   await enhanced.evaluate(()=>{window.__unverifiedSkill=true;});
   await enhanced.locator('[data-action=execute-equipment]').click();

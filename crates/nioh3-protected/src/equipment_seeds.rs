@@ -12,7 +12,7 @@ use nioh3_domain::effect::{EffectResourceBytes, EffectTableIndex};
 use nioh3_domain::equipment_generation::{
     DropAffixContext, DropGracePreference, DropPromotion, EffectEnvironment, EquipmentGenerator,
     EquipmentRewardAttempt, GeneratedEntry, GenerationError, PlayerState, PreparedItem,
-    RewardEdition, EMPTY_ENTRY, GENERATED_RECORD_BYTES, SEED_COUNT,
+    RewardEdition, EMPTY_ENTRY, GENERATED_RECORD_BYTES, SEED_COUNT, SET_BONUS_PLUS_FLAG,
 };
 use nioh3_save::character::{EquipmentDropHistory, GenerationProgress};
 use serde_json::{json, Value};
@@ -509,11 +509,15 @@ pub(crate) fn equipment_seeds_json_for(
             e.normalize(&mut record, level, rarity)
                 .map_err(HostError::rejected)?;
         }
-        outcomes.push(json!({
+        let mut outcome = json!({
             "seed": seed,
             "candidate_digest": bound_digest(pc,context,state,&record,params)?,
             "effects": record_effects(generator, &record),
-        }));
+        });
+        if pc.is_some() {
+            outcome["set_bonus_plus"] = json!(crate::pc30001::long(&record, 0x18) & SET_BONUS_PLUS_FLAG != 0);
+        }
+        outcomes.push(outcome);
     }
     Ok(json!({
         "item_id": item_id,
@@ -1881,6 +1885,21 @@ fn verified_pickup(
                 })
         }
     })
+}
+
+pub(crate) fn check_pc3_install_parity(
+    expected: &[u8; GENERATED_RECORD_BYTES],
+    stored: &[u8; GENERATED_RECORD_BYTES],
+) -> Result<(), HostError> {
+    if !same_affixes(expected, stored) {
+        return Err(HostError::rejected("PC3 seeded addition failed affix replay"));
+    }
+    if (crate::pc30001::long(expected, 0x18) ^ crate::pc30001::long(stored, 0x18))
+        & SET_BONUS_PLUS_FLAG != 0
+    {
+        return Err(HostError::rejected("PC3 seeded addition failed Set Bonus+ replay"));
+    }
+    Ok(())
 }
 
 pub(crate) fn same_affixes(

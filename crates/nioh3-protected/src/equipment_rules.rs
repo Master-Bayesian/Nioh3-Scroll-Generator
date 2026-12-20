@@ -679,6 +679,8 @@ pub(crate) fn new_equipment_for(
         hell,
         hell_skill,
         enhanced_skill,
+        set_bonus_plus: pc.map(|e| e.r.item(item_id)).transpose().map_err(HostError::rejected)?
+            .is_some_and(|row| nioh3_pc30001::equipment_rules::set_bonus_plus_eligible(row, rarity)),
         effects,
     })
 }
@@ -824,6 +826,8 @@ pub(crate) fn equipment_rules_json_for(
             .into_iter()
             .map(|s| json!({"skill": s.skill, "bonus_kind": s.bonus_kind.as_str()}))
             .collect::<Vec<_>>());
+        response["set_bonus_plus_eligible"] =
+            json!(nioh3_pc30001::equipment_rules::set_bonus_plus_eligible(row, rarity));
         response["familiarity_cap"] =
             json!(nioh3_pc30001::equipment_rules::familiarity_cap(row, rarity));
         let mask = crate::pc30001::mask(params)?;

@@ -620,7 +620,9 @@ pub(super) fn adjudicate(equipment: &'static Equipment, record: &[u8]) -> Record
     let plus = word(record, 10);
     let hell_skill = word(record, 0x10);
     let enhanced_skill = word(record, 0x12);
-    if !(1..=eq::STORED_LEVEL_CAP).contains(&level) {
+    if !(1..=eq::STORED_LEVEL_CAP).contains(&level)
+        || word(record, 8) > eq::STORED_LEVEL_CAP
+    {
         audit.findings.push(Finding::InvalidLevel);
     }
     if plus > 120 || plus > 0 && grade.get() < 3 {

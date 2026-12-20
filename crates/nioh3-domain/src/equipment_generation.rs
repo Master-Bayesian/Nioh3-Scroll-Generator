@@ -37,6 +37,9 @@ pub const EMPTY_ENTRY: u32 = 0xFFFF_FFFF;
 pub const SEED_COUNT: u32 = 0x1_0000;
 /// In-memory and save equipment records share this size and layout.
 pub const GENERATED_RECORD_BYTES: usize = 0xF0;
+
+/// PC3 equipment record flag, applied once the final birth rarity is known.
+pub const SET_BONUS_PLUS_FLAG: u32 = 0x0008_0000;
 /// Game param `0x98FE`: rarity 5 values use the level plus this.
 pub const RARITY5_VALUE_LEVEL_BONUS: u16 = 10;
 

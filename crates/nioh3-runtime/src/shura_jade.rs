@@ -219,7 +219,7 @@ fn read_once(memory: &dyn InventoryMemory) -> Result<Snapshot, RuntimeError> {
 
     let held = LiveItemContainer::Held;
     let items =
-        read_item_array(memory, roots, held).map_err(|_| fail("held item array unavailable"))?;
+        read_item_array(memory, roots, held).map_err(|detail| fail(&detail))?;
     let mut stack = None;
     for (slot, record) in items.as_chunks::<ITEM_RECORD_BYTES>().0.iter().enumerate() {
         if record[..2] != ITEM_ID {

@@ -264,6 +264,8 @@ pub struct NewEquipmentEffect {
     pub category: u8,
 }
 
+pub use nioh3_domain::equipment_generation::SET_BONUS_PLUS_FLAG;
+
 /// Everything a new equipment record is built from besides its identity.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewEquipment {
@@ -274,6 +276,7 @@ pub struct NewEquipment {
     pub hell: bool,
     pub hell_skill: u16,
     pub enhanced_skill: Option<u16>,
+    pub set_bonus_plus: bool,
     pub effects: [Option<NewEquipmentEffect>; EQUIPMENT_EFFECT_COUNT],
 }
 
@@ -337,7 +340,8 @@ pub fn build_equipment_record(
     put32(
         &mut record,
         0x18,
-        0x82 | if new.hell { 0x10_0000 } else { 0 },
+        0x82 | if new.hell { 0x10_0000 } else { 0 }
+            | if new.set_bonus_plus { SET_BONUS_PLUS_FLAG } else { 0 },
     );
     put32(&mut record, 0x1C, key);
     put16(&mut record, 0x20, 1);
@@ -1327,6 +1331,9 @@ pub struct EquipmentFields {
     pub hell_skill: u16,
     /// The enhanced martial art (`+0x12`) on an ordinary R5 melee weapon.
     pub enhanced_skill: u16,
+    /// PC3 Set Bonus+ bit. The host projects this on PC3 routes only.
+    #[serde(skip)]
+    pub set_bonus_plus: bool,
     /// Whether either equipment set wears the item.
     pub worn: bool,
     /// The game's protection (lock) mark.
@@ -1371,6 +1378,7 @@ pub fn equipment_fields(record: &[u8]) -> Result<EquipmentFields, SaveReadError>
         hell: record[0x1A] & 0x10 != 0,
         hell_skill: u16_at(record, 0x10),
         enhanced_skill: u16_at(record, 0x12),
+        set_bonus_plus: u32_at(record, 0x18) & SET_BONUS_PLUS_FLAG != 0,
         worn: equipment_is_worn(record),
         locked: u32_at(record, crate::layout::RECORD_FLAG_WORD_OFFSET)
             & crate::layout::RECORD_LOCK_FLAG
@@ -1445,6 +1453,8 @@ pub struct EquipmentPatch {
     /// Record `+0x12` (u16): the enhanced martial art (強化武技); 0 when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enhanced_skill: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub set_bonus_plus: Option<bool>,
     /// The game's protection (lock) mark.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub locked: Option<bool>,
@@ -1482,6 +1492,11 @@ pub fn patch_equipment(record: &[u8], patch: &EquipmentPatch) -> Result<Vec<u8>,
     }
     if let Some(skill) = patch.enhanced_skill {
         patched[0x12..0x14].copy_from_slice(&skill.to_le_bytes());
+    }
+    if let Some(enabled) = patch.set_bonus_plus {
+        let flags = u32_at(&patched, 0x18) & !SET_BONUS_PLUS_FLAG
+            | if enabled { SET_BONUS_PLUS_FLAG } else { 0 };
+        patched[0x18..0x1C].copy_from_slice(&flags.to_le_bytes());
     }
     crate::layout::set_record_marks(&mut patched, patch.locked, patch.favorite).ok_or(
         SaveReadError::RecordLength {
@@ -2525,6 +2540,7 @@ mod free_slot_tests {
             hell: false,
             hell_skill: 0,
             enhanced_skill: None,
+            set_bonus_plus: false,
             effects: [
                 Some(random(0x3C09, 0x68F1, 42, 79, 0x03)),
                 Some(random(0xA7D0, 0x1589, 80, 65, 0x1F)),

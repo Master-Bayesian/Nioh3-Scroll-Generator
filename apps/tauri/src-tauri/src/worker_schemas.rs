@@ -418,6 +418,14 @@ fn extend(value: &mut Value) {
                         json!({"type":"boolean"}),
                     );
                 }
+                if (p.contains_key("level_before_forge") && p.contains_key("familiarity"))
+                    || (p.contains_key("candidate_digest") && p.contains_key("seed") && p.contains_key("effects"))
+                {
+                    p.insert("set_bonus_plus".into(), json!({"type":"boolean"}));
+                }
+                if p.contains_key("hell_skills") && p.contains_key("random_pool") {
+                    p.insert("set_bonus_plus_eligible".into(), json!({"type":"boolean"}));
+                }
                 if p.contains_key("hell_skill") && p.contains_key("inventory_key") {
                     p.insert(
                         "enhanced_skill_bonus_kind".into(),
@@ -596,6 +604,7 @@ fn pc3_protected_schemas_preserve_base_digest() -> Result<(), String> {
     let addition = &mut added["result"]["equipment_add"];
     addition["enhanced_skill_unverified"] = json!(true);
     addition["preview"]["enhanced_skill"] = json!(0x0606);
+    addition["preview"]["set_bonus_plus"] = json!(false);
     addition["preview"]["enhanced_skill_bonus_kind"] = json!("hell_override_no_extra");
     addition["preview"]["audit"]["info"] = json!([{"code":"enhanced_skill_dead_roll"}]);
     assert!(!legacy.response.is_valid(&added));
@@ -607,7 +616,7 @@ fn pc3_protected_schemas_preserve_base_digest() -> Result<(), String> {
         "params": {
             "save_id": "b".repeat(32),
             "source_sha256": "a".repeat(64),
-            "equipment": [{"slot_index": 0, "patch": {"enhanced_skill": 0x91B3}}]
+            "equipment": [{"slot_index": 0, "patch": {"enhanced_skill": 0x91B3, "set_bonus_plus": true}}]
         }
     });
     assert!(!legacy.request.is_valid(&save_edit));

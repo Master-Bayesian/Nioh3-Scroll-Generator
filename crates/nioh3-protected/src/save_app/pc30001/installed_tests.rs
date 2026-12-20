@@ -866,7 +866,120 @@ fn installed_protected_workflow() {
     raw[6] = 201;
     assert_eq!(e.audit(&raw, false)["verdict"], "unnatural");
     assert_eq!(std::fs::read(&save).unwrap(), bytes);
+    verify_pc3_set_bonus_plus(&mut app, e, &id, &inv["source_sha256"]);
     std::fs::remove_dir_all(root).unwrap();
+}
+
+fn verify_pc3_set_bonus_plus(
+    app: &mut SaveApplication,
+    equipment: &'static crate::pc30001::Equipment,
+    id: &str,
+    source_sha256: &Value,
+) {
+    use crate::pc30001::word;
+    use nioh3_pc30001::equipment_rules as eq;
+
+    let state = nioh3_domain::equipment_generation::PlayerState {
+        type_class: 3,
+        progress: [9999; 4],
+    };
+    let template = |class: u8, fixed: bool, hell: bool| {
+        equipment.r.item.rows().iter().find(|row| {
+            row[386] == class && eq::set_bonus_plus_eligible(row, 5) == fixed
+                && equipment.rules().item(word(*row, 0x152)).is_some()
+                && (fixed || (eq::innate(row)[0] != 0
+                    && equipment.graces(row, 5, 1, false, state).is_ok_and(|pool| !pool.is_empty())))
+                && (!hell || (eq::hell_eligible(row, 0, true)
+                    && equipment.r.hell_martial_skills().any(|skill| skill.matches(row, 200))))
+        }).unwrap()
+    };
+    let mut adds = Vec::new();
+    let mut expected = Vec::new();
+    for (row, rarity, hell, set_plus) in [
+        (template(1, true, false), 5, false, true),
+        (template(2, true, false), 5, false, true),
+        (template(3, true, false), 5, false, true),
+        (template(1, true, true), 5, true, true),
+        (template(1, true, false), 4, false, false),
+        (template(1, false, false), 5, false, false),
+    ] {
+        let item = word(row, 0x152);
+        let mut manual = json!({"item_id":item,"rarity":rarity,"level":200,"effects":[]});
+        if hell {
+            manual["hell"] = json!(true);
+            manual["hell_skill"] = json!(equipment.hell_skills(item, 200)[0]);
+        }
+        let mut seeded = manual.clone();
+        seeded.as_object_mut().unwrap().remove("effects");
+        seeded["difficulty"] = json!(3);
+        seeded["progress"] = json!([9999, 9999, 9999, 9999]);
+        seeded["limit"] = json!(1);
+        let search = app.direct("save.equipment_seeds", &seeded).unwrap();
+        let outcome = &search["outcomes"][0];
+        assert_eq!(outcome["set_bonus_plus"], set_plus, "{search}");
+        if rarity == 5 && !set_plus {
+            assert!(outcome["effects"].as_array().unwrap().iter().any(|entry| entry["role"] == "grace"), "{outcome}");
+        }
+        for key in ["progress", "limit"] {
+            seeded.as_object_mut().unwrap().remove(key);
+        }
+        for key in ["generation_level", "generation_context"] {
+            seeded[key] = search[key].clone();
+        }
+        seeded["generation_progress"] = search["progress"].clone();
+        for key in ["seed", "candidate_digest"] {
+            seeded[key] = outcome[key].clone();
+        }
+        adds.extend([manual, seeded]);
+        expected.extend([set_plus, set_plus]);
+    }
+    let plan = app.prepare_character_edit(&json!({
+        "save_id":id, "source_sha256":source_sha256, "add":adds
+    })).unwrap();
+    let added = plan["preview"]["added"].as_array().unwrap();
+    assert_eq!(added.len(), expected.len());
+    let receipt = app.commit(plan["plan_id"].as_str().unwrap()).unwrap();
+    assert_eq!(receipt["commit_status"], "committed", "{receipt}");
+    let reloaded = app.character(id).unwrap();
+    for (entry, enabled) in added.iter().zip(expected) {
+        assert_eq!(entry["after"]["set_bonus_plus"], enabled, "{entry}");
+        let actual = reloaded["equipment"].as_array().unwrap().iter()
+            .find(|record| record["slot_index"] == entry["slot_index"]).unwrap();
+        assert_eq!(actual["set_bonus_plus"], enabled, "{actual}");
+    }
+
+    let bytes = std::fs::read(app.save_path(id).unwrap()).unwrap();
+    let inventory = DecryptedSave::from_container(&bytes).unwrap();
+    let raw = equipment_record(inventory.as_bytes(), added[1]["slot_index"].as_u64().unwrap() as usize).unwrap();
+    let original: &[u8; 240] = raw.try_into().unwrap();
+    let mut corrupted = *original;
+    corrupted[0x1A] ^= 0x08;
+    assert!(crate::equipment_seeds::same_affixes(original, &corrupted));
+    assert!(crate::equipment_seeds::check_pc3_install_parity(original, &corrupted).is_err());
+
+    let edit = |source: &[u8], input: Value| {
+        let mut patch = serde_json::from_value(input).unwrap();
+        equipment.patch(source, &mut patch)?;
+        patch_equipment(source, &patch).map_err(HostError::from_save)
+    };
+    let cleared = edit(raw, json!({"set_bonus_plus":false})).unwrap();
+    assert_eq!(cleared.as_slice(), corrupted);
+    let audit = equipment.audit(&cleared, false);
+    assert!(audit["unverified"].as_array().unwrap().iter().any(|f| f["code"] == "set_bonus_plus_missing"));
+    let untouched = edit(&cleared, json!({"locked":true})).unwrap();
+    assert!(!equipment_fields(&untouched).unwrap().set_bonus_plus);
+    assert_eq!(edit(&cleared, json!({"set_bonus_plus":true})).unwrap(), raw);
+    let downgraded = edit(raw, json!({"rarity":4})).unwrap();
+    assert!(!equipment_fields(&downgraded).unwrap().set_bonus_plus);
+    for source in [
+        downgraded.as_slice(),
+        equipment_record(inventory.as_bytes(), added[11]["slot_index"].as_u64().unwrap() as usize).unwrap(),
+    ] {
+        assert_eq!(
+            edit(source, json!({"set_bonus_plus":true})).unwrap_err().code,
+            Some("EQUIPMENT_SET_BONUS_PLUS_UNSUPPORTED"),
+        );
+    }
 }
 
 // Validation stops before inspection. The transport is deliberately bound to

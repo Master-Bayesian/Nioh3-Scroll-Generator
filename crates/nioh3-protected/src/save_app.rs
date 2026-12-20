@@ -729,6 +729,7 @@ impl SaveApplication {
             if let Some(install) = self.source.installed() {
                 install.gear_patch(&original, &mut patch)?;
             } else {
+                crate::pc30001::reject_legacy_set_bonus_plus(&patch)?;
                 crate::equipment_rules::fill_effect_markers_for_record(
                     &self.data_root,
                     &original,
@@ -961,11 +962,7 @@ impl SaveApplication {
                             .as_slice()
                             .try_into()
                             .map_err(|_| HostError::invalid_request())?;
-                        if !crate::equipment_seeds::same_affixes(&expected, stored) {
-                            return Err(HostError::rejected(
-                                "PC3 seeded addition failed affix replay",
-                            ));
-                        }
+                        crate::equipment_seeds::check_pc3_install_parity(&expected, stored)?;
                         true
                     } else {
                         false
@@ -2708,7 +2705,7 @@ pub(crate) fn equipment_json_for(
     slot_index: usize,
     fields: &EquipmentFields,
     type_class: Option<u32>,
-    include_enhanced_skill: bool,
+    pc3: bool,
 ) -> Value {
     let effects: Vec<Value> = fields
         .effects
@@ -2750,8 +2747,9 @@ pub(crate) fn equipment_json_for(
         "type_class": type_class,
         "effects": effects,
     });
-    if include_enhanced_skill {
+    if pc3 {
         value["enhanced_skill"] = json!(fields.enhanced_skill);
+        value["set_bonus_plus"] = json!(fields.set_bonus_plus);
     }
     value
 }

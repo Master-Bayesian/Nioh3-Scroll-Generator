@@ -5,7 +5,7 @@
 use super::count::{exclusive_json, is_canonical_uuid, new_operation_id, read_json, sha256_hex};
 use super::evidence::{verify_dispatch, verify_dispatch_evidence};
 use super::inventory::hex_decode;
-use super::native_abi::{hex, EquipmentAbi, PC_V202_CANDIDATE_EXECUTABLE_SHA256};
+use super::native_abi::{hex, EquipmentAbi, DESCRIPTOR_SIZE, PC_V202_CANDIDATE_EXECUTABLE_SHA256};
 use super::native_executor::{
     settled, DispatchMode, LiveAddTransport, NativeDebugTransport, SAVE_GENERATION_SERIAL_MAX,
 };
@@ -122,6 +122,30 @@ fn verify_equipment_checkpoint(id: &str, checkpoint: &Value) -> Result<(), Runti
 
 const ENHANCED_SKILL_OFFSET: usize = 0x12;
 const ENHANCED_SKILL_END: usize = ENHANCED_SKILL_OFFSET + 2;
+
+const SET_BONUS_PLUS_DESCRIPTOR_OFFSET: usize = 0x11;
+
+fn preview_descriptor(
+    item: u16,
+    level: u32,
+    plus: u32,
+    rarity: u8,
+    set_bonus_plus: bool,
+) -> [u8; DESCRIPTOR_SIZE] {
+    let mut descriptor = [0; DESCRIPTOR_SIZE];
+    descriptor[..2].copy_from_slice(&item.to_le_bytes());
+    descriptor[4..8].copy_from_slice(&level.to_le_bytes());
+    descriptor[8..12].copy_from_slice(&plus.to_le_bytes());
+    descriptor[12] = rarity;
+    descriptor[SET_BONUS_PLUS_DESCRIPTOR_OFFSET] = u8::from(set_bonus_plus);
+    descriptor[0x13] = 1;
+    descriptor
+}
+
+fn set_bonus_plus_matches(descriptor: &[u8], record: &[u8], enabled: bool) -> bool {
+    descriptor.get(SET_BONUS_PLUS_DESCRIPTOR_OFFSET) == Some(&u8::from(enabled))
+        && record.get(0x1A).is_some_and(|flags| (flags & 0x08 != 0) == enabled)
+}
 
 pub(super) fn equipment_matches(source: &[u8], expected: &[u8], skill: Option<u16>) -> bool {
     source.len() == 0xF0
@@ -576,7 +600,6 @@ impl EquipmentAddition {
         if request_path.exists() {
             return self.status(id);
         }
-        let mut descriptor = vec![0u8; 0xCC];
         let item =
             u16::try_from(number(input, "item_id")?).map_err(|_| rejected("Invalid item ID"))?;
         let level =
@@ -592,6 +615,10 @@ impl EquipmentAddition {
         }
         if level == 0 || level > 65535 || plus > 65535 || rarity > 5 {
             return Err(rejected("Invalid equipment generation inputs"));
+        }
+        let set_bonus_plus = input["set_bonus_plus"] == true;
+        if set_bonus_plus && (self.abi.pc3_build().is_none() || rarity != 5) {
+            return Err(rejected("Set Bonus+ requires PC 3.x and rarity 5"));
         }
         let enhanced_skill = requested_enhanced_skill(input)?;
         if enhanced_skill.is_some() && self.abi.pc3_build().is_none() {
@@ -625,11 +652,7 @@ impl EquipmentAddition {
             &request_path,
             &json!({"operation_id":id,"preview_operation_id":child,"pid":self.pid(),"input":input}),
         )?;
-        descriptor[..2].copy_from_slice(&item.to_le_bytes());
-        descriptor[4..8].copy_from_slice(&level.to_le_bytes());
-        descriptor[8..12].copy_from_slice(&plus.to_le_bytes());
-        descriptor[12] = rarity;
-        descriptor[0x13] = 1;
+        let descriptor = preview_descriptor(item, level, plus, rarity, set_bonus_plus);
         let mut params = capture.clone();
         params["operation_id"] = json!(child);
         params["parent_operation_id"] = json!(id);
@@ -667,6 +690,15 @@ impl EquipmentAddition {
                 "The native equipment preview returned a different item",
             ));
         }
+        if self.abi.pc3_build().is_some()
+            && !set_bonus_plus_matches(
+                &hex_decode(text(&receipt, "descriptor_hex")?)?,
+                &raw,
+                set_bonus_plus,
+            )
+        {
+            return Err(rejected("The native equipment preview failed Set Bonus+ parity"));
+        }
         if raw[0x34..0xDC]
             .as_chunks::<0x18>()
             .0
@@ -689,6 +721,9 @@ impl EquipmentAddition {
         capture["preview_operation_id"] = json!(child);
         capture["preview_record_hex"] = receipt["source_hex"].clone();
         capture["descriptor_hex"] = receipt["descriptor_hex"].clone();
+        if self.abi.pc3_build().is_some() {
+            capture["set_bonus_plus"] = json!(set_bonus_plus);
+        }
         capture["slot"] = json!(slot);
         capture["save_checkpoint"] = checkpoint;
         if let Some(skill) = enhanced_skill {
@@ -760,8 +795,18 @@ impl EquipmentAddition {
             .map_err(|e| rejected(e.to_string()))?;
         let plan = params.clone();
         let mut descriptor = hex_decode(text(&plan, "descriptor_hex")?)?;
-        descriptor[0x13] = 0;
         let mut expected = hex_decode(text(&plan, "preview_record_hex")?)?;
+        if descriptor.len() != DESCRIPTOR_SIZE || expected.len() != 0xF0 {
+            return Err(rejected("Invalid reviewed equipment descriptor or record"));
+        }
+        if self.abi.pc3_build().is_some() {
+            // Old plans carry the flag in the reviewed bytes only.
+            let set_bonus_plus = plan["set_bonus_plus"].as_bool().unwrap_or(expected[0x1A] & 0x08 != 0);
+            if !set_bonus_plus_matches(&descriptor, &expected, set_bonus_plus) {
+                return Err(rejected("The reviewed descriptor differs from the Set Bonus+ preview"));
+            }
+        }
+        descriptor[0x13] = 0;
         expected[0x28..0x30].copy_from_slice(&number(&plan, "serial")?.to_le_bytes());
         params["descriptor_hex"] = json!(hex(&descriptor));
         params["expected_record_hex"] = json!(hex(&expected));

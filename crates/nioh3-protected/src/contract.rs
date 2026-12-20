@@ -108,6 +108,14 @@ fn extend(value: &mut Value) {
                         json!({"type":"boolean"}),
                     );
                 }
+                if (p.contains_key("level_before_forge") && p.contains_key("familiarity"))
+                    || (p.contains_key("candidate_digest") && p.contains_key("seed") && p.contains_key("effects"))
+                {
+                    p.insert("set_bonus_plus".into(), json!({"type":"boolean"}));
+                }
+                if p.contains_key("hell_skills") && p.contains_key("random_pool") {
+                    p.insert("set_bonus_plus_eligible".into(), json!({"type":"boolean"}));
+                }
                 if p.contains_key("hell_skill") && p.contains_key("inventory_key") {
                     p.insert(
                         "enhanced_skill_bonus_kind".into(),
@@ -645,6 +653,7 @@ fn pc3_contract_extensions_preserve_base_digest() -> Result<(), String> {
     let addition = &mut added["result"]["equipment_add"];
     addition["enhanced_skill_unverified"] = json!(true);
     addition["preview"]["enhanced_skill"] = json!(0x0606);
+    addition["preview"]["set_bonus_plus"] = json!(false);
     addition["preview"]["enhanced_skill_bonus_kind"] = json!("hell_override_no_extra");
     addition["preview"]["audit"]["info"] = json!([{"code":"enhanced_skill_dead_roll"}]);
     assert!(!base_contract.response_valid(&added));
@@ -656,13 +665,16 @@ fn pc3_contract_extensions_preserve_base_digest() -> Result<(), String> {
         "params": {
             "save_id": "b".repeat(32),
             "source_sha256": "a".repeat(64),
-            "equipment": [{"slot_index": 0, "patch": {"enhanced_skill": 0x91B3}}]
+            "equipment": [{"slot_index": 0, "patch": {"enhanced_skill": 0x91B3, "set_bonus_plus": true}}]
         }
     });
     assert!(!base_contract.request_valid(&save_edit));
     assert!(c.request_valid(&save_edit));
     let mut bad_edit = save_edit.clone();
     bad_edit["params"]["equipment"][0]["patch"]["enhanced_skill"] = json!(65536);
+    assert!(!c.request_valid(&bad_edit));
+    bad_edit["params"]["equipment"][0]["patch"]["enhanced_skill"] = json!(0);
+    bad_edit["params"]["equipment"][0]["patch"]["set_bonus_plus"] = json!(1);
     assert!(!c.request_valid(&bad_edit));
     let rules_resp = json!({
         "protocol": 1,

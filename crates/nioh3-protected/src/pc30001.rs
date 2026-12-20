@@ -4,7 +4,7 @@ use crate::HostError;
 use nioh3_domain::{
     effect::{EffectResourceBytes, EffectTableBytes, EffectTableIndex},
     equipment::{EquipmentRules, LegalValue},
-    equipment_generation::{EquipmentGenerator, PlayerState},
+    equipment_generation::{EquipmentGenerator, PlayerState, SET_BONUS_PLUS_FLAG},
 };
 use nioh3_pc30001::{
     equipment_rules::{self as eq, Grade},
@@ -315,7 +315,10 @@ impl Equipment {
         let grade = Grade::new(rarity)?;
         let item = self.r.item(id)?;
         record[6..8].copy_from_slice(&level.to_le_bytes());
-        let value_level = lifecycle::birth_value_level(item[0x182], level, long(record, 0x18), grade);
+        let flags = long(record, 0x18) & !SET_BONUS_PLUS_FLAG
+            | if eq::set_bonus_plus_eligible(item, rarity) { SET_BONUS_PLUS_FLAG } else { 0 };
+        record[0x18..0x1C].copy_from_slice(&flags.to_le_bytes());
+        let value_level = lifecycle::birth_value_level(item[0x182], level, flags, grade);
         let mut slots = [[0; 24]; 7];
         for (s, from) in slots
             .iter_mut()
@@ -338,6 +341,18 @@ impl Equipment {
         record[52..220].copy_from_slice(slots.as_flattened());
         Ok(())
     }
+}
+
+pub(crate) fn reject_legacy_set_bonus_plus(
+    patch: &nioh3_save::character::EquipmentPatch,
+) -> Result<(), HostError> {
+    if patch.set_bonus_plus.is_some() {
+        return Err(HostError::coded(
+            "EQUIPMENT_SET_BONUS_PLUS_UNSUPPORTED",
+            "Set Bonus+ requires PC 3.x",
+        ));
+    }
+    Ok(())
 }
 
 impl Equipment {
@@ -378,9 +393,10 @@ impl Equipment {
         skill: u16,
         flags: u32,
     ) -> Result<(), HostError> {
-        let row = self.r.item(item).map_err(HostError::rejected)?;
+        let row = self.r.item(item).map_err(|error|
+            HostError::coded("EQUIPMENT_HELL_COMBINATION_UNSUPPORTED", error))?;
         if !matches!(row[386], 1..=3 | 9) {
-            return Err(HostError::rejected("Unsupported equipment class"));
+            return Err(HostError::coded("EQUIPMENT_HELL_COMBINATION_UNSUPPORTED", "Unsupported equipment class"));
         }
         let invalid = if hell {
             !eq::hell_eligible(row, flags, true) || !self.hell_skills(item, level).contains(&skill)
@@ -388,7 +404,8 @@ impl Equipment {
             skill != 0
         };
         if invalid {
-            return Err(HostError::rejected(
+            return Err(HostError::coded(
+                "EQUIPMENT_HELL_COMBINATION_UNSUPPORTED",
                 "Invalid Hell conversion or martial skill",
             ));
         }
@@ -405,14 +422,15 @@ impl Equipment {
         if enhanced_skill == 0 {
             return Ok(());
         }
-        let row = self.r.item(item).map_err(HostError::rejected)?;
+        let row = self.r.item(item)
+            .map_err(|error| HostError::coded("INVALID_ENHANCED_SKILL", error))?;
         if row[386] != 1 {
             return Err(HostError::coded(
                 "INVALID_ENHANCED_SKILL",
                 "Enhanced martial arts are only valid on melee weapons",
             ));
         }
-        if rarity < 5 {
+        if rarity != 5 {
             return Err(HostError::coded(
                 "INVALID_ENHANCED_SKILL",
                 "Enhanced martial arts require rarity 5",
@@ -445,21 +463,34 @@ impl Equipment {
         let fields =
             nioh3_save::character::equipment_fields(record).map_err(HostError::from_save)?;
         let id = fields.item_id;
-        let row = self.r.item(id).map_err(HostError::rejected)?;
-        let item = self
-            .rules()
-            .item(id)
-            .ok_or_else(HostError::invalid_request)?;
+        let unsupported_item = || HostError::coded(
+            "EQUIPMENT_TEMPLATE_UNSUPPORTED",
+            format!("Unknown equipment template {id:#06x}"),
+        );
+        let row = self.r.item(id).map_err(|_| unsupported_item())?;
+        let item = self.rules().item(id).ok_or_else(unsupported_item)?;
         let level = patch.level.unwrap_or(fields.level);
-        let grade =
-            Grade::new(patch.rarity.unwrap_or(fields.rarity)).map_err(HostError::rejected)?;
-        if level > 200
-            || patch.level_before_forge.is_some_and(|l| l > 200)
-            || patch
-                .plus
-                .is_some_and(|n| n > 120 || grade.get() < 3 && n != 0)
+        let grade = Grade::new(patch.rarity.unwrap_or(fields.rarity))
+            .map_err(|error| HostError::coded("EQUIPMENT_RARITY_UNSUPPORTED", error))?;
+        if patch.level == Some(0) || patch.level_before_forge == Some(0) {
+            return Err(HostError::coded("EQUIPMENT_LEVEL_UNSUPPORTED", "Equipment levels must be positive"));
+        }
+        if patch.familiarity.is_some_and(|value| value > i32::MAX as u32) {
+            return Err(HostError::coded(
+                "EQUIPMENT_FAMILIARITY_UNSUPPORTED",
+                "Equipment familiarity exceeds the signed 32-bit range",
+            ));
+        }
+        if patch.set_bonus_plus == Some(true) && !eq::set_bonus_plus_eligible(row, grade.get()) {
+            return Err(HostError::coded(
+                "EQUIPMENT_SET_BONUS_PLUS_UNSUPPORTED",
+                "Set Bonus+ requires rarity 5 equipment from a fixed set",
+            ));
+        }
+        if patch.set_bonus_plus.is_none() && patch.rarity.is_some_and(|rarity| rarity < fields.rarity && rarity < 5)
+            && fields.set_bonus_plus
         {
-            return Err(HostError::invalid_request());
+            patch.set_bonus_plus = Some(false);
         }
         if patch.hell == Some(false) && patch.hell_skill.is_none() {
             patch.hell_skill = Some(0);
@@ -473,7 +504,7 @@ impl Equipment {
         if patch.hell.is_some() || patch.hell_skill.is_some() || fields.hell {
             self.check_hell(
                 id,
-                level,
+                level.min(eq::STORED_LEVEL_CAP),
                 target_hell,
                 patch.hell_skill.unwrap_or(fields.hell_skill),
                 long(record, 24),
@@ -492,29 +523,40 @@ impl Equipment {
             && (patch.familiarity.unwrap_or(fields.familiarity) > 0 || record[24] & 1 != 0);
         let skills = self.rules().skill_pool(item, grade.get());
         let ordinary = self.rules().random_pool(item, grade.get());
+        let mut seen = [false; 7];
         for e in &mut patch.effects {
-            if e.index >= 7 {
-                return Err(HostError::invalid_request());
+            if seen.get_mut(e.index).is_none_or(|slot| std::mem::replace(slot, true)) {
+                return Err(HostError::coded(
+                    "EQUIPMENT_EFFECT_SLOT_INVALID",
+                    format!("Effect slot {} is out of range or repeated", e.index),
+                ));
             }
             if e.effect_id == u32::MAX {
                 e.familiarity_applied = Some(false);
                 e.skill_slot = Some(false);
                 continue;
             }
-            let key = u16::try_from(e.effect_id).map_err(|_| HostError::invalid_request())?;
+            let unsupported_effect = || HostError::coded(
+                "EQUIPMENT_EFFECT_ID_UNSUPPORTED",
+                format!("Unsupported effect {:#06x}", e.effect_id),
+            );
+            let key = u16::try_from(e.effect_id)
+                .ok()
+                .filter(|key| *key != 0)
+                .ok_or_else(unsupported_effect)?;
             let roll = e.roll.unwrap_or(record[64 + 24 * e.index]);
             let v = self
                 .r
                 .normalize_slot(
                     key,
                     roll,
-                    grade.value_level(level),
+                    grade.value_level(level.min(eq::STORED_LEVEL_CAP)),
                     familiar,
                     eq::secondary(row),
                 )
-                .map_err(HostError::rejected)?;
-            if key == 0 || v.category >= 64 {
-                return Err(HostError::invalid_request());
+                .map_err(|_| unsupported_effect())?;
+            if word(self.r.group(v.group).map_err(|_| unsupported_effect())?, 36) >= 64 {
+                return Err(unsupported_effect());
             }
             e.group = Some(v.group);
             e.category = Some(v.category);
@@ -703,6 +745,68 @@ mod tests {
         }
         Ok(())
     }
+    #[test]
+    fn installed_modded_equipment_patch_preserves_exact_values_and_audits_them() -> Result<(), String> {
+        use nioh3_save::character::{equipment_fields, patch_equipment, EquipmentPatch};
+
+        let Some(ref exe) = crate::pc30001_test_input::game() else {
+            return Ok(());
+        };
+        let equipment = Box::leak(Box::new(Equipment::load(exe)?));
+        let mut raw = [0; 240];
+        raw[..2].copy_from_slice(&0x8d5bu16.to_le_bytes());
+        raw[6..8].copy_from_slice(&200u16.to_le_bytes());
+        raw[8..10].copy_from_slice(&200u16.to_le_bytes());
+        raw[48] = 5;
+        for slot in raw[52..220].as_chunks_mut::<24>().0 {
+            slot[4..8].fill(0xff);
+        }
+        for (changes, finding) in [
+            (json!({"plus":200}), "invalid_plus"),
+            (json!({"plus":65535}), "invalid_plus"),
+            (json!({"plus":50,"rarity":2}), "invalid_plus"),
+            (json!({"level":250,"effects":[{"index":0,"effect_id":0x629d,"value":10}]}), "invalid_level"),
+            (json!({"level_before_forge":250}), "invalid_level"),
+            (json!({"level":65535,"level_before_forge":65535}), "invalid_level"),
+            (json!({"familiarity":2147483647}), "invalid_familiarity"),
+        ] {
+            let mut patch: EquipmentPatch = serde_json::from_value(changes)
+                .map_err(|error| error.to_string())?;
+            equipment.patch(&raw, &mut patch).map_err(|error| error.to_string())?;
+            let edited = patch_equipment(&raw, &patch).map_err(|error| error.to_string())?;
+            let fields = equipment_fields(&edited).map_err(|error| error.to_string())?;
+            assert_eq!(fields.plus, patch.plus.unwrap_or(0));
+            assert_eq!(fields.level, patch.level.unwrap_or(200));
+            assert_eq!(fields.level_before_forge, patch.level_before_forge.unwrap_or(200));
+            assert_eq!(fields.familiarity, patch.familiarity.unwrap_or(0));
+            let audit = equipment.audit(&edited, false);
+            assert_eq!(audit["verdict"], "unnatural", "{audit}");
+            let findings = audit["findings"].as_array().ok_or("missing audit findings")?;
+            assert!(findings.iter().any(|entry| entry["code"] == finding), "{audit}");
+            let mut metadata = EquipmentPatch {
+                locked: Some(true),
+                ..Default::default()
+            };
+            equipment.patch(&edited, &mut metadata).map_err(|error| error.to_string())?;
+            let preserved = patch_equipment(&edited, &metadata).map_err(|error| error.to_string())?;
+            let preserved = equipment_fields(&preserved).map_err(|error| error.to_string())?;
+            assert_eq!(preserved.level, fields.level);
+            assert_eq!(preserved.level_before_forge, fields.level_before_forge);
+        }
+        for (changes, code) in [
+            (json!({"rarity":6}), "EQUIPMENT_RARITY_UNSUPPORTED"),
+            (json!({"familiarity":2147483648u32}), "EQUIPMENT_FAMILIARITY_UNSUPPORTED"),
+            (json!({"effects":[{"index":0,"effect_id":65536,"value":0}]}), "EQUIPMENT_EFFECT_ID_UNSUPPORTED"),
+            (json!({"effects":[{"index":7,"effect_id":0x629d,"value":0}]}), "EQUIPMENT_EFFECT_SLOT_INVALID"),
+            (json!({"hell":false,"hell_skill":1}), "EQUIPMENT_HELL_COMBINATION_UNSUPPORTED"),
+        ] {
+            let mut patch = serde_json::from_value(changes).map_err(|error| error.to_string())?;
+            let error = equipment.patch(&raw, &mut patch).err().ok_or("invalid patch was accepted")?;
+            assert_eq!(error.code, Some(code));
+        }
+        Ok(())
+    }
+
     #[test]
     fn installed_enhanced_skill_validation_and_transitions() -> Result<(), String> {
         let Some(ref exe) = crate::pc30001_test_input::game() else {

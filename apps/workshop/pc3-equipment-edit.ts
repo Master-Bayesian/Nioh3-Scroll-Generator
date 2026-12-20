@@ -1,0 +1,62 @@
+export interface Pc3SetBonusPlusField {
+  set_bonus_plus?: boolean;
+}
+
+export interface Pc3EquipmentRulesFields {
+  set_bonus_plus_eligible?: boolean;
+}
+
+export const PC3_LEVEL_CAP = 200;
+export const PC3_RARITY_CAP = 5;
+export const PC3_MODDED_FAMILIARITY_CAP = 2_147_483_647;
+
+const PC3_PLUS_CAP = 120;
+export const pc3PlusCap = (rarity: number) => rarity >= 3 ? PC3_PLUS_CAP : 0;
+
+export const PC3_RANGE_LABELS = {
+  level: "合法范围：1–200",
+  level_before_forge: "合法范围：1–200",
+  plus: "合法范围：0–120（R3+）；R0–R2 为 0",
+  rarity: "合法范围：0–5",
+} as const;
+
+export const PC3_OUT_OF_RANGE = "超出合法范围，写入后将判定为非自然";
+export const PC3_EDIT_RANGE_ERROR = "数值超出合法范围。请调整数值或切换到魔改。";
+
+export type Pc3BoundField = keyof typeof PC3_RANGE_LABELS | "familiarity";
+type Pc3BoundValues = Record<Pc3BoundField, number | null>;
+
+export function pc3LegalRange(field: Pc3BoundField, rarity: number, familiarityCap: number | undefined) {
+  switch (field) {
+    case "level":
+    case "level_before_forge": return { min: 1, max: PC3_LEVEL_CAP };
+    case "plus": return { min: 0, max: pc3PlusCap(rarity) };
+    case "rarity": return { min: 0, max: PC3_RARITY_CAP };
+    case "familiarity": return familiarityCap === undefined ? null : { min: 0, max: familiarityCap };
+  }
+}
+
+export function pc3LegalChangesFit(
+  before: Pc3BoundValues,
+  after: Pc3BoundValues,
+  familiarityCap: number | undefined,
+): boolean {
+  const rarity = after.rarity;
+  if (rarity === null) return false;
+  const rarityChanged = rarity !== before.rarity;
+  const fields: Pc3BoundField[] = ["level", "level_before_forge", "plus", "rarity", "familiarity"];
+  return fields.every(field => {
+    const value = after[field];
+    if (value === null) return false;
+    if (value === before[field] && !(rarityChanged && (field === "plus" || field === "familiarity"))) return true;
+    const range = pc3LegalRange(field, rarity, familiarityCap);
+    return !!range && value >= range.min && value <= range.max;
+  });
+}
+
+export function setBonusPlusChange(stored: boolean | undefined, draft: boolean, downgraded: boolean): boolean | undefined {
+  const target = downgraded ? false : draft;
+  return target === (stored ?? false) ? undefined : target;
+}
+
+export const setBonusPlusStatus = (enabled: boolean) => enabled ? "套装+：有" : "套装+：无";

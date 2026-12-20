@@ -2,6 +2,8 @@ import {pc30001} from "../tauri/pc30001-data";
 import {canEditEnhancedSkill, enhancedBonusHintKey, enhancedBonusShortTag, pc3SkillText,
   type EnhancedRulesFields, type EnhancedSkillBonusKind, type EnhancedSkillEntry, type EnhancedSkillFields} from "./enhanced-skill";
 import {localize} from "./presentation";
+import { PC3_LEVEL_CAP, PC3_RANGE_LABELS, PC3_RARITY_CAP, pc3PlusCap, setBonusPlusStatus,
+  type Pc3SetBonusPlusField } from "./pc3-equipment-edit";
 import React, {useEffect, useMemo, useRef, useState, useSyncExternalStore} from "react";
 import type {EquipmentAddition} from "../../packages/contracts/protected-responses";
 import {ADD_CATALOG,ADD_SETS,ADD_TYPES,FacetFilter,MAJOR_ORDER,SET_MAJOR,matchesClass,nameLabel} from "./equipment-facets";
@@ -18,7 +20,7 @@ import "../desktop/src/operations-api";
 type BaseAddition = EquipmentAddition["equipment_add"];
 type Addition = BaseAddition & {
   enhanced_skill_unverified?: boolean;
-  preview: (NonNullable<BaseAddition["preview"]> & EnhancedSkillFields & {
+  preview: (NonNullable<BaseAddition["preview"]> & EnhancedSkillFields & Pc3SetBonusPlusField & {
     enhanced_skill_bonus_kind?: EnhancedSkillBonusKind;
   }) | null;
 };
@@ -71,10 +73,14 @@ export function LiveEquipmentAdd({onBusy,onAdded}:{onBusy?:(busy:boolean)=>void;
   const rows=useMemo(()=>catalog.filter(row=>matchesClass(row.id,row,kind,type)&&(!school||row.school===school)&&(!query||(`${row.name} ${row.id} ${row.major} ${row.type}`).toLowerCase().includes(query.toLowerCase()))),[query,kind,type,school]);
   const selectedSave = save?.selected ?? null;
   const selectedInventory = save?.inventory?.save_id === selectedSave?.save_id ? save?.inventory : null;
-  const context = useMemo<LiveEquipmentSearchContext>(() => ({
-    item, level: integer(level, 1, pc30001 ? 200 : 65535), plus: integer(plus, 0, 65535), rarity: integer(rarity, 0, 5),
-    saveId: selectedSave?.save_id ?? null, source: selectedInventory?.source_sha256 ?? null, wanted,
-  }), [item, level, plus, rarity, selectedSave, selectedInventory, wanted]);
+  const context = useMemo<LiveEquipmentSearchContext>(() => {
+    const grade = integer(rarity, 0, PC3_RARITY_CAP);
+    return {
+      item, level: integer(level, 1, pc30001 ? PC3_LEVEL_CAP : 65535),
+      plus: integer(plus, 0, pc30001 ? pc3PlusCap(grade ?? 0) : 65535), rarity: grade,
+      saveId: selectedSave?.save_id ?? null, source: selectedInventory?.source_sha256 ?? null, wanted,
+    };
+  }, [item, level, plus, rarity, selectedSave, selectedInventory, wanted]);
   const selectedSeed = selection?.context === context ? selection.seed : null;
   const seed = selectedSeed ?? manualSeed;
   const numbers = {level: context.level, plus: context.plus, rarity: context.rarity, seed: integer(seed, 0, 65535)};
@@ -192,7 +198,13 @@ export function LiveEquipmentAdd({onBusy,onAdded}:{onBusy?:(busy:boolean)=>void;
       </div>
       <div className="live-equipment-form">
         <h3>{item===null?"请选择装备":itemName(item)}</h3>
-        <div className="live-equipment-fields">{([["level","等级",level,setLevel],["plus","+值",plus,setPlus],["rarity","稀有度",rarity,(value: string)=>{setRarity(value);if(value!=="5")setEnhancedChoice(null);}],["seed","生成种子",seed,changeSeed]] as const).map(([key,label,value,setter])=><label key={key}><span>{label}</span><input data-field={key} inputMode="numeric" value={value} disabled={locked} onChange={event=>setter(event.target.value)}/></label>)}</div>
+        <div className="live-equipment-fields">{([["level","等级",level,setLevel],["plus","+值",plus,setPlus],["rarity","稀有度",rarity,(value: string)=>{setRarity(value);if(value!=="5")setEnhancedChoice(null);}],["seed","生成种子",seed,changeSeed]] as const).map(([key,label,value,setter])=><label key={key}><span>{label}</span><input data-field={key} inputMode="numeric" value={value}
+          aria-invalid={pc30001 && key !== "seed" && numbers[key] === null}
+          disabled={locked} onChange={event=>setter(event.target.value)}/>
+          {pc30001 && key !== "seed" && <small className={numbers[key] === null ? "character-remove-note" : "equipment-notes"}>
+            {PC3_RANGE_LABELS[key]}
+          </small>}
+        </label>)}</div>
         {canSelectSkill && item !== null && <div className="live-equipment-fields">
           <label><span>强化武技</span>
             <select data-action="select-live-add-enhanced-skill" value={chosenSkill ?? ""} disabled={locked}
@@ -219,7 +231,8 @@ export function LiveEquipmentAdd({onBusy,onAdded}:{onBusy?:(busy:boolean)=>void;
         <Notice text={message}/>
         <Notice text={recoveryMessage}/>
         {result&&<div data-state={result.state}>
-          {preview&&<div className="live-equipment-preview"><h3>游戏生成的装备</h3><p>{itemName(preview.item_id)} · {preview.level} +{preview.plus} · <span>稀有度</span> {preview.rarity}</p>{pc30001 && previewSkill > 0 && <p><span>强化武技</span> {pc3SkillText(previewSkill)} {previewBonus && enhancedBonusShortTag(previewBonus)}</p>}<ul>{preview.effects.filter(effect=>effect.effect_id!==0xffffffff).map((effect,index)=><li key={index}><span>{effect.star?"✦ ":""}{effectName(effect.effect_id)}</span><b>{effect.value}</b></li>)}</ul></div>}
+          {preview&&<div className="live-equipment-preview"><h3>游戏生成的装备</h3><p>{itemName(preview.item_id)} · {preview.level} +{preview.plus} · <span>稀有度</span> {preview.rarity}</p>{preview.set_bonus_plus !== undefined &&
+            <p>{setBonusPlusStatus(preview.set_bonus_plus)}</p>}{pc30001 && previewSkill > 0 && <p><span>强化武技</span> {pc3SkillText(previewSkill)} {previewBonus && enhancedBonusShortTag(previewBonus)}</p>}<ul>{preview.effects.filter(effect=>effect.effect_id!==0xffffffff).map((effect,index)=><li key={index}><span>{effect.star?"✦ ":""}{effectName(effect.effect_id)}</span><b>{effect.value}</b></li>)}</ul></div>}
           {result.state==="prepared"&&<>
             {wantedReview.kind==="known"&&wantedReview.groups.length>0&&<p className="equipment-notes"><span>本次要求的词条</span>：{wantedReview.groups.map(ids=>effectName(ids[0])).join("、")}</p>}
             {wantedReview.kind==="invalid"&&<Notice text="无法核对已保存的词条条件。请取消本次添加，然后重新准备。"/>}

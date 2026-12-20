@@ -115,9 +115,13 @@ pub enum SetBonusPlusCheck {
     Missing,
 }
 
+pub fn set_bonus_plus_eligible(item: &[u8; 416], rarity: u8) -> bool {
+    rarity == 5 && word(item, 0x154) != 0
+}
+
 pub fn set_bonus_plus_check(item: &[u8; 416], rarity: u8, flags: u32) -> SetBonusPlusCheck {
-    let eligible = rarity == 5 && word(item, 0x154) != 0;
-    match (eligible, flags & 0x8_0000 != 0) {
+    use nioh3_save::character::SET_BONUS_PLUS_FLAG;
+    match (set_bonus_plus_eligible(item, rarity), flags & SET_BONUS_PLUS_FLAG != 0) {
         (false, true) => SetBonusPlusCheck::Invalid,
         (true, false) => SetBonusPlusCheck::Missing,
         _ => SetBonusPlusCheck::Valid,

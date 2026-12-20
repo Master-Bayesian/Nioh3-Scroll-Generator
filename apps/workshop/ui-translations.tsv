@@ -2306,3 +2306,25 @@ ReShade 官网 · BSD-3-Clause	ReShade official website · BSD-3-Clause	ReShade 
 岛原 · DLC2	Shimabara · DLC2	島原 · DLC2
 需要游戏版本 3.0.1.0 或更高版本	Requires game version 3.0.1.0 or later	ゲームバージョン 3.0.1.0 以上が必要
 此范围没有确认未完成的项目。	No confirmed missing entries in this scope.	この範囲に未完了と確認された項目はありません。
+合法范围：1–200	Legal range: 1–200	正規範囲：1～200
+合法范围：0–120（R3+）；R0–R2 为 0	Legal range: 0–120 (R3+), 0 for R0–R2	正規範囲：0～120（R3以上）、R0～R2は0
+合法范围：0–5	Legal range: 0–5	正規範囲：0～5
+合法上限：{max}	Legal maximum: {max}	正規上限：{max}
+合法上限待确认	Legal maximum unavailable	正規上限を確認できません
+超出合法范围	Outside the legal range	正規範囲外
+超出合法范围，写入后将判定为非自然	Outside the legal range. The saved item will be marked unnatural.	正規範囲外です。書き込み後は非正規と判定されます。
+数值超出合法范围。请调整数值或切换到魔改。	A value is outside its legal range. Adjust it or switch to Modded mode.	正規範囲外の値があります。値を変更するか、改造モードに切り替えてください。
+套装+：有	Set Bonus+: On	揃え効果+：あり
+套装+：无	Set Bonus+: Off	揃え効果+：なし
+套装+ 将启用	Set Bonus+ will be enabled	揃え効果+が有効になります
+套装+ 将清除	Set Bonus+ will be cleared	揃え効果+が解除されます
+稀有度仅支持 0–5。	Rarity must be between 0 and 5.	希少度は0～5のみ設定できます。
+爱用度必须在 0–21474836.47 之间。	Familiarity must be between 0 and 21474836.47.	愛用度は0～21474836.47の範囲で指定してください。
+装备等级必须在 1–65535 之间。	Equipment level must be between 1 and 65535.	装備レベルは1～65535の範囲で指定してください。
+当前版本不支持此装备。	This equipment is unsupported in the current version.	現在のバージョンではこの装備に対応していません。
+此装备、地狱标记和武技的组合不受支持。	This equipment, Crucible flag, and martial art combination is unsupported.	この装備、地獄武器フラグ、武技の組み合わせには対応していません。
+该强化武技不适用于当前装备、稀有度或地狱状态。	This Enhanced Martial Art is incompatible with the current equipment, rarity, or Crucible state.	この強化武技は現在の装備、希少度、地獄武器の状態に対応していません。
+套装+ 仅支持神宝固定套装装备，清除时请使用魔改。	Set Bonus+ requires rarity 5 fixed-set equipment. Use Modded mode to clear it.	揃え効果+は神宝の固定揃え装備専用です。解除には改造モードを使用してください。
+所选词条不受支持。	The selected effect is unsupported.	選択した特殊効果には対応していません。
+词条槽位无效或重复。	An effect slot is invalid or repeated.	特殊効果の枠が無効か重複しています。
+装备在游戏中已变化，请重新读取角色后再修改。	The equipment changed in game. Reload the character before editing it.	ゲーム内で装備が変更されました。キャラクターを再読み込みしてから編集してください。

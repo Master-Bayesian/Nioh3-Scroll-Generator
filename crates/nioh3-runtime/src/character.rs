@@ -364,12 +364,12 @@ pub(crate) fn read_item_array(
             container.label()
         ));
     }
-    for record in array.as_chunks::<ITEM_RECORD_BYTES>().0 {
-        let occupied = record[0] != 0 || record[1] != 0;
+    for (slot, record) in array.as_chunks::<ITEM_RECORD_BYTES>().0.iter().enumerate() {
+        let item_id = u16::from_le_bytes([record[0], record[1]]);
         let flags = u32::from_le_bytes([record[0x18], record[0x19], record[0x1A], record[0x1B]]);
-        if occupied && flags & ITEM_RECORD_FLAGS == 0 {
+        if item_id != 0 && flags & ITEM_RECORD_FLAGS == 0 {
             return Err(format!(
-                "the {} item array holds a record without recognized item flags",
+                "the {} item array holds a record without recognized item flags (slot={slot}, item_id=0x{item_id:04X}, flags=0x{flags:08X})",
                 container.label()
             ));
         }
@@ -1692,13 +1692,19 @@ mod tests {
             assert_eq!(&record[0x18..0x1C], &expected_flags.to_le_bytes());
         }
 
-        // Unrecognized flags still fail closed so shifted memory cannot pass.
-        write_item(5, 0x9999, 1, 0x00_0001);
-        let rejected = read_character_with_layout(&f, version)?;
-        assert!(rejected.items.is_err());
-        write_item(5, 0x9999, 1, 0);
-        let rejected_zero = read_character_with_layout(&f, version)?;
-        assert!(rejected_zero.items.is_err());
+        let last = LiveItemContainer::Held.slots() - 1;
+        write_item(last, 0x9999, 1, 0);
+        write_item(0, 0x2224, 1, 0x40);
+        let first = read_character_with_layout(&f, version)?.items.unwrap_err();
+        assert_eq!(first, "the held item array holds a record without recognized item flags (slot=0, item_id=0x2224, flags=0x00000040)");
+
+        write_item(0, 0x05E7, 15, 0x20_0040);
+        let final_slot = read_character_with_layout(&f, version)?.items.unwrap_err();
+        assert_eq!(final_slot, format!("the held item array holds a record without recognized item flags (slot={last}, item_id=0x9999, flags=0x00000000)"));
+
+        write_item(last, 0x9999, 1, 0x80_0040);
+        write_item(1, 0, 0, 0x40);
+        assert!(read_character_with_layout(&f, version)?.items.is_ok());
         Ok(())
     }
 

@@ -12,10 +12,10 @@ import {
 type EquipmentFieldsWithEnhanced = CharacterEquipment & EnhancedSkillFields;
 import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import type {
-  CharacterEquipment,
+  CharacterEquipment as BaseCharacterEquipment,
   CharacterItem,
   EffectValues,
-  EquipmentRules,
+  EquipmentRules as BaseEquipmentRules,
   EquipmentSeeds,
   LiveCharacter,
   SaveCharacter,
@@ -38,7 +38,17 @@ import { favoriteKey, importEquipmentFavorites, removeEquipmentFavorite, toggleE
 import { decodeLoadout, encodeLoadout, type LoadoutPiece } from "./loadout-code";
 import { ADD_CATALOG, ADD_SETS, ADD_TYPES, FacetFilter, MAJOR_ORDER, SET_MAJOR, TYPE_ORDER, byOrder, facetsOf, itemCatalog, kindOf, matchesClass, nameLabel, setName, setOf } from "./equipment-facets";
 import { errorText, publicError, stripErrorPrefix } from "./public-errors";
-import { localize } from "./presentation";
+import { localize, localizeFormat } from "./presentation";
+import {
+  PC3_EDIT_RANGE_ERROR, PC3_LEVEL_CAP, PC3_MODDED_FAMILIARITY_CAP, PC3_OUT_OF_RANGE,
+  PC3_RANGE_LABELS, PC3_RARITY_CAP, pc3LegalChangesFit, pc3LegalRange, pc3PlusCap,
+  setBonusPlusChange, setBonusPlusStatus,
+  type Pc3BoundField, type Pc3EquipmentRulesFields, type Pc3SetBonusPlusField,
+} from "./pc3-equipment-edit";
+
+type CharacterEquipment = BaseCharacterEquipment & Pc3SetBonusPlusField;
+type EquipmentRules = BaseEquipmentRules & Pc3EquipmentRulesFields;
+type GearPatch = Record<string, unknown> & Pc3SetBonusPlusField;
 import { SavePicker } from "./CartActions";
 import { runtimeObserver, saveObserver, saveSession } from "./save-workspace";
 import { equipmentSeedReducer } from "./equipment-seed-state";
@@ -274,6 +284,7 @@ interface Draft {
   hell: boolean;
   hell_skill: number;
   enhanced_skill: number;
+  set_bonus_plus: boolean;
   /** The game's protection (lock) and 喜好项目 (favourite) marks. */
   locked: boolean;
   favorite: boolean;
@@ -289,6 +300,7 @@ function draftOf(row: CharacterEquipment & EnhancedSkillFields): Draft {
     hell: row.hell ?? false,
     hell_skill: row.hell_skill ?? 0,
     enhanced_skill: row.enhanced_skill ?? 0,
+    set_bonus_plus: row.set_bonus_plus ?? false,
     locked: !!row.locked,
     favorite: !!row.favorite,
     effects: row.effects.map(effect => ({
@@ -315,27 +327,36 @@ function markerOf(row: CharacterEquipment, draft: Draft, index: number, keepsMar
 
 /** The changed fields of one record, or an error message when a field is invalid. */
 function patchOf(row: CharacterEquipment, draft: Draft, keepsMarker: (index: number) => boolean = () => false) {
-  const patch: Record<string, unknown> = {};
-  const fields: [keyof Draft & keyof CharacterEquipment, number, number][] = [
-    ["level", 1, pc30001 ? 200 : 65535],
-    ["level_before_forge", 1, pc30001 ? 200 : 65535],
+  const patch: GearPatch = {};
+  const fields = [
+    ["level", 1, 65535],
+    ["level_before_forge", 1, 65535],
     ["plus", 0, 65535],
-    ["rarity", 0, 255],
-  ];
+    ["rarity", 0, pc30001 ? PC3_RARITY_CAP : 255],
+  ] as const;
   for (const [key, min, max] of fields) {
-    const value = parseAmount(draft[key] as string, max);
-    if (value === null || value < min) return { error: "请输入有效的数值。" };
+    const value = parseAmount(draft[key], 65535);
+    if (pc30001 && key !== "rarity" && value === row[key]) continue;
+    if (value === null || value < min || value > max) return { error: "请输入有效的数值。" };
     if (value !== row[key]) patch[key] = value;
   }
   const familiarity = parseFamiliarity(draft.familiarity);
   if (familiarity === null) return { error: "请输入有效的爱用度（游戏里显示的数值，最多两位小数）。" };
-  if (familiarity !== row.familiarity) patch.familiarity = familiarity;
+  if (familiarity !== row.familiarity) {
+    if (pc30001 && familiarity > PC3_MODDED_FAMILIARITY_CAP)
+      return { error: "爱用度必须在 0–21474836.47 之间。" };
+    patch.familiarity = familiarity;
+  }
   if (draft.hell !== (row.hell ?? false)) patch.hell = draft.hell;
   if (draft.hell_skill !== (row.hell_skill ?? 0)) patch.hell_skill = draft.hell_skill;
   const targetRarity = parseAmount(draft.rarity, 255) ?? row.rarity;
   const rowEnhanced = (row as EquipmentFieldsWithEnhanced).enhanced_skill ?? 0;
   const targetEnhanced = !draft.hell && targetRarity >= 5 ? draft.enhanced_skill : 0;
   if (pc30001 && targetEnhanced !== rowEnhanced) patch.enhanced_skill = targetEnhanced;
+  if (pc30001) {
+    const setPlus = setBonusPlusChange(row.set_bonus_plus, draft.set_bonus_plus, targetRarity < 5 && targetRarity < row.rarity);
+    if (setPlus !== undefined) patch.set_bonus_plus = setPlus;
+  }
   if (draft.locked !== !!row.locked) patch.locked = draft.locked;
   if (draft.favorite !== !!row.favorite) patch.favorite = draft.favorite;
   const effects = [];
@@ -522,7 +543,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       (range ? "（" + range + "）" : source ? "〔" + source + "〕" : "");
   };
 
-  const row = selected === NEW_SLOT ? newItem : character?.equipment.find(entry => entry.slot_index === selected) ?? null;
+  const row: CharacterEquipment | null = selected === NEW_SLOT ? newItem : character?.equipment.find(entry => entry.slot_index === selected) ?? null;
   const adding = selected === NEW_SLOT;
   useEffect(() => { setEnhancedClearReason(null); }, [selected, row?.item_id]);
   const addCandidates = useMemo(() => {
@@ -789,8 +810,11 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     );
   }, [filtered, filteredItems, selected, selectedItem]);
 
-  const rarity = draft ? parseAmount(draft.rarity, 255) : null;
-  const level = draft ? parseAmount(draft.level, pc30001 ? 200 : 65535) : null;
+  const rarity = draft ? parseAmount(draft.rarity, pc30001 ? PC3_RARITY_CAP : 255) : null;
+  const storedLevel = draft ? parseAmount(draft.level, 65535) : null;
+  const level = pc30001 && storedLevel !== null
+    ? (storedLevel > 0 && (!adding || storedLevel <= PC3_LEVEL_CAP) ? Math.min(storedLevel, PC3_LEVEL_CAP) : null)
+    : storedLevel;
   const draftHell = draft?.hell ?? false;
   const familiarityCapForRarity = rarity !== null ? ([30000, 55000, 75000, 90000, 99900, 99900][rarity] ?? 99900) : 99900;
   const draftFamiliarity = draft ? parseFamiliarity(draft.familiarity) : null;
@@ -806,6 +830,16 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     ? JSON.stringify([row.slot_index, row.item_id, rarity, level, draftHell, fullFamiliarity, dropMask, mode])
     : null;
   const rules = ruleState.kind === "ready" && ruleState.identity === ruleIdentity ? ruleState.rules : null;
+  const draftBounds = draft && {
+    level: storedLevel,
+    level_before_forge: parseAmount(draft.level_before_forge, 65535),
+    plus: parseAmount(draft.plus, 65535),
+    rarity,
+    familiarity: draftFamiliarity,
+  };
+  const setPlusDowngraded = !!row && rarity !== null && rarity < 5 && rarity < row.rarity;
+  const draftSetPlus = !!draft?.set_bonus_plus && !setPlusDowngraded;
+  const setPlusEligible = rules?.set_bonus_plus_eligible === true;
 
   useEffect(() => {
     if (!row || rarity === null || level === null || ruleIdentity === null) {
@@ -828,7 +862,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       })
       .then(result => {
         if (!live) return;
-        if (result && "known" in result && result.known && result.roles &&
+        if (result && "known" in result && result.known && (pc30001 || result.roles) &&
           result.item_id === row.item_id &&
           (result.rarity === undefined || result.rarity === rarity) &&
           (result.level === undefined || result.level === level) &&
@@ -1474,7 +1508,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       if (!row || !draft) return;
       // Preserve metadata-only edits (lock/favorite/+value) on items the backend
       // already audited natural (e.g. Stone of Penance or authored rewards).
-      const onlySafeMetaChanged = !adding && row.audit?.verdict === "natural"
+      const onlyMetadataChanged = !adding
         && draft.level.trim() === String(row.level)
         && draft.level_before_forge.trim() === String(row.level_before_forge)
         && draft.rarity.trim() === String(row.rarity)
@@ -1489,6 +1523,16 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
             && (id === EMPTY_EFFECT || effect.value.trim() === String(before.value))
             && effect.roll === null;
         });
+      const setPlusPatch = setBonusPlusChange(row.set_bonus_plus, draft.set_bonus_plus, setPlusDowngraded);
+      if (pc30001 && !adding) {
+        if (!modded && (!draftBounds || !pc3LegalChangesFit(row, draftBounds, rules?.familiarity_cap)))
+          throw new Error(PC3_EDIT_RANGE_ERROR);
+        if ((setPlusPatch === true && !setPlusEligible) || (setPlusPatch === false && !modded && !setPlusDowngraded))
+          throw new Error("EQUIPMENT_SET_BONUS_PLUS_UNSUPPORTED");
+      }
+      const setPlusRepair = pc30001 && setPlusPatch === true && setPlusEligible;
+      const onlySafeMetaChanged = onlyMetadataChanged
+        && ((setPlusPatch === undefined && row.audit?.verdict === "natural") || setPlusRepair);
       if (!modded && !onlySafeMetaChanged) {
         if (!rules?.roles) throw new Error("装备规则尚未确认，无法按合法模式写入。");
         if (draftStaticNotes.length) throw new Error("当前修改不符合自然规则。如需保留，请切换到“魔改”。");
@@ -1499,6 +1543,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
         const plus = parseAmount(draft.plus, 65535);
         const rarity = parseAmount(draft.rarity, 5);
         if (level === null || level < 1 || plus === null || rarity === null) throw new Error("请输入有效的数值。");
+        if (pc30001 && plus > pc3PlusCap(rarity)) throw new Error(PC3_RANGE_LABELS.plus);
         const effects: NewEquipmentRequest["effects"] = [];
         for (const [index, effect] of draft.effects.entries()) {
           const id = parseEffectId(effect.id);
@@ -1544,6 +1589,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       const plus = parseAmount(draft.plus, 65535);
       const rarity = parseAmount(draft.rarity, 5);
       if (level === null || level < 1 || plus === null || rarity === null) throw new Error(pc30001 ? "请填写有效的等级（1–200）、+ 数值和稀有度（0–5）。" : "请填写有效的等级（1–180）、+ 数值和稀有度（0–5）。");
+      if (pc30001 && plus > pc3PlusCap(rarity)) throw new Error(PC3_RANGE_LABELS.plus);
       const chosen = generation.difficulties.find(entry => entry.difficulty === (difficulty ?? generation.difficulty));
       if (!chosen) throw new Error("存档里没有这个难度的进度。请换一个难度后重新查找。");
       const params = {
@@ -1720,6 +1766,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
         "，稀有度 " + item.rarity + (item.hell ? "，地狱武器" : "") + "）" +
         (change.seeded ? "，按游戏发放物品的规则生成" : "") +
         (change.audit ? (VERDICT_SUMMARY[verdictOf(change) ?? "unverified"] ?? VERDICT_SUMMARY.unverified) : ""));
+      if (item.set_bonus_plus !== undefined) lines.push(setBonusPlusStatus(item.set_bonus_plus));
       if (item.hell) lines.push("地狱武技：" + skillText(item.hell_skill ?? 0));
       if (!item.hell && ((item as EquipmentFieldsWithEnhanced).enhanced_skill ?? 0) > 0)
         lines.push("强化武技：" + skillText((item as EquipmentFieldsWithEnhanced).enhanced_skill ?? 0));
@@ -1743,6 +1790,8 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
         lines.push(prefix + " 地狱武器：" + (change.before.hell ? "是" : "否") + " → " + (change.after.hell ? "是" : "否"));
       if ((change.before.hell_skill ?? 0) !== (change.after.hell_skill ?? 0))
         lines.push(prefix + " 地狱武技：" + skillText(change.before.hell_skill ?? 0) + " → " + skillText(change.after.hell_skill ?? 0));
+      if (change.after.set_bonus_plus !== undefined && change.before.set_bonus_plus !== change.after.set_bonus_plus)
+        lines.push(prefix + " · " + (change.after.set_bonus_plus ? "套装+ 将启用" : "套装+ 将清除"));
       const beforeEnhanced = (change.before as EquipmentFieldsWithEnhanced).enhanced_skill ?? 0;
       const afterEnhanced = (change.after as EquipmentFieldsWithEnhanced).enhanced_skill ?? 0;
       if (beforeEnhanced !== afterEnhanced)
@@ -2234,6 +2283,8 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
                     {effect.role === "set" || effect.role === "grace" ? null : <small> {effect.value}</small>}
                   </span>
                 ))}
+                {typeof (outcome as Pc3SetBonusPlusField).set_bonus_plus === "boolean" &&
+                  <small className="seed-id">{setBonusPlusStatus((outcome as Pc3SetBonusPlusField).set_bonus_plus === true)}</small>}
                 {showIds ? <small className="seed-id">种子 {hex(outcome.seed)}</small> : null}
               </button>
             </li>
@@ -2287,18 +2338,28 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
         <p className="character-remove-note">这件物品不在游戏的装备表里，不能添加。请换一件（名字相同的物品可能有多个，其中一个是书籍或关键道具）。</p>
       ) : null}
       <div className="character-fields">
-        {FIELD_LABEL.filter(([key]) => !adding || key === "level" || key === "plus" || key === "rarity").map(([key, label]) => (
-          <label key={key}>
+        {FIELD_LABEL.filter(([key]) => !adding || key === "level" || key === "plus" || key === "rarity").map(([key, label]) => {
+          const field = key as Pc3BoundField;
+          const bounds = pc30001 ? pc3LegalRange(field, rarity ?? 0, rules?.familiarity_cap) : null;
+          const value = draftBounds?.[field];
+          const outsideLegalRange = bounds && value != null && (value < bounds.min || value > bounds.max);
+          return <label key={key}>
             <span>{label}</span>
-            <input inputMode="numeric" value={draft[key as keyof Draft] as string} onChange={event => {
+            <input inputMode={field === "familiarity" ? "decimal" : "numeric"} value={draft[field]} onChange={event => {
               const value = event.target.value;
               const newRarity = key === "rarity" ? parseAmount(value, 255) : null;
               const clearEnhanced = pc30001 && newRarity !== null && newRarity < 5 && draft.enhanced_skill > 0;
               if (clearEnhanced) setEnhancedClearReason("rarity");
               setDraft({ ...draft, [key]: value, ...(clearEnhanced ? { enhanced_skill: 0 } : {}) });
             }} />
-          </label>
-        ))}
+            {pc30001 && <small className="character-muted">{field === "familiarity"
+              ? bounds ? localizeFormat("合法上限：{max}", { max: familiarityText(bounds.max) }) : "合法上限待确认"
+              : PC3_RANGE_LABELS[field]}</small>}
+            {pc30001 && outsideLegalRange && <small className="character-remove-note">
+              {modded && !adding ? PC3_OUT_OF_RANGE : "超出合法范围"}
+            </small>}
+          </label>;
+        })}
         {seedMode && seedSearchSupported && generation ? (
           <label>
             <span>掉落难度</span>
@@ -2312,6 +2373,18 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
           </label>
         ) : null}
       </div>
+      {pc30001 && (adding ? rules?.set_bonus_plus_eligible !== undefined : row.set_bonus_plus !== undefined) &&
+        <div className="character-hell-row">
+          {adding ? <span>{setBonusPlusStatus(setPlusEligible)}</span> : <>
+            <label className="character-toggle">
+              <input type="checkbox" checked={draftSetPlus}
+                disabled={draftSetPlus ? !modded : !setPlusEligible}
+                onChange={event => setDraft({ ...draft, set_bonus_plus: event.target.checked })} />
+              {setBonusPlusStatus(draftSetPlus)}
+            </label>
+            {setPlusDowngraded && row.set_bonus_plus && <span className="character-muted">套装+ 将清除</span>}
+          </>}
+        </div>}
       {!adding && (
         <div className="character-marks">
           <label className="character-toggle">
