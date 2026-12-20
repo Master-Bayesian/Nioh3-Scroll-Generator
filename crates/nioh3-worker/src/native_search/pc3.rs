@@ -9,6 +9,7 @@ const ABI: u32 = 3;
 #[cfg(windows)]
 const CUDA_PC3_SHA256: &str = "c594c98e9333bb2c738f9e14d67179c4e68239516af3d34d2c944c181645196a";
 pub const WINDOW_TRIALS: u64 = 16_384;
+const EVALUATION_FAULT: u32 = 5;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Backend {
@@ -79,7 +80,12 @@ pub struct Device {
     vendor: u32,
     collect: Collect,
     filter: Filter,
+    #[cfg(test)]
+    collect_override: Option<CollectOverride>,
 }
+
+#[cfg(test)]
+type CollectOverride = Box<dyn Fn(u64, u64) -> Option<(u32, u32, u64)> + Send + Sync>;
 
 pub enum Page {
     Complete(Vec<PivotMatch>, PageInfo),
@@ -89,7 +95,33 @@ pub enum Page {
 #[derive(Debug)]
 pub struct DispatchError {
     pub message: String,
-    pub fault_trial: Option<u64>,
+    pub evaluation_fault: Option<Box<EvaluationFault>>,
+}
+
+#[derive(Debug)]
+pub struct EvaluationFault {
+    pub trial: Option<u64>,
+    info: PageInfo,
+}
+
+impl EvaluationFault {
+    pub fn native_receipt(&self) -> serde_json::Value {
+        let info = &self.info;
+        serde_json::json!({
+            "status": EVALUATION_FAULT,
+            "reported_backend": info.backend,
+            "native_stage": info.native_stage,
+            "native_code": info.native_code,
+            "fault_flat_plus_one": info.fault_flat_plus_one,
+            "scanned_trials": info.scanned_trials,
+            "total_hits": info.total_hits,
+            "natural_count": info.natural_count,
+            "grace_attempt_terrain_count": info.grace_attempt_terrain_count,
+            "effect_count": info.effect_count,
+            "enemy_rule_count": info.enemy_rule_count,
+            "occurrence_count": info.occurrence_count,
+        })
+    }
 }
 
 impl Device {
@@ -171,6 +203,8 @@ impl Device {
                 vendor,
                 collect,
                 filter,
+                #[cfg(test)]
+                collect_override: None,
             })
         }
     }
@@ -179,6 +213,24 @@ impl Device {
     fn open(_: &Path, _: Backend) -> Option<Self> {
         let _ = ABI;
         None
+    }
+
+    pub fn backend(&self) -> Backend {
+        self.backend
+    }
+
+    pub fn requested_vendor(&self) -> u32 {
+        self.vendor
+    }
+
+    #[cfg(test)]
+    pub fn override_requested_vendor(&mut self, vendor: u32) {
+        self.vendor = vendor;
+    }
+
+    #[cfg(test)]
+    pub fn override_collect(&mut self, inject: CollectOverride) {
+        self.collect_override = Some(inject);
     }
 
     pub fn collect(
@@ -201,15 +253,33 @@ impl Device {
             struct_bytes: size_of::<PageInfo>() as u32,
             ..PageInfo::default()
         };
-        // SAFETY: buffers live across the synchronous call and match the ABI lengths.
-        let status = unsafe {
-            (self.collect)(
-                plan.as_ptr(),
-                plan.len() as u32,
-                &window,
-                hits.as_mut_ptr(),
-                &mut info,
-            )
+        let dispatch = |info: &mut PageInfo, hits: &mut Vec<Hit>| {
+            // SAFETY: buffers live across the synchronous call and match the ABI lengths.
+            unsafe {
+                (self.collect)(
+                    plan.as_ptr(),
+                    plan.len() as u32,
+                    &window,
+                    hits.as_mut_ptr(),
+                    info,
+                )
+            }
+        };
+        #[cfg(not(test))]
+        let status = dispatch(&mut info, &mut hits);
+        #[cfg(test)]
+        let status = match self
+            .collect_override
+            .as_ref()
+            .and_then(|inject| inject(start, stop))
+        {
+            Some((status, backend, fault_flat_plus_one)) => {
+                info.backend = backend;
+                info.scanned_trials = stop - start;
+                info.fault_flat_plus_one = fault_flat_plus_one;
+                status
+            }
+            None => dispatch(&mut info, &mut hits),
         };
         if status > 1
             || info.backend != self.backend as u32
@@ -218,14 +288,17 @@ impl Device {
             || info.fault_flat_plus_one != 0
             || (status == 1) != (info.total_hits > u64::from(capacity))
         {
-            let fault_trial = (status == 5
-                && info.backend == self.backend as u32
-                && info.fault_flat_plus_one > start
-                && info.fault_flat_plus_one <= stop)
-                .then_some(info.fault_flat_plus_one);
+            let message = format!("PC3 {:?} collect status {status}: {info:?}", self.backend);
+            let evaluation_fault = (status == EVALUATION_FAULT).then(|| {
+                let trial = (info.backend == self.backend as u32
+                    && info.fault_flat_plus_one > start
+                    && info.fault_flat_plus_one <= stop)
+                    .then_some(info.fault_flat_plus_one);
+                Box::new(EvaluationFault { trial, info })
+            });
             return Err(DispatchError {
-                message: format!("PC3 {:?} collect status {status}: {info:?}", self.backend),
-                fault_trial,
+                message,
+                evaluation_fault,
             });
         }
         if status == 1 {
@@ -240,7 +313,7 @@ impl Device {
         {
             return Err(DispatchError {
                 message: "PC3 hit offsets exceed the decided window or repeat".into(),
-                fault_trial: None,
+                evaluation_fault: None,
             });
         }
         Ok(Page::Complete(

@@ -175,6 +175,8 @@ fn u32_at(bytes: &[u8], offset: usize) -> u32 {
     )
 }
 
+type SeedDispatch = (Vec<[u32; 2]>, Vec<u64>, u32);
+
 /// The effect helper owns these extra exports; older helpers are unavailable,
 /// never mistaken for a seed-capable DirectCompute backend.
 pub struct DirectSeed {
@@ -183,14 +185,15 @@ pub struct DirectSeed {
 }
 impl DirectSeed {
     pub fn load(root: &Path) -> Option<Self> {
+        Self::load_for_vendor(root, crate::preimage::configured_vendor_id())
+    }
+
+    pub(crate) fn load_for_vendor(root: &Path, vendor: u32) -> Option<Self> {
         let path = crate::capabilities::effect_preimage_path(root, None);
         // Reuse the product's byte-identity check before resolving new exports.
         crate::preimage::PreimageAccelerator::load(root, Some(&path)).ok()?;
         let native = platform::Native::load(&path)?;
-        Some(Self {
-            native,
-            vendor: crate::preimage::configured_vendor_id(),
-        })
+        Some(Self { native, vendor })
     }
     pub fn available(&self) -> bool {
         self.native.available(self.vendor)
@@ -202,7 +205,7 @@ impl DirectSeed {
     ) -> Result<Vec<PivotMatch>, NativeSearchError> {
         let mut packet = Packet::new(Operation::Natural);
         packet.pivot(values, window);
-        let (pairs, _) = self.execute(
+        let (pairs, _, _) = self.execute(
             &packet,
             window.start_index,
             window.stop_index,
@@ -218,6 +221,17 @@ impl DirectSeed {
         window: PivotWindow,
         capacity: usize,
     ) -> Result<Vec<PivotMatch>, NativeSearchError> {
+        self.r4_primary_with_vendor(values, spec, window, capacity)
+            .map(|(matches, _)| matches)
+    }
+
+    pub(crate) fn r4_primary_with_vendor(
+        &self,
+        values: &[u16],
+        spec: &R4PrimaryPivotSpec,
+        window: PivotWindow,
+        capacity: usize,
+    ) -> Result<(Vec<PivotMatch>, u32), NativeSearchError> {
         if spec
             .context_by_first_u16
             .iter()
@@ -253,9 +267,9 @@ impl DirectSeed {
         packet.array(37, spec.random7_lookup.iter().copied().map(u32::from));
         packet.array(38, spec.allowed_effect_ids.iter().copied());
         packet.words[39] = spec.allowed_effect_ids.len() as u32;
-        let (pairs, _) =
+        let (pairs, _, used_vendor) =
             self.execute(&packet, window.start_index, window.stop_index, capacity, 0)?;
-        Ok(matches(pairs))
+        Ok((matches(pairs), used_vendor))
     }
     pub fn auxiliary(
         &self,
@@ -267,7 +281,7 @@ impl DirectSeed {
         let mut packet = Packet::new(Operation::Auxiliary);
         packet.pivot(values, window);
         packet.auxiliary(spec)?;
-        let (pairs, stage_counts) = self.execute(
+        let (pairs, stage_counts, _) = self.execute(
             &packet,
             window.start_index,
             window.stop_index,
@@ -298,7 +312,7 @@ impl DirectSeed {
         packet.words[41] = u32::from(spec.slot_limit);
         packet.words[42] = u32::from(spec.excluded_slot_mask);
         packet.words[43] = u32::from(spec.primary_source_index);
-        let (pairs, _) = self.execute(&packet, 0, seeds.len() as u64, seeds.len(), 0)?;
+        let (pairs, _, _) = self.execute(&packet, 0, seeds.len() as u64, seeds.len(), 0)?;
         Ok(pairs
             .into_iter()
             .map(|pair| spec.allowed_effect_ids.contains(&pair[0]))
@@ -312,7 +326,7 @@ impl DirectSeed {
         let mut packet = Packet::new(Operation::AuxiliaryFilter);
         packet.array(5, seeds.iter().copied());
         packet.auxiliary(spec)?;
-        let (pairs, _) = self.execute(&packet, 0, seeds.len() as u64, seeds.len(), 0)?;
+        let (pairs, _, _) = self.execute(&packet, 0, seeds.len() as u64, seeds.len(), 0)?;
         Ok(pairs.into_iter().map(|pair| pair[0] != 0).collect())
     }
     fn execute(
@@ -322,9 +336,9 @@ impl DirectSeed {
         stop: u64,
         capacity: usize,
         stage_count: usize,
-    ) -> Result<(Vec<[u32; 2]>, Vec<u64>), NativeSearchError> {
+    ) -> Result<SeedDispatch, NativeSearchError> {
         if start == stop {
-            return Ok((Vec::new(), vec![0; stage_count]));
+            return Ok((Vec::new(), vec![0; stage_count], 0));
         }
         self.native.execute(
             &packet.words,
@@ -415,7 +429,7 @@ mod platform {
             capacity: usize,
             stage_count: usize,
             vendor: u32,
-        ) -> Result<(Vec<[u32; 2]>, Vec<u64>), NativeSearchError> {
+        ) -> Result<SeedDispatch, NativeSearchError> {
             let mut pairs = vec![[0; 2]; capacity];
             let mut stages = vec![0; stage_count];
             let mut used_vendor = 0;
@@ -444,7 +458,7 @@ mod platform {
                 )));
             }
             pairs.truncate(count as usize);
-            Ok((pairs, stages))
+            Ok((pairs, stages, used_vendor))
         }
     }
     unsafe fn symbol<T: Copy>(handle: *mut c_void, name: &[u8]) -> Option<T> {
@@ -475,7 +489,7 @@ mod platform {
             _capacity: usize,
             _stage_count: usize,
             _vendor: u32,
-        ) -> Result<(Vec<[u32; 2]>, Vec<u64>), NativeSearchError> {
+        ) -> Result<SeedDispatch, NativeSearchError> {
             Err(NativeSearchError::Unavailable)
         }
     }
