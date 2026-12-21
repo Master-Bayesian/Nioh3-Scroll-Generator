@@ -2495,3 +2495,11 @@ R5 装备只有一个深层词条位置，所以	An R5 piece of equipment has on
 ✦ 含：	✦ Include: 	✦ 含む：
 ✦ 排除：	✦ Exclude: 	✦ 除外：
 已移出修改计划。	Removed from the edit plan.	変更計画から外しました。
+包含添画预测词条	Include predicted Revision effect	添画予測の効果を含める
+搜索主副词条与星号时同时匹配 R5 首次添画（不洗词条）预测的第 7 条词条	Also match the predicted 7th effect from the first R5 Revision (no rerolls) when searching primary, secondary, and starred effects.	主効果・副効果・星付き効果の検索時に、R5の初回添画（効果変更なし）で予測される7枠目の効果も対象にします。
+R5 添画预测 · 第 %n% 次 · 不洗词条	R5 Revision · Clear %n% · No rerolls	R5 添画予測 · %n%回目 · 変更なし
+R5 初版	R5 First clear	R5 初版
+查看初版	Show first clear	初版を表示
+查看添画	Show Revision	添画を表示
+添画第%paint%次成功，不洗词条预测第 7 槽。	Revision succeeds on clear %paint% (predicts slot 7 with no rerolls).	添画は%paint%回目で成功します（効果変更なしで7枠目を予測）。
+添画预测词条筛选仅支持稀有度 5（R5）绘卷。	Predicted Revision filtering is only supported for rarity 5 (R5) scrolls.	添画予測効果での絞り込みは希少度5（R5）の絵巻のみ対応しています。

@@ -2138,6 +2138,17 @@ function App() {
                 <small id="star-filter-help">匹配预览中至少有一个带星号的主词条或副词条的绘卷。</small>
               </div>
             )}
+            {pc30001 && q.rarity === 5 && (
+              <div className="star-filter-control revision-filter-control">
+                <label>
+                  <input type="checkbox" checked={q.includeRevisionPrediction !== false}
+                    aria-describedby="revision-filter-help"
+                    onChange={(e) => change("includeRevisionPrediction", e.target.checked)} />
+                  包含添画预测词条
+                </label>
+                <small id="revision-filter-help">搜索主副词条与星号时同时匹配 R5 首次添画（不洗词条）预测的第 7 条词条</small>
+              </div>
+            )}
             <div className="selected-body">
               {conditionProblem && (
                 <Notice

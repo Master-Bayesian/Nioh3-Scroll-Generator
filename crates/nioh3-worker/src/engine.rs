@@ -435,6 +435,7 @@ impl CandidateSource for Materializer {
                 payload: Value::Null,
                 auxiliary_match: Some(false),
                 enemy_occurrence_match: None,
+                projected_effects: None,
             });
         }
 
@@ -457,6 +458,7 @@ impl CandidateSource for Materializer {
             payload,
             auxiliary_match: Some(auxiliary_match),
             enemy_occurrence_match,
+            projected_effects: None,
         })
     }
 }

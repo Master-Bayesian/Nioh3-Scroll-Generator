@@ -1023,6 +1023,102 @@ fn installed_search_worker_catalog_and_masterpiece_preview_match_schema() -> Res
     let transfer = json!({"protocol": 1, "id": "schema-smoke", "ok": true, "result": preview["result"]["transfer"]});
     assert!(schemas.response.is_valid(&transfer));
 
+    // Fresh R5 Revision prediction schema validation on real PC 3.0.2.0 worker.
+    let r5_preview = send(
+        "candidate.preview",
+        json!({
+            "playthrough": 5,
+            "record_type": 0xd523,
+            "calamity_extra": true,
+            "rarity": 5,
+            "revision": 2,
+            "level": 200,
+            "seed": 0x13579u32
+        }),
+    )?;
+    assert_eq!(r5_preview["ok"], true, "{r5_preview}");
+    let r5_candidate = &r5_preview["result"]["candidate"];
+    assert_eq!(r5_candidate["effects"].as_array().map(Vec::len), Some(6));
+    assert!(r5_preview["result"]["transfer"].get("revision_prediction").is_none());
+    let r5_pred = &r5_candidate["revision_prediction"];
+    assert_eq!(r5_pred["effects"].as_array().map(Vec::len), Some(7), "{r5_candidate}");
+    let r5_slot = r5_pred["painting_slot"].as_u64().unwrap();
+    assert!((6..=7).contains(&r5_slot), "unexpected painting_slot: {r5_pred}");
+    assert!(r5_pred["painting_attempts"].as_u64().is_some_and(|n| (1..=256).contains(&n)));
+    let r5_transfer = json!({"protocol": 1, "id": "r5-transfer", "ok": true, "result": r5_preview["result"]["transfer"]});
+    assert!(schemas.response.is_valid(&r5_transfer));
+
+    let r5_bad_query = json!({
+        "playthrough": 5, "rarity": 4, "level": 200, "calamity_extra": true, "revision": 2,
+        "include_revision_prediction": true,
+        "primary_effect_ids": [], "required_secondary_ids": [], "required_secondary_id_groups": [],
+        "grace_effect_id": null, "minimum_roll_percent_by_effect_id": [],
+        "auxiliary": {
+            "required_terrain_effect_keys": [], "required_terrain_effect_key_groups": [],
+            "required_special_rule_keys": [], "required_special_rule_key_groups": [],
+            "required_enemy_lookup_keys": [], "required_enemy_lookup_key_groups": []
+        }
+    });
+    let r5_bad_start = send(
+        "search.start",
+        json!({
+            "query": r5_bad_query,
+            "context_digest": context_digest,
+            "result_count": 1,
+            "page_trials": 4096,
+            "job_trials": 4096,
+            "allow_cpu_fallback": true,
+            "resume_token": null
+        }),
+    )?;
+    assert_eq!(r5_bad_start["ok"], false, "{r5_bad_start}");
+    assert_eq!(r5_bad_start["error"]["code"], "REVISION_PREDICTION_UNSUPPORTED");
+
+    let r5_search_query = json!({
+        "playthrough": 5, "rarity": 5, "level": 200, "calamity_extra": true, "revision": 2,
+        "include_revision_prediction": true,
+        "primary_effect_ids": [], "required_secondary_ids": [], "required_secondary_id_groups": [],
+        "grace_effect_id": null, "minimum_roll_percent_by_effect_id": [],
+        "auxiliary": {
+            "required_terrain_effect_keys": [], "required_terrain_effect_key_groups": [],
+            "required_special_rule_keys": [], "required_special_rule_key_groups": [],
+            "required_enemy_lookup_keys": [], "required_enemy_lookup_key_groups": []
+        }
+    });
+    let r5_start = send(
+        "search.start",
+        json!({
+            "query": r5_search_query,
+            "context_digest": context_digest,
+            "result_count": 1,
+            "page_trials": 65536,
+            "job_trials": 65536,
+            "allow_cpu_fallback": true,
+            "resume_token": null
+        }),
+    )?;
+    assert_eq!(r5_start["ok"], true, "{r5_start}");
+    let r5_job_id = r5_start["result"]["job_id"].as_str().unwrap().to_owned();
+    let r5_poll = loop {
+        let frame = send("job.snapshot", json!({"job_id": r5_job_id}))?;
+        assert_eq!(frame["ok"], true, "{frame}");
+        if matches!(
+            frame["result"]["state"].as_str(),
+            Some("completed" | "failed" | "cancelled")
+        ) {
+            break frame;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    };
+    assert_eq!(r5_poll["result"]["state"], "completed", "{r5_poll}");
+    let r5_hit = &r5_poll["result"]["candidates"][0];
+    assert_eq!(r5_hit["effects"].as_array().map(Vec::len), Some(6), "{r5_hit}");
+    assert_eq!(
+        r5_hit["revision_prediction"]["effects"].as_array().map(Vec::len),
+        Some(7),
+        "{r5_hit}"
+    );
+
     let bad_query = json!({
         "playthrough": 4, "rarity": 5, "level": 200,
         "primary_effect_ids": [], "required_secondary_ids": [], "required_secondary_id_groups": [],
@@ -1075,6 +1171,7 @@ fn extend_search(request: &mut Value, response: &mut Value) -> Result<(), String
             "search.start" | "search.feasibility" => {
                 let query = &mut props["query"]["properties"];
                 query["require_star_effect"] = json!({"type":"boolean"});
+                query["include_revision_prediction"] = json!({"type":"boolean"});
                 query["masterpiece_grace_ids"] = json!({
                     "type":"array","items":{"type":"integer","minimum":1,"maximum":65535},
                     "uniqueItems":true,"maxItems":64
@@ -1158,6 +1255,15 @@ fn extend_search(request: &mut Value, response: &mut Value) -> Result<(), String
             "finishing_attempts":{"type":"integer","minimum":1,"maximum":101},
             "painting_attempts":{"type":"integer","minimum":1,"maximum":256},
             "painting_slot":{"type":"integer","minimum":1,"maximum":7},
+            "effects":{"type":"array","items":effect,"minItems":7,"maxItems":7}
+        }
+    });
+    p["revision_prediction"] = json!({
+        "type":"object","additionalProperties":false,
+        "required":["painting_attempts","painting_slot","effects"],
+        "properties":{
+            "painting_attempts":{"type":"integer","minimum":1,"maximum":256},
+            "painting_slot":{"type":"integer","minimum":6,"maximum":7},
             "effects":{"type":"array","items":effect,"minItems":7,"maxItems":7}
         }
     });

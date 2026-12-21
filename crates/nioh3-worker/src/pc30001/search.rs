@@ -203,7 +203,14 @@ impl SearchFactory for Factory {
         )
         .map_err(failed)?;
         let (backend, fused, continuation) = if qualified {
-            let plan = plan::Plan::compile(&pc.r, p, q, &pivot, pc.map(p)).map_err(failed)?;
+            let relaxed_query = if q.include_revision_prediction && has_paint_sensitive_constraint(q)
+            {
+                Some(relaxed_revision_query(q))
+            } else {
+                None
+            };
+            let plan_query = relaxed_query.as_ref().unwrap_or(q);
+            let plan = plan::Plan::compile(&pc.r, p, plan_query, &pivot, pc.map(p)).map_err(failed)?;
             // Older fused shaders do not model Unfinished Masterpiece (ID 1) on R4 rev 2,
             // future Grace targets, or R3 queries sensitive to ID 1 presence/absence.
             let needs_masterpiece_replay = needs_masterpiece_replay(p, q, pc.map(p));
@@ -223,7 +230,10 @@ impl SearchFactory for Factory {
             ) {
                 GpuRoute::Fused(device) => (
                     None,
-                    Some(window::Fused::new(device, plan, self.root.clone())),
+                    Some(
+                        window::Fused::new(device, plan, self.root.clone())
+                            .with_relaxed_query(relaxed_query),
+                    ),
                     continuation,
                 ),
                 GpuRoute::Legacy(backend) => (Some(backend), None, continuation),
@@ -254,6 +264,35 @@ fn query_references_effect(q: &SearchQuery, id: u32) -> bool {
             .any(|occ| occ.alternatives.iter().any(|alt| alt.effect_id == id))
 }
 
+fn has_paint_sensitive_constraint(q: &SearchQuery) -> bool {
+    !q.required_secondary_ids.is_empty()
+        || !q.required_secondary_id_groups.is_empty()
+        || q.require_star_effect
+        || !q.grouped_rolls.is_empty()
+        || q.effect_occurrences
+            .iter()
+            .any(|occ| occ.scope != crate::query::OccurrenceScope::Primary)
+        || q.minimum_roll_percent_by_effect_id
+            .iter()
+            .any(|(id, min)| *min > 0 && !q.primary_effect_ids.contains(id))
+}
+
+fn relaxed_revision_query(q: &SearchQuery) -> SearchQuery {
+    let mut relaxed = q.clone();
+    relaxed.include_revision_prediction = false;
+    relaxed.require_star_effect = false;
+    relaxed.required_secondary_ids.clear();
+    relaxed.required_secondary_id_groups.clear();
+    relaxed.grouped_rolls.clear();
+    relaxed
+        .effect_occurrences
+        .retain(|occ| occ.scope == crate::query::OccurrenceScope::Primary);
+    relaxed
+        .minimum_roll_percent_by_effect_id
+        .retain(|(id, _)| relaxed.primary_effect_ids.contains(id));
+    relaxed
+}
+
 fn needs_masterpiece_replay(p: Profile, q: &SearchQuery, map: Option<&GraceMap>) -> bool {
     let replaces_grace = q.rarity == 4 && p.revision == Revision::Expanded && map.is_some();
     replaces_grace
@@ -267,13 +306,23 @@ fn continuation_identity_for_query(
     q: &SearchQuery,
     needs_masterpiece_replay: bool,
 ) -> String {
-    if !needs_masterpiece_replay && q.masterpiece_grace_ids.is_empty() {
+    if !needs_masterpiece_replay
+        && q.masterpiece_grace_ids.is_empty()
+        && !q.include_revision_prediction
+    {
         return base;
     }
     use sha2::{Digest, Sha256};
     let mut hash = Sha256::new();
     hash.update(base.as_bytes());
-    hash.update([0xFF, p.revision_number(), q.rarity, u8::from(needs_masterpiece_replay)]);
+    hash.update([
+        0xFF,
+        p.revision_number(),
+        q.rarity,
+        u8::from(needs_masterpiece_replay),
+        u8::from(q.include_revision_prediction),
+    ]);
+    hash.update(q.digest.as_bytes());
     let mut ids = q.masterpiece_grace_ids.clone();
     ids.sort_unstable();
     hash.update((ids.len() as u32).to_le_bytes());

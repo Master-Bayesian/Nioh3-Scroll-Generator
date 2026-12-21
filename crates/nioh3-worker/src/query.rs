@@ -102,6 +102,7 @@ pub struct SearchQuery {
     pub calamity_extra: bool,
     pub installed: bool,
     pub require_star_effect: bool,
+    pub include_revision_prediction: bool,
     pub playthrough: u8,
     pub rarity: u8,
     pub level: u16,
@@ -144,6 +145,17 @@ impl SearchQuery {
                 ))
             }
         };
+        let include_revision_prediction = match payload.get("include_revision_prediction") {
+            None => false,
+            Some(value) if installed => value.as_bool().ok_or_else(|| {
+                RequestError::invalid_request_message("include_revision_prediction must be boolean")
+            })?,
+            Some(_) => {
+                return Err(RequestError::invalid_request_message(
+                    "include_revision_prediction requires an installed PC 3.x worker",
+                ))
+            }
+        };
         let enemy_variant = match payload.get("enemy_variant").and_then(Value::as_str) {
             None | Some("solo") => EnemyVariant::Solo,
             Some("expedition") => EnemyVariant::Expedition,
@@ -177,6 +189,12 @@ impl SearchQuery {
         let playthrough = u8_value(payload, "playthrough")?;
         let rarity = u8_value(payload, "rarity")?;
         let level = u16_value(payload, "level")?;
+        if include_revision_prediction && rarity != 5 {
+            return Err(RequestError::new(
+                "REVISION_PREDICTION_UNSUPPORTED",
+                "REVISION_PREDICTION_UNSUPPORTED: R5 Revision prediction requires rarity 5",
+            ));
+        }
         if !installed
             && playthrough != 3
             && (enemy_variant != EnemyVariant::Solo || !enemy_occurrence_groups.is_empty())
@@ -277,6 +295,7 @@ impl SearchQuery {
                 .unwrap_or(false),
             installed: false,
             require_star_effect,
+            include_revision_prediction,
             playthrough,
             rarity,
             level,

@@ -14,4 +14,4 @@ export type ScrollProfile = {
 export type CatalogOptions = ScrollProfile & {playthrough?: 1 | 2 | 3 | 4 | 5};
 export type InstalledFields = ScrollProfile & {mode_mask?: 1 | 2 | 4; installable?: boolean; masterpiece_grace_id?: number};
 type BaseStart = Extract<WorkerRequest, { method: 'search.start' }>['params'];
-export type StartParams = BaseStart & {query: BaseStart['query'] & ScrollProfile & {require_star_effect?: boolean; masterpiece_grace_ids?: number[]}};
+export type StartParams = BaseStart & {query: BaseStart['query'] & ScrollProfile & {require_star_effect?: boolean; include_revision_prediction?: boolean; masterpiece_grace_ids?: number[]}};

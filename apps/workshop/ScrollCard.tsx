@@ -67,10 +67,13 @@ export function ScrollCard({
       : `${sample.playthrough} 周目战绘卷`);
   const type = scrollTypeLabel(sample);
   const [showUpgrade, setShowUpgrade] = React.useState(false);
+  const [showRevision, setShowRevision] = React.useState(true);
   const upgrade = sample.masterpieceUpgrade;
+  const revision = !upgrade ? sample.revisionPrediction : undefined;
   const projected = showUpgrade && upgrade;
-  const effects = projected ? projected.effects : sample.effects;
-  const slotCount = upgrade ? effects.length : sample.record_type ? Math.max(6, effects.length) : 6;
+  const revised = showRevision && revision;
+  const effects = projected ? projected.effects : revised ? revised.effects : sample.effects;
+  const slotCount = upgrade ? effects.length : revision ? effects.length : sample.record_type ? Math.max(6, effects.length) : 6;
   const enemyDisplay = enemyDisplayState(sample);
   const effectMetadata = scrollEffectMetadata(effects);
   return (
@@ -110,6 +113,17 @@ export function ScrollCard({
               {projected ? "查看首通" : "预测画龙点睛与添画"}
             </button>
           </h3>
+        ) : revision ? (
+          <h3 className="masterpiece-heading">
+            <span>{revised
+              ? `${localize("R5 添画预测 · 第 %n% 次 · 不洗词条").replace("%n%", String(revision.paintingAttempts))}`
+              : "R5 初版"}</span>
+            <button type="button" aria-pressed={!!revised}
+              title={localize("添画第%paint%次成功，不洗词条预测第 7 槽。").replace("%paint%", String(revision.paintingAttempts))}
+              onClick={(event) => { event.stopPropagation(); setShowRevision(!showRevision); }}>
+              {revised ? "查看初版" : "查看添画"}
+            </button>
+          </h3>
         ) : <h3>特殊效果</h3>}
         {Array.from({ length: slotCount }, (_, i) => effects[i]).map((e, i) =>
           e ? (
@@ -122,7 +136,8 @@ export function ScrollCard({
               <span className="slot-mark">{i === 0 ? "◆" : "◇"}</span>
               <div>
                 <ScrollEffectLabel effect={e} metadata={effectMetadata.get(Number(e.id))}>
-                  {projected && i + 1 === (projected.paintingSlot ?? effects.length - 1) &&
+                  {((projected && i + 1 === (projected.paintingSlot ?? effects.length - 1)) ||
+                    (revised && i + 1 === revised.paintingSlot)) &&
                     <span className="masterpiece-revision">添画</span>}
                   {e.star === true && (e.role === "主词条" || e.role === "副词条") &&
                     <span className="scroll-effect-star" role="img" aria-label="星号词条"><span aria-hidden="true">★</span></span>}

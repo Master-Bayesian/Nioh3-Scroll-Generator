@@ -105,7 +105,8 @@ export function workerQuery(q: Query): StartParams["query"] {
     playthrough: q.ng,
     ...(pc30001 ? {revision:q.revision ?? 2,calamity_extra:q.ng===5 && !!q.calamityExtra,
       ...(q.record_type ? {record_type:q.record_type} : {}),
-      ...(q.requireStarEffect ? {require_star_effect:true} : {})} : {}),
+      ...(q.requireStarEffect ? {require_star_effect:true} : {}),
+      ...(q.rarity === 5 && q.includeRevisionPrediction !== false ? {include_revision_prediction:true} : {})} : {}),
     rarity: q.rarity,
     level: q.level,
     primary_effect_ids: primary.map((e) => Number(e.id)),
@@ -183,6 +184,11 @@ export function candidateSample(
       painting_attempts: number;
       painting_slot: number;
     };
+    revision_prediction?: {
+      effects: JobSnapshot["candidates"][number]["effects"];
+      painting_attempts: number;
+      painting_slot: number;
+    };
   },
   level: number,
   jobId?: string,
@@ -236,6 +242,7 @@ export function candidateSample(
     curse: occurrence.curse,
   })) : undefined;
   const upgrade = candidate.masterpiece_upgrade;
+  const revisionPrediction = candidate.revision_prediction;
   if (upgrade) {
     const higher = installedPool(ng, 5, extra, candidate.revision);
     if (higher) {
@@ -292,6 +299,11 @@ export function candidateSample(
       finishingAttempts: upgrade.finishing_attempts,
       paintingAttempts: upgrade.painting_attempts,
       paintingSlot: upgrade.painting_slot,
+    } } : {}),
+    ...(revisionPrediction ? { revisionPrediction: {
+      effects: displayEffects(revisionPrediction.effects),
+      paintingAttempts: revisionPrediction.painting_attempts,
+      paintingSlot: revisionPrediction.painting_slot,
     } } : {}),
     capacity: candidate.initial_challenge_capacity,
     enemyKeys:
@@ -494,7 +506,8 @@ export function formQuery(params: StartParams): Query {
     primaryCount: Math.max(1, value.effect_occurrences?.find(r=>r.scope==='primary')?.alternatives.length??value.primary_effect_ids.length),
     ng: value.playthrough,
     ...(pc30001 ? {revision:value.revision || 2,calamityExtra:!!value.calamity_extra,record_type:value.record_type,
-      ...(value.require_star_effect === true ? {requireStarEffect:true} : {})}:{}),
+      ...(value.require_star_effect === true ? {requireStarEffect:true} : {}),
+      ...(value.rarity === 5 ? {includeRevisionPrediction: value.include_revision_prediction === true} : {})}:{}),
     rarity: value.rarity,
     level: value.level,
     recommended: 350,

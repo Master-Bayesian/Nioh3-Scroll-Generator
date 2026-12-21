@@ -72,6 +72,7 @@ impl RequestSchema {
                 "search.start" | "search.feasibility" => {
                     let query = &mut props["query"]["properties"];
                     query["require_star_effect"] = json!({"type":"boolean"});
+                    query["include_revision_prediction"] = json!({"type":"boolean"});
                     query["masterpiece_grace_ids"] = json!({
                         "type":"array","items":{"type":"integer","minimum":1,"maximum":65535},
                         "uniqueItems":true,"maxItems":64

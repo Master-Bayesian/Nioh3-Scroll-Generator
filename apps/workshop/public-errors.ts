@@ -122,7 +122,7 @@ function infeasibleConditions(
  * as a hint, never as a failure to report.
  */
 export function isUserCorrectable(message: string): boolean {
-  return /QUERY_INFEASIBLE|STAR_EFFECT_UNAVAILABLE|STAR_EFFECT_FILTER_UNSUPPORTED|MASTERPIECE_GRACE_UNSUPPORTED|no solution in the native generation structure|原生生成结构中无解|no legal native path|compiled no plan family|has no draw-1 preimage|at most 32 scratch keys|FAVORITES_CAPACITY_REACHED|CART_CAPACITY_REACHED|Possessed is available only|Unequip the item in game before removing it/i.test(
+  return /QUERY_INFEASIBLE|STAR_EFFECT_UNAVAILABLE|STAR_EFFECT_FILTER_UNSUPPORTED|MASTERPIECE_GRACE_UNSUPPORTED|REVISION_PREDICTION_UNSUPPORTED|no solution in the native generation structure|原生生成结构中无解|no legal native path|compiled no plan family|has no draw-1 preimage|at most 32 scratch keys|FAVORITES_CAPACITY_REACHED|CART_CAPACITY_REACHED|Possessed is available only|Unequip the item in game before removing it/i.test(
     message,
   );
 }
@@ -160,6 +160,8 @@ export function publicError(
     return "当前搜索服务不支持星号词条筛选。";
   if (message.includes("MASTERPIECE_GRACE_UNSUPPORTED"))
     return "当前绘卷类型、版本或稀有度不支持未完成的杰作恩宠预测筛选。";
+  if (message.includes("REVISION_PREDICTION_UNSUPPORTED"))
+    return "添画预测词条筛选仅支持稀有度 5（R5）绘卷。";
   if (hasCjk(message)) message = stripErrorPrefix(message);
   const infeasible = message.match(/no solution in the native generation structure: ([\s\S]*)$/);
   if (infeasible) return infeasibleConditions(infeasible[1], subject, namesCtx);

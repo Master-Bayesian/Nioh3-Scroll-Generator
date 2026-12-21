@@ -269,10 +269,25 @@ impl Installed {
         seed: u32,
         trial: u64,
     ) -> Result<MaterializedCandidate> {
-        let (candidate, payload, _, composition) =
-            self.compose(&query_params(q, seed), Some(trial))?;
-        let ordinary: Vec<_> = candidate
-            .effects
+        let ((candidate, payload, _, composition), revision_prediction) =
+            self.compose_inner(&query_params(q, seed), Some(trial))?;
+        let projected_effects = if q.include_revision_prediction {
+            if q.rarity != 5 {
+                return Err(
+                    "REVISION_PREDICTION_UNSUPPORTED: R5 Revision prediction requires rarity 5"
+                        .into(),
+                );
+            }
+            let prediction =
+                revision_prediction.ok_or("R5 Revision prediction unavailable for candidate")?;
+            Some(prediction.effects)
+        } else {
+            None
+        };
+        let evaluated = projected_effects
+            .as_deref()
+            .unwrap_or(&candidate.effects);
+        let ordinary: Vec<_> = evaluated
             .iter()
             .filter(|e| e.metadata & 0x20000 == 0 && e.effect_id != 1)
             .collect();
@@ -306,9 +321,17 @@ impl Installed {
             payload,
             auxiliary_match: Some(matches),
             enemy_occurrence_match: Some(engine::enemy_occurrence_groups_match(q, &composition)),
+            projected_effects,
         })
     }
     pub fn compose(&self, v: &Value, trial: Option<u64>) -> Result<Output> {
+        self.compose_inner(v, trial).map(|(output, _)| output)
+    }
+    fn compose_inner(
+        &self,
+        v: &Value,
+        trial: Option<u64>,
+    ) -> Result<(Output, Option<generation::R5RevisionPrediction>)> {
         let p = Profile::parse(v)?;
         let composition = roster::compose(&self.r, p)?;
         let generation = generation::Generation {
@@ -343,6 +366,22 @@ impl Installed {
             obj["stage_one_effects"] =
                 json!(stage.iter().map(payload::effect_json).collect::<Vec<_>>());
         }
+        let revision_prediction = if p.ctx.grade.get() == 5 {
+            generation.predict_r5_revision(&candidate.effects)?
+        } else {
+            None
+        };
+        if let Some(prediction) = &revision_prediction {
+            data["revision_prediction"] = json!({
+                "painting_attempts": prediction.painting_attempts,
+                "painting_slot": prediction.painting_slot,
+                "effects": prediction
+                    .effects
+                    .iter()
+                    .map(payload::effect_json)
+                    .collect::<Vec<_>>(),
+            });
+        }
         if let Some(map) = self.masterpiece_map(p) {
             if stage.iter().any(|e| e.effect_id == 1) {
                 if let Some((word, attempts)) = self.r.finishing_ticket(p.seed)? {
@@ -369,7 +408,7 @@ impl Installed {
                 composition.initial_challenge_capacity,
             )?;
         }
-        Ok((candidate, data, transfer, composition))
+        Ok(((candidate, data, transfer, composition), revision_prediction))
     }
     pub fn catalog(
         &self,

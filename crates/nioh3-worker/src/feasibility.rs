@@ -30,6 +30,7 @@ pub(crate) const QUERY_INFEASIBLE: &str = "QUERY_INFEASIBLE";
 fn star_sources(
     ctx: ScrollContext,
     promotion: (u32, u32),
+    include_revision_prediction: bool,
     mut contains_star: impl FnMut(ScrollContext, u16, Option<SlotRequest>) -> Result<bool, String>,
 ) -> Result<bool, String> {
     let (trials, threshold) = promotion;
@@ -60,17 +61,25 @@ fn star_sources(
             }
         }
     }
+    if include_revision_prediction && ctx.grade.get() == 5 {
+        for column in 59..=62 {
+            if contains_star(ctx, column, None)? {
+                return Ok(true);
+            }
+        }
+    }
     Ok(false)
 }
 
-/// An upper bound across stage lotteries and R4 replacement branches.
+/// An upper bound across stage lotteries and R4/R5 replacement branches.
 /// Fresh caps and empty prior groups admit every seed-specific subset.
-pub(crate) fn installed_star_supply(
+pub(crate) fn installed_star_supply_with_revision(
     resources: &Resources,
     ctx: ScrollContext,
     promotion: (u32, u32),
+    include_revision_prediction: bool,
 ) -> Result<bool, String> {
-    star_sources(ctx, promotion, |context, column, stage| {
+    star_sources(ctx, promotion, include_revision_prediction, |context, column, stage| {
         let pool = resources.candidates(
             context,
             CandidateFilter {
@@ -99,13 +108,13 @@ mod star_tests {
         for item in [0x1e82, 0x516d] {
             for grade in [3, 5] {
                 let ctx = ScrollContext::new(item, grade).unwrap();
-                assert!(!star_sources(ctx, (1, 100), |_, _, _| panic!("early stage")).unwrap());
+                assert!(!star_sources(ctx, (1, 100), false, |_, _, _| panic!("early stage")).unwrap());
             }
         }
         let ordinary = ScrollContext::new(0xdd82, 5).unwrap();
         for promotion in [(0, 100), (1, 0)] {
             assert!(
-                !star_sources(ordinary, promotion, |_, _, _| panic!("disabled promotion")).unwrap()
+                !star_sources(ordinary, promotion, false, |_, _, _| panic!("disabled promotion")).unwrap()
             );
         }
         let calamity = ScrollContext::new(CALAMITY, 5).unwrap();
@@ -115,17 +124,18 @@ mod star_tests {
             assert!(stage.bonus);
             Ok(stage.special)
         };
-        assert!(!star_sources(ordinary, (1, 100), only_special).unwrap());
-        assert!(star_sources(calamity, (1, 100), only_special).unwrap());
+        assert!(!star_sources(ordinary, (1, 100), false, only_special).unwrap());
+        assert!(star_sources(calamity, (1, 100), false, only_special).unwrap());
+        assert!(star_sources(ordinary, (0, 0), true, |_, _, stage| Ok(stage.is_none())).unwrap());
         let early_r4 = ScrollContext::new(0x1e82, 4).unwrap();
-        assert!(star_sources(early_r4, (0, 0), |ctx, column, stage| {
+        assert!(star_sources(early_r4, (0, 0), false, |ctx, column, stage| {
             assert!(stage.is_none());
             Ok(ctx.grade.get() == 5 && column == 62)
         })
         .unwrap());
-        assert!(!star_sources(calamity, (1, 100), |_, _, _| Ok(false)).unwrap());
+        assert!(!star_sources(calamity, (1, 100), false, |_, _, _| Ok(false)).unwrap());
         assert_eq!(
-            star_sources(calamity, (1, 100), |_, _, _| Err("table read".into())),
+            star_sources(calamity, (1, 100), false, |_, _, _| Err("table read".into())),
             Err("table read".into())
         );
     }
@@ -542,6 +552,7 @@ impl Pc30001Pools {
             && query.masterpiece_grace_ids.is_empty();
         let r4_fill_possible =
             is_r4 && revision == Revision::Expanded && has_grace_map && !grace_forbids_masterpiece;
+        let r5_revision_possible = query.include_revision_prediction && ctx.grade.get() == 5;
 
         let caps_base = resources.capacities(ctx.grade);
         let mut primary = BTreeSet::new();
@@ -607,6 +618,26 @@ impl Pc30001Pools {
             secondary_non_special.extend(fill_ids);
             Some(caps5)
         } else {
+            if r5_revision_possible {
+                let default_col = le_u16(resources.item(ctx.item)?, 348);
+                let mut painted_ids = BTreeSet::new();
+                for col in [default_col, 61] {
+                    collect_pool_ids(
+                        resources,
+                        ctx,
+                        col,
+                        CandidateSlot::Replacement { special: false },
+                        &caps_base,
+                        &mut painted_ids,
+                    )?;
+                }
+                for &id in &painted_ids {
+                    if !secondary_non_special.contains(&id) {
+                        r4_fill_only.insert(id);
+                    }
+                }
+                secondary_non_special.extend(painted_ids);
+            }
             None
         };
 
@@ -652,7 +683,8 @@ impl Pc30001Pools {
 
         let stage_count = resources.stage_count(ctx.grade)?;
         let base_ordinary = stage_count.saturating_sub(usize::from(has_grace_map));
-        let max_ordinary = base_ordinary + usize::from(r4_fill_possible);
+        let max_ordinary =
+            base_ordinary + usize::from(r4_fill_possible) + usize::from(r5_revision_possible);
         // On Calamity, slot 2 (`req[1]`) is always special and can only hold a
         // special-pool Path effect, leaving one fewer slot for non-special effects.
         let max_non_special = max_ordinary.saturating_sub(usize::from(is_calamity));
@@ -661,11 +693,15 @@ impl Pc30001Pools {
         } else {
             max_ordinary.saturating_sub(1)
         };
-        // On R3 and R5 there is no replacement pass, so only promoted stage slots
-        // can draw star effects (at most `promotion.0` trials). On R4, replacement
-        // and fill passes ignore the star flag so multiple stars can coexist.
+        // On R3 and R5 (first clear) there is no replacement pass, so only promoted
+        // stage slots can draw star effects (at most `promotion.0` trials). With R5
+        // Revision prediction enabled, the single painted slot can contribute one more
+        // star effect even without stage promotion. On R4, replacement and fill passes
+        // ignore the star flag so multiple stars can coexist.
         let max_non_r4_stars = if is_r4 {
             None
+        } else if r5_revision_possible {
+            Some(usize::from(can_promote) * (promotion.0 as usize) + 1)
         } else if can_promote {
             Some(promotion.0 as usize)
         } else {
@@ -677,7 +713,7 @@ impl Pc30001Pools {
             secondary_non_special,
             secondary_special,
             r4_fill_only,
-            r4_fill_possible,
+            r4_fill_possible: r4_fill_possible || r5_revision_possible,
             caps_base,
             caps_fill,
             max_ordinary,
@@ -1324,7 +1360,14 @@ pub fn validate_pc30001_query_feasibility(
     promotion: (u32, u32),
     query: &SearchQuery,
 ) -> Result<(), String> {
-    if query.require_star_effect && !installed_star_supply(resources, ctx, promotion)? {
+    if query.require_star_effect
+        && !installed_star_supply_with_revision(
+            resources,
+            ctx,
+            promotion,
+            query.include_revision_prediction,
+        )?
+    {
         return Err(STAR_EFFECT_UNAVAILABLE.into());
     }
     let pools = Pc30001Pools::build(resources, ctx, revision, has_grace_map, promotion, query)?;

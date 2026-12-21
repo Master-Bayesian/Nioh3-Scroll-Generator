@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
-use crate::model::Candidate;
+use crate::model::{Candidate, CandidateEffect};
 use crate::native_search::PivotMatch;
 use crate::query::SearchQuery;
 
@@ -151,6 +151,9 @@ pub struct MaterializedCandidate {
     /// unverified candidate through. It is `Some(true)` when the query has no
     /// groups to evaluate.
     pub enemy_occurrence_match: Option<bool>,
+    /// Projected 7-effect view for R5 Revision search when
+    /// `include_revision_prediction` is enabled. Never replaces `candidate.effects`.
+    pub projected_effects: Option<Vec<CandidateEffect>>,
 }
 
 /// Turns an accepted pivot match into a candidate, exactly like the shipped

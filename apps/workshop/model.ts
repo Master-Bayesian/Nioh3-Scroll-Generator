@@ -72,6 +72,11 @@ export type Sample = InstalledFields & Omit<CatalogSample, "effects"> & {
     paintingAttempts: number;
     paintingSlot: number;
   };
+  revisionPrediction?: {
+    effects: SampleEffect[];
+    paintingAttempts: number;
+    paintingSlot: number;
+  };
   terrainId?: string;
   level?: number;
   playthrough?: number;
@@ -138,7 +143,11 @@ export function effectRequirements(q: Query) {
   return result;
 }
 export function matchesEffectOccurrences(sample: Sample, q: Query) {
-  const effects = sample.effects.filter(
+  const sourceEffects =
+    revisionPredictionEnabled(q) && sample.revisionPrediction
+      ? sample.revisionPrediction.effects
+      : sample.effects;
+  const effects = sourceEffects.filter(
     (e) => e.role === "主词条" || e.role === "副词条",
   );
   const choices = effectRequirements(q)
@@ -220,6 +229,7 @@ export function ruleFamilyKeys(category: string, value = ANY_RULE_VALUE, rules =
 }
 export type Query = {
   requireStarEffect?: boolean;
+  includeRevisionPrediction?: boolean;
   revision?: 1 | 2;
   calamityExtra?: boolean;
   record_type?: number;
@@ -267,6 +277,10 @@ export function masterpieceTarget(key: string): number | undefined {
   return key.startsWith("masterpiece:") ? Number(key.slice("masterpiece:".length)) : undefined;
 }
 
+export const revisionPredictionEnabled = (
+  q: Pick<Query, "rarity" | "includeRevisionPrediction">,
+) => pc30001 && q.rarity === 5 && q.includeRevisionPrediction !== false;
+
 export function matches(sample: Sample, q: Query): boolean {
   if (
     (sample.playthrough || 3) !== q.ng ||
@@ -276,7 +290,11 @@ export function matches(sample: Sample, q: Query): boolean {
     return false;
   if (!matchesEffectOccurrences(sample, q)) return false;
   const primary = q.unrestricted ? [] : q.effects.slice(0, q.primaryCount);
-  const ordinary = sample.effects.filter(
+  const sourceEffects =
+    revisionPredictionEnabled(q) && sample.revisionPrediction
+      ? sample.revisionPrediction.effects
+      : sample.effects;
+  const ordinary = sourceEffects.filter(
     (e) => e.role === "主词条" || e.role === "副词条",
   );
   if (q.requireStarEffect && !ordinary.some((effect) => effect.star === true)) return false;

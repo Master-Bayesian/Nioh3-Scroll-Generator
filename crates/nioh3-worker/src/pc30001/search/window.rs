@@ -12,6 +12,7 @@ pub(super) struct Fused {
     device: Arc<pc3::Device>,
     plan: plan::Plan,
     root: PathBuf,
+    relaxed_query: Option<SearchQuery>,
     route: Mutex<Route>,
 }
 
@@ -41,8 +42,14 @@ impl Fused {
             device,
             plan,
             root,
+            relaxed_query: None,
             route: Mutex::new(Route::Fused),
         }
+    }
+
+    pub(super) fn with_relaxed_query(mut self, relaxed_query: Option<SearchQuery>) -> Self {
+        self.relaxed_query = relaxed_query;
+        self
     }
 }
 
@@ -254,6 +261,18 @@ impl Scan {
                     .source
                     .materialize(b.query, hit.seed, hit.trial, None)?;
                 if !crate::jobs::accepts(b.query, &verified) {
+                    if let Some(relaxed) = &fused.relaxed_query {
+                        let relaxed_verified = self
+                            .source
+                            .materialize(relaxed, hit.seed, hit.trial, None)?;
+                        if !crate::jobs::accepts(relaxed, &relaxed_verified) {
+                            return Err(failed(format!(
+                                "PC3 relaxed acceptance mismatch at {}",
+                                hit.trial
+                            )));
+                        }
+                        continue;
+                    }
                     return Err(failed(format!("PC3 acceptance mismatch at {}", hit.trial)));
                 }
                 decided.hits.push(hit);
@@ -696,6 +715,10 @@ pub(super) fn rotated_trial(pivot: &Pivot, seed: u32) -> Option<u64> {
 #[cfg(test)]
 #[path = "r4_recovery_tests.rs"]
 mod r4_recovery_tests;
+
+#[cfg(test)]
+#[path = "r5_revision_tests.rs"]
+mod r5_revision_tests;
 
 #[cfg(test)]
 mod tests {

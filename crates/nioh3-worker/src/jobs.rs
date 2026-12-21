@@ -204,7 +204,10 @@ impl JobStore {
         }
         if let Err(error) = self.source.resolve_query(&mut query) {
             return Ok(match error.code.as_str() {
-                "MASTERPIECE_GRACE_UNSUPPORTED" | "STAR_EFFECT_UNAVAILABLE" | "QUERY_INFEASIBLE" => {
+                "MASTERPIECE_GRACE_UNSUPPORTED"
+                | "REVISION_PREDICTION_UNSUPPORTED"
+                | "STAR_EFFECT_UNAVAILABLE"
+                | "QUERY_INFEASIBLE" => {
                     serde_json::json!({
                         "checked": true,
                         "feasible": false,
@@ -277,6 +280,9 @@ impl JobStore {
                 "INVALID_REQUEST" => RequestError::invalid_request_message(error.message),
                 "MASTERPIECE_GRACE_UNSUPPORTED" => {
                     RequestError::new("MASTERPIECE_GRACE_UNSUPPORTED", error.message)
+                }
+                "REVISION_PREDICTION_UNSUPPORTED" => {
+                    RequestError::new("REVISION_PREDICTION_UNSUPPORTED", error.message)
                 }
                 "STAR_EFFECT_UNAVAILABLE" => {
                     RequestError::new("STAR_EFFECT_UNAVAILABLE", error.message)
@@ -364,6 +370,9 @@ impl JobStore {
                     "SEARCH_FAILED" => RequestError::new("SEARCH_FAILED", error.message),
                     "MASTERPIECE_GRACE_UNSUPPORTED" => {
                         RequestError::new("MASTERPIECE_GRACE_UNSUPPORTED", error.message)
+                    }
+                    "REVISION_PREDICTION_UNSUPPORTED" => {
+                        RequestError::new("REVISION_PREDICTION_UNSUPPORTED", error.message)
                     }
                     "STAR_EFFECT_UNAVAILABLE" => {
                         RequestError::new("STAR_EFFECT_UNAVAILABLE", error.message)
@@ -844,8 +853,16 @@ pub(crate) fn accepts(query: &SearchQuery, materialized: &MaterializedCandidate)
         return false;
     }
     let candidate = &materialized.candidate;
+    let view_effects: &[crate::model::CandidateEffect] = if query.include_revision_prediction {
+        let Some(projected) = materialized.projected_effects.as_deref() else {
+            return false;
+        };
+        projected
+    } else {
+        &candidate.effects
+    };
     if query.require_star_effect
-        && !candidate.effects.iter().any(|effect| {
+        && !view_effects.iter().any(|effect| {
             !matches!(effect.effect_id, 1 | u32::MAX)
                 && effect.metadata & 0x0002_0000 == 0
                 && effect.metadata & 0x0004_0000 != 0
@@ -895,7 +912,7 @@ pub(crate) fn accepts(query: &SearchQuery, materialized: &MaterializedCandidate)
     if !query.grouped_rolls.is_empty() {
         // `c.effects[0 if not query.request.primary_effect_ids else 1:]`.
         let offset = usize::from(!query.primary_effect_ids.is_empty());
-        let effects = candidate.effects.get(offset..).unwrap_or(&[]);
+        let effects = view_effects.get(offset..).unwrap_or(&[]);
         for group in &query.required_secondary_id_groups {
             let satisfied = group.iter().any(|effect_id| {
                 effects.iter().any(|effect| {
@@ -916,7 +933,7 @@ pub(crate) fn accepts(query: &SearchQuery, materialized: &MaterializedCandidate)
             }
         }
     }
-    if !query.effect_occurrences.is_empty() && !matches_occurrences(candidate, query) {
+    if !query.effect_occurrences.is_empty() && !matches_occurrences(view_effects, query) {
         return false;
     }
     true
@@ -942,11 +959,11 @@ pub(crate) fn candidate_grace(candidate: &Candidate) -> Option<u32> {
 
 /// `effect_occurrences.matches_occurrences`: display-slot requirements without
 /// reusing one effect occurrence.
-fn matches_occurrences(candidate: &Candidate, query: &SearchQuery) -> bool {
+fn matches_occurrences(effects: &[crate::model::CandidateEffect], query: &SearchQuery) -> bool {
     let mut choices: Vec<Vec<usize>> = Vec::with_capacity(query.effect_occurrences.len());
     for requirement in &query.effect_occurrences {
         let mut eligible = Vec::new();
-        for (slot, effect) in candidate.effects.iter().enumerate() {
+        for (slot, effect) in effects.iter().enumerate() {
             match requirement.scope {
                 OccurrenceScope::Primary if slot != 0 => continue,
                 OccurrenceScope::Secondary if slot == 0 => continue,
@@ -1372,6 +1389,7 @@ mod tests {
                 candidate,
                 auxiliary_match: self.auxiliary_match,
                 enemy_occurrence_match: self.enemy_occurrence_match,
+                projected_effects: None,
             })
         }
     }
@@ -2504,6 +2522,7 @@ mod tests {
             payload: Value::Null,
             auxiliary_match: Some(true),
             enemy_occurrence_match: Some(true),
+            projected_effects: None,
         }
     }
 

@@ -9,6 +9,12 @@ enum ReplacementPass {
     TemporaryFill,
 }
 
+pub(super) struct R5RevisionPrediction {
+    pub painting_attempts: u16,
+    pub painting_slot: u32,
+    pub effects: Vec<Effect>,
+}
+
 pub(super) struct Generation<'a> {
     pub r: &'a Resources,
     pub p: Profile,
@@ -281,6 +287,39 @@ impl Generation<'_> {
             }
         }
         Err("no successful Revision ticket".into())
+    }
+
+    /// Predict the first no-swap R5 Revision (`添画`) 7th-slot addition.
+    pub(super) fn predict_r5_revision(
+        &self,
+        source: &[Effect],
+    ) -> Result<Option<R5RevisionPrediction>> {
+        let grade = self.p.ctx.grade.get();
+        if grade != 5 || source.len() != 6 {
+            return Ok(None);
+        }
+        let target = sc::painting_target(std::array::from_fn(|i| i < source.len()));
+        if target != Some(6) || !self.r.painting_eligible(grade, source.len()) {
+            return Ok(None);
+        }
+        let mut pity = 0u8;
+        for step in 0..=u8::MAX {
+            if self.r.painting_ticket(self.p.seed, pity)?.accepted() {
+                let painting_attempts = u16::from(step) + 1;
+                let mut projected = source.to_vec();
+                let painted = self.add_painting(&mut projected, painting_attempts)?;
+                if projected.len() != 7 {
+                    return Err("R5 Revision prediction produced unexpected slot count".into());
+                }
+                return Ok(Some(R5RevisionPrediction {
+                    painting_attempts,
+                    painting_slot: painted.slot,
+                    effects: projected,
+                }));
+            }
+            pity = sc::failed_pity(pity);
+        }
+        Err("no successful R5 Revision ticket".into())
     }
 
     fn add_painting(&self, effects: &mut Vec<Effect>, counter: u16) -> Result<Effect> {
