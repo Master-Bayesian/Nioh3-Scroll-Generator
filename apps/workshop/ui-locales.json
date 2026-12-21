@@ -3916,6 +3916,10 @@
       "More than one star marker; the game never produces such equipment",
       "★の印が2つ以上あります。ゲームはこのような装備を生成しません"
     ],
+    "魂核星号标记超过两个，游戏不会生成这样的魂核": [
+      "More than two star markers; the game never produces such a soul core",
+      "★の印が3つ以上あります。ゲームはこのような魂代を生成しません"
+    ],
     "已从游戏中移除。在游戏里切换一下菜单页即可看到它消失；到神社存档即可保存到存档文件。": [
       "Removed from the game. Switch the in-game menu page once to see it gone; save at a shrine to keep it in the save file.",
       "ゲームから削除しました。ゲーム内でメニューのページを一度切り替えると消えたことを確認できます。社でセーブするとセーブファイルに保存されます。"

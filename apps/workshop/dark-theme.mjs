@@ -16,6 +16,9 @@ const RULE = /([^{}]+)\{([^{}]*)\}/g;
 // the light theme already; flipping it (and its lines and enemy markers)
 // would turn it light in the dark one.
 const GAME_STYLED = /\.(?:scroll(?![\w-])|scroll-(?:hero|rule|terrain)\b|effect-line|enemy-lines|enemy-occurrence|enemy-state-marker|rarity(?:-|\b))/;
+// Rules already written for dark mode keep their explicit dark colors instead of
+// being flipped a second time into light colors when esbuild normalizes rgb() to hex.
+const EXPLICIT_DARK = /\[data-theme=["']?dark["']?\]|:not\(\[data-theme=["']?light["']?\]\)/;
 
 function expand(hex) {
   let digits = hex.slice(1).toLowerCase();
@@ -92,9 +95,9 @@ export function withDarkTheme(css, tone = plain) {
     if (!tokens.has(digits)) tokens.set(digits, "--k" + tokens.size.toString(36));
     return `var(${tokens.get(digits)})`;
   };
-  // Rules of a game-styled component keep their colors in both themes.
+  // Rules of a game-styled component or an explicit dark-mode selector keep their colors.
   const themed = css.replace(RULE, (rule, selector, body) =>
-    GAME_STYLED.test(selector) ? rule : selector + "{" + body.replace(VALUE, (_, value) => ":" + value.replace(HEX, tokenOf)) + "}",
+    GAME_STYLED.test(selector) || EXPLICIT_DARK.test(selector) ? rule : selector + "{" + body.replace(VALUE, (_, value) => ":" + value.replace(HEX, tokenOf)) + "}",
   );
   const light = [...tokens].map(([source, name]) => { const digits = tone(source); return `${name}:#${digits.endsWith("ff") ? digits.slice(0, 6) : digits}`; }).join(";");
   const hex = digits => "#" + (digits.endsWith("ff") ? digits.slice(0, 6) : digits);

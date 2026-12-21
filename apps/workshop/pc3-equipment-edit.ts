@@ -103,3 +103,33 @@ export function setBonusPlusChange(stored: boolean, intent: SetBonusPlusIntent, 
 }
 
 export const setBonusPlusStatus = (enabled: boolean) => enabled ? "套装+：有" : "套装+：无";
+
+/** Pre-DLC2 PC 2.0.2.0 soul core random slots retain the old star bit on re-roll; PC 3.0.x updates it. */
+export function soulCoreKeepsMarker(isPc30001: boolean, soulCore: boolean | undefined, role: string | undefined): boolean {
+  return !isPc30001 && !!soulCore && role === "random";
+}
+
+/** PC 3.0.x soul cores allow up to 2 valid star shrine-offer effects (matching pc30001_lifecycle.rs). */
+export function maxStarMarkers(isPc30001: boolean, soulCore: boolean | undefined): number {
+  return isPc30001 && !!soulCore ? 2 : 1;
+}
+
+export const starMarkerLimitMessage = (maxStars: number) =>
+  maxStars === 2 ? "魂核星号标记超过两个，游戏不会生成这样的魂核" : "星号标记超过一个，游戏不会生成这样的装备";
+
+/** Effective star marker for a slot: unchanged slots keep saved state; PC 3.0.x soul core replacements update to the new effect's marker. */
+export function resolveSlotStarMarker(params: {
+  isPc30001: boolean;
+  soulCore: boolean | undefined;
+  role: string | undefined;
+  savedEffectId: number | undefined;
+  savedStar: boolean | undefined;
+  draftEffectId: number | null;
+  draftStar: boolean | null;
+  rowStar?: boolean | null;
+}): boolean {
+  if (params.draftEffectId === null || params.draftEffectId === 0xffffffff) return false;
+  const keeps = soulCoreKeepsMarker(params.isPc30001, params.soulCore, params.role);
+  if (params.savedEffectId === params.draftEffectId || keeps) return params.savedStar ?? false;
+  return params.draftStar ?? params.rowStar ?? false;
+}

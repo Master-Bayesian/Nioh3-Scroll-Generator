@@ -45,3 +45,12 @@ test('the Arc tone turns tints neutral and keeps status colors', () => {
   assert.doesNotMatch(css, /--k0:#dcebe6/);
   assert.match(css, /:root\[data-theme=dark\]\{--k0:#[0-9a-f]{6};/);
 });
+
+test('explicit dark-mode rules keep their colors instead of being double-flipped', () => {
+  const css = withDarkTheme(
+    '.cell{background:#fff5f4}:root[data-theme=dark] .cell{background:#441e1c;color:#f8f2f2}@media(prefers-color-scheme:dark){:root:not([data-theme=light]) .cell{background:#441e1c}}',
+  );
+  assert.match(css, /:root\[data-theme=dark\] \.cell\{background:#441e1c;color:#f8f2f2\}/);
+  assert.match(css, /:root:not\(\[data-theme=light\]\) \.cell\{background:#441e1c\}/);
+  assert.match(css, /\.cell\{background:var\(--k0\)\}/);
+});

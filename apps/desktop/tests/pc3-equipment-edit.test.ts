@@ -2,10 +2,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import locales from "../../workshop/ui-locales.json";
 import {
-  PC3_MODDED_FAMILIARITY_CAP, PC3_OUT_OF_RANGE, pc3LegalChangesFit,
-  pc3LegalRange, pc3PlusCap, isSetBonusPlusDowngraded, setBonusPlusChange, setBonusPlusControl,
+  PC3_MODDED_FAMILIARITY_CAP, PC3_OUT_OF_RANGE, maxStarMarkers, pc3LegalChangesFit,
+  pc3LegalRange, pc3PlusCap, isSetBonusPlusDowngraded, resolveSlotStarMarker, setBonusPlusChange, setBonusPlusControl,
   setBonusPlusIntentOnModeChange, setBonusPlusIntentOnRarityChange, setBonusPlusIntentOnRulesResolved,
-  setBonusPlusIntentOnToggle, setBonusPlusStatus, type SetBonusPlusIntent,
+  setBonusPlusIntentOnToggle, setBonusPlusStatus, soulCoreKeepsMarker, starMarkerLimitMessage,
+  type SetBonusPlusIntent,
 } from "../../workshop/pc3-equipment-edit";
 import { publicError } from "../../workshop/public-errors";
 
@@ -116,4 +117,37 @@ test("every new equipment error maps to translated text in all three locales", (
     assert.notEqual(message, code);
     assert.ok(translations[message]?.every(Boolean), code);
   }
+});
+
+test("PC 3.0.x soul cores update star markers on pick and allow up to 2 stars", () => {
+  assert.equal(soulCoreKeepsMarker(true, true, "random"), false);
+  assert.equal(soulCoreKeepsMarker(false, true, "random"), true);
+  assert.equal(soulCoreKeepsMarker(false, true, "innate"), false);
+  assert.equal(soulCoreKeepsMarker(true, false, "random"), false);
+
+  assert.equal(maxStarMarkers(true, true), 2);
+  assert.equal(maxStarMarkers(true, false), 1);
+  assert.equal(maxStarMarkers(false, true), 1);
+  assert.ok(locales.ui[starMarkerLimitMessage(2)]?.every(Boolean));
+  assert.ok(locales.ui[starMarkerLimitMessage(1)]?.every(Boolean));
+
+  // PC 3.0.x replacement updates to the newly picked effect's true star marker.
+  assert.equal(resolveSlotStarMarker({
+    isPc30001: true, soulCore: true, role: "random",
+    savedEffectId: 0x100, savedStar: false, draftEffectId: 0x200, draftStar: true,
+  }), true);
+  assert.equal(resolveSlotStarMarker({
+    isPc30001: true, soulCore: true, role: "random",
+    savedEffectId: 0x100, savedStar: true, draftEffectId: 0x200, draftStar: false,
+  }), false);
+
+  // Legacy PC 2.0.2.0 retains the old slot's star bit on random slot replacement.
+  assert.equal(resolveSlotStarMarker({
+    isPc30001: false, soulCore: true, role: "random",
+    savedEffectId: 0x100, savedStar: false, draftEffectId: 0x200, draftStar: true,
+  }), false);
+  assert.equal(resolveSlotStarMarker({
+    isPc30001: false, soulCore: true, role: "random",
+    savedEffectId: 0x100, savedStar: true, draftEffectId: 0x200, draftStar: false,
+  }), true);
 });

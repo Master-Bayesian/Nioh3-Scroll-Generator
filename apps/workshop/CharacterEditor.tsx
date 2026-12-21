@@ -54,9 +54,10 @@ import { localize, localizeFormat, localizeName } from "./presentation";
 import {
   PC3_EDIT_RANGE_ERROR, PC3_LEVEL_CAP, PC3_MODDED_FAMILIARITY_CAP, PC3_OUT_OF_RANGE,
   PC3_RANGE_LABELS, PC3_RARITY_CAP, pc3LegalChangesFit, pc3LegalRange, pc3PlusCap,
-  isSetBonusPlusDowngraded, setBonusPlusChange, setBonusPlusControl, setBonusPlusStatus,
+  isSetBonusPlusDowngraded, maxStarMarkers, setBonusPlusChange, setBonusPlusControl, setBonusPlusStatus,
   setBonusPlusIntentOnModeChange, setBonusPlusIntentOnRarityChange,
-  setBonusPlusIntentOnRulesResolved, setBonusPlusIntentOnToggle,
+  setBonusPlusIntentOnRulesResolved, setBonusPlusIntentOnToggle, soulCoreKeepsMarker,
+  starMarkerLimitMessage,
   type Pc3BoundField, type Pc3EquipmentRulesFields, type Pc3SetBonusPlusField, type SetBonusPlusIntent,
 } from "./pc3-equipment-edit";
 
@@ -1390,12 +1391,12 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     setDraft({ ...draft, effects });
   }
 
-  /** A soul core's random slot keeps its star marker when the game re-rolls it. */
-  const keepsMarker = (index: number) => !!rules?.soul_core && rules.roles?.[index] === "random";
+  /** Pre-DLC2 PC 2.0.2.0 soul cores keep their star marker when re-rolled; PC 3.0.x updates it. */
+  const keepsMarker = (index: number) => soulCoreKeepsMarker(pc30001, rules?.soul_core, rules?.roles?.[index]);
 
-  /** Slots whose shown star disagrees with the effect: the game's re-roll bug. */
+  /** Slots whose shown star disagrees with the effect: the pre-DLC2 re-roll bug (PC 2.0.2.0 only). */
   const markerNotes = useMemo(() => {
-    if (!draft || !row || !rules?.soul_core) return [] as string[];
+    if (pc30001 || !draft || !row || !rules?.soul_core) return [] as string[];
     const notes: string[] = [];
     draft.effects.forEach((effect, index) => {
       const starRow = values[index]?.star;
@@ -1555,11 +1556,12 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       }
     }
     if (row) {
+      const maxStars = maxStarMarkers(pc30001, rules?.soul_core);
       const markedSlots = draft.effects
         .map((_, index) => (markerOf(row, draft, index, keepsMarker(index), values[index]?.star) ? index : -1))
         .filter(index => index >= 0);
-      if (markedSlots.length > 1) {
-        const msg = localize("星号标记超过一个，游戏不会生成这样的装备");
+      if (markedSlots.length > maxStars) {
+        const msg = localize(starMarkerLimitMessage(maxStars));
         notes.push(msg);
         for (const slot of markedSlots) pushRowReason(slot, msg, "effect");
       }
@@ -2949,7 +2951,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
               >
                 <td>{role ? ROLE_LABEL[role] ?? role : "—"}</td>
                 <td className={conflict?.effectConflict ? "is-conflict" : undefined} data-conflict={conflict?.effectConflict ? "true" : undefined}>
-                  <EffectPicker value={effect.id} star={row && (keepsMarker(index) || row.effects[index]?.effect_id === parseEffectId(effect.id)) ? markerOf(row, draft, index, true) : undefined} candidates={slotCandidates} label={candidateLabel} accessibleName={localize("词条") + " " + (index + 1)} onPick={candidate => pickEffect(index, candidate)} unlockHint={!modded ? renderTierUnlockHint(slotCandidates) : undefined} />
+                  <EffectPicker value={effect.id} star={row && (keepsMarker(index) || row.effects[index]?.effect_id === parseEffectId(effect.id)) ? markerOf(row, draft, index, keepsMarker(index)) : undefined} candidates={slotCandidates} label={candidateLabel} accessibleName={localize("词条") + " " + (index + 1)} onPick={candidate => pickEffect(index, candidate)} unlockHint={!modded ? renderTierUnlockHint(slotCandidates) : undefined} />
                   {conflict?.reasons && conflict.reasons.length > 0 && (
                     <div className="character-row-conflict-note" role="alert">
                       <span>{conflict.reasons.join("；")}</span>
