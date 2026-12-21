@@ -2577,7 +2577,6 @@ dependencies = [
  "uuid",
  "windows-sys 0.61.2",
  "zip",
- "zune-jpeg",
 ]
 
 [[package]]

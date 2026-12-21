@@ -3,6 +3,7 @@ import {test} from "node:test";
 import {skillMapPoints, type SkillMarkerStatus, type SkillPoint} from "../src/skill-capacity-api";
 
 import {createServer} from "node:http";
+import {readFileSync} from "node:fs";
 import {mkdir, writeFile} from "node:fs/promises";
 import {join} from "node:path";
 import {build} from "esbuild";
@@ -189,8 +190,7 @@ const translate = (key: string, locale: UiLocale) =>
 
 test("capacity status and parameterized labels cover the three UI locales", () => {
   const keys = [
-    "仅显示未完成", "周目", "全部周目", ...stageNames, ...encounterNames, ...encounterLocations, "示意图 · 无地图包", "正在检查地图包…", "地图包已验证",
-    "已验证 · 正在显示示意图", "地图包不可用 · 示意图", "导入失败，原地图包仍可用。",
+    "仅显示未完成", "周目", "全部周目", ...stageNames, ...encounterNames, ...encounterLocations, "切换实景地图", "切换示意图",
     "剩余数量未知", "已领取选中的奖励，已从未完成列表移除。",
     "{done}/{total} 已完成", "探索等级 {level}/4 · 第 {tier} 阶",
     "{region}，{source}，{reward} ×{count}，{status}，坐标 {x}, {z}",
@@ -205,10 +205,8 @@ test("capacity status and parameterized labels cover the three UI locales", () =
   }
 });
 
-type MapFixture = "absent" | "valid" | "invalid";
-type ImportFixture = "valid" | "cancelled" | "invalid";
 type BrowserState = {
-  report: SkillCapacityResult; map: MapFixture; importMap: ImportFixture; readError: boolean; markerError: string;
+  report: SkillCapacityResult; readError: boolean; markerError: string;
   live: SkillMarkerStatus; markerCalls: {action: string; object_id?: number}[]; requests: string[];
   startHandshake: () => void;
 };
@@ -219,7 +217,7 @@ function installFixture({locale, report, theme}: {locale: UiLocale; report: Skil
   const browser = window;
   const era = 0x96;
   const state: BrowserState = {
-    report, map: "absent", importMap: "cancelled", readError: false, markerError: "",
+    report, readError: false, markerError: "",
     live: {eras: [], uncertain: false, markers: [{era, icon_id: 21655, x: 40, z: 680, owned: false}]},
     markerCalls: [], requests: [], startHandshake: () => {},
   };
@@ -233,18 +231,6 @@ function installFixture({locale, report, theme}: {locale: UiLocale; report: Skil
     update: async () => ({phase: "current", canApply: true}),
     log: async () => null,
     gameInstallation: async () => ({restart_required: false, compatibility: {status: "known", features: {}}}),
-    skillCapacityMap: async (command: {action: string}) => {
-      if (command.action === "import") {
-        if (state.importMap === "cancelled") return null;
-        if (state.importMap === "invalid") throw Error("Invalid fixture pack");
-        state.map = "valid";
-        return {imported: true};
-      }
-      if (state.map === "absent") return {image: null};
-      if (state.map === "invalid") return {image: "data:image/jpeg;base64,eA=="};
-      // A compact image fixture exercises browser decode; native tests exercise JPEG validation.
-      return {image: "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"};
-    },
   };
   Object.assign(browser, {
     nioh: {searchCatalog: async () => ({}), handshake: () => handshake, checkFeasibility: async () => ({checked: false, feasible: true}),
@@ -305,10 +291,10 @@ async function openCapacity(
   await page.evaluate("window.getCapacityFixture().startHandshake()");
   await ready.waitFor();
   await page.getByRole("button", {name: translate("技能容量", locale), exact: true}).click();
-  await textVisible(page, translate("示意图 · 无地图包", locale));
+  await textVisible(page, translate("切换示意图", locale));
 }
 
-test("Workshop capacity flow exercises the desktop bridge, map fallback and localized startup", {
+test("Workshop capacity flow exercises the desktop bridge, embedded maps and localized startup", {
   skip: !process.env.NIOH3_SKILL_CAPACITY_UI_OUTPUT, timeout: 90000,
 }, async () => {
   const output = process.env.NIOH3_SKILL_CAPACITY_UI_OUTPUT!;
@@ -321,7 +307,9 @@ test("Workshop capacity flow exercises the desktop bridge, map fallback and loca
   const js = bundle.outputFiles.find(file => file.path.endsWith(".js"))!.text;
   const css = bundle.outputFiles.find(file => file.path.endsWith(".css"))!.text;
   const server = createServer((request, response) => {
-    if (request.url === "/workshop.js") response.writeHead(200, {"Content-Type": "application/javascript"}).end(js);
+    const map = eras.find(era => request.url === "/assets/skill-maps/" + era.folder + ".webp");
+    if (map) response.writeHead(200, {"Content-Type": "image/webp"}).end(readFileSync("apps/workshop/assets/skill-maps/" + map.folder + ".webp"));
+    else if (request.url === "/workshop.js") response.writeHead(200, {"Content-Type": "application/javascript"}).end(js);
     else response.writeHead(200, {"Content-Type": "text/html; charset=utf-8"}).end(
       '<!doctype html><meta charset="utf-8"><style>' + css + '</style><div id="root"></div><script src="/workshop.js"></script>');
   });
@@ -491,23 +479,13 @@ test("Workshop capacity flow exercises the desktop bridge, map fallback and loca
         await page.getByLabel(t("来源类型"), {exact: true}).selectOption("");
         await page.getByLabel(t("奖励类别"), {exact: true}).selectOption("");
 
-        await state.update("window.getCapacityFixture().importMap = 'valid'");
-        await button("导入地图文件夹").click();
-        await textVisible(page, t("地图包已验证"));
-        await page.locator(".skill-capacity-map image").waitFor({state: "attached"});
-        await button("显示示意图").click();
-        await textVisible(page, t("已验证 · 正在显示示意图"));
-        await button("显示地图包").click();
-        await state.update("window.getCapacityFixture().importMap = 'cancelled'");
-        await button("导入地图文件夹").click();
-        await textVisible(page, t("地图包已验证"));
-        await state.update("window.getCapacityFixture().importMap = 'invalid'");
-        await button("导入地图文件夹").click();
-        await textVisible(page, t("导入失败，原地图包仍可用。"));
-        await page.locator(".skill-capacity-map image").waitFor({state: "attached"});
-        await state.update("window.getCapacityFixture().map = 'invalid'");
+        const image = page.locator(".skill-capacity-map image");
+        await button("切换示意图").click();
+        await image.waitFor({state: "detached"});
+        await button("切换实景地图").click();
+        await image.waitFor({state: "attached"});
         await page.locator("#capacity-era-edo").click();
-        await textVisible(page, t("地图包不可用 · 示意图"));
+        assert.equal(await image.getAttribute("href"), "assets/skill-maps/edo.webp");
         assert.equal(await page.locator(".capacity-map-ground").getAttribute("width"), "500");
         assert.equal(await page.locator(".capacity-map-ground").getAttribute("height"), "1000");
         await button("显示全部").click();
@@ -576,6 +554,21 @@ async function captureWaveF4(browser: Browser, url: string, output: string) {
       await openCapacity(page, url, "zh-CN", report, errors, theme);
       if (name === "narrow") await page.setViewportSize(viewport);
       const root = page.locator(".skill-capacity-page");
+      if (name !== "narrow") {
+        for (const {folder} of eras) {
+          await page.locator("#capacity-era-" + folder).click();
+          const dimensions = await page.locator(".skill-capacity-map image").evaluate(async element => {
+            const image = new Image();
+            image.src = element.getAttribute("href")!;
+            await image.decode();
+            return [image.naturalWidth, image.naturalHeight];
+          });
+          assert.deepEqual(dimensions, [folder === "edo" ? 800 : 1600, 1600]);
+          if (folder === "sengoku" || (folder === "edo" && theme === "light")) {
+            await page.screenshot({path: join(output, "skill-map-" + folder + "-" + theme + ".png")});
+          }
+        }
+      }
       assert.equal(await page.locator("html").getAttribute("data-theme"), theme);
       await page.locator("#capacity-era-shimabara").click();
       await page.locator("#capacity-module-mission").click();

@@ -2113,13 +2113,10 @@ ReShade 官网 · BSD-3-Clause	ReShade official website · BSD-3-Clause	ReShade 
 剩余	Remaining	残り
 进度	Progress	進捗
 探索进度	Exploration progress	探索進捗
-导入本地地图包	Import local map pack	ローカルマップパックを読み込む
 读取实时记号	Read live markers	ゲーム内の目印を読み込む
-显示示意图	Show schematic	模式図を表示
-显示地图包	Show map pack	マップパックを表示
+切换示意图	Switch to schematic	模式図に切り替え
+切换实景地图	Switch to map	実景マップに切り替え
 游戏实时操作正在进行，请稍后读取记号。	A live operation is running. Read markers again when it finishes.	ゲーム内操作が実行中です。完了後に目印を再読み込みしてください。
-无法校验本地地图包，已显示示意图。	The local map pack could not be verified. Showing the schematic.	マップパックを検証できないため、模式図を表示しています。
-无法导入地图包，请检查文件和 SHA-256 清单。	Could not import the map pack. Check the files and SHA-256 manifest.	マップパックを読み込めません。ファイルと SHA-256 マニフェストを確認してください。
 请先在游戏内为该时代放置一个记号。	Place a marker in this era in the game first.	先にゲーム内でこの時代に目印を置いてください。
 游戏地图已变化，请重新读取实时记号。	The game map changed. Read live markers again.	ゲーム内の地図が変わりました。目印を再読み込みしてください。
 记号写入未能确认，请在游戏中检查地图。	The marker change could not be verified. Check the game map.	目印の変更を確認できませんでした。ゲーム内の地図を確認してください。
@@ -2280,17 +2277,9 @@ ReShade 官网 · BSD-3-Clause	ReShade official website · BSD-3-Clause	ReShade 
 第 {count} 周目	Playthrough {count}	{count} 周目
 任务名称	Mission name	ミッション名
 已领取选中的奖励，已从未完成列表移除。	The selected reward was collected and removed from the missing list.	選択した報酬を獲得したため、未完了一覧から除外しました。
-正在检查地图包…	Checking map pack…	マップパックを確認中…
-示意图 · 无地图包	Schematic · no map pack	模式図 · マップパックなし
-地图包不可用 · 示意图	Map pack unavailable · schematic	マップパック利用不可 · 模式図
-已验证 · 正在显示示意图	Verified · showing schematic	検証済み · 模式図を表示中
-地图包已验证	Map pack verified	マップパック検証済み
-导入地图文件夹	Import folder	フォルダーを読み込む
 地图或列表	Map or list	マップまたは一覧
 地图	Map	マップ
 列表	List	一覧
-导入失败，原地图包仍可用。	Import failed. The previous map pack is still active.	読み込みに失敗しました。以前のマップパックは引き続き使用できます。
-地图包导入失败。	Map pack import failed.	マップパックの読み込みに失敗しました。
 地图图例	Map legend	マップの凡例
 未收集	Missing	未回収
 已收集	Collected	回収済み

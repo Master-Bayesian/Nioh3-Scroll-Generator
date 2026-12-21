@@ -146,12 +146,10 @@ html .skill-capacity-toolbar .save-picker-compact .save-select { flex: 0 1 auto;
   border-radius: 8px;
   font-size: 12px;
 }
-.capacity-map-header > [role="status"] { margin-inline-end: auto; font-weight: 600; }
+.capacity-map-header > button { margin-inline-end: auto; }
 .capacity-map-header button { padding-block: 2px; }
 .capacity-pane-switch { display: none; gap: 4px; }
 .capacity-pane-switch button[aria-pressed="true"] { background: var(--a-sel); border-color: var(--a-pri); }
-.capacity-import-error { padding-inline: 8px; color: var(--a-warn); font-size: 12px; }
-.capacity-import-error summary { cursor: pointer; }
 
 .capacity-map-layout {
   display: grid;

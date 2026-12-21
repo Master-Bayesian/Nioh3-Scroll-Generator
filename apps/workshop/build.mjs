@@ -1,8 +1,9 @@
 import {build} from 'esbuild';
-import {writeFile,mkdir} from 'node:fs/promises';
+import {cp,writeFile,mkdir} from 'node:fs/promises';
 import {withDarkTheme,arcTone} from './dark-theme.mjs';
 const output='deliverables/frontend-v2/search-ui-demo-v2';
 await mkdir(output,{recursive:true});
+await cp('apps/workshop/assets/skill-maps', output + '/assets/skill-maps', {recursive: true});
 const result=await build({entryPoints:['apps/workshop/main.tsx'],bundle:true,write:false,outdir:'out',format:'iife',platform:'browser',minify:true,jsx:'transform',jsxFactory:'localizedElement',tsconfigRaw:{compilerOptions:{jsx:'react',jsxFactory:'localizedElement'}},inject:['apps/workshop/presentation-jsx.ts'],external:['game-reference.png'],loader:{'.woff2':'dataurl'},define:{'process.env.NODE_ENV':'"production"'}});
 const js=result.outputFiles.find(f=>f.path.endsWith('.js')).text.replaceAll('</script','<\\/script');
 const css=withDarkTheme(result.outputFiles.find(f=>f.path.endsWith('.css')).text,arcTone);

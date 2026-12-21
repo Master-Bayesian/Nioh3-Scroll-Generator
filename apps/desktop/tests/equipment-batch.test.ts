@@ -46,13 +46,18 @@ test("the extension never admits arbitrary addresses, masks, bytes or an unconfi
   assert.ok(!validate({ ...request, params: { ...params, confirmed:false } }));
 });
 
-for (const code of ["EQUIPMENT_BATCH_STALE_TARGET", "CHECKPOINT_REFUSED", "OPERATION_REJECTED"]) {
+for (const [code, guidance] of [
+  ["EQUIPMENT_BATCH_STALE_TARGET", /刷新后重新选择/],
+  ["CHECKPOINT_REFUSED", /备份目录/],
+  ["OPERATION_REJECTED", /操作没有完成/],
+  ["OPERATION_REJECTED: D:/Studio/backups/equipment-batch-001: Access is denied. (os error 5)", /没有权限读写这个文件/],
+] as const) {
   test(code + " is final before dispatch", async () => {
     let reads = 0;
     const result = await applyOnce("id", 1, async () => { throw new Error(code); },
       async () => { reads++; }, e => publicError(errorText(e)), () => false);
     assert.equal(result.state, "rejected");
-    assert.match(result.message, code.startsWith("CHECKPOINT") ? /备份目录/ : code.startsWith("EQUIPMENT") ? /刷新后重新选择/ : /操作没有完成/);
+    assert.match(result.message, guidance);
     assert.equal(reads, 0);
   });
 }

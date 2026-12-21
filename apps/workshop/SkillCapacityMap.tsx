@@ -6,64 +6,7 @@ import type {Bounds, EraIndex, Region, RegionKey, Surface, Target} from "./skill
 import {Reward, targetLabel} from "./skill-capacity-labels";
 
 type Camera = {x: number; y: number; scale: number};
-type MapPack =
-  | {kind: "checking" | "absent" | "unavailable"}
-  | {kind: "verified"; image: string};
 type Marker = {x: number; z: number};
-
-function useMapPack(folder: string) {
-  const [read, setRead] = useState<{folder: string; revision: number; pack: MapPack}>();
-  const [revision, setRevision] = useState(0);
-  const [schematic, setSchematic] = useState(false);
-  const [importing, setImporting] = useState(false);
-  const [importError, setImportError] = useState(false);
-  const importingRef = useRef(false);
-  const current = read?.folder === folder && read.revision === revision;
-  const pack: MapPack = current ? read.pack : {kind: "checking"};
-  const image = pack.kind === "verified" && !schematic ? pack.image : undefined;
-
-  useEffect(() => {
-    let active = true;
-    void window.review.skillCapacityMap({action: "image", era: folder}).then(result => {
-      const image = result && "image" in result ? result.image : null;
-      if (active) setRead({folder, revision, pack: image ? {kind: "verified", image} : {kind: "absent"}});
-    }).catch(() => {
-      if (active) setRead({folder, revision, pack: {kind: "unavailable"}});
-    });
-    return () => { active = false; };
-  }, [folder, revision]);
-
-  async function importPack() {
-    if (importingRef.current) return;
-    importingRef.current = true;
-    setImporting(true);
-    try {
-      const result = await window.review.skillCapacityMap({action: "import"});
-      if (result && "imported" in result) {
-        setImportError(false);
-        setSchematic(false);
-        setRevision(value => value + 1);
-      }
-    } catch {
-      setImportError(true);
-    } finally {
-      importingRef.current = false;
-      setImporting(false);
-    }
-  }
-
-  const status = {
-    checking: "正在检查地图包…",
-    absent: "示意图 · 无地图包",
-    unavailable: "地图包不可用 · 示意图",
-    verified: schematic ? "已验证 · 正在显示示意图" : "地图包已验证",
-  }[pack.kind];
-  return {
-    status, image, pack, schematic, importing, importError, importPack,
-    toggle: () => setSchematic(value => !value),
-    failDisplay: () => setRead({folder, revision, pack: {kind: "unavailable"}}),
-  };
-}
 
 function useMapNavigation(entry: EraIndex, surface: Surface, scope: RegionKey | undefined, onScopeChange: (scope: RegionKey | undefined) => void) {
   const initial = entry.targets.find(target => !target.completed && target.kind === "point") ??
@@ -127,19 +70,18 @@ type MapProps = {
   collected?: Target;
   active: boolean;
   markers: Marker[];
-  mapTools: ReturnType<typeof useMapPack>;
   empty: (missing: number, visible: number) => React.ReactNode;
 };
 
-export function CapacityMap(props: Omit<MapProps, "surface" | "mapTools"> & {calibration: SkillCapacityResult["map_calibration"]}) {
-  const mapTools = useMapPack(props.entry.era.folder);
+export function CapacityMap(props: Omit<MapProps, "surface"> & {calibration: SkillCapacityResult["map_calibration"]}) {
   const surface = props.calibration.eras[props.entry.era.name];
-  return <MapWorkspace key={props.entry.era.folder} {...props} surface={surface} mapTools={mapTools} />;
+  return <MapWorkspace key={props.entry.era.folder} {...props} surface={surface} />;
 }
 
 type Pane = "map" | "list";
 
-function MapWorkspace({entry, surface, targets, selected, regionScope, onRegionScopeChange, onSelect, collected, active, markers, mapTools, empty}: MapProps) {
+function MapWorkspace({entry, surface, targets, selected, regionScope, onRegionScopeChange, onSelect, collected, active, markers, empty}: MapProps) {
+  const [schematic, setSchematic] = useState(false);
   const nav = useMapNavigation(entry, surface, regionScope, onRegionScopeChange);
   const [pane, setPane] = useState<Pane>("map");
   const [focusRequest, setFocusRequest] = useState<{pane: Pane; key: string}>();
@@ -210,24 +152,18 @@ function MapWorkspace({entry, surface, targets, selected, regionScope, onRegionS
 
   return <div className="capacity-map-workspace" data-pane={pane}>
     <div className="capacity-map-header">
-      <span role="status">{mapTools.status}</span>
-      <button disabled={mapTools.importing} onClick={() => void mapTools.importPack()}>导入地图文件夹</button>
-      {mapTools.pack.kind === "verified" && <button onClick={mapTools.toggle}>
-        {mapTools.schematic ? "显示地图包" : "显示示意图"}
-      </button>}
+      <button onClick={() => setSchematic(value => !value)}>
+        {schematic ? "切换实景地图" : "切换示意图"}
+      </button>
       <div className="capacity-pane-switch" ref={paneSwitch} aria-label="地图或列表">
         <button aria-pressed={pane === "map"} onClick={() => setPane("map")}>地图</button>
         <button aria-pressed={pane === "list"} onClick={showList}>列表</button>
       </div>
     </div>
-    {mapTools.importError && <details className="capacity-import-error">
-      <summary role="status">{mapTools.pack.kind === "verified" ? "导入失败，原地图包仍可用。" : "地图包导入失败。"}</summary>
-      无法导入地图包，请检查文件和 SHA-256 清单。
-    </details>}
     <div className="capacity-map-layout">
       <section className="capacity-map-card" ref={map} aria-label="时代地图">
         <MapDrawing surface={surface} entry={entry} targets={targets} selected={selected}
-          nav={nav} image={mapTools.image} onImageError={mapTools.failDisplay} markers={markers}
+          nav={nav} image={schematic ? undefined : "assets/skill-maps/" + entry.era.folder + ".webp"} onImageError={() => setSchematic(true)} markers={markers}
           onPin={target => activate(target, "map")} regionFor={regionFor} />
         <div className="capacity-map-controls">
           <div className="capacity-legend" aria-label="地图图例">
