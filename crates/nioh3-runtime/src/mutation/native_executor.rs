@@ -2982,10 +2982,18 @@ mod windows_transport {
                     let status = read_session_u32(session, address + DISPATCH_STATUS_OFFSET)?;
                     let source =
                         session.read(address + DISPATCH_SOURCE_OFFSET, layout.record_size)?;
+                    let builder_result = if equipment {
+                        Some(read_session_u64(session, address + BUILDER_RESULT_OFFSET)?)
+                    } else {
+                        None
+                    };
                     if let Some(object) = receipt.as_object_mut() {
                         object.insert("after".to_string(), json!(context.registers()));
                         object.insert("source_hex".to_string(), json!(hex(&source)));
                         object.insert("status".to_string(), json!(status));
+                        if let Some(pointer) = builder_result {
+                            object.insert("builder_result".to_string(), json!(pointer));
+                        }
                     }
                     let mut record_review: Option<&'static str> = None;
                     if let Some(expected) = &expected_record {

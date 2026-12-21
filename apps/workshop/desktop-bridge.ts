@@ -1,4 +1,4 @@
-import {installedEffects, installedEnemies, installedRules, pc30001} from "../tauri/pc30001-data";
+import {installedEffects, installedEnemies, installedRules, pc30001, possessedKeys} from "../tauri/pc30001-data";
 import {catalogKey, hydrateCatalog, installedPool, poolKey} from "./installed-catalog";
 import type { CatalogOptions, InstalledFields, StartParams } from "../desktop/src/worker-client";
 import type {
@@ -198,6 +198,8 @@ export function candidateSample(
   const enemyNames = new Map(
     catalog?.enemy_options?.map((e) => [e.lookup_key, (pc30001 && installedEnemies.get(e.lookup_key)) || e.name]),
   );
+  const resolveEnemyName = (key: number) =>
+    (pc30001 ? installedEnemies.get(key) : undefined) || enemyNames.get(key) || "未知敌人";
   const ruleNames = new Map(
     catalog?.special_rule_options?.map((e) => [e.key, (pc30001 && installedRules.get(e.key)?.name) || nameUnknownOnmyo(e.name)]),
   );
@@ -205,7 +207,7 @@ export function candidateSample(
   const enemyState = candidate.enemy_states?.[enemyVariant];
   const enemyOccurrences = enemyState?.occurrences.length ? enemyState.occurrences.map((occurrence) => ({
     lookupKey: occurrence.lookup_key,
-    name: enemyNames.get(occurrence.lookup_key) || "未知敌人",
+    name: resolveEnemyName(occurrence.lookup_key),
     waveIndex: occurrence.wave_index,
     position: occurrence.position,
     availability: occurrence.availability,
@@ -264,7 +266,7 @@ export function candidateSample(
       ...new Set(
         enemyOccurrences?.map((occurrence) => occurrence.name) ||
           auxiliary?.enemy_groups.flatMap((g) =>
-            g.map((e) => enemyNames.get(e.lookup_key) || "未知敌人"),
+            g.map((e) => resolveEnemyName(e.lookup_key)),
           ) || [],
       ),
     ],
@@ -399,22 +401,21 @@ export function formQuery(params: StartParams): Query {
         });
     }
   }
+  const resolveRestoredEnemyName = (key: number) =>
+    (pc30001 ? installedEnemies.get(key) : undefined) ||
+    data.enemies.find((enemy) => enemy.keys.includes(key))?.name ||
+    String(key);
+  const isPossessedKey = (key: number) =>
+    (pc30001 && possessedKeys.has(key)) ||
+    data.enemies.some((enemy) => enemy.possessedKeys.includes(key));
   const enemyGroups = value.enemy_occurrence_groups || [];
   const enemies: Query["enemies"] = enemyGroups.length
     ? enemyGroups.flatMap((group, groupIndex) =>
         group.map((requirement, alternativeIndex) => ({
           id: `restored:${groupIndex}:${alternativeIndex}`,
-          name: requirement.lookup_keys
-            .map(
-              (key) =>
-                data.enemies.find((enemy) => enemy.keys.includes(key))?.name ||
-                String(key),
-            )
-            .join("／"),
+          name: requirement.lookup_keys.map(resolveRestoredEnemyName).join("／"),
           keys: requirement.lookup_keys,
-          possessedKeys: requirement.lookup_keys.filter((key) =>
-            data.enemies.some((enemy) => enemy.possessedKeys.includes(key)),
-          ),
+          possessedKeys: requirement.lookup_keys.filter(isPossessedKey),
           mode: group.length > 1 ? groupIndex + 1 : 0,
           state: requirement.state === "possessed" ? "possessed" as const : "any" as const,
           availability: "any" as const,
@@ -422,16 +423,9 @@ export function formQuery(params: StartParams): Query {
       )
     : value.auxiliary.required_enemy_lookup_key_groups.map((keys, i) => ({
         id: "restored:" + i,
-        name: keys
-          .map(
-            (k) =>
-              data.enemies.find((e) => e.keys.includes(k))?.name || String(k),
-          )
-          .join("／"),
+        name: keys.map(resolveRestoredEnemyName).join("／"),
         keys,
-        possessedKeys: keys.filter((key) =>
-          data.enemies.some((enemy) => enemy.possessedKeys.includes(key)),
-        ),
+        possessedKeys: keys.filter(isPossessedKey),
         mode: 0,
         state: "any" as const,
         availability: "any" as const,

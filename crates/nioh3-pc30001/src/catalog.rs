@@ -376,6 +376,8 @@ pub struct Catalog {
     pub effects: BTreeMap<u16, Effect>,
     pub rules: Vec<Rule>,
     pub enemies: Vec<Enemy>,
+    /// Complete localized lookup-key index over original (ord 879) union expanded (ord 1383).
+    pub enemy_names: BTreeMap<u32, String>,
     pub skills: BTreeMap<u16, String>,
     pub terrain_effect_names: BTreeMap<u16, String>,
 }
@@ -529,6 +531,13 @@ impl Catalog {
         }
         let old_pool = rows(&params, 879, 487, 24, 0)?;
         let old_enemies = lookup(&old_pool, 24, 12)?;
+        let mut enemy_names = BTreeMap::new();
+        for r in old_pool.as_chunks::<24>().0.iter() {
+            let id = long(r, 4);
+            let (name, _) = db.get(&id).ok_or("missing original enemy")?;
+            check(!name.is_empty(), "incomplete original enemy")?;
+            enemy_names.insert(id, name.clone());
+        }
         let mut enemies = Vec::new();
         let mut unique = BTreeSet::new();
         for r in rows(&params, 1383, 550, 24, 0)?.as_chunks::<24>().0.iter() {
@@ -539,6 +548,7 @@ impl Catalog {
                 !name.is_empty() && unique.insert(candidate),
                 "incomplete enemy",
             )?;
+            enemy_names.insert(id, name.clone());
             enemies.push(Enemy {
                 id,
                 name: name.clone(),
@@ -608,6 +618,7 @@ impl Catalog {
             effects,
             rules,
             enemies,
+            enemy_names,
             skills,
             terrain_effect_names,
             scrolls: crate::ScrollMath::load(&params)?,
@@ -848,6 +859,39 @@ mod tests {
                     .unwrap_or_default()
             );
             assert_ne!(catalog.items[&0xA098].name, catalog.skills[&0xA098]);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn installed_enemy_names_cover_original_only_roster_keys() -> Result<()> {
+        let Some(exe) = crate::pc30001_test_input::game() else {
+            return Ok(());
+        };
+        let missing_from_expanded = [0x3EC8A_u32, 0x6F167, 0x594DC, 0x91A67];
+        for (locale, expected) in [
+            (Locale::Chinese, "见越入道"),
+            (Locale::English, "Mikoshi Nyudo"),
+            (Locale::Japanese, "見越し入道"),
+        ] {
+            let catalog = Catalog::load(&exe, locale)?;
+            assert_eq!(catalog.enemies.len(), 550);
+            assert_eq!(catalog.enemy_names.len(), 554);
+            for key in missing_from_expanded {
+                assert!(
+                    !catalog.enemies.iter().any(|enemy| enemy.id == key),
+                    "{locale:?} {key:#X} should stay outside the 550 expanded candidates"
+                );
+                let name = catalog
+                    .enemy_names
+                    .get(&key)
+                    .ok_or_else(|| format!("missing enemy_names[{key:#X}]"))?;
+                assert_eq!(visible_message(name), expected, "{locale:?} {key:#X}");
+            }
+            assert!(catalog
+                .enemy_names
+                .values()
+                .all(|name| !visible_message(name).trim().is_empty()));
         }
         Ok(())
     }

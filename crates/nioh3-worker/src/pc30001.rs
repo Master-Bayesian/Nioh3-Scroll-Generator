@@ -410,7 +410,7 @@ impl Installed {
                 row
             })
             .collect::<Vec<_>>();
-        let enemies=self.r.roster(p.revision).iter().filter(|r|r[18]&(1<<(ng-1))!=0).map(|r|{let id=long(r,4);json!({"lookup_key":id,"role":r[21],"name":c.enemies.iter().find(|e|e.id==id).map(|e|e.name.clone()).unwrap_or_else(||format!("{id:X}"))})}).collect::<Vec<_>>();
+        let enemies=self.r.roster(p.revision).iter().filter(|r|r[18]&(1<<(ng-1))!=0).map(|r|{let id=long(r,4);json!({"lookup_key":id,"role":r[21],"name":resolve_enemy_name(&c.enemy_names, id)})}).collect::<Vec<_>>();
         let terrain = roster::terrains(&self.r, p.revision).iter().map(|row| {
             let keys = roster::keys(row);
             let name = if keys.is_empty() {
@@ -449,6 +449,13 @@ impl Installed {
         )
     }
 }
+fn resolve_enemy_name(enemy_names: &BTreeMap<u32, String>, id: u32) -> String {
+    enemy_names
+        .get(&id)
+        .cloned()
+        .unwrap_or_else(|| format!("{id:X}"))
+}
+
 pub(crate) fn cache_matches(m: &GraceOutputMap, q: &SearchQuery) -> bool {
     m.rarity == q.rarity
         && Some(m.record_type) == q.record_type
@@ -465,4 +472,23 @@ pub(crate) fn cache_matches(m: &GraceOutputMap, q: &SearchQuery) -> bool {
                     1
                 }
             )
+}
+
+#[cfg(test)]
+mod enemy_name_tests {
+    use super::*;
+
+    #[test]
+    fn resolve_enemy_name_covers_original_only_keys_without_hex() {
+        let keys = [0x3EC8A_u32, 0x6F167, 0x594DC, 0x91A67];
+        for label in ["见越入道", "Mikoshi Nyudo", "見越し入道"] {
+            let index: BTreeMap<u32, String> = keys.into_iter().map(|k| (k, label.into())).collect();
+            for key in keys {
+                let resolved = resolve_enemy_name(&index, key);
+                assert_eq!(resolved, label);
+                assert_ne!(resolved, format!("{key:X}"));
+            }
+        }
+        assert_eq!(resolve_enemy_name(&BTreeMap::new(), 0x594DC), "594DC");
+    }
 }

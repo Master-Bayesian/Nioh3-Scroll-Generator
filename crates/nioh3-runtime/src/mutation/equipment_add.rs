@@ -5,7 +5,10 @@
 use super::count::{exclusive_json, is_canonical_uuid, new_operation_id, read_json, sha256_hex};
 use super::evidence::{verify_dispatch, verify_dispatch_evidence};
 use super::inventory::hex_decode;
-use super::native_abi::{hex, EquipmentAbi, DESCRIPTOR_SIZE, PC_V202_CANDIDATE_EXECUTABLE_SHA256};
+use super::native_abi::{
+    hex, EquipmentAbi, DESCRIPTOR_SIZE, DISPATCH_SOURCE_OFFSET,
+    PC_V202_CANDIDATE_EXECUTABLE_SHA256,
+};
 use super::native_executor::{
     settled, DispatchMode, LiveAddTransport, NativeDebugTransport, SAVE_GENERATION_SERIAL_MAX,
 };
@@ -145,6 +148,276 @@ fn preview_descriptor(
 fn set_bonus_plus_matches(descriptor: &[u8], record: &[u8], enabled: bool) -> bool {
     descriptor.get(SET_BONUS_PLUS_DESCRIPTOR_OFFSET) == Some(&u8::from(enabled))
         && record.get(0x1A).is_some_and(|flags| (flags & 0x08 != 0) == enabled)
+}
+
+/// Typed guard branch that refused before the native insertion call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum PreInsertGuardBranch {
+    BuilderPointer,
+    RebuiltRecordMismatch,
+    SourceSerialMismatch,
+    CounterMismatch,
+    Unknown,
+}
+
+impl PreInsertGuardBranch {
+    pub(super) const fn as_str(self) -> &'static str {
+        match self {
+            Self::BuilderPointer => "builder_pointer",
+            Self::RebuiltRecordMismatch => "rebuilt_record_mismatch",
+            Self::SourceSerialMismatch => "source_serial_mismatch",
+            Self::CounterMismatch => "counter_mismatch",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+/// Internal persisted diagnostic for `rejected_before_insertion`.
+/// Never contains raw record bytes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct PreInsertGuardDiagnostic {
+    pub(super) branch: PreInsertGuardBranch,
+    pub(super) first_diff_offset: Option<usize>,
+    pub(super) field_category: Option<&'static str>,
+}
+
+impl PreInsertGuardDiagnostic {
+    pub(super) fn to_json(&self) -> Value {
+        json!({
+            "branch": self.branch.as_str(),
+            "first_diff_offset": self.first_diff_offset,
+            "field_category": self.field_category,
+        })
+    }
+}
+
+/// Exact byte range table from the PC 3.0.x equipment copy/setter contract.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum DestinationRange {
+    HeaderAndSkill,
+    FlagsAndBit19,
+    AcquisitionOrder,
+    SeedOrBase,
+    FreePaddingMid,
+    SerialRarityEffects,
+    FreePaddingTail,
+}
+
+impl DestinationRange {
+    pub(super) const fn as_str(self) -> &'static str {
+        match self {
+            Self::HeaderAndSkill => "00-18",
+            Self::FlagsAndBit19 => "18-1C",
+            Self::AcquisitionOrder => "1C-20",
+            Self::SeedOrBase => "20-24",
+            Self::FreePaddingMid => "24-28",
+            Self::SerialRarityEffects => "28-E4",
+            Self::FreePaddingTail => "E4-F0",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct DestinationMismatch {
+    pub(super) range: DestinationRange,
+    pub(super) first_diff_offset: usize,
+    pub(super) field_category: &'static str,
+}
+
+pub(super) const fn offset_field_category(offset: usize) -> &'static str {
+    match offset {
+        0x00..=0x11 => "header",
+        0x12..=0x13 => "enhanced_skill",
+        0x14..=0x17 => "header",
+        0x18..=0x1B => "flags_or_bit19",
+        0x1C..=0x1F => "acquisition_order",
+        0x20..=0x23 => "seed_or_base",
+        0x24..=0x27 => "free_padding",
+        0x28..=0x2F => "serial",
+        0x30 => "rarity",
+        0x31..=0x33 => "header",
+        0x34..=0xDB => "effects",
+        0xDC..=0xE3 => "opaque_record",
+        0xE4..=0xEF => "free_padding",
+        _ => "length",
+    }
+}
+
+/// First differing byte between `source` and `expected` (both 0xF0 bytes),
+/// replacing the serial at `0x28..0x30` with `planned_serial` and skipping
+/// `0x12..0x14` only when an enhanced skill override was requested.
+pub(super) fn first_record_diff(
+    source: &[u8],
+    expected_preview: &[u8],
+    planned_serial: u64,
+    skill_requested: bool,
+) -> Option<usize> {
+    if source.len() != 0xF0 || expected_preview.len() != 0xF0 {
+        return Some(source.len().min(expected_preview.len()));
+    }
+    let mut expected = expected_preview.to_vec();
+    expected[0x28..0x30].copy_from_slice(&planned_serial.to_le_bytes());
+    (0..0xF0).find(|&offset| {
+        if skill_requested && (ENHANCED_SKILL_OFFSET..ENHANCED_SKILL_END).contains(&offset) {
+            return false;
+        }
+        source[offset] != expected[offset]
+    })
+}
+
+/// Mirror the native shim guard order (`native_abi.rs:732-765`) for diagnostics.
+pub(super) fn classify_pre_insert_guard(
+    receipt: &Value,
+    expected_preview: &[u8],
+    planned_serial: u64,
+    skill_requested: bool,
+) -> PreInsertGuardDiagnostic {
+    if let (Some(pointer), Some(allocation)) = (
+        receipt.get("builder_result").and_then(Value::as_u64),
+        receipt.get("allocation").and_then(Value::as_u64),
+    ) {
+        if pointer != allocation.saturating_add(DISPATCH_SOURCE_OFFSET) {
+            return PreInsertGuardDiagnostic {
+                branch: PreInsertGuardBranch::BuilderPointer,
+                first_diff_offset: None,
+                field_category: Some("builder_pointer"),
+            };
+        }
+    }
+    let source = receipt
+        .get("source_hex")
+        .and_then(Value::as_str)
+        .and_then(|value| hex_decode(value).ok());
+    if let Some(source) = source.as_deref() {
+        if let Some(offset) =
+            first_record_diff(source, expected_preview, planned_serial, skill_requested)
+        {
+            // Check whether the only difference is the allocated serial itself.
+            if (0x28..0x30).contains(&offset)
+                && source.len() == 0xF0
+                && expected_preview.len() == 0xF0
+                && (0..0xF0).all(|i| {
+                    (0x28..0x30).contains(&i)
+                        || (skill_requested
+                            && (ENHANCED_SKILL_OFFSET..ENHANCED_SKILL_END).contains(&i))
+                        || source[i] == expected_preview[i]
+                })
+            {
+                return PreInsertGuardDiagnostic {
+                    branch: PreInsertGuardBranch::SourceSerialMismatch,
+                    first_diff_offset: Some(offset),
+                    field_category: Some("serial"),
+                };
+            }
+            return PreInsertGuardDiagnostic {
+                branch: PreInsertGuardBranch::RebuiltRecordMismatch,
+                first_diff_offset: Some(offset),
+                field_category: Some(offset_field_category(offset)),
+            };
+        }
+        if source.len() == 0xF0
+            && u64::from_le_bytes(source[0x28..0x30].try_into().unwrap_or_default())
+                != planned_serial
+        {
+            return PreInsertGuardDiagnostic {
+                branch: PreInsertGuardBranch::SourceSerialMismatch,
+                first_diff_offset: Some(0x28),
+                field_category: Some("serial"),
+            };
+        }
+    }
+    let before_serial = receipt["equipment_preview_before"]["serial"].as_u64();
+    let after_serial = receipt["equipment_preview_after"]["serial"].as_u64();
+    if before_serial.is_some_and(|value| value != planned_serial)
+        || after_serial.is_some_and(|value| value != planned_serial.saturating_add(1))
+    {
+        return PreInsertGuardDiagnostic {
+            branch: PreInsertGuardBranch::CounterMismatch,
+            first_diff_offset: None,
+            field_category: Some("serial_counter"),
+        };
+    }
+    PreInsertGuardDiagnostic {
+        branch: PreInsertGuardBranch::Unknown,
+        first_diff_offset: None,
+        field_category: None,
+    }
+}
+
+/// Classified destination comparison factoring the original `fields_match` predicate.
+pub(super) fn classify_destination_mismatch(
+    destination: &[u8],
+    source: &[u8],
+    free: &[u8],
+    acquisition_order: u64,
+    allow_skill_claim_override: bool,
+) -> Result<(), DestinationMismatch> {
+    if destination.len() != 0xF0 || source.len() != 0xF0 || free.len() != 0xF0 {
+        return Err(DestinationMismatch {
+            range: DestinationRange::HeaderAndSkill,
+            first_diff_offset: destination.len().min(source.len()).min(free.len()),
+            field_category: "length",
+        });
+    }
+    let mismatch = |range: DestinationRange, offset: usize| DestinationMismatch {
+        range,
+        first_diff_offset: offset,
+        field_category: offset_field_category(offset),
+    };
+    for offset in 0..0x18 {
+        if allow_skill_claim_override
+            && (ENHANCED_SKILL_OFFSET..ENHANCED_SKILL_END).contains(&offset)
+        {
+            continue;
+        }
+        if destination[offset] != source[offset] {
+            return Err(mismatch(DestinationRange::HeaderAndSkill, offset));
+        }
+    }
+    let dst_flags = u32::from_le_bytes(destination[0x18..0x1C].try_into().unwrap_or_default());
+    let src_flags = u32::from_le_bytes(source[0x18..0x1C].try_into().unwrap_or_default());
+    if (dst_flags ^ src_flags) & !0x80 != 0 {
+        let diff_word = (dst_flags ^ src_flags) & !0x80;
+        let offset = 0x18
+            + diff_word
+                .to_le_bytes()
+                .iter()
+                .position(|&byte| byte != 0)
+                .unwrap_or(0);
+        return Err(mismatch(DestinationRange::FlagsAndBit19, offset));
+    }
+    let dst_order = u32::from_le_bytes(destination[0x1C..0x20].try_into().unwrap_or_default());
+    if u64::from(dst_order) != acquisition_order {
+        let diff_word = dst_order ^ (acquisition_order as u32);
+        let offset = 0x1C
+            + diff_word
+                .to_le_bytes()
+                .iter()
+                .position(|&byte| byte != 0)
+                .unwrap_or(0);
+        return Err(mismatch(DestinationRange::AcquisitionOrder, offset));
+    }
+    for offset in 0x20..0x24 {
+        if destination[offset] != source[offset] {
+            return Err(mismatch(DestinationRange::SeedOrBase, offset));
+        }
+    }
+    for offset in 0x24..0x28 {
+        if destination[offset] != free[offset] {
+            return Err(mismatch(DestinationRange::FreePaddingMid, offset));
+        }
+    }
+    for offset in 0x28..0xE4 {
+        if destination[offset] != source[offset] {
+            return Err(mismatch(DestinationRange::SerialRarityEffects, offset));
+        }
+    }
+    for offset in 0xE4..0xF0 {
+        if destination[offset] != free[offset] {
+            return Err(mismatch(DestinationRange::FreePaddingTail, offset));
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn equipment_matches(source: &[u8], expected: &[u8], skill: Option<u16>) -> bool {
@@ -911,8 +1184,19 @@ impl EquipmentAddition {
                         record[..0x18] != source[..0x18] || record[0x28..0x30] != source[0x28..0x30]
                     });
             if absent {
+                let preview = hex_decode(text(&plan, "preview_record_hex").unwrap_or_default())
+                    .unwrap_or_default();
+                let planned_serial = number(&plan, "serial").unwrap_or(u64::MAX);
+                let skill_requested = requested_enhanced_skill(&plan).ok().flatten().is_some();
+                let diagnostic = classify_pre_insert_guard(
+                    &receipt,
+                    &preview,
+                    planned_serial,
+                    skill_requested,
+                );
                 self.operations.complete_equipment(id,&json!({"operation_id":id,"state":"rejected_before_insertion",
-                    "equipment_container_unchanged_verified":true,"dispatch_and_cleanup_verified":true,"native_receipt":receipt}))?;
+                    "equipment_container_unchanged_verified":true,"dispatch_and_cleanup_verified":true,
+                    "pre_insert_guard_diagnostic":diagnostic.to_json(),"native_receipt":receipt}))?;
             }
             return self.public(id);
         }
@@ -934,18 +1218,19 @@ impl EquipmentAddition {
         // The game acknowledged the insertion, but the inventory moved on before
         // this readback (the item was sold, or the game restarted). Settle it as
         // done without byte proof, so it never blocks the player or replays.
-        let unverified = |operations: &LiveAddOperations, reason: &str| {
-            operations.complete_equipment(
-                id,
-                &json!({"operation_id":id,"state":"dispatched_unverified",
+        let unverified = |operations: &LiveAddOperations, reason: &str, diagnostic: Option<Value>| {
+            let mut body = json!({"operation_id":id,"state":"dispatched_unverified",
                 "native_insertion_acknowledged":true,"dispatch_and_cleanup_verified":true,
-                "unverified_reason":reason,"native_receipt":receipt}),
-            )
+                "unverified_reason":reason,"native_receipt":receipt});
+            if let Some(detail) = diagnostic {
+                body["destination_diagnostic"] = detail;
+            }
+            operations.complete_equipment(id, &body)
         };
         if observed["pid"] != plan["pid"]
             || observed["process_creation_time"] != plan["process_creation_time"]
         {
-            unverified(&self.operations, "game_process_changed")?;
+            unverified(&self.operations, "game_process_changed", None)?;
             return self.public(id);
         }
         // Verify this one item in its slot; the rest of the inventory and the
@@ -959,36 +1244,48 @@ impl EquipmentAddition {
         // stay byte-equal to the free slot; they are not ignored or guessed.
         let request = requested_enhanced_skill(&plan)?;
         let claim = self.enhanced_write_claim(id)?;
-        // A previous attempt can change only this field. The rest of the native
-        // record, including serial and acquisition key, must still match.
-        let skill_matches = destination[ENHANCED_SKILL_OFFSET..ENHANCED_SKILL_END]
-            == source[ENHANCED_SKILL_OFFSET..ENHANCED_SKILL_END]
-            || request.is_some() && claim.is_file();
-        let fields_match = skill_matches
-            && destination[..ENHANCED_SKILL_OFFSET] == source[..ENHANCED_SKILL_OFFSET]
-            && destination[ENHANCED_SKILL_END..0x18] == source[ENHANCED_SKILL_END..0x18]
-            && destination[0x20..0x24] == source[0x20..0x24]
-            && destination[0x28..0xE4] == source[0x28..0xE4]
-            && destination[0x24..0x28] == free[0x24..0x28]
-            && destination[0xE4..] == free[0xE4..]
-            && u32::from_le_bytes(
-                destination[0x1C..0x20]
-                    .try_into()
-                    .map_err(|_| rejected("Short key"))?,
-            ) as u64
-                == number(&plan, "acquisition_order")?
-            && (u32::from_le_bytes(
-                destination[0x18..0x1C]
-                    .try_into()
-                    .map_err(|_| rejected("Short record"))?,
-            ) ^ u32::from_le_bytes(
-                source[0x18..0x1C]
-                    .try_into()
-                    .map_err(|_| rejected("Short record"))?,
-            )) & !0x80
-                == 0;
-        if !fields_match {
-            unverified(&self.operations, "inventory_changed")?;
+        let allow_skill_claim_override = request.is_some() && claim.is_file();
+        let acquisition_order = number(&plan, "acquisition_order")?;
+        let ack_destination = receipt
+            .get("destination_hex")
+            .and_then(Value::as_str)
+            .and_then(|value| hex_decode(value).ok())
+            .filter(|bytes| bytes.len() == 0xF0);
+        let ack_check = ack_destination.as_deref().map(|ack| {
+            classify_destination_mismatch(
+                ack,
+                &source,
+                free,
+                acquisition_order,
+                allow_skill_claim_override,
+            )
+        });
+        let readback_check = classify_destination_mismatch(
+            destination,
+            &source,
+            free,
+            acquisition_order,
+            allow_skill_claim_override,
+        );
+        if let Err(mismatch) = readback_check {
+            let (differed_at_ack, ack_range, ack_offset) = match ack_check {
+                Some(Err(ack)) => (
+                    Value::Bool(true),
+                    json!(ack.range.as_str()),
+                    json!(ack.first_diff_offset),
+                ),
+                Some(Ok(())) => (Value::Bool(false), Value::Null, Value::Null),
+                None => (Value::Null, Value::Null, Value::Null),
+            };
+            let diagnostic = json!({
+                "first_mismatch_range": mismatch.range.as_str(),
+                "first_diff_offset": mismatch.first_diff_offset,
+                "field_category": mismatch.field_category,
+                "differed_at_ack": differed_at_ack,
+                "ack_mismatch_range": ack_range,
+                "ack_first_diff_offset": ack_offset,
+            });
+            unverified(&self.operations, "inventory_changed", Some(diagnostic))?;
             return self.public(id);
         }
         let mut verified_replacement = None;

@@ -23,6 +23,7 @@ export const installedSkillNames = new Map<number,string>()
 export const possessedKeys = new Set<number>()
 export interface GameData {
   enemies:Enemy[]
+  enemy_names?:Record<string,string>
   rules:Rule[]
   possessed_keys?:number[]
   skills?:Record<string,string>
@@ -108,10 +109,26 @@ export function installPC30001(zh:GameData,en:GameData,ja:GameData){
     const name=named(clean(rawZh),clean(en.skills?.[id]??''),clean(ja.skills?.[id]??''),numericId)
     if(name)installedSkillNames.set(numericId,name)
   }
+  installedEnemies.clear()
+  if(zh.enemy_names){
+    const zhKeys=Object.keys(zh.enemy_names)
+    if(!en.enemy_names||!ja.enemy_names||
+       Object.keys(en.enemy_names).length!==zhKeys.length||
+       Object.keys(ja.enemy_names).length!==zhKeys.length)throw Error('PC30001_ENEMY_MISMATCH')
+    for(const key of zhKeys){
+      const id=Number(key)
+      const nameZh=clean(zh.enemy_names[key] ?? '')
+      const nameEn=clean(en.enemy_names[key] ?? '')
+      const nameJa=clean(ja.enemy_names[key] ?? '')
+      if(!Number.isInteger(id)||!nameZh||!nameEn||!nameJa)throw Error('PC30001_ENEMY_MISMATCH')
+      installedEnemies.set(id,named(nameZh,nameEn,nameJa,id))
+    }
+  }
   for(const [index,row] of zh.enemies.entries()){
     const a=en.enemies[index], b=ja.enemies[index]
     if(a?.id!==row.id || b?.id!==row.id)throw Error('PC30001_ENEMY_MISMATCH')
-    installedEnemies.set(row.id,named(clean(row.name),clean(a.name),clean(b.name),row.id))
+    if(!installedEnemies.has(row.id))
+      installedEnemies.set(row.id,named(clean(row.name),clean(a.name),clean(b.name),row.id))
   }
   function ruleName(row:Rule,category=false){
     const text=clean(row.name).replace(/\{(?:0)?\}/,category?'':clean(row.qualifier))

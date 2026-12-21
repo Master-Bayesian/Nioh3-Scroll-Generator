@@ -277,3 +277,89 @@ test("Grace eligibility distinguishes two independent axes and the exact profile
   assert.equal(graceRestriction(profiles,{...profiles[1],mode_mask:2}),"该恩宠无法在当前周目下自然生成");
   assert.equal(graceRestriction(profiles,{...profiles[1],mode_mask:2,rarity:3}),"该恩宠无法在当前周目下自然生成，且无法在当前稀有度下自然生成");
 });
+
+test("original-only roster enemy keys resolve across all three locales without raw hex", async () => {
+  const missingKeys = [0x3EC8A, 0x6F167, 0x594DC, 0x91A67] as const;
+  const withEnemyNames = (locale: GameLanguage, label: string): GameData => ({
+    ...fixture(locale),
+    enemy_names: {
+      81: `${locale} enemy`,
+      ...Object.fromEntries(missingKeys.map((k) => [String(k), label])),
+    },
+  });
+  installPC30001(
+    withEnemyNames("zh-CN", "见越入道"),
+    withEnemyNames("en-US", "Mikoshi Nyudo"),
+    withEnemyNames("ja-JP", "見越し入道"),
+  );
+  const { installedEnemies } = await import("../../tauri/pc30001-data");
+  for (const key of missingKeys) {
+    const resolved = installedEnemies.get(key);
+    assert.equal(resolved, "见越入道", `0x${key.toString(16).toUpperCase()}`);
+    assert.notEqual(resolved, key.toString(16).toUpperCase());
+    assert.equal((labels.game["en-US"] as Record<string, string>)[resolved!], "Mikoshi Nyudo");
+    assert.equal((labels.game["ja-JP"] as Record<string, string>)[resolved!], "見越し入道");
+  }
+  const profile = { playthrough: 5 as const, revision: 1 as const, calamity_extra: true, record_type: 0xd523 };
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: {
+      nioh: {
+        searchCatalog: async () => ({
+          ...profile,
+          context_digest: "a".repeat(64),
+          mode_mask: 4,
+          ordinary_effects: [{ effect_id: 1, name: "one", allowed_positions: [1] }],
+          grace_effects: [],
+          enemy_options: [
+            { lookup_key: 0x3EC8A, name: "见越入道", role: 1 },
+            { lookup_key: 0x594DC, name: "594DC", role: 1 },
+          ],
+          special_rule_options: [],
+          terrain_options: [],
+        }),
+      },
+      review: { preview: async () => { throw new Error("unused"); } },
+    },
+  });
+  try {
+    await loadDesktopCatalog(5, profile);
+    const candidate = {
+      ...profile,
+      seed: 0x30000099,
+      rarity: 5,
+      mode_mask: 4,
+      installable: true,
+      candidate_id: "enemy-test",
+      context_digest: "a".repeat(64),
+      effects: [{ slot: 1, effect_id: 1, metadata: 0 }],
+      auxiliary: {
+        terrain: { value: 0, display_effect_keys: [] },
+        enemy_groups: missingKeys.map((k) => [{ lookup_key: k, role: 1 }]),
+        special_rules: [],
+      },
+    };
+    const sample = candidateSample(candidate as unknown as Parameters<typeof candidateSample>[0], 200);
+    assert.deepEqual(sample.enemies, ["见越入道"]);
+    for (const key of missingKeys) {
+      assert.ok(!sample.enemies.includes(key.toString(16).toUpperCase()));
+    }
+    const restored = formQuery(
+      searchStartParams({
+        query: {
+          ...workerQuery({ ...initialQuery(), ng: 5, rarity: 5, revision: 1, calamityExtra: true }),
+          auxiliary: {
+            required_enemy_lookup_key_groups: missingKeys.map((k) => [k]),
+            required_special_rule_key_groups: [],
+          },
+        },
+        contextDigest: "",
+        resultCount: 1,
+        allowCpuFallback: false,
+      }),
+    );
+    assert.deepEqual(restored.enemies.map((e) => e.name), missingKeys.map(() => "见越入道"));
+  } finally {
+    Reflect.deleteProperty(globalThis, "window");
+  }
+});

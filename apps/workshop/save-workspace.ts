@@ -1,4 +1,4 @@
-import {pc30001} from "../tauri/pc30001-data";
+import {installedEnemies, pc30001} from "../tauri/pc30001-data";
 import {OperationController} from '../desktop/src/operation-controller';
 import {SaveSession,saveGateway} from '../desktop/src/save-session';
 import {desktop,previewSeed} from './desktop-bridge';
@@ -38,7 +38,7 @@ export async function enrichEntry(sample:Sample){
     return {...sample,capacity:preview.capacity,enemyKeys:preview.enemyKeys,enemySlotKeys:preview.enemySlotKeys,
       enemies:preview.enemies,terrainId:preview.terrainId,terrainKeys:preview.terrainKeys,rules:preview.rules};
   }
-  const aux=await readAuxiliary({seed:Number(sample.seed),playthrough:sample.playthrough||3});return {...sample,capacity:aux.initial_challenge_capacity,enemyKeys:aux.enemy_groups.flatMap(g=>g.map(e=>e.lookup_key)),enemySlotKeys:aux.enemy_groups.map(g=>g[0]?.lookup_key).filter(k=>k!==undefined),enemies:aux.enemy_groups.flatMap(g=>g.map(e=>data.enemies.find(v=>v.keys.includes(e.lookup_key))?.name||String(e.lookup_key))),terrainKeys:aux.terrain.display_effect_keys,rules:aux.special_rules.map(rule=>({key:rule.key,name:data.rules.find(r=>r.keys.includes(rule.key))?.name||String(rule.key),value:rule.display_value===null?rule.display_grade||'':String(rule.display_value)+(rule.display_unit==='percent'?'%':rule.display_unit==='seconds'?' 秒':'')}))}}
+  const aux=await readAuxiliary({seed:Number(sample.seed),playthrough:sample.playthrough||3});return {...sample,capacity:aux.initial_challenge_capacity,enemyKeys:aux.enemy_groups.flatMap(g=>g.map(e=>e.lookup_key)),enemySlotKeys:aux.enemy_groups.map(g=>g[0]?.lookup_key).filter(k=>k!==undefined),enemies:aux.enemy_groups.flatMap(g=>g.map(e=>(pc30001?installedEnemies.get(e.lookup_key):undefined)||data.enemies.find(v=>v.keys.includes(e.lookup_key))?.name||String(e.lookup_key))),terrainKeys:aux.terrain.display_effect_keys,rules:aux.special_rules.map(rule=>({key:rule.key,name:data.rules.find(r=>r.keys.includes(rule.key))?.name||String(rule.key),value:rule.display_value===null?rule.display_grade||'':String(rule.display_value)+(rule.display_unit==='percent'?'%':rule.display_unit==='seconds'?' 秒':'')}))}}
 
 // The save the player last chose is chosen again on the next start, so a
 // player with several character saves picks once instead of every session.

@@ -149,7 +149,20 @@ export function hydrateCatalog(rarity:number, options:CatalogOptions, catalog:In
     const known=new Set(all.map(id));
     for(const entry of entries)if(!known.has(id(entry)))all.push(entry);
   };
-  merge(data.enemies,enemies,e=>e.id);
+  const byEnemyGroup=new Map(data.enemies.map(e=>[e.name+":"+e.tier,e]));
+  const byEnemyId=new Map(data.enemies.map(e=>[e.id,e]));
+  for(const entry of enemies){
+    const existing=byEnemyId.get(entry.id) ?? byEnemyGroup.get(entry.name+":"+entry.tier);
+    if(existing){
+      for(const k of entry.keys)if(!existing.keys.includes(k))existing.keys.push(k);
+      for(const k of entry.possessedKeys)if(!existing.possessedKeys.includes(k))existing.possessedKeys.push(k);
+      continue;
+    }
+    const copy={...entry,keys:[...entry.keys],possessedKeys:[...entry.possessedKeys]};
+    data.enemies.push(copy);
+    byEnemyId.set(copy.id,copy);
+    byEnemyGroup.set(copy.name+":"+copy.tier,copy);
+  }
   merge(data.rules,rules,e=>e.id);
   merge(data.terrains,terrains,e=>e.option_id);
 }
