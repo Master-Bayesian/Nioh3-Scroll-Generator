@@ -88,8 +88,12 @@ test("PC 3 pools, previews and favorites preserve installed identities",async()=
   const ultimateSkill = { id: 0xae5a, name: "zh-CN Ultimate Skill" };
   assert.deepEqual([...scrollEffectMetadata([ultimateSkill, ultimateSkill])], []);
   assert.deepEqual([...scrollEffectMetadata([ultimateSkill, { ...ultimateSkill, id: 0x3097 }])], [
-    [0xae5a, "三周目起 · AE5A"],
+    [0x3097, "四周目起"],
+    [0xae5a, "三周目起"],
+  ]);
+  assert.deepEqual([...scrollEffectMetadata([ultimateSkill, { ...ultimateSkill, id: 0x3097 }], true)], [
     [0x3097, "四周目起 · 3097"],
+    [0xae5a, "三周目起 · AE5A"],
   ]);
   assert.equal(installedEffects.get(0xae5a)?.raw_rarity_tier, 4);
   assert.equal(scrollEffectRarity(0xae5a)?.color, "green");

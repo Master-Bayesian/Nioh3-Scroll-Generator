@@ -4,11 +4,13 @@ export type Trait = "set_bonus_plus" | "hell" | "enhanced_skill" | "has_star" | 
 export type Filter = {
   query: string; kind: string; rarities: number[]; traits: Trait[]; locked: string; favorite: string;
   equipped: string; legality: string; graceId: number | null; setId: number | null;
+  includeStarEffects: number[]; excludeStarEffects: number[];
   minLevel: string; maxLevel: string; minPlus: string; maxPlus: string;
 };
 export const emptyFilter: Filter = {
   query: "", kind: "", rarities: [], traits: [], locked: "", favorite: "", equipped: "", legality: "",
-  graceId: null, setId: null, minLevel: "", maxLevel: "", minPlus: "", maxPlus: "",
+  graceId: null, setId: null, includeStarEffects: [], excludeStarEffects: [],
+  minLevel: "", maxLevel: "", minPlus: "", maxPlus: "",
 };
 export type Stage =
   | { state: "browsing" | "loading" | "applying" }
@@ -18,9 +20,12 @@ export function inverted(f: Filter) {
   return !!((f.minLevel && f.maxLevel && +f.minLevel > +f.maxLevel) || (f.minPlus && f.maxPlus && +f.minPlus > +f.maxPlus));
 }
 export function matches(row: Item, f: Filter, text: (item: Item) => string) {
+  const starIds = row.effects.filter(e => e.star).map(e => e.effect_id);
   return (!f.kind || f.kind === row.class) && (!f.rarities.length || f.rarities.includes(row.rarity))
     && (f.graceId === null || row.grace_id === f.graceId)
     && (f.setId === null || row.set_id === f.setId)
+    && (!f.includeStarEffects.length || f.includeStarEffects.some(id => starIds.includes(id)))
+    && (!f.excludeStarEffects.length || f.excludeStarEffects.every(id => !starIds.includes(id)))
     && f.traits.every(t => t === "enhanced_skill" ? row[t] > 0 && row[t] !== 65535 : row[t])
     && (["locked", "favorite", "equipped", "legality"] as const).every(k => !f[k] || String(row[k]) === f[k])
     && (!f.minLevel || row.level >= +f.minLevel) && (!f.maxLevel || row.level <= +f.maxLevel)
@@ -49,6 +54,28 @@ export function identityOptions(items: Item[], key: "grace_id" | "set_id", looku
   return entries.map(({ id, name }) => ({
     id, label: name && !entries.some(o => o.id !== id && o.name === name) ? name : (name ? name + " " : "") + "[#" + id + "]",
   }));
+}
+
+export function starEffectOptions(items: readonly Item[], catalogName: (id: number) => string | undefined) {
+  const counts = new Map<number, number>();
+  for (const row of items) {
+    const seen = new Set<number>();
+    for (const effect of row.effects) {
+      if (!effect.star || seen.has(effect.effect_id)) continue;
+      seen.add(effect.effect_id);
+      counts.set(effect.effect_id, (counts.get(effect.effect_id) ?? 0) + 1);
+    }
+  }
+  const entries = [...counts.entries()].map(([id, count]) => ({ id, count, name: catalogName(id) }));
+  return entries
+    .map(({ id, count, name }) => ({
+      id,
+      count,
+      label: name && !entries.some(o => o.id !== id && o.name === name)
+        ? name
+        : (name ? name + " " : "") + "[#" + id + "]",
+    }))
+    .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
 }
 
 type Terminal = Extract<Stage, { message: string }>;

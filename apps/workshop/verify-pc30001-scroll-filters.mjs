@@ -595,7 +595,7 @@ try {
       await page.locator('.effects-list [data-effect-id="10966"]').waitFor();
       await verifyEffectPicker(page, locale, index, theme);
       await page.locator('.effects-list [data-effect-id="6410"] button').click();
-      check(locale + ' selected duplicate metadata', await page.locator('.selected-row .scroll-effect-meta').innerText(), t('一周目起') + ' · 190A');
+      check(locale + ' selected duplicate metadata', await page.locator('.selected-row .scroll-effect-meta').innerText(), t('一周目起'));
       await page.locator('.effects-list [data-effect-id="6410"] button').click();
       if (pickerScreenshots && locale === 'zh-CN') {
         const path = join(pickerScreenshots, 'scroll-picker-' + theme + '.png');
@@ -605,8 +605,8 @@ try {
       if (theme === 'light') {
         await page.goto(origin + '/effect-picker');
         await page.getByRole('combobox', { name: 'Fixture effect' }).click();
-        const duplicateName = [pickerEffects.find(([id]) => id === 0x190a)[1][index], t('一周目起'), '0x190A', t('稀有度 · 蓝色')].join(' ');
-        const singletonName = [pickerEffects.find(([id]) => id === 0x2ad6)[1][index], '0x2AD6', t('稀有度 · 绿色')].join(' ');
+        const duplicateName = [pickerEffects.find(([id]) => id === 0x190a)[1][index], t('一周目起'), t('稀有度 · 蓝色')].join(' ');
+        const singletonName = [pickerEffects.find(([id]) => id === 0x2ad6)[1][index], t('稀有度 · 绿色')].join(' ');
         check(locale + ' duplicate EffectPicker option accessible name',
           await page.getByRole('option', { name: duplicateName, exact: true }).count(), 1);
         check(locale + ' singleton EffectPicker option accessible name',

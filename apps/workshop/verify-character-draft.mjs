@@ -490,7 +490,14 @@ try {
       await page.locator('.character-effects .effect-picker input').nth(1).focus();
       await page.locator('.character-effects .effect-picker-list button').nth(1).click();
       await page.locator('.character-edit-modes button').nth(0).click();
-      record(locale + ': conflicting draft is explained before writing', await page.locator('.character-findings li').count() > 0, await page.locator('.character-findings').innerText());
+      const rowConflictNotes = page.locator('.character-row-conflict-note');
+      const bottomFindings = page.locator('.character-findings li');
+      const inlineCount = await rowConflictNotes.count();
+      const bottomCount = await bottomFindings.count();
+      const inlineTexts = await rowConflictNotes.allInnerTexts();
+      const bottomTexts = await bottomFindings.allInnerTexts();
+      const noDuplicates = bottomTexts.every(line => !inlineTexts.some(note => note.includes(line)));
+      record(locale + ': conflicting draft is explained before writing', (inlineCount + bottomCount) > 0 && noDuplicates, [...inlineTexts, ...bottomTexts].join(' | '));
       await page.locator('.character-detail .character-actions button.primary').click();
       const refused = await page.evaluate(() => window.__seed.calls.every(call => call.method !== 'runtime.character_edit'));
       record(locale + ': legal conflict refusal does not dispatch a write', refused);
@@ -499,7 +506,18 @@ try {
       record(locale + ': modded mode dispatches the conflicting record-checked write',
         conflictEdit.slot_index === 43 && /^[a-f\d]{64}$/.test(conflictEdit.expected_record_sha256)
           && conflictEdit.patch.effects[0].index === 1);
+      // Wave U9: live apply receipt must render next to .equipment-dock, and modded mode persists across row switch.
+      record(locale + ': dock receipt appears next to equipment dock after live apply',
+        await page.locator('.equipment-dock-stack .dock-notice').count() === 1);
+      await page.evaluate(() => { window.__seed.cursor = { menu_open: true, container: 'equipment', slot_index: 42, item_id: 171 }; });
+      await move(page, 42);
+      record(locale + ': modded mode persists when switching to another equipment row',
+        await page.locator('.character-edit-modes button').nth(1).evaluate(el => el.classList.contains('active')));
       await page.locator('.character-edit-modes button').nth(0).click();
+      await page.evaluate(() => { window.__seed.cursor = { menu_open: true, container: 'equipment', slot_index: 43, item_id: 171 }; });
+      await move(page, 43);
+      record(locale + ': legal mode persists when switching back to another equipment row',
+        await page.locator('.character-edit-modes button').nth(0).evaluate(el => el.classList.contains('active')));
       // Verified open state with a temporarily absent cursor must not claim a closed menu.
       const selectionBeforeWaiting = await page.locator('[data-row^="equipment-"].selected').getAttribute('data-row');
       await page.evaluate(() => { window.__seed.cursor = { menu_open: true, slot_index: null }; });
@@ -555,8 +573,11 @@ try {
       await accessoryPicker.focus();
       await accessoryPicker.fill('0xE6FD');
       await effectOptions.nth(1).click();
-      const capacityExplanation = await page.locator('.character-findings').innerText();
-      record(locale + ': accessory capacity warning names both effects', showsPair(capacityExplanation), capacityExplanation);
+      const inlineCapTexts = await page.locator('.character-row-conflict-note').allInnerTexts();
+      const bottomCapTexts = await page.locator('.character-findings li').allInnerTexts();
+      const capacityExplanation = [...inlineCapTexts, ...bottomCapTexts].join('\n');
+      record(locale + ': accessory capacity warning names both effects without duplicating bottom findings',
+        showsPair(capacityExplanation) && bottomCapTexts.length === 0, capacityExplanation);
       const draftVerdict = page.locator('.character-detail .character-verdict');
       record(locale + ': editor shows the draft conflict verdict with both effects',
         await draftVerdict.evaluate(element => element.classList.contains('unnatural')) && showsPair(await draftVerdict.getAttribute('title') ?? ''));
@@ -576,13 +597,15 @@ try {
       await accessoryPicker.fill('0xD4F0');
       await effectOptions.nth(1).click();
       record(locale + ': editor detects an ordinary draw repeating an innate group',
-        await page.locator('.character-findings li').filter({ hasText: /#2.*#1/ }).count() === 2);
+        await page.locator('.character-row-conflict-note').count() === 2
+        && await page.locator('.character-findings li').count() === 0);
       await revert.click();
       await accessoryPicker.focus();
       await accessoryPicker.fill('0xDCA9');
       await effectOptions.nth(1).click();
       record(locale + ': a weapon effect in an accessory slot receives a draft failure',
-        await page.locator('.character-findings li').count() === 1
+        await page.locator('.character-row-conflict-note').count() === 1
+        && await page.locator('.character-findings li').count() === 0
         && await page.locator('.character-detail .character-verdict.unnatural').count() === 1);
       await revert.click();
       await page.evaluate(() => { window.__seed.cursor = { menu_open: true, container: 'equipment', slot_index: 52, item_id: 0x8e02 }; });
@@ -601,7 +624,9 @@ try {
       await move(page, 48);
       await page.locator('.character-value input').first().fill('50');
       await page.locator('.character-detail .character-verdict.unnatural').waitFor();
-      requireCheck(locale + ': incompatible runtime environments is shown in the draft', await page.locator('.character-findings li').count() === 1);
+      requireCheck(locale + ': incompatible runtime environments is shown inline without duplicate bottom findings',
+        await page.locator('.character-row-conflict-note').count() >= 1
+        && await page.locator('.character-findings li').count() === 0);
       const callsBeforeEnv = await page.evaluate(() => window.__seed.calls.filter(call => call.method === 'runtime.character_edit').length);
       await page.locator('.character-detail .character-actions button.primary').click();
       requireCheck(locale + ': legal mode refuses incompatible runtime environments',
@@ -613,7 +638,9 @@ try {
       await page.evaluate(() => { window.__seed.cursor = { menu_open: true, container: 'equipment', slot_index: 49, item_id: 0x066a }; });
       await move(page, 49);
       await page.locator('.character-value input').first().fill('50');
-      requireCheck(locale + ': skill-restricted accessory edit produces no bogus pending warning', await page.locator('.character-findings li').count() === 0);
+      requireCheck(locale + ': skill-restricted accessory edit produces no bogus pending warning',
+        await page.locator('.character-findings li').count() === 0
+        && await page.locator('.character-row-conflict-note').count() === 0);
       const skillEdit = await inspectEdit();
       requireCheck(locale + ': legal skill-restricted accessory edit dispatches cleanly', skillEdit.slot_index === 49 && skillEdit.patch.effects[0].value === 50);
       await page.evaluate(() => { window.__seed.cursor = { menu_open: true, container: 'equipment', slot_index: 42, item_id: 171 }; }); await move(page, 42);

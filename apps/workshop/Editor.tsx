@@ -214,7 +214,7 @@ function fromSample(s: Sample): Draft {
     }),
   };
 }
-export function Editor({ cart }: { cart: Sample[] }) {
+export function Editor({ cart, showIds = false }: { cart: Sample[]; showIds?: boolean }) {
   const [saveState, setSaveState] = useState(() => saveSession?.getSnapshot());
   const [writeMode, setWriteModeRaw] = useState<WriteMode>(storedWriteMode);
   const [livePlan, setLivePlan] = useState<{ operation_id: string; plan_digest: string } | null>(null);
@@ -1298,6 +1298,7 @@ export function Editor({ cart }: { cart: Sample[] }) {
                           candidates={candidates}
                           label={effectLabel}
                           scrollEffects
+                          showIds={showIds}
                           accessibleName={localize("词条") + " " + (i + 1)}
                           onPick={(candidate) => replaceEffect(i, candidate)}
                           placeholder="空槽"

@@ -1,7 +1,7 @@
 import React, { useId, useRef, useState } from "react";
 import type { Action, Collection, Container, Item, Policy, Selection } from "../../packages/contracts/equipment-batch";
 import type { SavePlan } from "../../packages/contracts/protected-responses";
-import { applyOnce, defaultPolicy, identityOptions, emptyFilter, inverted, matches, selectRows, toggle, type Filter, type Stage, type Trait } from "./equipment-batch-model";
+import { applyOnce, defaultPolicy, identityOptions, emptyFilter, inverted, matches, selectRows, starEffectOptions, toggle, type Filter, type Stage, type Trait } from "./equipment-batch-model";
 import { runtimeObserver, saveObserver, saveSession } from "./save-workspace";
 import { errorText, publicError } from "./public-errors";
 import "./equipment-batch.css";
@@ -68,13 +68,32 @@ export function BatchPanel({ data, close, onDispatch, ...props }: Props & { data
   const [sort, setSort] = useState<"level" | "rarity" | "slot">("slot");
   const [stage, setStage] = useState<Stage>({ state: "browsing" });
   const [failure, fail] = useState("");
+  const [includeStarInput, setIncludeStarInput] = useState("");
+  const [excludeStarInput, setExcludeStarInput] = useState("");
   const busy = stage.state === "loading" || stage.state === "applying";
   const reviewed = stage.state === "reviewed" || stage.state === "confirmed" ? stage : null;
   const update = (patch: Partial<Filter>) => setFilter({ ...f, ...patch });
+  const clearFilters = () => {
+    setFilter(emptyFilter);
+    setIncludeStarInput("");
+    setExcludeStarInput("");
+  };
   const all = data.items.filter(row => row.container === container);
   const options = {
     graceId: identityOptions(all, "grace_id", props.catalogName),
     setId: identityOptions(all, "set_id", props.catalogName),
+  };
+  const starOptions = starEffectOptions(all, props.effect);
+  const addStarFilter = (key: "includeStarEffects" | "excludeStarEffects", raw: string, clearInput: () => void) => {
+    const trimmed = raw.trim();
+    if (!trimmed) return;
+    const lowered = trimmed.toLowerCase();
+    const exact = starOptions.find(o => o.label === trimmed || o.label.toLowerCase() === lowered);
+    const partial = exact ? undefined : starOptions.filter(o => o.label.toLowerCase().includes(lowered));
+    const chosen = exact ?? (partial?.length === 1 ? partial[0] : undefined);
+    if (!chosen) return;
+    if (!f[key].includes(chosen.id)) update({ [key]: [...f[key], chosen.id] });
+    clearInput();
   };
   const affixes = (r: Item) => r.effects.map(e => (e.star ? "✦ " : "") + props.effect(e.effect_id)).join(" · ");
   const rows = all.filter(r => matches(r, f, row => props.item(row.item_id) + " " + affixes(row)))
@@ -93,6 +112,14 @@ export function BatchPanel({ data, close, onDispatch, ...props }: Props & { data
   for (const k of ["graceId", "setId"] as const) {
     const option = options[k].find(o => o.id === f[k]);
     if (option) chips.push([option.label, () => update({ [k]: null })]);
+  }
+  for (const id of f.includeStarEffects) {
+    const label = starOptions.find(o => o.id === id)?.label ?? props.effect(id);
+    chips.push(["✦ 含：" + label, () => update({ includeStarEffects: toggle(f.includeStarEffects, id) })]);
+  }
+  for (const id of f.excludeStarEffects) {
+    const label = starOptions.find(o => o.id === id)?.label ?? props.effect(id);
+    chips.push(["✦ 排除：" + label, () => update({ excludeStarEffects: toggle(f.excludeStarEffects, id) })]);
   }
   if (f.kind) chips.push([classes[f.kind as keyof typeof classes], () => update({ kind: "" })]);
 
@@ -155,7 +182,7 @@ export function BatchPanel({ data, close, onDispatch, ...props }: Props & { data
       <div>{(["bag","storehouse"] as const).map(c => <button key={c} aria-pressed={container === c}
         disabled={c === "storehouse" && !data.storehouse_available} onClick={() => {
           if (container === c) return;
-          setContainer(c); select(new Set()); show(undefined); includeHidden(false); setFilter(emptyFilter);
+          setContainer(c); select(new Set()); show(undefined); includeHidden(false); clearFilters();
         }}>{c === "bag" ? "背包" : "仓库"} ({data.items.filter(r => r.container === c).length})</button>)}
         {!data.storehouse_available && <small>仓库布局未验证，暂不可用</small>}
         <input aria-label="搜索物品名称或词条" placeholder="搜索物品名称或词条" value={f.query} onChange={e => update({ query: e.target.value })}/>
@@ -179,9 +206,43 @@ export function BatchPanel({ data, close, onDispatch, ...props }: Props & { data
             }} onBlur={e => { e.currentTarget.value = options[k].find(o => o.id === f[k])?.label ?? ""; }}/>
           <datalist id={drawer+k}>{options[k].map(o => <option key={o.id} value={o.label}/>)}</datalist></label>)}
           {(Object.keys(ranges) as (keyof typeof ranges)[]).map(k => <label key={k}>{ranges[k]}<input type="number" min="0" value={f[k]} onChange={e => update({ [k]: e.target.value })}/></label>)}</div>
+        <div className="batch-star-filters">
+          <label>含星号词条
+            <input list={drawer + "incStar"} value={includeStarInput} placeholder="搜索星号词条"
+              aria-label="含星号词条"
+              onChange={e => {
+                const value = e.currentTarget.value;
+                setIncludeStarInput(value);
+                if (starOptions.some(o => o.label === value)) addStarFilter("includeStarEffects", value, () => setIncludeStarInput(""));
+              }}
+              onKeyDown={e => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  addStarFilter("includeStarEffects", includeStarInput, () => setIncludeStarInput(""));
+                }
+              }} />
+            <datalist id={drawer + "incStar"}>{starOptions.filter(o => !f.includeStarEffects.includes(o.id)).map(o => <option key={o.id} value={o.label}>{o.label} ({o.count})</option>)}</datalist>
+          </label>
+          <label>排除星号词条
+            <input list={drawer + "excStar"} value={excludeStarInput} placeholder="搜索星号词条"
+              aria-label="排除星号词条"
+              onChange={e => {
+                const value = e.currentTarget.value;
+                setExcludeStarInput(value);
+                if (starOptions.some(o => o.label === value)) addStarFilter("excludeStarEffects", value, () => setExcludeStarInput(""));
+              }}
+              onKeyDown={e => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  addStarFilter("excludeStarEffects", excludeStarInput, () => setExcludeStarInput(""));
+                }
+              }} />
+            <datalist id={drawer + "excStar"}>{starOptions.filter(o => !f.excludeStarEffects.includes(o.id)).map(o => <option key={o.id} value={o.label}>{o.label} ({o.count})</option>)}</datalist>
+          </label>
+        </div>
         {inverted(f) && <p role="alert">最小值不能大于最大值</p>}
       </section>
-      {!!chips.length && <div>{chips.map(([label,remove],i) => <button key={i} onClick={remove}>{label} ×</button>)}<button onClick={() => setFilter(emptyFilter)}>清空筛选</button></div>}
+      {!!chips.length && <div className="batch-chips">{chips.map(([label,remove],i) => <button key={i} className={label.startsWith("✦ 排除：") ? "batch-chip-exclude" : label.startsWith("✦ 含：") ? "batch-chip-include" : undefined} onClick={remove}>{label} ×</button>)}<button onClick={clearFilters}>清空筛选</button></div>}
       {selecting && <>
         <div><button onClick={() => select(selectRows(selected, rows, false))}>全选当前筛选</button><button onClick={() => select(selectRows(selected, rows, true))}>反选</button>
           <button onClick={() => select(new Set())}>清空选择</button><span>可见已选 {visible.length}</span><span>隐藏已选 {selected.size-visible.length}</span>

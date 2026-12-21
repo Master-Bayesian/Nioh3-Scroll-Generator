@@ -781,7 +781,7 @@ function App() {
     }),
     [context, catalog],
   );
-  const effectMetadata = scrollEffectMetadata(context.effects);
+  const effectMetadata = scrollEffectMetadata(context.effects, showIds);
   const change = <K extends keyof Query>(key: K, value: Query[K]) => {
     if(!primaryAllowed({...q,[key]:value})) {
       setStatus('该词条只能在第 2 槽自然生成');
@@ -1269,7 +1269,7 @@ function App() {
         <span className="role">
           {q.unrestricted ? "任意槽" : primary ? "主词条备选" : "副词条"}
         </span>
-        <span className="selected-name" title={hex(e.id)}>
+        <span className="selected-name" title={showIds ? hex(e.id) : undefined}>
           <ScrollEffectLabel effect={e} metadata={effectMetadata.get(Number(e.id))} />
         </span>
         {primary ? (
@@ -1305,7 +1305,7 @@ function App() {
         />
         <div className="row-actions">
           <button
-            aria-label={"移除" + scrollEffectName(e) + " " + hex(e.id)}
+            aria-label={"移除" + scrollEffectName(e) + (showIds ? " " + hex(e.id) : "")}
             onClick={() => removeEffects(x=>conditionKey(x)===conditionKey(e))}
           >
             ×
@@ -1337,7 +1337,7 @@ function App() {
     ),
     (e) => effectChosen(e.id),
   );
-  const visibleEffectMetadata = effectFind ? scrollEffectMetadata(effectRows) : effectMetadata;
+  const visibleEffectMetadata = effectFind ? scrollEffectMetadata(effectRows, showIds) : effectMetadata;
   const enemyRows = chosenFirst(
     catalog.enemies.filter(
       (e) =>
@@ -1650,9 +1650,9 @@ function App() {
                           <button
                             aria-label={
                               (effectChosen(e.id) ? "取消选择词条" : "添加词条") +
-                              scrollEffectName(e) + " " +
-                              (journey ? journey + " " : "") +
-                              hex(e.id)
+                              scrollEffectName(e) +
+                              (journey ? " " + journey : "") +
+                              (showIds ? " " + hex(e.id) : "")
                             }
                             title={guidanceBlocked ? "该词条只能在第 2 槽自然生成" : effectChosen(e.id) ? "再点一次取消选择" : undefined}
                             aria-disabled={guidanceBlocked || undefined}
@@ -2864,7 +2864,7 @@ function App() {
         </aside>
       </div>
       <div className="editor-host" hidden={page !== "editor"}>
-        {!pc30001Problem && <Editor cart={cart} />}
+        {!pc30001Problem && <Editor cart={cart} showIds={showIds} />}
       </div>
       {popup && (
         <>

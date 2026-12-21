@@ -1037,23 +1037,24 @@ html .character-page .character-detail-head{gap:4px 8px}
 html .character-page .character-detail-head h3{font-size:15px;line-height:1.2}
 html .character-page .character-detail-head button{height:24px;padding:0 9px;font-size:11.5px}
 html .character-page .equipment-notes{padding:3px 9px;font-size:11px;line-height:1.3}
-html .character-page .character-fields{grid-template-columns:repeat(5,minmax(0,1fr));gap:4px 8px}
-html .character-page .character-fields label{gap:1px;font-size:11px}
-html .character-page .character-fields :is(input,select){height:28px;font-size:12px;padding:0 7px}
+html .character-page .character-fields{grid-template-columns:repeat(5,minmax(74px,112px));justify-content:start;gap:8px 10px}
+html .character-page .character-fields label{gap:2px;font-size:11.5px}
+html .character-page .character-fields :is(input,select){height:28px;font-size:12.5px;padding:0 7px}
 html .character-page .character-fields label>small{font-size:10px;line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-html .character-page .character-drop-row{gap:6px 10px;margin:0}
-html .character-page .drop-rule{flex-wrap:nowrap;gap:6px}
-html .character-page .drop-rule.field-conflict{padding:2px 5px}
-html .character-page .character-set-plus-slot.field-conflict{padding:2px 5px}
-html .character-page .drop-rule-boxes{gap:4px;max-width:360px}
-html .character-page .drop-rule-box{min-height:32px;padding:2px 7px;border-radius:8px;gap:0;line-height:1.1}
-html .character-page .drop-rule-box strong{font-size:12px}
-html .character-page .drop-rule-box small{font-size:9.5px}
+html .character-page .character-drop-row{gap:8px 14px;margin:2px 0}
+html .character-page .character-set-plus-slot label.character-toggle{font-size:13px}
+html .character-page .drop-rule{flex-wrap:nowrap;gap:8px}
+html .character-page .drop-rule.field-conflict{padding:3px 6px}
+html .character-page .character-set-plus-slot.field-conflict{padding:3px 6px}
+html .character-page .drop-rule-boxes{gap:6px;max-width:380px}
+html .character-page .drop-rule-box{min-width:96px;min-height:36px;padding:3px 9px;border-radius:8px;gap:1px;line-height:1.15}
+html .character-page .drop-rule-box strong{font-size:12.5px}
+html .character-page .drop-rule-box small{font-size:10px}
 html .header-conflict-summary{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 8px;padding:3px 9px;border-radius:8px;border:1px solid var(--a-danger);background:rgb(196 43 28 / .06);font-size:11px;line-height:1.25;font-weight:600;color:var(--a-danger)}
 :root[data-theme=dark] .header-conflict-summary{background:rgb(240 120 104 / .12)}
 html .header-conflict-summary-text{flex:1 1 200px;min-width:0}
 html .header-conflict-summary .tier-quick-chip{height:20px;padding:0 8px;font-size:10.5px}
-html .character-page .character-marks{margin:0;gap:2px 12px;font-size:11px;line-height:1.2}
+html .character-page .character-marks{margin:2px 0;gap:4px 14px;font-size:13px;line-height:1.3}
 html .character-page .character-hell-row{margin:0;gap:3px 8px;font-size:11px;line-height:1.2}
 html .character-page .character-detail>p.character-muted{margin:0;font-size:10.5px;line-height:1.2}
 html .character-page .tier-guidance-strip{padding:3px 9px;font-size:11px;line-height:1.2;gap:4px 8px}
@@ -1064,8 +1065,28 @@ html .character-page .character-effects .effect-picker>input,
 html .character-page .character-effects .character-value>input{height:28px;font-size:12px}
 html .character-page .character-row-conflict-note{margin-top:2px;font-size:10.5px;line-height:1.2;gap:3px 6px}
 html .character-page .character-row-conflict-note .tier-quick-chip{height:19px;padding:0 7px;font-size:10px}
-html .character-page .equipment-dock{padding:4px 12px;margin-top:2px;gap:6px}
+html .character-page .equipment-dock-stack{position:sticky;bottom:0;z-index:3;display:flex;flex-direction:column;gap:4px;margin-top:2px;padding-top:4px;background:var(--a-card)}
+html .character-page .equipment-dock{position:static;padding:5px 12px;margin-top:0;gap:6px}
 html .character-page .equipment-dock button{height:28px;padding:0 13px;font-size:12px}
+html .dock-notice{display:flex;align-items:center;gap:8px;padding:6px 10px;border-radius:8px;border:1px solid var(--a-line2);border-inline-start:4px solid var(--a-accent);background:rgb(235 243 255);color:var(--a-text);font-size:12.5px;line-height:1.35;font-weight:600;box-shadow:var(--a-shadow)}
+:root[data-theme=dark] .dock-notice-info{background:rgb(28 42 62);border-color:rgb(72 112 168);color:rgb(220 234 252)}
+html .dock-notice-success{border-color:rgb(15 107 53 / .28);border-inline-start-color:rgb(15 107 53);background:rgb(232 246 237);color:rgb(12 78 40)}
+:root[data-theme=dark] .dock-notice-success{border-color:rgb(74 202 126 / .35);border-inline-start-color:rgb(74 202 126);background:rgb(24 54 36);color:rgb(188 242 206)}
+html .dock-notice-error{border-color:rgb(196 43 28 / .32);border-inline-start-color:var(--a-danger);background:rgb(253 238 236);color:var(--a-danger)}
+:root[data-theme=dark] .dock-notice-error{border-color:rgb(240 120 104 / .4);background:rgb(68 28 26);color:rgb(255 186 178)}
+html .dock-notice-icon{flex:none;display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:999px;background:rgb(15 107 53 / .16);font-size:11.5px;font-weight:700;line-height:1}
+html .dock-notice-error .dock-notice-icon{background:rgb(196 43 28 / .16)}
+html .dock-notice-info .dock-notice-icon{background:rgb(0 0 0 / .08)}
+:root[data-theme=dark] .dock-notice-success .dock-notice-icon{background:rgb(74 202 126 / .22)}
+:root[data-theme=dark] .dock-notice-error .dock-notice-icon{background:rgb(240 120 104 / .24)}
+:root[data-theme=dark] .dock-notice-info .dock-notice-icon{background:rgb(255 255 255 / .14)}
+html .dock-notice-text{flex:1 1 auto;min-width:0}
+html .dock-notice-dismiss{flex:none;width:22px;height:22px;padding:0;border:0;border-radius:6px;background:transparent;color:inherit;font-size:15px;line-height:1;opacity:.75;box-shadow:none}
+html .dock-notice-dismiss:hover{opacity:1;background:rgb(0 0 0 / .08)}
+:root[data-theme=dark] .dock-notice-dismiss:hover{background:rgb(255 255 255 / .12)}
+@media (max-width:1100px){
+  html .character-page .character-fields{grid-template-columns:repeat(auto-fill,minmax(74px,112px))}
+}
 @container (max-width:600px){
   html body table.equipment-effects>tbody>tr{gap:2px 6px;padding:4px 6px}
 }

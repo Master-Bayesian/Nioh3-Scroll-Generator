@@ -9959,6 +9959,30 @@
     "该装备当前无法自然出现此类词条": [
       "This equipment cannot naturally roll effects in this category",
       "この装備ではこの系統の特殊効果は自然に出現しません"
+    ],
+    "含星号词条": [
+      "Include star effect",
+      "スター効果を含む"
+    ],
+    "排除星号词条": [
+      "Exclude star effect",
+      "スター効果を除外"
+    ],
+    "搜索星号词条": [
+      "Search star effects",
+      "スター効果を検索"
+    ],
+    "✦ 含：": [
+      "✦ Include: ",
+      "✦ 含む："
+    ],
+    "✦ 排除：": [
+      "✦ Exclude: ",
+      "✦ 除外："
+    ],
+    "已移出修改计划。": [
+      "Removed from the edit plan.",
+      "変更計画から外しました。"
     ]
   },
   "game": {

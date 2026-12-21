@@ -66,13 +66,14 @@ export function computeEffectPickerPlacement({
  * Effect picker: opening it always lists every candidate; only text typed after
  * opening filters the list, so the current effect never hides the others.
  */
-export function EffectPicker<C extends PickerCandidate>({ value, star, candidates, label, scrollEffects = false, onPick, accessibleName, placeholder = "（空）", unlockHint }: {
+export function EffectPicker<C extends PickerCandidate>({ value, star, candidates, label, scrollEffects = false, showIds = false, onPick, accessibleName, placeholder = "（空）", unlockHint }: {
   value: string;
   /** The saved star marker of the current effect, when it is unchanged. */
   star?: boolean;
   candidates: C[];
   label: (candidate: C) => string;
   scrollEffects?: boolean;
+  showIds?: boolean;
   onPick: (candidate: C | PickerCandidate) => void;
   accessibleName: string;
   placeholder?: string;
@@ -105,7 +106,7 @@ export function EffectPicker<C extends PickerCandidate>({ value, star, candidate
     return list.slice(0, 400);
   }, [candidates, filter, label, locale, scrollEffects]);
   const metadata = open && scrollEffects
-    ? scrollEffectMetadata(shown.map(candidate => ({ id: candidate.id, name: label(candidate) })))
+    ? scrollEffectMetadata(shown.map(candidate => ({ id: candidate.id, name: label(candidate) })), showIds)
     : undefined;
   const displayedName = current !== null && scrollEffects && current !== EMPTY_EFFECT
     ? scrollEffectName({ id: current, name: currentLabel })
@@ -190,7 +191,7 @@ export function EffectPicker<C extends PickerCandidate>({ value, star, candidate
     <div className="effect-picker" ref={box}>
       <input
         role="combobox"
-        aria-label={current === null || current === EMPTY_EFFECT ? accessibleName : `${accessibleName} ${displayedName} ${hex(current)}`}
+        aria-label={current === null || current === EMPTY_EFFECT ? accessibleName : `${accessibleName} ${displayedName}${showIds ? " " + hex(current) : ""}`}
         aria-autocomplete="list"
         aria-expanded={open}
         aria-controls={open ? listId : undefined}
@@ -249,7 +250,7 @@ export function EffectPicker<C extends PickerCandidate>({ value, star, candidate
             const rarity = scrollEffects ? scrollEffectRarity(candidate.id) : undefined;
             const journey = detail && scrollEffectJourney(candidate.id);
             const accessibleLabel = [
-              name, journey, hex(candidate.id), rarity && localize(rarity.label),
+              name, journey, showIds ? hex(candidate.id) : undefined, rarity && localize(rarity.label),
             ].filter(Boolean).join(" ");
             return (
               <li key={index === 0 ? "empty" : candidate.id} role="presentation" className={candidate.disabledReason ? "effect-picker-option-unavailable" : undefined}>

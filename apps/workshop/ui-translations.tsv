@@ -2489,3 +2489,9 @@ R5 装备只有一个深层词条位置，所以	An R5 piece of equipment has on
 套装+ 仅适用于神宝稀有度 5 固定套装装备	Set Bonus+ only applies to Ethereal (Rarity 5) fixed-set equipment	揃え効果+ は神宝（希少度 5）の固定揃え装備にのみ適用されます
 套装+ 仅适用于稀有度 5 装备	Set Bonus+ only applies to Rarity 5 equipment	揃え効果+ は希少度 5 の装備にのみ適用されます
 该装备当前无法自然出现此类词条	This equipment cannot naturally roll effects in this category	この装備ではこの系統の特殊効果は自然に出現しません
+含星号词条	Include star effect	スター効果を含む
+排除星号词条	Exclude star effect	スター効果を除外
+搜索星号词条	Search star effects	スター効果を検索
+✦ 含：	✦ Include: 	✦ 含む：
+✦ 排除：	✦ Exclude: 	✦ 除外：
+已移出修改计划。	Removed from the edit plan.	変更計画から外しました。

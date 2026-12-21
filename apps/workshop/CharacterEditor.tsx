@@ -477,6 +477,17 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   const [character, setCharacter] = useState<Character | null>(null);
   const [taskRunning, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  type DockNotice = { text: string; tone: "success" | "error" | "info" } | null;
+  const [dockNotice, setDockNotice] = useState<DockNotice>(null);
+  const dockNoticeDraftRef = useRef<string | null>(null);
+  const showDockNotice = (next: Exclude<DockNotice, null>) => {
+    dockNoticeDraftRef.current = draft ? JSON.stringify(draft) : null;
+    setDockNotice(next);
+  };
+  const clearDockNotice = () => {
+    dockNoticeDraftRef.current = null;
+    setDockNotice(null);
+  };
   const [currencyDraft, setCurrencyDraft] = useState<Record<Currency, string>>({ amrita: "", gold: "" });
   const [query, setQuery] = useState("");
   const [major, setMajor] = useState("");
@@ -486,6 +497,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [enhancedClearReason, setEnhancedClearReason] = useState<"hell" | "rarity" | null>(null);
   const [modded, setModded] = useState(false);
+  const preferredModdedRef = useRef(false);
   const [ruleState, setRuleState] = useState<DraftRulesState>({ kind: "idle" });
   const [valueState, setValueState] = useState<{ identity: string; entries: (EffectValues | null)[] } | null>(null);
   type StagedGear = { patch: Record<string, unknown>; draft: Draft; modded: boolean };
@@ -801,9 +813,13 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
           setSchool("");
         }
         revealRef.current = { tab: "equipment", key: entry.slot_index };
+        const pending = staged(entry.slot_index);
+        const nextDraft = pending ? structuredClone(pending.draft) : draftOf(entry);
+        const forceModded = !!pending?.modded || nextDraft.set_bonus_plus_intent === "explicit_clear";
         setSelected(entry.slot_index);
-        setDraft(draftOf(entry));
-        setModded(false);
+        setDraft(nextDraft);
+        setModded(forceModded ? true : preferredModdedRef.current);
+        clearDockNotice();
       } catch (error) {
         if (stopped || !authority.permits(revision)) return;
         setFollow(false);
@@ -1418,15 +1434,23 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   }, [draft, row, rules, values]);
 
   /** Per-row and header-level conflict diagnostics powering red-frame highlights and human-readable reasons. */
-  const { generalDraftNotes, rowConflictStates, headerConflicts } = useMemo(() => {
+  const { generalDraftNotes, equipmentWideNotes, headerBoundNotes, rowConflictStates, headerConflicts } = useMemo(() => {
     const header: HeaderFieldConflicts = createEmptyHeaderConflicts();
-    if (!draft) return { generalDraftNotes: [] as string[], rowConflictStates: [] as RowConflictState[], headerConflicts: header };
+    if (!draft) return {
+      generalDraftNotes: [] as string[],
+      equipmentWideNotes: [] as string[],
+      headerBoundNotes: [] as string[],
+      rowConflictStates: [] as RowConflictState[],
+      headerConflicts: header,
+    };
     const rowStates: RowConflictState[] = draft.effects.map(() => ({
       effectConflict: false,
       valueConflict: false,
       reasons: [],
     }));
     const notes: string[] = [];
+    const wideNotes: string[] = [];
+    const headerNotes: string[] = [];
     const addHeaderReason = (
       field: "rarity" | "dropRule" | "level" | "plus" | "familiarity" | "setBonusPlus",
       reason: string,
@@ -1465,7 +1489,13 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     }
 
     if (!rules?.known) {
-      return { generalDraftNotes: notes, rowConflictStates: rowStates, headerConflicts: header };
+      return {
+        generalDraftNotes: notes,
+        equipmentWideNotes: wideNotes,
+        headerBoundNotes: headerNotes,
+        rowConflictStates: rowStates,
+        headerConflicts: header,
+      };
     }
 
     const observedInnates = new Set<number>();
@@ -1475,7 +1505,12 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
         ? localizeFormat("词条数量与当前稀有度不符（{used}/{cap}，需提高至 R5 或删去多余词条）", { used, cap: rules.roles.length })
         : localizeFormat("词条数量与该稀有度不符（{used}/{cap}）", { used, cap: rules.roles.length });
       notes.push(capMsg);
-      if (used > rules.roles.length) addHeaderReason("rarity", capMsg);
+      if (used > rules.roles.length) {
+        addHeaderReason("rarity", capMsg);
+        headerNotes.push(capMsg);
+      } else {
+        wideNotes.push(capMsg);
+      }
     }
 
     draft.effects.forEach((effect, index) => {
@@ -1577,19 +1612,37 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
         for (const slot of markedSlots) pushRowReason(slot, msg, "effect");
       }
     }
-    if (draft.hell && !rules.hell_capable) notes.push("这件装备不会自然成为地狱武器");
-    if (draft.hell && !(rules.hell_skills ?? []).includes(draft.hell_skill))
-      notes.push("这个地狱武技不会出现在这类武器上");
+    if (draft.hell && !rules.hell_capable) {
+      const msg = "这件装备不会自然成为地狱武器";
+      notes.push(msg);
+      wideNotes.push(msg);
+    }
+    if (draft.hell && !(rules.hell_skills ?? []).includes(draft.hell_skill)) {
+      const msg = "这个地狱武技不会出现在这类武器上";
+      notes.push(msg);
+      wideNotes.push(msg);
+    }
     const enhancedList = (rules as EnhancedRulesFields).enhanced_skills;
     if (pc30001 && !draft.hell && draft.enhanced_skill > 0) {
       const targetRarity = parseAmount(draft.rarity, 255) ?? 0;
       if (targetRarity < 5 || !enhancedList?.some(entry => entry.skill === draft.enhanced_skill)) {
         const msg = localize("这个强化武技不适用于当前装备或稀有度");
         notes.push(msg);
-        if (targetRarity < 5) addHeaderReason("rarity", msg);
+        if (targetRarity < 5) {
+          addHeaderReason("rarity", msg);
+          headerNotes.push(msg);
+        } else {
+          wideNotes.push(msg);
+        }
       }
     }
-    return { generalDraftNotes: notes, rowConflictStates: rowStates, headerConflicts: header };
+    return {
+      generalDraftNotes: notes,
+      equipmentWideNotes: wideNotes,
+      headerBoundNotes: headerNotes,
+      rowConflictStates: rowStates,
+      headerConflicts: header,
+    };
   }, [draft, rules, values, modded, row, rarity, dropMask, tierSnapshots, draftBounds, setPlusControl.checked]);
 
   const draftCategoryNotes = draft?.effects.flatMap((effect, index) => {
@@ -1615,6 +1668,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       && effect.roll === null && (id !== original?.effect_id || effect.value.trim() !== String(original?.value));
   });
   const draftEnvironmentNotes: string[] = [];
+  const unslottedEnvironmentNotes: string[] = [];
   if (draft && affixContext && !rules?.soul_core) {
     let possible = 3;
     draft.effects.forEach((effect, index) => {
@@ -1632,6 +1686,8 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
         if (state) {
           state.effectConflict = true;
           if (!state.reasons.includes(msg)) state.reasons.push(msg);
+        } else {
+          unslottedEnvironmentNotes.push("#" + (index + 1) + " " + msg);
         }
       }
       else possible = remaining;
@@ -1642,6 +1698,15 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     ...draftStaticNotes,
     ...(draftNeedsRoll && !draftStaticNotes.length ? ["词条数值尚未确认"] : []),
   ];
+  const headerSummaryReasons = [...new Set([...headerConflicts.rarityReasons, ...headerConflicts.dropRuleReasons])];
+  const headerSummaryFirst = headerSummaryReasons[0];
+  const inlineReasonSet = new Set(rowConflictStates.flatMap(state => state.reasons));
+  const unslottedDraftNotes = [...new Set([
+    ...equipmentWideNotes,
+    ...headerBoundNotes.filter(note => note !== headerSummaryFirst),
+    ...unslottedEnvironmentNotes,
+    ...(draftNeedsRoll && !draftStaticNotes.length ? ["词条数值尚未确认"] : []),
+  ])].filter(note => note !== headerSummaryFirst && !inlineReasonSet.has(note));
 
   /** Turn the draft into (or out of) a hell weapon, keeping a legal skill. */
   function setHell(on: boolean) {
@@ -1675,6 +1740,15 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     } else setSelectedItem(null);
   }
 
+  useEffect(() => {
+    if (!dockNotice || !dirty) return;
+    const current = draft ? JSON.stringify(draft) : null;
+    if (current !== dockNoticeDraftRef.current) {
+      dockNoticeDraftRef.current = null;
+      setDockNotice(null);
+    }
+  }, [draft, dirty, dockNotice]);
+
   async function run(task: () => Promise<void>) {
     setBusy(true);
     setMessage("");
@@ -1682,6 +1756,18 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       await task();
     } catch (error) {
       setMessage(String(error instanceof Error ? error.message : error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function runDock(task: () => Promise<void>) {
+    setBusy(true);
+    clearDockNotice();
+    try {
+      await task();
+    } catch (error) {
+      showDockNotice({ tone: "error", text: errorText(error, "equipment") });
     } finally {
       setBusy(false);
     }
@@ -1741,6 +1827,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     setDraft(null);
     setItemDraft(itemDraftOf(null));
     setCurrencyDraft({ amrita: "", gold: "" });
+    clearDockNotice();
     void load("live");
   }
 
@@ -1758,6 +1845,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     setDraft(null);
     setPlan(null);
     setMessage("");
+    clearDockNotice();
   }
 
   async function submit(edit: {
@@ -1803,13 +1891,23 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       if (!authority.permits(revision)) return;
       const outcome = result && "character_edit" in result ? result.character_edit : null;
       if (!outcome) throw new Error("UNEXPECTED_CHARACTER_EDIT");
+      const isEquipmentAction = equipment.length > 0 || remove.length > 0;
       if (outcome.state === "verified" && remove.length) {
         setSelected(null);
         setDraft(null);
-        setMessage("已从游戏中移除。在游戏里切换一下菜单页即可看到它消失；到神社存档即可保存到存档文件。");
-      } else if (outcome.state === "verified") setMessage("已写入游戏。到神社存档即可保存到存档文件。");
-      else if (outcome.state === "rejected") setMessage("没有写入：" + (outcome.error ?? ""));
-      else setMessage("写入结果不确定，请重新读取后核对：" + (outcome.error ?? ""));
+        showDockNotice({ tone: "success", text: "已从游戏中移除。在游戏里切换一下菜单页即可看到它消失；到神社存档即可保存到存档文件。" });
+      } else if (outcome.state === "verified") {
+        if (isEquipmentAction) showDockNotice({ tone: "success", text: "已写入游戏。到神社存档即可保存到存档文件。" });
+        else setMessage("已写入游戏。到神社存档即可保存到存档文件。");
+      } else if (outcome.state === "rejected") {
+        const text = "没有写入：" + (outcome.error ?? "");
+        if (isEquipmentAction) showDockNotice({ tone: "error", text });
+        else setMessage(text);
+      } else {
+        const text = "写入结果不确定，请重新读取后核对：" + (outcome.error ?? "");
+        if (isEquipmentAction) showDockNotice({ tone: "error", text });
+        else setMessage(text);
+      }
       const refreshed = await window.operations.execute({ method: "runtime.character_snapshot", params: {} });
       if (authority.permits(revision) && refreshed && "source" in refreshed && refreshed.source === "runtime") adopt({ ...refreshed, mode: "live" });
     } else {
@@ -1832,6 +1930,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       if (edit.equipment && !gear.size) {
         await saveSession!.discard();
         setPlan(null);
+        showDockNotice({ tone: "info", text: "已移出修改计划。" });
         return;
       }
       type SaveEdit = Parameters<NonNullable<typeof saveSession>["prepareCharacterEdit"]>[0];
@@ -1843,7 +1942,11 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       });
       if (!("plan_id" in result)) throw new Error("UNEXPECTED_CHARACTER_PLAN");
       setPlan({ gear, plan_id: result.plan_id, preview: result.preview as Record<string, unknown> });
-      setMessage(gear.size ? "已加入修改计划。可继续选择其他装备，最后统一写入存档。" : "已生成修改计划。核对右侧内容，让游戏回到标题界面后勾选确认，再点“写入存档”。");
+      if (edit.equipment && gear.size) {
+        showDockNotice({ tone: "success", text: "已加入修改计划。可继续选择其他装备，最后统一写入存档。" });
+      } else {
+        setMessage(gear.size ? "已加入修改计划。可继续选择其他装备，最后统一写入存档。" : "已生成修改计划。核对右侧内容，让游戏回到标题界面后勾选确认，再点“写入存档”。");
+      }
     }
   }
 
@@ -1858,7 +1961,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   }
 
   function applyEquipment() {
-    return run(async () => {
+    return runDock(async () => {
       if (!row || !draft) return;
       // Preserve metadata-only edits (lock/favorite/+value) on items the backend
       // already audited natural (e.g. Stone of Penance or authored rewards).
@@ -1921,7 +2024,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
         };
         setQueue([...queue, { key: ++queueKey.current, request, modded: modded || draftNotes.length > 0 }]);
         setPlan(null);
-        setMessage("已加入待添加清单。可以继续挑选其他装备，全部选好后点“生成修改计划”。");
+        showDockNotice({ tone: "success", text: "已加入待添加清单。可以继续挑选其他装备，全部选好后点“生成修改计划”。" });
         return;
       }
       const result = patchOf(row, draft, keepsMarker);
@@ -2011,7 +2114,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   function removeEquipment() {
     removeDialog.current?.close();
     setRemoveNote("");
-    return run(async () => {
+    return runDock(async () => {
       if (!row || !character) return;
       try {
         if (character.mode === "live" && row.worn) throw new Error("这件装备正在装备中，请先在游戏里卸下。");
@@ -2209,13 +2312,17 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   if (!desktop) return <main className="equipment-page"><Notice text="请在桌面版中使用此功能。" /></main>;
   const selectEquipment = (entry: CharacterEquipment) => {
     if (authority.reviewRequired) return;
+    if (entry.slot_index !== selected) clearDockNotice();
     setSelected(entry.slot_index);
     const pending = staged(entry.slot_index);
-    setDraft(pending ? structuredClone(pending.draft) : draftOf(entry));
-    setModded(pending?.modded ?? false);
+    const nextDraft = pending ? structuredClone(pending.draft) : draftOf(entry);
+    const forceModded = !!pending?.modded || nextDraft.set_bonus_plus_intent === "explicit_clear";
+    setDraft(nextDraft);
+    setModded(forceModded ? true : preferredModdedRef.current);
     setNewItem(null);
   };
   const changeEquipmentMode = (nextModded: boolean) => {
+    preferredModdedRef.current = nextModded;
     setModded(nextModded);
     setDraft(current => {
       if (!current) return current;
@@ -2227,6 +2334,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     if (!baselineDraft) return;
     if (baselineDraft.set_bonus_plus_intent === "explicit_clear") setModded(true);
     setDraft(structuredClone(baselineDraft));
+    clearDockNotice();
   };
   /** Switch between changing what the character has and adding new equipment. */
   const openSection = (next: Section) => {
@@ -2236,7 +2344,8 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     setSelected(next === "add" ? NEW_SLOT : null);
     setNewItem(null);
     setDraft(null);
-    setModded(false);
+    setModded(next === "add" ? false : preferredModdedRef.current);
+    clearDockNotice();
   };
   const chooseNewItem = (itemId: number) => {
     // Start at the highest level the character's equipment has reached.
@@ -2260,6 +2369,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     };
     setNewItem(item);
     setDraft(draftOf(item));
+    clearDockNotice();
   };
   /** Load a saved favorite into the add editor; its values are kept, so it starts in 魔改. */
   const chooseFavorite = (favorite: EquipmentFavorite) => {
@@ -2283,6 +2393,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     setNewItem(item);
     setDraft(draftOf(item));
     setModded(true);
+    clearDockNotice();
   };
   /** Copy pieces as a loadout code (#16). */
   const copyLoadout = async (pieces: LoadoutPiece[], what: string) => {
@@ -2453,14 +2564,16 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
                     title={entry.favorite ? "游戏里的喜好项目。点一下在右侧草稿里移出（保护保留）" : "在右侧草稿里加入游戏的喜好项目，同时加上保护"}
                     onClick={event => {
                       event.stopPropagation();
-                      if (dirty && entry.slot_index !== selected) { setMessage("右侧有未应用的修改，请先应用或放弃。"); return; }
-                      const base = entry.slot_index === selected && draft ? draft : staged(entry.slot_index)?.draft ?? draftOf(entry);
+                      if (dirty && entry.slot_index !== selected) { showDockNotice({ tone: "info", text: "右侧有未应用的修改，请先应用或放弃。" }); return; }
+                      const pending = staged(entry.slot_index);
+                      const base = entry.slot_index === selected && draft ? draft : pending?.draft ?? draftOf(entry);
+                      const nextModded = !!pending?.modded || base.set_bonus_plus_intent === "explicit_clear" || preferredModdedRef.current;
                       setSelected(entry.slot_index);
-                      setModded(false);
+                      setModded(nextModded);
                       setNewItem(null);
                       setDraft({
                         ...base, favorite: !base.favorite, locked: base.favorite ? base.locked : true,
-                        set_bonus_plus_intent: setBonusPlusIntentOnModeChange(base.set_bonus_plus_intent, false),
+                        set_bonus_plus_intent: nextModded ? base.set_bonus_plus_intent : setBonusPlusIntentOnModeChange(base.set_bonus_plus_intent, false),
                       });
                     }}>
                     <StarIcon filled={!!entry.favorite} />
@@ -2845,12 +2958,11 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
         </div>
       )}
       {(() => {
-        const summaryReasons = [...new Set([...headerConflicts.rarityReasons, ...headerConflicts.dropRuleReasons])];
+        if (headerSummaryReasons.length === 0) return null;
         const summaryQuickAction = rowConflictStates.find(state => state.quickAction)?.quickAction;
-        if (summaryReasons.length === 0) return null;
         return (
           <div className="header-conflict-summary" role="alert">
-            <span className="header-conflict-summary-text">{summaryReasons[0]}</span>
+            <span className="header-conflict-summary-text">{headerSummaryReasons[0]}</span>
             {summaryQuickAction && !modded && (
               <button
                 type="button"
@@ -2984,7 +3096,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
               >
                 <td>{role ? ROLE_LABEL[role] ?? role : "—"}</td>
                 <td className={conflict?.effectConflict ? "is-conflict" : undefined} data-conflict={conflict?.effectConflict ? "true" : undefined}>
-                  <EffectPicker value={effect.id} star={row && (keepsMarker(index) || row.effects[index]?.effect_id === parseEffectId(effect.id)) ? markerOf(row, draft, index, keepsMarker(index)) : undefined} candidates={slotCandidates} label={candidateLabel} accessibleName={localize("词条") + " " + (index + 1)} onPick={candidate => pickEffect(index, candidate)} unlockHint={!modded ? renderTierUnlockHint(slotCandidates) : undefined} />
+                  <EffectPicker value={effect.id} showIds={showIds} star={row && (keepsMarker(index) || row.effects[index]?.effect_id === parseEffectId(effect.id)) ? markerOf(row, draft, index, keepsMarker(index)) : undefined} candidates={slotCandidates} label={candidateLabel} accessibleName={localize("词条") + " " + (index + 1)} onPick={candidate => pickEffect(index, candidate)} unlockHint={!modded ? renderTierUnlockHint(slotCandidates) : undefined} />
                   {conflict?.reasons && conflict.reasons.length > 0 && (
                     <div className="character-row-conflict-note" role="alert">
                       <span>{conflict.reasons.join("；")}</span>
@@ -3025,19 +3137,28 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
           })}
         </tbody>
       </table>
-      {draftNotes.length > 0 && (
-        <ul className="character-findings">{draftNotes.map(note => <li key={note}>{note}</li>)}</ul>
+      {unslottedDraftNotes.length > 0 && (
+        <ul className="character-findings">{unslottedDraftNotes.map(note => <li key={note}>{note}</li>)}</ul>
       )}
       {markerNotes.length > 0 && (
         <ul className="character-marker-notes">{markerNotes.map(note => <li key={note}>{note}</li>)}</ul>
       )}
       </>}
       {adding && !seedMode ? (
-        <div className="character-actions">
-          <button onClick={maximize} disabled={busy || !values.some(Boolean)}>全部取理论最高</button>
-          <button className="primary" data-action="queue-manual-equipment" onClick={applyEquipment} disabled={busy || !rules?.known}>
-            {modded ? "加入待添加清单（魔改）" : "加入待添加清单"}
-          </button>
+        <div className="equipment-dock-stack">
+          {dockNotice && (
+            <div className={`dock-notice dock-notice-${dockNotice.tone}`} role={dockNotice.tone === "error" ? "alert" : "status"}>
+              <span className="dock-notice-icon" aria-hidden="true">{dockNotice.tone === "success" ? "✓" : dockNotice.tone === "error" ? "!" : "i"}</span>
+              <span className="dock-notice-text">{localize(dockNotice.text)}</span>
+              <button type="button" className="dock-notice-dismiss" aria-label={localize("关闭")} onClick={clearDockNotice}>×</button>
+            </div>
+          )}
+          <div className="character-actions">
+            <button onClick={maximize} disabled={busy || !values.some(Boolean)}>全部取理论最高</button>
+            <button className="primary" data-action="queue-manual-equipment" onClick={applyEquipment} disabled={busy || !rules?.known}>
+              {modded ? "加入待添加清单（魔改）" : "加入待添加清单"}
+            </button>
+          </div>
         </div>
       ) : null}
       {adding ? (
@@ -3052,10 +3173,19 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
           disabled={busy || (character?.mode === "live" && !!row.worn)}
           title={character?.mode === "live" && row.worn ? "这件装备正在装备中，请先在游戏里卸下" : undefined}>移除</button>
       </div>
-      <div className="character-actions equipment-dock">
-        <strong>{localizeFormat("已改 {count} 项", {count: changedFields})}</strong>
-        <button onClick={revertEquipmentDraft} disabled={busy || !changedFields}>取消</button>
-        <button className="primary" onClick={applyEquipment} disabled={busy}>{mode === "save" ? staged(row.slot_index) ? "更新计划" : "加入修改计划" : modded ? "写入魔改" : "应用修改"}</button>
+      <div className="equipment-dock-stack">
+        {dockNotice && (
+          <div className={`dock-notice dock-notice-${dockNotice.tone}`} role={dockNotice.tone === "error" ? "alert" : "status"}>
+            <span className="dock-notice-icon" aria-hidden="true">{dockNotice.tone === "success" ? "✓" : dockNotice.tone === "error" ? "!" : "i"}</span>
+            <span className="dock-notice-text">{localize(dockNotice.text)}</span>
+            <button type="button" className="dock-notice-dismiss" aria-label={localize("关闭")} onClick={clearDockNotice}>×</button>
+          </div>
+        )}
+        <div className="character-actions equipment-dock">
+          <strong>{localizeFormat("已改 {count} 项", {count: changedFields})}</strong>
+          <button onClick={revertEquipmentDraft} disabled={busy || !changedFields}>取消</button>
+          <button className="primary" onClick={applyEquipment} disabled={busy}>{mode === "save" ? staged(row.slot_index) ? "更新计划" : "加入修改计划" : modded ? "写入魔改" : "应用修改"}</button>
+        </div>
       </div>
       {character?.mode === "live" && row.worn && (
         <p className="equipment-notes">这件装备正在装备中，要移除请先在游戏里卸下；卸不下来的话，可以切换到“修改存档文件”移除。</p>

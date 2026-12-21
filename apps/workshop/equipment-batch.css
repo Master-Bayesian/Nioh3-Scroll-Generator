@@ -5,36 +5,39 @@
   border-radius: 14px;
   width: min(1140px, 94vw);
   max-height: 92vh;
-  padding: 20px;
-  box-shadow: 0 18px 70px #0004;
+  padding: 14px 16px;
+  box-shadow: 0 18px 70px rgb(0 0 0 / .27);
 }
-.equipment-batch::backdrop { background: #08122180; }
-.batch-panel { display: flex; flex-direction: column; gap: 10px; max-height: 85vh; font-size: 14px; }
-.batch-panel :is(header, div, label) { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.batch-panel header { justify-content: space-between; font-size: 17px; }
+.equipment-batch::backdrop { background: rgb(8 18 33 / .5); }
+.batch-panel { display: flex; flex-direction: column; gap: 6px; max-height: 85vh; font-size: 13.5px; }
+.batch-panel :is(header, div, label) { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.batch-panel header { justify-content: space-between; font-size: 15.5px; line-height: 1.25; }
 .batch-panel fieldset { min-width: 0; border: none; padding: 0; margin: 0; }
-.batch-panel div { margin-block: 6px; }
-.batch-panel :is(article, fieldset section) { padding: 8px 12px; border: 1px solid var(--a-line); border-radius: 10px; }
+.batch-panel div { margin-block: 2px; }
+.batch-panel :is(article, fieldset section) { padding: 6px 10px; border: 1px solid var(--a-line); border-radius: 10px; }
 .batch-panel article { border-color: var(--a-pri); }
 .equipment-batch :is(button, input:not([type=checkbox]), select) {
-  font: inherit; color: var(--a-text); background: var(--a-fill); border: 1px solid var(--a-line); border-radius: 7px; padding: 5px 10px;
+  font: inherit; color: var(--a-text); background: var(--a-fill); border: 1px solid var(--a-line); border-radius: 7px; padding: 4px 9px;
 }
 .equipment-batch :is(button,select,input):focus-visible { outline: 2px solid var(--a-pri); outline-offset: 2px; }
 .batch-panel input[type=number] { width: 68px; }
-.batch-panel input[list] { width: 130px; }
+.batch-panel input[list] { width: 156px; }
+.batch-panel .batch-star-filters input[list] { width: 180px; }
+.batch-panel .batch-chips .batch-chip-include { border-color: var(--a-ok); background: rgb(15 107 53 / .10); color: var(--a-text); }
+.batch-panel .batch-chips .batch-chip-exclude { border-color: var(--a-danger); background: rgb(196 43 28 / .10); color: var(--a-danger); }
 .batch-panel input[type=checkbox] { accent-color: var(--a-pri); }
 .batch-panel button[aria-pressed=true], .batch-panel button[aria-expanded=true], .batch-panel article button:last-child {
   color: var(--a-prifg); background: var(--a-pri); border-color: var(--a-pri);
 }
 .batch-panel button:not(:disabled) { cursor: pointer; }
 .batch-panel button:disabled { opacity: .55; }
-.batch-panel main { display: block; overflow: auto; min-height: 130px; flex: 1; }
+.batch-panel main { display: block; overflow: auto; min-height: 130px; flex: 1; padding: 0; margin: 0; }
 .equipment-batch .batch-panel :is(th, td) { color: var(--a-text); }
 .equipment-batch .batch-panel tr:hover td { background: var(--a-hover); }
 .equipment-batch .batch-panel td:first-child { cursor: pointer; }
-.batch-panel table { width: 100%; border-collapse: collapse; text-align: left; }
-.batch-panel thead { position: sticky; top: 0; background: var(--a-fill); }
-.batch-panel :is(td,th) { padding: 6px; border-bottom: 1px solid var(--a-line); white-space: nowrap; }
+.batch-panel table { width: 100%; border-collapse: separate; border-spacing: 0; margin: 0; text-align: left; }
+.batch-panel thead th { position: sticky; top: 0; z-index: 2; background: var(--a-fill); padding: 6px 8px; border-bottom: 1px solid var(--a-line2); font-size: 12.5px; line-height: 1.3; white-space: nowrap; }
+.batch-panel tbody td { padding: 6px 8px; border-bottom: 1px solid var(--a-line); white-space: nowrap; }
 .equipment-batch .batch-panel tbody td button {
   border: 0; border-radius: 2px; background: transparent; padding: 0; text-align: start; color: var(--a-pri);
 }

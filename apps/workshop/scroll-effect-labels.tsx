@@ -19,7 +19,7 @@ export function scrollEffectJourney(id: number): string | undefined {
   return journey == null ? undefined : journeyLabels[journey];
 }
 
-export function scrollEffectMetadata(effects: readonly EffectName[]) {
+export function scrollEffectMetadata(effects: readonly EffectName[], showIds = false) {
   const idsByName = new Map<string, Set<number>>();
   for (const effect of effects) {
     const name = scrollEffectName(effect);
@@ -31,10 +31,31 @@ export function scrollEffectMetadata(effects: readonly EffectName[]) {
   const metadata = new Map<number, string>();
   for (const ids of idsByName.values()) {
     if (ids.size < 2) continue;
-    for (const id of ids) {
-      const scope = scrollEffectJourney(id);
-      const code = id.toString(16).toUpperCase().padStart(4, "0");
-      metadata.set(id, scope ? scope + " · " + code : code);
+    const sortedIds = [...ids].sort((a, b) => a - b);
+    if (showIds) {
+      for (const id of sortedIds) {
+        const scope = scrollEffectJourney(id);
+        const code = id.toString(16).toUpperCase().padStart(4, "0");
+        metadata.set(id, scope ? scope + " · " + code : code);
+      }
+      continue;
+    }
+    const idsByScope = new Map<string, number[]>();
+    for (const id of sortedIds) {
+      const scope = scrollEffectJourney(id) ?? "";
+      const group = idsByScope.get(scope) ?? [];
+      group.push(id);
+      idsByScope.set(scope, group);
+    }
+    for (const [scope, group] of idsByScope) {
+      if (group.length === 1) {
+        metadata.set(group[0], scope || "#1");
+      } else {
+        group.forEach((id, index) => {
+          const ordinal = "#" + (index + 1);
+          metadata.set(id, scope ? scope + " · " + ordinal : ordinal);
+        });
+      }
     }
   }
   return metadata;
