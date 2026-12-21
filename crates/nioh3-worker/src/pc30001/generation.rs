@@ -54,7 +54,7 @@ impl Generation<'_> {
             .transpose()?;
         let start = usize::from(grace.is_some());
         let n = self.r.stage_count(ctx.grade)?;
-        let mut req = vec![SlotRequest::default(); n];
+        let mut req = vec![SlotRequest::default(); n - start];
         // Native slot two is the second random request in the B1 stage block.
         ctx.mark_slot(&mut req[1]);
         let (trials, threshold) = promotion(self.r, ctx)?;
@@ -74,24 +74,27 @@ impl Generation<'_> {
                 req[i - start].bonus = true;
             }
         }
-        // The verified block expects the entire random-slot vector. Its suffix
-        // after the reserved Grace position is never serialized or reused.
+        // 0x202C06 skips occupied slots before drawing a lottery and two rolls.
         let mut out = Vec::new();
         for (i, s) in self
             .r
             .stage_random_slots(ctx, &req, &mut rng)?
             .into_iter()
-            .take(n - start)
             .enumerate()
         {
             let slot = s.ok_or_else(|| format!("empty stage pool at slot {i}"))?;
             out.push(self.effect(slot.id, slot.roll, i, 0)?);
         }
-        if let Some(id) = grace {
+        // R3 has no initial Grace draw. The same gate fills its first empty
+        // slot, or replaces the reserved R4 Grace. Assume zero drop bonus.
+        if (ctx.grade.get() == 3 || grace.is_some())
+            && self
+                .r
+                .is_unfinished_masterpiece(self.p.revision, ctx.grade, 0.0, &mut rng)?
+        {
+            out.push(self.effect(1, 0, out.len(), 0x80)?);
+        } else if let Some(id) = grace {
             out.push(self.effect(id as u16, 0, out.len(), 2)?);
-        }
-        if ctx.grade.get() == 3 {
-            out.push(self.effect(1, 0, out.len(), 0x84)?);
         }
         Ok(out)
     }

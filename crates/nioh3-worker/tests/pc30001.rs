@@ -361,10 +361,10 @@ fn installed_worker_protocol() {
                         let threshold = (f32::from_le_bytes(row[0xdc..0xe0].try_into().unwrap())
                             * 100.0) as u32;
                         let mut rng = sc::Stream::new(displayed);
-                        if stage
-                            .iter()
-                            .any(|effect| effect["metadata"].as_u64().unwrap() & 0x20000 != 0)
-                        {
+                        if stage.iter().any(|effect| {
+                            effect["metadata"].as_u64().unwrap() & 0x20000 != 0
+                                || (rarity == 4 && effect["effect_id"] == 1)
+                        }) {
                             rng.high_word();
                         }
                         if (0..trials).any(|_| {

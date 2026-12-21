@@ -72,6 +72,10 @@ impl RequestSchema {
                 "search.start" | "search.feasibility" => {
                     let query = &mut props["query"]["properties"];
                     query["require_star_effect"] = json!({"type":"boolean"});
+                    query["masterpiece_grace_ids"] = json!({
+                        "type":"array","items":{"type":"integer","minimum":1,"maximum":65535},
+                        "uniqueItems":true,"maxItems":64
+                    });
                     query
                 }
                 _ => continue,
@@ -429,6 +433,14 @@ mod tests {
                 frame["params"]["query"]["require_star_effect"] = value.clone();
                 assert_eq!(installed.accepts(&frame), value.is_boolean(), "{frame}");
                 assert!(!legacy.accepts(&frame), "{frame}");
+            }
+            let mut choice = envelope.clone();
+            choice["params"]["query"]["masterpiece_grace_ids"] = json!([20120]);
+            assert!(installed.accepts(&choice));
+            assert!(!legacy.accepts(&choice));
+            for invalid in [json!(1), json!([0]), json!([65536]), json!([20120, 20120])] {
+                choice["params"]["query"]["masterpiece_grace_ids"] = invalid;
+                assert!(!installed.accepts(&choice));
             }
             let mut frame = envelope;
             frame["params"]["require_star_effect"] = json!(true);

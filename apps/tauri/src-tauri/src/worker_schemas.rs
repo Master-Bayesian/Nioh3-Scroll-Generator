@@ -327,6 +327,14 @@ fn installed_star_search_schema_preserves_raw_digest() -> Result<(), String> {
             );
             assert!(!legacy.request.is_valid(&frame), "{frame}");
         }
+        let mut choice = envelope.clone();
+        choice["params"]["query"]["masterpiece_grace_ids"] = json!([20120]);
+        assert!(installed.request.is_valid(&choice));
+        assert!(!legacy.request.is_valid(&choice));
+        for invalid in [json!(1), json!([0]), json!([65536]), json!([20120, 20120])] {
+            choice["params"]["query"]["masterpiece_grace_ids"] = invalid;
+            assert!(!installed.request.is_valid(&choice));
+        }
         let mut frame = envelope;
         frame["params"]["require_star_effect"] = json!(true);
         assert!(!installed.request.is_valid(&frame), "{frame}");
@@ -381,6 +389,10 @@ fn extend_search(request: &mut Value, response: &mut Value) -> Result<(), String
             "search.start" | "search.feasibility" => {
                 let query = &mut props["query"]["properties"];
                 query["require_star_effect"] = json!({"type":"boolean"});
+                query["masterpiece_grace_ids"] = json!({
+                    "type":"array","items":{"type":"integer","minimum":1,"maximum":65535},
+                    "uniqueItems":true,"maxItems":64
+                });
                 query
             }
             _ => continue,
@@ -416,12 +428,14 @@ fn extend_search(request: &mut Value, response: &mut Value) -> Result<(), String
     catalog["record_type"] = json!({"enum":[0x1e82,0x516d,0xe604,0xdd82,0xd523]});
     catalog["revision"] = json!({"enum":[1,2]});
     catalog["mode_mask"] = json!({"enum":[1,2,4]});
+    catalog["masterpiece_graces"] = catalog["grace_effects"].clone();
     // Both the inline preview and job results carry the same candidate.
     let candidate = &mut definitions["JobSnapshot"]["properties"]["candidates"]["items"];
     let p = &mut candidate["properties"];
     p["playthrough"] = json!({"enum":[1,2,3,4,5]});
     p["level"] = json!({"type":"integer","minimum":1,"maximum":200});
     p["evidence"] = json!({"const":"bounded_installed_replay"});
+    p["masterpiece_grace_id"] = json!({"type":"integer","minimum":1,"maximum":65535});
     let aux = &mut p["auxiliary"]["anyOf"][0]["properties"];
     aux["descriptor_flags"] =
         json!({"type":"array","items":{"type":"boolean"},"minItems":3,"maxItems":3});

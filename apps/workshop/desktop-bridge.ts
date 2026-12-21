@@ -10,7 +10,7 @@ import "../desktop/src/api";
 import "../desktop/src/review-api";
 import "../desktop/src/operations-api";
 import { SearchController } from "../desktop/src/search-controller";
-import { data, effectRequirements, nameUnknownOnmyo, type Query, type Sample } from "./model";
+import { data, effectRequirements, masterpieceKey, masterpieceTarget, nameUnknownOnmyo, type Query, type Sample } from "./model";
 export const desktop =
   typeof window !== "undefined" && !!window.nioh && !!window.review;
 export const searchController = desktop
@@ -94,6 +94,13 @@ function enemyOccurrenceGroups(items: Query["enemies"]) {
 export function workerQuery(q: Query): StartParams["query"] {
   const primary = q.unrestricted ? [] : q.effects.slice(0, q.primaryCount),
     secondary = q.unrestricted ? q.effects : q.effects.slice(q.primaryCount);
+  const current: number[] = [];
+  const finished: number[] = [];
+  for (const key of q.graces) {
+    const target = masterpieceTarget(key);
+    if (target === undefined) current.push(Number(key));
+    else finished.push(target);
+  }
   const query = {
     playthrough: q.ng,
     ...(pc30001 ? {revision:q.revision ?? 2,calamity_extra:q.ng===5 && !!q.calamityExtra,
@@ -113,8 +120,9 @@ export function workerQuery(q: Query): StartParams["query"] {
     ].map((mode) =>
       secondary.filter((e) => e.mode === mode).map((e) => Number(e.id)),
     ),
-    grace_effect_id: q.graces.length === 1 ? Number(q.graces[0]) : null,
-    grace_effect_ids: q.graces.map(Number),
+    grace_effect_id: current.length === 1 && !finished.length ? current[0] : null,
+    grace_effect_ids: current,
+    ...(finished.length ? { masterpiece_grace_ids: finished } : {}),
     minimum_roll_percent_by_effect_id: [...primary, ...secondary]
       .filter((e) => e.roll)
       .map((e) => [Number(e.id), e.roll]),
@@ -193,8 +201,11 @@ export function candidateSample(
     ];
   const graces = new Set([
     ...(catalog?.grace_effects.map((e) => e.effect_id) || []),
-    ...(context?.graces.map((e) => Number(e.id)) || []),
+    ...(!pc30001 && context ? context.graces.map((e) => Number(e.id)) : []),
   ]);
+  const target = candidate.masterpiece_grace_id;
+  const masterpiece = target === undefined ? undefined :
+    context?.graces.find(e => e.id === masterpieceKey(target))?.name;
   const enemyNames = new Map(
     catalog?.enemy_options?.map((e) => [e.lookup_key, (pc30001 && installedEnemies.get(e.lookup_key)) || e.name]),
   );
@@ -214,6 +225,7 @@ export function candidateSample(
   })) : undefined;
   return {
     seed: String(candidate.seed),
+    ...(target === undefined ? {} : { masterpiece_grace_id: target }),
     ...(pc30001 ? {revision:candidate.revision, record_type:candidate.record_type,mode_mask:candidate.mode_mask,
       calamity_extra: extra,installable:candidate.installable,terrainId:auxiliary ? "terrain:"+auxiliary.terrain.value.toString(16).toUpperCase().padStart(2,"0") : undefined} : {}),
     rarity: candidate.rarity,
@@ -243,7 +255,7 @@ export function candidateSample(
         const star = pc30001 && !grace && !growth && (e.metadata & 0x0004_0000) !== 0;
         return {
           id,
-          name: (pc30001 && editorName) || names.get(e.effect_id) || editorName || "未知词条",
+          name: (growth && masterpiece) || (pc30001 && editorName) || names.get(e.effect_id) || editorName || "未知词条",
           roll: e.roll_percent ?? 0,
           raw: e.value,
           ...(star ? { star: true } : {}),
@@ -447,10 +459,10 @@ export function formQuery(params: StartParams): Query {
     })),
     terrains: value.terrain_selection_ids || [],
     capacities: value.initial_challenge_counts || [],
-    graces: (
-      value.grace_effect_ids ||
-      (value.grace_effect_id === null ? [] : [value.grace_effect_id])
-    ).map(String),
+    graces: [
+      ...(value.grace_effect_ids ?? (value.grace_effect_id === null ? [] : [value.grace_effect_id])).map(String),
+      ...(value.masterpiece_grace_ids ?? []).map(masterpieceKey),
+    ],
     unrestricted: !value.primary_effect_ids.length,
     primaryCount: Math.max(1, value.effect_occurrences?.find(r=>r.scope==='primary')?.alternatives.length??value.primary_effect_ids.length),
     ng: value.playthrough,

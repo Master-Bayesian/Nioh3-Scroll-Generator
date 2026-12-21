@@ -28,6 +28,7 @@ import {
   initialQuery,
   initialSample,
   matches,
+  masterpieceTarget,
   queryProblem,
   enemyCanBePossessed,
   enemyCombinationProblem,
@@ -1586,7 +1587,7 @@ function App() {
                         >
                           <span>
                             {e.name}
-                            {showIds && <small>{hex(e.id)}</small>}
+                            {showIds && <small>{hex(String(masterpieceTarget(e.id) ?? e.id))}</small>}
                           </span>
                           <button
                             aria-label={"选择恩宠" + e.name}

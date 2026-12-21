@@ -167,6 +167,14 @@ impl Installed {
     fn map(&self, p: Profile) -> Option<&GraceMap> {
         self.maps.get(&(p.ctx.item, p.ctx.grade.get(), p.mask))
     }
+    fn masterpiece_map(&self, p: Profile) -> Option<&GraceMap> {
+        let target = match p.ctx.grade.get() {
+            3 => 4,
+            4 if p.revision == Revision::Expanded && self.map(p).is_some() => 5,
+            _ => return None,
+        };
+        self.maps.get(&(p.ctx.item, target, p.mask))
+    }
     pub fn check_map(&self, m: &GraceOutputMap, v: &Value) -> Result<()> {
         let mask = num(v, "mode_mask", 1u8)?;
         let map = self
@@ -192,6 +200,14 @@ impl Installed {
                 .is_some_and(|m| m.ranges.iter().any(|a| a.effect_id == *id))
             {
                 return Err("Grace outside selected rarity or mode".into());
+            }
+        }
+        for id in &q.masterpiece_grace_ids {
+            if !self
+                .masterpiece_map(p)
+                .is_some_and(|m| m.ranges.iter().any(|a| a.effect_id == *id))
+            {
+                return Err("Finishing Touches Grace outside the next rarity pool".into());
             }
         }
         let rows = roster::terrains(&self.r, p.revision);
@@ -285,6 +301,17 @@ impl Installed {
             obj["stage_one_effects"] =
                 json!(stage.iter().map(payload::effect_json).collect::<Vec<_>>());
         }
+        if let Some(map) = self.masterpiece_map(p) {
+            if stage.iter().any(|e| e.effect_id == 1) {
+                if let Some(word) = self.r.finishing_grace_word(p.seed)? {
+                    let id = map
+                        .grace_id_for_first_u16(word)
+                        .ok_or("Finishing Touches Grace gap")?;
+                    // This is a prediction only. The transferred item still has ID 1.
+                    data["masterpiece_grace_id"] = json!(id);
+                }
+            }
+        }
         data["evidence"] = json!("bounded_installed_replay");
         data["auxiliary"]["mode"] = json!(composition.auxiliary.mode);
         data["auxiliary"]["selector"] = json!(composition.auxiliary.descriptor_selector);
@@ -346,6 +373,12 @@ impl Installed {
         }
         let effect = |id: u16| json!({"effect_id":id,"name":c.effects.get(&id).map(|e|e.name.clone()).unwrap_or_else(||format!("{id:04X}"))});
         let ordinary = ids.into_iter().map(effect).collect::<Vec<_>>();
+        let masterpiece_graces = self
+            .masterpiece_map(p)
+            .into_iter()
+            .flat_map(|m| &m.ranges)
+            .map(|a| effect(a.effect_id as u16))
+            .collect::<Vec<_>>();
         let grace = self
             .map(p)
             .into_iter()
@@ -375,7 +408,7 @@ impl Installed {
             .map(|(name, keys)| json!({"name":name,"keys":keys}))
             .collect::<Vec<_>>();
         Ok(
-            json!({"context_digest":self.digest,"ordinary_effects":ordinary,"grace_effects":grace,"terrain_options":terrain,"enemy_options":enemies,"special_rule_options":rules,"special_rule_families":families,"recommended_level":level.metadata(),"record_type":p.ctx.item,"revision":p.revision_number(),"mode_mask":p.mask}),
+            json!({"context_digest":self.digest,"ordinary_effects":ordinary,"grace_effects":grace,"masterpiece_graces":masterpiece_graces,"terrain_options":terrain,"enemy_options":enemies,"special_rule_options":rules,"special_rule_families":families,"recommended_level":level.metadata(),"record_type":p.ctx.item,"revision":p.revision_number(),"mode_mask":p.mask}),
         )
     }
 }

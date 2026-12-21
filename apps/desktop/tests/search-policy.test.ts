@@ -4,8 +4,9 @@ import type { DesktopApi } from "../src/api";
 import type { Handshake, JobSnapshot } from "../../../packages/contracts/responses";
 import { SearchController } from "../src/search-controller";
 import type { StartParams } from "../src/worker-client";
-import { initialQuery } from "../../workshop/model";
-import { workerQuery } from "../../workshop/desktop-bridge";
+import { initialQuery, initialSample, matches } from "../../workshop/model";
+import { hydrateCatalog, installedPool } from "../../workshop/installed-catalog";
+import { formQuery, workerQuery } from "../../workshop/desktop-bridge";
 import locales from "../../workshop/ui-locales.json";
 import {
   SEARCH_JOB_TRIALS,
@@ -75,6 +76,75 @@ const reportedRules = [
     variant: "20893",
   },
 ];
+
+const graceCatalogBase = {
+  context_digest: "a".repeat(64),
+  record_type: 0xd523,
+  ordinary_effects: [{ effect_id: 11, name: "ordinary" }],
+  recommended_level: {
+    minimum_internal_level: 1, maximum_internal_level: 200,
+    minimum_displayed_level: 1, maximum_displayed_level: 2635,
+    selection_policy: "lowest_canonical_internal_level" as const,
+    evidence: "captured_native_curve_prediction" as const,
+  },
+};
+
+test("only the matching revision and mode offer a future Grace", () => {
+  const grace = { effect_id: 20120, name: "牛头天王的恩宠" };
+  for (const [revision, deep] of [[2, true], [2, false], [1, true]] as const) {
+    const options = { playthrough: 5 as const, revision, calamity_extra: deep };
+    hydrateCatalog(4, options, {
+      ...graceCatalogBase, revision, mode_mask: deep ? 4 : 2,
+      grace_effects: [{ effect_id: 32462, name: "current" }],
+      masterpiece_graces: deep ? [grace] : [],
+    });
+    const rows = installedPool(5, 4, deep, revision)!.graces;
+    assert.equal(rows[0].id, "32462");
+    assert.equal(rows.length, deep && revision === 2 ? 2 : 1);
+    if (rows.length === 2) assert.deepEqual(rows[1], {
+      id: "masterpiece:20120", name: "未完成的杰作（牛头天王的恩宠）",
+    });
+  }
+});
+
+test("R3 offers the R4 Grace pool on both revisions and requires a real masterpiece", () => {
+  for (const revision of [1, 2] as const) {
+    const options = { playthrough: 5 as const, revision, calamity_extra: true };
+    hydrateCatalog(3, options, {
+      ...graceCatalogBase, revision, mode_mask: 4,
+      grace_effects: [],
+      masterpiece_graces: [{ effect_id: 61162, name: "建御雷的恩宠" }],
+    });
+    const rows = installedPool(5, 3, true, revision)!.graces;
+    assert.deepEqual(rows, [{ id: "masterpiece:61162", name: "未完成的杰作（建御雷的恩宠）" }]);
+    const q = { ...initialQuery(), ng: 5, rarity: 3, revision, calamityExtra: true, graces: [rows[0].id] };
+    assert.deepEqual(workerQuery(q).masterpiece_grace_ids, [61162]);
+    const sample = {
+      ...initialSample, playthrough: 5, rarity: 3, level: q.level, masterpiece_grace_id: 61162,
+      effects: [{ ...initialSample.effects[0], id: "1", role: "成长词条" as const }],
+    };
+    assert.equal(matches(sample, q), true);
+    assert.equal(matches({ ...sample, effects: [] }, q), false);
+    assert.equal(matches({ ...sample, masterpiece_grace_id: 52840 }, q), false);
+  }
+});
+
+test("the Grace picker keeps current and Finishing Touches targets separate", () => {
+  const choice = "masterpiece:20120";
+  const q = { ...initialQuery(), rarity: 4, graces: [choice] };
+  const only = workerQuery(q);
+  assert.equal(only.grace_effect_id, null);
+  assert.deepEqual(only.grace_effect_ids, []);
+  assert.deepEqual(only.masterpiece_grace_ids, [20120]);
+  const query = workerQuery({ ...q, graces: ["32462", choice] });
+  assert.equal(query.grace_effect_id, null);
+  assert.deepEqual(query.grace_effect_ids, [32462]);
+  assert.deepEqual(query.masterpiece_grace_ids, [20120]);
+  const restored = formQuery(searchStartParams({
+    query, contextDigest: "a".repeat(64), resultCount: 5, allowCpuFallback: false,
+  }));
+  assert.deepEqual(restored.graces, ["32462", choice]);
+});
 
 test("normal search submits one continuing job with native-sized pages", () => {
   const query = { ...initialQuery(), rules: reportedRules };

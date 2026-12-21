@@ -158,16 +158,37 @@ Both functions evaluate in IEEE-754 `f32`:
      - If `new_roll > old_roll`, stores `new_roll` and re-normalizes `slot.value` via `0x347908` at **`value_level = min(level, 200) + 10`** (cap **`210`**).
 5. **Unchanged fields:** existing affix IDs (other than ID `1`), existing star flags (`slot + 0x0E & 0x04` / `bit 2 (0x04)`), `bit 29 (0x2000_0000)`, `pity (+0x32)`, and challenge attempts (`+0x33`, handled solely by `0x236D808`).
 
-### 3.4 Unfinished Masterpiece (`0x0001`, `未完成的杰作`) spawn rate (`0x25052D0`) `[STATIC]`
+### 3.4 Unfinished Masterpiece (`0x0001`, `未完成的杰作`) spawn check (`0x25052D0`)
 
-Called from `generate_effects` (`0x20300A`) after random slots are populated:
+**Eligibility and RNG position.** PC 3.0.1.0 calls this routine at `0x20300A` after generating the random slots. It returns without a draw when `grade > 3 + int(ctx.u32_38 > 1)`. The initial drop context at `0x348A80` sets this field to 2. The offline R4 model uses revision 2, a populated Grace pool, no preferred Grace and no player or mission bonus.
 
-- Eligible only when `grade <= (ctx.u32_38 > 1 ? 4 : 3)` — **never** spawns on an already-R5 scroll.
-- Threshold: `trunc((param(0xD254) * 0.01f + ctx.f32_20) * 10000.0f)`:
-  - Base: `0xD254 = 10` (**`10%`**).
-  - Bonus in `0xAD39F8` when `ng <= player_byte_44`: adds `0xA4C7 = 10` (**`+10%` → `20%`**).
-  - `mission_type == 0x43`: sets `ctx.f32_20 = 1.0f` (**`100%`**).
-- Writes into the first Grace slot (`+0x0E & 0x02` / `bit 1 (0x02)`) or first empty slot (`id == -1`) with raw ID `1`, group `0`, metadata `0x0080_0000` (`+0x0E = 0x80`, `bit 7 (0x80)`).
+Number the draws from 1 after seeding the scroll stream with `seed & 0x0FFF_FFFF`. Each step updates `s = (69069 * s + 1) mod 2^32`. For the checks below use `index(n) = min(n - 1, trunc(float32((s >> 16) / 65536 * n)))`.
+
+| R4 generation step | No shuffle | Shuffle |
+| --- | ---: | ---: |
+| Pick the initial Grace at `0x202814` | 1 | 1 |
+| Test `index(10000) < 3000` at `0x59C2BC` | 2 | 2 |
+| Seven swaps at `0x24FD830` on success | — | 3–9 |
+| Four populated random slots, one weighted draw and two roll draws each | 3–14 | 10–21 |
+| Unfinished Masterpiece at `0x25052D0` | **15** | **22** |
+
+R3 supports both revisions. It skips the initial Grace pick, tests promotion on draw 1 (`index(10000) < 1000`) and generates four ordinary slots. The gate uses **draw 14**, or **draw 21** if seven swaps run (journey 3 or higher). A miss leaves slot 5 empty. In deep Calamity, seeds `805317065` and `805311075` both roll 998 on draws 14 and 21 respectively. Seeds `805317807` and `805435327` roll 999 on those same branches and miss.
+
+The loop at `0x202C06` skips the occupied Grace slot. Consuming a fifth random slot before discarding it advances the stream by three extra steps. If an eligible preferred-Grace trial at `0x202108` fails, the ordinary Grace pick still runs. In that case draw 3 decides promotion and the gate moves to draw 16 or 23. An empty lottery or prefilled slots can also change the draw count.
+
+**Strict comparison.** Compute `trunc((param(0xD254) * 0.01f + ctx.f32_20) * 10000.0f)` with a single-precision rounding after each operation. The gate accepts only when `index(10000) < threshold`.
+
+| Drop context | Threshold |
+| --- | ---: |
+| Base, `param(0xD254) = 10`, zero bonus | 999 |
+| `ng <= player_byte_44` at `0xAD3E0F`, bonus `param(0xA4C7) * 0.01f` | 1999 |
+| Mission type `0x43`, bonus overridden to `1.0f` | 11000 |
+
+On success the first Grace or empty slot receives ID 1, zero group and raw metadata `0x0080_0000`. Item normalization subsequently supplies its group and row flags. For an original grade of 4 the first-clear branch at `0x24FFF8B` jumps to `0x24FFFFA` and fills the next slot while retaining ID 1.
+
+**Search semantics.** A combined Grace choice requires ID 1 on the original scroll and a reachable Finishing Touches success per §3.3. The upgrade restarts the masked seed and looks up the first draw in the next grade's pool for the same item and mode. R3 uses the R4 pool on either revision. R4 uses the R5 pool on revision 2. Current and future Grace selections form one OR group. Only the prediction carries the future ID. The original item keeps ID 1.
+
+For example, deep Calamity ID `957651848` draws `836 < 999` at step 22. The first two Finishing Touches draws are 9255 and 2919, so the second attempt succeeds from zero pity. The R5 Grace ticket is 20824, selecting `0x4E98` (Gozu Tenno). ID `805363025` also maps to this R5 Grace but misses the R4 gate. These are offline replay examples. The search does not infer live bonuses or Grace preferences from the ID.
 
 ### 3.5 `合轴` (Scroll Transference, `0x236DDC8`) R5 upgrade path `[STATIC]`
 

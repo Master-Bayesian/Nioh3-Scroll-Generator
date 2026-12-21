@@ -1,7 +1,7 @@
 import type { SearchCatalog } from "../../packages/contracts/responses";
 import type { CatalogOptions, InstalledFields } from "../desktop/src/worker-client";
 import { installedEnemies, installedRules, possessedKeys } from "../tauri/pc30001-data";
-import { data } from "./model";
+import { data, masterpieceKey } from "./model";
 import labels from "./ui-locales.json";
 
 export type Pool = Pick<typeof data, "enemies" | "rules" | "terrains"> & {
@@ -52,7 +52,11 @@ export function installedPool(ng:number, rarity:number, extra=false, revision=2)
   return pools.get(poolKey(rarity,ng,extra,revision));
 }
 
-export function hydrateCatalog(rarity:number, options:CatalogOptions, catalog:SearchCatalog & InstalledFields){
+type InstalledCatalog = SearchCatalog & InstalledFields & {
+  masterpiece_graces?: SearchCatalog["grace_effects"];
+};
+
+export function hydrateCatalog(rarity:number, options:CatalogOptions, catalog:InstalledCatalog){
   const ng=options.playthrough ?? 3;
   const key=catalogKey(rarity,options);
   const expectedMask=ng===5 ? (options.calamity_extra ? 4 : 2) : 1;
@@ -96,7 +100,14 @@ export function hydrateCatalog(rarity:number, options:CatalogOptions, catalog:Se
     (labels.game["ja-JP"] as Record<string,string>)[name]="地形 "+code;
     return {...row,name};
   });
-  pools.set(key,{effects,graces,enemies,rules,terrains});
+  // Only the search picker gets these virtual choices. Editor IDs remain numeric.
+  const finished = rarity === 3 || (rarity === 4 && catalog.revision === 2)
+    ? (catalog.masterpiece_graces ?? []).map(row => ({
+        id: masterpieceKey(row.effect_id),
+        name: `未完成的杰作（${convert(row).name}）`,
+      }))
+    : [];
+  pools.set(key,{effects,graces:[...graces, ...finished],enemies,rules,terrains});
   const contexts:Record<string,{effects:typeof effects;graces:typeof graces}>=data.contexts;
   contexts[key]={effects,graces};
   if(!options.calamity_extra && catalog.revision===2)contexts[ng+"-"+rarity]={effects,graces};
