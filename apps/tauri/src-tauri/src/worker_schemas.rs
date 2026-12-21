@@ -753,6 +753,10 @@ fn installed_star_search_schema_preserves_raw_digest() -> Result<(), String> {
         "ordinary_effects":[{"effect_id":0x5a80,"name":"Path of the Demon","allowed_positions":[2],
             "raw_rarity_tier":5,"journey_start":1,"display_tier":"unknown"}],
         "grace_effects":[],
+        "masterpiece_graces":[
+            {"effect_id":20120,"name":"Grace A","raw_rarity_tier":5,"journey_start":1,"display_tier":"unknown"},
+            {"effect_id":20121,"name":"Grace B","raw_rarity_tier":null,"journey_start":null,"display_tier":"unknown"}
+        ],
         "grace_roster":[{"effect_id":0xedde,"name":"Grace of Atago Gongen","raw_rarity_tier":null,
             "journey_start":null,"display_tier":"unknown","profiles":[{"record_type":0xdd82,"mode_mask":1,"rarity":5}]}],
         "recommended_level":{"minimum_internal_level":1,"maximum_internal_level":200,
@@ -761,9 +765,298 @@ fn installed_star_search_schema_preserves_raw_digest() -> Result<(), String> {
     }});
     assert!(installed.response.is_valid(&catalog), "{catalog}");
     assert!(!legacy.response.is_valid(&catalog));
+    let mut bad_tier = catalog.clone();
+    bad_tier["result"]["masterpiece_graces"][0]["display_tier"] = json!("common");
+    assert!(!installed.response.is_valid(&bad_tier));
+    let mut extra_field = catalog.clone();
+    extra_field["result"]["masterpiece_graces"][0]["unexpected"] = json!(true);
+    assert!(!installed.response.is_valid(&extra_field));
+    let mut bad_journey = catalog.clone();
+    bad_journey["result"]["masterpiece_graces"][0]["journey_start"] = json!(2);
+    assert!(!installed.response.is_valid(&bad_journey));
+    let mut legacy_no_grace = catalog.clone();
+    legacy_no_grace["result"].as_object_mut().unwrap().remove("grace_roster");
+    legacy_no_grace["result"]["ordinary_effects"] = json!([]);
+    assert!(!legacy.response.is_valid(&legacy_no_grace));
     catalog["result"]["ordinary_effects"][0]["allowed_positions"] = json!([0]);
     assert!(!installed.response.is_valid(&catalog));
 
+    let effect = |slot: u32, effect_id: u32, metadata: u32, tail_1: u32, roll_percent: Value| {
+        json!({
+            "slot": slot,
+            "effect_id": effect_id,
+            "value": 100,
+            "metadata": metadata,
+            "prefix": 1,
+            "tail_0": 0,
+            "tail_1": tail_1,
+            "roll_percent": roll_percent
+        })
+    };
+    let upgrade_effects: Vec<Value> = (1..=7)
+        .map(|slot| {
+            let metadata = if slot == 1 { 0x40050 } else if slot == 7 { 0x820000 } else { 0x50 };
+            let tail_1 = if slot == 2 { 0x8000 } else { 0 };
+            let roll = if slot == 7 { Value::Null } else { json!(80) };
+            effect(slot, 1000 + slot, metadata, tail_1, roll)
+        })
+        .collect();
+    let candidate = json!({
+        "candidate_id": "a".repeat(64),
+        "context_digest": "b".repeat(64),
+        "seed": 1070826639u32,
+        "playthrough": 5,
+        "rarity": 4,
+        "record_stage": "effect_sequence_only",
+        "revision": 2,
+        "record_type": 0xd523,
+        "mode_mask": 4,
+        "installable": true,
+        "install_blocker": null,
+        "effects": upgrade_effects[..6],
+        "stage_one_effects": upgrade_effects[..5],
+        "masterpiece_grace_id": 20120,
+        "masterpiece_upgrade": {
+            "finishing_attempts": 3,
+            "painting_attempts": 12,
+            "painting_slot": 6,
+            "effects": upgrade_effects
+        },
+        "auxiliary": {
+            "terrain": {"value": 1, "display_effect_keys": []},
+            "enemy_groups": [],
+            "special_rules": [],
+            "mode": 1,
+            "selector": 0,
+            "descriptor_flags": [false, false, false]
+        },
+        "enemy_states": null,
+        "cursor": null,
+        "evidence": "bounded_installed_replay",
+        "installation_available": true,
+        "initial_challenge_capacity": 5
+    });
+    let transfer = json!({
+        "candidate_id": "a".repeat(64),
+        "context_digest": "b".repeat(64),
+        "level": 200,
+        "seed": 1070826639u32,
+        "playthrough": 5,
+        "rarity": 4,
+        "record_stage": "effect_sequence_only",
+        "revision": 2,
+        "record_type": 0xd523,
+        "mode_mask": 4,
+        "installable": true,
+        "record_hex": "",
+        "installation_record_hex": null,
+        "effects": upgrade_effects[..6],
+        "stage_one_effects": upgrade_effects[..5]
+    });
+    let preview = json!({"protocol":1,"id":"mp-preview","ok":true,"result":{
+        "candidate": candidate,
+        "transfer": transfer
+    }});
+    let job_snapshot = json!({"protocol":1,"id":"mp-job","ok":true,"result":{
+        "job_id": "c".repeat(32),
+        "state": "completed",
+        "sequence": 2,
+        "query_digest": "d".repeat(64),
+        "context_digest": "b".repeat(64),
+        "cursor": 10,
+        "start_cursor": 0,
+        "candidates": [candidate],
+        "progress": null,
+        "stop_reason": "result_limit",
+        "error": null,
+        "resume_token": null,
+        "elapsed_ms": 5
+    }});
+    assert!(installed.response.is_valid(&preview), "{preview}");
+    assert!(!legacy.response.is_valid(&preview));
+    assert!(installed.response.is_valid(&job_snapshot), "{job_snapshot}");
+    assert!(!legacy.response.is_valid(&job_snapshot));
+    let mut bad_count = job_snapshot.clone();
+    bad_count["result"]["candidates"][0]["masterpiece_upgrade"]["effects"] =
+        json!(upgrade_effects[..6]);
+    assert!(!installed.response.is_valid(&bad_count));
+    let mut bad_slot = preview.clone();
+    bad_slot["result"]["candidate"]["masterpiece_upgrade"]["painting_slot"] = json!(8);
+    assert!(!installed.response.is_valid(&bad_slot));
+    bad_slot["result"]["candidate"]["masterpiece_upgrade"]["painting_slot"] = json!(0);
+    assert!(!installed.response.is_valid(&bad_slot));
+    let mut extra_upgrade = preview.clone();
+    extra_upgrade["result"]["candidate"]["masterpiece_upgrade"]["extra"] = json!(1);
+    assert!(!installed.response.is_valid(&extra_upgrade));
+
+    Ok(())
+}
+
+#[test]
+fn installed_search_worker_catalog_and_masterpiece_preview_match_schema() -> Result<(), String> {
+    use crate::pc30001_test_input::{game, input};
+    use std::io::{Read, Write};
+    use std::path::Path;
+    use std::process::{Command, Stdio};
+
+    let (Some(game), Some(worker)) = (game(), input("NIOH3_RUST_SEARCH_WORKER", None)) else {
+        return Ok(());
+    };
+    let requests = include_bytes!("../../../../packages/contracts/request.schema.json");
+    let responses = include_bytes!("../../../../packages/contracts/response.schema.json");
+    let schemas = compile_schemas("offline_search", requests, responses, true)?;
+    let mut child = Command::new(worker)
+        .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.."))
+        .env("NIOH3_PC30001_EXECUTABLE", &game)
+        .args([
+            "--dev-preview-only",
+            "--game-file-version",
+            "3.0.2.0",
+            "--data-root",
+            "data",
+            "--contract-dir",
+            "packages/contracts",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .map_err(|error| error.to_string())?;
+    let mut stdin = child.stdin.take().ok_or("missing worker stdin")?;
+    let mut stdout = child.stdout.take().ok_or("missing worker stdout")?;
+    let mut send = |method: &str, params: Value| -> Result<Value, String> {
+        let frame = json!({"protocol": 1, "id": "schema-smoke", "method": method, "params": params});
+        assert!(schemas.request.is_valid(&frame), "{method}: {params}");
+        let bytes = serde_json::to_vec(&frame).map_err(|error| error.to_string())?;
+        stdin
+            .write_all(&(bytes.len() as u32).to_le_bytes())
+            .map_err(|error| error.to_string())?;
+        stdin.write_all(&bytes).map_err(|error| error.to_string())?;
+        let mut size = [0u8; 4];
+        stdout
+            .read_exact(&mut size)
+            .map_err(|error| error.to_string())?;
+        let mut buf = vec![0u8; u32::from_le_bytes(size) as usize];
+        stdout
+            .read_exact(&mut buf)
+            .map_err(|error| error.to_string())?;
+        let reply: Value = serde_json::from_slice(&buf).map_err(|error| error.to_string())?;
+        assert!(
+            schemas.response.is_valid(&reply),
+            "{method} response failed schema: {reply}"
+        );
+        Ok(reply)
+    };
+
+    let handshake = send("handshake", json!({}))?;
+    assert_eq!(handshake["ok"], true, "{handshake}");
+    let context_digest = handshake["result"]["context"]["context_digest"]
+        .as_str()
+        .ok_or("missing context_digest")?
+        .to_owned();
+
+    let mut non_empty_masterpiece_catalogs = 0usize;
+    for ng in [4u8, 5u8] {
+        for revision in [1u8, 2u8] {
+            let modes: &[bool] = if ng == 5 && revision == 2 {
+                &[false, true]
+            } else {
+                &[false]
+            };
+            for &calamity_extra in modes {
+                for rarity in [3u8, 4u8, 5u8] {
+                    let reply = send(
+                        "search.catalog",
+                        json!({
+                            "playthrough": ng,
+                            "rarity": rarity,
+                            "revision": revision,
+                            "calamity_extra": calamity_extra,
+                            "locale": "zh-CN"
+                        }),
+                    )?;
+                    assert_eq!(
+                        reply["ok"], true,
+                        "ng={ng} rev={revision} extra={calamity_extra} r={rarity}: {reply}"
+                    );
+                    let mp = reply["result"]["masterpiece_graces"]
+                        .as_array()
+                        .ok_or("missing masterpiece_graces")?;
+                    if matches!(rarity, 3 | 4) && !(rarity == 4 && revision == 1) {
+                        assert!(
+                            !mp.is_empty(),
+                            "expected masterpiece_graces for ng={ng} rev={revision} extra={calamity_extra} r={rarity}"
+                        );
+                        non_empty_masterpiece_catalogs += 1;
+                    }
+                }
+            }
+        }
+    }
+    assert!(non_empty_masterpiece_catalogs > 0);
+
+    let preview = send(
+        "candidate.preview",
+        json!({
+            "playthrough": 5,
+            "record_type": 0xd523,
+            "calamity_extra": true,
+            "rarity": 4,
+            "revision": 2,
+            "level": 200,
+            "seed": 1070826639u32
+        }),
+    )?;
+    assert_eq!(preview["ok"], true, "{preview}");
+    let candidate = &preview["result"]["candidate"];
+    assert_eq!(
+        candidate["masterpiece_grace_id"], 20120,
+        "unexpected masterpiece_grace_id: {candidate}"
+    );
+    assert_eq!(
+        candidate["masterpiece_upgrade"]["effects"]
+            .as_array()
+            .map(Vec::len),
+        Some(7),
+        "missing 7-effect masterpiece_upgrade: {candidate}"
+    );
+
+    let transfer = json!({"protocol": 1, "id": "schema-smoke", "ok": true, "result": preview["result"]["transfer"]});
+    assert!(schemas.response.is_valid(&transfer));
+
+    let bad_query = json!({
+        "playthrough": 4, "rarity": 5, "level": 200,
+        "primary_effect_ids": [], "required_secondary_ids": [], "required_secondary_id_groups": [],
+        "grace_effect_id": null, "minimum_roll_percent_by_effect_id": [],
+        "masterpiece_grace_ids": [20120],
+        "auxiliary": {
+            "required_terrain_effect_keys": [], "required_terrain_effect_key_groups": [],
+            "required_special_rule_keys": [], "required_special_rule_key_groups": [],
+            "required_enemy_lookup_keys": [], "required_enemy_lookup_key_groups": []
+        }
+    });
+    let feasibility = send("search.feasibility", json!({"query": bad_query}))?;
+    assert_eq!(feasibility["ok"], false, "{feasibility}");
+    assert_eq!(feasibility["error"]["code"], "MASTERPIECE_GRACE_UNSUPPORTED");
+    let start_err = send(
+        "search.start",
+        json!({
+            "query": bad_query,
+            "context_digest": context_digest,
+            "result_count": 1,
+            "page_trials": 4096,
+            "job_trials": 4096,
+            "allow_cpu_fallback": true,
+            "resume_token": null
+        }),
+    )?;
+    assert_eq!(start_err["ok"], false, "{start_err}");
+    assert_eq!(start_err["error"]["code"], "MASTERPIECE_GRACE_UNSUPPORTED");
+
+    let stop = send("shutdown", json!({}))?;
+    assert_eq!(stop["ok"], true, "{stop}");
+    drop(stdin);
+    let status = child.wait().map_err(|error| error.to_string())?;
+    assert!(status.success(), "worker exited with {status}");
     Ok(())
 }
 
@@ -821,7 +1114,6 @@ fn extend_search(request: &mut Value, response: &mut Value) -> Result<(), String
     catalog["record_type"] = json!({"enum":[0x1e82,0x516d,0xe604,0xdd82,0xd523]});
     catalog["revision"] = json!({"enum":[1,2]});
     catalog["mode_mask"] = json!({"enum":[1,2,4]});
-    catalog["masterpiece_graces"] = catalog["grace_effects"].clone();
     for key in ["ordinary_effects", "grace_effects"] {
         let effect = &mut catalog[key]["items"]["properties"];
         effect["raw_rarity_tier"] =
@@ -829,6 +1121,7 @@ fn extend_search(request: &mut Value, response: &mut Value) -> Result<(), String
         effect["journey_start"] = json!({"enum":[1,3,4,null]});
         effect["display_tier"] = json!({"const":"unknown"});
     }
+    catalog["masterpiece_graces"] = catalog["grace_effects"].clone();
     catalog["ordinary_effects"]["items"]["properties"]["allowed_positions"] = json!({"type":"array","items":{"type":"integer","minimum":1,"maximum":8},"uniqueItems":true});
     let mut grace = catalog["grace_effects"]["items"].clone();
     grace["properties"]["profiles"] = json!({
