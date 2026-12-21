@@ -693,8 +693,11 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   const revealRef = useRef<{ tab: Tab; key: number } | null>(null);
   const missingRef = useRef<string | null>(null);
   const baselineDraft = draft && row ? staged(row.slot_index)?.draft ?? draftOf(row) : null;
+  const changedFields = draft && baselineDraft
+    ? (Object.keys(draft) as (keyof Draft)[]).filter(key => JSON.stringify(draft[key]) !== JSON.stringify(baselineDraft[key])).length
+    : 0;
   const dirty =
-    !!(draft && baselineDraft && JSON.stringify(draft) !== JSON.stringify(baselineDraft)) ||
+    changedFields > 0 ||
     !!(itemRow && JSON.stringify(itemDraft) !== JSON.stringify(itemDraftOf(itemRow)));
   const dirtyCurrencies = character?.mode === "live" && (["amrita", "gold"] as const).some(key =>
     currencyDraft[key] !== String(character.currencies[key] ?? ""));
@@ -2475,6 +2478,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
               onChange={event => setHell(event.target.checked)} />
             地狱武器
           </label>
+          <small>普通：常规掉落 / 地狱：附带地狱武技</small>
           {draft.hell && (
             <select value={draft.hell_skill} aria-label="地狱武技"
               onChange={event => setDraft({ ...draft, hell_skill: Number(event.target.value) })}>
@@ -2608,11 +2612,14 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       {adding ? null : <>
       <div className="character-actions">
         <button onClick={maximize} disabled={busy || !values.some(Boolean)}>全部取理论最高</button>
-        <button className="primary" onClick={applyEquipment} disabled={busy}>{mode === "save" ? staged(row.slot_index) ? "更新计划" : "加入修改计划" : modded ? "写入魔改" : "写入"}</button>
-        {dirty ? <button onClick={revertEquipmentDraft} disabled={busy}>还原</button> : null}
         <button className="danger" onClick={() => { setRemoveNote(""); removeDialog.current?.showModal(); }}
           disabled={busy || (character?.mode === "live" && !!row.worn)}
           title={character?.mode === "live" && row.worn ? "这件装备正在装备中，请先在游戏里卸下" : undefined}>移除</button>
+      </div>
+      <div className="character-actions equipment-dock">
+        <strong>{localizeFormat("已改 {count} 项", {count: changedFields})}</strong>
+        <button onClick={revertEquipmentDraft} disabled={busy || !changedFields}>取消</button>
+        <button className="primary" onClick={applyEquipment} disabled={busy}>{mode === "save" ? staged(row.slot_index) ? "更新计划" : "加入修改计划" : modded ? "写入魔改" : "应用修改"}</button>
       </div>
       {character?.mode === "live" && row.worn && (
         <p className="equipment-notes">这件装备正在装备中，要移除请先在游戏里卸下；卸不下来的话，可以切换到“修改存档文件”移除。</p>

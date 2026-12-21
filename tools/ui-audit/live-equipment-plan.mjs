@@ -10,7 +10,7 @@ await p.locator('.character-page button',{hasText:'修改存档文件'}).first()
 await p.locator('.character-page tbody tr').first().click(); await p.waitForTimeout(800);
 const fav = p.locator('.character-page label',{hasText:'喜好项目'}).locator('input'); await fav.first().click(); await p.waitForTimeout(300);
 const btns = await p.locator('.character-page button').allTextContents(); console.log(btns.filter(t=>/计划|核对|应用/.test(t)).join(' | '));
-await p.locator('.character-page button',{hasText:/^写入$/}).first().click(); await p.waitForTimeout(4000);
+await p.locator('.character-page .equipment-dock button.primary').first().click(); await p.waitForTimeout(4000);
 await p.screenshot({path:`${process.env.UI_AUDIT_OUT || '.'}/plan-${size}.png`});
 console.log(JSON.stringify(await p.evaluate(()=>{const e=document.querySelector('.character-save-plan');if(!e)return 'no plan';const r=e.getBoundingClientRect();return {h:Math.round(r.height),top:Math.round(r.top),confirm:!!e.querySelector('[data-action=confirm-character-plan]')}})));
 console.log(JSON.stringify(await p.evaluate(detect)));

@@ -6724,9 +6724,57 @@
       "Select a supported recommended level.",
       "変換可能な推奨レベルを選択してください。"
     ],
-    "掉落模式": [
-      "Drop mode",
-      "ドロップモード"
+    "掉落规则": [
+      "Drop rules",
+      "ドロップ条件"
+    ],
+    "普通：常规掉落 / 地狱：附带地狱武技": [
+      "Normal: standard drops / Hell: includes a Hell Martial Art",
+      "通常：通常ドロップ / 地獄：地獄武技付き"
+    ],
+    "停止搜索": [
+      "Stop search",
+      "検索を停止"
+    ],
+    "已改 {count} 项": [
+      "{count} fields changed",
+      "{count} 項目を変更"
+    ],
+    "应用修改": [
+      "Apply changes",
+      "変更を適用"
+    ],
+    "重点色": [
+      "Accent",
+      "アクセント色"
+    ],
+    "蓝染黛青": [
+      "Aizome",
+      "藍染"
+    ],
+    "工坊青绿": [
+      "Workshop teal",
+      "青緑"
+    ],
+    "仁王朱砂": [
+      "Nioh vermilion",
+      "朱砂"
+    ],
+    "界面风格": [
+      "Style",
+      "スタイル"
+    ],
+    "现代工坊": [
+      "Workshop",
+      "モダン"
+    ],
+    "紧凑密排": [
+      "Compact",
+      "コンパクト"
+    ],
+    "和风硬朗": [
+      "Sharp",
+      "和風"
     ],
     "普通": [
       "Normal",

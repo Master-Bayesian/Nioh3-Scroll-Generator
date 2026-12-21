@@ -7,7 +7,7 @@
 :root{
   --a-page:rgb(255 255 255);--a-tray:rgb(245 245 244);--a-card:rgb(255 255 255);--a-fill:rgb(244 244 243);
   --a-line:rgb(232 232 230);--a-line2:rgb(218 218 216);--a-text:rgb(23 23 23);--a-text2:rgb(84 84 84);--a-mute:rgb(105 105 105);
-  --a-pri:rgb(26 26 26);--a-prifg:rgb(255 255 255);--a-hover:rgb(0 0 0 / .045);--a-sel:rgb(0 0 0 / .06);
+  --a-pri:var(--a-accent);--a-prifg:var(--a-accent-fg);--a-hover:rgb(0 0 0 / .045);--a-sel:rgb(0 0 0 / .06);
   --a-shadow:0 1px 2px rgb(0 0 0 / .05);--a-raised:0 8px 24px rgb(0 0 0 / .07),0 1px 3px rgb(0 0 0 / .05);
   --a-pop:0 18px 48px rgb(0 0 0 / .14),0 3px 10px rgb(0 0 0 / .06);
   --a-ok:rgb(15 123 60);--a-warn:rgb(154 98 0);--a-danger:rgb(196 43 28);
@@ -20,7 +20,7 @@
 :root[data-theme=dark]{
   --a-page:rgb(12 12 11);--a-tray:rgb(19 19 18);--a-card:rgb(27 27 25);--a-fill:rgb(34 34 32);
   --a-line:rgb(44 43 40);--a-line2:rgb(60 59 55);--a-text:rgb(237 235 229);--a-text2:rgb(184 179 170);--a-mute:rgb(152 146 137);
-  --a-pri:rgb(240 238 232);--a-prifg:rgb(20 20 19);--a-hover:rgb(255 255 255 / .05);--a-sel:rgb(255 255 255 / .08);
+  --a-pri:var(--a-accent);--a-prifg:var(--a-accent-fg);--a-hover:rgb(255 255 255 / .05);--a-sel:rgb(255 255 255 / .08);
   --a-shadow:0 1px 2px rgb(0 0 0 / .4);--a-raised:0 14px 36px rgb(0 0 0 / .5),0 1px 3px rgb(0 0 0 / .4);
   --a-pop:0 18px 48px rgb(0 0 0 / .6),0 3px 10px rgb(0 0 0 / .4);
   --a-ok:rgb(120 196 147);--a-warn:rgb(226 184 96);--a-danger:rgb(240 120 104);
@@ -30,7 +30,7 @@
 @media (prefers-color-scheme:dark){:root:not([data-theme=light]){
   --a-page:rgb(12 12 11);--a-tray:rgb(19 19 18);--a-card:rgb(27 27 25);--a-fill:rgb(34 34 32);
   --a-line:rgb(44 43 40);--a-line2:rgb(60 59 55);--a-text:rgb(237 235 229);--a-text2:rgb(184 179 170);--a-mute:rgb(152 146 137);
-  --a-pri:rgb(240 238 232);--a-prifg:rgb(20 20 19);--a-hover:rgb(255 255 255 / .05);--a-sel:rgb(255 255 255 / .08);
+  --a-pri:var(--a-accent);--a-prifg:var(--a-accent-fg);--a-hover:rgb(255 255 255 / .05);--a-sel:rgb(255 255 255 / .08);
   --a-shadow:0 1px 2px rgb(0 0 0 / .4);--a-raised:0 14px 36px rgb(0 0 0 / .5),0 1px 3px rgb(0 0 0 / .4);
   --a-pop:0 18px 48px rgb(0 0 0 / .6),0 3px 10px rgb(0 0 0 / .4);
   --a-ok:rgb(120 196 147);--a-warn:rgb(226 184 96);--a-danger:rgb(240 120 104);
@@ -416,7 +416,7 @@ html .catalog-tabs .catalog-tab:hover:not(:disabled):not([aria-selected=true]){b
 html .catalog-tabs .catalog-tab i{width:8px;height:8px;flex:none}
 html .catalog-tabs .catalog-tab[aria-selected=true]{background:var(--a-pri);border-color:var(--a-pri);color:var(--a-prifg);box-shadow:0 4px 12px rgb(0 0 0 / .18)}
 html .search-page .catalog .panel-body>.rule-tree{flex:1;height:auto!important;max-height:none!important;min-height:0!important;padding-top:4px}
-html .search-page .rule-picker{padding:2px 4px 2px 22px}
+html .search-page .rule-picker{padding:2px 4px 2px 6px}
 html .search-page .capacity>span{white-space:nowrap;font-size:12.5px;color:var(--a-text2);margin-right:4px}
 html .search-page .capacity button{flex:none;min-width:46px;white-space:nowrap;padding:0 12px}
 html .search-page .terrain-options .terrain-all{flex-basis:100%;text-align:left;font-weight:600;background:var(--a-fill);border-color:var(--a-line2);color:var(--a-text)}
@@ -580,8 +580,8 @@ html .search-page .chip-controls{grid-area:controls;display:flex;flex-wrap:wrap;
 html .search-page .chip-controls select{flex:1 1 96px;min-width:0;max-width:150px;width:auto}
 html .search-page .chip-controls .toggle-switch{flex:none;width:auto;justify-content:flex-start;gap:6px;white-space:nowrap}
 /* Rule picker rows: the object name keeps its full width; value and add wrap below when the column is narrow. */
-html .search-page .rule-picker{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px}
-html .search-page .rule-picker>span{flex:1 0 auto;max-width:100%;white-space:normal;overflow-wrap:break-word;overflow:visible;text-overflow:clip}
+html .search-page .rule-picker{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:4px 6px}
+html .search-page .rule-picker>span{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 html .search-page .rule-picker select{flex:0 1 auto;width:auto;min-width:96px;max-width:100%;margin-left:auto}
 html .search-page .rule-picker button{flex:none;min-width:46px}
 /* UI-016: the effects the worker names as conflicting. */
@@ -815,9 +815,9 @@ html dialog.beta-startup-dialog>header>button{border:0;background:transparent;co
 html dialog.beta-startup-dialog>header>button:hover{background:var(--a-fill);color:var(--a-text)}
 html dialog.beta-startup-dialog .beta-startup-body{display:flex;flex-direction:column;gap:10px}
 html dialog.beta-startup-dialog .beta-startup-item{padding:12px 14px;border-radius:12px;border:1px solid var(--a-line);border-left-width:4px;background:var(--a-fill)}
-html dialog.beta-startup-dialog .beta-startup-item.is-beta{border-left-color:#c68b2c}
-html dialog.beta-startup-dialog .beta-startup-item.is-backup{border-left-color:#2f7d6d}
-html dialog.beta-startup-dialog .beta-startup-item.is-feedback{border-left-color:#5368c9}
+html dialog.beta-startup-dialog .beta-startup-item.is-beta{border-left-color:rgb(198 139 44)}
+html dialog.beta-startup-dialog .beta-startup-item.is-backup{border-left-color:rgb(47 125 109)}
+html dialog.beta-startup-dialog .beta-startup-item.is-feedback{border-left-color:rgb(83 104 201)}
 html dialog.beta-startup-dialog .beta-startup-item h3{margin:0 0 4px;font-size:14px;line-height:1.35;color:var(--a-text)}
 html dialog.beta-startup-dialog .beta-startup-item p{margin:0;font-size:13px;line-height:1.6;color:var(--a-text2);overflow-wrap:anywhere}
 html dialog.beta-startup-dialog>footer{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px 12px;margin-top:16px;padding-top:14px;border-top:1px solid var(--a-line)}
@@ -826,3 +826,70 @@ html dialog.beta-startup-dialog>footer button{min-height:34px;padding:0 14px;bor
 html dialog.beta-startup-dialog>footer button.primary{font-weight:600;padding:0 20px}
 :root[data-theme=dark] dialog.beta-startup-dialog .beta-startup-badge{background:rgb(52 40 20);border-color:rgb(138 106 46);color:rgb(246 218 158)}
 @media (prefers-color-scheme:dark){:root:not([data-theme=light]) dialog.beta-startup-dialog .beta-startup-badge{background:rgb(52 40 20);border-color:rgb(138 106 46);color:rgb(246 218 158)}}
+
+/* Appearance preferences follow the resolved theme, including system changes. */
+:root {
+  --accent-light:rgb(43 80 170);--accent-dark:rgb(120 162 255);
+  --soft-light:rgb(43 80 170 / .09);--soft-dark:rgb(120 162 255 / .14);
+  --a-accent:var(--accent-light);--a-accent-fg:rgb(255 255 255);--a-accent-soft:var(--soft-light);
+  --a-accent-border:var(--a-accent);--a-accent-ring:var(--a-accent);
+  --a-disabled:rgb(233 235 239);--a-disabled-text:rgb(86 92 105);
+  --a-radius:12px;--a-gap:12px;--a-pad:14px;
+  --paper:rgb(253 250 243);--ink-line:rgb(187 179 162);
+}
+:root[data-accent=teal] {
+  --accent-light:rgb(15 118 110);--accent-dark:rgb(77 196 184);
+  --soft-light:rgb(15 118 110 / .09);--soft-dark:rgb(77 196 184 / .14);
+}
+:root[data-accent=vermilion] {
+  --accent-light:rgb(180 62 38);--accent-dark:rgb(240 128 100);
+  --soft-light:rgb(180 62 38 / .09);--soft-dark:rgb(240 128 100 / .14);
+}
+:root[data-theme=dark] {
+  --a-accent:var(--accent-dark);--a-accent-fg:rgb(13 21 38);--a-accent-soft:var(--soft-dark);
+  --a-disabled:rgb(52 55 61);--a-disabled-text:rgb(193 198 209);
+  --paper:rgb(29 30 33);--ink-line:rgb(85 86 92);
+}
+@media(prefers-color-scheme:dark) {
+  :root:not([data-theme=light]) {
+    --a-accent:var(--accent-dark);--a-accent-fg:rgb(13 21 38);--a-accent-soft:var(--soft-dark);
+    --a-disabled:rgb(52 55 61);--a-disabled-text:rgb(193 198 209);
+    --paper:rgb(29 30 33);--ink-line:rgb(85 86 92);
+  }
+}
+:root[data-style=compact]{--a-radius:8px;--a-gap:6px;--a-pad:8px}
+:root[data-style=sharp]{--a-radius:4px;--a-card:var(--paper);--a-line:var(--ink-line);--a-shadow:0 2px 0 rgb(90 73 48 / .12)}
+html .shell :is(.module,.selection,.search-dock,.install-mode,.character-side,.character-list,.batch-panel,.equipment-batch,.capacity-list-card,.visual-addon section){border-radius:var(--a-radius)}
+html .character-page .character-side,html .batch-panel{padding:var(--a-pad)}
+html .character-page .character-detail,html .batch-panel{gap:var(--a-gap)}
+html[data-style=sharp] .shell :is(button,select,.finder,.catalog-row,.selected-row,.equipment-dock){border-radius:4px}
+html[data-style=compact] .shell :is(.catalog-row,.character-table td,.character-table th){height:30px;min-height:28px;padding-block:2px}
+html[data-style=compact] .shell :is(.search-page,.character-page) :is(button,select,input:not([type=checkbox],[type=radio])){min-height:28px;height:30px}
+html[data-style=compact] .shell :is(.module,.selection,.search-dock,.install-mode){padding:var(--a-pad);gap:var(--a-gap)}
+html .shell .nav button.active{color:var(--a-accent);background:var(--a-accent-soft)}
+html .topbar .toplinks .github-link,html .topbar .toplinks .github-link:hover:not(:disabled),
+html .character-page .character-sections button.active{color:var(--a-text);background:var(--a-fill);border-color:var(--a-line2)}
+html .shell :is(.primary,.primary-button,.install-current):disabled{opacity:1!important;background:var(--a-disabled)!important;color:var(--a-disabled-text)!important;border-color:var(--a-line)!important}
+html .settings-menu .appearance-choice>span{flex-basis:100%;font-weight:600}
+html .settings-menu .appearance-choice>button{font-size:12px;padding-inline:6px}
+html .search-page .finder input:focus{outline:none!important;box-shadow:none;border:0}
+html .search-page .finder:focus-within{outline:2px solid var(--a-accent-ring);outline-offset:-2px}
+html .search-page .rule-picker select{width:clamp(76px,6vw,96px);min-width:0}
+html .search-page .search-actions:has(.stop-search){grid-template-columns:minmax(0,1fr) auto;align-items:center}
+html .search-page .search-actions .stop-search{background:rgb(166 25 53);color:rgb(255 255 255);border-color:rgb(166 25 53)}
+html .search-progress{display:grid;gap:3px;min-width:0;font-size:12px;overflow-wrap:anywhere}
+html .search-progress progress{width:100%;height:6px;accent-color:var(--a-accent)}
+html .character-page .equipment-dock{position:sticky;bottom:0;z-index:3;background:var(--a-card);border:1px solid var(--a-line2);border-radius:var(--a-radius);box-shadow:var(--a-raised);padding:var(--a-gap);display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+html .equipment-dock strong{margin-right:auto;color:var(--a-text)}
+html .equipment-batch .primary,html .batch-panel .primary{background:var(--a-accent);color:var(--a-accent-fg);border-color:var(--a-accent-border)}
+
+html .character-page .character-sections button.active small{color:var(--a-text2)}
+html .settings-menu .theme-choice>button.active{background:var(--a-accent);border-color:var(--a-accent-border);color:var(--a-accent-fg)}
+html .settings-menu .appearance-choice{row-gap:6px}
+html .search-page .rule-picker button{min-width:34px;padding-inline:7px}
+
+html .shell>.visual-page{grid-row:3;align-self:stretch;background:var(--a-card)}
+html .shell .nav{max-width:100%;flex-wrap:wrap}
+html .shell .notice-warning{border-inline-start:4px solid var(--a-warn);color:var(--a-text);background:var(--a-card)}
+html .shell .notice-warning::before{content:"⚠";color:var(--a-warn);margin-inline-end:6px}
+html .character-page :is(.character-tabs,.character-edit-modes,.character-modes) button.active{background:var(--a-accent);color:var(--a-accent-fg);border-color:var(--a-accent-border)}

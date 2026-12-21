@@ -60,7 +60,7 @@ export function useCapacityMarkers() {
         } catch (error) {
           if (active.current) {
             setLive(previous => previous && {...previous, uncertain: true});
-            setMessage(previous => previous + " " + markerError(error, false));
+            setMessage(previous => localize(previous) + " " + localize(markerError(error, false)));
           }
         }
       }
@@ -98,7 +98,7 @@ export function CapacityMarkers({controller, index, entry, report, visibleSelect
       </div>
     </div>
     {(message || warning || (live && !initialized)) && <p role="status">
-      {warning || message || initialize}
+      {message || warning || initialize}
     </p>}
     {owned.length > 0 && <ul>
       {owned.map(({era, point}) => <li key={`${era.folder}:${point.object_id}`}>

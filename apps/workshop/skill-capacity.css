@@ -222,7 +222,7 @@ html .skill-capacity-toolbar .save-picker-compact .save-select { flex: 0 1 auto;
 .capacity-legend [data-glyph="selected"] { border: 1px solid var(--a-pri); border-radius: 50%; }
 .capacity-legend [data-glyph="marker"] { background: var(--a-pri); clip-path: polygon(40% 0,60% 0,60% 40%,100% 40%,100% 60%,60% 60%,60% 100%,40% 100%,40% 60%,0 60%,0 40%,40% 40%); }
 
-.capacity-list-card > header { border-bottom: 1px solid var(--a-line); }
+.capacity-list-card > header { position: sticky; top: 0; z-index: 1; background: var(--a-card); border-radius: 0; border-bottom: 1px solid var(--a-line); }
 .capacity-list-card > header button[aria-pressed="true"] { background: var(--a-sel); }
 .capacity-region-list { overflow-y: auto; flex: 1 1 0; min-height: 0; padding: 4px 6px; }
 .capacity-region { border-bottom: 1px solid var(--a-line); }

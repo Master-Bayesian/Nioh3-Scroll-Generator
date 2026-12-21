@@ -1,3 +1,4 @@
+import {useAppearance} from "./Appearance";
 import { clearArchivedOperations } from "./operation-feedback";
 import { calamityScroll, deepShura, installedPool, normalShura, scrollTypeLabel, selectedTerrainGroups, standardBattleScroll, terrainGroups } from "./installed-catalog";
 import { installedTitle, pc30001, pc30001Problem } from "../tauri/pc30001-data";
@@ -363,6 +364,9 @@ function App() {
     [tier, setTier] = useState("全部"),
     [ruleFind, setRuleFind] = useState(""),
     [favoriteFind, setFavoriteFind] = useState("");
+  const accentChoices = useAppearance("accent");
+  const styleChoices = useAppearance("style");
+  const [auxiliaryBusy, setAuxiliaryBusy] = useState(false);
   const [theme, setTheme] = useTheme();
   const [showIds, setShowIds] = useState(false),
     [modal, setModal] = useState(""),
@@ -425,6 +429,7 @@ function App() {
       setStatus("请先确认游戏已停在标题界面。");
       return;
     }
+    setAuxiliaryBusy(true);
     setBusy(true);
     nativeBusy.current = true;
     try {
@@ -451,6 +456,7 @@ function App() {
     } catch (error) {
       setStatus(String(error));
     } finally {
+      setAuxiliaryBusy(false);
       setBusy(false);
       nativeBusy.current = false;
     }
@@ -479,7 +485,7 @@ function App() {
       }
       if (!state.job) {
         setStatus(
-          state.handshake ? "请选择筛选条件。" : "正在启动…",
+          state.busy ? "正在准备搜索…" : state.handshake ? "请选择筛选条件。" : "正在启动…",
         );
         return;
       }
@@ -1105,10 +1111,12 @@ function App() {
     }
     if (archiveBusy.current) return;
     archiveBusy.current = true;
+    cancel.current = false;
     setBusy(true);
     setStatus("正在准备搜索…");
     try {
       await archiveResults();
+      if (cancel.current) { setBusy(false); setStatus("已取消，保留上一批结果。"); return; }
     } catch (error) {
       setStatus(String(error));
       setBusy(false);
@@ -2448,6 +2456,7 @@ function App() {
               </label>
             </div>
             <div className="search-actions">
+              {!busy || auxiliaryBusy ? <>
               <button
                 className="primary-button"
                 disabled={busy || !connected || !!conditionProblem}
@@ -2480,16 +2489,19 @@ function App() {
               >
                 下一批 →
               </button>
-              <button
-                disabled={!busy}
+              </> : <>
+              <div className="search-progress" role="status"><progress aria-label="搜索进度" /><span>{status}</span></div>
+              <button className="stop-search"
                 onClick={() => {
                   cancel.current = true;
+                  if (archiveBusy.current) return;
                   if (nativeBusy.current) void runtimeObserver!.cancel();
                   else if (searchController) void searchController.cancel();
                 }}
               >
-                取消
+                停止搜索
               </button>
+              </>}
             </div>
             <div className="known-id-context" aria-label="已知 ID 使用的设置">
               <strong>按 ID 查看沿用上方设置</strong>
@@ -2530,6 +2542,7 @@ function App() {
                       void nativeSearch(false, true);
                       return;
                     }
+                    setAuxiliaryBusy(true);
                     setBusy(true);
                     void previewSeed(
                       seed,
@@ -2548,7 +2561,7 @@ function App() {
                         setResumeAvailable(false);
                       })
                       .catch((e) => setStatus(String(e)))
-                      .finally(() => setBusy(false));
+                      .finally(() => { setAuxiliaryBusy(false); setBusy(false); });
                     return;
                   }
                   const sample = data.samples.find(
@@ -2571,8 +2584,7 @@ function App() {
             </div>
           </section>
           <div className="status">
-            {busy && <progress aria-label="搜索进度" />}
-            <Notice text={status} />
+            {(!busy || auxiliaryBusy) && <Notice text={status} />}
           </div>
         </main>
         <aside
@@ -2861,6 +2873,8 @@ function App() {
                       className={theme === value ? "active" : ""} onClick={() => setTheme(value)}>{label}</button>
                   ))}
                 </div>
+                {accentChoices}
+                {styleChoices}
                 <ToggleSwitch
                   label="显示词条与敌人 ID"
                   checked={showIds}
