@@ -24,7 +24,7 @@ export function parseEffectId(text: string): number | null {
  * Effect picker: opening it always lists every candidate; only text typed after
  * opening filters the list, so the current effect never hides the others.
  */
-export function EffectPicker<C extends PickerCandidate>({ value, star, candidates, label, scrollEffects = false, onPick, accessibleName, placeholder = "（空）" }: {
+export function EffectPicker<C extends PickerCandidate>({ value, star, candidates, label, scrollEffects = false, onPick, accessibleName, placeholder = "（空）", unlockHint }: {
   value: string;
   /** The saved star marker of the current effect, when it is unchanged. */
   star?: boolean;
@@ -34,6 +34,7 @@ export function EffectPicker<C extends PickerCandidate>({ value, star, candidate
   onPick: (candidate: C | PickerCandidate) => void;
   accessibleName: string;
   placeholder?: string;
+  unlockHint?: (query: string, shownCount: number) => React.ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState("");
@@ -171,6 +172,7 @@ export function EffectPicker<C extends PickerCandidate>({ value, star, candidate
             );
           })}
           {shown.length === 0 && <li className="effect-picker-empty" role="presentation">没有匹配的词条</li>}
+          {filter.trim() && unlockHint?.(filter, shown.length)}
         </ul>
       )}
     </div>

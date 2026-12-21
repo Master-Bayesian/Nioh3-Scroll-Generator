@@ -2404,3 +2404,42 @@ ReShade 官网 · BSD-3-Clause	ReShade official website · BSD-3-Clause	ReShade 
 当前模式不支持此批量操作。	This batch action is unavailable in this mode.	このモードではこの一括操作は利用できません。
 核对内容已变化，请重新核对。	The review changed. Review again.	確認内容が変わりました。再確認してください。
 没有符合条件的装备。	No eligible equipment.	対象となる装備がありません。
+匹配种子数 {matches} / {seeds}（点击下方种子卡片即可选中）	Matching seeds {matches} / {seeds} (click a seed card below to select)	一致するシード {matches} / {seeds}（下のシードカードをクリックして選択）
+常规掉落	Standard drops	通常ドロップ
+普通（常规掉落）	Normal (standard drops)	通常（通常ドロップ）
+战界（修罗 ≤20）	Calamity (Shura ≤20)	戦界（修羅 ≤20）
+深处	Depths	深層
+深处（修罗 >20）	Depths (Shura >20)	深層（修羅 >20）
+切到 R5 · 战界	Switch to R5 · Calamity	R5・戦界へ切替
+切到 R5 · 深处	Switch to R5 · Depths	R5・深層へ切替
+当前为 {tier} · R{rarity}，部分神宝恩宠与战界/深处词条未解锁	Current: {tier} · R{rarity}. Some Ethereal Graces and Calamity/Depths affixes are locked.	現在：{tier}・R{rarity}。一部の神宝恩寵と戦界/深層の効果は未解放です。
+当前为 {tier} · R{rarity}，部分神宝恩宠与高阶词条需先切到 R5	Current: {tier} · R{rarity}. Switch to R5 to unlock Ethereal Graces and higher-tier affixes.	現在：{tier}・R{rarity}。一部の神宝恩寵や上位効果は先に R5 へ切り替えてください。
+当前为 普通 · R5，战界/深处词条与新恩宠尚未解锁	Current: Normal · R5. Calamity/Depths affixes and new Graces are still locked.	現在：通常・R5。戦界/深層の効果と新恩寵はまだ未解放です。
+当前为 战界 · R5（修罗 ≤20），已解锁战界词条；深处词条需切到深处	Current: Calamity · R5 (Shura ≤20). Calamity affixes unlocked; switch to Depths for Depths affixes.	現在：戦界・R5（修羅 ≤20）。戦界効果は解放済みです。深層効果は深層へ切り替えてください。
+当前为 深处 · R5（修罗 >20），已解锁全部战界与深处词条	Current: Depths · R5 (Shura >20). All Calamity and Depths affixes are unlocked.	現在：深層・R5（修羅 >20）。すべての戦界・深層効果が解放済みです。
+需 R5 · 深处	Requires R5 · Depths	R5・深層が必要
+需 R5 · 战界 / 深处	Requires R5 · Calamity / Depths	R5・戦界 / 深層が必要
+需 R5 · 战界	Requires R5 · Calamity	R5・戦界が必要
+提高稀有度或掉落规则可解锁	Raise rarity or drop rules to unlock	希少度またはドロップ条件を上げると解放
+另有 {count} 项可能匹配	{count} more may match	ほかに {count} 件が一致する可能性
+正在请求游戏生成预览…	Requesting preview from the game…	ゲームにプレビュー生成を要求中…
+正在将装备加入背包并回读核对…	Adding equipment to inventory and verifying…	装備を所持品に追加して確認中…
+正在取消预览…	Cancelling preview…	プレビューを取り消し中…
+正在读取添加状态…	Reading addition status…	追加状態を読み込み中…
+正在恢复核对结果…	Recovering verification result…	確認結果を復旧中…
+当前操作已结束，下方表单已锁定。点击「准备另一件装备」即可继续选择新装备。	This operation has finished, so the form below is locked. Click "Prepare another item" to pick a new piece.	この操作は終了したため下のフォームはロックされています。「別の装備を準備」を押すと新しい装備を選べます。
+预览已生成，请在上方核对并确认加入背包，或取消本次添加。处理完成前下方表单已锁定。	Preview ready. Review and confirm adding it to inventory above, or cancel it. The form below stays locked until then.	プレビューが生成されました。上で確認して所持品へ追加するか、取り消してください。完了まで下のフォームはロックされます。
+上次操作结果尚未确认，下方表单已锁定。请先读取添加状态或恢复核对，不要重复添加。	The previous operation outcome is unconfirmed, so the form below is locked. Read status or recover first and do not add again.	前回の操作結果が未確認のため下のフォームはロックされています。まず状態の読み込みか確認の復旧を行い、重複追加しないでください。
+当前有一条待处理的实时添加记录，处理完成前下方表单已锁定。	A pending live addition record is active, so the form below is locked until it is resolved.	未処理のリアルタイム追加記録があるため、解決するまで下のフォームはロックされます。
+已选中种子 #{seed} — 可直接点击「生成实时预览」	Selected seed #{seed} — click "Generate live preview" now	シード #{seed} を選択中 — 「リアルタイムプレビューを生成」を押せます
+在游戏里属于同一类词条，一件装备上这一类最多只有	share one category in the game, and one piece of equipment can hold at most	はゲーム内で同じ分類の効果で、1 つの装備に持てるのは最大
+在游戏里互相冲突，不会出现在同一件装备上。请去掉其中一个再搜索。	conflict with each other in the game and cannot appear on the same piece of equipment. Remove one and search again.	はゲーム内で競合し、同じ装備には同時に出現しません。どちらか 1 つを外して再検索してください。
+选的副词条太多了：这件装备最多只有	Too many secondary effects selected: this piece of equipment has at most	副効果の指定が多すぎます。この装備の通常枠は最大
+不会出现在当前难度和稀有度的装备上。请换一个难度或稀有度，或去掉这个词条。	cannot appear on equipment of the current difficulty and rarity. Change the difficulty or rarity, or remove this effect.	は現在の難易度・希少度の装備には出現しません。難易度か希少度を変えるか、この効果を外してください。
+R5 装备只有一个深层词条位置，所以	An R5 piece of equipment has only one deep slot, so	R5 装備には深層枠が 1 つしかないため、
+当前装备类型和稀有度无法生成星号词条。	Star effects cannot roll for this equipment type and rarity.	この装備種別と希少度では星付き効果は出現しません。
+所选词条在游戏里无法组成一件合法的装备（无论哪个作为主词条，生成到一半都会冲突或无词条可抽）。请调整词条后再搜索。	The selected effects cannot form a valid piece of equipment in the game (every ordering hits a conflict or runs out of drawable effects). Adjust the effects and search again.	選択した効果ではゲーム内で正当な装備を構成できません（どの順番でも途中で競合または抽選枯渇になります）。効果を調整して再検索してください。
+所选恩宠不会出现在这件装备上。请换一个恩宠或稀有度后再搜索。	The selected Grace cannot appear on this piece of equipment. Try another Grace or rarity and search again.	選択した恩寵はこの装備には出現しません。別の恩寵または希少度にして再検索してください。
+写入期间游戏背包发生了变化，本次核对已中止。请先点“读取添加状态”或“恢复核对”，并在游戏背包里查看装备状态。	The in-game inventory changed during the write, so verification stopped. Read the status or recover first, and check the equipment in your in-game inventory.	書き込み中にゲーム内の所持品が変化したため確認を中止しました。先に「追加状態を読み込む」または「確認を復旧」を押し、ゲーム内の所持品で装備を確認してください。
+存档与当前装备状态不一致。请先在神社保存，关闭菜单后重新核对添加。	The save does not match the current equipment state. Save at a shrine, close the menu, and verify the addition again.	セーブと現在の装備状態が一致していません。社でセーブし、メニューを閉じてから追加を再確認してください。
+游戏生成的装备与预期不一致，这次没有添加，背包和存档都没有改动，可以直接重试。若反复出现，请导出反馈文件发给开发者。	The equipment the game built did not match the expected one, so nothing was added and neither the inventory nor the save changed. You can retry; if it keeps happening, export a feedback file and send it to the developer.	ゲームが生成した装備が想定と一致しなかったため、追加していません。所持品もセーブも変更されていません。再試行できます。繰り返し発生する場合はフィードバックファイルを書き出して開発者に送ってください。

@@ -8,6 +8,7 @@ import {
   isUserCorrectable,
   publicError,
   stripErrorPrefix,
+  type ErrorSubject,
 } from "./public-errors";
 
 export type NoticeTone = "info" | "success" | "warning" | "error";
@@ -28,11 +29,15 @@ export function Notice({
   tone,
   className = "",
   installationRecovery = true,
+  subject = "scroll",
+  technical: providedTechnical = "",
 }: {
   text: string;
   tone?: NoticeTone;
   className?: string;
   installationRecovery?: boolean;
+  subject?: ErrorSubject;
+  technical?: string;
 }) {
   const [feedback, setFeedback] = useState<"" | "busy" | "saved" | "failed">("");
   const [dismissed, setDismissed] = useState(false);
@@ -43,15 +48,22 @@ export function Notice({
     setFeedback("");
     setDismissed(false);
     setLockReset("");
-  }, [text]);
+  }, [text, providedTechnical]);
   if (!text.trim() || dismissed) return null;
+  const raw = stripErrorPrefix(text).trim();
+  const translated = publicError(raw, subject);
+  const display = translated;
+  const technical = providedTechnical || (translated !== raw ? raw : "");
+  const inspect = `${text}\n${technical}`;
   const effective =
     tone ??
-    (isCommitWarning(text) || isUserCorrectable(text) ? "warning" : isFailureText(text) ? "error" : "info");
-  const display = stripErrorPrefix(text).trim();
-  const technical = publicError(display) !== display ? display : "";
-  const gameInstallError=desktop&&installationRecovery&&/GAME_(?:EXECUTABLE|VERSION|INSTALL_CONFIG)_|COMPATIBILITY_RESOURCE_CONTEXT_CHANGED/.test(text);
-  const compatibilityError=desktop&&/COMPATIBILITY_(?:CONFIRMATION_REQUIRED|PLAN_EXPIRED|PLAN_MISMATCH|BACKUP_REQUIRED|BACKUP_UNVERIFIED|AUDIT_FAILED|IDENTITY_CHANGED|FEATURE_UNSUPPORTED)/.test(text);
+    (isCommitWarning(text) || isUserCorrectable(inspect)
+      ? "warning"
+      : (providedTechnical || isFailureText(text))
+        ? "error"
+        : "info");
+  const gameInstallError=desktop&&installationRecovery&&/GAME_(?:EXECUTABLE|VERSION|INSTALL_CONFIG)_|COMPATIBILITY_RESOURCE_CONTEXT_CHANGED/.test(inspect);
+  const compatibilityError=desktop&&/COMPATIBILITY_(?:CONFIRMATION_REQUIRED|PLAN_EXPIRED|PLAN_MISMATCH|BACKUP_REQUIRED|BACKUP_UNVERIFIED|AUDIT_FAILED|IDENTITY_CHANGED|FEATURE_UNSUPPORTED)/.test(inspect);
   async function resetLiveAddLock() {
     setLockReset("busy");
     try {
@@ -100,7 +112,7 @@ export function Notice({
               <Technical text={technical} />
             </details>
           )}
-          {desktop && isLiveAddLockError(text) && (
+          {desktop && isLiveAddLockError(inspect) && (
             <button
               type="button"
               disabled={lockReset === "busy"}

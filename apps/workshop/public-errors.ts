@@ -1,5 +1,7 @@
 import { data } from "./model";
 
+export type ErrorSubject = "scroll" | "equipment";
+
 const hasCjk =(text: string) => /[㐀-鿿]/.test(text);
 
 /** The message without the `Error:` prefix `String(error)` adds. */
@@ -33,22 +35,38 @@ const effectNames = (text: string) =>
   (text.match(/0x[0-9A-F]{4}\b/gi) || []).map(effectName).join("、");
 
 /** Why the search worker refused a condition set, in the player's terms. */
-function infeasibleConditions(detail: string): string {
+function infeasibleConditions(detail: string, subject: ErrorSubject = "scroll"): string {
+  const isEquipment = subject === "equipment";
   const category = detail.match(/holds at most (\d+), but (\d+) were selected/);
   if (category) {
     const [capacity, count] = [Number(category[1]), Number(category[2])];
     const names = effectNames(detail.split("share native category")[0]);
+    if (isEquipment) {
+      return `${names ? `所选的 ${names} ` : `所选词条中有 ${count} 个词条`}在游戏里属于同一类词条，一件装备上这一类最多只有 ${capacity} 个，所以它们不可能同时出现。请去掉其中 ${count - capacity} 个再搜索。`;
+    }
     return `${names ? `所选的 ${names} ` : `所选词条中有 ${count} 个词条`}在游戏里属于同一类词条，一张绘卷上这一类最多只有 ${capacity} 个，所以它们不可能同时出现。请去掉其中 ${count - capacity} 个再搜索。`;
   }
-  if (/belong to native conflict groups/.test(detail))
-    return `${effectNames(detail)} 在游戏里互相冲突，不会出现在同一张绘卷上。请去掉其中一个再搜索。`;
+  if (/belong to native conflict groups/.test(detail)) {
+    return isEquipment
+      ? `${effectNames(detail)} 在游戏里互相冲突，不会出现在同一件装备上。请去掉其中一个再搜索。`
+      : `${effectNames(detail)} 在游戏里互相冲突，不会出现在同一张绘卷上。请去掉其中一个再搜索。`;
+  }
   const slots = detail.match(/ordinary secondary slots but this structure has only (\d+)/);
-  if (slots)
-    return `选的副词条太多了：这种绘卷最多只有 ${slots[1]} 个普通副词条位置。请减少副词条再搜索。`;
-  if (/cannot be generated for this scroll type|weight 0 for this playthrough and rarity|not in the native parameter table/.test(detail))
-    return `${effectNames(detail)} 不会出现在当前周目和稀有度的绘卷上。请换一个周目或稀有度，或去掉这个词条。`;
-  if (/rarity 5 has a single deep slot/.test(detail))
-    return `R5 绘卷只有一个深层词条位置，所以 ${effectNames(detail)} 最多只能同时出现一个。请只保留其中一个再搜索。`;
+  if (slots) {
+    return isEquipment
+      ? `选的副词条太多了：这件装备最多只有 ${slots[1]} 个普通副词条位置。请减少副词条再搜索。`
+      : `选的副词条太多了：这种绘卷最多只有 ${slots[1]} 个普通副词条位置。请减少副词条再搜索。`;
+  }
+  if (/cannot be generated for this scroll type|weight 0 for this playthrough and rarity|not in the native parameter table/.test(detail)) {
+    return isEquipment
+      ? `${effectNames(detail)} 不会出现在当前难度和稀有度的装备上。请换一个难度或稀有度，或去掉这个词条。`
+      : `${effectNames(detail)} 不会出现在当前周目和稀有度的绘卷上。请换一个周目或稀有度，或去掉这个词条。`;
+  }
+  if (/rarity 5 has a single deep slot/.test(detail)) {
+    return isEquipment
+      ? `R5 装备只有一个深层词条位置，所以 ${effectNames(detail)} 最多只能同时出现一个。请只保留其中一个再搜索。`
+      : `R5 绘卷只有一个深层词条位置，所以 ${effectNames(detail)} 最多只能同时出现一个。请只保留其中一个再搜索。`;
+  }
   return "这个词条组合在游戏里不可能出现，请调整筛选条件后再搜索。";
 }
 
@@ -81,14 +99,17 @@ export function isLiveAddLockError(message: string): boolean {
 }
 
 /** User-facing next steps; the broker keeps full technical errors in rolling logs. */
-export function publicError(message: string): string {
+export function publicError(message: string, subject: ErrorSubject = "scroll"): string {
+  const isEquipment = subject === "equipment";
   if (message.includes("STAR_EFFECT_UNAVAILABLE"))
-    return "当前绘卷类型和稀有度无法生成星号词条。";
+    return isEquipment
+      ? "当前装备类型和稀有度无法生成星号词条。"
+      : "当前绘卷类型和稀有度无法生成星号词条。";
   if (message.includes("STAR_EFFECT_FILTER_UNSUPPORTED"))
     return "当前搜索服务不支持星号词条筛选。";
   if (hasCjk(message)) message = stripErrorPrefix(message);
   const infeasible = message.match(/no solution in the native generation structure: ([\s\S]*)$/);
-  if (infeasible) return infeasibleConditions(infeasible[1]);
+  if (infeasible) return infeasibleConditions(infeasible[1], subject);
   const cases: [RegExp, string][] = [
     [/\bPRESTIGE_STATE_INVALID\b/, "当前角色的称号恩惠数据超出已验证范围，无法读取点数。"],
     [/\bPRESTIGE_CHARACTER_UNLOADED\b/, "游戏里还没有读档进入角色。请读档后再试。"],
@@ -151,11 +172,15 @@ export function publicError(message: string): string {
     // explanations the Python backend gave players for the same refusals.
     [
       /no legal native path|compiled no plan family/i,
-      "所选词条在游戏里无法组成一张合法的绘卷（无论哪个作为主词条，生成到一半都会冲突或无词条可抽）。请调整词条后再搜索。",
+      isEquipment
+        ? "所选词条在游戏里无法组成一件合法的装备（无论哪个作为主词条，生成到一半都会冲突或无词条可抽）。请调整词条后再搜索。"
+        : "所选词条在游戏里无法组成一张合法的绘卷（无论哪个作为主词条，生成到一半都会冲突或无词条可抽）。请调整词条后再搜索。",
     ],
     [
       /has no draw-1 preimage/i,
-      "所选恩宠不会出现在这种绘卷上。请换一个恩宠或稀有度后再搜索。",
+      isEquipment
+        ? "所选恩宠不会出现在这件装备上。请换一个恩宠或稀有度后再搜索。"
+        : "所选恩宠不会出现在这种绘卷上。请换一个恩宠或稀有度后再搜索。",
     ],
     [
       /at most 32 scratch keys/i,
@@ -333,7 +358,9 @@ export function publicError(message: string): string {
     ],
     [
       /An existing record changed|Another container byte changed/i,
-      "写入期间游戏背包发生了变化，本次核对已中止。请先点“核对上次实时添加”，并在游戏背包里查看绘卷状态。",
+      isEquipment
+        ? "写入期间游戏背包发生了变化，本次核对已中止。请先点“读取添加状态”或“恢复核对”，并在游戏背包里查看装备状态。"
+        : "写入期间游戏背包发生了变化，本次核对已中止。请先点“核对上次实时添加”，并在游戏背包里查看绘卷状态。",
     ],
     [/FAVORITES_CAPACITY_REACHED/, "收藏夹最多保存 50 张绘卷。"],
     [/CART_CAPACITY_REACHED/, "购物车最多保存 50 张绘卷。"],
@@ -347,7 +374,9 @@ export function publicError(message: string): string {
     ],
     [
       /Saved defined record fields differ|Saved inventory serial set differs/i,
-      "存档与当前绘卷状态不一致。请先在神社保存，关闭菜单后重新核对添加。",
+      isEquipment
+        ? "存档与当前装备状态不一致。请先在神社保存，关闭菜单后重新核对添加。"
+        : "存档与当前绘卷状态不一致。请先在神社保存，关闭菜单后重新核对添加。",
     ],
     [
       /context has changed|context.*differs|identity does not match|CART_REFERENCE_EXPIRED/i,
@@ -379,7 +408,9 @@ export function publicError(message: string): string {
     ],
     [
       /was rejected after dispatch|Native builder output differs|Native assembly differs/i,
-      "游戏生成的绘卷与预期不一致，这次没有添加，背包和存档都没有改动，可以直接重试。若反复出现，请导出反馈文件发给开发者。",
+      isEquipment
+        ? "游戏生成的装备与预期不一致，这次没有添加，背包和存档都没有改动，可以直接重试。若反复出现，请导出反馈文件发给开发者。"
+        : "游戏生成的绘卷与预期不一致，这次没有添加，背包和存档都没有改动，可以直接重试。若反复出现，请导出反馈文件发给开发者。",
     ],
     [
       /QueryFullProcessImageNameW|PROCESS_INSTANCE_CHANGED|PROCESS_GONE|replaced by a different process instance|is no longer running/i,
@@ -533,24 +564,34 @@ export const FAILURE_ADVICE =
  * backend failures and a status line would silently go blank. Structured
  * `{ code, message }` payloads keep their code.
  */
+export const DEFAULT_ERROR_FALLBACK = "操作没有完成，也没有返回原因；请导出反馈文件发给开发者。";
+
 export function errorText(
   error: unknown,
-  fallback = "操作没有完成，也没有返回原因；请导出反馈文件发给开发者。",
+  fallbackOrSubject?: string,
+  subject?: ErrorSubject,
 ): string {
-  if (error instanceof Error && error.message.trim()) return error.message;
-  if (typeof error === "string" && error.trim()) return error;
-  if (error !== null && typeof error === "object") {
+  const isSubjectArg = fallbackOrSubject === "scroll" || fallbackOrSubject === "equipment";
+  const resolvedSubject: ErrorSubject = subject ?? (isSubjectArg ? fallbackOrSubject : "scroll");
+  const fallback = isSubjectArg ? DEFAULT_ERROR_FALLBACK : (fallbackOrSubject ?? DEFAULT_ERROR_FALLBACK);
+  let raw = "";
+  if (error instanceof Error && error.message.trim()) raw = error.message;
+  else if (typeof error === "string" && error.trim()) raw = error;
+  else if (error !== null && typeof error === "object") {
     const value = error as Record<string, unknown>;
     if (typeof value.message === "string" && value.message.trim())
-      return typeof value.code === "string" && value.code.trim()
+      raw = typeof value.code === "string" && value.code.trim()
         ? `${value.code}: ${value.message}`
         : value.message;
-    try {
-      const text = JSON.stringify(error);
-      if (text && text !== "{}") return text;
-    } catch {
-      // Fall through to the fallback below.
+    else {
+      try {
+        const text = JSON.stringify(error);
+        if (text && text !== "{}") raw = text;
+      } catch {
+        // Fall through to the fallback below.
+      }
     }
   }
-  return fallback;
+  if (!raw) return fallback;
+  return resolvedSubject === "equipment" ? publicError(raw, "equipment") : raw;
 }

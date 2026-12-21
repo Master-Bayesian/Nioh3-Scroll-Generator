@@ -40,6 +40,7 @@ import { favoriteKey, importEquipmentFavorites, removeEquipmentFavorite, toggleE
 import { decodeLoadout, encodeLoadout, type LoadoutPiece } from "./loadout-code";
 import { ADD_CATALOG, ADD_SETS, ADD_TYPES, FacetFilter, MAJOR_ORDER, SET_MAJOR, TYPE_ORDER, byOrder, facetsOf, itemCatalog, kindOf, matchesClass, nameLabel, setName, setOf } from "./equipment-facets";
 import { errorText, publicError, stripErrorPrefix } from "./public-errors";
+import { findHigherTierHint, PickerUnlockHint, TierGuidanceStrip } from "./equipment-tier-guidance";
 import { localize, localizeFormat, localizeName } from "./presentation";
 import {
   PC3_EDIT_RANGE_ERROR, PC3_LEVEL_CAP, PC3_MODDED_FAMILIARITY_CAP, PC3_OUT_OF_RANGE,
@@ -456,6 +457,10 @@ function legalValues(
 
 export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   const [dropMask,setDropMask]=useState<DropMask>(1);
+  const catalogEffects = useMemo(
+    () => (data.editorEffects as { id: string; name: string }[]).map(entry => ({ id: Number(entry.id), name: effectNames.get(Number(entry.id)) ?? entry.name })),
+    [],
+  );
   const [mode, setMode] = useState<Mode>(pc30001 ? "save" : "live");
   const [character, setCharacter] = useState<Character | null>(null);
   const [taskRunning, setBusy] = useState(false);
@@ -719,7 +724,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     setSelectedItem(null);
     setDraft(null);
     setItemDraft(itemDraftOf(null));
-    setMessage(errorText(new Error("CHARACTER_PROCESS_STALE")));
+    setMessage(errorText(new Error("CHARACTER_PROCESS_STALE"), "equipment"));
   }, [authority]);
   useEffect(() => {
     window.addEventListener("nioh3:compatibility-accepted", invalidateLiveSnapshot);
@@ -1369,7 +1374,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
           if (authority.permits(revision)) adopt({ ...result, mode: "live" });
         } catch (error) {
           if (!authority.permits(revision)) return;
-          const detail = errorText(error);
+          const detail = errorText(error, "equipment");
           const missing = /no running process matches Nioh3\.exe/i.test(detail);
           if (!missing && !/character layout: no character is loaded/i.test(detail)) throw error;
           // An offline or unloaded game is a normal state. Do not leave a
@@ -1637,7 +1642,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       dispatchSeed({ type: "resolve", identity: requestIdentity, requestId, result: structuredClone(found) });
     } catch (error) {
       if (!current()) return;
-      dispatchSeed({ type: "reject", identity: requestIdentity, requestId, message: errorText(error) });
+      dispatchSeed({ type: "reject", identity: requestIdentity, requestId, message: errorText(error, "equipment") });
     }
   }
 
@@ -1685,7 +1690,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
         if (character.mode === "live" && row.worn) throw new Error("这件装备正在装备中，请先在游戏里卸下。");
         await submit({ remove: [row.slot_index] });
       } catch (error) {
-        setRemoveNote(publicError(stripErrorPrefix(String(error instanceof Error ? error.message : error))));
+        setRemoveNote(publicError(stripErrorPrefix(String(error instanceof Error ? error.message : error)), "equipment"));
         throw error;
       }
     });
@@ -1721,7 +1726,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
    * the save is not left locked behind a question the player cannot answer.
    */
   async function settleFailedCommit(error: unknown, onWarning: (text: string) => void): Promise<string> {
-    const reason = publicError(stripErrorPrefix(String(error instanceof Error ? error.message : error)));
+    const reason = publicError(stripErrorPrefix(String(error instanceof Error ? error.message : error)), "equipment");
     if (!saveSession!.getSnapshot().uncertainOperationId) return reason;
     try {
       const receipt = await saveSession!.recoverReceipt();
@@ -1958,7 +1963,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       await copyText(encodeLoadout(pieces));
       setMessage("已复制" + what + "的配装码（" + pieces.length + " 件）。别人可以在“添加新装备 → 收藏”里粘贴导入。");
     } catch (error) {
-      setMessage(errorText(error));
+      setMessage(errorText(error, "equipment"));
     }
   };
   /** Check a pasted code against the shipped tables and save its pieces as favorites. */
@@ -1975,7 +1980,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
         ? "已导入 " + added + " 件装备到收藏" + (existing ? "，另有 " + existing + " 件已经在收藏里" : "") + "。可以点“全部加入清单”一次加入，或点一件装备在右侧调整后再加入。"
         : "这些装备已经都在收藏里了。");
     } catch (error) {
-      setMessage(errorText(error));
+      setMessage(errorText(error, "equipment"));
     }
   };
   /** Queue every listed favorite using its saved fields. */
@@ -2005,7 +2010,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       setMessage("已把 " + entries.length + " 件装备加入待添加清单（魔改）。确认无误后点“生成修改计划”。" +
         (omittedSkill ? " 当前游戏版本不支持强化武技，加入清单时已省略收藏中的强化武技。" : ""));
     } catch (error) {
-      setMessage(errorText(error));
+      setMessage(errorText(error, "equipment"));
     }
   };
   const quantityText = (stack?: CharacterItem) => (stack ? (stack.quantity == null ? "1" : String(stack.quantity)) : "—");
@@ -2307,6 +2312,22 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
           ? "全部 " + seedResult.seeds + " 个种子中，有 " + seedResult.matches + " 个（" + percent(seedResult.matches / seedResult.seeds) + "）同时带有所选词条。"
           : "当前生成路线下，这件装备有 " + seedResult.matches + " 种种子结果。") +
           "下面按随机词条的分位和星级评分列出前 " + seedResult.outcomes.length + " 个，点选一个后加入清单。";
+  const handleQuickTier = (nextRarity: 5, nextDropMask: DropMask) => {
+    setDropMask(nextDropMask);
+    if (!draft) return;
+    const intent = pc30001
+      ? setBonusPlusIntentOnRarityChange(draft.set_bonus_plus_intent, nextRarity)
+      : draft.set_bonus_plus_intent;
+    setDraft({ ...draft, rarity: String(nextRarity), set_bonus_plus_intent: intent });
+  };
+  const renderTierUnlockHint = (candidates: Candidate[]) => {
+    if (!pc30001) return undefined;
+    const currentIds = new Set(candidates.map(candidate => candidate.id));
+    return (searchQuery: string) => {
+      const hint = findHigherTierHint(searchQuery, currentIds, rarity, dropMask, catalogEffects);
+      return hint ? <PickerUnlockHint hint={hint} disabled={busy} onQuickTier={handleQuickTier} /> : null;
+    };
+  };
   const seedPanel = (
     <div className="seed-panel" data-seed-phase={currentSeedState?.phase ?? "idle"} aria-busy={currentSeedState?.phase === "searching"}>
       {templateNeedsSkillState && !Array.isArray(admittedSkills) ? (
@@ -2314,6 +2335,9 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       ) : !generation ? (
         <p className="character-remove-note">没有从存档里读到难度和进度，不能按游戏规则生成。请点“重新读取”后再试；仍然不行的话，可以改用“魔改”添加。</p>
       ) : null}
+      {pc30001 && (
+        <TierGuidanceStrip rarity={rarity} dropMask={dropMask} disabled={busy} onQuickTier={handleQuickTier} />
+      )}
       {seedSearchSupported && <div className="seed-want">
         <span className="seed-want-label">想要的词条（可不选，最多 7 个）</span>
         <div className="seed-want-chips">
@@ -2324,7 +2348,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
             </span>
           ))}
           {wanted.length < 7 ? (
-            <EffectPicker value="" candidates={wantCandidates} label={candidateLabel} onPick={pickWanted} accessibleName="点这里添加想要的词条" placeholder="点这里添加想要的词条" />
+            <EffectPicker value="" candidates={wantCandidates} label={candidateLabel} onPick={pickWanted} accessibleName="点这里添加想要的词条" placeholder="点这里添加想要的词条" unlockHint={renderTierUnlockHint(wantCandidates)} />
           ) : null}
         </div>
       </div>}
@@ -2338,26 +2362,31 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       {currentSeedState?.phase === "error" ? <p className="character-remove-note" role="alert">{currentSeedState.message}</p> : null}
       {seedResult ? <p className="seed-summary">{seedSummary}</p> : null}
       {seedResult?.outcomes.length ? (
-        <ul className="seed-outcomes" role="listbox" aria-label="生成结果">
-          {seedResult.outcomes.map(outcome => (
-            <li key={outcome.candidate_digest}>
-              <button type="button" role="option" aria-selected={selectedOutcome?.candidate_digest === outcome.candidate_digest}
-                data-candidate-digest={outcome.candidate_digest}
-                className={selectedOutcome?.candidate_digest === outcome.candidate_digest ? "chosen" : ""}
-                onClick={() => dispatchSeed({ type: "select", identity: seedSearchIdentity, candidateDigest: outcome.candidate_digest })}>
-                {outcome.effects.map((effect, index) => (
-                  <span key={index} className={"seed-effect" + (wanted.some(entry => entry.ids.includes(effect.effect_id)) ? " wanted" : "")}>
-                    {effect.star ? "✦ " : ""}{effectText(effect.effect_id)}
-                    {effect.role === "set" || effect.role === "grace" ? null : <small> {effect.value}</small>}
-                  </span>
-                ))}
-                {typeof (outcome as Pc3SetBonusPlusField).set_bonus_plus === "boolean" &&
-                  <small className="seed-id">{setBonusPlusStatus((outcome as Pc3SetBonusPlusField).set_bonus_plus === true)}</small>}
-                {showIds ? <small className="seed-id">种子 {hex(outcome.seed)}</small> : null}
-              </button>
-            </li>
-          ))}
-        </ul>
+        <div className="seed-results-box">
+          <div className="seed-results-header">
+            <span>{localizeFormat("匹配种子数 {matches} / {seeds}（点击下方种子卡片即可选中）", { matches: seedResult.matches, seeds: seedResult.seeds })}</span>
+          </div>
+          <ul className="seed-outcomes" role="listbox" aria-label="生成结果">
+            {seedResult.outcomes.map(outcome => (
+              <li key={outcome.candidate_digest}>
+                <button type="button" role="option" aria-selected={selectedOutcome?.candidate_digest === outcome.candidate_digest}
+                  data-candidate-digest={outcome.candidate_digest}
+                  className={selectedOutcome?.candidate_digest === outcome.candidate_digest ? "chosen" : ""}
+                  onClick={() => dispatchSeed({ type: "select", identity: seedSearchIdentity, candidateDigest: outcome.candidate_digest })}>
+                  {outcome.effects.map((effect, index) => (
+                    <span key={index} className={"seed-effect" + (wanted.some(entry => entry.ids.includes(effect.effect_id)) ? " wanted" : "")}>
+                      {effect.star ? "✦ " : ""}{effectText(effect.effect_id)}
+                      {effect.role === "set" || effect.role === "grace" ? null : <small> {effect.value}</small>}
+                    </span>
+                  ))}
+                  {typeof (outcome as Pc3SetBonusPlusField).set_bonus_plus === "boolean" &&
+                    <small className="seed-id">{setBonusPlusStatus((outcome as Pc3SetBonusPlusField).set_bonus_plus === true)}</small>}
+                  {showIds ? <small className="seed-id">种子 {hex(outcome.seed)}</small> : null}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
       ) : null}
     </div>
   );
@@ -2375,7 +2404,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
             return (
               <button type="button" className="favorite-button equipment-favorite" aria-pressed={saved}
                 aria-label={saved ? "取消收藏装备" : "收藏装备"} title={saved ? "取消收藏装备" : "收藏装备"}
-                onClick={() => { try { setMessage(toggleEquipmentFavorite(row) ? "已收藏。可以在“添加新装备”的“收藏”里把它添加到任何角色。" : "已取消收藏。"); } catch (error) { setMessage(errorText(error)); } }}>
+                onClick={() => { try { setMessage(toggleEquipmentFavorite(row) ? "已收藏。可以在“添加新装备”的“收藏”里把它添加到任何角色。" : "已取消收藏。"); } catch (error) { setMessage(errorText(error, "equipment")); } }}>
                 <StarIcon filled={saved} />
               </button>
             );
@@ -2389,7 +2418,6 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
         {adding ? null : <span className={"character-draft-state" + (dirty ? " changed" : "")}
           data-draft-state={dirty ? "changed" : "unchanged"}>{dirty ? "有未应用的修改" : "尚未修改"}</span>}
         {adding ? null : verdictCell(row, true)}
-        {pc30001 && <DropMode value={dropMask} onChange={setDropMask} disabled={busy} />}
         <div className="character-edit-modes" role="tablist">
           <button className={!modded ? "active" : ""} onClick={() => changeEquipmentMode(false)}>{adding ? "合法" : "合法修改"}</button>
           <button className={modded ? "active" : ""} onClick={() => changeEquipmentMode(true)}>魔改</button>
@@ -2444,19 +2472,25 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
           </label>
         ) : null}
       </div>
-      {pc30001 && (adding ? rules?.set_bonus_plus_eligible !== undefined : row.set_bonus_plus !== undefined) &&
-        <div className="character-hell-row">
-          {adding ? <span>{setBonusPlusStatus(setPlusEligible)}</span> : <>
-            <label className="character-toggle">
-              <input type="checkbox" checked={setPlusControl.checked} disabled={setPlusControl.disabled}
-                onChange={event => setDraft({
-                  ...draft, set_bonus_plus_intent: setBonusPlusIntentOnToggle(storedSetPlus, event.target.checked),
-                })} />
-              {setBonusPlusStatus(setPlusControl.checked)}
-            </label>
-            {setPlusDowngraded && row.set_bonus_plus && <span className="character-muted">套装+ 将清除</span>}
-          </>}
-        </div>}
+      {pc30001 && (
+        <div className="character-drop-row">
+          {(adding ? rules?.set_bonus_plus_eligible !== undefined : row.set_bonus_plus !== undefined) && (
+            <div className="character-set-plus-slot">
+              {adding ? <span>{setBonusPlusStatus(setPlusEligible)}</span> : <>
+                <label className="character-toggle">
+                  <input type="checkbox" checked={setPlusControl.checked} disabled={setPlusControl.disabled}
+                    onChange={event => setDraft({
+                      ...draft, set_bonus_plus_intent: setBonusPlusIntentOnToggle(storedSetPlus, event.target.checked),
+                    })} />
+                  {setBonusPlusStatus(setPlusControl.checked)}
+                </label>
+                {setPlusDowngraded && row.set_bonus_plus && <span className="character-muted">套装+ 将清除</span>}
+              </>}
+            </div>
+          )}
+          <DropMode value={dropMask} onChange={setDropMask} disabled={busy} />
+        </div>
+      )}
       {!adding && (
         <div className="character-marks">
           <label className="character-toggle">
@@ -2552,6 +2586,9 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
         );
       })()}
       {seedMode ? seedPanel : <>
+      {pc30001 && !modded && (
+        <TierGuidanceStrip rarity={rarity} dropMask={dropMask} disabled={busy} onQuickTier={handleQuickTier} />
+      )}
       <table className="equipment-effects character-effects">
         <thead><tr><th>位置</th><th>词条</th><th>数值</th><th>合法范围</th></tr></thead>
         <tbody>
@@ -2562,10 +2599,11 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
             const chosen = legal.find(entry => String(entry.value) === effect.value.trim());
             const top = best(index);
             const id = parseEffectId(effect.id);
+            const slotCandidates = candidatesFor(index);
             return (
               <tr key={index}>
                 <td>{role ? ROLE_LABEL[role] ?? role : "—"}</td>
-                <td><EffectPicker value={effect.id} star={row && (keepsMarker(index) || row.effects[index]?.effect_id === parseEffectId(effect.id)) ? markerOf(row, draft, index, true) : undefined} candidates={candidatesFor(index)} label={candidateLabel} accessibleName={localize("词条") + " " + (index + 1)} onPick={candidate => pickEffect(index, candidate)} /></td>
+                <td><EffectPicker value={effect.id} star={row && (keepsMarker(index) || row.effects[index]?.effect_id === parseEffectId(effect.id)) ? markerOf(row, draft, index, true) : undefined} candidates={slotCandidates} label={candidateLabel} accessibleName={localize("词条") + " " + (index + 1)} onPick={candidate => pickEffect(index, candidate)} unlockHint={!modded ? renderTierUnlockHint(slotCandidates) : undefined} /></td>
                 <td>
                   {id === EMPTY_EFFECT ? null : fixed ? <span className="character-muted">—</span> : (
                     <span className="character-value">
@@ -2770,7 +2808,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
         />
       )}
       {!(mode === "save" && save?.error && message && stripErrorPrefix(save.error) === stripErrorPrefix(message)) && (
-        <Notice text={message} />
+        <Notice text={message} subject="equipment" />
       )}
       {section === "add" && mode === "live" ? (
         <LiveEquipmentAdd onBusy={setBusy} />
@@ -2813,7 +2851,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
             currencies: currencyDraft,
             equipment: row && draft ? { slot_index: row.slot_index, item_id: row.item_id, draft } : null,
             item: itemRow ? { item_id: itemRow.item_id, draft: itemDraft } : null,
-          }, null, 2)).catch(error => setMessage(errorText(error)))}>复制未应用的修改</button>
+          }, null, 2)).catch(error => setMessage(errorText(error, "equipment")))}>复制未应用的修改</button>
           <button data-action="discard-stale-live-draft" disabled={busy} onClick={discardAndReloadLiveDraft}>重新读取实时状态（放弃草稿）</button>
         </div>
         <fieldset className="character-controls" aria-label="角色编辑" disabled>{characterControls}</fieldset>

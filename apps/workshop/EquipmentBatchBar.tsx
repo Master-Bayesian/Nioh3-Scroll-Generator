@@ -39,7 +39,7 @@ export function EquipmentBatchBar(props: Props) {
       if ("save_id" in source ? !("source_sha256" in data) || data.source_sha256 !== source.source_sha256
         : !("process_id" in data) || data.process_id !== source.process_id) throw new Error("EQUIPMENT_BATCH_STALE_TARGET");
       setCollection(data);
-    } catch (e) { setFailure(errorText(e)); }
+    } catch (e) { setFailure(errorText(e, "equipment")); }
     finally { setLoading(false); props.busy(false); }
   }
   function close() {
@@ -107,7 +107,7 @@ export function BatchPanel({ data, close, onDispatch, ...props }: Props & { data
           params: { process_id: data.process_id, process_birth: data.process_birth, snapshot_id: data.snapshot_id, ...selection } }));
       if (!result || !("equipment_batch_review" in result)) throw new Error("EQUIPMENT_BATCH_REVIEW_MISMATCH");
       setStage({ state: "reviewed", review: result.equipment_batch_review, selection });
-    } catch (e) { fail(errorText(e)); setStage({ state: "browsing" }); }
+    } catch (e) { fail(errorText(e, "equipment")); setStage({ state: "browsing" }); }
     finally { props.busy(false); }
   }
 
@@ -131,14 +131,14 @@ export function BatchPanel({ data, close, onDispatch, ...props }: Props & { data
               // Preserve structured submission errors before the observer stringifies them.
               if (error && typeof error === "object" && !(error instanceof Error) && "code" in error && "message" in error) {
                 hostRefusal = true;
-                throw new Error(errorText(error));
+                throw new Error(errorText(error, "equipment"));
               }
               throw error;
             })),
           () => runtimeObserver!.run(() => window.operations.execute({ method: "runtime.equipment_batch_status", params: { operation_id } })),
-          e => publicError(errorText(e)), () => hostRefusal || runtimeObserver!.getSnapshot().phase === "failed"));
+          e => publicError(errorText(e, "equipment"), "equipment"), () => hostRefusal || runtimeObserver!.getSnapshot().phase === "failed"));
       }
-    } catch (e) { setStage({ state: "save_id" in source ? "rejected" : "uncertain", message: errorText(e) }); }
+    } catch (e) { setStage({ state: "save_id" in source ? "rejected" : "uncertain", message: errorText(e, "equipment") }); }
     finally { props.busy(false); }
   }
   function inspect(row: Item) {

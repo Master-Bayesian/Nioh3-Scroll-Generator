@@ -1,7 +1,8 @@
 import {pc30001} from "../tauri/pc30001-data";
+import {DropMode, type DropMask} from "./DropMode";
 import {canEditEnhancedSkill, enhancedBonusHintKey, enhancedBonusShortTag, pc3SkillText,
   type EnhancedRulesFields, type EnhancedSkillBonusKind, type EnhancedSkillEntry, type EnhancedSkillFields} from "./enhanced-skill";
-import {localize} from "./presentation";
+import {localize, localizeFormat} from "./presentation";
 import { PC3_LEVEL_CAP, PC3_RANGE_LABELS, PC3_RARITY_CAP, pc3PlusCap, setBonusPlusStatus,
   type Pc3SetBonusPlusField } from "./pc3-equipment-edit";
 import React, {useEffect, useMemo, useRef, useState, useSyncExternalStore} from "react";
@@ -10,7 +11,7 @@ import {ADD_CATALOG,ADD_SETS,ADD_TYPES,FacetFilter,MAJOR_ORDER,SET_MAJOR,matches
 import {data} from "./model";
 import {fillTemplateSlots,plainGameText} from "./game-text";
 import {Notice} from "./Notice";
-import {errorText} from "./public-errors";
+import {errorText, publicError, stripErrorPrefix} from "./public-errors";
 import {runtimeObserver, saveSession} from "./save-workspace";
 import {SavePicker} from "./CartActions";
 import {LiveEquipmentSeedSearch, type LiveEquipmentSearchContext} from "./LiveEquipmentSeedSearch";
@@ -24,6 +25,16 @@ type Addition = BaseAddition & {
     enhanced_skill_bonus_kind?: EnhancedSkillBonusKind;
   }) | null;
 };
+type PendingAction = "prepare" | "execute" | "status" | "recover" | "cancel" | null;
+
+const PENDING_LABEL: Record<Exclude<PendingAction, null>, string> = {
+  prepare: "正在请求游戏生成预览…",
+  execute: "正在将装备加入背包并回读核对…",
+  cancel: "正在取消预览…",
+  status: "正在读取添加状态…",
+  recover: "正在恢复核对结果…",
+};
+
 const STORAGE="nioh3-live-equipment-add";
 const catalog=ADD_CATALOG;
 const effectName=(id:number)=>fillTemplateSlots(plainGameText(data.editorEffects.find(row=>row.id===String(id))?.name||`0x${id.toString(16).toUpperCase()}`),"增益效果","异常状态").replaceAll("{}","（特定对象）");
@@ -57,18 +68,21 @@ export function LiveEquipmentAdd({onBusy,onAdded}:{onBusy?:(busy:boolean)=>void;
   const [item,setItem]=useState<number|null>(null);
   const [enhancedRules, setEnhancedRules] = useState<{item: number; skills: EnhancedSkillEntry[]} | null>(null);
   const [enhancedChoice, setEnhancedChoice] = useState<{item: number; skill: number} | null>(null);
+  const [dropMask, setDropMask] = useState<DropMask>(1);
   const [level,setLevel]=useState(pc30001 ? "200" : "180"),[plus,setPlus]=useState("20"),[rarity,setRarity]=useState("4"),[manualSeed,setManualSeed]=useState("0");
   // The checkpoint backs up the save chosen in the shared picker; with none chosen the worker picks the only save.
   const save=useSyncExternalStore(saveSession?saveSession.subscribe:()=>()=>{},saveSession?saveSession.getSnapshot:()=>null);
   const backupPath=save?.selected?.path??"";
-  const [recoveryMessage,setRecoveryMessage]=useState("");
+  const [recoveryMessage,setRecoveryMessage]=useState(""),[recoveryTech,setRecoveryTech]=useState("");
   const [operation,setOperation]=useState<string|null>(null),[result,setResult]=useState<Addition|null>(null);
-  const [busy,setBusy]=useState(false),[confirmed,setConfirmed]=useState(false),[message,setMessage]=useState("");
+  const [busy,setBusy]=useState(false),[pendingAction,setPendingAction]=useState<PendingAction>(null);
+  const [confirmed,setConfirmed]=useState(false),[message,setMessage]=useState(""),[messageTech,setMessageTech]=useState("");
   const [dropping,setDropping]=useState(false);
   const [wanted, setWanted] = useState<WantedEffect[]>([]);
   const [wantedReview, setWantedReview] = useState<WantedReview>(manualReview);
   const [selection, setSelection] = useState<{context: LiveEquipmentSearchContext; seed: string} | null>(null);
   const mounted=useRef(false),running=useRef(false),current=useRef<string|null>(null);
+  const statusCardRef = useRef<HTMLDivElement>(null);
   const callbacks=useRef({onBusy,onAdded});callbacks.current={onBusy,onAdded};
   const rows=useMemo(()=>catalog.filter(row=>matchesClass(row.id,row,kind,type)&&(!school||row.school===school)&&(!query||(`${row.name} ${row.id} ${row.major} ${row.type}`).toLowerCase().includes(query.toLowerCase()))),[query,kind,type,school]);
   const selectedSave = save?.selected ?? null;
@@ -84,9 +98,24 @@ export function LiveEquipmentAdd({onBusy,onAdded}:{onBusy?:(busy:boolean)=>void;
   const selectedSeed = selection?.context === context ? selection.seed : null;
   const seed = selectedSeed ?? manualSeed;
   const numbers = {level: context.level, plus: context.plus, rarity: context.rarity, seed: integer(seed, 0, 65535)};
+  function setNotice(rawValue: unknown, target: "main" | "recovery" = "main") {
+    const raw = stripErrorPrefix(errorText(rawValue)).trim();
+    const friendly = publicError(raw, "equipment");
+    const tech = friendly !== raw ? raw : "";
+    if (target === "main") { setMessage(friendly); setMessageTech(tech); }
+    else { setRecoveryMessage(friendly); setRecoveryTech(tech); }
+  }
+  function clearNotices() {
+    setMessage(""); setMessageTech(""); setRecoveryMessage(""); setRecoveryTech("");
+  }
   function changeSeed(value: string) {
     setSelection(null);
     setManualSeed(value);
+  }
+  function handleQuickTier(nextRarity: 5, nextDropMask: DropMask) {
+    setRarity(String(nextRarity));
+    setDropMask(nextDropMask);
+    setSelection(null);
   }
   const skills = enhancedRules?.item === item ? enhancedRules.skills : undefined;
   const canSelectSkill = canEditEnhancedSkill({pc3: pc30001, hell: false, rarity: numbers.rarity ?? 0, enhancedSkills: skills});
@@ -109,11 +138,19 @@ export function LiveEquipmentAdd({onBusy,onAdded}:{onBusy?:(busy:boolean)=>void;
   const locked=busy||operation!==null;
   const terminal=result&&["verified","dispatched_unverified","cancelled","rejected_before_dispatch","rejected_before_insertion"].includes(result.state);
   const previewMatches = wantedReview.kind === "known" && !!result?.preview && matchesWanted(result.preview.effects, wantedReview.groups);
+  const showStatusCard = !!(pendingAction || operation || result || message || recoveryMessage);
+
+  // Bring the top status & review card into view whenever a preview, error, or terminal outcome arrives.
+  useEffect(() => {
+    if (result || message || recoveryMessage) {
+      statusCardRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+  }, [result, message, recoveryMessage]);
 
   async function request(action:"prepare"|"execute"|"status"|"recover"|"cancel",id:string) {
     if(running.current)return;
     if(action==="execute"&&(!confirmed||result?.state!=="prepared"||!result.plan_digest||!previewMatches))return;
-    running.current=true;setBusy(true);callbacks.current.onBusy?.(true);setMessage("");setRecoveryMessage("");
+    running.current=true;setBusy(true);setPendingAction(action);callbacks.current.onBusy?.(true);clearNotices();
     try {
       const submit=()=>action==="prepare" ? window.operations.execute({method:"runtime.equipment_add_prepare",params:{operation_id:id,item_id:item!,level:numbers.level!,plus:numbers.plus!,rarity:numbers.rarity!,seed:numbers.seed!,...(chosenSkill !== undefined ? {enhanced_skill: chosenSkill} : {}),...(backupPath.trim()?{save_path:backupPath.trim()}:{})}})
         : action==="execute" ? window.operations.execute({method:"runtime.equipment_add_execute",params:{operation_id:id,plan_digest:result!.plan_digest!,confirmed:true}})
@@ -125,14 +162,14 @@ export function LiveEquipmentAdd({onBusy,onAdded}:{onBusy?:(busy:boolean)=>void;
       if(!mounted.current||current.current!==id)return;
       const addition: Addition = reply.equipment_add;
       setResult(addition);setConfirmed(false);
-      if(addition.error && !addition.enhanced_skill_unverified)setMessage(addition.error);
+      if(addition.error && !addition.enhanced_skill_unverified)setNotice(addition.error, "main");
       // A repeated read that changes nothing must still answer the click.
-      else if((action==="status"||action==="recover")&&reply.equipment_add.state==="uncertain")setRecoveryMessage("仍无法确认结果。请回到游戏菜单后再点“恢复核对”；如果游戏已重启或一直无法确认，请看背包里有没有这件装备，再点“放下此记录”。");
+      else if((action==="status"||action==="recover")&&reply.equipment_add.state==="uncertain")setNotice("仍无法确认结果。请回到游戏菜单后再点“恢复核对”；如果游戏已重启或一直无法确认，请看背包里有没有这件装备，再点“放下此记录”。", "recovery");
       if(action==="execute"&&(addition.state==="verified"||addition.enhanced_skill_unverified))callbacks.current.onAdded?.();
     }catch(error){
       if(mounted.current&&current.current===id){
         setConfirmed(false);setResult(previous=>({...previous,operation_id:id,state:"uncertain",plan_digest:previous?.plan_digest??null,process_id:previous?.process_id??0,slot_index:previous?.slot_index??null,preview:previous?.preview??null,error:null}));
-        setMessage(errorText(error));
+        setNotice(error, "main");
         if(action!=="status"){
           // Resolve the same UUID once by reading its receipt. Never replay a
           // prepare or execute request whose response failed.
@@ -143,21 +180,25 @@ export function LiveEquipmentAdd({onBusy,onAdded}:{onBusy?:(busy:boolean)=>void;
             if(!mounted.current||current.current!==id)return;
             const addition: Addition = checked.equipment_add;
             setResult(addition);
-            if (!addition.enhanced_skill_unverified) setRecoveryMessage(addition.error||"已读取本次操作状态，未重新执行添加。");
+            if (!addition.enhanced_skill_unverified) setNotice(addition.error||"已读取本次操作状态，未重新执行添加。", "recovery");
             if(action==="execute"&&(addition.state==="verified"||addition.enhanced_skill_unverified))callbacks.current.onAdded?.();
           }catch(statusError){
-            if(mounted.current&&current.current===id)setRecoveryMessage("状态核对失败："+errorText(statusError));
+            if(mounted.current&&current.current===id){
+              const raw = stripErrorPrefix(errorText(statusError)).trim();
+              setRecoveryMessage("状态核对失败：" + publicError(raw, "equipment"));
+              setRecoveryTech(raw);
+            }
           }
         }
       }
     }finally{
-      running.current=false;if(mounted.current)setBusy(false);callbacks.current.onBusy?.(false);
+      running.current=false;if(mounted.current){setBusy(false);setPendingAction(null);}callbacks.current.onBusy?.(false);
     }
   }
   useEffect(()=>{
     mounted.current=true;
     try {const stored=storedOperation();if(stored){const id=stored.operationId;current.current=id;setOperation(id);setWantedReview(stored.review);void request("status",id);}}
-    catch(error){setMessage(errorText(error));}
+    catch(error){setNotice(error, "main");}
     return ()=>{mounted.current=false;callbacks.current.onBusy?.(false);};
   },[]);
   function prepare(){
@@ -165,11 +206,11 @@ export function LiveEquipmentAdd({onBusy,onAdded}:{onBusy?:(busy:boolean)=>void;
     const id=crypto.randomUUID();
     const required=wanted.map(entry=>entry.ids);
     try{localStorage.setItem(STORAGE,JSON.stringify({operation_id:id,wanted:required}));}
-    catch(error){setMessage(errorText(error));return;}
+    catch(error){setNotice(error, "main");return;}
     current.current=id;setOperation(id);setWantedReview({kind: "known", groups: required});setResult(null);setConfirmed(false);void request("prepare",id);
   }
   function clear(){
-    localStorage.removeItem(STORAGE);current.current=null;setOperation(null);setResult(null);setWantedReview(manualReview);setConfirmed(false);setMessage("");setRecoveryMessage("");setDropping(false);
+    localStorage.removeItem(STORAGE);current.current=null;setOperation(null);setResult(null);setWantedReview(manualReview);setConfirmed(false);clearNotices();setDropping(false);
   }
   function newItem(){
     if(!terminal||busy)return;
@@ -184,17 +225,75 @@ export function LiveEquipmentAdd({onBusy,onAdded}:{onBusy?:(busy:boolean)=>void;
   const preview=result?.preview;
   const previewSkill=preview?.enhanced_skill ?? 0;
   const previewBonus=preview?.enhanced_skill_bonus_kind;
-  return <section className="live-equipment-add">
+  const lockExplanation = !operation
+    ? ""
+    : terminal
+      ? "当前操作已结束，下方表单已锁定。点击「准备另一件装备」即可继续选择新装备。"
+      : result?.state === "prepared"
+        ? "预览已生成，请在上方核对并确认加入背包，或取消本次添加。处理完成前下方表单已锁定。"
+        : result?.state === "uncertain"
+          ? "上次操作结果尚未确认，下方表单已锁定。请先读取添加状态或恢复核对，不要重复添加。"
+          : "当前有一条待处理的实时添加记录，处理完成前下方表单已锁定。";
+
+  return <section className={"live-equipment-add" + (operation ? " has-operation" : "")}>
     <header className="live-equipment-heading">
       <h2>实时添加装备</h2>
       <p>先由游戏按种子生成预览，确认后再加入背包。难度、进度和已习得信息由当前游戏角色决定。</p>
     </header>
     <p className="equipment-notes">请先读档进入角色，操作时让游戏停在菜单。添加后到神社存档即可保存，无需关闭游戏。</p>
+    {showStatusCard && (
+      <section className="live-equipment-status-card" ref={statusCardRef} aria-live="polite">
+        {pendingAction && (
+          <div className="live-equipment-progress" role="status">
+            <strong>{PENDING_LABEL[pendingAction]}</strong>
+            <div className="live-equipment-progress-bar" aria-hidden="true"><span /></div>
+          </div>
+        )}
+        {operation && (
+          <div className="live-equipment-lock-banner" role="status">
+            <span>{lockExplanation}</span>
+            {terminal && (
+              <button type="button" data-action="new-equipment" className="primary" disabled={busy} onClick={newItem}>准备另一件装备</button>
+            )}
+          </div>
+        )}
+        <Notice text={message} technical={messageTech} subject="equipment"/>
+        <Notice text={recoveryMessage} technical={recoveryTech} subject="equipment"/>
+        {result&&<div className="live-equipment-state-panel" data-state={result.state}>
+          {preview&&<div className="live-equipment-preview"><h3>游戏生成的装备</h3><p>{itemName(preview.item_id)} · {preview.level} +{preview.plus} · <span>稀有度</span> {preview.rarity}</p>{preview.set_bonus_plus !== undefined &&
+            <p>{setBonusPlusStatus(preview.set_bonus_plus)}</p>}{pc30001 && previewSkill > 0 && <p><span>强化武技</span> {pc3SkillText(previewSkill)} {previewBonus && enhancedBonusShortTag(previewBonus)}</p>}<ul>{preview.effects.filter(effect=>effect.effect_id!==0xffffffff).map((effect,index)=><li key={index}><span>{effect.star?"✦ ":""}{effectName(effect.effect_id)}</span><b>{effect.value}</b></li>)}</ul></div>}
+          {result.state==="prepared"&&<>
+            {wantedReview.kind==="known"&&wantedReview.groups.length>0&&<p className="equipment-notes"><span>本次要求的词条</span>：{wantedReview.groups.map(ids=>effectName(ids[0])).join("、")}</p>}
+            {wantedReview.kind==="invalid"&&<Notice subject="equipment" text="无法核对已保存的词条条件。请取消本次添加，然后重新准备。"/>}
+            {wantedReview.kind==="known"&&!previewMatches&&<Notice subject="equipment" text="游戏预览未包含全部所选词条，不能确认添加。请取消本次添加，核对目标存档与当前角色及进度后重新查找。"/>}
+            <label className="live-equipment-confirm"><input data-action="confirm-equipment" type="checkbox" checked={confirmed} disabled={busy||!previewMatches} onChange={event=>setConfirmed(event.target.checked)}/>我已核对预览，确认添加这一件装备</label>
+            <div className="live-equipment-actions">
+              <button type="button" data-action="execute-equipment" className="primary" disabled={busy||!previewMatches||!confirmed||!result.plan_digest} onClick={()=>operation&&void request("execute",operation)}>{pendingAction==="execute"?"正在将装备加入背包并回读核对…":"确认加入背包"}</button>
+              <button type="button" data-action="cancel-equipment" disabled={busy} onClick={()=>operation&&void request("cancel",operation)}>{pendingAction==="cancel"?"正在取消预览…":"取消本次添加"}</button>
+            </div>
+          </>}
+          {result.state==="uncertain"&&<p>结果尚未确认。请读取状态或恢复核对，程序不会再次执行添加。</p>}
+          {result.state==="verified"&&<Notice subject="equipment" tone="success" text="装备已加入背包并回读核对。到神社存档后即可保存。"/>}
+          {result.enhanced_skill_unverified && <p>{localize("装备已加入背包，但强化武技未能回读确认。请在游戏中核对栏位")} {result.slot_index == null ? "—" : result.slot_index + 1}。</p>}
+          {result.state==="dispatched_unverified"&&!result.enhanced_skill_unverified&&<p>游戏已执行添加，但核对前背包已经变化（例如装备被卖掉，或游戏重启过），无法逐项核对。请在游戏背包里查看；不要为同一件装备重复添加。</p>}
+          {result.state==="cancelled"&&<p>本次添加已取消。</p>}
+          {result.state==="rejected_before_dispatch"&&<p>本次添加未执行。可重新选择装备或种子。</p>}
+          {result.state==="rejected_before_insertion"&&<p>构造结果与预览不一致，装备没有加入背包。已核对背包未变，可重新准备。</p>}
+        </div>}
+        {operation&&<div className="live-equipment-actions">
+          <button type="button" data-action="status-equipment" disabled={busy} onClick={()=>void request("status",operation)}>{pendingAction==="status"?"正在读取添加状态…":"读取添加状态"}</button>
+          <button type="button" data-action="recover-equipment" disabled={busy} onClick={()=>void request("recover",operation)}>{pendingAction==="recover"?"正在恢复核对结果…":"恢复核对"}</button>
+          {result?.state==="uncertain"&&!dropping&&<button type="button" data-action="drop-equipment" disabled={busy} onClick={()=>setDropping(true)}>放下此记录</button>}
+        </div>}
+        {operation&&dropping&&result?.state==="uncertain"&&<div className="live-equipment-drop"><p>放下后不再核对这次添加。请先在游戏背包里确认这件装备是否已经加入（卖掉的也算加入过），不要为同一件装备重复添加。</p><div className="live-equipment-actions"><button type="button" data-action="confirm-drop-equipment" disabled={busy} onClick={dropRecord}>确认放下</button><button type="button" data-action="keep-equipment" disabled={busy} onClick={()=>setDropping(false)}>继续保留</button></div></div>}
+        {operation&&<details className="equipment-notes"><summary>操作记录</summary><code>{operation}</code><p>切换页面或重启工具后可继续核对此记录，无需重新添加。</p></details>}
+      </section>
+    )}
     <div className="live-equipment-layout">
       <div className="live-equipment-picker">
         <label><span>搜索装备</span><input value={query} onChange={event=>setQuery(event.target.value)} disabled={locked}/></label>
         <fieldset className="live-equipment-filters" disabled={locked}><FacetFilter majors={[...MAJOR_ORDER,SET_MAJOR].map(value=>[value,null])} major={kind} onMajor={value=>{setKind(value);setType("");setSchool("");}} types={kind===SET_MAJOR?ADD_SETS:(ADD_TYPES.get(kind)??[]).map(value=>[value,null])} type={type} onType={setType} school={school} onSchool={kind==="防具"?setSchool:null}/></fieldset>
-        <ul className="live-equipment-items">{rows.map(row=><li key={row.id}><button data-action="pick-equipment" aria-pressed={item===row.id} className={item===row.id?"active":""} disabled={locked} onClick={()=>{setItem(row.id);setEnhancedChoice(null);}}>{itemName(row.id)}<small>{[row.type||row.major,row.school].filter(Boolean).join(" · ")}</small></button></li>)}</ul>
+        <ul className="live-equipment-items">{rows.map(row=><li key={row.id}><button type="button" data-action="pick-equipment" aria-pressed={item===row.id} className={item===row.id?"active":""} disabled={locked} onClick={()=>{setItem(row.id);setEnhancedChoice(null);}}>{itemName(row.id)}<small>{[row.type||row.major,row.school].filter(Boolean).join(" · ")}</small></button></li>)}</ul>
       </div>
       <div className="live-equipment-form">
         <h3>{item===null?"请选择装备":itemName(item)}</h3>
@@ -205,6 +304,11 @@ export function LiveEquipmentAdd({onBusy,onAdded}:{onBusy?:(busy:boolean)=>void;
             {PC3_RANGE_LABELS[key]}
           </small>}
         </label>)}</div>
+        {pc30001 && (
+          <div className="character-drop-row">
+            <DropMode value={dropMask} onChange={mask=>{setDropMask(mask);setSelection(null);}} disabled={locked} />
+          </div>
+        )}
         {canSelectSkill && item !== null && <div className="live-equipment-fields">
           <label><span>强化武技</span>
             <select data-action="select-live-add-enhanced-skill" value={chosenSkill ?? ""} disabled={locked}
@@ -220,37 +324,33 @@ export function LiveEquipmentAdd({onBusy,onAdded}:{onBusy?:(busy:boolean)=>void;
           {saveSession&&<fieldset className="live-equipment-save" disabled={locked}><SavePicker compact/></fieldset>}
           <p className="equipment-notes">添加前会备份上面选中的存档。</p>
         </div>
-        <LiveEquipmentSeedSearch context={context} selectedSeed={selectedSeed} locked={locked||!!save?.busy}
-          onWanted={setWanted} onSelect={selectedSeed=>setSelection({context, seed:selectedSeed})}
-          onResetSelection={()=>setSelection(null)} effectName={effectName}
-          onBusy={value=>{setBusy(value);callbacks.current.onBusy?.(value);}}/>
+        <LiveEquipmentSeedSearch
+          context={context}
+          selectedSeed={selectedSeed}
+          locked={locked||!!save?.busy}
+          dropMask={dropMask}
+          onDropMaskChange={mask=>{setDropMask(mask);setSelection(null);}}
+          onQuickTier={handleQuickTier}
+          onWanted={setWanted}
+          onSelect={nextSeed=>setSelection({context, seed:nextSeed})}
+          onResetSelection={()=>setSelection(null)}
+          effectName={effectName}
+          onBusy={value=>{setBusy(value);callbacks.current.onBusy?.(value);}}
+        />
         <div className="live-equipment-prepare">
-          <p className="equipment-notes">种子范围为 0–65535。不同种子会得到不同词条；预览没有想要的结果时，可取消后换种子。</p>
-          <button data-action="prepare-equipment" className="primary" disabled={!valid||locked} onClick={prepare}>生成实时预览</button>
+          <div className="live-equipment-prepare-meta">
+            {selectedSeed !== null ? (
+              <span className="seed-selected-badge">
+                {localizeFormat("已选中种子 #{seed} — 可直接点击「生成实时预览」", {seed: selectedSeed})}
+              </span>
+            ) : (
+              <p className="equipment-notes">种子范围为 0–65535。不同种子会得到不同词条；预览没有想要的结果时，可取消后换种子。</p>
+            )}
+          </div>
+          <button type="button" data-action="prepare-equipment" className="primary" disabled={!valid||locked} onClick={prepare}>
+            {pendingAction==="prepare" ? "正在请求游戏生成预览…" : "生成实时预览"}
+          </button>
         </div>
-        <Notice text={message}/>
-        <Notice text={recoveryMessage}/>
-        {result&&<div data-state={result.state}>
-          {preview&&<div className="live-equipment-preview"><h3>游戏生成的装备</h3><p>{itemName(preview.item_id)} · {preview.level} +{preview.plus} · <span>稀有度</span> {preview.rarity}</p>{preview.set_bonus_plus !== undefined &&
-            <p>{setBonusPlusStatus(preview.set_bonus_plus)}</p>}{pc30001 && previewSkill > 0 && <p><span>强化武技</span> {pc3SkillText(previewSkill)} {previewBonus && enhancedBonusShortTag(previewBonus)}</p>}<ul>{preview.effects.filter(effect=>effect.effect_id!==0xffffffff).map((effect,index)=><li key={index}><span>{effect.star?"✦ ":""}{effectName(effect.effect_id)}</span><b>{effect.value}</b></li>)}</ul></div>}
-          {result.state==="prepared"&&<>
-            {wantedReview.kind==="known"&&wantedReview.groups.length>0&&<p className="equipment-notes"><span>本次要求的词条</span>：{wantedReview.groups.map(ids=>effectName(ids[0])).join("、")}</p>}
-            {wantedReview.kind==="invalid"&&<Notice text="无法核对已保存的词条条件。请取消本次添加，然后重新准备。"/>}
-            {wantedReview.kind==="known"&&!previewMatches&&<Notice text="游戏预览未包含全部所选词条，不能确认添加。请取消本次添加，核对目标存档与当前角色及进度后重新查找。"/>}
-            <label className="live-equipment-confirm"><input data-action="confirm-equipment" type="checkbox" checked={confirmed} disabled={busy||!previewMatches} onChange={event=>setConfirmed(event.target.checked)}/>我已核对预览，确认添加这一件装备</label>
-            <div className="live-equipment-actions"><button data-action="execute-equipment" className="primary" disabled={busy||!previewMatches||!confirmed||!result.plan_digest} onClick={()=>operation&&void request("execute",operation)}>确认加入背包</button><button data-action="cancel-equipment" disabled={busy} onClick={()=>operation&&void request("cancel",operation)}>取消本次添加</button></div>
-          </>}
-          {result.state==="uncertain"&&<p>结果尚未确认。请读取状态或恢复核对，程序不会再次执行添加。</p>}
-          {result.state==="verified"&&<Notice tone="success" text="装备已加入背包并回读核对。到神社存档后即可保存。"/>}
-          {result.enhanced_skill_unverified && <p>{localize("装备已加入背包，但强化武技未能回读确认。请在游戏中核对栏位")} {result.slot_index == null ? "—" : result.slot_index + 1}。</p>}
-          {result.state==="dispatched_unverified"&&!result.enhanced_skill_unverified&&<p>游戏已执行添加，但核对前背包已经变化（例如装备被卖掉，或游戏重启过），无法逐项核对。请在游戏背包里查看；不要为同一件装备重复添加。</p>}
-          {result.state==="cancelled"&&<p>本次添加已取消。</p>}
-          {result.state==="rejected_before_dispatch"&&<p>本次添加未执行。可重新选择装备或种子。</p>}
-          {result.state==="rejected_before_insertion"&&<p>构造结果与预览不一致，装备没有加入背包。已核对背包未变，可重新准备。</p>}
-        </div>}
-        {operation&&<div className="live-equipment-actions"><button data-action="status-equipment" disabled={busy} onClick={()=>void request("status",operation)}>读取添加状态</button><button data-action="recover-equipment" disabled={busy} onClick={()=>void request("recover",operation)}>恢复核对</button>{terminal&&<button data-action="new-equipment" disabled={busy} onClick={newItem}>准备另一件装备</button>}{result?.state==="uncertain"&&!dropping&&<button data-action="drop-equipment" disabled={busy} onClick={()=>setDropping(true)}>放下此记录</button>}</div>}
-        {operation&&dropping&&result?.state==="uncertain"&&<div className="live-equipment-drop"><p>放下后不再核对这次添加。请先在游戏背包里确认这件装备是否已经加入（卖掉的也算加入过），不要为同一件装备重复添加。</p><div className="live-equipment-actions"><button data-action="confirm-drop-equipment" disabled={busy} onClick={dropRecord}>确认放下</button><button data-action="keep-equipment" disabled={busy} onClick={()=>setDropping(false)}>继续保留</button></div></div>}
-        {operation&&<details className="equipment-notes"><summary>操作记录</summary><code>{operation}</code><p>切换页面或重启工具后可继续核对此记录，无需重新添加。</p></details>}
       </div>
     </div>
   </section>;

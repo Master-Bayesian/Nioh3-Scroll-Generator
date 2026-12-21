@@ -112,8 +112,8 @@ try{
   const rejected=await calls();
   check(locale+' rejected prepare automatically reads same UUID once',rejected.length===2&&rejected[0].method.endsWith('_prepare')&&rejected[1].method.endsWith('_status')&&rejected[0].id===rejected[1].id);
   check(locale+' prewrite refusal allows next preparation',await next.isEnabled()&&await page.locator('[data-action=execute-equipment]').count()===0);
-  check(locale+' source selection refusal gives localized recovery',(await page.locator('.live-equipment-form .notice p').first().innerText()).includes(({'zh-CN':'目标存档','en-US':'Target save','ja-JP':'対象セーブ'})[locale]));
-  check(locale+' exact backend error retained in technical details',(await page.locator('.live-equipment-form .notice code').allTextContents()).join(' ').includes('EQUIPMENT_BACKUP_SOURCE_REQUIRED'));
+  check(locale+' source selection refusal gives localized recovery',(await page.locator('.live-equipment-status-card .notice p').first().innerText()).includes(({'zh-CN':'目标存档','en-US':'Target save','ja-JP':'対象セーブ'})[locale]));
+  check(locale+' exact backend error retained in technical details',(await page.locator('.live-equipment-status-card .notice code').allTextContents()).join(' ').includes('EQUIPMENT_BACKUP_SOURCE_REQUIRED'));
   check(locale+' requested seed retained',await page.locator('[data-field=seed]').inputValue()==='123');
   await prepare.scrollIntoViewIfNeeded();const shot=join(output,'equipment-'+locale+'-backup-recovery.png');await page.screenshot({path:shot,fullPage:true});report.screenshots.push(shot);
   await next.click();check(locale+' next preparation retains editable input',await backup.isEnabled()&&await backup.inputValue()==='123');
@@ -132,7 +132,7 @@ try{
   await resetCalls();await page.evaluate(()=>{window.__fault='rejected';window.__statusError='STATUS_READ_FAILED: fixture receipt unreadable';});await prepare.click();await settled('uncertain');
   const failedStatus=await calls();
   check(locale+' failed receipt query remains fenced',failedStatus.length===2&&failedStatus[1].method.endsWith('_status')&&await next.count()===0&&await backup.isDisabled());
-  check(locale+' original and status error both visible',(await page.locator('.live-equipment-form .notice code').allTextContents()).join(' ').includes('EQUIPMENT_BACKUP_SOURCE_REQUIRED')&&(await page.locator('.live-equipment-form').innerText()).includes('STATUS_READ_FAILED'));
+  check(locale+' original and status error both visible',(await page.locator('.live-equipment-status-card .notice code').allTextContents()).join(' ').includes('EQUIPMENT_BACKUP_SOURCE_REQUIRED')&&(await page.locator('.live-equipment-status-card').innerText()).includes('STATUS_READ_FAILED'));
   await page.evaluate(()=>{window.__statusError=null;});await page.locator('[data-action=status-equipment]').click();await settled('rejected_before_dispatch');
   check(locale+' manual status retry safely resolves prewrite failure',await next.isEnabled());
   await next.click();await page.locator('[data-action=pick-equipment]').first().click();
