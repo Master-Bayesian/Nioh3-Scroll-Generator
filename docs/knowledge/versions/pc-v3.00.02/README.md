@@ -12,7 +12,7 @@ This directory records compatibility, shifted runtime offsets, and live-write ac
 PC `v3.00.02` retains the PC `v3.00.01` offline generation rules, compact revision offset (`+0x23`), context progress offset (`+0x28`), inlined immediate `46`, and archive-loaded parameter tables from the verified executable. Masked instruction matching and read-only live observation confirmed all `22` text sites, `5` `.rdata` constants, and `3` data pointers in `pc_v3_00_02.json`.
 
 - **`archive_03` parity `[STATIC]`:** Between PC `3.0.1.0` and PC `3.0.2.0`, **`1,533 / 1,534` (`99.93%`)** mapped `archive_03` tables — including all generation, combat, curve, option, skill, set, and Grace tables (plus all `48 / 48` pinned `resources.rs` tables and `9 / 9` `optional_multiplier` shards) — are **SHA-256 byte-identical**. Only `ord 508` (`113 × 12`, `1,364` bytes, consumer `[OPEN]`) differs in `6` rows (`53, 54, 55, 106, 107, 108` vs `pc202 ord 423`).
-- **Executable / `.text` scope:** On-disk PC `3.0.2.0` `Nioh3.exe` `.text` is SteamStub-encrypted, so instruction disassembly in the shared PC `3.0.x` mechanics and combat manuals below is verified on unencrypted PC `3.0.1.0` `.text` with byte-identical data tables on `3.0.2.0`. Table hashes establish identical pinned offline inputs and outputs under the same implementation; they do not independently prove unchanged executable code outside the `22` anchored sites in `pc_v3_00_02.json`.
+- **Executable / `.text` scope:** On-disk PC `3.0.2.0` `Nioh3.exe` `.text` is SteamStub-encrypted, so instruction disassembly in the shared PC `3.0.x` mechanics and combat manuals below is verified on unencrypted PC `3.0.1.0` `.text` with byte-identical data tables on `3.0.2.0`. Table hashes establish identical pinned offline inputs and outputs under the same implementation; they do not independently prove unchanged executable code outside the `22` anchored sites in `pc_v3_00_02.json`. The equipment, Forge, Shura, Stone of Penance, and scroll lifecycle clusters in [double-grace-and-lifecycle-audit.md](double-grace-and-lifecycle-audit.md) were additionally verified directly against a live-dumped PC `3.0.2.0` `.text`/`.rdata` snapshot.
 - Code and data RVAs shifted in the `3.0.2.0` executable; exact-version, hash-gated profiles are mandatory and PC `3.00.01` runtime addresses must never be applied directly to `3.00.02`.
 
 ## Scroll Paths
@@ -27,6 +27,7 @@ PC `v3.00.02` retains the PC `v3.00.01` offline generation rules, compact revisi
 - [Ethereal weapons, gear rules, and Enhanced Martial Arts (`神宝` / `强化武技` / `地狱武技` / `八尺琼勾玉`)](../pc-v3.00.01/ethereal-weapons-and-gear-rules.md)
 - [DLC2 endgame tables, Graces, Penance, and restricted skills (`恩宠` / `难行石` / `深层修罗`)](../pc-v3.00.01/dlc2-endgame-tables-and-graces.md)
 - [Grace of Atago Gongen and Arts Proficiency damage (爱宕权现 / 琢技) — live Iai comparison](atago-gongen-iai.md)
+- [Double-Grace forensic audit, equipment/scroll lifecycle & state-machine verification](double-grace-and-lifecycle-audit.md)
 - [Combat and damage mechanics manual (`伤害公式` / `强化武技` / `地狱武技` / `精力伤害`)](../pc-v3.00.01/combat-damage-mechanics.md)
 - [PC v2.02 → PC v3.00.01 / v3.00.02 combat and table diff](../pc-v3.00.01/pc202-to-pc30001-combat-diff.md)
 

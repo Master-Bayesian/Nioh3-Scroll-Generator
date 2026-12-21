@@ -20,6 +20,7 @@
       - [Combat and damage mechanics](knowledge/versions/pc-v3.00.01/combat-damage-mechanics.md) — damage formula, Enhanced Martial Art & Hell weapon channels, and Ki damage.
       - [PC v2.02 to v3.00.01 / v3.00.02 combat diff](knowledge/versions/pc-v3.00.01/pc202-to-pc30001-combat-diff.md) — combat formula and data-table changes from PC 2.02 to DLC2.
     - [PC v3.00.02 (`3.0.2.0`)](knowledge/versions/pc-v3.00.02/README.md) — shifted runtime offsets, live-write matrix, postcheck forensics, and remaining acceptance boundaries.
+      - [Double-Grace and equipment/scroll lifecycle audit](knowledge/versions/pc-v3.00.02/double-grace-and-lifecycle-audit.md) — PC `2.02` vs `3.0.2.0` Grace guard, Shura, Penance Stone escrow, confirmed scroll bugs, BFS/TLA+ state machines, and open boundaries.
   - **Historical PC 2.x (pre-DLC2):**
     - [PC v2.00.02](knowledge/versions/pc-v2.00.02/README.md)
     - [PC v2.01 (`2.0.1.0`)](knowledge/versions/pc-v2.01/README.md)

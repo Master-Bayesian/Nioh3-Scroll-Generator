@@ -1,0 +1,17 @@
+[
+  {
+    "name": "missing-seven-slot-guard",
+    "overrides": { "DisableSevenSlotGuard": true },
+    "expected": "Invariant NoDoubleGrace is violated"
+  },
+  {
+    "name": "unsynced-editor-patch",
+    "overrides": { "UnsyncedEditorPatch": true },
+    "expected": "Invariant NoUnmarkedGrace is violated"
+  },
+  {
+    "name": "r4-merge-grace-append",
+    "overrides": { "AllowR4MergeGraceAppend": true },
+    "expected": "Invariant NoGraceAndId1 is violated"
+  }
+]

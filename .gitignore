@@ -134,3 +134,4 @@ apps/tauri/src-tauri/gen/
 !research/native_pc3_search_device.inl
 !research/native_pc3_selftest.cpp
 !research/native_enemy_matcher.cuh
+!research/pc3_double_grace_state_machine.py
