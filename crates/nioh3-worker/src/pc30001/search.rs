@@ -21,7 +21,7 @@ use crate::{
     },
 };
 use crate::{
-    direct_seed::{SeedBackendChoice, SeedBackendPreference},
+    direct_seed::{DirectComputeMode, SeedBackendChoice, SeedBackendPreference},
     native_search::pc3,
 };
 use std::{
@@ -41,6 +41,7 @@ pub(crate) struct Factory {
     root: PathBuf,
     cuda_override: Option<PathBuf>,
     preference: Option<SeedBackendPreference>,
+    d3d11_mode: Option<DirectComputeMode>,
     cuda: OnceLock<Option<Arc<pc3::Device>>>,
     directcompute: OnceLock<Option<Arc<pc3::Device>>>,
 }
@@ -62,6 +63,7 @@ fn candidate_backends(pref: SeedBackendPreference) -> &'static [pc3::Backend] {
 impl Factory {
     pub fn new(root: &Path, path: Option<&Path>, source: Arc<engine::Materializer>) -> Self {
         let preference = SeedBackendPreference::from_environment();
+        let d3d11_mode = DirectComputeMode::from_environment();
         Self {
             legacy: preference
                 .and_then(|pref| SearchBackend::load_with_preference(root, path, pref))
@@ -70,6 +72,7 @@ impl Factory {
             root: root.to_owned(),
             cuda_override: path.map(Path::to_owned),
             preference,
+            d3d11_mode,
             cuda: OnceLock::new(),
             directcompute: OnceLock::new(),
         }
@@ -78,13 +81,17 @@ impl Factory {
     fn gpu_route(
         &self,
         preference: SeedBackendPreference,
+        d3d11_mode: DirectComputeMode,
         pivot: &Pivot,
         needs_calamity_path_reveal: bool,
         allow_fused: bool,
     ) -> GpuRoute {
         let mut legacy_choice = None;
         for &backend in candidate_backends(preference) {
-            if allow_fused {
+            let allow_fused_for_backend = allow_fused
+                && !(backend == pc3::Backend::DirectCompute
+                    && d3d11_mode == DirectComputeMode::Legacy);
+            if allow_fused_for_backend {
                 let cached = match backend {
                     pc3::Backend::Cuda => &self.cuda,
                     pc3::Backend::DirectCompute => &self.directcompute,
@@ -99,7 +106,11 @@ impl Factory {
                 }
             }
             if let Some(legacy) = &self.legacy {
-                if matches!(pivot, Pivot::PrimaryPivot { .. }) && legacy.preimage().is_err() {
+                if matches!(pivot, Pivot::PrimaryPivot { .. })
+                    && !legacy
+                        .preimage()
+                        .is_ok_and(|p| p.available())
+                {
                     continue;
                 }
                 let selected = legacy_choice.get_or_insert_with(|| {
@@ -179,6 +190,9 @@ impl SearchFactory for Factory {
         let preference = self.preference.ok_or_else(|| {
             CollectorError::new("INVALID_REQUEST", "Invalid NIOH3_SEED_BACKEND preference")
         })?;
+        let d3d11_mode = self.d3d11_mode.ok_or_else(|| {
+            CollectorError::new("INVALID_REQUEST", "Invalid NIOH3_D3D11_MODE preference")
+        })?;
         let qualified = pc.has_fused_resources();
         let pivot = compile(
             &pc.r,
@@ -202,6 +216,7 @@ impl SearchFactory for Factory {
             let needs_calamity_path_reveal = p.ctx.item == sc::CALAMITY && p.ctx.grade.get() == 4;
             match self.gpu_route(
                 preference,
+                d3d11_mode,
                 &pivot,
                 needs_calamity_path_reveal,
                 !needs_masterpiece_replay,

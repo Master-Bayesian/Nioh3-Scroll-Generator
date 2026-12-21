@@ -269,15 +269,237 @@ fn issue72_other_status_invalid_trial_and_non_r4_fail_closed() {
     let mut natural = q.clone();
     natural.primary_effect_ids.clear();
     natural.minimum_roll_percent_by_effect_id.clear();
+    let natural_pivot_trial = (1..=pc3::WINDOW_TRIALS)
+        .find(|&t| {
+            let pc = fixture.source.pc().unwrap();
+            let profile = Profile::parse(&query_params(&natural, 0)).unwrap();
+            let pivot = compile(&pc.r, profile, &natural, pc.map(profile), true).unwrap();
+            pivot_seed(&pivot, t).unwrap().is_some()
+        })
+        .expect("natural pivot witness trial");
     let mut device = fixture.device();
-    device.override_collect(Box::new(|_, _| {
-        Some((5, pc3::Backend::DirectCompute as u32, FAULT_TRIAL))
+    device.override_collect(Box::new(move |lo, hi| {
+        (lo < natural_pivot_trial && natural_pivot_trial <= hi).then_some((
+            5,
+            pc3::Backend::DirectCompute as u32,
+            natural_pivot_trial,
+        ))
     }));
     let scan = fixture.scan(&natural, Some(device));
-    let error = expect_failed(&scan, &fixture.request(&natural, 0, pc3::WINDOW_TRIALS));
-    assert!(error.contains(&format!("\"fault_seed\":{FAULT_SEED}")));
-    assert!(error.contains("\"cpu_replay\":\"succeeded\""));
-    assert!(error.contains("\"detail\":\"LEGACY_RECOVERY_INELIGIBLE\""));
+    assert!(matches!(scan.pivot, Pivot::Natural { .. }));
+    let healthy_natural = fixture.scan(&natural, Some(fixture.device()));
+    let natural_req = BatchRequest {
+        query: &natural,
+        level: natural.level,
+        result_count: 10,
+        max_trials_per_batch: pc3::WINDOW_TRIALS * 2,
+        start_after_trial: 0,
+        allow_cpu_fallback: false,
+    };
+    let expected_natural = run_pages(&healthy_natural, natural_req.clone());
+    let recovered_natural = run_pages(&scan, natural_req.clone());
+    assert_eq!(recovered_natural, expected_natural);
+    assert!(matches!(
+        *scan.fused.as_ref().unwrap().route.lock().unwrap(),
+        Route::DirectComputeLegacyFallback(LegacyFallback::DirectSeed(_))
+    ));
+    let mut cpu_req = natural_req;
+    cpu_req.allow_cpu_fallback = true;
+    assert_eq!(
+        run_pages(&fixture.scan(&natural, None), cpu_req),
+        expected_natural
+    );
+}
+
+#[test]
+fn natural_and_primary_pivot_recovery_and_fail_closed() {
+    let Some(fixture) = Fixture::load().filter(|f| f.backend == pc3::Backend::DirectCompute) else {
+        return;
+    };
+    // 1. Natural retry failure fails closed without CPU fallback even when opted in.
+    let mut natural = fixture.query.clone();
+    natural.primary_effect_ids.clear();
+    natural.minimum_roll_percent_by_effect_id.clear();
+    let natural_trial = {
+        let pc = fixture.source.pc().unwrap();
+        let profile = Profile::parse(&query_params(&natural, 0)).unwrap();
+        let pivot = compile(&pc.r, profile, &natural, pc.map(profile), true).unwrap();
+        (1..=pc3::WINDOW_TRIALS)
+            .find(|&t| pivot_seed(&pivot, t).unwrap().is_some())
+            .expect("natural witness")
+    };
+    let mut bad_natural_dev = fixture.device();
+    bad_natural_dev.override_requested_vendor(u32::MAX);
+    bad_natural_dev.override_collect(Box::new(move |_, _| {
+        Some((5, pc3::Backend::DirectCompute as u32, natural_trial))
+    }));
+    let bad_natural_scan = fixture.scan(&natural, Some(bad_natural_dev));
+    for allow_cpu_fallback in [false, true] {
+        let req = BatchRequest {
+            query: &natural,
+            level: natural.level,
+            result_count: 10,
+            max_trials_per_batch: pc3::WINDOW_TRIALS,
+            start_after_trial: 0,
+            allow_cpu_fallback,
+        };
+        let err = expect_failed(&bad_natural_scan, &req);
+        assert!(err.contains("\"pivot_kind\":\"natural\""));
+        assert!(err.contains("\"cpu_replay\":\"succeeded\""));
+        assert!(err.contains("\"detail\":\"LEGACY_DIRECTCOMPUTE_RETRY_FAILED\""));
+    }
+
+    // 2. R5 PrimaryPivot fault recovery (including family-crossing window check!).
+    let mut r5 = SearchQuery::for_version(
+        &json!({
+            "playthrough": 5,
+            "calamity_extra": true,
+            "revision": 2,
+            "rarity": 5,
+            "level": 200,
+            "primary_effect_ids": [],
+            "required_secondary_ids": [],
+            "required_secondary_id_groups": [],
+            "grace_effect_id": null,
+            "minimum_roll_percent_by_effect_id": [],
+            "auxiliary": {}
+        }),
+        true,
+    )
+    .unwrap();
+    fixture.source.resolve_query(&mut r5).unwrap();
+    let sample = fixture
+        .source
+        .pc()
+        .unwrap()
+        .compose(&query_params(&r5, 0x13579), Some(1))
+        .unwrap()
+        .0;
+    r5.primary_effect_ids = vec![sample.effects[0].effect_id];
+    let pc = fixture.source.pc().unwrap();
+    let profile = Profile::parse(&query_params(&r5, 0)).unwrap();
+    let r5_pivot = compile(&pc.r, profile, &r5, pc.map(profile), true).unwrap();
+    let family0_size = match &r5_pivot {
+        Pivot::PrimaryPivot { families } => {
+            assert!(families.len() >= 2, "expected two R5 promotion families");
+            families[0].pivot_state_count()
+        }
+        other => panic!("expected R5 PrimaryPivot, got {other:?}"),
+    };
+    let start_crossing = family0_size.saturating_sub(pc3::WINDOW_TRIALS / 2);
+    let stop_crossing = start_crossing + pc3::WINDOW_TRIALS;
+    let r5_witness = (start_crossing + 1..=stop_crossing)
+        .find(|&t| pivot_seed(&r5_pivot, t).unwrap().is_some())
+        .expect("R5 PrimaryPivot witness across family boundary");
+    let r5_req = BatchRequest {
+        query: &r5,
+        level: r5.level,
+        result_count: 50,
+        max_trials_per_batch: pc3::WINDOW_TRIALS * 2,
+        start_after_trial: start_crossing,
+        allow_cpu_fallback: false,
+    };
+    let healthy_r5 = fixture.scan(&r5, Some(fixture.device()));
+    let expected_r5 = run_pages(&healthy_r5, r5_req.clone());
+    assert!(!expected_r5.0.is_empty(), "expected R5 hits near family edge");
+
+    let mut r5_dev = fixture.device();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let calls_ref = calls.clone();
+    r5_dev.override_collect(Box::new(move |lo, hi| {
+        if lo < r5_witness && r5_witness <= hi {
+            assert_eq!(calls_ref.fetch_add(1, Ordering::Relaxed), 0);
+            Some((5, pc3::Backend::DirectCompute as u32, r5_witness))
+        } else {
+            None
+        }
+    }));
+    let recovered_r5 = fixture.scan(&r5, Some(r5_dev));
+    let actual_r5 = run_pages(&recovered_r5, r5_req.clone());
+    assert_eq!(actual_r5, expected_r5);
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+    assert!(matches!(
+        *recovered_r5.fused.as_ref().unwrap().route.lock().unwrap(),
+        Route::DirectComputeLegacyFallback(LegacyFallback::Preimage(_))
+    ));
+    let mut r5_cpu_req = r5_req.clone();
+    r5_cpu_req.allow_cpu_fallback = true;
+    assert_eq!(run_pages(&fixture.scan(&r5, None), r5_cpu_req), expected_r5);
+
+    // 3. R5 PrimaryPivot unavailable preimage vendor fails closed without CPU fallback.
+    let mut bad_r5_dev = fixture.device();
+    bad_r5_dev.override_requested_vendor(u32::MAX);
+    bad_r5_dev.override_collect(Box::new(move |_, _| {
+        Some((5, pc3::Backend::DirectCompute as u32, r5_witness))
+    }));
+    let bad_r5_scan = fixture.scan(&r5, Some(bad_r5_dev));
+    for allow_cpu_fallback in [false, true] {
+        let mut req = r5_req.clone();
+        req.allow_cpu_fallback = allow_cpu_fallback;
+        let err = expect_failed(&bad_r5_scan, &req);
+        assert!(err.contains("\"pivot_kind\":\"primary_pivot\""));
+        assert!(err.contains("\"cpu_replay\":\"succeeded\""));
+        assert!(err.contains("\"detail\":\"LEGACY_DIRECTCOMPUTE_UNAVAILABLE\""));
+    }
+    eprintln!(
+        "R5 PrimaryPivot recovery verified: {} hits across family boundary {family0_size}",
+        expected_r5.0.len()
+    );
+}
+
+#[test]
+fn d3d11_legacy_mode_routes_directly_without_fused_or_cpu_fallback() {
+    let Some(fixture) = Fixture::load().filter(|f| f.backend == pc3::Backend::DirectCompute) else {
+        return;
+    };
+    let factory = Factory {
+        legacy: SearchBackend::load_with_preference(
+            &fixture.root,
+            None,
+            SeedBackendPreference::DirectCompute,
+        )
+        .map(Arc::new),
+        source: fixture.source.clone(),
+        root: fixture.root.clone(),
+        cuda_override: None,
+        preference: Some(SeedBackendPreference::DirectCompute),
+        d3d11_mode: Some(DirectComputeMode::Legacy),
+        cuda: OnceLock::new(),
+        directcompute: OnceLock::new(),
+    };
+    let pc = fixture.source.pc().unwrap();
+    let profile = Profile::parse(&query_params(&fixture.query, 0)).unwrap();
+    let pivot = compile(&pc.r, profile, &fixture.query, pc.map(profile), true).unwrap();
+    assert!(matches!(
+        factory.gpu_route(
+            SeedBackendPreference::DirectCompute,
+            DirectComputeMode::Legacy,
+            &pivot,
+            false,
+            true,
+        ),
+        GpuRoute::Legacy(_)
+    ));
+    let no_legacy = Factory {
+        legacy: None,
+        source: fixture.source.clone(),
+        root: fixture.root.clone(),
+        cuda_override: None,
+        preference: Some(SeedBackendPreference::DirectCompute),
+        d3d11_mode: Some(DirectComputeMode::Legacy),
+        cuda: OnceLock::new(),
+        directcompute: OnceLock::new(),
+    };
+    assert!(matches!(
+        no_legacy.gpu_route(
+            SeedBackendPreference::DirectCompute,
+            DirectComputeMode::Legacy,
+            &pivot,
+            false,
+            true,
+        ),
+        GpuRoute::Unavailable
+    ));
 }
 
 #[test]

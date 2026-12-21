@@ -1,6 +1,9 @@
 //! Only decided window prefixes can update the public job cursor.
 use super::*;
 use crate::direct_seed::DirectSeed;
+use crate::preimage::{
+    PreimageAccelerator, DEFAULT_OUTPUT_CAPACITY, MAX_OUTPUT_CAPACITY,
+};
 use std::sync::Mutex;
 
 const MAX_HITS_PER_WINDOW: u32 = 4096;
@@ -13,9 +16,23 @@ pub(super) struct Fused {
 }
 
 /// Owned by one compiled job. A failed or cancelled retry cannot switch the route.
+enum LegacyFallback {
+    DirectSeed(DirectSeed),
+    Preimage(Arc<PreimageAccelerator>),
+}
+
 enum Route {
     Fused,
-    DirectComputeR4Fallback(DirectSeed),
+    DirectComputeLegacyFallback(LegacyFallback),
+}
+
+fn pivot_kind(pivot: &Pivot) -> &'static str {
+    match pivot {
+        Pivot::Natural { .. } => "natural",
+        Pivot::R4Primary { .. } => "r4_primary",
+        Pivot::PrimaryPivot { .. } => "primary_pivot",
+        _ => "unsupported",
+    }
 }
 
 impl Fused {
@@ -177,9 +194,15 @@ impl Scan {
                 end: (cursor + pc3::WINDOW_TRIALS).min(end),
             };
             let pending = b.result_count - matches.len();
-            if let Route::DirectComputeR4Fallback(legacy) = &*route {
-                let Some((decided, _)) =
-                    self.collect_legacy_r4(legacy, selected, b.query, pending, cancelled)?
+            if let Route::DirectComputeLegacyFallback(legacy) = &*route {
+                let Some((decided, _)) = self.collect_legacy_fallback(
+                    legacy,
+                    fused.device.requested_vendor(),
+                    selected,
+                    b.query,
+                    pending,
+                    cancelled,
+                )?
                 else {
                     break;
                 };
@@ -205,7 +228,7 @@ impl Scan {
                         else {
                             break 'collect;
                         };
-                        *route = Route::DirectComputeR4Fallback(legacy);
+                        *route = Route::DirectComputeLegacyFallback(legacy);
                         decided.publish(&mut cursor, &mut matches, &mut report);
                         progress(&report);
                         continue 'collect;
@@ -271,14 +294,17 @@ impl Scan {
         pending: usize,
         error: pc3::DispatchError,
         cancelled: &dyn Fn() -> bool,
-    ) -> std::result::Result<Option<(DirectSeed, Decided)>, CollectorError> {
+    ) -> std::result::Result<Option<(LegacyFallback, Decided)>, CollectorError> {
         let Some(fault) = error.evaluation_fault else {
             return Err(failed(error.message));
         };
+        let requested_vendor = fused.device.requested_vendor();
+        let kind = pivot_kind(&self.pivot);
         let mut receipt = json!({
             "event": "pc3_evaluation_fault",
             "backend": format!("{:?}", fused.device.backend()),
-            "requested_vendor_id": fused.device.requested_vendor(),
+            "pivot_kind": kind,
+            "requested_vendor_id": requested_vendor,
             "plan_digest": self.continuation,
             "window_start": window.start,
             "window_stop": window.end,
@@ -307,27 +333,58 @@ impl Scan {
                 .materialize(query, seed, trial, None)
                 .map_err(|_| "CPU_WITNESS_MATERIALIZATION_FAILED")?;
             receipt["cpu_replay"] = json!("succeeded");
-            if fused.device.backend() != pc3::Backend::DirectCompute
-                || !matches!(self.pivot, Pivot::R4Primary { .. })
-            {
+            if fused.device.backend() != pc3::Backend::DirectCompute {
                 return Err("LEGACY_RECOVERY_INELIGIBLE");
             }
-            if cancelled() {
-                receipt["recovery"] = json!("cancelled");
-                return Ok(None);
-            }
-            receipt["recovery"] = json!("legacy_directcompute_failed");
-            // The legacy export is DirectCompute-only. Bulk CPU opt-in and CUDA
+            let (legacy, recovery_label) = match &self.pivot {
+                Pivot::Natural { .. } => {
+                    if cancelled() {
+                        receipt["recovery"] = json!("cancelled");
+                        return Ok(None);
+                    }
+                    receipt["recovery"] = json!("legacy_directcompute_failed");
+                    let ds = DirectSeed::load_for_vendor(&fused.root, requested_vendor)
+                        .ok_or("LEGACY_DIRECTCOMPUTE_UNAVAILABLE")?;
+                    (LegacyFallback::DirectSeed(ds), "directcompute_natural_fallback")
+                }
+                Pivot::R4Primary { .. } => {
+                    if cancelled() {
+                        receipt["recovery"] = json!("cancelled");
+                        return Ok(None);
+                    }
+                    receipt["recovery"] = json!("legacy_directcompute_failed");
+                    let ds = DirectSeed::load_for_vendor(&fused.root, requested_vendor)
+                        .ok_or("LEGACY_DIRECTCOMPUTE_UNAVAILABLE")?;
+                    (LegacyFallback::DirectSeed(ds), "directcompute_r4_fallback")
+                }
+                Pivot::PrimaryPivot { .. } => {
+                    if cancelled() {
+                        receipt["recovery"] = json!("cancelled");
+                        return Ok(None);
+                    }
+                    receipt["recovery"] = json!("legacy_directcompute_failed");
+                    let path = crate::capabilities::effect_preimage_path(&fused.root, None);
+                    let preimage = PreimageAccelerator::load(&fused.root, Some(&path))
+                        .map_err(|_| "LEGACY_DIRECTCOMPUTE_UNAVAILABLE")?;
+                    if !preimage.available_for_vendor(requested_vendor) {
+                        return Err("LEGACY_DIRECTCOMPUTE_UNAVAILABLE");
+                    }
+                    (
+                        LegacyFallback::Preimage(Arc::new(preimage)),
+                        "directcompute_primary_pivot_fallback",
+                    )
+                }
+                _ => return Err("LEGACY_RECOVERY_INELIGIBLE"),
+            };
+            // Legacy recovery is DirectCompute-only. Bulk CPU opt-in and CUDA
             // availability cannot change the execution backend for this window.
-            let legacy = DirectSeed::load_for_vendor(&fused.root, fused.device.requested_vendor())
-                .ok_or("LEGACY_DIRECTCOMPUTE_UNAVAILABLE")?;
             let decided = self
-                .collect_legacy_r4(&legacy, window, query, pending, cancelled)
+                .collect_legacy_fallback(&legacy, requested_vendor, window, query, pending, cancelled)
                 .map_err(|_| "LEGACY_DIRECTCOMPUTE_RETRY_FAILED")?;
             match decided {
                 Some((decided, vendor_id)) => {
                     receipt["legacy_vendor_id"] = json!(vendor_id);
-                    receipt["recovery"] = json!("directcompute_r4_fallback");
+                    receipt["recovery"] = json!(recovery_label);
                     Ok(Some((legacy, decided)))
                 }
                 None => {
@@ -345,37 +402,161 @@ impl Scan {
         })
     }
 
-    fn collect_legacy_r4(
+    fn collect_legacy_fallback(
         &self,
-        legacy: &DirectSeed,
+        legacy: &LegacyFallback,
+        requested_vendor: u32,
         window: Selected,
         query: &SearchQuery,
         pending: usize,
         cancelled: &dyn Fn() -> bool,
     ) -> std::result::Result<Option<(Decided, u32)>, CollectorError> {
-        let Pivot::R4Primary { values, spec } = &self.pivot else {
-            return Err(failed(
-                "DirectCompute R4 recovery requires an R4 primary pivot",
-            ));
-        };
-        let (raw, vendor_id) = legacy
-            .r4_primary_with_vendor(
-                values,
-                spec,
-                PivotWindow {
-                    start_index: window.start,
-                    stop_index: window.end,
-                    draw_index: 1,
-                    low16_stride: self.pivot.low16_stride(),
-                },
-                (window.end - window.start) as usize,
-            )
-            .map_err(|error| {
-                failed(format!(
-                    "legacy DirectCompute R4 window {}..{}: {error:?}",
-                    window.start, window.end
-                ))
-            })?;
+        match (legacy, &self.pivot) {
+            (LegacyFallback::DirectSeed(ds), Pivot::Natural { values }) => {
+                let (raw, vendor_id) = ds
+                    .natural_with_vendor(
+                        values,
+                        PivotWindow {
+                            start_index: window.start,
+                            stop_index: window.end,
+                            draw_index: 1,
+                            low16_stride: self.pivot.low16_stride(),
+                        },
+                    )
+                    .map_err(|error| {
+                        failed(format!(
+                            "legacy DirectCompute Natural window {}..{}: {error:?}",
+                            window.start, window.end
+                        ))
+                    })?;
+                self.validate_and_accept_legacy_hits(
+                    "Natural",
+                    raw,
+                    vendor_id,
+                    requested_vendor,
+                    window,
+                    query,
+                    pending,
+                    cancelled,
+                )
+            }
+            (LegacyFallback::DirectSeed(ds), Pivot::R4Primary { values, spec }) => {
+                let (raw, vendor_id) = ds
+                    .r4_primary_with_vendor(
+                        values,
+                        spec,
+                        PivotWindow {
+                            start_index: window.start,
+                            stop_index: window.end,
+                            draw_index: 1,
+                            low16_stride: self.pivot.low16_stride(),
+                        },
+                        (window.end - window.start) as usize,
+                    )
+                    .map_err(|error| {
+                        failed(format!(
+                            "legacy DirectCompute R4 window {}..{}: {error:?}",
+                            window.start, window.end
+                        ))
+                    })?;
+                self.validate_and_accept_legacy_hits(
+                    "R4",
+                    raw,
+                    vendor_id,
+                    requested_vendor,
+                    window,
+                    query,
+                    pending,
+                    cancelled,
+                )
+            }
+            (LegacyFallback::Preimage(preimage), Pivot::PrimaryPivot { families }) => {
+                let mut raw = Vec::new();
+                let mut offset = 0u64;
+                let mut last_vendor = 0u32;
+                for family in families.iter() {
+                    let family_size = family.pivot_state_count();
+                    let family_start = offset;
+                    let family_stop = offset + family_size;
+                    offset = family_stop;
+                    let local_start = window.start.max(family_start);
+                    let local_stop = window.end.min(family_stop);
+                    if local_start >= local_stop {
+                        continue;
+                    }
+                    let span = local_stop - local_start;
+                    let capacity = span
+                        .div_ceil(8)
+                        .clamp(DEFAULT_OUTPUT_CAPACITY as u64, MAX_OUTPUT_CAPACITY as u64)
+                        as usize;
+                    let (hits, vendor_id) = preimage
+                        .collect_matches_with_vendor(
+                            &family.values,
+                            &family.descriptors,
+                            &family.params,
+                            local_start - family_start,
+                            local_stop - family_start,
+                            capacity,
+                            requested_vendor,
+                        )
+                        .map_err(|error| {
+                            failed(format!(
+                                "legacy DirectCompute PrimaryPivot window {}..{}: {error}",
+                                window.start, window.end
+                            ))
+                        })?;
+                    if vendor_id == 0
+                        || (requested_vendor != 0 && vendor_id != requested_vendor)
+                    {
+                        return Err(failed(format!(
+                            "legacy DirectCompute PrimaryPivot unexpected vendor 0x{vendor_id:04X}"
+                        )));
+                    }
+                    last_vendor = vendor_id;
+                    for (seed, local_trial) in hits {
+                        raw.push(PivotMatch {
+                            seed,
+                            trial: family_start + local_trial + 1,
+                        });
+                    }
+                }
+                raw.sort_unstable_by_key(|hit| hit.trial);
+                self.validate_and_accept_legacy_hits(
+                    "PrimaryPivot",
+                    raw,
+                    last_vendor,
+                    requested_vendor,
+                    window,
+                    query,
+                    pending,
+                    cancelled,
+                )
+            }
+            _ => Err(failed(
+                "legacy DirectCompute recovery backend does not match pivot family",
+            )),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn validate_and_accept_legacy_hits(
+        &self,
+        label: &str,
+        raw: Vec<PivotMatch>,
+        vendor_id: u32,
+        requested_vendor: u32,
+        window: Selected,
+        query: &SearchQuery,
+        pending: usize,
+        cancelled: &dyn Fn() -> bool,
+    ) -> std::result::Result<Option<(Decided, u32)>, CollectorError> {
+        if window.end > window.start
+            && (vendor_id == 0 || (requested_vendor != 0 && vendor_id != requested_vendor))
+        {
+            return Err(failed(format!(
+                "legacy DirectCompute {label} unexpected vendor 0x{vendor_id:04X}"
+            )));
+        }
         let mut previous = window.start;
         for hit in &raw {
             if hit.trial <= previous
@@ -383,7 +564,7 @@ impl Scan {
                 || pivot_seed(&self.pivot, hit.trial)? != Some(hit.seed)
             {
                 return Err(failed(format!(
-                    "legacy DirectCompute R4 pivot mismatch at {}",
+                    "legacy DirectCompute {label} pivot mismatch at {}",
                     hit.trial
                 )));
             }

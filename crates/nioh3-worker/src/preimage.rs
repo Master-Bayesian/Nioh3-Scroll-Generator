@@ -394,6 +394,11 @@ impl PreimageAccelerator {
         self.native.available(self.configured_vendor_id())
     }
 
+    /// A real probe of `d3d11_effect_acceleration_available` for an explicit vendor id.
+    pub(crate) fn available_for_vendor(&self, vendor_id: u32) -> bool {
+        self.native.available(vendor_id)
+    }
+
     /// A real probe of `d3d11_effect_adapter_info`.
     pub fn adapter_info(&self) -> Option<PreimageAdapterInfo> {
         self.native.adapter_info(self.configured_vendor_id())
@@ -438,6 +443,30 @@ impl PreimageAccelerator {
         output_capacity: usize,
         preferred_vendor_id: u32,
     ) -> Result<Vec<(u32, u64)>, PreimageError> {
+        self.collect_matches_with_vendor(
+            pivot_values,
+            paths,
+            params,
+            start_trial,
+            stop_trial,
+            output_capacity,
+            preferred_vendor_id,
+        )
+        .map(|(matches, _)| matches)
+    }
+
+    /// Sweep one bounded plan window, also returning the actual DirectCompute vendor id.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn collect_matches_with_vendor(
+        &self,
+        pivot_values: &[u16],
+        paths: &[EffectPathInput],
+        params: &PreimagePlanParams,
+        start_trial: u64,
+        stop_trial: u64,
+        output_capacity: usize,
+        preferred_vendor_id: u32,
+    ) -> Result<(Vec<(u32, u64)>, u32), PreimageError> {
         if pivot_values.is_empty() {
             return Err(PreimageError::InvalidInput(
                 "the compiled pivot preimage cannot be empty".to_string(),
@@ -460,7 +489,7 @@ impl PreimageAccelerator {
             ));
         }
         if start_trial == stop_trial {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), 0));
         }
         let _guard = PREIMAGE_CALL_LOCK
             .lock()
@@ -486,7 +515,7 @@ impl PreimageAccelerator {
         let mut matches: Vec<(u32, u64)> =
             seeds.into_iter().zip(trials).take(count as usize).collect();
         matches.sort_by_key(|item| item.1);
-        Ok(matches)
+        Ok((matches, vendor_id))
     }
 
     /// Decide a Seed batch with the DirectCompute forward filter.

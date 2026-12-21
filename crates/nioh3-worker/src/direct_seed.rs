@@ -29,6 +29,28 @@ impl SeedBackendPreference {
     }
 }
 
+/// Process-local diagnostic selector for DirectCompute execution mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DirectComputeMode {
+    Auto,
+    Legacy,
+}
+
+impl DirectComputeMode {
+    pub fn from_environment() -> Option<Self> {
+        match std::env::var("NIOH3_D3D11_MODE")
+            .unwrap_or_default()
+            .trim()
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "" | "auto" => Some(Self::Auto),
+            "legacy" => Some(Self::Legacy),
+            _ => None,
+        }
+    }
+}
+
 /// The only legal dispatch outcomes for one operation-scoped policy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SeedBackendChoice {
@@ -203,16 +225,25 @@ impl DirectSeed {
         values: &[u16],
         window: PivotWindow,
     ) -> Result<Vec<PivotMatch>, NativeSearchError> {
+        self.natural_with_vendor(values, window)
+            .map(|(matches, _)| matches)
+    }
+
+    pub(crate) fn natural_with_vendor(
+        &self,
+        values: &[u16],
+        window: PivotWindow,
+    ) -> Result<(Vec<PivotMatch>, u32), NativeSearchError> {
         let mut packet = Packet::new(Operation::Natural);
         packet.pivot(values, window);
-        let (pairs, _, _) = self.execute(
+        let (pairs, _, used_vendor) = self.execute(
             &packet,
             window.start_index,
             window.stop_index,
             (window.stop_index - window.start_index) as usize,
             0,
         )?;
-        Ok(matches(pairs))
+        Ok((matches(pairs), used_vendor))
     }
     pub fn r4_primary(
         &self,
