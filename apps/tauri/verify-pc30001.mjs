@@ -122,7 +122,9 @@ try {
  await nav('设置').click()
  const menu=el('.settings-menu')
  await menu.waitFor()
- check('appearance menu without duplicate eye care',!(await menu.innerText()).includes('护眼模式') &&
+ check('appearance menu without duplicate eye care or theme switch',!(await menu.innerText()).includes('护眼模式') &&
+   await menu.locator('[data-theme-choice]').count()===0 &&
+   await el('html').getAttribute('data-theme')==='light' &&
    await menu.locator('.appearance-choice button').count()===6)
  for(const [key,options] of Object.entries({
    accent:[['工坊青绿','teal'],['仁王朱砂','vermilion'],['蓝染黛青','aizome']],

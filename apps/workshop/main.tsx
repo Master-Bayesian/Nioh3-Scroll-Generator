@@ -83,7 +83,7 @@ import { searchStartParams, searchStatusText } from "./search-policy";
 import { isKnownIdPreview, knownIdPreviewState, knownIdUseBlocked, parseKnownScrollId } from "./known-id-preview";
 import { resultSourceLabel, type ResultOrigin } from "./result-source";
 import { useConditionDrag } from "./condition-drag";
-import { useTheme, type Theme } from "./theme";
+import "./theme";
 import { ScrollEffectLabel, scrollEffectJourney, scrollEffectMetadata, scrollEffectName } from "./scroll-effect-labels";
 const hex = (id: string) =>
   "0x" + Number(id).toString(16).toUpperCase().padStart(4, "0");
@@ -368,7 +368,6 @@ function App() {
   const accentChoices = useAppearance("accent");
   const styleChoices = useAppearance("style");
   const [auxiliaryBusy, setAuxiliaryBusy] = useState(false);
-  const [theme, setTheme] = useTheme();
   const [showIds, setShowIds] = useState(false),
     [modal, setModal] = useState(""),
     [status, setStatus] = useState("请选择筛选条件。"),
@@ -2912,13 +2911,6 @@ function App() {
               </>
             ) : popup === "settings" ? (
               <>
-                <div className="theme-choice" role="radiogroup" aria-label="外观">
-                  <span>外观</span>
-                  {([["system", "跟随系统"], ["light", "浅色"], ["dark", "深色"]] as [Theme, string][]).map(([value, label]) => (
-                    <button key={value} role="radio" aria-checked={theme === value} data-theme-choice={value}
-                      className={theme === value ? "active" : ""} onClick={() => setTheme(value)}>{label}</button>
-                  ))}
-                </div>
                 {accentChoices}
                 {styleChoices}
                 <ToggleSwitch

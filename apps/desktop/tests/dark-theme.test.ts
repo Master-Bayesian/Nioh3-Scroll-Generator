@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 // @ts-expect-error The build helper is plain JavaScript.
 import { arcTone, darkColor, withDarkTheme } from '../../workshop/dark-theme.mjs';
+import { applyLightThemeOnly, resolveActiveTheme } from '../../workshop/theme';
 
 const lightness = (hex: string) => {
   const [r, g, b] = [1, 3, 5].map(offset => parseInt(hex.slice(offset, offset + 2), 16));
@@ -53,4 +54,24 @@ test('explicit dark-mode rules keep their colors instead of being double-flipped
   assert.match(css, /:root\[data-theme=dark\] \.cell\{background:#441e1c;color:#f8f2f2\}/);
   assert.match(css, /:root:not\(\[data-theme=light\]\) \.cell\{background:#441e1c\}/);
   assert.match(css, /\.cell\{background:var\(--k0\)\}/);
+});
+
+test('runtime theme lock ignores stale dark/system values and forces light mode', () => {
+  assert.equal(resolveActiveTheme('dark'), 'light');
+  assert.equal(resolveActiveTheme('system'), 'light');
+  assert.equal(resolveActiveTheme('light'), 'light');
+  assert.equal(resolveActiveTheme(null), 'light');
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  const dataset: Record<string, string> = { theme: 'dark' };
+  Object.defineProperty(globalThis, 'document', {
+    configurable: true,
+    value: { documentElement: { dataset } },
+  });
+  try {
+    assert.equal(applyLightThemeOnly(), 'light');
+    assert.equal(dataset.theme, 'light');
+  } finally {
+    if (previous) Object.defineProperty(globalThis, 'document', previous);
+    else delete (globalThis as { document?: unknown }).document;
+  }
 });

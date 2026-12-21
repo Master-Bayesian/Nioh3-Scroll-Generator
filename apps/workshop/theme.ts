@@ -1,39 +1,31 @@
-import { useState } from "react";
-
 /**
- * Appearance (#14): light, dark, or follow Windows. Per-device, kept in WebView
- * storage. Light is the default until the dark palette is refined (#35); a
- * stored "system" is kept so following Windows stays an explicit choice.
+ * Dark mode is temporarily disabled while the light-mode UI stabilizes.
+ * Force `data-theme="light"` on startup and ignore any stale `"dark"` or
+ * `"system"` value stored in `localStorage` or the OS color scheme.
+ * `dark-theme.mjs` and the `[data-theme="dark"]` stylesheet rules remain
+ * dormant so Dark Mode can be re-enabled later without rebuilding them.
  */
-export type Theme = "system" | "light" | "dark";
+export type Theme = "light";
 const STORAGE = "nioh3-theme";
 
-function stored(): Theme {
+export function applyLightThemeOnly(): Theme {
+  if (typeof document !== "undefined") {
+    document.documentElement.dataset.theme = "light";
+  }
+  return "light";
+}
+
+/** Resolve the effective theme, ignoring stale `"dark"` / `"system"` entries. */
+export function resolveActiveTheme(_storedValue?: string | null): Theme {
+  return "light";
+}
+
+applyLightThemeOnly();
+
+export function readStoredTheme(): Theme {
   try {
-    const value = localStorage.getItem(STORAGE);
-    return value === "system" || value === "dark" ? value : "light";
+    return resolveActiveTheme(localStorage.getItem(STORAGE));
   } catch {
     return "light";
   }
-}
-
-function apply(theme: Theme) {
-  if (theme === "system") delete document.documentElement.dataset.theme;
-  else document.documentElement.dataset.theme = theme;
-}
-
-apply(stored());
-
-export function useTheme(): [Theme, (theme: Theme) => void] {
-  const [theme, setTheme] = useState(stored);
-  return [theme, next => {
-    setTheme(next);
-    apply(next);
-    try {
-      if (next === "light") localStorage.removeItem(STORAGE);
-      else localStorage.setItem(STORAGE, next);
-    } catch {
-      // The choice still holds for this session.
-    }
-  }];
 }

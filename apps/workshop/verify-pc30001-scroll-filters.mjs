@@ -295,7 +295,7 @@ async function verifyEffectPicker(page, locale, index, theme) {
   const prefix = locale + ' ' + theme;
   const rowFor = id => list.locator('[data-effect-id="' + id + '"]');
   const t = key => labels.get(key)?.[index] || key;
-  check(prefix + ' active theme', await page.locator('html').getAttribute('data-theme'), theme);
+  check(prefix + ' active theme forced light', await page.locator('html').getAttribute('data-theme'), 'light');
   check(prefix + ' unknown badge omitted', await list.locator('.effect-tier').count(), 0);
   check(prefix + ' unknown label omitted', (await list.innerText()).includes(t('稀有层级未知')), false);
   for (const [id, names, journey] of pickerEffects) {

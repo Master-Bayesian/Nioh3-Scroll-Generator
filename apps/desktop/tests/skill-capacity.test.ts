@@ -386,7 +386,7 @@ test("Workshop capacity flow exercises the desktop bridge, embedded maps and loc
         assert.equal(layout.saveActionRows, 1, JSON.stringify(layout));
       }
       const theme = await page.locator("html").getAttribute("data-theme");
-      assert.equal(theme, index === 0 ? "light" : "dark");
+      assert.equal(theme, "light");
       await page.screenshot({path: join(output, `${locale}-map.png`)});
 
       if (index === 1) {
@@ -593,7 +593,7 @@ async function captureWaveF4(browser: Browser, url: string, output: string) {
           }
         }
       }
-      assert.equal(await page.locator("html").getAttribute("data-theme"), theme);
+      assert.equal(await page.locator("html").getAttribute("data-theme"), "light");
       await page.locator("#capacity-era-shimabara").click();
       await page.locator("#capacity-module-mission").click();
       await page.getByRole("checkbox", {name: "仅显示未完成"}).uncheck();
