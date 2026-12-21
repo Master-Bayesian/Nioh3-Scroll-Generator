@@ -442,7 +442,7 @@ html .topbar .toplinks .icon-button{width:36px;height:36px;padding:0;border-radi
 html .topbar .toplinks .icon-button svg{display:block}
 html .brand-mark{width:40px;height:40px;object-fit:contain;flex:none;border-radius:0}
 html .shell .nav{position:relative;isolation:isolate}
-html .shell .nav .nav-glider{position:absolute;z-index:-1;left:0;top:4px;min-height:34px;border-radius:10px;background:var(--a-card);box-shadow:0 1px 2px rgb(0 0 0 / .08),0 0 0 1px var(--a-line);transition:transform .32s cubic-bezier(.3,1.25,.4,1),width .32s cubic-bezier(.3,1.25,.4,1),opacity .2s;pointer-events:none}
+html .shell .nav .nav-glider{position:absolute;z-index:-1;left:0;top:0;border-radius:10px;background:var(--a-card);box-shadow:0 1px 2px rgb(0 0 0 / .08),0 0 0 1px var(--a-line);transition:transform .32s cubic-bezier(.3,1.25,.4,1),width .32s cubic-bezier(.3,1.25,.4,1),opacity .2s;pointer-events:none}
 html .shell .nav button,html .shell .nav button.active,html .shell .nav button:hover:not(:disabled){background:transparent;box-shadow:none}
 html .shell .nav button.active{color:var(--a-text);font-weight:600}
 html button{transition:background .15s,border-color .15s,color .15s,transform .12s cubic-bezier(.3,1.4,.5,1),box-shadow .15s}
@@ -894,3 +894,13 @@ html .shell .nav{max-width:100%;flex-wrap:wrap}
 html .shell .notice-warning{border-inline-start:4px solid var(--a-warn);color:var(--a-text);background:var(--a-card)}
 html .shell .notice-warning::before{content:"⚠";color:var(--a-warn);margin-inline-end:6px}
 html .character-page :is(.character-tabs,.character-edit-modes,.character-modes) button.active{background:var(--a-accent);color:var(--a-accent-fg);border-color:var(--a-accent-border)}
+html .shell .topbar .toplinks button:not(.icon-button){background:var(--a-card);color:var(--a-text);border:1px solid var(--a-line);box-shadow:none}
+html .shell .topbar .toplinks button:not(.icon-button):hover:not(:disabled){background:var(--a-hover);opacity:1}
+@media (max-width:1440px){
+  html .shell>.topbar{padding-left:10px;column-gap:6px}
+  html .shell .topbar .brand{min-width:0;flex:1 1 190px;gap:6px}
+  html .shell .nav{gap:1px}
+  html .shell .nav button{padding-inline:7px;gap:4px}
+  html .shell .topbar .toplinks{flex:none;gap:4px;padding-right:6px}
+  html .shell .topbar .toplinks button:not(.icon-button){padding-inline:9px}
+}

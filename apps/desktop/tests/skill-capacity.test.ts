@@ -1,3 +1,5 @@
+// @ts-expect-error The build helper is plain JavaScript.
+import {arcTone, withDarkTheme} from '../../workshop/dark-theme.mjs';
 import assert from "node:assert/strict";
 import {test} from "node:test";
 import {skillMapPoints, type SkillMarkerStatus, type SkillPoint} from "../src/skill-capacity-api";
@@ -227,6 +229,7 @@ function installFixture({locale, report, theme}: {locale: UiLocale; report: Skil
   });
   const save = {save_id: "fixture", account_id: "fixture-account", save_slot: 0, path: "D:/fixture/SAVEDATA.BIN"};
   const review = {
+    ...(theme ? {visualAddon: async () => ({})} : {}),
     favorites: async () => [],
     update: async () => ({phase: "current", canApply: true}),
     log: async () => null,
@@ -305,7 +308,7 @@ test("Workshop capacity flow exercises the desktop bridge, embedded maps and loc
     loader: {".woff2": "dataurl"}, define: {"process.env.NODE_ENV": '"production"'}, minify: true,
   });
   const js = bundle.outputFiles.find(file => file.path.endsWith(".js"))!.text;
-  const css = bundle.outputFiles.find(file => file.path.endsWith(".css"))!.text;
+  const css = withDarkTheme(bundle.outputFiles.find(file => file.path.endsWith(".css"))!.text, arcTone);
   const server = createServer((request, response) => {
     const map = eras.find(era => request.url === "/assets/skill-maps/" + era.folder + ".webp");
     if (map) response.writeHead(200, {"Content-Type": "image/webp"}).end(readFileSync("apps/workshop/assets/skill-maps/" + map.folder + ".webp"));
@@ -328,6 +331,8 @@ test("Workshop capacity flow exercises the desktop bridge, embedded maps and loc
       const errors: string[] = [];
       page.on("pageerror", error => errors.push(String(error)));
       await openCapacity(page, url, locale, fixture(index !== 0), errors);
+      assert.equal(await page.locator(".nav button").count(), 7);
+      assert.equal(await page.locator('.nav [aria-label="护眼模式"]').count(), 0);
       const t = (key: string) => translate(key, locale);
       const button = (key: string) => page.getByRole("button", {name: t(key), exact: true});
       const pageRoot = page.locator(".skill-capacity-page");
@@ -540,7 +545,7 @@ async function captureWaveF4(browser: Browser, url: string, output: string) {
   }));
   const scenarios = [
     {name: "light", theme: "light", viewport: {width: 1280, height: 900}},
-    {name: "dark", theme: "dark", viewport: {width: 1280, height: 900}},
+    {name: "dark", theme: "dark", viewport: {width: 1366, height: 900}},
     {name: "narrow", theme: "dark", viewport: {width: 580, height: 1180}},
   ] as const;
   const evidence = [];
@@ -552,7 +557,26 @@ async function captureWaveF4(browser: Browser, url: string, output: string) {
       const errors: string[] = [];
       page.on("pageerror", error => errors.push(String(error)));
       await openCapacity(page, url, "zh-CN", report, errors, theme);
-      if (name === "narrow") await page.setViewportSize(viewport);
+      assert.equal(await page.locator(".nav button").count(), 8);
+      assert.ok(await page.locator(".nav").getByText("护眼模式").isVisible());
+      if (name === "narrow") {
+        await page.setViewportSize(viewport);
+        await page.locator(".nav button").last().hover();
+        await page.waitForFunction(() => {
+          const [first, last, pill] = [".nav button", ".nav button:last-child", ".nav-glider"].map(selector => document.querySelector(selector)!.getBoundingClientRect().top);
+          return last > first &&
+            Math.abs(pill - last) < 1;
+        });
+      } else {
+        const bounds = await page.locator(".nav button, .toplinks button").evaluateAll(nodes =>
+          nodes.map(node => {
+            const {left, right, top, height} = node.getBoundingClientRect();
+            return {left, right, center: top + height / 2, text: node.textContent};
+          }));
+        assert.ok(bounds.some(item => item.text?.includes("加入QQ群")) && bounds.some(item => item.text?.includes("GitHub")));
+        assert.ok(bounds.every((item, i) => item.left >= (bounds[i - 1]?.right ?? 0) && item.right <= viewport.width &&
+          Math.abs(item.center - bounds[0].center) < 2), JSON.stringify(bounds));
+      }
       const root = page.locator(".skill-capacity-page");
       if (name !== "narrow") {
         for (const {folder} of eras) {

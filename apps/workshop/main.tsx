@@ -711,18 +711,21 @@ function App() {
   // One shared highlight glides between the navigation buttons: it follows
   // the pointer and settles back on the current page.
   const navRef = useRef<HTMLElement>(null);
-  const [glide, setGlide] = useState<{ x: number; w: number } | null>(null);
+  const [glide, setGlide] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
   function placeGlide(target?: Element | null) {
     const button = (target ??
       navRef.current?.querySelector("button.active")) as HTMLElement | null;
-    setGlide(button ? { x: button.offsetLeft, w: button.offsetWidth } : null);
+    setGlide(button ? { x: button.offsetLeft, y: button.offsetTop, w: button.offsetWidth, h: button.offsetHeight } : null);
   }
   useLayoutEffect(() => {
     placeGlide();
-    const settle = () => placeGlide();
+    const settle = () => placeGlide(navRef.current?.querySelector("button:hover:not(:disabled)"));
+    const observer = new ResizeObserver(settle);
+    if (navRef.current) observer.observe(navRef.current);
+    navRef.current?.querySelectorAll("button").forEach(button => observer.observe(button));
     window.addEventListener("resize", settle);
     void document.fonts?.ready.then(settle);
-    return () => window.removeEventListener("resize", settle);
+    return () => { observer.disconnect(); window.removeEventListener("resize", settle); };
   }, [page, locale, favorites.length]);
   async function joinGroup() {
     try {
@@ -1357,7 +1360,7 @@ function App() {
             aria-hidden="true"
             style={
               glide
-                ? { transform: `translateX(${glide.x}px)`, width: glide.w }
+                ? { transform: `translate(${glide.x}px, ${glide.y}px)`, width: glide.w, height: glide.h }
                 : { opacity: 0 }
             }
           />

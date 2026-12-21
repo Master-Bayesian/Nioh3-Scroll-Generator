@@ -115,6 +115,42 @@ try {
  await el('.inventory-item').first().waitFor()
  check('scroll records displayed',await el('.inventory-item').count()>0)
  report.scrolls=await el('.inventory-item').count()
+ check('eye care follows skill capacity',await el('.nav [aria-label="技能容量"] + [aria-label="护眼模式"]').isVisible())
+ await nav('护眼模式').click()
+ await el('.visual-page').getByText('RenoDX SDR',{exact:true}).waitFor()
+ await shot('eye-care')
+ await nav('设置').click()
+ const menu=el('.settings-menu')
+ await menu.waitFor()
+ check('appearance menu without duplicate eye care',!(await menu.innerText()).includes('护眼模式') &&
+   await menu.locator('.appearance-choice button').count()===6)
+ for(const [key,options] of Object.entries({
+   accent:[['工坊青绿','teal'],['仁王朱砂','vermilion'],['蓝染黛青','aizome']],
+   style:[['紧凑密排','compact'],['和风硬朗','sharp'],['现代工坊','workshop']]
+ })){
+   for(const [label,value] of options){
+     await menu.getByRole('button',{name:label,exact:true}).click()
+     check(label,await el('html').getAttribute('data-'+key)===value)
+   }
+ }
+ await shot('appearance')
+ await page.keyboard.press('Escape')
+ await nav('技能容量').click()
+ const map=el('.skill-capacity-map image')
+ await map.waitFor()
+ check('embedded WebP decodes without import',await map.evaluate(async node=>{
+   const image=new Image()
+   image.src=node.getAttribute('href')
+   await image.decode()
+   return image.src.includes('/assets/skill-maps/') && image.src.endsWith('.webp') && image.naturalHeight===1600
+ }) && await button('导入本地地图包').count()===0)
+ await shot('skill-map')
+ await button('切换示意图').click()
+ check('schematic hides real map',!await map.isVisible())
+ await button('切换实景地图').click()
+ await map.waitFor()
+ await nav('绘卷编辑').click()
+ await el('.inventory-item').first().waitFor()
  if(fixture){
   const donor=join(resolve(o.resign),'DONOR.BIN')
   const donorHash=digest(await readFile(donor))
@@ -168,11 +204,11 @@ try {
   await select('周目','5')
   await select('绘卷修订','2')
   await select('稀有度','5')
-  await select('战界','1')
+  await select('战界层级','1')
   const searchLevel=search.locator('input[aria-label="绘卷等级"]')
   await searchLevel.fill('200')
   check('NG5 deep Calamity level 200',await searchLevel.inputValue()==='200' &&
-    (await search.locator('.known-id-context').innerText()).includes('深层战界'))
+    (await search.locator('.known-id-context').innerText()).includes('深层修罗'))
   await search.locator('input[aria-label="已知绘卷ID"]').fill('42')
   await search.locator('.direct-seed button').click()
   await search.locator('.direct-seed[data-preview-state="current"]').waitFor({timeout:60000})
