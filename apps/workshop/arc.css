@@ -1065,6 +1065,7 @@ html .character-page .character-effects .effect-picker>input,
 html .character-page .character-effects .character-value>input{height:28px;font-size:12px}
 html .character-page .character-row-conflict-note{margin-top:2px;font-size:10.5px;line-height:1.2;gap:3px 6px}
 html .character-page .character-row-conflict-note .tier-quick-chip{height:19px;padding:0 7px;font-size:10px}
+html .character-page .character-side>.dock-notice{flex:none;margin-bottom:8px}
 html .character-page .equipment-dock-stack{position:sticky;bottom:0;z-index:3;display:flex;flex-direction:column;gap:4px;margin-top:2px;padding-top:4px;background:var(--a-card)}
 html .character-page .equipment-dock{position:static;padding:5px 12px;margin-top:0;gap:6px}
 html .character-page .equipment-dock button{height:28px;padding:0 13px;font-size:12px}

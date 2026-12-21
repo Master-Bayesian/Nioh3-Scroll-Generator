@@ -14,18 +14,17 @@ pub enum SeedBackendPreference {
     DirectCompute,
 }
 impl SeedBackendPreference {
-    pub fn from_environment() -> Option<Self> {
-        match std::env::var("NIOH3_SEED_BACKEND")
-            .unwrap_or_default()
-            .trim()
-            .to_ascii_lowercase()
-            .as_str()
-        {
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
             "" | "auto" => Some(Self::Auto),
             "cuda" => Some(Self::Cuda),
             "directcompute" => Some(Self::DirectCompute),
             _ => None,
         }
+    }
+
+    pub fn from_environment() -> Option<Self> {
+        Self::parse(&std::env::var("NIOH3_SEED_BACKEND").unwrap_or_default())
     }
 }
 

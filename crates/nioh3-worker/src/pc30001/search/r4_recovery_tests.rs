@@ -63,6 +63,7 @@ impl Fixture {
         let plan = plan::Plan::compile(&pc.r, profile, query, &pivot, pc.map(profile)).unwrap();
         Scan {
             preference: SeedBackendPreference::Auto,
+            d3d11_mode: DirectComputeMode::Auto,
             backend: None,
             continuation: Some(plan.identity()),
             fused: device.map(|device| Fused::new(Arc::new(device), plan, self.root.clone())),
@@ -448,6 +449,120 @@ fn natural_and_primary_pivot_recovery_and_fail_closed() {
 }
 
 #[test]
+fn d3d11_legacy_mode_effective_preference_and_fail_closed() {
+    assert_eq!(
+        effective_backend_preference(SeedBackendPreference::Auto, DirectComputeMode::Legacy),
+        Ok(SeedBackendPreference::DirectCompute)
+    );
+    assert_eq!(
+        effective_backend_preference(
+            SeedBackendPreference::DirectCompute,
+            DirectComputeMode::Legacy
+        ),
+        Ok(SeedBackendPreference::DirectCompute)
+    );
+    assert!(
+        effective_backend_preference(SeedBackendPreference::Cuda, DirectComputeMode::Legacy)
+            .is_err()
+    );
+    assert_eq!(
+        effective_backend_preference(SeedBackendPreference::Auto, DirectComputeMode::Auto),
+        Ok(SeedBackendPreference::Auto)
+    );
+    assert_eq!(
+        effective_backend_preference(SeedBackendPreference::Cuda, DirectComputeMode::Auto),
+        Ok(SeedBackendPreference::Cuda)
+    );
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let source = Arc::new(engine::Materializer::with_resource_version(
+        &root.join("data"),
+        "legacy diagnostic",
+        Some(nioh3_data::PC30002_VERSION),
+    ));
+    let query = SearchQuery::for_version(
+        &json!({
+            "playthrough": 3,
+            "level": 200,
+            "rarity": 4,
+            "primary_effect_ids": [],
+            "required_secondary_ids": [],
+            "required_secondary_id_groups": [],
+            "grace_effect_id": null,
+            "minimum_roll_percent_by_effect_id": [],
+            "auxiliary": {
+                "required_terrain_effect_keys": [],
+                "required_terrain_effect_key_groups": [],
+                "required_special_rule_keys": [],
+                "required_special_rule_key_groups": [],
+                "required_enemy_lookup_keys": [],
+                "required_enemy_lookup_key_groups": []
+            }
+        }),
+        true,
+    )
+    .unwrap();
+    let request = BatchRequest {
+        query: &query,
+        level: query.level,
+        result_count: 1,
+        max_trials_per_batch: 64,
+        start_after_trial: 0,
+        allow_cpu_fallback: true,
+    };
+
+    // Legacy mode under Auto with unavailable backend must fail closed even with allow_cpu_fallback=true.
+    let auto_unavailable = Scan {
+        preference: SeedBackendPreference::Auto,
+        d3d11_mode: DirectComputeMode::Legacy,
+        backend: None,
+        fused: None,
+        continuation: Some("legacy-auto-unavailable".into()),
+        pivot: Pivot::Natural { values: vec![0] },
+        source: source.clone(),
+    };
+    let err = auto_unavailable
+        .collect(&request, &mut |_| panic!("CPU fallback ran"), &|| false)
+        .unwrap_err();
+    assert_eq!(err.code, "SEARCH_BACKEND_UNAVAILABLE");
+    assert!(
+        err.message.contains("RefusedDirectCompute"),
+        "unexpected error: {err:?}"
+    );
+
+    // Legacy mode with explicit CUDA preference must fail closed with INVALID_REQUEST.
+    let cuda_conflict = Scan {
+        preference: SeedBackendPreference::Cuda,
+        d3d11_mode: DirectComputeMode::Legacy,
+        backend: None,
+        fused: None,
+        continuation: Some("legacy-cuda-conflict".into()),
+        pivot: Pivot::Natural { values: vec![0] },
+        source,
+    };
+    let cuda_err = cuda_conflict
+        .collect(&request, &mut |_| panic!("CUDA conflict ran"), &|| false)
+        .unwrap_err();
+    assert_eq!(cuda_err.code, "INVALID_REQUEST");
+    assert!(cuda_err.message.contains("NIOH3_D3D11_MODE=legacy"));
+
+    // Verify incompatible explicit backend string "cpu" is rejected by SeedBackendPreference.
+    assert_eq!(SeedBackendPreference::parse("cpu"), None);
+    assert_eq!(
+        SeedBackendPreference::parse("auto"),
+        Some(SeedBackendPreference::Auto)
+    );
+    assert_eq!(
+        SeedBackendPreference::parse("cuda"),
+        Some(SeedBackendPreference::Cuda)
+    );
+    assert_eq!(
+        SeedBackendPreference::parse("directcompute"),
+        Some(SeedBackendPreference::DirectCompute)
+    );
+}
+
+#[test]
 fn d3d11_legacy_mode_routes_directly_without_fused_or_cpu_fallback() {
     let Some(fixture) = Fixture::load().filter(|f| f.backend == pc3::Backend::DirectCompute) else {
         return;
@@ -470,6 +585,7 @@ fn d3d11_legacy_mode_routes_directly_without_fused_or_cpu_fallback() {
     let pc = fixture.source.pc().unwrap();
     let profile = Profile::parse(&query_params(&fixture.query, 0)).unwrap();
     let pivot = compile(&pc.r, profile, &fixture.query, pc.map(profile), true).unwrap();
+    // Explicit DirectCompute + Legacy pins legacy DirectCompute.
     assert!(matches!(
         factory.gpu_route(
             SeedBackendPreference::DirectCompute,
@@ -480,12 +596,35 @@ fn d3d11_legacy_mode_routes_directly_without_fused_or_cpu_fallback() {
         ),
         GpuRoute::Legacy(_)
     ));
+    // Auto + Legacy pins legacy DirectCompute without selecting CUDA or fused.
+    assert!(matches!(
+        factory.gpu_route(
+            SeedBackendPreference::Auto,
+            DirectComputeMode::Legacy,
+            &pivot,
+            false,
+            true,
+        ),
+        GpuRoute::Legacy(_)
+    ));
+    // CUDA + Legacy is refused.
+    assert!(matches!(
+        factory.gpu_route(
+            SeedBackendPreference::Cuda,
+            DirectComputeMode::Legacy,
+            &pivot,
+            false,
+            true,
+        ),
+        GpuRoute::Unavailable
+    ));
+    // Unavailable legacy DirectCompute under Auto + Legacy fails closed.
     let no_legacy = Factory {
         legacy: None,
         source: fixture.source.clone(),
         root: fixture.root.clone(),
         cuda_override: None,
-        preference: Some(SeedBackendPreference::DirectCompute),
+        preference: Some(SeedBackendPreference::Auto),
         d3d11_mode: Some(DirectComputeMode::Legacy),
         cuda: OnceLock::new(),
         directcompute: OnceLock::new(),
@@ -500,6 +639,37 @@ fn d3d11_legacy_mode_routes_directly_without_fused_or_cpu_fallback() {
         ),
         GpuRoute::Unavailable
     ));
+    assert!(matches!(
+        no_legacy.gpu_route(
+            SeedBackendPreference::Auto,
+            DirectComputeMode::Legacy,
+            &pivot,
+            false,
+            true,
+        ),
+        GpuRoute::Unavailable
+    ));
+    // Unavailable DirectCompute (vendor = u32::MAX) with allow_cpu_fallback=true fails closed.
+    assert!(crate::direct_seed::DirectSeed::load_for_vendor(&fixture.root, u32::MAX)
+        .is_some_and(|ds| !ds.available())
+        || crate::direct_seed::DirectSeed::load_for_vendor(&fixture.root, u32::MAX).is_none());
+    let mut bad_dev = fixture.device();
+    bad_dev.override_requested_vendor(u32::MAX);
+    bad_dev.override_collect(Box::new(|_, _| {
+        Some((5, pc3::Backend::DirectCompute as u32, FAULT_TRIAL))
+    }));
+    let mut bad_scan = fixture.scan(&fixture.query, Some(bad_dev));
+    let mut bad_req = fixture.request(&fixture.query, 0, pc3::WINDOW_TRIALS);
+    bad_req.allow_cpu_fallback = true;
+    let err = expect_failed(&bad_scan, &bad_req);
+    assert!(err.contains("\"detail\":\"LEGACY_DIRECTCOMPUTE_RETRY_FAILED\""));
+    bad_scan.d3d11_mode = DirectComputeMode::Legacy;
+    bad_scan.preference = SeedBackendPreference::Auto;
+    let legacy_fused_err = bad_scan
+        .collect(&bad_req, &mut |_| panic!("fused ran under legacy"), &|| false)
+        .unwrap_err();
+    assert_eq!(legacy_fused_err.code, "SEARCH_BACKEND_UNAVAILABLE");
+    assert!(legacy_fused_err.message.contains("NIOH3_D3D11_MODE=legacy"));
 }
 
 #[test]

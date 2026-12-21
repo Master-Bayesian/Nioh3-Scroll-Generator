@@ -10008,9 +10008,9 @@
       "Show Revision",
       "添画を表示"
     ],
-    "添画第%paint%次成功，不洗词条预测第 7 槽。": [
-      "Revision succeeds on clear %paint% (predicts slot 7 with no rerolls).",
-      "添画は%paint%回目で成功します（効果変更なしで7枠目を予測）。"
+    "添画第 {paint} 次成功，不洗词条预测第 {slot} 槽。": [
+      "Revision succeeds on clear {paint} (predicts slot {slot} with no rerolls).",
+      "添画は{paint}回目で成功します（効果変更なしで第{slot}枠を予測）。"
     ],
     "添画预测词条筛选仅支持稀有度 5（R5）绘卷。": [
       "Predicted Revision filtering is only supported for rarity 5 (R5) scrolls.",

@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { installPC30001, type GameData, type GameLanguage } from "../../tauri/pc30001-data";
 import { scrollEffectMetadata } from "../../workshop/scroll-effect-labels";
+import locales from "../../workshop/ui-locales.json";
 
 function makeFixture(locale: GameLanguage): GameData {
   const items: GameData["items"] = {};
@@ -122,4 +124,19 @@ test("scrollEffectMetadata includes hex codes when showIds is true", () => {
     [0x0044, "0044"],
     [0x23e8, "23E8"],
   ]);
+});
+
+test("ScrollCard R5 revision tooltip interpolates paintingSlot in all locales", () => {
+  const source = readFileSync(new URL("../../workshop/ScrollCard.tsx", import.meta.url), "utf8");
+  const key = "添画第 {paint} 次成功，不洗词条预测第 {slot} 槽。";
+  assert.ok(source.includes(key));
+  assert.ok(source.includes("slot: revision.paintingSlot"));
+  assert.doesNotMatch(source, /不洗词条预测第\s*7\s*槽/);
+  const entry = (locales.ui as Record<string, string[]>)[key];
+  assert.ok(entry && entry.length === 2);
+  for (const template of [key, ...entry]) {
+    assert.ok(template.includes("{paint}"), `missing {paint} in ${template}`);
+    assert.ok(template.includes("{slot}"), `missing {slot} in ${template}`);
+    assert.doesNotMatch(template, /7/);
+  }
 });

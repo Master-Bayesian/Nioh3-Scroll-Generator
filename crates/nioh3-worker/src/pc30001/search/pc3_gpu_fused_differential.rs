@@ -424,6 +424,7 @@ fn public_collector_overflow_cancel_resume() {
     ));
     let scan = Scan {
         preference: SeedBackendPreference::from_environment().unwrap(),
+        d3d11_mode: DirectComputeMode::Auto,
         backend: None,
         continuation: Some(plan.identity()),
         fused: Some(window::Fused::new(Arc::new(device), plan, root.clone())),

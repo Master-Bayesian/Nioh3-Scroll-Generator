@@ -180,6 +180,7 @@ fn r5_revision_gpu_relaxed_superset_matches_cpu_exhaustively() {
         let plan = plan::Plan::compile(&pc.r, p, plan_query, &pivot, pc.map(p)).unwrap();
         let cpu_scan = Scan {
             preference: SeedBackendPreference::Auto,
+            d3d11_mode: DirectComputeMode::Auto,
             backend: None,
             fused: None,
             continuation: None,
@@ -202,6 +203,7 @@ fn r5_revision_gpu_relaxed_superset_matches_cpu_exhaustively() {
             let gpu_plan = plan::Plan::compile(&pc.r, p, plan_query, &pivot, pc.map(p)).unwrap();
             let gpu_scan = Scan {
                 preference: SeedBackendPreference::Auto,
+                d3d11_mode: DirectComputeMode::Auto,
                 backend: None,
                 fused: Some(
                     Fused::new(dev.clone(), gpu_plan, root.clone())

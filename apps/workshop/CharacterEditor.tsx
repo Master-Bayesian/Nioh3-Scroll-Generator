@@ -480,8 +480,8 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   type DockNotice = { text: string; tone: "success" | "error" | "info" } | null;
   const [dockNotice, setDockNotice] = useState<DockNotice>(null);
   const dockNoticeDraftRef = useRef<string | null>(null);
-  const showDockNotice = (next: Exclude<DockNotice, null>) => {
-    dockNoticeDraftRef.current = draft ? JSON.stringify(draft) : null;
+  const showDockNotice = (next: Exclude<DockNotice, null>, nextDraft: Draft | null = draft) => {
+    dockNoticeDraftRef.current = nextDraft ? JSON.stringify(nextDraft) : null;
     setDockNotice(next);
   };
   const clearDockNotice = () => {
@@ -1895,7 +1895,10 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       if (outcome.state === "verified" && remove.length) {
         setSelected(null);
         setDraft(null);
-        showDockNotice({ tone: "success", text: "已从游戏中移除。在游戏里切换一下菜单页即可看到它消失；到神社存档即可保存到存档文件。" });
+        showDockNotice(
+          { tone: "success", text: "已从游戏中移除。在游戏里切换一下菜单页即可看到它消失；到神社存档即可保存到存档文件。" },
+          null,
+        );
       } else if (outcome.state === "verified") {
         if (isEquipmentAction) showDockNotice({ tone: "success", text: "已写入游戏。到神社存档即可保存到存档文件。" });
         else setMessage("已写入游戏。到神社存档即可保存到存档文件。");
@@ -2831,6 +2834,14 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     </div>
   );
 
+  const dockNoticeBanner = dockNotice ? (
+    <div className={`dock-notice dock-notice-${dockNotice.tone}`} role={dockNotice.tone === "error" ? "alert" : "status"}>
+      <span className="dock-notice-icon" aria-hidden="true">{dockNotice.tone === "success" ? "✓" : dockNotice.tone === "error" ? "!" : "i"}</span>
+      <span className="dock-notice-text">{dockNotice.text}</span>
+      <button type="button" className="dock-notice-dismiss" aria-label="关闭" onClick={clearDockNotice}>×</button>
+    </div>
+  ) : null;
+
   const equipmentDetail = adding && !newItem ? addHint : row && draft ? (
     <div className="character-detail">
       <div className="character-detail-head">
@@ -3146,13 +3157,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       </>}
       {adding && !seedMode ? (
         <div className="equipment-dock-stack">
-          {dockNotice && (
-            <div className={`dock-notice dock-notice-${dockNotice.tone}`} role={dockNotice.tone === "error" ? "alert" : "status"}>
-              <span className="dock-notice-icon" aria-hidden="true">{dockNotice.tone === "success" ? "✓" : dockNotice.tone === "error" ? "!" : "i"}</span>
-              <span className="dock-notice-text">{localize(dockNotice.text)}</span>
-              <button type="button" className="dock-notice-dismiss" aria-label={localize("关闭")} onClick={clearDockNotice}>×</button>
-            </div>
-          )}
+          {dockNoticeBanner}
           <div className="character-actions">
             <button onClick={maximize} disabled={busy || !values.some(Boolean)}>全部取理论最高</button>
             <button className="primary" data-action="queue-manual-equipment" onClick={applyEquipment} disabled={busy || !rules?.known}>
@@ -3174,13 +3179,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
           title={character?.mode === "live" && row.worn ? "这件装备正在装备中，请先在游戏里卸下" : undefined}>移除</button>
       </div>
       <div className="equipment-dock-stack">
-        {dockNotice && (
-          <div className={`dock-notice dock-notice-${dockNotice.tone}`} role={dockNotice.tone === "error" ? "alert" : "status"}>
-            <span className="dock-notice-icon" aria-hidden="true">{dockNotice.tone === "success" ? "✓" : dockNotice.tone === "error" ? "!" : "i"}</span>
-            <span className="dock-notice-text">{localize(dockNotice.text)}</span>
-            <button type="button" className="dock-notice-dismiss" aria-label={localize("关闭")} onClick={clearDockNotice}>×</button>
-          </div>
-        )}
+        {dockNoticeBanner}
         <div className="character-actions equipment-dock">
           <strong>{localizeFormat("已改 {count} 项", {count: changedFields})}</strong>
           <button onClick={revertEquipmentDraft} disabled={busy || !changedFields}>取消</button>
@@ -3222,7 +3221,10 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       </p>
     </div>
   ) : (
-    <p className="character-empty">在左侧列表中点选一件装备，这里会显示它的词条和修改选项。</p>
+    <>
+      {dockNoticeBanner}
+      <p className="character-empty">在左侧列表中点选一件装备，这里会显示它的词条和修改选项。</p>
+    </>
   );
 
   const itemDetail = itemRow ? (

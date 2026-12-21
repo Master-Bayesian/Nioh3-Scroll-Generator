@@ -4,7 +4,7 @@ import { data, ruleValueLabel, type Sample } from "./model";
 import { copyText } from "./desktop-bridge";
 import { enemyDisplayState, type EnemyDisplayState } from "./enemy-preview";
 import { scrollTypeLabel } from "./installed-catalog";
-import { localize } from "./presentation";
+import { localize, localizeFormat } from "./presentation";
 import { ScrollEffectLabel, scrollEffectMetadata } from "./scroll-effect-labels";
 
 const hex = (id: string) =>
@@ -119,7 +119,10 @@ export function ScrollCard({
               ? `${localize("R5 添画预测 · 第 %n% 次 · 不洗词条").replace("%n%", String(revision.paintingAttempts))}`
               : "R5 初版"}</span>
             <button type="button" aria-pressed={!!revised}
-              title={localize("添画第%paint%次成功，不洗词条预测第 7 槽。").replace("%paint%", String(revision.paintingAttempts))}
+              title={localizeFormat("添画第 {paint} 次成功，不洗词条预测第 {slot} 槽。", {
+                paint: revision.paintingAttempts,
+                slot: revision.paintingSlot,
+              })}
               onClick={(event) => { event.stopPropagation(); setShowRevision(!showRevision); }}>
               {revised ? "查看初版" : "查看添画"}
             </button>

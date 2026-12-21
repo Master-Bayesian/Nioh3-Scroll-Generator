@@ -60,12 +60,32 @@ fn candidate_backends(pref: SeedBackendPreference) -> &'static [pc3::Backend] {
     }
 }
 
+fn effective_backend_preference(
+    preference: SeedBackendPreference,
+    d3d11_mode: DirectComputeMode,
+) -> std::result::Result<SeedBackendPreference, &'static str> {
+    match (d3d11_mode, preference) {
+        (DirectComputeMode::Legacy, SeedBackendPreference::Cuda) => {
+            Err("NIOH3_D3D11_MODE=legacy cannot be combined with NIOH3_SEED_BACKEND=cuda")
+        }
+        (
+            DirectComputeMode::Legacy,
+            SeedBackendPreference::Auto | SeedBackendPreference::DirectCompute,
+        ) => Ok(SeedBackendPreference::DirectCompute),
+        (DirectComputeMode::Auto, pref) => Ok(pref),
+    }
+}
+
 impl Factory {
     pub fn new(root: &Path, path: Option<&Path>, source: Arc<engine::Materializer>) -> Self {
         let preference = SeedBackendPreference::from_environment();
         let d3d11_mode = DirectComputeMode::from_environment();
+        let legacy_preference = match (preference, d3d11_mode) {
+            (Some(pref), Some(mode)) => effective_backend_preference(pref, mode).ok(),
+            _ => None,
+        };
         Self {
-            legacy: preference
+            legacy: legacy_preference
                 .and_then(|pref| SearchBackend::load_with_preference(root, path, pref))
                 .map(Arc::new),
             source,
@@ -86,8 +106,11 @@ impl Factory {
         needs_calamity_path_reveal: bool,
         allow_fused: bool,
     ) -> GpuRoute {
+        let Ok(effective_preference) = effective_backend_preference(preference, d3d11_mode) else {
+            return GpuRoute::Unavailable;
+        };
         let mut legacy_choice = None;
-        for &backend in candidate_backends(preference) {
+        for &backend in candidate_backends(effective_preference) {
             let allow_fused_for_backend = allow_fused
                 && !(backend == pc3::Backend::DirectCompute
                     && d3d11_mode == DirectComputeMode::Legacy);
@@ -115,7 +138,7 @@ impl Factory {
                 }
                 let selected = legacy_choice.get_or_insert_with(|| {
                     let caps = legacy.capabilities();
-                    preference.select(
+                    effective_preference.select(
                         caps.cuda_seed_acceleration,
                         caps.directcompute_seed_acceleration,
                         ExecutionPolicy::StrictGpu,
@@ -138,6 +161,7 @@ impl Factory {
 }
 struct Scan {
     preference: SeedBackendPreference,
+    d3d11_mode: DirectComputeMode,
     backend: Option<Arc<SearchBackend>>,
     fused: Option<window::Fused>,
     continuation: Option<String>,
@@ -193,6 +217,8 @@ impl SearchFactory for Factory {
         let d3d11_mode = self.d3d11_mode.ok_or_else(|| {
             CollectorError::new("INVALID_REQUEST", "Invalid NIOH3_D3D11_MODE preference")
         })?;
+        let effective_preference = effective_backend_preference(preference, d3d11_mode)
+            .map_err(|msg| CollectorError::new("INVALID_REQUEST", msg))?;
         let qualified = pc.has_fused_resources();
         let pivot = compile(
             &pc.r,
@@ -243,7 +269,8 @@ impl SearchFactory for Factory {
             (self.legacy.clone(), None, None)
         };
         Ok(Arc::new(Scan {
-            preference,
+            preference: effective_preference,
+            d3d11_mode,
             backend,
             fused,
             continuation,
@@ -517,7 +544,14 @@ impl SearchCollector for Scan {
         progress: &mut dyn FnMut(&IntersectionReport),
         cancelled: &dyn Fn() -> bool,
     ) -> std::result::Result<SearchBatch, CollectorError> {
+        let effective_preference = effective_backend_preference(self.preference, self.d3d11_mode)
+            .map_err(|msg| CollectorError::new("INVALID_REQUEST", msg))?;
         if let Some(fused) = &self.fused {
+            if self.d3d11_mode == DirectComputeMode::Legacy {
+                return Err(CollectorError::unavailable(
+                    "NIOH3_D3D11_MODE=legacy cannot execute fused GPU search",
+                ));
+            }
             return self.collect_fused(fused, b, progress, cancelled);
         }
         let size = self.pivot.family_size();
@@ -525,10 +559,11 @@ impl SearchCollector for Scan {
         let end = start.saturating_add(b.max_trials_per_batch).min(size);
         let mut cursor = start;
         let limit = b.result_count.max(4096);
-        let allow_cpu_fallback =
-            b.allow_cpu_fallback && self.preference != SeedBackendPreference::DirectCompute;
+        let allow_cpu_fallback = b.allow_cpu_fallback
+            && effective_preference != SeedBackendPreference::DirectCompute
+            && self.d3d11_mode != DirectComputeMode::Legacy;
         let policy = ExecutionPolicy::from_allow_cpu_fallback(allow_cpu_fallback);
-        let no_gpu = self.preference.select(false, false, policy);
+        let no_gpu = effective_preference.select(false, false, policy);
         let mut matches = vec![];
         let mut report = IntersectionReport {
             start_after_trial: start,
@@ -736,6 +771,7 @@ mod tests {
             );
             let scan = Scan {
                 preference: SeedBackendPreference::Auto,
+                d3d11_mode: DirectComputeMode::Auto,
                 fused: None,
                 continuation: None,
                 backend: if (rarity == 5 && !available) || (rarity != 5 && !native_pivot) {
@@ -851,6 +887,7 @@ mod tests {
                 starred.require_star_effect = true;
                 let cpu = Scan {
                     preference: SeedBackendPreference::Auto,
+                    d3d11_mode: DirectComputeMode::Auto,
                     fused: None,
                     continuation: None,
                     backend: None,
@@ -1198,6 +1235,7 @@ mod tests {
         ));
         let strict_scan = Scan {
             preference: SeedBackendPreference::Cuda,
+            d3d11_mode: DirectComputeMode::Auto,
             backend: None,
             fused: None,
             continuation: Some("test-cont".into()),
