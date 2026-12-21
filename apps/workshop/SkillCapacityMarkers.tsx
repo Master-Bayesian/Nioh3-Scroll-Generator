@@ -59,14 +59,14 @@ export function useCapacityMarkers() {
           await inspect();
         } catch (error) {
           if (active.current) {
-            setLive(undefined);
-            setMessage(markerError(error, false));
+            setLive(previous => previous && {...previous, uncertain: true});
+            setMessage(previous => previous + " " + markerError(error, false));
           }
         }
       }
     } catch (error) {
       if (active.current) {
-        setLive(undefined);
+        setLive(previous => previous && {...previous, uncertain: true});
         setMessage(markerError(error, params.action !== "inspect"));
       }
     } finally {

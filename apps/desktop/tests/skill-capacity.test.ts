@@ -454,7 +454,8 @@ test("Workshop capacity flow exercises the desktop bridge, map fallback and loca
         await state.update("window.getCapacityFixture().live.uncertain = false; window.getCapacityFixture().markerError = 'SKILL_MARKER_SESSION_CHANGED'");
         await read.click();
         await textVisible(page, t("游戏地图已变化，请重新读取实时记号。"));
-        assert.equal(await clear.count(), 0);
+        assert.equal(await clear.count(), 1);
+        assert.equal(await clear.isEnabled(), false);
         await state.update("window.getCapacityFixture().markerError = ''");
         await read.click();
         await clear.waitFor();
@@ -586,6 +587,7 @@ async function captureWaveF4(browser: Browser, url: string, output: string) {
         await row.getByText(encounterLocations[index], {exact: true}).waitFor();
         assert.equal(await row.locator(".capacity-reward-status").getAttribute("data-status"),
           ["claimed", "unclaimed", "unknown"][index]);
+        if (index > 0) assert.ok((await row.innerText()).includes(index === 1 ? "未领取" : "领取状态未知"));
       }
       const geometry = await mission.locator(".capacity-mission-row").last().evaluate(row => {
         return {width: row.getBoundingClientRect().width, label: row.querySelector(".capacity-reward-label")!.getBoundingClientRect().top,

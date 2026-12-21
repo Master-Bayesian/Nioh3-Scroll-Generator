@@ -1,6 +1,6 @@
 # Scroll Path effect IDs and calculation order
 
-PC v3.00.02, executable file version 3.0.2.0. RUAAVICTOR contributed the original research. The effect rows below are supported by PC 3.0.2.0 tables. The independent Slot 2 check uses retained PC 3.0.1.0 disassembly with matching table data. The remaining runtime addresses come from the original PC 3.0.2.0 observations. No controlled combat or roll-frequency samples accompany this note. Addresses are executable RVAs unless marked as field offsets. See the [player guide](scroll-paths-player.md) for examples.
+PC v3.00.02, executable file version 3.0.2.0. Co-author Saber_Li wrote the original research. The effect rows below are supported by PC 3.0.2.0 tables. The independent Slot 2 check uses retained PC 3.0.1.0 disassembly with matching table data. The remaining runtime addresses come from the original PC 3.0.2.0 observations. No controlled combat or roll-frequency samples accompany this note. Addresses are executable RVAs unless marked as field offsets. See the [player guide](scroll-paths-player.md) for examples.
 
 ## Candidate rows and dispatch
 

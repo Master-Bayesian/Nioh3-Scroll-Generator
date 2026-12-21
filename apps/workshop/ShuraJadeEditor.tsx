@@ -1,3 +1,4 @@
+import { commitWarning } from "./operation-feedback";
 import React, { useRef, useState, useSyncExternalStore } from "react";
 import type {
   LiveShuraJade, SaveShuraJade, ShuraJadeChange, ShuraJadeEdit, ShuraJadeField, ShuraJadeValues,
@@ -215,7 +216,7 @@ export function ShuraJadeEditor({ onBusy }: { onBusy: (busy: boolean) => void })
       if (displayedReview.mode === "save") {
         const result = await session.commit(displayedReview.planId);
         if (!isCurrent()) return;
-        if (result.commit_status.startsWith("committed")) setMessage("修罗血玉修改已写入存档。");
+        if (result.commit_status.startsWith("committed")) setMessage(commitWarning(result) || "修罗血玉修改已写入存档。");
         else setMessage(result.warning || "请查看存档操作记录。");
         return;
       }

@@ -16,3 +16,5 @@
 .visual-addon .visual-addon-slider { display: grid; grid-template-columns: minmax(70px, 1fr) minmax(65px, 1fr) 4ch; }
 .visual-addon input { min-width: 0; }
 .visual-addon .visual-addon-download input { width: 58%; }
+
+.visual-page { overflow: auto; padding: 20px; width: min(100%, 960px); margin-inline: auto; min-height: 0; }

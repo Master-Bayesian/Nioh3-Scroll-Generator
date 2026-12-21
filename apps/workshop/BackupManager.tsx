@@ -1,3 +1,4 @@
+import { commitWarning } from "./operation-feedback";
 import { pc30001 } from "../tauri/pc30001-data";
 import { Notice } from "./Notice";
 import React, {
@@ -111,9 +112,9 @@ function ConnectedBackups() {
       const receipt = await saveSession!.commit(plan.id);
       setPlan(null);
       setMessage(
-        receipt.commit_status.startsWith("committed")
+        commitWarning(receipt) || (receipt.commit_status.startsWith("committed")
           ? "备份已恢复。"
-          : "恢复结果尚未确认，请核对操作回执。",
+          : "恢复结果尚未确认，请核对操作回执。"),
       );
       if (receipt.commit_status.startsWith("committed")) {
         const inventory = await saveSession!.refresh();
@@ -161,9 +162,9 @@ function ConnectedBackups() {
       const receipt = await saveSession!.commit(resign.id);
       setResign(null);
       setMessage(
-        receipt.commit_status.startsWith("committed")
+        commitWarning(receipt) || (receipt.commit_status.startsWith("committed")
           ? "改签完成。进游戏读取这个存档即可；原来的内容已备份，可以在上方列表恢复。"
-          : "改签结果尚未确认，请核对操作回执。",
+          : "改签结果尚未确认，请核对操作回执。"),
       );
       if (receipt.commit_status.startsWith("committed")) {
         const inventory = await saveSession!.refresh();

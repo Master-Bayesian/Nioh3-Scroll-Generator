@@ -1,3 +1,4 @@
+import { commitWarning } from "./operation-feedback";
 import {pc30001} from "../tauri/pc30001-data";
 import {collectionKey} from "./collections";
 import { Notice } from "./Notice";
@@ -20,6 +21,7 @@ import type {
 } from "../../packages/contracts/protected-responses";
 
 function saveInstallMessage(receipt: OperationReceipt): string {
+  if (commitWarning(receipt)) return commitWarning(receipt);
   if (receipt.commit_status.startsWith("committed")) return "已添加到存档。";
   if (receipt.warning?.includes("SAVE_SYNC_ACTIVE"))
     return "检测到游戏正在同步存档，本次没有写入。请在标题菜单停留片刻后重试。";
@@ -32,6 +34,7 @@ function saveInstallMessage(receipt: OperationReceipt): string {
 
 /** What checking or acknowledging an unconfirmed write concluded. */
 function resolutionMessage(receipt: OperationReceipt): string {
+  if (commitWarning(receipt)) return commitWarning(receipt);
   if (receipt.commit_status.startsWith("committed"))
     return "已确认：上次写入已经成功写入存档，存档已解锁。";
   if (receipt.commit_status === "not_committed")

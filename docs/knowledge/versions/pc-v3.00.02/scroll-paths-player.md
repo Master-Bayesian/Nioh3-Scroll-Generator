@@ -1,6 +1,6 @@
 # Scroll Paths in PC v3.00.02
 
-A Path trades a benefit for a penalty. The numbers below come from game tables and code, with worked examples rather than measured hits. The Chinese labels identify the in-game effects. RUAAVICTOR contributed the original guide.
+A Path trades a benefit for a penalty. The numbers below come from game tables and code, with worked examples rather than measured hits. The Chinese labels identify the in-game effects. Co-author Saber_Li wrote the original guide.
 
 | Path | Benefit | Cost |
 | --- | --- | --- |

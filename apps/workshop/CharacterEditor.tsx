@@ -1,3 +1,4 @@
+import { commitWarning } from "./operation-feedback";
 import {DropMode, type DropMask} from "./DropMode";
 import { installedSkillNames, pc30001 } from "../tauri/pc30001-data";
 import {
@@ -1716,13 +1717,13 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
    * game wrote the save in the meantime) is proven from the bytes on disk, so
    * the save is not left locked behind a question the player cannot answer.
    */
-  async function settleFailedCommit(error: unknown): Promise<string> {
+  async function settleFailedCommit(error: unknown, onWarning: (text: string) => void): Promise<string> {
     const reason = publicError(stripErrorPrefix(String(error instanceof Error ? error.message : error)));
     if (!saveSession!.getSnapshot().uncertainOperationId) return reason;
     try {
       const receipt = await saveSession!.recoverReceipt();
       if (receipt.commit_status === "not_committed") return reason + "（已核对：存档没有改动。）";
-      if (receipt.commit_status.startsWith("committed")) return "";
+      if (receipt.commit_status.startsWith("committed")) { onWarning(commitWarning(receipt)); return ""; }
     } catch {
       // The banner above the list stays and explains how to check by hand.
     }
@@ -1735,13 +1736,15 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       if (!titleConfirmed) throw new Error("请先让游戏回到标题界面，再勾选“游戏已回到标题界面”。");
       const added = (plan.preview.added ?? []) as { slot_index: number }[];
       let committed = false;
+      let warning = "";
       let failure = "";
       try {
         const receipt = await saveSession!.commit(plan.plan_id);
-        committed = receipt.commit_status === "committed";
+        warning = commitWarning(receipt);
+        committed = receipt.commit_status === "committed" || !!warning;
         if (!committed) failure = "写入结果不确定，请在存档管理中核对操作结果。";
       } catch (error) {
-        failure = await settleFailedCommit(error);
+        failure = await settleFailedCommit(error, text => { warning = text; });
         committed = !failure;
       }
       setPlan(null);
@@ -1752,9 +1755,9 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       setMessage(
         !committed
           ? failure
-          : added.length
+          : warning || (added.length
             ? "已写入存档：新增 " + added.length + " 件装备，原存档已自动备份。进游戏读取这个存档即可看到（带“新”标记）；游戏如果一直开着，要回到标题界面重新读取。"
-            : "已写入存档，并已自动备份原存档。",
+            : "已写入存档，并已自动备份原存档。"),
       );
     });
   }
@@ -2677,7 +2680,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
         只修改已有的记录，不会新增：持有或仓库里没有这件道具时，对应一栏不能填写。游戏里各道具有自己的携带上限，超出的数量可能被游戏自动调整。
       </p>
       <div className="character-actions">
-        <button className="primary" onClick={applyItems} disabled={busy}>写入</button>
+        <button className="primary" onClick={applyItems} disabled={busy}>{mode === "save" ? "生成修改计划" : "写入游戏"}</button>
         {dirty ? <button onClick={() => setItemDraft(itemDraftOf(itemRow))} disabled={busy}>还原</button> : null}
       </div>
     </div>

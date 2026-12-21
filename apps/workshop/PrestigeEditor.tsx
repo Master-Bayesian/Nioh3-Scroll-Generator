@@ -110,7 +110,7 @@ export function PrestigeEditor({ onBusy }: { onBusy?: (value: boolean) => void }
     void run(async () => {
       const resources = await window.operations.execute({method:"runtime.player_status",params:{}});
       if (resources && "player_edit" in resources && resources.player_edit.state === "uncertain") {
-        if (mounted.current) { setResourcesPending(true); setMessage("请先到人物资源分区核对上次操作。"); }
+        if (mounted.current) { setResourcesPending(true); setMessage("请到“灵银地金”、“武功与武家”或“常世的残思”核对上次操作。"); }
       }
       if (pending) return check(pending);
       const reply = await window.operations.execute({ method: "runtime.prestige_status", params: {} });

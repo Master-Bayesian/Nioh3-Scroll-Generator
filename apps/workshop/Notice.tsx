@@ -1,3 +1,4 @@
+import { isCommitWarning } from "./operation-feedback";
 import React, { useEffect, useState } from "react";
 import { desktop } from "./desktop-bridge";
 import { GameInstallation } from "./GameInstallation";
@@ -46,7 +47,7 @@ export function Notice({
   if (!text.trim() || dismissed) return null;
   const effective =
     tone ??
-    (isUserCorrectable(text) ? "warning" : isFailureText(text) ? "error" : "info");
+    (isCommitWarning(text) || isUserCorrectable(text) ? "warning" : isFailureText(text) ? "error" : "info");
   const display = stripErrorPrefix(text).trim();
   const technical = publicError(display) !== display ? display : "";
   const gameInstallError=desktop&&installationRecovery&&/GAME_(?:EXECUTABLE|VERSION|INSTALL_CONFIG)_|COMPATIBILITY_RESOURCE_CONTEXT_CHANGED/.test(text);

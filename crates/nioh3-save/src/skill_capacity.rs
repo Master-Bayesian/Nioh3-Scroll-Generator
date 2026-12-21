@@ -493,9 +493,11 @@ fn read_skills(
 
     let mut enemies = Vec::new();
     for enemy in supported(catalog.enemies, version) {
-        let defeated = enemy_a
-            .get(&enemy.enemy_id)
-            .map(|row| row[24..32].iter().any(|&value| value != 0));
+        let defeated = blocks.contains_key(&ENEMY_A).then(|| {
+            enemy_a
+                .get(&enemy.enemy_id)
+                .is_some_and(|row| row[24..32].iter().any(|&value| value != 0))
+        });
         if defeated == Some(true) {
             for reward in &enemy.items {
                 summary[reward.category as usize].credit(reward.item_type, reward.count);
@@ -644,6 +646,28 @@ mod tests {
         assert_eq!(base["markers"][0]["icon_id"], 21655);
         assert_eq!(dlc["enemies"][0]["defeated"], true);
         assert_eq!(dlc["enemies"][0]["in_auxiliary_table"], true);
+        Ok(())
+    }
+
+    #[test]
+    fn distinguishes_missing_enemy_from_missing_table() -> Result<(), Box<dyn std::error::Error>> {
+        let (mut bytes, catalog) = sample();
+        let mut data: serde_json::Value = serde_json::from_str(&catalog)?;
+        data["enemies"][0]["enemy_id"] = json!(123);
+        let read = |bytes: &[u8]| {
+            read_skills(
+                bytes,
+                Catalog::load(&data.to_string())?,
+                Some(CatalogVersion::Pc301),
+            )
+        };
+        assert_eq!(read(&bytes)?["enemies"][0]["defeated"], false);
+        let offset = bytes
+            .windows(4)
+            .position(|w| w == ENEMY_A.to_le_bytes())
+            .ok_or("missing fixture tag")?;
+        bytes[offset] ^= 1;
+        assert!(read(&bytes)?["enemies"][0]["defeated"].is_null());
         Ok(())
     }
 

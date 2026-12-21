@@ -1,3 +1,4 @@
+import { clearArchivedOperations } from "./operation-feedback";
 import { calamityScroll, deepShura, installedPool, normalShura, scrollTypeLabel, selectedTerrainGroups, standardBattleScroll, terrainGroups } from "./installed-catalog";
 import { installedTitle, pc30001, pc30001Problem } from "../tauri/pc30001-data";
 import { useUiLocale, setUiLocale, currentLocale, localize, localizeTerrainGroup } from "./presentation";
@@ -1330,6 +1331,7 @@ function App() {
                 ? "装备与道具"
                 : page === "player"
                   ? "人物编辑"
+                  : page === "visual" ? "护眼模式"
                   : page === "skill-capacity"
                     ? "技能容量"
                     : "绘卷编辑"}
@@ -1414,6 +1416,10 @@ function App() {
           </button> : <button className="coming-soon" disabled>
             <span>敬请期待</span>
           </button>}
+          {desktop && typeof window.review.visualAddon === "function" && (
+            <button className={page === "visual" ? "active" : ""} disabled={playerBusy || !!pc30001Problem}
+              onClick={() => setPage("visual")} aria-label="护眼模式"><span>护眼模式</span></button>
+          )}
         </nav>
         <div className="toplinks">
           {desktop && <UpdateNotice onOpen={openUpdatePrompt} />}
@@ -1445,7 +1451,7 @@ function App() {
                 top: r.bottom + 8,
                 right: window.innerWidth - r.right,
               });
-              setPopup(popup === "settings" || popup === "game" || popup === "about" || popup === "visual" ? "" : "settings");
+              setPopup(popup === "settings" || popup === "game" || popup === "about" ? "" : "settings");
             }}
           >
             <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round">
@@ -2806,27 +2812,21 @@ function App() {
             onClick={() => setPopup("")}
           />
           <section
-            className={"side-popup" + (popup === "game" || popup === "about" || popup === "visual" ? " side-popup-wide" : popup === "settings" ? " settings-menu" : "")}
+            className={"side-popup" + (popup === "game" || popup === "about" ? " side-popup-wide" : popup === "settings" ? " settings-menu" : "")}
             style={
               {
                 "--popup-top": popupPosition.top + "px",
                 "--popup-right": popupPosition.right + "px",
               } as React.CSSProperties
             }
-            aria-label={popup === "settings" ? "设置菜单" : popup === "game" ? "游戏版本" : popup === "about" ? "关于与安全" : popup === "visual" ? "护眼模式" : "语言菜单"}
-            onKeyDown={(event) => { if (event.key === "Escape") setPopup(popup === "game" || popup === "about" || popup === "visual" ? "settings" : ""); }}
+            aria-label={popup === "settings" ? "设置菜单" : popup === "game" ? "游戏版本" : popup === "about" ? "关于与安全" : "语言菜单"}
+            onKeyDown={(event) => { if (event.key === "Escape") setPopup(popup === "game" || popup === "about" ? "settings" : ""); }}
           >
             {popup === "game" ? (
               <>
                 <button className="menu-back" onClick={() => setPopup("settings")}>‹ 设置</button>
                 <h2>游戏版本</h2>
                 <GameInstallation />
-              </>
-            ) : popup === "visual" ? (
-              <>
-                <button className="menu-back" onClick={() => setPopup("settings")}>‹ 设置</button>
-                <h2>护眼模式</h2>
-                <VisualAddonPanel />
               </>
             ) : popup === "about" ? (
               <>
@@ -2900,11 +2900,6 @@ function App() {
                     <i aria-hidden="true">›</i>
                   </button>
                 )}
-                {desktop && typeof window.review.visualAddon === "function" && (
-                  <button className="menu-item" onClick={() => setPopup("visual")}>
-                    <span>护眼模式</span><i aria-hidden="true">›</i>
-                  </button>
-                )}
                 {desktop ? (
                   <button
                     className="menu-item"
@@ -2946,7 +2941,7 @@ function App() {
                           void window.support.resetTool!()
                             .then(() => {
                               try {
-                                for (const key of Object.keys(localStorage)) if (key !== "nioh3-theme") localStorage.removeItem(key);
+                                clearArchivedOperations(localStorage);
                               } catch {
                                 // The records are archived; the page reload still starts clean.
                               }
@@ -3057,6 +3052,7 @@ function App() {
       {page === "backups" && <BackupManager />}
       {page === "equipment" && <CharacterEditor showIds={showIds} />}
       {page === "player" && desktop && <PlayerEditor onBusy={setPlayerBusy} />}
+      {page === "visual" && desktop && <section className="visual-page"><h2>护眼模式</h2><VisualAddonPanel /></section>}
       {page === "skill-capacity" && desktop && <SkillCapacity />}
       <div className="toast" role="status" hidden={!toast}>
         {toast}

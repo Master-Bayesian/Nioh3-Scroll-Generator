@@ -1861,7 +1861,7 @@ PC 3.00.02 尚未完成实机写入验收	Live writes have yet to be verified in
 当前仍为修改前的数据，未重新执行写入。	The current data matches the previous values. No write was replayed.	現在のデータは変更前の値です。書込は再実行していません。
 本次未执行新的写入，请重新读取数据后核对。	No new write was performed. Reload the data and review it.	新たな書込は行っていません。データを再読込して確認してください。
 请先到恩惠点数分区核对上次操作。	Check the previous operation in Prestige points first.	先に恩恵ポイントで前回の操作を確認してください。
-请先到人物资源分区核对上次操作。	Check the previous operation in the player resource sections first.	先に人物の資源セクションで前回の操作を確認してください。
+请到“灵银地金”、“武功与武家”或“常世的残思”核对上次操作。	Check the last operation under Silabar Ingot, Glory and clans, or Soul Fragments.	「霊銀の地金」「武功と武家」「常世の残思」のいずれかで前回の操作を確認してください。
 目标数值超过游戏支持的上限。	The target exceeds the supported in-game limit.	目標値がゲームの対応上限を超えています。
 该武家尚无可修改的贡献记录。	This clan has no editable contribution record.	この武家には変更可能な貢献記録がありません。
 隶属时间贡献使该目标阶级不可用。	Time-based contribution prevents this target rank.	所属期間の貢献により、この役職は選択できません。
@@ -2081,7 +2081,6 @@ ReShade 官网 · BSD-3-Clause	ReShade official website · BSD-3-Clause	ReShade 
 无法完成护眼模式请求。	The eye comfort request could not be completed.	目に優しいモードの処理を完了できませんでした。
 访问护眼模式文件失败，请检查文件权限和磁盘空间。	Eye comfort files could not be accessed. Check permissions and disk space.	ファイルにアクセスできません。アクセス権限とディスク容量を確認してください。
 技能容量	Skill Capacity	スキル容量
-贡献者 RUAAVICTOR	Contributor RUAAVICTOR	協力 RUAAVICTOR
 刷新技能容量	Refresh skill capacity	スキル容量を更新
 正在读取技能容量…	Reading skill capacity…	スキル容量を読み込み中…
 无法读取此存档的技能容量。	Could not read skill capacity from this save.	このセーブのスキル容量を読み込めませんでした。

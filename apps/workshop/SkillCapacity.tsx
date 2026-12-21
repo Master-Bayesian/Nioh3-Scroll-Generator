@@ -15,7 +15,7 @@ type ReadState = "reading" | "ready" | "failed";
 
 function CapacityTitle({refresh, busy}: {refresh?: () => void; busy?: boolean}) {
   return <header className="skill-capacity-toolbar">
-    <div><h2>技能容量</h2><small>贡献者 RUAAVICTOR</small></div>
+    <div><h2>技能容量</h2></div>
     <div className="capacity-actions">
       <SavePicker compact refresh={false} />
       {refresh && <button data-capacity-refresh disabled={busy} onClick={refresh}>刷新技能容量</button>}

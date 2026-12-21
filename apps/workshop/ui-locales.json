@@ -7448,9 +7448,9 @@
       "Check the previous operation in Prestige points first.",
       "先に恩恵ポイントで前回の操作を確認してください。"
     ],
-    "请先到人物资源分区核对上次操作。": [
-      "Check the previous operation in the player resource sections first.",
-      "先に人物の資源セクションで前回の操作を確認してください。"
+    "请到“灵银地金”、“武功与武家”或“常世的残思”核对上次操作。": [
+      "Check the last operation under Silabar Ingot, Glory and clans, or Soul Fragments.",
+      "「霊銀の地金」「武功と武家」「常世の残思」のいずれかで前回の操作を確認してください。"
     ],
     "目标数值超过游戏支持的上限。": [
       "The target exceeds the supported in-game limit.",
@@ -8327,10 +8327,6 @@
     "技能容量": [
       "Skill Capacity",
       "スキル容量"
-    ],
-    "贡献者 RUAAVICTOR": [
-      "Contributor RUAAVICTOR",
-      "協力 RUAAVICTOR"
     ],
     "刷新技能容量": [
       "Refresh skill capacity",

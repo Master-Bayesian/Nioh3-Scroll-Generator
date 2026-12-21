@@ -258,7 +258,6 @@ export function VisualAddonPanel() {
         <button onClick={() => void window.review.openLink("reshade")}>ReShade · BSD-3-Clause</button>
         <button onClick={() => void window.review.openLink("renodx")}>RenoDX · Carlos Lopez · MIT</button>
         <button onClick={() => void window.review.openLink("lilium")}>Lilium · EndlesslyFlowering · GPL-3.0</button>
-        <button onClick={() => void window.review.openLink("ruaavictor")}>RUAAVICTOR</button>
       </div>
     </section>
   </div>;
