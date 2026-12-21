@@ -12,7 +12,7 @@ use super::*;
 use crate::{
     collector::*,
     effect_path::{self, PrimaryPivotFamily, U16Run},
-    feasibility::{installed_star_supply, STAR_EFFECT_UNAVAILABLE},
+    feasibility::validate_pc30001_query_feasibility,
     native_search::{
         ExecutionPolicy, NativeSearchError, PivotMatch, PivotWindow, R4PrimaryPivotSpec,
     },
@@ -136,22 +136,21 @@ struct Scan {
 fn failed(e: impl std::fmt::Debug) -> CollectorError {
     CollectorError::new("SEARCH_FAILED", format!("{e:?}"))
 }
-fn star_supply(r: &Resources, p: Profile) -> Result<bool> {
-    installed_star_supply(r, p.ctx, generation::promotion(r, p.ctx)?)
-}
 
 impl SearchFactory for Factory {
     fn feasibility(&self, q: &SearchQuery) -> Option<std::result::Result<(), String>> {
-        if !q.require_star_effect {
-            return None;
-        }
         let pc = self.source.pc().ok()?;
         let p = Profile::parse(&query_params(q, 0)).ok()?;
-        Some(if star_supply(&pc.r, p).ok()? {
-            Ok(())
-        } else {
-            Err(STAR_EFFECT_UNAVAILABLE.into())
-        })
+        let promotion = generation::promotion(&pc.r, p.ctx).ok()?;
+        Some(validate_pc30001_query_feasibility(
+            &pc.r,
+            p.ctx,
+            p.revision,
+            pc.map(p).is_some(),
+            p.mask,
+            promotion,
+            q,
+        ))
     }
 
     fn collector(
@@ -160,11 +159,17 @@ impl SearchFactory for Factory {
     ) -> std::result::Result<Arc<dyn SearchCollector>, CollectorError> {
         let pc = self.source.pc().map_err(failed)?;
         let p = Profile::parse(&query_params(q, 0)).map_err(failed)?;
-        if q.require_star_effect && !star_supply(&pc.r, p).map_err(failed)? {
-            return Err(CollectorError::new(
-                "INVALID_REQUEST",
-                STAR_EFFECT_UNAVAILABLE,
-            ));
+        let promotion = generation::promotion(&pc.r, p.ctx).map_err(failed)?;
+        if let Err(reason) = validate_pc30001_query_feasibility(
+            &pc.r,
+            p.ctx,
+            p.revision,
+            pc.map(p).is_some(),
+            p.mask,
+            promotion,
+            q,
+        ) {
+            return Err(CollectorError::new("INVALID_REQUEST", reason));
         }
         let preference = self.preference.ok_or_else(|| {
             CollectorError::new("INVALID_REQUEST", "Invalid NIOH3_SEED_BACKEND preference")
@@ -1183,6 +1188,384 @@ mod tests {
         let old = replay(&q, 957651848);
         assert_eq!(old.candidate.effects[4].effect_id, 32462);
         assert!(old.payload.get("masterpiece_grace_id").is_none());
+    }
+
+    #[test]
+    fn installed_pc30001_feasibility_preflight() {
+        let Some(game) = crate::pc30001_test_input::game() else {
+            return;
+        };
+        if std::env::var_os("NIOH3_PC30001_EXECUTABLE").is_none() {
+            assert!(std::process::Command::new(std::env::current_exe().unwrap())
+                .env("NIOH3_PC30001_EXECUTABLE", game)
+                .arg("installed_pc30001_feasibility_preflight")
+                .arg("--nocapture")
+                .status()
+                .unwrap()
+                .success());
+            return;
+        }
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let source = Arc::new(engine::Materializer::with_resource_version(
+            &root.join("data"),
+            "test",
+            Some(nioh3_data::PC30001_VERSION),
+        ));
+        let pc = source.pc().unwrap();
+        let factory = Factory::new(&root, None, source.clone());
+        let make_query = |overrides: Value| {
+            let mut raw = json!({
+                "playthrough": 5, "calamity_extra": true, "revision": 2, "rarity": 4, "level": 200,
+                "primary_effect_ids": [], "required_secondary_ids": [], "required_secondary_id_groups": [],
+                "grace_effect_id": null, "minimum_roll_percent_by_effect_id": [],
+                "auxiliary": {
+                    "required_terrain_effect_keys": [], "required_terrain_effect_key_groups": [],
+                    "required_special_rule_keys": [], "required_special_rule_key_groups": [],
+                    "required_enemy_lookup_keys": [], "required_enemy_lookup_key_groups": []
+                }
+            });
+            for (k, v) in overrides.as_object().unwrap() {
+                raw[k] = v.clone();
+            }
+            let mut q = SearchQuery::for_version(&raw, true).unwrap();
+            pc.resolve(&mut q).unwrap();
+            q
+        };
+
+        // 1. Every PR #75 Masterpiece seed (including Calamity slot 2) must pass preflight.
+        for (seed, revision) in [(1070826639, 2), (957651848, 2), (805324277, 2)] {
+            let mut q = make_query(json!({ "revision": revision, "rarity": 4 }));
+            let m = pc.materialize(&q, seed, 1).unwrap();
+            let ordinary: Vec<u32> = m
+                .candidate
+                .effects
+                .iter()
+                .filter(|e| e.metadata & 0x20000 == 0 && e.effect_id != 1)
+                .map(|e| e.effect_id)
+                .collect();
+            q.primary_effect_ids = vec![ordinary[0]];
+            q.required_secondary_ids = ordinary[1..].to_vec();
+            q.masterpiece_grace_ids = vec![20120];
+            assert_eq!(
+                factory.feasibility(&q),
+                Some(Ok(())),
+                "PR #75 seed {seed} ({ordinary:04X?}) must be feasible"
+            );
+        }
+
+        // 2. Sweep real generated scrolls across NG1-4, Calamity, Calamity-Extra, Rev 1/2, R3/R4/R5.
+        let mut checked_real = 0usize;
+        for (playthrough, calamity_extra) in [(1, false), (2, false), (3, false), (4, false), (5, false), (5, true)] {
+            for revision in [1, 2] {
+                for rarity in [3, 4, 5] {
+                    for seed in [0x13579u32, 0x2468au32, 0x10203u32] {
+                        let mut q = make_query(json!({
+                            "playthrough": playthrough,
+                            "calamity_extra": calamity_extra,
+                            "revision": revision,
+                            "rarity": rarity,
+                        }));
+                        let m = pc.materialize(&q, seed, 1).unwrap();
+                        let ordinary: Vec<u32> = m
+                            .candidate
+                            .effects
+                            .iter()
+                            .filter(|e| e.metadata & 0x20000 == 0 && e.effect_id != 1)
+                            .map(|e| e.effect_id)
+                            .collect();
+                        let grace = m
+                            .candidate
+                            .effects
+                            .iter()
+                            .find(|e| e.metadata & 0x20000 != 0)
+                            .map(|e| e.effect_id);
+                        q.primary_effect_ids = vec![ordinary[0]];
+                        q.required_secondary_ids = ordinary[1..].to_vec();
+                        if let Some(g) = grace {
+                            q.grace_effect_ids = vec![g];
+                            q.grace_effect_id = Some(g);
+                        }
+                        if let Some(res) = m.payload["auxiliary"]["special_rules"]["keys"].as_array() {
+                            let keys: Vec<u32> = res
+                                .iter()
+                                .filter_map(|v| v.as_u64().map(|n| n as u32))
+                                .filter(|&k| k != 0)
+                                .collect();
+                            q.auxiliary.required_special_rule_keys = keys;
+                        }
+                        assert_eq!(
+                            factory.feasibility(&q),
+                            Some(Ok(())),
+                            "real scroll ng={playthrough} extra={calamity_extra} rev={revision} r={rarity} seed={seed:x} ordinary={ordinary:04X?}"
+                        );
+                        checked_real += 1;
+                    }
+                }
+            }
+        }
+        eprintln!("Verified {checked_real} real generated PC 3.0.2.0 scrolls pass preflight");
+
+        // 3. Find a real clashing pair + a non-clashing alternative in Calamity R5.
+        let r5_q = make_query(json!({ "rarity": 5 }));
+        let p5 = Profile::parse(&query_params(&r5_q, 0)).unwrap();
+        let pool5 = pc
+            .r
+            .candidates(
+                p5.ctx,
+                sc::CandidateFilter {
+                    column: 59,
+                    old: None,
+                    prior_groups: &[],
+                    caps: &pc.r.capacities(p5.ctx.grade),
+                    slot: sc::CandidateSlot::Stage(sc::SlotRequest {
+                        bonus: false,
+                        special: false,
+                    }),
+                },
+            )
+            .unwrap();
+        let conflicts = |a: u16, b: u16| {
+            let ga = word(pc.r.effect(a).unwrap(), 2);
+            let gb = word(pc.r.effect(b).unwrap(), 2);
+            if ga == gb {
+                return true;
+            }
+            let pa = pc.r.group(ga).unwrap();
+            let pb = pc.r.group(gb).unwrap();
+            [84, 88].iter().any(|&k| long(pa, k) & long(pb, k) != 0)
+        };
+        let mut clash_pair = None;
+        'find_clash: for i in 0..pool5.len() {
+            for j in (i + 1)..pool5.len() {
+                if conflicts(pool5[i].0, pool5[j].0) {
+                    clash_pair = Some((pool5[i].0, pool5[j].0));
+                    break 'find_clash;
+                }
+            }
+        }
+        let (left, right) = clash_pair.expect("PC 3.0.2.0 R5 pool has conflicting effects");
+        let alt = pool5
+            .iter()
+            .map(|&(id, _)| id)
+            .find(|&id| id != left && id != right && !conflicts(left, id))
+            .expect("non-clashing alternative");
+
+        // Clashing pair rejected (with !require_star_effect!) naming both hex IDs.
+        let clash_q = make_query(json!({
+            "rarity": 5,
+            "primary_effect_ids": [left],
+            "required_secondary_ids": [right],
+        }));
+        assert!(!clash_q.require_star_effect);
+        let err = factory.feasibility(&clash_q).unwrap().unwrap_err();
+        let expected_left = format!("0x{left:04X}");
+        let expected_right = format!("0x{right:04X}");
+        assert!(
+            err.contains("belong to native conflict groups and cannot coexist")
+                && err.contains(&expected_left)
+                && err.contains(&expected_right),
+            "unexpected conflict error: {err}"
+        );
+
+        // Factory::collector must fail fast with INVALID_REQUEST on the infeasible query.
+        let collector_err = factory.collector(&clash_q).err().expect("collector must reject infeasible query");
+        assert_eq!(collector_err.code, "INVALID_REQUEST");
+        assert!(collector_err.message.contains(&expected_left) && collector_err.message.contains(&expected_right));
+
+        // OR-group with one clashing and one non-clashing alternative must be accepted.
+        let or_q = make_query(json!({
+            "rarity": 5,
+            "primary_effect_ids": [left],
+            "required_secondary_id_groups": [[right, alt]],
+        }));
+        assert_eq!(factory.feasibility(&or_q), Some(Ok(())));
+
+        // 4. Category capacity overflow rejected (pick cap+1 mutually non-conflicting effects in one category).
+        let caps5 = pc.r.capacities(p5.ctx.grade);
+        let mut by_cat: BTreeMap<usize, Vec<u16>> = BTreeMap::new();
+        for &(id, _) in &pool5 {
+            let g = word(pc.r.effect(id).unwrap(), 2);
+            let cat = usize::from(word(pc.r.group(g).unwrap(), 36));
+            by_cat.entry(cat).or_default().push(id);
+        }
+        let mut cat_overflow = None;
+        for (cat, ids) in &by_cat {
+            let cap = usize::from(caps5[*cat]);
+            if cap == 0 || cap >= 4 || ids.len() <= cap {
+                continue;
+            }
+            let mut picked: Vec<u16> = Vec::new();
+            for &id in ids {
+                if picked.iter().all(|&p| !conflicts(p, id)) {
+                    picked.push(id);
+                    if picked.len() == cap + 1 {
+                        cat_overflow = Some((cat, cap, picked));
+                        break;
+                    }
+                }
+            }
+            if cat_overflow.is_some() {
+                break;
+            }
+        }
+        let (cat, cap, picked) = cat_overflow.expect("PC 3.0.2.0 R5 pool has a category with cap < 4");
+        {
+            let overflow_q = make_query(json!({
+                "rarity": 5,
+                "primary_effect_ids": [picked[0]],
+                "required_secondary_ids": picked[1..],
+            }));
+            let err = factory.feasibility(&overflow_q).unwrap().unwrap_err();
+            assert!(
+                err.contains("share native category") && err.contains(&format!("at most {cap}")),
+                "cat 0x{cat:02X} overflow error: {err}"
+            );
+        }
+
+        // 5. Ordinary slot budget overflow rejected (R3 holds 4 ordinary max; R4 rev 2 with no Grace
+        // allows 5 via R5 fill, while R4 rev 2 with fixed Grace or R4 rev 1 rejects 5).
+        let caps4 = pc.r.capacities(ScrollContext::new(sc::CALAMITY, 4).unwrap().grade);
+        let mut distinct: Vec<u16> = Vec::new();
+        let mut used_cats = [0u8; 32];
+        for &(id, _) in &pool5 {
+            let g = word(pc.r.effect(id).unwrap(), 2);
+            let cat = usize::from(word(pc.r.group(g).unwrap(), 36));
+            if used_cats[cat] < caps4[cat] && used_cats[cat] < caps5[cat] && distinct.iter().all(|&p| !conflicts(p, id)) {
+                distinct.push(id);
+                used_cats[cat] += 1;
+                if distinct.len() == 5 {
+                    break;
+                }
+            }
+        }
+        assert_eq!(distinct.len(), 5, "must find 5 mutually compatible effects");
+        let slot_overflow = make_query(json!({
+            "rarity": 3,
+            "primary_effect_ids": [distinct[0]],
+            "required_secondary_ids": distinct[1..5],
+        }));
+        let err = factory.feasibility(&slot_overflow).unwrap().unwrap_err();
+        assert!(err.contains("ordinary secondary slots"), "unexpected slot overflow: {err}");
+
+        let r4_five_rev2 = make_query(json!({
+            "rarity": 4,
+            "revision": 2,
+            "primary_effect_ids": [distinct[0]],
+            "required_secondary_ids": distinct[1..5],
+        }));
+        assert_eq!(factory.feasibility(&r4_five_rev2), Some(Ok(())));
+        let r4_five_rev1 = make_query(json!({
+            "rarity": 4,
+            "revision": 1,
+            "primary_effect_ids": [distinct[0]],
+            "required_secondary_ids": distinct[1..5],
+        }));
+        assert!(factory.feasibility(&r4_five_rev1).unwrap().unwrap_err().contains("ordinary secondary slots"));
+        let r4_five_fixed_grace = make_query(json!({
+            "rarity": 4,
+            "revision": 2,
+            "primary_effect_ids": [distinct[0]],
+            "required_secondary_ids": distinct[1..5],
+            "grace_effect_id": 32462,
+            "grace_effect_ids": [32462],
+        }));
+        assert!(factory.feasibility(&r4_five_fixed_grace).unwrap().unwrap_err().contains("ordinary secondary slots"));
+
+        // 6. Calamity slot-2 special-only overflow (2 distinct special-only effects) rejected.
+        let special_pool = pc
+            .r
+            .candidates(
+                p5.ctx,
+                sc::CandidateFilter {
+                    column: 59,
+                    old: None,
+                    prior_groups: &[],
+                    caps: &caps5,
+                    slot: sc::CandidateSlot::Stage(sc::SlotRequest {
+                        bonus: false,
+                        special: true,
+                    }),
+                },
+            )
+            .unwrap();
+        let non_special: std::collections::BTreeSet<u16> = pool5.iter().map(|&(id, _)| id).collect();
+        let special_only: Vec<u16> = special_pool
+            .iter()
+            .map(|&(id, _)| id)
+            .filter(|id| !non_special.contains(id))
+            .take(2)
+            .collect();
+        assert_eq!(special_only.len(), 2, "Calamity R5 must have at least 2 special-only effects");
+        {
+            let sp_q = make_query(json!({
+                "rarity": 5,
+                "required_secondary_ids": special_only,
+            }));
+            let err = factory.feasibility(&sp_q).unwrap().unwrap_err();
+            assert!(
+                err.contains("Calamity slot 2") || err.contains("conflict groups"),
+                "unexpected special slot error: {err}"
+            );
+        }
+
+        // 7. Active special rule conflict pair rejected & >3 distinct special rules rejected.
+        let rules = pc.r.rules_expanded.rows();
+        let avail = |r: &[u8; 28]| word(r, 16) > 0 && r[24] & 1 != 0 && (r[24] & 14 == 0 || r[24] & 8 != 0);
+        let mut rule_clash = None;
+        'find_rule: for i in 0..rules.len() {
+            if !avail(&rules[i]) || word(&rules[i], 8) == 0 {
+                continue;
+            }
+            for j in (i + 1)..rules.len() {
+                if !avail(&rules[j]) || word(&rules[j], 8) == 0 || word(&rules[i], 8) == word(&rules[j], 8) {
+                    continue;
+                }
+                let gi = [word(&rules[i], 20), word(&rules[i], 22)];
+                let gj = [word(&rules[j], 20), word(&rules[j], 22)];
+                if gi.iter().any(|&g| g != 0 && gj.contains(&g) && pc.r.scroll_math.rule_conflict_active(Revision::Expanded, g)) {
+                    rule_clash = Some((word(&rules[i], 8), word(&rules[j], 8)));
+                    break 'find_rule;
+                }
+            }
+        }
+        let (ra, rb) = rule_clash.expect("PC 3.0.2.0 expanded rules must have an active conflict pair");
+        {
+            let rq = make_query(json!({
+                "rarity": 5,
+                "auxiliary": {
+                    "required_terrain_effect_keys": [], "required_terrain_effect_key_groups": [],
+                    "required_special_rule_keys": [], "required_special_rule_key_groups": [[ra], [rb]],
+                    "required_enemy_lookup_keys": [], "required_enemy_lookup_key_groups": []
+                }
+            }));
+            let err = factory.feasibility(&rq).unwrap().unwrap_err();
+            assert!(
+                err.contains("belong to native rule conflict groups and cannot coexist"),
+                "unexpected rule conflict error: {err}"
+            );
+        }
+        let four_rules: Vec<u16> = rules
+            .iter()
+            .filter(|r| avail(r) && word(*r, 8) != 0)
+            .map(|r| word(r, 8))
+            .take(4)
+            .collect();
+        assert_eq!(four_rules.len(), 4, "must have at least 4 available special rules");
+        {
+            let rq4 = make_query(json!({
+                "rarity": 5,
+                "auxiliary": {
+                    "required_terrain_effect_keys": [], "required_terrain_effect_key_groups": [],
+                    "required_special_rule_keys": four_rules, "required_special_rule_key_groups": [],
+                    "required_enemy_lookup_keys": [], "required_enemy_lookup_key_groups": []
+                }
+            }));
+            let err = factory.feasibility(&rq4).unwrap().unwrap_err();
+            assert!(
+                err.contains("at most 3") || err.contains("conflict groups"),
+                "unexpected 4-rule error: {err}"
+            );
+        }
     }
 
     #[test]

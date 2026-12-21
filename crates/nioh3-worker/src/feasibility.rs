@@ -11,12 +11,14 @@
 //! route: a structural refusal must not depend on which route a request would
 //! have taken, and a route must never answer a request the product refuses.
 
+use std::collections::BTreeSet;
+
 use nioh3_domain::effect::{EffectTableIndex, NativeWeightContext};
 use nioh3_pc30001::{
     scroll_engine::{
         playthrough, CandidateFilter, CandidateSlot, ScrollContext, SlotRequest, CALAMITY,
     },
-    Resources,
+    Resources, Revision,
 };
 
 use crate::grace_map::CATEGORY_TO_TYPE;
@@ -446,6 +448,747 @@ fn sorted_unique(values: &[u32]) -> Vec<u32> {
     sorted.sort_unstable();
     sorted.dedup();
     sorted
+}
+
+fn le_u16(bytes: &[u8], offset: usize) -> u16 {
+    u16::from_le_bytes([bytes[offset], bytes[offset + 1]])
+}
+
+fn le_u32(bytes: &[u8], offset: usize) -> u32 {
+    u32::from_le_bytes([
+        bytes[offset],
+        bytes[offset + 1],
+        bytes[offset + 2],
+        bytes[offset + 3],
+    ])
+}
+
+/// Exact PC 3.0.x conflict predicate from `Resources::candidates`:
+/// two effects conflict when they share the same group key or overlap on
+/// either conflict bitmask word at group offsets 84 or 88.
+fn pc30001_effects_conflict(resources: &Resources, left: u16, right: u16) -> Result<bool, String> {
+    let gl = le_u16(resources.effect(left)?, 2);
+    let gr = le_u16(resources.effect(right)?, 2);
+    if gl == gr {
+        return Ok(true);
+    }
+    let pl = resources.group(gl)?;
+    let pr = resources.group(gr)?;
+    Ok([84, 88].iter().any(|&k| le_u32(pl, k) & le_u32(pr, k) != 0))
+}
+
+fn pc30001_effect_is_star(resources: &Resources, id: u16) -> Result<bool, String> {
+    Ok(!matches!(id, 1 | u16::MAX) && resources.effect(id)?[32] & 8 != 0)
+}
+
+fn collect_pool_ids(
+    resources: &Resources,
+    ctx: ScrollContext,
+    column: u16,
+    slot: CandidateSlot,
+    caps: &[u8; 32],
+    out: &mut BTreeSet<u16>,
+) -> Result<(), String> {
+    if !(59..=62).contains(&column) {
+        return Ok(());
+    }
+    let pool = resources.candidates(
+        ctx,
+        CandidateFilter {
+            column,
+            old: None,
+            prior_groups: &[],
+            caps,
+            slot,
+        },
+    )?;
+    out.extend(pool.into_iter().map(|(id, _)| id));
+    Ok(())
+}
+
+struct Pc30001Pools {
+    primary: BTreeSet<u16>,
+    secondary_non_special: BTreeSet<u16>,
+    secondary_special: BTreeSet<u16>,
+    r4_fill_only: BTreeSet<u16>,
+    r4_fill_possible: bool,
+    caps_base: [u8; 32],
+    caps_fill: Option<[u8; 32]>,
+    max_ordinary: usize,
+    max_secondaries: usize,
+    max_non_r4_stars: Option<usize>,
+}
+
+impl Pc30001Pools {
+    fn build(
+        resources: &Resources,
+        ctx: ScrollContext,
+        revision: Revision,
+        has_grace_map: bool,
+        promotion: (u32, u32),
+        query: &SearchQuery,
+    ) -> Result<Self, String> {
+        let ng = playthrough(ctx.item)?;
+        let can_promote = ng >= 3 && promotion.0 > 0 && promotion.1 > 0;
+        let is_calamity = ctx.item == CALAMITY;
+        let is_r4 = ctx.grade.get() == 4;
+        // R4 rev 2 can roll Unfinished Masterpiece (ID 1) instead of a Grace and
+        // temporarily fill slot 6 from the R5 replacement pool unless the query
+        // requires a real Grace (with no masterpiece alternatives).
+        let grace_forbids_masterpiece = (!query.grace_effect_ids.is_empty()
+            || query.grace_effect_id.is_some())
+            && query.masterpiece_grace_ids.is_empty();
+        let r4_fill_possible =
+            is_r4 && revision == Revision::Expanded && has_grace_map && !grace_forbids_masterpiece;
+
+        let caps_base = resources.capacities(ctx.grade);
+        let mut primary = BTreeSet::new();
+        collect_pool_ids(
+            resources,
+            ctx,
+            59,
+            CandidateSlot::Stage(SlotRequest {
+                bonus: false,
+                special: false,
+            }),
+            &caps_base,
+            &mut primary,
+        )?;
+        if can_promote {
+            collect_pool_ids(
+                resources,
+                ctx,
+                59,
+                CandidateSlot::Stage(SlotRequest {
+                    bonus: true,
+                    special: false,
+                }),
+                &caps_base,
+                &mut primary,
+            )?;
+        }
+        if is_r4 {
+            for col in [60, 62] {
+                collect_pool_ids(
+                    resources,
+                    ctx,
+                    col,
+                    CandidateSlot::Replacement { special: false },
+                    &caps_base,
+                    &mut primary,
+                )?;
+            }
+        }
+
+        let mut secondary_non_special = primary.clone();
+        let mut r4_fill_only = BTreeSet::new();
+        let caps_fill = if r4_fill_possible {
+            let ctx5 = ScrollContext::new(ctx.item, 5)?;
+            let caps5 = resources.capacities(ctx5.grade);
+            let default_col = le_u16(resources.item(ctx.item)?, 348);
+            let mut fill_ids = BTreeSet::new();
+            for col in [default_col, 61] {
+                collect_pool_ids(
+                    resources,
+                    ctx5,
+                    col,
+                    CandidateSlot::Replacement { special: false },
+                    &caps5,
+                    &mut fill_ids,
+                )?;
+            }
+            for &id in &fill_ids {
+                if !secondary_non_special.contains(&id) {
+                    r4_fill_only.insert(id);
+                }
+            }
+            secondary_non_special.extend(fill_ids);
+            Some(caps5)
+        } else {
+            None
+        };
+
+        let mut secondary_special = BTreeSet::new();
+        if is_calamity {
+            collect_pool_ids(
+                resources,
+                ctx,
+                59,
+                CandidateSlot::Stage(SlotRequest {
+                    bonus: false,
+                    special: true,
+                }),
+                &caps_base,
+                &mut secondary_special,
+            )?;
+            if can_promote {
+                collect_pool_ids(
+                    resources,
+                    ctx,
+                    59,
+                    CandidateSlot::Stage(SlotRequest {
+                        bonus: true,
+                        special: true,
+                    }),
+                    &caps_base,
+                    &mut secondary_special,
+                )?;
+            }
+            if is_r4 {
+                for col in [60, 62] {
+                    collect_pool_ids(
+                        resources,
+                        ctx,
+                        col,
+                        CandidateSlot::Replacement { special: true },
+                        &caps_base,
+                        &mut secondary_special,
+                    )?;
+                }
+            }
+        }
+
+        let stage_count = resources.stage_count(ctx.grade)?;
+        let base_ordinary = stage_count.saturating_sub(usize::from(has_grace_map));
+        let max_ordinary = base_ordinary + usize::from(r4_fill_possible);
+        let max_secondaries = if query.primary_effect_ids.is_empty() {
+            max_ordinary
+        } else {
+            max_ordinary.saturating_sub(1)
+        };
+        // On R3 and R5 there is no replacement pass, so only promoted stage slots
+        // can draw star effects (at most `promotion.0` trials). On R4, replacement
+        // and fill passes ignore the star flag so multiple stars can coexist.
+        let max_non_r4_stars = if is_r4 {
+            None
+        } else if can_promote {
+            Some(promotion.0 as usize)
+        } else {
+            Some(0)
+        };
+
+        Ok(Self {
+            primary,
+            secondary_non_special,
+            secondary_special,
+            r4_fill_only,
+            r4_fill_possible,
+            caps_base,
+            caps_fill,
+            max_ordinary,
+            max_secondaries,
+            max_non_r4_stars,
+        })
+    }
+
+    fn reachable_secondary(&self, id: u16) -> bool {
+        self.secondary_non_special.contains(&id) || self.secondary_special.contains(&id)
+    }
+
+    fn is_special_only(&self, id: u16) -> bool {
+        self.secondary_special.contains(&id) && !self.secondary_non_special.contains(&id)
+    }
+}
+
+fn format_hex_list(ids: &[u32]) -> String {
+    ids.iter()
+        .map(|id| format!("0x{id:04X}"))
+        .collect::<Vec<_>>()
+        .join("、")
+}
+
+fn validate_pc30001_effect_set(
+    resources: &Resources,
+    pools: &Pc30001Pools,
+    primary_id: Option<u32>,
+    secondaries: &[u32],
+    grade: u8,
+) -> Option<String> {
+    if secondaries.len() > pools.max_secondaries {
+        return Some(format!(
+            "it needs {} ordinary secondary slots but this structure has only {}",
+            secondaries.len(),
+            pools.max_secondaries
+        ));
+    }
+    let mut ordinary: Vec<u32> = secondaries.to_vec();
+    if let Some(primary) = primary_id {
+        ordinary.push(primary);
+    }
+    ordinary.sort_unstable();
+    ordinary.dedup();
+    if ordinary.len() > pools.max_ordinary {
+        return Some(format!(
+            "it needs {} ordinary slots but this structure has only {}",
+            ordinary.len(),
+            pools.max_ordinary
+        ));
+    }
+
+    if let Some(primary) = primary_id {
+        let Ok(pid) = u16::try_from(primary) else {
+            return Some(format!(
+                "effect 0x{primary:04X} is not in the native parameter table"
+            ));
+        };
+        if resources.effect(pid).is_err() {
+            return Some(format!(
+                "effect 0x{primary:04X} is not in the native parameter table"
+            ));
+        }
+        if !pools.primary.contains(&pid) {
+            return Some(format!(
+                "effect 0x{primary:04X} cannot be generated for this scroll type"
+            ));
+        }
+    }
+
+    let mut special_only = Vec::new();
+    let mut fill_only = Vec::new();
+    let mut promoted = Vec::new();
+    let mut counts = [0u32; 32];
+    let mut members: [Vec<u32>; 32] = std::array::from_fn(|_| Vec::new());
+
+    for &effect_id in &ordinary {
+        let Ok(id) = u16::try_from(effect_id) else {
+            return Some(format!(
+                "effect 0x{effect_id:04X} is not in the native parameter table"
+            ));
+        };
+        let row = match resources.effect(id) {
+            Ok(row) => row,
+            Err(_) => {
+                return Some(format!(
+                    "effect 0x{effect_id:04X} is not in the native parameter table"
+                ))
+            }
+        };
+        if Some(effect_id) != primary_id && !pools.reachable_secondary(id) {
+            return Some(format!(
+                "effect 0x{effect_id:04X} cannot be generated for this scroll type"
+            ));
+        }
+        if pools.is_special_only(id) {
+            special_only.push(effect_id);
+        }
+        if pools.r4_fill_only.contains(&id) {
+            fill_only.push(effect_id);
+        }
+        if pc30001_effect_is_star(resources, id).unwrap_or(false) {
+            promoted.push(effect_id);
+        }
+        let group_key = le_u16(row, 2);
+        let group = match resources.group(group_key) {
+            Ok(group) => group,
+            Err(error) => {
+                return Some(format!(
+                    "effect 0x{effect_id:04X} has no native category: {error}"
+                ))
+            }
+        };
+        let category = usize::from(le_u16(group, 36));
+        if category >= counts.len() {
+            return Some(format!(
+                "effect 0x{effect_id:04X} has an unknown native category"
+            ));
+        }
+        counts[category] += 1;
+        members[category].push(effect_id);
+    }
+
+    if special_only.len() > 1 {
+        return Some(format!(
+            "the selected effects {} can only appear in Calamity slot 2, which holds at most 1, but {} were selected",
+            format_hex_list(&special_only),
+            special_only.len()
+        ));
+    }
+    if fill_only.len() > usize::from(pools.r4_fill_possible) {
+        return Some(format!(
+            "the selected effects {} can only appear in the R5 fill slot, which holds at most {}, but {} were selected",
+            format_hex_list(&fill_only),
+            usize::from(pools.r4_fill_possible),
+            fill_only.len()
+        ));
+    }
+    if let Some(max_stars) = pools.max_non_r4_stars {
+        if promoted.len() > max_stars {
+            if grade == 5 && max_stars == 1 {
+                return Some(format!(
+                    "rarity 5 has a single deep slot, so only one of the promoted effects {} can appear",
+                    format_hex_list(&promoted)
+                ));
+            }
+            if max_stars == 0 {
+                return Some(format!(
+                    "this scroll type and rarity never carry the promoted effect {}",
+                    format_hex_list(&promoted)
+                ));
+            }
+            return Some(format!(
+                "this scroll has only {max_stars} promoted slot(s), so at most {max_stars} of {} can appear",
+                format_hex_list(&promoted)
+            ));
+        }
+    }
+
+    for (index, &left) in ordinary.iter().enumerate() {
+        for &right in ordinary.iter().skip(index + 1) {
+            let conflict = match pc30001_effects_conflict(resources, left as u16, right as u16) {
+                Ok(conflict) => conflict,
+                Err(error) => {
+                    return Some(format!(
+                        "effects 0x{left:04X} and 0x{right:04X} could not be checked for native conflicts: {error}"
+                    ))
+                }
+            };
+            if conflict {
+                return Some(format!(
+                    "0x{left:04X} and 0x{right:04X} belong to native conflict groups and cannot coexist"
+                ));
+            }
+        }
+    }
+
+    let mut fill_overflow_categories = 0usize;
+    for (category, &count) in counts.iter().enumerate() {
+        let base_cap = u32::from(pools.caps_base[category]);
+        if count <= base_cap {
+            continue;
+        }
+        if let Some(caps_fill) = &pools.caps_fill {
+            let fill_cap = u32::from(caps_fill[category]);
+            if count == base_cap + 1 && count <= fill_cap && fill_overflow_categories == 0 {
+                fill_overflow_categories += 1;
+                continue;
+            }
+        }
+        return Some(format!(
+            "the selected effects {} share native category 0x{category:02X}, which holds at most {base_cap}, but {count} were selected",
+            format_hex_list(&members[category])
+        ));
+    }
+    None
+}
+
+const MAX_BACKTRACK_NODES: usize = 16_384;
+
+#[allow(clippy::too_many_arguments)]
+fn backtrack_pc30001_effects(
+    resources: &Resources,
+    pools: &Pc30001Pools,
+    grade: u8,
+    primary_id: Option<u32>,
+    chosen: &mut Vec<u32>,
+    groups: &[Vec<u32>],
+    depth: usize,
+    nodes: &mut usize,
+    first_error: &mut Option<String>,
+) -> bool {
+    if *nodes >= MAX_BACKTRACK_NODES {
+        // Never hang or false-reject if a caller supplies an extreme OR-product.
+        return true;
+    }
+    *nodes += 1;
+    if depth == groups.len() {
+        let mut unique = sorted_unique(chosen);
+        if let Some(primary) = primary_id {
+            unique.retain(|id| *id != primary);
+        }
+        match validate_pc30001_effect_set(resources, pools, primary_id, &unique, grade) {
+            None => return true,
+            Some(reason) => {
+                if first_error.is_none() {
+                    *first_error = Some(reason);
+                }
+                return false;
+            }
+        }
+    }
+    for &candidate in &groups[depth] {
+        let already = chosen.contains(&candidate) || primary_id == Some(candidate);
+        if !already {
+            chosen.push(candidate);
+        }
+        if backtrack_pc30001_effects(
+            resources,
+            pools,
+            grade,
+            primary_id,
+            chosen,
+            groups,
+            depth + 1,
+            nodes,
+            first_error,
+        ) {
+            return true;
+        }
+        if !already {
+            chosen.pop();
+        }
+    }
+    false
+}
+
+fn validate_pc30001_special_rules(
+    resources: &Resources,
+    ctx: ScrollContext,
+    revision: Revision,
+    mode_mask: u8,
+    query: &SearchQuery,
+) -> Result<(), String> {
+    let ng = playthrough(ctx.item)? as usize;
+    let bit = if ng == 4 { mode_mask << 1 } else { 0 };
+    let rows = match revision {
+        Revision::Original => resources.rules_original.rows(),
+        Revision::Expanded => resources.rules_expanded.rows(),
+    };
+    let rule_info = |key: u16| -> Option<([u16; 2], bool)> {
+        rows.iter().find(|r| le_u16(*r, 8) == key).map(|r| {
+            let weight = le_u16(r, 10 + 2 * (ng - 1));
+            let flags = r[24];
+            let available = weight > 0 && flags & 1 != 0 && (flags & 14 == 0 || flags & bit != 0);
+            ([le_u16(r, 20), le_u16(r, 22)], available)
+        })
+    };
+    let rules_conflict = |left: u16, right: u16| -> bool {
+        if left == 0 || right == 0 || left == right {
+            return false;
+        }
+        let Some((gl, _)) = rule_info(left) else {
+            return false;
+        };
+        let Some((gr, _)) = rule_info(right) else {
+            return false;
+        };
+        gl.iter().any(|&g| {
+            g != 0 && gr.contains(&g) && resources.scroll_math.rule_conflict_active(revision, g)
+        })
+    };
+
+    let mut mandatory: Vec<u16> = query
+        .auxiliary
+        .required_special_rule_keys
+        .iter()
+        .filter_map(|&k| u16::try_from(k).ok())
+        .filter(|&k| k != 0)
+        .collect();
+    let mut groups: Vec<Vec<u16>> = Vec::new();
+    for group in &query.auxiliary.required_special_rule_key_groups {
+        let mut parsed: Vec<u16> = group
+            .iter()
+            .filter_map(|&k| u16::try_from(k).ok())
+            .filter(|&k| k != 0)
+            .collect();
+        parsed.sort_unstable();
+        parsed.dedup();
+        if parsed.len() == 1 {
+            mandatory.push(parsed[0]);
+        } else if !parsed.is_empty() {
+            groups.push(parsed);
+        }
+    }
+    mandatory.sort_unstable();
+    mandatory.dedup();
+
+    if mandatory.is_empty() && groups.is_empty() {
+        return Ok(());
+    }
+    for &key in &mandatory {
+        if let Some((_, false)) | None = rule_info(key) {
+            return Err(format!(
+                "special rule {key} cannot appear for this scroll type and revision"
+            ));
+        }
+    }
+    if mandatory.len() > 3 {
+        return Err(format!(
+            "it needs {} special rules but a scroll can hold at most 3",
+            mandatory.len()
+        ));
+    }
+    for (i, &left) in mandatory.iter().enumerate() {
+        for &right in mandatory.iter().skip(i + 1) {
+            if rules_conflict(left, right) {
+                return Err(format!(
+                    "special rules {left} and {right} belong to native rule conflict groups and cannot coexist"
+                ));
+            }
+        }
+    }
+
+    if groups.is_empty() {
+        return Ok(());
+    }
+
+    fn backtrack_rules(
+        chosen: &mut Vec<u16>,
+        groups: &[Vec<u16>],
+        depth: usize,
+        nodes: &mut usize,
+        first_error: &mut Option<String>,
+        rule_info: &dyn Fn(u16) -> Option<([u16; 2], bool)>,
+        rules_conflict: &dyn Fn(u16, u16) -> bool,
+    ) -> bool {
+        if *nodes >= MAX_BACKTRACK_NODES {
+            return true;
+        }
+        *nodes += 1;
+        if depth == groups.len() {
+            return true;
+        }
+        for &candidate in &groups[depth] {
+            if !matches!(rule_info(candidate), Some((_, true))) {
+                if first_error.is_none() {
+                    *first_error = Some(format!(
+                        "special rule {candidate} cannot appear for this scroll type and revision"
+                    ));
+                }
+                continue;
+            }
+            if chosen.contains(&candidate) {
+                if backtrack_rules(chosen, groups, depth + 1, nodes, first_error, rule_info, rules_conflict) {
+                    return true;
+                }
+                continue;
+            }
+            if chosen.len() >= 3 {
+                if first_error.is_none() {
+                    *first_error = Some(format!(
+                        "it needs {} special rules but a scroll can hold at most 3",
+                        chosen.len() + 1
+                    ));
+                }
+                continue;
+            }
+            if let Some(&clash) = chosen.iter().find(|&&existing| rules_conflict(existing, candidate)) {
+                if first_error.is_none() {
+                    *first_error = Some(format!(
+                        "special rules {clash} and {candidate} belong to native rule conflict groups and cannot coexist"
+                    ));
+                }
+                continue;
+            }
+            chosen.push(candidate);
+            if backtrack_rules(chosen, groups, depth + 1, nodes, first_error, rule_info, rules_conflict) {
+                return true;
+            }
+            chosen.pop();
+        }
+        false
+    }
+
+    let mut chosen = mandatory;
+    let mut nodes = 0usize;
+    let mut first_error = None;
+    if backtrack_rules(
+        &mut chosen,
+        &groups,
+        0,
+        &mut nodes,
+        &mut first_error,
+        &rule_info,
+        &rules_conflict,
+    ) {
+        Ok(())
+    } else {
+        Err(first_error.unwrap_or_else(|| "unspecified special rule conflict".into()))
+    }
+}
+
+/// Structural preflight for installed PC 3.0.x scrolls.
+///
+/// Mirrors the exact native pool membership, conflict masks (`archive_03[329]`
+/// offsets 84/88 and equal group IDs), category capacities (accounting for the
+/// R4 rev 2 temporary R5 fill slot), Calamity slot-2 special pool budget,
+/// ordinary slot budget, and active special rule conflict groups.
+pub fn validate_pc30001_query_feasibility(
+    resources: &Resources,
+    ctx: ScrollContext,
+    revision: Revision,
+    has_grace_map: bool,
+    mode_mask: u8,
+    promotion: (u32, u32),
+    query: &SearchQuery,
+) -> Result<(), String> {
+    if query.require_star_effect && !installed_star_supply(resources, ctx, promotion)? {
+        return Err(STAR_EFFECT_UNAVAILABLE.into());
+    }
+    let pools = Pc30001Pools::build(resources, ctx, revision, has_grace_map, promotion, query)?;
+
+    let mut groups: Vec<Vec<u32>> = query
+        .required_secondary_id_groups
+        .iter()
+        .map(|g| sorted_unique(g))
+        .filter(|g| !g.is_empty())
+        .collect();
+    groups.sort_by_key(Vec::len);
+
+    // Fail fast on mandatory effects so a clashing mandatory pair is always
+    // named explicitly instead of being obscured by OR-group alternatives.
+    let single_primary = (query.primary_effect_ids.len() == 1).then(|| query.primary_effect_ids[0]);
+    let mandatory_secondaries = match single_primary {
+        Some(primary) => sorted_unique(&effective_required_secondary_ids(query, primary)),
+        None => sorted_unique(&query.required_secondary_ids),
+    };
+    if let Some(detail) = validate_pc30001_effect_set(
+        resources,
+        &pools,
+        single_primary,
+        &mandatory_secondaries,
+        ctx.grade.get(),
+    ) {
+        return Err(format!(
+            "the selected effect combination has no solution in the native generation structure: {detail}"
+        ));
+    }
+
+    let primary_options: Vec<Option<u32>> = if query.primary_effect_ids.is_empty() {
+        vec![None]
+    } else {
+        sorted_unique(&query.primary_effect_ids)
+            .into_iter()
+            .map(Some)
+            .collect()
+    };
+
+    let mut nodes = 0usize;
+    let mut first_error = None;
+    let mut feasible = false;
+    for primary in primary_options {
+        let mut base = match primary {
+            Some(pid) => sorted_unique(&effective_required_secondary_ids(query, pid)),
+            None => sorted_unique(&query.required_secondary_ids),
+        };
+        if backtrack_pc30001_effects(
+            resources,
+            &pools,
+            ctx.grade.get(),
+            primary,
+            &mut base,
+            &groups,
+            0,
+            &mut nodes,
+            &mut first_error,
+        ) {
+            feasible = true;
+            break;
+        }
+    }
+    if !feasible {
+        let detail = first_error.unwrap_or_else(|| "unspecified structural conflict".into());
+        return Err(format!(
+            "the selected effect combination has no solution in the native generation structure: {detail}"
+        ));
+    }
+
+    if let Err(detail) = validate_pc30001_special_rules(resources, ctx, revision, mode_mask, query)
+    {
+        return Err(format!(
+            "the selected effect combination has no solution in the native generation structure: {detail}"
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

@@ -586,7 +586,7 @@ html .search-page .rule-picker>span{min-width:0;white-space:nowrap;overflow:hidd
 html .search-page .rule-picker select{flex:0 1 auto;width:auto;min-width:96px;max-width:100%;margin-left:auto}
 html .search-page .rule-picker button{flex:none;min-width:46px}
 /* UI-016: the effects the worker names as conflicting. */
-html .search-page .selected-row.is-conflict,html .search-page .grace-chip.is-conflict{border-color:var(--a-danger)!important;box-shadow:0 0 0 1px var(--a-danger)}
+html .search-page .selected-row.is-conflict,html .search-page .grace-chip.is-conflict,html .search-page .rule-chip.is-conflict{border-color:var(--a-danger)!important;box-shadow:0 0 0 1px var(--a-danger)}
 html .search-page .selected-row.is-conflict .selected-name{color:var(--a-danger)}
 /* UI-018: chosen catalog rows are listed first and marked. */
 html .search-page .catalog-row.chosen>button{background:var(--a-pri);color:var(--a-prifg);border-color:var(--a-pri)}

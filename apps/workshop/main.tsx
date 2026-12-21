@@ -64,7 +64,7 @@ import {
 } from "./telemetry";
 import { DesktopCartActions, SavePicker } from "./CartActions";
 import { FeedbackSaved, Notice } from "./Notice";
-import { errorText, publicError } from "./public-errors";
+import { errorText, publicError, type ErrorNameContext } from "./public-errors";
 import {
   desktop,
   searchController,
@@ -1061,13 +1061,15 @@ function App() {
   const conditionProblem = starFilterUnsupported
     ? "当前搜索服务不支持星号词条筛选。"
     : connected && preflight?.draft === q ? preflight.problem : "";
-  // UI-016: the worker's reason names the clashing effects as 0xNNNN ids; the
-  // selected rows with those ids are marked.
+  // UI-016: the worker's reason names the clashing effects as 0xNNNN ids
+  // (and conflicting special rules by numeric key); mark matching chips.
   const [conflictIds, setConflictIds] = useState<string[]>([]);
+  const [conflictRuleKeys, setConflictRuleKeys] = useState<number[]>([]);
   useEffect(() => {
     if (!desktop || (!pc30001 && q.ng >= 4) || !connected || starFilterUnsupported) {
       setPreflight(null);
       setConflictIds([]);
+      setConflictRuleKeys([]);
       return;
     }
     let query: ReturnType<typeof workerQuery>;
@@ -1076,9 +1078,28 @@ function App() {
     } catch {
       setPreflight(null);
       setConflictIds([]);
+      setConflictRuleKeys([]);
       return;
     }
     setConflictIds([]);
+    setConflictRuleKeys([]);
+    const nameContext: ErrorNameContext = {
+      effectName: (num) => {
+        const id = String(num);
+        return (
+          context.effects.find((effect) => effect.id === id)?.name ??
+          context.graces.find((grace) => grace.id === id)?.name
+        );
+      },
+      ruleName: (key) => {
+        for (const family of catalog.rules) {
+          if (family.variants.some((v) => String(v.key) === String(key))) {
+            return family.name;
+          }
+        }
+        return undefined;
+      },
+    };
     let stale = false;
     const timer = setTimeout(() => {
       void window.nioh
@@ -1087,11 +1108,27 @@ function App() {
           if (stale) return;
           const reason =
             result.checked && !result.feasible && result.reason ? result.reason : "";
-          setPreflight({ draft: q, problem: reason ? publicError(reason) : "" });
+          setPreflight({
+            draft: q,
+            problem: reason ? publicError(reason, "scroll", nameContext) : "",
+          });
           setConflictIds(
             (reason.match(/0x[0-9a-f]{4,8}\b/gi) || []).map((id) =>
               String(Number.parseInt(id, 16)),
             ),
+          );
+          const ruleMatch = reason.match(
+            /special rules (\d+) and (\d+) belong to native rule conflict groups/,
+          );
+          const singleRuleMatch = reason.match(
+            /special rule (\d+) cannot appear for this scroll type and revision/,
+          );
+          setConflictRuleKeys(
+            ruleMatch
+              ? [Number(ruleMatch[1]), Number(ruleMatch[2])]
+              : singleRuleMatch
+                ? [Number(singleRuleMatch[1])]
+                : [],
           );
         })
         .catch(() => {
@@ -1099,6 +1136,7 @@ function App() {
           if (!stale) {
             setPreflight(null);
             setConflictIds([]);
+            setConflictRuleKeys([]);
           }
         });
     }, 200);
@@ -1106,7 +1144,7 @@ function App() {
       stale = true;
       clearTimeout(timer);
     };
-  }, [q, connected, starFilterUnsupported]);
+  }, [q, connected, starFilterUnsupported, context, catalog]);
   async function search(next = false) {
     const problem = (next ? "" : conditionProblem) || queryProblem(q, desktop);
     if (problem) {
@@ -2227,10 +2265,13 @@ function App() {
                   </p>
                 )}
                 <ConditionGroups kind="rules" items={q.rules}>
-                  {(r) => (
+                  {(r) => {
+                    const ruleConflict = r.keys.some((k) => conflictRuleKeys.includes(k));
+                    return (
                     <div
                       {...conditionDrag.item("rules", r.id)}
-                      className="chip rule-chip"
+                      className={"chip rule-chip" + (ruleConflict ? " is-conflict" : "")}
+                      title={ruleConflict ? "这一项与其他已选特殊规则冲突" : undefined}
                       key={r.id}
                     >
                       <span className="drag-grip">⠿</span>
@@ -2308,7 +2349,8 @@ function App() {
                       />
                       </div>
                     </div>
-                  )}
+                    );
+                  }}
                 </ConditionGroups>
                 {terrainChips.map(({ name, ids, partial }) => (
                   <button

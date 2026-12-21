@@ -2568,6 +2568,38 @@
       "conflict in game and never appear on the same scroll. Remove one of them and search again.",
       "はゲーム内で互いに競合し、同じ絵巻には出現しません。どちらかを外して再検索してください。"
     ],
+    "只能出现在逢魔绘卷的第 2 槽，最多只有 1 个位置，所以它们不可能同时出现。请去掉其中多余的词条再搜索。": [
+      "can only appear in Calamity Scroll slot 2, which holds at most 1, so they cannot appear together. Remove the extra effect and search again.",
+      "は逢魔絵巻の2枠目にのみ出現し、最大1つのため同時には出現しません。余分な効果を外して再検索してください。"
+    ],
+    "只能出现在 R5 补位槽，最多只有": [
+      "can only appear in the R5 fill slot, which holds at most",
+      "はR5補完枠にのみ出現し、最大"
+    ],
+    "个位置，所以它们不可能同时出现。请去掉多余的词条再搜索。": [
+      "slot(s), so they cannot appear together. Remove the extra effect and search again.",
+      "枠のため同時には出現しません。余分な効果を外して再検索してください。"
+    ],
+    "属于相互冲突的特殊规则，不会出现在同一张绘卷上。请去掉其中一个再搜索。": [
+      "are mutually conflicting special rules and never appear on the same scroll. Remove one of them and search again.",
+      "は互いに競合する特殊ルールで、同じ絵巻には出現しません。どちらかを外して再検索してください。"
+    ],
+    "选的特殊规则太多了：一张绘卷最多只能同时有 3 条特殊规则。请减少特殊规则再搜索。": [
+      "Too many special rules selected: a scroll can hold at most 3 special rules at once. Remove some and search again.",
+      "選択した特殊ルールが多すぎます。1枚の絵巻が同時に持てる特殊ルールは最大3つです。減らして再検索してください。"
+    ],
+    "不会出现在当前绘卷类型和版本中。请去掉这个规则或切换设置后再搜索。": [
+      "cannot appear in the current scroll type and revision. Remove this rule or switch settings and search again.",
+      "は現在の絵巻の種類とバージョンでは出現しません。このルールを外すか設定を切り替えて再検索してください。"
+    ],
+    "这一项与其他已选特殊规则冲突": [
+      "This rule conflicts with another selected special rule",
+      "このルールは他の選択済み特殊ルールと競合しています"
+    ],
+    "规则 #": [
+      "Rule #",
+      "ルール #"
+    ],
     "选的副词条太多了：这种绘卷最多只有": [
       "Too many secondary effects: this kind of scroll has at most",
       "副効果が多すぎます。この種類の絵巻の通常副効果枠は最大"

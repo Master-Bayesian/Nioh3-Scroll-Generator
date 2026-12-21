@@ -2,6 +2,11 @@ import { data } from "./model";
 
 export type ErrorSubject = "scroll" | "equipment";
 
+export interface ErrorNameContext {
+  effectName?: (id: number) => string | undefined;
+  ruleName?: (key: number) => string | undefined;
+}
+
 const hasCjk =(text: string) => /[㐀-鿿]/.test(text);
 
 /** The message without the `Error:` prefix `String(error)` adds. */
@@ -21,8 +26,11 @@ export function isFailureText(message: string): boolean {
 }
 
 /** The display name of an effect the worker names as `0xNNNN`. */
-function effectName(hex: string): string {
-  const id = String(parseInt(hex, 16));
+function effectName(hex: string, names?: ErrorNameContext): string {
+  const numericId = parseInt(hex, 16);
+  const dynamic = names?.effectName?.(numericId);
+  if (dynamic) return `“${dynamic}”`;
+  const id = String(numericId);
   const found =
     data.editorEffects.find((effect) => effect.id === id) ||
     Object.values(data.contexts)
@@ -31,27 +39,59 @@ function effectName(hex: string): string {
   return found ? `“${found.name}”` : hex;
 }
 
-const effectNames = (text: string) =>
-  (text.match(/0x[0-9A-F]{4}\b/gi) || []).map(effectName).join("、");
+function ruleName(key: number, names?: ErrorNameContext): string {
+  const dynamic = names?.ruleName?.(key);
+  if (dynamic) return `“${dynamic}”`;
+  return `规则 #${key}`;
+}
+
+const effectNames = (text: string, names?: ErrorNameContext) =>
+  (text.match(/0x[0-9A-F]{4}\b/gi) || []).map((hex) => effectName(hex, names)).join("、");
 
 /** Why the search worker refused a condition set, in the player's terms. */
-function infeasibleConditions(detail: string, subject: ErrorSubject = "scroll"): string {
+function infeasibleConditions(
+  detail: string,
+  subject: ErrorSubject = "scroll",
+  namesCtx?: ErrorNameContext,
+): string {
   const isEquipment = subject === "equipment";
+  const specialSlot = detail.match(/Calamity slot 2, which holds at most 1, but (\d+) were selected/);
+  if (specialSlot) {
+    const names = effectNames(detail.split("can only appear")[0], namesCtx);
+    return `${names ? `所选的 ${names} ` : `所选词条中有 ${specialSlot[1]} 个词条`}只能出现在逢魔绘卷的第 2 槽，最多只有 1 个位置，所以它们不可能同时出现。请去掉其中多余的词条再搜索。`;
+  }
+  const fillSlot = detail.match(/R5 fill slot, which holds at most (\d+), but (\d+) were selected/);
+  if (fillSlot) {
+    const names = effectNames(detail.split("can only appear")[0], namesCtx);
+    return `${names ? `所选的 ${names} ` : `所选词条中有 ${fillSlot[2]} 个词条`}只能出现在 R5 补位槽，最多只有 ${fillSlot[1]} 个位置，所以它们不可能同时出现。请去掉多余的词条再搜索。`;
+  }
   const category = detail.match(/holds at most (\d+), but (\d+) were selected/);
   if (category) {
     const [capacity, count] = [Number(category[1]), Number(category[2])];
-    const names = effectNames(detail.split("share native category")[0]);
+    const names = effectNames(detail.split("share native category")[0], namesCtx);
     if (isEquipment) {
       return `${names ? `所选的 ${names} ` : `所选词条中有 ${count} 个词条`}在游戏里属于同一类词条，一件装备上这一类最多只有 ${capacity} 个，所以它们不可能同时出现。请去掉其中 ${count - capacity} 个再搜索。`;
     }
     return `${names ? `所选的 ${names} ` : `所选词条中有 ${count} 个词条`}在游戏里属于同一类词条，一张绘卷上这一类最多只有 ${capacity} 个，所以它们不可能同时出现。请去掉其中 ${count - capacity} 个再搜索。`;
   }
+  const ruleConflict = detail.match(/^special rules (\d+) and (\d+) belong to native rule conflict groups/);
+  if (ruleConflict) {
+    return `${ruleName(Number(ruleConflict[1]), namesCtx)}、${ruleName(Number(ruleConflict[2]), namesCtx)} 属于相互冲突的特殊规则，不会出现在同一张绘卷上。请去掉其中一个再搜索。`;
+  }
+  const ruleOverflow = detail.match(/it needs (\d+) special rules but a scroll can hold at most 3/);
+  if (ruleOverflow) {
+    return `选的特殊规则太多了：一张绘卷最多只能同时有 3 条特殊规则。请减少特殊规则再搜索。`;
+  }
+  const ruleUnavailable = detail.match(/^special rule (\d+) cannot appear for this scroll type and revision/);
+  if (ruleUnavailable) {
+    return `${ruleName(Number(ruleUnavailable[1]), namesCtx)} 不会出现在当前绘卷类型和版本中。请去掉这个规则或切换设置后再搜索。`;
+  }
   if (/belong to native conflict groups/.test(detail)) {
     return isEquipment
-      ? `${effectNames(detail)} 在游戏里互相冲突，不会出现在同一件装备上。请去掉其中一个再搜索。`
-      : `${effectNames(detail)} 在游戏里互相冲突，不会出现在同一张绘卷上。请去掉其中一个再搜索。`;
+      ? `${effectNames(detail, namesCtx)} 在游戏里互相冲突，不会出现在同一件装备上。请去掉其中一个再搜索。`
+      : `${effectNames(detail, namesCtx)} 在游戏里互相冲突，不会出现在同一张绘卷上。请去掉其中一个再搜索。`;
   }
-  const slots = detail.match(/ordinary secondary slots but this structure has only (\d+)/);
+  const slots = detail.match(/ordinary (?:secondary )?slots but this structure has only (\d+)/);
   if (slots) {
     return isEquipment
       ? `选的副词条太多了：这件装备最多只有 ${slots[1]} 个普通副词条位置。请减少副词条再搜索。`
@@ -59,13 +99,16 @@ function infeasibleConditions(detail: string, subject: ErrorSubject = "scroll"):
   }
   if (/cannot be generated for this scroll type|weight 0 for this playthrough and rarity|not in the native parameter table/.test(detail)) {
     return isEquipment
-      ? `${effectNames(detail)} 不会出现在当前难度和稀有度的装备上。请换一个难度或稀有度，或去掉这个词条。`
-      : `${effectNames(detail)} 不会出现在当前周目和稀有度的绘卷上。请换一个周目或稀有度，或去掉这个词条。`;
+      ? `${effectNames(detail, namesCtx)} 不会出现在当前难度和稀有度的装备上。请换一个难度或稀有度，或去掉这个词条。`
+      : `${effectNames(detail, namesCtx)} 不会出现在当前周目和稀有度的绘卷上。请换一个周目或稀有度，或去掉这个词条。`;
   }
   if (/rarity 5 has a single deep slot/.test(detail)) {
     return isEquipment
-      ? `R5 装备只有一个深层词条位置，所以 ${effectNames(detail)} 最多只能同时出现一个。请只保留其中一个再搜索。`
-      : `R5 绘卷只有一个深层词条位置，所以 ${effectNames(detail)} 最多只能同时出现一个。请只保留其中一个再搜索。`;
+      ? `R5 装备只有一个深层词条位置，所以 ${effectNames(detail, namesCtx)} 最多只能同时出现一个。请只保留其中一个再搜索。`
+      : `R5 绘卷只有一个深层词条位置，所以 ${effectNames(detail, namesCtx)} 最多只能同时出现一个。请只保留其中一个再搜索。`;
+  }
+  if (/never carry the promoted effect|promoted slot\(s\)/.test(detail)) {
+    return `${effectNames(detail, namesCtx)} 不会出现在当前周目和稀有度的绘卷上。请换一个周目或稀有度，或去掉这个词条。`;
   }
   return "这个词条组合在游戏里不可能出现，请调整筛选条件后再搜索。";
 }
@@ -99,7 +142,11 @@ export function isLiveAddLockError(message: string): boolean {
 }
 
 /** User-facing next steps; the broker keeps full technical errors in rolling logs. */
-export function publicError(message: string, subject: ErrorSubject = "scroll"): string {
+export function publicError(
+  message: string,
+  subject: ErrorSubject = "scroll",
+  namesCtx?: ErrorNameContext,
+): string {
   const isEquipment = subject === "equipment";
   if (message.includes("STAR_EFFECT_UNAVAILABLE"))
     return isEquipment
@@ -111,7 +158,7 @@ export function publicError(message: string, subject: ErrorSubject = "scroll"): 
     return "当前绘卷类型、版本或稀有度不支持未完成的杰作恩宠预测筛选。";
   if (hasCjk(message)) message = stripErrorPrefix(message);
   const infeasible = message.match(/no solution in the native generation structure: ([\s\S]*)$/);
-  if (infeasible) return infeasibleConditions(infeasible[1], subject);
+  if (infeasible) return infeasibleConditions(infeasible[1], subject, namesCtx);
   const cases: [RegExp, string][] = [
     [/\bPRESTIGE_STATE_INVALID\b/, "当前角色的称号恩惠数据超出已验证范围，无法读取点数。"],
     [/\bPRESTIGE_CHARACTER_UNLOADED\b/, "游戏里还没有读档进入角色。请读档后再试。"],

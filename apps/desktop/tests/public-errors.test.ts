@@ -171,6 +171,45 @@ test("an impossible condition set names the clashing effects and what to change"
     ),
     /互相冲突/,
   );
+  // PC 3.0.x conflict wording interpolates active catalog names instead of raw 0xXXXX.
+  const pc3Conflict = publicError(
+    "the selected effect combination has no solution in the native generation structure: " +
+      "0xAAAA and 0xBBBB belong to native conflict groups and cannot coexist",
+    "scroll",
+    {
+      effectName: (id) => ({ 0xaaaa: "近距离攻击伤害", 0xbbbb: "武技伤害" })[id],
+    },
+  );
+  assert.match(pc3Conflict, /“近距离攻击伤害”、“武技伤害” 在游戏里互相冲突/);
+  assert.doesNotMatch(pc3Conflict, /0xAAAA|0xBBBB/);
+  // Calamity slot-2 overflow & active special rule conflict also interpolate readable names.
+  const calamityText = publicError(
+    "the selected effect combination has no solution in the native generation structure: " +
+      "the selected effects 0xAAAA、0xBBBB can only appear in Calamity slot 2, which holds at most 1, but 2 were selected",
+    "scroll",
+    { effectName: (id) => ({ 0xaaaa: "逢魔词条甲", 0xbbbb: "逢魔词条乙" })[id] },
+  );
+  assert.match(calamityText, /“逢魔词条甲”、“逢魔词条乙” 只能出现在逢魔绘卷的第 2 槽/);
+  const ruleText = publicError(
+    "the selected effect combination has no solution in the native generation structure: " +
+      "special rules 101 and 202 belong to native rule conflict groups and cannot coexist",
+    "scroll",
+    { ruleName: (k) => ({ 101: "时间限制", 202: "禁止复活" })[k] },
+  );
+  assert.match(ruleText, /“时间限制”、“禁止复活” 属于相互冲突的特殊规则/);
+  assert.match(
+    publicError(
+      "the selected effect combination has no solution in the native generation structure: " +
+        "it needs 4 special rules but a scroll can hold at most 3",
+    ),
+    /最多只能同时有 3 条特殊规则/,
+  );
+  assert.ok(
+    isUserCorrectable(
+      "the selected effect combination has no solution in the native generation structure: " +
+        "0xAAAA and 0xBBBB belong to native conflict groups and cannot coexist",
+    ),
+  );
 });
 
 test("save and runtime refusals from the Rust layers read like the Python backend did", () => {
