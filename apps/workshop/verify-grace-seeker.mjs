@@ -1,5 +1,7 @@
 // Run from the repository root. No installed game, native host or save required.
 import assert from "node:assert/strict";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { build } from "esbuild";
 import { chromium } from "playwright";
 
@@ -132,7 +134,13 @@ try {
   assert(await page.locator("dialog").isHidden());
   assert(await page.evaluate(() => window.calls.every(c => c.method === "save.grace_search")));
   assert.deepEqual(errors, []);
-  console.log("Grace Seeker UI regression passed.");
 } finally {
   await browser.close();
 }
+
+const output = process.env.NIOH3_UI_OUTPUT;
+if (output) {
+  await mkdir(output, { recursive: true });
+  await writeFile(join(output, "grace-seeker-ui.json"), JSON.stringify({ pass: true }) + "\n");
+}
+console.log("Grace Seeker UI regression passed.");
