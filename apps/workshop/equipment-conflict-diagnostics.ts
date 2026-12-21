@@ -279,7 +279,7 @@ export function formatAffixSlotMismatchReason({
 
 /** Format a human-readable disabled reason for a dimmed picker option. */
 export function formatDisabledOptionReason(
-  kind: "conflict_group" | "category_capacity" | "duplicate" | "higher_tier" | "slot_role",
+  kind: "conflict_group" | "category_capacity" | "category_limit_zero" | "duplicate" | "higher_tier" | "slot_role",
   detail: {
     slotNumber?: number;
     otherName?: string;
@@ -300,6 +300,8 @@ export function formatDisabledOptionReason(
         slot: detail.slotNumber ?? 0,
         name: localize(detail.otherName ?? ""),
       });
+    case "category_limit_zero":
+      return localize("该装备当前无法自然出现此类词条");
     case "duplicate":
       return localizeFormat("该词条已在第 {slot} 槽存在", {
         slot: detail.slotNumber ?? 0,

@@ -1225,14 +1225,21 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
           }),
         });
       } else if (overflow) {
-        const otherId = draft ? parseEffectId(draft.effects[overflow.other].id) : null;
-        unavailable.push({
-          ...candidate,
-          disabledReason: formatDisabledOptionReason("category_capacity", {
-            slotNumber: overflow.other + 1,
-            otherName: otherId === null ? "" : effectText(otherId),
-          }),
-        });
+        if (overflow.limit === 0 || overflow.other === undefined) {
+          unavailable.push({
+            ...candidate,
+            disabledReason: formatDisabledOptionReason("category_limit_zero", {}),
+          });
+        } else {
+          const otherId = draft ? parseEffectId(draft.effects[overflow.other].id) : null;
+          unavailable.push({
+            ...candidate,
+            disabledReason: formatDisabledOptionReason("category_capacity", {
+              slotNumber: overflow.other + 1,
+              otherName: otherId === null ? "" : effectText(otherId),
+            }),
+          });
+        }
       } else {
         available.push(candidate);
       }
@@ -1278,7 +1285,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     return [...available, ...unavailable];
   }
 
-  function categoryOverflow(index: number, id: number, earlierOnly = false) {
+  function categoryOverflow(index: number, id: number, earlierOnly = false): { limit: number; other: number | undefined } | undefined {
     const capacity = rules?.category_limits;
     const role = rules?.roles?.[index];
     if (!draft || !capacity || role !== "random") return undefined;
@@ -1534,6 +1541,10 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       if (id === null || id === EMPTY_EFFECT) return;
       const overflow = categoryOverflow(index, id, true);
       if (!overflow) return;
+      if (overflow.limit === 0 || overflow.other === undefined) {
+        pushRowReason(index, formatDisabledOptionReason("category_limit_zero", {}), "effect");
+        return;
+      }
       const otherId = parseEffectId(draft.effects[overflow.other].id);
       const msg = localizeFormat("与第 {slot} 槽「{name}」同类上限冲突，不能同时存在", {
         slot: overflow.other + 1,
@@ -2779,7 +2790,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
             {pc30001 && <small className="character-muted">{field === "familiarity"
               ? bounds ? localizeFormat("合法上限：{max}", { max: familiarityText(bounds.max) }) : "合法上限待确认"
               : PC3_RANGE_LABELS[field]}</small>}
-            {fieldConflict && fieldReasons.length > 0 && (
+            {fieldConflict && fieldReasons.length > 0 && conflictKey !== "rarity" && (
               <small className="field-conflict-note" role="alert">{fieldReasons[0]}</small>
             )}
             {pc30001 && outsideLegalRange && !fieldConflict && <small className="character-remove-note">
@@ -2829,9 +2840,31 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
             disabled={busy}
             conflict={headerConflicts.dropRule}
             conflictReason={headerConflicts.dropRuleReasons[0]}
+            showReason={false}
           />
         </div>
       )}
+      {(() => {
+        const summaryReasons = [...new Set([...headerConflicts.rarityReasons, ...headerConflicts.dropRuleReasons])];
+        const summaryQuickAction = rowConflictStates.find(state => state.quickAction)?.quickAction;
+        if (summaryReasons.length === 0) return null;
+        return (
+          <div className="header-conflict-summary" role="alert">
+            <span className="header-conflict-summary-text">{summaryReasons[0]}</span>
+            {summaryQuickAction && !modded && (
+              <button
+                type="button"
+                className="tier-quick-chip"
+                data-header-quick-tier={`R${summaryQuickAction.rarity}-${summaryQuickAction.dropMask}`}
+                disabled={busy}
+                onClick={() => handleQuickTier(summaryQuickAction.rarity, summaryQuickAction.dropMask)}
+              >
+                {localize(summaryQuickAction.label)}
+              </button>
+            )}
+          </div>
+        );
+      })()}
       {!adding && (
         <div className="character-marks">
           <label className="character-toggle">

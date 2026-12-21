@@ -2446,7 +2446,7 @@ ReShade 官网 · BSD-3-Clause	ReShade official website · BSD-3-Clause	ReShade 
 正在读取添加状态…	Reading addition status…	追加状態を読み込み中…
 正在恢复核对结果…	Recovering verification result…	確認結果を復旧中…
 当前操作已结束，下方表单已锁定。点击「准备另一件装备」即可继续选择新装备。	This operation has finished, so the form below is locked. Click "Prepare another item" to pick a new piece.	この操作は終了したため下のフォームはロックされています。「別の装備を準備」を押すと新しい装備を選べます。
-预览已生成，请在上方核对并确认加入背包，或取消本次添加。处理完成前下方表单已锁定。	Preview ready. Review and confirm adding it to inventory above, or cancel it. The form below stays locked until then.	プレビューが生成されました。上で確認して所持品へ追加するか、取り消してください。完了まで下のフォームはロックされます。
+预览已生成，请在下方核对并确认加入背包，或取消本次添加。处理完成前下方表单已锁定。	Preview ready. Review and confirm adding it to inventory below, or cancel it. The form below stays locked until then.	プレビューが生成されました。下で確認して所持品へ追加するか、取り消してください。完了まで下のフォームはロックされます。
 上次操作结果尚未确认，下方表单已锁定。请先读取添加状态或恢复核对，不要重复添加。	The previous operation outcome is unconfirmed, so the form below is locked. Read status or recover first and do not add again.	前回の操作結果が未確認のため下のフォームはロックされています。まず状態の読み込みか確認の復旧を行い、重複追加しないでください。
 当前有一条待处理的实时添加记录，处理完成前下方表单已锁定。	A pending live addition record is active, so the form below is locked until it is resolved.	未処理のリアルタイム追加記録があるため、解決するまで下のフォームはロックされます。
 已选中种子 #{seed} — 可直接点击「生成实时预览」	Selected seed #{seed} — click "Generate live preview" now	シード #{seed} を選択中 — 「リアルタイムプレビューを生成」を押せます
@@ -2488,3 +2488,4 @@ R5 装备只有一个深层词条位置，所以	An R5 piece of equipment has on
 不适用于当前装备位置	Does not apply to this equipment position	この装備位置には適用できません
 套装+ 仅适用于神宝稀有度 5 固定套装装备	Set Bonus+ only applies to Ethereal (Rarity 5) fixed-set equipment	揃え効果+ は神宝（希少度 5）の固定揃え装備にのみ適用されます
 套装+ 仅适用于稀有度 5 装备	Set Bonus+ only applies to Rarity 5 equipment	揃え効果+ は希少度 5 の装備にのみ適用されます
+该装备当前无法自然出现此类词条	This equipment cannot naturally roll effects in this category	この装備ではこの系統の特殊効果は自然に出現しません

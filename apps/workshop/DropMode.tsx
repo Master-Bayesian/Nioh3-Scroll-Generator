@@ -20,12 +20,13 @@ export function dropTierLabel(mask: DropMask): string {
   return DROP_TIER_OPTIONS.find(option => option.mask === mask)?.label ?? "普通";
 }
 
-export function DropMode({ value, onChange, disabled, conflict = false, conflictReason }: {
+export function DropMode({ value, onChange, disabled, conflict = false, conflictReason, showReason = true }: {
   value: DropMask;
   onChange: (mask: DropMask) => void;
   disabled?: boolean;
   conflict?: boolean;
   conflictReason?: string;
+  showReason?: boolean;
 }) {
   return (
     <div
@@ -58,7 +59,7 @@ export function DropMode({ value, onChange, disabled, conflict = false, conflict
           );
         })}
       </div>
-      {conflict && conflictReason && (
+      {conflict && conflictReason && showReason && (
         <small className="field-conflict-note" role="alert">{conflictReason}</small>
       )}
     </div>

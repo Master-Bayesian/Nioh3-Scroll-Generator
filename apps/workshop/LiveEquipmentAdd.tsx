@@ -231,7 +231,7 @@ export function LiveEquipmentAdd({onBusy,onAdded}:{onBusy?:(busy:boolean)=>void;
     : terminal
       ? "当前操作已结束，下方表单已锁定。点击「准备另一件装备」即可继续选择新装备。"
       : result?.state === "prepared"
-        ? "预览已生成，请在上方核对并确认加入背包，或取消本次添加。处理完成前下方表单已锁定。"
+        ? "预览已生成，请在下方核对并确认加入背包，或取消本次添加。处理完成前下方表单已锁定。"
         : result?.state === "uncertain"
           ? "上次操作结果尚未确认，下方表单已锁定。请先读取添加状态或恢复核对，不要重复添加。"
           : "当前有一条待处理的实时添加记录，处理完成前下方表单已锁定。";
@@ -271,6 +271,10 @@ export function LiveEquipmentAdd({onBusy,onAdded}:{onBusy?:(busy:boolean)=>void;
             <div className="live-equipment-actions">
               <button type="button" data-action="execute-equipment" className="primary" disabled={busy||!previewMatches||!confirmed||!result.plan_digest} onClick={()=>operation&&void request("execute",operation)}>{pendingAction==="execute"?"正在将装备加入背包并回读核对…":"确认加入背包"}</button>
               <button type="button" data-action="cancel-equipment" disabled={busy} onClick={()=>operation&&void request("cancel",operation)}>{pendingAction==="cancel"?"正在取消预览…":"取消本次添加"}</button>
+              {operation&&<span className="live-equipment-actions-secondary">
+                <button type="button" data-action="status-equipment" disabled={busy} onClick={()=>void request("status",operation)}>{pendingAction==="status"?"正在读取添加状态…":"读取添加状态"}</button>
+                <button type="button" data-action="recover-equipment" disabled={busy} onClick={()=>void request("recover",operation)}>{pendingAction==="recover"?"正在恢复核对结果…":"恢复核对"}</button>
+              </span>}
             </div>
           </>}
           {result.state==="uncertain"&&<p>结果尚未确认。请读取状态或恢复核对，程序不会再次执行添加。</p>}
@@ -281,7 +285,7 @@ export function LiveEquipmentAdd({onBusy,onAdded}:{onBusy?:(busy:boolean)=>void;
           {result.state==="rejected_before_dispatch"&&<p>本次添加未执行。可重新选择装备或种子。</p>}
           {result.state==="rejected_before_insertion"&&<p>本次添加未执行写入，插入前校验未通过。已核对背包未变，可先查看本次添加状态后再重新准备。</p>}
         </div>}
-        {operation&&<div className="live-equipment-actions">
+        {operation&&result?.state!=="prepared"&&<div className="live-equipment-actions">
           <button type="button" data-action="status-equipment" disabled={busy} onClick={()=>void request("status",operation)}>{pendingAction==="status"?"正在读取添加状态…":"读取添加状态"}</button>
           <button type="button" data-action="recover-equipment" disabled={busy} onClick={()=>void request("recover",operation)}>{pendingAction==="recover"?"正在恢复核对结果…":"恢复核对"}</button>
           {result?.state==="uncertain"&&!dropping&&<button type="button" data-action="drop-equipment" disabled={busy} onClick={()=>setDropping(true)}>放下此记录</button>}

@@ -2138,15 +2138,15 @@ function App() {
                 <small id="star-filter-help">匹配预览中至少有一个带星号的主词条或副词条的绘卷。</small>
               </div>
             )}
-            {conditionProblem && (
-              <Notice
-                text={conditionProblem}
-                tone="warning"
-                className="condition-problem"
-                names={errorNameContext}
-              />
-            )}
             <div className="selected-body">
+              {conditionProblem && (
+                <Notice
+                  text={conditionProblem}
+                  tone="warning"
+                  className="condition-problem"
+                  names={errorNameContext}
+                />
+              )}
               <div className="selected-effects">
                 {q.effects.length ? (
                   <>

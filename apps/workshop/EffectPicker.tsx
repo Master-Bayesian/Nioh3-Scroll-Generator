@@ -40,6 +40,7 @@ export function EffectPicker<C extends PickerCandidate>({ value, star, candidate
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState("");
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
+  const [placement, setPlacement] = useState<{ upward: boolean; maxHeight: number }>({ upward: false, maxHeight: 360 });
   const locale = useUiLocale();
   const listId = useId();
   const box = useRef<HTMLDivElement>(null);
@@ -76,8 +77,29 @@ export function EffectPicker<C extends PickerCandidate>({ value, star, candidate
     setActiveIndex(null);
   }
 
+  function computePlacement() {
+    const el = box.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const scrollParent = el.closest(".character-side, .editor-work, main");
+    const parentRect = scrollParent?.getBoundingClientRect();
+    const dock = scrollParent?.querySelector(".equipment-dock");
+    const dockTop = dock ? dock.getBoundingClientRect().top : Infinity;
+    const topBound = Math.max(8, parentRect ? parentRect.top + 8 : 8);
+    const bottomBound = Math.min(window.innerHeight - 8, dockTop - 6, parentRect ? parentRect.bottom - 8 : window.innerHeight - 8);
+    const spaceBelow = Math.max(0, bottomBound - rect.bottom - 4);
+    const spaceAbove = Math.max(0, rect.top - topBound - 4);
+    const upward = spaceBelow < 220 && spaceAbove > spaceBelow;
+    const available = upward ? spaceAbove : spaceBelow;
+    setPlacement({
+      upward,
+      maxHeight: Math.max(120, Math.min(360, Math.floor(available))),
+    });
+  }
+
   function reveal() {
     if (open) return;
+    computePlacement();
     setFilter("");
     setOpen(true);
   }
@@ -141,7 +163,13 @@ export function EffectPicker<C extends PickerCandidate>({ value, star, candidate
         }}
       />
       {open && (
-        <ul id={listId} className={"effect-picker-list" + (scrollEffects ? " scroll-effect-options" : "")} role="listbox" aria-label={accessibleName}>
+        <ul
+          id={listId}
+          className={"effect-picker-list" + (scrollEffects ? " scroll-effect-options" : "") + (placement.upward ? " is-upward" : "")}
+          style={{ maxHeight: placement.maxHeight }}
+          role="listbox"
+          aria-label={accessibleName}
+        >
           {options.map((candidate, index) => {
             const option = { id: candidate.id, name: index === 0 ? "（空）" : label(candidate as C) };
             const detail = metadata?.get(candidate.id);

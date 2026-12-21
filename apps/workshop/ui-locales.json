@@ -9788,9 +9788,9 @@
       "This operation has finished, so the form below is locked. Click \"Prepare another item\" to pick a new piece.",
       "この操作は終了したため下のフォームはロックされています。「別の装備を準備」を押すと新しい装備を選べます。"
     ],
-    "预览已生成，请在上方核对并确认加入背包，或取消本次添加。处理完成前下方表单已锁定。": [
-      "Preview ready. Review and confirm adding it to inventory above, or cancel it. The form below stays locked until then.",
-      "プレビューが生成されました。上で確認して所持品へ追加するか、取り消してください。完了まで下のフォームはロックされます。"
+    "预览已生成，请在下方核对并确认加入背包，或取消本次添加。处理完成前下方表单已锁定。": [
+      "Preview ready. Review and confirm adding it to inventory below, or cancel it. The form below stays locked until then.",
+      "プレビューが生成されました。下で確認して所持品へ追加するか、取り消してください。完了まで下のフォームはロックされます。"
     ],
     "上次操作结果尚未确认，下方表单已锁定。请先读取添加状态或恢复核对，不要重复添加。": [
       "The previous operation outcome is unconfirmed, so the form below is locked. Read status or recover first and do not add again.",
@@ -9955,6 +9955,10 @@
     "套装+ 仅适用于稀有度 5 装备": [
       "Set Bonus+ only applies to Rarity 5 equipment",
       "揃え効果+ は希少度 5 の装備にのみ適用されます"
+    ],
+    "该装备当前无法自然出现此类词条": [
+      "This equipment cannot naturally roll effects in this category",
+      "この装備ではこの系統の特殊効果は自然に出現しません"
     ]
   },
   "game": {

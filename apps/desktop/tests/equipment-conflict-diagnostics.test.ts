@@ -75,6 +75,10 @@ test("formats dimmed unavailable option reasons for conflicts, duplicates, tiers
     "与第 2 槽「近距离攻击伤害」同组冲突，不能同时存在",
   );
   assert.equal(
+    formatDisabledOptionReason("category_limit_zero", {}),
+    "该装备当前无法自然出现此类词条",
+  );
+  assert.equal(
     formatDisabledOptionReason("duplicate", { slotNumber: 1 }),
     "该词条已在第 1 槽存在",
   );
@@ -86,6 +90,21 @@ test("formats dimmed unavailable option reasons for conflicts, duplicates, tiers
     formatDisabledOptionReason("slot_role", { isGrace: true }),
     "该词条仅出现在恩宠槽位",
   );
+});
+
+test("category_limit_zero translates cleanly and CharacterEditor guards overflow.other", async () => {
+  const { readFileSync } = await import("node:fs");
+  const locales = JSON.parse(
+    readFileSync(new URL("../../workshop/ui-locales.json", import.meta.url), "utf8"),
+  ) as { ui: Record<string, [string, string]> };
+  assert.deepEqual(locales.ui["该装备当前无法自然出现此类词条"], [
+    "This equipment cannot naturally roll effects in this category",
+    "この装備ではこの系統の特殊効果は自然に出現しません",
+  ]);
+  const src = readFileSync(new URL("../../workshop/CharacterEditor.tsx", import.meta.url), "utf8");
+  assert.match(src, /function categoryOverflow\([^)]*\): \{ limit: number; other: number \| undefined \} \| undefined/);
+  assert.match(src, /if \(overflow\.limit === 0 \|\| overflow\.other === undefined\)/);
+  assert.match(src, /formatDisabledOptionReason\("category_limit_zero", \{\}\)/);
 });
 
 test("DropMode renders red-frame conflict markers when a Grace requires a higher drop tier", () => {
@@ -101,4 +120,17 @@ test("DropMode renders red-frame conflict markers when a Grace requires a higher
   assert.match(html, /data-conflict="true"/);
   assert.match(html, /field-conflict-note/);
   assert.match(html, /牛头天王的恩宠仅在 稀有度 5 · 深处 掉落/);
+
+  const compactHtml = renderToStaticMarkup(
+    React.createElement(DropMode, {
+      value: 1,
+      onChange: () => {},
+      conflict: true,
+      conflictReason: "牛头天王的恩宠仅在 稀有度 5 · 深处 掉落（当前为 普通）",
+      showReason: false,
+    }),
+  );
+  assert.match(compactHtml, /class="drop-rule field-conflict"/);
+  assert.match(compactHtml, /title="牛头天王的恩宠仅在 稀有度 5 · 深处 掉落（当前为 普通）"/);
+  assert.doesNotMatch(compactHtml, /field-conflict-note/);
 });

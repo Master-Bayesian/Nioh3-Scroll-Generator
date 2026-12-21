@@ -306,19 +306,23 @@ export function ShuraJadeEditor({ onBusy }: { onBusy: (busy: boolean) => void })
           if (gain?.kind === "preview") void run(isCurrent => reviewChange({kind: "gain", delta}, gain.after, isCurrent));
         }}>
           <h3>增加修罗血玉</h3>
-          <label>增加数量
-            <input inputMode="numeric" value={delta} disabled={disabled || writeFenced || gainAvailability?.kind !== "ready"}
-              aria-describedby="jade-gain-limit" onChange={event => setDelta(event.target.value)} />
-          </label>
-          <p id="jade-gain-limit" className="character-hint">
-            {localizeFormat("当前最多可同步增加 {count} 个", {count: gainAvailability?.maximum ?? 0})}
-          </p>
+          <div className="jade-delta-row">
+            <label>增加数量
+              <input inputMode="numeric" value={delta} disabled={disabled || writeFenced || gainAvailability?.kind !== "ready"}
+                aria-describedby="jade-gain-limit" onChange={event => setDelta(event.target.value)} />
+            </label>
+            <p id="jade-gain-limit" className="character-hint">
+              {localizeFormat("当前最多可同步增加 {count} 个", {count: gainAvailability?.maximum ?? 0})}
+            </p>
+          </div>
           {gainIssue && <p className="character-hint" role="status">{localize(jadeGainMessages[gainIssue.code])}</p>}
           {gain?.kind === "preview" && <>
             <h4>增加后预览</h4>
             <ChangeList before={current.shura_jade} after={gain.after} showGainProjection />
           </>}
-          <button type="submit" disabled={disabled || writeFenced || gain?.kind !== "preview"}>核对增加</button>
+          <div className="jade-submit-row">
+            <button type="submit" className="primary" disabled={disabled || writeFenced || gain?.kind !== "preview"}>核对增加</button>
+          </div>
         </form>
         <details className="jade-advanced">
           <summary>高级：单项微调</summary>
