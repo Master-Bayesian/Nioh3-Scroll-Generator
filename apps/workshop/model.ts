@@ -63,8 +63,15 @@ export function toRecordTransferCount(value: number): number {
   return value === -1 ? 0xffffffff : value;
 }
 type CatalogSample = (typeof catalog.samples)[number];
+type SampleEffect = CatalogSample["effects"][number] & { star?: boolean; raw_rarity_tier?:number; journey_start?:number|null };
 export type Sample = InstalledFields & Omit<CatalogSample, "effects"> & {
-  effects: (CatalogSample["effects"][number] & { star?: boolean; raw_rarity_tier?:number; journey_start?:number|null })[];
+  effects: SampleEffect[];
+  masterpieceUpgrade?: {
+    effects: SampleEffect[];
+    finishingAttempts: number;
+    paintingAttempts: number;
+    paintingSlot: number;
+  };
   terrainId?: string;
   level?: number;
   playthrough?: number;
@@ -253,6 +260,13 @@ export function initialQuery(): Query {
     count: 25,
   };
 }
+// A Grace can be in both rarity pools. Keep the two choices distinct in
+// presets and the picker without inventing a numeric game effect ID.
+export const masterpieceKey = (id: number) => `masterpiece:${id}`;
+export function masterpieceTarget(key: string): number | undefined {
+  return key.startsWith("masterpiece:") ? Number(key.slice("masterpiece:".length)) : undefined;
+}
+
 export function matches(sample: Sample, q: Query): boolean {
   if (
     (sample.playthrough || 3) !== q.ng ||
@@ -304,7 +318,10 @@ export function matches(sample: Sample, q: Query): boolean {
       return false;
   if (
     q.graces.length &&
-    !sample.effects.some((e) => e.role === "恩宠" && q.graces.includes(e.id))
+    !sample.effects.some((e) => e.role === "恩宠" && q.graces.includes(e.id)) &&
+    !((sample.rarity === 3 || sample.rarity === 4) && sample.masterpiece_grace_id !== undefined &&
+      sample.effects.some((e) => e.id === "1" && e.role === "成长词条") &&
+      q.graces.includes(masterpieceKey(sample.masterpiece_grace_id)))
   )
     return false;
   if (q.capacities.length && !q.capacities.includes(sample.capacity))

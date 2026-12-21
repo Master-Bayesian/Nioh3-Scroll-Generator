@@ -10,7 +10,7 @@ import "../desktop/src/api";
 import "../desktop/src/review-api";
 import "../desktop/src/operations-api";
 import { SearchController } from "../desktop/src/search-controller";
-import { data, effectRequirements, nameUnknownOnmyo, type Query, type Sample } from "./model";
+import { data, effectRequirements, masterpieceKey, masterpieceTarget, nameUnknownOnmyo, type Query, type Sample } from "./model";
 export const desktop =
   typeof window !== "undefined" && !!window.nioh && !!window.review;
 export const searchController = desktop
@@ -94,6 +94,13 @@ function enemyOccurrenceGroups(items: Query["enemies"]) {
 export function workerQuery(q: Query): StartParams["query"] {
   const primary = q.unrestricted ? [] : q.effects.slice(0, q.primaryCount),
     secondary = q.unrestricted ? q.effects : q.effects.slice(q.primaryCount);
+  const current: number[] = [];
+  const finished: number[] = [];
+  for (const key of q.graces) {
+    const target = masterpieceTarget(key);
+    if (target === undefined) current.push(Number(key));
+    else finished.push(target);
+  }
   const query = {
     playthrough: q.ng,
     ...(pc30001 ? {revision:q.revision ?? 2,calamity_extra:q.ng===5 && !!q.calamityExtra,
@@ -113,8 +120,9 @@ export function workerQuery(q: Query): StartParams["query"] {
     ].map((mode) =>
       secondary.filter((e) => e.mode === mode).map((e) => Number(e.id)),
     ),
-    grace_effect_id: q.graces.length === 1 ? Number(q.graces[0]) : null,
-    grace_effect_ids: q.graces.map(Number),
+    grace_effect_id: current.length === 1 && !finished.length ? current[0] : null,
+    grace_effect_ids: current,
+    ...(finished.length ? { masterpiece_grace_ids: finished } : {}),
     minimum_roll_percent_by_effect_id: [...primary, ...secondary]
       .filter((e) => e.roll)
       .map((e) => [Number(e.id), e.roll]),
@@ -168,7 +176,14 @@ export function workerQuery(q: Query): StartParams["query"] {
   } as unknown as StartParams["query"];
 }
 export function candidateSample(
-  candidate: JobSnapshot["candidates"][number] & InstalledFields,
+  candidate: JobSnapshot["candidates"][number] & InstalledFields & {
+    masterpiece_upgrade?: {
+      effects: JobSnapshot["candidates"][number]["effects"];
+      finishing_attempts: number;
+      painting_attempts: number;
+      painting_slot: number;
+    };
+  },
   level: number,
   jobId?: string,
   referenceId?: string,
@@ -193,8 +208,14 @@ export function candidateSample(
     ];
   const graces = new Set([
     ...(catalog?.grace_effects.map((e) => e.effect_id) || []),
-    ...(context?.graces.map((e) => Number(e.id)) || []),
+    ...(!pc30001 && context ? context.graces.map((e) => Number(e.id)) : []),
   ]);
+  const target = candidate.masterpiece_grace_id;
+  const masterpieceCatalog = catalog as (typeof catalog & { masterpiece_graces?: { effect_id: number; name: string }[] }) | undefined;
+  const masterpiece = target === undefined ? undefined :
+    installedEffects.get(target)?.name ||
+    masterpieceCatalog?.masterpiece_graces?.find(e => e.effect_id === target)?.name ||
+    context?.graces.find(e => e.id === masterpieceKey(target))?.name;
   const enemyNames = new Map(
     catalog?.enemy_options?.map((e) => [e.lookup_key, (pc30001 && installedEnemies.get(e.lookup_key)) || e.name]),
   );
@@ -214,8 +235,40 @@ export function candidateSample(
     possessed: occurrence.possessed,
     curse: occurrence.curse,
   })) : undefined;
+  const upgrade = candidate.masterpiece_upgrade;
+  if (upgrade) {
+    const higher = installedPool(ng, 5, extra, candidate.revision);
+    if (higher) {
+      for (const e of [...higher.effects, ...higher.graces]) names.set(Number(e.id), e.name);
+    }
+    for (const e of masterpieceCatalog?.masterpiece_graces ?? []) {
+      if (!names.has(e.effect_id)) names.set(e.effect_id, e.name);
+    }
+  }
+  const displayEffects = (effects: typeof candidate.effects): Sample["effects"] => effects
+    .filter((e) => e.effect_id !== 0xffffffff)
+    .map((e) => {
+      const id = String(e.effect_id);
+      const installed = installedEffects.get(e.effect_id);
+      const editorName = installed?.name ?? data.editorEffects.find((effect) => effect.id === id)?.name;
+      const grace = pc30001 ? (e.metadata & 0x0002_0000) !== 0
+        : graces.has(e.effect_id) && ((candidate.rarity === 4 && e.slot === 5) ||
+          (candidate.rarity === 5 && e.slot === 6));
+      const growth = e.effect_id === 1 && (pc30001 || (candidate.rarity === 3 && e.slot === 5));
+      const star = pc30001 && !grace && !growth && (e.metadata & 0x0004_0000) !== 0;
+      return {
+        id,
+        name: (growth && masterpiece) || (pc30001 && editorName) || names.get(e.effect_id) || editorName || "未知词条",
+        ...(installed ? {raw_rarity_tier:installed.raw_rarity_tier,journey_start:installed.journey_start} : {}),
+        roll: e.roll_percent ?? 0,
+        raw: e.value,
+        ...(star ? { star: true } : {}),
+        role: grace ? "恩宠" : growth ? "成长词条" : e.slot === 1 ? "主词条" : "副词条",
+      };
+    });
   return {
     seed: String(candidate.seed),
+    ...(target === undefined ? {} : { masterpiece_grace_id: target }),
     ...(pc30001 ? {revision:candidate.revision, record_type:candidate.record_type,mode_mask:candidate.mode_mask,
       calamity_extra: extra,installable:candidate.installable,terrainId:auxiliary ? "terrain:"+auxiliary.terrain.value.toString(16).toUpperCase().padStart(2,"0") : undefined} : {}),
     rarity: candidate.rarity,
@@ -233,27 +286,13 @@ export function candidateSample(
       referenceId,
       installable: pc30001 ? candidate.installable : candidate.installation_available,
     },
-    effects: candidate.effects
-      .filter((e) => e.effect_id !== 0xffffffff)
-      .map((e) => {
-        const id = String(e.effect_id);
-        const installed = installedEffects.get(e.effect_id);
-        const editorName = installed?.name ?? data.editorEffects.find((effect) => effect.id === id)?.name;
-        const grace = pc30001 ? (e.metadata & 0x0002_0000) !== 0
-          : graces.has(e.effect_id) && ((candidate.rarity === 4 && e.slot === 5) ||
-            (candidate.rarity === 5 && e.slot === 6));
-        const growth = e.effect_id === 1 && (pc30001 || (candidate.rarity === 3 && e.slot === 5));
-        const star = pc30001 && !grace && !growth && (e.metadata & 0x0004_0000) !== 0;
-        return {
-          id,
-          name: (pc30001 && editorName) || names.get(e.effect_id) || editorName || "未知词条",
-          ...(installed ? {raw_rarity_tier:installed.raw_rarity_tier,journey_start:installed.journey_start} : {}),
-          roll: e.roll_percent ?? 0,
-          raw: e.value,
-          ...(star ? { star: true } : {}),
-          role: grace ? "恩宠" : growth ? "成长词条" : e.slot === 1 ? "主词条" : "副词条",
-        };
-      }),
+    effects: displayEffects(candidate.effects),
+    ...(upgrade ? { masterpieceUpgrade: {
+      effects: displayEffects(upgrade.effects),
+      finishingAttempts: upgrade.finishing_attempts,
+      paintingAttempts: upgrade.painting_attempts,
+      paintingSlot: upgrade.painting_slot,
+    } } : {}),
     capacity: candidate.initial_challenge_capacity,
     enemyKeys:
       enemyOccurrences?.map((occurrence) => occurrence.lookupKey) ||
@@ -447,10 +486,10 @@ export function formQuery(params: StartParams): Query {
     })),
     terrains: value.terrain_selection_ids || [],
     capacities: value.initial_challenge_counts || [],
-    graces: (
-      value.grace_effect_ids ||
-      (value.grace_effect_id === null ? [] : [value.grace_effect_id])
-    ).map(String),
+    graces: [
+      ...(value.grace_effect_ids ?? (value.grace_effect_id === null ? [] : [value.grace_effect_id])).map(String),
+      ...(value.masterpiece_grace_ids ?? []).map(masterpieceKey),
+    ],
     unrestricted: value.effect_occurrences?.length ? !value.effect_occurrences.some(r=>r.scope==='primary') : !value.primary_effect_ids.length,
     primaryCount: Math.max(1, value.effect_occurrences?.find(r=>r.scope==='primary')?.alternatives.length??value.primary_effect_ids.length),
     ng: value.playthrough,

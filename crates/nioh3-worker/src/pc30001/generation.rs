@@ -2,6 +2,13 @@ use super::*;
 use sc::{CandidateFilter, CandidateSlot, SlotRequest, SPECIAL_POOL_TAIL_BIT};
 type Effect = CandidateEffect;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReplacementPass {
+    FirstClear,
+    Reroll,
+    TemporaryFill,
+}
+
 pub(super) struct Generation<'a> {
     pub r: &'a Resources,
     pub p: Profile,
@@ -51,7 +58,7 @@ impl Generation<'_> {
             .transpose()?;
         let start = usize::from(grace.is_some());
         let n = self.r.stage_count(ctx.grade)?;
-        let mut req = vec![SlotRequest::default(); n];
+        let mut req = vec![SlotRequest::default(); n - start];
         // Native slot two is the second random request in the B1 stage block.
         ctx.mark_slot(&mut req[1]);
         let (trials, threshold) = promotion(self.r, ctx)?;
@@ -71,14 +78,12 @@ impl Generation<'_> {
                 req[i - start].bonus = true;
             }
         }
-        // The verified block expects the entire random-slot vector. Its suffix
-        // after the reserved Grace position is never serialized or reused.
+        // 0x202C06 skips occupied slots before drawing a lottery and two rolls.
         let mut out = Vec::new();
         for (i, s) in self
             .r
             .stage_random_slots(ctx, &req, &mut rng)?
             .into_iter()
-            .take(n - start)
             .enumerate()
         {
             let slot = s.ok_or_else(|| format!("empty stage pool at slot {i}"))?;
@@ -88,11 +93,16 @@ impl Generation<'_> {
             }
             out.push(effect);
         }
-        if let Some(id) = grace {
+        // R3 has no initial Grace draw. The same gate fills its first empty
+        // slot, or replaces the reserved R4 Grace. Assume zero drop bonus.
+        if (ctx.grade.get() == 3 || grace.is_some())
+            && self
+                .r
+                .is_unfinished_masterpiece(self.p.revision, ctx.grade, 0.0, &mut rng)?
+        {
+            out.push(self.effect(1, 0, out.len(), 0x80)?);
+        } else if let Some(id) = grace {
             out.push(self.effect(id as u16, 0, out.len(), 2)?);
-        }
-        if ctx.grade.get() == 3 {
-            out.push(self.effect(1, 0, out.len(), 0x84)?);
         }
         Ok(out)
     }
@@ -152,14 +162,21 @@ impl Generation<'_> {
         }
         Ok(replacement)
     }
-    fn alternatives(&self, source: &[Effect], counter: u16, first: bool) -> Result<Vec<Effect>> {
+    fn alternatives(
+        &self,
+        source: &[Effect],
+        counter: u16,
+        pass: ReplacementPass,
+    ) -> Result<Vec<Effect>> {
+        let first = pass == ReplacementPass::FirstClear;
+        let reveal = pass != ReplacementPass::TemporaryFill;
         let raw = slots(source);
         let mut prior = vec![];
         for (i, e) in source.iter().enumerate() {
             if e.metadata & 0x24000 != 0 || e.effect_id == 1 {
                 continue;
             }
-            let candidate = self.replace(source, i, counter, &prior, true)?;
+            let candidate = self.replace(source, i, counter, &prior, reveal)?;
             prior.push(candidate);
             if first
                 && sc::completion_candidates(&raw).any(|j| j == i)
@@ -176,7 +193,10 @@ impl Generation<'_> {
     pub fn finalize(&self, stage: &[Effect]) -> Result<Vec<Effect>> {
         let mut out = stage.to_vec();
         if self.p.ctx.grade.get() == 4 {
-            if let Some(e) = self.alternatives(stage, 0, true)?.first() {
+            if let Some(e) = self
+                .alternatives(stage, 0, ReplacementPass::FirstClear)?
+                .first()
+            {
                 out[e.slot as usize - 1] = *e;
             }
             if let sc::FirstClear::Fill {
@@ -192,18 +212,99 @@ impl Generation<'_> {
                     r: self.r,
                     mode: self.mode,
                 };
-                out.push(temporary.replace(&out, target, 0, &[], false)?);
+                // 0x2500013 calls 0x24FF3B0, which generates earlier alternatives
+                // with reveal=false. Their groups exclude conflicting fill rolls.
+                let prior = temporary.alternatives(&out, 0, ReplacementPass::TemporaryFill)?;
+                out.push(temporary.replace(&out, target, 0, &prior, false)?);
             }
         }
         Ok(out)
     }
+    /// Fresh R4 masterpiece prediction, keeping all existing effects on each clear.
+    /// Preserves unchanged entries' group, flags, tails (including SPECIAL_POOL_TAIL_BIT),
+    /// and value unless Finishing Touches draws a strictly higher R5 roll.
+    pub fn upgraded_effects(
+        &self,
+        source: &[Effect],
+        grace: u16,
+        finishing_attempts: u16,
+    ) -> Result<Value> {
+        let mut p = self.p;
+        p.ctx = ScrollContext::new(p.ctx.item, 5)?;
+        let upgraded = Generation {
+            p,
+            r: self.r,
+            mode: self.mode,
+        };
+        // 0x250008C skips Grace and keeps the better of the old and R5 rolls.
+        let d = p.seed & sc::DISPLAY_MASK;
+        let mut rng = Stream::new((d + 5).wrapping_shl(16) + 5 + (d >> 16));
+        let mut effects = Vec::with_capacity(7);
+        for e in source {
+            if e.effect_id == 1 {
+                continue;
+            }
+            let old_roll = e.metadata as u8;
+            let new_roll = self.r.roll(p.ctx.grade, &mut rng)?;
+            let mut next = *e;
+            next.slot = effects.len() as u32 + 1;
+            if new_roll > old_roll {
+                let normalized = self.r.normalize_slot(
+                    e.effect_id as u16,
+                    new_roll,
+                    p.ctx.grade.value_level(p.level),
+                    false,
+                    false,
+                )?;
+                next.value = normalized.value;
+                next.metadata = (e.metadata & !0xFF) | u32::from(new_roll);
+                next.roll_percent = Some(u32::from(new_roll));
+            }
+            effects.push(next);
+        }
+        effects.push(upgraded.effect(grace, 0, effects.len(), 0x82)?);
+
+        // Revision uses its own pity. The no-swap route advances the
+        // completion counter on every attempt, including failed tickets.
+        for pity in 0..=u8::MAX {
+            if self.r.painting_ticket(p.seed, pity)?.accepted() {
+                // 0x24FF0AD calls 0x24FF688 directly, with an empty prior list.
+                let painting_attempts = u16::from(pity) + 1;
+                let painted =
+                    upgraded.add_painting(&mut effects, finishing_attempts + painting_attempts)?;
+                return Ok(json!({
+                    "finishing_attempts":finishing_attempts,
+                    "painting_attempts":painting_attempts,
+                    "painting_slot":painted.slot,
+                    "effects":effects.iter().map(payload::effect_json).collect::<Vec<_>>()
+                }));
+            }
+        }
+        Err("no successful Revision ticket".into())
+    }
+
+    fn add_painting(&self, effects: &mut Vec<Effect>, counter: u16) -> Result<Effect> {
+        let i = effects.len();
+        let mut new = self.replace(effects, i, counter, &[], false)?;
+        let at = effects
+            .iter()
+            .position(|e| e.metadata & 0x20000 != 0)
+            .unwrap_or(i);
+        new.slot = at as u32 + 1;
+        effects.insert(at, new);
+        for (j, e) in effects.iter_mut().enumerate() {
+            e.slot = j as u32 + 1;
+        }
+        Ok(new)
+    }
+
     pub fn predict(&self, source: &[Effect], v: &Value, attempts: i32) -> Result<Value> {
         let counter = num(v, "counter", 0u16)?;
         let next = counter.checked_add(1).ok_or("counter overflow")?;
         let pity = num(v, "pity", 0u8)?;
         let threshold = num(v, "preservation_threshold", 0)?;
         let preserved = sc::preserve_attempt(self.p.seed, counter, threshold);
-        let choices = self.alternatives(source, counter, false)?;
+        let choices = self.alternatives(source, counter, ReplacementPass::Reroll)?;
         let mut after = source.to_vec();
         if v.get("reroll_slot").is_some() {
             let i = num(v, "reroll_slot", 0usize)?;
@@ -220,18 +321,7 @@ impl Generation<'_> {
                 .painting_eligible(self.p.ctx.grade.get(), after.len());
         let success = eligible && ticket.accepted();
         let added = if success {
-            let i = after.len();
-            let mut new = self.replace(&after, i, next, &[], false)?;
-            let at = after
-                .iter()
-                .position(|e| e.metadata & 0x20000 != 0)
-                .unwrap_or(i);
-            new.slot = at as u32 + 1;
-            after.insert(at, new);
-            for (j, e) in after.iter_mut().enumerate() {
-                e.slot = j as u32 + 1;
-            }
-            Some(new)
+            Some(self.add_painting(&mut after, next)?)
         } else {
             None
         };

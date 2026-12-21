@@ -117,6 +117,8 @@ pub struct SearchQuery {
     pub terrain_selection_ids: Vec<String>,
     pub initial_challenge_counts: Vec<u8>,
     pub grace_effect_ids: Vec<u32>,
+    /// OR alternatives in the Grace picker, requiring ID 1 on the original scroll.
+    pub masterpiece_grace_ids: Vec<u32>,
     pub effect_occurrences: Vec<EffectOccurrence>,
     pub enemy_variant: EnemyVariant,
     pub enemy_occurrence_groups: Vec<Vec<EnemyOccurrenceItem>>,
@@ -242,6 +244,15 @@ impl SearchQuery {
         check_grouped_rolls(&grouped_rolls)?;
         check_secondary_groups(&required_secondary_id_groups, &required_secondary_ids)?;
         check_grace_filter(rarity, grace_effect_id, &grace_effect_ids)?;
+        let masterpiece_grace_ids = u32_list(payload, "masterpiece_grace_ids")?;
+        if !masterpiece_grace_ids.is_empty()
+            && (!installed || !(rarity == 3 || (rarity == 4 && payload["revision"] != 1)))
+        {
+            return Err(RequestError::new(
+                "MASTERPIECE_GRACE_UNSUPPORTED",
+                "Finishing Touches Grace requires installed R3 or revision 2 R4",
+            ));
+        }
 
         let initial_challenge_counts = payload
             .get("initial_challenge_counts")
@@ -279,6 +290,7 @@ impl SearchQuery {
             terrain_selection_ids,
             initial_challenge_counts,
             grace_effect_ids,
+            masterpiece_grace_ids,
             effect_occurrences: parse_occurrences(payload)?,
             enemy_variant,
             enemy_occurrence_groups,

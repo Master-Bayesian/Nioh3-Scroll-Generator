@@ -1351,6 +1351,19 @@ html .search-page .search-fields label.installed-journey { grid-column:span 2; }
 .scroll-type { display:flex; flex-wrap:wrap; gap:0 8px; margin-top:2px; font-size:11px; overflow-wrap:anywhere; }
 .scroll-effect-star { display:inline-block; margin-inline-end:4px; }
 .result-scroll .scroll.scroll-extra-slots > section:first-of-type { grid-auto-rows:minmax(20px,auto); }
+.scroll .masterpiece-heading { display:flex; align-items:center; justify-content:space-between; gap:4px; }
+.scroll .masterpiece-heading button {
+  color:inherit; background:transparent; border:1px solid currentColor; border-radius:4px;
+  font:inherit; font-size:11px; line-height:1.4; padding:1px 6px; cursor:pointer;
+}
+.scroll .masterpiece-heading button:hover { text-decoration:underline; }
+.scroll .masterpiece-revision {
+  display:inline-block; margin-right:5px; padding:0 3px; font-size:10px; line-height:1.35;
+  border:1px solid currentColor; border-radius:3px; vertical-align:1px;
+}
+.scroll.scroll-extra-slots:has(.masterpiece-heading) > section:first-of-type {
+  grid-auto-rows:minmax(22px,auto); overflow-y:auto;
+}
 
 .option-restriction {
   display: block;

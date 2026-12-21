@@ -85,19 +85,19 @@ All five Picture Scroll templates live in `archive_03` ordinal `282` (`item`, `3
 
 ---
 
-## 3. Painting mechanisms: `画龙点睛` (Finishing Touches) vs `添画` (Revisions)
+## 3. Painting mechanisms: `画龙点睛` (Finishing Touches) vs `添画` (Revision)
 
 On mission completion (`0x1FB83C7..0x1FB840C`), the result screen invokes three steps sequentially `[STATIC]`:
 
 1. `0x236D808` (`completion_handler`): first-clear replacement, temporary `r4_fill`, attempt preservation/decrement.
 2. If any slot holds effect ID **`0x0001`** (`未完成的杰作` / Unfinished Masterpiece) → **`0x236DBAC`** (`画龙点睛` / Finishing Touches).
-3. **`0x236DB38`** (`添画` / Revisions).
+3. **`0x236DB38`** (`添画` / Revision).
 
-Official tutorial keys in `archive_17` (`ord 357` zh / `190` en / `285` ja): `画龙点睛` (`0x0414A4F1` / `0x0430ABDE`), `添画` (`0x0403A7DF`), `合轴` (`0x041D4EF1` / `0x043EADDE`).
+Official tutorial keys in `archive_17` (`ord 357` zh / `190` en / `285` ja): `画龙点睛` (`0x0414A4F1` / `0x0430ABDE`), `添画` / Revision / 補筆 (title `0x041E50F1`, description `0x0403A7DF`), `合轴` (`0x041D4EF1` / `0x043EADDE`).
 
 ### 3.1 Side-by-side specification `[STATIC]`
 
-| Property | `画龙点睛` / Finishing Touches (Rarity Upgrade) | `添画` / Revisions (Extra Affix Slot) |
+| Property | `画龙点睛` / Finishing Touches (Rarity Upgrade) | `添画` / Revision (Extra Affix Slot) |
 | --- | --- | --- |
 | Handler → Exec RVA (`3.0.1.0`) | `0x236DBAC` → `0x24FF100` | `0x236DB38` → `0x24FEF04` |
 | Inferred `3.0.2.0` RVA (`+0x152C`) | `0x236F0D8` → `0x250062C` *(`[OPEN]`, encrypted `.text`)* | `0x236F064` → `0x2500430` *(`[OPEN]`, encrypted `.text`)* |
@@ -133,7 +133,7 @@ Both functions evaluate in IEEE-754 `f32`:
 | `7` | `8` | `8999` | **`89.99%`** *(`f32`: `0.20f + 7 * 0.10f`)* |
 | **`8+` (reader cap `100`)** | `pity + 1` | **`9000`** | **`90.00%` (never `100%`)** |
 
-#### `添画` / Revisions (`0x24FEF04`: `30 / 15 / 100`, seed `~(seed & 0x0FFF_FFFF)`)
+#### `添画` / Revision (`0x24FEF04`: `30 / 15 / 100`, seed `~(seed & 0x0FFF_FFFF)`)
 
 | Pity (`record+0x32`) | Draws Consumed | Exact Threshold (`/ 10000`) | Exact Probability |
 | ---: | ---: | ---: | ---: |
@@ -158,16 +158,48 @@ Both functions evaluate in IEEE-754 `f32`:
      - If `new_roll > old_roll`, stores `new_roll` and re-normalizes `slot.value` via `0x347908` at **`value_level = min(level, 200) + 10`** (cap **`210`**).
 5. **Unchanged fields:** existing affix IDs (other than ID `1`), existing star flags (`slot + 0x0E & 0x04` / `bit 2 (0x04)`), `bit 29 (0x2000_0000)`, `pity (+0x32)`, and challenge attempts (`+0x33`, handled solely by `0x236D808`).
 
-### 3.4 Unfinished Masterpiece (`0x0001`, `未完成的杰作`) spawn rate (`0x25052D0`) `[STATIC]`
+#### From an R4 masterpiece to seven R5 effects
 
-Called from `generate_effects` (`0x20300A`) after random slots are populated:
+The first clear, Finishing Touches and Revision use different paths. An unmodified revision 2 R4 masterpiece starts with five effects. All six effects are visible after the first clear. Only the effect inserted by Revision carries the Revision label, even though the Grace moves to the last slot.
 
-- Eligible only when `grade <= (ctx.u32_38 > 1 ? 4 : 3)` — **never** spawns on an already-R5 scroll.
-- Threshold: `trunc((param(0xD254) * 0.01f + ctx.f32_20) * 10000.0f)`:
-  - Base: `0xD254 = 10` (**`10%`**).
-  - Bonus in `0xAD39F8` when `ng <= player_byte_44`: adds `0xA4C7 = 10` (**`+10%` → `20%`**).
-  - `mission_type == 0x43`: sets `ctx.f32_20 = 1.0f` (**`100%`**).
-- Writes into the first Grace slot (`+0x0E & 0x02` / `bit 1 (0x02)`) or first empty slot (`id == -1`) with raw ID `1`, group `0`, metadata `0x0080_0000` (`+0x0E = 0x80`, `bit 7 (0x80)`).
+1. At `0x236D8C9`, first clear temporarily raises the grade to 5. The old grade is 4, so `0x24FFF8B` branches to `0x24FFFFA`, retaining ID 1. For the empty sixth slot, `0x2500013` calls `0x24FF3B0` with the reveal flag clear. This wrapper replays eligible preceding replacements in order against the same source. It skips locked slots, Grace and ID 1. Each generated alternative contributes an exclusion group to later lotteries, including the fill. None of these preceding alternatives is applied.
+2. On successful Finishing Touches, replace ID 1 with the R5 Grace and improve the five ordinary rolls as in §3.3 (preserving unchanged entries' group, flags, tails such as `SPECIAL_POOL_TAIL_BIT` on Calamity slot 2, and value unless `new_roll > old_roll`). The temporary fill also participates.
+3. Revision starts its own pity at zero. On success, `0x24FF0AD` calls `0x24FF688` directly with an empty preceding list and zero-based target 6. Seed that replacement from the upgraded IDs, rolls and completion counter per §4.2. Place the new effect before the Grace for display.
+4. The fresh-scroll prediction assumes no swaps, no extra clears and one counter step per attempt. It adds the two one-based success attempts to obtain the final counter. This is a route assumption. Other histories can change the last roll.
+
+**Observed replay.** For Deep Calamity seed `1070826639`, Finishing Touches succeeds on attempt 2 and Revision on attempt 1 (saved counter 3), with Grace `20120` seventh. On a pre-Issue-#73 fixture (slot 2 `tail_1 = 0`), preceding alternatives `56096, 54421, 16193` yield `20781/97`, first-clear fill `45955/93`, and Revision `56096/96`. With Issue #73 `SPECIAL_POOL_TAIL_BIT` (`tail_1 = 1`) preserved on Calamity slot 2, slot 2 stays `35802/94` (`tail_1 = 1`), first-clear fill is `52762/97` (`68`), and Revision is `42813/95` (`408`). Both paths preserve unchanged entries' group, flags, tails, and values when `new_roll <= old_roll` (`46611/95/150` stays unchanged; `64974` and `40610` upgrade to `92/99` and `91/99`). The earlier exclusion list has expired by the time Revision selects the 7th slot.
+
+### 3.4 Unfinished Masterpiece (`0x0001`, `未完成的杰作`) spawn check (`0x25052D0`)
+
+**Eligibility and RNG position.** PC 3.0.1.0 calls this routine at `0x20300A` after generating the random slots. It returns without a draw when `grade > 3 + int(ctx.u32_38 > 1)`. The initial drop context at `0x348A80` sets this field to 2. The offline R4 model uses revision 2, a populated Grace pool, no preferred Grace and no player or mission bonus.
+
+Number the draws from 1 after seeding the scroll stream with `seed & 0x0FFF_FFFF`. Each step updates `s = (69069 * s + 1) mod 2^32`. For the checks below use `index(n) = min(n - 1, trunc(float32((s >> 16) / 65536 * n)))`.
+
+| R4 generation step | No shuffle | Shuffle |
+| --- | ---: | ---: |
+| Pick the initial Grace at `0x202814` | 1 | 1 |
+| Test `index(10000) < 3000` at `0x59C2BC` | 2 | 2 |
+| Seven swaps at `0x24FD830` on success | — | 3–9 |
+| Four populated random slots, one weighted draw and two roll draws each | 3–14 | 10–21 |
+| Unfinished Masterpiece at `0x25052D0` | **15** | **22** |
+
+R3 supports both revisions. It skips the initial Grace pick, tests promotion on draw 1 (`index(10000) < 1000`) and generates four ordinary slots. The gate uses **draw 14**, or **draw 21** if seven swaps run (journey 3 or higher). A miss leaves slot 5 empty. In deep Calamity, seeds `805317065` and `805311075` both roll 998 on draws 14 and 21 respectively. Seeds `805317807` and `805435327` roll 999 on those same branches and miss.
+
+The loop at `0x202C06` skips the occupied Grace slot. Consuming a fifth random slot before discarding it advances the stream by three extra steps. If an eligible preferred-Grace trial at `0x202108` fails, the ordinary Grace pick still runs. In that case draw 3 decides promotion and the gate moves to draw 16 or 23. An empty lottery or prefilled slots can also change the draw count.
+
+**Strict comparison.** Compute `trunc((param(0xD254) * 0.01f + ctx.f32_20) * 10000.0f)` with a single-precision rounding after each operation. The gate accepts only when `index(10000) < threshold`.
+
+| Drop context | Threshold |
+| --- | ---: |
+| Base, `param(0xD254) = 10`, zero bonus | 999 |
+| `ng <= player_byte_44` at `0xAD3E0F`, bonus `param(0xA4C7) * 0.01f` | 1999 |
+| Mission type `0x43`, bonus overridden to `1.0f` | 11000 |
+
+On success the first Grace or empty slot receives ID 1, zero group and raw metadata `0x0080_0000`. Item normalization subsequently supplies its group and row flags. For an original grade of 4 the first-clear branch at `0x24FFF8B` jumps to `0x24FFFFA` and fills the next slot while retaining ID 1.
+
+**Search semantics.** A combined Grace choice requires ID 1 on the original scroll and a reachable Finishing Touches success per §3.3. The upgrade restarts the masked seed and looks up the first draw in the next grade's pool for the same item and mode. R3 uses the R4 pool on either revision. R4 uses the R5 pool on revision 2. Current and future Grace selections form one OR group. Only the prediction carries the future ID. The original item keeps ID 1.
+
+For example, deep Calamity ID `957651848` draws `836 < 999` at step 22. The first two Finishing Touches draws are 9255 and 2919, so the second attempt succeeds from zero pity. The restarted high word is **`60654`** (inside the Gozu Tenno interval `[59711, 62623]`), selecting `0x4E98` (Gozu Tenno). ID `805363025` also starts at high word `59711` but rolls `2859` at draw 15 and misses the R4 gate. These are offline replay examples. The search does not infer live bonuses or Grace preferences from the ID.
 
 ### 3.5 `合轴` (Scroll Transference, `0x236DDC8`) R5 upgrade path `[STATIC]`
 
@@ -211,7 +243,7 @@ When transferring a material scroll carrying **`0x56CE` (`合轴可继承稀有�
 - **Scroll effect pool (`ord 901`, `110` nonzero rows across columns `59..62`):** includes `20` star effects (`+0x20 & 0x08` / `bit 3 (0x08)`, all Ultimate stats + Dual Mastery pairs) and `9` Calamity-deep special effects (`+0x1C & 0x0400` / `bit 10 (0x0400)`).
 - **Weight columns `59..62` (`ord 353` `selector_headers`, `7 × 20`):** modes with `row[17]` `bit 0 (0x01)` clear (`76, 72, 142, 98`) use `59` (non-reveal) / `60` (reveal); modes with `row[17]` `bit 0 (0x01)` set (`87, 111, 125`) use `61` (non-reveal) / `62` (reveal). All `4` columns contain the exact same `110` effects; **only the `20` star effects** differ in weight across `59 / 60 / 61 / 62`, every one using **`[60, 120, 80, 180]`** (full list in [dlc2-endgame-tables-and-graces.md](dlc2-endgame-tables-and-graces.md#5-scroll-weight-columns-5962-and-star-weights-战界绘卷)).
 - **First-clear loop (`0x24FF4CC`):** walks slots `0..6`, skips empty (`word == 0`), locked (`+0x0D & 0x40`), star (`+0x0E & 0x04`), and Grace (`+0x0E & 0x02`); stops and returns on the first replacement that sets star `bit 2 (0x04)`.
-- **`r4_fill` (`0x236D8B2..0x236D8EB` → `0x24FFE78`):** on first clear of an R4 scroll carrying ID `1` (`未完成的杰作`), temporarily sets `record[0x30] = 5`, fills toward `6` occupied slots (replacing ID `1` with a Grace via `0x2504E44`, then filling remaining slots via `0x24FF3B0`), then restores `record[0x30] = 4`. Does not permanently upgrade to R5.
+- **`r4_fill` (`0x236D8B2..0x236D8EB` → `0x24FFE78`):** on first clear of an R4 scroll carrying ID `1` (`未完成的杰作`), temporarily sets `record[0x30] = 5`, fills toward `6` occupied slots (retaining ID `1` and filling via `0x24FF3B0`, see §3.3), then restores `record[0x30] = 4`. Does not permanently upgrade to R5.
 - **Completion / reroll seed (`0x24FF688`, PC 2.x `0x24FF7B7`):** `d = seed & 0x0FFF_FFFF`; `c = u16(record + 0x0C)` (incremented by `1` on reroll apply at `0x236DC24`); `state = low32(d + c + rarity * c * (d >> 16) + 7 * (slot << 16) + sum(raw_id * min(roll, 100)))`. Discards `(slot + c) & 31` `high_word()` draws before conditional category allocation.
 - **Attempt preservation (`0x2504288`):** on clear with `param_2 != 0`, `threshold = *(player + 0x2BC4) * 10`, `z = (seed & 0x0FFF_FFFF) + ((flags >> 27) & 1) + c`, `y = z * 9`, `s = ((y ^ (y >> 11)) * 0x8001) + (z >> 16)`. Discards one `index(10000)`, succeeds if the second `index(10000) < threshold` (keeps `+0x33`, clears `+0x0E`); otherwise decrements `+0x33` by `1`.
 - **Effect roll formula (`0xA1D9A4`):** `j = index(46)`, `k = index(46)`, `sum = j + k + (j == k ? 10 : 0)`, `roll = trunc(lo + (hi - lo) * sum / 100.0f)`.

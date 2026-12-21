@@ -1,7 +1,7 @@
 import type { SearchCatalog } from "../../packages/contracts/responses";
 import type { CatalogOptions, InstalledFields } from "../desktop/src/worker-client";
 import { installedEffects, installedEnemies, installedRules, installedTerrainLabels, possessedKeys } from "../tauri/pc30001-data";
-import { data } from "./model";
+import { data, masterpieceKey } from "./model";
 
 type EffectOption = {id:string;name:string;allowed_positions?:number[];raw_rarity_tier?:number;journey_start?:number|null;display_tier?:'unknown'};
 type GraceProfile = {record_type:number;mode_mask:number;rarity:number};
@@ -9,6 +9,7 @@ type GraceOption = EffectOption & {disabledReason?:string};
 type WireEffect = {effect_id:number;name:string;allowed_positions?:number[];raw_rarity_tier?:number;journey_start?:number|null;display_tier?:'unknown'};
 export type InstalledCatalog = SearchCatalog & InstalledFields & {
   ordinary_effects:WireEffect[];
+  masterpiece_graces?:WireEffect[];
   grace_roster?: (WireEffect & {profiles:GraceProfile[]})[];
 };
 export type Pool = Pick<typeof data, "enemies" | "rules" | "terrains"> & {
@@ -140,7 +141,14 @@ export function hydrateCatalog(rarity:number, options:CatalogOptions, catalog:In
     const name=names.length ? (names.every(Boolean) ? names.join(" + ") : row.name) : "无地形效果";
     return {...row,name};
   });
-  pools.set(key,{effects,graces,graceRoster,enemies,rules,terrains});
+  // Only the search picker gets these virtual choices. Editor IDs remain numeric.
+  const finished: GraceOption[] = rarity === 3 || (rarity === 4 && catalog.revision === 2)
+    ? (catalog.masterpiece_graces ?? []).map(row => ({
+        id: masterpieceKey(row.effect_id),
+        name: `未完成的杰作（${convert(row).name}）`,
+      }))
+    : [];
+  pools.set(key,{effects,graces:[...graces,...finished],graceRoster:[...graceRoster,...finished],enemies,rules,terrains});
   const contexts:Record<string,{effects:typeof effects;graces:typeof graces}>=data.contexts;
   contexts[key]={effects,graces};
   if(!options.calamity_extra && catalog.revision===2)contexts[ng+"-"+rarity]={effects,graces};

@@ -528,8 +528,11 @@ impl Resources {
         requests: &[SlotRequest],
         rng: &mut Stream,
     ) -> Result<Vec<Option<GeneratedSlot>>> {
+        // The B1 block can be replayed on its own (all slots), or after
+        // 0x202814 reserved one slot for a Grace. Never roll a discarded suffix.
+        let count = self.stage_count(ctx.grade)?;
         check(
-            requests.len() == self.stage_count(ctx.grade)?,
+            requests.len() == count || (ctx.grade.get() >= 4 && requests.len() + 1 == count),
             "stage slot count",
         )?;
         let mut groups = vec![];
@@ -585,6 +588,40 @@ impl Resources {
     pub fn painting_eligible(&self, g: u8, n: usize) -> bool {
         self.rarity(g)
             .is_ok_and(|r| n < (long(r, 76) as usize + usize::from(g >= 4)))
+    }
+    /// PC 3.0.1.0 RVA 0x25052D0, entered after the actual ordinary slots.
+    /// The caller supplies ctx+0x20 as a fraction, not a percentage.
+    pub fn is_unfinished_masterpiece(
+        &self,
+        revision: Revision,
+        grade: Grade,
+        bonus: f32,
+        rng: &mut Stream,
+    ) -> Result<bool> {
+        if grade.get() > 3 + u8::from(revision == Revision::Expanded) {
+            return Ok(false);
+        }
+        let threshold = ((self.param(0xd254)? * 0.01_f32 + bonus) * 10000.0) as u32;
+        Ok(rng.index(10000) < threshold)
+    }
+
+    /// 0x24FF100 replays the first pity+1 draws. The subsequent Grace
+    /// lottery at 0x2504E44 restarts the same stream, even after failures.
+    /// Return the Grace word and the one-based success attempt from zero pity.
+    pub fn finishing_ticket(&self, seed: u32) -> Result<Option<(u16, u16)>> {
+        let base = self.param(0x60cb)? * 0.01_f32;
+        let step = self.param(0x32e1)? * 0.01_f32;
+        let cap = self.param(0x3534)? * 0.01_f32;
+        let mut rng = Stream::new(seed & DISPLAY_MASK);
+        // At the reader cap, a further failure repeats the same ticket.
+        for pity in 0..=100u8 {
+            let threshold = (cap.min(base + f32::from(pity) * step) * 10000.0) as u32;
+            if rng.index(10000) < threshold {
+                let word = Stream::new(seed & DISPLAY_MASK).high_word() as u16;
+                return Ok(Some((word, u16::from(pity) + 1)));
+            }
+        }
+        Ok(None)
     }
     pub fn painting_ticket(&self, seed: u32, pity: u8) -> Result<PaintingTicket> {
         let pct = |k| self.param(k).map(|x| x * 0.01);

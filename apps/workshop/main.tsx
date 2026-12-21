@@ -30,6 +30,7 @@ import {
   initialQuery,
   initialSample,
   matches,
+  masterpieceTarget,
   queryProblem,
   enemyCanBePossessed,
   enemyCombinationProblem,
@@ -1660,7 +1661,7 @@ function App() {
                   <div className="catalog-list grace-list">
                     {chosenFirst(pool ? pool.graceRoster : context.graces.map(e=>({...e,disabledReason:undefined})), (e) => q.graces.includes(e.id))
                       .filter((e) =>
-                        `${e.name} ${localize(e.name)} ${hex(e.id)}`.toLowerCase().includes(graceFind.toLowerCase()),
+                        `${e.name} ${localize(e.name)} ${hex(String(masterpieceTarget(e.id) ?? e.id))}`.toLowerCase().includes(graceFind.toLowerCase()),
                       )
                       .map((e) => (
                         <div
@@ -1672,11 +1673,11 @@ function App() {
                         >
                           <span>
                             {e.name}
-                            {showIds && <small>{hex(e.id)}</small>}
+                            {showIds && <small>{hex(String(masterpieceTarget(e.id) ?? e.id))}</small>}
                             {e.disabledReason && <small id={'grace-restriction-'+e.id} className="option-restriction">{e.disabledReason}</small>}
                           </span>
                           <button
-                            aria-label={"选择恩宠" + localize(e.name) + " " + hex(e.id)}
+                            aria-label={"选择恩宠" + localize(e.name) + " " + hex(String(masterpieceTarget(e.id) ?? e.id))}
                             aria-disabled={!!e.disabledReason || undefined}
                             aria-describedby={e.disabledReason ? 'grace-restriction-'+e.id : undefined}
                             onClick={() => !e.disabledReason &&

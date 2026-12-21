@@ -204,6 +204,24 @@ test("PC 3 pools, previews and favorites preserve installed identities",async()=
     await loadDesktopCatalog(4,profile);
     const r4=candidateSample({...candidate,rarity:4} as unknown as Parameters<typeof candidateSample>[0],200);
     assert.equal(r4.revision,1);
+    const expanded = {...profile,revision:2 as const};
+    await loadDesktopCatalog(4,expanded);
+    const stageEffects = [11,12,13,14,1,45955].map((effect_id,i)=>({slot:i+1,effect_id,metadata:effect_id===1?0x840000:0}));
+    const future = [11,12,13,14,45955,56096,2].map((effect_id,i)=>({
+      slot:i+1,effect_id,metadata:effect_id===2?0x820000:0,roll_percent:i===4?93:96,
+    }));
+    const predicted = candidateSample({...candidate,...expanded,rarity:4,effects:stageEffects,
+      masterpiece_grace_id:2,
+      masterpiece_upgrade:{finishing_attempts:2,painting_attempts:1,painting_slot:6,effects:future},
+    } as unknown as Parameters<typeof candidateSample>[0],200);
+    assert.equal(predicted.effects.length,6);
+    assert.equal(predicted.effects[5].id,"45955");
+    assert.equal(predicted.masterpieceUpgrade?.paintingSlot,6);
+    assert.equal(predicted.masterpieceUpgrade?.effects[predicted.masterpieceUpgrade.paintingSlot-1].id,"56096");
+    assert.equal(predicted.effects[4].role,"成长词条");
+    assert.equal(predicted.masterpieceUpgrade?.effects[6].role,"恩宠");
+    assert.deepEqual(predicted.masterpieceUpgrade?.effects.slice(4,6).map(e=>[e.id,e.roll]),
+      [["45955",93],["56096",96]]);
     for(const locale of ["en-US","ja-JP"] as const){
       const names:Record<string,string>=labels.game[locale];
       assert.equal(names["zh-CN enemy"],locale+" enemy");

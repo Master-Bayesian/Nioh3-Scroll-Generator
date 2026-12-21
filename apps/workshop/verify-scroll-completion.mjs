@@ -46,7 +46,7 @@ try {
   page.on('pageerror',error=>console.error('Browser:',error.message));
   await page.addInitScript(locale=>localStorage.setItem('nioh3-ui-locale',locale),locale);
   await page.goto(`http://127.0.0.1:${server.address().port}`);
-  assert.equal(await page.locator('.scroll-completion>summary').innerText(),{'zh-CN':'洗词条与添画预测','en-US':'Reroll & extra-painting prediction','ja-JP':'特殊効果の入れ替え・添画予測'}[locale]);
+  assert.equal(await page.locator('.scroll-completion>summary').innerText(),{'zh-CN':'洗词条与添画预测','en-US':'Reroll & Revision prediction','ja-JP':'特殊効果の入れ替え・補筆予測'}[locale]);
   await page.locator('.scroll-completion summary').click();
   await page.locator('[data-action=predict]').click();
   await page.locator('.completion-results').waitFor();

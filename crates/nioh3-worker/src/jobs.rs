@@ -855,8 +855,18 @@ pub(crate) fn accepts(query: &SearchQuery, materialized: &MaterializedCandidate)
     } else {
         candidate_grace(candidate)
     };
-    if !graces.is_empty() && !grace.is_some_and(|effect_id| graces.contains(&effect_id)) {
-        return false;
+    if !graces.is_empty() || !query.masterpiece_grace_ids.is_empty() {
+        let current = grace.is_some_and(|id| graces.contains(&id));
+        let finished = query.installed
+            && matches!(candidate.rarity, 3 | 4)
+            && candidate.effects.iter().any(|e| e.effect_id == 1)
+            && materialized.payload["masterpiece_grace_id"]
+                .as_u64()
+                .and_then(|id| u32::try_from(id).ok())
+                .is_some_and(|id| query.masterpiece_grace_ids.contains(&id));
+        if !current && !finished {
+            return false;
+        }
     }
     if !query.grouped_rolls.is_empty() {
         // `c.effects[0 if not query.request.primary_effect_ids else 1:]`.

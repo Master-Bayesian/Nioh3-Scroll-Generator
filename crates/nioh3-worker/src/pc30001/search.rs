@@ -80,18 +80,22 @@ impl Factory {
         preference: SeedBackendPreference,
         pivot: &Pivot,
         needs_calamity_path_reveal: bool,
+        allow_fused: bool,
     ) -> GpuRoute {
         let mut legacy_choice = None;
         for &backend in candidate_backends(preference) {
-            let cached = match backend {
-                pc3::Backend::Cuda => &self.cuda,
-                pc3::Backend::DirectCompute => &self.directcompute,
-            };
-            if let Some(device) = cached.get_or_init(|| {
-                pc3::Device::load(&self.root, self.cuda_override.as_deref(), backend).map(Arc::new)
-            }) {
-                if !needs_calamity_path_reveal || device.supports_calamity_path_reveal() {
-                    return GpuRoute::Fused(device.clone());
+            if allow_fused {
+                let cached = match backend {
+                    pc3::Backend::Cuda => &self.cuda,
+                    pc3::Backend::DirectCompute => &self.directcompute,
+                };
+                if let Some(device) = cached.get_or_init(|| {
+                    pc3::Device::load(&self.root, self.cuda_override.as_deref(), backend)
+                        .map(Arc::new)
+                }) {
+                    if !needs_calamity_path_reveal || device.supports_calamity_path_reveal() {
+                        return GpuRoute::Fused(device.clone());
+                    }
                 }
             }
             if let Some(legacy) = &self.legacy {
@@ -176,10 +180,22 @@ impl SearchFactory for Factory {
         .map_err(failed)?;
         let (backend, fused, continuation) = if qualified {
             let plan = plan::Plan::compile(&pc.r, p, q, &pivot, pc.map(p)).map_err(failed)?;
-            let continuation = Some(plan.identity());
-            // Older fused devices can drop matching seeds before forward verification.
+            // Older fused shaders do not model Unfinished Masterpiece (ID 1) on R4 rev 2,
+            // future Grace targets, or R3 queries sensitive to ID 1 presence/absence.
+            let needs_masterpiece_replay = needs_masterpiece_replay(p, q, pc.map(p));
+            let continuation = Some(continuation_identity_for_query(
+                plan.identity(),
+                p,
+                q,
+                needs_masterpiece_replay,
+            ));
             let needs_calamity_path_reveal = p.ctx.item == sc::CALAMITY && p.ctx.grade.get() == 4;
-            match self.gpu_route(preference, &pivot, needs_calamity_path_reveal) {
+            match self.gpu_route(
+                preference,
+                &pivot,
+                needs_calamity_path_reveal,
+                !needs_masterpiece_replay,
+            ) {
                 GpuRoute::Fused(device) => (
                     None,
                     Some(window::Fused::new(device, plan, self.root.clone())),
@@ -200,6 +216,46 @@ impl SearchFactory for Factory {
             source: self.source.clone(),
         }))
     }
+}
+
+fn query_references_effect(q: &SearchQuery, id: u32) -> bool {
+    q.primary_effect_ids.contains(&id)
+        || q.required_secondary_ids.contains(&id)
+        || q.required_secondary_id_groups
+            .iter()
+            .any(|g| g.contains(&id))
+        || q.effect_occurrences
+            .iter()
+            .any(|occ| occ.alternatives.iter().any(|alt| alt.effect_id == id))
+}
+
+fn needs_masterpiece_replay(p: Profile, q: &SearchQuery, map: Option<&GraceMap>) -> bool {
+    let replaces_grace = q.rarity == 4 && p.revision == Revision::Expanded && map.is_some();
+    replaces_grace
+        || !q.masterpiece_grace_ids.is_empty()
+        || (q.rarity == 3 && query_references_effect(q, 1))
+}
+
+fn continuation_identity_for_query(
+    base: String,
+    p: Profile,
+    q: &SearchQuery,
+    needs_masterpiece_replay: bool,
+) -> String {
+    if !needs_masterpiece_replay && q.masterpiece_grace_ids.is_empty() {
+        return base;
+    }
+    use sha2::{Digest, Sha256};
+    let mut hash = Sha256::new();
+    hash.update(base.as_bytes());
+    hash.update([0xFF, p.revision_number(), q.rarity, u8::from(needs_masterpiece_replay)]);
+    let mut ids = q.masterpiece_grace_ids.clone();
+    ids.sort_unstable();
+    hash.update((ids.len() as u32).to_le_bytes());
+    for id in ids {
+        hash.update(id.to_le_bytes());
+    }
+    format!("{:x}", hash.finalize())
 }
 
 fn lottery(r: &Resources, p: Profile, bonus: bool) -> Result<Vec<u32>> {
@@ -250,12 +306,26 @@ pub(super) fn compile(
         q.grace_effect_ids.contains(&id)
             || (q.grace_effect_ids.is_empty() && q.grace_effect_id == Some(id))
     };
+    // Finishing Touches restarts the masked seed. Its first-word ranges
+    // also work for R3, where the original first draw decides promotion.
+    let finished = if q.masterpiece_grace_ids.is_empty() {
+        None
+    } else {
+        nioh3_data::pc30001_grace_map(r, p.ctx.item, p.ctx.grade.get() + 1, p.mask)?
+    };
+    let unrestricted = q.grace_effect_ids.is_empty()
+        && q.grace_effect_id.is_none()
+        && q.masterpiece_grace_ids.is_empty();
     let values = (0..=u16::MAX)
         .filter(|v| {
-            q.grace_effect_ids.is_empty() && q.grace_effect_id.is_none()
+            unrestricted
                 || map
                     .and_then(|m| m.grace_id_for_first_u16(*v))
                     .is_some_and(wanted)
+                || finished
+                    .as_ref()
+                    .and_then(|m| m.grace_id_for_first_u16(*v))
+                    .is_some_and(|id| q.masterpiece_grace_ids.contains(&id))
         })
         .collect::<Vec<_>>();
     if values.is_empty() {
@@ -643,6 +713,15 @@ mod tests {
                         }
                     }
                     let c = pc.compose(&query_params(&q, seed), Some(trial)).unwrap().0;
+                    // A matching R4 primary can carry a masterpiece instead of the selected Grace.
+                    if !q.grace_effect_ids.is_empty()
+                        && !c.effects.iter().any(|e| {
+                            e.metadata & 0x0002_0000 != 0
+                                && q.grace_effect_ids.contains(&e.effect_id)
+                        })
+                    {
+                        continue;
+                    }
                     if if rarity == 3 {
                         c.effects
                             .iter()
@@ -758,6 +837,352 @@ mod tests {
         if !available {
             eprintln!("Skipped native PrimaryPivot: installed effect-preimage backend unavailable");
         }
+    }
+
+    #[test]
+    fn masterpiece_routing_and_continuation_guards() {
+        let rev2_r4 = Profile {
+            ctx: ScrollContext::new(sc::CALAMITY, 4.try_into().unwrap()).unwrap(),
+            revision: Revision::Expanded,
+            category: 5,
+            mask: 4,
+            level: 200,
+            seed: 1,
+        };
+        let q = SearchQuery::for_version(
+            &json!({
+                "playthrough":5, "calamity_extra":true, "revision":2, "rarity":4, "level":200,
+                "primary_effect_ids":[], "required_secondary_ids":[], "required_secondary_id_groups":[],
+                "grace_effect_id":null, "masterpiece_grace_ids":[20120],
+                "minimum_roll_percent_by_effect_id":[],
+                "auxiliary":{"required_terrain_effect_keys":[],"required_terrain_effect_key_groups":[],
+                    "required_special_rule_keys":[],"required_special_rule_key_groups":[],
+                    "required_enemy_lookup_keys":[],"required_enemy_lookup_key_groups":[]}
+            }),
+            true,
+        )
+        .unwrap();
+        let mut q_other = q.clone();
+        q_other.masterpiece_grace_ids = vec![61162];
+        let mut q_mixed = q.clone();
+        q_mixed.grace_effect_ids = vec![32462];
+        let id_a = continuation_identity_for_query("base".into(), rev2_r4, &q, true);
+        let id_b = continuation_identity_for_query("base".into(), rev2_r4, &q_other, true);
+        let id_mixed = continuation_identity_for_query("base".into(), rev2_r4, &q_mixed, true);
+        assert_ne!(id_a, id_b, "future Grace IDs must partition continuation cursors");
+        assert_eq!(id_a, id_mixed, "same future Grace list with same base plan keeps identity");
+
+        // R3 queries referencing ID 1 must bypass the unconditional fused R3 shader.
+        let r3 = Profile {
+            ctx: ScrollContext::new(sc::CALAMITY, 3.try_into().unwrap()).unwrap(),
+            revision: Revision::Expanded,
+            category: 5,
+            mask: 4,
+            level: 200,
+            seed: 1,
+        };
+        let mut q_r3 = q.clone();
+        q_r3.rarity = 3;
+        q_r3.masterpiece_grace_ids.clear();
+        assert!(!needs_masterpiece_replay(r3, &q_r3, None));
+        q_r3.required_secondary_ids = vec![1];
+        assert!(needs_masterpiece_replay(r3, &q_r3, None));
+
+        // Unsupported revision 1 R4 masterpiece request fails with typed domain code.
+        let err = SearchQuery::for_version(
+            &json!({
+                "playthrough":5, "calamity_extra":true, "revision":1, "rarity":4, "level":200,
+                "primary_effect_ids":[], "required_secondary_ids":[], "required_secondary_id_groups":[],
+                "grace_effect_id":null, "masterpiece_grace_ids":[20120],
+                "minimum_roll_percent_by_effect_id":[],
+                "auxiliary":{"required_terrain_effect_keys":[],"required_terrain_effect_key_groups":[],
+                    "required_special_rule_keys":[],"required_special_rule_key_groups":[],
+                    "required_enemy_lookup_keys":[],"required_enemy_lookup_key_groups":[]}
+            }),
+            true,
+        )
+        .unwrap_err();
+        assert_eq!(err.code, "MASTERPIECE_GRACE_UNSUPPORTED");
+    }
+
+    fn check_r3_masterpieces(pc: &Installed, mut raw: Value) {
+        raw["rarity"] = json!(3);
+        // Gozu Tenno is an R5 Grace. Finishing an R3 scroll only reaches R4.
+        let err = pc
+            .resolve(&mut SearchQuery::for_version(&raw, true).unwrap())
+            .unwrap_err();
+        assert!(err.starts_with("MASTERPIECE_GRACE_UNSUPPORTED:"), "{err}");
+        raw["masterpiece_grace_ids"] = json!([52840, 61162]);
+        for revision in [1, 2] {
+            raw["revision"] = json!(revision);
+            let mut q = SearchQuery::for_version(&raw, true).unwrap();
+            pc.resolve(&mut q).unwrap();
+            let p = Profile::parse(&query_params(&q, 0)).unwrap();
+            let pivot = compile(&pc.r, p, &q, pc.map(p), true).unwrap();
+            // Gate values 998 and 999 on draw 14 (ordinary) and 21 (shuffle).
+            for (seed, grace) in [
+                (805317065, Some(61162)),
+                (805317807, None),
+                (805311075, Some(52840)),
+                (805435327, None),
+            ] {
+                let m = pc.materialize(&q, seed, 1).unwrap();
+                let effects = &m.candidate.effects;
+                assert_eq!(effects.len(), 4 + usize::from(grace.is_some()));
+                assert_eq!(effects.get(4).map(|e| e.effect_id), grace.map(|_| 1));
+                assert_eq!(m.payload["masterpiece_grace_id"], json!(grace));
+                assert_eq!(crate::jobs::accepts(&q, &m), grace.is_some());
+                if let Some(id) = grace {
+                    let word = Stream::new(seed & sc::DISPLAY_MASK).high_word() as u16;
+                    assert!(pivot.values().contains(&word));
+                    let mut other = q.clone();
+                    other.masterpiece_grace_ids.retain(|&v| v != id);
+                    assert!(!crate::jobs::accepts(&other, &m));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn installed_masterpiece_graces() {
+        let Some(game) = crate::pc30001_test_input::game() else {
+            return;
+        };
+        if std::env::var_os("NIOH3_PC30001_EXECUTABLE").is_none() {
+            assert!(std::process::Command::new(std::env::current_exe().unwrap())
+                .env("NIOH3_PC30001_EXECUTABLE", game)
+                .arg("installed_masterpiece_graces")
+                .status()
+                .unwrap()
+                .success());
+            return;
+        }
+        let pc = Installed::load("masterpiece test").unwrap();
+        let mut raw = json!({
+            "playthrough":5, "calamity_extra":true, "revision":2, "rarity":4, "level":200,
+            "primary_effect_ids":[], "required_secondary_ids":[], "required_secondary_id_groups":[],
+            "grace_effect_id":null, "masterpiece_grace_ids":[20120],
+            "minimum_roll_percent_by_effect_id":[],
+            "auxiliary":{"required_terrain_effect_keys":[],"required_terrain_effect_key_groups":[],
+                "required_special_rule_keys":[],"required_special_rule_key_groups":[],
+                "required_enemy_lookup_keys":[],"required_enemy_lookup_key_groups":[]}
+        });
+        check_r3_masterpieces(&pc, raw.clone());
+        let mut q = SearchQuery::for_version(&raw, true).unwrap();
+        pc.resolve(&mut q).unwrap();
+        let p = Profile::parse(&query_params(&q, 0)).unwrap();
+        assert!(needs_masterpiece_replay(p, &q, pc.map(p)));
+        let pivot = compile(&pc.r, p, &q, pc.map(p), true).unwrap();
+        assert_eq!(pivot.values().first(), Some(&59711));
+        assert_eq!(pivot.values().last(), Some(&62623));
+        // Without and with the shuffle, 998 succeeds and 999 fails.
+        for (seed, hit) in [
+            (805324277, true),
+            (805306538, false),
+            (805332271, true),
+            (805318977, false),
+        ] {
+            let (_, data, transfer, _) = pc.compose(&query_params(&q, seed), None).unwrap();
+            assert_eq!(data["stage_one_effects"][4]["effect_id"] == 1, hit);
+            assert_eq!(data["stage_one_effects"], transfer["stage_one_effects"]);
+            assert_eq!(
+                data["effects"].as_array().unwrap().len(),
+                if hit { 6 } else { 5 }
+            );
+            assert_eq!(data.get("masterpiece_upgrade").is_some(), hit);
+        }
+        let replay = |q: &SearchQuery, seed| pc.materialize(q, seed, 1).unwrap();
+        // No swaps. The first clear shows ID 1. After Finishing Touches
+        // and Revision, compare all seven slots AND preserved tail_1/metadata/prefix.
+        let (_, preview, transfer, _) = pc.compose(&query_params(&q, 1070826639), None).unwrap();
+        let result = replay(&q, 1070826639);
+        assert!(crate::jobs::accepts(&q, &result));
+        assert_eq!(preview["effects"], result.payload["effects"]);
+        assert_eq!(preview["effects"][1]["effect_id"], 35802);
+        assert_eq!(preview["effects"][1]["tail_1"], 1);
+        assert_eq!(preview["effects"][4]["effect_id"], 1);
+        assert_eq!(preview["effects"][2]["roll_percent"], 81);
+        assert_eq!(preview["effects"][5]["effect_id"], 52762);
+        assert_eq!(preview["effects"][5]["roll_percent"], 97);
+        assert_eq!(transfer["stage_one_effects"].as_array().unwrap().len(), 5);
+        assert_eq!(transfer["stage_one_effects"][1]["tail_1"], 1);
+        let mut filtered = q.clone();
+        filtered.required_secondary_ids = vec![52762];
+        assert!(crate::jobs::accepts(
+            &filtered,
+            &replay(&filtered, 1070826639)
+        ));
+        filtered.required_secondary_ids = vec![42813];
+        assert!(!crate::jobs::accepts(
+            &filtered,
+            &replay(&filtered, 1070826639)
+        ));
+        assert_eq!(transfer["stage_one_effects"][4]["effect_id"], 1);
+        assert!(transfer.get("masterpiece_upgrade").is_none());
+        let upgraded = &preview["masterpiece_upgrade"];
+        assert_eq!(upgraded, &result.payload["masterpiece_upgrade"]);
+        assert_eq!(upgraded["finishing_attempts"], 2);
+        assert_eq!(upgraded["painting_attempts"], 1);
+        assert_eq!(upgraded["painting_slot"], 6);
+        let expected = [
+            (46611, 95, 150),
+            (35802, 94, 0),
+            (64974, 92, 99),
+            (40610, 91, 99),
+            (52762, 97, 68),
+            (42813, 95, 408),
+            (20120, 0, 0),
+        ];
+        assert_eq!(
+            upgraded["effects"].as_array().unwrap().len(),
+            expected.len()
+        );
+        for (index, (id, roll, value)) in expected.into_iter().enumerate() {
+            let e = &upgraded["effects"][index];
+            assert_eq!(e["slot"], index + 1);
+            assert_eq!(e["effect_id"], id);
+            assert_eq!(e["roll_percent"], roll);
+            assert_eq!(e["value"], value);
+            if index < 4 {
+                // Blocker #1 regression guard: preserve group, flags, and tail_0/tail_1
+                // including Calamity slot 2's SPECIAL_POOL_TAIL_BIT.
+                assert_eq!(e["prefix"], preview["effects"][index]["prefix"]);
+                assert_eq!(e["tail_0"], preview["effects"][index]["tail_0"]);
+                assert_eq!(e["tail_1"], preview["effects"][index]["tail_1"]);
+                assert_eq!(
+                    e["metadata"].as_u64().unwrap() & !0xFF,
+                    preview["effects"][index]["metadata"].as_u64().unwrap() & !0xFF
+                );
+            }
+        }
+        assert_ne!(
+            upgraded["effects"][1]["tail_1"].as_u64().unwrap() & u64::from(sc::SPECIAL_POOL_TAIL_BIT),
+            0,
+            "Calamity slot 2 SPECIAL_POOL_TAIL_BIT must survive Finishing Touches upgrade"
+        );
+        // Cross-check DreamNya's pre-Issue-#73 (tail_1=0) 1070826639 fixture so we confirm
+        // exact agreement with PR #75's Finishing Touches + Revision math when slot 2 lacks tail_1.
+        {
+            let p_1070 = Profile::parse(&query_params(&q, 1070826639)).unwrap();
+            let comp_1070 = roster::compose(&pc.r, p_1070).unwrap();
+            let gen_1070 = generation::Generation {
+                r: &pc.r,
+                p: p_1070,
+                mode: comp_1070.auxiliary.mode,
+            };
+            let mut stage_no_tail = gen_1070.stage(pc.map(p_1070)).unwrap();
+            stage_no_tail[1].tail_1 = 0;
+            let cleared_no_tail = gen_1070.finalize(&stage_no_tail).unwrap();
+            let upgraded_no_tail = gen_1070
+                .upgraded_effects(&cleared_no_tail, 20120, 2)
+                .unwrap();
+            let pr75_expected = [
+                (46611, 95, 150),
+                (20781, 97, 0),
+                (64974, 92, 99),
+                (40610, 91, 99),
+                (45955, 93, 57),
+                (56096, 96, 58),
+                (20120, 0, 0),
+            ];
+            for (index, (id, roll, value)) in pr75_expected.into_iter().enumerate() {
+                let e = &upgraded_no_tail["effects"][index];
+                assert_eq!(e["effect_id"], id, "pre-#73 slot {index}");
+                assert_eq!(e["roll_percent"], roll, "pre-#73 slot {index}");
+                assert_eq!(e["value"], value, "pre-#73 slot {index}");
+            }
+        }
+        let delayed = replay(&q, 805324277);
+        let later = &delayed.payload["masterpiece_upgrade"];
+        assert_eq!(later["finishing_attempts"], 5);
+        assert_eq!(later["painting_attempts"], 4);
+        assert_eq!(later["effects"][5]["effect_id"], 55135);
+
+        let yes = replay(&q, 957651848);
+        let no = replay(&q, 805363025); // same R5 bucket, missed the R4 gate
+        let other = replay(&q, 805324277); // ID 1 but a different future Grace
+        let restarted_high_word = Stream::new(957651848 & sc::DISPLAY_MASK).high_word() as u16;
+        assert_eq!(restarted_high_word, 60654);
+        assert_eq!(yes.payload["masterpiece_grace_id"], 20120);
+        assert_eq!(yes.candidate.effects[4].effect_id, 1);
+        assert!(crate::jobs::accepts(&q, &yes));
+        assert!(no.payload.get("masterpiece_upgrade").is_none());
+        assert!(!crate::jobs::accepts(&q, &no));
+        assert!(!crate::jobs::accepts(&q, &other));
+        q.grace_effect_ids = vec![32462];
+        assert!(crate::jobs::accepts(&q, &yes));
+        assert!(crate::jobs::accepts(&q, &no));
+        q.masterpiece_grace_ids.clear();
+        assert!(!crate::jobs::accepts(&q, &yes));
+
+        // Verify strict GPU refusal when no legacy backend is loaded for routed R4 rev 2.
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let source = Arc::new(engine::Materializer::with_resource_version(
+            &root.join("data"),
+            "test",
+            Some(nioh3_data::PC30001_VERSION),
+        ));
+        let strict_scan = Scan {
+            preference: SeedBackendPreference::Cuda,
+            backend: None,
+            fused: None,
+            continuation: Some("test-cont".into()),
+            pivot: Pivot::Natural { values: vec![60654] },
+            source,
+        };
+        let strict_err = strict_scan
+            .collect(
+                &BatchRequest {
+                    query: &q,
+                    level: 200,
+                    result_count: 1,
+                    max_trials_per_batch: 16,
+                    start_after_trial: 0,
+                    allow_cpu_fallback: false,
+                },
+                &mut |_| {},
+                &|| false,
+            )
+            .unwrap_err();
+        assert_eq!(strict_err.code, "SEARCH_BACKEND_UNAVAILABLE");
+
+        // Opt-in CPU fallback matches direct replay on the routed pivot.
+        let mut cpu_q = q.clone();
+        cpu_q.grace_effect_ids.clear();
+        cpu_q.masterpiece_grace_ids = vec![20120];
+        let masked_957 = 957651848 & sc::DISPLAY_MASK;
+        let anchor = window::rotated_trial(&strict_scan.pivot, masked_957).unwrap();
+        let cpu_batch = strict_scan
+            .collect(
+                &BatchRequest {
+                    query: &cpu_q,
+                    level: 200,
+                    result_count: 1,
+                    max_trials_per_batch: 1,
+                    start_after_trial: anchor - 1,
+                    allow_cpu_fallback: true,
+                },
+                &mut |_| {},
+                &|| false,
+            )
+            .unwrap();
+        assert_eq!(
+            cpu_batch.matches.iter().map(|h| h.seed).collect::<Vec<_>>(),
+            vec![masked_957]
+        );
+
+        raw["calamity_extra"] = json!(false);
+        let err = pc
+            .resolve(&mut SearchQuery::for_version(&raw, true).unwrap())
+            .unwrap_err();
+        assert!(err.starts_with("MASTERPIECE_GRACE_UNSUPPORTED:"), "{err}");
+        raw["revision"] = json!(1);
+        let err = SearchQuery::for_version(&raw, true).unwrap_err();
+        assert_eq!(err.code, "MASTERPIECE_GRACE_UNSUPPORTED");
+        q.revision = 1;
+        let old = replay(&q, 957651848);
+        assert_eq!(old.candidate.effects[4].effect_id, 32462);
+        assert!(old.payload.get("masterpiece_grace_id").is_none());
     }
 
     #[test]
