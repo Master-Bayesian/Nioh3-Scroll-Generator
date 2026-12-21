@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useMemo, useRef, useState } from "react";
+import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { localize, useUiLocale } from "./presentation";
 import { ScrollEffectLabel, scrollEffectJourney, scrollEffectMetadata, scrollEffectName, scrollEffectRarity } from "./scroll-effect-labels";
 
@@ -21,6 +21,47 @@ export function parseEffectId(text: string): number | null {
   return Number.isInteger(value) && value >= 0 && value <= EMPTY_EFFECT ? value : null;
 }
 
+export interface EffectPickerPlacement {
+  upward: boolean;
+  maxHeight: number;
+}
+
+export function computeEffectPickerPlacement({
+  inputRect,
+  parentRect,
+  dockTop,
+  viewportHeight,
+}: {
+  inputRect: { top: number; bottom: number; width?: number; height?: number };
+  parentRect?: { top: number; bottom: number } | null;
+  dockTop?: number;
+  viewportHeight: number;
+}): { placement: EffectPickerPlacement; outOfBounds: boolean } {
+  const hasSize = (inputRect.width ?? 1) > 0 || (inputRect.height ?? 1) > 0;
+  if (!hasSize) {
+    return { placement: { upward: false, maxHeight: 360 }, outOfBounds: false };
+  }
+  const effectiveDockTop = dockTop ?? Infinity;
+  const topBound = Math.max(8, parentRect ? parentRect.top + 8 : 8);
+  const bottomBound = Math.min(
+    viewportHeight - 8,
+    effectiveDockTop - 6,
+    parentRect ? parentRect.bottom - 8 : viewportHeight - 8,
+  );
+  const outOfBounds = inputRect.bottom <= topBound || inputRect.top >= bottomBound;
+  const spaceBelow = Math.max(0, bottomBound - inputRect.bottom - 4);
+  const spaceAbove = Math.max(0, inputRect.top - topBound - 4);
+  const upward = spaceBelow < 220 && spaceAbove > spaceBelow;
+  const available = upward ? spaceAbove : spaceBelow;
+  return {
+    placement: {
+      upward,
+      maxHeight: Math.min(360, Math.max(0, Math.floor(available))),
+    },
+    outOfBounds,
+  };
+}
+
 /**
  * Effect picker: opening it always lists every candidate; only text typed after
  * opening filters the list, so the current effect never hides the others.
@@ -40,10 +81,11 @@ export function EffectPicker<C extends PickerCandidate>({ value, star, candidate
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState("");
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
-  const [placement, setPlacement] = useState<{ upward: boolean; maxHeight: number }>({ upward: false, maxHeight: 360 });
+  const [placement, setPlacement] = useState<EffectPickerPlacement>({ upward: false, maxHeight: 360 });
   const locale = useUiLocale();
   const listId = useId();
   const box = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLUListElement>(null);
   const current = parseEffectId(value);
   const currentLabel =
     current === null
@@ -77,29 +119,30 @@ export function EffectPicker<C extends PickerCandidate>({ value, star, candidate
     setActiveIndex(null);
   }
 
-  function computePlacement() {
+  function computePlacement(closeIfOutOfBounds = false) {
     const el = box.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
     const scrollParent = el.closest(".character-side, .editor-work, main");
     const parentRect = scrollParent?.getBoundingClientRect();
     const dock = scrollParent?.querySelector(".equipment-dock");
-    const dockTop = dock ? dock.getBoundingClientRect().top : Infinity;
-    const topBound = Math.max(8, parentRect ? parentRect.top + 8 : 8);
-    const bottomBound = Math.min(window.innerHeight - 8, dockTop - 6, parentRect ? parentRect.bottom - 8 : window.innerHeight - 8);
-    const spaceBelow = Math.max(0, bottomBound - rect.bottom - 4);
-    const spaceAbove = Math.max(0, rect.top - topBound - 4);
-    const upward = spaceBelow < 220 && spaceAbove > spaceBelow;
-    const available = upward ? spaceAbove : spaceBelow;
-    setPlacement({
-      upward,
-      maxHeight: Math.max(120, Math.min(360, Math.floor(available))),
+    const dockTop = dock ? dock.getBoundingClientRect().top : undefined;
+    const { placement: next, outOfBounds } = computeEffectPickerPlacement({
+      inputRect: rect,
+      parentRect,
+      dockTop,
+      viewportHeight: window.innerHeight,
     });
+    if (closeIfOutOfBounds && outOfBounds) {
+      setOpen(false);
+      setActiveIndex(null);
+      return;
+    }
+    setPlacement(prev => (prev.upward === next.upward && prev.maxHeight === next.maxHeight ? prev : next));
   }
 
   function reveal() {
     if (open) return;
-    computePlacement();
     setFilter("");
     setOpen(true);
   }
@@ -109,6 +152,34 @@ export function EffectPicker<C extends PickerCandidate>({ value, star, candidate
     onPick(candidate);
     close();
   }
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    computePlacement(false);
+    let rafId: number | null = null;
+    const schedule = () => {
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        computePlacement(true);
+      });
+    };
+    const onScroll = (event: Event) => {
+      const target = event.target;
+      if (target instanceof Node && listRef.current?.contains(target)) return;
+      schedule();
+    };
+    const onResize = () => {
+      schedule();
+    };
+    window.addEventListener("scroll", onScroll, { capture: true, passive: true });
+    window.addEventListener("resize", onResize, { passive: true });
+    return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      window.removeEventListener("scroll", onScroll, { capture: true });
+      window.removeEventListener("resize", onResize);
+    };
+  }, [open]);
 
   useEffect(() => {
     if (open && activeIndex !== null) {
@@ -164,6 +235,7 @@ export function EffectPicker<C extends PickerCandidate>({ value, star, candidate
       />
       {open && (
         <ul
+          ref={listRef}
           id={listId}
           className={"effect-picker-list" + (scrollEffects ? " scroll-effect-options" : "") + (placement.upward ? " is-upward" : "")}
           style={{ maxHeight: placement.maxHeight }}
