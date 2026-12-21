@@ -227,11 +227,15 @@ export function publicError(message: string, subject: ErrorSubject = "scroll"): 
     ],
     [
       /COUNT_INSTANCE_UNAVAILABLE|is no longer in the current inventory/i,
-      "这张绘卷已不在当前背包里（可能已被使用或丢弃）。请重新读取后再试。",
+      isEquipment
+        ? "这件装备已不在当前背包里（可能已被分解、出售或存入仓库）。请重新读取后再试。"
+        : "这张绘卷已不在当前背包里（可能已被使用或丢弃）。请重新读取后再试。",
     ],
     [
       /COUNT_SOURCE_CHANGED|COUNT_INSTANCE_CHANGED/,
-      "游戏里的绘卷状态已经变化。请重新读取后再试。",
+      isEquipment
+        ? "游戏里的装备状态已经变化。请重新读取后再试。"
+        : "游戏里的绘卷状态已经变化。请重新读取后再试。",
     ],
     [
       /manifest does not declare the v2 schema/i,
@@ -297,11 +301,15 @@ export function publicError(message: string, subject: ErrorSubject = "scroll"): 
     ],
     [
       /slot \d+ is occupied|is not fully zeroed, so it cannot receive/i,
-      "目标绘卷栏位已被占用（存档可能刚被游戏修改），已拒绝写入。请点“重新读取”后再试。",
+      isEquipment
+        ? "目标装备栏位已被占用（存档可能刚被游戏修改），已拒绝写入。请点“重新读取”后再试。"
+        : "目标绘卷栏位已被占用（存档可能刚被游戏修改），已拒绝写入。请点“重新读取”后再试。",
     ],
     [
       /no unused .+ remains in this save/i,
-      "这个存档里可分配给新绘卷的编号已经用尽，无法再添加，存档没有被修改。",
+      isEquipment
+        ? "这个存档里可分配给新装备的编号已经用尽，无法再添加，存档没有被修改。"
+        : "这个存档里可分配给新绘卷的编号已经用尽，无法再添加，存档没有被修改。",
     ],
     [
       /changed after the operation was prepared/i,
@@ -409,7 +417,7 @@ export function publicError(message: string, subject: ErrorSubject = "scroll"): 
     [
       /was rejected after dispatch|Native builder output differs|Native assembly differs/i,
       isEquipment
-        ? "游戏生成的装备与预期不一致，这次没有添加，背包和存档都没有改动，可以直接重试。若反复出现，请导出反馈文件发给开发者。"
+        ? "装备构造结果未通过核对。请先查看本次添加状态，结果未确认前不要重复添加。"
         : "游戏生成的绘卷与预期不一致，这次没有添加，背包和存档都没有改动，可以直接重试。若反复出现，请导出反馈文件发给开发者。",
     ],
     [
@@ -426,7 +434,9 @@ export function publicError(message: string, subject: ErrorSubject = "scroll"): 
     ],
     [
       /APPEND_ONLY_REPAIR_REQUIRED|duplicate serials/i,
-      "这个存档里已有绘卷的序列号重复，为避免改动已有绘卷，“添加到存档”已停止，存档没有被修改。请改用“游戏内实时添加”。",
+      isEquipment
+        ? "这个存档里已有装备的序列号重复，为避免改动已有装备，“添加到存档”已停止，存档没有被修改。请改用“游戏内实时添加”。"
+        : "这个存档里已有绘卷的序列号重复，为避免改动已有绘卷，“添加到存档”已停止，存档没有被修改。请改用“游戏内实时添加”。",
     ],
     [/BUSY|occupied/i, "另一项操作仍在进行，请等待完成。"],
     [/INVALID_SCROLL_ID/, "这个绘卷 ID 不是游戏能生成的：ID 的低 4 位十六进制不能全为 0，也不能大于 0x0FFFFFFF。"],

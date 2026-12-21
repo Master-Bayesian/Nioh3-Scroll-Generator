@@ -41,6 +41,15 @@ import { decodeLoadout, encodeLoadout, type LoadoutPiece } from "./loadout-code"
 import { ADD_CATALOG, ADD_SETS, ADD_TYPES, FacetFilter, MAJOR_ORDER, SET_MAJOR, TYPE_ORDER, byOrder, facetsOf, itemCatalog, kindOf, matchesClass, nameLabel, setName, setOf } from "./equipment-facets";
 import { errorText, publicError, stripErrorPrefix } from "./public-errors";
 import { findHigherTierHint, PickerUnlockHint, TierGuidanceStrip } from "./equipment-tier-guidance";
+import {
+  createEmptyHeaderConflicts,
+  effectTierRequirement,
+  formatAffixSlotMismatchReason,
+  formatDisabledOptionReason,
+  type HeaderFieldConflicts,
+  type RowConflictState,
+  type TierRuleSnapshot,
+} from "./equipment-conflict-diagnostics";
 import { localize, localizeFormat, localizeName } from "./presentation";
 import {
   PC3_EDIT_RANGE_ERROR, PC3_LEVEL_CAP, PC3_MODDED_FAMILIARITY_CAP, PC3_OUT_OF_RANGE,
@@ -91,6 +100,8 @@ interface Candidate {
   /** Group and conflict masks of a drawn (random or hell) candidate. */
   group?: number;
   masks?: number[];
+  disabledReason?: string;
+  disabledAction?: { label: string; onClick: () => void };
 }
 /** The generator's exclusion: drawn effects sharing a group or any mask bit never appear together. */
 function excludes(a: Candidate, b: Candidate) {
@@ -903,6 +914,62 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     return () => { live = false; };
   }, [ruleIdentity]);
 
+  // Fetch comparison tier rules for PC 3.0.x conflict diagnosis and dimmed higher-tier options.
+  const [tierRuleState, setTierRuleState] = useState<{ identity: string; snapshots: TierRuleSnapshot[] }>({
+    identity: "",
+    snapshots: [],
+  });
+  const tierRuleIdentity = pc30001 && row && level !== null
+    ? JSON.stringify([row.item_id, level, draftHell, mode])
+    : "";
+  useEffect(() => {
+    if (!tierRuleIdentity || !row || level === null) return;
+    let live = true;
+    const targets: { rarity: number; dropMask: DropMask }[] = [
+      ...([1, 2, 4] as const).map(dropMask => ({ rarity: 4, dropMask })),
+      ...([1, 2, 4] as const).map(dropMask => ({ rarity: 5, dropMask })),
+    ];
+    void Promise.all(
+      targets.map(target =>
+        window.operations
+          .execute({
+            method: pc30001 && mode === "save" ? "save.equipment_rules" : "runtime.equipment_rules",
+            params: {
+              item_id: row.item_id,
+              mode_mask: target.dropMask,
+              rarity: target.rarity,
+              level,
+              hell: draftHell,
+            },
+          })
+          .then(result =>
+            result && "known" in result && result.known
+              ? ({ ...result, rarity: target.rarity, dropMask: target.dropMask } as TierRuleSnapshot)
+              : null,
+          )
+          .catch(() => null),
+      ),
+    ).then(results => {
+      if (!live) return;
+      setTierRuleState({
+        identity: tierRuleIdentity,
+        snapshots: results.filter((entry): entry is TierRuleSnapshot => entry !== null),
+      });
+    });
+    return () => { live = false; };
+  }, [tierRuleIdentity]);
+  const tierSnapshots = tierRuleState.identity === tierRuleIdentity ? tierRuleState.snapshots : [];
+  const quickSwitchTo = (nextRarity: 5, nextDropMask: DropMask) => {
+    setDropMask(nextDropMask);
+    setDraft(current => {
+      if (!current) return current;
+      const intent = pc30001
+        ? setBonusPlusIntentOnRarityChange(current.set_bonus_plus_intent, nextRarity)
+        : current.set_bonus_plus_intent;
+      return { ...current, rarity: String(nextRarity), set_bonus_plus_intent: intent };
+    });
+  };
+
   // A new item takes the slot layout natural generation gives it: innate and
   // set slots are fixed, the others keep what was already picked.
   const rolesKey = rules?.roles?.join(",") ?? "";
@@ -1040,11 +1107,62 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     });
   }, [wantOptions, rules, newItem?.item_id, rarity, level, draftHell]);
   const wantCandidates = useMemo(() => {
-    const chosen = wanted.flatMap(entry => wantOptions.get(entry.key)?.candidate ?? []);
-    return [...wantOptions.entries()]
-      .filter(([key, option]) => !wanted.some(entry => entry.key === key) && !chosen.some(other => excludes(option.candidate, other)))
-      .map(([, option]) => option.candidate);
-  }, [wantOptions, wantedKey]);
+    const chosen = wanted.map(entry => ({ entry, candidate: wantOptions.get(entry.key)?.candidate }));
+    const available: Candidate[] = [];
+    const unavailable: Candidate[] = [];
+    const seenIds = new Set<number>();
+    for (const [key, option] of wantOptions.entries()) {
+      seenIds.add(option.candidate.id);
+      const dupIndex = wanted.findIndex(entry => entry.key === key);
+      if (dupIndex >= 0) {
+        unavailable.push({
+          ...option.candidate,
+          disabledReason: formatDisabledOptionReason("duplicate", { slotNumber: dupIndex + 1 }),
+        });
+        continue;
+      }
+      const clashIndex = chosen.findIndex(item => item.candidate && excludes(option.candidate, item.candidate));
+      if (clashIndex >= 0) {
+        const otherId = chosen[clashIndex].entry.ids[0];
+        unavailable.push({
+          ...option.candidate,
+          disabledReason: formatDisabledOptionReason("conflict_group", {
+            slotNumber: clashIndex + 1,
+            otherName: effectText(otherId),
+          }),
+        });
+        continue;
+      }
+      available.push(option.candidate);
+    }
+    if (pc30001 && tierSnapshots.length > 0) {
+      const seenTier = new Set<number>();
+      for (const snapshot of tierSnapshots) {
+        const pool = [
+          ...(snapshot.graces ?? []),
+          ...(snapshot.random_pool ?? []).map(entry => entry.effect_id),
+        ];
+        for (const id of pool) {
+          if (seenIds.has(id) || seenTier.has(id)) continue;
+          const req = effectTierRequirement(id, effectText(id), rarity, dropMask, tierSnapshots);
+          if (!req) continue;
+          seenTier.add(id);
+          unavailable.push({
+            id,
+            disabledReason: formatDisabledOptionReason("higher_tier", {
+              requiredLabel: req.requiredLabel,
+              currentRarity: rarity,
+              currentDropMask: dropMask,
+            }),
+            disabledAction: req.quickAction
+              ? { label: req.quickAction.label, onClick: () => quickSwitchTo(req.quickAction!.rarity, req.quickAction!.dropMask) }
+              : undefined,
+          });
+        }
+      }
+    }
+    return [...available, ...unavailable];
+  }, [wantOptions, wantedKey, tierSnapshots, rarity, dropMask]);
   function pickWanted(candidate: Candidate) {
     if (candidate.id === EMPTY_EFFECT || wanted.length >= 7) return;
     for (const [key, option] of wantOptions) {
@@ -1057,7 +1175,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   const skillSlot = (index: number) => rules?.affix_context?.skill_state_required === true
     && row?.effects[index]?.skill_slot === true;
 
-  /** Natural candidates for one slot, or every effect in modded mode. */
+  /** Natural candidates for one slot (with unavailable conflicts/higher tiers dimmed), or every effect in modded mode. */
   function candidatesFor(index: number, natural = false): Candidate[] {
     if (!rules?.known || !rules.roles) return natural ? [] : ALL_EFFECTS;
     if (modded && !natural) {
@@ -1078,17 +1196,85 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
         id: entry.effect_id, star: entry.star, min: entry.min, max: entry.max, best: entry.best, group: entry.group, masks: entry.masks,
       }));
     if (natural) return list;
-    // Drop candidates the other drawn slots exclude.
-    list = list.filter(candidate => draftGroupConflict(index, candidate.id) === undefined
-      && !categoryOverflow(index, candidate.id));
-    // Same name, marker and range read identically; keep one of them.
+    // Keep same-name, marker, and range rows deduplicated while preserving conflicting/duplicate entries as dimmed options.
     const seen = new Set<string>();
-    return list.filter(candidate => {
+    const seenIds = new Set<number>();
+    const available: Candidate[] = [];
+    const unavailable: Candidate[] = [];
+    for (const candidate of list) {
       const key = effectNames.get(candidate.id) + "|" + candidate.star + "|" + candidate.min + "|" + candidate.max;
-      if (seen.has(key)) return false;
+      if (seen.has(key)) continue;
       seen.add(key);
-      return true;
-    });
+      seenIds.add(candidate.id);
+      const dupSlot = draft?.effects.findIndex((entry, slot) => slot !== index && parseEffectId(entry.id) === candidate.id) ?? -1;
+      const conflictSlot = draftGroupConflict(index, candidate.id);
+      const overflow = categoryOverflow(index, candidate.id);
+      if (dupSlot >= 0) {
+        unavailable.push({
+          ...candidate,
+          disabledReason: formatDisabledOptionReason("duplicate", { slotNumber: dupSlot + 1 }),
+        });
+      } else if (conflictSlot !== undefined) {
+        const otherId = draft ? parseEffectId(draft.effects[conflictSlot].id) : null;
+        unavailable.push({
+          ...candidate,
+          disabledReason: formatDisabledOptionReason("conflict_group", {
+            slotNumber: conflictSlot + 1,
+            otherName: otherId === null ? "" : effectText(otherId),
+          }),
+        });
+      } else if (overflow) {
+        const otherId = draft ? parseEffectId(draft.effects[overflow.other].id) : null;
+        unavailable.push({
+          ...candidate,
+          disabledReason: formatDisabledOptionReason("category_capacity", {
+            slotNumber: overflow.other + 1,
+            otherName: otherId === null ? "" : effectText(otherId),
+          }),
+        });
+      } else {
+        available.push(candidate);
+      }
+    }
+    // Keep higher-tier Graces and affixes visible and dimmed with hover reasons & 1-click upgrade.
+    if (pc30001 && tierSnapshots.length > 0) {
+      const tierPoolIds = new Set<number>();
+      for (const snapshot of tierSnapshots) {
+        if (role === "grace" || role === undefined) {
+          for (const id of snapshot.graces ?? []) tierPoolIds.add(id);
+        } else if (role === "random") {
+          for (const entry of (skillSlot(index) ? snapshot.skill_pool : snapshot.random_pool) ?? []) tierPoolIds.add(entry.effect_id);
+          for (const id of snapshot.graces ?? []) tierPoolIds.add(id);
+        } else if (role === "hell") {
+          for (const entry of snapshot.hell_pool ?? []) tierPoolIds.add(entry.effect_id);
+        }
+      }
+      for (const id of tierPoolIds) {
+        if (seenIds.has(id)) continue;
+        const req = effectTierRequirement(id, effectText(id), rarity, dropMask, tierSnapshots);
+        if (req) {
+          seenIds.add(id);
+          unavailable.push({
+            id,
+            disabledReason: formatDisabledOptionReason("higher_tier", {
+              requiredLabel: req.requiredLabel,
+              currentRarity: rarity,
+              currentDropMask: dropMask,
+            }),
+            disabledAction: req.quickAction
+              ? { label: req.quickAction.label, onClick: () => quickSwitchTo(req.quickAction!.rarity, req.quickAction!.dropMask) }
+              : undefined,
+          });
+        } else if (role === "random" && tierSnapshots.some(snapshot => snapshot.graces?.includes(id))) {
+          seenIds.add(id);
+          unavailable.push({
+            id,
+            disabledReason: formatDisabledOptionReason("slot_role", { isGrace: true }),
+          });
+        }
+      }
+    }
+    return [...available, ...unavailable];
   }
 
   function categoryOverflow(index: number, id: number, earlierOnly = false) {
@@ -1223,43 +1409,160 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     return notes;
   }, [draft, row, rules, values]);
 
-  /** Why the draft is not natural; empty when it is. */
-  const generalDraftNotes = useMemo(() => {
-    if (!draft || !rules?.known) return [] as string[];
+  /** Per-row and header-level conflict diagnostics powering red-frame highlights and human-readable reasons. */
+  const { generalDraftNotes, rowConflictStates, headerConflicts } = useMemo(() => {
+    const header: HeaderFieldConflicts = createEmptyHeaderConflicts();
+    if (!draft) return { generalDraftNotes: [] as string[], rowConflictStates: [] as RowConflictState[], headerConflicts: header };
+    const rowStates: RowConflictState[] = draft.effects.map(() => ({
+      effectConflict: false,
+      valueConflict: false,
+      reasons: [],
+    }));
     const notes: string[] = [];
+    const addHeaderReason = (
+      field: "rarity" | "dropRule" | "level" | "plus" | "familiarity" | "setBonusPlus",
+      reason: string,
+    ) => {
+      header[field] = true;
+      const key = `${field}Reasons` as
+        | "rarityReasons"
+        | "dropRuleReasons"
+        | "levelReasons"
+        | "plusReasons"
+        | "familiarityReasons"
+        | "setBonusPlusReasons";
+      if (!header[key].includes(reason)) header[key].push(reason);
+    };
+    const pushRowReason = (slotIndex: number, reason: string, target: "effect" | "value", quickAction?: RowConflictState["quickAction"]) => {
+      const state = rowStates[slotIndex];
+      if (!state) return;
+      if (target === "effect") state.effectConflict = true;
+      else state.valueConflict = true;
+      if (!state.reasons.includes(reason)) state.reasons.push(reason);
+      if (quickAction && !state.quickAction) state.quickAction = quickAction;
+    };
+
+    if (pc30001) {
+      for (const field of ["level", "plus", "rarity", "familiarity"] as const) {
+        const bounds = pc3LegalRange(field, rarity ?? 0, rules?.familiarity_cap);
+        const val = draftBounds?.[field];
+        if (bounds && val != null && (val < bounds.min || val > bounds.max)) {
+          addHeaderReason(field, modded && !adding ? PC3_OUT_OF_RANGE : "超出合法范围");
+        }
+      }
+      if (setPlusControl.checked && rarity !== PC3_RARITY_CAP) {
+        addHeaderReason("setBonusPlus", "套装+ 仅适用于神宝稀有度 5 固定套装装备");
+        addHeaderReason("rarity", "套装+ 仅适用于稀有度 5 装备");
+      }
+    }
+
+    if (!rules?.known) {
+      return { generalDraftNotes: notes, rowConflictStates: rowStates, headerConflicts: header };
+    }
+
     const observedInnates = new Set<number>();
     const used = draft.effects.filter(effect => parseEffectId(effect.id) !== EMPTY_EFFECT).length;
-    if (rules.roles && used !== rules.roles.length) notes.push("词条数量与该稀有度不符" + " (" + used + "/" + rules.roles.length + ")");
+    if (rules.roles && used !== rules.roles.length) {
+      const capMsg = used > rules.roles.length
+        ? localizeFormat("词条数量与当前稀有度不符（{used}/{cap}，需提高至 R5 或删去多余词条）", { used, cap: rules.roles.length })
+        : localizeFormat("词条数量与该稀有度不符（{used}/{cap}）", { used, cap: rules.roles.length });
+      notes.push(capMsg);
+      if (used > rules.roles.length) addHeaderReason("rarity", capMsg);
+    }
+
     draft.effects.forEach((effect, index) => {
       const id = parseEffectId(effect.id);
       if (id === null || id === EMPTY_EFFECT) return;
-      if (!candidatesFor(index, true).some(candidate => candidate.id === id))
-        notes.push("#" + (index + 1) + " " + "该词条不会自然出现在这个位置");
       const role = rules.roles?.[index];
+      if (!candidatesFor(index, true).some(candidate => candidate.id === id)) {
+        const diagnosis = formatAffixSlotMismatchReason({
+          effectId: id,
+          effectName: effectText(id),
+          slotRole: role,
+          usedCount: used,
+          roleCap: rules.roles?.length,
+          currentRarity: rarity,
+          currentDropMask: dropMask,
+          tierSnapshots,
+        });
+        notes.push(`#${index + 1} ${diagnosis.message}`);
+        pushRowReason(index, diagnosis.message, "effect", diagnosis.tierReq?.quickAction);
+        if (diagnosis.requiresHigherRarity) addHeaderReason("rarity", diagnosis.message);
+        if (diagnosis.requiresHigherDropMask) addHeaderReason("dropRule", diagnosis.message);
+      }
       if (role === "innate") {
-        if (observedInnates.has(id)) notes.push("#" + (index + 1) + " " + FINDING_LABEL.missing_innate);
+        if (observedInnates.has(id)) {
+          const msg = localize(FINDING_LABEL.missing_innate);
+          notes.push(`#${index + 1} ${msg}`);
+          pushRowReason(index, msg, "effect");
+        }
         observedInnates.add(id);
       }
       if (role === "set" || role === "grace") return;
       const legal = values[index]?.values;
-      if (legal && !legal.some(entry => String(entry.value) === effect.value.trim()))
-        notes.push("#" + (index + 1) + " " + "数值不是自然生成能出现的值");
+      if (legal && !legal.some(entry => String(entry.value) === effect.value.trim())) {
+        const msg = localize("数值不是自然生成能出现的值");
+        notes.push(`#${index + 1} ${msg}`);
+        pushRowReason(index, msg, "value");
+      }
     });
+
     draft.effects.forEach((effect, index) => {
       const id = parseEffectId(effect.id);
       if (id === null || id === EMPTY_EFFECT) return;
       const clash = draftGroupConflict(index, id, true);
-      if (clash !== undefined) notes.push("#" + (index + 1) + " 与 #" + (clash + 1) + " 互斥，游戏不会同时生成这两条");
-
+      if (clash !== undefined) {
+        const clashId = parseEffectId(draft.effects[clash].id);
+        const msg = localizeFormat("与第 {slot} 槽「{name}」同组冲突，不能同时存在", {
+          slot: clash + 1,
+          name: clashId === null ? "" : effectText(clashId),
+        });
+        const reverseMsg = localizeFormat("与第 {slot} 槽「{name}」同组冲突，不能同时存在", {
+          slot: index + 1,
+          name: effectText(id),
+        });
+        notes.push(`#${index + 1} ${msg}`);
+        pushRowReason(index, msg, "effect");
+        pushRowReason(clash, reverseMsg, "effect");
+      }
     });
+
+    // Category capacity overflow highlights both conflicting slots.
+    draft.effects.forEach((effect, index) => {
+      const id = parseEffectId(effect.id);
+      if (id === null || id === EMPTY_EFFECT) return;
+      const overflow = categoryOverflow(index, id, true);
+      if (!overflow) return;
+      const otherId = parseEffectId(draft.effects[overflow.other].id);
+      const msg = localizeFormat("与第 {slot} 槽「{name}」同类上限冲突，不能同时存在", {
+        slot: overflow.other + 1,
+        name: otherId === null ? "" : effectText(otherId),
+      });
+      pushRowReason(index, msg, "effect");
+      pushRowReason(overflow.other, localizeFormat("与第 {slot} 槽「{name}」同类上限冲突，不能同时存在", {
+        slot: index + 1,
+        name: effectText(id),
+      }), "effect");
+    });
+
     // An unedited slot that only had its id swapped; writing it again repairs the marker.
-    for (const finding of row?.audit?.findings ?? [])
+    for (const finding of row?.audit?.findings ?? []) {
       if (finding.code === "replaced_effect" && finding.slot != null
-        && draft.effects[finding.slot] && parseEffectId(draft.effects[finding.slot].id) === row!.effects[finding.slot]?.effect_id)
-        notes.push(findingText(finding));
+        && draft.effects[finding.slot] && parseEffectId(draft.effects[finding.slot].id) === row!.effects[finding.slot]?.effect_id) {
+        const msg = findingText(finding);
+        notes.push(msg);
+        pushRowReason(finding.slot, msg, "effect");
+      }
+    }
     if (row) {
-      const markers = draft.effects.filter((_, index) => markerOf(row, draft, index, keepsMarker(index), values[index]?.star)).length;
-      if (markers > 1) notes.push("星号标记超过一个，游戏不会生成这样的装备");
+      const markedSlots = draft.effects
+        .map((_, index) => (markerOf(row, draft, index, keepsMarker(index), values[index]?.star) ? index : -1))
+        .filter(index => index >= 0);
+      if (markedSlots.length > 1) {
+        const msg = localize("星号标记超过一个，游戏不会生成这样的装备");
+        notes.push(msg);
+        for (const slot of markedSlots) pushRowReason(slot, msg, "effect");
+      }
     }
     if (draft.hell && !rules.hell_capable) notes.push("这件装备不会自然成为地狱武器");
     if (draft.hell && !(rules.hell_skills ?? []).includes(draft.hell_skill))
@@ -1267,11 +1570,14 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     const enhancedList = (rules as EnhancedRulesFields).enhanced_skills;
     if (pc30001 && !draft.hell && draft.enhanced_skill > 0) {
       const targetRarity = parseAmount(draft.rarity, 255) ?? 0;
-      if (targetRarity < 5 || !enhancedList?.some(entry => entry.skill === draft.enhanced_skill))
-        notes.push("这个强化武技不适用于当前装备或稀有度");
+      if (targetRarity < 5 || !enhancedList?.some(entry => entry.skill === draft.enhanced_skill)) {
+        const msg = localize("这个强化武技不适用于当前装备或稀有度");
+        notes.push(msg);
+        if (targetRarity < 5) addHeaderReason("rarity", msg);
+      }
     }
-    return notes;
-  }, [draft, rules, values, modded, row]);
+    return { generalDraftNotes: notes, rowConflictStates: rowStates, headerConflicts: header };
+  }, [draft, rules, values, modded, row, rarity, dropMask, tierSnapshots, draftBounds, setPlusControl.checked]);
 
   const draftCategoryNotes = draft?.effects.flatMap((effect, index) => {
     const id = parseEffectId(effect.id);
@@ -1306,7 +1612,15 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       const eligible = affixContext.environment_by_effect[id];
       if (eligible === undefined) return;
       const remaining = possible & eligible;
-      if (remaining === 0) draftEnvironmentNotes.push("#" + (index + 1) + " " + "该词条与已有词条需要不同的生成情境");
+      if (remaining === 0) {
+        const msg = localize("该词条与已有词条需要不同的生成情境");
+        draftEnvironmentNotes.push("#" + (index + 1) + " " + msg);
+        const state = rowConflictStates[index];
+        if (state) {
+          state.effectConflict = true;
+          if (!state.reasons.includes(msg)) state.reasons.push(msg);
+        }
+      }
       else possible = remaining;
     });
   }
@@ -2322,7 +2636,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   };
   const renderTierUnlockHint = (candidates: Candidate[]) => {
     if (!pc30001) return undefined;
-    const currentIds = new Set(candidates.map(candidate => candidate.id));
+    const currentIds = new Set(candidates.filter(candidate => !candidate.disabledReason).map(candidate => candidate.id));
     return (searchQuery: string) => {
       const hint = findHigherTierHint(searchQuery, currentIds, rarity, dropMask, catalogEffects);
       return hint ? <PickerUnlockHint hint={hint} disabled={busy} onQuickTier={handleQuickTier} /> : null;
@@ -2439,7 +2753,16 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
           const bounds = pc30001 ? pc3LegalRange(field, rarity ?? 0, rules?.familiarity_cap) : null;
           const value = draftBounds?.[field];
           const outsideLegalRange = bounds && value != null && (value < bounds.min || value > bounds.max);
-          return <label key={key}>
+          const conflictKey = field === "level_before_forge" ? null : field;
+          const fieldConflict = conflictKey ? headerConflicts[conflictKey] : false;
+          const fieldReasons = conflictKey ? headerConflicts[`${conflictKey}Reasons` as const] : [];
+          return <label
+            key={key}
+            className={fieldConflict ? "field-conflict" : undefined}
+            data-conflict={fieldConflict ? "true" : undefined}
+            data-field-name={field}
+            title={fieldConflict && fieldReasons.length ? fieldReasons.join("\n") : undefined}
+          >
             <span>{label}</span>
             <input inputMode={field === "familiarity" ? "decimal" : "numeric"} value={draft[field]} onChange={event => {
               const value = event.target.value;
@@ -2454,7 +2777,10 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
             {pc30001 && <small className="character-muted">{field === "familiarity"
               ? bounds ? localizeFormat("合法上限：{max}", { max: familiarityText(bounds.max) }) : "合法上限待确认"
               : PC3_RANGE_LABELS[field]}</small>}
-            {pc30001 && outsideLegalRange && <small className="character-remove-note">
+            {fieldConflict && fieldReasons.length > 0 && (
+              <small className="field-conflict-note" role="alert">{fieldReasons[0]}</small>
+            )}
+            {pc30001 && outsideLegalRange && !fieldConflict && <small className="character-remove-note">
               {modded && !adding ? PC3_OUT_OF_RANGE : "超出合法范围"}
             </small>}
           </label>;
@@ -2475,7 +2801,11 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       {pc30001 && (
         <div className="character-drop-row">
           {(adding ? rules?.set_bonus_plus_eligible !== undefined : row.set_bonus_plus !== undefined) && (
-            <div className="character-set-plus-slot">
+            <div
+              className={"character-set-plus-slot" + (headerConflicts.setBonusPlus ? " field-conflict" : "")}
+              data-conflict={headerConflicts.setBonusPlus ? "true" : undefined}
+              title={headerConflicts.setBonusPlus ? headerConflicts.setBonusPlusReasons.join("\n") : undefined}
+            >
               {adding ? <span>{setBonusPlusStatus(setPlusEligible)}</span> : <>
                 <label className="character-toggle">
                   <input type="checkbox" checked={setPlusControl.checked} disabled={setPlusControl.disabled}
@@ -2486,9 +2816,18 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
                 </label>
                 {setPlusDowngraded && row.set_bonus_plus && <span className="character-muted">套装+ 将清除</span>}
               </>}
+              {headerConflicts.setBonusPlus && headerConflicts.setBonusPlusReasons[0] && (
+                <small className="field-conflict-note" role="alert">{headerConflicts.setBonusPlusReasons[0]}</small>
+              )}
             </div>
           )}
-          <DropMode value={dropMask} onChange={setDropMask} disabled={busy} />
+          <DropMode
+            value={dropMask}
+            onChange={setDropMask}
+            disabled={busy}
+            conflict={headerConflicts.dropRule}
+            conflictReason={headerConflicts.dropRuleReasons[0]}
+          />
         </div>
       )}
       {!adding && (
@@ -2600,13 +2939,37 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
             const top = best(index);
             const id = parseEffectId(effect.id);
             const slotCandidates = candidatesFor(index);
+            const conflict = rowConflictStates[index];
+            const hasRowConflict = !!(conflict?.effectConflict || conflict?.valueConflict);
             return (
-              <tr key={index}>
+              <tr
+                key={index}
+                className={hasRowConflict ? "character-effect-row-conflict" : undefined}
+                data-conflict={hasRowConflict ? "true" : undefined}
+              >
                 <td>{role ? ROLE_LABEL[role] ?? role : "—"}</td>
-                <td><EffectPicker value={effect.id} star={row && (keepsMarker(index) || row.effects[index]?.effect_id === parseEffectId(effect.id)) ? markerOf(row, draft, index, true) : undefined} candidates={slotCandidates} label={candidateLabel} accessibleName={localize("词条") + " " + (index + 1)} onPick={candidate => pickEffect(index, candidate)} unlockHint={!modded ? renderTierUnlockHint(slotCandidates) : undefined} /></td>
+                <td className={conflict?.effectConflict ? "is-conflict" : undefined} data-conflict={conflict?.effectConflict ? "true" : undefined}>
+                  <EffectPicker value={effect.id} star={row && (keepsMarker(index) || row.effects[index]?.effect_id === parseEffectId(effect.id)) ? markerOf(row, draft, index, true) : undefined} candidates={slotCandidates} label={candidateLabel} accessibleName={localize("词条") + " " + (index + 1)} onPick={candidate => pickEffect(index, candidate)} unlockHint={!modded ? renderTierUnlockHint(slotCandidates) : undefined} />
+                  {conflict?.reasons && conflict.reasons.length > 0 && (
+                    <div className="character-row-conflict-note" role="alert">
+                      <span>{conflict.reasons.join("；")}</span>
+                      {conflict.quickAction && !modded && (
+                        <button
+                          type="button"
+                          className="tier-quick-chip"
+                          data-row-quick-tier={`R${conflict.quickAction.rarity}-${conflict.quickAction.dropMask}`}
+                          disabled={busy}
+                          onClick={() => handleQuickTier(conflict.quickAction!.rarity, conflict.quickAction!.dropMask)}
+                        >
+                          {localize(conflict.quickAction.label)}
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </td>
                 <td>
                   {id === EMPTY_EFFECT ? null : fixed ? <span className="character-muted">—</span> : (
-                    <span className="character-value">
+                    <span className={"character-value" + (conflict?.valueConflict ? " is-conflict" : "")} data-conflict={conflict?.valueConflict ? "true" : undefined}>
                       <input inputMode="numeric" value={effect.value} onChange={event => chooseValue(index, event.target.value)} />
                       {top && !modded ? <button type="button" onClick={() => chooseValue(index, String(top.value))}>最高</button> : null}
                     </span>

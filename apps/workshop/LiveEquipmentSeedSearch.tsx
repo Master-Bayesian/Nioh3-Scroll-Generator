@@ -3,9 +3,10 @@ import {DropMode, type DropMask} from "./DropMode";
 import React, {useEffect, useMemo, useRef, useState} from "react";
 import type {PublicOperation} from "../desktop/src/operations-api";
 import type {EquipmentGraceSeeds, EquipmentRules, EquipmentSeeds} from "../../packages/contracts/protected-responses";
-import {EMPTY_EFFECT, EffectPicker} from "./EffectPicker";
+import {EMPTY_EFFECT, EffectPicker, type PickerCandidate} from "./EffectPicker";
 import {excludes, seedOptions, type SeedCandidate, type WantedEffect} from "./equipment-seed-options";
 import {findHigherTierHint, PickerUnlockHint, TierGuidanceStrip} from "./equipment-tier-guidance";
+import {formatDisabledOptionReason, effectTierRequirement, type TierRuleSnapshot} from "./equipment-conflict-diagnostics";
 import {data} from "./model";
 import {Notice} from "./Notice";
 import {localizeFormat} from "./presentation";
@@ -120,11 +121,83 @@ export function LiveEquipmentSeedSearch({
   const searchSupported = rules?.known === true;
   const maxWanted = 7;
   const canSearch = searchSupported;
-  const candidates = [...options.entries()].filter(([key, option]) =>
-    !wanted.some(entry => entry.key === key) &&
-    !wanted.some(entry => {const other = options.get(entry.key); return other && excludes(option.candidate, other.candidate);}),
-  ).map(([, option]) => option.candidate);
-  const currentIds = useMemo(() => new Set(candidates.map(candidate => candidate.id)), [candidates]);
+  const [tierSnapshots, setTierSnapshots] = useState<TierRuleSnapshot[]>([]);
+  useEffect(() => {
+    if (!pc30001 || item === null || level === null || rarity === null || (rarity >= 5 && dropMask === 4)) {
+      setTierSnapshots([]);
+      return;
+    }
+    let active = true;
+    const targets: { rarity: number; dropMask: DropMask }[] = [
+      ...(rarity < 4 ? ([1, 2, 4] as const).map(m => ({ rarity: 4, dropMask: m })) : []),
+      ...([1, 2, 4] as const).map(m => ({ rarity: 5, dropMask: m })),
+    ];
+    void Promise.all(
+      targets.map(target =>
+        window.operations
+          .execute({ method: "runtime.equipment_rules", params: { mode_mask: target.dropMask, item_id: item, level, rarity: target.rarity, hell: false } })
+          .then(reply => (reply && "known" in reply && reply.known ? { ...(reply as EquipmentRules), rarity: target.rarity, dropMask: target.dropMask } : null))
+          .catch(() => null),
+      ),
+    ).then(results => {
+      if (!active) return;
+      setTierSnapshots(results.filter((entry): entry is EquipmentRules & { rarity: number; dropMask: DropMask } => entry !== null));
+    });
+    return () => { active = false; };
+  }, [item, level, rarity, dropMask]);
+  const candidates = useMemo(() => {
+    const available: (SeedCandidate & PickerCandidate)[] = [];
+    const unavailable: (SeedCandidate & PickerCandidate)[] = [];
+    const seenIds = new Set<number>();
+    for (const [key, option] of options.entries()) {
+      seenIds.add(option.candidate.id);
+      if (wanted.some(entry => entry.key === key)) {
+        unavailable.push({
+          ...option.candidate,
+          disabledReason: formatDisabledOptionReason("duplicate", { slotNumber: wanted.findIndex(entry => entry.key === key) + 1 }),
+        });
+        continue;
+      }
+      const conflictIndex = wanted.findIndex(entry => {
+        const other = options.get(entry.key);
+        return !!other && excludes(option.candidate, other.candidate);
+      });
+      if (conflictIndex >= 0) {
+        const conflictEntry = wanted[conflictIndex];
+        const otherName = effectName(conflictEntry.ids[0]);
+        unavailable.push({
+          ...option.candidate,
+          disabledReason: formatDisabledOptionReason("conflict_group", { slotNumber: conflictIndex + 1, otherName }),
+        });
+        continue;
+      }
+      available.push(option.candidate);
+    }
+    if (pc30001 && tierSnapshots.length > 0) {
+      const seenTier = new Set<number>();
+      for (const snapshot of tierSnapshots) {
+        for (const id of [...(snapshot.graces ?? []), ...(snapshot.random_pool ?? []).map(entry => entry.effect_id)]) {
+          if (seenIds.has(id) || seenTier.has(id)) continue;
+          const req = effectTierRequirement(id, effectName(id), rarity, dropMask, tierSnapshots);
+          if (!req) continue;
+          seenTier.add(id);
+          unavailable.push({
+            id,
+            disabledReason: formatDisabledOptionReason("higher_tier", {
+              requiredLabel: req.requiredLabel,
+              currentRarity: rarity,
+              currentDropMask: dropMask,
+            }),
+            disabledAction: req.quickAction
+              ? { label: req.quickAction.label, onClick: () => handleQuickTier(req.quickAction!.rarity, req.quickAction!.dropMask) }
+              : undefined,
+          });
+        }
+      }
+    }
+    return [...available, ...unavailable];
+  }, [options, wanted, tierSnapshots, rarity, dropMask, effectName]);
+  const currentIds = useMemo(() => new Set(candidates.filter(candidate => !candidate.disabledReason).map(candidate => candidate.id)), [candidates]);
   const catalogEffects = useMemo(
     () => (data.editorEffects as {id: string; name: string}[]).map(entry => ({id: Number(entry.id), name: effectName(Number(entry.id))})),
     [data.editorEffects, effectName],

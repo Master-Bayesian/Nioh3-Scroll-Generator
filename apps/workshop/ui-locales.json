@@ -9772,9 +9772,117 @@
       "The save does not match the current equipment state. Save at a shrine, close the menu, and verify the addition again.",
       "セーブと現在の装備状態が一致していません。社でセーブし、メニューを閉じてから追加を再確認してください。"
     ],
-    "游戏生成的装备与预期不一致，这次没有添加，背包和存档都没有改动，可以直接重试。若反复出现，请导出反馈文件发给开发者。": [
-      "The equipment the game built did not match the expected one, so nothing was added and neither the inventory nor the save changed. You can retry; if it keeps happening, export a feedback file and send it to the developer.",
-      "ゲームが生成した装備が想定と一致しなかったため、追加していません。所持品もセーブも変更されていません。再試行できます。繰り返し発生する場合はフィードバックファイルを書き出して開発者に送ってください。"
+    "装备构造结果未通过核对。请先查看本次添加状态，结果未确认前不要重复添加。": [
+      "The equipment build result failed verification. Check this addition's status first and do not add again until the result is confirmed.",
+      "装備の構築結果が確認に通りませんでした。まず今回の追加状態を確認し、結果が確定するまで重複して追加しないでください。"
+    ],
+    "游戏已执行添加，未能逐项确认装备。请查看背包，勿重复添加。": [
+      "The game executed the addition, but the equipment could not be verified field by field. Check your inventory and do not add again.",
+      "ゲームは追加を実行しましたが、装備を項目ごとに確認できませんでした。所持品を確認し、重複して追加しないでください。"
+    ],
+    "本次添加未执行写入，插入前校验未通过。已核对背包未变，可先查看本次添加状态后再重新准备。": [
+      "No write was performed because a pre-insertion check failed. The inventory was verified unchanged; check this addition's status before preparing again.",
+      "挿入前チェックに通らなかったため、書き込みは実行されていません。所持品に変更がないことは確認済みです。今回の追加状態を確認してから再準備してください。"
+    ],
+    "这件装备已不在当前背包里（可能已被分解、出售或存入仓库）。请重新读取后再试。": [
+      "This piece of equipment is no longer in the current inventory (it may have been disassembled, sold, or moved to the storehouse). Refresh and try again.",
+      "この装備は現在の所持品にありません（分解・売却・倉庫移動された可能性があります）。再読み込みしてから試してください。"
+    ],
+    "游戏里的装备状态已经变化。请重新读取后再试。": [
+      "The equipment state in the game has changed. Refresh and try again.",
+      "ゲーム内の装備状態が変化しました。再読み込みしてから試してください。"
+    ],
+    "目标装备栏位已被占用（存档可能刚被游戏修改），已拒绝写入。请点“重新读取”后再试。": [
+      "The target equipment slot is already occupied (the game may have just written the save), so the write was refused. Click Refresh and try again.",
+      "対象の装備枠はすでに使用中です（ゲームがセーブを更新した可能性があります）。書き込みを拒否しました。「再読み込み」を押してから試してください。"
+    ],
+    "这个存档里可分配给新装备的编号已经用尽，无法再添加，存档没有被修改。": [
+      "This save has no unused serial numbers left for new equipment, so nothing was added and the save was not modified.",
+      "このセーブには新しい装備に割り当てられる未使用番号が残っていないため、追加できませんでした。セーブは変更されていません。"
+    ],
+    "这个存档里已有装备的序列号重复，为避免改动已有装备，“添加到存档”已停止，存档没有被修改。请改用“游戏内实时添加”。": [
+      "Existing equipment serials collide in this save, so Add to Save stopped to avoid touching existing gear and the save was not modified. Use Live Add instead.",
+      "このセーブでは既存装備のシリアル番号が重複しているため、既存装備を守るために「セーブに追加」を停止しました。セーブは変更されていません。「ゲーム内でリアルタイム追加」を使用してください。"
+    ],
+    "切到 R5": [
+      "Switch to R5",
+      "R5 へ切替"
+    ],
+    "稀有度 5": [
+      "Rarity 5",
+      "希少度 5"
+    ],
+    "稀有度 {rarity}+": [
+      "Rarity {rarity}+",
+      "希少度 {rarity} 以上"
+    ],
+    "更高稀有度 / 掉落规则": [
+      "Higher rarity / drop rule",
+      "上位の希少度 / ドロップ条件"
+    ],
+    "{name}仅在 {req} 掉落（当前稀有度为 {rarity}，掉落规则为 {tier}）": [
+      "{name} only drops in {req} (current rarity is {rarity}, drop rule is {tier})",
+      "{name}は {req} でのみドロップします（現在の希少度は {rarity}、ドロップ条件は {tier}）"
+    ],
+    "{name}仅在 {req} 掉落（当前稀有度为 {rarity}）": [
+      "{name} only drops in {req} (current rarity is {rarity})",
+      "{name}は {req} でのみドロップします（現在の希少度は {rarity}）"
+    ],
+    "{name}仅在 {req} 掉落（当前为 {tier}）": [
+      "{name} only drops in {req} (currently {tier})",
+      "{name}は {req} でのみドロップします（現在は {tier}）"
+    ],
+    "{name}超出当前稀有度的词条上限（{used}/{cap}，需提高至 R5 或删去多余词条）": [
+      "{name} exceeds the current rarity's effect cap ({used}/{cap}; raise to R5 or remove extra effects)",
+      "{name}は現在の希少度の効果上限を超えています（{used}/{cap}。R5 へ上げるか余分な効果を削除してください）"
+    ],
+    "{name}仅出现在恩宠槽位，不适用于当前位置": [
+      "{name} only appears in the Grace slot and does not apply to this position",
+      "{name}は恩寵枠にのみ出現し、この位置には適用できません"
+    ],
+    "{name}不适用于当前装备位置": [
+      "{name} does not apply to this equipment position",
+      "{name}はこの装備位置には適用できません"
+    ],
+    "词条数量与当前稀有度不符（{used}/{cap}，需提高至 R5 或删去多余词条）": [
+      "Effect count does not match the current rarity ({used}/{cap}; raise to R5 or remove extra effects)",
+      "効果数が現在の希少度と一致しません（{used}/{cap}。R5 へ上げるか余分な効果を削除してください）"
+    ],
+    "词条数量与该稀有度不符（{used}/{cap}）": [
+      "Effect count does not match this rarity ({used}/{cap})",
+      "効果数がこの希少度と一致しません（{used}/{cap}）"
+    ],
+    "与第 {slot} 槽「{name}」同组冲突，不能同时存在": [
+      "Conflicts with slot {slot} \"{name}\" (same group) and cannot coexist",
+      "枠 {slot}「{name}」と同グループで競合するため共存できません"
+    ],
+    "与第 {slot} 槽「{name}」同类上限冲突，不能同时存在": [
+      "Conflicts with slot {slot} \"{name}\" (category cap) and cannot coexist",
+      "枠 {slot}「{name}」と同分類上限で競合するため共存できません"
+    ],
+    "该词条已在第 {slot} 槽存在": [
+      "Already present in slot {slot}",
+      "この効果はすでに枠 {slot} に存在します"
+    ],
+    "仅在 {req} 掉落（当前为 R{rarity} · {tier}）": [
+      "Only drops in {req} (currently R{rarity} · {tier})",
+      "{req} でのみドロップ（現在 R{rarity} · {tier}）"
+    ],
+    "该词条仅出现在恩宠槽位": [
+      "Only appears in the Grace slot",
+      "この効果は恩寵枠にのみ出現します"
+    ],
+    "不适用于当前装备位置": [
+      "Does not apply to this equipment position",
+      "この装備位置には適用できません"
+    ],
+    "套装+ 仅适用于神宝稀有度 5 固定套装装备": [
+      "Set Bonus+ only applies to Ethereal (Rarity 5) fixed-set equipment",
+      "揃え効果+ は神宝（希少度 5）の固定揃え装備にのみ適用されます"
+    ],
+    "套装+ 仅适用于稀有度 5 装备": [
+      "Set Bonus+ only applies to Rarity 5 equipment",
+      "揃え効果+ は希少度 5 の装備にのみ適用されます"
     ]
   },
   "game": {

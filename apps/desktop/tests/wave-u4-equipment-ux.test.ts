@@ -44,7 +44,7 @@ test("errorText and publicError adapt preview mismatch wording for equipment vs 
   const sc = errorText(new Error(raw), "scroll");
   assert.equal(
     eq,
-    "游戏生成的装备与预期不一致，这次没有添加，背包和存档都没有改动，可以直接重试。若反复出现，请导出反馈文件发给开发者。",
+    "装备构造结果未通过核对。请先查看本次添加状态，结果未确认前不要重复添加。",
   );
   assert.match(publicError(raw, "scroll"), /游戏生成的绘卷与预期不一致/);
   assert.equal(sc, raw);
@@ -58,8 +58,8 @@ test("errorText and publicError adapt preview mismatch wording for equipment vs 
     ui: Record<string, [string, string]>;
   };
   assert.deepEqual(locales.ui[eq], [
-    "The equipment the game built did not match the expected one, so nothing was added and neither the inventory nor the save changed. You can retry; if it keeps happening, export a feedback file and send it to the developer.",
-    "ゲームが生成した装備が想定と一致しなかったため、追加していません。所持品もセーブも変更されていません。再試行できます。繰り返し発生する場合はフィードバックファイルを書き出して開発者に送ってください。",
+    "The equipment build result failed verification. Check this addition's status first and do not add again until the result is confirmed.",
+    "装備の構築結果が確認に通りませんでした。まず今回の追加状態を確認し、結果が確定するまで重複して追加しないでください。",
   ]);
 
   // Equipment conflict / infeasible wording also replaces scroll terminology.

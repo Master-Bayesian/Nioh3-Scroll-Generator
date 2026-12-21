@@ -286,3 +286,79 @@ test("a live addition the game never answered says that nothing was added and wh
   assert.match(text, /没有添加任何东西/);
   assert.match(text, /读档进入游戏/);
 });
+
+test("Report 11 Section 3 scopes generic errors by subject while preserving the real scroll lock", () => {
+  const scopedRows: { raw: string; equipment: RegExp; scroll: RegExp }[] = [
+    {
+      raw: "INVALID_REQUEST: the one-wildcard rarity-5 composition has no legal native path: x",
+      equipment: /合法的装备/,
+      scroll: /合法的绘卷/,
+    },
+    {
+      raw: "INVALID_REQUEST: rarity-5 Grace 0x6553 has no draw-1 preimage: x",
+      equipment: /这件装备/,
+      scroll: /这种绘卷/,
+    },
+    {
+      raw: "COUNT_INSTANCE_UNAVAILABLE: item 12 is no longer in the current inventory",
+      equipment: /这件装备已不在当前背包里/,
+      scroll: /这张绘卷已不在当前背包里/,
+    },
+    {
+      raw: "COUNT_SOURCE_CHANGED: source changed",
+      equipment: /游戏里的装备状态已经变化/,
+      scroll: /游戏里的绘卷状态已经变化/,
+    },
+    {
+      raw: "slot 4 is occupied or is not fully zeroed, so it cannot receive a record",
+      equipment: /目标装备栏位已被占用/,
+      scroll: /目标绘卷栏位已被占用/,
+    },
+    {
+      raw: "no unused serial remains in this save",
+      equipment: /新装备的编号已经用尽/,
+      scroll: /新绘卷的编号已经用尽/,
+    },
+    {
+      raw: "An existing record changed during verification",
+      equipment: /游戏背包里查看装备状态/,
+      scroll: /游戏背包里查看绘卷状态/,
+    },
+    {
+      raw: "Saved defined record fields differ from runtime state",
+      equipment: /当前装备状态不一致/,
+      scroll: /当前绘卷状态不一致/,
+    },
+    {
+      raw: "Native builder output differs from reviewed record",
+      equipment: /^装备构造结果未通过核对。请先查看本次添加状态，结果未确认前不要重复添加。$/,
+      scroll: /游戏生成的绘卷与预期不一致/,
+    },
+    {
+      raw: "Invalid inventory capacity or duplicate serials",
+      equipment: /已有装备的序列号重复/,
+      scroll: /已有绘卷的序列号重复/,
+    },
+  ];
+  for (const row of scopedRows) {
+    for (const payload of [
+      row.raw,
+      new Error(`Error: ${row.raw}`),
+      JSON.stringify({ code: "OPERATION_FAILED", message: row.raw }),
+    ]) {
+      const eq = errorText(payload, "equipment");
+      assert.match(eq, row.equipment, `equipment: ${String(payload)}`);
+      assert.doesNotMatch(eq, /绘卷/, `equipment leaked scroll: ${eq}`);
+      const sc = publicError(typeof payload === "string" ? payload : payload.message, "scroll");
+      assert.match(sc, row.scroll, `scroll: ${String(payload)}`);
+    }
+  }
+  // Real cross-operation scroll lock stays explicitly about the live scroll addition.
+  assert.match(
+    errorText("Finish the live scroll addition before editing the character", "equipment"),
+    /实时添加绘卷还没结束/,
+  );
+  // Equipment builder mismatch must never promise no write or immediate retry.
+  const eqBuilder = publicError("Native builder output differs from reviewed record", "equipment");
+  assert.doesNotMatch(eqBuilder, /可以直接重试|没有添加/);
+});

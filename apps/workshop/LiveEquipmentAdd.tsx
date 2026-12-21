@@ -275,10 +275,10 @@ export function LiveEquipmentAdd({onBusy,onAdded}:{onBusy?:(busy:boolean)=>void;
           {result.state==="uncertain"&&<p>结果尚未确认。请读取状态或恢复核对，程序不会再次执行添加。</p>}
           {result.state==="verified"&&<Notice subject="equipment" tone="success" text="装备已加入背包并回读核对。到神社存档后即可保存。"/>}
           {result.enhanced_skill_unverified && <p>{localize("装备已加入背包，但强化武技未能回读确认。请在游戏中核对栏位")} {result.slot_index == null ? "—" : result.slot_index + 1}。</p>}
-          {result.state==="dispatched_unverified"&&!result.enhanced_skill_unverified&&<p>游戏已执行添加，但核对前背包已经变化（例如装备被卖掉，或游戏重启过），无法逐项核对。请在游戏背包里查看；不要为同一件装备重复添加。</p>}
+          {result.state==="dispatched_unverified"&&!result.enhanced_skill_unverified&&<p>游戏已执行添加，未能逐项确认装备。请查看背包，勿重复添加。</p>}
           {result.state==="cancelled"&&<p>本次添加已取消。</p>}
           {result.state==="rejected_before_dispatch"&&<p>本次添加未执行。可重新选择装备或种子。</p>}
-          {result.state==="rejected_before_insertion"&&<p>构造结果与预览不一致，装备没有加入背包。已核对背包未变，可重新准备。</p>}
+          {result.state==="rejected_before_insertion"&&<p>本次添加未执行写入，插入前校验未通过。已核对背包未变，可先查看本次添加状态后再重新准备。</p>}
         </div>}
         {operation&&<div className="live-equipment-actions">
           <button type="button" data-action="status-equipment" disabled={busy} onClick={()=>void request("status",operation)}>{pendingAction==="status"?"正在读取添加状态…":"读取添加状态"}</button>

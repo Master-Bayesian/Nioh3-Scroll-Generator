@@ -349,8 +349,12 @@ test("original-only roster enemy keys resolve across all three locales without r
         query: {
           ...workerQuery({ ...initialQuery(), ng: 5, rarity: 5, revision: 1, calamityExtra: true }),
           auxiliary: {
-            required_enemy_lookup_key_groups: missingKeys.map((k) => [k]),
+            required_terrain_effect_keys: [],
+            required_terrain_effect_key_groups: [],
+            required_special_rule_keys: [],
             required_special_rule_key_groups: [],
+            required_enemy_lookup_keys: [],
+            required_enemy_lookup_key_groups: missingKeys.map((k) => [k] as [number, ...number[]]) as unknown as NonNullable<ReturnType<typeof workerQuery>["auxiliary"]>["required_enemy_lookup_key_groups"],
           },
         },
         contextDigest: "",

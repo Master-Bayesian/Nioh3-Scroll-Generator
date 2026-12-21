@@ -20,13 +20,21 @@ export function dropTierLabel(mask: DropMask): string {
   return DROP_TIER_OPTIONS.find(option => option.mask === mask)?.label ?? "普通";
 }
 
-export function DropMode({ value, onChange, disabled }: {
+export function DropMode({ value, onChange, disabled, conflict = false, conflictReason }: {
   value: DropMask;
   onChange: (mask: DropMask) => void;
   disabled?: boolean;
+  conflict?: boolean;
+  conflictReason?: string;
 }) {
   return (
-    <div className="drop-rule" role="radiogroup" aria-label="掉落规则">
+    <div
+      className={"drop-rule" + (conflict ? " field-conflict" : "")}
+      data-conflict={conflict ? "true" : undefined}
+      title={conflict && conflictReason ? conflictReason : undefined}
+      role="radiogroup"
+      aria-label="掉落规则"
+    >
       <span className="drop-rule-label">掉落规则</span>
       <div className="drop-rule-boxes">
         {DROP_TIER_OPTIONS.map(option => {
@@ -50,6 +58,9 @@ export function DropMode({ value, onChange, disabled }: {
           );
         })}
       </div>
+      {conflict && conflictReason && (
+        <small className="field-conflict-note" role="alert">{conflictReason}</small>
+      )}
     </div>
   );
 }

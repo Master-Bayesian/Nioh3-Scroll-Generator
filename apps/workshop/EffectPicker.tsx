@@ -8,6 +8,7 @@ export interface PickerCandidate {
   id: number;
   star?: boolean;
   disabledReason?: string;
+  disabledAction?: { label: string; onClick: () => void };
 }
 export function hex(value: number) {
   return "0x" + value.toString(16).toUpperCase().padStart(4, "0");
@@ -151,7 +152,7 @@ export function EffectPicker<C extends PickerCandidate>({ value, star, candidate
               name, journey, hex(candidate.id), rarity && localize(rarity.label),
             ].filter(Boolean).join(" ");
             return (
-              <li key={index === 0 ? "empty" : candidate.id} role="presentation">
+              <li key={index === 0 ? "empty" : candidate.id} role="presentation" className={candidate.disabledReason ? "effect-picker-option-unavailable" : undefined}>
                 <button
                   id={optionId(index)}
                   type="button"
@@ -159,15 +160,37 @@ export function EffectPicker<C extends PickerCandidate>({ value, star, candidate
                   tabIndex={-1}
                   aria-disabled={candidate.disabledReason ? true : undefined}
                   aria-describedby={candidate.disabledReason ? optionId(index) + '-reason' : undefined}
+                  title={candidate.disabledReason ? localize(candidate.disabledReason) : undefined}
                   aria-label={index === 0 ? undefined : accessibleLabel}
                   aria-selected={activeIndex === null ? candidate.id === current : activeIndex === index}
-                  className={activeIndex === index ? "keyboard-active" : candidate.id === current ? "current" : ""}
+                  className={[
+                    activeIndex === index ? "keyboard-active" : candidate.id === current ? "current" : "",
+                    candidate.disabledReason ? "is-unavailable" : "",
+                  ].filter(Boolean).join(" ") || undefined}
                   onMouseDown={event => event.preventDefault()}
                   onClick={() => pick(candidate)}
                 >
                   {scrollEffects && index !== 0 ? <ScrollEffectLabel effect={option} metadata={detail} /> : option.name}
                 </button>
-                {candidate.disabledReason && <small className="option-restriction" id={optionId(index) + '-reason'}>{candidate.disabledReason}</small>}
+                {candidate.disabledReason && (
+                  <div className="option-restriction-row">
+                    <small className="option-restriction" id={optionId(index) + '-reason'}>{localize(candidate.disabledReason)}</small>
+                    {candidate.disabledAction && (
+                      <button
+                        type="button"
+                        className="tier-quick-chip option-restriction-action"
+                        onMouseDown={event => event.preventDefault()}
+                        onClick={event => {
+                          event.stopPropagation();
+                          candidate.disabledAction?.onClick();
+                          close();
+                        }}
+                      >
+                        {localize(candidate.disabledAction.label)}
+                      </button>
+                    )}
+                  </div>
+                )}
               </li>
             );
           })}
