@@ -22,9 +22,10 @@ use nioh3_pc30001::{
 };
 
 use crate::grace_map::CATEGORY_TO_TYPE;
-use crate::query::SearchQuery;
+use crate::query::{OccurrenceScope, SearchQuery};
 
 pub(crate) const STAR_EFFECT_UNAVAILABLE: &str = "STAR_EFFECT_UNAVAILABLE";
+pub(crate) const QUERY_INFEASIBLE: &str = "QUERY_INFEASIBLE";
 
 fn star_sources(
     ctx: ScrollContext,
@@ -515,6 +516,7 @@ struct Pc30001Pools {
     caps_base: [u8; 32],
     caps_fill: Option<[u8; 32]>,
     max_ordinary: usize,
+    max_non_special: usize,
     max_secondaries: usize,
     max_non_r4_stars: Option<usize>,
 }
@@ -651,6 +653,9 @@ impl Pc30001Pools {
         let stage_count = resources.stage_count(ctx.grade)?;
         let base_ordinary = stage_count.saturating_sub(usize::from(has_grace_map));
         let max_ordinary = base_ordinary + usize::from(r4_fill_possible);
+        // On Calamity, slot 2 (`req[1]`) is always special and can only hold a
+        // special-pool Path effect, leaving one fewer slot for non-special effects.
+        let max_non_special = max_ordinary.saturating_sub(usize::from(is_calamity));
         let max_secondaries = if query.primary_effect_ids.is_empty() {
             max_ordinary
         } else {
@@ -676,6 +681,7 @@ impl Pc30001Pools {
             caps_base,
             caps_fill,
             max_ordinary,
+            max_non_special,
             max_secondaries,
             max_non_r4_stars,
         })
@@ -711,12 +717,11 @@ fn validate_pc30001_effect_set(
             pools.max_secondaries
         ));
     }
-    let mut ordinary: Vec<u32> = secondaries.to_vec();
+    let mut ordinary: Vec<u32> = Vec::with_capacity(secondaries.len() + usize::from(primary_id.is_some()));
     if let Some(primary) = primary_id {
         ordinary.push(primary);
     }
-    ordinary.sort_unstable();
-    ordinary.dedup();
+    ordinary.extend_from_slice(secondaries);
     if ordinary.len() > pools.max_ordinary {
         return Some(format!(
             "it needs {} ordinary slots but this structure has only {}",
@@ -724,6 +729,13 @@ fn validate_pc30001_effect_set(
             pools.max_ordinary
         ));
     }
+
+    let mut special_only = Vec::new();
+    let mut non_special_only = 0usize;
+    let mut fill_only = Vec::new();
+    let mut promoted = Vec::new();
+    let mut counts = [0u32; 32];
+    let mut members: [Vec<u32>; 32] = std::array::from_fn(|_| Vec::new());
 
     if let Some(primary) = primary_id {
         let Ok(pid) = u16::try_from(primary) else {
@@ -741,36 +753,48 @@ fn validate_pc30001_effect_set(
                 "effect 0x{primary:04X} cannot be generated for this scroll type"
             ));
         }
+        // Slot 0 is never Calamity's special slot 2, so the primary always uses a non-special slot.
+        non_special_only += 1;
     }
 
-    let mut special_only = Vec::new();
-    let mut fill_only = Vec::new();
-    let mut promoted = Vec::new();
-    let mut counts = [0u32; 32];
-    let mut members: [Vec<u32>; 32] = std::array::from_fn(|_| Vec::new());
+    // Distinct slot requirements may never share the same effect ID.
+    for (index, &left) in ordinary.iter().enumerate() {
+        for &right in ordinary.iter().skip(index + 1) {
+            if left == right {
+                return Some(format!(
+                    "0x{left:04X} and 0x{right:04X} belong to native conflict groups and cannot coexist"
+                ));
+            }
+        }
+    }
 
-    for &effect_id in &ordinary {
+    for &effect_id in secondaries {
         let Ok(id) = u16::try_from(effect_id) else {
             return Some(format!(
                 "effect 0x{effect_id:04X} is not in the native parameter table"
             ));
         };
-        let row = match resources.effect(id) {
-            Ok(row) => row,
-            Err(_) => {
-                return Some(format!(
-                    "effect 0x{effect_id:04X} is not in the native parameter table"
-                ))
-            }
-        };
-        if Some(effect_id) != primary_id && !pools.reachable_secondary(id) {
+        if resources.effect(id).is_err() {
+            return Some(format!(
+                "effect 0x{effect_id:04X} is not in the native parameter table"
+            ));
+        }
+        if !pools.reachable_secondary(id) {
             return Some(format!(
                 "effect 0x{effect_id:04X} cannot be generated for this scroll type"
             ));
         }
+        if !pools.secondary_special.contains(&id) {
+            non_special_only += 1;
+        }
         if pools.is_special_only(id) {
             special_only.push(effect_id);
         }
+    }
+
+    for &effect_id in &ordinary {
+        let id = effect_id as u16;
+        let row = resources.effect(id).expect("validated above");
         if pools.r4_fill_only.contains(&id) {
             fill_only.push(effect_id);
         }
@@ -801,6 +825,12 @@ fn validate_pc30001_effect_set(
             "the selected effects {} can only appear in Calamity slot 2, which holds at most 1, but {} were selected",
             format_hex_list(&special_only),
             special_only.len()
+        ));
+    }
+    if non_special_only > pools.max_non_special {
+        return Some(format!(
+            "it needs {non_special_only} non-special ordinary slots but Calamity reserves slot 2 for a Path effect, leaving only {}",
+            pools.max_non_special
         ));
     }
     if fill_only.len() > usize::from(pools.r4_fill_possible) {
@@ -873,6 +903,121 @@ fn validate_pc30001_effect_set(
 
 const MAX_BACKTRACK_NODES: usize = 16_384;
 
+enum SlotRequirement {
+    Secondary(Vec<u32>),
+    Any(Vec<u32>),
+}
+
+impl SlotRequirement {
+    fn alternatives(&self) -> &[u32] {
+        match self {
+            Self::Secondary(ids) | Self::Any(ids) => ids,
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn backtrack_pc30001_occurrences(
+    resources: &Resources,
+    pools: &Pc30001Pools,
+    grade: u8,
+    primary_id: Option<u32>,
+    chosen: &mut Vec<u32>,
+    requirements: &[SlotRequirement],
+    depth: usize,
+    nodes: &mut usize,
+    first_error: &mut Option<String>,
+) -> bool {
+    if *nodes >= MAX_BACKTRACK_NODES {
+        return true;
+    }
+    *nodes += 1;
+    if depth == requirements.len() {
+        match validate_pc30001_effect_set(resources, pools, primary_id, chosen, grade) {
+            None => return true,
+            Some(reason) => {
+                if first_error.is_none() {
+                    *first_error = Some(reason);
+                }
+                return false;
+            }
+        }
+    }
+    match &requirements[depth] {
+        SlotRequirement::Secondary(candidates) => {
+            for &candidate in candidates {
+                if primary_id == Some(candidate) || chosen.contains(&candidate) {
+                    if first_error.is_none() {
+                        *first_error = Some(format!(
+                            "0x{candidate:04X} and 0x{candidate:04X} belong to native conflict groups and cannot coexist"
+                        ));
+                    }
+                    continue;
+                }
+                chosen.push(candidate);
+                if backtrack_pc30001_occurrences(
+                    resources,
+                    pools,
+                    grade,
+                    primary_id,
+                    chosen,
+                    requirements,
+                    depth + 1,
+                    nodes,
+                    first_error,
+                ) {
+                    return true;
+                }
+                chosen.pop();
+            }
+        }
+        SlotRequirement::Any(candidates) => {
+            for &candidate in candidates {
+                if primary_id.is_none()
+                    && !chosen.contains(&candidate)
+                    && backtrack_pc30001_occurrences(
+                        resources,
+                        pools,
+                        grade,
+                        Some(candidate),
+                        chosen,
+                        requirements,
+                        depth + 1,
+                        nodes,
+                        first_error,
+                    )
+                {
+                    return true;
+                }
+                if primary_id == Some(candidate) || chosen.contains(&candidate) {
+                    if first_error.is_none() {
+                        *first_error = Some(format!(
+                            "0x{candidate:04X} and 0x{candidate:04X} belong to native conflict groups and cannot coexist"
+                        ));
+                    }
+                    continue;
+                }
+                chosen.push(candidate);
+                if backtrack_pc30001_occurrences(
+                    resources,
+                    pools,
+                    grade,
+                    primary_id,
+                    chosen,
+                    requirements,
+                    depth + 1,
+                    nodes,
+                    first_error,
+                ) {
+                    return true;
+                }
+                chosen.pop();
+            }
+        }
+    }
+    false
+}
+
 #[allow(clippy::too_many_arguments)]
 fn backtrack_pc30001_effects(
     resources: &Resources,
@@ -891,10 +1036,7 @@ fn backtrack_pc30001_effects(
     }
     *nodes += 1;
     if depth == groups.len() {
-        let mut unique = sorted_unique(chosen);
-        if let Some(primary) = primary_id {
-            unique.retain(|id| *id != primary);
-        }
+        let unique = sorted_unique(chosen);
         match validate_pc30001_effect_set(resources, pools, primary_id, &unique, grade) {
             None => return true,
             Some(reason) => {
@@ -906,7 +1048,8 @@ fn backtrack_pc30001_effects(
         }
     }
     for &candidate in &groups[depth] {
-        let already = chosen.contains(&candidate) || primary_id == Some(candidate);
+        // Never let a pinned primary satisfy a separate secondary requirement.
+        let already = chosen.contains(&candidate);
         if !already {
             chosen.push(candidate);
         }
@@ -1100,8 +1243,9 @@ fn validate_pc30001_special_rules(
 ///
 /// Mirrors the exact native pool membership, conflict masks (`archive_03[329]`
 /// offsets 84/88 and equal group IDs), category capacities (accounting for the
-/// R4 rev 2 temporary R5 fill slot), Calamity slot-2 special pool budget,
-/// ordinary slot budget, and active special rule conflict groups.
+/// R4 rev 2 temporary R5 fill slot), Calamity slot-2 special pool reservation,
+/// ordinary slot budget, distinct occurrence assignment, and active special
+/// rule conflict groups.
 pub fn validate_pc30001_query_feasibility(
     resources: &Resources,
     ctx: ScrollContext,
@@ -1116,65 +1260,151 @@ pub fn validate_pc30001_query_feasibility(
     }
     let pools = Pc30001Pools::build(resources, ctx, revision, has_grace_map, promotion, query)?;
 
-    let mut groups: Vec<Vec<u32>> = query
-        .required_secondary_id_groups
-        .iter()
-        .map(|g| sorted_unique(g))
-        .filter(|g| !g.is_empty())
-        .collect();
-    groups.sort_by_key(Vec::len);
-
-    // Fail fast on mandatory effects so a clashing mandatory pair is always
-    // named explicitly instead of being obscured by OR-group alternatives.
-    let single_primary = (query.primary_effect_ids.len() == 1).then(|| query.primary_effect_ids[0]);
-    let mandatory_secondaries = match single_primary {
-        Some(primary) => sorted_unique(&effective_required_secondary_ids(query, primary)),
-        None => sorted_unique(&query.required_secondary_ids),
-    };
-    if let Some(detail) = validate_pc30001_effect_set(
-        resources,
-        &pools,
-        single_primary,
-        &mandatory_secondaries,
-        ctx.grade.get(),
-    ) {
-        return Err(format!(
-            "the selected effect combination has no solution in the native generation structure: {detail}"
-        ));
-    }
-
-    let primary_options: Vec<Option<u32>> = if query.primary_effect_ids.is_empty() {
-        vec![None]
-    } else {
-        sorted_unique(&query.primary_effect_ids)
-            .into_iter()
-            .map(Some)
-            .collect()
-    };
-
     let mut nodes = 0usize;
     let mut first_error = None;
     let mut feasible = false;
-    for primary in primary_options {
-        let mut base = match primary {
-            Some(pid) => sorted_unique(&effective_required_secondary_ids(query, pid)),
-            None => sorted_unique(&query.required_secondary_ids),
+
+    if !query.effect_occurrences.is_empty() {
+        let mut primary_intersection: Option<Vec<u32>> = if query.primary_effect_ids.is_empty() {
+            None
+        } else {
+            Some(sorted_unique(&query.primary_effect_ids))
         };
-        if backtrack_pc30001_effects(
+        let mut requirements = Vec::new();
+        for occ in &query.effect_occurrences {
+            let ids = sorted_unique(
+                &occ.alternatives
+                    .iter()
+                    .map(|alt| alt.effect_id)
+                    .collect::<Vec<_>>(),
+            );
+            if ids.is_empty() {
+                continue;
+            }
+            match occ.scope {
+                OccurrenceScope::Primary => {
+                    primary_intersection = Some(match primary_intersection {
+                        Some(existing) => existing
+                            .into_iter()
+                            .filter(|id| ids.contains(id))
+                            .collect(),
+                        None => ids,
+                    });
+                }
+                OccurrenceScope::Secondary => requirements.push(SlotRequirement::Secondary(ids)),
+                OccurrenceScope::Any => requirements.push(SlotRequirement::Any(ids)),
+            }
+        }
+        let primary_options: Vec<Option<u32>> = match primary_intersection {
+            Some(ids) if ids.is_empty() => {
+                return Err(
+                    "the selected effect combination has no solution in the native generation structure: conflicting primary slot requirements".into(),
+                );
+            }
+            Some(ids) => ids.into_iter().map(Some).collect(),
+            None => vec![None],
+        };
+        requirements.sort_by_key(|req| {
+            (
+                usize::from(matches!(req, SlotRequirement::Any(_))),
+                req.alternatives().len(),
+            )
+        });
+
+        // Fail fast on a pinned primary + singleton secondary requirements.
+        if primary_options.len() == 1 {
+            let mandatory_secondaries: Vec<u32> = requirements
+                .iter()
+                .filter_map(|req| match req {
+                    SlotRequirement::Secondary(ids) if ids.len() == 1 => Some(ids[0]),
+                    _ => None,
+                })
+                .collect();
+            if let Some(detail) = validate_pc30001_effect_set(
+                resources,
+                &pools,
+                primary_options[0],
+                &mandatory_secondaries,
+                ctx.grade.get(),
+            ) {
+                return Err(format!(
+                    "the selected effect combination has no solution in the native generation structure: {detail}"
+                ));
+            }
+        }
+
+        for primary in primary_options {
+            let mut chosen = Vec::new();
+            if backtrack_pc30001_occurrences(
+                resources,
+                &pools,
+                ctx.grade.get(),
+                primary,
+                &mut chosen,
+                &requirements,
+                0,
+                &mut nodes,
+                &mut first_error,
+            ) {
+                feasible = true;
+                break;
+            }
+        }
+    } else {
+        let mut groups: Vec<Vec<u32>> = query
+            .required_secondary_id_groups
+            .iter()
+            .map(|g| sorted_unique(g))
+            .filter(|g| !g.is_empty())
+            .collect();
+        groups.sort_by_key(Vec::len);
+
+        // Fail fast on mandatory effects so a clashing mandatory pair is always
+        // named explicitly instead of being obscured by OR-group alternatives.
+        // Never drop a secondary requirement merely because it matches the primary.
+        let single_primary =
+            (query.primary_effect_ids.len() == 1).then(|| query.primary_effect_ids[0]);
+        let mandatory_secondaries = sorted_unique(&query.required_secondary_ids);
+        if let Some(detail) = validate_pc30001_effect_set(
             resources,
             &pools,
+            single_primary,
+            &mandatory_secondaries,
             ctx.grade.get(),
-            primary,
-            &mut base,
-            &groups,
-            0,
-            &mut nodes,
-            &mut first_error,
         ) {
-            feasible = true;
-            break;
+            return Err(format!(
+                "the selected effect combination has no solution in the native generation structure: {detail}"
+            ));
+        }
+
+        let primary_options: Vec<Option<u32>> = if query.primary_effect_ids.is_empty() {
+            vec![None]
+        } else {
+            sorted_unique(&query.primary_effect_ids)
+                .into_iter()
+                .map(Some)
+                .collect()
+        };
+
+        for primary in primary_options {
+            let mut base = sorted_unique(&query.required_secondary_ids);
+            if backtrack_pc30001_effects(
+                resources,
+                &pools,
+                ctx.grade.get(),
+                primary,
+                &mut base,
+                &groups,
+                0,
+                &mut nodes,
+                &mut first_error,
+            ) {
+                feasible = true;
+                break;
+            }
         }
     }
+
     if !feasible {
         let detail = first_error.unwrap_or_else(|| "unspecified structural conflict".into());
         return Err(format!(

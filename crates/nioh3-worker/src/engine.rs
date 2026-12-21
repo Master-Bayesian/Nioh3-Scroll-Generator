@@ -355,8 +355,7 @@ impl CandidateSource for Materializer {
             return self
                 .pc()
                 .map_err(|e| CollectorError::new(e.code, e.message))?
-                .resolve(query)
-                .map_err(|e| CollectorError::new("INVALID_REQUEST", e));
+                .resolve_query(query);
         }
         let resources = self
             .resources()

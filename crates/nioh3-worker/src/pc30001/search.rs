@@ -169,7 +169,12 @@ impl SearchFactory for Factory {
             promotion,
             q,
         ) {
-            return Err(CollectorError::new("INVALID_REQUEST", reason));
+            let code = if reason == crate::feasibility::STAR_EFFECT_UNAVAILABLE {
+                crate::feasibility::STAR_EFFECT_UNAVAILABLE
+            } else {
+                crate::feasibility::QUERY_INFEASIBLE
+            };
+            return Err(CollectorError::new(code, reason));
         }
         let preference = self.preference.ok_or_else(|| {
             CollectorError::new("INVALID_REQUEST", "Invalid NIOH3_SEED_BACKEND preference")
@@ -1367,9 +1372,9 @@ mod tests {
             "unexpected conflict error: {err}"
         );
 
-        // Factory::collector must fail fast with INVALID_REQUEST on the infeasible query.
+        // Factory::collector must fail fast with QUERY_INFEASIBLE on the infeasible query.
         let collector_err = factory.collector(&clash_q).err().expect("collector must reject infeasible query");
-        assert_eq!(collector_err.code, "INVALID_REQUEST");
+        assert_eq!(collector_err.code, "QUERY_INFEASIBLE");
         assert!(collector_err.message.contains(&expected_left) && collector_err.message.contains(&expected_right));
 
         // OR-group with one clashing and one non-clashing alternative must be accepted.
@@ -1447,31 +1452,9 @@ mod tests {
         let err = factory.feasibility(&slot_overflow).unwrap().unwrap_err();
         assert!(err.contains("ordinary secondary slots"), "unexpected slot overflow: {err}");
 
-        let r4_five_rev2 = make_query(json!({
-            "rarity": 4,
-            "revision": 2,
-            "primary_effect_ids": [distinct[0]],
-            "required_secondary_ids": distinct[1..5],
-        }));
-        assert_eq!(factory.feasibility(&r4_five_rev2), Some(Ok(())));
-        let r4_five_rev1 = make_query(json!({
-            "rarity": 4,
-            "revision": 1,
-            "primary_effect_ids": [distinct[0]],
-            "required_secondary_ids": distinct[1..5],
-        }));
-        assert!(factory.feasibility(&r4_five_rev1).unwrap().unwrap_err().contains("ordinary secondary slots"));
-        let r4_five_fixed_grace = make_query(json!({
-            "rarity": 4,
-            "revision": 2,
-            "primary_effect_ids": [distinct[0]],
-            "required_secondary_ids": distinct[1..5],
-            "grace_effect_id": 32462,
-            "grace_effect_ids": [32462],
-        }));
-        assert!(factory.feasibility(&r4_five_fixed_grace).unwrap().unwrap_err().contains("ordinary secondary slots"));
-
-        // 6. Calamity slot-2 special-only overflow (2 distinct special-only effects) rejected.
+        // H1: Calamity slot 2 is always special (Path-only). Five mutually compatible
+        // non-special effects must be rejected on BOTH Calamity R5 (unpinned & pinned)
+        // and Calamity R4 rev 2 (3 non-special stage + 1 non-special R5 fill = 4 max).
         let special_pool = pc
             .r
             .candidates(
@@ -1496,6 +1479,147 @@ mod tests {
             .take(2)
             .collect();
         assert_eq!(special_only.len(), 2, "Calamity R5 must have at least 2 special-only effects");
+        let path_id = special_only[0];
+        let compat_four_plus_path: Vec<u16> = {
+            let mut picked = Vec::new();
+            let mut used = [0u8; 32];
+            let pg = word(pc.r.effect(path_id).unwrap(), 2);
+            let pcat = usize::from(word(pc.r.group(pg).unwrap(), 36));
+            used[pcat] += 1;
+            for &(id, _) in &pool5 {
+                let g = word(pc.r.effect(id).unwrap(), 2);
+                let cat = usize::from(word(pc.r.group(g).unwrap(), 36));
+                if !conflicts(id, path_id)
+                    && used[cat] < caps4[cat]
+                    && used[cat] < caps5[cat]
+                    && picked.iter().all(|&p| !conflicts(p, id))
+                {
+                    picked.push(id);
+                    used[cat] += 1;
+                    if picked.len() == 4 {
+                        break;
+                    }
+                }
+            }
+            picked
+        };
+        assert_eq!(compat_four_plus_path.len(), 4, "must find 4 non-special effects compatible with Path");
+
+        let r5_five_non_special_unpinned = make_query(json!({
+            "rarity": 5,
+            "required_secondary_ids": distinct,
+        }));
+        let err = factory.feasibility(&r5_five_non_special_unpinned).unwrap().unwrap_err();
+        assert!(err.contains("Calamity reserves slot 2"), "unexpected R5 unpinned error: {err}");
+
+        let r5_five_non_special_pinned = make_query(json!({
+            "rarity": 5,
+            "primary_effect_ids": [distinct[0]],
+            "required_secondary_ids": distinct[1..5],
+        }));
+        let err = factory.feasibility(&r5_five_non_special_pinned).unwrap().unwrap_err();
+        assert!(err.contains("Calamity reserves slot 2"), "unexpected R5 pinned error: {err}");
+
+        let r5_four_plus_path = make_query(json!({
+            "rarity": 5,
+            "primary_effect_ids": [compat_four_plus_path[0]],
+            "required_secondary_ids": [compat_four_plus_path[1], compat_four_plus_path[2], compat_four_plus_path[3], path_id],
+        }));
+        assert_eq!(factory.feasibility(&r5_four_plus_path), Some(Ok(())));
+
+        let r5_or_path = make_query(json!({
+            "rarity": 5,
+            "primary_effect_ids": [compat_four_plus_path[0]],
+            "required_secondary_ids": [compat_four_plus_path[1], compat_four_plus_path[2], compat_four_plus_path[3]],
+            "required_secondary_id_groups": [[distinct[4], path_id]],
+        }));
+        assert_eq!(factory.feasibility(&r5_or_path), Some(Ok(())));
+
+        let r4_five_rev2_non_special = make_query(json!({
+            "rarity": 4,
+            "revision": 2,
+            "primary_effect_ids": [distinct[0]],
+            "required_secondary_ids": distinct[1..5],
+        }));
+        let err = factory.feasibility(&r4_five_rev2_non_special).unwrap().unwrap_err();
+        assert!(err.contains("Calamity reserves slot 2"), "unexpected R4 rev 2 non-special error: {err}");
+
+        let r4_four_plus_path = make_query(json!({
+            "rarity": 4,
+            "revision": 2,
+            "primary_effect_ids": [compat_four_plus_path[0]],
+            "required_secondary_ids": [compat_four_plus_path[1], compat_four_plus_path[2], compat_four_plus_path[3], path_id],
+        }));
+        assert_eq!(factory.feasibility(&r4_four_plus_path), Some(Ok(())));
+
+        let r4_five_rev1 = make_query(json!({
+            "rarity": 4,
+            "revision": 1,
+            "primary_effect_ids": [distinct[0]],
+            "required_secondary_ids": distinct[1..5],
+        }));
+        assert!(factory.feasibility(&r4_five_rev1).unwrap().unwrap_err().contains("ordinary secondary slots"));
+        let r4_five_fixed_grace = make_query(json!({
+            "rarity": 4,
+            "revision": 2,
+            "primary_effect_ids": [distinct[0]],
+            "required_secondary_ids": distinct[1..5],
+            "grace_effect_id": 32462,
+            "grace_effect_ids": [32462],
+        }));
+        assert!(factory.feasibility(&r4_five_fixed_grace).unwrap().unwrap_err().contains("ordinary secondary slots"));
+
+        // M1: primary A + separate secondary [A] must be rejected; primary A + [A, B]
+        // must accept iff B is compatible with A (never letting primary satisfy secondary).
+        let occ_same = make_query(json!({
+            "rarity": 5,
+            "primary_effect_ids": [left],
+            "required_secondary_ids": [left],
+            "effect_occurrences": [
+                {"scope": "primary", "alternatives": [{"effect_id": left, "minimum_roll_percent": 0}]},
+                {"scope": "secondary", "alternatives": [{"effect_id": left, "minimum_roll_percent": 0}]},
+            ],
+        }));
+        assert!(factory.feasibility(&occ_same).unwrap().is_err(), "primary A + secondary A must be rejected");
+        let collector_same = factory.collector(&occ_same).err().expect("collector must reject duplicate slot");
+        assert_eq!(collector_same.code, "QUERY_INFEASIBLE");
+
+        let coarse_same = make_query(json!({
+            "rarity": 5,
+            "primary_effect_ids": [left],
+            "required_secondary_ids": [left],
+        }));
+        assert!(factory.feasibility(&coarse_same).unwrap().is_err(), "coarse primary A + secondary A must be rejected");
+
+        let occ_or_compat = make_query(json!({
+            "rarity": 5,
+            "primary_effect_ids": [left],
+            "required_secondary_id_groups": [[left, alt]],
+            "effect_occurrences": [
+                {"scope": "primary", "alternatives": [{"effect_id": left, "minimum_roll_percent": 0}]},
+                {"scope": "secondary", "alternatives": [
+                    {"effect_id": left, "minimum_roll_percent": 0},
+                    {"effect_id": alt, "minimum_roll_percent": 0},
+                ]},
+            ],
+        }));
+        assert_eq!(factory.feasibility(&occ_or_compat), Some(Ok(())), "B branch must succeed when compatible");
+
+        let occ_or_incompat = make_query(json!({
+            "rarity": 5,
+            "primary_effect_ids": [left],
+            "required_secondary_id_groups": [[left, right]],
+            "effect_occurrences": [
+                {"scope": "primary", "alternatives": [{"effect_id": left, "minimum_roll_percent": 0}]},
+                {"scope": "secondary", "alternatives": [
+                    {"effect_id": left, "minimum_roll_percent": 0},
+                    {"effect_id": right, "minimum_roll_percent": 0},
+                ]},
+            ],
+        }));
+        assert!(factory.feasibility(&occ_or_incompat).unwrap().is_err(), "B branch must fail when incompatible");
+
+        // 6. Calamity slot-2 special-only overflow (2 distinct special-only effects) rejected.
         {
             let sp_q = make_query(json!({
                 "rarity": 5,

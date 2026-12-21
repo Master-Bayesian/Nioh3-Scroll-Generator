@@ -199,10 +199,20 @@ impl JobStore {
     pub fn feasibility(&self, query_payload: &Value) -> Result<Value, RequestError> {
         let mut query = SearchQuery::for_version(query_payload, self.source.installed())?;
         let unchecked = serde_json::json!({ "checked": false, "feasible": true, "reason": null });
-        if (!self.source.installed() && query.playthrough > 3)
-            || self.source.resolve_query(&mut query).is_err()
-        {
+        if !self.source.installed() && query.playthrough > 3 {
             return Ok(unchecked);
+        }
+        if let Err(error) = self.source.resolve_query(&mut query) {
+            return Ok(match error.code.as_str() {
+                "MASTERPIECE_GRACE_UNSUPPORTED" | "STAR_EFFECT_UNAVAILABLE" | "QUERY_INFEASIBLE" => {
+                    serde_json::json!({
+                        "checked": true,
+                        "feasible": false,
+                        "reason": error.message,
+                    })
+                }
+                _ => unchecked,
+            });
         }
         let Some(factory) = &self.factory else {
             return Ok(unchecked);
@@ -265,6 +275,13 @@ impl JobStore {
             self.alive.store(false, Ordering::Release);
             return Err(match error.code.as_str() {
                 "INVALID_REQUEST" => RequestError::invalid_request_message(error.message),
+                "MASTERPIECE_GRACE_UNSUPPORTED" => {
+                    RequestError::new("MASTERPIECE_GRACE_UNSUPPORTED", error.message)
+                }
+                "STAR_EFFECT_UNAVAILABLE" => {
+                    RequestError::new("STAR_EFFECT_UNAVAILABLE", error.message)
+                }
+                "QUERY_INFEASIBLE" => RequestError::new("QUERY_INFEASIBLE", error.message),
                 _ => RequestError::new("RESOURCE_MISMATCH", error.message),
             });
         }
@@ -345,6 +362,13 @@ impl JobStore {
                         RequestError::new("SEARCH_BACKEND_UNAVAILABLE", error.message)
                     }
                     "SEARCH_FAILED" => RequestError::new("SEARCH_FAILED", error.message),
+                    "MASTERPIECE_GRACE_UNSUPPORTED" => {
+                        RequestError::new("MASTERPIECE_GRACE_UNSUPPORTED", error.message)
+                    }
+                    "STAR_EFFECT_UNAVAILABLE" => {
+                        RequestError::new("STAR_EFFECT_UNAVAILABLE", error.message)
+                    }
+                    "QUERY_INFEASIBLE" => RequestError::new("QUERY_INFEASIBLE", error.message),
                     // Compilation rejections name the unsupported filter.
                     _ => RequestError::invalid_request_message(error.message),
                 });
@@ -1534,6 +1558,87 @@ mod tests {
                 auxiliary_match: Some(true),
             }
             .materialize(query, seed, trial, grace)
+        }
+    }
+
+    struct DomainRejectSource(&'static str, &'static str);
+
+    impl CandidateSource for DomainRejectSource {
+        fn installed(&self) -> bool {
+            true
+        }
+
+        fn resolve_query(&self, _query: &mut SearchQuery) -> Result<(), CollectorError> {
+            Err(CollectorError::new(self.0, self.1))
+        }
+
+        fn materialize(
+            &self,
+            query: &SearchQuery,
+            seed: u32,
+            trial: u64,
+            grace: Option<&nioh3_domain::effect::GraceMap>,
+        ) -> Result<MaterializedCandidate, CollectorError> {
+            FakeSource {
+                enemy_occurrence_match: Some(true),
+                auxiliary_match: Some(true),
+            }
+            .materialize(query, seed, trial, grace)
+        }
+    }
+
+    #[test]
+    fn domain_errors_stay_typed_across_feasibility_and_start() {
+        for (code, message) in [
+            (
+                "MASTERPIECE_GRACE_UNSUPPORTED",
+                "MASTERPIECE_GRACE_UNSUPPORTED: Finishing Touches Grace outside the next rarity pool",
+            ),
+            ("STAR_EFFECT_UNAVAILABLE", "STAR_EFFECT_UNAVAILABLE"),
+            ("QUERY_INFEASIBLE", "Effect cannot appear in Slot 1"),
+        ] {
+            let store = Arc::new(
+                JobStore::new(
+                    CONTEXT,
+                    None,
+                    Arc::new(DomainRejectSource(code, message)),
+                )
+                .expect("an OS CSPRNG is available"),
+            );
+            let preflight = store
+                .feasibility(&query_payload(4, "flat"))
+                .expect("domain rejection must answer feasibility");
+            assert_eq!(preflight["checked"], true, "{code}");
+            assert_eq!(preflight["feasible"], false, "{code}");
+            assert_eq!(preflight["reason"], message, "{code}");
+
+            let err = store
+                .start(&query_payload(4, "flat"), &params(true))
+                .expect_err("domain rejection must fail start");
+            assert_eq!(err.code, code);
+            assert_eq!(err.message, message);
+        }
+
+        struct CollectorDomainError(&'static str, &'static str);
+        impl SearchFactory for CollectorDomainError {
+            fn collector(
+                &self,
+                _query: &SearchQuery,
+            ) -> Result<Arc<dyn SearchCollector>, CollectorError> {
+                Err(CollectorError::new(self.0, self.1))
+            }
+        }
+        for (code, message) in [
+            ("STAR_EFFECT_UNAVAILABLE", "STAR_EFFECT_UNAVAILABLE"),
+            ("QUERY_INFEASIBLE", "the selected effect combination has no solution in the native generation structure: conflict"),
+            ("MASTERPIECE_GRACE_UNSUPPORTED", "MASTERPIECE_GRACE_UNSUPPORTED: pool mismatch"),
+        ] {
+            let store = open_store_with(Some(Arc::new(CollectorDomainError(code, message))));
+            let err = store
+                .start(&query_payload(4, "flat"), &params(true))
+                .expect_err("collector domain error must keep its code");
+            assert_eq!(err.code, code);
+            assert_eq!(err.message, message);
         }
     }
 

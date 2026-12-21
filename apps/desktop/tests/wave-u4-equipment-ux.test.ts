@@ -124,3 +124,19 @@ test("LiveEquipmentAdd top review panel, bounded seed list, and arc.css color hy
   assert.match(arc, /\.live-equipment-prepare\{[^}]*position:sticky;bottom:0/);
   assert.match(arc, /\.live-equipment-add button\.primary/);
 });
+
+test("M2: seed lookup shows the top status card without a premature terminal reset button", () => {
+  const liveAdd = readSource("apps/workshop/LiveEquipmentAdd.tsx");
+  const seedSearch = readSource("apps/workshop/LiveEquipmentSeedSearch.tsx");
+  assert.match(liveAdd, /type PendingAction = [^\n]*"seed_search"/);
+  assert.match(liveAdd, /seed_search:\s*"正在按词条查找匹配种子，查找完成前下方表单已锁定"/);
+  assert.match(liveAdd, /const showStatusCard = !!\(pendingAction \|\| busy \|\| operation \|\| result \|\| message \|\| recoveryMessage\);/);
+  assert.match(liveAdd, /onSearching=\{value=>setPendingAction\(prev=>value\?"seed_search":prev==="seed_search"\?null:prev\)\}/);
+  assert.match(liveAdd, /\{operation && \([\s\S]*?\{terminal && \([\s\S]*?data-action="new-equipment"/);
+  assert.match(seedSearch, /onSearching\?\.\(true\)/);
+  assert.match(seedSearch, /callbacks\.current\.onSearching\?\.\(false\)/);
+  const locales = JSON.parse(readSource("apps/workshop/ui-locales.json")) as {
+    ui: Record<string, [string, string]>;
+  };
+  assert.ok(locales.ui["正在按词条查找匹配种子，查找完成前下方表单已锁定"]?.length === 2);
+});

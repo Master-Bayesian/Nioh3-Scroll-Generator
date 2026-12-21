@@ -25,7 +25,7 @@ type Addition = BaseAddition & {
     enhanced_skill_bonus_kind?: EnhancedSkillBonusKind;
   }) | null;
 };
-type PendingAction = "prepare" | "execute" | "status" | "recover" | "cancel" | null;
+type PendingAction = "prepare" | "execute" | "status" | "recover" | "cancel" | "seed_search" | null;
 
 const PENDING_LABEL: Record<Exclude<PendingAction, null>, string> = {
   prepare: "正在请求游戏生成预览…",
@@ -33,6 +33,7 @@ const PENDING_LABEL: Record<Exclude<PendingAction, null>, string> = {
   cancel: "正在取消预览…",
   status: "正在读取添加状态…",
   recover: "正在恢复核对结果…",
+  seed_search: "正在按词条查找匹配种子，查找完成前下方表单已锁定",
 };
 
 const STORAGE="nioh3-live-equipment-add";
@@ -138,7 +139,7 @@ export function LiveEquipmentAdd({onBusy,onAdded}:{onBusy?:(busy:boolean)=>void;
   const locked=busy||operation!==null;
   const terminal=result&&["verified","dispatched_unverified","cancelled","rejected_before_dispatch","rejected_before_insertion"].includes(result.state);
   const previewMatches = wantedReview.kind === "known" && !!result?.preview && matchesWanted(result.preview.effects, wantedReview.groups);
-  const showStatusCard = !!(pendingAction || operation || result || message || recoveryMessage);
+  const showStatusCard = !!(pendingAction || busy || operation || result || message || recoveryMessage);
 
   // Bring the top status & review card into view whenever a preview, error, or terminal outcome arrives.
   useEffect(() => {
@@ -336,6 +337,7 @@ export function LiveEquipmentAdd({onBusy,onAdded}:{onBusy?:(busy:boolean)=>void;
           onResetSelection={()=>setSelection(null)}
           effectName={effectName}
           onBusy={value=>{setBusy(value);callbacks.current.onBusy?.(value);}}
+          onSearching={value=>setPendingAction(prev=>value?"seed_search":prev==="seed_search"?null:prev)}
         />
         <div className="live-equipment-prepare">
           <div className="live-equipment-prepare-meta">

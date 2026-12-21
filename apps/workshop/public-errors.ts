@@ -36,17 +36,17 @@ function effectName(hex: string, names?: ErrorNameContext): string {
     Object.values(data.contexts)
       .flatMap((context) => [...context.effects, ...context.graces])
       .find((effect) => effect.id === id);
-  return found ? `“${found.name}”` : hex;
+  return found ? `“${found.name}”` : "某个词条";
 }
 
 function ruleName(key: number, names?: ErrorNameContext): string {
   const dynamic = names?.ruleName?.(key);
   if (dynamic) return `“${dynamic}”`;
-  return `规则 #${key}`;
+  return "某条特殊规则";
 }
 
 const effectNames = (text: string, names?: ErrorNameContext) =>
-  (text.match(/0x[0-9A-F]{4}\b/gi) || []).map((hex) => effectName(hex, names)).join("、");
+  (text.match(/0x[0-9A-F]{4,8}\b/gi) || []).map((hex) => effectName(hex, names)).join("、");
 
 /** Why the search worker refused a condition set, in the player's terms. */
 function infeasibleConditions(
@@ -91,6 +91,10 @@ function infeasibleConditions(
       ? `${effectNames(detail, namesCtx)} 在游戏里互相冲突，不会出现在同一件装备上。请去掉其中一个再搜索。`
       : `${effectNames(detail, namesCtx)} 在游戏里互相冲突，不会出现在同一张绘卷上。请去掉其中一个再搜索。`;
   }
+  const calamityNonSpecial = detail.match(/non-special ordinary slots but Calamity reserves slot 2 for a Path effect, leaving only (\d+)/);
+  if (calamityNonSpecial) {
+    return `逢魔绘卷的第 2 槽固定为道词条，因此普通词条最多只有 ${calamityNonSpecial[1]} 个位置。请去掉多余的普通词条或换成道词条再搜索。`;
+  }
   const slots = detail.match(/ordinary (?:secondary )?slots but this structure has only (\d+)/);
   if (slots) {
     return isEquipment
@@ -118,7 +122,7 @@ function infeasibleConditions(
  * as a hint, never as a failure to report.
  */
 export function isUserCorrectable(message: string): boolean {
-  return /STAR_EFFECT_UNAVAILABLE|STAR_EFFECT_FILTER_UNSUPPORTED|MASTERPIECE_GRACE_UNSUPPORTED|no solution in the native generation structure|原生生成结构中无解|no legal native path|compiled no plan family|has no draw-1 preimage|at most 32 scratch keys|FAVORITES_CAPACITY_REACHED|CART_CAPACITY_REACHED|Possessed is available only|Unequip the item in game before removing it/i.test(
+  return /QUERY_INFEASIBLE|STAR_EFFECT_UNAVAILABLE|STAR_EFFECT_FILTER_UNSUPPORTED|MASTERPIECE_GRACE_UNSUPPORTED|no solution in the native generation structure|原生生成结构中无解|no legal native path|compiled no plan family|has no draw-1 preimage|at most 32 scratch keys|FAVORITES_CAPACITY_REACHED|CART_CAPACITY_REACHED|Possessed is available only|Unequip the item in game before removing it/i.test(
     message,
   );
 }

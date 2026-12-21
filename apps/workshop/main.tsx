@@ -19,6 +19,7 @@ import React, {
   useContext,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -760,6 +761,26 @@ function App() {
   };
   const context = pool ||
     data.contexts[`${q.ng}-${q.rarity}` as keyof typeof data.contexts];
+  const errorNameContext = useMemo<ErrorNameContext>(
+    () => ({
+      effectName: (num) => {
+        const id = String(num);
+        return (
+          context.effects.find((effect) => effect.id === id)?.name ??
+          context.graces.find((grace) => grace.id === id)?.name
+        );
+      },
+      ruleName: (key) => {
+        for (const family of catalog.rules) {
+          if (family.variants.some((v) => String(v.key) === String(key))) {
+            return family.name;
+          }
+        }
+        return undefined;
+      },
+    }),
+    [context, catalog],
+  );
   const effectMetadata = scrollEffectMetadata(context.effects);
   const change = <K extends keyof Query>(key: K, value: Query[K]) => {
     if(!primaryAllowed({...q,[key]:value})) {
@@ -1082,23 +1103,6 @@ function App() {
     }
     setConflictIds([]);
     setConflictRuleKeys([]);
-    const nameContext: ErrorNameContext = {
-      effectName: (num) => {
-        const id = String(num);
-        return (
-          context.effects.find((effect) => effect.id === id)?.name ??
-          context.graces.find((grace) => grace.id === id)?.name
-        );
-      },
-      ruleName: (key) => {
-        for (const family of catalog.rules) {
-          if (family.variants.some((v) => String(v.key) === String(key))) {
-            return family.name;
-          }
-        }
-        return undefined;
-      },
-    };
     let stale = false;
     const timer = setTimeout(() => {
       void window.nioh
@@ -1109,7 +1113,7 @@ function App() {
             result.checked && !result.feasible && result.reason ? result.reason : "";
           setPreflight({
             draft: q,
-            problem: reason ? publicError(reason, "scroll", nameContext) : "",
+            problem: reason ? publicError(reason, "scroll", errorNameContext) : "",
           });
           setConflictIds(
             (reason.match(/0x[0-9a-f]{4,8}\b/gi) || []).map((id) =>
@@ -1143,7 +1147,7 @@ function App() {
       stale = true;
       clearTimeout(timer);
     };
-  }, [q, connected, starFilterUnsupported, context, catalog]);
+  }, [q, connected, starFilterUnsupported, errorNameContext]);
   async function search(next = false) {
     const problem = (next ? "" : conditionProblem) || queryProblem(q, desktop);
     if (problem) {
@@ -2139,6 +2143,7 @@ function App() {
                 text={conditionProblem}
                 tone="warning"
                 className="condition-problem"
+                names={errorNameContext}
               />
             )}
             <div className="selected-body">
@@ -2629,7 +2634,7 @@ function App() {
             </div>
           </section>
           <div className="status">
-            {(!busy || auxiliaryBusy) && <Notice text={status} />}
+            {(!busy || auxiliaryBusy) && <Notice text={status} names={errorNameContext} />}
           </div>
         </main>
         <aside

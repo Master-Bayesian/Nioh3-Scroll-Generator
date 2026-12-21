@@ -2596,9 +2596,25 @@
       "This rule conflicts with another selected special rule",
       "このルールは他の選択済み特殊ルールと競合しています"
     ],
-    "规则 #": [
-      "Rule #",
-      "ルール #"
+    "某条特殊规则": [
+      "a special rule",
+      "ある特殊ルール"
+    ],
+    "某个词条": [
+      "an effect",
+      "ある特殊効果"
+    ],
+    "逢魔绘卷的第 2 槽固定为道词条，因此普通词条最多只有": [
+      "Calamity Scroll slot 2 is reserved for a Path effect, so at most",
+      "逢魔絵巻の2枠目は道効果に固定されているため、通常効果は最大"
+    ],
+    "个位置。请去掉多余的普通词条或换成道词条再搜索。": [
+      "ordinary non-Path effects can fit. Remove an extra ordinary effect or replace one with a Path effect and search again.",
+      "枠までです。余分な通常効果を外すか、道効果に入れ替えて再検索してください。"
+    ],
+    "正在按词条查找匹配种子，查找完成前下方表单已锁定": [
+      "Searching for matching seeds by effects. The form below is locked until search finishes.",
+      "特殊効果に一致するシードを検索中です。検索が完了するまで下のフォームはロックされています。"
     ],
     "选的副词条太多了：这种绘卷最多只有": [
       "Too many secondary effects: this kind of scroll has at most",

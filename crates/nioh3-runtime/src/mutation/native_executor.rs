@@ -2983,7 +2983,7 @@ mod windows_transport {
                     let source =
                         session.read(address + DISPATCH_SOURCE_OFFSET, layout.record_size)?;
                     let builder_result = if equipment {
-                        Some(read_session_u64(session, address + BUILDER_RESULT_OFFSET)?)
+                        read_session_u64(session, address + BUILDER_RESULT_OFFSET).ok()
                     } else {
                         None
                     };

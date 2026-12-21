@@ -2100,8 +2100,16 @@ impl SearchFactory for NativeSearchFactory {
         // a request the product refuses must be refused whatever collector it
         // would have reached, and no route may answer a structurally impossible
         // combination.
-        crate::feasibility::validate_query_feasibility(query, &compiler.effect_index)
-            .map_err(|error| CollectorError::new("INVALID_REQUEST", error))?;
+        crate::feasibility::validate_query_feasibility(query, &compiler.effect_index).map_err(
+            |error| {
+                let code = if error == crate::feasibility::STAR_EFFECT_UNAVAILABLE {
+                    crate::feasibility::STAR_EFFECT_UNAVAILABLE
+                } else {
+                    crate::feasibility::QUERY_INFEASIBLE
+                };
+                CollectorError::new(code, error)
+            },
+        )?;
         let compiled = compiler
             .compile(query, accelerator, self.effect_preimage_available())
             .map_err(|error| CollectorError::new("INVALID_REQUEST", error.to_string()))?;
@@ -2142,8 +2150,16 @@ impl SearchFactory for NativeSearchFactory {
                 cache.effect_slot,
             )
             .map_err(|error| CollectorError::new("INVALID_REQUEST", error.to_string()))?;
-        crate::feasibility::validate_query_feasibility(query, bound.effect_index())
-            .map_err(|error| CollectorError::new("INVALID_REQUEST", error))?;
+        crate::feasibility::validate_query_feasibility(query, bound.effect_index()).map_err(
+            |error| {
+                let code = if error == crate::feasibility::STAR_EFFECT_UNAVAILABLE {
+                    crate::feasibility::STAR_EFFECT_UNAVAILABLE
+                } else {
+                    crate::feasibility::QUERY_INFEASIBLE
+                };
+                CollectorError::new(code, error)
+            },
+        )?;
         let compiled = bound
             .compile(query, accelerator, self.effect_preimage_available())
             .map_err(|error| CollectorError::new("INVALID_REQUEST", error.to_string()))?;

@@ -190,7 +190,16 @@ impl Installed {
         Ok(())
     }
     pub fn resolve(&self, q: &mut SearchQuery) -> Result<()> {
-        let p = Profile::parse(&query_params(q, 0))?;
+        self.resolve_query(q).map_err(|error| error.message)
+    }
+
+    pub(crate) fn resolve_query(
+        &self,
+        q: &mut SearchQuery,
+    ) -> std::result::Result<(), crate::collector::CollectorError> {
+        use crate::collector::CollectorError;
+        let p = Profile::parse(&query_params(q, 0))
+            .map_err(|error| CollectorError::new("INVALID_REQUEST", error))?;
         q.installed = true;
         q.playthrough = p.category;
         q.record_type = Some(p.ctx.item);
@@ -210,7 +219,10 @@ impl Installed {
                 .and_then(|id| self.r.effect(id).ok())
                 .is_some_and(|row| long(row, 28) & 0x0400 != 0)
             {
-                return Err("Effect cannot appear in Slot 1".into());
+                return Err(CollectorError::new(
+                    crate::feasibility::QUERY_INFEASIBLE,
+                    "Effect cannot appear in Slot 1",
+                ));
             }
         }
         for id in q.grace_effect_ids.iter().chain(q.grace_effect_id.iter()) {
@@ -218,7 +230,10 @@ impl Installed {
                 .map(p)
                 .is_some_and(|m| m.ranges.iter().any(|a| a.effect_id == *id))
             {
-                return Err("Grace outside selected rarity or mode".into());
+                return Err(CollectorError::new(
+                    "INVALID_REQUEST",
+                    "Grace outside selected rarity or mode",
+                ));
             }
         }
         for id in &q.masterpiece_grace_ids {
@@ -226,10 +241,10 @@ impl Installed {
                 .masterpiece_map(p)
                 .is_some_and(|m| m.ranges.iter().any(|a| a.effect_id == *id))
             {
-                return Err(
-                    "MASTERPIECE_GRACE_UNSUPPORTED: Finishing Touches Grace outside the next rarity pool"
-                        .into(),
-                );
+                return Err(CollectorError::new(
+                    "MASTERPIECE_GRACE_UNSUPPORTED",
+                    "MASTERPIECE_GRACE_UNSUPPORTED: Finishing Touches Grace outside the next rarity pool",
+                ));
             }
         }
         let rows = roster::terrains(&self.r, p.revision);
@@ -237,11 +252,14 @@ impl Installed {
             let i = rows
                 .iter()
                 .position(|row| roster::option_id(row) == *option)
-                .ok_or("unknown installed terrain")?;
+                .ok_or_else(|| CollectorError::new("INVALID_REQUEST", "unknown installed terrain"))?;
             q.auxiliary.terrain_row_indices.push(i as u32);
         }
         if q.enemy_variant == crate::query::EnemyVariant::Expedition {
-            return Err("Expedition substitution is not verified for this version".into());
+            return Err(CollectorError::new(
+                "INVALID_REQUEST",
+                "Expedition substitution is not verified for this version",
+            ));
         }
         Ok(())
     }

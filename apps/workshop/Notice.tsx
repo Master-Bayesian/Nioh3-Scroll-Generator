@@ -8,6 +8,7 @@ import {
   isUserCorrectable,
   publicError,
   stripErrorPrefix,
+  type ErrorNameContext,
   type ErrorSubject,
 } from "./public-errors";
 
@@ -31,6 +32,7 @@ export function Notice({
   installationRecovery = true,
   subject = "scroll",
   technical: providedTechnical = "",
+  names,
 }: {
   text: string;
   tone?: NoticeTone;
@@ -38,6 +40,7 @@ export function Notice({
   installationRecovery?: boolean;
   subject?: ErrorSubject;
   technical?: string;
+  names?: ErrorNameContext;
 }) {
   const [feedback, setFeedback] = useState<"" | "busy" | "saved" | "failed">("");
   const [dismissed, setDismissed] = useState(false);
@@ -51,7 +54,7 @@ export function Notice({
   }, [text, providedTechnical]);
   if (!text.trim() || dismissed) return null;
   const raw = stripErrorPrefix(text).trim();
-  const translated = publicError(raw, subject);
+  const translated = publicError(raw, subject, names);
   const display = translated;
   const technical = providedTechnical || (translated !== raw ? raw : "");
   const inspect = `${text}\n${technical}`;

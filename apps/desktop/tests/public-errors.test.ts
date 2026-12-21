@@ -401,3 +401,87 @@ test("Report 11 Section 3 scopes generic errors by subject while preserving the 
   const eqBuilder = publicError("Native builder output differs from reviewed record", "equipment");
   assert.doesNotMatch(eqBuilder, /可以直接重试|没有添加/);
 });
+
+test("B1: unresolved effect IDs and special rule keys never leak raw identifiers in any locale", async () => {
+  const { setUiLocale, localize } = await import("../../workshop/presentation");
+  // Minimal storage stub for setUiLocale in Node.
+  const store = new Map<string, string>();
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => { store.set(k, v); },
+    },
+  });
+  Object.defineProperty(globalThis, "document", {
+    configurable: true,
+    value: { documentElement: { lang: "zh-CN" } },
+  });
+
+  const knownRuleNames = { ruleName: (k: number) => ({ 101: "时间限制", 202: "禁止复活" })[k] };
+  const rawKnownRule =
+    "QUERY_INFEASIBLE: the selected effect combination has no solution in the native generation structure: " +
+    "special rules 101 and 202 belong to native rule conflict groups and cannot coexist";
+  const rawUnknownRule =
+    "QUERY_INFEASIBLE: the selected effect combination has no solution in the native generation structure: " +
+    "special rules 99991 and 99992 belong to native rule conflict groups and cannot coexist";
+  const rawUnknownSingleRule =
+    "QUERY_INFEASIBLE: the selected effect combination has no solution in the native generation structure: " +
+    "special rule 88881 cannot appear for this scroll type and revision";
+  const rawUnknownEffect =
+    "QUERY_INFEASIBLE: the selected effect combination has no solution in the native generation structure: " +
+    "0xDEAD and 0xBEEF belong to native conflict groups and cannot coexist";
+  const rawCalamitySlots =
+    "QUERY_INFEASIBLE: the selected effect combination has no solution in the native generation structure: " +
+    "it needs 5 non-special ordinary slots but Calamity reserves slot 2 for a Path effect, leaving only 4";
+
+  assert.ok(isUserCorrectable("QUERY_INFEASIBLE"));
+  assert.ok(isUserCorrectable(rawUnknownRule));
+
+  const expectations: Record<"zh-CN" | "en-US" | "ja-JP", { known: RegExp; unknownRule: RegExp; unknownEffect: RegExp; calamity: RegExp }> = {
+    "zh-CN": {
+      known: /“时间限制”、“禁止复活”/,
+      unknownRule: /某条特殊规则/,
+      unknownEffect: /某个词条/,
+      calamity: /逢魔绘卷的第 2 槽固定为道词条/,
+    },
+    "en-US": {
+      known: /conflict|special rules/i,
+      unknownRule: /a special rule/,
+      unknownEffect: /an effect/,
+      calamity: /Calamity Scroll slot 2 is reserved for a Path effect/,
+    },
+    "ja-JP": {
+      known: /特殊ルール/,
+      unknownRule: /ある特殊ルール/,
+      unknownEffect: /ある特殊効果/,
+      calamity: /逢魔絵巻の2枠目は道効果に固定されているため/,
+    },
+  };
+
+  for (const locale of ["zh-CN", "en-US", "ja-JP"] as const) {
+    setUiLocale(locale);
+    const exp = expectations[locale];
+    // Immediate start rejection with shared ErrorNameContext resolves known rules cleanly.
+    const resolved = localize(publicError(rawKnownRule, "scroll", knownRuleNames));
+    assert.match(resolved, exp.known, `${locale} known rule`);
+    assert.doesNotMatch(resolved, /规则 #|Rule #|ルール #|\b101\b|\b202\b/, `${locale} known rule leaked id`);
+
+    // Delayed preflight and immediate start rejection with unknown keys use generic nouns only.
+    for (const raw of [rawUnknownRule, rawUnknownSingleRule]) {
+      const text = localize(publicError(raw, "scroll", knownRuleNames));
+      assert.match(text, exp.unknownRule, `${locale} unknown rule: ${raw}`);
+      assert.doesNotMatch(text, /规则 #|Rule #|ルール #|99991|99992|88881/, `${locale} unknown rule leaked id: ${text}`);
+    }
+    const effectText = localize(publicError(rawUnknownEffect, "scroll", {}));
+    assert.match(effectText, exp.unknownEffect, `${locale} unknown effect`);
+    assert.doesNotMatch(effectText, /0xDEAD|0xBEEF/i, `${locale} unknown effect leaked hex: ${effectText}`);
+
+    const calamityText = localize(publicError(rawCalamitySlots, "scroll", {}));
+    assert.match(calamityText, exp.calamity, `${locale} calamity slot 2`);
+  }
+  setUiLocale("zh-CN");
+  const mainSource = readFileSync(new URL("../../workshop/main.tsx", import.meta.url), "utf8");
+  assert.match(mainSource, /<Notice text=\{status\} names=\{errorNameContext\} \/>/);
+  assert.match(mainSource, /publicError\(reason, "scroll", errorNameContext\)/);
+});

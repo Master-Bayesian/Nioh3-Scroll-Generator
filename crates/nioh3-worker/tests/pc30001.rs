@@ -216,9 +216,43 @@ fn installed_worker_protocol() {
                 json!({"query":query,"context_digest":hs["context"]["context_digest"],
                 "result_count":1,"page_trials":65536,"job_trials":65536,"allow_cpu_fallback":true,"resume_token":null}),
             );
-            assert_eq!(start["error"]["code"], "INVALID_REQUEST");
+            assert_eq!(start["error"]["code"], "STAR_EFFECT_UNAVAILABLE");
             assert_eq!(start["error"]["message"], "STAR_EFFECT_UNAVAILABLE");
         }
+    }
+    // Valid R4 rev 2 envelope with a Finishing Touches Grace outside the R5 pool
+    // must report checked=true, feasible=false on preflight and keep the typed
+    // MASTERPIECE_GRACE_UNSUPPORTED code on search.start.
+    {
+        let mut mp_invalid_pool = star_query(5, 4);
+        mp_invalid_pool.as_object_mut().unwrap().remove("require_star_effect");
+        mp_invalid_pool["calamity_extra"] = json!(true);
+        mp_invalid_pool["revision"] = json!(2);
+        mp_invalid_pool["masterpiece_grace_ids"] = json!([1]);
+        let mp_preflight = request("search.feasibility", json!({"query":mp_invalid_pool}));
+        assert_eq!(mp_preflight["result"]["checked"], true, "{mp_preflight}");
+        assert_eq!(mp_preflight["result"]["feasible"], false, "{mp_preflight}");
+        assert!(
+            mp_preflight["result"]["reason"]
+                .as_str()
+                .is_some_and(|r| r.starts_with("MASTERPIECE_GRACE_UNSUPPORTED:")),
+            "{mp_preflight}"
+        );
+        let mp_start = request(
+            "search.start",
+            json!({"query":mp_invalid_pool,"context_digest":hs["context"]["context_digest"],
+            "result_count":1,"page_trials":65536,"job_trials":65536,"allow_cpu_fallback":true,"resume_token":null}),
+        );
+        assert_eq!(mp_start["error"]["code"], "MASTERPIECE_GRACE_UNSUPPORTED", "{mp_start}");
+
+        let mut mp_bad_rev = mp_invalid_pool.clone();
+        mp_bad_rev["revision"] = json!(1);
+        let mp_rev_start = request(
+            "search.start",
+            json!({"query":mp_bad_rev,"context_digest":hs["context"]["context_digest"],
+            "result_count":1,"page_trials":65536,"job_trials":65536,"allow_cpu_fallback":true,"resume_token":null}),
+        );
+        assert_eq!(mp_rev_start["error"]["code"], "MASTERPIECE_GRACE_UNSUPPORTED", "{mp_rev_start}");
     }
     for ng in [4, 5] {
         let response = request("search.feasibility", json!({"query":star_query(ng, 5)}));
@@ -240,14 +274,14 @@ fn installed_worker_protocol() {
         query.as_object_mut().unwrap().remove("require_star_effect");
         query["primary_effect_ids"] = json!([id]);
         let rejected = request("search.start", search_params(&query));
-        assert_eq!(rejected["error"]["code"], "INVALID_REQUEST", "{rejected}");
+        assert_eq!(rejected["error"]["code"], "QUERY_INFEASIBLE", "{rejected}");
         query["primary_effect_ids"] = json!([]);
         for scope in ["primary", "secondary", "any"] {
             query["effect_occurrences"] =
                 json!([{"scope":scope,"alternatives":[{"effect_id":id,"minimum_roll_percent":0}]}]);
             if scope == "primary" {
                 let response = request("search.start", search_params(&query));
-                assert_eq!(response["error"]["code"], "INVALID_REQUEST", "{response}");
+                assert_eq!(response["error"]["code"], "QUERY_INFEASIBLE", "{response}");
             } else {
                 let response = request("search.feasibility", json!({"query":query}));
                 assert_eq!(response["ok"], true, "{response}");

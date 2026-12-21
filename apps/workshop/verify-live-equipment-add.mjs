@@ -210,9 +210,15 @@ try{
   await backup.fill('789');await page.evaluate(()=>{window.__holdSearch=true;});await find.click();
   await page.waitForFunction(()=>typeof window.__releaseSearch==='function');
   check(locale+' in-flight search blocks preparing an operation',await prepare.isDisabled());
+  const progressCard=page.locator('.live-equipment-status-card .live-equipment-progress');
+  check(locale+' in-flight seed lookup shows top status card progress without terminal reset',
+   await progressCard.isVisible()&&
+   (await progressCard.innerText()).includes(({'zh-CN':'正在按词条查找匹配种子','en-US':'Searching for matching seeds','ja-JP':'特殊効果に一致するシードを検索中です'})[locale])&&
+   await next.count()===0);
   await selectSave('other');await selectSave('fixture');
   await page.evaluate(()=>{window.__holdSearch=false;window.__releaseSearch();});
   await page.waitForFunction(()=>!document.querySelector('[data-action=find-equipment-seeds]').disabled);
+  check(locale+' top status card clears after seed lookup finishes',await progressCard.count()===0);
   check(locale+' delayed result stays discarded after A to B to A',await outcomes.count()===0&&await backup.inputValue()==='789');
 
   await selectWanted();await resetCalls();await find.click();await outcomes.nth(1).click();

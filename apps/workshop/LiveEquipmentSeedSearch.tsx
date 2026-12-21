@@ -35,6 +35,7 @@ export function LiveEquipmentSeedSearch({
   onSelect,
   onResetSelection,
   onBusy,
+  onSearching,
   effectName,
 }: {
   context: LiveEquipmentSearchContext;
@@ -47,6 +48,7 @@ export function LiveEquipmentSeedSearch({
   onSelect: (seed: string) => void;
   onResetSelection: () => void;
   onBusy: (busy: boolean) => void;
+  onSearching?: (searching: boolean) => void;
   effectName: (id: number) => string;
 }) {
   const {item, level, plus, rarity, saveId, source, wanted} = context;
@@ -60,7 +62,7 @@ export function LiveEquipmentSeedSearch({
   const [search, setSearch] = useState<{context: LiveEquipmentSearchContext; result: EquipmentSeeds | EquipmentGraceSeeds} | null>(null);
   const running = useRef(false), mounted = useRef(false);
   const requestEpoch = useRef(0);
-  const callbacks = useRef({onBusy, onWanted}); callbacks.current = {onBusy, onWanted};
+  const callbacks = useRef({onBusy, onSearching, onWanted}); callbacks.current = {onBusy, onSearching, onWanted};
   const rulesIdentity = JSON.stringify([item, level, rarity, dropMask]);
   const rules = rulesState?.identity === rulesIdentity ? rulesState.rules : null;
   // A new context object distinguishes A → B → A from an unchanged A.
@@ -100,7 +102,13 @@ export function LiveEquipmentSeedSearch({
 
   useEffect(() => {
     mounted.current = true;
-    return () => {mounted.current = false; if (running.current) callbacks.current.onBusy(false);};
+    return () => {
+      mounted.current = false;
+      if (running.current) {
+        callbacks.current.onBusy(false);
+        callbacks.current.onSearching?.(false);
+      }
+    };
   }, []);
   useEffect(() => {
     let active = true;
@@ -217,7 +225,7 @@ export function LiveEquipmentSeedSearch({
     const requested = context;
     const epoch = ++requestEpoch.current;
     const isCurrent = () => mounted.current && current.current === requested && requestEpoch.current === epoch;
-    running.current = true; setSearching(true); onBusy(true); setSearch(null); clearError();
+    running.current = true; setSearching(true); onBusy(true); onSearching?.(true); setSearch(null); clearError();
     onResetSelection();
     try {
       // Re-read the selected save on every search; do not substitute its state for the live character's.
@@ -263,7 +271,11 @@ export function LiveEquipmentSeedSearch({
       if (isCurrent()) setError(error);
     } finally {
       running.current = false;
-      if (mounted.current) {setSearching(false); callbacks.current.onBusy(false);}
+      if (mounted.current) {
+        setSearching(false);
+        callbacks.current.onBusy(false);
+        callbacks.current.onSearching?.(false);
+      }
     }
   }
   const result = search?.context === context ? search.result : null;
