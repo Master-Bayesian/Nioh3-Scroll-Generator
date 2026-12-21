@@ -1619,6 +1619,168 @@ mod tests {
         }));
         assert!(factory.feasibility(&occ_or_incompat).unwrap().is_err(), "B branch must fail when incompatible");
 
+        // M1 round-2: conditional coarse required_secondary_ids per winning primary,
+        // overlapping coarse/explicit requirements, and multiple primary occurrences.
+        let both_cross_conflict = make_query(json!({
+            "rarity": 5,
+            "primary_effect_ids": [left, right],
+            "required_secondary_ids": [left, right],
+            "effect_occurrences": [
+                {"scope": "primary", "alternatives": [
+                    {"effect_id": left, "minimum_roll_percent": 0},
+                    {"effect_id": right, "minimum_roll_percent": 0},
+                ]},
+            ],
+        }));
+        let err = factory.feasibility(&both_cross_conflict).unwrap().unwrap_err();
+        assert!(
+            err.contains("belong to native conflict groups and cannot coexist")
+                && err.contains(&expected_left)
+                && err.contains(&expected_right),
+            "both checked conflicting primary alternatives must be rejected with conflict reason: {err}"
+        );
+        let collector_cross = factory.collector(&both_cross_conflict).err().expect("collector must reject conflicting conditional secondaries");
+        assert_eq!(collector_cross.code, "QUERY_INFEASIBLE");
+
+        let one_cross_viable = make_query(json!({
+            "rarity": 5,
+            "primary_effect_ids": [left, right],
+            "required_secondary_ids": [left],
+            "effect_occurrences": [
+                {"scope": "primary", "alternatives": [
+                    {"effect_id": left, "minimum_roll_percent": 0},
+                    {"effect_id": right, "minimum_roll_percent": 0},
+                ]},
+            ],
+        }));
+        assert_eq!(
+            factory.feasibility(&one_cross_viable),
+            Some(Ok(())),
+            "winning primary A drops A from effective_required_secondary_ids and must be admitted"
+        );
+
+        let coarse_matches_primary_occ = make_query(json!({
+            "rarity": 5,
+            "primary_effect_ids": [left],
+            "required_secondary_ids": [left],
+            "effect_occurrences": [
+                {"scope": "primary", "alternatives": [{"effect_id": left, "minimum_roll_percent": 0}]},
+            ],
+        }));
+        assert_eq!(
+            factory.feasibility(&coarse_matches_primary_occ),
+            Some(Ok(())),
+            "coarse secondary equal to winning primary is satisfied by effective_required_secondary_ids"
+        );
+
+        // Overlapping coarse [C] + explicit Secondary([C]) must consume only ONE slot
+        // (verified under tight Calamity R5 5-slot budget: primary + 3 non-special + Path).
+        let overlap_single_slot = make_query(json!({
+            "rarity": 5,
+            "primary_effect_ids": [compat_four_plus_path[0]],
+            "required_secondary_ids": [compat_four_plus_path[1]],
+            "effect_occurrences": [
+                {"scope": "primary", "alternatives": [{"effect_id": compat_four_plus_path[0], "minimum_roll_percent": 0}]},
+                {"scope": "secondary", "alternatives": [{"effect_id": compat_four_plus_path[1], "minimum_roll_percent": 0}]},
+                {"scope": "secondary", "alternatives": [{"effect_id": compat_four_plus_path[2], "minimum_roll_percent": 0}]},
+                {"scope": "secondary", "alternatives": [{"effect_id": compat_four_plus_path[3], "minimum_roll_percent": 0}]},
+                {"scope": "secondary", "alternatives": [{"effect_id": path_id, "minimum_roll_percent": 0}]},
+            ],
+        }));
+        assert_eq!(
+            factory.feasibility(&overlap_single_slot),
+            Some(Ok(())),
+            "coarse secondary covered by explicit Secondary([C]) must not allocate a second slot"
+        );
+
+        // Overlapping coarse [C] + two distinct explicit Secondary([C]) occurrences must still fail.
+        let overlap_duplicate_occ = make_query(json!({
+            "rarity": 5,
+            "primary_effect_ids": [distinct[0]],
+            "required_secondary_ids": [distinct[1]],
+            "effect_occurrences": [
+                {"scope": "primary", "alternatives": [{"effect_id": distinct[0], "minimum_roll_percent": 0}]},
+                {"scope": "secondary", "alternatives": [{"effect_id": distinct[1], "minimum_roll_percent": 0}]},
+                {"scope": "secondary", "alternatives": [{"effect_id": distinct[1], "minimum_roll_percent": 0}]},
+            ],
+        }));
+        assert!(
+            factory.feasibility(&overlap_duplicate_occ).unwrap().is_err(),
+            "two distinct explicit Secondary([C]) occurrences must still be rejected even with coarse [C]"
+        );
+
+        // Two identical Primary occurrences cannot share the single primary slot.
+        let double_primary_occ = make_query(json!({
+            "rarity": 5,
+            "effect_occurrences": [
+                {"scope": "primary", "alternatives": [{"effect_id": left, "minimum_roll_percent": 0}]},
+                {"scope": "primary", "alternatives": [{"effect_id": left, "minimum_roll_percent": 0}]},
+            ],
+        }));
+        let err = factory.feasibility(&double_primary_occ).unwrap().unwrap_err();
+        assert!(
+            err.contains("multiple primary slots"),
+            "two Primary occurrences must be rejected as structural infeasibility: {err}"
+        );
+        let collector_double = factory.collector(&double_primary_occ).err().expect("collector must reject multiple primary occurrences");
+        assert_eq!(collector_double.code, "QUERY_INFEASIBLE");
+
+        // Any occurrence cannot reuse slot 0 once an explicit Primary occurrence consumed it,
+        // whereas without an explicit Primary occurrence it may match the coarse primary once.
+        let primary_and_any_same = make_query(json!({
+            "rarity": 5,
+            "primary_effect_ids": [left],
+            "effect_occurrences": [
+                {"scope": "primary", "alternatives": [{"effect_id": left, "minimum_roll_percent": 0}]},
+                {"scope": "any", "alternatives": [{"effect_id": left, "minimum_roll_percent": 0}]},
+            ],
+        }));
+        assert!(
+            factory.feasibility(&primary_and_any_same).unwrap().is_err(),
+            "explicit Primary([A]) + Any([A]) must be rejected because slot 0 is already consumed"
+        );
+        let coarse_primary_and_any_same = make_query(json!({
+            "rarity": 5,
+            "primary_effect_ids": [left],
+            "effect_occurrences": [
+                {"scope": "any", "alternatives": [{"effect_id": left, "minimum_roll_percent": 0}]},
+            ],
+        }));
+        assert_eq!(
+            factory.feasibility(&coarse_primary_and_any_same),
+            Some(Ok(())),
+            "coarse primary A + single Any([A]) (no Primary occurrence) may match slot 0"
+        );
+        let coarse_primary_and_two_any_same = make_query(json!({
+            "rarity": 5,
+            "primary_effect_ids": [left],
+            "effect_occurrences": [
+                {"scope": "any", "alternatives": [{"effect_id": left, "minimum_roll_percent": 0}]},
+                {"scope": "any", "alternatives": [{"effect_id": left, "minimum_roll_percent": 0}]},
+            ],
+        }));
+        assert!(
+            factory.feasibility(&coarse_primary_and_two_any_same).unwrap().is_err(),
+            "coarse primary A + two Any([A]) occurrences must be rejected because slot 0 can be consumed once"
+        );
+
+        // Coarse required_secondary_id_groups still enforced alongside effect_occurrences.
+        let occ_plus_clashing_coarse_group = make_query(json!({
+            "rarity": 5,
+            "primary_effect_ids": [left],
+            "required_secondary_id_groups": [[right]],
+            "effect_occurrences": [
+                {"scope": "primary", "alternatives": [{"effect_id": left, "minimum_roll_percent": 0}]},
+            ],
+        }));
+        let err = factory.feasibility(&occ_plus_clashing_coarse_group).unwrap().unwrap_err();
+        assert!(
+            err.contains("belong to native conflict groups and cannot coexist")
+                && err.contains(&expected_left)
+                && err.contains(&expected_right),
+            "coarse OR group clashing with primary must be rejected alongside effect_occurrences: {err}"
+        );
+
         // 6. Calamity slot-2 special-only overflow (2 distinct special-only effects) rejected.
         {
             let sp_q = make_query(json!({

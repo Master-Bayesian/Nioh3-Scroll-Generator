@@ -920,10 +920,13 @@ impl SlotRequirement {
 fn backtrack_pc30001_occurrences(
     resources: &Resources,
     pools: &Pc30001Pools,
+    query: &SearchQuery,
     grade: u8,
     primary_id: Option<u32>,
+    primary_slot_consumed: bool,
     chosen: &mut Vec<u32>,
     requirements: &[SlotRequirement],
+    coarse_groups: &[Vec<u32>],
     depth: usize,
     nodes: &mut usize,
     first_error: &mut Option<String>,
@@ -933,15 +936,52 @@ fn backtrack_pc30001_occurrences(
     }
     *nodes += 1;
     if depth == requirements.len() {
-        match validate_pc30001_effect_set(resources, pools, primary_id, chosen, grade) {
-            None => return true,
-            Some(reason) => {
-                if first_error.is_none() {
-                    *first_error = Some(reason);
-                }
-                return false;
+        // Apply conditional coarse secondary requirements per winning primary.
+        // Already-assigned explicit occurrences satisfy their matching coarse ID
+        // without allocating a second slot.
+        let mut combined = chosen.clone();
+        let effective_coarse = match primary_id {
+            Some(pid) => sorted_unique(&effective_required_secondary_ids(query, pid)),
+            None => sorted_unique(&query.required_secondary_ids),
+        };
+        for id in effective_coarse {
+            if !combined.contains(&id) {
+                combined.push(id);
             }
         }
+        // `pc30001.rs` skips slot 0 when `primary_effect_ids` is non-empty.
+        let offset_skips_primary = !query.primary_effect_ids.is_empty();
+        let remaining_groups: Vec<Vec<u32>> = coarse_groups
+            .iter()
+            .filter(|group| {
+                !group.iter().any(|id| {
+                    combined.contains(id) || (!offset_skips_primary && primary_id == Some(*id))
+                })
+            })
+            .cloned()
+            .collect();
+        if remaining_groups.is_empty() {
+            match validate_pc30001_effect_set(resources, pools, primary_id, &combined, grade) {
+                None => return true,
+                Some(reason) => {
+                    if first_error.is_none() {
+                        *first_error = Some(reason);
+                    }
+                    return false;
+                }
+            }
+        }
+        return backtrack_pc30001_effects(
+            resources,
+            pools,
+            grade,
+            primary_id,
+            &mut combined,
+            &remaining_groups,
+            0,
+            nodes,
+            first_error,
+        );
     }
     match &requirements[depth] {
         SlotRequirement::Secondary(candidates) => {
@@ -958,10 +998,13 @@ fn backtrack_pc30001_occurrences(
                 if backtrack_pc30001_occurrences(
                     resources,
                     pools,
+                    query,
                     grade,
                     primary_id,
+                    primary_slot_consumed,
                     chosen,
                     requirements,
+                    coarse_groups,
                     depth + 1,
                     nodes,
                     first_error,
@@ -973,15 +1016,38 @@ fn backtrack_pc30001_occurrences(
         }
         SlotRequirement::Any(candidates) => {
             for &candidate in candidates {
-                if primary_id.is_none()
+                if !primary_slot_consumed && primary_id == Some(candidate) {
+                    if backtrack_pc30001_occurrences(
+                        resources,
+                        pools,
+                        query,
+                        grade,
+                        primary_id,
+                        true,
+                        chosen,
+                        requirements,
+                        coarse_groups,
+                        depth + 1,
+                        nodes,
+                        first_error,
+                    ) {
+                        return true;
+                    }
+                    continue;
+                }
+                if !primary_slot_consumed
+                    && primary_id.is_none()
                     && !chosen.contains(&candidate)
                     && backtrack_pc30001_occurrences(
                         resources,
                         pools,
+                        query,
                         grade,
                         Some(candidate),
+                        true,
                         chosen,
                         requirements,
+                        coarse_groups,
                         depth + 1,
                         nodes,
                         first_error,
@@ -1001,10 +1067,13 @@ fn backtrack_pc30001_occurrences(
                 if backtrack_pc30001_occurrences(
                     resources,
                     pools,
+                    query,
                     grade,
                     primary_id,
+                    primary_slot_consumed,
                     chosen,
                     requirements,
+                    coarse_groups,
                     depth + 1,
                     nodes,
                     first_error,
@@ -1270,6 +1339,7 @@ pub fn validate_pc30001_query_feasibility(
         } else {
             Some(sorted_unique(&query.primary_effect_ids))
         };
+        let mut primary_occurrence_count = 0usize;
         let mut requirements = Vec::new();
         for occ in &query.effect_occurrences {
             let ids = sorted_unique(
@@ -1279,10 +1349,18 @@ pub fn validate_pc30001_query_feasibility(
                     .collect::<Vec<_>>(),
             );
             if ids.is_empty() {
-                continue;
+                return Err(
+                    "the selected effect combination has no solution in the native generation structure: an occurrence requirement has no eligible effects".into(),
+                );
             }
             match occ.scope {
                 OccurrenceScope::Primary => {
+                    primary_occurrence_count += 1;
+                    if primary_occurrence_count > 1 {
+                        return Err(
+                            "the selected effect combination has no solution in the native generation structure: it needs multiple primary slots, but a scroll has only 1 primary slot".into(),
+                        );
+                    }
                     primary_intersection = Some(match primary_intersection {
                         Some(existing) => existing
                             .into_iter()
@@ -1295,6 +1373,7 @@ pub fn validate_pc30001_query_feasibility(
                 OccurrenceScope::Any => requirements.push(SlotRequirement::Any(ids)),
             }
         }
+        let primary_slot_consumed = primary_occurrence_count == 1;
         let primary_options: Vec<Option<u32>> = match primary_intersection {
             Some(ids) if ids.is_empty() => {
                 return Err(
@@ -1310,16 +1389,35 @@ pub fn validate_pc30001_query_feasibility(
                 req.alternatives().len(),
             )
         });
+        let mut coarse_groups: Vec<Vec<u32>> = query
+            .required_secondary_id_groups
+            .iter()
+            .map(|g| sorted_unique(g))
+            .filter(|g| !g.is_empty())
+            .collect();
+        coarse_groups.sort_by_key(Vec::len);
 
-        // Fail fast on a pinned primary + singleton secondary requirements.
+        // Fail fast on a pinned primary + singleton secondary requirements +
+        // conditional coarse secondary requirements. Keep explicit singleton
+        // duplicates so two separate Secondary([C]) occurrences still fail,
+        // while letting an already-present explicit ID satisfy its coarse copy.
         if primary_options.len() == 1 {
-            let mandatory_secondaries: Vec<u32> = requirements
+            let mut mandatory_secondaries: Vec<u32> = requirements
                 .iter()
                 .filter_map(|req| match req {
                     SlotRequirement::Secondary(ids) if ids.len() == 1 => Some(ids[0]),
                     _ => None,
                 })
                 .collect();
+            let effective_coarse = match primary_options[0] {
+                Some(pid) => sorted_unique(&effective_required_secondary_ids(query, pid)),
+                None => sorted_unique(&query.required_secondary_ids),
+            };
+            for id in effective_coarse {
+                if !mandatory_secondaries.contains(&id) {
+                    mandatory_secondaries.push(id);
+                }
+            }
             if let Some(detail) = validate_pc30001_effect_set(
                 resources,
                 &pools,
@@ -1338,10 +1436,13 @@ pub fn validate_pc30001_query_feasibility(
             if backtrack_pc30001_occurrences(
                 resources,
                 &pools,
+                query,
                 ctx.grade.get(),
                 primary,
+                primary_slot_consumed,
                 &mut chosen,
                 &requirements,
+                &coarse_groups,
                 0,
                 &mut nodes,
                 &mut first_error,
