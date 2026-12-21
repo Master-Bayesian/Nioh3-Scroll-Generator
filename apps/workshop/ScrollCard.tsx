@@ -4,6 +4,7 @@ import { data, type Sample } from "./model";
 import { copyText } from "./desktop-bridge";
 import { enemyDisplayState, type EnemyDisplayState } from "./enemy-preview";
 import { scrollTypeLabel } from "./installed-catalog";
+import { localize } from "./presentation";
 
 const hex = (id: string) =>
   "0x" + Number(id).toString(16).toUpperCase().padStart(4, "0");
@@ -64,7 +65,11 @@ export function ScrollCard({
       ? "百境百怪绘卷 · 顿悟"
       : `${sample.playthrough} 周目战绘卷`);
   const type = scrollTypeLabel(sample);
-  const slotCount = sample.record_type ? Math.max(6, sample.effects.length) : 6;
+  const [showUpgrade, setShowUpgrade] = React.useState(false);
+  const upgrade = sample.masterpieceUpgrade;
+  const projected = showUpgrade && upgrade;
+  const effects = projected ? projected.effects : sample.effects;
+  const slotCount = upgrade ? effects.length : sample.record_type ? Math.max(6, effects.length) : 6;
   const enemyDisplay = enemyDisplayState(sample);
   return (
     <article
@@ -92,8 +97,19 @@ export function ScrollCard({
         </div>
       </div>
       <section>
-        <h3>特殊效果</h3>
-        {Array.from({ length: slotCount }, (_, i) => sample.effects[i]).map((e, i) =>
+        {upgrade ? (
+          <h3 className="masterpiece-heading">
+            <span>{projected ? "R5 预测 · 不洗词条" : "R4 首通"}</span>
+            <button type="button" aria-pressed={!!projected}
+              title={localize("画龙点睛第%finish%次成功，添画第%paint%次成功。")
+                .replace("%finish%", String(upgrade.finishingAttempts))
+                .replace("%paint%", String(upgrade.paintingAttempts))}
+              onClick={(event) => { event.stopPropagation(); setShowUpgrade(!showUpgrade); }}>
+              {projected ? "查看首通" : "预测画龙点睛与添画"}
+            </button>
+          </h3>
+        ) : <h3>特殊效果</h3>}
+        {Array.from({ length: slotCount }, (_, i) => effects[i]).map((e, i) =>
           e ? (
             <div
               className={
@@ -103,7 +119,8 @@ export function ScrollCard({
             >
               <span className="slot-mark">{i === 0 ? "◆" : "◇"}</span>
               <div>
-                <span>{e.star === true && (e.role === "主词条" || e.role === "副词条") &&
+                <span>{projected && i + 1 === (projected.paintingSlot ?? effects.length - 1) &&
+                  <span className="masterpiece-revision">添画</span>}{e.star === true && (e.role === "主词条" || e.role === "副词条") &&
                   <span className="scroll-effect-star" role="img" aria-label="星号词条"><span aria-hidden="true">★</span></span>}{e.name}</span>
                 {showIds && (
                   <small>

@@ -277,6 +277,8 @@ impl Installed {
             mode: composition.auxiliary.mode,
         };
         let stage = generation.stage(self.map(p))?;
+        // The temporary R5 fill is already visible and searchable on first clear.
+        // Only the original stage is used for installation.
         let effects = generation.finalize(&stage)?;
         let candidate = Candidate {
             seed: p.seed,
@@ -303,12 +305,16 @@ impl Installed {
         }
         if let Some(map) = self.masterpiece_map(p) {
             if stage.iter().any(|e| e.effect_id == 1) {
-                if let Some(word) = self.r.finishing_grace_word(p.seed)? {
+                if let Some((word, attempts)) = self.r.finishing_ticket(p.seed)? {
                     let id = map
                         .grace_id_for_first_u16(word)
                         .ok_or("Finishing Touches Grace gap")?;
                     // This is a prediction only. The transferred item still has ID 1.
                     data["masterpiece_grace_id"] = json!(id);
+                    if p.ctx.grade.get() == 4 && candidate.effects.len() > stage.len() {
+                        data["masterpiece_upgrade"] =
+                            generation.upgraded_effects(&candidate.effects, id as u16, attempts)?;
+                    }
                 }
             }
         }

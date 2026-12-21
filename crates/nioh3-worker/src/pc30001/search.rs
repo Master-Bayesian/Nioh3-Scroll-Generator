@@ -558,14 +558,71 @@ mod tests {
                 data["effects"].as_array().unwrap().len(),
                 if hit { 6 } else { 5 }
             );
+            assert_eq!(data.get("masterpiece_upgrade").is_some(), hit);
         }
         let replay = |q: &SearchQuery, seed| pc.materialize(q, seed, 1).unwrap();
+        // No swaps. The first clear shows ID 1. After Finishing Touches
+        // and Revision, compare all seven slots to the observed R5 record.
+        let (_, preview, transfer, _) = pc.compose(&query_params(&q, 1070826639), None).unwrap();
+        let result = replay(&q, 1070826639);
+        assert!(crate::jobs::accepts(&q, &result));
+        assert_eq!(preview["effects"], result.payload["effects"]);
+        assert_eq!(preview["effects"][4]["effect_id"], 1);
+        assert_eq!(preview["effects"][2]["roll_percent"], 81);
+        assert_eq!(preview["effects"][5]["effect_id"], 45955);
+        assert_eq!(preview["effects"][5]["roll_percent"], 93);
+        assert_eq!(transfer["stage_one_effects"].as_array().unwrap().len(), 5);
+        let mut filtered = q.clone();
+        filtered.required_secondary_ids = vec![45955];
+        assert!(crate::jobs::accepts(
+            &filtered,
+            &replay(&filtered, 1070826639)
+        ));
+        filtered.required_secondary_ids = vec![56096];
+        assert!(!crate::jobs::accepts(
+            &filtered,
+            &replay(&filtered, 1070826639)
+        ));
+        assert_eq!(transfer["stage_one_effects"][4]["effect_id"], 1);
+        assert!(transfer.get("masterpiece_upgrade").is_none());
+        let upgraded = &preview["masterpiece_upgrade"];
+        assert_eq!(upgraded, &result.payload["masterpiece_upgrade"]);
+        assert_eq!(upgraded["finishing_attempts"], 2);
+        assert_eq!(upgraded["painting_attempts"], 1);
+        assert_eq!(upgraded["painting_slot"], 6);
+        let expected = [
+            (46611, 95, 150),
+            (20781, 97, 0),
+            (64974, 92, 99),
+            (40610, 91, 99),
+            (45955, 93, 57),
+            (56096, 96, 58),
+            (20120, 0, 0),
+        ];
+        assert_eq!(
+            upgraded["effects"].as_array().unwrap().len(),
+            expected.len()
+        );
+        for (index, (id, roll, value)) in expected.into_iter().enumerate() {
+            let e = &upgraded["effects"][index];
+            assert_eq!(e["slot"], index + 1);
+            assert_eq!(e["effect_id"], id);
+            assert_eq!(e["roll_percent"], roll);
+            assert_eq!(e["value"], value);
+        }
+        let delayed = replay(&q, 805324277);
+        let later = &delayed.payload["masterpiece_upgrade"];
+        assert_eq!(later["finishing_attempts"], 5);
+        assert_eq!(later["painting_attempts"], 4);
+        assert_eq!(later["effects"][5]["effect_id"], 55135);
+
         let yes = replay(&q, 957651848);
         let no = replay(&q, 805363025); // same R5 bucket, missed the R4 gate
         let other = replay(&q, 805324277); // ID 1 but a different future Grace
         assert_eq!(yes.payload["masterpiece_grace_id"], 20120);
         assert_eq!(yes.candidate.effects[4].effect_id, 1);
         assert!(crate::jobs::accepts(&q, &yes));
+        assert!(no.payload.get("masterpiece_upgrade").is_none());
         assert!(!crate::jobs::accepts(&q, &no));
         assert!(!crate::jobs::accepts(&q, &other));
         q.grace_effect_ids = vec![32462];

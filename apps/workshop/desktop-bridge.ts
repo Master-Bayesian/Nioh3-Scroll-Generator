@@ -176,7 +176,14 @@ export function workerQuery(q: Query): StartParams["query"] {
   } as unknown as StartParams["query"];
 }
 export function candidateSample(
-  candidate: JobSnapshot["candidates"][number] & InstalledFields,
+  candidate: JobSnapshot["candidates"][number] & InstalledFields & {
+    masterpiece_upgrade?: {
+      effects: JobSnapshot["candidates"][number]["effects"];
+      finishing_attempts: number;
+      painting_attempts: number;
+      painting_slot: number;
+    };
+  },
   level: number,
   jobId?: string,
   referenceId?: string,
@@ -223,6 +230,32 @@ export function candidateSample(
     possessed: occurrence.possessed,
     curse: occurrence.curse,
   })) : undefined;
+  const upgrade = candidate.masterpiece_upgrade;
+  if (upgrade) {
+    const higher = installedPool(ng, 5, extra, candidate.revision);
+    if (higher) {
+      for (const e of [...higher.effects, ...higher.graces]) names.set(Number(e.id), e.name);
+    }
+  }
+  const displayEffects = (effects: typeof candidate.effects): Sample["effects"] => effects
+    .filter((e) => e.effect_id !== 0xffffffff)
+    .map((e) => {
+      const id = String(e.effect_id);
+      const editorName = data.editorEffects.find((effect) => effect.id === id)?.name;
+      const grace = pc30001 ? (e.metadata & 0x0002_0000) !== 0
+        : graces.has(e.effect_id) && ((candidate.rarity === 4 && e.slot === 5) ||
+          (candidate.rarity === 5 && e.slot === 6));
+      const growth = e.effect_id === 1 && (pc30001 || (candidate.rarity === 3 && e.slot === 5));
+      const star = pc30001 && !grace && !growth && (e.metadata & 0x0004_0000) !== 0;
+      return {
+        id,
+        name: (growth && masterpiece) || (pc30001 && editorName) || names.get(e.effect_id) || editorName || "未知词条",
+        roll: e.roll_percent ?? 0,
+        raw: e.value,
+        ...(star ? { star: true } : {}),
+        role: grace ? "恩宠" : growth ? "成长词条" : e.slot === 1 ? "主词条" : "副词条",
+      };
+    });
   return {
     seed: String(candidate.seed),
     ...(target === undefined ? {} : { masterpiece_grace_id: target }),
@@ -243,25 +276,13 @@ export function candidateSample(
       referenceId,
       installable: pc30001 ? candidate.installable : candidate.installation_available,
     },
-    effects: candidate.effects
-      .filter((e) => e.effect_id !== 0xffffffff)
-      .map((e) => {
-        const id = String(e.effect_id);
-        const editorName = data.editorEffects.find((effect) => effect.id === id)?.name;
-        const grace = pc30001 ? (e.metadata & 0x0002_0000) !== 0
-          : graces.has(e.effect_id) && ((candidate.rarity === 4 && e.slot === 5) ||
-            (candidate.rarity === 5 && e.slot === 6));
-        const growth = e.effect_id === 1 && (pc30001 || (candidate.rarity === 3 && e.slot === 5));
-        const star = pc30001 && !grace && !growth && (e.metadata & 0x0004_0000) !== 0;
-        return {
-          id,
-          name: (growth && masterpiece) || (pc30001 && editorName) || names.get(e.effect_id) || editorName || "未知词条",
-          roll: e.roll_percent ?? 0,
-          raw: e.value,
-          ...(star ? { star: true } : {}),
-          role: grace ? "恩宠" : growth ? "成长词条" : e.slot === 1 ? "主词条" : "副词条",
-        };
-      }),
+    effects: displayEffects(candidate.effects),
+    ...(upgrade ? { masterpieceUpgrade: {
+      effects: displayEffects(upgrade.effects),
+      finishingAttempts: upgrade.finishing_attempts,
+      paintingAttempts: upgrade.painting_attempts,
+      paintingSlot: upgrade.painting_slot,
+    } } : {}),
     capacity: candidate.initial_challenge_capacity,
     enemyKeys:
       enemyOccurrences?.map((occurrence) => occurrence.lookupKey) ||

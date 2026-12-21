@@ -62,8 +62,15 @@ export function toRecordTransferCount(value: number): number {
   return value === -1 ? 0xffffffff : value;
 }
 type CatalogSample = (typeof catalog.samples)[number];
+type SampleEffect = CatalogSample["effects"][number] & { star?: boolean };
 export type Sample = InstalledFields & Omit<CatalogSample, "effects"> & {
-  effects: (CatalogSample["effects"][number] & { star?: boolean })[];
+  effects: SampleEffect[];
+  masterpieceUpgrade?: {
+    effects: SampleEffect[];
+    finishingAttempts: number;
+    paintingAttempts: number;
+    paintingSlot: number;
+  };
   terrainId?: string;
   level?: number;
   playthrough?: number;

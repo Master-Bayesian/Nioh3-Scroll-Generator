@@ -1126,8 +1126,16 @@ Windows 拒绝把备份移入回收站，备份没有被删除。	Windows refuse
 目前仅支持当前游戏版本的三周目稀有度 4 绘卷。	Prediction currently supports NG3 rarity-4 scrolls on this game version.	現在のゲーム版の3周目・希少度4の絵巻に対応しています。
 这张绘卷已没有挑战次数。	This scroll has no challenge attempts left.	この絵巻の挑戦回数は残っていません。
 这张绘卷的数据暂不能可靠预测。	This scroll's data cannot be predicted reliably yet.	この絵巻のデータはまだ確実に予測できません。
-洗词条与添画预测	Reroll & extra-painting prediction	特殊効果の入れ替え・添画予測
-预测下次普通通关可替换的词条，以及作出选择后的添画结果。	Predict replacement candidates for the next ordinary completion and extra painting after your choice.	次の通常クリアでの入れ替え候補と、選択後の添画結果を予測します。
+未完成的杰作（	Unfinished Masterpiece (	未完の大作（
+添画	Revision	補筆
+画龙点睛	Finishing Touches	画竜点睛
+R4 首通	R4 · First clear	R4 初回クリア
+R5 预测 · 不洗词条	R5 · No rerolls	R5 予測・入れ替えなし
+查看首通	Show first clear	初回クリアを表示
+预测画龙点睛与添画	Finishing Touches & Revision	画竜点睛と補筆を予測
+画龙点睛第%finish%次成功，添画第%paint%次成功。	Finishing Touches succeeds on attempt %finish% and Revision on attempt %paint%.	画竜点睛は%finish%回目、補筆は%paint%回目に成功します。
+洗词条与添画预测	Reroll & Revision prediction	特殊効果の入れ替え・補筆予測
+预测下次普通通关可替换的词条，以及作出选择后的添画结果。	Preview replacement effects for your next normal clear and the Revision outcome after your choice.	次の通常クリアでの入れ替え候補と、選択後の補筆結果を予測します。
 首次通关可能是揭秘；揭秘条件与自动替换位置尚未确认，本面板只预测普通通关。	The first completion may be a revelation. Its trigger and automatic replacement slot are unconfirmed; this panel predicts ordinary completions only.	初回クリアは開示になる場合があります。条件と自動入れ替え位置は未確認のため、通常クリアのみ予測します。
 请先应用或撤销绘卷修改，再读取预测。	Apply or undo your scroll edits before predicting.	絵巻の変更を適用または取り消してから予測してください。
 请先读取存档并选择一张绘卷。	Read a save and select a scroll first.	先にセーブを読み込み、絵巻を選択してください。
@@ -1135,12 +1143,12 @@ Windows 拒绝把备份移入回收站，备份没有被删除。	Windows refuse
 预测下次普通通关	Predict next ordinary completion	次の通常クリアを予測
 模拟轮次	Simulated round	シミュレーション回
 剩余挑战次数	Challenges remaining	残り挑戦回数
-选择本轮操作，查看对应的添画，再继续预测下一轮。这里的选择只用于模拟。	Choose this round's action to see its extra painting and predict the next round. Choices here are simulation only.	今回の操作を選ぶと添画と次回の結果を予測できます。ここでの選択はシミュレーション専用です。
+选择本轮操作，查看对应的添画，再继续预测下一轮。这里的选择只用于模拟。	Choose an action to see the Revision outcome and preview the next round. Your choice only affects the simulation.	今回の操作を選ぶと、補筆の結果と次回の予測を確認できます。ここでの選択はシミュレーション専用です。
 不替换词条	Keep current effects	特殊効果を入れ替えない
 替换第	Replace slot	入れ替える枠
-本轮添画	Extra painting this round	今回の添画
-当前绘卷不满足添画条件。	This scroll is not eligible for extra painting.	この絵巻は添画の条件を満たしていません。
-本轮不会添画。	No extra painting this round.	今回は添画されません。
+本轮添画	Revision this round	今回の補筆
+当前绘卷不满足添画条件。	This scroll is not eligible for Revision.	この絵巻は補筆の条件を満たしていません。
+本轮不会添画。	No Revision this round.	今回は補筆が発生しません。
 预测依据	Prediction details	予測の詳細
 抽签值	Draw	抽選値
 · 触发门槛	· Trigger threshold	· 発生しきい値
@@ -1664,7 +1672,7 @@ PC 3.00.01 部分功能正在适配。写入前请关闭游戏，原存档会自
 游戏已关闭	Game closed	ゲームは終了しています
 读取存档后可编辑已有绘卷。	Load a save to edit your scrolls.	セーブを読み込むと、所持している絵巻を編集できます。
 可以修改等级、转手次数、保护和词条。种子、周目和稀有度正在适配。	You can edit levels, transfers, locks and effects. Seed, difficulty and rarity changes are still in progress.	レベル、譲渡回数、保護、特殊効果を編集できます。シード、周回、希少度の変更は対応中です。
-洗词条与添画预测 · 正在适配	Reroll & painting prediction · In progress	特殊効果の入れ替え・添画予測 · 対応中
+洗词条与添画预测 · 正在适配	Reroll & Revision prediction · In progress	特殊効果の入れ替え・補筆予測 · 対応中
 游戏仍在运行。请完全关闭游戏后再写入，存档没有改动。	The game is running. Close the game before writing. Your save was not changed.	ゲームを終了してから書き込んでください。セーブデータは変更されていません。
 请先用 PC 3.00.01 载入这个角色并存档一次，然后重新读取。	Load this character in PC 3.00.01, save once, then reload the save here.	PC 3.00.01 でこのキャラクターを読み込んで一度セーブし、再読み込みしてください。
 这项功能正在适配当前游戏版本。	This feature is being updated for your game version.	この機能は現在のゲームバージョンに対応中です。

@@ -584,7 +584,8 @@ impl Resources {
 
     /// 0x24FF100 replays the first pity+1 draws. The subsequent Grace
     /// lottery at 0x2504E44 restarts the same stream, even after failures.
-    pub fn finishing_grace_word(&self, seed: u32) -> Result<Option<u16>> {
+    /// Return the Grace word and the one-based success attempt from zero pity.
+    pub fn finishing_ticket(&self, seed: u32) -> Result<Option<(u16, u16)>> {
         let base = self.param(0x60cb)? * 0.01_f32;
         let step = self.param(0x32e1)? * 0.01_f32;
         let cap = self.param(0x3534)? * 0.01_f32;
@@ -593,7 +594,8 @@ impl Resources {
         for pity in 0..=100u8 {
             let threshold = (cap.min(base + f32::from(pity) * step) * 10000.0) as u32;
             if rng.index(10000) < threshold {
-                return Ok(Some(Stream::new(seed & DISPLAY_MASK).high_word() as u16));
+                let word = Stream::new(seed & DISPLAY_MASK).high_word() as u16;
+                return Ok(Some((word, u16::from(pity) + 1)));
             }
         }
         Ok(None)

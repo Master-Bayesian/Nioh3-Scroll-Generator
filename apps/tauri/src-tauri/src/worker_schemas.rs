@@ -442,7 +442,17 @@ fn extend_search(request: &mut Value, response: &mut Value) -> Result<(), String
     for key in ["mode", "selector"] {
         aux[key] = json!({"type":"integer","minimum":0});
     }
-    let effect = &p["effects"]["items"];
+    let effect = p["effects"]["items"].clone();
+    p["masterpiece_upgrade"] = json!({
+        "type":"object","additionalProperties":false,
+        "required":["finishing_attempts","painting_attempts","painting_slot","effects"],
+        "properties":{
+            "finishing_attempts":{"type":"integer","minimum":1,"maximum":101},
+            "painting_attempts":{"type":"integer","minimum":1,"maximum":256},
+            "painting_slot":{"type":"integer","minimum":1,"maximum":7},
+            "effects":{"type":"array","items":effect,"minItems":7,"maxItems":7}
+        }
+    });
     p["completion"] = json!({"type":"object","additionalProperties":false,"properties":{
         "rerolls":{"type":"array","items":effect},"effects":{"type":"array","items":effect},
         "attempt_preserved":{"type":"boolean"},"remaining_attempts":{"type":"integer"},
