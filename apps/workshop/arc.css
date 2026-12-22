@@ -246,10 +246,10 @@ html .search-page .result-paging{display:flex;align-items:center;gap:6px;justify
 html .search-page .result-paging button{width:30px;height:30px;padding:0;border-radius:50%}
 html .search-page .result-paging input{width:52px;height:30px;text-align:center;border-radius:999px}
 html .search-page .result-scroll{display:flex;gap:10px;align-items:flex-start;min-height:0;flex:1;overflow:auto;padding:2px}
-html .search-page .number-rail{gap:4px}
+html .search-page .number-rail{gap:4px;width:38px;flex:0 0 38px;overflow:visible}
 html .search-page .number-rail button{width:38px;height:30px;padding:0;border-radius:9px;font:600 12px var(--a-num);background:var(--a-card);color:var(--a-text2);border:1px solid var(--a-line);box-shadow:none}
 html .search-page .number-rail button.active{background:var(--a-pri);color:var(--a-prifg);border-color:var(--a-pri)}
-html .search-page .result-navigation{display:flex;gap:4px;flex:none}
+html .search-page .result-navigation{display:flex;gap:4px;flex:0 0 38px;width:38px}
 html .search-page .result-slider{display:none}
 html .search-page .result-tools{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
 html .search-page .result-tools button,html .search-page .result-cart-actions button{height:30px;padding:0 11px;font-size:12px;background:var(--a-card);border:1px solid var(--a-line2);color:var(--a-text)}

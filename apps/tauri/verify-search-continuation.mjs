@@ -146,9 +146,12 @@ try {
   while (Date.now() < deadline) {
     const current = await state();
     cards = await page.locator(`article.scroll[aria-label="绘卷 ${seed}"]`).count();
-    const cancel = page.getByRole("button", { name: "取消", exact: true });
-    if (current.job && current.job.state === "running")
-      cancelEnabledDuringRun = await cancel.isEnabled();
+    const cancel = page.getByRole("button", { name: "停止搜索", exact: true });
+    const cancelEnabled = (await cancel.isVisible())
+      ? await cancel.isEnabled({ timeout: 1000 }).catch(() => null)
+      : null;
+    if (current.job?.state === "running" && cancelEnabled !== null)
+      cancelEnabledDuringRun = cancelEnabled;
     timeline.push({
       at: new Date().toISOString(),
       state: current.job?.state ?? null,
@@ -158,10 +161,7 @@ try {
       candidates: current.job?.candidates.length ?? 0,
       progress: current.job?.progress?.inspected_through_trial ?? null,
       seedCard: cards > 0,
-      cancelEnabled: await page
-        .getByRole("button", { name: "取消", exact: true })
-        .isEnabled()
-        .catch(() => null),
+      cancelEnabled,
     });
     if (cards > 0) break;
     if (
@@ -258,8 +258,8 @@ try {
           state: resumed.state,
         }
       : { skipped: "next batch did not report a resumed checkpoint in time" };
-    const cancel = page.getByRole("button", { name: "取消", exact: true });
-    if (await cancel.isEnabled()) {
+    const cancel = page.getByRole("button", { name: "停止搜索", exact: true });
+    if ((await cancel.isVisible()) && (await cancel.isEnabled())) {
       await cancel.click();
       const cancelledId = (await state()).job?.job_id ?? null;
       let stable = true;

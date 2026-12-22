@@ -412,7 +412,7 @@ try {
   }
   await page.locator('.primary-button').click();
   await page.waitForFunction(() => document.querySelectorAll('.number-rail button').length === 25 &&
-    !document.querySelector('.primary-button').disabled, null, { timeout: 60000 });
+    document.querySelector('.primary-button')?.disabled === false, null, { timeout: 60000 });
   const firstCartSeed = Number(await page.locator('.result-detail .scroll footer strong').innerText());
   await page.getByRole('button', { name: '加入购物车', exact: true }).click();
   await page.getByRole('button', { name: '查看购物车（1）', exact: true }).waitFor();
