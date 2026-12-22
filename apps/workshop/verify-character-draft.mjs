@@ -163,6 +163,7 @@ const saveEquipment = pc3 ? [
   { ...fixedSet(46, 5, false, 'unnatural'), hell: true, hell_skill: 41288, enhanced_skill: 1542 },
   { ...fixedSet(47, 5, false, 'unnatural'), hell: true, hell_skill: 123 },
   fixedSet(48, 5, false, 'natural'),
+  { ...fixedSet(49, 5, true, 'unnatural'), effects: [{ index: 0, effect_id: 540, value: 100, star: false }] },
 ] : [equipment(42), equipment(43)];
 const saveCharacter = {
   save_id: saveId, source_sha256: sourceSha, currencies: { amrita: 0, gold: 0 },
@@ -927,11 +928,11 @@ try {
     await detail.locator('.character-set-plus-fallback').getByText('套装+ 待确认').waitFor();
     await checkSetPlus('Empty Set row preserves a disabled fallback', true, false);
     assert(await apply.isDisabled());
-    const picker = detail.locator('.effect-picker input').first();
-    await picker.focus();
-    await detail.locator('.effect-picker-list button').nth(2).click();
-    await checkSetPlus('Replaced Set row cannot submit a repair', true, false);
-    assert(await apply.isDisabled());
+    await select(49);
+    await modded.click();
+    await detail.locator('.character-set-plus-fallback').getByText('套装+ 待确认').waitFor();
+    await checkSetPlus('Replaced Set row keeps the stored marker disabled', true, false);
+    assert.equal(await detail.locator('.character-effects .character-set-plus-slot').count(), 0);
     record('Weapon conflicts and pending mode survive rule refresh', true);
     await page.close();
   }
