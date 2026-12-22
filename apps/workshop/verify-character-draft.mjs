@@ -754,6 +754,27 @@ try {
   }
   if (!nativePage && runLabel !== 'before') {
     const page = await openEditor('zh-CN', 'ready', '?pc3');
+    await page.locator('[data-row="equipment-48"]').click();
+    await page.locator('.character-detail .equipment-favorite').click();
+    await page.locator('.character-sections button').nth(1).click();
+    await page.locator('.character-filters button').filter({ hasText: /^收藏/ }).click();
+    await page.locator('[data-action=queue-favorites]').click();
+    await page.locator('.character-list .favorite-actions').first().locator('..').click();
+    const queueManual = page.locator('[data-action=queue-manual-equipment]');
+    const marker = page.locator('[data-action=repair-star]').first();
+    await queueManual.click();
+    for (const on of [true, false]) {
+      await marker.click();
+      assert.equal(await marker.getAttribute('aria-pressed'), String(on));
+      await queueManual.click();
+    }
+    const requests = await page.locator('[data-equipment-request]').evaluateAll(nodes =>
+      nodes.map(node => JSON.parse(node.dataset.equipmentRequest)));
+    assert.deepEqual(requests[0], requests[1]);
+    assert.deepEqual(requests.map(request => request.effects[0].star), [false, false, true, false]);
+    record('Direct and edited favorites agree and both explicit star overrides reach queued JSON', true, requests);
+    await page.locator('.character-queue > button').last().click();
+    await page.locator('.character-sections button').first().click();
     await page.evaluate(() => { window.__seed.batch = 1; });
     const detail = page.locator('.character-detail');
     const rarity = detail.locator('.character-fields input').nth(3);

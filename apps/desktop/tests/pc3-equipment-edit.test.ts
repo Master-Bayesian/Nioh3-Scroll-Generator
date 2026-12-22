@@ -348,5 +348,14 @@ test("held seventh effect stays pinned after selecting away and restores every s
   }
   assert.equal(restoreHeldSlot(saved, 0, 1, new Set()), null);
   draft[6] = restoreHeldSlot(saved, 6, 1, new Set())!;
-  assert.deepEqual(Buffer.from(JSON.stringify(draft)), Buffer.from(JSON.stringify(saved)));
+  // The six little-endian u32 fields in nioh3-save/src/transform.rs.
+  const bytes = (slots: typeof saved) => {
+    const buffer = Buffer.alloc(slots.length * 24);
+    slots.forEach((slot, index) => {
+      [slot.prefix, slot.id, slot.raw, slot.metadata, slot.tail0, slot.tail1].forEach((word, field) =>
+        buffer.writeUInt32LE(Number(word), index * 24 + field * 4));
+    });
+    return buffer;
+  };
+  assert.deepEqual(bytes(draft), bytes(saved));
 });
