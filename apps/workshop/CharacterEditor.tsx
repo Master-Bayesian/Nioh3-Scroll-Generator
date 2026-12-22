@@ -62,7 +62,7 @@ import {
   PC3_EDIT_RANGE_ERROR, PC3_LEVEL_CAP, PC3_MODDED_FAMILIARITY_CAP, PC3_OUT_OF_RANGE,
   PC3_RANGE_LABELS, PC3_RARITY_CAP, pc3LegalChangesFit, pc3LegalRange, pc3PlusCap,
   blacksmithOnlyGraces, buildInstalledStarMap, canUseMaxValue, createSlotCache, hasRollAuditMismatch,
-  isBlacksmithOnlyGrace, manualStar, matchingSetRow, queuedEffect, resolveSelectedEffectValuePolicy, rollRepair,
+  isBlacksmithOnlyGrace, manualStar, matchingSetRow, queuedEffect, resolveFixedWrite, resolveSelectedEffectValuePolicy, rollRepair,
   isSetBonusPlusDowngraded, lookupInstalledStar, maxStarMarkers, setBonusPlusChange,
   setBonusPlusControl, setBonusPlusStatus, setBonusPlusIntentOnModeChange,
   setBonusPlusIntentOnRarityChange, setBonusPlusIntentOnRulesResolved, setBonusPlusIntentOnToggle,
@@ -302,6 +302,7 @@ function verdictOf(entry: Pick<CharacterEquipment, "audit">): string | null {
 }
 
 interface DraftEffect {
+  defaultToken?: number;
   id: string;
   value: string;
   roll: number | null;
@@ -790,6 +791,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     setCharacter(null);
     setSelected(null);
     setSelectedItem(null);
+    resetSlotEditGuards();
     setDraft(null);
     setItemDraft(itemDraftOf(null));
     setMessage(errorText(new Error("CHARACTER_PROCESS_STALE"), "equipment"));
@@ -861,6 +863,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
         const nextDraft = pending ? structuredClone(pending.draft) : draftOf(entry);
         const forceModded = !!pending?.modded || nextDraft.set_bonus_plus_intent === "explicit_clear";
         setSelected(entry.slot_index);
+        resetSlotEditGuards();
         setDraft(nextDraft);
         setModded(forceModded ? true : preferredModdedRef.current);
         clearDockNotice();
@@ -1031,6 +1034,11 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     return () => { live = false; };
   }, [tierRuleIdentity]);
   const tierSnapshots = tierRuleState.identity === tierRuleIdentity ? tierRuleState.snapshots : [];
+  const definitions = useMemo(() => {
+    const ids = rules?.definition_ids;
+    return ids && { supported: new Set(ids.supported), grace: new Set(ids.grace),
+      set: new Set(ids.set), fixedZero: new Set(ids.fixed_zero) };
+  }, [rules]);
   const globalSetIds = useMemo(() => new Set(Object.values(itemSets.items)), [rules]);
   const knownGraceIds = useMemo(() => {
     const ids = new Set<number>();
@@ -1049,8 +1057,10 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       effectId,
       rules,
       modded: overrideModded,
-      isCatalogGrace: effectId !== null && effectId !== EMPTY_EFFECT && knownGraceIds.has(effectId),
-      isCatalogSet: effectId !== null && effectId !== EMPTY_EFFECT && globalSetIds.has(effectId),
+      isCatalogGrace: effectId !== null && effectId !== EMPTY_EFFECT && (definitions?.grace ?? knownGraceIds).has(effectId),
+      isCatalogSet: effectId !== null && effectId !== EMPTY_EFFECT && (definitions?.set ?? globalSetIds).has(effectId),
+      isFlagOnly: effectId !== null && definitions?.fixedZero.has(effectId),
+      isSupportedEffect: effectId !== null && definitions?.supported.has(effectId),
     });
   const quickSwitchTo = (nextRarity: 5, nextDropMask: DropMask) => {
     setDropMask(nextDropMask);
@@ -1177,7 +1187,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       const id = parseEffectId(effect.id);
       const policy = valuePolicyFor(id);
       const pending = pendingDefaultRef.current.get(index);
-      const matchesPending = pending && id !== null && pending.effectId === id;
+      const matchesPending = pending && id !== null && pending.effectId === id && effect.defaultToken === pending.token;
       const shouldFillNew = adding && !effect.value.trim() && !manualEditedRef.current.has(index);
       if (!matchesPending && !shouldFillNew) return effect;
       if (matchesPending) pendingDefaultRef.current.delete(index);
@@ -1550,6 +1560,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
 
   function pickEffect(index: number, candidate: Candidate) {
     const id = candidate.id;
+    if (!draft || parseEffectId(draft.effects[index].id) === id) return;
     const derivedStar = id === EMPTY_EFFECT
       ? null
       : (candidate.star ?? lookupInstalledStar(id, installedStarMap));
@@ -1587,6 +1598,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     setEffect(index, {
       id: hex(id),
       value: "0",
+      defaultToken: pendingDefaultRef.current.get(index)?.token,
       roll: null,
       star: derivedStar,
       star_intent: starIntentOnIdChange(),
@@ -1897,10 +1909,46 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   const seedSearchSupported = rules?.known === true
     && (!templateNeedsSkillState || Array.isArray(admittedSkills))
     && (!draftHell || rules.hell_capable);
+  // Final rules and per-slot value identities include item, grade, level and familiarity.
+  // Never carry hidden raw overrides into an owned Legal patch.
+  function fixedFields(effect: DraftEffect, index: number): DraftEffect | null {
+    const id = parseEffectId(effect.id);
+    if (!row || adding || id === null || id === EMPTY_EFFECT) return effect;
+    const before = row.effects[index];
+    const smith = pc30001 && isBlacksmithOnlyGrace(id, rules);
+    if (definitions && !definitions.supported.has(id) && before?.effect_id !== id) return null;
+    if (!valuePolicyFor(id, false).isFixedValue) return effect;
+    const audit = row.audit as { unlocked_slots?: number[] } | undefined;
+    const result = resolveFixedWrite(before?.effect_id === id, smith,
+      rules?.roles?.[index] === "grace" && !!audit?.unlocked_slots?.includes(index), values[index]);
+    switch (result.kind) {
+      case "held": return { id: effect.id, value: String(before.value), roll: null, star: null, star_intent: "inherit" };
+      case "unresolved": return null;
+      case "resolved": return { id: effect.id, value: String(result.value), roll: result.roll,
+        star: result.star, star_intent: "inherit" };
+    }
+  }
+  // Keep the staged draft and its displayed review aligned with the serialized fields,
+  // including when a fixed definition arrives after returning from Modded.
+  useEffect(() => {
+    if (adding || modded || !draft || !rules?.known) return;
+    let changed = false;
+    const effects = draft.effects.map((effect, index) => {
+      const resolved = fixedFields(effect, index);
+      if (!resolved || resolved === effect ||
+          (effect.value === resolved.value && effect.roll === resolved.roll &&
+           effect.star === resolved.star && effect.star_intent === resolved.star_intent)) return effect;
+      changed = true;
+      return resolved;
+    });
+    if (changed) setDraft(current => current === draft ? { ...draft, effects } : current);
+  }, [draft, adding, modded, rules, valueState]);
+
   const draftNeedsRoll = !adding && !!draft?.effects.some((effect, index) => {
     const id = parseEffectId(effect.id);
     const policy = valuePolicyFor(id);
     const original = row?.effects[index];
+    if (!modded && !fixedFields(effect, index)) return true;
     return policy.requiresRoll
       && effect.roll === null && (id !== original?.effect_id || effect.value.trim() !== String(original?.value));
   });
@@ -1946,6 +1994,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   ])].filter(note => note !== headerSummaryFirst && !inlineReasonSet.has(note));
 
   function adopt(next: Character) {
+    resetSlotEditGuards();
     setCharacter(next);
     setCurrencyDraft({
       amrita: next.currencies.amrita == null ? "" : String(next.currencies.amrita),
@@ -2052,6 +2101,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     setCharacter(null);
     setSelected(null);
     setSelectedItem(null);
+    resetSlotEditGuards();
     setDraft(null);
     setItemDraft(itemDraftOf(null));
     setCurrencyDraft({ amrita: "", gold: "" });
@@ -2070,6 +2120,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     setSelected(section === "add" ? NEW_SLOT : null);
     setNewItem(null);
     setSelectedItem(null);
+    resetSlotEditGuards();
     setDraft(null);
     setPlan(null);
     setMessage("");
@@ -2122,6 +2173,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       const isEquipmentAction = equipment.length > 0 || remove.length > 0;
       if (outcome.state === "verified" && remove.length) {
         setSelected(null);
+        resetSlotEditGuards();
         setDraft(null);
         showDockNotice(
           { tone: "success", text: "已从游戏中移除。在游戏里切换一下菜单页即可看到它消失；到神社存档即可保存到存档文件。" },
@@ -2260,7 +2312,12 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
         showDockNotice({ tone: "success", text: "已加入待添加清单。可以继续挑选其他装备，全部选好后点“生成修改计划”。" });
         return;
       }
-      const result = patchOf(row, draft, keepsMarker);
+      const submitted = modded ? draft : { ...draft, effects: draft.effects.map((effect, index) => {
+        const resolved = fixedFields(effect, index);
+        if (!resolved) throw new Error("词条数值尚未确认，请从合法范围选择数值。");
+        return resolved;
+      }) };
+      const result = patchOf(row, submitted, keepsMarker);
       if ("error" in result) throw new Error(result.error);
       if (!Object.keys(result.patch).length && !staged(row.slot_index)) throw new Error("没有需要修改的内容。");
       await submit({ equipment: [{ slot_index: row.slot_index, patch: result.patch }] });
@@ -2558,6 +2615,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     setNewItem(null);
   };
   const changeEquipmentMode = (nextModded: boolean) => {
+    if (nextModded !== modded) resetSlotEditGuards();
     preferredModdedRef.current = nextModded;
     setModded(nextModded);
     setDraft(current => {
@@ -2565,7 +2623,9 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       const intent = setBonusPlusIntentOnModeChange(current.set_bonus_plus_intent, nextModded);
       const effects = nextModded
         ? current.effects
-        : current.effects.map(effect => {
+        : current.effects.map((effect, index) => {
+          const fixed = fixedFields(effect, index);
+          if (fixed && fixed !== effect) return fixed;
           const nextStarIntent = starIntentOnModeChange(effect.star_intent ?? "inherit", false);
           return nextStarIntent === (effect.star_intent ?? "inherit") ? effect : { ...effect, star_intent: nextStarIntent };
         });
@@ -2818,6 +2878,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
                       const pending = staged(entry.slot_index);
                       const base = entry.slot_index === selected && draft ? draft : pending?.draft ?? draftOf(entry);
                       const nextModded = !!pending?.modded || base.set_bonus_plus_intent === "explicit_clear" || preferredModdedRef.current;
+                      if (entry.slot_index !== selected) resetSlotEditGuards();
                       setSelected(entry.slot_index);
                       setModded(nextModded);
                       setNewItem(null);
@@ -3383,7 +3444,8 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
             const showSetPlus = !policy.isEmpty && matchingSetRow(role, id, rules?.set_effect) && pc30001 && !rules?.soul_core && (setPlusEligible || storedSetPlus);
             const isSmithGraceSlot = !policy.isEmpty && (
               (pc30001 && role === "grace" && isBlacksmithOnlyGrace(id, rules))
-              || Boolean((row?.audit as (typeof row.audit & { info?: Finding[] }) | undefined)?.info?.some(
+              || Boolean(pc30001 && id === row?.effects[index]?.effect_id && rarity === row?.rarity
+                && draft.hell === (row?.hell ?? false) && (row?.audit as (typeof row.audit & { info?: Finding[] }) | undefined)?.info?.some(
                 finding => finding.code === "blacksmith_temperable_grace" && finding.slot === index,
               ))
             );
@@ -3673,6 +3735,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
           <button data-action="commit-character-plan" className="primary" onClick={commitPlan} disabled={busy || !!save?.busy || !titleConfirmed || save?.plan?.plan_id !== plan.plan_id || (plan.gear.size > 0 && dirty)}>写入存档</button>
           <button data-action="discard-character-plan" onClick={() => void run(async () => {
             await saveSession!.discard();
+            resetSlotEditGuards();
             if (row && plan.gear.size) setDraft(draftOf(row));
             setPlan(null);
             setTitleConfirmed(false);

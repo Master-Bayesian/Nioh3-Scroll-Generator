@@ -601,6 +601,20 @@ impl<'a> EquipmentRules<'a> {
         self.items.get(&item_id)
     }
 
+    pub fn effect_definitions(&self) -> impl Iterator<Item = &EffectDefinition> {
+        self.index
+            .effects_by_id
+            .values()
+            .filter(|e| e.effect_id != 0)
+    }
+
+    pub fn set_effects(&self) -> BTreeSet<u16> {
+        self.items
+            .values()
+            .filter_map(|item| item.set_effect)
+            .collect()
+    }
+
     pub fn graces(&self) -> impl Iterator<Item = u16> + '_ {
         self.graces.iter().copied()
     }

@@ -228,11 +228,26 @@ fn installed_prediction(
         bytes[51] -= u8::from(!preserved);
         let painting = if success {
             let new = replace(&after, n, next, &[])?;
-            let at = after[..n].iter().position(|s| s[14] & 2 != 0).unwrap_or(n);
-            after.copy_within(at..n, at + 1);
-            after[at] = new;
+            after[n] = new;
+            // PC 3.0.2.0 3478C2..34798F refreshes all seven prefixes before 347CB4.
+            for (i, slot) in after.iter_mut().enumerate() {
+                let raw = long(slot, 4);
+                if raw == u32::MAX {
+                    continue;
+                }
+                if raw == 0 {
+                    return Err(format!("slot {i}: invalid effect id {raw:#x}"));
+                }
+                let id = u16::try_from(raw)
+                    .map_err(|_| format!("slot {i}: unsupported effect id {raw:#x}"))?;
+                let effect = r
+                    .effect(id)
+                    .map_err(|_| format!("slot {i}: unknown effect id {id}"))?;
+                slot[..2].copy_from_slice(&effect[2..4]);
+            }
+            let at = r.exchange_tracking(ctx.item, &mut after, n)?;
             bytes[27] |= 32;
-            Some(describe(at, &new))
+            Some(describe(at, &after[at]))
         } else {
             if eligible {
                 bytes[50] = sc::failed_pity(pity)
@@ -253,7 +268,7 @@ mod tests {
 
     const FEEDBACK_627_HEX: &str = "04e610010100b400b400000000000001b700b700415bf3118000800f1ed60000efc74f0f00000000612c26000000000004040003c5ec000013b6000096000000574d0400000000000000000011370000f0df000096000000570d04000000000000000000804c000047460000120000006403000000000000000000005bbe000053ea00000f00000064110000000000000000000053a900007a3e0000500000006417000000000000000000000000000068ce000000000000000c0200000000000000000000000000ffffffff00000000000000000000000000000000000000000000000000000000";
 
-    fn decode_record(hex: &str) -> ScrollRecordBytes {
+    fn decode_record(hex: &str) -> Result<ScrollRecordBytes, String> {
         let bytes: Vec<u8> = hex
             .as_bytes()
             .as_chunks::<2>()
@@ -263,42 +278,95 @@ mod tests {
                 u8::from_str_radix(std::str::from_utf8(pair).unwrap_or("zz"), 16).unwrap_or(0)
             })
             .collect();
-        ScrollRecordBytes::from_slice(&bytes).expect("valid 232-byte scroll record")
+        ScrollRecordBytes::from_slice(&bytes).map_err(|e| format!("{e:?}"))
     }
 
     #[test]
-    fn feedback_627_stale_prefix_and_trailing_zero_prefix_grace_parity() {
+    fn forced_painting_normalizes_residual_and_tracks_exchange() -> Result<(), String> {
         let Some(exe) = crate::pc30001_test_input::game() else {
-            return;
+            return Ok(());
         };
-        let _ = std::env::set_var("NIOH3_PC30001_EXECUTABLE", &exe);
-        let Ok(eq) = crate::pc30001::installed() else {
-            return;
-        };
+        let eq = crate::pc30001::Equipment::load(&exe)?;
         let r = &eq.r;
-        let record = decode_record(FEEDBACK_627_HEX);
+        let mut source = *decode_record(FEEDBACK_627_HEX)?.as_bytes();
+        source[50] = 5;
+        for residual in [true, false] {
+            let mut raw = source;
+            if residual {
+                raw.copy_within(172..196, 196);
+            } else {
+                raw[152..156].copy_from_slice(&1u32.to_le_bytes());
+                raw[162] = 0x80;
+            }
+            let record = ScrollRecordBytes::from_slice(&raw).map_err(|e| format!("{e:?}"))?;
+            let prediction = installed_prediction(r, &record, 0)?;
+            assert_eq!(record.as_bytes(), &raw);
+            let cp = &prediction["completion_prediction"];
+            assert_eq!(cp["painting"]["success"], true);
+            for branch in cp["branches"].as_array().ok_or("missing array")? {
+                let next = decode_record(branch["record_hex"].as_str().ok_or("missing record")?)?;
+                let slots = next.as_bytes()[52..220].as_chunks::<24>().0;
+                let count = if residual { 7 } else { 6 };
+                assert_eq!(slots.iter().filter(|s| word(*s, 0) != 0).count(), count);
+                for slot in &slots[..count] {
+                    assert_eq!(word(slot, 0), word(r.effect(word(slot, 4))?, 2));
+                }
+                let at = if residual { 5 } else { 4 };
+                if branch["choice"].is_null() {
+                    let expected = [0xb613, 0xdff0, 0x4647, 0xea53, 0x3e7a];
+                    for (slot, expected_id) in slots[..at].iter().zip(expected) {
+                        assert_eq!(long(slot, 4), expected_id);
+                    }
+                }
+                assert_eq!(branch["painting_effect"]["slot"], at);
+                assert_eq!(branch["painting_effect"]["effect_id"], word(&slots[at], 4));
+                assert_eq!(long(&slots[at + 1], 4), if residual { 0xCE68 } else { 1 });
+                installed_prediction(r, &next, 0)?;
+            }
+        }
+        source[200..204].copy_from_slice(&65535u32.to_le_bytes());
+        assert!(installed_prediction(
+            r,
+            &ScrollRecordBytes::from_slice(&source).map_err(|e| format!("{e:?}"))?,
+            0
+        )
+        .err()
+        .ok_or("expected rejection")?
+        .contains("slot 6"));
+        Ok(())
+    }
+
+    #[test]
+    fn feedback_627_stale_prefix_and_trailing_zero_prefix_grace_parity() -> Result<(), String> {
+        let Some(exe) = crate::pc30001_test_input::game() else {
+            return Ok(());
+        };
+        let eq = crate::pc30001::Equipment::load(&exe)?;
+        let r = &eq.r;
+        let record = decode_record(FEEDBACK_627_HEX)?;
 
         // Verify the installed effect groups for slots 2..=5.
-        assert_eq!(word(r.effect(17991).unwrap(), 2), 0xB6A5);
-        assert_eq!(word(r.effect(59987).unwrap(), 2), 0xECC1);
-        assert_eq!(word(r.effect(15994).unwrap(), 2), 0xD405);
-        assert_eq!(word(r.effect(52840).unwrap(), 2), 0xA953);
+        assert_eq!(word(r.effect(17991)?, 2), 0xB6A5);
+        assert_eq!(word(r.effect(59987)?, 2), 0xECC1);
+        assert_eq!(word(r.effect(15994)?, 2), 0xD405);
+        assert_eq!(word(r.effect(52840)?, 2), 0xA953);
 
         // Prediction succeeds with count=5 (reroll choices are slots 1, 2, 3, 4; never 5).
-        let pred = installed_prediction(r, &record, 0).expect("line 627 must succeed");
+        let pred = installed_prediction(r, &record, 0)?;
         let cp = &pred["completion_prediction"];
-        let candidates = cp["candidates"].as_array().unwrap();
+        let candidates = cp["candidates"].as_array().ok_or("missing array")?;
         let choice_slots: Vec<u64> = candidates
             .iter()
-            .map(|c| c["slot"].as_u64().unwrap())
-            .collect();
+            .map(|c| c["slot"].as_u64().ok_or("missing slot"))
+            .collect::<Result<_, _>>()?;
         assert_eq!(choice_slots, vec![1, 2, 3, 4]);
         assert_eq!(cp["painting"]["eligible"], true);
 
         // Untouched slots keep their exact raw stale prefix bytes (never normalized in place).
-        let branches = cp["branches"].as_array().unwrap();
+        let branches = cp["branches"].as_array().ok_or("missing array")?;
         assert_eq!(branches.len(), 5); // keep + 4 reroll choices
-        let keep_bytes = decode_record(branches[0]["record_hex"].as_str().unwrap());
+        let keep_bytes =
+            decode_record(branches[0]["record_hex"].as_str().ok_or("missing record")?)?;
         for untouched in [2usize, 3, 4] {
             let off = 52 + untouched * 24;
             assert_eq!(
@@ -325,10 +393,9 @@ mod tests {
         residual_roll[52 + 5 * 24 + 12] = 50;
         let pred_residual = installed_prediction(
             r,
-            &ScrollRecordBytes::from_slice(&residual_roll).unwrap(),
+            &ScrollRecordBytes::from_slice(&residual_roll).map_err(|e| format!("{e:?}"))?,
             0,
-        )
-        .expect("nonzero residual roll must remain accepted");
+        )?;
         assert_ne!(
             pred_residual["completion_prediction"]["candidates"], cp["candidates"],
             "slot 5 physical roll must remain part of reroll_seed inputs"
@@ -336,11 +403,11 @@ mod tests {
 
         // Multi-round branch validity: every returned branch feeds cleanly into the next round.
         for branch in branches {
-            let next_rec = decode_record(branch["record_hex"].as_str().unwrap());
-            let next_pred = installed_prediction(r, &next_rec, 0).expect("round 2 branch valid");
+            let next_rec = decode_record(branch["record_hex"].as_str().ok_or("missing record")?)?;
+            let next_pred = installed_prediction(r, &next_rec, 0)?;
             assert_eq!(
                 next_pred["completion_prediction"]["counter"],
-                cp["counter"].as_u64().unwrap() + 1
+                cp["counter"].as_u64().ok_or("missing counter")? + 1
             );
         }
 
@@ -348,37 +415,46 @@ mod tests {
         let mutate = |f: &dyn Fn(&mut [u8])| {
             let mut buf = record.as_bytes().to_vec();
             f(&mut buf);
-            installed_prediction(r, &ScrollRecordBytes::from_slice(&buf).unwrap(), 0)
+            installed_prediction(
+                r,
+                &ScrollRecordBytes::from_slice(&buf).map_err(|e| format!("{e:?}"))?,
+                0,
+            )
         };
         let err_hole = mutate(&|buf| {
             buf[52 + 2 * 24] = 0;
             buf[52 + 2 * 24 + 1] = 0;
         })
-        .unwrap_err();
+        .err()
+        .ok_or("expected rejection")?;
         assert_eq!(err_hole, "slot 3: occupied slot after empty slot");
 
         let err_roll = mutate(&|buf| {
             buf[52 + 3 * 24 + 12] = 101;
         })
-        .unwrap_err();
+        .err()
+        .ok_or("expected rejection")?;
         assert_eq!(err_roll, "slot 3: roll out of range (101)");
 
         let err_cat = mutate(&|buf| {
             buf[52 + 2 * 24 + 13] = 32;
         })
-        .unwrap_err();
+        .err()
+        .ok_or("expected rejection")?;
         assert_eq!(err_cat, "slot 2: category out of range (32)");
 
         let err_zero_id = mutate(&|buf| {
             buf[52 + 2 * 24 + 4..52 + 2 * 24 + 8].fill(0);
         })
-        .unwrap_err();
+        .err()
+        .ok_or("expected rejection")?;
         assert_eq!(err_zero_id, "slot 2: invalid effect id 0x0");
 
         let err_unknown_id = mutate(&|buf| {
             buf[52 + 2 * 24 + 4..52 + 2 * 24 + 8].copy_from_slice(&0xDEADu32.to_le_bytes());
         })
-        .unwrap_err();
+        .err()
+        .ok_or("expected rejection")?;
         assert_eq!(err_unknown_id, "slot 2: unknown effect id 57005");
 
         let err_empty = mutate(&|buf| {
@@ -387,7 +463,9 @@ mod tests {
                 buf[52 + slot * 24 + 1] = 0;
             }
         })
-        .unwrap_err();
+        .err()
+        .ok_or("expected rejection")?;
         assert_eq!(err_empty, "empty scroll");
+        Ok(())
     }
 }

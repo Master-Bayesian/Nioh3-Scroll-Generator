@@ -182,6 +182,35 @@ const saveEquipment = pc3 ? [
     audit: { natural: true, verdict: 'natural', findings: [] },
   },
 ] : [equipment(42), equipment(43)];
+const definitions = {
+  supported: [0x7266,15,540,541,542,0xeb61,0x4fa3,0xea53,0x29af,63158,22237],
+  set: [63158], grace: [0xeb61,0x4fa3,0x29af,0xedde,0x4e98,0x4eef], fixed_zero: [22237],
+};
+if (pc3) {
+  const saw = saveEquipment.find(row => row.slot_index === 50);
+  for (const [offset, roll] of [0,98,99,100].entries()) {
+    const row = structuredClone(saw);
+    row.slot_index = row.inventory_key = 60 + offset;
+    row.effects[3].effect_id = 541;
+    row.effects[4].effect_id = 542;
+    row.effects[5] = { index:5, effect_id:0xeb61, value:0, star:false, roll };
+    row.audit = {natural:true,verdict:'natural',findings:[],unlocked_slots:[5]};
+    saveEquipment.push(row);
+  }
+  const lockedSaw = structuredClone(saveEquipment.at(-1));
+  lockedSaw.slot_index = lockedSaw.inventory_key = 68;
+  lockedSaw.audit.unlocked_slots = [];
+  saveEquipment.push(lockedSaw);
+  for (const [i,item_id] of [64913,8271,44243,14341].entries()) {
+    saveEquipment.push({...equipment(64+i),item_id,appearance_id:item_id,rarity:5,
+      effects:[{index:0,effect_id:i===3?22237:15,value:i===3?0:100,star:false}],
+      audit:{natural:true,verdict:'natural',findings:[]}});
+  }
+  liveCharacter.equipment = structuredClone(saveEquipment);
+  liveCharacter.equipment_slots = saveEquipment.length;
+  liveCharacter.game_version = '3.0.2.0';
+  window.__seed.cursor = { menu_open:false };
+}
 const saveCharacter = {
   save_id: saveId, source_sha256: sourceSha, currencies: { amrita: 0, gold: 0 },
   equipment_slots: saveEquipment.length, equipment: saveEquipment, items: [], generation,
@@ -217,11 +246,16 @@ window.__seed.execute = async (command) => {
   if (method === 'save.inventory') return structuredClone(emptyInventory);
   if (method === 'save.operations') return { operations: [] };
   if (method === 'save.character') return structuredClone(saveCharacter);
-  if (method === 'save.equipment_rules' && pc3) {
+  if ((method === 'save.equipment_rules' || method === 'runtime.equipment_rules') && pc3) {
     if (window.__seed.failSetRules) throw Error("RULES_UNAVAILABLE");
     if (window.__seed.holdSetRules) {
       window.__seed.holdSetRules = false;
       await new Promise(resolve => { window.__seed.releaseSetRules = resolve; });
+    }
+    if ([64913,8271,44243,14341].includes(params.item_id)) {
+      const flag = params.item_id === 14341;
+      return {...rules(params.item_id), definition_ids:definitions, rarity:params.rarity, roles:[flag?'innate':'set'],
+        innate:flag?[22237]:[],set_effect:flag?null:63158, familiarity_cap:99900, set_bonus_plus_eligible:!flag};
     }
     if (params.item_id === 0x3ace) {
       return {
@@ -229,9 +263,9 @@ window.__seed.execute = async (command) => {
         soul_core: false, familiarity_cap: 99900,
         roles: ['innate', 'random', 'random', 'random', 'random', 'grace'],
         innate: [0x7266], set_effect: null,
-        graces: [0x6553],
-        blacksmith_graces: params.rarity >= 4 ? [0x6553, 0x4fa3] : [],
-        random_pool: [candidate(15, 1), candidate(540, 2)],
+        definition_ids: definitions, graces: [0xeb61],
+        blacksmith_graces: params.rarity >= 4 ? [0xeb61, 0x4fa3] : [],
+        random_pool: [candidate(15, 1), candidate(540, 2), candidate(541,3), candidate(542,4)],
         skill_pool: [], hell_pool: [], hell_skills: [],
       };
     }
@@ -240,7 +274,7 @@ window.__seed.execute = async (command) => {
         item_id: 30572, known: true, rarity: params.rarity, level: params.level, hell: false, hell_capable: false,
         soul_core: false, familiarity_cap: 99900,
         roles: ['innate'],
-        innate: [63158], set_effect: null,
+        definition_ids: definitions, innate: [63158], set_effect: null,
         graces: [], blacksmith_graces: [],
         random_pool: [], skill_pool: [], hell_pool: [], hell_skills: [],
       };
@@ -261,10 +295,16 @@ window.__seed.execute = async (command) => {
       }
       return response;
     }
+    if ([64913,8271,44243].includes(params.item_id) && params.effect_id === 63158) {
+      if (window.__seed.holdFixed) await new Promise(resolve => { window.__seed.releaseFixed = resolve; });
+      return {...header,star:false,values:[{value:60,roll_min:90,roll_max:100,probability:1,top_fraction:1}]};
+    }
+    if ([15,540,541,542].includes(params.effect_id) && params.item_id === 0x3ace)
+      return {...header,star:false,values:[{value:100,roll_min:90,roll_max:100,probability:1,top_fraction:1}]};
     if (params.effect_id === 63158) {
       return { ...header, star: false, values: [{ value: 10, roll_min: 1, roll_max: 50, probability: 0.5, top_fraction: 1 }, { value: 12, roll_min: 51, roll_max: 100, probability: 0.5, top_fraction: 0.5 }] };
     }
-    if (params.effect_id === 0x4fa3 || params.effect_id === 0x6553) {
+    if (params.effect_id === 0x4fa3 || params.effect_id === 0xeb61 || params.effect_id === 22237) {
       return { ...header, star: false, values: [{ value: 0, roll_min: 0, roll_max: 100, probability: 1, top_fraction: 1 }] };
     }
     return { ...header, star: false, values: [{ value: 4, roll_min: 1, roll_max: 100, probability: 1, top_fraction: 1 }] };
@@ -342,6 +382,14 @@ window.__seed.execute = async (command) => {
     if (window.__seed.inspectEdit) {
       window.__seed.inspectEdit = false;
       window.__seed.calls.at(-1).inspection = true;
+      if (window.__seed.adoptZero) {
+        const edit = params.equipment[0];
+        const row = liveCharacter.equipment.find(row=>row.slot_index===edit.slot_index);
+        row.level = edit.patch.level;
+        row.effects[5] = {...edit.patch.effects[0]};
+        window.__seed.adoptZero = false;
+        return {character_edit:{state:'verified'}};
+      }
       return { character_edit: { state: 'rejected', error: 'No live write in the test' } };
     }
     throw new Error('E2E_BOUNDARY: live writes are forbidden');
@@ -384,7 +432,12 @@ try {
   const built = await build({
     stdin: { contents: `
       import { markUnavailable } from '../tauri/pc30001-data';
-      import './main';
+      import { data } from './model';
+      if (new URLSearchParams(location.search).has('pc3')) {
+        // The synthetic bridge has no installed catalog loader.
+        data.editorEffects.push({id:String(0x29af),name:'Ninja Grace'});
+      }
+      require('./main');
       if (new URLSearchParams(location.search).has('pc3')) markUnavailable('');
     `, resolveDir: join(repoRoot, 'apps/workshop'), loader: 'ts' },
     bundle: true,
@@ -1005,6 +1058,22 @@ try {
     assert.equal(await page.locator('[data-row="equipment-50"] .character-info-pill').innerText(), '铁匠铺洗练');
     record('Bug 3: R5 Hell Saw Inari Grace renders cleanly with blacksmith temper badge', true);
 
+    const pick = async (tr, text) => {
+      const input = tr.locator('.effect-picker input');
+      await input.click();
+      await input.fill(text);
+      await tr.locator('.effect-picker-list button[role="option"]').nth(1).click({timeout:3000});
+    };
+    await modded.click();
+    await hellSawSlot5.locator('.character-value input').fill('7');
+    await legal.click();
+    await lock.check();
+    await stage('Returning to Legal drops hidden Inari override',50,{locked:true});
+    await pick(hellSawSlot5,'0xEB61');
+    assert.equal(await hellSawSlot5.locator('[data-info-code]').count(),0);
+    assert.equal(await page.locator('[data-row="equipment-50"] .character-info-pill').count(),1);
+    record('Natural Grace replaces persisted smith note in draft only',true);
+
     // Bug 4: Modded Grace slot -> ordinary affix (0xEA53) exposes numeric input and protects manual edits from late async effect_values.
     await modded.click();
     assert.equal(await hellSawSlot5.locator('.character-value input').count(), 1, 'Modded Grace exposes raw numeric input');
@@ -1017,11 +1086,57 @@ try {
     const slot5Num = hellSawSlot5.locator('.character-value input');
     assert.equal(await slot5Num.inputValue(), '0', 'ID change must discard old value and initialize to 0 before async resolves');
     await slot5Num.fill('777');
+    await pick(hellSawSlot5,'0xEA53');
+    assert.equal(await slot5Num.inputValue(),'777');
     await page.evaluate(() => { window.__seed.releaseRaceValues(); });
     await page.waitForTimeout(80);
     assert.equal(await slot5Num.inputValue(), '777', 'Manual edit must survive late async effect_values response');
     assert.equal(await hellSawSlot5.locator('.character-raw-hint').count(), 0, 'Ordinary affix in Grace slot has no raw-value warning');
     record('Bug 4: Modded Grace->ordinary numeric input and async race guard verified', true);
+
+    await pick(hellSawSlot5,'0x29AF');
+    assert.equal(await hellSawSlot5.locator('.character-raw-hint').count(),1);
+    await select(67);
+    await legal.click();
+    const firstRow = detail.locator('.character-effects tbody tr').first();
+    await firstRow.locator('.character-value input').waitFor({state:'hidden'});
+    await modded.click();
+    await firstRow.locator('.character-raw-hint').waitFor();
+    record('Definition-backed flag-only innate and out-of-pool Ninja Grace',true);
+    await select(44);
+    await firstRow.locator('.character-value input').fill('7');
+    await legal.click();
+    await lock.check();
+    await stage('Legal drops hidden Set raw value',44,{locked:true});
+    for (const slot of [64,65,66]) {
+      await select(slot);
+      await modded.click();
+      if (slot===64) await page.evaluate(()=>{window.__seed.holdFixed=true;});
+      await pick(firstRow,'0xF6B6');
+      await legal.click();
+      if (slot===64) {
+        await page.waitForFunction(()=>!!window.__seed.releaseFixed);
+        const before = await page.evaluate(()=>window.__seed.batch);
+        await apply.click();
+        assert.equal(await page.evaluate(()=>window.__seed.batch),before);
+        await page.evaluate(()=>{window.__seed.holdFixed=false;window.__seed.releaseFixed();});
+      }
+      await stage('Set definition restores 60 on control '+slot,slot,{effects:[{index:0,effect_id:63158,value:60,roll:100,star:false}]});
+    }
+    await select(68);
+    await pick(hellSawSlot5,'0x4FA3');
+    const beforeLocked = await page.evaluate(()=>window.__seed.batch);
+    await apply.click();
+    assert.equal(await page.evaluate(()=>window.__seed.batch),beforeLocked);
+    record('Locked Grace rejects smith conversion without clearing the lock',true);
+    const smithPatch = {effects:[{index:5,effect_id:0x4fa3,value:0,roll:99,star:false}]};
+    for (const slot of [60,61,62,63]) {
+      await select(slot);
+      if (slot%2) await modded.click();
+      await pick(hellSawSlot5,'0x4FA3');
+      await legal.click();
+      await stage('Legal Save smith roll from '+[0,98,99,100][slot-60],slot,smithPatch);
+    }
 
     // Bug 5: PC3 Yokai weapon (30572) innate collision (63158 / 0xF6B6) renders numeric input in Legal mode (NOT Set).
     await select(51);
@@ -1032,6 +1147,36 @@ try {
     assert.equal(await yokaiRow.getAttribute('data-conflict'), null);
     record('Bug 5: PC3 Yokai innate 63158 renders numeric input in Legal mode', true);
 
+    await page.locator('[data-action=discard-character-plan]').click();
+    await page.locator('.character-toolbar .character-modes button').first().click();
+    for (const slot of [60,61,62,63]) {
+      await select(slot);
+      if (slot%2) await modded.click();
+      await pick(hellSawSlot5,'0x4FA3');
+      await legal.click();
+      await page.evaluate(()=>{window.__seed.inspectEdit=true;});
+      await apply.click();
+      await page.waitForFunction(()=>!window.__seed.inspectEdit);
+      const edit = await page.evaluate(()=>window.__seed.calls.findLast(c=>c.inspection).params.equipment[0]);
+      assert.equal(edit.slot_index,slot);
+      assert.deepEqual(edit.patch,smithPatch);
+      await detail.locator('[data-draft-state="unchanged"]').waitFor();
+    }
+    record('Live smith patch independent of all four source rolls',true);
+    await modded.click();
+    await detail.locator('.character-fields input').first().fill('189');
+    await page.evaluate(()=>{window.__seed.holdRaceValues=true;window.__seed.releaseRaceValues=null;});
+    await pick(hellSawSlot5,'0xEA53');
+    await page.waitForFunction(()=>!!window.__seed.releaseRaceValues);
+    await page.evaluate(()=>{window.__seed.adoptZero=true;window.__seed.inspectEdit=true;});
+    await apply.click();
+    await page.waitForFunction(()=>!window.__seed.adoptZero);
+    await detail.locator('[data-draft-state="unchanged"]').waitFor();
+    await page.evaluate(()=>window.__seed.releaseRaceValues());
+    await page.waitForTimeout(80);
+    assert.equal(await slot5Num.inputValue(),'0');
+    assert.equal(await detail.locator('[data-draft-state="unchanged"]').count(),1);
+    record('Adopted Modded zero survives late default',true);
     await page.close();
   }
   if (nativePage && runLabel !== 'before') {

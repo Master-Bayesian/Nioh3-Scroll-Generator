@@ -7,6 +7,7 @@ export interface Pc3EquipmentRulesFields {
   starred_effect_ids?: number[];
   known_effect_ranges?: [number, number][];
   blacksmith_graces?: number[];
+  definition_ids?: { supported: number[]; grace: number[]; set: number[]; fixed_zero: number[] };
 }
 
 /**
@@ -35,6 +36,24 @@ export function isBlacksmithOnlyGrace(
   if (effectId == null || !rules || !Array.isArray(rules.blacksmith_graces)) return false;
   if (rules.graces?.includes(effectId)) return false;
   return rules.blacksmith_graces.includes(effectId);
+}
+
+export type FixedWrite =
+  | { kind: "held" }
+  | { kind: "unresolved" }
+  | { kind: "resolved"; value: number; roll: number; star: boolean };
+
+export function resolveFixedWrite(
+  sameId: boolean, smithOnly: boolean, unlocked: boolean,
+  data?: { star?: boolean | null; values: readonly { value: number; roll_max: number }[] } | null,
+): FixedWrite {
+  if (sameId) return { kind: "held" };
+  if (smithOnly) return unlocked
+    ? { kind: "resolved", value: 0, roll: 99, star: false }
+    : { kind: "unresolved" };
+  if (data?.values.length !== 1 || typeof data.star !== "boolean") return { kind: "unresolved" };
+  const entry = data.values[0];
+  return { kind: "resolved", value: entry.value, roll: entry.roll_max, star: data.star };
 }
 
 export type SelectedEffectActualRole =

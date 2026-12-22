@@ -799,6 +799,19 @@ impl Resources {
         })
     }
     pub fn exchange(&self, item: u16, slots: &mut [[u8; 24]; 7]) -> Result<()> {
+        self.exchange_tracking(item, slots, 0).map(|_| ())
+    }
+
+    /// Return the destination of one physical slot, even when two records are identical.
+    pub fn exchange_tracking(
+        &self,
+        item: u16,
+        slots: &mut [[u8; 24]; 7],
+        mut tracked: usize,
+    ) -> Result<usize> {
+        if tracked >= slots.len() {
+            return Err("slot index".into());
+        }
         let [a, b] = innate(self.item(item)?);
         let mut priorities = [0; 7];
         for (i, s) in slots.iter().enumerate() {
@@ -827,11 +840,16 @@ impl Resources {
             for j in i + 1..7 {
                 if priorities[j] < priorities[i] {
                     slots.swap(i, j);
+                    if tracked == i {
+                        tracked = j;
+                    } else if tracked == j {
+                        tracked = i;
+                    }
                     priorities.swap(i, j)
                 }
             }
         }
-        Ok(())
+        Ok(tracked)
     }
 }
 

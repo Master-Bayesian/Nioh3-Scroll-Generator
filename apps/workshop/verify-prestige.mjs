@@ -154,6 +154,10 @@ try {
           }
           if (req.method === "runtime.prestige_snapshot") return prestige;
           if (req.method === "runtime.title_progress_snapshot") {
+            if (window.holdTitles) {
+              await new Promise(resolve => { window.releaseTitles = resolve; });
+              throw Error("obsolete");
+            }
             if (window.__titleFail) throw new Error("TITLE_PROGRESS_UNAVAILABLE: synthetic failure");
             return window.switched ? { title_progress: { ...titleProgress.title_progress, owner_binding: "b".repeat(64) } } : titleProgress;
           }
@@ -322,6 +326,26 @@ try {
   assert.equal(await page.locator("[data-title-category]").count(), 9, "All 9 categories remain selectable when title read fails");
   checks.push("title-failure-isolates-panel");
 
+  await page.evaluate(() => { window.holdTitles = true; window.__titleFail = false; });
+  await page.locator(".prestige-toolbar button").click();
+  await page.waitForFunction(() => !!window.releaseTitles);
+  await page.click('[data-action="edit-prestige-points"]');
+  assert.equal(await page.locator('[role="tab"]:disabled').count(), 0);
+  await page.evaluate(() => { window.holdTitles = false; });
+  await page.locator(".prestige-toolbar button").click();
+  await page.waitForSelector("[data-title-id]");
+  await page.evaluate(() => window.releaseTitles());
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.ok(await page.locator("[data-title-id]").count() > 0);
+  await page.evaluate(() => { window.holdTitles = true; window.releaseTitles = null; });
+  await page.locator(".prestige-toolbar button").click();
+  await page.waitForFunction(() => !!window.releaseTitles);
+  await page.click("#player-ingot-tab");
+  await page.evaluate(() => { window.holdTitles = false; window.releaseTitles(); });
+  await page.click("#player-prestige-tab");
+  await page.waitForSelector("[data-title-id]");
+  checks.push("pending-title-independent-tabs-and-edit");
+
   // 5. Verify inline [修改点数] -> [核对修改] -> review modal -> uncertain -> recovery contract!
   await page.evaluate(() => { window.__titleFail = false; window.__prestigeOutcome = "uncertain"; });
   await page.click('[data-action="edit-prestige-points"]');
@@ -330,6 +354,22 @@ try {
   await inlineInput.fill("520");
   await page.click('[data-action="prepare-prestige-edit"]');
   await page.locator(".prestige-review").waitFor();
+  assert.ok(await page.locator('[data-title-category="19338"]').isDisabled());
+  assert.ok(await inlineInput.isDisabled());
+  await page.keyboard.press("Escape");
+  await page.locator(".prestige-review").waitFor({ state: "detached" });
+  await page.click('[data-action="prepare-prestige-edit"]');
+  await page.locator(".prestige-review button:not(.primary)").click();
+  await page.click('[data-action="prepare-prestige-edit"]');
+  await page.locator(".prestige-points-inline-editor button").last().click();
+  assert.equal(await page.locator(".prestige-review").count(), 0);
+  await page.click('[data-title-category="19338"]');
+  await page.click('[data-title-category="50152"]');
+  assert.equal(await page.evaluate(() => window.__calls.filter(c => c.method === "runtime.prestige_edit").length), 0);
+  await page.click('[data-action="edit-prestige-points"]');
+  await inlineInput.fill("520");
+  await page.click('[data-action="prepare-prestige-edit"]');
+  checks.push("review-cancel-switch-escape-no-dispatch");
   const reviewText = await page.locator(".prestige-review").innerText();
   assert.ok(reviewText.includes("500 → 520"), `Review modal must show delta: ${reviewText}`);
   await page.locator(".prestige-review button.primary").click();

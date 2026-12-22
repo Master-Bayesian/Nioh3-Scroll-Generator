@@ -746,6 +746,23 @@ fn loaded(data_root: &Path) -> Result<&'static EquipmentRules<'static>, HostErro
         .ok_or_else(|| HostError::rejected("Equipment rules are unavailable for this game version"))
 }
 
+pub(crate) fn definition_ids(rules: &EquipmentRules<'_>) -> Value {
+    // Ordinal 901 +06..+1B. A single zero-valued roll proves nothing.
+    let fixed_zero = rules.effect_definitions().filter(|e| {
+        e.curve_selector == 0
+            && e.base_value == 0
+            && e.roll_low == 0
+            && e.roll_high == 0
+            && e.addition_fields == [0; 7]
+    });
+    json!({
+        "supported": rules.effect_definitions().map(|e| e.effect_id).collect::<std::collections::BTreeSet<_>>(),
+        "grace": rules.graces().collect::<Vec<_>>(),
+        "set": rules.set_effects(),
+        "fixed_zero": fixed_zero.map(|e| e.effect_id).collect::<std::collections::BTreeSet<_>>(),
+    })
+}
+
 /// `save.equipment_rules`: what natural generation places in each slot of one item.
 pub fn equipment_rules_json(data_root: &Path, params: &Value) -> Result<Value, HostError> {
     equipment_rules_json_for(data_root, params, None)
@@ -842,6 +859,7 @@ pub(crate) fn equipment_rules_json_for(
         .filter_map(|id| rules.effect(id).map(|effect| (id, (effect.flags >> 6) & 3)))
         .collect();
     let mut response = json!({
+        "definition_ids": definition_ids(rules),
         "item_id": item_id,
         "known": true,
         "rarity": rarity,

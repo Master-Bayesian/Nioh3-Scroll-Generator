@@ -91,7 +91,7 @@ pub fn validate(p: &Value) -> Result<(), HostError> {
     Ok(())
 }
 impl Equipment {
-    fn load(path: &Path) -> Result<Self, String> {
+    pub(crate) fn load(path: &Path) -> Result<Self, String> {
         let r = Resources::load(path)?;
         fn table<const N: usize>(t: &nioh3_pc30001::resources::Table<N>) -> EffectTableBytes {
             EffectTableBytes {
@@ -751,6 +751,15 @@ impl Equipment {
             audit.unverified.push(Finding::UnverifiedAcquisition);
         }
         let mut out = record_audit_json(&audit);
+        if let Some(slots) = record.get(0x34..0xdc) {
+            out["unlocked_slots"] = json!(slots
+                .as_chunks::<24>()
+                .0
+                .iter()
+                .enumerate()
+                .filter_map(|(i, s)| (s[13] & 0x40 == 0).then_some(i))
+                .collect::<Vec<_>>());
+        }
         if !value_diags.is_empty() {
             for list_key in ["findings", "unverified"] {
                 if let Some(items) = out[list_key].as_array_mut() {
@@ -1507,6 +1516,34 @@ mod tests {
         let e = Box::leak(Box::new(Equipment::load(&exe)?));
         let item = e.r.item(0x3ACE)?;
 
+        let ids = crate::equipment_rules::definition_ids(e.rules());
+        for id in [0x29af, 0xedde, 0x4e98, 0x4eef] {
+            assert!(ids["grace"]
+                .as_array()
+                .ok_or("expected array")?
+                .contains(&json!(id)));
+        }
+        assert!(ids["supported"]
+            .as_array()
+            .ok_or("expected array")?
+            .contains(&json!(22237)));
+        assert!(ids["fixed_zero"]
+            .as_array()
+            .ok_or("expected array")?
+            .contains(&json!(22237)));
+        assert!(ids["set"]
+            .as_array()
+            .ok_or("expected array")?
+            .contains(&json!(63158)));
+        assert!(!ids["fixed_zero"]
+            .as_array()
+            .ok_or("expected array")?
+            .contains(&json!(63158)));
+        for control in [64913, 8271, 44243] {
+            let values = e.values(63158, Some(control), 5, 190, false)?;
+            assert_eq!(values.len(), 1);
+            assert_eq!(values[0].value, 60);
+        }
         // Natural R5 graces MUST still exclude 0x4FA3 across masks 1, 2, 4.
         for m in [1u8, 2, 4] {
             let mut natural = std::collections::BTreeSet::new();
@@ -1563,6 +1600,42 @@ mod tests {
             json!([{"code": "blacksmith_temperable_grace", "slot": 5}]),
             "{audit}"
         );
+
+        std::env::set_var("NIOH3_PC30001_EXECUTABLE", &exe);
+        for roll in [0, 98, 99, 100] {
+            let mut source = bytes.clone();
+            source.extend_from_slice(&[0; 8]); // Owned records include the serial after the display bytes.
+            source[0xac..0xae].copy_from_slice(&0xcfa6u16.to_le_bytes());
+            source[0xb0..0xb4].copy_from_slice(&0xeb61u32.to_le_bytes());
+            source[0xb8] = roll;
+            let patch = || {
+                serde_json::from_value::<nioh3_save::character::EquipmentPatch>(json!({
+                    "effects":[{"index":5,"effect_id":0x4fa3,"value":0,"roll":99,"star":false}]
+                }))
+                .map_err(|err| err.to_string())
+            };
+            let mut save = patch()?;
+            e.patch(&source, &mut save).map_err(|err| err.to_string())?;
+            for result in [
+                nioh3_save::character::patch_equipment(&source, &save)
+                    .map_err(|err| err.to_string())?,
+                crate::runtime_app::pc3_live_equipment_patch(&source, patch()?)
+                    .map_err(|err| err.to_string())?,
+            ] {
+                assert_eq!(result[0xb8], 99);
+                assert_eq!(&result[..232], bytes);
+                assert_eq!(&result[232..], &source[232..]);
+                let checked = e.audit(&result, false);
+                assert_eq!(checked["findings"], json!([]));
+                assert_eq!(checked["info"], audit["info"]);
+            }
+        }
+        let mut locked = bytes.clone();
+        locked[0xb9] |= 0x40;
+        assert!(!e.audit(&locked, false)["unlocked_slots"]
+            .as_array()
+            .ok_or("expected array")?
+            .contains(&json!(5)));
 
         // With replayed=true, keeps unverified_acquisition and affixes_replayed=true.
         let replayed = e.audit(&bytes, true);

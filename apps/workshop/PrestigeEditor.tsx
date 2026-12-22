@@ -42,12 +42,14 @@ export function PrestigeEditor({ onBusy }: { onBusy?: (value: boolean) => void }
   const [busy, setBusy] = useState(false);
   const [resourcesPending, setResourcesPending] = useState(false);
   const [message, setMessage] = useState("");
+  const titleGeneration = useRef(0);
+  const titleOwner = useRef<Snapshot | null>(null);
   const mounted = useRef(false), running = useRef(false), callbacks = useRef(onBusy);
   callbacks.current = onBusy;
   const reviewHeading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     mounted.current = true;
-    return () => { mounted.current = false; };
+    return () => { mounted.current = false; titleGeneration.current++; };
   }, []);
   useEffect(() => {
     if (!review) return;
@@ -89,8 +91,15 @@ export function PrestigeEditor({ onBusy }: { onBusy?: (value: boolean) => void }
       callbacks.current?.(false);
     }
   }
-  async function readTitles(expected: Pick<Snapshot, "process_id" | "process_birth" | "owner_binding">) {
+  async function readTitles(expected: Snapshot) {
     if (!mounted.current) return;
+    const generation = ++titleGeneration.current;
+    const current = () => {
+      const owner = titleOwner.current;
+      return mounted.current && generation === titleGeneration.current &&
+        owner?.snapshot_id === expected.snapshot_id && owner.owner_binding === expected.owner_binding &&
+        owner.process_id === expected.process_id && owner.process_birth === expected.process_birth;
+    };
     setTitleLoading(true);
     setTitleError("");
     try {
@@ -98,7 +107,7 @@ export function PrestigeEditor({ onBusy }: { onBusy?: (value: boolean) => void }
         method: "runtime.title_progress_snapshot",
         params: {},
       });
-      if (!mounted.current) return;
+      if (!current()) return;
       if (!titles || !("title_progress" in titles)) {
         throw Error("TITLE_PROGRESS_SNAPSHOT_EXPECTED");
       }
@@ -115,7 +124,7 @@ export function PrestigeEditor({ onBusy }: { onBusy?: (value: boolean) => void }
       setTitleSnapshot(next);
       setTitleError("");
     } catch (error) {
-      if (!mounted.current) return;
+      if (!current()) return;
       setTitleSnapshot(null);
       const raw = errorText(error);
       const mapped = publicError(raw);
@@ -123,10 +132,12 @@ export function PrestigeEditor({ onBusy }: { onBusy?: (value: boolean) => void }
         mapped === raw ? "暂时无法读取称号进度。可重新读取人物数据。" : mapped,
       );
     } finally {
-      if (mounted.current) setTitleLoading(false);
+      if (current()) setTitleLoading(false);
     }
   }
   async function read() {
+    titleGeneration.current++;
+    titleOwner.current = null;
     setSnapshot(null);
     setTitleSnapshot(null);
     setTitleError("");
@@ -135,10 +146,11 @@ export function PrestigeEditor({ onBusy }: { onBusy?: (value: boolean) => void }
     const reply = await window.operations.execute({ method: "runtime.prestige_snapshot", params: {} });
     if (!reply || !("prestige" in reply)) throw Error("PRESTIGE_SNAPSHOT_EXPECTED");
     if (!mounted.current) return;
+    titleOwner.current = reply.prestige;
     setSnapshot(reply.prestige); setReview(null);
     setDrafts(Object.fromEntries(reply.prestige.categories.map(row => [row.category_id, String(row.available)])));
     // Title inspection failure must never disable valid Prestige Points or Resources editing.
-    await readTitles(reply.prestige);
+    void readTitles(reply.prestige);
   }
   function adopt(reply: unknown, id: string) {
     if (!reply || typeof reply !== "object" || !("prestige_edit" in reply)) throw Error("PRESTIGE_RESULT_EXPECTED");
@@ -171,6 +183,8 @@ export function PrestigeEditor({ onBusy }: { onBusy?: (value: boolean) => void }
     const reply = runtimeObserver ? await runtimeObserver.run(execute) : await execute();
     const next = adopt(reply, id);
     if (mounted.current && next && terminal(next.state)) {
+      titleGeneration.current++;
+      titleOwner.current = null;
       setSnapshot(null); setDrafts({}); setEditingCategory(null);
     }
   }
@@ -197,6 +211,14 @@ export function PrestigeEditor({ onBusy }: { onBusy?: (value: boolean) => void }
     if (!review || pending || resourcesPending || running.current) return;
     const selected = review;
     await run(async () => {
+      const category = selected.category.category_id;
+      const text = drafts[category]?.trim() ?? "";
+      if (snapshot?.snapshot_id !== selected.snapshot.snapshot_id ||
+          selectedCategory !== category || editingCategory !== category ||
+          !/^\d+$/.test(text) || Number(text) !== selected.available) {
+        setReview(null);
+        return;
+      }
       const id = crypto.randomUUID();
       // Failure to retain the recovery reference aborts before any dispatch.
       localStorage.setItem(storageKey, id); setPending(id); setReview(null); setEditingCategory(null);
@@ -233,7 +255,7 @@ export function PrestigeEditor({ onBusy }: { onBusy?: (value: boolean) => void }
   const selectedStats = titleStats.get(selectedCategory);
   const selectedLabel = labels[selectedCategory] ?? "";
   const isEditingSelected = editingCategory === selectedCategory && !!selectedCategoryInfo;
-  const editDisabled = busy || !!pending || resourcesPending || !selectedCategoryInfo?.editable;
+  const editDisabled = !!review || busy || !!pending || resourcesPending || !selectedCategoryInfo?.editable;
 
   return <section className="prestige-editor" aria-label={localize("称号与恩惠点数")}>
     <div className="character-toolbar prestige-toolbar">
@@ -278,8 +300,10 @@ export function PrestigeEditor({ onBusy }: { onBusy?: (value: boolean) => void }
                 key={id}
                 type="button"
                 data-title-category={id}
+                disabled={busy || !!review}
                 aria-pressed={selectedCategory === id}
                 onClick={() => {
+                  setReview(null);
                   setSelectedCategory(id);
                   setEditingCategory(null);
                 }}
@@ -372,6 +396,7 @@ export function PrestigeEditor({ onBusy }: { onBusy?: (value: boolean) => void }
                       type="button"
                       disabled={busy}
                       onClick={() => {
+                        setReview(null);
                         setDrafts(old => ({ ...old, [selectedCategoryInfo.category_id]: String(selectedCategoryInfo.available) }));
                         setEditingCategory(null);
                       }}
@@ -393,6 +418,7 @@ export function PrestigeEditor({ onBusy }: { onBusy?: (value: boolean) => void }
             embedded
             selectedCategory={selectedCategory}
             onSelectCategory={(id) => {
+              setReview(null);
               setSelectedCategory(id);
               setEditingCategory(null);
             }}
@@ -401,11 +427,10 @@ export function PrestigeEditor({ onBusy }: { onBusy?: (value: boolean) => void }
             ownerBinding={snapshot.owner_binding}
             loading={titleLoading}
             error={titleError}
-            disabled={busy || !!pending}
+            disabled={busy || !!pending || !!review}
             onReload={() => {
-              void run(async () => {
-                await readTitles(snapshot);
-              });
+              setReview(null);
+              void readTitles(snapshot);
             }}
           />
         </div>

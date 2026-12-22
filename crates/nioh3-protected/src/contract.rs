@@ -121,6 +121,7 @@ fn extend(value: &mut Value) {
                     }
                     if let Some(findings) = p.get("findings").cloned() {
                         p.insert("info".into(), findings);
+                        p.insert("unlocked_slots".into(), json!({"type":"array","maxItems":7,"items":{"type":"integer","minimum":0,"maximum":6}}));
                     }
                 }
                 if p.contains_key("plan_digest")
@@ -569,6 +570,11 @@ impl Contract {
         extend_equipment_unlock(request, response)?;
         extend_player_editor(request, response)?;
         extend_skill_capacity(request, response)?;
+        let ids = json!({"type":"array","maxItems":65536,"items":{"type":"integer","minimum":0,"maximum":65535}});
+        response["definitions"]["EquipmentRules"]["properties"]["definition_ids"] = json!({
+            "type":"object","additionalProperties":false,"required":["supported","grace","set","fixed_zero"],
+            "properties":{"supported":ids,"grace":ids,"set":ids,"fixed_zero":ids}
+        });
         let request = jsonschema::validator_for(&schemas[0]).map_err(|error| error.to_string())?;
         let response = jsonschema::validator_for(&schemas[1]).map_err(|error| error.to_string())?;
         Ok(Self {
@@ -959,6 +965,9 @@ fn grace_seeker_extension_preserves_raw_digest_and_validates_closed_shapes() -> 
     Ok(())
 }
 
+#[cfg(test)]
+include!("../../../tools/equipment_definition_contract_cases.rs");
+
 #[test]
 fn blacksmith_graces_extension_preserves_digest() -> Result<(), String> {
     let mut contract =
@@ -975,10 +984,12 @@ fn blacksmith_graces_extension_preserves_digest() -> Result<(), String> {
             "hell": false, "hell_capable": true, "soul_core": false,
             "familiarity_cap": 99900, "roles": [], "innate": [],
             "set_effect": null, "graces": [], "blacksmith_graces": [0x4FA3],
+            "definition_ids":{"supported":[22237,63158],"grace":[0x29af],"set":[63158],"fixed_zero":[22237]},
             "random_pool": [], "skill_pool": [], "hell_pool": [], "hell_skills": []
         }
     });
     assert!(contract.response_valid(&response));
+    check_unlocked_slots(|reply| contract.response_valid(reply));
     let mut bad = response.clone();
     bad["result"]["blacksmith_graces"] = json!(["0x4fa3"]);
     assert!(!contract.response_valid(&bad));

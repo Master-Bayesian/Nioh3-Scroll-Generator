@@ -7,7 +7,7 @@ import {
   createSlotCache, manualStar, queuedEffect, rollRepair, matchingSetRow, validateEffectValuesResponse,
   blacksmithOnlyGraces,
   isBlacksmithOnlyGrace,
-  resolveSelectedEffectValuePolicy,
+  resolveSelectedEffectValuePolicy, resolveFixedWrite,
   buildInstalledStarMap, canUseMaxValue, fetchSlotValuesWithRetry, hasRollAuditMismatch,
   lookupInstalledStar, maxStarMarkers, pc3LegalChangesFit, pc3LegalRange, pc3PlusCap,
   isSetBonusPlusDowngraded, resolveSlotStarMarker, setBonusPlusChange, setBonusPlusControl,
@@ -18,6 +18,17 @@ import {
   type SetBonusPlusIntent,
 } from "../../workshop/pc3-equipment-edit";
 import { publicError } from "../../workshop/public-errors";
+
+test("owned fixed writes preserve held rows and reject unresolved or locked replacements", () => {
+  assert.deepEqual(resolveFixedWrite(true, true, false), { kind: "held" });
+  assert.deepEqual(resolveFixedWrite(false, true, false), { kind: "unresolved" });
+  assert.deepEqual(resolveFixedWrite(false, true, true), { kind: "resolved", value: 0, roll: 99, star: false });
+  assert.deepEqual(resolveFixedWrite(false, false, true), { kind: "unresolved" });
+  const set = { star: false, values: [{ value: 60, roll_max: 100 }] };
+  assert.deepEqual(resolveFixedWrite(false, false, true, set), { kind: "resolved", value: 60, roll: 100, star: false });
+  assert.deepEqual(resolveFixedWrite(false, false, true, { ...set, values: [...set.values, ...set.values] }),
+    { kind: "unresolved" });
+});
 
 const legal = { level: 200, level_before_forge: 200, plus: 120, rarity: 5, familiarity: 99900 };
 
