@@ -1,18 +1,12 @@
-# Nioh 3 Studio 0.8.19
+# Nioh 3 Studio v0.8.20
 
-This Windows stable release consolidates PC 3.00.01 (`3.0.1.0`) and PC 3.00.02 (`3.0.2.0`) support, supersedes the `0.8.18-beta.x` pre-release line directly (`0.8.18-beta.x` installations left on the default `Stable` update channel auto-upgrade to `0.8.19`; installations manually switched to the `Beta` channel should switch back to `Stable` and check again or download `Nioh3Studio-0.8.19-win-x64.exe` directly), and preserves the existing PC 2.02 path for matching game files. Update inside Studio or run `Nioh3Studio-0.8.19-win-x64.exe` with Microsoft Edge WebView2 installed.
+Download **Nioh3Studio-0.8.20-win-x64.exe**. Back up your save before editing.
 
-## Highlights
+- Auto prefers CUDA ABI v3 for deep optimization and falls back to DirectCompute. RX 9070 users can use DirectCompute and its legacy recovery path.
+- Predict and search the seventh [添画] slot on R5 scrolls. Held effects outside the current pool can be restored in their original slots.
+- Grace Seeker uses saved equipment only. It suggests a route without applying changes or accounting for material and money costs. Stop if in-game results differ.
+- On verified PC 3.0.2.0, inspect progress for 477 titles (read-only). Player Editor separately supports editing resources, Prestige Points and Shura Blood Jade.
+- Review Set Bonus+ on eligible R5 fixed sets. Legal mode enforces game bounds. Modded mode allows supported exceptions within engine and storage limits and can produce unnatural equipment. The unified weapon selector distinguishes Normal, Hell and Enhanced arts. Live Add keeps Hell disabled and distinguishes seed selection from clearing an art.
+- Skill Capacity adds calibrated maps and live markers. RenoDX SDR controls are optional. Workshop is Light-only and defaults to vermilion + workshop. Version 0.8.20 does not automatically open the early-stable notice.
 
-- **PC 3.00.01 and 3.00.02 compatibility:** Reads verified local game tables for both builds (`1,533 / 1,534` mapped `archive_03` tables are SHA-256 identical between `3.0.1.0` and `3.0.2.0`). Controlled live writes and fresh-PID cold-reload checks are accepted for PC `3.0.2.0` (including the `+0x100` held consumable carry-cap guard, locked equipment edits, `equipment_add` preview `worn` fix, and `--game-file-version 3.0.2.0` save-role selector). PC `3.0.1.0` retains its live-write warning.
-- **PC3 ABI v3 GPU search (DirectCompute-first Auto):** Fused PC3 ABI v3 search runs across DirectCompute and CUDA, with `Auto` now preferring DirectCompute first while keeping explicit CUDA and DirectCompute overrides available.
-- **NG4/NG5 scroll and star-effect filters:** Distinguishes NG4 Standard Battle Scroll and NG5 Calamity Scroll (Normal Shura through floor 20, Deep Shura from floor 21), adds an optional finalized-preview filter for at least one starred ordinary effect, marks starred slots on cards (including slot 7), and preserves the filter across search continuation.
-- **Enhanced Martial Arts (`record +0x12`):** Supports the `353` legal Enhanced Martial Arts skills across 16 melee families on PC 3.x Ethereal (rarity 5+) non-Hell weapons, including loadout codes and favorites. Hints reflect verified `fn_068476C` channels: physical and elemental HP damage `+50%` (independent multiplier, unaffected by familiarity), Ki damage `+20%` (including Yokai max Ki reduction, no HP bonus), and `+0%` extra bonus when overridden by Hell Martial Art rules.
-- **Updater, telemetry, and startup notice:** Updates `beta -> stable` eligibility so updated `0.8.19+` builds on the `Beta` channel automatically discover future `Stable` releases (earlier `0.8.18-beta.x` builds manually set to `Beta` should switch back to `Stable` and check again or download the stable EXE once). Adds opt-out anonymous daily usage statistics in Settings (at most one heartbeat per UTC day and app version, sending only a SHA-256 hash of a random per-install UUID, app version, channel, UI locale, and sanitized game version — no raw ID, IP, Steam ID, username, machine name, or save data). Keeps the early-stable startup notice enabled for `0.8.19` with backup and feedback links.
-
-## Important notes and limits
-
-1. **Keep independent backups:** Back up your full save folder separately before editing saves or using live features.
-2. **PC `3.0.1.0` live writes remain unaccepted:** Controlled live-write acceptance covers PC `3.0.2.0` only; exact executable SHA-256 verification and runtime safety checks remain enforced.
-3. **Native scroll generation remains disabled on PC 3.x:** `product_enablement_allowed` remains `false` in the PC 3.x research profiles. Terrain override gameplay hits were not separately triggered during acceptance (armed and stopped cleanly only).
-4. **Updater and legacy saves:** Re-signing supports recognized PC 2.x and PC 3.x layouts; ordinary field edits on legacy saves require saving once in game. The PC 2.02 path remains available for matching game files.
+Offline checks and simulated previews cannot establish live-game compatibility, native window appearance or save persistence. Use supported game versions and verify results in game.

@@ -70,7 +70,7 @@ export function PrestigeEditor({ onBusy }: { onBusy?: (value: boolean) => void }
       callbacks.current?.(false);
     }
   }
-  async function readTitles(expected?: { process_id: number; process_birth: string }) {
+  async function readTitles(expected: Pick<Snapshot, "process_id" | "process_birth" | "owner_binding">) {
     if (!mounted.current) return;
     setTitleLoading(true);
     setTitleError("");
@@ -85,11 +85,13 @@ export function PrestigeEditor({ onBusy }: { onBusy?: (value: boolean) => void }
       }
       const next = titles.title_progress;
       if (
-        expected &&
-        (next.process_id !== expected.process_id ||
-          next.process_birth !== expected.process_birth)
+        !expected.owner_binding || next.owner_binding !== expected.owner_binding ||
+        next.process_id !== expected.process_id ||
+          next.process_birth !== expected.process_birth
       ) {
-        throw Error("TITLE_PROGRESS_STALE");
+        setTitleSnapshot(null);
+        setTitleError("角色已切换，请重新读取。");
+        return;
       }
       setTitleSnapshot(next);
       setTitleError("");
@@ -116,10 +118,7 @@ export function PrestigeEditor({ onBusy }: { onBusy?: (value: boolean) => void }
     setSnapshot(reply.prestige); setReview(null);
     setDrafts(Object.fromEntries(reply.prestige.categories.map(row => [row.category_id, String(row.available)])));
     // Title inspection failure must never disable valid Prestige Points or Resources editing.
-    await readTitles({
-      process_id: reply.prestige.process_id,
-      process_birth: reply.prestige.process_birth,
-    });
+    await readTitles(reply.prestige);
   }
   function adopt(reply: unknown, id: string) {
     if (!reply || typeof reply !== "object" || !("prestige_edit" in reply)) throw Error("PRESTIGE_RESULT_EXPECTED");
@@ -259,16 +258,14 @@ export function PrestigeEditor({ onBusy }: { onBusy?: (value: boolean) => void }
     <TitleProgressPanel
       snapshot={titleSnapshot}
       categories={snapshot?.categories}
+      ownerBinding={snapshot?.owner_binding}
       loading={titleLoading}
       error={titleError}
       disabled={busy || !!pending}
       onReload={() => {
         void run(async () => {
           if (snapshot) {
-            await readTitles({
-              process_id: snapshot.process_id,
-              process_birth: snapshot.process_birth,
-            });
+            await readTitles(snapshot);
           } else {
             await read();
           }

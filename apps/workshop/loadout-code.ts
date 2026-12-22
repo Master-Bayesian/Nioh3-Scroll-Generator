@@ -144,7 +144,7 @@ export function decodeLoadout(code: string): DecodedPiece[] {
     for (let slot = 0; slot < effectCount; slot += 1) {
       const id = reader.varint(0x1ffffffff);
       const value = reader.varint();
-      effects.push({ effect_id: (Math.floor(id / 2) + 2 ** 32 - 1) % 2 ** 32, value, ...(id % 2 ? { star: true } : {}) });
+      effects.push({ effect_id: (Math.floor(id / 2) + 2 ** 32 - 1) % 2 ** 32, value, star: id % 2 === 1 });
     }
     pieces.push({
       item_id,

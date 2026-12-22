@@ -1123,12 +1123,10 @@ impl CountEditor {
             // lock/favorite mark bit that this edit intentionally toggled.
             Some(desired) => {
                 let desired_bytes = hex_decode(desired)?;
-                let lock_changed =
-                    (desired_bytes[0x18] & RECORD_LOCK_FLAG_BIT)
-                        != (before[0x18] & RECORD_LOCK_FLAG_BIT);
-                let favorite_changed =
-                    (desired_bytes[0x1A] & RECORD_FAVORITE_FLAG_BIT)
-                        != (before[0x1A] & RECORD_FAVORITE_FLAG_BIT);
+                let lock_changed = (desired_bytes[0x18] & RECORD_LOCK_FLAG_BIT)
+                    != (before[0x18] & RECORD_LOCK_FLAG_BIT);
+                let favorite_changed = (desired_bytes[0x1A] & RECORD_FAVORITE_FLAG_BIT)
+                    != (before[0x1A] & RECORD_FAVORITE_FLAG_BIT);
                 stable_identity(&raw) == stable_identity(&desired_bytes)
                     && (!lock_changed
                         || (raw[0x18] & RECORD_LOCK_FLAG_BIT)
@@ -1138,7 +1136,8 @@ impl CountEditor {
                             == (desired_bytes[0x1A] & RECORD_FAVORITE_FLAG_BIT))
             }
             None => {
-                raw[COUNT_OFFSET] == plan.new_count && stable_identity(&raw) == stable_identity(&before)
+                raw[COUNT_OFFSET] == plan.new_count
+                    && stable_identity(&raw) == stable_identity(&before)
             }
         };
         if !written {

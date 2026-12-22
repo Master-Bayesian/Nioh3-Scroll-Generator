@@ -44,6 +44,7 @@ const fixture=()=>{
    const admitted_skills=window.__admittedSkills;
    return{save_id:p.save_id,source_sha256:source,currencies:{},equipment_slots:2500,equipment:[],generation:{difficulty,difficulties:[{difficulty,progress}],...(admitted_skills?{admitted_skills}:{})}};
   }
+  if(command.method==='save.equipment_rules'&&window.__rulesUnavailable)throw Error('RULES_UNAVAILABLE');
   if(command.method==='save.equipment_rules')return{item_id:p.item_id,known:true,enhanced_skills:[
    {skill:0x0606,bonus_kind:'hell_override_no_extra'},
    {skill:0x91b3,bonus_kind:'damage_50'},
@@ -64,7 +65,7 @@ const fixture=()=>{
    if(window.__fault){const unknown=window.__fault==='unknown';window.__states[id]=empty(id,unknown?'uncertain':'rejected_before_dispatch');window.__fault=null;throw Error(unknown?'RESPONSE_LOST: fixture status unresolved':"EQUIPMENT_BACKUP_SOURCE_REQUIRED: More than one save was found. Select the current character's SAVEDATA.BIN backup path, then prepare again; no native preview has run.");}
    window.__states[id]={operation_id:id,plan_digest:'a'.repeat(64),state:'prepared',process_id:42,slot_index:3,error:null,
    preview:{slot_index:3,item_id:p.item_id,appearance_id:p.item_id,quantity:1,level:p.level,level_before_forge:p.level,plus:p.plus,familiarity:0,inventory_key:0,seed:p.seed,rarity:p.rarity,effects:(window.__previewEffects??[44634,44635]).map(effect_id=>({effect_id,value:150,star:false})),
-    ...(p.enhanced_skill===undefined?{}:{enhanced_skill:p.enhanced_skill,enhanced_skill_bonus_kind:'hell_override_no_extra'}),
+    ...(p.enhanced_skill===undefined?(location.search.includes('pc3')&&p.rarity===5?{enhanced_skill:0x91b3,enhanced_skill_bonus_kind:'damage_50'}:{}):{enhanced_skill:p.enhanced_skill,enhanced_skill_bonus_kind:'hell_override_no_extra'}),
     ...(location.search.includes('pc3')?{set_bonus_plus:p.rarity===5}:{})}};
   }else if(command.method==='runtime.equipment_add_execute'){
    if(p.confirmed!==true||p.plan_digest!=='a'.repeat(64))throw Error('NOT_CONFIRMED');
@@ -334,11 +335,40 @@ try{
     await enhancedModeBtn.isDisabled() && await hellModeBtn.isDisabled() && await arts.isDisabled());
   await rarity.fill('5');
   await enhanced.waitForFunction(()=>!document.querySelector('[data-action=weapon-mode] [data-mode=enhanced]')?.disabled);
-  await enhancedModeBtn.click();
+  check(locale+' seeded label',await arts.locator('option:checked').innerText()===({
+    'zh-CN':'由种子决定','en-US':'Determined by seed','ja-JP':'シードで決定',
+  })[locale]);
+  for(const route of ['seeded','normal','none']){
+    if(route!=='seeded'){
+      await arts.selectOption(String(0x0606));
+      if(route==='normal')await enhanced.locator('[data-action=weapon-mode] [data-mode=normal]').click();
+      else await arts.selectOption('0');
+    }
+    await pc3Prepare.click();
+    await enhanced.locator('[data-state=prepared]').waitFor();
+    const actual=await enhanced.evaluate(()=>{
+      const p=window.__calls.findLast(call=>call.method==='runtime.equipment_add_prepare').params;
+      return [Object.hasOwn(p,'enhanced_skill'),p.enhanced_skill,window.__states[p.operation_id].preview.enhanced_skill];
+    });
+    assert.deepEqual(actual,route==='seeded'?[false,undefined,0x91b3]:[true,0,0]);
+    check(locale+' '+route+' preview matches payload',
+      (await enhanced.locator('.live-equipment-preview').innerText()).includes('+50%')===(route==='seeded'));
+    await enhanced.locator('[data-action=cancel-equipment]').click();
+    await enhanced.locator('[data-state=cancelled]').waitFor();
+    await enhanced.locator('[data-action=new-equipment]').click();
+    await enhancedModeBtn.click();
+  }
   const labels=await arts.locator('option').allTextContents();
   check(locale+' PC3 selector displays all supported combat bonus tags',
     ['+0%','+50%','+20%'].every(tag=>labels.some(label=>label.includes(tag))));
   await arts.selectOption(String(0x0606));
+  await enhanced.evaluate(()=>{window.__rulesUnavailable=true;});
+  await enhanced.locator('[data-field=level]').fill('199');
+  await enhanced.waitForFunction(()=>document.querySelector('[data-action=prepare-equipment]').disabled);
+  check(locale+' unavailable rules retain and block override',await arts.inputValue()===String(0x0606) && await pc3Prepare.isDisabled());
+  await enhanced.evaluate(()=>{window.__rulesUnavailable=false;});
+  await enhanced.locator('[data-field=level]').fill('200');
+  await enhanced.waitForFunction(()=>!document.querySelector('[data-action=prepare-equipment]').disabled);
   check(locale+' +0% warning is visible',(await enhanced.locator('.weapon-skill-status').innerText()).includes('+0%'));
   await rarity.fill('4');
   check(locale+' downgrade disables the selector and returns to normal mode',
@@ -351,7 +381,8 @@ try{
   await enhanced.locator('[data-action=prepare-equipment]').click();
   await enhanced.locator('[data-state=prepared]').waitFor();
   check(locale+' exact skill reaches the reviewed preview',
-   await enhanced.evaluate(()=>window.__calls.find(call=>call.method==='runtime.equipment_add_prepare').params.enhanced_skill===0x0606)
+   await enhanced.evaluate(()=>window.__calls.findLast(call=>call.method==='runtime.equipment_add_prepare').params.enhanced_skill===0x0606
+     && Object.values(window.__states).at(-1).preview.enhanced_skill===0x0606)
    && (await enhanced.locator('.live-equipment-preview').innerText()).includes('+0%'));
   check(locale+' PC3 review displays Set Bonus+',
     (await enhanced.locator('.live-equipment-preview').innerText()).includes(({

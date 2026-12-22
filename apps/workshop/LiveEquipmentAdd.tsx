@@ -69,8 +69,8 @@ export function LiveEquipmentAdd({onBusy,onAdded}:{onBusy?:(busy:boolean)=>void;
   const [query,setQuery]=useState(""),[kind,setKind]=useState(""),[type,setType]=useState(""),[school,setSchool]=useState("");
   const [item,setItem]=useState<number|null>(null);
   const [enhancedRules, setEnhancedRules] = useState<{item: number; rarity: number; skills: EnhancedSkillEntry[]; setBonusPlusEligible?: boolean} | null>(null);
-  const [enhancedMode, setEnhancedMode] = useState(false);
-  const [enhancedChoice, setEnhancedChoice] = useState<{item: number; skill: number} | null>(null);
+  type WeaponIntent = { kind: "seeded_auto" } | { kind: "explicit_none" } | { kind: "chosen_skill"; skill: number };
+  const [weaponIntent, setWeaponIntent] = useState<WeaponIntent>({ kind: "seeded_auto" });
   const [dropMask, setDropMask] = useState<DropMask>(1);
   const [level,setLevel]=useState(pc30001 ? "200" : "180"),[plus,setPlus]=useState("20"),[rarity,setRarity]=useState("4"),[manualSeed,setManualSeed]=useState("0");
   // The checkpoint backs up the save chosen in the shared picker; with none chosen the worker picks the only save.
@@ -116,19 +116,23 @@ export function LiveEquipmentAdd({onBusy,onAdded}:{onBusy?:(busy:boolean)=>void;
     setManualSeed(value);
   }
   function handleQuickTier(nextRarity: 5, nextDropMask: DropMask) {
+    if (rarity !== String(nextRarity)) setWeaponIntent({ kind: "seeded_auto" });
     setRarity(String(nextRarity));
     setDropMask(nextDropMask);
     setSelection(null);
   }
-  const skills = enhancedRules?.item === item ? enhancedRules.skills : undefined;
+  const skills = enhancedRules?.item === item && enhancedRules.rarity === numbers.rarity ? enhancedRules.skills : undefined;
   const canSelectSkill = canEditEnhancedSkill({pc3: pc30001, hell: false, rarity: numbers.rarity ?? 0, enhancedSkills: skills});
-  const chosenSkill = canSelectSkill && enhancedChoice?.item === item ? enhancedChoice.skill : undefined;
+  const chosenSkill = weaponIntent.kind === "chosen_skill" ? weaponIntent.skill
+    : weaponIntent.kind === "explicit_none" ? 0 : undefined;
+  const intentValid = chosenSkill === undefined || (canSelectSkill &&
+    (chosenSkill === 0 || skills?.some(entry => entry.skill === chosenSkill)));
   const weaponDraft = deriveWeaponSkillDraft({
     hell: false,
     hellSkill: 0,
     enhancedSkill: chosenSkill ?? 0,
     pending: null,
-    seededAuto: canSelectSkill && enhancedMode && chosenSkill === undefined,
+    seededAuto: canSelectSkill && weaponIntent.kind === "seeded_auto",
     allowSeededAuto: true,
   });
   const liveHellDisabledReason = "实时添加暂不支持直接生成地狱武器，请在存档编辑器中调整或使用合法掉落";
@@ -137,6 +141,7 @@ export function LiveEquipmentAdd({onBusy,onAdded}:{onBusy?:(busy:boolean)=>void;
     : undefined;
   useEffect(() => {
     if (!pc30001 || item === null) return;
+    setEnhancedRules(null);
     const reqRarity = numbers.rarity ?? 4;
     let current = true;
     void window.operations.execute({method:"save.equipment_rules",params:{
@@ -157,7 +162,7 @@ export function LiveEquipmentAdd({onBusy,onAdded}:{onBusy?:(busy:boolean)=>void;
     }).catch(() => { if (current) setEnhancedRules(null); });
     return () => { current = false; };
   }, [item, numbers.rarity, numbers.level]);
-  const valid=item!==null&&Object.values(numbers).every(value=>value!==null);
+  const valid=intentValid&&item!==null&&Object.values(numbers).every(value=>value!==null);
   const locked=busy||operation!==null;
   const terminal=result&&["verified","dispatched_unverified","cancelled","rejected_before_dispatch","rejected_before_insertion"].includes(result.state);
   const previewMatches = wantedReview.kind === "known" && !!result?.preview && matchesWanted(result.preview.effects, wantedReview.groups);
@@ -327,11 +332,11 @@ export function LiveEquipmentAdd({onBusy,onAdded}:{onBusy?:(busy:boolean)=>void;
       <div className="live-equipment-picker">
         <label><span>搜索装备</span><input value={query} onChange={event=>setQuery(event.target.value)} disabled={locked}/></label>
         <fieldset className="live-equipment-filters" disabled={locked}><FacetFilter majors={[...MAJOR_ORDER,SET_MAJOR].map(value=>[value,null])} major={kind} onMajor={value=>{setKind(value);setType("");setSchool("");}} types={kind===SET_MAJOR?ADD_SETS:(ADD_TYPES.get(kind)??[]).map(value=>[value,null])} type={type} onType={setType} school={school} onSchool={kind==="防具"?setSchool:null}/></fieldset>
-        <ul className="live-equipment-items">{rows.map(row=><li key={row.id}><button type="button" data-action="pick-equipment" aria-pressed={item===row.id} className={item===row.id?"active":""} disabled={locked} onClick={()=>{setItem(row.id);setEnhancedMode(false);setEnhancedChoice(null);}}>{itemName(row.id)}<small>{[row.type||row.major,row.school].filter(Boolean).join(" · ")}</small></button></li>)}</ul>
+        <ul className="live-equipment-items">{rows.map(row=><li key={row.id}><button type="button" data-action="pick-equipment" aria-pressed={item===row.id} className={item===row.id?"active":""} disabled={locked} onClick={()=>{if(item!==row.id)setWeaponIntent({kind:"seeded_auto"});setItem(row.id);}}>{itemName(row.id)}<small>{[row.type||row.major,row.school].filter(Boolean).join(" · ")}</small></button></li>)}</ul>
       </div>
       <div className="live-equipment-form">
         <h3>{item===null?"请选择装备":itemName(item)}</h3>
-        <div className="live-equipment-fields">{([["level","等级",level,setLevel],["plus","+值",plus,setPlus],["rarity","稀有度",rarity,(value: string)=>{setRarity(value);if(value!=="5"){setEnhancedMode(false);setEnhancedChoice(null);}}],["seed","生成种子",seed,changeSeed]] as const).map(([key,label,value,setter])=><label key={key}><span>{label}</span><input data-field={key} inputMode="numeric" value={value}
+        <div className="live-equipment-fields">{([["level","等级",level,setLevel],["plus","+值",plus,setPlus],["rarity","稀有度",rarity,(value: string)=>{if(value!==rarity)setWeaponIntent({kind:"seeded_auto"});setRarity(value);}],["seed","生成种子",seed,changeSeed]] as const).map(([key,label,value,setter])=><label key={key}><span>{label}</span><input data-field={key} inputMode="numeric" value={value}
           aria-invalid={pc30001 && key !== "seed" && numbers[key] === null}
           disabled={locked} onChange={event=>setter(event.target.value)}/>
           {pc30001 && key !== "seed" && <small className={numbers[key] === null ? "character-remove-note" : "equipment-notes"}>
@@ -368,27 +373,11 @@ export function LiveEquipmentAdd({onBusy,onAdded}:{onBusy?:(busy:boolean)=>void;
                 canEnableHell: false,
               });
               if (!next) return;
-              if (next.mode === "normal") {
-                setEnhancedMode(false);
-                setEnhancedChoice(null);
-              } else if (next.mode === "enhanced") {
-                setEnhancedMode(true);
-                setEnhancedChoice(next.seededAuto ? null : { item, skill: next.enhancedSkill });
-              }
+              setWeaponIntent(next.mode === "normal" ? { kind: "explicit_none" } : { kind: "seeded_auto" });
             }}
             onHellSkillChange={() => {}}
-            onEnhancedSkillChange={skill => {
-              if (skill === null) {
-                setEnhancedMode(true);
-                setEnhancedChoice(null);
-              } else if (skill === 0) {
-                setEnhancedMode(false);
-                setEnhancedChoice({ item, skill: 0 });
-              } else {
-                setEnhancedMode(true);
-                setEnhancedChoice({ item, skill });
-              }
-            }}
+            onEnhancedSkillChange={skill => setWeaponIntent(skill === null ? { kind: "seeded_auto" }
+              : skill === 0 ? { kind: "explicit_none" } : { kind: "chosen_skill", skill })}
           />
         )}
         <div className="live-equipment-backup">

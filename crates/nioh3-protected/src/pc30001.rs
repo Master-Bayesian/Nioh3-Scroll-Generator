@@ -174,13 +174,16 @@ impl Equipment {
             .collect();
         known_ids.sort_unstable();
         known_ids.dedup();
-        let known_effect_ranges = known_ids.into_iter().fold(Vec::<[u16; 2]>::new(), |mut acc, id| {
-            match acc.last_mut() {
-                Some(last) if last[1].checked_add(1) == Some(id) => last[1] = id,
-                _ => acc.push([id, id]),
-            }
-            acc
-        });
+        let known_effect_ranges =
+            known_ids
+                .into_iter()
+                .fold(Vec::<[u16; 2]>::new(), |mut acc, id| {
+                    match acc.last_mut() {
+                        Some(last) if last[1].checked_add(1) == Some(id) => last[1] = id,
+                        _ => acc.push([id, id]),
+                    }
+                    acc
+                });
         Ok(Self {
             r,
             bytes,
@@ -401,7 +404,11 @@ impl Equipment {
         let item = self.r.item(id)?;
         record[6..8].copy_from_slice(&level.to_le_bytes());
         let flags = long(record, 0x18) & !SET_BONUS_PLUS_FLAG
-            | if eq::set_bonus_plus_eligible(item, rarity) { SET_BONUS_PLUS_FLAG } else { 0 };
+            | if eq::set_bonus_plus_eligible(item, rarity) {
+                SET_BONUS_PLUS_FLAG
+            } else {
+                0
+            };
         record[0x18..0x1C].copy_from_slice(&flags.to_le_bytes());
         let value_level = lifecycle::birth_value_level(item[0x182], level, flags, grade);
         let mut slots = [[0; 24]; 7];
@@ -412,13 +419,7 @@ impl Equipment {
             s.copy_from_slice(from);
             if long(s, 4) != u32::MAX {
                 self.r
-                    .normalize_slot(
-                        word(s, 4),
-                        s[12],
-                        value_level,
-                        false,
-                        eq::secondary(item),
-                    )?
+                    .normalize_slot(word(s, 4), s[12], value_level, false, eq::secondary(item))?
                     .apply(s);
             }
         }
@@ -478,10 +479,15 @@ impl Equipment {
         skill: u16,
         flags: u32,
     ) -> Result<(), HostError> {
-        let row = self.r.item(item).map_err(|error|
-            HostError::coded("EQUIPMENT_HELL_COMBINATION_UNSUPPORTED", error))?;
+        let row = self
+            .r
+            .item(item)
+            .map_err(|error| HostError::coded("EQUIPMENT_HELL_COMBINATION_UNSUPPORTED", error))?;
         if !matches!(row[386], 1..=3 | 9) {
-            return Err(HostError::coded("EQUIPMENT_HELL_COMBINATION_UNSUPPORTED", "Unsupported equipment class"));
+            return Err(HostError::coded(
+                "EQUIPMENT_HELL_COMBINATION_UNSUPPORTED",
+                "Unsupported equipment class",
+            ));
         }
         let invalid = if hell {
             !eq::hell_eligible(row, flags, true) || !self.hell_skills(item, level).contains(&skill)
@@ -507,7 +513,9 @@ impl Equipment {
         if enhanced_skill == 0 {
             return Ok(());
         }
-        let row = self.r.item(item)
+        let row = self
+            .r
+            .item(item)
             .map_err(|error| HostError::coded("INVALID_ENHANCED_SKILL", error))?;
         if row[386] != 1 {
             return Err(HostError::coded(
@@ -548,19 +556,27 @@ impl Equipment {
         let fields =
             nioh3_save::character::equipment_fields(record).map_err(HostError::from_save)?;
         let id = fields.item_id;
-        let unsupported_item = || HostError::coded(
-            "EQUIPMENT_TEMPLATE_UNSUPPORTED",
-            format!("Unknown equipment template {id:#06x}"),
-        );
+        let unsupported_item = || {
+            HostError::coded(
+                "EQUIPMENT_TEMPLATE_UNSUPPORTED",
+                format!("Unknown equipment template {id:#06x}"),
+            )
+        };
         let row = self.r.item(id).map_err(|_| unsupported_item())?;
         let item = self.rules().item(id).ok_or_else(unsupported_item)?;
         let level = patch.level.unwrap_or(fields.level);
         let grade = Grade::new(patch.rarity.unwrap_or(fields.rarity))
             .map_err(|error| HostError::coded("EQUIPMENT_RARITY_UNSUPPORTED", error))?;
         if patch.level == Some(0) || patch.level_before_forge == Some(0) {
-            return Err(HostError::coded("EQUIPMENT_LEVEL_UNSUPPORTED", "Equipment levels must be positive"));
+            return Err(HostError::coded(
+                "EQUIPMENT_LEVEL_UNSUPPORTED",
+                "Equipment levels must be positive",
+            ));
         }
-        if patch.familiarity.is_some_and(|value| value > i32::MAX as u32) {
+        if patch
+            .familiarity
+            .is_some_and(|value| value > i32::MAX as u32)
+        {
             return Err(HostError::coded(
                 "EQUIPMENT_FAMILIARITY_UNSUPPORTED",
                 "Equipment familiarity exceeds the signed 32-bit range",
@@ -572,7 +588,10 @@ impl Equipment {
                 "Set Bonus+ requires rarity 5 equipment from a fixed set",
             ));
         }
-        if patch.set_bonus_plus.is_none() && patch.rarity.is_some_and(|rarity| rarity < fields.rarity && rarity < 5)
+        if patch.set_bonus_plus.is_none()
+            && patch
+                .rarity
+                .is_some_and(|rarity| rarity < fields.rarity && rarity < 5)
             && fields.set_bonus_plus
         {
             patch.set_bonus_plus = Some(false);
@@ -610,7 +629,10 @@ impl Equipment {
         let ordinary = self.rules().random_pool(item, grade.get());
         let mut seen = [false; 7];
         for e in &mut patch.effects {
-            if seen.get_mut(e.index).is_none_or(|slot| std::mem::replace(slot, true)) {
+            if seen
+                .get_mut(e.index)
+                .is_none_or(|slot| std::mem::replace(slot, true))
+            {
                 return Err(HostError::coded(
                     "EQUIPMENT_EFFECT_SLOT_INVALID",
                     format!("Effect slot {} is out of range or repeated", e.index),
@@ -627,10 +649,12 @@ impl Equipment {
                 e.skill_slot = None;
                 continue;
             }
-            let unsupported_effect = || HostError::coded(
-                "EQUIPMENT_EFFECT_ID_UNSUPPORTED",
-                format!("Unsupported effect {:#06x}", e.effect_id),
-            );
+            let unsupported_effect = || {
+                HostError::coded(
+                    "EQUIPMENT_EFFECT_ID_UNSUPPORTED",
+                    format!("Unsupported effect {:#06x}", e.effect_id),
+                )
+            };
             let key = u16::try_from(e.effect_id)
                 .ok()
                 .filter(|key| *key != 0)
@@ -703,7 +727,9 @@ impl Equipment {
                     for item in items.iter_mut() {
                         if item["code"] == "value_not_natural" {
                             if let Some(slot) = item["slot"].as_u64() {
-                                if let Some(diag) = value_diags.iter().find(|d| d.slot as u64 == slot) {
+                                if let Some(diag) =
+                                    value_diags.iter().find(|d| d.slot as u64 == slot)
+                                {
                                     item["lane"] = json!(diag.lane);
                                     item["roll"] = json!(diag.roll);
                                     item["expected_value"] = json!(diag.expected_value);
@@ -721,7 +747,15 @@ impl Equipment {
             let skill = word(record, 0x12);
             let flags = long(record, 0x18);
             if matches!(skill, 0x0606 | 0x6EB6)
-                && self.check_enhanced_skill(word(record, 0), record[0x30], flags & (1 << 20) != 0, skill, flags).is_ok()
+                && self
+                    .check_enhanced_skill(
+                        word(record, 0),
+                        record[0x30],
+                        flags & (1 << 20) != 0,
+                        skill,
+                        flags,
+                    )
+                    .is_ok()
             {
                 out["info"] = json!([finding_json(&Finding::EnhancedSkillDeadRoll)]);
             }
@@ -878,7 +912,8 @@ mod tests {
         Ok(())
     }
     #[test]
-    fn installed_modded_equipment_patch_preserves_exact_values_and_audits_them() -> Result<(), String> {
+    fn installed_modded_equipment_patch_preserves_exact_values_and_audits_them(
+    ) -> Result<(), String> {
         use nioh3_save::character::{equipment_fields, patch_equipment, EquipmentPatch};
 
         let Some(ref exe) = crate::pc30001_test_input::game() else {
@@ -897,43 +932,77 @@ mod tests {
             (json!({"plus":200}), "invalid_plus"),
             (json!({"plus":65535}), "invalid_plus"),
             (json!({"plus":50,"rarity":2}), "invalid_plus"),
-            (json!({"level":250,"effects":[{"index":0,"effect_id":0x629d,"value":10}]}), "invalid_level"),
+            (
+                json!({"level":250,"effects":[{"index":0,"effect_id":0x629d,"value":10}]}),
+                "invalid_level",
+            ),
             (json!({"level_before_forge":250}), "invalid_level"),
-            (json!({"level":65535,"level_before_forge":65535}), "invalid_level"),
+            (
+                json!({"level":65535,"level_before_forge":65535}),
+                "invalid_level",
+            ),
             (json!({"familiarity":2147483647}), "invalid_familiarity"),
         ] {
-            let mut patch: EquipmentPatch = serde_json::from_value(changes)
+            let mut patch: EquipmentPatch =
+                serde_json::from_value(changes).map_err(|error| error.to_string())?;
+            equipment
+                .patch(&raw, &mut patch)
                 .map_err(|error| error.to_string())?;
-            equipment.patch(&raw, &mut patch).map_err(|error| error.to_string())?;
             let edited = patch_equipment(&raw, &patch).map_err(|error| error.to_string())?;
             let fields = equipment_fields(&edited).map_err(|error| error.to_string())?;
             assert_eq!(fields.plus, patch.plus.unwrap_or(0));
             assert_eq!(fields.level, patch.level.unwrap_or(200));
-            assert_eq!(fields.level_before_forge, patch.level_before_forge.unwrap_or(200));
+            assert_eq!(
+                fields.level_before_forge,
+                patch.level_before_forge.unwrap_or(200)
+            );
             assert_eq!(fields.familiarity, patch.familiarity.unwrap_or(0));
             let audit = equipment.audit(&edited, false);
             assert_eq!(audit["verdict"], "unnatural", "{audit}");
-            let findings = audit["findings"].as_array().ok_or("missing audit findings")?;
-            assert!(findings.iter().any(|entry| entry["code"] == finding), "{audit}");
+            let findings = audit["findings"]
+                .as_array()
+                .ok_or("missing audit findings")?;
+            assert!(
+                findings.iter().any(|entry| entry["code"] == finding),
+                "{audit}"
+            );
             let mut metadata = EquipmentPatch {
                 locked: Some(true),
                 ..Default::default()
             };
-            equipment.patch(&edited, &mut metadata).map_err(|error| error.to_string())?;
-            let preserved = patch_equipment(&edited, &metadata).map_err(|error| error.to_string())?;
+            equipment
+                .patch(&edited, &mut metadata)
+                .map_err(|error| error.to_string())?;
+            let preserved =
+                patch_equipment(&edited, &metadata).map_err(|error| error.to_string())?;
             let preserved = equipment_fields(&preserved).map_err(|error| error.to_string())?;
             assert_eq!(preserved.level, fields.level);
             assert_eq!(preserved.level_before_forge, fields.level_before_forge);
         }
         for (changes, code) in [
             (json!({"rarity":6}), "EQUIPMENT_RARITY_UNSUPPORTED"),
-            (json!({"familiarity":2147483648u32}), "EQUIPMENT_FAMILIARITY_UNSUPPORTED"),
-            (json!({"effects":[{"index":0,"effect_id":65536,"value":0}]}), "EQUIPMENT_EFFECT_ID_UNSUPPORTED"),
-            (json!({"effects":[{"index":7,"effect_id":0x629d,"value":0}]}), "EQUIPMENT_EFFECT_SLOT_INVALID"),
-            (json!({"hell":false,"hell_skill":1}), "EQUIPMENT_HELL_COMBINATION_UNSUPPORTED"),
+            (
+                json!({"familiarity":2147483648u32}),
+                "EQUIPMENT_FAMILIARITY_UNSUPPORTED",
+            ),
+            (
+                json!({"effects":[{"index":0,"effect_id":65536,"value":0}]}),
+                "EQUIPMENT_EFFECT_ID_UNSUPPORTED",
+            ),
+            (
+                json!({"effects":[{"index":7,"effect_id":0x629d,"value":0}]}),
+                "EQUIPMENT_EFFECT_SLOT_INVALID",
+            ),
+            (
+                json!({"hell":false,"hell_skill":1}),
+                "EQUIPMENT_HELL_COMBINATION_UNSUPPORTED",
+            ),
         ] {
             let mut patch = serde_json::from_value(changes).map_err(|error| error.to_string())?;
-            let error = equipment.patch(&raw, &mut patch).err().ok_or("invalid patch was accepted")?;
+            let error = equipment
+                .patch(&raw, &mut patch)
+                .err()
+                .ok_or("invalid patch was accepted")?;
             assert_eq!(error.code, Some(code));
         }
         Ok(())
@@ -950,20 +1019,18 @@ mod tests {
                 .rows()
                 .iter()
                 .find(|r| {
-                    r[386] == mode
-                        && (family.is_none() || eq::melee_family_index(r) == family)
+                    r[386] == mode && (family.is_none() || eq::melee_family_index(r) == family)
                 })
                 .map(|r| word(r, 338))
                 .ok_or_else(|| format!("item exists for mode={mode} family={family:?}"))
         };
-        let katana = e
-            .r
-            .item
-            .rows()
-            .iter()
-            .find(|r| eq::melee_family_index(r) == Some(0) && eq::hell_eligible(r, 0, true))
-            .map(|r| word(r, 338))
-            .ok_or("hell-eligible katana exists")?;
+        let katana =
+            e.r.item
+                .rows()
+                .iter()
+                .find(|r| eq::melee_family_index(r) == Some(0) && eq::hell_eligible(r, 0, true))
+                .map(|r| word(r, 338))
+                .ok_or("hell-eligible katana exists")?;
         let ninja_sword = find_item(1, Some(1))?;
         let hatchets = find_item(1, Some(9))?;
         let ranged = find_item(2, None)?;
@@ -975,7 +1042,9 @@ mod tests {
         assert!(e
             .check_enhanced_skill(ninja_sword, 5, false, 0x0606, 0)
             .is_ok());
-        assert!(e.check_enhanced_skill(hatchets, 5, false, 0x6EB6, 0).is_ok());
+        assert!(e
+            .check_enhanced_skill(hatchets, 5, false, 0x6EB6, 0)
+            .is_ok());
         assert!(e.check_enhanced_skill(katana, 5, false, 0, 0).is_ok());
         assert!(e.check_enhanced_skill(armor, 5, false, 0, 0).is_ok());
 
@@ -1134,7 +1203,8 @@ mod tests {
             slot[4..8].fill(0xFF);
         }
         // Pre-populate slot 0 as an unmarked Grace (0xEDDE) with 0x08 lock bug bit + 0x40 skill bit.
-        let grace_norm = e.r.normalize_slot(0xEDDE, 100, 210, false, eq::secondary(armor_tpl))?;
+        let grace_norm =
+            e.r.normalize_slot(0xEDDE, 100, 210, false, eq::secondary(armor_tpl))?;
         let slot0 = 52;
         raw[slot0 + 4..slot0 + 8].copy_from_slice(&0xEDDEu32.to_le_bytes());
         raw[slot0 + 14] = 0x48; // high bits 0x48, low 3 bits = 0x00 (unmarked Grace!)
@@ -1143,7 +1213,8 @@ mod tests {
         grace_norm.apply(entry0);
         // Pre-populate slot 1 as an ordinary effect with a stale Grace bit.
         let ord_id = 0x629du16;
-        let ord_norm = e.r.normalize_slot(ord_id, 100, 210, false, eq::secondary(armor_tpl))?;
+        let ord_norm =
+            e.r.normalize_slot(ord_id, 100, 210, false, eq::secondary(armor_tpl))?;
         let slot1 = 52 + 24;
         raw[slot1 + 4..slot1 + 8].copy_from_slice(&u32::from(ord_id).to_le_bytes());
         raw[slot1 + 14] = 0x02; // stale Grace marker
@@ -1160,7 +1231,8 @@ mod tests {
                 "effect_id": 0xEDDE,
                 "value": grace_norm.value as u32,
             }]
-        })).map_err(|err| err.to_string())?;
+        }))
+        .map_err(|err| err.to_string())?;
         e.patch(&raw, &mut repair).map_err(|err| err.to_string())?;
         assert_eq!(repair.effects[0].role, Some(SlotRole::Grace));
         assert_eq!(repair.effects[0].group, None);
@@ -1176,8 +1248,10 @@ mod tests {
                 "value": grace_norm.value as u32,
                 "star": true,
             }]
-        })).map_err(|err| err.to_string())?;
-        e.patch(&repaired, &mut force_on).map_err(|err| err.to_string())?;
+        }))
+        .map_err(|err| err.to_string())?;
+        e.patch(&repaired, &mut force_on)
+            .map_err(|err| err.to_string())?;
         let starred = patch_equipment(&repaired, &force_on).map_err(|err| err.to_string())?;
         assert_eq!(starred[slot0 + 14], 0x4E);
 
@@ -1188,8 +1262,10 @@ mod tests {
                 "value": grace_norm.value as u32,
                 "star": false,
             }]
-        })).map_err(|err| err.to_string())?;
-        e.patch(&starred, &mut force_off).map_err(|err| err.to_string())?;
+        }))
+        .map_err(|err| err.to_string())?;
+        e.patch(&starred, &mut force_off)
+            .map_err(|err| err.to_string())?;
         let unstarred = patch_equipment(&starred, &force_off).map_err(|err| err.to_string())?;
         assert_eq!(unstarred[slot0 + 14], 0x4A);
 
@@ -1200,17 +1276,27 @@ mod tests {
                 "effect_id": u32::MAX,
                 "value": 0,
             }]
-        })).map_err(|err| err.to_string())?;
-        e.patch(&unstarred, &mut clear).map_err(|err| err.to_string())?;
+        }))
+        .map_err(|err| err.to_string())?;
+        e.patch(&unstarred, &mut clear)
+            .map_err(|err| err.to_string())?;
         assert_eq!(clear.effects[0].role, Some(SlotRole::Empty));
         let cleared = patch_equipment(&unstarred, &clear).map_err(|err| err.to_string())?;
-        assert_eq!(equipment_fields(&cleared).map_err(|err| err.to_string())?.effects[0].0, u32::MAX);
+        assert_eq!(
+            equipment_fields(&cleared)
+                .map_err(|err| err.to_string())?
+                .effects[0]
+                .0,
+            u32::MAX
+        );
         assert_eq!(cleared[slot0 + 14] & 0x07, 0);
         assert_eq!(cleared[slot0 + 14] & 0x08, 0x08);
 
         // Foreign set ID classifies as SlotRole::Set and reports template_set_mismatch = true.
         let some_set = *e.set_effects.iter().next().ok_or("missing set effect")?;
-        let (role, mismatch) = e.classify_effect_role(armor_tpl, some_set).map_err(|err| err.to_string())?;
+        let (role, mismatch) = e
+            .classify_effect_role(armor_tpl, some_set)
+            .map_err(|err| err.to_string())?;
         assert_eq!(role, SlotRole::Set);
         assert_eq!(mismatch, word(armor_tpl, 0x154) != some_set);
 

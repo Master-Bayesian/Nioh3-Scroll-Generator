@@ -1,9 +1,7 @@
 //! Only decided window prefixes can update the public job cursor.
 use super::*;
 use crate::direct_seed::DirectSeed;
-use crate::preimage::{
-    PreimageAccelerator, DEFAULT_OUTPUT_CAPACITY, MAX_OUTPUT_CAPACITY,
-};
+use crate::preimage::{PreimageAccelerator, DEFAULT_OUTPUT_CAPACITY, MAX_OUTPUT_CAPACITY};
 use std::sync::Mutex;
 
 const MAX_HITS_PER_WINDOW: u32 = 4096;
@@ -364,7 +362,10 @@ impl Scan {
                     receipt["recovery"] = json!("legacy_directcompute_failed");
                     let ds = DirectSeed::load_for_vendor(&fused.root, requested_vendor)
                         .ok_or("LEGACY_DIRECTCOMPUTE_UNAVAILABLE")?;
-                    (LegacyFallback::DirectSeed(ds), "directcompute_natural_fallback")
+                    (
+                        LegacyFallback::DirectSeed(ds),
+                        "directcompute_natural_fallback",
+                    )
                 }
                 Pivot::R4Primary { .. } => {
                     if cancelled() {
@@ -398,7 +399,14 @@ impl Scan {
             // Legacy recovery is DirectCompute-only. Bulk CPU opt-in and CUDA
             // availability cannot change the execution backend for this window.
             let decided = self
-                .collect_legacy_fallback(&legacy, requested_vendor, window, query, pending, cancelled)
+                .collect_legacy_fallback(
+                    &legacy,
+                    requested_vendor,
+                    window,
+                    query,
+                    pending,
+                    cancelled,
+                )
                 .map_err(|_| "LEGACY_DIRECTCOMPUTE_RETRY_FAILED")?;
             match decided {
                 Some((decided, vendor_id)) => {
@@ -524,9 +532,7 @@ impl Scan {
                                 window.start, window.end
                             ))
                         })?;
-                    if vendor_id == 0
-                        || (requested_vendor != 0 && vendor_id != requested_vendor)
-                    {
+                    if vendor_id == 0 || (requested_vendor != 0 && vendor_id != requested_vendor) {
                         return Err(failed(format!(
                             "legacy DirectCompute PrimaryPivot unexpected vendor 0x{vendor_id:04X}"
                         )));

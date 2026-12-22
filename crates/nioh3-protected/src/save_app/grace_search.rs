@@ -150,9 +150,7 @@ fn evaluate(
             Err(Failure::StepLimit) => "step_limit",
             Err(Failure::MissingMenu | Failure::Menu(_)) => "menu_unavailable",
             Err(Failure::InvalidTarget) => return Err(grace_error("GRACE_TARGET")),
-            Err(Failure::Input(_) | Failure::NoCandidate) => {
-                return Err(grace_error("GRACE_ITEM"))
-            }
+            Err(Failure::Input(_) | Failure::NoCandidate) => return Err(grace_error("GRACE_ITEM")),
         };
     }
     let start = if let End::Cycle { start, .. } = seq.end() {
@@ -231,7 +229,14 @@ mod tests {
             rarity: &[],
         };
         let run = |record: &Record, target, mask, cancelled| {
-            evaluate(record, ctx, &tables, target, mask, &AtomicBool::new(cancelled))
+            evaluate(
+                record,
+                ctx,
+                &tables,
+                target,
+                mask,
+                &AtomicBool::new(cancelled),
+            )
         };
         for (index, flags, status) in [(14, 2, "preview"), (14, 3, "locked"), (32, 2, "restricted")]
         {
@@ -268,7 +273,10 @@ mod tests {
                 );
             } else {
                 assert_eq!(preview["cycle_start"], -1);
-                assert_eq!(run(&record, CATALOG[11].effect, 0, false)?["status"], status);
+                assert_eq!(
+                    run(&record, CATALOG[11].effect, 0, false)?["status"],
+                    status
+                );
             }
         }
         Ok(())

@@ -384,7 +384,9 @@ impl Telemetry {
             OsFileLock::acquire_blocking(&self.state_lock_path()).map_err(|e| e.to_string())?;
         let mut state = match self.read_state_checked(&state_lock) {
             TelemetryStateLoad::Loaded(existing) => existing,
-            TelemetryStateLoad::Missing | TelemetryStateLoad::Corrupted => TelemetryState::default(),
+            TelemetryStateLoad::Missing | TelemetryStateLoad::Corrupted => {
+                TelemetryState::default()
+            }
         };
         state.enabled = enabled;
         if !enabled {
@@ -394,7 +396,12 @@ impl Telemetry {
         Ok(self.status_from(&state))
     }
 
-    pub fn spawn_ping(self: &Arc<Self>, channel: String, locale: String, game_version: String) -> bool {
+    pub fn spawn_ping(
+        self: &Arc<Self>,
+        channel: String,
+        locale: String,
+        game_version: String,
+    ) -> bool {
         if self.effective_endpoint().is_none() {
             return false;
         }
@@ -402,7 +409,13 @@ impl Telemetry {
         tokio::spawn(async move {
             let day = today_utc();
             let _ = telemetry
-                .ping_once(&channel, &locale, &game_version, env!("CARGO_PKG_VERSION"), &day)
+                .ping_once(
+                    &channel,
+                    &locale,
+                    &game_version,
+                    env!("CARGO_PKG_VERSION"),
+                    &day,
+                )
                 .await;
         });
         true
@@ -564,7 +577,9 @@ mod tests {
         }
     }
 
-    async fn mock_server(status_line: &'static str) -> (String, tokio::task::JoinHandle<Option<String>>) {
+    async fn mock_server(
+        status_line: &'static str,
+    ) -> (String, tokio::task::JoinHandle<Option<String>>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let url = format!("http://127.0.0.1:{}/v1/heartbeat", addr.port());
@@ -573,9 +588,8 @@ mod tests {
                 return None;
             };
             let body = read_http_body(&mut socket).await?;
-            let response = format!(
-                "HTTP/1.1 {status_line}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-            );
+            let response =
+                format!("HTTP/1.1 {status_line}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
             let _ = socket.write_all(response.as_bytes()).await;
             Some(body)
         });
@@ -634,18 +648,27 @@ mod tests {
 
     #[test]
     fn env_kill_switch_and_endpoint_validation() {
-        assert_eq!(resolve_endpoint(None, None).as_deref(), Some(DEFAULT_ENDPOINT));
+        assert_eq!(
+            resolve_endpoint(None, None).as_deref(),
+            Some(DEFAULT_ENDPOINT)
+        );
         assert_eq!(resolve_endpoint(Some("1"), None), None);
         assert_eq!(resolve_endpoint(Some("TRUE"), None), None);
         assert_eq!(resolve_endpoint(Some("yes"), None), None);
-        assert_eq!(resolve_endpoint(Some("0"), None).as_deref(), Some(DEFAULT_ENDPOINT));
+        assert_eq!(
+            resolve_endpoint(Some("0"), None).as_deref(),
+            Some(DEFAULT_ENDPOINT)
+        );
         assert_eq!(resolve_endpoint(None, Some("")), None);
         assert_eq!(resolve_endpoint(None, Some("   ")), None);
 
         // Trusted production HTTPS endpoint (exact host, default port, no userinfo).
         assert_eq!(
-            resolve_endpoint(None, Some("https://nioh3-stats.masterbayesian.com/v1/heartbeat"))
-                .as_deref(),
+            resolve_endpoint(
+                None,
+                Some("https://nioh3-stats.masterbayesian.com/v1/heartbeat")
+            )
+            .as_deref(),
             Some("https://nioh3-stats.masterbayesian.com/v1/heartbeat")
         );
         // Loopback test fixtures with explicit port.
@@ -662,9 +685,15 @@ mod tests {
         assert_eq!(resolve_endpoint(None, Some("https://example.com/hb")), None);
         assert_eq!(resolve_endpoint(None, Some("https://10.0.0.1/hb")), None);
         assert_eq!(resolve_endpoint(None, Some("https://192.168.1.1/hb")), None);
-        assert_eq!(resolve_endpoint(None, Some("https://169.254.169.254/latest")), None);
         assert_eq!(
-            resolve_endpoint(None, Some("https://nioh3-stats.masterbayesian.com:8443/v1/heartbeat")),
+            resolve_endpoint(None, Some("https://169.254.169.254/latest")),
+            None
+        );
+        assert_eq!(
+            resolve_endpoint(
+                None,
+                Some("https://nioh3-stats.masterbayesian.com:8443/v1/heartbeat")
+            ),
             None
         );
         assert_eq!(
@@ -678,7 +707,10 @@ mod tests {
             resolve_endpoint(None, Some("http://user:pass@127.0.0.1:8080/v1/heartbeat")),
             None
         );
-        assert_eq!(resolve_endpoint(None, Some("http://127.0.0.1/v1/heartbeat")), None);
+        assert_eq!(
+            resolve_endpoint(None, Some("http://127.0.0.1/v1/heartbeat")),
+            None
+        );
         assert_eq!(resolve_endpoint(None, Some("http://example.com/hb")), None);
         assert_eq!(resolve_endpoint(None, Some("ftp://127.0.0.1:21/hb")), None);
         assert_eq!(resolve_endpoint(None, Some("not a url")), None);
@@ -731,7 +763,11 @@ mod tests {
                 .ping_once("stable", "zh-CN", "3.0.2.0", "0.8.19", "2026-12-18")
                 .await;
             assert_eq!(outcome, TelemetryOutcome::StateCorrupted, "{name}");
-            assert_eq!(count.load(Ordering::SeqCst), 0, "{name} must send 0 HTTP requests");
+            assert_eq!(
+                count.load(Ordering::SeqCst),
+                0,
+                "{name} must send 0 HTTP requests"
+            );
             assert_eq!(
                 std::fs::read(&state_path).unwrap(),
                 payload,
@@ -891,12 +927,7 @@ mod tests {
         let leftover_tmps: Vec<_> = std::fs::read_dir(&dir)
             .unwrap()
             .filter_map(Result::ok)
-            .filter(|entry| {
-                entry
-                    .file_name()
-                    .to_string_lossy()
-                    .ends_with(".tmp")
-            })
+            .filter(|entry| entry.file_name().to_string_lossy().ends_with(".tmp"))
             .collect();
         assert!(leftover_tmps.is_empty(), "temp files must be cleaned up");
 
@@ -960,7 +991,10 @@ mod tests {
         );
         assert_eq!(count.load(Ordering::SeqCst), 2);
         let saved = telemetry.read_state();
-        assert_eq!(saved.sent_versions, vec!["0.8.19".to_owned(), "0.8.20".to_owned()]);
+        assert_eq!(
+            saved.sent_versions,
+            vec!["0.8.19".to_owned(), "0.8.20".to_owned()]
+        );
 
         // Next UTC day resets sent_versions.
         assert_eq!(
@@ -970,7 +1004,10 @@ mod tests {
             TelemetryOutcome::Sent
         );
         assert_eq!(count.load(Ordering::SeqCst), 3);
-        assert_eq!(telemetry.read_state().sent_versions, vec!["0.8.19".to_owned()]);
+        assert_eq!(
+            telemetry.read_state().sent_versions,
+            vec!["0.8.19".to_owned()]
+        );
 
         server.abort();
         let _ = std::fs::remove_dir_all(dir);
@@ -1034,7 +1071,8 @@ mod tests {
             let _ = read_http_body(&mut socket).await;
             let _ = received_tx.send(());
             let _ = release_rx.await;
-            let response = "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+            let response =
+                "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
             let _ = socket.write_all(response.as_bytes()).await;
         });
 
@@ -1064,8 +1102,14 @@ mod tests {
         let _ = server.await;
 
         let final_state = telemetry.read_state();
-        assert!(!final_state.enabled, "late 204 must not re-enable telemetry");
-        assert_eq!(final_state.install_id, None, "late 204 must not restore install_id");
+        assert!(
+            !final_state.enabled,
+            "late 204 must not re-enable telemetry"
+        );
+        assert_eq!(
+            final_state.install_id, None,
+            "late 204 must not restore install_id"
+        );
         assert_eq!(final_state.last_sent_day, None);
         assert!(final_state.sent_versions.is_empty());
 
@@ -1105,7 +1149,10 @@ mod tests {
             TelemetryOutcome::Sent
         );
         let _ = server_204.await.unwrap();
-        assert_eq!(telemetry_204.read_state().sent_versions, vec!["0.8.19".to_owned()]);
+        assert_eq!(
+            telemetry_204.read_state().sent_versions,
+            vec!["0.8.19".to_owned()]
+        );
 
         // Unreachable port (listen then immediately drop).
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1119,7 +1166,10 @@ mod tests {
             .ping_once("stable", "zh-CN", "unknown", "0.8.20", "2026-12-18")
             .await;
         assert_eq!(outcome2, TelemetryOutcome::FailedIgnored);
-        assert_eq!(unreachable.read_state().sent_versions, vec!["0.8.19".to_owned()]);
+        assert_eq!(
+            unreachable.read_state().sent_versions,
+            vec!["0.8.19".to_owned()]
+        );
         assert!(OsFileLock::try_acquire(&dir.join(LOCK_FILE))
             .unwrap()
             .is_some());

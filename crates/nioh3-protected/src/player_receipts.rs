@@ -141,7 +141,10 @@ mod tests {
             });
             store(&root, namespace, &receipt).unwrap();
             let path = dir.join(format!("{id}.json"));
-            assert!(assert_no_pending(&root).is_err(), "must block on {namespace}");
+            assert!(
+                assert_no_pending(&root).is_err(),
+                "must block on {namespace}"
+            );
             assert!(path.exists(), "must never silently clear {namespace}");
             std::fs::remove_file(&path).unwrap();
         }

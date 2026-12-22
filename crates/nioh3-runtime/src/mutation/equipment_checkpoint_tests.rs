@@ -316,7 +316,11 @@ fn pre_insert_guard_diagnostic_covers_set_bonus_and_skill_matrix_and_faults() {
             }
             preview[0x28..0x30].copy_from_slice(&[0xFF; 8]);
             let descriptor = preview_descriptor(0x8D5B, 200, 20, 5, set_bonus_plus);
-            assert!(set_bonus_plus_matches(&descriptor, &preview, set_bonus_plus));
+            assert!(set_bonus_plus_matches(
+                &descriptor,
+                &preview,
+                set_bonus_plus
+            ));
 
             let mut source = preview;
             source[0x28..0x30].copy_from_slice(&planned_serial.to_le_bytes());
@@ -330,14 +334,16 @@ fn pre_insert_guard_diagnostic_covers_set_bonus_and_skill_matrix_and_faults() {
                 "equipment_preview_before": { "serial": planned_serial },
                 "equipment_preview_after": { "serial": planned_serial + 1 },
             });
-            let clean = classify_pre_insert_guard(&base_receipt, &preview, planned_serial, skill.is_some());
+            let clean =
+                classify_pre_insert_guard(&base_receipt, &preview, planned_serial, skill.is_some());
             assert_eq!(clean.branch, PreInsertGuardBranch::Unknown);
 
             // Pointer fault takes precedence even when bytes match.
             let mut ptr_fault = base_receipt.clone();
             ptr_fault["builder_result"] = json!(allocation + DISPATCH_SOURCE_OFFSET + 8);
             assert_eq!(
-                classify_pre_insert_guard(&ptr_fault, &preview, planned_serial, skill.is_some()).branch,
+                classify_pre_insert_guard(&ptr_fault, &preview, planned_serial, skill.is_some())
+                    .branch,
                 PreInsertGuardBranch::BuilderPointer
             );
 
@@ -346,7 +352,12 @@ fn pre_insert_guard_diagnostic_covers_set_bonus_and_skill_matrix_and_faults() {
             bit19[0x1A] ^= 0x08;
             let mut bit19_receipt = base_receipt.clone();
             bit19_receipt["source_hex"] = json!(hex(&bit19));
-            let diag = classify_pre_insert_guard(&bit19_receipt, &preview, planned_serial, skill.is_some());
+            let diag = classify_pre_insert_guard(
+                &bit19_receipt,
+                &preview,
+                planned_serial,
+                skill.is_some(),
+            );
             assert_eq!(diag.branch, PreInsertGuardBranch::RebuiltRecordMismatch);
             assert_eq!(diag.first_diff_offset, Some(0x1A));
             assert_eq!(diag.field_category, Some("flags_or_bit19"));
@@ -356,14 +367,24 @@ fn pre_insert_guard_diagnostic_covers_set_bonus_and_skill_matrix_and_faults() {
             bad_serial[0x28..0x30].copy_from_slice(&(planned_serial + 9).to_le_bytes());
             let mut serial_receipt = base_receipt.clone();
             serial_receipt["source_hex"] = json!(hex(&bad_serial));
-            let diag = classify_pre_insert_guard(&serial_receipt, &preview, planned_serial, skill.is_some());
+            let diag = classify_pre_insert_guard(
+                &serial_receipt,
+                &preview,
+                planned_serial,
+                skill.is_some(),
+            );
             assert_eq!(diag.branch, PreInsertGuardBranch::SourceSerialMismatch);
             assert_eq!(diag.first_diff_offset, Some(0x28));
 
             // Counter fault when rebuilt bytes and source serial match.
             let mut counter_receipt = base_receipt.clone();
             counter_receipt["equipment_preview_after"]["serial"] = json!(planned_serial + 2);
-            let diag = classify_pre_insert_guard(&counter_receipt, &preview, planned_serial, skill.is_some());
+            let diag = classify_pre_insert_guard(
+                &counter_receipt,
+                &preview,
+                planned_serial,
+                skill.is_some(),
+            );
             assert_eq!(diag.branch, PreInsertGuardBranch::CounterMismatch);
             assert_eq!(diag.field_category, Some("serial_counter"));
         }
@@ -409,7 +430,10 @@ fn destination_diagnostic_classifies_every_range_and_preserves_free_padding() {
     valid_dest[0x24..0x28].copy_from_slice(&free[0x24..0x28]);
     valid_dest[0xE4..0xF0].copy_from_slice(&free[0xE4..0xF0]);
 
-    assert_eq!(classify_destination_mismatch(&valid_dest, &source, &free, order, false), Ok(()));
+    assert_eq!(
+        classify_destination_mismatch(&valid_dest, &source, &free, order, false),
+        Ok(())
+    );
 
     let cases = [
         (0x05_usize, DestinationRange::HeaderAndSkill, "00-18"),
@@ -423,7 +447,8 @@ fn destination_diagnostic_classifies_every_range_and_preserves_free_padding() {
     for (offset, expected_range, expected_label) in cases {
         let mut mutated = valid_dest;
         mutated[offset] ^= 0x08; // toggles bit 19 at 0x1A as well
-        let err = classify_destination_mismatch(&mutated, &source, &free, order, false).unwrap_err();
+        let err =
+            classify_destination_mismatch(&mutated, &source, &free, order, false).unwrap_err();
         assert_eq!(err.range, expected_range);
         assert_eq!(err.range.as_str(), expected_label);
         assert_eq!(err.first_diff_offset, offset);
@@ -438,5 +463,8 @@ fn destination_diagnostic_classifies_every_range_and_preserves_free_padding() {
             .range,
         DestinationRange::HeaderAndSkill
     );
-    assert_eq!(classify_destination_mismatch(&skill_changed, &source, &free, order, true), Ok(()));
+    assert_eq!(
+        classify_destination_mismatch(&skill_changed, &source, &free, order, true),
+        Ok(())
+    );
 }

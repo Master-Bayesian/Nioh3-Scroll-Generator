@@ -10,6 +10,19 @@ export interface PickerCandidate {
   disabledReason?: string;
   disabledAction?: { label: string; onClick: () => void };
 }
+export function visiblePickerOptions<C extends PickerCandidate>(candidates: C[], filtered: C[], heldId?: number) {
+  if (heldId !== undefined && Number.isInteger(heldId) && heldId !== EMPTY_EFFECT &&
+      !candidates.some(candidate => candidate.id === heldId && !candidate.disabledReason)) {
+    return [{ id: heldId } as C, ...filtered.filter(candidate => candidate.id !== heldId).slice(0, 399)];
+  }
+  return filtered.slice(0, 400);
+}
+
+export function restoreHeldSlot<T extends { id: string }>(slots: readonly T[], index: number, id: number, inScope: Set<string>) {
+  const held = slots[index];
+  return held && id === Number(held.id) && id !== EMPTY_EFFECT && !inScope.has(held.id) ? { ...held } : null;
+}
+
 export function hex(value: number) {
   return "0x" + value.toString(16).toUpperCase().padStart(4, "0");
 }
@@ -118,11 +131,12 @@ export function computeEffectPickerPlacement({
  * Effect picker: opening it always lists every candidate; only text typed after
  * opening filters the list, so the current effect never hides the others.
  */
-export function EffectPicker<C extends PickerCandidate>({ value, star, candidates, label, scrollEffects = false, showIds = false, onPick, accessibleName, placeholder = "（空）", unlockHint }: {
+export function EffectPicker<C extends PickerCandidate>({ value, star, candidates, heldId, label, scrollEffects = false, showIds = false, onPick, accessibleName, placeholder = "（空）", unlockHint }: {
   value: string;
   /** The saved star marker of the current effect, when it is unchanged. */
   star?: boolean;
   candidates: C[];
+  heldId?: number;
   label: (candidate: C) => string;
   scrollEffects?: boolean;
   showIds?: boolean;
@@ -155,8 +169,8 @@ export function EffectPicker<C extends PickerCandidate>({ value, star, candidate
         return (name + " " + localized + " " + hex(candidate.id)).toLowerCase().includes(needle);
       })
       : candidates;
-    return list.slice(0, 400);
-  }, [candidates, filter, label, locale, scrollEffects]);
+    return visiblePickerOptions(candidates, list, heldId);
+  }, [candidates, heldId, filter, label, locale, scrollEffects]);
   const metadata = open && scrollEffects
     ? scrollEffectMetadata(shown.map(candidate => ({ id: candidate.id, name: label(candidate) })), showIds)
     : undefined;

@@ -133,7 +133,9 @@ fn extend(value: &mut Value) {
                     );
                 }
                 if (p.contains_key("level_before_forge") && p.contains_key("familiarity"))
-                    || (p.contains_key("candidate_digest") && p.contains_key("seed") && p.contains_key("effects"))
+                    || (p.contains_key("candidate_digest")
+                        && p.contains_key("seed")
+                        && p.contains_key("effects"))
                 {
                     p.insert("set_bonus_plus".into(), json!({"type":"boolean"}));
                 }

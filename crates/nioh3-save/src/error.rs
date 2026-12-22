@@ -7,33 +7,63 @@ use std::fmt;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SaveReadError {
     /// The blob is not exactly [`crate::layout::USER_SAVE_BYTES`] long.
-    SaveLength { expected: usize, actual: usize },
+    SaveLength {
+        expected: usize,
+        actual: usize,
+    },
     /// The blob does not start with the decrypted-user-save magic.
     SaveMagic,
     /// The blob is too small to contain the whole fixed inventory region.
-    InventoryRegionTruncated { needed: usize, actual: usize },
+    InventoryRegionTruncated {
+        needed: usize,
+        actual: usize,
+    },
     /// A slot index outside `0..SCROLL_SLOT_COUNT`.
-    SlotIndex { index: usize },
+    SlotIndex {
+        index: usize,
+    },
     /// The record selected for a template/unmapped read is empty.
-    EmptyRecord { slot_index: usize },
+    EmptyRecord {
+        slot_index: usize,
+    },
     /// The requested playthrough has no authentic or synthesizable template.
-    TemplateUnavailable { playthrough: u8 },
+    TemplateUnavailable {
+        playthrough: u8,
+    },
     /// A playthrough outside `1..=5`.
-    Playthrough { playthrough: u8 },
+    Playthrough {
+        playthrough: u8,
+    },
     /// The declared record type is not a mapped scroll category.
-    UnmappedRecord { slot_index: usize, record_type: u16 },
+    UnmappedRecord {
+        slot_index: usize,
+        record_type: u16,
+    },
     /// The path does not end in `SAVEDATA??`.
-    SlotDirectory { path: String },
+    SlotDirectory {
+        path: String,
+    },
     /// The directory above `SAVEDATA??` is not a numeric Steam account id.
-    AccountDirectory { path: String },
+    AccountDirectory {
+        path: String,
+    },
     /// Save discovery was pointed at something that is not a readable directory.
-    DiscoveryRoot { path: String },
+    DiscoveryRoot {
+        path: String,
+    },
     /// An encrypted container whose length matches neither shipped container.
-    ContainerLength { actual: usize },
+    ContainerLength {
+        actual: usize,
+    },
     /// Filesystem trouble while reading or writing a save or a journal record.
-    Io { path: String, message: String },
+    Io {
+        path: String,
+        message: String,
+    },
     /// The save no longer matches the identity an operation was prepared for.
-    SaveChanged { path: String },
+    SaveChanged {
+        path: String,
+    },
     /// A digest check did not match, so the write is refused.
     IntegrityMismatch {
         path: String,
@@ -41,9 +71,14 @@ pub enum SaveReadError {
         actual: String,
     },
     /// A plan, backup or operation identifier this host does not own.
-    UnknownIdentifier { kind: &'static str, value: String },
+    UnknownIdentifier {
+        kind: &'static str,
+        value: String,
+    },
     /// A commit finished in a state that cannot be proven either way.
-    CommitUncertain { message: String },
+    CommitUncertain {
+        message: String,
+    },
     /// The target bytes were durably committed, but the terminal record could
     /// not be persisted. Distinct from [`Self::CommitUncertain`]: the caller
     /// must not treat this as a replayable, not-committed operation.
@@ -56,32 +91,58 @@ pub enum SaveReadError {
     /// `encrypt_container` was handed bytes that are already a container.
     ContainerAlreadyEncrypted,
     /// A user container decrypted to a buffer without the user-save magic.
-    DecryptedMagic { actual: Vec<u8> },
+    DecryptedMagic {
+        actual: Vec<u8>,
+    },
     /// A record-level field access was rejected by the domain codec.
     Record(nioh3_domain::record::RecordError),
     /// A field window would run past the end of the buffer it was read from.
-    FieldOutOfRange { offset: usize, width: usize },
+    FieldOutOfRange {
+        offset: usize,
+        width: usize,
+    },
     /// A write-side helper was handed a buffer that is not one record long.
-    RecordLength { expected: usize, actual: usize },
+    RecordLength {
+        expected: usize,
+        actual: usize,
+    },
     /// A write-side helper was handed a record whose type word is zero.
     RecordTypeZero,
     /// An insert-style write targeted a slot that still holds bytes.
-    SlotNotZeroed { slot_index: usize },
+    SlotNotZeroed {
+        slot_index: usize,
+    },
     /// A free-slot-only write targeted an occupied slot.
-    SlotOccupied { slot_index: usize },
+    SlotOccupied {
+        slot_index: usize,
+    },
     /// An allocation has no value left in its namespace.
-    AllocationExhausted { kind: &'static str },
+    AllocationExhausted {
+        kind: &'static str,
+    },
     /// An allocation produced (or was handed) a value outside its valid range.
-    AllocationValue { field: &'static str },
+    AllocationValue {
+        field: &'static str,
+    },
     /// A product transform was handed inputs the shipped reference refuses.
-    InvalidTransform { message: String },
+    InvalidTransform {
+        message: String,
+    },
     ShuraJadeGain(nioh3_domain::shura_jade::GainError),
     /// A stored plan or receipt failed validation as untrusted input.
-    TamperedRecord { kind: &'static str, message: String },
+    TamperedRecord {
+        kind: &'static str,
+        message: String,
+    },
     /// A transaction step was refused because the plan's target does not match.
-    PlanTargetMismatch { expected: String, actual: String },
+    PlanTargetMismatch {
+        expected: String,
+        actual: String,
+    },
     /// The fault gate injected a failure at a named commit stage.
-    InjectedFault { stage: String },
+    InjectedFault {
+        stage: String,
+    },
     /// A new write plan was refused because the same save still owns an
     /// unresolved operation from an earlier process.
     UnresolvedTargetOperation {
@@ -92,7 +153,10 @@ pub enum SaveReadError {
     /// A batch install found colliding record serials it must not rewrite.
     AppendOnlyRepairRequired,
     /// A batch install has no contiguous run long enough for its records.
-    InsufficientContiguousSlots { first_slot: usize, needed: usize },
+    InsufficientContiguousSlots {
+        first_slot: usize,
+        needed: usize,
+    },
 }
 
 impl fmt::Display for SaveReadError {

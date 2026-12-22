@@ -174,7 +174,18 @@ fn real_archive_raw_filter() {
             for rarity in [3, 4, 5] {
                 // Expanded (rev 2) R4 with a Grace map routes away from the fused shader
                 // because Unfinished Masterpiece (ID 1) is replayed in Rust on the safe pivot.
-                if rarity == 4 && revision == 2 && pc.map(Profile::parse(&query_params(&query(&pc, revision, rarity, category, extra), 0)).unwrap()).is_some() {
+                if rarity == 4
+                    && revision == 2
+                    && pc
+                        .map(
+                            Profile::parse(&query_params(
+                                &query(&pc, revision, rarity, category, extra),
+                                0,
+                            ))
+                            .unwrap(),
+                        )
+                        .is_some()
+                {
                     continue;
                 }
                 if category == 5 && rarity == 4 && !device.supports_calamity_path_reveal() {

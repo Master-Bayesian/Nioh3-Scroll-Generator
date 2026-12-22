@@ -37,9 +37,7 @@ pub const EVENT_BASE_OFFSET: u64 = 0x1C30;
 pub const DEFEAT_MAP_OFFSET: u64 = 0x1E30;
 pub const CLAIM_MAP_OFFSET: u64 = 0x5E90;
 
-pub const CATEGORIES: [u32; 9] = [
-    50152, 19338, 41583, 29207, 60307, 1486, 18917, 50326, 41813,
-];
+pub const CATEGORIES: [u32; 9] = [50152, 19338, 41583, 29207, 60307, 1486, 18917, 50326, 41813];
 
 const MAX_MAP_BUCKETS: u64 = 65_536;
 const PAGE_SIZE: u64 = 0x1000;
@@ -404,12 +402,13 @@ fn parse_profile(legacy_raw: &str, v3_raw: &str) -> Result<Profile30002, Runtime
     }
     let mut sites = Vec::with_capacity(sites_obj.len());
     for (rva_hex, expected) in sites_obj {
-        let rva = u64::from_str_radix(rva_hex, 16)
-            .map_err(|_| invalid("invalid title signature RVA"))?;
+        let rva =
+            u64::from_str_radix(rva_hex, 16).map_err(|_| invalid("invalid title signature RVA"))?;
         let length = expected[0]
             .as_u64()
             .filter(|n| *n > 0 && *n <= 4096)
-            .ok_or_else(|| invalid("invalid title signature length"))? as usize;
+            .ok_or_else(|| invalid("invalid title signature length"))?
+            as usize;
         let sha256 = expected[1]
             .as_str()
             .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
@@ -489,7 +488,8 @@ fn parse_profile(legacy_raw: &str, v3_raw: &str) -> Result<Profile30002, Runtime
             .ok_or_else(|| invalid("invalid title index"))? as usize;
         let parameter_index = entry["parameter_index"]
             .as_u64()
-            .ok_or_else(|| invalid("invalid parameter index"))? as usize;
+            .ok_or_else(|| invalid("invalid parameter index"))?
+            as usize;
         let kind = entry["kind"]
             .as_u64()
             .filter(|k| *k <= 2)
@@ -594,13 +594,20 @@ fn read_table(
     Ok(rows)
 }
 
-fn read_rows_30002(m: &dyn InventoryMemory, profile: &Profile30002) -> Result<Snapshot, RuntimeError> {
+fn read_rows_30002(
+    m: &dyn InventoryMemory,
+    profile: &Profile30002,
+) -> Result<Snapshot, RuntimeError> {
     let module = m.module_base();
     let process = m.process();
     let owner = locate_roots(m, PlayerBuild::Pc30002.character_layout())?.player;
 
     let player_root = checked_add(module, pc30001::V30002_PLAYER, "player root")?;
-    if read_ptr(m, read_ptr(m, checked_add(player_root, 0x10, "owner slot")?)?)? != owner {
+    if read_ptr(
+        m,
+        read_ptr(m, checked_add(player_root, 0x10, "owner slot")?)?,
+    )? != owner
+    {
         return Err(invalid("Title ownership differs from the loaded character"));
     }
     let record = read_ptr(m, checked_add(player_root, 0x28, "record slot")?)?;
@@ -608,7 +615,10 @@ fn read_rows_30002(m: &dyn InventoryMemory, profile: &Profile30002) -> Result<Sn
 
     let manager = read_ptr(m, checked_add(module, MANAGER_PTR_RVA, "manager slot")?)?;
     let expected_manager = checked_add(module, EXPECTED_MANAGER_RVA, "expected manager")?;
-    let eval_owner = read_ptr(m, checked_add(module, EVAL_OWNER_PTR_RVA, "eval owner slot")?)?;
+    let eval_owner = read_ptr(
+        m,
+        checked_add(module, EVAL_OWNER_PTR_RVA, "eval owner slot")?,
+    )?;
     let expected_eval_owner = checked_add(module, EXPECTED_EVAL_OWNER_RVA, "expected eval owner")?;
     if manager != expected_manager || eval_owner != expected_eval_owner {
         return Err(invalid("Unexpected title parameter or evaluation owner"));
@@ -724,7 +734,8 @@ fn read_rows_30002(m: &dyn InventoryMemory, profile: &Profile30002) -> Result<Sn
                 match defeats.get(&key).copied() {
                     None => (key, None, Availability::Absent),
                     Some(node) => {
-                        let raw_count = read_word(cached, checked_add(node, 0x18, "defeat count")?)?;
+                        let raw_count =
+                            read_word(cached, checked_add(node, 0x18, "defeat count")?)?;
                         // Preserve raw u32 count without presentation clamping.
                         (key, Some(u64::from(raw_count)), Availability::Present)
                     }
@@ -881,7 +892,14 @@ mod tests {
         })
     }
 
-    fn write_hash_map(mem: &mut SparseMemory, map_addr: u64, buckets_addr: u64, sentinel: u64, mask: u64, entries: &[(u32, u64, &[u8])]) {
+    fn write_hash_map(
+        mem: &mut SparseMemory,
+        map_addr: u64,
+        buckets_addr: u64,
+        sentinel: u64,
+        mask: u64,
+        entries: &[(u32, u64, &[u8])],
+    ) {
         let bucket_count = (mask + 1) as usize;
         for i in 0..bucket_count {
             mem.write_u64(buckets_addr + (i as u64) * 16, sentinel);
@@ -894,7 +912,10 @@ mod tests {
             mem.write_u64(node_addr + 8, sentinel);
             mem.write(node_addr + 0x10, &key_bytes);
             mem.write(node_addr + 0x14, payload);
-            by_bucket.entry(fnv1a(&key_bytes) & mask).or_default().push(node_addr);
+            by_bucket
+                .entry(fnv1a(&key_bytes) & mask)
+                .or_default()
+                .push(node_addr);
         }
         for (bucket_idx, nodes) in by_bucket {
             let b_addr = buckets_addr + bucket_idx * 16;
@@ -953,7 +974,8 @@ mod tests {
             if t.kind == 0 {
                 cond_rows[c_off + 8..c_off + 10].copy_from_slice(&(t.key as u16).to_le_bytes());
             } else if t.kind == 1 {
-                cond_rows[c_off + 0x0C..c_off + 0x0E].copy_from_slice(&(t.key as u16).to_le_bytes());
+                cond_rows[c_off + 0x0C..c_off + 0x0E]
+                    .copy_from_slice(&(t.key as u16).to_le_bytes());
             }
             let t_off = i * 0x58;
             title_rows[t_off + 8..t_off + 0x0C].copy_from_slice(&t.id.to_le_bytes());
@@ -982,7 +1004,10 @@ mod tests {
         let inv_root = 0x2_0010_1000u64;
         mem.write_u64(base + layout.inventory_pointer_rva, inventory);
         mem.write_u64(inventory, inv_root);
-        for kind in [pc30001::Container::Equipment, pc30001::Container::ScrollMain] {
+        for kind in [
+            pc30001::Container::Equipment,
+            pc30001::Container::ScrollMain,
+        ] {
             let (offset, stride, count) = kind.layout();
             mem.write_u64(inv_root + offset + (stride * count) as u64, count as u64);
         }
@@ -1000,15 +1025,41 @@ mod tests {
         mem.write_u64(base + EVAL_OWNER_PTR_RVA, eval_owner);
 
         // Table indirections: store = **(manager + offset)
-        let write_tbl = |m: &mut SparseMemory, slot_addr: u64, ptr_holder: u64, store: u64, count: u32, data: &[u8]| {
+        let write_tbl = |m: &mut SparseMemory,
+                         slot_addr: u64,
+                         ptr_holder: u64,
+                         store: u64,
+                         count: u32,
+                         data: &[u8]| {
             m.write_u64(slot_addr, ptr_holder);
             m.write_u64(ptr_holder, store);
             m.write_u32(store + 4, count);
             m.write(store + 8, data);
         };
-        write_tbl(&mut mem, manager + RANK_TABLE_OFFSET, 0x2_0040_0000, 0x2_0040_1000, RANK_COUNT as u32, &rank_rows);
-        write_tbl(&mut mem, manager + TITLE_TABLE_OFFSET, 0x2_0041_0000, 0x2_0041_1000, TITLE_COUNT as u32, &title_rows);
-        write_tbl(&mut mem, manager + CONDITION_TABLE_OFFSET, 0x2_0042_0000, 0x2_0042_1000, CONDITION_COUNT as u32, &cond_rows);
+        write_tbl(
+            &mut mem,
+            manager + RANK_TABLE_OFFSET,
+            0x2_0040_0000,
+            0x2_0040_1000,
+            RANK_COUNT as u32,
+            &rank_rows,
+        );
+        write_tbl(
+            &mut mem,
+            manager + TITLE_TABLE_OFFSET,
+            0x2_0041_0000,
+            0x2_0041_1000,
+            TITLE_COUNT as u32,
+            &title_rows,
+        );
+        write_tbl(
+            &mut mem,
+            manager + CONDITION_TABLE_OFFSET,
+            0x2_0042_0000,
+            0x2_0042_1000,
+            CONDITION_COUNT as u32,
+            &cond_rows,
+        );
 
         // Ordinary counters and event flags.
         let mut counts = vec![0u8; ORDINARY_CELL_COUNT * 8];
@@ -1018,15 +1069,34 @@ mod tests {
         mem.write(body + ORDINARY_BASE_OFFSET, &counts);
 
         let mut flags = vec![0u8; EVENT_FLAG_COUNT];
-        let evs: Vec<_> = profile.titles.iter().filter(|t| t.kind == 1).take(2).collect();
+        let evs: Vec<_> = profile
+            .titles
+            .iter()
+            .filter(|t| t.kind == 1)
+            .take(2)
+            .collect();
         flags[evs[0].key as usize] = 1; // met
         flags[evs[1].key as usize] = 2; // undocumented -> Unknown
         mem.write(body + EVENT_BASE_OFFSET, &flags);
 
         // Defeat map: include one high raw value (> 999_999_999) and leave others absent.
-        let defs: Vec<_> = profile.titles.iter().filter(|t| t.kind == 2).take(1).collect();
+        let defs: Vec<_> = profile
+            .titles
+            .iter()
+            .filter(|t| t.kind == 2)
+            .take(1)
+            .collect();
         let defeat_payload = 1_500_000_000u32.to_le_bytes();
-        let defeat_node_payload = [0, 0, 0, 0, defeat_payload[0], defeat_payload[1], defeat_payload[2], defeat_payload[3]];
+        let defeat_node_payload = [
+            0,
+            0,
+            0,
+            0,
+            defeat_payload[0],
+            defeat_payload[1],
+            defeat_payload[2],
+            defeat_payload[3],
+        ];
         write_hash_map(
             &mut mem,
             body + DEFEAT_MAP_OFFSET,
@@ -1064,11 +1134,21 @@ mod tests {
         assert_eq!(p.titles.iter().filter(|t| t.kind == 1).count(), 30);
         assert_eq!(p.titles.iter().filter(|t| t.kind == 2).count(), 114);
         let expected_counts = [
-            (50152, 45), (19338, 45), (41583, 60), (29207, 68), (60307, 82),
-            (1486, 40), (18917, 43), (50326, 48), (41813, 46),
+            (50152, 45),
+            (19338, 45),
+            (41583, 60),
+            (29207, 68),
+            (60307, 82),
+            (1486, 40),
+            (18917, 43),
+            (50326, 48),
+            (41813, 46),
         ];
         for (cat, count) in expected_counts {
-            assert_eq!(p.titles.iter().filter(|t| t.category_id == cat).count(), count);
+            assert_eq!(
+                p.titles.iter().filter(|t| t.category_id == cat).count(),
+                count
+            );
         }
         // Empty/corrupt catalog must fail closed.
         assert!(parse_profile("{}", "{}").is_err());
@@ -1129,7 +1209,11 @@ mod tests {
         assert_eq!(tp["owner_binding"].as_str().unwrap().len(), 64);
         assert_eq!(tp["snapshot_id"].as_str().unwrap().len(), 64);
         assert!(!rendered.to_string().contains("200000000"));
-        assert!(tp["titles"].as_array().unwrap().iter().all(|t| t["editable"] == false));
+        assert!(tp["titles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|t| t["editable"] == false));
     }
 
     #[test]
@@ -1193,10 +1277,7 @@ mod tests {
             0x2_0060_0000,
             0x2_0060_F000,
             15,
-            &[
-                (key, 0x2_0061_0000, &[1]),
-                (key, 0x2_0061_0040, &[0]),
-            ],
+            &[(key, 0x2_0061_0000, &[1]), (key, 0x2_0061_0040, &[0])],
         );
         assert!(read_rows_30002(&mem, &profile).is_err());
 
@@ -1220,7 +1301,14 @@ mod tests {
         let (mut mem1, profile) = build_valid_fixture();
         let s1 = read_rows_30002(&mem1, &profile).unwrap();
         mem1.write_u64(0x2_0020_0000, 0x2_0030_1000);
-        assert_ne!(s1.owner_binding(), Snapshot { body: 0x2_0030_1000, ..s1.clone() }.owner_binding());
+        assert_ne!(
+            s1.owner_binding(),
+            Snapshot {
+                body: 0x2_0030_1000,
+                ..s1.clone()
+            }
+            .owner_binding()
+        );
 
         // Process birth switch during inspection fails closed.
         let (mut mem, profile) = build_valid_fixture();
@@ -1263,11 +1351,17 @@ mod tests {
     #[test]
     fn rejects_unexpected_manager_and_eval_owner() {
         let (mut mem, profile) = build_valid_fixture();
-        mem.write_u64(mem.base + MANAGER_PTR_RVA, mem.base + EXPECTED_MANAGER_RVA + 8);
+        mem.write_u64(
+            mem.base + MANAGER_PTR_RVA,
+            mem.base + EXPECTED_MANAGER_RVA + 8,
+        );
         assert!(read_rows_30002(&mem, &profile).is_err());
 
         let (mut mem, profile) = build_valid_fixture();
-        mem.write_u64(mem.base + EVAL_OWNER_PTR_RVA, mem.base + EXPECTED_EVAL_OWNER_RVA + 8);
+        mem.write_u64(
+            mem.base + EVAL_OWNER_PTR_RVA,
+            mem.base + EXPECTED_EVAL_OWNER_RVA + 8,
+        );
         assert!(read_rows_30002(&mem, &profile).is_err());
     }
 }

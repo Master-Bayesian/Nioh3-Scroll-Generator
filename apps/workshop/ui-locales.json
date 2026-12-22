@@ -7193,8 +7193,8 @@
       "ルールや入手経路の追加確認が必要です。"
     ],
     "由种子决定": [
-      "Use seed-generated art",
-      "シード生成に従う"
+      "Determined by seed",
+      "シードで決定"
     ],
     "装备已加入背包，但强化武技未能回读确认。请在游戏中核对栏位": [
       "The equipment was added. The Enhanced Martial Art could not be verified. Check this inventory slot in the game",
@@ -10220,7 +10220,7 @@
       "Invalid protection settings.",
       "保護設定が無効です。"
     ],
-    "修改角色的称号进度、恩惠点数、储存精华、武功、武家阶级、常世的残思和修罗血玉。": [
+    "查看称号进度，修改恩惠点数、储存精华、武功、武家阶级、常世的残思与修罗血玉。": [
       "Inspect title progress and edit Prestige Points, stored Amrita, Glory, clan rank, Soul Fragments and Shura Blood Jade.",
       "称号進捗の確認と、恩恵ポイント、貯蔵アムリタ、武功、武家の役職、常世の残思、修羅血玉の編集ができます。"
     ],
@@ -10355,6 +10355,18 @@
     "重新读取称号进度": [
       "Reload title progress",
       "称号進捗を再読込"
+    ],
+    "地狱武器与强化武技不能同时保留。": [
+      "Hell and Enhanced Martial Arts cannot be kept together.",
+      "地獄武器と強化武技は併用できません。"
+    ],
+    "更正数值": [
+      "Correct value",
+      "数値を修正"
+    ],
+    "套装+ 待确认": [
+      "Set Bonus+ pending verification",
+      "揃え効果+ は確認待ちです"
     ]
   },
   "game": {

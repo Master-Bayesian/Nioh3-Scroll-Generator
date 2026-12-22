@@ -160,6 +160,9 @@ const fixedSet = (slot, rarity, set_bonus_plus, verdict) => ({
 const saveEquipment = pc3 ? [
   fixedSet(42, 4, false, 'natural'), fixedSet(43, 5, false, 'unverified'),
   fixedSet(44, 5, true, 'natural'), fixedSet(45, 4, true, 'unnatural'),
+  { ...fixedSet(46, 5, false, 'unnatural'), hell: true, hell_skill: 41288, enhanced_skill: 1542 },
+  { ...fixedSet(47, 5, false, 'unnatural'), hell: true, hell_skill: 123 },
+  fixedSet(48, 5, false, 'natural'),
 ] : [equipment(42), equipment(43)];
 const saveCharacter = {
   save_id: saveId, source_sha256: sourceSha, currencies: { amrita: 0, gold: 0 },
@@ -197,12 +200,14 @@ window.__seed.execute = async (command) => {
   if (method === 'save.operations') return { operations: [] };
   if (method === 'save.character') return structuredClone(saveCharacter);
   if (method === 'save.equipment_rules' && pc3) {
+    if (window.__seed.failSetRules) throw Error("RULES_UNAVAILABLE");
     if (window.__seed.holdSetRules) {
       window.__seed.holdSetRules = false;
       await new Promise(resolve => { window.__seed.releaseSetRules = resolve; });
     }
     return {
       ...rules(params.item_id), rarity: params.rarity, roles: ['set'], set_effect: 15, familiarity_cap: 99900,
+      hell_capable: true, hell_skills: [41288], enhanced_skills: [{skill:1542,bonus_kind:'hell_override_no_extra'}],
       set_bonus_plus_eligible: params.rarity === 5 && !window.__seed.ineligibleSetRules,
     };
   }
@@ -246,15 +251,15 @@ window.__seed.execute = async (command) => {
   if (method === 'runtime.effect_values') {
     const header = { effect_id: params.effect_id, rarity: params.rarity, level: params.level };
     if (params.effect_id === 0xcdcc) {
-      const response = { ...header, star: true, values: [{ value: 232, roll_min: 96, roll_max: 96, top_fraction: 1 }, { value: 240, roll_min: 100, roll_max: 100, top_fraction: 0.5 }] };
+      const response = { ...header, star: true, values: [{ value: 232, roll_min: 96, roll_max: 96, probability: 0.5, top_fraction: 1 }, { value: 240, roll_min: 100, roll_max: 100, probability: 0.5, top_fraction: 0.5 }] };
       if (window.__seed.holdStarValues) return new Promise(resolve => {
         window.__seed.releaseStarValues = () => resolve(response);
       });
       return response;
     }
     const values = [0x53d4, 0x3da6, 0xf0fb].includes(params.effect_id)
-      ? [{ value: 1, roll_min: 1, roll_max: 2, top_fraction: 1 }]
-      : [{ value: 50, roll_min: 1, roll_max: 1, top_fraction: 1 }, { value: 100, roll_min: 2, roll_max: 2, top_fraction: 0.5 }];
+      ? [{ value: 1, roll_min: 1, roll_max: 2, probability: 0.5, top_fraction: 1 }]
+      : [{ value: 50, roll_min: 1, roll_max: 1, probability: 0.5, top_fraction: 1 }, { value: 100, roll_min: 2, roll_max: 2, probability: 0.5, top_fraction: 0.5 }];
     return { ...header, star: false, values };
   }
   if (method === 'runtime.equipment_seeds') {
@@ -812,6 +817,17 @@ try {
 
     await select(43);
     await setPlus.check();
+    await page.evaluate(() => { window.__seed.failSetRules = true; });
+    await detail.locator('.character-fields input').first().fill('182');
+    await detail.locator('.character-set-plus-fallback').getByText('重试').waitFor();
+    await checkSetPlus('Failed rules preserve pending repair without allowing edits', true, false);
+    assert(await apply.isDisabled());
+    await page.evaluate(() => { window.__seed.failSetRules = false; });
+    await detail.locator('.character-set-plus-fallback').getByText('重试').click();
+    await enabledSetPlus.waitFor();
+    await checkSetPlus('Retry restores verified repair intent', true, true);
+    await detail.locator('.character-fields input').first().fill('180');
+    await enabledSetPlus.waitFor();
     await checkSetPlus('Legal mode allows cancelling a checked missing-bit R5 repair', true, true);
     await setPlus.uncheck();
     await lock.check();
@@ -864,6 +880,38 @@ try {
     await level.fill('180');
     await enabledSetPlus.waitFor();
     await checkSetPlus('Fresh eligible rules do not restore an abandoned repair', false, true);
+    await select(46);
+    await modded.click();
+    await detail.getByText('地狱武器与强化武技不能同时保留。').waitFor();
+    assert(await apply.isDisabled());
+    await detail.locator('[data-action=clear-weapon-skill]').click();
+    assert.equal(await detail.locator('[data-action=weapon-skill]').inputValue(), '41288');
+    await stage('Clear Enhanced preserves Hell and its skill', 46, { enhanced_skill: 0 });
+    await select(47);
+    await modded.click();
+    assert(await apply.isDisabled());
+    await detail.locator('[data-action=clear-weapon-skill]').filter({ hasText: /^普通$/ }).click();
+    await stage('Unsupported Hell explicitly returns to Normal', 47, { hell: false, hell_skill: 0 });
+    await select(48);
+    await detail.locator('[data-mode=enhanced]').click();
+    await level.fill('181');
+    await enabledSetPlus.waitFor();
+    assert(await apply.isDisabled());
+    assert.equal(await detail.locator('.weapon-skill-row').getAttribute('data-weapon-draft'), 'enhanced_pending');
+    await detail.locator('[data-mode=normal]').click();
+    await modded.click();
+    await setPlus.check();
+    await detail.locator('.effect-picker input').first().focus();
+    await detail.locator('.effect-picker-list button').first().click();
+    await detail.locator('.character-set-plus-fallback').getByText('套装+ 待确认').waitFor();
+    await checkSetPlus('Empty Set row preserves a disabled fallback', true, false);
+    assert(await apply.isDisabled());
+    const picker = detail.locator('.effect-picker input').first();
+    await picker.focus();
+    await detail.locator('.effect-picker-list button').nth(2).click();
+    await checkSetPlus('Replaced Set row cannot submit a repair', true, false);
+    assert(await apply.isDisabled());
+    record('Weapon conflicts and pending mode survive rule refresh', true);
     await page.close();
   }
   if (nativePage && runLabel !== 'before') {

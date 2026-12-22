@@ -252,7 +252,9 @@ impl Installed {
             let i = rows
                 .iter()
                 .position(|row| roster::option_id(row) == *option)
-                .ok_or_else(|| CollectorError::new("INVALID_REQUEST", "unknown installed terrain"))?;
+                .ok_or_else(|| {
+                    CollectorError::new("INVALID_REQUEST", "unknown installed terrain")
+                })?;
             q.auxiliary.terrain_row_indices.push(i as u32);
         }
         if q.enemy_variant == crate::query::EnemyVariant::Expedition {
@@ -284,9 +286,7 @@ impl Installed {
         } else {
             None
         };
-        let evaluated = projected_effects
-            .as_deref()
-            .unwrap_or(&candidate.effects);
+        let evaluated = projected_effects.as_deref().unwrap_or(&candidate.effects);
         let ordinary: Vec<_> = evaluated
             .iter()
             .filter(|e| e.metadata & 0x20000 == 0 && e.effect_id != 1)
@@ -414,7 +414,10 @@ impl Installed {
                 composition.initial_challenge_capacity,
             )?;
         }
-        Ok(((candidate, data, transfer, composition), revision_prediction))
+        Ok((
+            (candidate, data, transfer, composition),
+            revision_prediction,
+        ))
     }
     pub fn catalog(
         &self,
@@ -515,7 +518,16 @@ impl Installed {
                 row
             })
             .collect::<Vec<_>>();
-        let enemies=self.r.roster(p.revision).iter().filter(|r|r[18]&(1<<(ng-1))!=0).map(|r|{let id=long(r,4);json!({"lookup_key":id,"role":r[21],"name":resolve_enemy_name(&c.enemy_names, id)})}).collect::<Vec<_>>();
+        let enemies = self
+            .r
+            .roster(p.revision)
+            .iter()
+            .filter(|r| r[18] & (1 << (ng - 1)) != 0)
+            .map(|r| {
+                let id = long(r, 4);
+                json!({"lookup_key":id,"role":r[21],"name":resolve_enemy_name(&c.enemy_names, id)})
+            })
+            .collect::<Vec<_>>();
         let terrain = roster::terrains(&self.r, p.revision).iter().map(|row| {
             let keys = roster::keys(row);
             let name = if keys.is_empty() {
@@ -587,7 +599,8 @@ mod enemy_name_tests {
     fn resolve_enemy_name_covers_original_only_keys_without_hex() {
         let keys = [0x3EC8A_u32, 0x6F167, 0x594DC, 0x91A67];
         for label in ["见越入道", "Mikoshi Nyudo", "見越し入道"] {
-            let index: BTreeMap<u32, String> = keys.into_iter().map(|k| (k, label.into())).collect();
+            let index: BTreeMap<u32, String> =
+                keys.into_iter().map(|k| (k, label.into())).collect();
             for key in keys {
                 let resolved = resolve_enemy_name(&index, key);
                 assert_eq!(resolved, label);

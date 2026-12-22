@@ -128,7 +128,12 @@ export function validateEffectValuesResponse(
     && candidate.rarity === rarity
     && candidate.level === level
     && Array.isArray(candidate.values)
-    && candidate.values.length > 0;
+    && (typeof candidate.star === "boolean" || candidate.star === null)
+    && candidate.values.length > 0
+    && candidate.values.every(entry => entry && Number.isSafeInteger(entry.value)
+      && Number.isSafeInteger(entry.roll_min) && Number.isSafeInteger(entry.roll_max)
+      && entry.roll_min >= 0 && entry.roll_min <= entry.roll_max && entry.roll_max <= 255
+      && Number.isFinite(entry.probability) && Number.isFinite(entry.top_fraction));
 }
 
 export function canUseMaxValue(state: SlotValuesState | undefined): state is Extract<SlotValuesState, { kind: "ready" }> {
@@ -149,7 +154,7 @@ export function hasRollAuditMismatch(
 }
 
 /**
- * Load per-slot legal values with validation, cache eviction on failure,
+ * Load per-slot legal values with validation,
  * single auto-retry per identity, and stale-completion rejection.
  */
 export async function fetchSlotValuesWithRetry(params: {
@@ -182,6 +187,62 @@ export async function fetchSlotValuesWithRetry(params: {
     }
   }
   return { kind: "unavailable", retryKey: params.retryKey, reason: lastReason, attempts: 2 };
+}
+
+export function createSlotCache() {
+  const ready = new Map<string, SlotEffectValuesPayload>();
+  // Siblings in a render generation share the same freshness guard.
+  const pending = new WeakMap<() => boolean, Map<string, Promise<SlotValuesState>>>();
+  return {
+    get: (key: string) => ready.get(key),
+    async load(params: Parameters<typeof fetchSlotValuesWithRetry>[0]): Promise<SlotValuesState> {
+      const { retryKey, isCurrent } = params;
+      if (isCurrent && !isCurrent()) return { kind: "empty" };
+      const cached = ready.get(retryKey);
+      if (cached) return { kind: "ready", retryKey, entries: cached, star: cached.star };
+      const requests = isCurrent ? pending.get(isCurrent) ?? new Map<string, Promise<SlotValuesState>>() : null;
+      if (isCurrent && requests) pending.set(isCurrent, requests);
+      const task = requests?.get(retryKey) ?? fetchSlotValuesWithRetry(params);
+      requests?.set(retryKey, task);
+      const state = await task;
+      if (state.kind === "empty" || (isCurrent && !isCurrent())) return { kind: "empty" };
+      if (requests?.get(retryKey) === task) requests.delete(retryKey);
+      if (state.kind === "ready" && !ready.has(retryKey)) ready.set(retryKey, state.entries);
+      const sibling = ready.get(retryKey);
+      return sibling ? { kind: "ready", retryKey, entries: sibling, star: sibling.star } : state;
+    },
+  };
+}
+
+type RollFinding = { code: string; slot?: number | null; roll?: number; familiarity_mismatch?: boolean };
+export function rollRepair(
+  audit: { findings?: RollFinding[]; unverified?: RollFinding[] } | null | undefined,
+  index: number, originalId: number | undefined, id: number | null, value: string,
+  staged: number | null, legal: readonly { value: number; roll_min: number; roll_max: number }[],
+) {
+  if (originalId !== id || !hasRollAuditMismatch(audit, index)) return null;
+  const diagnostic = [...(audit?.findings ?? []), ...(audit?.unverified ?? [])].find(entry =>
+    entry.slot === index && (entry.code === "value_not_natural" || entry.code === "roll_out_of_range"));
+  const match = legal.find(entry => String(entry.value) === value.trim());
+  if (!match) return { kind: "correct_value" } as const;
+  if (staged !== null && staged >= match.roll_min && staged <= match.roll_max) return null;
+  if (!diagnostic || !Number.isInteger(diagnostic.roll) ||
+      (diagnostic.roll === match.roll_max && !diagnostic.familiarity_mismatch)) return { kind: "warning" } as const;
+  return { kind: "repair", roll: match.roll_max } as const;
+}
+
+export function manualStar(intent: StarIntent, inherited: boolean | undefined, derived: boolean | null | undefined) {
+  if (intent === "inherit" && inherited != null) return inherited;
+  if (intent === "force_on" || intent === "force_off") return starIntentEffective(intent, inherited, derived);
+  return derived ?? undefined;
+}
+
+export function queuedEffect(index: number, effect_id: number, value: number, star?: boolean) {
+  return { index, effect_id, value, ...(star == null ? {} : { star }) };
+}
+
+export function matchingSetRow(role: string | undefined, id: number | null, fixed: number | null | undefined) {
+  return role === "set" && fixed != null && fixed > 0 && fixed !== 0xffffffff && fixed === id;
 }
 
 export const PC3_LEVEL_CAP = 200;
@@ -247,8 +308,8 @@ export function setBonusPlusIntentOnRarityChange(intent: SetBonusPlusIntent, new
   return intent;
 }
 
-export function setBonusPlusIntentOnRulesResolved(intent: SetBonusPlusIntent, targetEligible: boolean): SetBonusPlusIntent {
-  if (intent === "explicit_enable" && !targetEligible) return "inherit_stored";
+export function setBonusPlusIntentOnRulesResolved(intent: SetBonusPlusIntent, targetEligible: boolean | "checking" | "unavailable"): SetBonusPlusIntent {
+  if (intent === "explicit_enable" && targetEligible === false) return "inherit_stored";
   return intent;
 }
 

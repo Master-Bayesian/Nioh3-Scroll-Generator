@@ -130,9 +130,7 @@ impl Factory {
             }
             if let Some(legacy) = &self.legacy {
                 if matches!(pivot, Pivot::PrimaryPivot { .. })
-                    && !legacy
-                        .preimage()
-                        .is_ok_and(|p| p.available())
+                    && !legacy.preimage().is_ok_and(|p| p.available())
                 {
                     continue;
                 }
@@ -231,7 +229,8 @@ impl SearchFactory for Factory {
         let (backend, fused, continuation) = if qualified {
             let relaxed_query = fused_superset(q);
             let plan_query = relaxed_query.as_ref().unwrap_or(q);
-            let plan = plan::Plan::compile(&pc.r, p, plan_query, &pivot, pc.map(p)).map_err(failed)?;
+            let plan =
+                plan::Plan::compile(&pc.r, p, plan_query, &pivot, pc.map(p)).map_err(failed)?;
             // Older fused shaders do not model Unfinished Masterpiece (ID 1) on R4 rev 2,
             // future Grace targets, or R3 queries sensitive to ID 1 presence/absence.
             let needs_masterpiece_replay = needs_masterpiece_replay(p, q, pc.map(p));
@@ -1001,8 +1000,14 @@ mod tests {
         let id_a = continuation_identity_for_query("base".into(), rev2_r4, &q, true);
         let id_b = continuation_identity_for_query("base".into(), rev2_r4, &q_other, true);
         let id_mixed = continuation_identity_for_query("base".into(), rev2_r4, &q_mixed, true);
-        assert_ne!(id_a, id_b, "future Grace IDs must partition continuation cursors");
-        assert_eq!(id_a, id_mixed, "same future Grace list with same base plan keeps identity");
+        assert_ne!(
+            id_a, id_b,
+            "future Grace IDs must partition continuation cursors"
+        );
+        assert_eq!(
+            id_a, id_mixed,
+            "same future Grace list with same base plan keeps identity"
+        );
 
         // R3 queries referencing ID 1 must bypass the unconditional fused R3 shader.
         let r3 = Profile {
@@ -1188,7 +1193,8 @@ mod tests {
             }
         }
         assert_ne!(
-            upgraded["effects"][1]["tail_1"].as_u64().unwrap() & u64::from(sc::SPECIAL_POOL_TAIL_BIT),
+            upgraded["effects"][1]["tail_1"].as_u64().unwrap()
+                & u64::from(sc::SPECIAL_POOL_TAIL_BIT),
             0,
             "Calamity slot 2 SPECIAL_POOL_TAIL_BIT must survive Finishing Touches upgrade"
         );
@@ -1260,7 +1266,9 @@ mod tests {
             backend: None,
             fused: None,
             continuation: Some("test-cont".into()),
-            pivot: Pivot::Natural { values: vec![60654] },
+            pivot: Pivot::Natural {
+                values: vec![60654],
+            },
             source,
         };
         let strict_err = strict_scan
@@ -1383,7 +1391,14 @@ mod tests {
 
         // 2. Sweep real generated scrolls across NG1-4, Calamity, Calamity-Extra, Rev 1/2, R3/R4/R5.
         let mut checked_real = 0usize;
-        for (playthrough, calamity_extra) in [(1, false), (2, false), (3, false), (4, false), (5, false), (5, true)] {
+        for (playthrough, calamity_extra) in [
+            (1, false),
+            (2, false),
+            (3, false),
+            (4, false),
+            (5, false),
+            (5, true),
+        ] {
             for revision in [1, 2] {
                 for rarity in [3, 4, 5] {
                     for seed in [0x13579u32, 0x2468au32, 0x10203u32] {
@@ -1413,7 +1428,9 @@ mod tests {
                             q.grace_effect_ids = vec![g];
                             q.grace_effect_id = Some(g);
                         }
-                        if let Some(res) = m.payload["auxiliary"]["special_rules"]["keys"].as_array() {
+                        if let Some(res) =
+                            m.payload["auxiliary"]["special_rules"]["keys"].as_array()
+                        {
                             let keys: Vec<u32> = res
                                 .iter()
                                 .filter_map(|v| v.as_u64().map(|n| n as u32))
@@ -1436,9 +1453,8 @@ mod tests {
         // 3. Find a real clashing pair + a non-clashing alternative in Calamity R5.
         let r5_q = make_query(json!({ "rarity": 5 }));
         let p5 = Profile::parse(&query_params(&r5_q, 0)).unwrap();
-        let pool5 = pc
-            .r
-            .candidates(
+        let pool5 =
+            pc.r.candidates(
                 p5.ctx,
                 sc::CandidateFilter {
                     column: 59,
@@ -1496,9 +1512,15 @@ mod tests {
         );
 
         // Factory::collector must fail fast with QUERY_INFEASIBLE on the infeasible query.
-        let collector_err = factory.collector(&clash_q).err().expect("collector must reject infeasible query");
+        let collector_err = factory
+            .collector(&clash_q)
+            .err()
+            .expect("collector must reject infeasible query");
         assert_eq!(collector_err.code, "QUERY_INFEASIBLE");
-        assert!(collector_err.message.contains(&expected_left) && collector_err.message.contains(&expected_right));
+        assert!(
+            collector_err.message.contains(&expected_left)
+                && collector_err.message.contains(&expected_right)
+        );
 
         // OR-group with one clashing and one non-clashing alternative must be accepted.
         let or_q = make_query(json!({
@@ -1536,7 +1558,8 @@ mod tests {
                 break;
             }
         }
-        let (cat, cap, picked) = cat_overflow.expect("PC 3.0.2.0 R5 pool has a category with cap < 4");
+        let (cat, cap, picked) =
+            cat_overflow.expect("PC 3.0.2.0 R5 pool has a category with cap < 4");
         {
             let overflow_q = make_query(json!({
                 "rarity": 5,
@@ -1552,13 +1575,17 @@ mod tests {
 
         // 5. Ordinary slot budget overflow rejected (R3 holds 4 ordinary max; R4 rev 2 with no Grace
         // allows 5 via R5 fill, while R4 rev 2 with fixed Grace or R4 rev 1 rejects 5).
-        let caps4 = pc.r.capacities(ScrollContext::new(sc::CALAMITY, 4).unwrap().grade);
+        let caps4 =
+            pc.r.capacities(ScrollContext::new(sc::CALAMITY, 4).unwrap().grade);
         let mut distinct: Vec<u16> = Vec::new();
         let mut used_cats = [0u8; 32];
         for &(id, _) in &pool5 {
             let g = word(pc.r.effect(id).unwrap(), 2);
             let cat = usize::from(word(pc.r.group(g).unwrap(), 36));
-            if used_cats[cat] < caps4[cat] && used_cats[cat] < caps5[cat] && distinct.iter().all(|&p| !conflicts(p, id)) {
+            if used_cats[cat] < caps4[cat]
+                && used_cats[cat] < caps5[cat]
+                && distinct.iter().all(|&p| !conflicts(p, id))
+            {
                 distinct.push(id);
                 used_cats[cat] += 1;
                 if distinct.len() == 5 {
@@ -1573,14 +1600,16 @@ mod tests {
             "required_secondary_ids": distinct[1..5],
         }));
         let err = factory.feasibility(&slot_overflow).unwrap().unwrap_err();
-        assert!(err.contains("ordinary secondary slots"), "unexpected slot overflow: {err}");
+        assert!(
+            err.contains("ordinary secondary slots"),
+            "unexpected slot overflow: {err}"
+        );
 
         // H1: Calamity slot 2 is always special (Path-only). Five mutually compatible
         // non-special effects must be rejected on BOTH Calamity R5 (unpinned & pinned)
         // and Calamity R4 rev 2 (3 non-special stage + 1 non-special R5 fill = 4 max).
-        let special_pool = pc
-            .r
-            .candidates(
+        let special_pool =
+            pc.r.candidates(
                 p5.ctx,
                 sc::CandidateFilter {
                     column: 59,
@@ -1594,14 +1623,19 @@ mod tests {
                 },
             )
             .unwrap();
-        let non_special: std::collections::BTreeSet<u16> = pool5.iter().map(|&(id, _)| id).collect();
+        let non_special: std::collections::BTreeSet<u16> =
+            pool5.iter().map(|&(id, _)| id).collect();
         let special_only: Vec<u16> = special_pool
             .iter()
             .map(|&(id, _)| id)
             .filter(|id| !non_special.contains(id))
             .take(2)
             .collect();
-        assert_eq!(special_only.len(), 2, "Calamity R5 must have at least 2 special-only effects");
+        assert_eq!(
+            special_only.len(),
+            2,
+            "Calamity R5 must have at least 2 special-only effects"
+        );
         let path_id = special_only[0];
         let compat_four_plus_path: Vec<u16> = {
             let mut picked = Vec::new();
@@ -1626,22 +1660,38 @@ mod tests {
             }
             picked
         };
-        assert_eq!(compat_four_plus_path.len(), 4, "must find 4 non-special effects compatible with Path");
+        assert_eq!(
+            compat_four_plus_path.len(),
+            4,
+            "must find 4 non-special effects compatible with Path"
+        );
 
         let r5_five_non_special_unpinned = make_query(json!({
             "rarity": 5,
             "required_secondary_ids": distinct,
         }));
-        let err = factory.feasibility(&r5_five_non_special_unpinned).unwrap().unwrap_err();
-        assert!(err.contains("Calamity reserves slot 2"), "unexpected R5 unpinned error: {err}");
+        let err = factory
+            .feasibility(&r5_five_non_special_unpinned)
+            .unwrap()
+            .unwrap_err();
+        assert!(
+            err.contains("Calamity reserves slot 2"),
+            "unexpected R5 unpinned error: {err}"
+        );
 
         let r5_five_non_special_pinned = make_query(json!({
             "rarity": 5,
             "primary_effect_ids": [distinct[0]],
             "required_secondary_ids": distinct[1..5],
         }));
-        let err = factory.feasibility(&r5_five_non_special_pinned).unwrap().unwrap_err();
-        assert!(err.contains("Calamity reserves slot 2"), "unexpected R5 pinned error: {err}");
+        let err = factory
+            .feasibility(&r5_five_non_special_pinned)
+            .unwrap()
+            .unwrap_err();
+        assert!(
+            err.contains("Calamity reserves slot 2"),
+            "unexpected R5 pinned error: {err}"
+        );
 
         let r5_four_plus_path = make_query(json!({
             "rarity": 5,
@@ -1664,8 +1714,14 @@ mod tests {
             "primary_effect_ids": [distinct[0]],
             "required_secondary_ids": distinct[1..5],
         }));
-        let err = factory.feasibility(&r4_five_rev2_non_special).unwrap().unwrap_err();
-        assert!(err.contains("Calamity reserves slot 2"), "unexpected R4 rev 2 non-special error: {err}");
+        let err = factory
+            .feasibility(&r4_five_rev2_non_special)
+            .unwrap()
+            .unwrap_err();
+        assert!(
+            err.contains("Calamity reserves slot 2"),
+            "unexpected R4 rev 2 non-special error: {err}"
+        );
 
         let r4_four_plus_path = make_query(json!({
             "rarity": 4,
@@ -1681,7 +1737,11 @@ mod tests {
             "primary_effect_ids": [distinct[0]],
             "required_secondary_ids": distinct[1..5],
         }));
-        assert!(factory.feasibility(&r4_five_rev1).unwrap().unwrap_err().contains("ordinary secondary slots"));
+        assert!(factory
+            .feasibility(&r4_five_rev1)
+            .unwrap()
+            .unwrap_err()
+            .contains("ordinary secondary slots"));
         let r4_five_fixed_grace = make_query(json!({
             "rarity": 4,
             "revision": 2,
@@ -1690,7 +1750,11 @@ mod tests {
             "grace_effect_id": 32462,
             "grace_effect_ids": [32462],
         }));
-        assert!(factory.feasibility(&r4_five_fixed_grace).unwrap().unwrap_err().contains("ordinary secondary slots"));
+        assert!(factory
+            .feasibility(&r4_five_fixed_grace)
+            .unwrap()
+            .unwrap_err()
+            .contains("ordinary secondary slots"));
 
         // M1: primary A + separate secondary [A] must be rejected; primary A + [A, B]
         // must accept iff B is compatible with A (never letting primary satisfy secondary).
@@ -1703,8 +1767,14 @@ mod tests {
                 {"scope": "secondary", "alternatives": [{"effect_id": left, "minimum_roll_percent": 0}]},
             ],
         }));
-        assert!(factory.feasibility(&occ_same).unwrap().is_err(), "primary A + secondary A must be rejected");
-        let collector_same = factory.collector(&occ_same).err().expect("collector must reject duplicate slot");
+        assert!(
+            factory.feasibility(&occ_same).unwrap().is_err(),
+            "primary A + secondary A must be rejected"
+        );
+        let collector_same = factory
+            .collector(&occ_same)
+            .err()
+            .expect("collector must reject duplicate slot");
         assert_eq!(collector_same.code, "QUERY_INFEASIBLE");
 
         let coarse_same = make_query(json!({
@@ -1712,7 +1782,10 @@ mod tests {
             "primary_effect_ids": [left],
             "required_secondary_ids": [left],
         }));
-        assert!(factory.feasibility(&coarse_same).unwrap().is_err(), "coarse primary A + secondary A must be rejected");
+        assert!(
+            factory.feasibility(&coarse_same).unwrap().is_err(),
+            "coarse primary A + secondary A must be rejected"
+        );
 
         let occ_or_compat = make_query(json!({
             "rarity": 5,
@@ -1726,7 +1799,11 @@ mod tests {
                 ]},
             ],
         }));
-        assert_eq!(factory.feasibility(&occ_or_compat), Some(Ok(())), "B branch must succeed when compatible");
+        assert_eq!(
+            factory.feasibility(&occ_or_compat),
+            Some(Ok(())),
+            "B branch must succeed when compatible"
+        );
 
         let occ_or_incompat = make_query(json!({
             "rarity": 5,
@@ -1740,7 +1817,10 @@ mod tests {
                 ]},
             ],
         }));
-        assert!(factory.feasibility(&occ_or_incompat).unwrap().is_err(), "B branch must fail when incompatible");
+        assert!(
+            factory.feasibility(&occ_or_incompat).unwrap().is_err(),
+            "B branch must fail when incompatible"
+        );
 
         // M1 round-2: conditional coarse required_secondary_ids per winning primary,
         // overlapping coarse/explicit requirements, and multiple primary occurrences.
@@ -1755,14 +1835,20 @@ mod tests {
                 ]},
             ],
         }));
-        let err = factory.feasibility(&both_cross_conflict).unwrap().unwrap_err();
+        let err = factory
+            .feasibility(&both_cross_conflict)
+            .unwrap()
+            .unwrap_err();
         assert!(
             err.contains("belong to native conflict groups and cannot coexist")
                 && err.contains(&expected_left)
                 && err.contains(&expected_right),
             "both checked conflicting primary alternatives must be rejected with conflict reason: {err}"
         );
-        let collector_cross = factory.collector(&both_cross_conflict).err().expect("collector must reject conflicting conditional secondaries");
+        let collector_cross = factory
+            .collector(&both_cross_conflict)
+            .err()
+            .expect("collector must reject conflicting conditional secondaries");
         assert_eq!(collector_cross.code, "QUERY_INFEASIBLE");
 
         let one_cross_viable = make_query(json!({
@@ -1840,12 +1926,18 @@ mod tests {
                 {"scope": "primary", "alternatives": [{"effect_id": left, "minimum_roll_percent": 0}]},
             ],
         }));
-        let err = factory.feasibility(&double_primary_occ).unwrap().unwrap_err();
+        let err = factory
+            .feasibility(&double_primary_occ)
+            .unwrap()
+            .unwrap_err();
         assert!(
             err.contains("multiple primary slots"),
             "two Primary occurrences must be rejected as structural infeasibility: {err}"
         );
-        let collector_double = factory.collector(&double_primary_occ).err().expect("collector must reject multiple primary occurrences");
+        let collector_double = factory
+            .collector(&double_primary_occ)
+            .err()
+            .expect("collector must reject multiple primary occurrences");
         assert_eq!(collector_double.code, "QUERY_INFEASIBLE");
 
         // Any occurrence cannot reuse slot 0 once an explicit Primary occurrence consumed it,
@@ -1896,7 +1988,10 @@ mod tests {
                 {"scope": "primary", "alternatives": [{"effect_id": left, "minimum_roll_percent": 0}]},
             ],
         }));
-        let err = factory.feasibility(&occ_plus_clashing_coarse_group).unwrap().unwrap_err();
+        let err = factory
+            .feasibility(&occ_plus_clashing_coarse_group)
+            .unwrap()
+            .unwrap_err();
         assert!(
             err.contains("belong to native conflict groups and cannot coexist")
                 && err.contains(&expected_left)
@@ -1946,7 +2041,10 @@ mod tests {
             ],
         }));
         assert!(
-            factory.feasibility(&multi_primary_explicit_sec).unwrap().is_err(),
+            factory
+                .feasibility(&multi_primary_explicit_sec)
+                .unwrap()
+                .is_err(),
             "explicit Secondary(A) with conflicting primary B must stay rejected"
         );
 
@@ -1965,25 +2063,34 @@ mod tests {
 
         // 7. Active special rule conflict pair rejected & >3 distinct special rules rejected.
         let rules = pc.r.rules_expanded.rows();
-        let avail = |r: &[u8; 28]| word(r, 16) > 0 && r[24] & 1 != 0 && (r[24] & 14 == 0 || r[24] & 8 != 0);
+        let avail =
+            |r: &[u8; 28]| word(r, 16) > 0 && r[24] & 1 != 0 && (r[24] & 14 == 0 || r[24] & 8 != 0);
         let mut rule_clash = None;
         'find_rule: for i in 0..rules.len() {
             if !avail(&rules[i]) || word(&rules[i], 8) == 0 {
                 continue;
             }
             for j in (i + 1)..rules.len() {
-                if !avail(&rules[j]) || word(&rules[j], 8) == 0 || word(&rules[i], 8) == word(&rules[j], 8) {
+                if !avail(&rules[j])
+                    || word(&rules[j], 8) == 0
+                    || word(&rules[i], 8) == word(&rules[j], 8)
+                {
                     continue;
                 }
                 let gi = [word(&rules[i], 20), word(&rules[i], 22)];
                 let gj = [word(&rules[j], 20), word(&rules[j], 22)];
-                if gi.iter().any(|&g| g != 0 && gj.contains(&g) && pc.r.scroll_math.rule_conflict_active(Revision::Expanded, g)) {
+                if gi.iter().any(|&g| {
+                    g != 0
+                        && gj.contains(&g)
+                        && pc.r.scroll_math.rule_conflict_active(Revision::Expanded, g)
+                }) {
                     rule_clash = Some((word(&rules[i], 8), word(&rules[j], 8)));
                     break 'find_rule;
                 }
             }
         }
-        let (ra, rb) = rule_clash.expect("PC 3.0.2.0 expanded rules must have an active conflict pair");
+        let (ra, rb) =
+            rule_clash.expect("PC 3.0.2.0 expanded rules must have an active conflict pair");
         {
             let rq = make_query(json!({
                 "rarity": 5,
@@ -2005,7 +2112,11 @@ mod tests {
             .map(|r| word(r, 8))
             .take(4)
             .collect();
-        assert_eq!(four_rules.len(), 4, "must have at least 4 available special rules");
+        assert_eq!(
+            four_rules.len(),
+            4,
+            "must have at least 4 available special rules"
+        );
         {
             let rq4 = make_query(json!({
                 "rarity": 5,
@@ -2060,7 +2171,10 @@ mod tests {
         assert!(!crate::feasibility::is_conditional_secondary(&pinned, 100));
 
         let dup_pinned = mk(base(json!([100, 100]), json!([100]), json!([])));
-        assert!(!crate::feasibility::is_conditional_secondary(&dup_pinned, 100));
+        assert!(!crate::feasibility::is_conditional_secondary(
+            &dup_pinned,
+            100
+        ));
 
         let multi = mk(base(json!([100, 200]), json!([100, 300]), json!([])));
         assert!(crate::feasibility::is_conditional_secondary(&multi, 100));
@@ -2094,7 +2208,10 @@ mod tests {
         let profile = Profile::parse(&query_params(&multi, 0)).unwrap();
         let id_multi = continuation_identity_for_query("base".into(), profile, &multi, false);
         let id_pinned = continuation_identity_for_query("base".into(), profile, &pinned, false);
-        assert_ne!(id_multi, id_pinned, "conditional query must invalidate pre-fix continuation identity");
+        assert_ne!(
+            id_multi, id_pinned,
+            "conditional query must invalidate pre-fix continuation identity"
+        );
         assert_eq!(id_pinned, "base");
     }
 
@@ -2106,7 +2223,10 @@ mod tests {
         if std::env::var_os("NIOH3_PC30001_EXECUTABLE").is_none() {
             assert!(std::process::Command::new(std::env::current_exe().unwrap())
                 .env("NIOH3_PC30001_EXECUTABLE", game)
-                .args(["installed_cross_primary_materialize_accepts_winner_and_enforces_roll", "--nocapture"])
+                .args([
+                    "installed_cross_primary_materialize_accepts_winner_and_enforces_roll",
+                    "--nocapture"
+                ])
                 .status()
                 .unwrap()
                 .success());

@@ -1424,4 +1424,3 @@ $scriptText = [System.IO.File]::ReadAllText('{PRUNE_SCRIPT}')
 
     assert data["hasUndoResultReturn"] is True
     assert data["hasDirRollbackField"] is True
-

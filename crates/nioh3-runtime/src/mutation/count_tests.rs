@@ -321,7 +321,13 @@ fn prepare_accepts_live_marks_and_nonzero_state_byte_while_preserving_them(
     )?;
     assert_eq!(
         tampered_editor
-            .prepare(&save, &sha256_hex(b"synthetic-save"), &hex(&saved), &backup, 3)
+            .prepare(
+                &save,
+                &sha256_hex(b"synthetic-save"),
+                &hex(&saved),
+                &backup,
+                3
+            )
             .expect_err("changed +0x0E between save and live must be refused"),
         RuntimeError::CountSourceChanged {
             detail: "Saved defined record fields differ".to_string(),
@@ -333,7 +339,13 @@ fn prepare_accepts_live_marks_and_nonzero_state_byte_while_preserving_them(
         &sandbox.root.join("count"),
         Box::new(FakeCountMemory::new(live.clone())),
     )?;
-    let prepared = editor.prepare(&save, &sha256_hex(b"synthetic-save"), &hex(&saved), &backup, 5)?;
+    let prepared = editor.prepare(
+        &save,
+        &sha256_hex(b"synthetic-save"),
+        &hex(&saved),
+        &backup,
+        5,
+    )?;
     assert_eq!(prepared.state, CountState::Prepared);
     let (digest, plan) = first_plan(&editor)?;
     let status = editor.execute(&plan.operation_id, &digest)?;

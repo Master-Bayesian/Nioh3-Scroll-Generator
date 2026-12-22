@@ -431,17 +431,31 @@ fn installed_goki_core_r3_endpoints_diagnostics_and_role_guards() -> Result<(), 
 
     // Verify exact table values for 11841 (0x2E41) and 19171 (0x4AE3) at rolls 80/99/100.
     for (effect_id, expected_group, expected_cat, expected_vals) in [
-        (11841u16, 0xCFECu16, 3u8, [(80u8, 113i32), (99, 123), (100, 124)]),
-        (19171u16, 0x4DCBu16, 31u8, [(80u8, 160i32), (99, 179), (100, 180)]),
+        (
+            11841u16,
+            0xCFECu16,
+            3u8,
+            [(80u8, 113i32), (99, 123), (100, 124)],
+        ),
+        (
+            19171u16,
+            0x4DCBu16,
+            31u8,
+            [(80u8, 160i32), (99, 179), (100, 180)],
+        ),
     ] {
         let row = equipment.r.effect(effect_id)?;
         assert_eq!(word(row, 2), expected_group);
         for (roll, expected_value) in expected_vals {
-            let norm = equipment.r.normalize_slot(effect_id, roll, 180, false, false)?;
+            let norm = equipment
+                .r
+                .normalize_slot(effect_id, roll, 180, false, false)?;
             assert_eq!(norm.category, expected_cat);
             assert_eq!(norm.value, expected_value);
             // +0/+15 and familiarity invariance on soul core R3
-            let fam = equipment.r.normalize_slot(effect_id, roll, 180, true, false)?;
+            let fam = equipment
+                .r
+                .normalize_slot(effect_id, roll, 180, true, false)?;
             assert_eq!(fam.value, expected_value);
         }
         let values = equipment.values(effect_id, Some(goki), 3, 180, false)?;
@@ -463,17 +477,18 @@ fn installed_goki_core_r3_endpoints_diagnostics_and_role_guards() -> Result<(), 
     for slot in core[52..220].as_chunks_mut::<24>().0 {
         slot[4..8].fill(0xFF);
     }
-    let place = |rec: &mut [u8; 240], idx: usize, id: u16, roll: u8, level: u16| -> Result<(), String> {
-        let at = 52 + idx * 24;
-        let row = equipment.r.effect(id)?;
-        let norm = equipment.r.normalize_slot(id, roll, level, false, false)?;
-        rec[at + 4..at + 8].copy_from_slice(&u32::from(id).to_le_bytes());
-        rec[at + 14] = u8::from(row[0x20] & 8 != 0) * 4;
-        let entry = <&mut [u8; 24]>::try_from(&mut rec[at..at + 24])
-            .map_err(|err| err.to_string())?;
-        norm.apply(entry);
-        Ok(())
-    };
+    let place =
+        |rec: &mut [u8; 240], idx: usize, id: u16, roll: u8, level: u16| -> Result<(), String> {
+            let at = 52 + idx * 24;
+            let row = equipment.r.effect(id)?;
+            let norm = equipment.r.normalize_slot(id, roll, level, false, false)?;
+            rec[at + 4..at + 8].copy_from_slice(&u32::from(id).to_le_bytes());
+            rec[at + 14] = u8::from(row[0x20] & 8 != 0) * 4;
+            let entry =
+                <&mut [u8; 24]>::try_from(&mut rec[at..at + 24]).map_err(|err| err.to_string())?;
+            norm.apply(entry);
+            Ok(())
+        };
     place(&mut core, 0, word(template, 0x158), 100, 180)?;
     place(&mut core, 1, word(template, 0x15A), 100, 180)?;
     place(&mut core, 2, 11841, 100, 180)?;
@@ -485,7 +500,11 @@ fn installed_goki_core_r3_endpoints_diagnostics_and_role_guards() -> Result<(), 
     bad_roll[52 + 3 * 24 + 12] = 99;
     let audit = equipment.audit(&bad_roll, false);
     let find_slot = |list: &str, code: &str, slot: u64| -> Option<Value> {
-        audit[list].as_array()?.iter().find(|f| f["code"] == code && f["slot"] == slot).cloned()
+        audit[list]
+            .as_array()?
+            .iter()
+            .find(|f| f["code"] == code && f["slot"] == slot)
+            .cloned()
     };
     let diag = find_slot("findings", "value_not_natural", 3)
         .or_else(|| find_slot("unverified", "value_not_natural", 3))
@@ -569,7 +588,10 @@ fn installed_goki_core_r3_endpoints_diagnostics_and_role_guards() -> Result<(), 
             .as_array()
             .into_iter()
             .flatten()
-            .any(|f| f["code"] == "role_marker_mismatch" && f["slot"] == 6 && f["expected"] == 0 && f["actual"] == 2),
+            .any(|f| f["code"] == "role_marker_mismatch"
+                && f["slot"] == 6
+                && f["expected"] == 0
+                && f["actual"] == 2),
         "{stale_audit}"
     );
 
@@ -584,16 +606,23 @@ fn installed_goki_core_r3_endpoints_diagnostics_and_role_guards() -> Result<(), 
     for slot in armor[52..220].as_chunks_mut::<24>().0 {
         slot[4..8].fill(0xFF);
     }
-    let place_armor = |rec: &mut [u8; 240], idx: usize, id: u16, role_byte: u8| -> Result<(), String> {
-        let at = 52 + idx * 24;
-        let norm = equipment.r.normalize_slot(id, 100, 210, false, nioh3_pc30001::equipment_rules::secondary(armor_tpl))?;
-        rec[at + 4..at + 8].copy_from_slice(&u32::from(id).to_le_bytes());
-        rec[at + 14] = role_byte;
-        let entry = <&mut [u8; 24]>::try_from(&mut rec[at..at + 24])
-            .map_err(|err| err.to_string())?;
-        norm.apply(entry);
-        Ok(())
-    };
+    let place_armor =
+        |rec: &mut [u8; 240], idx: usize, id: u16, role_byte: u8| -> Result<(), String> {
+            let at = 52 + idx * 24;
+            let norm = equipment.r.normalize_slot(
+                id,
+                100,
+                210,
+                false,
+                nioh3_pc30001::equipment_rules::secondary(armor_tpl),
+            )?;
+            rec[at + 4..at + 8].copy_from_slice(&u32::from(id).to_le_bytes());
+            rec[at + 14] = role_byte;
+            let entry =
+                <&mut [u8; 24]>::try_from(&mut rec[at..at + 24]).map_err(|err| err.to_string())?;
+            norm.apply(entry);
+            Ok(())
+        };
     place_armor(&mut armor, 0, 0xEDDE, 0x00)?; // unmarked Grace!
     place_armor(&mut armor, 1, 0x29AF, 0x00)?; // second unmarked Grace!
     let mg_audit = equipment.audit(&armor, false);
@@ -611,7 +640,12 @@ fn installed_goki_core_r3_endpoints_diagnostics_and_role_guards() -> Result<(), 
     fixed[6..8].copy_from_slice(&200u16.to_le_bytes());
     fixed[48] = 5;
     fixed[0x18..0x1C].copy_from_slice(&0x0020_0000u32.to_le_bytes());
-    let lv0 = super::lifecycle::birth_value_level(armor_tpl[0x182], 200, 0x0020_0000, nioh3_pc30001::equipment_rules::Grade::new(5)?);
+    let lv0 = super::lifecycle::birth_value_level(
+        armor_tpl[0x182],
+        200,
+        0x0020_0000,
+        nioh3_pc30001::equipment_rules::Grade::new(5)?,
+    );
     assert_eq!(lv0, 0);
     Ok(())
 }

@@ -6,9 +6,9 @@ const pieces: LoadoutPiece[] = [
   {
     item_id: 0x1a2b, level: 230, level_before_forge: 200, plus: 12, rarity: 5, hell: true, hell_skill: 0,
     effects: [
-      { effect_id: 0xffffffff, value: 0 },
+      { effect_id: 0xffffffff, value: 0, star: false },
       { effect_id: 1234, value: 4_000_000_000, star: true },
-      { effect_id: 7, value: 15 },
+      { effect_id: 7, value: 15, star: false },
     ],
   },
   { item_id: 3, level: 1, level_before_forge: 1, plus: 0, rarity: 0, hell: false, hell_skill: 0, effects: [] },

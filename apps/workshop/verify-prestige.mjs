@@ -80,6 +80,7 @@ const syntheticPrestige = {
   prestige: {
     process_id: 4242,
     process_birth: "133700000000000000",
+    owner_binding: "c".repeat(64),
     snapshot_id: "a".repeat(64),
     max_budget: 2000,
     experimental: true,
@@ -150,7 +151,7 @@ try {
           if (req.method === "runtime.prestige_snapshot") return prestige;
           if (req.method === "runtime.title_progress_snapshot") {
             if (window.__titleFail) throw new Error("TITLE_PROGRESS_UNAVAILABLE: synthetic failure");
-            return titleProgress;
+            return window.switched ? { title_progress: { ...titleProgress.title_progress, owner_binding: "b".repeat(64) } } : titleProgress;
           }
           if (req.method === "runtime.player_resources") {
             return { player_resources: { process_id: 4242, process_birth: "133700000000000000", snapshot_id: "d".repeat(64), experimental: true, ingot_owned: true, ingot: "1000", ingot_max: "9999999999999", fragments: "10", fragments_max: "999999999", glory: "5000", glory_max: "2000000000", glory_editable: true, current_clan_id: 1, clans: [] } };
@@ -183,6 +184,8 @@ try {
   // 1. Verify ALL 477 localized titles across all 3 locales and ALL 9 categories + every page!
   for (const locale of ["zh-CN", "en-US", "ja-JP"]) {
     await page.evaluate((loc) => window.setLocale(loc), locale);
+    await page.getByText(({ "zh-CN": "称号进度仅供查看", "en-US": "Title progress is read-only", "ja-JP": "称号の進捗は閲覧専用" })[locale]).first().waitFor();
+    await page.getByText(({ "zh-CN": "查看称号进度，修改恩惠点数", "en-US": "Inspect title progress and edit", "ja-JP": "称号進捗の確認と" })[locale]).first().waitFor();
     await page.waitForTimeout(50);
 
     // Verify exact 9 category button order
@@ -276,6 +279,15 @@ try {
   await page.click("#player-prestige-tab");
   await page.waitForSelector('[data-testid="title-progress-panel"] [data-title-id]');
   checks.push("five-tabs-verified");
+
+  await page.evaluate(() => { window.switched = true; window.setLocale("zh-CN"); });
+  await page.click('[data-testid="title-progress-panel"] button');
+  await page.getByText("角色已切换，请重新读取。").waitFor();
+  assert.equal(await page.locator("[data-title-id]").count(), 0);
+  await page.evaluate(() => { window.switched = false; });
+  await page.click('[data-testid="title-progress-panel"] button');
+  await page.waitForSelector("[data-title-id]");
+  checks.push("same-process-owner-switch-and-recovery");
 
   // 4. Verify title failure clears ONLY the title panel without disabling Prestige Points editing!
   await page.evaluate(() => { window.__titleFail = true; });

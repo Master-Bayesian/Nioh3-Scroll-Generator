@@ -67,6 +67,7 @@ function resolveTitleText(id: number, locale: UiLocale): TitleLocaleEntry {
 
 export interface TitleProgressPanelProps {
   snapshot: TitleProgressSnapshot["title_progress"] | null;
+  ownerBinding?: string;
   categories?: PrestigeSnapshot["prestige"]["categories"];
   loading?: boolean;
   error?: string;
@@ -75,13 +76,15 @@ export interface TitleProgressPanelProps {
 }
 
 export function TitleProgressPanel({
-  snapshot,
+  snapshot: incoming,
+  ownerBinding,
   categories,
   loading = false,
   error = "",
   disabled = false,
   onReload,
 }: TitleProgressPanelProps) {
+  const snapshot = ownerBinding && incoming?.owner_binding === ownerBinding ? incoming : null;
   const locale = useUiLocale();
   const [category, setCategory] = useState<number>(29207);
   const [page, setPage] = useState(0);

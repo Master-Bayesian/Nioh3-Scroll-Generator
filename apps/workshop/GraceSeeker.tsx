@@ -69,36 +69,33 @@ export function GraceSeeker({ row, saveId, digest, title, busy, effectText }: Pr
   const launcherRef = useRef<HTMLButtonElement>(null);
   const mountedRef = useRef(true);
   const epochRef = useRef(0);
-  const ownedJobIdRef = useRef<string | null>(null);
-  const pendingRef = useRef(false);
-  const identity = `${saveId}:${digest}:${row.slot_index}`;
+  const identity = [saveId, digest, row.slot_index].join(":");
   const identityRef = useRef(identity);
   identityRef.current = identity;
-
+  type Invocation = { epoch: number; identity: string; jobId: string | null; cancelled: boolean };
+  const active = useRef<Invocation | null>(null);
   const [result, setResult] = useState<GraceSearch | null>(null);
   const [mask, setMask] = useState(0);
   const [target, setTarget] = useState(0);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
-  pendingRef.current = pending;
-
-  function cancelOwnedJob() {
-    const ownedJobId = ownedJobIdRef.current;
-    const currentJob = saveObserver?.getSnapshot().job;
-    if (
-      saveObserver &&
-      ownedJobId &&
-      currentJob?.kind === "save.grace_search" &&
-      currentJob.job_id === ownedJobId
-    ) {
-      void saveObserver.cancel();
-    }
-    ownedJobIdRef.current = null;
-  }
 
   function invalidateActiveRequest() {
     epochRef.current += 1;
-    cancelOwnedJob();
+    const request = active.current;
+    active.current = null;
+    if (!request) return;
+    request.cancelled = true;
+    if (request.jobId && saveObserver?.getSnapshot().job?.job_id === request.jobId) {
+      void saveObserver.cancel();
+    }
+  }
+
+  function cancelOwnedJob() {
+    invalidateActiveRequest();
+    setPending(false);
+    setError(localize(OUTCOMES.cancelled));
+    setResult(previous => previous && { ...previous, moves: [], status: "cancelled" });
   }
 
   function restoreFocus() {
@@ -107,18 +104,8 @@ export function GraceSeeker({ row, saveId, digest, title, busy, effectText }: Pr
 
   useEffect(() => {
     mountedRef.current = true;
-    const observer = saveObserver;
-    const unsubscribe = observer
-      ? observer.subscribe(() => {
-          const job = observer.getSnapshot().job;
-          if (job?.kind === "save.grace_search" && pendingRef.current) {
-            ownedJobIdRef.current = job.job_id;
-          }
-        })
-      : undefined;
     return () => {
       mountedRef.current = false;
-      unsubscribe?.();
       invalidateActiveRequest();
     };
   }, []);
@@ -144,13 +131,14 @@ export function GraceSeeker({ row, saveId, digest, title, busy, effectText }: Pr
     if (!saveObserver || pending) return;
     const epoch = ++epochRef.current;
     const requestIdentity = identity;
-    ownedJobIdRef.current = null;
-    pendingRef.current = true;
+    const invocation: Invocation = { epoch, identity: requestIdentity, jobId: null, cancelled: false };
+    active.current = invocation;
     setPending(true);
     setError("");
     try {
-      const response = await saveObserver.run(() =>
-        window.operations.execute({
+      const response = await saveObserver.run(async () => {
+        if (invocation.cancelled || epochRef.current !== invocation.epoch || identityRef.current !== invocation.identity) return null;
+        const reply = await window.operations.execute({
           method: "save.grace_search",
           params: {
             save_id: saveId,
@@ -159,17 +147,16 @@ export function GraceSeeker({ row, saveId, digest, title, busy, effectText }: Pr
             target: goal,
             replace_mask: goal ? mask : 0,
           },
-        }),
-      );
+        });
+        if (reply && "job_id" in reply && reply.kind === "save.grace_search") {
+          invocation.jobId = reply.job_id;
+          if (invocation.cancelled && reply.state === "running" && reply.cancellable) {
+            return window.operations.cancel("save", reply.job_id);
+          }
+        }
+        return reply;
+      });
       if (!mountedRef.current || epoch !== epochRef.current || identityRef.current !== requestIdentity) {
-        return;
-      }
-      const completedJob = saveObserver.getSnapshot().job;
-      if (
-        completedJob?.kind === "save.grace_search" &&
-        ownedJobIdRef.current &&
-        completedJob.job_id !== ownedJobIdRef.current
-      ) {
         return;
       }
       if (!isGraceSearchResult(response)) {
@@ -188,9 +175,8 @@ export function GraceSeeker({ row, saveId, digest, title, busy, effectText }: Pr
       }
       setError(failureMessage(reason));
     } finally {
-      ownedJobIdRef.current = null;
       if (mountedRef.current && epoch === epochRef.current && identityRef.current === requestIdentity) {
-        pendingRef.current = false;
+        active.current = null;
         setPending(false);
       }
     }

@@ -47,13 +47,21 @@ fn r5_revision_prediction_mapped_and_unmapped_invariants() {
     });
     let (candidate, payload, transfer, _) = pc.compose(&mapped_params, Some(1)).unwrap();
     assert_eq!(candidate.effects.len(), 6);
-    assert!(candidate.effects[5].metadata & 0x20000 != 0, "base R5 slot 6 is Grace");
-    assert!(transfer.get("revision_prediction").is_none(), "transfer must omit revision_prediction");
+    assert!(
+        candidate.effects[5].metadata & 0x20000 != 0,
+        "base R5 slot 6 is Grace"
+    );
+    assert!(
+        transfer.get("revision_prediction").is_none(),
+        "transfer must omit revision_prediction"
+    );
     let pred = &payload["revision_prediction"];
     let pred_effects = pred["effects"].as_array().expect("7 projected effects");
     assert_eq!(pred_effects.len(), 7);
     assert_eq!(pred["painting_slot"].as_u64(), Some(6));
-    assert!(pred["painting_attempts"].as_u64().is_some_and(|n| (1..=6).contains(&n)));
+    assert!(pred["painting_attempts"]
+        .as_u64()
+        .is_some_and(|n| (1..=6).contains(&n)));
     assert_eq!(
         pred_effects[6]["metadata"].as_u64().unwrap() & 0x20000,
         0x20000,
@@ -74,13 +82,20 @@ fn r5_revision_prediction_mapped_and_unmapped_invariants() {
     });
     let (u_candidate, u_payload, u_transfer, _) = pc.compose(&unmapped_params, Some(1)).unwrap();
     assert_eq!(u_candidate.effects.len(), 6);
-    assert!(u_candidate.effects.iter().all(|e| e.metadata & 0x20000 == 0));
+    assert!(u_candidate
+        .effects
+        .iter()
+        .all(|e| e.metadata & 0x20000 == 0));
     assert!(u_transfer.get("revision_prediction").is_none());
     let u_pred = &u_payload["revision_prediction"];
-    let u_effects = u_pred["effects"].as_array().expect("7 projected unmapped effects");
+    let u_effects = u_pred["effects"]
+        .as_array()
+        .expect("7 projected unmapped effects");
     assert_eq!(u_effects.len(), 7);
     assert_eq!(u_pred["painting_slot"].as_u64(), Some(7));
-    assert!(u_pred["painting_attempts"].as_u64().is_some_and(|n| (1..=6).contains(&n)));
+    assert!(u_pred["painting_attempts"]
+        .as_u64()
+        .is_some_and(|n| (1..=6).contains(&n)));
 
     // 3. Reject include_revision_prediction=true outside R5.
     let mut bad = base_r5_query(5, true);
@@ -98,22 +113,30 @@ fn r5_revision_prediction_mapped_and_unmapped_invariants() {
     pc.resolve(&mut q_off).unwrap();
     let p_ng1 = Profile::parse(&query_params(&q_off, 0)).unwrap();
     let promo_ng1 = generation::promotion(&pc.r, p_ng1.ctx).unwrap();
-    assert!(
-        crate::feasibility::validate_pc30001_query_feasibility(
-            &pc.r, p_ng1.ctx, p_ng1.revision, pc.map(p_ng1).is_some(), p_ng1.mask, promo_ng1, &q_off
-        )
-        .is_err()
-    );
+    assert!(crate::feasibility::validate_pc30001_query_feasibility(
+        &pc.r,
+        p_ng1.ctx,
+        p_ng1.revision,
+        pc.map(p_ng1).is_some(),
+        p_ng1.mask,
+        promo_ng1,
+        &q_off
+    )
+    .is_err());
     let mut ng1_star_on = ng1_star_off.clone();
     ng1_star_on["include_revision_prediction"] = json!(true);
     let mut q_on = SearchQuery::for_version(&ng1_star_on, true).unwrap();
     pc.resolve(&mut q_on).unwrap();
-    assert!(
-        crate::feasibility::validate_pc30001_query_feasibility(
-            &pc.r, p_ng1.ctx, p_ng1.revision, pc.map(p_ng1).is_some(), p_ng1.mask, promo_ng1, &q_on
-        )
-        .is_ok()
-    );
+    assert!(crate::feasibility::validate_pc30001_query_feasibility(
+        &pc.r,
+        p_ng1.ctx,
+        p_ng1.revision,
+        pc.map(p_ng1).is_some(),
+        p_ng1.mask,
+        promo_ng1,
+        &q_on
+    )
+    .is_ok());
 }
 
 #[test]
@@ -143,8 +166,12 @@ fn r5_revision_gpu_relaxed_superset_matches_cpu_exhaustively() {
         let Some(seed) = pivot_seed(&natural_pivot, trial).unwrap() else {
             continue;
         };
-        let (cand, payload, _, _) = pc.compose(&query_params(&q_base, seed), Some(trial)).unwrap();
-        let pred_effects = payload["revision_prediction"]["effects"].as_array().unwrap();
+        let (cand, payload, _, _) = pc
+            .compose(&query_params(&q_base, seed), Some(trial))
+            .unwrap();
+        let pred_effects = payload["revision_prediction"]["effects"]
+            .as_array()
+            .unwrap();
         let painted_id = pred_effects[5]["effect_id"].as_u64().unwrap() as u32;
         let painted_roll = pred_effects[5]["roll_percent"].as_u64().unwrap_or(0) as u32;
         let painted_star = pred_effects[5]["metadata"].as_u64().unwrap() & 0x40000 != 0;
@@ -155,7 +182,13 @@ fn r5_revision_gpu_relaxed_superset_matches_cpu_exhaustively() {
                 && e.metadata & 0x40000 != 0
         });
         if painted_only.is_none() && !base_has_id && painted_roll > 0 {
-            painted_only = Some((seed, trial, cand.effects[0].effect_id, painted_id, painted_roll));
+            painted_only = Some((
+                seed,
+                trial,
+                cand.effects[0].effect_id,
+                painted_id,
+                painted_roll,
+            ));
         }
         if painted_star_only.is_none() && painted_star && !base_has_star {
             painted_star_only = Some((seed, trial, painted_id));
@@ -239,13 +272,29 @@ fn r5_revision_gpu_relaxed_superset_matches_cpu_exhaustively() {
     q_sec["required_secondary_ids"] = json!([po_painted_id]);
     q_sec["minimum_roll_percent_by_effect_id"] = json!([[po_painted_id, po_roll]]);
     q_sec["include_revision_prediction"] = json!(true);
-    let (hits_on, _) = run_compare("painted_only_secondary_on", q_sec.clone(), 0, pc3::WINDOW_TRIALS);
-    assert!(hits_on.contains(&po_seed), "expected painted-only witness {po_seed}");
+    let (hits_on, _) = run_compare(
+        "painted_only_secondary_on",
+        q_sec.clone(),
+        0,
+        pc3::WINDOW_TRIALS,
+    );
+    assert!(
+        hits_on.contains(&po_seed),
+        "expected painted-only witness {po_seed}"
+    );
 
     let mut q_sec_off = q_sec.clone();
     q_sec_off["include_revision_prediction"] = json!(false);
-    let (hits_off, _) = run_compare("painted_only_secondary_off", q_sec_off, 0, pc3::WINDOW_TRIALS);
-    assert!(!hits_off.contains(&po_seed), "opt-out must NOT match painted-only witness");
+    let (hits_off, _) = run_compare(
+        "painted_only_secondary_off",
+        q_sec_off,
+        0,
+        pc3::WINDOW_TRIALS,
+    );
+    assert!(
+        !hits_off.contains(&po_seed),
+        "opt-out must NOT match painted-only witness"
+    );
 
     // Case B: continuation identity must differ between include_revision_prediction true and false.
     let q_on_parsed = SearchQuery::for_version(&q_sec, true).unwrap();
@@ -270,7 +319,12 @@ fn r5_revision_gpu_relaxed_superset_matches_cpu_exhaustively() {
         q_star["require_star_effect"] = json!(true);
         q_star["include_revision_prediction"] = json!(true);
         let win_start = (star_trial - 1) / pc3::WINDOW_TRIALS * pc3::WINDOW_TRIALS;
-        let (star_on, _) = run_compare("painted_star_on", q_star.clone(), win_start, pc3::WINDOW_TRIALS);
+        let (star_on, _) = run_compare(
+            "painted_star_on",
+            q_star.clone(),
+            win_start,
+            pc3::WINDOW_TRIALS,
+        );
         assert!(star_on.contains(&star_seed));
         q_star["include_revision_prediction"] = json!(false);
         let (star_off, _) = run_compare("painted_star_off", q_star, win_start, pc3::WINDOW_TRIALS);
@@ -285,7 +339,10 @@ fn r5_revision_gpu_relaxed_superset_matches_cpu_exhaustively() {
         {"scope": "secondary", "alternatives": [{"effect_id": po_painted_id, "minimum_roll_percent": 0}]}
     ]);
     let (occ_hits, _) = run_compare("distinct_occurrences", q_occ, 0, pc3::WINDOW_TRIALS);
-    assert!(!occ_hits.contains(&po_seed), "single painted slot must not satisfy two distinct occurrences");
+    assert!(
+        !occ_hits.contains(&po_seed),
+        "single painted slot must not satisfy two distinct occurrences"
+    );
 
     eprintln!(
         "R5 Revision differential parity OK (painted_only={po_seed}, primary_pivot_hits={})",

@@ -2,16 +2,18 @@ import React, {useState} from "react";
 import { PrestigeEditor } from "./PrestigeEditor";
 import { ShuraJadeEditor } from "./ShuraJadeEditor";
 import {PlayerResourcesEditor,type ResourceSection} from "./PlayerResourcesEditor";
+import { localize, useUiLocale } from "./presentation";
 import "./player-editor.css";
 
 /** Player resources have a separate entry point from equipment and item records. */
 export function PlayerEditor({ onBusy }: { onBusy?: (value: boolean) => void }) {
+  useUiLocale();
   const [section,setSection]=useState<"prestige"|"shura_jade"|ResourceSection>("prestige"),[busy,setBusy]=useState(false);
   const activity=(active:boolean)=>{setBusy(active);onBusy?.(active);};
   return <main className="player-editor" aria-label="人物编辑">
     <header className="player-editor-heading">
       <h2>人物编辑</h2>
-      <p>修改角色的称号进度、恩惠点数、储存精华、武功、武家阶级、常世的残思和修罗血玉。</p>
+      <p>{localize("查看称号进度，修改恩惠点数、储存精华、武功、武家阶级、常世的残思与修罗血玉。")}</p>
     </header>
     <div className="player-editor-sections" role="tablist" aria-label="人物编辑功能">
       <button id="player-prestige-tab" role="tab" aria-selected={section==="prestige"} disabled={busy}

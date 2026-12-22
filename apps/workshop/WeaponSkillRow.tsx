@@ -43,7 +43,7 @@ export function deriveWeaponSkillDraft(params: {
       hell,
       hellSkill,
       enhancedSkill,
-      reason: "转换为地狱武器后，强化武技已从草稿中清除。",
+      reason: "地狱武器与强化武技不能同时保留。",
     };
   }
   if (hell) {
@@ -361,7 +361,7 @@ export function WeaponSkillRow(props: {
             disabled={disabled}
             onClick={onClearUnsupported}
           >
-            {localize("清除强化武技")}
+            {localize(unexpectedHell ? "普通" : "清除强化武技")}
           </button>
         )}
       </div>

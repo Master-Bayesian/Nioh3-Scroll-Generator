@@ -78,11 +78,19 @@ impl Binding {
 #[test]
 fn equipment_unlock_operations_are_public() {
     for method in [
-        "save.equipment_unlock_preview", "save.prepare_equipment_unlock_all",
-        "runtime.equipment_unlock_preview", "runtime.equipment_unlock_all",
+        "save.equipment_unlock_preview",
+        "save.prepare_equipment_unlock_all",
+        "runtime.equipment_unlock_preview",
+        "runtime.equipment_unlock_all",
     ] {
-        assert!(allowed("operations:execute", &serde_json::json!({"method":method,"params":{}})));
-        assert!(!allowed("operations:execute", &serde_json::json!({"method":method})));
+        assert!(allowed(
+            "operations:execute",
+            &serde_json::json!({"method":method,"params":{}})
+        ));
+        assert!(!allowed(
+            "operations:execute",
+            &serde_json::json!({"method":method})
+        ));
     }
 }
 

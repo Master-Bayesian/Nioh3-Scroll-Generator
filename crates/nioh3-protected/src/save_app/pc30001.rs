@@ -533,7 +533,9 @@ impl SaveSource {
             | "prepare_install_many"
             | "template"
             | "prepare_edit"
-            | "equipment_collection" | "equipment_batch_review" | "prepare_equipment_batch"
+            | "equipment_collection"
+            | "equipment_batch_review"
+            | "prepare_equipment_batch"
             | "equipment_unlock_preview"
             | "prepare_equipment_unlock_all"
             | "shura_jade_snapshot"
@@ -892,7 +894,8 @@ mod tests {
     }
 
     #[test]
-    fn held_scroll_compatibility_preserves_unfinished_and_seven_slot_shapes() -> Result<(), HostError> {
+    fn held_scroll_compatibility_preserves_unfinished_and_seven_slot_shapes(
+    ) -> Result<(), HostError> {
         // Eye target grade matches native 0x25007A4..BD: min(old + 1, 4 + (rev > 1)).
         assert_eq!(eye_target_grade(4, 1), 4);
         assert_eq!(eye_target_grade(5, 1), 4);
@@ -932,7 +935,12 @@ mod tests {
 
         // No-DLC2 7-slot R4 scroll round-trips all 7 slots unchanged.
         let (mut r4_seven, mut r4_header) = fixture(0xd523, 2);
-        for (idx, slot) in r4_seven[52..220].as_chunks_mut::<24>().0.iter_mut().enumerate() {
+        for (idx, slot) in r4_seven[52..220]
+            .as_chunks_mut::<24>()
+            .0
+            .iter_mut()
+            .enumerate()
+        {
             slot[4..8].copy_from_slice(&(0x1000u32 + idx as u32).to_le_bytes());
         }
         assert_eq!(

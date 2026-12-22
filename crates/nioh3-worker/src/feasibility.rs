@@ -79,24 +79,29 @@ pub(crate) fn installed_star_supply_with_revision(
     promotion: (u32, u32),
     include_revision_prediction: bool,
 ) -> Result<bool, String> {
-    star_sources(ctx, promotion, include_revision_prediction, |context, column, stage| {
-        let pool = resources.candidates(
-            context,
-            CandidateFilter {
-                column,
-                old: None,
-                prior_groups: &[],
-                caps: &resources.capacities(context.grade),
-                slot: stage.map_or(CandidateSlot::replacement(0), CandidateSlot::Stage),
-            },
-        )?;
-        for (id, _) in pool {
-            if !matches!(id, 1 | u16::MAX) && resources.effect(id)?[32] & 8 != 0 {
-                return Ok(true);
+    star_sources(
+        ctx,
+        promotion,
+        include_revision_prediction,
+        |context, column, stage| {
+            let pool = resources.candidates(
+                context,
+                CandidateFilter {
+                    column,
+                    old: None,
+                    prior_groups: &[],
+                    caps: &resources.capacities(context.grade),
+                    slot: stage.map_or(CandidateSlot::replacement(0), CandidateSlot::Stage),
+                },
+            )?;
+            for (id, _) in pool {
+                if !matches!(id, 1 | u16::MAX) && resources.effect(id)?[32] & 8 != 0 {
+                    return Ok(true);
+                }
             }
-        }
-        Ok(false)
-    })
+            Ok(false)
+        },
+    )
 }
 
 #[cfg(test)]
@@ -108,14 +113,17 @@ mod star_tests {
         for item in [0x1e82, 0x516d] {
             for grade in [3, 5] {
                 let ctx = ScrollContext::new(item, grade).unwrap();
-                assert!(!star_sources(ctx, (1, 100), false, |_, _, _| panic!("early stage")).unwrap());
+                assert!(
+                    !star_sources(ctx, (1, 100), false, |_, _, _| panic!("early stage")).unwrap()
+                );
             }
         }
         let ordinary = ScrollContext::new(0xdd82, 5).unwrap();
         for promotion in [(0, 100), (1, 0)] {
-            assert!(
-                !star_sources(ordinary, promotion, false, |_, _, _| panic!("disabled promotion")).unwrap()
-            );
+            assert!(!star_sources(ordinary, promotion, false, |_, _, _| panic!(
+                "disabled promotion"
+            ))
+            .unwrap());
         }
         let calamity = ScrollContext::new(CALAMITY, 5).unwrap();
         let only_special = |_: ScrollContext, column, stage: Option<SlotRequest>| {
@@ -135,7 +143,12 @@ mod star_tests {
         .unwrap());
         assert!(!star_sources(calamity, (1, 100), false, |_, _, _| Ok(false)).unwrap());
         assert_eq!(
-            star_sources(calamity, (1, 100), false, |_, _, _| Err("table read".into())),
+            star_sources(
+                calamity,
+                (1, 100),
+                false,
+                |_, _, _| Err("table read".into())
+            ),
             Err("table read".into())
         );
     }
@@ -769,7 +782,8 @@ fn validate_pc30001_effect_set(
             pools.max_secondaries
         ));
     }
-    let mut ordinary: Vec<u32> = Vec::with_capacity(secondaries.len() + usize::from(primary_id.is_some()));
+    let mut ordinary: Vec<u32> =
+        Vec::with_capacity(secondaries.len() + usize::from(primary_id.is_some()));
     if let Some(primary) = primary_id {
         ordinary.push(primary);
     }
@@ -1311,7 +1325,15 @@ fn validate_pc30001_special_rules(
                 continue;
             }
             if chosen.contains(&candidate) {
-                if backtrack_rules(chosen, groups, depth + 1, nodes, first_error, rule_info, rules_conflict) {
+                if backtrack_rules(
+                    chosen,
+                    groups,
+                    depth + 1,
+                    nodes,
+                    first_error,
+                    rule_info,
+                    rules_conflict,
+                ) {
                     return true;
                 }
                 continue;
@@ -1325,7 +1347,10 @@ fn validate_pc30001_special_rules(
                 }
                 continue;
             }
-            if let Some(&clash) = chosen.iter().find(|&&existing| rules_conflict(existing, candidate)) {
+            if let Some(&clash) = chosen
+                .iter()
+                .find(|&&existing| rules_conflict(existing, candidate))
+            {
                 if first_error.is_none() {
                     *first_error = Some(format!(
                         "special rules {clash} and {candidate} belong to native rule conflict groups and cannot coexist"
@@ -1334,7 +1359,15 @@ fn validate_pc30001_special_rules(
                 continue;
             }
             chosen.push(candidate);
-            if backtrack_rules(chosen, groups, depth + 1, nodes, first_error, rule_info, rules_conflict) {
+            if backtrack_rules(
+                chosen,
+                groups,
+                depth + 1,
+                nodes,
+                first_error,
+                rule_info,
+                rules_conflict,
+            ) {
                 return true;
             }
             chosen.pop();
@@ -1421,10 +1454,9 @@ pub fn validate_pc30001_query_feasibility(
                         );
                     }
                     primary_intersection = Some(match primary_intersection {
-                        Some(existing) => existing
-                            .into_iter()
-                            .filter(|id| ids.contains(id))
-                            .collect(),
+                        Some(existing) => {
+                            existing.into_iter().filter(|id| ids.contains(id)).collect()
+                        }
                         None => ids,
                     });
                 }
@@ -1554,9 +1586,7 @@ pub fn validate_pc30001_query_feasibility(
         for primary in primary_options {
             let mut base: Vec<u32> = sorted_unique(&query.required_secondary_ids)
                 .into_iter()
-                .filter(|&id| {
-                    !(primary == Some(id) && is_conditional_secondary(query, id))
-                })
+                .filter(|&id| !(primary == Some(id) && is_conditional_secondary(query, id)))
                 .collect();
             if backtrack_pc30001_effects(
                 resources,

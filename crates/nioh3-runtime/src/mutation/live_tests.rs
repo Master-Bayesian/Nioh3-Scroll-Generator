@@ -1207,7 +1207,10 @@ impl LiveAddExecutor for NewMarkerClearExecutor {
                 + (slot * RECORD_SIZE + 0x18) as u64;
             let raw = self.inner.fixture.memory.read(flag_addr, 1)?;
             assert_ne!(raw[0] & 0x02, 0, "fixture slot must carry NEW flag");
-            self.inner.fixture.memory.write(flag_addr, &[raw[0] & !0x02]);
+            self.inner
+                .fixture
+                .memory
+                .write(flag_addr, &[raw[0] & !0x02]);
         }
         Ok(receipt)
     }
@@ -1325,9 +1328,14 @@ fn benign_new_marker_clear_on_existing_scroll_allows_batch_to_complete() {
     let plan = LiveAddBatch::prepare(&mut application, &candidates, &save).expect("prepare");
     let batch_id = plan["batch_id"].as_str().expect("batch_id");
     let batch_digest = plan["plan_digest"].as_str().expect("digest");
-    let status =
-        LiveAddBatch::execute(&mut application, batch_id, batch_digest, &mut || false, &mut |_| {})
-            .expect("execute");
+    let status = LiveAddBatch::execute(
+        &mut application,
+        batch_id,
+        batch_digest,
+        &mut || false,
+        &mut |_| {},
+    )
+    .expect("execute");
     assert_eq!(status["state"], json!("complete"));
     let children = status["results"].as_array().expect("results");
     assert_eq!(children.len(), 2);
@@ -1399,15 +1407,24 @@ fn recover_settles_scroll_as_dispatched_unverified_when_other_slot_drifted() {
     let recovered = application.recover(&child_id).expect("recover");
     assert_eq!(recovered.state, OperationState::DispatchedUnverified);
     assert_eq!(
-        recovered.receipt.as_ref().and_then(|r| r["unverified_reason"].as_str()),
+        recovered
+            .receipt
+            .as_ref()
+            .and_then(|r| r["unverified_reason"].as_str()),
         Some("inventory_changed")
     );
     assert_eq!(
-        recovered.receipt.as_ref().and_then(|r| r["native_insertion_acknowledged"].as_bool()),
+        recovered
+            .receipt
+            .as_ref()
+            .and_then(|r| r["native_insertion_acknowledged"].as_bool()),
         Some(true)
     );
     assert_eq!(
-        recovered.receipt.as_ref().and_then(|r| r["dispatch_and_cleanup_verified"].as_bool()),
+        recovered
+            .receipt
+            .as_ref()
+            .and_then(|r| r["dispatch_and_cleanup_verified"].as_bool()),
         Some(true)
     );
 
@@ -1447,8 +1464,15 @@ fn recover_settles_scroll_as_dispatched_unverified_after_game_restart() {
     let recovered = application.recover(&operation_id).expect("recover");
     assert_eq!(recovered.state, OperationState::DispatchedUnverified);
     assert_eq!(
-        recovered.receipt.as_ref().and_then(|r| r["unverified_reason"].as_str()),
+        recovered
+            .receipt
+            .as_ref()
+            .and_then(|r| r["unverified_reason"].as_str()),
         Some("game_process_changed")
     );
-    assert!(application.ownership().expect("ownership").unresolved.is_empty());
+    assert!(application
+        .ownership()
+        .expect("ownership")
+        .unresolved
+        .is_empty());
 }

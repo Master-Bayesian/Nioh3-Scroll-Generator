@@ -515,7 +515,8 @@ pub(crate) fn equipment_seeds_json_for(
             "effects": record_effects(generator, &record),
         });
         if pc.is_some() {
-            outcome["set_bonus_plus"] = json!(crate::pc30001::long(&record, 0x18) & SET_BONUS_PLUS_FLAG != 0);
+            outcome["set_bonus_plus"] =
+                json!(crate::pc30001::long(&record, 0x18) & SET_BONUS_PLUS_FLAG != 0);
         }
         outcomes.push(outcome);
     }
@@ -1892,12 +1893,17 @@ pub(crate) fn check_pc3_install_parity(
     stored: &[u8; GENERATED_RECORD_BYTES],
 ) -> Result<(), HostError> {
     if !same_affixes(expected, stored) {
-        return Err(HostError::rejected("PC3 seeded addition failed affix replay"));
+        return Err(HostError::rejected(
+            "PC3 seeded addition failed affix replay",
+        ));
     }
     if (crate::pc30001::long(expected, 0x18) ^ crate::pc30001::long(stored, 0x18))
-        & SET_BONUS_PLUS_FLAG != 0
+        & SET_BONUS_PLUS_FLAG
+        != 0
     {
-        return Err(HostError::rejected("PC3 seeded addition failed Set Bonus+ replay"));
+        return Err(HostError::rejected(
+            "PC3 seeded addition failed Set Bonus+ replay",
+        ));
     }
     Ok(())
 }

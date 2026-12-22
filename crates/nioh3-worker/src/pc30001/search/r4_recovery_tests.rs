@@ -181,7 +181,9 @@ impl CandidateSource for FaultingSource {
         grace: Option<&GraceMap>,
     ) -> std::result::Result<MaterializedCandidate, CollectorError> {
         if (trial == FAULT_TRIAL) == self.fail_witness {
-            return Err(failed(format!("injected materialization error at {PRIVATE_PATH}")));
+            return Err(failed(format!(
+                "injected materialization error at {PRIVATE_PATH}"
+            )));
         }
         self.source.materialize(query, seed, trial, grace)
     }
@@ -402,7 +404,10 @@ fn natural_and_primary_pivot_recovery_and_fail_closed() {
     };
     let healthy_r5 = fixture.scan(&r5, Some(fixture.device()));
     let expected_r5 = run_pages(&healthy_r5, r5_req.clone());
-    assert!(!expected_r5.0.is_empty(), "expected R5 hits near family edge");
+    assert!(
+        !expected_r5.0.is_empty(),
+        "expected R5 hits near family edge"
+    );
 
     let mut r5_dev = fixture.device();
     let calls = Arc::new(AtomicUsize::new(0));
@@ -650,9 +655,11 @@ fn d3d11_legacy_mode_routes_directly_without_fused_or_cpu_fallback() {
         GpuRoute::Unavailable
     ));
     // Unavailable DirectCompute (vendor = u32::MAX) with allow_cpu_fallback=true fails closed.
-    assert!(crate::direct_seed::DirectSeed::load_for_vendor(&fixture.root, u32::MAX)
-        .is_some_and(|ds| !ds.available())
-        || crate::direct_seed::DirectSeed::load_for_vendor(&fixture.root, u32::MAX).is_none());
+    assert!(
+        crate::direct_seed::DirectSeed::load_for_vendor(&fixture.root, u32::MAX)
+            .is_some_and(|ds| !ds.available())
+            || crate::direct_seed::DirectSeed::load_for_vendor(&fixture.root, u32::MAX).is_none()
+    );
     let mut bad_dev = fixture.device();
     bad_dev.override_requested_vendor(u32::MAX);
     bad_dev.override_collect(Box::new(|_, _| {
@@ -666,7 +673,9 @@ fn d3d11_legacy_mode_routes_directly_without_fused_or_cpu_fallback() {
     bad_scan.d3d11_mode = DirectComputeMode::Legacy;
     bad_scan.preference = SeedBackendPreference::Auto;
     let legacy_fused_err = bad_scan
-        .collect(&bad_req, &mut |_| panic!("fused ran under legacy"), &|| false)
+        .collect(&bad_req, &mut |_| panic!("fused ran under legacy"), &|| {
+            false
+        })
         .unwrap_err();
     assert_eq!(legacy_fused_err.code, "SEARCH_BACKEND_UNAVAILABLE");
     assert!(legacy_fused_err.message.contains("NIOH3_D3D11_MODE=legacy"));

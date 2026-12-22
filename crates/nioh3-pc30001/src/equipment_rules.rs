@@ -75,7 +75,10 @@ impl AuthoredRewardDescriptor {
     }
 
     pub fn declared(&self) -> impl Iterator<Item = AuthoredEffect> + '_ {
-        self.entries.iter().copied().filter(|entry| entry.id != 0 && entry.id != u32::MAX)
+        self.entries
+            .iter()
+            .copied()
+            .filter(|entry| entry.id != 0 && entry.id != u32::MAX)
     }
 }
 
@@ -121,7 +124,10 @@ pub fn set_bonus_plus_eligible(item: &[u8; 416], rarity: u8) -> bool {
 
 pub fn set_bonus_plus_check(item: &[u8; 416], rarity: u8, flags: u32) -> SetBonusPlusCheck {
     use nioh3_save::character::SET_BONUS_PLUS_FLAG;
-    match (set_bonus_plus_eligible(item, rarity), flags & SET_BONUS_PLUS_FLAG != 0) {
+    match (
+        set_bonus_plus_eligible(item, rarity),
+        flags & SET_BONUS_PLUS_FLAG != 0,
+    ) {
         (false, true) => SetBonusPlusCheck::Invalid,
         (true, false) => SetBonusPlusCheck::Missing,
         _ => SetBonusPlusCheck::Valid,
@@ -130,12 +136,11 @@ pub fn set_bonus_plus_check(item: &[u8; 416], rarity: u8, flags: u32) -> SetBonu
 
 /// Check the saved destination and quote roll for ordinary or Grace tempering.
 /// The owned writer renormalizes the record, so the quote value is irrelevant.
-pub fn blacksmith_offer_shape(
-    resources: &Resources,
-    record: &[u8],
-    slot: usize,
-) -> bool {
-    let Some(entry) = record.get(0x34..0xDC).and_then(|entries| entries.as_chunks::<24>().0.get(slot)) else {
+pub fn blacksmith_offer_shape(resources: &Resources, record: &[u8], slot: usize) -> bool {
+    let Some(entry) = record
+        .get(0x34..0xDC)
+        .and_then(|entries| entries.as_chunks::<24>().0.get(slot))
+    else {
         return false;
     };
     let Ok(id) = u16::try_from(long(entry, 4)) else {
@@ -169,13 +174,15 @@ pub fn blacksmith_offer_shape(
         let reachable_tier = [0x44, 0x48, 0x4C]
             .into_iter()
             .any(|offset| f32::from_bits(long(effect, offset)) > 0.0);
-        let pool = reachable_tier && mode_gate(
-            effect_flags,
-            word(effect, 0x50),
-            item_grace_kind(long(item, 0xB0)),
-            long(record, 0x18) & 0x10_0000 != 0,
-            7,
-        ) && f32::from_bits(long(effect, 0x28 + 4 * usize::from(record[0x30]))) > 0.0;
+        let pool = reachable_tier
+            && mode_gate(
+                effect_flags,
+                word(effect, 0x50),
+                item_grace_kind(long(item, 0xB0)),
+                long(record, 0x18) & 0x10_0000 != 0,
+                7,
+            )
+            && f32::from_bits(long(effect, 0x28 + 4 * usize::from(record[0x30]))) > 0.0;
         if effect_flags & 2 == 0 || star != (entry[14] & 4 != 0) || !(pool || fixed_variant) {
             return false;
         }
@@ -878,9 +885,15 @@ mod tests {
         assert_eq!((row.level, row.seed, row.grade), (190, 0xBEEF1234, 5));
         assert_eq!((row.key, row.item, row.reinforcement), (0x123A, 0x4F00, -5));
         assert_eq!((row.hell_choice, row.branch), (2, 1));
-        assert_eq!(row.declared().collect::<Vec<_>>(), std::array::from_fn::<_, 7, _>(|index| {
-            AuthoredEffect { id: 0x1234 + index as u32, roll: (index * 10) as u8 }
-        }));
+        assert_eq!(
+            row.declared().collect::<Vec<_>>(),
+            std::array::from_fn::<_, 7, _>(|index| {
+                AuthoredEffect {
+                    id: 0x1234 + index as u32,
+                    roll: (index * 10) as u8,
+                }
+            })
+        );
     }
 
     #[test]
@@ -1053,8 +1066,7 @@ mod tests {
         );
         if q1_path.exists() {
             let text = std::fs::read_to_string(q1_path).map_err(|e| e.to_string())?;
-            let q1: serde_json::Value =
-                serde_json::from_str(&text).map_err(|e| e.to_string())?;
+            let q1: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
             let parse_hex = |s: &str| -> Result<u16> {
                 u16::from_str_radix(s.trim_start_matches("0x"), 16).map_err(|e| e.to_string())
             };
@@ -1091,7 +1103,10 @@ mod tests {
                 .iter()
                 .find(|row| melee_family_index(row) == Some(family))
                 .ok_or("missing melee item for family")?;
-            assert_eq!(r.enhanced_skills_for_item(item).len(), by_family[usize::from(family)]);
+            assert_eq!(
+                r.enhanced_skills_for_item(item).len(),
+                by_family[usize::from(family)]
+            );
         }
         let non_melee = r
             .item
@@ -1112,8 +1127,14 @@ mod tests {
         assert!(exclusions.contains(&excluded_child));
         assert!(!legal.iter().any(|s| s.skill == excluded_child));
         let variants = [
-            (0xCCF6, ["斩钉截铁（重）", "Swift Step (Heavy)", "斬釘截鉄（重）"]),
-            (0x5E25, ["震霆（雷）", "Thunder Roar (Lightning)", "震霆（雷）"]),
+            (
+                0xCCF6,
+                ["斩钉截铁（重）", "Swift Step (Heavy)", "斬釘截鉄（重）"],
+            ),
+            (
+                0x5E25,
+                ["震霆（雷）", "Thunder Roar (Lightning)", "震霆（雷）"],
+            ),
         ];
         for (language, locale) in [
             crate::Locale::Chinese,

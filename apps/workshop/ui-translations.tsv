@@ -1797,7 +1797,7 @@ PC 3.00.02 尚未完成实机写入验收	Live writes have yet to be verified in
 装备的污染状态待核实。	The item's defilement state needs verification.	装備の穢れ状態は確認待ちです。
 这项强化武技为地狱武技，额外伤害加成为 +0%。	This Enhanced Martial Art is a Hell Art and adds +0% extra damage.	この強化武技は地獄武技のため、追加ダメージは+0%です。
 需要更多规则或取得历史证据才能确认。	More evidence about the rules or the item's history is needed.	ルールや入手経路の追加確認が必要です。
-由种子决定	Use seed-generated art	シード生成に従う
+由种子决定	Determined by seed	シードで決定
 装备已加入背包，但强化武技未能回读确认。请在游戏中核对栏位	The equipment was added. The Enhanced Martial Art could not be verified. Check this inventory slot in the game	装備は所持品に追加されました。強化武技は確認できませんでした。ゲーム内で次の枠を確認してください
 未命名武技	Unnamed Skill	名称未設定武技
 转换为地狱武器后，强化武技已从草稿中清除。	Switching to a Hell weapon cleared the Enhanced Martial Art from the draft.	地獄武器に切り替えたため、下書きから強化武技を解除しました。
@@ -2554,7 +2554,7 @@ R5 初版	R5 First clear	R5 初版
 仅显示模型内的最短路径。候选不符时请停止并重读存档。	Shortest path within the model only. Stop and reload the save if offers differ.	モデル内の最短手順のみを表示します。候補が異なる場合は中止し、セーブデータを再読込してください。
 目标恩宠无效。	Invalid target grace.	目標の恩寵が無効です。
 保护设置无效。	Invalid protection settings.	保護設定が無効です。
-修改角色的称号进度、恩惠点数、储存精华、武功、武家阶级、常世的残思和修罗血玉。	Inspect title progress and edit Prestige Points, stored Amrita, Glory, clan rank, Soul Fragments and Shura Blood Jade.	称号進捗の確認と、恩恵ポイント、貯蔵アムリタ、武功、武家の役職、常世の残思、修羅血玉の編集ができます。
+查看称号进度，修改恩惠点数、储存精华、武功、武家阶级、常世的残思与修罗血玉。	Inspect title progress and edit Prestige Points, stored Amrita, Glory, clan rank, Soul Fragments and Shura Blood Jade.	称号進捗の確認と、恩恵ポイント、貯蔵アムリタ、武功、武家の役職、常世の残思、修羅血玉の編集ができます。
 九类称号进度与恩惠点数	Title progress and Prestige Points in nine categories	9カテゴリの称号進捗と恩恵ポイント
 称号与恩惠点数	Titles and Prestige Points	称号と恩恵ポイント
 称号类别	Title category	称号カテゴリ
@@ -2588,3 +2588,6 @@ R5 初版	R5 First clear	R5 初版
 正在检查称号进度…	Reading title progress...	称号の進捗を読み込み中…
 角色已切换，请重新读取。	The character changed. Refresh the data.	キャラクターが変わりました。再読込してください。
 重新读取称号进度	Reload title progress	称号進捗を再読込
+地狱武器与强化武技不能同时保留。	Hell and Enhanced Martial Arts cannot be kept together.	地獄武器と強化武技は併用できません。
+更正数值	Correct value	数値を修正
+套装+ 待确认	Set Bonus+ pending verification	揃え効果+ は確認待ちです

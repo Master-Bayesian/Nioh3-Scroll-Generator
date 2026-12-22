@@ -18,13 +18,24 @@ pub enum RuntimeError {
     UnsupportedPlatform,
     ShuraJadeGain(nioh3_domain::shura_jade::GainError),
     /// No running process matched the image name. Not a failure.
-    ProcessAbsent { image: String },
+    ProcessAbsent {
+        image: String,
+    },
     /// More than one process matched the image name; ownership is ambiguous.
-    AmbiguousProcess { image: String, count: usize },
+    AmbiguousProcess {
+        image: String,
+        count: usize,
+    },
     /// `OpenProcess` refused the requested access.
-    OpenProcess { pid: u32, code: u32 },
+    OpenProcess {
+        pid: u32,
+        code: u32,
+    },
     /// `QueryFullProcessImageNameW` failed.
-    QueryImageName { pid: u32, code: u32 },
+    QueryImageName {
+        pid: u32,
+        code: u32,
+    },
     /// A read-only process query (`GetExitCodeProcess`/`GetProcessTimes`) failed.
     ProcessQuery {
         pid: u32,
@@ -32,13 +43,23 @@ pub enum RuntimeError {
         detail: &'static str,
     },
     /// The pid no longer refers to a live process (exited, or gone entirely).
-    ProcessGone { pid: u32 },
+    ProcessGone {
+        pid: u32,
+    },
     /// The pid refers to a different process instance than the expected one.
-    ProcessInstanceChanged { pid: u32 },
+    ProcessInstanceChanged {
+        pid: u32,
+    },
     /// The requested module is not loaded in the process.
-    ModuleNotFound { pid: u32, module: String },
+    ModuleNotFound {
+        pid: u32,
+        module: String,
+    },
     /// The module snapshot could not be taken.
-    ModuleSnapshot { pid: u32, code: u32 },
+    ModuleSnapshot {
+        pid: u32,
+        code: u32,
+    },
     /// `ReadProcessMemory` failed.
     MemoryRead {
         address: u64,
@@ -52,7 +73,11 @@ pub enum RuntimeError {
         actual: usize,
     },
     /// A site or read range does not fit inside the validated module image.
-    RangeOutOfBounds { offset: u64, size: u64, limit: u64 },
+    RangeOutOfBounds {
+        offset: u64,
+        size: u64,
+        limit: u64,
+    },
     /// `WriteProcessMemory` failed.
     MemoryWrite {
         address: u64,
@@ -78,89 +103,148 @@ pub enum RuntimeError {
         code: u32,
     },
     /// No free region inside the rel32 range of the hook could be committed.
-    AllocationUnavailable { address: u64, size: u64 },
+    AllocationUnavailable {
+        address: u64,
+        size: u64,
+    },
     /// `VirtualFreeEx` failed.
-    AllocationRelease { address: u64, code: u32 },
+    AllocationRelease {
+        address: u64,
+        code: u32,
+    },
     /// A `rel32` jump between the hook and the trampoline is out of range.
-    TrampolineOutOfRange { source: u64, target: u64 },
+    TrampolineOutOfRange {
+        source: u64,
+        target: u64,
+    },
     /// The generated trampoline does not fit its allocation.
-    TrampolineTooLarge { size: u64, capacity: u64 },
+    TrampolineTooLarge {
+        size: u64,
+        capacity: u64,
+    },
     /// A mutation profile or session argument is not supported.
-    InvalidOverrideProfile { detail: String },
+    InvalidOverrideProfile {
+        detail: String,
+    },
     /// The session owns no process handle; it never started or was released.
     SessionNotOpen,
     /// The hook bytes belong to another writer; nothing is overwritten or freed.
-    HookModified { address: u64 },
+    HookModified {
+        address: u64,
+    },
     /// A restore could not be confirmed and the process did not positively exit.
-    HookRestoreUnverified { detail: String },
+    HookRestoreUnverified {
+        detail: String,
+    },
     /// The restore finished without a positive confirmation.
-    HookNotRestored { address: u64 },
+    HookNotRestored {
+        address: u64,
+    },
     /// Another protected operation still owns the runtime.
     RuntimeBusy,
     /// The requested remaining count is outside `0..=7`.
-    InvalidCount { value: i64 },
+    InvalidCount {
+        value: i64,
+    },
     /// The save, record or instance changed since the plan was prepared.
-    CountSourceChanged { detail: String },
+    CountSourceChanged {
+        detail: String,
+    },
     /// The read-only runtime inventory chain could not be trusted for this read.
     ///
     /// `detail` states the exact refusal (a null root, a count outside the
     /// safety ceiling, a root that moved between reads, a page buffer that did
     /// not re-read byte-equal). Nothing is published as a snapshot.
-    InventoryChain { detail: String },
+    InventoryChain {
+        detail: String,
+    },
     /// Prestige requires a loaded character and its initialized owner pointers.
     PrestigeCharacterUnloaded,
     /// Verified prestige data failed its state checks.
-    PrestigeStateInvalid { detail: String },
+    PrestigeStateInvalid {
+        detail: String,
+    },
     /// A bounded heap read is not inside one committed, readable region.
     ///
     /// The read-only adapter refuses the read instead of widening it: the
     /// region is queried first (state, protection, extent) and a range that
     /// crosses the region boundary, is uncommitted, guarded or unreadable is
     /// never dereferenced.
-    RegionNotReadable { address: u64, size: usize },
+    RegionNotReadable {
+        address: u64,
+        size: usize,
+    },
     /// The runtime inventory request parameters are not the supported shape.
-    InvalidInventoryRequest { detail: String },
+    InvalidInventoryRequest {
+        detail: String,
+    },
     /// The instance is no longer the one the plan captured.
     CountInstanceChanged,
     /// The serial is not present in the current inventory.
-    CountInstanceUnavailable { serial: u64 },
+    CountInstanceUnavailable {
+        serial: u64,
+    },
     /// The read-only inventory capture refused the game state.
     ///
     /// Message mirrors `live_inventory.capture_inventory` text exactly.
-    InventoryInvalid { detail: String },
+    InventoryInvalid {
+        detail: String,
+    },
     /// The candidate transfer failed its context, identity or stage gate.
     ///
     /// Message mirrors `candidate_transfer.import_candidate`,
     /// `search_application.require_search_candidate_ready` and
     /// `core_services.OperationPolicy` text exactly.
-    CandidateRejected { detail: String },
+    CandidateRejected {
+        detail: String,
+    },
     /// A live-add preparation or execution gate refused the reviewed plan.
     ///
     /// Message mirrors `live_add_application.LiveAddApplication` text exactly.
-    LiveAddRejected { detail: String },
+    LiveAddRejected {
+        detail: String,
+    },
     /// The prepared plan no longer matches the game; preparing again is safe.
     LiveAddPlanExpired,
     /// Independent verification of a native insertion failed.
     ///
     /// Message mirrors `live_add_evidence.verify` /
     /// `live_add_descriptor.verify_assembly_preview` text exactly.
-    LiveAddVerification { detail: String },
+    LiveAddVerification {
+        detail: String,
+    },
     /// A dispatched insertion is not acknowledged; it may never be replayed.
-    LiveAddUncertain { operation_id: String },
+    LiveAddUncertain {
+        operation_id: String,
+    },
     /// The selected batch itself is invalid, before any native work starts.
-    BatchRejected { detail: String },
+    BatchRejected {
+        detail: String,
+    },
     /// The automatic backup does not match the planned source digest.
-    BackupMismatch { path: String },
+    BackupMismatch {
+        path: String,
+    },
     /// A receipt, claim or plan does not match the one on record.
-    ReceiptConflict { detail: String },
+    ReceiptConflict {
+        detail: String,
+    },
     /// Operation identifiers could not be generated.
     EntropyUnavailable,
     /// The fixed file version resource could not be read.
-    FileVersionUnreadable { path: String, code: u32 },
+    FileVersionUnreadable {
+        path: String,
+        code: u32,
+    },
     /// A running game executable exists but is not a verified supported version.
-    GameExecutableUnsupported { path: String, state: &'static str },
+    GameExecutableUnsupported {
+        path: String,
+        state: &'static str,
+    },
     /// The executable's fixed file version is outside the verified range.
-    UnsupportedGameVersion { display: String },
+    UnsupportedGameVersion {
+        display: String,
+    },
     /// The running executable's digest is not the digest this surface pins.
     ExecutableDigestMismatch {
         path: String,
@@ -168,28 +252,50 @@ pub enum RuntimeError {
         actual: String,
     },
     /// The version's runtime profile is not approved for product use.
-    ProfileNotApproved { profile: String },
+    ProfileNotApproved {
+        profile: String,
+    },
     /// The profile document uses an unsupported schema.
-    ProfileSchema { schema: String },
+    ProfileSchema {
+        schema: String,
+    },
     /// A profile site has no resolved RVA.
-    ProfileUnresolved { site: String },
+    ProfileUnresolved {
+        site: String,
+    },
     /// A profile site has no captured signature.
-    ProfileMissingSignature { site: String },
+    ProfileMissingSignature {
+        site: String,
+    },
     /// The profile document is unreadable, not JSON, or malformed.
-    ProfileIntegrity { detail: String },
+    ProfileIntegrity {
+        detail: String,
+    },
     /// A captured signature did not match the running module image.
-    SignatureMismatch { site: String, rva: u64 },
+    SignatureMismatch {
+        site: String,
+        rva: u64,
+    },
     /// A remote machine-code or ABI shape refusal. The shipped emitters raise
     /// `ValueError`/`AssertionError` for exactly these cases.
-    NativeAbi { detail: String },
+    NativeAbi {
+        detail: String,
+    },
     /// The native live-add dispatch adapter refused or failed one operation.
-    NativeDispatch { detail: String },
+    NativeDispatch {
+        detail: String,
+    },
     /// The batch oracle refused one request or is not usable.
-    OracleRejected { detail: String },
+    OracleRejected {
+        detail: String,
+    },
     /// The batch oracle still owes a retired remote call.
     OracleBusy,
     /// Filesystem access failed.
-    Io { path: String, detail: String },
+    Io {
+        path: String,
+        detail: String,
+    },
 }
 
 impl RuntimeError {

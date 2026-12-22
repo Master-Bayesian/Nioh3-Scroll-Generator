@@ -225,7 +225,10 @@ fn installed_worker_protocol() {
     // MASTERPIECE_GRACE_UNSUPPORTED code on search.start.
     {
         let mut mp_invalid_pool = star_query(5, 4);
-        mp_invalid_pool.as_object_mut().unwrap().remove("require_star_effect");
+        mp_invalid_pool
+            .as_object_mut()
+            .unwrap()
+            .remove("require_star_effect");
         mp_invalid_pool["calamity_extra"] = json!(true);
         mp_invalid_pool["revision"] = json!(2);
         mp_invalid_pool["masterpiece_grace_ids"] = json!([1]);
@@ -243,7 +246,10 @@ fn installed_worker_protocol() {
             json!({"query":mp_invalid_pool,"context_digest":hs["context"]["context_digest"],
             "result_count":1,"page_trials":65536,"job_trials":65536,"allow_cpu_fallback":true,"resume_token":null}),
         );
-        assert_eq!(mp_start["error"]["code"], "MASTERPIECE_GRACE_UNSUPPORTED", "{mp_start}");
+        assert_eq!(
+            mp_start["error"]["code"], "MASTERPIECE_GRACE_UNSUPPORTED",
+            "{mp_start}"
+        );
 
         let mut mp_bad_rev = mp_invalid_pool.clone();
         mp_bad_rev["revision"] = json!(1);
@@ -252,12 +258,18 @@ fn installed_worker_protocol() {
             json!({"query":mp_bad_rev,"context_digest":hs["context"]["context_digest"],
             "result_count":1,"page_trials":65536,"job_trials":65536,"allow_cpu_fallback":true,"resume_token":null}),
         );
-        assert_eq!(mp_rev_start["error"]["code"], "MASTERPIECE_GRACE_UNSUPPORTED", "{mp_rev_start}");
+        assert_eq!(
+            mp_rev_start["error"]["code"], "MASTERPIECE_GRACE_UNSUPPORTED",
+            "{mp_rev_start}"
+        );
     }
     // include_revision_prediction is valid only on R5.
     {
         let mut r4_rev_query = star_query(5, 4);
-        r4_rev_query.as_object_mut().unwrap().remove("require_star_effect");
+        r4_rev_query
+            .as_object_mut()
+            .unwrap()
+            .remove("require_star_effect");
         r4_rev_query["calamity_extra"] = json!(true);
         r4_rev_query["revision"] = json!(2);
         r4_rev_query["include_revision_prediction"] = json!(true);
@@ -266,7 +278,10 @@ fn installed_worker_protocol() {
             json!({"query":r4_rev_query,"context_digest":hs["context"]["context_digest"],
             "result_count":1,"page_trials":65536,"job_trials":65536,"allow_cpu_fallback":true,"resume_token":null}),
         );
-        assert_eq!(r4_rev_start["error"]["code"], "REVISION_PREDICTION_UNSUPPORTED", "{r4_rev_start}");
+        assert_eq!(
+            r4_rev_start["error"]["code"], "REVISION_PREDICTION_UNSUPPORTED",
+            "{r4_rev_start}"
+        );
     }
     for ng in [4, 5] {
         let response = request("search.feasibility", json!({"query":star_query(ng, 5)}));

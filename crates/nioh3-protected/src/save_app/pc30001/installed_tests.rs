@@ -884,14 +884,28 @@ fn verify_pc3_set_bonus_plus(
         progress: [9999; 4],
     };
     let template = |class: u8, fixed: bool, hell: bool| {
-        equipment.r.item.rows().iter().find(|row| {
-            row[386] == class && eq::set_bonus_plus_eligible(row, 5) == fixed
-                && equipment.rules().item(word(*row, 0x152)).is_some()
-                && (fixed || (eq::innate(row)[0] != 0
-                    && equipment.graces(row, 5, 1, false, state).is_ok_and(|pool| !pool.is_empty())))
-                && (!hell || (eq::hell_eligible(row, 0, true)
-                    && equipment.r.hell_martial_skills().any(|skill| skill.matches(row, 200))))
-        }).unwrap()
+        equipment
+            .r
+            .item
+            .rows()
+            .iter()
+            .find(|row| {
+                row[386] == class
+                    && eq::set_bonus_plus_eligible(row, 5) == fixed
+                    && equipment.rules().item(word(*row, 0x152)).is_some()
+                    && (fixed
+                        || (eq::innate(row)[0] != 0
+                            && equipment
+                                .graces(row, 5, 1, false, state)
+                                .is_ok_and(|pool| !pool.is_empty())))
+                    && (!hell
+                        || (eq::hell_eligible(row, 0, true)
+                            && equipment
+                                .r
+                                .hell_martial_skills()
+                                .any(|skill| skill.matches(row, 200))))
+            })
+            .unwrap()
     };
     let mut adds = Vec::new();
     let mut expected = Vec::new();
@@ -918,7 +932,14 @@ fn verify_pc3_set_bonus_plus(
         let outcome = &search["outcomes"][0];
         assert_eq!(outcome["set_bonus_plus"], set_plus, "{search}");
         if rarity == 5 && !set_plus {
-            assert!(outcome["effects"].as_array().unwrap().iter().any(|entry| entry["role"] == "grace"), "{outcome}");
+            assert!(
+                outcome["effects"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|entry| entry["role"] == "grace"),
+                "{outcome}"
+            );
         }
         for key in ["progress", "limit"] {
             seeded.as_object_mut().unwrap().remove(key);
@@ -933,9 +954,11 @@ fn verify_pc3_set_bonus_plus(
         adds.extend([manual, seeded]);
         expected.extend([set_plus, set_plus]);
     }
-    let plan = app.prepare_character_edit(&json!({
-        "save_id":id, "source_sha256":source_sha256, "add":adds
-    })).unwrap();
+    let plan = app
+        .prepare_character_edit(&json!({
+            "save_id":id, "source_sha256":source_sha256, "add":adds
+        }))
+        .unwrap();
     let added = plan["preview"]["added"].as_array().unwrap();
     assert_eq!(added.len(), expected.len());
     let receipt = app.commit(plan["plan_id"].as_str().unwrap()).unwrap();
@@ -943,14 +966,22 @@ fn verify_pc3_set_bonus_plus(
     let reloaded = app.character(id).unwrap();
     for (entry, enabled) in added.iter().zip(expected) {
         assert_eq!(entry["after"]["set_bonus_plus"], enabled, "{entry}");
-        let actual = reloaded["equipment"].as_array().unwrap().iter()
-            .find(|record| record["slot_index"] == entry["slot_index"]).unwrap();
+        let actual = reloaded["equipment"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|record| record["slot_index"] == entry["slot_index"])
+            .unwrap();
         assert_eq!(actual["set_bonus_plus"], enabled, "{actual}");
     }
 
     let bytes = std::fs::read(app.save_path(id).unwrap()).unwrap();
     let inventory = DecryptedSave::from_container(&bytes).unwrap();
-    let raw = equipment_record(inventory.as_bytes(), added[1]["slot_index"].as_u64().unwrap() as usize).unwrap();
+    let raw = equipment_record(
+        inventory.as_bytes(),
+        added[1]["slot_index"].as_u64().unwrap() as usize,
+    )
+    .unwrap();
     let original: &[u8; 240] = raw.try_into().unwrap();
     let mut corrupted = *original;
     corrupted[0x1A] ^= 0x08;
@@ -965,7 +996,11 @@ fn verify_pc3_set_bonus_plus(
     let cleared = edit(raw, json!({"set_bonus_plus":false})).unwrap();
     assert_eq!(cleared.as_slice(), corrupted);
     let audit = equipment.audit(&cleared, false);
-    assert!(audit["unverified"].as_array().unwrap().iter().any(|f| f["code"] == "set_bonus_plus_missing"));
+    assert!(audit["unverified"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|f| f["code"] == "set_bonus_plus_missing"));
     let untouched = edit(&cleared, json!({"locked":true})).unwrap();
     assert!(!equipment_fields(&untouched).unwrap().set_bonus_plus);
     assert_eq!(edit(&cleared, json!({"set_bonus_plus":true})).unwrap(), raw);
@@ -973,10 +1008,16 @@ fn verify_pc3_set_bonus_plus(
     assert!(!equipment_fields(&downgraded).unwrap().set_bonus_plus);
     for source in [
         downgraded.as_slice(),
-        equipment_record(inventory.as_bytes(), added[11]["slot_index"].as_u64().unwrap() as usize).unwrap(),
+        equipment_record(
+            inventory.as_bytes(),
+            added[11]["slot_index"].as_u64().unwrap() as usize,
+        )
+        .unwrap(),
     ] {
         assert_eq!(
-            edit(source, json!({"set_bonus_plus":true})).unwrap_err().code,
+            edit(source, json!({"set_bonus_plus":true}))
+                .unwrap_err()
+                .code,
             Some("EQUIPMENT_SET_BONUS_PLUS_UNSUPPORTED"),
         );
     }
@@ -1065,13 +1106,18 @@ fn equipment_batch_review_commit_reload() {
         ("bag", [300, 89, 677, 54, 348], 1297),
         ("storehouse", [14, 2, 16, 5, 0], 37),
     ] {
-        let owned: Vec<_> = rows.iter().filter(|r| r["container"] == container).collect();
+        let owned: Vec<_> = rows
+            .iter()
+            .filter(|r| r["container"] == container)
+            .collect();
         let counts = ["melee", "ranged", "armor", "accessory", "soul_core"]
             .map(|class| owned.iter().filter(|r| r["class"] == class).count());
         assert_eq!(counts, expected, "{container}");
         assert_eq!(owned.iter().filter(|r| r["locked"] == true).count(), locked);
         assert!(owned.iter().all(|r| r["favorite"] == false));
-        assert!(owned.iter().all(|r| r["equipped"].is_null() == (container == "storehouse")));
+        assert!(owned
+            .iter()
+            .all(|r| r["equipped"].is_null() == (container == "storehouse")));
     }
     assert_eq!(rows.iter().filter(|r| r["equipped"] == true).count(), 12);
     assert!(rows.iter().any(|r| r["grace_id"].is_number()));

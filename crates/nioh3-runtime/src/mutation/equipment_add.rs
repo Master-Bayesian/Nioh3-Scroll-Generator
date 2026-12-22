@@ -6,8 +6,7 @@ use super::count::{exclusive_json, is_canonical_uuid, new_operation_id, read_jso
 use super::evidence::{verify_dispatch, verify_dispatch_evidence};
 use super::inventory::hex_decode;
 use super::native_abi::{
-    hex, EquipmentAbi, DESCRIPTOR_SIZE, DISPATCH_SOURCE_OFFSET,
-    PC_V202_CANDIDATE_EXECUTABLE_SHA256,
+    hex, EquipmentAbi, DESCRIPTOR_SIZE, DISPATCH_SOURCE_OFFSET, PC_V202_CANDIDATE_EXECUTABLE_SHA256,
 };
 use super::native_executor::{
     settled, DispatchMode, LiveAddTransport, NativeDebugTransport, SAVE_GENERATION_SERIAL_MAX,
@@ -147,7 +146,9 @@ fn preview_descriptor(
 
 fn set_bonus_plus_matches(descriptor: &[u8], record: &[u8], enabled: bool) -> bool {
     descriptor.get(SET_BONUS_PLUS_DESCRIPTOR_OFFSET) == Some(&u8::from(enabled))
-        && record.get(0x1A).is_some_and(|flags| (flags & 0x08 != 0) == enabled)
+        && record
+            .get(0x1A)
+            .is_some_and(|flags| (flags & 0x08 != 0) == enabled)
 }
 
 /// Typed guard branch that refused before the native insertion call.
@@ -970,7 +971,9 @@ impl EquipmentAddition {
                 set_bonus_plus,
             )
         {
-            return Err(rejected("The native equipment preview failed Set Bonus+ parity"));
+            return Err(rejected(
+                "The native equipment preview failed Set Bonus+ parity",
+            ));
         }
         if raw[0x34..0xDC]
             .as_chunks::<0x18>()
@@ -1074,9 +1077,13 @@ impl EquipmentAddition {
         }
         if self.abi.pc3_build().is_some() {
             // Old plans carry the flag in the reviewed bytes only.
-            let set_bonus_plus = plan["set_bonus_plus"].as_bool().unwrap_or(expected[0x1A] & 0x08 != 0);
+            let set_bonus_plus = plan["set_bonus_plus"]
+                .as_bool()
+                .unwrap_or(expected[0x1A] & 0x08 != 0);
             if !set_bonus_plus_matches(&descriptor, &expected, set_bonus_plus) {
-                return Err(rejected("The reviewed descriptor differs from the Set Bonus+ preview"));
+                return Err(rejected(
+                    "The reviewed descriptor differs from the Set Bonus+ preview",
+                ));
             }
         }
         descriptor[0x13] = 0;
@@ -1188,12 +1195,8 @@ impl EquipmentAddition {
                     .unwrap_or_default();
                 let planned_serial = number(&plan, "serial").unwrap_or(u64::MAX);
                 let skill_requested = requested_enhanced_skill(&plan).ok().flatten().is_some();
-                let diagnostic = classify_pre_insert_guard(
-                    &receipt,
-                    &preview,
-                    planned_serial,
-                    skill_requested,
-                );
+                let diagnostic =
+                    classify_pre_insert_guard(&receipt, &preview, planned_serial, skill_requested);
                 self.operations.complete_equipment(id,&json!({"operation_id":id,"state":"rejected_before_insertion",
                     "equipment_container_unchanged_verified":true,"dispatch_and_cleanup_verified":true,
                     "pre_insert_guard_diagnostic":diagnostic.to_json(),"native_receipt":receipt}))?;
@@ -1218,15 +1221,16 @@ impl EquipmentAddition {
         // The game acknowledged the insertion, but the inventory moved on before
         // this readback (the item was sold, or the game restarted). Settle it as
         // done without byte proof, so it never blocks the player or replays.
-        let unverified = |operations: &LiveAddOperations, reason: &str, diagnostic: Option<Value>| {
-            let mut body = json!({"operation_id":id,"state":"dispatched_unverified",
+        let unverified =
+            |operations: &LiveAddOperations, reason: &str, diagnostic: Option<Value>| {
+                let mut body = json!({"operation_id":id,"state":"dispatched_unverified",
                 "native_insertion_acknowledged":true,"dispatch_and_cleanup_verified":true,
                 "unverified_reason":reason,"native_receipt":receipt});
-            if let Some(detail) = diagnostic {
-                body["destination_diagnostic"] = detail;
-            }
-            operations.complete_equipment(id, &body)
-        };
+                if let Some(detail) = diagnostic {
+                    body["destination_diagnostic"] = detail;
+                }
+                operations.complete_equipment(id, &body)
+            };
         if observed["pid"] != plan["pid"]
             || observed["process_creation_time"] != plan["process_creation_time"]
         {

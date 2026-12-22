@@ -1063,7 +1063,10 @@ impl LiveAddApplication {
             .get("process_creation_time")
             .and_then(Value::as_str)
             .map(str::to_string);
-        match self.executor.recover(operation_id, pid, creation.as_deref()) {
+        match self
+            .executor
+            .recover(operation_id, pid, creation.as_deref())
+        {
             Ok(execution) => match self.finish(&plan, &execution) {
                 Ok(verified) => Ok(verified),
                 Err(finish_error) => {
@@ -1117,10 +1120,10 @@ impl LiveAddApplication {
             .get("operation_id")
             .and_then(Value::as_str)
             .ok_or_else(|| rejected("Stored plan content changed"))?;
-        let plan_slot = plan
-            .get("slot")
-            .and_then(Value::as_u64)
-            .ok_or_else(|| rejected("Stored plan content changed"))? as usize;
+        let plan_slot =
+            plan.get("slot")
+                .and_then(Value::as_u64)
+                .ok_or_else(|| rejected("Stored plan content changed"))? as usize;
         let plan_serial = plan
             .get("serial")
             .and_then(Value::as_u64)

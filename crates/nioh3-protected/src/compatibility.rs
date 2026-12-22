@@ -740,7 +740,6 @@ fn pc30002_matches_reference_when_hash_matches_and_blocks_mismatch() {
     assert!(session.require(&id).is_err());
 }
 
-
 #[test]
 fn skill_capacity_markers_require_the_exact_pc302_reference() {
     let mut identity = ExecutableIdentity {

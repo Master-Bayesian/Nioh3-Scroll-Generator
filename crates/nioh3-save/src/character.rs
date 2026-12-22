@@ -342,7 +342,11 @@ pub fn build_equipment_record(
         &mut record,
         0x18,
         0x82 | if new.hell { 0x10_0000 } else { 0 }
-            | if new.set_bonus_plus { SET_BONUS_PLUS_FLAG } else { 0 },
+            | if new.set_bonus_plus {
+                SET_BONUS_PLUS_FLAG
+            } else {
+                0
+            },
     );
     put32(&mut record, 0x1C, key);
     put16(&mut record, 0x20, 1);

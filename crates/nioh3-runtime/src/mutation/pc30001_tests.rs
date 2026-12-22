@@ -481,7 +481,9 @@ fn v30002_profile_bindings_and_layouts_resolve_cleanly() -> Result<(), Box<dyn s
         assert_eq!(p.playthrough_selector_pointer_rva, 0x4EB4D40);
     }
     let mut bad_doc: serde_json::Value = serde_json::from_str(V30002_DOCUMENT)?;
-    *bad_doc.pointer_mut("/text_sites/lcg/rva").ok_or("pointer")? = json!("0x1");
+    *bad_doc
+        .pointer_mut("/text_sites/lcg/rva")
+        .ok_or("pointer")? = json!("0x1");
     assert!(NativeRuntimeProfile::from_research_profile_json(&bad_doc.to_string()).is_err());
 
     assert_eq!(

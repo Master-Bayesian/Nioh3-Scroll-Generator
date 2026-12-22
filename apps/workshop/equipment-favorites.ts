@@ -30,7 +30,8 @@ function read(): EquipmentFavorite[] {
   if (cache) return cache;
   try {
     const parsed = JSON.parse(localStorage.getItem(STORAGE) || "[]");
-    cache = Array.isArray(parsed) ? parsed.filter(entry => Number.isInteger(entry?.item_id)) : [];
+    cache = Array.isArray(parsed) ? parsed.filter(entry => Number.isInteger(entry?.item_id) && Array.isArray(entry.effects))
+      .map(entry => ({ ...entry, key: favoriteKey(entry) })) : [];
   } catch {
     cache = [];
   }
@@ -49,7 +50,7 @@ function write(next: EquipmentFavorite[]) {
 /** The same item with the same values is one favorite. */
 export function favoriteKey(item: Pick<CharacterEquipment, "item_id" | "level" | "plus" | "rarity"> & { effects: readonly { effect_id: number; value: number; star?: boolean }[]; hell?: boolean; hell_skill?: number; enhanced_skill?: number }) {
   const base = [item.item_id, item.level, item.plus, item.rarity, item.hell ? item.hell_skill ?? 0 : "-",
-    ...item.effects.map(effect => effect.effect_id + ":" + effect.value + (effect.star ? "*" : ""))];
+    ...item.effects.map(effect => effect.effect_id + ":" + effect.value + (effect.star == null ? "" : effect.star ? "*" : "-"))];
   if (!item.hell && item.enhanced_skill) base.push("e:" + item.enhanced_skill);
   return base.join("|");
 }

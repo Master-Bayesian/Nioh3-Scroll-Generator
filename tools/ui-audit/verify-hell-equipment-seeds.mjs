@@ -45,7 +45,9 @@ const saveReference = {
   save_id: "arc-synthetic-save", path: "D:/synthetic/SAVEDATA00.BIN", account_id: "10001", save_slot: 0,
   summary: { character_level: 750, play_time_seconds: 590580, saved_at_unix: 1791859200, playthrough: 3 },
 };
+const packageVersion = JSON.parse(await readFile(resolve(repoRoot, "package.json"), "utf8")).version;
 const baseBridge = sharedSource.slice(bridgeStart, bridgeEnd)
+  .replace("0.8.8-arc-preview", packageVersion)
   .replace("${JSON.stringify(makeSaveReference())}", JSON.stringify(saveReference));
 assert.ok(!baseBridge.includes("${"), "shared bridge has no unresolved template interpolation");
 const fixtureBridge = String.raw`
@@ -173,8 +175,13 @@ async function routeEquipment(page) {
 const editor = page => page.locator(".character-page:visible");
 const panel = page => editor(page).locator(".seed-panel");
 const field = (page, index) => editor(page).locator(".character-detail .character-fields input").nth(index);
-const hellToggle = page => editor(page).locator('[data-action="toggle-hell-equipment"]');
-const skill = page => editor(page).locator(".character-hell-row select");
+const modeButton = (page, mode) => editor(page).locator(`.weapon-skill-row [data-action="weapon-mode"] [data-mode="${mode}"]`);
+const hellToggle = page => modeButton(page, "hell");
+async function chooseMode(page, mode) {
+  await modeButton(page, mode).click();
+  await editor(page).locator(`.weapon-skill-row [data-mode="${mode}"][aria-checked="true"]`).waitFor();
+}
+const skill = page => editor(page).locator(".weapon-skill-row [data-action='weapon-skill']");
 async function chooseItem(page, id = 171) {
   await editor(page).locator(`.character-list [data-row="add-${id}"]`).click();
   await editor(page).locator('[data-action="find-equipment-seeds"]:enabled').waitFor();
@@ -223,7 +230,7 @@ async function capture(page, locale, name) {
   const path = resolve(output, `${locale}-${name}.png`);
   await page.screenshot({ path });
   const detector = await page.evaluate(detectTextFit);
-  const geometry = await editor(page).locator(".character-hell-row, .seed-panel").evaluateAll(elements => elements.map(element => {
+  const geometry = await editor(page).locator(".weapon-skill-row, .seed-panel").evaluateAll(elements => elements.map(element => {
     const r = element.getBoundingClientRect(); return { className: element.className, x: r.x, y: r.y, width: r.width, height: r.height };
   }));
   evidence.screenshots.push({ locale, name, path, sha256: sha256(await readFile(path)), detector, geometry });
@@ -290,7 +297,7 @@ async function runLocale(page, locale) {
   check(`${locale}: ordinary seed, digest and generation identity are frozen`, ordinaryQueue[0].request.hell === false &&
     ordinaryQueue[0].request.seed != null && !("seeded" in ordinaryQueue[0].request) && ordinaryQueue[0].request.candidate_digest === ordinarySearch.response.outcomes[1].candidate_digest &&
     ordinaryQueue[0].request.generation_context === "reward_zero_flags" && ordinaryQueue[0].candidate.effects.length === 3, ordinaryQueue[0]);
-  await hellToggle(page).check();
+  await chooseMode(page, "hell");
   await editor(page).locator('[data-action="find-equipment-seeds"]:enabled').waitFor();
   await assertInvalidated(page, `${locale}: hell route invalidates the ordinary result`);
   check(`${locale}: legal hell skill starts pending`, await skill(page).inputValue() === "0");
@@ -318,7 +325,7 @@ async function runLocale(page, locale) {
   await field(page, 1).fill("23");
   await field(page, 2).fill("5");
   await editor(page).locator(".character-detail .character-fields select").selectOption("2");
-  await hellToggle(page).uncheck();
+  await chooseMode(page, "normal");
   await editor(page).locator('[data-action="find-equipment-seeds"]:enabled').waitFor();
   await chooseItem(page, 202);
   check(`${locale}: later item/level/plus/rarity/difficulty/hell/skill drafts cannot mutate the queue`,
@@ -344,7 +351,7 @@ async function runLocale(page, locale) {
     JSON.stringify(fixedPool) !== JSON.stringify(ordinaryPool), fixedPool);
   for (const [kind, id] of [["armor", 217], ["accessory", 1642]]) {
     await chooseItem(page, id);
-    check(`${locale}: legal ${kind} does not offer an ineligible hell conversion`, await hellToggle(page).count() === 0);
+    check(`${locale}: legal ${kind} does not offer an ineligible hell conversion`, await hellToggle(page).count() === 0 || await hellToggle(page).isDisabled());
   }
   await chooseItem(page);
 

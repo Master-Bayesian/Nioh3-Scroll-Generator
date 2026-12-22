@@ -2359,9 +2359,7 @@ mod windows_transport {
         params: &Value,
         receipt: &mut Value,
     ) -> Result<(), RuntimeError> {
-        use crate::mutation::native_abi::{
-            EquipmentAbi, PC_V30001_LIVE_ADD, PC_V30002_LIVE_ADD,
-        };
+        use crate::mutation::native_abi::{EquipmentAbi, PC_V30001_LIVE_ADD, PC_V30002_LIVE_ADD};
         let equipment_abi = EquipmentAbi::for_layout(layout);
         let equipment = equipment_abi.is_some();
         let pc3_build = if *layout == PC_V30001_LIVE_ADD {

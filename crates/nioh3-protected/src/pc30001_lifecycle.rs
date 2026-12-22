@@ -705,9 +705,7 @@ pub(crate) fn adjudicate_with_diagnostics(
     let plus = word(record, 10);
     let hell_skill = word(record, 0x10);
     let enhanced_skill = word(record, 0x12);
-    if !(1..=eq::STORED_LEVEL_CAP).contains(&level)
-        || word(record, 8) > eq::STORED_LEVEL_CAP
-    {
+    if !(1..=eq::STORED_LEVEL_CAP).contains(&level) || word(record, 8) > eq::STORED_LEVEL_CAP {
         audit.findings.push(Finding::InvalidLevel);
     }
     if plus > 120 || plus > 0 && grade.get() < 3 {
@@ -804,7 +802,9 @@ pub(crate) fn adjudicate_with_diagnostics(
         }
     }
     if grace_slots.len() > 1 {
-        audit.findings.push(Finding::MultipleGraces { slots: grace_slots });
+        audit
+            .findings
+            .push(Finding::MultipleGraces { slots: grace_slots });
     }
     let (value_findings, value_diags) =
         state.value_findings_detailed(equipment, grade, origin, familiar);

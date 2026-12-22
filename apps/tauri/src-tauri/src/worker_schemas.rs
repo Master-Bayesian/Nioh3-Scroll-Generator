@@ -503,7 +503,9 @@ fn extend(value: &mut Value) {
                     );
                 }
                 if (p.contains_key("level_before_forge") && p.contains_key("familiarity"))
-                    || (p.contains_key("candidate_digest") && p.contains_key("seed") && p.contains_key("effects"))
+                    || (p.contains_key("candidate_digest")
+                        && p.contains_key("seed")
+                        && p.contains_key("effects"))
                 {
                     p.insert("set_bonus_plus".into(), json!({"type":"boolean"}));
                 }
@@ -853,7 +855,10 @@ fn installed_star_search_schema_preserves_raw_digest() -> Result<(), String> {
     bad_journey["result"]["masterpiece_graces"][0]["journey_start"] = json!(2);
     assert!(!installed.response.is_valid(&bad_journey));
     let mut legacy_no_grace = catalog.clone();
-    legacy_no_grace["result"].as_object_mut().unwrap().remove("grace_roster");
+    legacy_no_grace["result"]
+        .as_object_mut()
+        .unwrap()
+        .remove("grace_roster");
     legacy_no_grace["result"]["ordinary_effects"] = json!([]);
     assert!(!legacy.response.is_valid(&legacy_no_grace));
     catalog["result"]["ordinary_effects"][0]["allowed_positions"] = json!([0]);
@@ -873,7 +878,13 @@ fn installed_star_search_schema_preserves_raw_digest() -> Result<(), String> {
     };
     let upgrade_effects: Vec<Value> = (1..=7)
         .map(|slot| {
-            let metadata = if slot == 1 { 0x40050 } else if slot == 7 { 0x820000 } else { 0x50 };
+            let metadata = if slot == 1 {
+                0x40050
+            } else if slot == 7 {
+                0x820000
+            } else {
+                0x50
+            };
             let tail_1 = if slot == 2 { 0x8000 } else { 0 };
             let roll = if slot == 7 { Value::Null } else { json!(80) };
             effect(slot, 1000 + slot, metadata, tail_1, roll)
@@ -1002,7 +1013,8 @@ fn installed_search_worker_catalog_and_masterpiece_preview_match_schema() -> Res
     let mut stdin = child.stdin.take().ok_or("missing worker stdin")?;
     let mut stdout = child.stdout.take().ok_or("missing worker stdout")?;
     let mut send = |method: &str, params: Value| -> Result<Value, String> {
-        let frame = json!({"protocol": 1, "id": "schema-smoke", "method": method, "params": params});
+        let frame =
+            json!({"protocol": 1, "id": "schema-smoke", "method": method, "params": params});
         assert!(schemas.request.is_valid(&frame), "{method}: {params}");
         let bytes = serde_json::to_vec(&frame).map_err(|error| error.to_string())?;
         stdin
@@ -1117,12 +1129,23 @@ fn installed_search_worker_catalog_and_masterpiece_preview_match_schema() -> Res
     assert_eq!(r5_preview["ok"], true, "{r5_preview}");
     let r5_candidate = &r5_preview["result"]["candidate"];
     assert_eq!(r5_candidate["effects"].as_array().map(Vec::len), Some(6));
-    assert!(r5_preview["result"]["transfer"].get("revision_prediction").is_none());
+    assert!(r5_preview["result"]["transfer"]
+        .get("revision_prediction")
+        .is_none());
     let r5_pred = &r5_candidate["revision_prediction"];
-    assert_eq!(r5_pred["effects"].as_array().map(Vec::len), Some(7), "{r5_candidate}");
+    assert_eq!(
+        r5_pred["effects"].as_array().map(Vec::len),
+        Some(7),
+        "{r5_candidate}"
+    );
     let r5_slot = r5_pred["painting_slot"].as_u64().unwrap();
-    assert!((6..=7).contains(&r5_slot), "unexpected painting_slot: {r5_pred}");
-    assert!(r5_pred["painting_attempts"].as_u64().is_some_and(|n| (1..=256).contains(&n)));
+    assert!(
+        (6..=7).contains(&r5_slot),
+        "unexpected painting_slot: {r5_pred}"
+    );
+    assert!(r5_pred["painting_attempts"]
+        .as_u64()
+        .is_some_and(|n| (1..=256).contains(&n)));
     let r5_transfer = json!({"protocol": 1, "id": "r5-transfer", "ok": true, "result": r5_preview["result"]["transfer"]});
     assert!(schemas.response.is_valid(&r5_transfer));
 
@@ -1150,7 +1173,10 @@ fn installed_search_worker_catalog_and_masterpiece_preview_match_schema() -> Res
         }),
     )?;
     assert_eq!(r5_bad_start["ok"], false, "{r5_bad_start}");
-    assert_eq!(r5_bad_start["error"]["code"], "REVISION_PREDICTION_UNSUPPORTED");
+    assert_eq!(
+        r5_bad_start["error"]["code"],
+        "REVISION_PREDICTION_UNSUPPORTED"
+    );
 
     let r5_search_query = json!({
         "playthrough": 5, "rarity": 5, "level": 200, "calamity_extra": true, "revision": 2,
@@ -1190,9 +1216,15 @@ fn installed_search_worker_catalog_and_masterpiece_preview_match_schema() -> Res
     };
     assert_eq!(r5_poll["result"]["state"], "completed", "{r5_poll}");
     let r5_hit = &r5_poll["result"]["candidates"][0];
-    assert_eq!(r5_hit["effects"].as_array().map(Vec::len), Some(6), "{r5_hit}");
     assert_eq!(
-        r5_hit["revision_prediction"]["effects"].as_array().map(Vec::len),
+        r5_hit["effects"].as_array().map(Vec::len),
+        Some(6),
+        "{r5_hit}"
+    );
+    assert_eq!(
+        r5_hit["revision_prediction"]["effects"]
+            .as_array()
+            .map(Vec::len),
         Some(7),
         "{r5_hit}"
     );
@@ -1210,7 +1242,10 @@ fn installed_search_worker_catalog_and_masterpiece_preview_match_schema() -> Res
     });
     let feasibility = send("search.feasibility", json!({"query": bad_query}))?;
     assert_eq!(feasibility["ok"], false, "{feasibility}");
-    assert_eq!(feasibility["error"]["code"], "MASTERPIECE_GRACE_UNSUPPORTED");
+    assert_eq!(
+        feasibility["error"]["code"],
+        "MASTERPIECE_GRACE_UNSUPPORTED"
+    );
     let start_err = send(
         "search.start",
         json!({
@@ -1435,7 +1470,9 @@ fn shura_jade_routes_preserve_raw_digest() -> Result<(), String> {
         assert!(schemas.request.is_valid(&edit));
         for legacy in [&prepare, &edit] {
             let mut gain = legacy.clone();
-            let params = gain["params"].as_object_mut().ok_or("expected Jade params")?;
+            let params = gain["params"]
+                .as_object_mut()
+                .ok_or("expected Jade params")?;
             params.remove("field");
             params.remove("value");
             params.insert("kind".into(), json!("gain"));
@@ -1457,7 +1494,9 @@ fn shura_jade_routes_preserve_raw_digest() -> Result<(), String> {
             "shura_jade":{"owned":false,"quantity":null,"count_a":240,"unlocked":false,"count_b":231,"stat":"257"}
         }});
         assert!(schemas.response.is_valid(&snapshot));
-        let values = snapshot["result"]["shura_jade"].as_object_mut().ok_or("expected Jade values")?;
+        let values = snapshot["result"]["shura_jade"]
+            .as_object_mut()
+            .ok_or("expected Jade values")?;
         values.extend([
             ("notification_pending".into(), json!(false)),
             ("paid".into(), json!(110)),
@@ -1541,7 +1580,8 @@ fn equipment_batch_routes_and_closed_targets() -> Result<(), String> {
     let response = include_bytes!("../../../../packages/contracts/protected-response.schema.json");
     let extension: Value = serde_json::from_str(include_str!(
         "../../../../packages/contracts/equipment-batch-extension.json"
-    )).map_err(|e| e.to_string())?;
+    ))
+    .map_err(|e| e.to_string())?;
     let target = json!({
         "container":"bag","slot":4,"item_id":1,"inventory_key":2,
         "serial":"3","record_sha256":"a".repeat(64)
@@ -1553,12 +1593,16 @@ fn equipment_batch_routes_and_closed_targets() -> Result<(), String> {
         assert!(compile_schemas(role, &changed, response, true).is_err());
         for method in extension["job_kinds"].as_array().ok_or("missing methods")? {
             let name = method.as_str().ok_or("invalid name")?;
-            if !name.starts_with(role) { continue; }
+            if !name.starts_with(role) {
+                continue;
+            }
             let mut params = json!({});
             if name.ends_with("_status") || name.contains(".apply_") {
                 params["operation_id"] = json!("d7987766-db02-4af1-91c8-bc3a73652f10");
             }
-            if role == "save" { params["save_id"] = json!("b".repeat(32)); }
+            if role == "save" {
+                params["save_id"] = json!("b".repeat(32));
+            }
             let selected = !name.ends_with("_collection") && !name.ends_with("_status");
             if selected {
                 if role == "save" {
@@ -1568,7 +1612,9 @@ fn equipment_batch_routes_and_closed_targets() -> Result<(), String> {
                     params["process_birth"] = json!("12345");
                     params["snapshot_id"] = json!("c".repeat(64));
                 }
-                if name.contains(".apply_") { params["confirmed"] = json!(true); }
+                if name.contains(".apply_") {
+                    params["confirmed"] = json!(true);
+                }
                 params["action"] = json!("unlock");
                 params["policy"] = json!({"exclude_equipped":true,"exclude_favorites":true});
                 params["targets"] = json!([target]);
@@ -1690,10 +1736,16 @@ fn grace_seeker_extension_preserves_raw_digest_and_validates_closed_shapes() -> 
             let mut bad_status = job_response.clone();
             bad_status["result"]["result"]["status"] = json!("unknown");
             assert!(!schemas.response.is_valid(&bad_status));
-            assert!(schemas.response.is_valid(&wrap_save_char(base_item.clone())));
-            assert!(schemas.response.is_valid(&wrap_save_char(with_flag.clone())));
+            assert!(schemas
+                .response
+                .is_valid(&wrap_save_char(base_item.clone())));
+            assert!(schemas
+                .response
+                .is_valid(&wrap_save_char(with_flag.clone())));
             assert!(!schemas.response.is_valid(&wrap_save_char(bad_flag.clone())));
-            assert!(!schemas.response.is_valid(&wrap_save_char(bad_extra.clone())));
+            assert!(!schemas
+                .response
+                .is_valid(&wrap_save_char(bad_extra.clone())));
         }
     }
     Ok(())

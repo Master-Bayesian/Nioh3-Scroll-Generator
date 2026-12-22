@@ -60,7 +60,7 @@ import { localize, localizeFormat, localizeName } from "./presentation";
 import {
   PC3_EDIT_RANGE_ERROR, PC3_LEVEL_CAP, PC3_MODDED_FAMILIARITY_CAP, PC3_OUT_OF_RANGE,
   PC3_RANGE_LABELS, PC3_RARITY_CAP, pc3LegalChangesFit, pc3LegalRange, pc3PlusCap,
-  buildInstalledStarMap, canUseMaxValue, fetchSlotValuesWithRetry, hasRollAuditMismatch,
+  buildInstalledStarMap, canUseMaxValue, createSlotCache, hasRollAuditMismatch, manualStar, matchingSetRow, queuedEffect, rollRepair,
   isSetBonusPlusDowngraded, lookupInstalledStar, maxStarMarkers, setBonusPlusChange,
   setBonusPlusControl, setBonusPlusStatus, setBonusPlusIntentOnModeChange,
   setBonusPlusIntentOnRarityChange, setBonusPlusIntentOnRulesResolved, setBonusPlusIntentOnToggle,
@@ -353,6 +353,7 @@ function markerOf(row: CharacterEquipment, draft: Draft, index: number, keepsMar
   const before = row.effects[index];
   if (id === null || id === EMPTY_EFFECT) return false;
   const intent: StarIntent = entry.star_intent ?? "inherit";
+  if (row.slot_index === NEW_SLOT) return manualStar(intent, before?.effect_id === id ? before.star : undefined, entry.star ?? rowStar);
   if (intent === "force_on" || intent === "force_off") {
     return starIntentEffective(intent, before?.star, entry.star ?? rowStar);
   }
@@ -455,7 +456,7 @@ const FIELD_LABEL: [keyof CharacterEquipment, string][] = [
 
 
 
-const valueCache = new Map<string, EffectValues>();
+const valueCache = createSlotCache();
 const installedStarCache = new Map<string, InstalledStarMap>();
 async function loadSlotValues(
   mode: Mode,
@@ -475,11 +476,7 @@ async function loadSlotValues(
     level,
     familiarityActive,
   });
-  const cached = valueCache.get(retryKey);
-  if (cached) {
-    return { kind: "ready", retryKey, entries: cached, star: cached.star };
-  }
-  const state = await fetchSlotValuesWithRetry({
+  return valueCache.load({
     retryKey,
     effectId,
     rarity,
@@ -496,12 +493,6 @@ async function loadSlotValues(
       },
     }),
   });
-  if (state.kind === "ready") {
-    valueCache.set(retryKey, state.entries as EffectValues);
-  } else {
-    valueCache.delete(retryKey);
-  }
-  return state;
 }
 
 export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
@@ -923,22 +914,30 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   };
   const storedSetPlus = Boolean(row?.set_bonus_plus);
   const setPlusDowngraded = row ? isSetBonusPlusDowngraded(storedSetPlus, row.rarity, rarity) : false;
-  const setPlusEligible = rarity === PC3_RARITY_CAP && rules?.set_bonus_plus_eligible === true;
+  const [ruleRetry, setRuleRetry] = useState(0);
+  const eligibility = !rules
+    ? ruleState.kind === "unverified" && ruleState.identity === ruleIdentity ? "unavailable" : "checking"
+    : !rules.known || typeof rules.set_bonus_plus_eligible !== "boolean" ? "unavailable"
+    : rarity === PC3_RARITY_CAP && rules.set_bonus_plus_eligible;
+  const matchingSet = rules?.roles?.some((role, index) =>
+    matchingSetRow(role, parseEffectId(draft?.effects[index]?.id ?? ""), rules.set_effect)) ?? false;
+  const setPlusEligible = eligibility === true && matchingSet;
   const setPlusIntent = draft?.set_bonus_plus_intent ?? "inherit_stored";
   const setPlusControl = setBonusPlusControl(storedSetPlus, setPlusIntent, setPlusEligible, modded, setPlusDowngraded);
-  const rulesResolved = rules !== null || (ruleState.kind === "unverified" && ruleState.identity === ruleIdentity);
+  const rulesResolved = typeof eligibility === "boolean";
+  const pendingSetUnverified = setPlusIntent === "explicit_enable" && !setPlusEligible;
   useEffect(() => {
     setWeaponPending(null);
-  }, [rarity, level, dropMask, mode]);
+  }, [rarity, mode]);
 
   useEffect(() => {
     if (!pc30001 || adding || !rulesResolved) return;
     setDraft(current => {
       if (!current) return current;
-      const intent = setBonusPlusIntentOnRulesResolved(current.set_bonus_plus_intent, setPlusEligible);
+      const intent = setBonusPlusIntentOnRulesResolved(current.set_bonus_plus_intent, eligibility);
       return intent === current.set_bonus_plus_intent ? current : { ...current, set_bonus_plus_intent: intent };
     });
-  }, [adding, rulesResolved, setPlusEligible, setPlusIntent]);
+  }, [adding, rulesResolved, eligibility, setPlusIntent]);
 
   useEffect(() => {
     if (!row || rarity === null || level === null || ruleIdentity === null) {
@@ -973,7 +972,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       })
       .catch(() => { if (live) setRuleState({ kind: "unverified", identity: ruleIdentity }); });
     return () => { live = false; };
-  }, [ruleIdentity]);
+  }, [ruleIdentity, ruleRetry]);
 
   // Fetch comparison tier rules for PC 3.0.x conflict diagnosis and dimmed higher-tier options.
   const [tierRuleState, setTierRuleState] = useState<{ identity: string; snapshots: TierRuleSnapshot[] }>({
@@ -1105,7 +1104,6 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       level,
       familiarityActive: slotFamiliarityActive(index),
     });
-    valueCache.delete(retryKey);
     const gen = valueGeneration.current;
     const isCurrent = () => gen === valueGeneration.current;
     setValueState(prev => {
@@ -1162,7 +1160,8 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     pending: weaponPending,
     seedMode,
   });
-  const weaponDraftBlocked = isWeaponSkillDraftBlocking(weaponDraft);
+  const weaponDraftBlocked = isWeaponSkillDraftBlocking(weaponDraft)
+    || (!seedMode && weaponDraft.kind === "hell" && !rules?.hell_skills?.includes(weaponDraft.skill));
   const draftPlus = draft ? parseAmount(draft.plus, 65535) : null;
   const wantedKey = wanted.map(entry => entry.key).join(";");
   const seedDifficulty = generation?.difficulties.find(entry => entry.difficulty === (difficulty ?? generation.difficulty));
@@ -1516,30 +1515,17 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   /** Match a changed value to its roll; restoring the source value clears the edit. */
   function valueFields(index: number, text: string): Partial<DraftEffect> {
     const before = row?.effects[index];
-    const wrongRoll = hasRollAuditMismatch(row?.audit, index);
+    const wrongRoll = before?.effect_id === parseEffectId(draft?.effects[index].id ?? "") && hasRollAuditMismatch(row?.audit, index);
     const restored = !wrongRoll && before?.effect_id === parseEffectId(draft?.effects[index].id ?? "")
       && String(before?.value) === text;
     const match = values[index]?.values.find(entry => String(entry.value) === text.trim());
     return { value: text, roll: restored ? null : match?.roll_max ?? null, star: restored ? null : values[index]?.star ?? null };
   }
 
-  function repairRoll(index: number) {
-    if (!draft) return;
-    const list = values[index]?.values;
-    if (!list?.length) return;
-    const trimmed = draft.effects[index].value.trim();
-    const match = list.find(entry => String(entry.value) === trimmed) ?? list[list.length - 1];
-    setEffect(index, {
-      value: String(match.value),
-      roll: match.roll_max,
-      star: values[index]?.star ?? draft.effects[index].star,
-    });
-  }
-
   function toggleStarIntent(index: number) {
     if (!draft || !row) return;
     const entry = draft.effects[index];
-    const currentStar = markerOf(row, draft, index, keepsMarker(index), lookupInstalledStar(parseEffectId(entry.id) ?? -1, installedStarMap));
+    const currentStar = markerOf(row, draft, index, keepsMarker(index), values[index]?.star ?? lookupInstalledStar(parseEffectId(entry.id) ?? -1, installedStarMap));
     setEffect(index, { star_intent: currentStar ? "force_off" : "force_on" });
   }
 
@@ -2167,7 +2153,8 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
           if (id === EMPTY_EFFECT) continue;
           const value = parseAmount(effect.value || "0", 4294967295);
           if (id === null || id > 0xffff || value === null) throw new Error("请输入有效的词条和数值。");
-          effects.push({ index, effect_id: id, value, ...(effect.star !== null ? { star: effect.star } : {}) });
+          effects.push(queuedEffect(index, id, value, markerOf(row, draft, index, false,
+            values[index]?.star ?? lookupInstalledStar(id, installedStarMap))));
         }
         if (queue.length >= ADD_LIMIT) throw new Error("待添加清单最多 " + ADD_LIMIT + " 件。请先写入存档，再继续添加。");
         const enhancedList = (rules as EnhancedRulesFields | null)?.enhanced_skills;
@@ -2607,7 +2594,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
           rarity: favorite.rarity,
           ...(favorite.hell ? { hell: true, hell_skill: favorite.hell_skill } : {}),
           ...(pc30001 && !favorite.hell && favorite.rarity >= 5 && (favorite.enhanced_skill ?? 0) > 0 ? { enhanced_skill: favorite.enhanced_skill } : {}),
-          effects: effects.map(effect => ({ index: effect.index, effect_id: effect.effect_id, value: effect.value, ...(effect.star != null ? { star: effect.star } : {}) })),
+          effects: effects.map(effect => queuedEffect(effect.index, effect.effect_id, effect.value, effect.star)),
         };
         return { key: ++queueKey.current, request, modded: true };
       });
@@ -3133,9 +3120,9 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
         </div>
       )}
       {(() => {
-        const hasSetRowRendered = !seedMode && !!rules?.roles?.some(role => role === "set");
+        const hasSetRowRendered = !seedMode && matchingSet && (setPlusEligible || storedSetPlus);
         const showFallbackSetPlus = pc30001 && !rules?.soul_core && !hasSetRowRendered && (
-          (!rulesResolved && (storedSetPlus || setPlusIntent === "explicit_enable"))
+          (storedSetPlus || setPlusIntent === "explicit_enable")
           || setPlusDowngraded
           || headerConflicts.setBonusPlus
         );
@@ -3146,12 +3133,15 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
             data-conflict={headerConflicts.setBonusPlus ? "true" : undefined}
             title={headerConflicts.setBonusPlus ? headerConflicts.setBonusPlusReasons.join("\n") : undefined}
           >
-            {!adding && !rulesResolved && (storedSetPlus || setPlusIntent === "explicit_enable") ? (
+            {!adding && (storedSetPlus || setPlusIntent === "explicit_enable") ? (
               <label className="character-toggle">
                 <input type="checkbox" checked={setPlusControl.checked} disabled />
                 {setBonusPlusStatus(setPlusControl.checked)}
               </label>
             ) : null}
+            {!setPlusDowngraded && (!rulesResolved || !matchingSet) && <small role="alert">{localize("套装+ 待确认")}</small>}
+            {eligibility === "unavailable" && <button type="button" disabled={busy} onClick={() => setRuleRetry(n => n + 1)}>{localize("重试")}</button>}
+            {setPlusIntent === "explicit_enable" && <button type="button" disabled={busy} onClick={() => setDraft({ ...draft, set_bonus_plus_intent: "inherit_stored" })}>{localize("撤销")}</button>}
             {setPlusDowngraded && row.set_bonus_plus && <span className="character-muted">套装+ 将清除</span>}
             {headerConflicts.setBonusPlus && headerConflicts.setBonusPlusReasons[0] && (
               <small className="field-conflict-note" role="alert">{headerConflicts.setBonusPlusReasons[0]}</small>
@@ -3275,7 +3265,8 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
             onClearUnsupported={() => {
               setEnhancedClearReason(null);
               setWeaponPending(null);
-              setDraft({ ...draft, hell: false, hell_skill: 0, enhanced_skill: 0 });
+              setDraft(draft.enhanced_skill > 0 ? { ...draft, enhanced_skill: 0 }
+                : { ...draft, hell: false, hell_skill: 0, enhanced_skill: 0 });
             }}
           />
         );
@@ -3295,7 +3286,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
             const chosen = legal.find(entry => String(entry.value) === effect.value.trim());
             const top = best(index);
             const id = parseEffectId(effect.id);
-            const rollMismatch = hasRollAuditMismatch(row?.audit, index);
+            const rollMismatch = rollRepair(row.audit, index, row.effects[index]?.effect_id, id, effect.value, effect.roll, legal);
             const slotReady = canUseMaxValue(slotValState);
             const effectiveStar = row && id !== null && id !== EMPTY_EFFECT
               ? markerOf(row, draft, index, keepsMarker(index), lookupInstalledStar(id, installedStarMap))
@@ -3353,7 +3344,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
                   )}
                 </td>
                 <td>
-                  {id === EMPTY_EFFECT ? null : role === "set" && pc30001 && !rules?.soul_core && (setPlusEligible || storedSetPlus) ? (
+                  {id === EMPTY_EFFECT ? null : matchingSetRow(role, id, rules?.set_effect) && pc30001 && !rules?.soul_core && (setPlusEligible || storedSetPlus) ? (
                     <div
                       className={"character-set-plus-slot" + (headerConflicts.setBonusPlus ? " field-conflict" : "")}
                       data-conflict={headerConflicts.setBonusPlus ? "true" : undefined}
@@ -3387,13 +3378,18 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
                         <button
                           type="button"
                           disabled={!slotReady}
-                          onClick={() => rollMismatch && String(effect.value).trim() === String(top.value) ? repairRoll(index) : chooseValue(index, String(top.value))}
+                          onClick={() => chooseValue(index, String(top.value))}
                         >
                           {localize("最高")}
                         </button>
                       ) : null}
-                      {rollMismatch && slotReady ? (
-                        <button type="button" data-action="repair-roll" data-slot={index} onClick={() => repairRoll(index)}>
+                      {rollMismatch?.kind === "correct_value" && top && slotReady && (
+                        <button type="button" data-action="correct-value" onClick={() => chooseValue(index, String(top.value))}>
+                          {localize("更正数值")} → {top.value}
+                        </button>
+                      )}
+                      {rollMismatch?.kind === "repair" && slotReady ? (
+                        <button type="button" data-action="repair-roll" data-slot={index} onClick={() => setEffect(index, { roll: rollMismatch.roll })}>
                           {localize("修复分位")}
                         </button>
                       ) : null}
@@ -3465,7 +3461,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
         <div className="character-actions equipment-dock">
           <strong>{localizeFormat("已改 {count} 项", {count: changedFields})}</strong>
           <button onClick={revertEquipmentDraft} disabled={busy || !changedFields}>取消</button>
-          <button className="primary" onClick={applyEquipment} disabled={busy || weaponDraftBlocked}>{mode === "save" ? staged(row.slot_index) ? "更新计划" : "加入修改计划" : modded ? "写入魔改" : "应用修改"}</button>
+          <button className="primary" onClick={applyEquipment} disabled={busy || weaponDraftBlocked || pendingSetUnverified}>{mode === "save" ? staged(row.slot_index) ? "更新计划" : "加入修改计划" : modded ? "写入魔改" : "应用修改"}</button>
         </div>
       </div>
       {character?.mode === "live" && row.worn && (

@@ -34,6 +34,8 @@ const bundle = await build({
       const running = { job_id: "a".repeat(32), kind: "save.grace_search",
         state: "running", sequence: 1, cancellable: true, progress: null, result: null, error: null };
       window.calls = [];
+      window.cancelled = [];
+      let active = running;
       window.setLocale = setUiLocale;
       window.operations = {
         async execute(request) {
@@ -41,7 +43,11 @@ const bundle = await build({
           const { target, replace_mask } = request.params;
           if (window.scenario === "stale") return { ...running, state: "failed",
             error: { code: "GRACE_STALE", message: "GRACE_STALE" } };
-          if (window.scenario === "slow") return running;
+          if (window.scenario === "slow" || window.scenario === "delayed") {
+            active = { ...running, job_id: String(window.cancelled.length + 1).repeat(32) };
+            if (window.scenario === "delayed") await new Promise(resolve => { window.release = resolve; });
+            return active;
+          }
           if (window.scenario === "locked")
             return { ...preview, status: "locked", cycle_start: -1, sequence: [5] };
           if (window.scenario === "restricted")
@@ -54,11 +60,16 @@ const bundle = await build({
             { slot: 5, effect: 7, value: 0, next: 8 },
           ] };
         },
-        snapshot: async () => running,
-        cancel: async () => ({ ...running, sequence: 2, state: "completed", result: { ...preview, status: "cancelled" } }),
+        snapshot: async () => { window.observedId = active.job_id; return active; },
+        cancel: async (role, id) => {
+          window.cancelled.push(id);
+          return { ...active, sequence: 2, state: "completed", result: { ...preview, status: "found", moves: [{slot:2,effect:9,value:10,next:7}] } };
+        },
         current: async () => ({ job: null, busy: false }),
       };
-      createRoot(document.getElementById("root")).render(
+      const root = createRoot(document.getElementById("root"));
+      window.unmount = () => root.unmount();
+      root.render(
         <div style={{ padding: "24px", maxWidth: "420px" }}>
           <GraceSeeker row={row} saveId={"a".repeat(32)} digest={"B".repeat(64)}
             title="测试装备" busy={false} effectText={id => names[id] || ""} />
@@ -78,7 +89,7 @@ const bundle = await build({
           resolveDir: process.cwd(),
           contents: `
             import { OperationController } from "./apps/desktop/src/operation-controller";
-            export const saveObserver = new OperationController("save",
+            export const saveObserver = window.observer = new OperationController("save",
               new Proxy({}, { get: (_, method) => window.operations[method] }));
           `,
         }));
@@ -193,6 +204,19 @@ try {
   await search();
   await click("取消搜索");
   await page.getByText("搜索已取消。").waitFor();
+  await page.waitForFunction(() => window.cancelled.length === 1);
+  for (const action of ["escape", "button"]) {
+    await scenario("delayed");
+    await search();
+    await page.waitForFunction(() => !!window.release);
+    if (action === "escape") await page.keyboard.press("Escape");
+    else await click("取消搜索");
+    await page.evaluate(() => { window.release(); window.release = null; });
+    await page.waitForFunction(() => window.observer.getSnapshot().phase === "completed");
+    await page.getByText("搜索已取消。").waitFor();
+    assert.equal(await moves.count(), 0);
+  }
+  assert.deepEqual(await page.evaluate(() => window.cancelled), ["1", "2", "3"].map(id => id.repeat(32)));
   await scenario("stale");
   await search();
   await page.getByText(/存档已更新/).waitFor();
@@ -211,6 +235,18 @@ try {
   await click("关闭");
   assert(await page.locator("dialog").isHidden());
   assert(await page.evaluate(() => window.calls.every((c) => c.method === "save.grace_search")));
+  await scenario("slow");
+  await page.evaluate(() => {
+    window.observer.run(() => window.operations.execute({ method: "save.grace_search", params: {} }));
+  });
+  await page.waitForFunction(() => window.observer.getSnapshot().phase === "running");
+  await click("恩宠搜索");
+  await page.waitForFunction(() => window.observedId === "4".repeat(32));
+  await page.evaluate(() => window.unmount());
+  assert.equal(await page.evaluate(() => window.cancelled.length), 3);
+  await page.evaluate(() => window.observer.cancel());
+  await page.waitForFunction(() => window.observer.getSnapshot().phase === "idle");
+  assert.deepEqual(await page.evaluate(() => window.cancelled), ["1", "2", "3", "4"].map(id => id.repeat(32)));
   assert.deepEqual(errors, []);
   assert.deepEqual(consoleErrors, []);
 } finally {

@@ -199,7 +199,12 @@ use pc30001::SaveSource;
 
 /// The save role application.
 pub struct SaveApplication {
-    batch_review: Option<(String, String, crate::equipment_batch::Selection, nioh3_save::character::equipment_batch::Review)>,
+    batch_review: Option<(
+        String,
+        String,
+        crate::equipment_batch::Selection,
+        nioh3_save::character::equipment_batch::Review,
+    )>,
     fault_mode: SaveFaultMode,
     state_root: PathBuf,
     settings_root: PathBuf,
@@ -494,7 +499,11 @@ impl SaveApplication {
                 if before != sha256_file(&save_path)? {
                     return Err(HostError::rejected("Save changed while reading inventory"));
                 }
-                if self.recent_read.as_ref().is_some_and(|(id, _, _)| id == save_id) {
+                if self
+                    .recent_read
+                    .as_ref()
+                    .is_some_and(|(id, _, _)| id == save_id)
+                {
                     self.recent_read = None;
                 }
                 self.inventory_cache
@@ -550,10 +559,7 @@ impl SaveApplication {
         let installed_generation = self.source.installed().map(|s| {
             let learned = nioh3_save::character::learned_skill_keys(plain)
                 .map(|keys| keys.intersection(&s.equipment.skills).copied().collect());
-            crate::equipment_seeds::generation_json(
-                progress.as_ref(),
-                learned.as_ref(),
-            )
+            crate::equipment_seeds::generation_json(progress.as_ref(), learned.as_ref())
         });
         let mut equipment = Vec::new();
         for slot_index in 0..EQUIPMENT_SLOT_COUNT {
@@ -588,7 +594,9 @@ impl SaveApplication {
                     && matches!(fields.rarity, 4 | 5)
                     && progress
                         .as_ref()
-                        .and_then(|p| grace_search::context(&source.equipment.r, record, p.difficulty))
+                        .and_then(|p| {
+                            grace_search::context(&source.equipment.r, record, p.difficulty)
+                        })
                         .is_some_and(|ctx| {
                             nioh3_domain::grace_seeker::predict_limited(record, ctx, 1).is_ok()
                         })
@@ -2625,7 +2633,9 @@ impl SaveApplication {
             "discover" => Ok(self.discover()),
             "inventory" => self.inventory(&param_str(&params, "save_id")?),
             "character" => self.character(&param_str(&params, "save_id")?),
-            "equipment_collection" | "equipment_batch_review" | "prepare_equipment_batch" => self.equipment_batch(operation,&params),
+            "equipment_collection" | "equipment_batch_review" | "prepare_equipment_batch" => {
+                self.equipment_batch(operation, &params)
+            }
             "equipment_unlock_preview" => self.equipment_unlock_preview(&params),
             "prepare_equipment_unlock_all" => self.prepare_equipment_unlock(&params),
             "skill_capacity" => self.skill_capacity(&param_str(&params, "save_id")?),

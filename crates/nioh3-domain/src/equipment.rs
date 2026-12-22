@@ -1016,7 +1016,10 @@ impl<'a> EquipmentRules<'a> {
     ) -> RecordAudit {
         self.audit_record(
             record,
-            AuditProfile::Pc3 { fresh_budget, occupied },
+            AuditProfile::Pc3 {
+                fresh_budget,
+                occupied,
+            },
         )
     }
 
@@ -1190,7 +1193,8 @@ impl<'a> EquipmentRules<'a> {
             if (legacy || !item.soul_core()) && !star_policy.marker_matches(star_row, marked) {
                 definite.push(Finding::StarFlagMismatch { slot });
             }
-            if legacy && star_policy == StarPolicy::PreserveSlotMarker
+            if legacy
+                && star_policy == StarPolicy::PreserveSlotMarker
                 && marked != star_row
                 && !replacement_flags_allow(effect.flags, true)
             {

@@ -1,8 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { visiblePickerOptions, restoreHeldSlot } from "../../workshop/EffectPicker";
 import locales from "../../workshop/ui-locales.json";
 import {
   PC3_MODDED_FAMILIARITY_CAP, PC3_OUT_OF_RANGE,
+  createSlotCache, manualStar, queuedEffect, rollRepair, matchingSetRow, validateEffectValuesResponse,
   buildInstalledStarMap, canUseMaxValue, fetchSlotValuesWithRetry, hasRollAuditMismatch,
   lookupInstalledStar, maxStarMarkers, pc3LegalChangesFit, pc3LegalRange, pc3PlusCap,
   isSetBonusPlusDowngraded, resolveSlotStarMarker, setBonusPlusChange, setBonusPlusControl,
@@ -261,4 +263,90 @@ test("StarIntent, installed star map and same-value roll mismatch repair work as
   assert.equal(hasRollAuditMismatch({ findings: [{ code: "value_not_natural", slot: 3 }] }, 3), true);
   assert.equal(hasRollAuditMismatch({ findings: [{ code: "value_not_natural", slot: 3 }] }, 2), false);
   assert.equal(hasRollAuditMismatch({ unverified: [{ code: "roll_out_of_range", slot: 1 }] }, 1), true);
+});
+
+test("manual Add and edited favorites serialize both marker directions without losing inherited false", () => {
+  for (const marker of [true, false]) {
+    const direct = queuedEffect(0, 11841, 124, marker);
+    for (const resolved of [manualStar(marker ? "force_on" : "force_off", !marker, !marker),
+      manualStar("inherit", marker, !marker)]) {
+      assert.deepEqual(JSON.parse(JSON.stringify(queuedEffect(0, 11841, 124, resolved))), direct);
+      assert.equal(resolved, marker);
+    }
+  }
+  assert.equal("star" in queuedEffect(0, 11841, 124, manualStar("inherit", undefined, null)), false);
+});
+
+test("55206 repair requires original identity and an exact value or explicit correction", () => {
+  for (const [id, value] of [[11841, 124], [19171, 180]]) {
+    const legal = [{ value, roll_min: 100, roll_max: 100 }];
+    const check = (roll: number, familiarity_mismatch = false, current = id, raw = value, staged: number | null = null) =>
+      rollRepair({ findings: [{ slot: 3, code: "value_not_natural", roll, familiarity_mismatch }] },
+        3, id, current, String(raw), staged, legal);
+    assert.deepEqual(check(99), { kind: "repair", roll: 100 });
+    assert.deepEqual(check(100, true), { kind: "repair", roll: 100 });
+    assert.equal(check(100)?.kind, "warning");
+    assert.equal(check(99, false, id, 777)?.kind, "correct_value");
+    assert.equal(check(99, false, id + 1), null);
+    assert.equal(check(100, true, id, value, 100), null);
+  }
+});
+
+test("late A, sibling failure and unmount cannot evict valid values", async () => {
+  const cache = createSlotCache();
+  const payload = { effect_id: 1, rarity: 3, level: 180, star: false,
+    values: [{ value: 1, roll_min: 1, roll_max: 2, top_fraction: 1, probability: 1 }] };
+  for (const bad of [{ ...payload, star: 1 }, { ...payload, values: [{}] },
+    { ...payload, values: [{ ...payload.values[0], probability: NaN }] }]) {
+    assert.equal(validateEffectValuesResponse(bad, 1, 3, 180), false);
+  }
+  let loads = 0;
+  const duplicate = { retryKey: "same", effectId: 1, rarity: 3, level: 180, isCurrent: () => true,
+    load: async () => { loads++; return payload; } };
+  const slots = await Promise.all([cache.load(duplicate), cache.load(duplicate)]);
+  assert.deepEqual(slots.map(slot => slot.kind), ["ready", "ready"]);
+  assert.equal(loads, 1);
+  const params = { retryKey: "A", effectId: 1, rarity: 3, level: 180 };
+  let generation = 1;
+  let rejectLate!: (error: Error) => void;
+  const delayed = new Promise<unknown>((_, reject) => { rejectLate = reject; });
+  const stale = cache.load({ ...params, isCurrent: () => generation === 1, load: () => delayed });
+  generation++;
+  await cache.load({ ...params, retryKey: "B", load: async () => payload });
+  generation++;
+  const sibling = cache.load({ ...params, load: () => delayed });
+  assert.equal((await cache.load({ ...params, load: async () => payload })).kind, "ready");
+  rejectLate(Error("late failure"));
+  assert.equal((await stale).kind, "empty");
+  assert.equal((await sibling).kind, "ready");
+  assert.equal(cache.get("A"), payload);
+  assert.equal((await cache.load({ ...params, retryKey: "C", load: async () => null })).kind, "unavailable");
+  assert.equal((await cache.load({ ...params, retryKey: "C", load: async () => payload })).kind, "ready");
+  const unmount = cache.load({ ...params, retryKey: "D", isCurrent: () => generation === 3, load: async () => payload });
+  generation++;
+  assert.equal((await unmount).kind, "empty");
+  assert.equal(cache.get("D"), undefined);
+});
+
+test("pending Set Bonus+ survives incomplete rules and only a matching Set renders", () => {
+  for (const state of ["checking", "unavailable", true] as const)
+    assert.equal(setBonusPlusIntentOnRulesResolved("explicit_enable", state), "explicit_enable");
+  assert.equal(matchingSetRow("set", 15, 15), true);
+  for (const id of [null, 0xffffffff, 16]) assert.equal(matchingSetRow("set", id, 15), false);
+});
+
+test("held seventh effect stays pinned after selecting away and restores every stored byte locally", () => {
+  const candidates = Array.from({ length: 500 }, (_, i) => ({ id: i + 10 }));
+  const saved = Array.from({ length: 7 }, (_, i) => ({ id: i === 6 ? "1" : "20", raw: "187", prefix: "2", metadata: "262144", tail0: "61", tail1: "63" }));
+  const draft = structuredClone(saved);
+  draft[6] = { ...saved[6], id: "22", raw: "0", metadata: "0" };
+  for (const filtered of [candidates, []]) {
+    const visible = visiblePickerOptions(candidates, filtered, Number(saved[6].id));
+    assert.equal(visible[0].id, 1);
+    assert.ok(visible.length <= 400);
+    assert.ok(!visiblePickerOptions(candidates, filtered, Number(saved[0].id)).some(c => c.id === 1));
+  }
+  assert.equal(restoreHeldSlot(saved, 0, 1, new Set()), null);
+  draft[6] = restoreHeldSlot(saved, 6, 1, new Set())!;
+  assert.deepEqual(Buffer.from(JSON.stringify(draft)), Buffer.from(JSON.stringify(saved)));
 });

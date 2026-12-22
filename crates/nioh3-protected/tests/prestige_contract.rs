@@ -127,18 +127,20 @@ fn title_progress_contract_is_strictly_read_only_and_pc30002_only() {
         .map(|i| json!({"level": i, "fame": i * 50, "points": i * 50}))
         .collect();
     let titles: Vec<_> = (0..477)
-        .map(|i| json!({
-            "id": i + 1,
-            "category_id": 50152,
-            "kind": 0,
-            "key": i,
-            "count": "0",
-            "availability": "present",
-            "threshold": 10,
-            "fame": 10,
-            "acquisition": "unacquired",
-            "editable": false
-        }))
+        .map(|i| {
+            json!({
+                "id": i + 1,
+                "category_id": 50152,
+                "kind": 0,
+                "key": i,
+                "count": "0",
+                "availability": "present",
+                "threshold": 10,
+                "fame": 10,
+                "acquisition": "unacquired",
+                "editable": false
+            })
+        })
         .collect();
     let valid_response = json!({
         "protocol": 1,

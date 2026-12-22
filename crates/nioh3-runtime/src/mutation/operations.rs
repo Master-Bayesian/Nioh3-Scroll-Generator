@@ -380,9 +380,7 @@ impl LiveAddOperations {
         if receipt.get("operation_id").and_then(Value::as_str) != Some(operation_id)
             || !(matches!(
                 state,
-                Some("verified")
-                    | Some("rejected_before_dispatch")
-                    | Some("dispatched_unverified")
+                Some("verified") | Some("rejected_before_dispatch") | Some("dispatched_unverified")
             ) || (equipment && state == Some("rejected_before_insertion")))
         {
             return Err(rejected("Receipt identity or terminal state differs"));
