@@ -32,6 +32,12 @@ pub const EFFECT_ENTRY_COUNT: usize = 7;
 pub const HELL_EFFECT_FLAG: u32 = 0x10;
 /// Normalization flag of a star (green ✦) effect row.
 pub const STAR_NORMALIZATION_FLAG: u32 = 0x08;
+/// Entry byte `+0xE` bit marking a fixed set effect.
+pub const SET_ENTRY_FLAG: u8 = 0x01;
+/// Entry byte `+0xE` bit marking a Grace effect.
+pub const GRACE_ENTRY_FLAG: u8 = 0x02;
+/// Entry byte `+0xE` low two bits storing the slot role (`0x01` Set, `0x02` Grace).
+pub const ROLE_ENTRY_MASK: u8 = SET_ENTRY_FLAG | GRACE_ENTRY_FLAG;
 /// Entry byte `+0xE` bit the builder sets for a star effect.
 pub const STAR_ENTRY_FLAG: u8 = 0x04;
 /// Entry byte `+0xE` bit `0x5518A8` sets when a nonzero familiarity bonus was added.
@@ -263,6 +269,14 @@ pub enum Finding {
     StarFlagMismatch {
         slot: usize,
     },
+    RoleMarkerMismatch {
+        slot: usize,
+        expected: u8,
+        actual: u8,
+    },
+    MultipleGraces {
+        slots: Vec<usize>,
+    },
     GroupConflict {
         slot: usize,
         other: usize,
@@ -302,6 +316,8 @@ pub enum Finding {
 pub const SPECIAL_RECORD_FLAGS: u32 = 0x0040_0000;
 
 pub const DEFILED_RECORD_FLAG: u32 = 0x0000_0400;
+/// Record flag bit 30 at `+0x18`: suppresses R5 Grace reroll on purification.
+pub const DEFILE_SUPPRESS_GRACE_REROLL_FLAG: u32 = 0x4000_0000;
 pub const SET_BONUS_PLUS_FLAG: u32 = 0x0008_0000;
 pub const FIXED_LEVEL_RECORD_FLAG: u32 = 0x0020_0000;
 
@@ -929,6 +945,8 @@ impl<'a> EquipmentRules<'a> {
             | Finding::UnknownEffect { .. }
             | Finding::UnsupportedRarity
             | Finding::StarFlagMismatch { .. }
+            | Finding::RoleMarkerMismatch { .. }
+            | Finding::MultipleGraces { .. }
             | Finding::MultipleSkillSlots
             | Finding::HellOnIneligibleItem
             | Finding::ValueNotNatural { .. } => true,

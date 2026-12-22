@@ -1,8 +1,9 @@
 //! Held-state compatibility against the installed PC3 lifecycle.
 use super::{long, word, Equipment};
 use nioh3_domain::equipment::{
-    is_fixed_entry, Finding, RecordAudit, DEFILED_RECORD_FLAG, FIXED_LEVEL_RECORD_FLAG,
-    SET_BONUS_PLUS_FLAG, SPECIAL_RECORD_FLAGS, STAR_ENTRY_FLAG,
+    is_fixed_entry, Finding, RecordAudit, DEFILED_RECORD_FLAG, DEFILE_SUPPRESS_GRACE_REROLL_FLAG,
+    FIXED_LEVEL_RECORD_FLAG, ROLE_ENTRY_MASK, SET_BONUS_PLUS_FLAG, SPECIAL_RECORD_FLAGS,
+    STAR_ENTRY_FLAG,
 };
 use nioh3_pc30001::equipment_rules::{self as eq, AuthoredEffect, AuthoredRewardDescriptor, Grade};
 
@@ -41,6 +42,34 @@ impl DefilementState {
     }
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum GraceRerollPolicy {
+    Allowed,
+    Suppressed,
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+impl GraceRerollPolicy {
+    pub(crate) fn from_flags(flags: u32) -> Self {
+        if flags & DEFILE_SUPPRESS_GRACE_REROLL_FLAG != 0 {
+            Self::Suppressed
+        } else {
+            Self::Allowed
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ValueDiagnostic {
+    pub(crate) slot: usize,
+    pub(crate) lane: &'static str,
+    pub(crate) roll: u8,
+    pub(crate) expected_value: Option<i32>,
+    pub(crate) familiarity_mismatch: bool,
+    pub(crate) out_of_range: bool,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ValueLevelLane {
     EquipmentBirth,
@@ -50,6 +79,14 @@ enum ValueLevelLane {
 }
 
 impl ValueLevelLane {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::EquipmentBirth => "equipment_birth",
+            Self::CoreBirth => "core_birth",
+            Self::WholeRecordRenormalization => "whole_record_renormalization",
+            Self::AuthoredMaterializer => "authored_materializer",
+        }
+    }
     fn value_level(self, mode: u8, level: u16, flags: u32, grade: Grade) -> u16 {
         let fixed = flags & FIXED_LEVEL_RECORD_FLAG != 0;
         match self {
@@ -461,13 +498,13 @@ impl<'a> EquipmentState<'a> {
         }
     }
 
-    fn value_findings(
+    fn value_findings_detailed(
         &self,
         equipment: &Equipment,
         grade: Grade,
         origin: BirthOrigin,
         familiar: bool,
-    ) -> Vec<Finding> {
+    ) -> (Vec<Finding>, Vec<ValueDiagnostic>) {
         let lanes: &[ValueLevelLane] = match origin {
             BirthOrigin::AuthoredRegistry(_) => &[ValueLevelLane::AuthoredMaterializer],
             BirthOrigin::SoulCoreDrop => &[
@@ -483,27 +520,68 @@ impl<'a> EquipmentState<'a> {
             .iter()
             .map(|lane| {
                 let level = lane.value_level(self.mode(), word(self.record, 6), self.flags, grade);
-                self.occupied()
-                    .filter_map(|(index, slot)| {
-                        let matches = slot.roll() <= 100
-                            && equipment
-                                .r
-                                .normalize_slot(
-                                    slot.id,
-                                    slot.roll(),
-                                    level,
-                                    familiar && slot.entry[14] & 16 != 0,
-                                    eq::secondary(self.template),
-                                )
-                                .is_ok_and(|value| eq::slot_matches(slot.entry, value));
-                        (!matches).then(|| Finding::ValueNotNatural {
+                let mut findings = Vec::new();
+                let mut diags = Vec::new();
+                for (index, slot) in self.occupied() {
+                    let roll = slot.roll();
+                    if roll > 100 {
+                        findings.push(Finding::ValueNotNatural {
                             slot: index,
                             value: long(slot.entry, 8),
-                        })
-                    })
-                    .collect::<Vec<_>>()
+                        });
+                        diags.push(ValueDiagnostic {
+                            slot: index,
+                            lane: lane.as_str(),
+                            roll,
+                            expected_value: None,
+                            familiarity_mismatch: false,
+                            out_of_range: true,
+                        });
+                        continue;
+                    }
+                    let want_fam = familiar && slot.entry[14] & 16 != 0;
+                    match equipment.r.normalize_slot(
+                        slot.id,
+                        roll,
+                        level,
+                        want_fam,
+                        eq::secondary(self.template),
+                    ) {
+                        Ok(value) if eq::slot_matches(slot.entry, value) => {}
+                        Ok(value) => {
+                            let fam_mismatch = (slot.entry[14] & 16 != 0) != value.familiarity;
+                            findings.push(Finding::ValueNotNatural {
+                                slot: index,
+                                value: long(slot.entry, 8),
+                            });
+                            diags.push(ValueDiagnostic {
+                                slot: index,
+                                lane: lane.as_str(),
+                                roll,
+                                expected_value: Some(value.value),
+                                familiarity_mismatch: fam_mismatch,
+                                out_of_range: false,
+                            });
+                        }
+                        Err(_) => {
+                            findings.push(Finding::ValueNotNatural {
+                                slot: index,
+                                value: long(slot.entry, 8),
+                            });
+                            diags.push(ValueDiagnostic {
+                                slot: index,
+                                lane: lane.as_str(),
+                                roll,
+                                expected_value: None,
+                                familiarity_mismatch: false,
+                                out_of_range: false,
+                            });
+                        }
+                    }
+                }
+                (findings, diags)
             })
-            .min_by_key(Vec::len)
+            .min_by_key(|(findings, _)| findings.len())
             .unwrap_or_default()
     }
 }
@@ -577,10 +655,17 @@ pub(super) fn birth_value_level(mode: u8, level: u16, flags: u32, grade: Grade) 
 }
 
 pub(crate) fn adjudicate(equipment: &'static Equipment, record: &[u8]) -> RecordAudit {
+    adjudicate_with_diagnostics(equipment, record).0
+}
+
+pub(crate) fn adjudicate_with_diagnostics(
+    equipment: &'static Equipment,
+    record: &[u8],
+) -> (RecordAudit, Vec<ValueDiagnostic>) {
     let mut audit = RecordAudit::default();
     if !matches!(record.len(), BAG_BYTES | STOREHOUSE_BYTES) {
         audit.findings.push(Finding::UnknownItem);
-        return audit;
+        return (audit, Vec::new());
     }
     let slots = std::array::from_fn(|index| {
         let entries = record[0x34..0xDC].as_chunks::<24>().0;
@@ -593,20 +678,20 @@ pub(crate) fn adjudicate(equipment: &'static Equipment, record: &[u8]) -> Record
         )
     });
     if !audit.findings.is_empty() {
-        return audit;
+        return (audit, Vec::new());
     }
     let item_id = word(record, 0);
     let Ok(template) = equipment.r.item(item_id) else {
         audit.unverified.push(Finding::UnknownItem);
-        return audit;
+        return (audit, Vec::new());
     };
     let Ok(grade) = Grade::new(record[0x30]) else {
         audit.findings.push(Finding::UnsupportedRarity);
-        return audit;
+        return (audit, Vec::new());
     };
     let Ok(rarity) = equipment.r.rarity(grade.get()) else {
         audit.findings.push(Finding::UnsupportedRarity);
-        return audit;
+        return (audit, Vec::new());
     };
     let flags = long(record, 0x18);
     let state = EquipmentState {
@@ -667,7 +752,63 @@ pub(crate) fn adjudicate(equipment: &'static Equipment, record: &[u8]) -> Record
     }
     let familiar = cap > 0 && (familiarity > 0 || flags & 1 != 0);
     let open_route = state.open_held_route(grade, origin);
-    for finding in state.value_findings(equipment, grade, origin, familiar) {
+    // D/P2: Audit +0x0E role bits (0x01 Set, 0x02 Grace) and count actual
+    // Grace IDs even if unmarked. Skip unresolved storehouse tails (0xFFFF_0000)
+    // and never inspect 0x08 (0x59D0C0 lock bug) or PC 2.02 padding residue.
+    let raw_entries = record[0x34..0xDC].as_chunks::<24>().0;
+    let mut grace_slots = Vec::new();
+    for (index, slot) in state.slots.iter().enumerate() {
+        match slot {
+            SlotIdentityIntegrity::Empty => {
+                let actual = raw_entries[index][14] & ROLE_ENTRY_MASK;
+                if actual != 0 {
+                    audit.findings.push(Finding::RoleMarkerMismatch {
+                        slot: index,
+                        expected: 0,
+                        actual,
+                    });
+                }
+            }
+            SlotIdentityIntegrity::UnresolvedRepresentation | SlotIdentityIntegrity::Invalid => {}
+            SlotIdentityIntegrity::Resolved(resolved) => {
+                let actual = resolved.entry[14] & ROLE_ENTRY_MASK;
+                match equipment.classify_effect_role(template, resolved.id) {
+                    Ok((role, _)) => {
+                        let expected = role.flag_bits();
+                        if role == nioh3_save::character::SlotRole::Grace {
+                            grace_slots.push(index);
+                        }
+                        if actual != expected {
+                            let finding = Finding::RoleMarkerMismatch {
+                                slot: index,
+                                expected,
+                                actual,
+                            };
+                            if open_route == OpenHeldRoute::ArmorForgeMarkers
+                                && resolved.id == word(template, 0x154)
+                            {
+                                audit.unverified.push(finding);
+                            } else {
+                                audit.findings.push(finding);
+                            }
+                        }
+                    }
+                    Err(_) => {
+                        audit.unverified.push(Finding::UnknownEffect {
+                            slot: index,
+                            effect_id: u32::from(resolved.id),
+                        });
+                    }
+                }
+            }
+        }
+    }
+    if grace_slots.len() > 1 {
+        audit.findings.push(Finding::MultipleGraces { slots: grace_slots });
+    }
+    let (value_findings, value_diags) =
+        state.value_findings_detailed(equipment, grade, origin, familiar);
+    for finding in value_findings {
         if open_route.admits(&finding, &state) {
             audit.unverified.push(finding);
         } else {
@@ -684,7 +825,7 @@ pub(crate) fn adjudicate(equipment: &'static Equipment, record: &[u8]) -> Record
                     .push(Finding::StarFlagMismatch { slot: index });
             }
         }
-        return audit;
+        return (audit, value_diags);
     }
     let core_stars = (state.mode() == 9).then(|| state.core_stars(grade, &mut audit));
     if core_stars == Some(SoulCoreStarTransition::UnverifiedCounter) {
@@ -770,12 +911,39 @@ pub(crate) fn adjudicate(equipment: &'static Equipment, record: &[u8]) -> Record
         }
     }
     audit.roles = shape.roles;
-    audit
+    (audit, value_diags)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn grace_reroll_policy_tracks_bit_30_independently_of_defilement_state() {
+        let mut item = [0; 416];
+        item[0x182] = 1;
+        for (flags, expected_state, expected_policy) in [
+            (0u32, DefilementState::Clear, GraceRerollPolicy::Allowed),
+            (
+                DEFILE_SUPPRESS_GRACE_REROLL_FLAG,
+                DefilementState::Clear,
+                GraceRerollPolicy::Suppressed,
+            ),
+            (
+                DEFILED_RECORD_FLAG,
+                DefilementState::GearMarked { level: 0 },
+                GraceRerollPolicy::Allowed,
+            ),
+            (
+                DEFILED_RECORD_FLAG | DEFILE_SUPPRESS_GRACE_REROLL_FLAG,
+                DefilementState::GearMarked { level: 0 },
+                GraceRerollPolicy::Suppressed,
+            ),
+        ] {
+            assert_eq!(DefilementState::read(&item, flags, 0), expected_state);
+            assert_eq!(GraceRerollPolicy::from_flags(flags), expected_policy);
+        }
+    }
 
     #[test]
     fn defilement_is_a_mode_specific_flag_and_level_pair() {

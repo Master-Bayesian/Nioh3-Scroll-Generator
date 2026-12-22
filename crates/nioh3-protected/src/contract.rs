@@ -95,6 +95,30 @@ fn extend(value: &mut Value) {
                     }
                 }
                 if p.contains_key("findings") && p.contains_key("verdict") {
+                    for list_key in ["findings", "unverified"] {
+                        if let Some(props) = p
+                            .get_mut(list_key)
+                            .and_then(|list| list.get_mut("items"))
+                            .and_then(|items| items.get_mut("properties"))
+                            .and_then(Value::as_object_mut)
+                        {
+                            props.insert(
+                                "slots".into(),
+                                json!({"type":"array","maxItems":7,"items":{"type":"integer","minimum":0,"maximum":6}}),
+                            );
+                            props.insert("lane".into(), json!({"type":"string","maxLength":64}));
+                            props.insert(
+                                "roll".into(),
+                                json!({"type":"integer","minimum":0,"maximum":255}),
+                            );
+                            props.insert(
+                                "expected_value".into(),
+                                json!({"type":["integer","null"]}),
+                            );
+                            props.insert("familiarity_mismatch".into(), json!({"type":"boolean"}));
+                            props.insert("out_of_range".into(), json!({"type":"boolean"}));
+                        }
+                    }
                     if let Some(findings) = p.get("findings").cloned() {
                         p.insert("info".into(), findings);
                     }
@@ -115,6 +139,14 @@ fn extend(value: &mut Value) {
                 }
                 if p.contains_key("hell_skills") && p.contains_key("random_pool") {
                     p.insert("set_bonus_plus_eligible".into(), json!({"type":"boolean"}));
+                    p.insert(
+                        "starred_effect_ids".into(),
+                        json!({"type":"array","maxItems":8192,"items":{"type":"integer","minimum":0,"maximum":65535}}),
+                    );
+                    p.insert(
+                        "known_effect_ranges".into(),
+                        json!({"type":"array","maxItems":8192,"items":{"type":"array","minItems":2,"maxItems":2,"items":{"type":"integer","minimum":0,"maximum":65535}}}),
+                    );
                 }
                 if p.contains_key("hell_skill") && p.contains_key("inventory_key") {
                     p.insert(

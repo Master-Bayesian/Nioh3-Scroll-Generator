@@ -308,7 +308,13 @@ impl Installed {
             || ordinary
                 .first()
                 .is_some_and(|e| q.primary_effect_ids.contains(&e.effect_id) && roll_ok(e)))
-            && q.required_secondary_ids.iter().all(contains)
+            && q.required_secondary_ids.iter().all(|id| {
+                (crate::feasibility::is_conditional_secondary(q, *id)
+                    && ordinary
+                        .first()
+                        .is_some_and(|e| e.effect_id == *id && roll_ok(e)))
+                    || contains(id)
+            })
             && q.required_secondary_id_groups
                 .iter()
                 .all(|g| g.iter().any(contains))

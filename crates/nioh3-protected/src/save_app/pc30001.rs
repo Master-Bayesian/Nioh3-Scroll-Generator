@@ -17,6 +17,66 @@ pub(super) struct Installed {
     pub engine: Engine,
 }
 
+const UNFINISHED_MASTERPIECE_ID: u32 = 1;
+const EYE_FINISHED_FLAG: u32 = 1 << 28;
+
+/// Held-scroll compatibility shapes produced by reviewed native PC 3.00.02
+/// paths (see `double-grace-and-lifecycle-audit.md` §3.3). Fresh lottery
+/// eligibility remains separate; these shapes must stay readable and round-trip
+/// without truncating slot 7 or stripping `ID 1`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HeldScrollState {
+    Standard,
+    CarriedUnfinishedR5,
+    LegacySevenSlotR4,
+    CarriedUnfinishedSevenSlotR4,
+    Rev1EyeDemotedR4,
+}
+
+impl HeldScrollState {
+    pub(crate) fn classify(record: &[u8; RECORD_BYTES]) -> Self {
+        let revision = record[15];
+        let rarity = record[48];
+        let mirror_rarity = record[49];
+        let flags = crate::pc30001::long(record, 0x18);
+        let finished = flags & EYE_FINISHED_FLAG != 0;
+        let slots = record[52..220].as_chunks::<24>().0;
+        let has_unfinished = slots
+            .iter()
+            .any(|slot| crate::pc30001::long(slot, 4) == UNFINISHED_MASTERPIECE_ID);
+        let slot7_occupied = crate::pc30001::long(&slots[6], 4) != u32::MAX;
+        if rarity == 5 && has_unfinished && !finished {
+            Self::CarriedUnfinishedR5
+        } else if rarity == 4 && slot7_occupied && has_unfinished && !finished {
+            Self::CarriedUnfinishedSevenSlotR4
+        } else if rarity == 4 && slot7_occupied {
+            Self::LegacySevenSlotR4
+        } else if revision == 1 && rarity == 4 && finished && mirror_rarity == 5 {
+            Self::Rev1EyeDemotedR4
+        } else {
+            Self::Standard
+        }
+    }
+
+    pub(crate) const fn is_history_dependent(self) -> bool {
+        !matches!(self, Self::Standard)
+    }
+}
+
+/// Target grade computed by native Eye (`0x25007A4..BD`):
+/// `min(old + 1, 4 + (revision > 1))`.
+/// Rev 1 R5 demotes back to R4 on a confirmed Eye completion; Rev 2 preserves R5.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) const fn eye_target_grade(old_grade: u8, revision: u8) -> u8 {
+    let next = old_grade.saturating_add(1);
+    let cap = 4 + (revision > 1) as u8;
+    if next < cap {
+        next
+    } else {
+        cap
+    }
+}
+
 fn save_version_matches(selected: GameFileVersion, installed: GameFileVersion) -> bool {
     // The original selector remains valid for both builds with this save layout.
     matches!(
@@ -233,12 +293,20 @@ impl Installed {
         Ok(exported)
     }
 
+    /// Replay an existing scroll against the fresh PC3 generator.
+    /// Note: Grace selection (`0x2506370`) depends on the active preferred-Grace
+    /// context (`0xB11A`) for the same seed (e.g., seed `16867` yields `0x09DD`
+    /// without preference vs `0x1D82` with preference `0xEB61` and `0xB11A=150`).
+    /// Compatible held states (`CarriedUnfinishedR5`, `LegacySevenSlotR4`,
+    /// `CarriedUnfinishedSevenSlotR4`, `Rev1EyeDemotedR4`) are preserved and
+    /// flagged as history-dependent rather than silently rewritten.
     pub(super) fn audit_replay(
         &mut self,
         entry: &ScrollInventoryEntry,
         observed: &Value,
     ) -> Result<Vec<Value>, String> {
         let record = entry.record_bytes();
+        let held_state = HeldScrollState::classify(record);
         let playthrough = entry.playthrough().ok_or("Unknown scroll type")?;
         let seed = entry.seed();
         let params = json!({
@@ -264,11 +332,16 @@ impl Installed {
             let mut expected = *record;
             Self::write_effects(&mut expected, effects).map_err(|e| e.message)?;
             let bytes = ScrollRecordBytes::from_slice(&expected).map_err(|e| format!("{e:?}"))?;
-            Ok(audit_phase_result(
+            let mut result = audit_phase_result(
                 name,
                 observed,
                 &audit_projection(&bytes, playthrough)?,
-            ))
+            );
+            if held_state.is_history_dependent() && result["matches"] != true {
+                result["history_dependent"] = json!(true);
+                result["context_note"] = json!("preferred_grace_0xB11A_unknown");
+            }
+            Ok(result)
         };
         let mut phases = Vec::new();
         if entry.rarity() == 4 {
@@ -487,6 +560,7 @@ impl SaveSource {
         }
     }
     pub(super) fn local_header(&self, record: &[u8; RECORD_BYTES]) -> Result<Value, HostError> {
+        let _held_state = HeldScrollState::classify(record);
         super::local_header(record)
     }
     pub(super) fn edit_scroll(
@@ -572,6 +646,9 @@ fn edit_existing_scroll(
     recommended: std::ops::RangeInclusive<i32>,
 ) -> Result<[u8; RECORD_BYTES], HostError> {
     Revision::read(original[15]).map_err(HostError::rejected)?;
+    // Preserve held state (ID 1 unfinished entries, 7-slot R4 without DLC2,
+    // rev1 Eye-demoted R4) without stripping slot 7 or placeholder ID 1.
+    let _held_state = HeldScrollState::classify(original);
     let requested = header_patch(edit)?;
     if edit["header"] != header_json(&requested)
         || !(1..=5).contains(&requested.playthrough)
@@ -741,6 +818,84 @@ mod tests {
                 "{field}"
             );
         }
+    }
+
+    #[test]
+    fn held_scroll_compatibility_preserves_unfinished_and_seven_slot_shapes() -> Result<(), HostError> {
+        // Eye target grade matches native 0x25007A4..BD: min(old + 1, 4 + (rev > 1)).
+        assert_eq!(eye_target_grade(4, 1), 4);
+        assert_eq!(eye_target_grade(5, 1), 4);
+        assert_eq!(eye_target_grade(4, 2), 5);
+        assert_eq!(eye_target_grade(5, 2), 5);
+
+        // R5 + ID 1 with bit 28 clear is classified as CarriedUnfinishedR5 and
+        // preserves ID 1 across unrelated header edits.
+        let (mut r5_unfinished, mut header) = fixture(0xd523, 2);
+        r5_unfinished[48] = 5;
+        r5_unfinished[49] = 5;
+        header.rarity = 5;
+        for slot in r5_unfinished[52..220].as_chunks_mut::<24>().0 {
+            slot[4..8].fill(0xff);
+        }
+        r5_unfinished[52 + 4..52 + 8].copy_from_slice(&1u32.to_le_bytes());
+        assert_eq!(
+            HeldScrollState::classify(&r5_unfinished),
+            HeldScrollState::CarriedUnfinishedR5
+        );
+        header.transfer_count = 1;
+        let edited = edit_existing_scroll(
+            &r5_unfinished,
+            &json!({"header": header_json(&header)}),
+            0..=200,
+        )?;
+        assert_eq!(crate::pc30001::long(&edited, 52 + 4), 1);
+        assert_eq!(edited[0xdc], 1);
+
+        // With bit 28 set, R5 + ID 1 is no longer unfinished-pending.
+        let mut r5_finished = r5_unfinished;
+        r5_finished[0x18..0x1C].copy_from_slice(&(1u32 << 28).to_le_bytes());
+        assert_eq!(
+            HeldScrollState::classify(&r5_finished),
+            HeldScrollState::Standard
+        );
+
+        // No-DLC2 7-slot R4 scroll round-trips all 7 slots unchanged.
+        let (mut r4_seven, mut r4_header) = fixture(0xd523, 2);
+        for (idx, slot) in r4_seven[52..220].as_chunks_mut::<24>().0.iter_mut().enumerate() {
+            slot[4..8].copy_from_slice(&(0x1000u32 + idx as u32).to_le_bytes());
+        }
+        assert_eq!(
+            HeldScrollState::classify(&r4_seven),
+            HeldScrollState::LegacySevenSlotR4
+        );
+        r4_header.transfer_count = 2;
+        let edited_r4 = edit_existing_scroll(
+            &r4_seven,
+            &json!({"header": header_json(&r4_header)}),
+            0..=200,
+        )?;
+        assert_eq!(&edited_r4[52..220], &r4_seven[52..220]);
+
+        // 7-slot R4 carrying ID 1 with bit 28 clear.
+        r4_seven[52 + 6 * 24 + 4..52 + 6 * 24 + 8].copy_from_slice(&1u32.to_le_bytes());
+        assert_eq!(
+            HeldScrollState::classify(&r4_seven),
+            HeldScrollState::CarriedUnfinishedSevenSlotR4
+        );
+
+        // Rev 1 R5 demoted back to R4 after Eye (bit 28 set, mirror rarity 5).
+        let (mut demoted, _) = fixture(0xd523, 1);
+        for slot in demoted[52..220].as_chunks_mut::<24>().0 {
+            slot[4..8].fill(0xff);
+        }
+        demoted[48] = 4;
+        demoted[49] = 5;
+        demoted[0x18..0x1C].copy_from_slice(&(1u32 << 28).to_le_bytes());
+        assert_eq!(
+            HeldScrollState::classify(&demoted),
+            HeldScrollState::Rev1EyeDemotedR4
+        );
+        Ok(())
     }
 }
 

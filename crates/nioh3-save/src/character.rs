@@ -1405,6 +1405,27 @@ pub fn equipment_fields(record: &[u8]) -> Result<EquipmentFields, SaveReadError>
     })
 }
 
+/// Trusted host-resolved role bits written to entry byte `+0x0E` low two bits
+/// (`0x01` Set, `0x02` Grace, `0x00` Ordinary/Empty) on PC 3.x edits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SlotRole {
+    Ordinary,
+    Set,
+    Grace,
+    Empty,
+}
+
+impl SlotRole {
+    /// Entry byte `+0x0E` role bits (`0x03`).
+    pub const fn flag_bits(self) -> u8 {
+        match self {
+            Self::Ordinary | Self::Empty => 0x00,
+            Self::Set => 0x01,
+            Self::Grace => 0x02,
+        }
+    }
+}
+
 /// One effect entry to overwrite.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EquipmentEffectPatch {
@@ -1417,6 +1438,11 @@ pub struct EquipmentEffectPatch {
     /// Entry byte `+0xE` bit `0x04`: the star (✦) marker.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub star: Option<bool>,
+    /// Entry byte `+0xE` bits `0x03`: host-resolved slot role (`0x01` Set,
+    /// `0x02` Grace, `0x00` Ordinary/Empty). Filled by PC 3.x `Equipment::patch`,
+    /// never by the caller.
+    #[serde(skip, default)]
+    pub role: Option<SlotRole>,
     /// Entry `+0x00` (u16): the effect's group, which the game shows the icon
     /// from. Filled by the host from the effect tables, never by the caller.
     #[serde(skip)]
@@ -1524,7 +1550,19 @@ pub fn patch_equipment(record: &[u8], patch: &EquipmentPatch) -> Result<Vec<u8>,
         if let Some(roll) = effect.roll {
             patched[offset + 8] = roll;
         }
-        if let Some(star) = effect.star {
+        if let Some(role) = effect.role {
+            let flags = patched[offset + 0xA];
+            if matches!(role, SlotRole::Empty) || effect.effect_id == EMPTY_EFFECT_ID {
+                patched[offset + 0xA] = flags & !0x07;
+            } else {
+                let star_bit = match effect.star {
+                    Some(true) => 0x04,
+                    Some(false) => 0x00,
+                    None => flags & 0x04,
+                };
+                patched[offset + 0xA] = (flags & !0x07) | role.flag_bits() | star_bit;
+            }
+        } else if let Some(star) = effect.star {
             patched[offset + 0xA] = (patched[offset + 0xA] & !0x04) | if star { 0x04 } else { 0 };
         }
         if let Some(familiarity_applied) = effect.familiarity_applied {
@@ -2061,6 +2099,7 @@ mod tests {
                     value: 4,
                     roll: None,
                     star: None,
+                    role: None,
                     group: None,
                     category: None,
                     familiarity_applied: None,
@@ -2072,6 +2111,7 @@ mod tests {
                     value: 9,
                     roll: None,
                     star: None,
+                    role: None,
                     group: None,
                     category: None,
                     familiarity_applied: None,
@@ -2185,6 +2225,7 @@ mod tests {
                 value: 180,
                 roll: Some(84),
                 star: Some(star),
+                role: None,
                 group: None,
                 category: None,
                 familiarity_applied: None,
@@ -2211,6 +2252,7 @@ mod tests {
                 value: 126,
                 roll: Some(86),
                 star: Some(true),
+                role: None,
                 group: Some(0x766B),
                 category: Some(0x1F),
                 familiarity_applied: None,
@@ -2223,6 +2265,64 @@ mod tests {
         assert_eq!(&patched[0x4C..0x4E], &0x766Bu16.to_le_bytes());
         assert_eq!(patched[0x4C + 0xD] & 0x3F, 0x1F);
         assert_eq!(patched[0x4C + 0xD] & 0xC0, record[0x4C + 0xD] & 0xC0);
+    }
+
+    #[test]
+    fn pc3_role_sync_updates_low_three_bits_and_preserves_high_bits_and_neighbors() {
+        let mut record = forged_record();
+        let target_flags = effect_offset(1) + 0xA;
+        let neighbor_before = record[effect_offset(0) - 4..effect_offset(0) + 0x14].to_vec();
+
+        for role in [
+            SlotRole::Ordinary,
+            SlotRole::Set,
+            SlotRole::Grace,
+            SlotRole::Empty,
+        ] {
+            for old_low in 0u8..=7 {
+                for high in (0u8..=248).step_by(8) {
+                    record[target_flags] = high | old_low;
+                    for star in [None, Some(false), Some(true)] {
+                        let effect_id = if role == SlotRole::Empty {
+                            EMPTY_EFFECT_ID
+                        } else {
+                            0x010A
+                        };
+                        let patch = EquipmentPatch {
+                            effects: vec![EquipmentEffectPatch {
+                                index: 1,
+                                effect_id,
+                                value: 180,
+                                roll: None,
+                                star,
+                                role: Some(role),
+                                group: None,
+                                category: None,
+                                familiarity_applied: None,
+                                skill_slot: None,
+                            }],
+                            ..EquipmentPatch::default()
+                        };
+                        let patched = patch_equipment(&record, &patch).unwrap();
+                        let expected_low = if role == SlotRole::Empty {
+                            0
+                        } else {
+                            let star_bit = match star {
+                                Some(true) => 0x04,
+                                Some(false) => 0x00,
+                                None => old_low & 0x04,
+                            };
+                            role.flag_bits() | star_bit
+                        };
+                        assert_eq!(patched[target_flags], high | expected_low);
+                        assert_eq!(
+                            &patched[effect_offset(0) - 4..effect_offset(0) + 0x14],
+                            neighbor_before.as_slice()
+                        );
+                    }
+                }
+            }
+        }
     }
 
     fn plain_with_items() -> Vec<u8> {

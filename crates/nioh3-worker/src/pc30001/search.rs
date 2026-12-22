@@ -333,9 +333,14 @@ fn continuation_identity_for_query(
     q: &SearchQuery,
     needs_masterpiece_replay: bool,
 ) -> String {
+    let has_conditional = q
+        .required_secondary_ids
+        .iter()
+        .any(|&id| crate::feasibility::is_conditional_secondary(q, id));
     if !needs_masterpiece_replay
         && q.masterpiece_grace_ids.is_empty()
         && !q.include_revision_prediction
+        && !has_conditional
     {
         return base;
     }
@@ -348,6 +353,7 @@ fn continuation_identity_for_query(
         q.rarity,
         u8::from(needs_masterpiece_replay),
         u8::from(q.include_revision_prediction),
+        u8::from(has_conditional),
     ]);
     hash.update(q.digest.as_bytes());
     let mut ids = q.masterpiece_grace_ids.clone();
@@ -1883,6 +1889,52 @@ mod tests {
             "coarse OR group clashing with primary must be rejected alongside effect_occurrences: {err}"
         );
 
+        // V1 Item C: Multi-primary cross-primary winner coarse queries (no occurrences).
+        // [A, B] + [A] must be feasible even when A and B conflict (branch A wins primary).
+        let multi_primary_cross = make_query(json!({
+            "rarity": 5,
+            "primary_effect_ids": [left, right],
+            "required_secondary_ids": [left],
+        }));
+        assert_eq!(
+            factory.feasibility(&multi_primary_cross),
+            Some(Ok(())),
+            "multi-primary [A, B] + [A] must admit the winning-primary-A branch"
+        );
+        // [A, B] + [A, B] with conflicting A and B must still be rejected (loser is required).
+        let multi_primary_both = make_query(json!({
+            "rarity": 5,
+            "primary_effect_ids": [left, right],
+            "required_secondary_ids": [left, right],
+        }));
+        assert!(
+            factory.feasibility(&multi_primary_both).unwrap().is_err(),
+            "multi-primary [A, B] + [A, B] requires the losing ID and must fail when incompatible"
+        );
+        // Duplicate primary alternatives [A, A] + [A] have only one distinct primary and stay rejected.
+        let dup_single_primary = make_query(json!({
+            "rarity": 5,
+            "primary_effect_ids": [left, left],
+            "required_secondary_ids": [left],
+        }));
+        assert!(
+            factory.feasibility(&dup_single_primary).unwrap().is_err(),
+            "duplicate single-distinct primary [A, A] + [A] must remain rejected"
+        );
+        // Explicit Secondary([A]) with multi-primary [A, B] stays rejected on the A-winner branch
+        // unless B wins primary and A is secondary (which conflicts here -> rejected).
+        let multi_primary_explicit_sec = make_query(json!({
+            "rarity": 5,
+            "primary_effect_ids": [left, right],
+            "effect_occurrences": [
+                {"scope": "secondary", "alternatives": [{"effect_id": left, "minimum_roll_percent": 0}]},
+            ],
+        }));
+        assert!(
+            factory.feasibility(&multi_primary_explicit_sec).unwrap().is_err(),
+            "explicit Secondary(A) with conflicting primary B must stay rejected"
+        );
+
         // 6. Calamity slot-2 special-only overflow (2 distinct special-only effects) rejected.
         {
             let sp_q = make_query(json!({
@@ -1968,5 +2020,138 @@ mod tests {
             candidate_backends(SeedBackendPreference::DirectCompute),
             &[DirectCompute]
         );
+    }
+
+    #[test]
+    fn cross_primary_conditional_helper_and_continuation_identity() {
+        let mk = |raw: Value| SearchQuery::for_version(&raw, true).unwrap();
+        let base = |primaries: Value, secondaries: Value, occs: Value| {
+            json!({
+                "playthrough": 5, "calamity_extra": true, "revision": 2, "rarity": 5, "level": 200,
+                "primary_effect_ids": primaries,
+                "required_secondary_ids": secondaries,
+                "required_secondary_id_groups": [],
+                "effect_occurrences": occs,
+                "grace_effect_id": null,
+                "minimum_roll_percent_by_effect_id": [],
+                "auxiliary": {
+                    "required_terrain_effect_keys": [], "required_terrain_effect_key_groups": [],
+                    "required_special_rule_keys": [], "required_special_rule_key_groups": [],
+                    "required_enemy_lookup_keys": [], "required_enemy_lookup_key_groups": []
+                }
+            })
+        };
+        let pinned = mk(base(json!([100]), json!([100]), json!([])));
+        assert!(!crate::feasibility::is_conditional_secondary(&pinned, 100));
+
+        let dup_pinned = mk(base(json!([100, 100]), json!([100]), json!([])));
+        assert!(!crate::feasibility::is_conditional_secondary(&dup_pinned, 100));
+
+        let multi = mk(base(json!([100, 200]), json!([100, 300]), json!([])));
+        assert!(crate::feasibility::is_conditional_secondary(&multi, 100));
+        assert!(!crate::feasibility::is_conditional_secondary(&multi, 300));
+
+        let with_occ = mk(base(
+            json!([100]),
+            json!([100]),
+            json!([{"scope": "primary", "alternatives": [{"effect_id": 100, "minimum_roll_percent": 0}]}]),
+        ));
+        assert!(crate::feasibility::is_conditional_secondary(&with_occ, 100));
+
+        let profile = Profile::parse(&query_params(&multi, 0)).unwrap();
+        let id_multi = continuation_identity_for_query("base".into(), profile, &multi, false);
+        let id_pinned = continuation_identity_for_query("base".into(), profile, &pinned, false);
+        assert_ne!(id_multi, id_pinned, "conditional query must invalidate pre-fix continuation identity");
+        assert_eq!(id_pinned, "base");
+    }
+
+    #[test]
+    fn installed_cross_primary_materialize_accepts_winner_and_enforces_roll() {
+        let Some(game) = crate::pc30001_test_input::game() else {
+            return;
+        };
+        if std::env::var_os("NIOH3_PC30001_EXECUTABLE").is_none() {
+            assert!(std::process::Command::new(std::env::current_exe().unwrap())
+                .env("NIOH3_PC30001_EXECUTABLE", game)
+                .args(["installed_cross_primary_materialize_accepts_winner_and_enforces_roll", "--nocapture"])
+                .status()
+                .unwrap()
+                .success());
+            return;
+        }
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let source = Arc::new(engine::Materializer::with_resource_version(
+            &root.join("data"),
+            "cross primary materialize",
+            Some(nioh3_data::PC30002_VERSION),
+        ));
+        let pc = source.pc().unwrap();
+        let seed = 0x13579u32;
+        let base_q = SearchQuery::for_version(&json!({
+            "playthrough": 5, "calamity_extra": true, "revision": 2, "rarity": 5, "level": 200,
+            "primary_effect_ids": [], "required_secondary_ids": [], "required_secondary_id_groups": [],
+            "grace_effect_id": null, "minimum_roll_percent_by_effect_id": [],
+            "auxiliary": {
+                "required_terrain_effect_keys": [], "required_terrain_effect_key_groups": [],
+                "required_special_rule_keys": [], "required_special_rule_key_groups": [],
+                "required_enemy_lookup_keys": [], "required_enemy_lookup_key_groups": []
+            }
+        }), true).unwrap();
+        let (cand, _, _, _) = pc.compose(&query_params(&base_q, seed), Some(1)).unwrap();
+        let ordinary: Vec<_> = cand
+            .effects
+            .iter()
+            .filter(|e| e.metadata & 0x20000 == 0 && e.effect_id != 1)
+            .collect();
+        let a = ordinary[0].effect_id;
+        let a_roll = ordinary[0].roll_percent.unwrap_or(0);
+        let b = ordinary[1].effect_id;
+        let mut alt = b;
+        for row in pc.r.effect.rows() {
+            let id = u32::from(word(row, 0));
+            if id != 0 && id != a && id != b && ordinary.iter().all(|e| e.effect_id != id) {
+                alt = id;
+                break;
+            }
+        }
+        let mk_q = |primaries: Vec<u32>, secondaries: Vec<u32>, min_rolls: Vec<(u32, u32)>| {
+            let mut q = base_q.clone();
+            q.primary_effect_ids = primaries;
+            q.required_secondary_ids = secondaries;
+            q.minimum_roll_percent_by_effect_id = min_rolls;
+            q
+        };
+
+        // [A, alt] + [A]: winner is A -> accepted!
+        let q_win = mk_q(vec![a, alt], vec![a], vec![]);
+        let mat_win = pc.materialize(&q_win, seed, 1).unwrap();
+        assert!(crate::jobs::accepts(&q_win, &mat_win));
+
+        // [A, alt] + [A] with roll above A's roll -> rejected!
+        if a_roll < 100 {
+            let q_low_roll = mk_q(vec![a, alt], vec![a], vec![(a, a_roll + 1)]);
+            let mat_low = pc.materialize(&q_low_roll, seed, 1).unwrap();
+            assert!(!crate::jobs::accepts(&q_low_roll, &mat_low));
+        }
+
+        // [B, A] + [A]: winner is A -> accepted; [alt, B] + [A]: A is secondary at slot 1 -> accepted!
+        let q_sec = mk_q(vec![alt, b], vec![a], vec![]);
+        let mat_sec = pc.materialize(&q_sec, seed, 1).unwrap();
+        assert!(!crate::jobs::accepts(&q_sec, &mat_sec));
+
+        // [alt, A] + [B]: A wins primary, B is secondary -> accepted!
+        let q_ba = mk_q(vec![alt, a], vec![b], vec![]);
+        let mat_ba = pc.materialize(&q_ba, seed, 1).unwrap();
+        assert!(crate::jobs::accepts(&q_ba, &mat_ba));
+
+        // [alt, B] + [alt] where winner is A (neither alt nor B) -> rejected!
+        let q_miss = mk_q(vec![alt, b], vec![alt], vec![]);
+        let mat_miss = pc.materialize(&q_miss, seed, 1).unwrap();
+        assert!(!crate::jobs::accepts(&q_miss, &mat_miss));
+
+        // [A, alt] + [A, alt]: loser alt missing -> rejected!
+        let q_loser = mk_q(vec![a, alt], vec![a, alt], vec![]);
+        let mat_loser = pc.materialize(&q_loser, seed, 1).unwrap();
+        assert!(!crate::jobs::accepts(&q_loser, &mat_loser));
     }
 }

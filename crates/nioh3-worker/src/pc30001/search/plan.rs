@@ -502,6 +502,9 @@ impl Plan {
             add(Kind::Primary, 0, rolls(&q.primary_effect_ids));
         }
         for &id in &q.required_secondary_ids {
+            if crate::feasibility::is_conditional_secondary(q, id) {
+                continue;
+            }
             add(Kind::Secondary, 0, rolls(&[id]));
         }
         for group in &q.required_secondary_id_groups {

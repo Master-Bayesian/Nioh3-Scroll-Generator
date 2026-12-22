@@ -181,6 +181,21 @@ pub(crate) fn finding_json(finding: &Finding) -> Value {
         Finding::StarBelowRarity { slot } => json!({ "code": "star_below_rarity", "slot": slot }),
         Finding::MultipleStars => json!({ "code": "multiple_stars" }),
         Finding::StarFlagMismatch { slot } => json!({ "code": "star_flag_mismatch", "slot": slot }),
+        Finding::RoleMarkerMismatch {
+            slot,
+            expected,
+            actual,
+        } => json!({
+            "code": "role_marker_mismatch",
+            "slot": slot,
+            "expected": expected,
+            "actual": actual,
+        }),
+        Finding::MultipleGraces { slots } => json!({
+            "code": "multiple_graces",
+            "slot": slots.first().copied().unwrap_or(0),
+            "slots": slots,
+        }),
         Finding::GroupConflict { slot, other } => {
             json!({ "code": "group_conflict", "slot": slot, "other": other })
         }
@@ -343,6 +358,8 @@ pub(crate) fn penance_carry(
         | Finding::HellOnIneligibleItem
         | Finding::StarBelowRarity { .. }
         | Finding::StarFlagMismatch { .. }
+        | Finding::RoleMarkerMismatch { .. }
+        | Finding::MultipleGraces { .. }
         | Finding::CategoryCapacity { .. }
         | Finding::ValueNotNatural { .. }
         | Finding::ValueAboveFormula { .. }
@@ -493,6 +510,8 @@ fn audit_with_policy(
             | Finding::HellOnIneligibleItem
             | Finding::StarBelowRarity { .. }
             | Finding::StarFlagMismatch { .. }
+            | Finding::RoleMarkerMismatch { .. }
+            | Finding::MultipleGraces { .. }
             | Finding::CategoryCapacity { .. }
             | Finding::ValueNotNatural { .. }
             | Finding::ValueAboveFormula { .. }
@@ -846,6 +865,8 @@ pub(crate) fn equipment_rules_json_for(
         }
         response["graces"] = json!(graces);
         response["mode_mask"] = json!(mask);
+        response["starred_effect_ids"] = json!(e.starred_effect_ids());
+        response["known_effect_ranges"] = json!(e.known_effect_ranges());
         response["installed_rules"] = e
             .facts(item_id, rarity, level)
             .map_err(HostError::rejected)?;
@@ -1094,6 +1115,7 @@ mod tests {
                 value: 33,
                 roll: Some(99),
                 star: Some(false),
+                role: None,
                 group: None,
                 category: None,
                 familiarity_applied: None,

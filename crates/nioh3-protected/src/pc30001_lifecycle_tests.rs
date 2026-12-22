@@ -418,3 +418,186 @@ fn installed_fresh_r5_armor_and_core() -> Result<(), String> {
     }
     Ok(())
 }
+
+#[test]
+fn installed_goki_core_r3_endpoints_diagnostics_and_role_guards() -> Result<(), String> {
+    let Some(exe) = crate::pc30001_test_input::game() else {
+        return Ok(());
+    };
+    let equipment = Box::leak(Box::new(Equipment::load(&exe)?));
+    let goki = 55206u16; // 0xD7A6
+    let template = equipment.r.item(goki)?;
+    assert_eq!(template[0x182], 9);
+
+    // Verify exact table values for 11841 (0x2E41) and 19171 (0x4AE3) at rolls 80/99/100.
+    for (effect_id, expected_group, expected_cat, expected_vals) in [
+        (11841u16, 0xCFECu16, 3u8, [(80u8, 113i32), (99, 123), (100, 124)]),
+        (19171u16, 0x4DCBu16, 31u8, [(80u8, 160i32), (99, 179), (100, 180)]),
+    ] {
+        let row = equipment.r.effect(effect_id)?;
+        assert_eq!(word(row, 2), expected_group);
+        for (roll, expected_value) in expected_vals {
+            let norm = equipment.r.normalize_slot(effect_id, roll, 180, false, false)?;
+            assert_eq!(norm.category, expected_cat);
+            assert_eq!(norm.value, expected_value);
+            // +0/+15 and familiarity invariance on soul core R3
+            let fam = equipment.r.normalize_slot(effect_id, roll, 180, true, false)?;
+            assert_eq!(fam.value, expected_value);
+        }
+        let values = equipment.values(effect_id, Some(goki), 3, 180, false)?;
+        assert!(!values.is_empty());
+        assert_eq!(values.first().unwrap().value, expected_vals[0].1);
+        assert_eq!(values.last().unwrap().value, expected_vals[2].1);
+        assert_eq!(values.last().unwrap().roll_max, 100);
+    }
+
+    // Build a clean R3 Goki core record carrying 11841 (slot 2) and 19171 (slot 3) at roll 100.
+    let mut core = [0u8; 240];
+    core[..2].copy_from_slice(&goki.to_le_bytes());
+    core[6..8].copy_from_slice(&180u16.to_le_bytes());
+    core[8..10].copy_from_slice(&180u16.to_le_bytes());
+    core[48] = 3;
+    for slot in core[52..220].as_chunks_mut::<24>().0 {
+        slot[4..8].fill(0xFF);
+    }
+    let place = |rec: &mut [u8; 240], idx: usize, id: u16, roll: u8, level: u16| -> Result<(), String> {
+        let at = 52 + idx * 24;
+        let row = equipment.r.effect(id)?;
+        let norm = equipment.r.normalize_slot(id, roll, level, false, false)?;
+        rec[at + 4..at + 8].copy_from_slice(&u32::from(id).to_le_bytes());
+        rec[at + 14] = u8::from(row[0x20] & 8 != 0) * 4;
+        let entry = <&mut [u8; 24]>::try_from(&mut rec[at..at + 24]).unwrap();
+        norm.apply(entry);
+        Ok(())
+    };
+    place(&mut core, 0, word(template, 0x158), 100, 180)?;
+    place(&mut core, 1, word(template, 0x15A), 100, 180)?;
+    place(&mut core, 2, 11841, 100, 180)?;
+    place(&mut core, 3, 19171, 100, 180)?;
+
+    // Mutate roll 100 -> 99 alone (keep cached max value 180) on slot 3: must emit
+    // value_not_natural with diagnostic lane, roll=99, expected_value=179.
+    let mut bad_roll = core;
+    bad_roll[52 + 3 * 24 + 12] = 99;
+    let audit = equipment.audit(&bad_roll, false);
+    let find_slot = |list: &str, code: &str, slot: u64| -> Option<Value> {
+        audit[list].as_array()?.iter().find(|f| f["code"] == code && f["slot"] == slot).cloned()
+    };
+    let diag = find_slot("findings", "value_not_natural", 3)
+        .or_else(|| find_slot("unverified", "value_not_natural", 3))
+        .ok_or_else(|| format!("missing value_not_natural on slot 3: {audit}"))?;
+    assert_eq!(diag["roll"], 99);
+    assert_eq!(diag["expected_value"], 179);
+    assert_eq!(diag["familiarity_mismatch"], false);
+    assert_eq!(diag["out_of_range"], false);
+    assert!(diag["lane"].as_str().is_some());
+
+    // Mutate bit 0x10 alone on slot 3: must flag value_not_natural.
+    let mut bad_fam = core;
+    bad_fam[52 + 3 * 24 + 14] |= 0x10;
+    let fam_audit = equipment.audit(&bad_fam, false);
+    assert!(
+        fam_audit["findings"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .chain(fam_audit["unverified"].as_array().into_iter().flatten())
+            .any(|f| f["code"] == "value_not_natural" && f["slot"] == 3),
+        "{fam_audit}"
+    );
+
+    // Mutate category alone on slot 3: must emit replaced_effect.
+    let mut bad_cat = core;
+    bad_cat[52 + 3 * 24 + 13] ^= 1;
+    let cat_audit = equipment.audit(&bad_cat, false);
+    check_reason(&cat_audit, "findings", "replaced_effect")?;
+
+    // Unrelated 0x59D0C0 lock anomaly (+0x0E |= 0x08), PC 2.02 residue (+2/+3/+15/upper +16),
+    // and Shura bit 30 (0x4000_0000) must produce NO role_marker_mismatch or multiple_graces.
+    let mut noisy = core;
+    noisy[52 + 14] |= 0x08;
+    noisy[52 + 2] = 0x8C;
+    noisy[52 + 3] = 0x3F;
+    noisy[52 + 15] = 0xAA;
+    noisy[52 + 18] = 0x80;
+    noisy[52 + 19] = 0x3F;
+    noisy[0x18..0x1C].copy_from_slice(&0x4000_0000u32.to_le_bytes());
+    let noisy_audit = equipment.audit(&noisy, false);
+    for list in ["findings", "unverified"] {
+        for entry in noisy_audit[list].as_array().into_iter().flatten() {
+            assert_ne!(entry["code"], "role_marker_mismatch", "{noisy_audit}");
+            assert_ne!(entry["code"], "multiple_graces", "{noisy_audit}");
+        }
+    }
+
+    // Storehouse unresolved tail 0xFFFF_0000 must NOT emit role_marker_mismatch.
+    let mut storehouse = [0u8; 0xE8];
+    storehouse.copy_from_slice(&core[..0xE8]);
+    let tail_at = 52 + 6 * 24;
+    storehouse[tail_at..tail_at + 24].fill(0);
+    storehouse[tail_at + 4..tail_at + 8].copy_from_slice(&0xFFFF_0000u32.to_le_bytes());
+    let sh_audit = equipment.audit(&storehouse, false);
+    for list in ["findings", "unverified"] {
+        for entry in sh_audit[list].as_array().into_iter().flatten() {
+            if entry["slot"] == 6 {
+                assert_ne!(entry["code"], "role_marker_mismatch", "{sh_audit}");
+            }
+        }
+    }
+
+    // Stale empty slot role marker emits role_marker_mismatch.
+    let mut stale_empty = core;
+    stale_empty[52 + 6 * 24 + 14] = 0x02;
+    let stale_audit = equipment.audit(&stale_empty, false);
+    assert!(
+        stale_audit["findings"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|f| f["code"] == "role_marker_mismatch" && f["slot"] == 6 && f["expected"] == 0 && f["actual"] == 2),
+        "{stale_audit}"
+    );
+
+    // Two actual Grace IDs (even unmarked!) emit multiple_graces.
+    let mut armor = [0u8; 240];
+    let armor_id = 0x8d5bu16;
+    let armor_tpl = equipment.r.item(armor_id)?;
+    armor[..2].copy_from_slice(&armor_id.to_le_bytes());
+    armor[6..8].copy_from_slice(&200u16.to_le_bytes());
+    armor[8..10].copy_from_slice(&200u16.to_le_bytes());
+    armor[48] = 5;
+    for slot in armor[52..220].as_chunks_mut::<24>().0 {
+        slot[4..8].fill(0xFF);
+    }
+    let place_armor = |rec: &mut [u8; 240], idx: usize, id: u16, role_byte: u8| -> Result<(), String> {
+        let at = 52 + idx * 24;
+        let norm = equipment.r.normalize_slot(id, 100, 210, false, nioh3_pc30001::equipment_rules::secondary(armor_tpl))?;
+        rec[at + 4..at + 8].copy_from_slice(&u32::from(id).to_le_bytes());
+        rec[at + 14] = role_byte;
+        let entry = <&mut [u8; 24]>::try_from(&mut rec[at..at + 24]).unwrap();
+        norm.apply(entry);
+        Ok(())
+    };
+    place_armor(&mut armor, 0, 0xEDDE, 0x00)?; // unmarked Grace!
+    place_armor(&mut armor, 1, 0x29AF, 0x00)?; // second unmarked Grace!
+    let mg_audit = equipment.audit(&armor, false);
+    check_reason(&mg_audit, "findings", "multiple_graces")?;
+    check_reason(&mg_audit, "findings", "role_marker_mismatch")?;
+    let mg = mg_audit["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["code"] == "multiple_graces")
+        .unwrap();
+    assert_eq!(mg["slots"], serde_json::json!([0, 1]));
+
+    // Fixed-level (bit 21 = 0x0020_0000) equipment uses value level 0.
+    let mut fixed = [0u8; 240];
+    fixed[..2].copy_from_slice(&armor_id.to_le_bytes());
+    fixed[6..8].copy_from_slice(&200u16.to_le_bytes());
+    fixed[48] = 5;
+    fixed[0x18..0x1C].copy_from_slice(&0x0020_0000u32.to_le_bytes());
+    let lv0 = super::lifecycle::birth_value_level(armor_tpl[0x182], 200, 0x0020_0000, nioh3_pc30001::equipment_rules::Grade::new(5)?);
+    assert_eq!(lv0, 0);
+    Ok(())
+}

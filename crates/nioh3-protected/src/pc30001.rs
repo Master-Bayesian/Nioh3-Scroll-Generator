@@ -33,6 +33,9 @@ pub struct Equipment {
     index: EffectTableIndex,
     rolls: [[f64; 101]; 6],
     pub skills: std::collections::BTreeSet<u16>,
+    set_effects: std::collections::BTreeSet<u16>,
+    starred_effects: Vec<u16>,
+    known_effect_ranges: Vec<[u16; 2]>,
 }
 static CACHE: OnceLock<(PathBuf, Equipment)> = OnceLock::new();
 
@@ -145,13 +148,95 @@ impl Equipment {
             }
         }
         let skills = r.restricted_skills()?.into_keys().collect();
+        let set_effects: std::collections::BTreeSet<u16> = r
+            .item
+            .rows()
+            .iter()
+            .map(|row| word(row, 0x154))
+            .filter(|&id| id != 0)
+            .collect();
+        let mut starred_effects: Vec<u16> = r
+            .effect
+            .rows()
+            .iter()
+            .filter(|row| row[0x20] & 8 != 0)
+            .map(|row| word(row, 0))
+            .filter(|&id| id != 0)
+            .collect();
+        starred_effects.sort_unstable();
+        starred_effects.dedup();
+        let mut known_ids: Vec<u16> = r
+            .effect
+            .rows()
+            .iter()
+            .map(|row| word(row, 0))
+            .filter(|&id| id != 0)
+            .collect();
+        known_ids.sort_unstable();
+        known_ids.dedup();
+        let known_effect_ranges = known_ids.into_iter().fold(Vec::<[u16; 2]>::new(), |mut acc, id| {
+            match acc.last_mut() {
+                Some(last) if last[1].checked_add(1) == Some(id) => last[1] = id,
+                _ => acc.push([id, id]),
+            }
+            acc
+        });
         Ok(Self {
             r,
             bytes,
             index,
             rolls,
             skills,
+            set_effects,
+            starred_effects,
+            known_effect_ranges,
         })
+    }
+
+    pub(crate) fn starred_effect_ids(&self) -> &[u16] {
+        &self.starred_effects
+    }
+
+    pub(crate) fn known_effect_ranges(&self) -> &[[u16; 2]] {
+        &self.known_effect_ranges
+    }
+
+    /// Shared Set/Grace/Ordinary classifier used by both `Equipment::patch`
+    /// and `lifecycle::adjudicate`. Returns `(role, template_set_mismatch)`.
+    pub(crate) fn classify_effect_role(
+        &self,
+        template: &[u8; 416],
+        effect_id: u16,
+    ) -> Result<(nioh3_save::character::SlotRole, bool), HostError> {
+        let unsupported = || {
+            HostError::coded(
+                "EQUIPMENT_EFFECT_ID_UNSUPPORTED",
+                format!("Unsupported effect {effect_id:#06x}"),
+            )
+        };
+        if effect_id == 0 {
+            return Err(unsupported());
+        }
+        let effect = self.r.effect(effect_id).map_err(|_| unsupported())?;
+        let is_grace = long(effect, 0x1C) & 2 != 0;
+        let template_set = word(template, 0x154);
+        let is_set = self.set_effects.contains(&effect_id);
+        if is_grace && is_set {
+            return Err(HostError::coded(
+                "EQUIPMENT_EFFECT_ROLE_AMBIGUOUS",
+                format!("Effect {effect_id:#06x} is marked as both Set and Grace"),
+            ));
+        }
+        if is_grace {
+            Ok((nioh3_save::character::SlotRole::Grace, false))
+        } else if is_set {
+            Ok((
+                nioh3_save::character::SlotRole::Set,
+                template_set != effect_id,
+            ))
+        } else {
+            Ok((nioh3_save::character::SlotRole::Ordinary, false))
+        }
     }
     pub fn rules(&'static self) -> &'static EquipmentRules<'static> {
         static RULES: OnceLock<EquipmentRules<'static>> = OnceLock::new();
@@ -531,7 +616,13 @@ impl Equipment {
                     format!("Effect slot {} is out of range or repeated", e.index),
                 ));
             }
+            let entry_offset = 0x34 + 24 * e.index;
+            let existing_id = long(record, entry_offset + 4);
+            let existing_value = long(record, entry_offset + 8);
+            let existing_roll = record[entry_offset + 12];
             if e.effect_id == u32::MAX {
+                e.role = Some(nioh3_save::character::SlotRole::Empty);
+                e.star = Some(false);
                 e.familiarity_applied = Some(false);
                 e.skill_slot = Some(false);
                 continue;
@@ -544,7 +635,28 @@ impl Equipment {
                 .ok()
                 .filter(|key| *key != 0)
                 .ok_or_else(unsupported_effect)?;
-            let roll = e.roll.unwrap_or(record[64 + 24 * e.index]);
+            let (role, _template_set_mismatch) = self.classify_effect_role(row, key)?;
+            let effect_row = self.r.effect(key).map_err(|_| unsupported_effect())?;
+            e.role = Some(role);
+            let same_id = existing_id == e.effect_id;
+            if !same_id && e.star.is_none() {
+                e.star = Some(effect_row[0x20] & 8 != 0);
+            }
+            let marker_only = same_id
+                && e.value == existing_value
+                && e.roll.is_none_or(|r| r == existing_roll)
+                && patch.level.is_none()
+                && patch.rarity.is_none()
+                && patch.familiarity.is_none();
+            if marker_only {
+                e.roll = None;
+                e.group = None;
+                e.category = None;
+                e.familiarity_applied = None;
+                e.skill_slot = None;
+                continue;
+            }
+            let roll = e.roll.unwrap_or(existing_roll);
             let v = self
                 .r
                 .normalize_slot(
@@ -579,11 +691,30 @@ impl Equipment {
         use crate::equipment_rules::{finding_json, record_audit_json};
         use nioh3_domain::equipment::Finding;
 
-        let mut audit = lifecycle::adjudicate(self, record);
+        let (mut audit, value_diags) = lifecycle::adjudicate_with_diagnostics(self, record);
         if replayed && audit.findings.is_empty() {
             audit.unverified.push(Finding::UnverifiedAcquisition);
         }
         let mut out = record_audit_json(&audit);
+        if !value_diags.is_empty() {
+            for list_key in ["findings", "unverified"] {
+                if let Some(items) = out[list_key].as_array_mut() {
+                    for item in items.iter_mut() {
+                        if item["code"] == "value_not_natural" {
+                            if let Some(slot) = item["slot"].as_u64() {
+                                if let Some(diag) = value_diags.iter().find(|d| d.slot as u64 == slot) {
+                                    item["lane"] = json!(diag.lane);
+                                    item["roll"] = json!(diag.roll);
+                                    item["expected_value"] = json!(diag.expected_value);
+                                    item["familiarity_mismatch"] = json!(diag.familiarity_mismatch);
+                                    item["out_of_range"] = json!(diag.out_of_range);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
         out["affixes_replayed"] = json!(replayed && audit.findings.is_empty());
         if record.len() >= 0x31 {
             let skill = word(record, 0x12);
@@ -928,6 +1059,109 @@ mod tests {
             .ok_or("missing findings array")?
             .iter()
             .any(|f| f["code"] == "invalid_enhanced_skill"));
+        Ok(())
+    }
+
+    #[test]
+    fn installed_role_sync_marker_repair_and_clear_semantics() -> Result<(), String> {
+        use nioh3_save::character::{equipment_fields, patch_equipment, EquipmentPatch, SlotRole};
+
+        let Some(ref exe) = crate::pc30001_test_input::game() else {
+            return Ok(());
+        };
+        let e = Box::leak(Box::new(Equipment::load(exe)?));
+        let armor_id = 0x8d5bu16;
+        let armor_tpl = e.r.item(armor_id)?;
+        let mut raw = [0u8; 240];
+        raw[..2].copy_from_slice(&armor_id.to_le_bytes());
+        raw[6..8].copy_from_slice(&200u16.to_le_bytes());
+        raw[8..10].copy_from_slice(&200u16.to_le_bytes());
+        raw[48] = 5;
+        for slot in raw[52..220].as_chunks_mut::<24>().0 {
+            slot[4..8].fill(0xFF);
+        }
+        // Pre-populate slot 0 as an unmarked Grace (0xEDDE) with 0x08 lock bug bit + 0x40 skill bit.
+        let grace_norm = e.r.normalize_slot(0xEDDE, 100, 210, false, eq::secondary(armor_tpl))?;
+        let slot0 = 52;
+        raw[slot0 + 4..slot0 + 8].copy_from_slice(&0xEDDEu32.to_le_bytes());
+        raw[slot0 + 14] = 0x48; // high bits 0x48, low 3 bits = 0x00 (unmarked Grace!)
+        let entry0 = <&mut [u8; 24]>::try_from(&mut raw[slot0..slot0 + 24]).unwrap();
+        grace_norm.apply(entry0);
+        // Pre-populate slot 1 as an ordinary effect with a stale Grace bit.
+        let ord_id = 0x629du16;
+        let ord_norm = e.r.normalize_slot(ord_id, 100, 210, false, eq::secondary(armor_tpl))?;
+        let slot1 = 52 + 24;
+        raw[slot1 + 4..slot1 + 8].copy_from_slice(&u32::from(ord_id).to_le_bytes());
+        raw[slot1 + 14] = 0x02; // stale Grace marker
+        let entry1 = <&mut [u8; 24]>::try_from(&mut raw[slot1..slot1 + 24]).unwrap();
+        ord_norm.apply(entry1);
+        let slot1_before = raw[slot1..slot1 + 24].to_vec();
+
+        // Marker-only repair on slot 0 sets role = Grace (0x02) while preserving 0x48 high bits
+        // and keeping slot 1 byte-identical.
+        let mut repair: EquipmentPatch = serde_json::from_value(json!({
+            "effects": [{
+                "index": 0,
+                "effect_id": 0xEDDE,
+                "value": grace_norm.value as u32,
+            }]
+        })).map_err(|err| err.to_string())?;
+        e.patch(&raw, &mut repair).map_err(|err| err.to_string())?;
+        assert_eq!(repair.effects[0].role, Some(SlotRole::Grace));
+        assert_eq!(repair.effects[0].group, None);
+        let repaired = patch_equipment(&raw, &repair).map_err(|err| err.to_string())?;
+        assert_eq!(repaired[slot0 + 14], 0x4A);
+        assert_eq!(&repaired[slot1..slot1 + 24], slot1_before.as_slice());
+
+        // Same-ID explicit star force both directions preserves role bits.
+        let mut force_on: EquipmentPatch = serde_json::from_value(json!({
+            "effects": [{
+                "index": 0,
+                "effect_id": 0xEDDE,
+                "value": grace_norm.value as u32,
+                "star": true,
+            }]
+        })).map_err(|err| err.to_string())?;
+        e.patch(&repaired, &mut force_on).map_err(|err| err.to_string())?;
+        let starred = patch_equipment(&repaired, &force_on).map_err(|err| err.to_string())?;
+        assert_eq!(starred[slot0 + 14], 0x4E);
+
+        let mut force_off: EquipmentPatch = serde_json::from_value(json!({
+            "effects": [{
+                "index": 0,
+                "effect_id": 0xEDDE,
+                "value": grace_norm.value as u32,
+                "star": false,
+            }]
+        })).map_err(|err| err.to_string())?;
+        e.patch(&starred, &mut force_off).map_err(|err| err.to_string())?;
+        let unstarred = patch_equipment(&starred, &force_off).map_err(|err| err.to_string())?;
+        assert_eq!(unstarred[slot0 + 14], 0x4A);
+
+        // Clearing slot 0 forces low 3 bits = 0 while preserving 0x08 lock bit.
+        let mut clear: EquipmentPatch = serde_json::from_value(json!({
+            "effects": [{
+                "index": 0,
+                "effect_id": u32::MAX,
+                "value": 0,
+            }]
+        })).map_err(|err| err.to_string())?;
+        e.patch(&unstarred, &mut clear).map_err(|err| err.to_string())?;
+        assert_eq!(clear.effects[0].role, Some(SlotRole::Empty));
+        let cleared = patch_equipment(&unstarred, &clear).map_err(|err| err.to_string())?;
+        assert_eq!(equipment_fields(&cleared).map_err(|err| err.to_string())?.effects[0].0, u32::MAX);
+        assert_eq!(cleared[slot0 + 14] & 0x07, 0);
+        assert_eq!(cleared[slot0 + 14] & 0x08, 0x08);
+
+        // Foreign set ID classifies as SlotRole::Set and reports template_set_mismatch = true.
+        let some_set = *e.set_effects.iter().next().ok_or("missing set effect")?;
+        let (role, mismatch) = e.classify_effect_role(armor_tpl, some_set).map_err(|err| err.to_string())?;
+        assert_eq!(role, SlotRole::Set);
+        assert_eq!(mismatch, word(armor_tpl, 0x154) != some_set);
+
+        // Verify compact starred_effect_ids and known_effect_ranges exist.
+        assert!(!e.starred_effect_ids().is_empty());
+        assert!(!e.known_effect_ranges().is_empty());
         Ok(())
     }
 }

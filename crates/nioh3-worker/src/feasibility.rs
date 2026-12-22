@@ -244,12 +244,31 @@ fn grouped_choice_sets(query: &SearchQuery) -> Vec<Vec<u32>> {
     sets
 }
 
+/// True when a coarse `required_secondary_ids` entry may be satisfied by the
+/// winning primary effect (when explicit occurrences are present, or when
+/// multiple distinct primary alternatives compete).
+///
+/// Pinned coarse-only `A + A` queries (no occurrences, single distinct primary)
+/// deliberately return `false` to preserve the legacy distinct-slot rejection.
+pub(crate) fn is_conditional_secondary(query: &SearchQuery, id: u32) -> bool {
+    if !query.primary_effect_ids.contains(&id) {
+        return false;
+    }
+    if !query.effect_occurrences.is_empty() {
+        return true;
+    }
+    let mut unique = query.primary_effect_ids.clone();
+    unique.sort_unstable();
+    unique.dedup();
+    unique.len() > 1
+}
+
 /// `effective_required_secondary_ids`: the primary satisfies one duplicated
 /// requirement when it was also selected as an ordinary effect.
 fn effective_required_secondary_ids(query: &SearchQuery, primary_id: u32) -> Vec<u32> {
     let mut secondaries = query.required_secondary_ids.clone();
     if secondaries.contains(&primary_id)
-        && (query.primary_effect_ids.is_empty() || query.primary_effect_ids.contains(&primary_id))
+        && (query.primary_effect_ids.is_empty() || is_conditional_secondary(query, primary_id))
     {
         secondaries.retain(|effect_id| *effect_id != primary_id);
     }
@@ -1505,15 +1524,20 @@ pub fn validate_pc30001_query_feasibility(
 
         // Fail fast on mandatory effects so a clashing mandatory pair is always
         // named explicitly instead of being obscured by OR-group alternatives.
-        // Never drop a secondary requirement merely because it matches the primary.
+        // For multi-primary queries, precheck only unconditional IDs so a
+        // viable cross-primary branch is not rejected early; pinned coarse-only
+        // A+A keeps A mandatory and remains rejected.
         let single_primary =
             (query.primary_effect_ids.len() == 1).then(|| query.primary_effect_ids[0]);
-        let mandatory_secondaries = sorted_unique(&query.required_secondary_ids);
+        let unconditional_secondaries: Vec<u32> = sorted_unique(&query.required_secondary_ids)
+            .into_iter()
+            .filter(|&id| !is_conditional_secondary(query, id))
+            .collect();
         if let Some(detail) = validate_pc30001_effect_set(
             resources,
             &pools,
             single_primary,
-            &mandatory_secondaries,
+            &unconditional_secondaries,
             ctx.grade.get(),
         ) {
             return Err(format!(
@@ -1531,7 +1555,12 @@ pub fn validate_pc30001_query_feasibility(
         };
 
         for primary in primary_options {
-            let mut base = sorted_unique(&query.required_secondary_ids);
+            let mut base: Vec<u32> = sorted_unique(&query.required_secondary_ids)
+                .into_iter()
+                .filter(|&id| {
+                    !(primary == Some(id) && is_conditional_secondary(query, id))
+                })
+                .collect();
             if backtrack_pc30001_effects(
                 resources,
                 &pools,
