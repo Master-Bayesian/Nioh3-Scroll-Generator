@@ -83,3 +83,93 @@ fn production_receipt_route_needs_no_game_or_generation_resources() {
         std::fs::remove_dir_all(state).unwrap();
     }
 }
+
+#[test]
+fn title_progress_contract_is_strictly_read_only_and_pc30002_only() {
+    let contract = Contract::load(&root().join("packages/contracts")).unwrap();
+    assert!(contract.request_valid(&json!({
+        "protocol": 1,
+        "id": "tp-read",
+        "method": "runtime.title_progress_snapshot",
+        "params": {}
+    })));
+    for bad_method in [
+        "runtime.title_progress_edit",
+        "runtime.title_progress_status",
+        "runtime.title_progress_recover",
+    ] {
+        assert!(!contract.request_valid(&json!({
+            "protocol": 1,
+            "id": "tp-bad",
+            "method": bad_method,
+            "params": {}
+        })));
+    }
+    let ranks: Vec<_> = (0..26)
+        .map(|i| json!({"level": i, "fame": i * 50, "points": i * 50}))
+        .collect();
+    let titles: Vec<_> = (0..477)
+        .map(|i| json!({
+            "id": i + 1,
+            "category_id": 50152,
+            "kind": 0,
+            "key": i,
+            "count": "0",
+            "availability": "present",
+            "threshold": 10,
+            "fame": 10,
+            "acquisition": "unacquired",
+            "editable": false
+        }))
+        .collect();
+    let valid_response = json!({
+        "protocol": 1,
+        "id": "tp-ok",
+        "ok": true,
+        "result": {
+            "title_progress": {
+                "snapshot_id": "a".repeat(64),
+                "process_id": 42,
+                "process_birth": "77",
+                "owner_binding": "b".repeat(64),
+                "ranks": ranks,
+                "titles": titles,
+            }
+        }
+    });
+    assert!(contract.response_valid(&valid_response));
+
+    let mut editable_true = valid_response.clone();
+    editable_true["result"]["title_progress"]["titles"][0]["editable"] = json!(true);
+    assert!(!contract.response_valid(&editable_true));
+
+    let mut zero_pid = valid_response.clone();
+    zero_pid["result"]["title_progress"]["process_id"] = json!(0);
+    assert!(!contract.response_valid(&zero_pid));
+
+    let mut bad_enum = valid_response.clone();
+    bad_enum["result"]["title_progress"]["titles"][0]["acquisition"] = json!("claimed");
+    assert!(!contract.response_valid(&bad_enum));
+
+    let mut missing_owner = valid_response;
+    missing_owner["result"]["title_progress"]
+        .as_object_mut()
+        .unwrap()
+        .remove("owner_binding");
+    assert!(!contract.response_valid(&missing_owner));
+
+    let mut id = ExecutableIdentity {
+        pid: 42,
+        creation_filetime: 77,
+        path: "D:/synthetic/Nioh3.exe".into(),
+        version: "3.0.2.0".into(),
+        sha256: nioh3_runtime::pc30001::V30002_SHA256.into(),
+    };
+    assert!(validate_feature(&id, "live_title_progress").is_ok());
+    id.version = "2.0.2.0".into();
+    id.sha256 = nioh3_runtime::INVENTORY_EXECUTABLE_SHA256.into();
+    assert!(validate_feature(&id, "live_title_progress").is_err());
+    id.version = "3.0.1.0".into();
+    id.sha256 = nioh3_runtime::pc30001::SHA256.into();
+    assert!(validate_feature(&id, "live_title_progress").is_err());
+}

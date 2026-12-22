@@ -21,6 +21,7 @@ pub mod profile;
 pub mod shura_jade;
 pub mod skill_capacity_live;
 pub mod status;
+pub mod title_progress;
 
 pub use error::RuntimeError;
 pub use inventory::{

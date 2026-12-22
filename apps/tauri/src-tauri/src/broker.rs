@@ -328,6 +328,7 @@ impl Broker {
                     "runtime.compatibility",
                     "runtime.character_snapshot",
                     "runtime.prestige_snapshot",
+                    "runtime.title_progress_snapshot",
                     "runtime.prestige_status",
                     "runtime.prestige_recover",
                     "runtime.prestige_edit",

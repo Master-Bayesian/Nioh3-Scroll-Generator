@@ -383,6 +383,98 @@ test("grace seeker additive extension, allowlists, candidate injection and local
     "grace-seeker.css must stay Light-only");
 });
 
+test("title progress V4 read-only contract, 4-namespace receipts, 477 3-locale entries and Light-only CSS stay aligned", () => {
+  const reqRaw = readFileSync(repoFile("packages/contracts/protected-request.schema.json"));
+  const resRaw = readFileSync(repoFile("packages/contracts/protected-response.schema.json"));
+  const combinedSha = createHash("sha256").update(reqRaw).update(resRaw).digest("hex");
+  assert.equal(combinedSha, "e72032aba64cbeb56f679a3d4d03372965f99c6dda565bc3fae45b5a1dbacef7");
+
+  const ext = JSON.parse(readSource("packages/contracts/player-editor-extension.json")) as {
+    requests: { properties: { method: { const: string }; params: { properties: Record<string, unknown> } } }[];
+    definitions: Record<string, { properties: { title_progress?: { properties: { titles: { minItems: number; maxItems: number; items: { properties: { editable: { const: boolean } } } }; ranks: { minItems: number; maxItems: number } } } } }>;
+    job_kinds: string[];
+  };
+  const tpReq = ext.requests.filter((r) => r.properties.method.const === "runtime.title_progress_snapshot");
+  assert.equal(tpReq.length, 1);
+  assert.deepEqual(Object.keys(tpReq[0].properties.params.properties), []);
+  assert.ok("TitleProgressSnapshot" in ext.definitions);
+  const tpDef = ext.definitions.TitleProgressSnapshot.properties.title_progress!.properties;
+  assert.equal(tpDef.ranks.minItems, 26);
+  assert.equal(tpDef.ranks.maxItems, 26);
+  assert.equal(tpDef.titles.minItems, 477);
+  assert.equal(tpDef.titles.maxItems, 477);
+  assert.equal(tpDef.titles.items.properties.editable.const, false);
+
+  // Zero title mutation methods or job kinds anywhere.
+  assert.ok(!ext.job_kinds.some((k) => k.includes("title_progress")));
+  for (const forbidden of ["runtime.title_progress_edit", "runtime.title_progress_status", "runtime.title_progress_recover"]) {
+    assert.ok(!ext.requests.some((r) => r.properties.method.const === forbidden));
+    for (const file of [
+      "packages/contracts/player-editor.ts",
+      "apps/desktop/src/public-operation-jobs.ts",
+      "apps/tauri/src-tauri/src/broker.rs",
+      "crates/nioh3-protected/src/host.rs",
+      "crates/nioh3-protected/src/runtime_app.rs",
+    ]) {
+      assert.ok(!readSource(file).includes(forbidden), `${file} must not declare ${forbidden}`);
+    }
+  }
+
+  // 4-namespace pending receipt union.
+  const receipts = readSource("crates/nioh3-protected/src/player_receipts.rs");
+  const unionBody = rustCode(rustFunctionBody(receipts, "assert_no_pending"), true);
+  for (const ns of ['"prestige-points"', '"player-resources"', "shura_jade::NAMESPACE", '"title-progress"']) {
+    assert.ok(unionBody.includes(ns), `assert_no_pending missing ${ns}`);
+  }
+
+  // All 5 TITLE_PROGRESS_* error codes localized.
+  const errors = readSource("apps/workshop/public-errors.ts");
+  const uiLocales = (JSON.parse(readSource("apps/workshop/ui-locales.json")) as { ui: Record<string, string[]> }).ui;
+  const translations = new Set(readSource("apps/workshop/ui-translations.tsv").split(/\r?\n/));
+  for (const code of [
+    "TITLE_PROGRESS_UNSUPPORTED",
+    "TITLE_PROGRESS_REFUSED",
+    "TITLE_PROGRESS_STALE",
+    "TITLE_PROGRESS_UNAVAILABLE",
+    "TITLE_PROGRESS_SNAPSHOT_EXPECTED",
+  ]) {
+    const label = errors.split(`/\\b${code}\\b/, "`)[1]?.split(`"`)[0];
+    assert.ok(
+      label && uiLocales[label]?.length === 2 && translations.has([label, ...uiLocales[label]].join("\t")),
+      `locale parity missing for ${code}`,
+    );
+  }
+
+  // Complete 477-title 3-locale table with unique names and zero Han in en-US.
+  const titleLocales = JSON.parse(readSource("apps/workshop/title-progress-locales.json")) as {
+    titles: Record<string, Record<"zh-CN" | "en-US" | "ja-JP", { name: string; condition: string }>>;
+  };
+  const entries = Object.values(titleLocales.titles);
+  assert.equal(entries.length, 477);
+  for (const loc of ["zh-CN", "en-US", "ja-JP"] as const) {
+    const names = new Set<string>();
+    for (const entry of entries) {
+      const { name, condition } = entry[loc];
+      assert.ok(name.trim() && condition.trim(), `Empty ${loc} title text`);
+      if (loc === "en-US") {
+        assert.doesNotMatch(name + condition, /[\u4e00-\u9fff]/, "Han bleed into en-US title text");
+      }
+      names.add(name);
+    }
+    assert.equal(names.size, 477, `${loc} title names must be unique`);
+  }
+
+  // Zero #hex in arc.css & prestige-editor.css; Light-only prestige-editor.css.
+  for (const cssPath of ["apps/workshop/arc.css", "apps/workshop/prestige-editor.css"]) {
+    assert.doesNotMatch(readSource(cssPath), /#[0-9a-fA-F]{3,8}\b/, `${cssPath} must not contain hex color literals`);
+  }
+  assert.doesNotMatch(readSource("apps/workshop/prestige-editor.css"), /data-theme\s*=\s*["']?dark|prefers-color-scheme\s*:\s*dark/i);
+
+  // Inventory registers prestige exactly once.
+  const inv = readSource("tools/ci/inventory.mjs");
+  assert.equal((inv.match(/'apps\/workshop\/verify-prestige\.mjs'/g) ?? []).length, 1);
+});
+
 test("the local AGENTS.md is untracked", async () => {
   assert.equal((await trackedAgents).stdout, "", "Root AGENTS.md must stay local and gitignored");
 });

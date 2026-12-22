@@ -42,6 +42,35 @@
           "maxLength": 64
         },
         "method": {
+          "const": "runtime.title_progress_snapshot"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {},
+          "required": []
+        }
+      },
+      "required": [
+        "protocol",
+        "id",
+        "method",
+        "params"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "protocol": {
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "method": {
           "const": "runtime.prestige_status"
         },
         "params": {
@@ -1675,6 +1704,171 @@
       },
       "required": [
         "shura_jade_edit"
+      ]
+    },
+    "TitleProgressSnapshot": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "title_progress": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "snapshot_id": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "process_id": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 4294967295
+            },
+            "process_birth": {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]{0,19})$"
+            },
+            "owner_binding": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "ranks": {
+              "type": "array",
+              "minItems": 26,
+              "maxItems": 26,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "level": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 25
+                  },
+                  "fame": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 1250
+                  },
+                  "points": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 2000
+                  }
+                },
+                "required": [
+                  "level",
+                  "fame",
+                  "points"
+                ]
+              }
+            },
+            "titles": {
+              "type": "array",
+              "minItems": 477,
+              "maxItems": 477,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 4294967295
+                  },
+                  "category_id": {
+                    "type": "integer",
+                    "enum": [
+                      50152,
+                      19338,
+                      41583,
+                      29207,
+                      60307,
+                      1486,
+                      18917,
+                      50326,
+                      41813
+                    ]
+                  },
+                  "kind": {
+                    "type": "integer",
+                    "enum": [
+                      0,
+                      1,
+                      2
+                    ]
+                  },
+                  "key": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 4294967295
+                  },
+                  "count": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^(0|[1-9][0-9]{0,19})$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "availability": {
+                    "enum": [
+                      "present",
+                      "absent",
+                      "unknown"
+                    ]
+                  },
+                  "threshold": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 4294967295
+                  },
+                  "fame": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 4294967295
+                  },
+                  "acquisition": {
+                    "enum": [
+                      "acquired",
+                      "unacquired",
+                      "absent",
+                      "unknown"
+                    ]
+                  },
+                  "editable": {
+                    "const": false
+                  }
+                },
+                "required": [
+                  "id",
+                  "category_id",
+                  "kind",
+                  "key",
+                  "count",
+                  "availability",
+                  "threshold",
+                  "fame",
+                  "acquisition",
+                  "editable"
+                ]
+              }
+            }
+          },
+          "required": [
+            "snapshot_id",
+            "process_id",
+            "process_birth",
+            "owner_binding",
+            "ranks",
+            "titles"
+          ]
+        }
+      },
+      "required": [
+        "title_progress"
       ]
     }
   },

@@ -503,6 +503,7 @@ fn dispatch(
                     | "runtime.compatibility"
                     | "runtime.character_snapshot"
                     | "runtime.prestige_snapshot"
+                    | "runtime.title_progress_snapshot"
                     | "runtime.prestige_status"
                     | "runtime.player_resources"
                     | "runtime.player_status"

@@ -2554,3 +2554,37 @@ R5 初版	R5 First clear	R5 初版
 仅显示模型内的最短路径。候选不符时请停止并重读存档。	Shortest path within the model only. Stop and reload the save if offers differ.	モデル内の最短手順のみを表示します。候補が異なる場合は中止し、セーブデータを再読込してください。
 目标恩宠无效。	Invalid target grace.	目標の恩寵が無効です。
 保护设置无效。	Invalid protection settings.	保護設定が無効です。
+修改角色的称号进度、恩惠点数、储存精华、武功、武家阶级、常世的残思和修罗血玉。	Inspect title progress and edit Prestige Points, stored Amrita, Glory, clan rank, Soul Fragments and Shura Blood Jade.	称号進捗の確認と、恩恵ポイント、貯蔵アムリタ、武功、武家の役職、常世の残思、修羅血玉の編集ができます。
+九类称号进度与恩惠点数	Title progress and Prestige Points in nine categories	9カテゴリの称号進捗と恩恵ポイント
+称号与恩惠点数	Titles and Prestige Points	称号と恩恵ポイント
+称号类别	Title category	称号カテゴリ
+称号进度	Title progress	称号の進捗
+称号进度仅供查看，暂不支持修改。	Title progress is read-only. Editing is unavailable.	称号の進捗は閲覧専用です。変更はできません。
+暂时无法读取称号进度。可重新读取人物数据。	Title progress is unavailable. Reload character data to try again.	称号の進捗を取得できませんでした。キャラクターデータを再読み込みしてください。
+当前游戏版本不支持称号进度查看。称号进度仅支持已验证的 PC 3.0.2.0。	Title progress inspection requires verified PC 3.0.2.0.	称号進捗の確認は検証済みの PC 3.0.2.0 のみ対応しています。
+已拒绝读取称号进度，请重新读取角色数据后重试。	Title progress read was refused. Reload character data and try again.	称号進捗の読み取りが拒否されました。キャラクターデータを再読込して再試行してください。
+游戏进程或角色状态已变化，请重新读取称号进度。	The game process or character changed. Refresh title progress.	ゲームプロセスまたはキャラクターが変わりました。称号進捗を再読込してください。
+未收到有效的称号进度快照，请重新读取。	Did not receive a valid title progress snapshot. Please reload.	有効な称号進捗スナップショットを受け取れませんでした。再読込してください。
+称号与条件	Title and condition	称号と獲得条件
+完成进度	Progress	進捗
+取得状态	Acquisition	獲得状況
+状态	Status	状態
+条件达成	Condition met	条件達成
+条件未达成	Condition unmet	条件未達成
+已取得	Acquired	獲得済み
+未取得	Unacquired	未獲得
+缺失	Absent	なし
+未知	Unknown	不明
+事件条件	Event condition	イベント条件
+称号列表分页	Title list pages	称号一覧のページ
+共用统计项	Shared counter	共通カウンター
+共用统计项：{count} 个称号	Shared counter: {count} titles	共通カウンター：{count} 件の称号
+已取得 {done} / {total}	Acquired {done} / {total}	獲得済み {done} / {total}
+名声阶级 {rank} · 名声分数 {fame}	Rank {rank} · Reputation {fame}	ランク {rank}・名声スコア {fame}
+第 {start}–{end} 项，共 {total} 项	{start}–{end} of {total}	{total} 件中 {start}–{end} 件
+第 {page} / {pages} 页	Page {page} / {pages}	{page} / {pages} ページ
+未加载称号进度。	Title progress has not been loaded.	称号の進捗はまだ読み込まれていません。
+读取中…	Loading...	読み込み中…
+正在检查称号进度…	Reading title progress...	称号の進捗を読み込み中…
+角色已切换，请重新读取。	The character changed. Refresh the data.	キャラクターが変わりました。再読込してください。
+重新读取称号进度	Reload title progress	称号進捗を再読込

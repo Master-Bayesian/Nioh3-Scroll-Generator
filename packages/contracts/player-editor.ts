@@ -6,6 +6,10 @@ export type PlayerEditorOperation =
       params: {};
     }
   | {
+      method: "runtime.title_progress_snapshot";
+      params: {};
+    }
+  | {
       method: "runtime.prestige_status";
       params: {
         operation_id?: string;
@@ -205,7 +209,39 @@ export interface PlayerEdit {
   };
 }
 
-export type PlayerEditorResult = PrestigeSnapshot | PrestigeEdit | PlayerResources | PlayerEdit | SaveShuraJade | LiveShuraJade | ShuraJadeEdit;
+export type TitleProgressCategoryId = 50152 | 19338 | 41583 | 29207 | 60307 | 1486 | 18917 | 50326 | 41813;
+export type TitleProgressAvailability = "present" | "absent" | "unknown";
+export type TitleProgressAcquisition = "acquired" | "unacquired" | "absent" | "unknown";
+
+export interface TitleProgressRow {
+  id: number;
+  category_id: TitleProgressCategoryId;
+  kind: 0 | 1 | 2;
+  key: number;
+  count: string | null;
+  availability: TitleProgressAvailability;
+  threshold: number;
+  fame: number;
+  acquisition: TitleProgressAcquisition;
+  editable: false;
+}
+
+export interface TitleProgressSnapshot {
+  title_progress: {
+    snapshot_id: string;
+    process_id: number;
+    process_birth: string;
+    owner_binding: string;
+    ranks: {
+      level: number;
+      fame: number;
+      points: number;
+    }[];
+    titles: TitleProgressRow[];
+  };
+}
+
+export type PlayerEditorResult = PrestigeSnapshot | PrestigeEdit | TitleProgressSnapshot | PlayerResources | PlayerEdit | SaveShuraJade | LiveShuraJade | ShuraJadeEdit;
 
 export type ShuraJadeField = "quantity" | "count_a" | "count_b" | "stat";
 export type ShuraJadeChange = { field: ShuraJadeField; value: string } | { kind: "gain"; delta: string };

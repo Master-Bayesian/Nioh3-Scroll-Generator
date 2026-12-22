@@ -1333,6 +1333,40 @@ mod imp {
             })
         }
 
+        fn title_progress_read(
+            &self,
+        ) -> Result<nioh3_runtime::title_progress::Snapshot, HostError> {
+            let identity = crate::compatibility::running_identity()?;
+            if identity.player_build() != Some(nioh3_runtime::player_build::PlayerBuild::Pc30002) {
+                return Err(HostError::coded(
+                    "TITLE_PROGRESS_UNSUPPORTED",
+                    "Title progress inspection requires verified PC 3.0.2.0",
+                ));
+            }
+            crate::compatibility::validate_feature(&identity, "live_title_progress").map_err(
+                |_| {
+                    HostError::coded(
+                        "TITLE_PROGRESS_UNSUPPORTED",
+                        "Title progress inspection requires verified PC 3.0.2.0",
+                    )
+                },
+            )?;
+            let process = Self::open_identity_reader(&identity)?;
+            let memory = nioh3_runtime::inventory::ProcessInventoryMemory::new(&process);
+            nioh3_runtime::title_progress::snapshot_30002(&memory).map_err(|error| {
+                use nioh3_runtime::RuntimeError;
+                if let RuntimeError::ProcessGone { .. }
+                | RuntimeError::ProcessInstanceChanged { .. } = error
+                {
+                    HostError::coded("TITLE_PROGRESS_STALE", error.to_string())
+                } else if let RuntimeError::NativeDispatch { .. } = error {
+                    HostError::coded("TITLE_PROGRESS_UNAVAILABLE", error.to_string())
+                } else {
+                    HostError::from_runtime(error)
+                }
+            })
+        }
+
         fn prestige_edit(&mut self, params: &Value) -> Result<Value, HostError> {
             if let Some(receipt) = crate::prestige::replay(&self.state_root, params)? {
                 return Ok(receipt);
@@ -3416,6 +3450,9 @@ mod imp {
             if method == "runtime.prestige_snapshot" {
                 return self.prestige_read().map(|snapshot| snapshot.json());
             }
+            if method == "runtime.title_progress_snapshot" {
+                return self.title_progress_read().map(|snapshot| snapshot.json());
+            }
             if method == "runtime.player_resources" {
                 return self.player_resources_read().map(|snapshot| snapshot.json());
             }
@@ -3899,7 +3936,9 @@ mod imp {
             }
             if matches!(
                 method,
-                "runtime.prestige_snapshot" | "runtime.player_resources"
+                "runtime.prestige_snapshot"
+                    | "runtime.title_progress_snapshot"
+                    | "runtime.player_resources"
             ) {
                 return Self::unsupported();
             }

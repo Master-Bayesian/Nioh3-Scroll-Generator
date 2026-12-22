@@ -96,7 +96,7 @@ fn differences(identity: &ExecutableIdentity) -> Vec<Difference> {
     }
     result
 }
-fn feature_flags(identity: &ExecutableIdentity) -> [(&'static str, bool); 13] {
+fn feature_flags(identity: &ExecutableIdentity) -> [(&'static str, bool); 14] {
     let pc3 = nioh3_runtime::pc30001::is_pc3_version(&identity.version);
     [
         ("offline_search", identity.supported()),
@@ -107,6 +107,10 @@ fn feature_flags(identity: &ExecutableIdentity) -> [(&'static str, bool); 13] {
         ),
         ("live_character", identity.supported()),
         ("live_prestige", identity.player_build().is_some()),
+        (
+            "live_title_progress",
+            identity.player_build() == Some(nioh3_runtime::player_build::PlayerBuild::Pc30002),
+        ),
         ("live_player_resources", identity.player_build().is_some()),
         (
             "live_shura_jade",

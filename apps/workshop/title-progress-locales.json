@@ -1,0 +1,6690 @@
+{
+  "schema": "nioh3-title-progress-locales/v1",
+  "game_version": "3.0.2.0",
+  "source_title_table_sha256": "430555014968a6f4e89002273eda80629a8356cfab5c66170a2084c4a157d683",
+  "bundles": {
+    "zh-CN": 248,
+    "en-US": 769,
+    "ja-JP": 636
+  },
+  "titles": {
+    "181": {
+      "zh-CN": {
+        "name": "领悟地狱武技者",
+        "condition": "学习了一定以上数量的地狱武技。"
+      },
+      "en-US": {
+        "name": "Crucible Arts Practitioner",
+        "condition": "Learn a certain number of Crucible Arts."
+      },
+      "ja-JP": {
+        "name": "地獄武技を知る者",
+        "condition": "地獄武技を一定数以上習得した。"
+      }
+    },
+    "320": {
+      "zh-CN": {
+        "name": "讨伐土蜘蛛者",
+        "condition": "打倒了一定数量以上的土蜘蛛。"
+      },
+      "en-US": {
+        "name": "Tsuchigumo Conqueror",
+        "condition": "Defeat Tsuchigumo a certain number of times."
+      },
+      "ja-JP": {
+        "name": "土蜘蛛を討つ者",
+        "condition": "土蜘蛛を一定数以上倒した。"
+      }
+    },
+    "751": {
+      "zh-CN": {
+        "name": "讨伐战界修罗者",
+        "condition": "打倒了一定数量以上的战界修罗。"
+      },
+      "en-US": {
+        "name": "Deathblade Demon Conqueror",
+        "condition": "Defeat Deathblade Demon a certain number of times."
+      },
+      "ja-JP": {
+        "name": "戦界修羅を討つ者",
+        "condition": "戦界修羅を一定数以上倒した。"
+      }
+    },
+    "798": {
+      "zh-CN": {
+        "name": "狩猎山姥者",
+        "condition": "打倒了一定以上数量的山姥。"
+      },
+      "en-US": {
+        "name": "Yamanba Hunter",
+        "condition": "Defeat a certain number of Yamanba."
+      },
+      "ja-JP": {
+        "name": "山姥を狩る者",
+        "condition": "山姥を一定数以上倒した。"
+      }
+    },
+    "879": {
+      "zh-CN": {
+        "name": "识破高手",
+        "condition": "成功发动识破达到一定次数以上。"
+      },
+      "en-US": {
+        "name": "Evade Master",
+        "condition": "Successfully Evade a certain number of times."
+      },
+      "ja-JP": {
+        "name": "見切りの達人",
+        "condition": "見切りを一定回数以上成功させた。"
+      }
+    },
+    "889": {
+      "zh-CN": {
+        "name": "克服仁王一难者",
+        "condition": "使敌人身上的仁王一难效果失效的次数达到一定次数以上。"
+      },
+      "en-US": {
+        "name": "Nioh Curse Ruler",
+        "condition": "Nullify enemy Curses of the Nioh a set number of times."
+      },
+      "ja-JP": {
+        "name": "仁王の一難を制する者",
+        "condition": "敵に付与された仁王の一難を一定回数以上無効化した。"
+      }
+    },
+    "927": {
+      "zh-CN": {
+        "name": "狩猎亡骸武者者",
+        "condition": "打倒了一定以上数量的亡骸武者。"
+      },
+      "en-US": {
+        "name": "Skeleton Warrior Hunter",
+        "condition": "Defeat a certain number of Skeleton Warriors."
+      },
+      "ja-JP": {
+        "name": "骸武者を狩る者",
+        "condition": "骸武者を一定数以上倒した。"
+      }
+    },
+    "1044": {
+      "zh-CN": {
+        "name": "祓除常世者",
+        "condition": "施展祓除常世达到一定次数以上。"
+      },
+      "en-US": {
+        "name": "Purifier of the Defiled",
+        "condition": "Successfully perform a certain number of purifications."
+      },
+      "ja-JP": {
+        "name": "常世を祓う者",
+        "condition": "常世祓いを一定回数以上行った。"
+      }
+    },
+    "1179": {
+      "zh-CN": {
+        "name": "与守护灵一同奔驰者",
+        "condition": "在地狱（包含小地狱）使用了一定以上次数的守护灵技。"
+      },
+      "en-US": {
+        "name": "Guardian Spirit Companion",
+        "condition": "Use a certain number of Guardian Spirit Skills in Crucibles (including Lesser Crucibles)."
+      },
+      "ja-JP": {
+        "name": "守護霊と共に駆ける者",
+        "condition": "地獄（小地獄含む）にて守護霊技を一定回数以上使用した。"
+      }
+    },
+    "1254": {
+      "zh-CN": {
+        "name": "地狱无双",
+        "condition": "在地狱（包含小地狱）打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Crucible Champion",
+        "condition": "Defeat a certain number of enemies in Crucibles (including Lesser Crucibles)."
+      },
+      "ja-JP": {
+        "name": "地獄無双",
+        "condition": "地獄（小地獄含む）で敵を一定数以上倒した。"
+      }
+    },
+    "1744": {
+      "zh-CN": {
+        "name": "狩猎野武士者",
+        "condition": "打倒了一定以上数量的野武士。"
+      },
+      "en-US": {
+        "name": "Rogue Hunter",
+        "condition": "Defeat a certain number of rogues."
+      },
+      "ja-JP": {
+        "name": "野武士を狩る者",
+        "condition": "野武士を一定数以上倒した。"
+      }
+    },
+    "1853": {
+      "zh-CN": {
+        "name": "不法之徒",
+        "condition": "打坏了一定以上数量的木箱或壶。"
+      },
+      "en-US": {
+        "name": "Outlaw",
+        "condition": "Destroy a certain number of boxes and jars."
+      },
+      "ja-JP": {
+        "name": "無法者",
+        "condition": "木箱やつぼを一定数以上破壊した。"
+      }
+    },
+    "1902": {
+      "zh-CN": {
+        "name": "领悟改造者",
+        "condition": "进行一定以上次数的改造。"
+      },
+      "en-US": {
+        "name": "Remodeling Novice",
+        "condition": "Remodel a certain number of times."
+      },
+      "ja-JP": {
+        "name": "改造を知る者",
+        "condition": "改造を一定回数以上行った。"
+      }
+    },
+    "1988": {
+      "zh-CN": {
+        "name": "击溃柳生宗矩者",
+        "condition": "打倒了柳生宗矩一定次数以上。"
+      },
+      "en-US": {
+        "name": "Yagyu Munenori Crusher",
+        "condition": "Defeat Yagyu Munenori a certain number of times."
+      },
+      "ja-JP": {
+        "name": "柳生宗矩を打ち破りし者",
+        "condition": "柳生宗矩を一定数以上倒した。"
+      }
+    },
+    "2233": {
+      "zh-CN": {
+        "name": "武艺高超的手甲好手",
+        "condition": "使用手甲打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Cestus Expert",
+        "condition": "Defeat a certain number of enemies with cestuses."
+      },
+      "ja-JP": {
+        "name": "手練れの手甲使い",
+        "condition": "手甲で敵を一定数以上倒した。"
+      }
+    },
+    "2293": {
+      "zh-CN": {
+        "name": "穷极技能的武士",
+        "condition": "武士技能的技能容量上限达到了一定程度以上。"
+      },
+      "en-US": {
+        "name": "Highly Skilled Samurai",
+        "condition": "Increase skill capacity for Samurai Skills to a certain amount."
+      },
+      "ja-JP": {
+        "name": "スキルを極めし侍",
+        "condition": "サムライスキルのスキル容量上限が一定以上になった。"
+      }
+    },
+    "2333": {
+      "zh-CN": {
+        "name": "大招反击高手",
+        "condition": "成功发动大招反击达到一定次数以上。"
+      },
+      "en-US": {
+        "name": "Burst Break Master",
+        "condition": "Successfully perform a certain number of Burst Breaks."
+      },
+      "ja-JP": {
+        "name": "大技返しの達人",
+        "condition": "大技返しを一定回数以上成功させた。"
+      }
+    },
+    "2414": {
+      "zh-CN": {
+        "name": "狩猎狂骨者",
+        "condition": "打倒了一定以上数量的狂骨。"
+      },
+      "en-US": {
+        "name": "Kyokotsu Hunter",
+        "condition": "Defeat a certain number of Kyokotsu."
+      },
+      "ja-JP": {
+        "name": "狂骨を狩る者",
+        "condition": "狂骨を一定数以上倒した。"
+      }
+    },
+    "2559": {
+      "zh-CN": {
+        "name": "穷极分解者",
+        "condition": "进行一定以上次数的分解。"
+      },
+      "en-US": {
+        "name": "Disassembly Master",
+        "condition": "Disassemble a certain number of times."
+      },
+      "ja-JP": {
+        "name": "分解を極めし者",
+        "condition": "分解を一定回数以上行った。"
+      }
+    },
+    "2596": {
+      "zh-CN": {
+        "name": "对涂佛完全胜利者",
+        "condition": "未曾受到本能寺的涂佛攻击并将其击破。"
+      },
+      "en-US": {
+        "name": "Nuribotoke Subjugator",
+        "condition": "Defeat Nuribotoke at Honnoji Temple without getting hit."
+      },
+      "ja-JP": {
+        "name": "塗仏に完勝せし者",
+        "condition": "本能寺の塗仏を一度も攻撃を食らわず撃破した。"
+      }
+    },
+    "2811": {
+      "zh-CN": {
+        "name": "狩猎地狱附身者",
+        "condition": "打倒了一定以上数量的地狱附身。"
+      },
+      "en-US": {
+        "name": "Crucible Wraith Hunter",
+        "condition": "Defeat a certain number of Crucible Wraiths."
+      },
+      "ja-JP": {
+        "name": "地獄憑きを狩る者",
+        "condition": "地獄憑きを一定数以上倒した。"
+      }
+    },
+    "2829": {
+      "zh-CN": {
+        "name": "狩猎饿鬼者",
+        "condition": "打倒了一定以上数量的饿鬼。"
+      },
+      "en-US": {
+        "name": "Gaki Hunter",
+        "condition": "Defeat a certain number of Gaki."
+      },
+      "ja-JP": {
+        "name": "餓鬼を狩る者",
+        "condition": "餓鬼を一定数以上倒した。"
+      }
+    },
+    "2906": {
+      "zh-CN": {
+        "name": "领悟加工者",
+        "condition": "进行一定以上次数的加工。"
+      },
+      "en-US": {
+        "name": "Reforging Novice",
+        "condition": "Reforge a certain number of times."
+      },
+      "ja-JP": {
+        "name": "加工を知る者",
+        "condition": "加工を一定回数以上行った。"
+      }
+    },
+    "3302": {
+      "zh-CN": {
+        "name": "残心好手",
+        "condition": "残心成功达一定次数以上。"
+      },
+      "en-US": {
+        "name": "Ki Pulse Novice",
+        "condition": "Successfully perform a certain number of Ki Pulses."
+      },
+      "ja-JP": {
+        "name": "残心の使い手",
+        "condition": "残心を一定回数以上成功させた。"
+      }
+    },
+    "3313": {
+      "zh-CN": {
+        "name": "狩猎姑获鸟者",
+        "condition": "打倒了一定以上数量的姑获鸟。"
+      },
+      "en-US": {
+        "name": "Ubume Hunter",
+        "condition": "Defeat a certain number of Ubume."
+      },
+      "ja-JP": {
+        "name": "姑獲鳥を狩る者",
+        "condition": "姑獲鳥を一定数以上倒した。"
+      }
+    },
+    "3382": {
+      "zh-CN": {
+        "name": "独当一面的忍术好手",
+        "condition": "使用忍术打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Ninjutsu Adept",
+        "condition": "Defeat a certain number of enemies with Ninjutsu."
+      },
+      "ja-JP": {
+        "name": "一人前の忍術使い",
+        "condition": "忍術で敵を一定数以上倒した。"
+      }
+    },
+    "3533": {
+      "zh-CN": {
+        "name": "穷极上段者",
+        "condition": "使用上段架式攻击，打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "High Stance Master",
+        "condition": "Defeat a certain number of enemies with High Stance attacks."
+      },
+      "ja-JP": {
+        "name": "上段を極めし者",
+        "condition": "上段構え攻撃で敵を一定数以上倒した。"
+      }
+    },
+    "3625": {
+      "zh-CN": {
+        "name": "狩猎山彦者",
+        "condition": "打倒了一定以上数量的山彦。"
+      },
+      "en-US": {
+        "name": "Yamabiko Hunter",
+        "condition": "Defeat a certain number of Yamabiko."
+      },
+      "ja-JP": {
+        "name": "やまびこを狩る者",
+        "condition": "やまびこを一定数以上倒した。"
+      }
+    },
+    "3779": {
+      "zh-CN": {
+        "name": "善用改造者",
+        "condition": "进行一定以上次数的改造。"
+      },
+      "en-US": {
+        "name": "Remodeling Expert",
+        "condition": "Remodel a certain number of times."
+      },
+      "ja-JP": {
+        "name": "改造を活かす者",
+        "condition": "改造を一定回数以上行った。"
+      }
+    },
+    "3811": {
+      "zh-CN": {
+        "name": "称霸真正地狱深处者",
+        "condition": "在地狱（包含小地狱）打倒了一定数量以上带有仁王一难效果的敌人。"
+      },
+      "en-US": {
+        "name": "Ruler of the True Crucible's Depths",
+        "condition": "Defeat a set number of enemies afflicted with Curse of the Nioh in the Crucible (including Lesser Crucibles)."
+      },
+      "ja-JP": {
+        "name": "真の地獄の底を制する者",
+        "condition": "地獄（小地獄含む）で仁王の一難が付与された敵を一定数以上倒した。"
+      }
+    },
+    "3903": {
+      "zh-CN": {
+        "name": "略知常世封装者",
+        "condition": "进行常世封装的次数达到一定次数以上。"
+      },
+      "en-US": {
+        "name": "Defilement Novice",
+        "condition": "Successfully perform a certain number of defilements."
+      },
+      "ja-JP": {
+        "name": "常世包みを知る者",
+        "condition": "常世包みを一定回数以上行った。"
+      }
+    },
+    "4067": {
+      "zh-CN": {
+        "name": "鉴赏制作指南者",
+        "condition": "获得一定以上数量的制作指南。"
+      },
+      "en-US": {
+        "name": "Craft Guides Collector",
+        "condition": "Acquire a certain number of craft guides."
+      },
+      "ja-JP": {
+        "name": "作製手引を見た者",
+        "condition": "作製手引を一定数以上入手した。"
+      }
+    },
+    "4292": {
+      "zh-CN": {
+        "name": "获得雷之力者",
+        "condition": "对敌人累计造成一定数值以上的雷属性伤害。"
+      },
+      "en-US": {
+        "name": "Lightning Manipulator",
+        "condition": "Deal a certain amount of total Lightning damage to enemies."
+      },
+      "ja-JP": {
+        "name": "雷の力を得た者",
+        "condition": "敵に累計で一定量以上の雷属性ダメージを与えた。"
+      }
+    },
+    "4423": {
+      "zh-CN": {
+        "name": "狩猎焚朗火者",
+        "condition": "打倒了一定数量以上的焚朗火。"
+      },
+      "en-US": {
+        "name": "Takurobi Hunter",
+        "condition": "Defeat a certain number of Takurobi."
+      },
+      "ja-JP": {
+        "name": "たくろう火を狩る者",
+        "condition": "たくろう火を一定数以上倒した。"
+      }
+    },
+    "4707": {
+      "zh-CN": {
+        "name": "独当一面的忍者",
+        "condition": "使用忍者风格攻击，打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Adept Ninja",
+        "condition": "Defeat a certain number of enemies with attacks while in Ninja Style."
+      },
+      "ja-JP": {
+        "name": "一人前の忍者",
+        "condition": "ニンジャスタイル中の攻撃で敵を一定数以上倒した。"
+      }
+    },
+    "4932": {
+      "zh-CN": {
+        "name": "擅长中段者",
+        "condition": "使用中段架式攻击，打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Mid Stance Novice",
+        "condition": "Defeat a certain number of enemies with Mid Stance attacks."
+      },
+      "ja-JP": {
+        "name": "中段を学びし者",
+        "condition": "中段構え攻撃で敵を一定数以上倒した。"
+      }
+    },
+    "5004": {
+      "zh-CN": {
+        "name": "收藏神宝者",
+        "condition": "获得一定数量以上的神宝装备。"
+      },
+      "en-US": {
+        "name": "Ethereal Item Collector",
+        "condition": "Acquire a certain amount of Ethereal equipment."
+      },
+      "ja-JP": {
+        "name": "神宝を集める者",
+        "condition": "神宝の装備品を一定数以上入手した。"
+      }
+    },
+    "5217": {
+      "zh-CN": {
+        "name": "对罗德里戈完全胜利者",
+        "condition": "未曾受到海底遗迹的罗德里戈攻击并将其击破。"
+      },
+      "en-US": {
+        "name": "Rodrigo Subjugator",
+        "condition": "Defeat Rodrigo at the Seafloor Ruins without getting hit."
+      },
+      "ja-JP": {
+        "name": "ロドリゴに完勝せし者",
+        "condition": "海底遺跡のロドリゴを一度も攻撃を食らわず撃破した。"
+      }
+    },
+    "5263": {
+      "zh-CN": {
+        "name": "万里疾驰者",
+        "condition": "用疾风奔驰移动累计达到了一定距离以上。"
+      },
+      "en-US": {
+        "name": "Wind Rider",
+        "condition": "Travel a certain total distance using Gale Sprint."
+      },
+      "ja-JP": {
+        "name": "万里の疾駆者",
+        "condition": "累計で一定以上の距離を疾風駆けで移動した。"
+      }
+    },
+    "5686": {
+      "zh-CN": {
+        "name": "独当一面的大太刀手",
+        "condition": "使用大太刀打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Odachi Adept",
+        "condition": "Defeat a certain number of enemies with odachi."
+      },
+      "ja-JP": {
+        "name": "一人前の大太刀使い",
+        "condition": "大太刀で敵を一定数以上倒した。"
+      }
+    },
+    "6625": {
+      "zh-CN": {
+        "name": "活用技能的武人",
+        "condition": "共通技能的技能容量上限达到了一定程度以上。"
+      },
+      "en-US": {
+        "name": "Skilled Warrior",
+        "condition": "Increase skill capacity for Common Skills to a certain amount."
+      },
+      "ja-JP": {
+        "name": "スキルを活かす武人",
+        "condition": "共通スキルのスキル容量上限が一定以上になった。"
+      }
+    },
+    "6779": {
+      "zh-CN": {
+        "name": "格挡高手",
+        "condition": "成功发动格挡达到一定次数以上。"
+      },
+      "en-US": {
+        "name": "Deflect Master",
+        "condition": "Successfully Deflect a certain number of times."
+      },
+      "ja-JP": {
+        "name": "捌きの達人",
+        "condition": "捌きを一定回数以上成功させた。"
+      }
+    },
+    "6884": {
+      "zh-CN": {
+        "name": "近身刺击高手",
+        "condition": "成功发动近身刺击达到一定次数以上。"
+      },
+      "en-US": {
+        "name": "Grapple Master",
+        "condition": "Successfully Grapple a certain number of times."
+      },
+      "ja-JP": {
+        "name": "組み討ちの達人",
+        "condition": "組み討ちを一定回数以上成功させた。"
+      }
+    },
+    "7085": {
+      "zh-CN": {
+        "name": "获得配件者",
+        "condition": "获得一定以上数量的配件。"
+      },
+      "en-US": {
+        "name": "Accessory Connoisseur",
+        "condition": "Acquire a certain number of accessories."
+      },
+      "ja-JP": {
+        "name": "小物を得た者",
+        "condition": "小物を一定数以上入手した。"
+      }
+    },
+    "7095": {
+      "zh-CN": {
+        "name": "真正穷极合魂者",
+        "condition": "将配件以外的所有装备部位提升至+30以上。"
+      },
+      "en-US": {
+        "name": "True Soul Match Grand Master",
+        "condition": "Equip all slots with equipment of +30 or greater (excluding accessories)."
+      },
+      "ja-JP": {
+        "name": "真に魂合わせを極めし者",
+        "condition": "小物を除く全装備部位を+30以上にした。"
+      }
+    },
+    "7143": {
+      "zh-CN": {
+        "name": "精通祓除常世者",
+        "condition": "施展祓除常世达到一定次数以上。"
+      },
+      "en-US": {
+        "name": "Purification Master",
+        "condition": "Successfully perform a certain number of purifications."
+      },
+      "ja-JP": {
+        "name": "常世祓いを極めし者",
+        "condition": "常世祓いを一定回数以上行った。"
+      }
+    },
+    "7242": {
+      "zh-CN": {
+        "name": "独当一面的手斧好手",
+        "condition": "使用手斧打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Hatchet Adept",
+        "condition": "Defeat a certain number of enemies with hatchets."
+      },
+      "ja-JP": {
+        "name": "一人前の手斧使い",
+        "condition": "手斧で敵を一定数以上倒した。"
+      }
+    },
+    "7408": {
+      "zh-CN": {
+        "name": "善用合魂者",
+        "condition": "进行一定以上次数的合魂。"
+      },
+      "en-US": {
+        "name": "Soul Match Expert",
+        "condition": "Perform Soul Matching a certain number of times."
+      },
+      "ja-JP": {
+        "name": "魂合わせを活かす者",
+        "condition": "魂合わせを一定回数以上行った。"
+      }
+    },
+    "7416": {
+      "zh-CN": {
+        "name": "穷极技能者",
+        "condition": "学习了一定以上数量的技能。"
+      },
+      "en-US": {
+        "name": "Skill Master",
+        "condition": "Learn a certain number of skills."
+      },
+      "ja-JP": {
+        "name": "スキルを極めし者",
+        "condition": "スキルを一定数以上習得した。"
+      }
+    },
+    "7580": {
+      "zh-CN": {
+        "name": "对金井半兵卫完全胜利者",
+        "condition": "未曾受到张孔堂的金井半兵卫攻击并将其击破。"
+      },
+      "en-US": {
+        "name": "Kanai Hanbei Subjugator",
+        "condition": "Defeat Kanai Hanbei at Chokodo without getting hit."
+      },
+      "ja-JP": {
+        "name": "金井半兵衛に完勝せし者",
+        "condition": "張孔堂の金井半兵衛を一度も攻撃を食らわず撃破した。"
+      }
+    },
+    "7667": {
+      "zh-CN": {
+        "name": "狩猎一目连者",
+        "condition": "打倒了一定数量以上的一目连。"
+      },
+      "en-US": {
+        "name": "Ichimokuren Hunter",
+        "condition": "Defeat Ichimokuren a certain number of times."
+      },
+      "ja-JP": {
+        "name": "一目連を狩る者",
+        "condition": "一目連を一定数以上倒した。"
+      }
+    },
+    "7754": {
+      "zh-CN": {
+        "name": "讨伐大蛤蟆者",
+        "condition": "打倒了一定以上数量的大蛤蟆。"
+      },
+      "en-US": {
+        "name": "Giant Toad Conqueror",
+        "condition": "Defeat Giant Toad a certain number of times."
+      },
+      "ja-JP": {
+        "name": "大蝦蟇を討つ者",
+        "condition": "大蝦蟇を一定数以上倒した。"
+      }
+    },
+    "7855": {
+      "zh-CN": {
+        "name": "招福的阴阳师",
+        "condition": "使用阴阳术对玩家自身附加正面效果达到了一定以上次数。"
+      },
+      "en-US": {
+        "name": "Blessed Onmyo Mage",
+        "condition": "Apply a certain number of Status Enhancements to yourself with Onmyo Magic."
+      },
+      "ja-JP": {
+        "name": "招福の陰陽師",
+        "condition": "陰陽術でプレイヤー自身に有利効果を一定回数以上付与した。"
+      }
+    },
+    "7919": {
+      "zh-CN": {
+        "name": "击溃高杉晋作者",
+        "condition": "打倒了一定以上数量的高杉晋作。"
+      },
+      "en-US": {
+        "name": "Takasugi Shinsaku Crusher",
+        "condition": "Defeat Takasugi Shinsaku a certain number of times."
+      },
+      "ja-JP": {
+        "name": "高杉晋作を打ち破りし者",
+        "condition": "高杉晋作を一定数以上倒した。"
+      }
+    },
+    "7953": {
+      "zh-CN": {
+        "name": "获得地狱武器者",
+        "condition": "获得一定以上数量的地狱武器。"
+      },
+      "en-US": {
+        "name": "Crucible Weapon Connoisseur",
+        "condition": "Acquire a certain number of Crucible weapons."
+      },
+      "ja-JP": {
+        "name": "地獄武器を得た者",
+        "condition": "地獄武器を一定数以上入手した。"
+      }
+    },
+    "8327": {
+      "zh-CN": {
+        "name": "击溃国松者",
+        "condition": "打倒了一定以上数量的国松。"
+      },
+      "en-US": {
+        "name": "Kunimatsu Crusher",
+        "condition": "Defeat Kunimatsu a certain number of times."
+      },
+      "ja-JP": {
+        "name": "国松を打ち破りし者",
+        "condition": "国松を一定数以上倒した。"
+      }
+    },
+    "8381": {
+      "zh-CN": {
+        "name": "秘汤探访者",
+        "condition": "在地图上登录了一定以上数量的温泉。"
+      },
+      "en-US": {
+        "name": "Hot Spring Fanatic",
+        "condition": "Mark a certain number of hot springs on the map."
+      },
+      "ja-JP": {
+        "name": "秘湯の訪問者",
+        "condition": "地図に温泉を一定数以上登録した。"
+      }
+    },
+    "8443": {
+      "zh-CN": {
+        "name": "善用魂核者",
+        "condition": "通过魂核觉醒提升的＋值累计达到一定数值以上。"
+      },
+      "en-US": {
+        "name": "Soul Core Expert",
+        "condition": "Reach a certain sum of +value acquired by enhancing Soul Cores."
+      },
+      "ja-JP": {
+        "name": "魂代を活かす者",
+        "condition": "魂代覚醒で上昇させた+値の累計が一定数以上になった。"
+      }
+    },
+    "8669": {
+      "zh-CN": {
+        "name": "守护灵技好手",
+        "condition": "使用守护灵技对敌人累计造成一定数值以上的伤害。"
+      },
+      "en-US": {
+        "name": "Guardian Spirit Skill Novice",
+        "condition": "Deal a certain amount of total damage to enemies with Guardian Spirit Skills."
+      },
+      "ja-JP": {
+        "name": "守護霊技の使い手",
+        "condition": "守護霊技で敵に累計で一定量以上のダメージを与えた。"
+      }
+    },
+    "8811": {
+      "zh-CN": {
+        "name": "与魑魅买卖者",
+        "condition": "与魑魅进行一定以上次数的交换。"
+      },
+      "en-US": {
+        "name": "Sudama Patron",
+        "condition": "Exchange with Sudama a certain number of times."
+      },
+      "ja-JP": {
+        "name": "魑魅と商う者",
+        "condition": "魑魅と一定回数以上交換した。"
+      }
+    },
+    "8971": {
+      "zh-CN": {
+        "name": "狩猎貉者",
+        "condition": "打倒了一定以上数量的貉。"
+      },
+      "en-US": {
+        "name": "Mujina Hunter",
+        "condition": "Defeat a certain number of Mujina."
+      },
+      "ja-JP": {
+        "name": "ムジナを狩る者",
+        "condition": "ムジナを一定数以上倒した。"
+      }
+    },
+    "8986": {
+      "zh-CN": {
+        "name": "破坏专家",
+        "condition": "打坏了一定以上数量的木箱或壶。"
+      },
+      "en-US": {
+        "name": "Destroyer",
+        "condition": "Destroy a certain number of boxes and jars."
+      },
+      "ja-JP": {
+        "name": "壊し屋",
+        "condition": "木箱やつぼを一定数以上破壊した。"
+      }
+    },
+    "9025": {
+      "zh-CN": {
+        "name": "大炮高手",
+        "condition": "使用大炮打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Cannon Master",
+        "condition": "Defeat a certain number of enemies with hand cannons."
+      },
+      "ja-JP": {
+        "name": "大筒の達人",
+        "condition": "大筒で敵を一定数以上倒した。"
+      }
+    },
+    "9345": {
+      "zh-CN": {
+        "name": "木灵钟情家",
+        "condition": "在各地送回了一定以上数量的木灵。"
+      },
+      "en-US": {
+        "name": "Kodama Fan",
+        "condition": "Return a certain number of Kodama in each region."
+      },
+      "ja-JP": {
+        "name": "木霊好事家",
+        "condition": "各地の木霊を一定数以上帰した。"
+      }
+    },
+    "9712": {
+      "zh-CN": {
+        "name": "地狱武器高手",
+        "condition": "使用地狱武器打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Crucible Weapon Master",
+        "condition": "Defeat a certain number of enemies with Crucible weapons."
+      },
+      "ja-JP": {
+        "name": "地獄武器の達人",
+        "condition": "地獄武器で敵を一定数以上倒した。"
+      }
+    },
+    "10206": {
+      "zh-CN": {
+        "name": "活在战界的武士",
+        "condition": "使用武士风格，打倒了一定数量以上的修罗战场敌人。"
+      },
+      "en-US": {
+        "name": "Survivor of Calamity (Samurai)",
+        "condition": "Defeat a certain number of enemies on the Battlefield of Carnage while in Samurai Style."
+      },
+      "ja-JP": {
+        "name": "戦界に生きる侍",
+        "condition": "サムライスタイルで修羅の戦場の敵を一定数以上倒した。"
+      }
+    },
+    "10250": {
+      "zh-CN": {
+        "name": "获得特级大名器者",
+        "condition": "获得一定以上数量的特级大名器装备品。"
+      },
+      "en-US": {
+        "name": "Exotic Item Finder",
+        "condition": "Acquire a certain amount of Exotic equipment."
+      },
+      "ja-JP": {
+        "name": "最上大名物を得た者",
+        "condition": "最上大名物の装備品を一定数以上入手した。"
+      }
+    },
+    "10282": {
+      "zh-CN": {
+        "name": "收藏地狱武器者",
+        "condition": "获得一定以上数量的地狱武器。"
+      },
+      "en-US": {
+        "name": "Crucible Weapon Curator",
+        "condition": "Acquire a certain number of Crucible weapons."
+      },
+      "ja-JP": {
+        "name": "地獄武器を集める者",
+        "condition": "地獄武器を一定数以上入手した。"
+      }
+    },
+    "10508": {
+      "zh-CN": {
+        "name": "独当一面的忍盾矛手",
+        "condition": "使用忍盾矛打倒了一定数量以上的敌人。"
+      },
+      "en-US": {
+        "name": "Ninja Hoko & Shield Adept",
+        "condition": "Defeat a certain number of enemies with ninja hoko & shields."
+      },
+      "ja-JP": {
+        "name": "一人前の忍鉾盾使い",
+        "condition": "忍鉾盾で敵を一定数以上倒した。"
+      }
+    },
+    "10559": {
+      "zh-CN": {
+        "name": "独当一面的弓箭手",
+        "condition": "使用弓打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Bowman Adept",
+        "condition": "Defeat a certain number of enemies with bows."
+      },
+      "ja-JP": {
+        "name": "一人前の弓使い",
+        "condition": "弓で敵を一定数以上倒した。"
+      }
+    },
+    "10578": {
+      "zh-CN": {
+        "name": "独当一面的火绳枪手",
+        "condition": "使用火枪打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Matchlock Adept",
+        "condition": "Defeat a certain number of enemies with rifles."
+      },
+      "ja-JP": {
+        "name": "一人前の火縄銃使い",
+        "condition": "銃で敵を一定数以上倒した。"
+      }
+    },
+    "10913": {
+      "zh-CN": {
+        "name": "狩猎女郎蜘蛛者",
+        "condition": "打倒了一定以上数量的女郎蜘蛛。"
+      },
+      "en-US": {
+        "name": "Joro-gumo Hunter",
+        "condition": "Defeat Joro-gumo a certain number of times."
+      },
+      "ja-JP": {
+        "name": "女郎蜘蛛を狩る者",
+        "condition": "女郎蜘蛛を一定数以上倒した。"
+      }
+    },
+    "11268": {
+      "zh-CN": {
+        "name": "狩猎川童者",
+        "condition": "打倒了一定数量以上的川童。"
+      },
+      "en-US": {
+        "name": "Garappa Hunter",
+        "condition": "Defeat a certain number of Garappa."
+      },
+      "ja-JP": {
+        "name": "ガラッパを狩る者",
+        "condition": "ガラッパを一定数以上倒した。"
+      }
+    },
+    "11285": {
+      "zh-CN": {
+        "name": "使枪高手",
+        "condition": "使用枪打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Spear Master",
+        "condition": "Defeat a certain number of enemies with spears."
+      },
+      "ja-JP": {
+        "name": "槍の達人",
+        "condition": "槍で敵を一定数以上倒した。"
+      }
+    },
+    "11300": {
+      "zh-CN": {
+        "name": "通晓武士道者",
+        "condition": "使用武士风格攻击，对敌人累计造成一定数值以上的伤害。"
+      },
+      "en-US": {
+        "name": "Accomplished Warrior",
+        "condition": "Deal a certain amount of total damage to enemies with attacks while in Samurai Style."
+      },
+      "ja-JP": {
+        "name": "侍道に秀でし者",
+        "condition": "サムライスタイル中の攻撃で敵に累計で一定量以上のダメージを与えた。"
+      }
+    },
+    "11317": {
+      "zh-CN": {
+        "name": "消弭常暗者",
+        "condition": "消弭了一定以上数量的常暗。"
+      },
+      "en-US": {
+        "name": "Dark Realm Dispeller",
+        "condition": "Dispel a certain number of Dark Realms."
+      },
+      "ja-JP": {
+        "name": "常闇を晴らす者",
+        "condition": "常闇を一定数以上晴らした。"
+      }
+    },
+    "11357": {
+      "zh-CN": {
+        "name": "讨伐冲田总司者",
+        "condition": "打倒了一定以上数量的冲田总司。"
+      },
+      "en-US": {
+        "name": "Okita Soji Conqueror",
+        "condition": "Defeat Okita Soji a certain number of times."
+      },
+      "ja-JP": {
+        "name": "沖田総司を討つ者",
+        "condition": "沖田総司を一定数以上倒した。"
+      }
+    },
+    "11389": {
+      "zh-CN": {
+        "name": "武艺高强者",
+        "condition": "使用武技打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Martial Arts Adept",
+        "condition": "Defeat a certain number of enemies with Martial Arts."
+      },
+      "ja-JP": {
+        "name": "武芸に秀でし者",
+        "condition": "武技で敵を一定数以上倒した。"
+      }
+    },
+    "11447": {
+      "zh-CN": {
+        "name": "狩猎妖鬼者",
+        "condition": "打倒了一定以上数量的妖鬼。"
+      },
+      "en-US": {
+        "name": "Yoki Hunter",
+        "condition": "Defeat a certain number of Yoki."
+      },
+      "ja-JP": {
+        "name": "妖鬼を狩る者",
+        "condition": "妖鬼を一定数以上倒した。"
+      }
+    },
+    "11632": {
+      "zh-CN": {
+        "name": "大太刀高手",
+        "condition": "使用大太刀打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Odachi Master",
+        "condition": "Defeat a certain number of enemies with odachi."
+      },
+      "ja-JP": {
+        "name": "大太刀の達人",
+        "condition": "大太刀で敵を一定数以上倒した。"
+      }
+    },
+    "11953": {
+      "zh-CN": {
+        "name": "狩猎敷次郎者",
+        "condition": "打倒了一定以上数量的敷次郎。"
+      },
+      "en-US": {
+        "name": "Dweller Hunter",
+        "condition": "Defeat a certain number of Dwellers."
+      },
+      "ja-JP": {
+        "name": "敷次郎を狩る者",
+        "condition": "敷次郎を一定数以上倒した。"
+      }
+    },
+    "12075": {
+      "zh-CN": {
+        "name": "忍双刀高手",
+        "condition": "使用忍双刀打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Dual Ninja Swords Master",
+        "condition": "Defeat a certain number of enemies with dual ninja swords."
+      },
+      "ja-JP": {
+        "name": "忍二刀の達人",
+        "condition": "忍二刀で敵を一定数以上倒した。"
+      }
+    },
+    "12208": {
+      "zh-CN": {
+        "name": "借用守护灵力量者",
+        "condition": "在地狱（包含小地狱）使用了一定以上次数的守护灵技。"
+      },
+      "en-US": {
+        "name": "Guardian Spirit Power User",
+        "condition": "Use a certain number of Guardian Spirit Skills in Crucibles (including Lesser Crucibles)."
+      },
+      "ja-JP": {
+        "name": "守護霊の力を借りる者",
+        "condition": "地獄（小地獄含む）にて守護霊技を一定回数以上使用した。"
+      }
+    },
+    "12618": {
+      "zh-CN": {
+        "name": "窥见魂核者",
+        "condition": "获得一定以上数量的魂核。"
+      },
+      "en-US": {
+        "name": "Soul Core Seeker",
+        "condition": "Acquire a certain number of Soul Cores."
+      },
+      "ja-JP": {
+        "name": "魂代を見た者",
+        "condition": "魂代を一定数以上入手した。"
+      }
+    },
+    "12645": {
+      "zh-CN": {
+        "name": "对火车完全胜利者",
+        "condition": "未曾受到七条奈落的火车攻击并将其击破。"
+      },
+      "en-US": {
+        "name": "Kasha Subjugator",
+        "condition": "Defeat Kasha at Shichijo Abyss without getting hit."
+      },
+      "ja-JP": {
+        "name": "火車に完勝せし者",
+        "condition": "七条奈落の火車を一度も攻撃を食らわず撃破した。"
+      }
+    },
+    "12864": {
+      "zh-CN": {
+        "name": "狩猎山狗者",
+        "condition": "打倒了一定以上数量的山狗。"
+      },
+      "en-US": {
+        "name": "Yamainu Hunter",
+        "condition": "Defeat a certain number of Yamainu."
+      },
+      "ja-JP": {
+        "name": "山狗を狩る者",
+        "condition": "山狗を一定数以上倒した。"
+      }
+    },
+    "12960": {
+      "zh-CN": {
+        "name": "火绳枪高手",
+        "condition": "使用火枪打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Matchlock Master",
+        "condition": "Defeat a certain number of enemies with rifles."
+      },
+      "ja-JP": {
+        "name": "火縄銃の達人",
+        "condition": "銃で敵を一定数以上倒した。"
+      }
+    },
+    "13073": {
+      "zh-CN": {
+        "name": "独当一面的斧头手",
+        "condition": "使用斧打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Axe Adept",
+        "condition": "Defeat a certain number of enemies with axes."
+      },
+      "ja-JP": {
+        "name": "一人前の斧使い",
+        "condition": "斧で敵を一定数以上倒した。"
+      }
+    },
+    "13156": {
+      "zh-CN": {
+        "name": "无影无踪者",
+        "condition": "成功完成暗杀达到一定次数以上。"
+      },
+      "en-US": {
+        "name": "Shadowless One",
+        "condition": "Successfully perform a certain number of Assassinations."
+      },
+      "ja-JP": {
+        "name": "影無き者",
+        "condition": "暗殺を一定回数以上成功させた。"
+      }
+    },
+    "13168": {
+      "zh-CN": {
+        "name": "忍术名手",
+        "condition": "使用忍术对敌人累计造成一定数值以上的伤害。"
+      },
+      "en-US": {
+        "name": "Ninjutsu Expert",
+        "condition": "Deal a certain amount of total damage to enemies with Ninjutsu."
+      },
+      "ja-JP": {
+        "name": "忍術の名人",
+        "condition": "忍術で敵に累計で一定量以上のダメージを与えた。"
+      }
+    },
+    "13210": {
+      "zh-CN": {
+        "name": "狩猎饿鬼大将者",
+        "condition": "打倒了一定以上数量的饿鬼大将。"
+      },
+      "en-US": {
+        "name": "Gaki Chief Hunter",
+        "condition": "Defeat a certain number of Gaki Chiefs."
+      },
+      "ja-JP": {
+        "name": "餓鬼大将を狩る者",
+        "condition": "餓鬼大将を一定数以上倒した。"
+      }
+    },
+    "13329": {
+      "zh-CN": {
+        "name": "对比留呼完全胜利者",
+        "condition": "未曾受到灵树神殿的比留呼攻击并将其击破。"
+      },
+      "en-US": {
+        "name": "Hiruko Subjugator",
+        "condition": "Defeat Hiruko at the Spirit Tree Shrine without getting hit."
+      },
+      "ja-JP": {
+        "name": "比留呼に完勝せし者",
+        "condition": "霊樹の神殿の比留呼を一度も攻撃を食らわず撃破した。"
+      }
+    },
+    "13368": {
+      "zh-CN": {
+        "name": "克服战界一难者",
+        "condition": "使敌人身上的战界一难效果失效的次数达到一定次数以上。"
+      },
+      "en-US": {
+        "name": "Calamitous Curse Ruler",
+        "condition": "Nullify enemy Curses of the Calamity a set number of times."
+      },
+      "ja-JP": {
+        "name": "戦界の一難を制する者",
+        "condition": "敵に付与された戦界の一難を一定回数以上無効化した。"
+      }
+    },
+    "13416": {
+      "zh-CN": {
+        "name": "对武田信玄完全胜利者",
+        "condition": "未受到任何攻击，打倒犀崖的武田信玄。"
+      },
+      "en-US": {
+        "name": "Takeda Shingen Subjugator",
+        "condition": "Defeat Takeda Shingen at Saigagake without getting hit."
+      },
+      "ja-JP": {
+        "name": "武田信玄に完勝せし者",
+        "condition": "犀ヶ崖の武田信玄を一度も攻撃を食らわず撃破した。"
+      }
+    },
+    "13486": {
+      "zh-CN": {
+        "name": "狩猎烟烟罗者",
+        "condition": "打倒了一定以上数量的烟烟罗。"
+      },
+      "en-US": {
+        "name": "Enenra Hunter",
+        "condition": "Defeat Enenra a certain number of times."
+      },
+      "ja-JP": {
+        "name": "煙々羅を狩る者",
+        "condition": "煙々羅を一定数以上倒した。"
+      }
+    },
+    "13652": {
+      "zh-CN": {
+        "name": "讨伐茨木童子者",
+        "condition": "打倒了一定以上数量的茨木童子。"
+      },
+      "en-US": {
+        "name": "Ibaraki Doji Conqueror",
+        "condition": "Defeat Ibaraki Doji a certain number of times."
+      },
+      "ja-JP": {
+        "name": "茨木童子を討つ者",
+        "condition": "茨木童子を一定数以上倒した。"
+      }
+    },
+    "13944": {
+      "zh-CN": {
+        "name": "用斧高手",
+        "condition": "使用斧打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Axe Master",
+        "condition": "Defeat a certain number of enemies with axes."
+      },
+      "ja-JP": {
+        "name": "斧の達人",
+        "condition": "斧で敵を一定数以上倒した。"
+      }
+    },
+    "14117": {
+      "zh-CN": {
+        "name": "狩猎以津真天者",
+        "condition": "打倒了一定以上数量的以津真天。"
+      },
+      "en-US": {
+        "name": "Itsumade Hunter",
+        "condition": "Defeat a certain number of Itsumade."
+      },
+      "ja-JP": {
+        "name": "以津真天を狩る者",
+        "condition": "以津真天を一定数以上倒した。"
+      }
+    },
+    "14168": {
+      "zh-CN": {
+        "name": "守护灵大招反击好手",
+        "condition": "守护灵大招反击成功达一定次数以上。"
+      },
+      "en-US": {
+        "name": "Guardian Spirit Burst Break Novice",
+        "condition": "Successfully perform a certain number of Guardian Spirit Burst Breaks."
+      },
+      "ja-JP": {
+        "name": "守護霊大技返しの使い手",
+        "condition": "守護霊大技返しを一定回数以上成功させた。"
+      }
+    },
+    "14217": {
+      "zh-CN": {
+        "name": "打击心智者",
+        "condition": "对敌人累计造成一定数值以上的精力伤害。"
+      },
+      "en-US": {
+        "name": "Ki Master",
+        "condition": "Deal a certain amount of total Ki damage to enemies."
+      },
+      "ja-JP": {
+        "name": "心を挫く者",
+        "condition": "敵に累計で一定量以上の気力ダメージを与えた。"
+      }
+    },
+    "14218": {
+      "zh-CN": {
+        "name": "狩猎泥墙者",
+        "condition": "打倒了一定以上数量的泥墙。"
+      },
+      "en-US": {
+        "name": "Nurikabe Hunter",
+        "condition": "Defeat a certain number of Nurikabe."
+      },
+      "ja-JP": {
+        "name": "ぬりかべを狩る者",
+        "condition": "ぬりかべを一定数以上倒した。"
+      }
+    },
+    "14633": {
+      "zh-CN": {
+        "name": "活用技能的武士",
+        "condition": "武士技能的技能容量上限达到了一定程度以上。"
+      },
+      "en-US": {
+        "name": "Skilled Samurai",
+        "condition": "Increase skill capacity for Samurai Skills to a certain amount."
+      },
+      "ja-JP": {
+        "name": "スキルを活かす侍",
+        "condition": "サムライスキルのスキル容量上限が一定以上になった。"
+      }
+    },
+    "14701": {
+      "zh-CN": {
+        "name": "守护灵大招反击高手",
+        "condition": "守护灵大招反击成功达一定次数以上。"
+      },
+      "en-US": {
+        "name": "Guardian Spirit Burst Break Master",
+        "condition": "Successfully perform a certain number of Guardian Spirit Burst Breaks."
+      },
+      "ja-JP": {
+        "name": "守護霊大技返しの達人",
+        "condition": "守護霊大技返しを一定回数以上成功させた。"
+      }
+    },
+    "14719": {
+      "zh-CN": {
+        "name": "狩猎铁鼠者",
+        "condition": "打倒了一定以上数量的铁鼠。"
+      },
+      "en-US": {
+        "name": "Tesso Hunter",
+        "condition": "Defeat a certain number of Tesso."
+      },
+      "ja-JP": {
+        "name": "鉄鼠を狩る者",
+        "condition": "鉄鼠を一定数以上倒した。"
+      }
+    },
+    "14750": {
+      "zh-CN": {
+        "name": "武艺高超的盾矛手",
+        "condition": "使用盾矛打倒了一定数量以上的敌人。"
+      },
+      "en-US": {
+        "name": "Hoko & Shield Expert",
+        "condition": "Defeat a certain number of enemies with hoko & shields."
+      },
+      "ja-JP": {
+        "name": "手練れの鉾盾使い",
+        "condition": "鉾盾で敵を一定数以上倒した。"
+      }
+    },
+    "14998": {
+      "zh-CN": {
+        "name": "击溃高手者",
+        "condition": "打倒了一定以上数量的高手。"
+      },
+      "en-US": {
+        "name": "Master Crusher",
+        "condition": "Defeat a certain number of Masters."
+      },
+      "ja-JP": {
+        "name": "達人を打ち破りし者",
+        "condition": "達人を一定数以上倒した。"
+      }
+    },
+    "15062": {
+      "zh-CN": {
+        "name": "见过地狱深处者",
+        "condition": "在地狱（包含小地狱）打倒了一定数量以上带有一难效果的敌人。"
+      },
+      "en-US": {
+        "name": "Witness of the Crucible's Depths",
+        "condition": "Defeat a set number of Cursed enemies in the Crucible (including Lesser Crucibles)."
+      },
+      "ja-JP": {
+        "name": "地獄の底を見た者",
+        "condition": "地獄（小地獄含む）で一難が付与された敵を一定数以上倒した。"
+      }
+    },
+    "15211": {
+      "zh-CN": {
+        "name": "粗暴之人",
+        "condition": "打坏了一定以上数量的木箱或壶。"
+      },
+      "en-US": {
+        "name": "Roughneck",
+        "condition": "Destroy a certain number of boxes and jars."
+      },
+      "ja-JP": {
+        "name": "荒くれ者",
+        "condition": "木箱やつぼを一定数以上破壊した。"
+      }
+    },
+    "15579": {
+      "zh-CN": {
+        "name": "狩猎见越入道者",
+        "condition": "打倒了一定以上数量的见越入道。"
+      },
+      "en-US": {
+        "name": "Mikoshi Nyudo Hunter",
+        "condition": "Defeat a certain number of Mikoshi Nyudo."
+      },
+      "ja-JP": {
+        "name": "見越し入道を狩る者",
+        "condition": "見越し入道を一定数以上倒した。"
+      }
+    },
+    "15665": {
+      "zh-CN": {
+        "name": "对山县昌景完全胜利者",
+        "condition": "未受到任何攻击，打倒三方原的山县昌景。"
+      },
+      "en-US": {
+        "name": "Yamagata Masakage Subjugator",
+        "condition": "Defeat Yamagata Masakage at Mikatagahara without getting hit."
+      },
+      "ja-JP": {
+        "name": "山県昌景に完勝せし者",
+        "condition": "三方ヶ原の山県昌景を一度も攻撃を食らわず撃破した。"
+      }
+    },
+    "16092": {
+      "zh-CN": {
+        "name": "净化岛原小地狱者",
+        "condition": "在天草大乱中净化了一定以上数量的小地狱。"
+      },
+      "en-US": {
+        "name": "Lesser Crucible Cleanser in Shimabara",
+        "condition": "Cleanse a certain number of Lesser Crucibles in Bloody Insurrection."
+      },
+      "ja-JP": {
+        "name": "島原の小地獄を浄化する者",
+        "condition": "「天草大乱」で小地獄を一定数以上浄化した。"
+      }
+    },
+    "16163": {
+      "zh-CN": {
+        "name": "跨越苦难者",
+        "condition": "打倒了一定数量以上带有一难效果的敌人。"
+      },
+      "en-US": {
+        "name": "Curse Surmounter",
+        "condition": "Defeat a set number of Cursed enemies."
+      },
+      "ja-JP": {
+        "name": "一難を越えし者",
+        "condition": "一難が付与された敵を一定数以上倒した。"
+      }
+    },
+    "16168": {
+      "zh-CN": {
+        "name": "狩猎独眼鬼者",
+        "condition": "打倒了一定以上数量的独眼鬼。"
+      },
+      "en-US": {
+        "name": "One-Eyed Oni Hunter",
+        "condition": "Defeat a certain number of One-eyed Oni."
+      },
+      "ja-JP": {
+        "name": "一つ目鬼を狩る者",
+        "condition": "一つ目鬼を一定数以上倒した。"
+      }
+    },
+    "16802": {
+      "zh-CN": {
+        "name": "召唤高手",
+        "condition": "施展召唤达到一定次数以上。"
+      },
+      "en-US": {
+        "name": "Summoning Master",
+        "condition": "Summon a certain number of times."
+      },
+      "ja-JP": {
+        "name": "あやかし使役の達人",
+        "condition": "使役符であやかしを一定回数以上呼びだした。"
+      }
+    },
+    "16901": {
+      "zh-CN": {
+        "name": "引领风之力者",
+        "condition": "对敌人累计造成一定数值以上的风属性伤害。"
+      },
+      "en-US": {
+        "name": "Wind Master",
+        "condition": "Deal a certain amount of total Wind damage to enemies."
+      },
+      "ja-JP": {
+        "name": "風の力を従える者",
+        "condition": "敵に累計で一定量以上の風属性ダメージを与えた。"
+      }
+    },
+    "16971": {
+      "zh-CN": {
+        "name": "精通武艺者",
+        "condition": "使用武技打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Martial Arts Master",
+        "condition": "Defeat a certain number of enemies with Martial Arts."
+      },
+      "ja-JP": {
+        "name": "武芸を極めし者",
+        "condition": "武技で敵を一定数以上倒した。"
+      }
+    },
+    "17017": {
+      "zh-CN": {
+        "name": "狩猎福河童者",
+        "condition": "打倒了一定数量以上的福河童。"
+      },
+      "en-US": {
+        "name": "Fuku Kappa Hunter",
+        "condition": "Defeat a certain number of Fuku Kappa."
+      },
+      "ja-JP": {
+        "name": "福河童を狩る者",
+        "condition": "福河童を一定数以上倒した。"
+      }
+    },
+    "17029": {
+      "zh-CN": {
+        "name": "狩猎独脚踏鞴者",
+        "condition": "打倒了一定以上数量的独脚踏鞴。"
+      },
+      "en-US": {
+        "name": "Ippon-Datara Hunter",
+        "condition": "Defeat a certain number of Ippon-Datara."
+      },
+      "ja-JP": {
+        "name": "一本だたらを狩る者",
+        "condition": "一本だたらを一定数以上倒した。"
+      }
+    },
+    "17069": {
+      "zh-CN": {
+        "name": "霞好手",
+        "condition": "霞成功达一定次数以上。"
+      },
+      "en-US": {
+        "name": "Mist Novice",
+        "condition": "Successfully use Mist a certain number of times."
+      },
+      "ja-JP": {
+        "name": "霞の使い手",
+        "condition": "霞を一定回数以上成功させた。"
+      }
+    },
+    "17421": {
+      "zh-CN": {
+        "name": "阴阳术好手",
+        "condition": "使用阴阳术对敌人累计造成一定数值以上的伤害。"
+      },
+      "en-US": {
+        "name": "Onmyo Magic Novice",
+        "condition": "Deal a certain amount of total damage to enemies with Onmyo Magic."
+      },
+      "ja-JP": {
+        "name": "陰陽術の使い手",
+        "condition": "陰陽術で敵に累計で一定量以上のダメージを与えた。"
+      }
+    },
+    "17516": {
+      "zh-CN": {
+        "name": "鉴赏大名器者",
+        "condition": "获得一定以上数量的大名器装备品。"
+      },
+      "en-US": {
+        "name": "Rare Item Seeker",
+        "condition": "Acquire a certain amount of Rare equipment."
+      },
+      "ja-JP": {
+        "name": "大名物を見た者",
+        "condition": "大名物の装備品を一定数以上入手した。"
+      }
+    },
+    "17611": {
+      "zh-CN": {
+        "name": "心血来潮的好心人",
+        "condition": "完成了一定以上数量的奇谭。"
+      },
+      "en-US": {
+        "name": "Fickle Helper",
+        "condition": "Complete a certain number of Myths."
+      },
+      "ja-JP": {
+        "name": "気まぐれな世話焼き",
+        "condition": "奇譚を一定数以上達成した。"
+      }
+    },
+    "17638": {
+      "zh-CN": {
+        "name": "统率灵脉者",
+        "condition": "通过了一定以上数量的灵脉。"
+      },
+      "en-US": {
+        "name": "Spirit Vein Ruler",
+        "condition": "Traverse a certain number of Spirit Veins."
+      },
+      "ja-JP": {
+        "name": "霊脈を統べる者",
+        "condition": "霊脈を一定数以上踏破した。"
+      }
+    },
+    "17694": {
+      "zh-CN": {
+        "name": "献上神宝者",
+        "condition": "奉献了一定数量以上的神宝。"
+      },
+      "en-US": {
+        "name": "Ethereal Item Dedicator",
+        "condition": "Make offerings with Ethereal items a certain number of times."
+      },
+      "ja-JP": {
+        "name": "神宝を献ずる者",
+        "condition": "神宝を一定数以上奉納した。"
+      }
+    },
+    "17779": {
+      "zh-CN": {
+        "name": "武艺精湛的武士",
+        "condition": "使用武士风格攻击，打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Master Samurai",
+        "condition": "Defeat a certain number of enemies with attacks while in Samurai Style."
+      },
+      "ja-JP": {
+        "name": "達人の侍",
+        "condition": "サムライスタイル中の攻撃で敵を一定数以上倒した。"
+      }
+    },
+    "17797": {
+      "zh-CN": {
+        "name": "武艺高超的用刀好手",
+        "condition": "使用刀打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Sword Veteran",
+        "condition": "Defeat a certain number of enemies with swords."
+      },
+      "ja-JP": {
+        "name": "手練れの刀使い",
+        "condition": "刀で敵を一定数以上倒した。"
+      }
+    },
+    "17817": {
+      "zh-CN": {
+        "name": "狩猎蜘蛛者",
+        "condition": "打倒了一定以上数量的蜘蛛。"
+      },
+      "en-US": {
+        "name": "Spider Hunter",
+        "condition": "Defeat a certain number of Spiders."
+      },
+      "ja-JP": {
+        "name": "蜘蛛を狩る者",
+        "condition": "蜘蛛を一定数以上倒した。"
+      }
+    },
+    "17846": {
+      "zh-CN": {
+        "name": "善用合轴者",
+        "condition": "进行一定次数以上的合轴。"
+      },
+      "en-US": {
+        "name": "Scroll Transference Expert",
+        "condition": "Perform Scroll Transference a set number of times."
+      },
+      "ja-JP": {
+        "name": "軸移しを活かす者",
+        "condition": "軸移しを一定回数以上行った。"
+      }
+    },
+    "17898": {
+      "zh-CN": {
+        "name": "获得火之力者",
+        "condition": "对敌人累计造成一定数值以上的火属性伤害。"
+      },
+      "en-US": {
+        "name": "Fire Manipulator",
+        "condition": "Deal a certain amount of total Fire damage to enemies."
+      },
+      "ja-JP": {
+        "name": "火の力を得た者",
+        "condition": "敵に累計で一定量以上の火属性ダメージを与えた。"
+      }
+    },
+    "17997": {
+      "zh-CN": {
+        "name": "取得常世之物者",
+        "condition": "取得一定数量以上的常世之物。"
+      },
+      "en-US": {
+        "name": "Defiled Item Finder",
+        "condition": "Acquire a certain number of defiled items."
+      },
+      "ja-JP": {
+        "name": "常世の品を得た者",
+        "condition": "常世の品を一定数以上入手した。"
+      }
+    },
+    "18135": {
+      "zh-CN": {
+        "name": "手甲高手",
+        "condition": "使用手甲打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Cestus Master",
+        "condition": "Defeat a certain number of enemies with cestuses."
+      },
+      "ja-JP": {
+        "name": "手甲の達人",
+        "condition": "手甲で敵を一定数以上倒した。"
+      }
+    },
+    "18260": {
+      "zh-CN": {
+        "name": "狩猎独眼小僧者",
+        "condition": "打倒了一定以上数量的独眼小僧。"
+      },
+      "en-US": {
+        "name": "One-Eyed Imp Hunter",
+        "condition": "Defeat a certain number of One-eyed Imps."
+      },
+      "ja-JP": {
+        "name": "一つ目小僧を狩る者",
+        "condition": "一つ目小僧を一定数以上倒した。"
+      }
+    },
+    "18290": {
+      "zh-CN": {
+        "name": "盾矛高手",
+        "condition": "使用盾矛打倒了一定数量以上的敌人。"
+      },
+      "en-US": {
+        "name": "Hoko & Shield Master",
+        "condition": "Defeat a certain number of enemies with hoko & shields."
+      },
+      "ja-JP": {
+        "name": "鉾盾の達人",
+        "condition": "鉾盾で敵を一定数以上倒した。"
+      }
+    },
+    "18291": {
+      "zh-CN": {
+        "name": "对江户城的比留呼完全胜利者",
+        "condition": "未曾受到江户城的比留呼攻击并将其击破。"
+      },
+      "en-US": {
+        "name": "Hiruko Subjugator (Edo Castle)",
+        "condition": "Defeat Hiruko at Edo Castle without getting hit."
+      },
+      "ja-JP": {
+        "name": "江戸城の比留呼に完勝せし者",
+        "condition": "江戸城の比留呼を一度も攻撃を食らわず撃破した。"
+      }
+    },
+    "18316": {
+      "zh-CN": {
+        "name": "熟知战界的武士",
+        "condition": "使用武士风格，打倒了一定数量以上的修罗战场敌人。"
+      },
+      "en-US": {
+        "name": "Knower of Calamity (Samurai)",
+        "condition": "Defeat a certain number of enemies on the Battlefield of Carnage while in Samurai Style."
+      },
+      "ja-JP": {
+        "name": "戦界を知る侍",
+        "condition": "サムライスタイルで修羅の戦場の敵を一定数以上倒した。"
+      }
+    },
+    "18589": {
+      "zh-CN": {
+        "name": "武艺高超的地狱武器手",
+        "condition": "使用地狱武器打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Crucible Weapon Veteran",
+        "condition": "Defeat a certain number of enemies with Crucible weapons."
+      },
+      "ja-JP": {
+        "name": "手練れの地獄武器使い",
+        "condition": "地獄武器で敵を一定数以上倒した。"
+      }
+    },
+    "18722": {
+      "zh-CN": {
+        "name": "千千古钟情家",
+        "condition": "在各地抚摸了一定以上数量的千千古。"
+      },
+      "en-US": {
+        "name": "Chijiko Fan",
+        "condition": "Pet Chijiko in each region a certain number of times."
+      },
+      "ja-JP": {
+        "name": "千々古好事家",
+        "condition": "各地の千々古を一定数以上撫でた。"
+      }
+    },
+    "18755": {
+      "zh-CN": {
+        "name": "讨伐涂佛者",
+        "condition": "打倒了一定以上数量的涂佛。"
+      },
+      "en-US": {
+        "name": "Nuribotoke Conqueror",
+        "condition": "Defeat Nuribotoke a certain number of times."
+      },
+      "ja-JP": {
+        "name": "塗仏を討つ者",
+        "condition": "塗仏を一定数以上倒した。"
+      }
+    },
+    "18843": {
+      "zh-CN": {
+        "name": "奉拜岛原地藏者",
+        "condition": "在天草大乱各地参拜了一定以上数量的六地藏。"
+      },
+      "en-US": {
+        "name": "Shimabara Jizo Follower",
+        "condition": "Pray at the Six Jizo in each region a certain number of times in Bloody Insurrection."
+      },
+      "ja-JP": {
+        "name": "島原の地蔵を奉ずる者",
+        "condition": "「天草大乱」で各地の六地蔵を一定数以上拝んだ。"
+      }
+    },
+    "18886": {
+      "zh-CN": {
+        "name": "武艺高超的忍刀好手",
+        "condition": "使用忍刀打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Ninja Sword Veteran",
+        "condition": "Defeat a certain number of enemies with ninja swords."
+      },
+      "ja-JP": {
+        "name": "手練れの忍刀使い",
+        "condition": "忍刀で敵を一定数以上倒した。"
+      }
+    },
+    "18914": {
+      "zh-CN": {
+        "name": "培育魂核者",
+        "condition": "通过魂核觉醒提升的＋值累计达到一定数值以上。"
+      },
+      "en-US": {
+        "name": "Soul Core Cultivator",
+        "condition": "Reach a certain sum of +value acquired by enhancing Soul Cores."
+      },
+      "ja-JP": {
+        "name": "魂代を育む者",
+        "condition": "魂代覚醒で上昇させた+値の累計が一定数以上になった。"
+      }
+    },
+    "19026": {
+      "zh-CN": {
+        "name": "收藏神器者",
+        "condition": "获得一定以上数量的神器装备品。"
+      },
+      "en-US": {
+        "name": "Divine Item Collector",
+        "condition": "Acquire a certain amount of Divine equipment."
+      },
+      "ja-JP": {
+        "name": "神器を集める者",
+        "condition": "神器の装備品を一定数以上入手した。"
+      }
+    },
+    "19052": {
+      "zh-CN": {
+        "name": "独当一面的忍刀好手",
+        "condition": "使用忍刀打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Ninja Sword Adept",
+        "condition": "Defeat a certain number of enemies with ninja swords."
+      },
+      "ja-JP": {
+        "name": "一人前の忍刀使い",
+        "condition": "忍刀で敵を一定数以上倒した。"
+      }
+    },
+    "19067": {
+      "zh-CN": {
+        "name": "狩猎镰鼬者",
+        "condition": "打倒了一定以上数量的镰鼬。"
+      },
+      "en-US": {
+        "name": "Kamaitachi Hunter",
+        "condition": "Defeat Kamaitachi a certain number of times."
+      },
+      "ja-JP": {
+        "name": "鎌鼬を狩る者",
+        "condition": "鎌鼬を一定数以上倒した。"
+      }
+    },
+    "19133": {
+      "zh-CN": {
+        "name": "击溃天草四郎者",
+        "condition": "打倒了一定数量以上的天草四郎。"
+      },
+      "en-US": {
+        "name": "Amakusa Shiro Crusher",
+        "condition": "Defeat Amakusa Shiro a certain number of times."
+      },
+      "ja-JP": {
+        "name": "天草四郎を打ち破りし者",
+        "condition": "天草四郎を一定数以上倒した。"
+      }
+    },
+    "19245": {
+      "zh-CN": {
+        "name": "鉴赏名器者",
+        "condition": "获得一定以上数量的名器装备品。"
+      },
+      "en-US": {
+        "name": "Uncommon Item Seeker",
+        "condition": "Acquire a certain amount of Uncommon equipment."
+      },
+      "ja-JP": {
+        "name": "名物を見た者",
+        "condition": "名物の装備品を一定数以上入手した。"
+      }
+    },
+    "19268": {
+      "zh-CN": {
+        "name": "讨伐犀崖的武田信玄者",
+        "condition": "打倒了一定以上数量的犀崖的武田信玄。"
+      },
+      "en-US": {
+        "name": "Takeda Shingen Conqueror (Saigagake)",
+        "condition": "Defeat Takeda Shingen at Saigagake a certain number of times."
+      },
+      "ja-JP": {
+        "name": "犀ヶ崖の武田信玄を討つ者",
+        "condition": "犀ヶ崖の武田信玄を一定数以上倒した。"
+      }
+    },
+    "19485": {
+      "zh-CN": {
+        "name": "狩猎垢尝者",
+        "condition": "打倒了一定数量以上的垢尝。"
+      },
+      "en-US": {
+        "name": "Akaname Hunter",
+        "condition": "Defeat a certain number of Akaname."
+      },
+      "ja-JP": {
+        "name": "垢嘗を狩る者",
+        "condition": "垢嘗を一定数以上倒した。"
+      }
+    },
+    "19581": {
+      "zh-CN": {
+        "name": "在真正地狱深处抗争者",
+        "condition": "在地狱（包含小地狱）打倒了一定数量以上带有仁王一难效果的敌人。"
+      },
+      "en-US": {
+        "name": "Challenger of the True Crucible's Depths",
+        "condition": "Defeat a set number of enemies afflicted with Curse of the Nioh in the Crucible (including Lesser Crucibles)."
+      },
+      "ja-JP": {
+        "name": "真の地獄の底で抗う者",
+        "condition": "地獄（小地獄含む）で仁王の一難が付与された敵を一定数以上倒した。"
+      }
+    },
+    "19718": {
+      "zh-CN": {
+        "name": "千千古狂热者",
+        "condition": "在各地抚摸了一定以上数量的千千古。"
+      },
+      "en-US": {
+        "name": "Chijiko Maniac",
+        "condition": "Pet Chijiko in each region a certain number of times."
+      },
+      "ja-JP": {
+        "name": "千々古熱狂者",
+        "condition": "各地の千々古を一定数以上撫でた。"
+      }
+    },
+    "19782": {
+      "zh-CN": {
+        "name": "获得神宝者",
+        "condition": "获得一定数量以上的神宝装备。"
+      },
+      "en-US": {
+        "name": "Ethereal Item Finder",
+        "condition": "Acquire a certain amount of Ethereal equipment."
+      },
+      "ja-JP": {
+        "name": "神宝を得た者",
+        "condition": "神宝の装備品を一定数以上入手した。"
+      }
+    },
+    "19903": {
+      "zh-CN": {
+        "name": "驯服妖怪者",
+        "condition": "召唤的妖怪种类达到了一定以上数量。"
+      },
+      "en-US": {
+        "name": "Tamer of the Yokai",
+        "condition": "Summon a certain number of different types of yokai."
+      },
+      "ja-JP": {
+        "name": "あやかしを手懐ける者",
+        "condition": "使役符で呼び出したあやかしの種類が一定数以上になった。"
+      }
+    },
+    "20129": {
+      "zh-CN": {
+        "name": "使弓高手",
+        "condition": "使用弓打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Master Bowman",
+        "condition": "Defeat a certain number of enemies with bows."
+      },
+      "ja-JP": {
+        "name": "弓の達人",
+        "condition": "弓で敵を一定数以上倒した。"
+      }
+    },
+    "20514": {
+      "zh-CN": {
+        "name": "武士初学者",
+        "condition": "获得了一定以上数量的武士点数。"
+      },
+      "en-US": {
+        "name": "Samurai Initiate",
+        "condition": "Acquire a certain number of Samurai Points."
+      },
+      "ja-JP": {
+        "name": "侍の入門者",
+        "condition": "サムライポイントを一定数以上獲得した。"
+      }
+    },
+    "20599": {
+      "zh-CN": {
+        "name": "狩猎幽鬼者",
+        "condition": "打倒了一定以上数量的幽鬼。"
+      },
+      "en-US": {
+        "name": "Grudge Spirit Hunter",
+        "condition": "Defeat a certain number of Grudge Spirit."
+      },
+      "ja-JP": {
+        "name": "幽鬼を狩る者",
+        "condition": "幽鬼を一定数以上倒した。"
+      }
+    },
+    "21000": {
+      "zh-CN": {
+        "name": "对马场信春完全胜利者",
+        "condition": "未受到任何攻击，打倒二俣城的马场信春。"
+      },
+      "en-US": {
+        "name": "Baba Nobuharu Subjugator",
+        "condition": "Defeat Baba Nobuharu at Futamata Castle without getting hit."
+      },
+      "ja-JP": {
+        "name": "馬場信春に完勝せし者",
+        "condition": "二俣城の馬場信春を一度も攻撃を食らわず撃破した。"
+      }
+    },
+    "21040": {
+      "zh-CN": {
+        "name": "称霸地狱深处者",
+        "condition": "在地狱（包含小地狱）打倒了一定数量以上带有一难效果的敌人。"
+      },
+      "en-US": {
+        "name": "Ruler of the Crucible's Depths",
+        "condition": "Defeat a set number of Cursed enemies in the Crucible (including Lesser Crucibles)."
+      },
+      "ja-JP": {
+        "name": "地獄の底を制する者",
+        "condition": "地獄（小地獄含む）で一難が付与された敵を一定数以上倒した。"
+      }
+    },
+    "21146": {
+      "zh-CN": {
+        "name": "武士修练者",
+        "condition": "获得了一定以上数量的武士点数。"
+      },
+      "en-US": {
+        "name": "Samurai Novice",
+        "condition": "Acquire a certain number of Samurai Points."
+      },
+      "ja-JP": {
+        "name": "侍の修練者",
+        "condition": "サムライポイントを一定数以上獲得した。"
+      }
+    },
+    "21148": {
+      "zh-CN": {
+        "name": "供奉名器者",
+        "condition": "奉献了一定以上数量的名器。"
+      },
+      "en-US": {
+        "name": "Uncommon Item Dedicator",
+        "condition": "Make offerings with Uncommon items a certain number of times."
+      },
+      "ja-JP": {
+        "name": "名物を供える者",
+        "condition": "名物を一定数以上奉納した。"
+      }
+    },
+    "21204": {
+      "zh-CN": {
+        "name": "灾祸的阴阳师",
+        "condition": "使用阴阳术对敌人附加负面效果达到了一定以上次数。"
+      },
+      "en-US": {
+        "name": "Calamitous Onmyo Mage",
+        "condition": "Apply a certain number of Negative Effects to enemies with Onmyo Magic."
+      },
+      "ja-JP": {
+        "name": "災いの陰陽師",
+        "condition": "陰陽術で敵に不利効果を一定回数以上付与した。"
+      }
+    },
+    "21285": {
+      "zh-CN": {
+        "name": "身经百战的忍者",
+        "condition": "使用忍者风格攻击，打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Veteran Ninja",
+        "condition": "Defeat a certain number of enemies with attacks while in Ninja Style."
+      },
+      "ja-JP": {
+        "name": "手練れの忍者",
+        "condition": "ニンジャスタイル中の攻撃で敵を一定数以上倒した。"
+      }
+    },
+    "21366": {
+      "zh-CN": {
+        "name": "讨伐火车者",
+        "condition": "打倒了一定以上数量的火车。"
+      },
+      "en-US": {
+        "name": "Kasha Conqueror",
+        "condition": "Defeat Kasha a certain number of times."
+      },
+      "ja-JP": {
+        "name": "火車を討つ者",
+        "condition": "火車を一定数以上倒した。"
+      }
+    },
+    "21404": {
+      "zh-CN": {
+        "name": "名手高手",
+        "condition": "使用忍术对敌人累计造成一定数值以上的伤害。"
+      },
+      "en-US": {
+        "name": "Ninjutsu Master",
+        "condition": "Deal a certain amount of total damage to enemies with Ninjutsu."
+      },
+      "ja-JP": {
+        "name": "忍術の達人",
+        "condition": "忍術で敵に累計で一定量以上のダメージを与えた。"
+      }
+    },
+    "21661": {
+      "zh-CN": {
+        "name": "奉献大名器者",
+        "condition": "奉献了一定以上数量的大名器。"
+      },
+      "en-US": {
+        "name": "Rare Item Dedicator",
+        "condition": "Make offerings with Rare items a certain number of times."
+      },
+      "ja-JP": {
+        "name": "大名物を奉ずる者",
+        "condition": "大名物を一定数以上奉納した。"
+      }
+    },
+    "21690": {
+      "zh-CN": {
+        "name": "对惧鬼完全胜利者",
+        "condition": "未曾受到松尾大社的惧鬼攻击并将其击破。"
+      },
+      "en-US": {
+        "name": "Otoroshi Subjugator",
+        "condition": "Defeat Otoroshi at Matsuo-taisha Shrine without getting hit."
+      },
+      "ja-JP": {
+        "name": "おとろしに完勝せし者",
+        "condition": "松尾大社のおとろしを一度も攻撃を食らわず撃破した。"
+      }
+    },
+    "21771": {
+      "zh-CN": {
+        "name": "武艺高超的薙刀镰好手",
+        "condition": "使用薙刀镰打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Switchglaive Expert",
+        "condition": "Defeat a certain number of enemies with switchglaives."
+      },
+      "ja-JP": {
+        "name": "手練れの薙刀鎌使い",
+        "condition": "薙刀鎌で敵を一定数以上倒した。"
+      }
+    },
+    "21865": {
+      "zh-CN": {
+        "name": "手甲钩高手",
+        "condition": "使用手甲钩打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Talon Master",
+        "condition": "Defeat a certain number of enemies with talons."
+      },
+      "ja-JP": {
+        "name": "手甲鉤の達人",
+        "condition": "手甲鉤で敵を一定数以上倒した。"
+      }
+    },
+    "21873": {
+      "zh-CN": {
+        "name": "赤手起家的猛将",
+        "condition": "未装备防具击破头目。"
+      },
+      "en-US": {
+        "name": "Penniless and Fearless",
+        "condition": "Defeat a boss while not wearing any armor."
+      },
+      "ja-JP": {
+        "name": "裸一貫の猛者",
+        "condition": "防具を装備せずにボスを撃破した。"
+      }
+    },
+    "22035": {
+      "zh-CN": {
+        "name": "领悟合魂者",
+        "condition": "进行一定以上次数的合魂。"
+      },
+      "en-US": {
+        "name": "Soul Match Novice",
+        "condition": "Perform Soul Matching a certain number of times."
+      },
+      "ja-JP": {
+        "name": "魂合わせを知る者",
+        "condition": "魂合わせを一定回数以上行った。"
+      }
+    },
+    "22394": {
+      "zh-CN": {
+        "name": "狙击名手",
+        "condition": "用远距离武器射击敌人弱点超过了一定次数。"
+      },
+      "en-US": {
+        "name": "Sharpshooter",
+        "condition": "Strike an enemy's weak spot with ranged weapons a certain number of times."
+      },
+      "ja-JP": {
+        "name": "狙撃名人",
+        "condition": "遠距離武器で敵の弱点を一定回数以上撃った。"
+      }
+    },
+    "22637": {
+      "zh-CN": {
+        "name": "善擦发现者",
+        "condition": "在各地抚摸了一定以上数量的善擦。"
+      },
+      "en-US": {
+        "name": "Scampuss Watcher",
+        "condition": "Pet Scampusses in each region a certain number of times."
+      },
+      "ja-JP": {
+        "name": "すねこすり発見者",
+        "condition": "各地のすねこすりを一定数以上撫でた。"
+      }
+    },
+    "22699": {
+      "zh-CN": {
+        "name": "飞毛腿",
+        "condition": "用疾风奔驰移动累计达到了一定距离以上。"
+      },
+      "en-US": {
+        "name": "Cloudrunner",
+        "condition": "Travel a certain total distance using Gale Sprint."
+      },
+      "ja-JP": {
+        "name": "韋駄天",
+        "condition": "累計で一定以上の距離を疾風駆けで移動した。"
+      }
+    },
+    "22800": {
+      "zh-CN": {
+        "name": "穷极忍道者",
+        "condition": "使用忍者风格攻击，对敌人累计造成一定数值以上的伤害。"
+      },
+      "en-US": {
+        "name": "Exceptional Ninja",
+        "condition": "Deal a certain amount of total damage to enemies with attacks while in Ninja Style."
+      },
+      "ja-JP": {
+        "name": "忍道を極めし者",
+        "condition": "ニンジャスタイル中の攻撃で敵に累計で一定量以上のダメージを与えた。"
+      }
+    },
+    "22826": {
+      "zh-CN": {
+        "name": "武艺高超的地狱武技手",
+        "condition": "使用地狱武技打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Crucible Arts Veteran",
+        "condition": "Defeat a certain number of enemies with Crucible Arts."
+      },
+      "ja-JP": {
+        "name": "手練れの地獄武技使い",
+        "condition": "地獄武技で敵を一定数以上倒した。"
+      }
+    },
+    "22902": {
+      "zh-CN": {
+        "name": "对两面宿傩完全胜利者",
+        "condition": "未曾受到龙潭寺的两面宿傩攻击并将其击破。"
+      },
+      "en-US": {
+        "name": "Ryomen Sukuna Subjugator",
+        "condition": "Defeat Ryomen Sukuna at Ryotan Temple without getting hit."
+      },
+      "ja-JP": {
+        "name": "両面宿儺に完勝せし者",
+        "condition": "龍潭寺の両面宿儺を一度も攻撃を食らわず撃破した。"
+      }
+    },
+    "22998": {
+      "zh-CN": {
+        "name": "狩猎河童者",
+        "condition": "打倒了一定以上数量的河童。"
+      },
+      "en-US": {
+        "name": "Kappa Hunter",
+        "condition": "Defeat a certain number of Kappa."
+      },
+      "ja-JP": {
+        "name": "河童を狩る者",
+        "condition": "河童を一定数以上倒した。"
+      }
+    },
+    "23164": {
+      "zh-CN": {
+        "name": "讨伐马场信春者",
+        "condition": "打倒了一定以上数量的马场信春。"
+      },
+      "en-US": {
+        "name": "Baba Nobuharu Conqueror",
+        "condition": "Defeat Baba Nobuharu a certain number of times."
+      },
+      "ja-JP": {
+        "name": "馬場信春を討つ者",
+        "condition": "馬場信春を一定数以上倒した。"
+      }
+    },
+    "23197": {
+      "zh-CN": {
+        "name": "狩猎祸津武士者",
+        "condition": "打倒了一定以上数量的祸津武士。"
+      },
+      "en-US": {
+        "name": "Magatsu Warrior Hunter",
+        "condition": "Defeat a certain number of Magatsu Warriors."
+      },
+      "ja-JP": {
+        "name": "禍ツ武者を狩る者",
+        "condition": "禍ツ武者を一定数以上倒した。"
+      }
+    },
+    "23233": {
+      "zh-CN": {
+        "name": "钟爱地狱武器者",
+        "condition": "获得一定以上数量的地狱武器。"
+      },
+      "en-US": {
+        "name": "Crucible Weapon Devotee",
+        "condition": "Acquire a certain number of Crucible weapons."
+      },
+      "ja-JP": {
+        "name": "地獄武器を愛する者",
+        "condition": "地獄武器を一定数以上入手した。"
+      }
+    },
+    "23261": {
+      "zh-CN": {
+        "name": "武艺高超的机关棍好手",
+        "condition": "使用机关棍打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Splitstaff Expert",
+        "condition": "Defeat a certain number of enemies with splitstaves."
+      },
+      "ja-JP": {
+        "name": "手練れの仕込棍使い",
+        "condition": "仕込棍で敵を一定数以上倒した。"
+      }
+    },
+    "23533": {
+      "zh-CN": {
+        "name": "好事热心的好心人",
+        "condition": "完成了一定以上数量的奇谭。"
+      },
+      "en-US": {
+        "name": "Curious Helper",
+        "condition": "Complete a certain number of Myths."
+      },
+      "ja-JP": {
+        "name": "物好きな世話焼き",
+        "condition": "奇譚を一定数以上達成した。"
+      }
+    },
+    "23787": {
+      "zh-CN": {
+        "name": "武艺高超的大炮手",
+        "condition": "使用大炮打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Cannon Expert",
+        "condition": "Defeat a certain number of enemies with hand cannons."
+      },
+      "ja-JP": {
+        "name": "手練れの大筒使い",
+        "condition": "大筒で敵を一定数以上倒した。"
+      }
+    },
+    "24085": {
+      "zh-CN": {
+        "name": "地狱挣扎者",
+        "condition": "在地狱（包含小地狱）打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Crucible Defier",
+        "condition": "Defeat a certain number of enemies in Crucibles (including Lesser Crucibles)."
+      },
+      "ja-JP": {
+        "name": "地獄で抗う者",
+        "condition": "地獄（小地獄含む）で敵を一定数以上倒した。"
+      }
+    },
+    "24124": {
+      "zh-CN": {
+        "name": "讨伐梶原景时者",
+        "condition": "打倒了一定以上数量的梶原景时。"
+      },
+      "en-US": {
+        "name": "Kajiwara Kagetoki Conqueror",
+        "condition": "Defeat Kajiwara Kagetoki a certain number of times."
+      },
+      "ja-JP": {
+        "name": "梶原景時を討つ者",
+        "condition": "梶原景時を一定数以上倒した。"
+      }
+    },
+    "24255": {
+      "zh-CN": {
+        "name": "通晓忍道者",
+        "condition": "使用忍者风格攻击，对敌人累计造成一定数值以上的伤害。"
+      },
+      "en-US": {
+        "name": "Accomplished Ninja",
+        "condition": "Deal a certain amount of total damage to enemies with attacks while in Ninja Style."
+      },
+      "ja-JP": {
+        "name": "忍道に秀でし者",
+        "condition": "ニンジャスタイル中の攻撃で敵に累計で一定量以上のダメージを与えた。"
+      }
+    },
+    "24482": {
+      "zh-CN": {
+        "name": "获得水之力者",
+        "condition": "对敌人累计造成一定数值以上的水属性伤害。"
+      },
+      "en-US": {
+        "name": "Water Manipulator",
+        "condition": "Deal a certain amount of total Water damage to enemies."
+      },
+      "ja-JP": {
+        "name": "水の力を得た者",
+        "condition": "敵に累計で一定量以上の水属性ダメージを与えた。"
+      }
+    },
+    "24541": {
+      "zh-CN": {
+        "name": "擅长上段者",
+        "condition": "使用上段架式攻击，打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "High Stance Novice",
+        "condition": "Defeat a certain number of enemies with High Stance attacks."
+      },
+      "ja-JP": {
+        "name": "上段を学びし者",
+        "condition": "上段構え攻撃で敵を一定数以上倒した。"
+      }
+    },
+    "24694": {
+      "zh-CN": {
+        "name": "木灵爱好家",
+        "condition": "在各地送回了一定以上数量的木灵。"
+      },
+      "en-US": {
+        "name": "Kodama Enthusiast",
+        "condition": "Return a certain number of Kodama in each region."
+      },
+      "ja-JP": {
+        "name": "木霊愛好家",
+        "condition": "各地の木霊を一定数以上帰した。"
+      }
+    },
+    "24720": {
+      "zh-CN": {
+        "name": "讨伐冒疾鬼者",
+        "condition": "打倒了冒疾鬼一定次数以上。"
+      },
+      "en-US": {
+        "name": "Demon of Envy Conqueror",
+        "condition": "Defeat Demon of Envy a certain number of times."
+      },
+      "ja-JP": {
+        "name": "冒疾鬼を討つ者",
+        "condition": "冒疾鬼を一定数以上倒した。"
+      }
+    },
+    "24803": {
+      "zh-CN": {
+        "name": "讨伐由井正雪者",
+        "condition": "打倒了一定数量以上的由井正雪。"
+      },
+      "en-US": {
+        "name": "Yui Shosetsu Conqueror",
+        "condition": "Defeat Yui Shosetsu a certain number of times."
+      },
+      "ja-JP": {
+        "name": "由井正雪を討つ者",
+        "condition": "由井正雪を一定数以上倒した。"
+      }
+    },
+    "25029": {
+      "zh-CN": {
+        "name": "狩猎飞缘魔者",
+        "condition": "打倒了一定以上数量的飞缘魔。"
+      },
+      "en-US": {
+        "name": "Hino-enma Hunter",
+        "condition": "Defeat Hino-enma a certain number of times."
+      },
+      "ja-JP": {
+        "name": "飛縁魔を狩る者",
+        "condition": "飛縁魔を一定数以上倒した。"
+      }
+    },
+    "25030": {
+      "zh-CN": {
+        "name": "狩猎轮入道者",
+        "condition": "打倒了一定以上数量的轮入道。"
+      },
+      "en-US": {
+        "name": "Wheelmonk Hunter",
+        "condition": "Defeat a certain number of Wheelmonks."
+      },
+      "ja-JP": {
+        "name": "輪入道を狩る者",
+        "condition": "輪入道を一定数以上倒した。"
+      }
+    },
+    "25033": {
+      "zh-CN": {
+        "name": "率领妖怪者",
+        "condition": "召唤的妖怪种类达到了一定以上数量。"
+      },
+      "en-US": {
+        "name": "Yokai Commander",
+        "condition": "Summon a certain number of different types of yokai."
+      },
+      "ja-JP": {
+        "name": "あやかしを率いる者",
+        "condition": "使役符で呼び出したあやかしの種類が一定数以上になった。"
+      }
+    },
+    "25208": {
+      "zh-CN": {
+        "name": "消灭小地狱者",
+        "condition": "净化了一定以上数量的小地狱。"
+      },
+      "en-US": {
+        "name": "Lesser Crucible Eradicator",
+        "condition": "Cleanse a certain number of Lesser Crucibles."
+      },
+      "ja-JP": {
+        "name": "小地獄を滅却する者",
+        "condition": "小地獄を一定数以上浄化した。"
+      }
+    },
+    "25394": {
+      "zh-CN": {
+        "name": "狩猎夜行兵者",
+        "condition": "打倒了一定以上数量的夜行兵。"
+      },
+      "en-US": {
+        "name": "Yagyo Soldier Hunter",
+        "condition": "Defeat a certain number of Yagyo Soldiers."
+      },
+      "ja-JP": {
+        "name": "夜行兵を狩る者",
+        "condition": "夜行兵を一定数以上倒した。"
+      }
+    },
+    "25540": {
+      "zh-CN": {
+        "name": "对抗仁王一难者",
+        "condition": "使敌人身上的仁王一难效果失效的次数达到一定次数以上。"
+      },
+      "en-US": {
+        "name": "Nioh Curse Breaker",
+        "condition": "Nullify enemy Curses of the Nioh a set number of times."
+      },
+      "ja-JP": {
+        "name": "仁王の一難に抗う者",
+        "condition": "敵に付与された仁王の一難を一定回数以上無効化した。"
+      }
+    },
+    "25578": {
+      "zh-CN": {
+        "name": "旋棍高手",
+        "condition": "使用旋棍打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Tonfa Master",
+        "condition": "Defeat a certain number of enemies with tonfa."
+      },
+      "ja-JP": {
+        "name": "旋棍の達人",
+        "condition": "旋棍で敵を一定数以上倒した。"
+      }
+    },
+    "25647": {
+      "zh-CN": {
+        "name": "讨伐罗德里戈者",
+        "condition": "打倒了一定数量以上的罗德里戈。"
+      },
+      "en-US": {
+        "name": "Rodrigo Conqueror",
+        "condition": "Defeat Rodrigo a certain number of times."
+      },
+      "ja-JP": {
+        "name": "ロドリゴを討つ者",
+        "condition": "ロドリゴを一定数以上倒した。"
+      }
+    },
+    "25906": {
+      "zh-CN": {
+        "name": "狩猎古笼火者",
+        "condition": "打倒了一定以上数量的古笼火。"
+      },
+      "en-US": {
+        "name": "Koroka Hunter",
+        "condition": "Defeat a certain number of Koroka."
+      },
+      "ja-JP": {
+        "name": "古籠火を狩る者",
+        "condition": "古籠火を一定数以上倒した。"
+      }
+    },
+    "25978": {
+      "zh-CN": {
+        "name": "薙刀镰高手",
+        "condition": "使用薙刀镰打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Switchglaive Master",
+        "condition": "Defeat a certain number of enemies with switchglaives."
+      },
+      "ja-JP": {
+        "name": "薙刀鎌の達人",
+        "condition": "薙刀鎌で敵を一定数以上倒した。"
+      }
+    },
+    "26014": {
+      "zh-CN": {
+        "name": "对土蜘蛛完全胜利者",
+        "condition": "未曾受到原城的土蜘蛛攻击并将其击破。"
+      },
+      "en-US": {
+        "name": "Tsuchigumo Crusher",
+        "condition": "Defeat Tsuchigumo at Hara Castle without getting hit."
+      },
+      "ja-JP": {
+        "name": "土蜘蛛に完勝せし者",
+        "condition": "原城の土蜘蛛を一度も攻撃を食らわず撃破した。"
+      }
+    },
+    "26433": {
+      "zh-CN": {
+        "name": "讨伐蛇骨婆者",
+        "condition": "打倒了一定以上数量的蛇骨婆。"
+      },
+      "en-US": {
+        "name": "Jakotsu-baba Conqueror",
+        "condition": "Defeat Jakotsu-baba a certain number of times."
+      },
+      "ja-JP": {
+        "name": "蛇骨婆を討つ者",
+        "condition": "蛇骨婆を一定数以上倒した。"
+      }
+    },
+    "26584": {
+      "zh-CN": {
+        "name": "平定岛原据点者",
+        "condition": "在天草大乱中压制了一定以上数量的敌方据点。"
+      },
+      "en-US": {
+        "name": "Peacemaker in Shimabara",
+        "condition": "Capture a certain number of enemy bases in Bloody Insurrection."
+      },
+      "ja-JP": {
+        "name": "島原の拠点を平定せし者",
+        "condition": "「天草大乱」で敵拠点を一定数以上制圧した。"
+      }
+    },
+    "26628": {
+      "zh-CN": {
+        "name": "武士练达者",
+        "condition": "获得了一定以上数量的武士点数。"
+      },
+      "en-US": {
+        "name": "Samurai Elite",
+        "condition": "Acquire a certain number of Samurai Points."
+      },
+      "ja-JP": {
+        "name": "侍の練達者",
+        "condition": "サムライポイントを一定数以上獲得した。"
+      }
+    },
+    "26852": {
+      "zh-CN": {
+        "name": "奉出特级大名器者",
+        "condition": "奉献了一定以上数量的特级大名器。"
+      },
+      "en-US": {
+        "name": "Exotic Item Dedicator",
+        "condition": "Make offerings with Exotic items a certain number of times."
+      },
+      "ja-JP": {
+        "name": "最上大名物を捧げる者",
+        "condition": "最上大名物を一定数以上奉納した。"
+      }
+    },
+    "27033": {
+      "zh-CN": {
+        "name": "讨伐惧鬼者",
+        "condition": "打倒了一定以上数量的惧鬼。"
+      },
+      "en-US": {
+        "name": "Otoroshi Conqueror",
+        "condition": "Defeat Otoroshi a certain number of times."
+      },
+      "ja-JP": {
+        "name": "おとろしを討つ者",
+        "condition": "おとろしを一定数以上倒した。"
+      }
+    },
+    "27090": {
+      "zh-CN": {
+        "name": "忍者初学者",
+        "condition": "获得了一定以上数量的忍者点数。"
+      },
+      "en-US": {
+        "name": "Ninja Initiate",
+        "condition": "Acquire a certain number of Ninja Points."
+      },
+      "ja-JP": {
+        "name": "忍者の入門者",
+        "condition": "ニンジャポイントを一定数以上獲得した。"
+      }
+    },
+    "27265": {
+      "zh-CN": {
+        "name": "对飞缘魔完全胜利者",
+        "condition": "未受到任何攻击，打倒妖姿洞的飞缘魔。"
+      },
+      "en-US": {
+        "name": "Hino-enma Subjugator",
+        "condition": "Defeat the Hino-enma at the Haunting Caves without getting hit."
+      },
+      "ja-JP": {
+        "name": "飛縁魔に完勝せし者",
+        "condition": "妖ヶ姿洞の飛縁魔を一度も攻撃を食らわず撃破した。"
+      }
+    },
+    "27361": {
+      "zh-CN": {
+        "name": "领悟技能者",
+        "condition": "学习了一定以上数量的技能。"
+      },
+      "en-US": {
+        "name": "Skill Novice",
+        "condition": "Learn a certain number of skills."
+      },
+      "ja-JP": {
+        "name": "スキルを知る者",
+        "condition": "スキルを一定数以上習得した。"
+      }
+    },
+    "27428": {
+      "zh-CN": {
+        "name": "对阴摩罗鬼完全胜利者",
+        "condition": "未受到任何攻击，打倒清水寺的阴摩罗鬼。"
+      },
+      "en-US": {
+        "name": "Onmoraki Subjugator",
+        "condition": "Defeat Onmoraki at Kiyomizu Temple without getting hit."
+      },
+      "ja-JP": {
+        "name": "陰摩羅鬼に完勝せし者",
+        "condition": "清水寺の陰摩羅鬼を一度も攻撃を食らわず撃破した。"
+      }
+    },
+    "27621": {
+      "zh-CN": {
+        "name": "狩猎泥入道者",
+        "condition": "打倒了一定数量以上的泥入道。"
+      },
+      "en-US": {
+        "name": "Doronyudo Hunter",
+        "condition": "Defeat a certain number of Doronyudo."
+      },
+      "ja-JP": {
+        "name": "泥入道を狩る者",
+        "condition": "泥入道を一定数以上倒した。"
+      }
+    },
+    "27644": {
+      "zh-CN": {
+        "name": "知晓合轴者",
+        "condition": "进行一定次数以上的合轴。"
+      },
+      "en-US": {
+        "name": "Scroll Transference Novice",
+        "condition": "Perform Scroll Transference a set number of times."
+      },
+      "ja-JP": {
+        "name": "軸移しを知る者",
+        "condition": "軸移しを一定回数以上行った。"
+      }
+    },
+    "27676": {
+      "zh-CN": {
+        "name": "庆安地狱见佛者",
+        "condition": "在庆安地狱变中解锁了一定以上数量的地狱佛。"
+      },
+      "en-US": {
+        "name": "Bodhisattva Statue Tracker in Keian",
+        "condition": "Unlock a certain number of Bodhisattva Statues in Hell Rising."
+      },
+      "ja-JP": {
+        "name": "慶安の地獄に仏を見た者",
+        "condition": "「慶安地獄変」で地獄仏を一定数以上解放した。"
+      }
+    },
+    "27789": {
+      "zh-CN": {
+        "name": "献上神器者",
+        "condition": "奉献了一定以上数量的神器。"
+      },
+      "en-US": {
+        "name": "Divine Item Dedicator",
+        "condition": "Make offerings with Divine items a certain number of times."
+      },
+      "ja-JP": {
+        "name": "神器を献ずる者",
+        "condition": "神器を一定数以上奉納した。"
+      }
+    },
+    "27807": {
+      "zh-CN": {
+        "name": "见过战界的忍者",
+        "condition": "使用忍者风格，打倒了一定数量以上的修罗战场敌人。"
+      },
+      "en-US": {
+        "name": "Witness to Calamity (Ninja)",
+        "condition": "Defeat a certain number of enemies on the Battlefield of Carnage while in Ninja Style."
+      },
+      "ja-JP": {
+        "name": "戦界を見た忍",
+        "condition": "ニンジャスタイルで修羅の戦場の敵を一定数以上倒した。"
+      }
+    },
+    "27838": {
+      "zh-CN": {
+        "name": "狩猎冰柱女者",
+        "condition": "打倒了一定以上数量的冰柱女。"
+      },
+      "en-US": {
+        "name": "Tsurara-onna Hunter",
+        "condition": "Defeat a certain number of Tsurara-onna."
+      },
+      "ja-JP": {
+        "name": "つらら女を狩る者",
+        "condition": "つらら女を一定数以上倒した。"
+      }
+    },
+    "27918": {
+      "zh-CN": {
+        "name": "在地狱深处抗争者",
+        "condition": "在地狱（包含小地狱）打倒了一定数量以上带有一难效果的敌人。"
+      },
+      "en-US": {
+        "name": "Challenger of the Crucible's Depths",
+        "condition": "Defeat a set number of Cursed enemies in the Crucible (including Lesser Crucibles)."
+      },
+      "ja-JP": {
+        "name": "地獄の底で抗う者",
+        "condition": "地獄（小地獄含む）で一難が付与された敵を一定数以上倒した。"
+      }
+    },
+    "28062": {
+      "zh-CN": {
+        "name": "狩猎尸狂者",
+        "condition": "打倒了一定以上数量的尸狂。"
+      },
+      "en-US": {
+        "name": "Revenant Hunter",
+        "condition": "Defeat a certain number of Revenants."
+      },
+      "ja-JP": {
+        "name": "屍狂いを狩る者",
+        "condition": "屍狂いを一定数以上倒した。"
+      }
+    },
+    "28116": {
+      "zh-CN": {
+        "name": "获得名器者",
+        "condition": "获得一定以上数量的名器装备品。"
+      },
+      "en-US": {
+        "name": "Uncommon Item Finder",
+        "condition": "Acquire a certain amount of Uncommon equipment."
+      },
+      "ja-JP": {
+        "name": "名物を得た者",
+        "condition": "名物の装備品を一定数以上入手した。"
+      }
+    },
+    "28126": {
+      "zh-CN": {
+        "name": "与魑魅交易者",
+        "condition": "与魑魅进行一定以上次数的交换。"
+      },
+      "en-US": {
+        "name": "Sudama Customer",
+        "condition": "Exchange with Sudama a certain number of times."
+      },
+      "ja-JP": {
+        "name": "魑魅と取引する者",
+        "condition": "魑魅と一定回数以上交換した。"
+      }
+    },
+    "28151": {
+      "zh-CN": {
+        "name": "讨伐德川庆喜者",
+        "condition": "打倒了一定以上数量的德川庆喜。"
+      },
+      "en-US": {
+        "name": "Tokugawa Yoshinobu Conqueror",
+        "condition": "Defeat Tokugawa Yoshinobu a certain number of times."
+      },
+      "ja-JP": {
+        "name": "徳川慶喜を討つ者",
+        "condition": "徳川慶喜を一定数以上倒した。"
+      }
+    },
+    "28155": {
+      "zh-CN": {
+        "name": "武艺高超的大太刀手",
+        "condition": "使用大太刀打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Odachi Expert",
+        "condition": "Defeat a certain number of enemies with odachi."
+      },
+      "ja-JP": {
+        "name": "手練れの大太刀使い",
+        "condition": "大太刀で敵を一定数以上倒した。"
+      }
+    },
+    "28197": {
+      "zh-CN": {
+        "name": "格挡名手",
+        "condition": "成功发动格挡达到一定次数以上。"
+      },
+      "en-US": {
+        "name": "Deflect Expert",
+        "condition": "Successfully Deflect a certain number of times."
+      },
+      "ja-JP": {
+        "name": "捌きの名人",
+        "condition": "捌きを一定回数以上成功させた。"
+      }
+    },
+    "28261": {
+      "zh-CN": {
+        "name": "善用加工者",
+        "condition": "进行一定以上次数的加工。"
+      },
+      "en-US": {
+        "name": "Reforging Expert",
+        "condition": "Reforge a certain number of times."
+      },
+      "ja-JP": {
+        "name": "加工を活かす者",
+        "condition": "加工を一定回数以上行った。"
+      }
+    },
+    "28480": {
+      "zh-CN": {
+        "name": "善用锻造者",
+        "condition": "进行一定以上次数的锻造。"
+      },
+      "en-US": {
+        "name": "Forging Expert",
+        "condition": "Forge a certain number of times."
+      },
+      "ja-JP": {
+        "name": "鍛造を活かす者",
+        "condition": "鍛造を一定回数以上行った。"
+      }
+    },
+    "28842": {
+      "zh-CN": {
+        "name": "狩猎乌鸦天狗者",
+        "condition": "打倒了一定以上数量的乌鸦天狗。"
+      },
+      "en-US": {
+        "name": "Karasu Tengu Hunter",
+        "condition": "Defeat a certain number of Karasu Tengu."
+      },
+      "ja-JP": {
+        "name": "烏天狗を狩る者",
+        "condition": "烏天狗を一定数以上倒した。"
+      }
+    },
+    "28916": {
+      "zh-CN": {
+        "name": "狩猎油伞妖者",
+        "condition": "打倒了一定以上数量的油伞妖。"
+      },
+      "en-US": {
+        "name": "Karakasa Umbrella Hunter",
+        "condition": "Defeat a certain number of Karakasa Umbrellas."
+      },
+      "ja-JP": {
+        "name": "唐傘お化けを狩る者",
+        "condition": "唐傘お化けを一定数以上倒した。"
+      }
+    },
+    "29001": {
+      "zh-CN": {
+        "name": "多金者",
+        "condition": "累计获得一定金额以上的金钱。"
+      },
+      "en-US": {
+        "name": "Wealthy",
+        "condition": "Acquire a certain total amount of gold."
+      },
+      "ja-JP": {
+        "name": "銭持ち",
+        "condition": "銭を累計で一定額以上入手した。"
+      }
+    },
+    "29562": {
+      "zh-CN": {
+        "name": "对源赖朝完全胜利者",
+        "condition": "未受到任何攻击，打倒大内里的源赖朝。"
+      },
+      "en-US": {
+        "name": "Minamoto no Yoritomo Subjugator",
+        "condition": "Defeat Minamoto no Yoritomo at the Palace without getting hit."
+      },
+      "ja-JP": {
+        "name": "源頼朝に完勝せし者",
+        "condition": "大内裏の源頼朝を一度も攻撃を食らわず撃破した。"
+      }
+    },
+    "29669": {
+      "zh-CN": {
+        "name": "疾驰者",
+        "condition": "用疾风奔驰移动累计达到了一定距离以上。"
+      },
+      "en-US": {
+        "name": "Breeze Stepper",
+        "condition": "Travel a certain total distance using Gale Sprint."
+      },
+      "ja-JP": {
+        "name": "疾き者",
+        "condition": "累計で一定以上の距離を疾風駆けで移動した。"
+      }
+    },
+    "29803": {
+      "zh-CN": {
+        "name": "怜惜地藏者",
+        "condition": "在各地参拜了一定以上数量的六地藏。"
+      },
+      "en-US": {
+        "name": "Jizo Appreciator",
+        "condition": "Pray at the Six Jizo in each region a certain number of times."
+      },
+      "ja-JP": {
+        "name": "地蔵を慈しむ者",
+        "condition": "各地の六地蔵を一定数以上拝んだ。"
+      }
+    },
+    "30303": {
+      "zh-CN": {
+        "name": "击溃碧眼武士者",
+        "condition": "打倒了一定数量以上的碧眼武士。"
+      },
+      "en-US": {
+        "name": "Blue-Eyed Samurai Crusher",
+        "condition": "Defeat the Blue-Eyed Samurai a certain number of times."
+      },
+      "ja-JP": {
+        "name": "青き目のサムライを打ち破りし者",
+        "condition": "青き目のサムライを一定数以上倒した。"
+      }
+    },
+    "30326": {
+      "zh-CN": {
+        "name": "追求忍道者",
+        "condition": "使用忍者风格攻击，对敌人累计造成一定数值以上的伤害。"
+      },
+      "en-US": {
+        "name": "Aspiring Ninja",
+        "condition": "Deal a certain amount of total damage to enemies with attacks while in Ninja Style."
+      },
+      "ja-JP": {
+        "name": "忍道を志す者",
+        "condition": "ニンジャスタイル中の攻撃で敵に累計で一定量以上のダメージを与えた。"
+      }
+    },
+    "30332": {
+      "zh-CN": {
+        "name": "百发百中",
+        "condition": "用远距离武器射击敌人弱点超过了一定次数。"
+      },
+      "en-US": {
+        "name": "Eagle Eye",
+        "condition": "Strike an enemy's weak spot with ranged weapons a certain number of times."
+      },
+      "ja-JP": {
+        "name": "一射必中",
+        "condition": "遠距離武器で敵の弱点を一定回数以上撃った。"
+      }
+    },
+    "30434": {
+      "zh-CN": {
+        "name": "地狱武器化身",
+        "condition": "使用地狱武器打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Crucible Weapon Incarnate",
+        "condition": "Defeat a certain number of enemies with Crucible weapons."
+      },
+      "ja-JP": {
+        "name": "地獄武器の化身",
+        "condition": "地獄武器で敵を一定数以上倒した。"
+      }
+    },
+    "30556": {
+      "zh-CN": {
+        "name": "追求武士道者",
+        "condition": "使用武士风格攻击，对敌人累计造成一定数值以上的伤害。"
+      },
+      "en-US": {
+        "name": "Aspiring Warrior",
+        "condition": "Deal a certain amount of total damage to enemies with attacks while in Samurai Style."
+      },
+      "ja-JP": {
+        "name": "侍道を志す者",
+        "condition": "サムライスタイル中の攻撃で敵に累計で一定量以上のダメージを与えた。"
+      }
+    },
+    "30680": {
+      "zh-CN": {
+        "name": "对大天狗完全胜利者",
+        "condition": "未受到任何攻击，打倒鞍马山的大天狗。"
+      },
+      "en-US": {
+        "name": "Great Tengu Subjugator",
+        "condition": "Defeat Great Tengu at Mt. Kurama without getting hit."
+      },
+      "ja-JP": {
+        "name": "大天狗に完勝せし者",
+        "condition": "鞍馬山の大天狗を一度も攻撃を食らわず撃破した。"
+      }
+    },
+    "30916": {
+      "zh-CN": {
+        "name": "大招反击好手",
+        "condition": "成功发动大招反击达到一定次数以上。"
+      },
+      "en-US": {
+        "name": "Burst Break Novice",
+        "condition": "Successfully perform a certain number of Burst Breaks."
+      },
+      "ja-JP": {
+        "name": "大技返しの使い手",
+        "condition": "大技返しを一定回数以上成功させた。"
+      }
+    },
+    "30945": {
+      "zh-CN": {
+        "name": "庆安木灵发现者",
+        "condition": "在庆安地狱变各地送回了一定以上数量的木灵。"
+      },
+      "en-US": {
+        "name": "Kodama Watcher in Keian",
+        "condition": "Return a certain number of Kodama in each region in Hell Rising."
+      },
+      "ja-JP": {
+        "name": "慶安の木霊発見者",
+        "condition": "「慶安地獄変」で各地の木霊を一定数以上帰した。"
+      }
+    },
+    "31372": {
+      "zh-CN": {
+        "name": "讨伐源赖朝者",
+        "condition": "打倒了一定以上数量的源赖朝。"
+      },
+      "en-US": {
+        "name": "Minamoto no Yoritomo Conqueror",
+        "condition": "Defeat Minamoto no Yoritomo a certain number of times."
+      },
+      "ja-JP": {
+        "name": "源頼朝を討つ者",
+        "condition": "源頼朝を一定数以上倒した。"
+      }
+    },
+    "31556": {
+      "zh-CN": {
+        "name": "狩猎朱盆者",
+        "condition": "打倒了一定以上数量的朱盆。"
+      },
+      "en-US": {
+        "name": "Shunobon Hunter",
+        "condition": "Defeat a certain number of Shunobon."
+      },
+      "ja-JP": {
+        "name": "朱の盆を狩る者",
+        "condition": "朱の盆を一定数以上倒した。"
+      }
+    },
+    "31678": {
+      "zh-CN": {
+        "name": "对山姬完全胜利者",
+        "condition": "未曾受到云仙岳的山姬攻击并将其击破。"
+      },
+      "en-US": {
+        "name": "Yamahime Subjugator",
+        "condition": "Defeat Yamahime at Mount Unzen without getting hit."
+      },
+      "ja-JP": {
+        "name": "山姫に完勝せし者",
+        "condition": "雲仙岳の山姫を一度も攻撃を食らわず撃破した。"
+      }
+    },
+    "31875": {
+      "zh-CN": {
+        "name": "狩猎雷兽者",
+        "condition": "打倒了一定以上数量的雷兽。"
+      },
+      "en-US": {
+        "name": "Raiju Hunter",
+        "condition": "Defeat a certain number of Raiju."
+      },
+      "ja-JP": {
+        "name": "雷獣を狩る者",
+        "condition": "雷獣を一定数以上倒した。"
+      }
+    },
+    "31917": {
+      "zh-CN": {
+        "name": "独当一面的盾矛手",
+        "condition": "使用盾矛打倒了一定数量以上的敌人。"
+      },
+      "en-US": {
+        "name": "Hoko & Shield Adept",
+        "condition": "Defeat a certain number of enemies with hoko & shields."
+      },
+      "ja-JP": {
+        "name": "一人前の鉾盾使い",
+        "condition": "鉾盾で敵を一定数以上倒した。"
+      }
+    },
+    "31930": {
+      "zh-CN": {
+        "name": "武艺高超的长枪手",
+        "condition": "使用枪打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Spear Expert",
+        "condition": "Defeat a certain number of enemies with spears."
+      },
+      "ja-JP": {
+        "name": "手練れの槍使い",
+        "condition": "槍で敵を一定数以上倒した。"
+      }
+    },
+    "32060": {
+      "zh-CN": {
+        "name": "讨伐祟枭者",
+        "condition": "打倒了一定数量以上的祟枭。"
+      },
+      "en-US": {
+        "name": "Tatarimokke Conqueror",
+        "condition": "Defeat Tatarimokke a certain number of times."
+      },
+      "ja-JP": {
+        "name": "たたりもっけを討つ者",
+        "condition": "たたりもっけを一定数以上倒した。"
+      }
+    },
+    "32360": {
+      "zh-CN": {
+        "name": "机关棍高手",
+        "condition": "使用机关棍打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Splitstaff Master",
+        "condition": "Defeat a certain number of enemies with splitstaves."
+      },
+      "ja-JP": {
+        "name": "仕込棍の達人",
+        "condition": "仕込棍で敵を一定数以上倒した。"
+      }
+    },
+    "32391": {
+      "zh-CN": {
+        "name": "穷极阴阳术者",
+        "condition": "使用阴阳术打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Exceptional Onmyo Mage",
+        "condition": "Defeat a certain number of enemies with Onmyo Magic."
+      },
+      "ja-JP": {
+        "name": "陰陽術を極めし者",
+        "condition": "陰陽術で敵を一定数以上倒した。"
+      }
+    },
+    "32398": {
+      "zh-CN": {
+        "name": "残心名手",
+        "condition": "残心成功达一定次数以上。"
+      },
+      "en-US": {
+        "name": "Ki Pulse Expert",
+        "condition": "Successfully perform a certain number of Ki Pulses."
+      },
+      "ja-JP": {
+        "name": "残心の名人",
+        "condition": "残心を一定回数以上成功させた。"
+      }
+    },
+    "32402": {
+      "zh-CN": {
+        "name": "锁镰高手",
+        "condition": "使用锁镰打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Kusarigama Master",
+        "condition": "Defeat a certain number of enemies with kusarigama."
+      },
+      "ja-JP": {
+        "name": "鎖鎌の達人",
+        "condition": "鎖鎌で敵を一定数以上倒した。"
+      }
+    },
+    "32763": {
+      "zh-CN": {
+        "name": "识破好手",
+        "condition": "成功发动识破达到一定次数以上。"
+      },
+      "en-US": {
+        "name": "Evade Novice",
+        "condition": "Successfully Evade a certain number of times."
+      },
+      "ja-JP": {
+        "name": "見切りの使い手",
+        "condition": "見切りを一定回数以上成功させた。"
+      }
+    },
+    "32834": {
+      "zh-CN": {
+        "name": "击溃武田信玄者",
+        "condition": "打倒了一定以上数量的武田信玄。"
+      },
+      "en-US": {
+        "name": "Takeda Shingen Crusher",
+        "condition": "Defeat Takeda Shingen a certain number of times."
+      },
+      "ja-JP": {
+        "name": "武田信玄を打ち破りし者",
+        "condition": "武田信玄を一定数以上倒した。"
+      }
+    },
+    "33022": {
+      "zh-CN": {
+        "name": "净化庆安小地狱者",
+        "condition": "在庆安地狱变中净化了一定以上数量的小地狱。"
+      },
+      "en-US": {
+        "name": "Lesser Crucible Cleanser in Keian",
+        "condition": "Cleanse a certain number of Lesser Crucibles in Hell Rising."
+      },
+      "ja-JP": {
+        "name": "慶安の小地獄を浄化する者",
+        "condition": "「慶安地獄変」で小地獄を一定数以上浄化した。"
+      }
+    },
+    "33027": {
+      "zh-CN": {
+        "name": "收集魂核者",
+        "condition": "获得一定以上数量的魂核。"
+      },
+      "en-US": {
+        "name": "Soul Core Collector",
+        "condition": "Acquire a certain number of Soul Cores."
+      },
+      "ja-JP": {
+        "name": "魂代を集める者",
+        "condition": "魂代を一定数以上入手した。"
+      }
+    },
+    "33174": {
+      "zh-CN": {
+        "name": "善用分解者",
+        "condition": "进行一定以上次数的分解。"
+      },
+      "en-US": {
+        "name": "Disassembly Expert",
+        "condition": "Disassemble a certain number of times."
+      },
+      "ja-JP": {
+        "name": "分解を活かす者",
+        "condition": "分解を一定回数以上行った。"
+      }
+    },
+    "33417": {
+      "zh-CN": {
+        "name": "对由井正雪完全胜利者",
+        "condition": "未曾受到道灌山的由井正雪攻击并将其击破。"
+      },
+      "en-US": {
+        "name": "Yui Shosetsu Subjugator",
+        "condition": "Defeat Yui Shosetsu at Dokanyama without getting hit."
+      },
+      "ja-JP": {
+        "name": "由井正雪に完勝せし者",
+        "condition": "道灌山の由井正雪を一度も攻撃を食らわず撃破した。"
+      }
+    },
+    "33588": {
+      "zh-CN": {
+        "name": "对蛇骨婆完全胜利者",
+        "condition": "未受到任何攻击，打倒滨松城的蛇骨婆。"
+      },
+      "en-US": {
+        "name": "Jakotsu-baba Subjugator",
+        "condition": "Defeat the Jakotsu-baba at Hamamatsu Castle without getting hit."
+      },
+      "ja-JP": {
+        "name": "蛇骨婆に完勝せし者",
+        "condition": "浜松城下の蛇骨婆を一度も攻撃を食らわず撃破した。"
+      }
+    },
+    "33653": {
+      "zh-CN": {
+        "name": "独当一面的忍双刀手",
+        "condition": "使用忍双刀打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Dual Ninja Swords Adept",
+        "condition": "Defeat a certain number of enemies with dual ninja swords."
+      },
+      "ja-JP": {
+        "name": "一人前の忍二刀使い",
+        "condition": "忍二刀で敵を一定数以上倒した。"
+      }
+    },
+    "33772": {
+      "zh-CN": {
+        "name": "受守护灵庇佑者",
+        "condition": "守护灵总数达到了一定以上数量。"
+      },
+      "en-US": {
+        "name": "Guardian Spirit Recipient",
+        "condition": "Acquire a certain number of Guardian Spirits."
+      },
+      "ja-JP": {
+        "name": "守護霊の加護を受けし者",
+        "condition": "守護霊の数が一定数以上になった。"
+      }
+    },
+    "34032": {
+      "zh-CN": {
+        "name": "狩猎鬼火者",
+        "condition": "打倒了一定以上数量的鬼火。"
+      },
+      "en-US": {
+        "name": "Oni-bi Hunter",
+        "condition": "Defeat a certain number of Oni-bi."
+      },
+      "ja-JP": {
+        "name": "鬼火を狩る者",
+        "condition": "鬼火を一定数以上倒した。"
+      }
+    },
+    "34051": {
+      "zh-CN": {
+        "name": "用刀高手",
+        "condition": "使用刀打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Sword Master",
+        "condition": "Defeat a certain number of enemies with swords."
+      },
+      "ja-JP": {
+        "name": "刀の達人",
+        "condition": "刀で敵を一定数以上倒した。"
+      }
+    },
+    "34549": {
+      "zh-CN": {
+        "name": "修成地狱武技者",
+        "condition": "学习了一定以上数量的地狱武技。"
+      },
+      "en-US": {
+        "name": "Crucible Arts Scholar",
+        "condition": "Learn a certain number of Crucible Arts."
+      },
+      "ja-JP": {
+        "name": "地獄武技を修めし者",
+        "condition": "地獄武技を一定数以上習得した。"
+      }
+    },
+    "34580": {
+      "zh-CN": {
+        "name": "心血来潮的庆安好心人",
+        "condition": "在庆安地狱变中完成了一定以上数量的奇谭。"
+      },
+      "en-US": {
+        "name": "Fickle Helper in Keian",
+        "condition": "Complete a certain number of Myths in Hell Rising."
+      },
+      "ja-JP": {
+        "name": "慶安の気まぐれな世話焼き",
+        "condition": "「慶安地獄変」で奇譚を一定数以上達成した。"
+      }
+    },
+    "34711": {
+      "zh-CN": {
+        "name": "断绝常暗者",
+        "condition": "消弭了一定以上数量的常暗。"
+      },
+      "en-US": {
+        "name": "Dark Realm Terminator",
+        "condition": "Dispel a certain number of Dark Realms."
+      },
+      "ja-JP": {
+        "name": "常闇を断つ者",
+        "condition": "常闇を一定数以上晴らした。"
+      }
+    },
+    "35050": {
+      "zh-CN": {
+        "name": "净化小地狱者",
+        "condition": "净化了一定以上数量的小地狱。"
+      },
+      "en-US": {
+        "name": "Lesser Crucible Cleanser",
+        "condition": "Cleanse a certain number of Lesser Crucibles."
+      },
+      "ja-JP": {
+        "name": "小地獄を浄化する者",
+        "condition": "小地獄を一定数以上浄化した。"
+      }
+    },
+    "35184": {
+      "zh-CN": {
+        "name": "善擦爱好家",
+        "condition": "在各地抚摸了一定以上数量的善擦。"
+      },
+      "en-US": {
+        "name": "Scampuss Enthusiast",
+        "condition": "Pet Scampusses in each region a certain number of times."
+      },
+      "ja-JP": {
+        "name": "すねこすり愛好家",
+        "condition": "各地のすねこすりを一定数以上撫でた。"
+      }
+    },
+    "35193": {
+      "zh-CN": {
+        "name": "武艺高超的旋棍好手",
+        "condition": "使用旋棍打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Tonfa Expert",
+        "condition": "Defeat a certain number of enemies with tonfa."
+      },
+      "ja-JP": {
+        "name": "手練れの旋棍使い",
+        "condition": "旋棍で敵を一定数以上倒した。"
+      }
+    },
+    "35567": {
+      "zh-CN": {
+        "name": "讨伐鸟翼修罗者",
+        "condition": "打倒了一定数量以上的鸟翼修罗。"
+      },
+      "en-US": {
+        "name": "Feathered Demon Conqueror",
+        "condition": "Defeat Feathered Demon a certain number of times."
+      },
+      "ja-JP": {
+        "name": "鳥翼の修羅を討つ者",
+        "condition": "鳥翼の修羅を一定数以上倒した。"
+      }
+    },
+    "35605": {
+      "zh-CN": {
+        "name": "鉴赏秘传书者",
+        "condition": "获得一定以上数量的秘传书。"
+      },
+      "en-US": {
+        "name": "Secret Skills Text Collector",
+        "condition": "Acquire a certain number of Secret Skills Texts."
+      },
+      "ja-JP": {
+        "name": "秘伝書を見た者",
+        "condition": "秘伝書を一定数以上入手した。"
+      }
+    },
+    "35709": {
+      "zh-CN": {
+        "name": "狩猎蛤蟆附身者",
+        "condition": "打倒了一定以上数量的蛤蟆附身。"
+      },
+      "en-US": {
+        "name": "Gamatsuki Hunter",
+        "condition": "Defeat a certain number of Gamatsuki."
+      },
+      "ja-JP": {
+        "name": "蝦蟇憑きを狩る者",
+        "condition": "蝦蟇憑きを一定数以上倒した。"
+      }
+    },
+    "35838": {
+      "zh-CN": {
+        "name": "跨越灵脉者",
+        "condition": "通过了一定以上数量的灵脉。"
+      },
+      "en-US": {
+        "name": "Spirit Vein Surmounter",
+        "condition": "Traverse a certain number of Spirit Veins."
+      },
+      "ja-JP": {
+        "name": "霊脈を越える者",
+        "condition": "霊脈を一定数以上踏破した。"
+      }
+    },
+    "35920": {
+      "zh-CN": {
+        "name": "获得制作指南者",
+        "condition": "获得一定以上数量的制作指南。"
+      },
+      "en-US": {
+        "name": "Craft Guides Connoisseur",
+        "condition": "Acquire a certain number of craft guides."
+      },
+      "ja-JP": {
+        "name": "作製手引を得た者",
+        "condition": "作製手引を一定数以上入手した。"
+      }
+    },
+    "35960": {
+      "zh-CN": {
+        "name": "对抗苦难者",
+        "condition": "使敌人身上的一难效果失效达到一定次数。"
+      },
+      "en-US": {
+        "name": "Curse Breaker",
+        "condition": "Nullify enemy Curses a set number of times."
+      },
+      "ja-JP": {
+        "name": "一難に抗う者",
+        "condition": "敵に付与された一難を一定回数以上無効化した。"
+      }
+    },
+    "36096": {
+      "zh-CN": {
+        "name": "正面对决的强者",
+        "condition": "未启用任何技能击破头目。"
+      },
+      "en-US": {
+        "name": "Flawless Victory",
+        "condition": "Defeat a boss without activating a single skill."
+      },
+      "ja-JP": {
+        "name": "真っ向勝負の強者",
+        "condition": "スキルを一つも有効にせずにボスを撃破した。"
+      }
+    },
+    "36149": {
+      "zh-CN": {
+        "name": "收集秘传书者",
+        "condition": "获得一定以上数量的秘传书。"
+      },
+      "en-US": {
+        "name": "Secret Skills Text Curator",
+        "condition": "Acquire a certain number of Secret Skills Texts."
+      },
+      "ja-JP": {
+        "name": "秘伝書を集める者",
+        "condition": "秘伝書を一定数以上入手した。"
+      }
+    },
+    "36191": {
+      "zh-CN": {
+        "name": "独当一面的手甲好手",
+        "condition": "使用手甲打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Cestus Adept",
+        "condition": "Defeat a certain number of enemies with cestuses."
+      },
+      "ja-JP": {
+        "name": "一人前の手甲使い",
+        "condition": "手甲で敵を一定数以上倒した。"
+      }
+    },
+    "36288": {
+      "zh-CN": {
+        "name": "狩猎撒沙婆婆者",
+        "condition": "打倒了一定以上数量的撒沙婆婆。"
+      },
+      "en-US": {
+        "name": "Sunakake-baba Hunter",
+        "condition": "Defeat a certain number of Sunakake-baba."
+      },
+      "ja-JP": {
+        "name": "砂かけ婆を狩る者",
+        "condition": "砂かけ婆を一定数以上倒した。"
+      }
+    },
+    "36545": {
+      "zh-CN": {
+        "name": "受守护灵庇佑保护者",
+        "condition": "守护灵总数达到了一定以上数量。"
+      },
+      "en-US": {
+        "name": "Guardian Spirit Protectee",
+        "condition": "Acquire a certain number of Guardian Spirits."
+      },
+      "ja-JP": {
+        "name": "守護霊の加護に守られし者",
+        "condition": "守護霊の数が一定数以上になった。"
+      }
+    },
+    "36665": {
+      "zh-CN": {
+        "name": "讨伐金井半兵卫者",
+        "condition": "打倒了一定数量以上的金井半兵卫。"
+      },
+      "en-US": {
+        "name": "Kanai Hanbei Conqueror",
+        "condition": "Defeat Kanai Hanbei a certain number of times."
+      },
+      "ja-JP": {
+        "name": "金井半兵衛を討つ者",
+        "condition": "金井半兵衛を一定数以上倒した。"
+      }
+    },
+    "37019": {
+      "zh-CN": {
+        "name": "尊崇魂核者",
+        "condition": "获得一定以上数量的魂核。"
+      },
+      "en-US": {
+        "name": "Soul Core Appreciator",
+        "condition": "Acquire a certain number of Soul Cores."
+      },
+      "ja-JP": {
+        "name": "魂代を尊ぶ者",
+        "condition": "魂代を一定数以上入手した。"
+      }
+    },
+    "37021": {
+      "zh-CN": {
+        "name": "武艺精湛的忍者",
+        "condition": "使用忍者风格攻击，打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Master Ninja",
+        "condition": "Defeat a certain number of enemies with attacks while in Ninja Style."
+      },
+      "ja-JP": {
+        "name": "達人の忍者",
+        "condition": "ニンジャスタイル中の攻撃で敵を一定数以上倒した。"
+      }
+    },
+    "37045": {
+      "zh-CN": {
+        "name": "收藏大名器者",
+        "condition": "获得一定以上数量的大名器装备品。"
+      },
+      "en-US": {
+        "name": "Rare Item Collector",
+        "condition": "Acquire a certain amount of Rare equipment."
+      },
+      "ja-JP": {
+        "name": "大名物を集める者",
+        "condition": "大名物の装備品を一定数以上入手した。"
+      }
+    },
+    "37063": {
+      "zh-CN": {
+        "name": "狩猎外道兵者",
+        "condition": "打倒了一定以上数量的外道兵。"
+      },
+      "en-US": {
+        "name": "Aberrant Soldier Hunter",
+        "condition": "Defeat a certain number of Aberrant Soldiers."
+      },
+      "ja-JP": {
+        "name": "外道兵を狩る者",
+        "condition": "外道兵を一定数以上倒した。"
+      }
+    },
+    "37102": {
+      "zh-CN": {
+        "name": "生杀予夺",
+        "condition": "在不打倒头目以外之敌人的状态下完成地狱。"
+      },
+      "en-US": {
+        "name": "Power of Life and Death",
+        "condition": "Clear the Crucible without killing any enemy other than the boss."
+      },
+      "ja-JP": {
+        "name": "生殺与奪",
+        "condition": "ボス以外の敵を倒さずに地獄をクリアした。"
+      }
+    },
+    "37168": {
+      "zh-CN": {
+        "name": "平定据点者",
+        "condition": "压制了一定以上数量的敌方据点。"
+      },
+      "en-US": {
+        "name": "Peacemaker",
+        "condition": "Capture a certain number of enemy bases."
+      },
+      "ja-JP": {
+        "name": "拠点を平定せし者",
+        "condition": "敵拠点を一定数以上制圧した。"
+      }
+    },
+    "37236": {
+      "zh-CN": {
+        "name": "千里疾驰者",
+        "condition": "用疾风奔驰移动累计达到了一定距离以上。"
+      },
+      "en-US": {
+        "name": "Gale Caller",
+        "condition": "Travel a certain total distance using Gale Sprint."
+      },
+      "ja-JP": {
+        "name": "千里の走者",
+        "condition": "累計で一定以上の距離を疾風駆けで移動した。"
+      }
+    },
+    "37389": {
+      "zh-CN": {
+        "name": "狩猎狱卒鬼者",
+        "condition": "打倒了一定以上数量的狱卒鬼。"
+      },
+      "en-US": {
+        "name": "Jailer Oni Hunter",
+        "condition": "Defeat a certain number of Jailer Oni."
+      },
+      "ja-JP": {
+        "name": "獄卒鬼を狩る者",
+        "condition": "獄卒鬼を一定数以上倒した。"
+      }
+    },
+    "37441": {
+      "zh-CN": {
+        "name": "战界荡平者",
+        "condition": "完成修罗战场的次数达到一定次数以上。"
+      },
+      "en-US": {
+        "name": "Calamitous Traveler",
+        "condition": "Complete a set number of Battlefield of Carnage attempts."
+      },
+      "ja-JP": {
+        "name": "戦界の踏破者",
+        "condition": "修羅の戦場を一定回数以上クリアした。"
+      }
+    },
+    "37645": {
+      "zh-CN": {
+        "name": "讨伐酒吞童子者",
+        "condition": "打倒了一定数量以上的酒吞童子。"
+      },
+      "en-US": {
+        "name": "Shuten-doji Conqueror",
+        "condition": "Defeat Shuten-doji a certain number of times."
+      },
+      "ja-JP": {
+        "name": "酒吞童子を討つ者",
+        "condition": "酒吞童子を一定数以上倒した。"
+      }
+    },
+    "37717": {
+      "zh-CN": {
+        "name": "狩猎子泣爷爷者",
+        "condition": "打倒了一定以上数量的子泣爷爷。"
+      },
+      "en-US": {
+        "name": "Konaki-Jiji Hunter",
+        "condition": "Defeat a certain number of Konaki-Jiji."
+      },
+      "ja-JP": {
+        "name": "子泣き爺を狩る者",
+        "condition": "子泣き爺を一定数以上倒した。"
+      }
+    },
+    "37738": {
+      "zh-CN": {
+        "name": "击溃本多忠胜者",
+        "condition": "打倒了一定以上数量的本多忠胜。"
+      },
+      "en-US": {
+        "name": "Honda Tadakatsu Crusher",
+        "condition": "Defeat Honda Tadakatsu a certain number of times."
+      },
+      "ja-JP": {
+        "name": "本多忠勝を打ち破りし者",
+        "condition": "本多忠勝を一定数以上倒した。"
+      }
+    },
+    "37920": {
+      "zh-CN": {
+        "name": "独当一面的地狱武技手",
+        "condition": "使用地狱武技打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Crucible Arts Adept",
+        "condition": "Defeat a certain number of enemies with Crucible Arts."
+      },
+      "ja-JP": {
+        "name": "一人前の地獄武技使い",
+        "condition": "地獄武技で敵を一定数以上倒した。"
+      }
+    },
+    "38007": {
+      "zh-CN": {
+        "name": "讨伐阴摩罗鬼者",
+        "condition": "打倒了一定以上数量的阴摩罗鬼。"
+      },
+      "en-US": {
+        "name": "Onmoraki Conqueror",
+        "condition": "Defeat Onmoraki a certain number of times."
+      },
+      "ja-JP": {
+        "name": "陰摩羅鬼を討つ者",
+        "condition": "陰摩羅鬼を一定数以上倒した。"
+      }
+    },
+    "38305": {
+      "zh-CN": {
+        "name": "穷极合魂者",
+        "condition": "除配件以外，所有装备皆达到了+10以上。"
+      },
+      "en-US": {
+        "name": "Soul Match Grand Master",
+        "condition": "Equip all slots with equipment of +10 or greater (excluding accessories)."
+      },
+      "ja-JP": {
+        "name": "魂合わせを極めし者",
+        "condition": "小物を除く全装備部位を+10以上にした。"
+      }
+    },
+    "38775": {
+      "zh-CN": {
+        "name": "活用技能的忍者",
+        "condition": "忍者技能的技能容量上限达到了一定程度以上。"
+      },
+      "en-US": {
+        "name": "Skilled Ninja",
+        "condition": "Increase skill capacity for Ninja Skills to a certain amount."
+      },
+      "ja-JP": {
+        "name": "スキルを活かす忍者",
+        "condition": "ニンジャスキルのスキル容量上限が一定以上になった。"
+      }
+    },
+    "39000": {
+      "zh-CN": {
+        "name": "讨伐傲岸鬼者",
+        "condition": "打倒了傲岸鬼一定次数以上。"
+      },
+      "en-US": {
+        "name": "Demon of Pride Conqueror",
+        "condition": "Defeat Demon of Pride a certain number of times."
+      },
+      "ja-JP": {
+        "name": "傲岸鬼を討つ者",
+        "condition": "傲岸鬼を一定数以上倒した。"
+      }
+    },
+    "39011": {
+      "zh-CN": {
+        "name": "对大蛤蟆完全胜利者",
+        "condition": "在未受任何攻击的情况下，击败幽谷修炼场的大蛤蟆。"
+      },
+      "en-US": {
+        "name": "Giant Toad Subjugator",
+        "condition": "Defeat Giant Toad at the Ravine Training Ground without getting hit."
+      },
+      "ja-JP": {
+        "name": "大蝦蟇に完勝せし者",
+        "condition": "幽谷の稽古場の大蝦蟇を一度も攻撃を食らわず撃破した。"
+      }
+    },
+    "39431": {
+      "zh-CN": {
+        "name": "武艺高超的双刀手",
+        "condition": "使用双刀打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Dual Swords Veteran",
+        "condition": "Defeat a certain number of enemies with dual swords."
+      },
+      "ja-JP": {
+        "name": "手練れの二刀使い",
+        "condition": "二刀で敵を一定数以上倒した。"
+      }
+    },
+    "39496": {
+      "zh-CN": {
+        "name": "残心高手",
+        "condition": "残心成功达一定次数以上。"
+      },
+      "en-US": {
+        "name": "Ki Pulse Master",
+        "condition": "Successfully perform a certain number of Ki Pulses."
+      },
+      "ja-JP": {
+        "name": "残心の達人",
+        "condition": "残心を一定回数以上成功させた。"
+      }
+    },
+    "39551": {
+      "zh-CN": {
+        "name": "武艺高超的锁镰手",
+        "condition": "使用锁镰打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Kusarigama Expert",
+        "condition": "Defeat a certain number of enemies with kusarigama."
+      },
+      "ja-JP": {
+        "name": "手練れの鎖鎌使い",
+        "condition": "鎖鎌で敵を一定数以上倒した。"
+      }
+    },
+    "39600": {
+      "zh-CN": {
+        "name": "击溃柳生十兵卫者",
+        "condition": "打倒了柳生十兵卫一定次数以上。"
+      },
+      "en-US": {
+        "name": "Yagyu Jubei Crusher",
+        "condition": "Defeat Yagyu Jubei a certain number of times."
+      },
+      "ja-JP": {
+        "name": "柳生十兵衛を打ち破りし者",
+        "condition": "柳生十兵衛を一定数以上倒した。"
+      }
+    },
+    "39634": {
+      "zh-CN": {
+        "name": "岛原千千古发现者",
+        "condition": "在天草大乱各地抚摸了一定以上数量的千千古。"
+      },
+      "en-US": {
+        "name": "Chijiko Watcher in Shimabara",
+        "condition": "Pet Chijiko in each region a certain number of times in Bloody Insurrection."
+      },
+      "ja-JP": {
+        "name": "島原の千々古発見者",
+        "condition": "「天草大乱」で各地の千々古を一定数以上撫でた。"
+      }
+    },
+    "39736": {
+      "zh-CN": {
+        "name": "讨伐大天狗者",
+        "condition": "打倒了一定以上数量的大天狗。"
+      },
+      "en-US": {
+        "name": "Great Tengu Conqueror",
+        "condition": "Defeat the Great Tengu a certain number of times."
+      },
+      "ja-JP": {
+        "name": "大天狗を討つ者",
+        "condition": "大天狗を一定数以上倒した。"
+      }
+    },
+    "39751": {
+      "zh-CN": {
+        "name": "独当一面的大炮手",
+        "condition": "使用大炮打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Cannon Adept",
+        "condition": "Defeat a certain number of enemies with hand cannons."
+      },
+      "ja-JP": {
+        "name": "一人前の大筒使い",
+        "condition": "大筒で敵を一定数以上倒した。"
+      }
+    },
+    "39752": {
+      "zh-CN": {
+        "name": "岛原木灵发现者",
+        "condition": "在天草大乱各地送回了一定以上数量的木灵。"
+      },
+      "en-US": {
+        "name": "Kodama Watcher in Shimabara",
+        "condition": "Return a certain number of Kodama in each region in Bloody Insurrection."
+      },
+      "ja-JP": {
+        "name": "島原の木霊発見者",
+        "condition": "「天草大乱」で各地の木霊を一定数以上帰した。"
+      }
+    },
+    "39890": {
+      "zh-CN": {
+        "name": "独当一面的锁镰手",
+        "condition": "使用锁镰打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Kusarigama Adept",
+        "condition": "Defeat a certain number of enemies with kusarigama."
+      },
+      "ja-JP": {
+        "name": "一人前の鎖鎌使い",
+        "condition": "鎖鎌で敵を一定数以上倒した。"
+      }
+    },
+    "39958": {
+      "zh-CN": {
+        "name": "对德川庆喜完全胜利者",
+        "condition": "未曾受到御所的德川庆喜攻击并将其击破。"
+      },
+      "en-US": {
+        "name": "Tokugawa Yoshinobu Subjugator",
+        "condition": "Defeat Tokugawa Yoshinobu at the Imperial Palace without getting hit."
+      },
+      "ja-JP": {
+        "name": "徳川慶喜に完勝せし者",
+        "condition": "御所の徳川慶喜を一度も攻撃を食らわず撃破した。"
+      }
+    },
+    "39969": {
+      "zh-CN": {
+        "name": "独当一面的机关棍好手",
+        "condition": "使用机关棍打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Splitstaff Adept",
+        "condition": "Defeat a certain number of enemies with splitstaves."
+      },
+      "ja-JP": {
+        "name": "一人前の仕込棍使い",
+        "condition": "仕込棍で敵を一定数以上倒した。"
+      }
+    },
+    "40169": {
+      "zh-CN": {
+        "name": "古道热肠的好心人",
+        "condition": "完成了一定以上数量的奇谭。"
+      },
+      "en-US": {
+        "name": "Enthusiastic Helper",
+        "condition": "Complete a certain number of Myths."
+      },
+      "ja-JP": {
+        "name": "情のある世話焼き",
+        "condition": "奇譚を一定数以上達成した。"
+      }
+    },
+    "40311": {
+      "zh-CN": {
+        "name": "忍者练达者",
+        "condition": "获得了一定以上数量的忍者点数。"
+      },
+      "en-US": {
+        "name": "Ninja Elite",
+        "condition": "Acquire a certain number of Ninja Points."
+      },
+      "ja-JP": {
+        "name": "忍者の練達者",
+        "condition": "ニンジャポイントを一定数以上獲得した。"
+      }
+    },
+    "41130": {
+      "zh-CN": {
+        "name": "狩猎炼造武士者",
+        "condition": "打倒了一定以上数量的炼造武士。"
+      },
+      "en-US": {
+        "name": "Fabricated Warrior Hunter",
+        "condition": "Defeat Fabricated Warrior a certain number of times."
+      },
+      "ja-JP": {
+        "name": "錬造武者を狩る者",
+        "condition": "錬造武者を一定数以上倒した。"
+      }
+    },
+    "41312": {
+      "zh-CN": {
+        "name": "独当一面的双刀手",
+        "condition": "使用双刀打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Dual Swords Adept",
+        "condition": "Defeat a certain number of enemies with dual swords."
+      },
+      "ja-JP": {
+        "name": "一人前の二刀使い",
+        "condition": "二刀で敵を一定数以上倒した。"
+      }
+    },
+    "41615": {
+      "zh-CN": {
+        "name": "狩猎棘饿鬼者",
+        "condition": "打倒了一定以上数量的棘饿鬼。"
+      },
+      "en-US": {
+        "name": "Thorned Gaki Hunter",
+        "condition": "Defeat a certain number of Thorned Gaki."
+      },
+      "ja-JP": {
+        "name": "茨餓鬼を狩る者",
+        "condition": "茨餓鬼を一定数以上倒した。"
+      }
+    },
+    "41618": {
+      "zh-CN": {
+        "name": "富豪者",
+        "condition": "累计获得一定金额以上的金钱。"
+      },
+      "en-US": {
+        "name": "Prosperous",
+        "condition": "Acquire a certain total amount of gold."
+      },
+      "ja-JP": {
+        "name": "大福長者",
+        "condition": "銭を累計で一定額以上入手した。"
+      }
+    },
+    "41619": {
+      "zh-CN": {
+        "name": "武艺高超的忍盾矛手",
+        "condition": "使用忍盾矛打倒了一定数量以上的敌人。"
+      },
+      "en-US": {
+        "name": "Ninja Hoko & Shield Expert",
+        "condition": "Defeat a certain number of enemies with ninja hoko & shields."
+      },
+      "ja-JP": {
+        "name": "手練れの忍鉾盾使い",
+        "condition": "忍鉾盾で敵を一定数以上倒した。"
+      }
+    },
+    "41691": {
+      "zh-CN": {
+        "name": "击溃庆安高手者",
+        "condition": "在庆安地狱变中打倒了一定以上数量的高手。"
+      },
+      "en-US": {
+        "name": "Master Crusher in Keian",
+        "condition": "Defeat a certain number of Masters in Hell Rising."
+      },
+      "ja-JP": {
+        "name": "慶安の達人を打ち破りし者",
+        "condition": "「慶安地獄変」で達人を一定数以上倒した。"
+      }
+    },
+    "42214": {
+      "zh-CN": {
+        "name": "征服灵脉者",
+        "condition": "通过了一定以上数量的灵脉。"
+      },
+      "en-US": {
+        "name": "Spirit Vein Conqueror",
+        "condition": "Traverse a certain number of Spirit Veins."
+      },
+      "ja-JP": {
+        "name": "霊脈を征す者",
+        "condition": "霊脈を一定数以上踏破した。"
+      }
+    },
+    "42400": {
+      "zh-CN": {
+        "name": "穷极武士道者",
+        "condition": "使用武士风格攻击，对敌人累计造成一定数值以上的伤害。"
+      },
+      "en-US": {
+        "name": "Exceptional Warrior",
+        "condition": "Deal a certain amount of total damage to enemies with attacks while in Samurai Style."
+      },
+      "ja-JP": {
+        "name": "侍道を極めし者",
+        "condition": "サムライスタイル中の攻撃で敵に累計で一定量以上のダメージを与えた。"
+      }
+    },
+    "42442": {
+      "zh-CN": {
+        "name": "鉴赏配件者",
+        "condition": "获得一定以上数量的配件。"
+      },
+      "en-US": {
+        "name": "Accessory Collector",
+        "condition": "Acquire a certain number of accessories."
+      },
+      "ja-JP": {
+        "name": "小物を見た者",
+        "condition": "小物を一定数以上入手した。"
+      }
+    },
+    "42534": {
+      "zh-CN": {
+        "name": "岛原秘汤爱好家",
+        "condition": "在天草大乱地图上登录了一定以上数量的温泉。"
+      },
+      "en-US": {
+        "name": "Hot Spring Lover in Shimabara",
+        "condition": "Mark a certain number of hot springs on the map in Bloody Insurrection."
+      },
+      "ja-JP": {
+        "name": "島原の秘湯愛好家",
+        "condition": "「天草大乱」で地図に温泉を一定数以上登録した。"
+      }
+    },
+    "42570": {
+      "zh-CN": {
+        "name": "狩猎雪入道者",
+        "condition": "打倒了一定以上数量的雪入道。"
+      },
+      "en-US": {
+        "name": "Snowclops Hunter",
+        "condition": "Defeat a certain number of Snowclops."
+      },
+      "ja-JP": {
+        "name": "雪入道を狩る者",
+        "condition": "雪入道を一定数以上倒した。"
+      }
+    },
+    "42849": {
+      "zh-CN": {
+        "name": "讨伐三方原的山县昌景者",
+        "condition": "打倒了一定以上数量的三方原的山县昌景。"
+      },
+      "en-US": {
+        "name": "Yamagata Masakage Conqueror (Mikatagahara)",
+        "condition": "Defeat Yamagata Masakage at Mikatagahara a certain number of times."
+      },
+      "ja-JP": {
+        "name": "三方ヶ原の山県昌景を討つ者",
+        "condition": "三方ヶ原の山県昌景を一定数以上倒した。"
+      }
+    },
+    "42860": {
+      "zh-CN": {
+        "name": "狩猎肉瘤怪者",
+        "condition": "打倒了一定以上数量的肉瘤怪。"
+      },
+      "en-US": {
+        "name": "Nuppeppo Hunter",
+        "condition": "Defeat a certain number of Nuppeppo."
+      },
+      "ja-JP": {
+        "name": "ぬっぺふほふを狩る者",
+        "condition": "ぬっぺふほふを一定数以上倒した。"
+      }
+    },
+    "43206": {
+      "zh-CN": {
+        "name": "独当一面的地狱武器手",
+        "condition": "使用地狱武器打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Crucible Weapon Adept",
+        "condition": "Defeat a certain number of enemies with Crucible weapons."
+      },
+      "ja-JP": {
+        "name": "一人前の地獄武器使い",
+        "condition": "地獄武器で敵を一定数以上倒した。"
+      }
+    },
+    "43239": {
+      "zh-CN": {
+        "name": "消磨气力者",
+        "condition": "对敌人累计造成一定数值以上的精力伤害。"
+      },
+      "en-US": {
+        "name": "Ki User",
+        "condition": "Deal a certain amount of total Ki damage to enemies."
+      },
+      "ja-JP": {
+        "name": "気を刈る者",
+        "condition": "敵に累計で一定量以上の気力ダメージを与えた。"
+      }
+    },
+    "43336": {
+      "zh-CN": {
+        "name": "狩猎濡女者",
+        "condition": "打倒了一定以上数量的濡女。"
+      },
+      "en-US": {
+        "name": "Nure-Onna Hunter",
+        "condition": "Defeat a certain number of Nure-onna."
+      },
+      "ja-JP": {
+        "name": "濡れ女を狩る者",
+        "condition": "濡れ女を一定数以上倒した。"
+      }
+    },
+    "43474": {
+      "zh-CN": {
+        "name": "霞名手",
+        "condition": "霞成功达一定次数以上。"
+      },
+      "en-US": {
+        "name": "Mist Expert",
+        "condition": "Successfully use Mist a certain number of times."
+      },
+      "ja-JP": {
+        "name": "霞の名人",
+        "condition": "霞を一定回数以上成功させた。"
+      }
+    },
+    "43495": {
+      "zh-CN": {
+        "name": "平定庆安据点者",
+        "condition": "在庆安地狱变中压制了一定以上数量的敌方据点。"
+      },
+      "en-US": {
+        "name": "Peacemaker in Keian",
+        "condition": "Capture a certain number of enemy bases in Hell Rising."
+      },
+      "ja-JP": {
+        "name": "慶安の拠点を平定せし者",
+        "condition": "「慶安地獄変」で敵拠点を一定数以上制圧した。"
+      }
+    },
+    "43913": {
+      "zh-CN": {
+        "name": "追击高手",
+        "condition": "成功发动追击达到一定次数以上。"
+      },
+      "en-US": {
+        "name": "Finishing Master",
+        "condition": "Successfully deliver Final Blows a certain number of times."
+      },
+      "ja-JP": {
+        "name": "追い討ちの達人",
+        "condition": "追い討ちを一定回数以上成功させた。"
+      }
+    },
+    "44016": {
+      "zh-CN": {
+        "name": "九十九化身高手",
+        "condition": "施展九十九化身达到一定次数以上。"
+      },
+      "en-US": {
+        "name": "Living Artifact Master",
+        "condition": "Perform a certain amount of Living Artifact transformations."
+      },
+      "ja-JP": {
+        "name": "九十九化身の達人",
+        "condition": "九十九化身を一定回数以上行った。"
+      }
+    },
+    "44461": {
+      "zh-CN": {
+        "name": "守护灵技高手",
+        "condition": "使用守护灵技对敌人累计造成一定数值以上的伤害。"
+      },
+      "en-US": {
+        "name": "Guardian Spirit Skill Master",
+        "condition": "Deal a certain amount of total damage to enemies with Guardian Spirit Skills."
+      },
+      "ja-JP": {
+        "name": "守護霊技の達人",
+        "condition": "守護霊技で敵に累計で一定量以上のダメージを与えた。"
+      }
+    },
+    "44505": {
+      "zh-CN": {
+        "name": "受地狱佛拯救者",
+        "condition": "解锁了一定以上数量的地狱佛。"
+      },
+      "en-US": {
+        "name": "Bodhisattva Statue Rescuee",
+        "condition": "Unlock a certain number of Bodhisattva Statues."
+      },
+      "ja-JP": {
+        "name": "地獄仏に救われし者",
+        "condition": "地獄仏を一定数以上解放した。"
+      }
+    },
+    "44749": {
+      "zh-CN": {
+        "name": "狩猎野槌者",
+        "condition": "打倒了一定以上数量的野槌。"
+      },
+      "en-US": {
+        "name": "Nozuchi Hunter",
+        "condition": "Defeat a certain number of Nozuchi."
+      },
+      "ja-JP": {
+        "name": "のづちを狩る者",
+        "condition": "のづちを一定数以上倒した。"
+      }
+    },
+    "44950": {
+      "zh-CN": {
+        "name": "与守护灵一同作战者",
+        "condition": "在地狱（包含小地狱）使用了一定以上次数的守护灵技。"
+      },
+      "en-US": {
+        "name": "Guardian Spirit Comrade",
+        "condition": "Use a certain number of Guardian Spirit Skills in Crucibles (including Lesser Crucibles)."
+      },
+      "ja-JP": {
+        "name": "守護霊と共に戦う者",
+        "condition": "地獄（小地獄含む）にて守護霊技を一定回数以上使用した。"
+      }
+    },
+    "44953": {
+      "zh-CN": {
+        "name": "收藏特级大名器者",
+        "condition": "获得一定以上数量的特级大名器装备品。"
+      },
+      "en-US": {
+        "name": "Exotic Item Collector",
+        "condition": "Acquire a certain amount of Exotic equipment."
+      },
+      "ja-JP": {
+        "name": "最上大名物を集める者",
+        "condition": "最上大名物の装備品を一定数以上入手した。"
+      }
+    },
+    "45175": {
+      "zh-CN": {
+        "name": "讨伐比留呼者",
+        "condition": "打倒了一定以上数量的江户城的比留呼。"
+      },
+      "en-US": {
+        "name": "Hiruko Conqueror",
+        "condition": "Defeat Hiruko in Edo Castle a certain number of times."
+      },
+      "ja-JP": {
+        "name": "比留呼を討つ者",
+        "condition": "江戸城の比留呼を一定数以上倒した。"
+      }
+    },
+    "45578": {
+      "zh-CN": {
+        "name": "领悟锻造者",
+        "condition": "进行一定以上次数的锻造。"
+      },
+      "en-US": {
+        "name": "Forging Novice",
+        "condition": "Forge a certain number of times."
+      },
+      "ja-JP": {
+        "name": "鍛造を知る者",
+        "condition": "鍛造を一定回数以上行った。"
+      }
+    },
+    "45733": {
+      "zh-CN": {
+        "name": "取得绘卷者",
+        "condition": "获得一定数量以上的百境百怪绘卷。"
+      },
+      "en-US": {
+        "name": "Picture Scroll Finder",
+        "condition": "Acquire a set number of Hundred Demon Realms Picture Scrolls."
+      },
+      "ja-JP": {
+        "name": "絵巻を得た者",
+        "condition": "百境百怪絵巻を一定数以上入手した。"
+      }
+    },
+    "45793": {
+      "zh-CN": {
+        "name": "善用技能者",
+        "condition": "学习了一定以上数量的技能。"
+      },
+      "en-US": {
+        "name": "Skill Expert",
+        "condition": "Learn a certain number of skills."
+      },
+      "ja-JP": {
+        "name": "スキルを活かす者",
+        "condition": "スキルを一定数以上習得した。"
+      }
+    },
+    "45887": {
+      "zh-CN": {
+        "name": "穷极地狱武技者",
+        "condition": "学习了一定以上数量的地狱武技。"
+      },
+      "en-US": {
+        "name": "Crucible Arts Sage",
+        "condition": "Learn a certain number of Crucible Arts."
+      },
+      "ja-JP": {
+        "name": "地獄武技を極めし者",
+        "condition": "地獄武技を一定数以上習得した。"
+      }
+    },
+    "46136": {
+      "zh-CN": {
+        "name": "穷极锻造者",
+        "condition": "进行一定以上次数的锻造。"
+      },
+      "en-US": {
+        "name": "Forging Master",
+        "condition": "Forge a certain number of times."
+      },
+      "ja-JP": {
+        "name": "鍛造を極めし者",
+        "condition": "鍛造を一定回数以上行った。"
+      }
+    },
+    "46361": {
+      "zh-CN": {
+        "name": "庆安秘汤爱好家",
+        "condition": "在庆安地狱变地图上登录了一定以上数量的温泉。"
+      },
+      "en-US": {
+        "name": "Hot Spring Lover in Keian",
+        "condition": "Mark a certain number of hot springs on the map in Hell Rising."
+      },
+      "ja-JP": {
+        "name": "慶安の秘湯愛好家",
+        "condition": "「慶安地獄変」で地図に温泉を一定数以上登録した。"
+      }
+    },
+    "46416": {
+      "zh-CN": {
+        "name": "独当一面的旋棍好手",
+        "condition": "使用旋棍打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Tonfa Adept",
+        "condition": "Defeat a certain number of enemies with tonfa."
+      },
+      "ja-JP": {
+        "name": "一人前の旋棍使い",
+        "condition": "旋棍で敵を一定数以上倒した。"
+      }
+    },
+    "46446": {
+      "zh-CN": {
+        "name": "击溃山县昌景者",
+        "condition": "打倒了一定以上数量的山县昌景。"
+      },
+      "en-US": {
+        "name": "Yamagata Masakage Crusher",
+        "condition": "Defeat Yamagata Masakage a certain number of times."
+      },
+      "ja-JP": {
+        "name": "山県昌景を打ち破りし者",
+        "condition": "山県昌景を一定数以上倒した。"
+      }
+    },
+    "46556": {
+      "zh-CN": {
+        "name": "鉴赏神器者",
+        "condition": "获得一定以上数量的神器装备品。"
+      },
+      "en-US": {
+        "name": "Divine Item Seeker",
+        "condition": "Acquire a certain amount of Divine equipment."
+      },
+      "ja-JP": {
+        "name": "神器を見た者",
+        "condition": "神器の装備品を一定数以上入手した。"
+      }
+    },
+    "46845": {
+      "zh-CN": {
+        "name": "千千古发现者",
+        "condition": "在各地抚摸了一定以上数量的千千古。"
+      },
+      "en-US": {
+        "name": "Chijiko Watcher",
+        "condition": "Pet Chijiko in each region a certain number of times."
+      },
+      "ja-JP": {
+        "name": "千々古発見者",
+        "condition": "各地の千々古を一定数以上撫でた。"
+      }
+    },
+    "46905": {
+      "zh-CN": {
+        "name": "获得风之力者",
+        "condition": "对敌人累计造成一定数值以上的风属性伤害。"
+      },
+      "en-US": {
+        "name": "Wind Manipulator",
+        "condition": "Deal a certain amount of total Wind damage to enemies."
+      },
+      "ja-JP": {
+        "name": "風の力を得た者",
+        "condition": "敵に累計で一定量以上の風属性ダメージを与えた。"
+      }
+    },
+    "47046": {
+      "zh-CN": {
+        "name": "鉴赏神宝者",
+        "condition": "获得一定数量以上的神宝装备。"
+      },
+      "en-US": {
+        "name": "Ethereal Item Seeker",
+        "condition": "Acquire a certain amount of Ethereal equipment."
+      },
+      "ja-JP": {
+        "name": "神宝を見た者",
+        "condition": "神宝の装備品を一定数以上入手した。"
+      }
+    },
+    "47068": {
+      "zh-CN": {
+        "name": "获得秘传书者",
+        "condition": "获得一定以上数量的秘传书。"
+      },
+      "en-US": {
+        "name": "Secret Skills Text Connoisseur",
+        "condition": "Acquire a certain number of Secret Skills Texts."
+      },
+      "ja-JP": {
+        "name": "秘伝書を得た者",
+        "condition": "秘伝書を一定数以上入手した。"
+      }
+    },
+    "47178": {
+      "zh-CN": {
+        "name": "岛原善擦发现者",
+        "condition": "在天草大乱各地抚摸了一定以上数量的善擦。"
+      },
+      "en-US": {
+        "name": "Scampuss Watcher in Shimabara",
+        "condition": "Pet Scampusses in each region a certain number of times in Bloody Insurrection."
+      },
+      "ja-JP": {
+        "name": "島原のすねこすり発見者",
+        "condition": "「天草大乱」で各地のすねこすりを一定数以上撫でた。"
+      }
+    },
+    "47223": {
+      "zh-CN": {
+        "name": "战界挑战者",
+        "condition": "完成修罗战场的次数达到一定次数以上。"
+      },
+      "en-US": {
+        "name": "Calamitous Challenger",
+        "condition": "Complete a set number of Battlefield of Carnage attempts."
+      },
+      "ja-JP": {
+        "name": "戦界の挑戦者",
+        "condition": "修羅の戦場を一定回数以上クリアした。"
+      }
+    },
+    "47307": {
+      "zh-CN": {
+        "name": "领悟分解者",
+        "condition": "进行一定以上次数的分解。"
+      },
+      "en-US": {
+        "name": "Disassembly Novice",
+        "condition": "Disassemble a certain number of times."
+      },
+      "ja-JP": {
+        "name": "分解を知る者",
+        "condition": "分解を一定回数以上行った。"
+      }
+    },
+    "47373": {
+      "zh-CN": {
+        "name": "跨越百境百怪者",
+        "condition": "完成一定次数以上的百境百怪绘卷。"
+      },
+      "en-US": {
+        "name": "Hundred Demon Realms Picture Scroll Surmounter",
+        "condition": "Complete a set number of Hundred Demon Realms Picture Scroll Missions."
+      },
+      "ja-JP": {
+        "name": "百境百怪を越えし者",
+        "condition": "百境百怪絵巻を一定回数以上クリアした。"
+      }
+    },
+    "47380": {
+      "zh-CN": {
+        "name": "对天草四郎完全胜利者",
+        "condition": "未曾受到德川军营的天草四郎攻击并将其击破。"
+      },
+      "en-US": {
+        "name": "Amakusa Shiro Subjugator",
+        "condition": "Defeat Amakusa Shiro at the Tokugawa Camp without getting hit."
+      },
+      "ja-JP": {
+        "name": "天草四郎に完勝せし者",
+        "condition": "徳川陣の天草四郎を一度も攻撃を食らわず撃破した。"
+      }
+    },
+    "47584": {
+      "zh-CN": {
+        "name": "奉拜地藏者",
+        "condition": "在各地参拜了一定以上数量的六地藏。"
+      },
+      "en-US": {
+        "name": "Jizo Follower",
+        "condition": "Pray at the Six Jizo in each region a certain number of times."
+      },
+      "ja-JP": {
+        "name": "地蔵を奉ずる者",
+        "condition": "各地の六地蔵を一定数以上拝んだ。"
+      }
+    },
+    "47766": {
+      "zh-CN": {
+        "name": "近身刺击名手",
+        "condition": "成功发动近身刺击达到一定次数以上。"
+      },
+      "en-US": {
+        "name": "Grapple Expert",
+        "condition": "Successfully Grapple a certain number of times."
+      },
+      "ja-JP": {
+        "name": "組み討ちの名人",
+        "condition": "組み討ちを一定回数以上成功させた。"
+      }
+    },
+    "48278": {
+      "zh-CN": {
+        "name": "忍者修练者",
+        "condition": "获得了一定以上数量的忍者点数。"
+      },
+      "en-US": {
+        "name": "Ninja Novice",
+        "condition": "Acquire a certain number of Ninja Points."
+      },
+      "ja-JP": {
+        "name": "忍者の修練者",
+        "condition": "ニンジャポイントを一定数以上獲得した。"
+      }
+    },
+    "48391": {
+      "zh-CN": {
+        "name": "对茨木童子完全胜利者",
+        "condition": "未受到任何攻击，打倒罗城门的茨木童子。"
+      },
+      "en-US": {
+        "name": "Ibaraki Doji Subjugator",
+        "condition": "Defeat Ibaraki Doji at Rajomon without getting hit."
+      },
+      "ja-JP": {
+        "name": "茨木童子に完勝せし者",
+        "condition": "羅城門の茨木童子を一度も攻撃を食らわず撃破した。"
+      }
+    },
+    "48613": {
+      "zh-CN": {
+        "name": "见过真正地狱深处者",
+        "condition": "在地狱（包含小地狱）打倒了一定数量以上带有仁王一难效果的敌人。"
+      },
+      "en-US": {
+        "name": "Witness of the True Crucible's Depths",
+        "condition": "Defeat a set number of enemies afflicted with Curse of the Nioh in the Crucible (including Lesser Crucibles)."
+      },
+      "ja-JP": {
+        "name": "真の地獄の底を見た者",
+        "condition": "地獄（小地獄含む）で仁王の一難が付与された敵を一定数以上倒した。"
+      }
+    },
+    "48615": {
+      "zh-CN": {
+        "name": "射击妙手",
+        "condition": "用远距离武器射击敌人弱点超过了一定次数。"
+      },
+      "en-US": {
+        "name": "Hot Shot",
+        "condition": "Strike an enemy's weak spot with ranged weapons a certain number of times."
+      },
+      "ja-JP": {
+        "name": "的当て巧者",
+        "condition": "遠距離武器で敵の弱点を一定回数以上撃った。"
+      }
+    },
+    "48695": {
+      "zh-CN": {
+        "name": "对梶原景时完全胜利者",
+        "condition": "未曾受到八坂神社的梶原景时攻击并将其击破。"
+      },
+      "en-US": {
+        "name": "Kajiwara Kagetoki Subjugator",
+        "condition": "Defeat Kajiwara Kagetoki at Yasaka Shrine without getting hit."
+      },
+      "ja-JP": {
+        "name": "梶原景時に完勝せし者",
+        "condition": "八坂神社の梶原景時を一度も攻撃を食らわず撃破した。"
+      }
+    },
+    "48752": {
+      "zh-CN": {
+        "name": "秘汤风雅客",
+        "condition": "在地图上登录了一定以上数量的温泉。"
+      },
+      "en-US": {
+        "name": "Hot Spring Connoisseur",
+        "condition": "Mark a certain number of hot springs on the map."
+      },
+      "ja-JP": {
+        "name": "秘湯の風流人",
+        "condition": "地図に温泉を一定数以上登録した。"
+      }
+    },
+    "48832": {
+      "zh-CN": {
+        "name": "狩猎夜叉者",
+        "condition": "打倒了一定以上数量的夜叉。"
+      },
+      "en-US": {
+        "name": "Yasha Hunter",
+        "condition": "Defeat a certain number of Yasha."
+      },
+      "ja-JP": {
+        "name": "夜叉を狩る者",
+        "condition": "夜叉を一定数以上倒した。"
+      }
+    },
+    "49065": {
+      "zh-CN": {
+        "name": "独当一面的长枪手",
+        "condition": "使用枪打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Spear Adept",
+        "condition": "Defeat a certain number of enemies with spears."
+      },
+      "ja-JP": {
+        "name": "一人前の槍使い",
+        "condition": "槍で敵を一定数以上倒した。"
+      }
+    },
+    "49118": {
+      "zh-CN": {
+        "name": "忍术好手",
+        "condition": "使用忍术对敌人累计造成一定数值以上的伤害。"
+      },
+      "en-US": {
+        "name": "Ninjutsu Novice",
+        "condition": "Deal a certain amount of total damage to enemies with Ninjutsu."
+      },
+      "ja-JP": {
+        "name": "忍術の使い手",
+        "condition": "忍術で敵に累計で一定量以上のダメージを与えた。"
+      }
+    },
+    "49120": {
+      "zh-CN": {
+        "name": "引领火之力者",
+        "condition": "对敌人累计造成一定数值以上的火属性伤害。"
+      },
+      "en-US": {
+        "name": "Fire Master",
+        "condition": "Deal a certain amount of total Fire damage to enemies."
+      },
+      "ja-JP": {
+        "name": "火の力を従える者",
+        "condition": "敵に累計で一定量以上の火属性ダメージを与えた。"
+      }
+    },
+    "49228": {
+      "zh-CN": {
+        "name": "通晓阴阳术者",
+        "condition": "使用阴阳术打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Accomplished Onmyo Mage",
+        "condition": "Defeat a certain number of enemies with Onmyo Magic."
+      },
+      "ja-JP": {
+        "name": "陰陽術に秀でし者",
+        "condition": "陰陽術で敵を一定数以上倒した。"
+      }
+    },
+    "49352": {
+      "zh-CN": {
+        "name": "地狱见佛者",
+        "condition": "解锁了一定以上数量的地狱佛。"
+      },
+      "en-US": {
+        "name": "Bodhisattva Statue Tracker",
+        "condition": "Unlock a certain number of Bodhisattva Statues."
+      },
+      "ja-JP": {
+        "name": "地獄に仏を見た者",
+        "condition": "地獄仏を一定数以上解放した。"
+      }
+    },
+    "49418": {
+      "zh-CN": {
+        "name": "引领水之力者",
+        "condition": "对敌人累计造成一定数值以上的水属性伤害。"
+      },
+      "en-US": {
+        "name": "Water Master",
+        "condition": "Deal a certain amount of total Water damage to enemies."
+      },
+      "ja-JP": {
+        "name": "水の力を従える者",
+        "condition": "敵に累計で一定量以上の水属性ダメージを与えた。"
+      }
+    },
+    "50094": {
+      "zh-CN": {
+        "name": "收集常世之物者",
+        "condition": "取得一定数量以上的常世之物。"
+      },
+      "en-US": {
+        "name": "Defiled Item Collector",
+        "condition": "Acquire a certain number of defiled items."
+      },
+      "ja-JP": {
+        "name": "常世の品を集める者",
+        "condition": "常世の品を一定数以上入手した。"
+      }
+    },
+    "50097": {
+      "zh-CN": {
+        "name": "忍盾矛高手",
+        "condition": "使用忍盾矛打倒了一定数量以上的敌人。"
+      },
+      "en-US": {
+        "name": "Ninja Hoko & Shield Master",
+        "condition": "Defeat a certain number of enemies with ninja hoko & shields."
+      },
+      "ja-JP": {
+        "name": "忍鉾盾の達人",
+        "condition": "忍鉾盾で敵を一定数以上倒した。"
+      }
+    },
+    "50186": {
+      "zh-CN": {
+        "name": "击溃比留呼者",
+        "condition": "打倒了一定以上数量的灵树神殿的比留呼"
+      },
+      "en-US": {
+        "name": "Hiruko Crusher",
+        "condition": "Defeat Hiruko at the Spirit Tree Shrine a certain number of times."
+      },
+      "ja-JP": {
+        "name": "比留呼を打ち破りし者",
+        "condition": "霊樹の神殿の比留呼を一定数以上倒した。"
+      }
+    },
+    "50405": {
+      "zh-CN": {
+        "name": "参拜无数神社者",
+        "condition": "解锁了一定以上数量的神社。"
+      },
+      "en-US": {
+        "name": "Devout Pilgrim",
+        "condition": "Unlock a certain number of shrines."
+      },
+      "ja-JP": {
+        "name": "無数の社に詣でる者",
+        "condition": "社を一定数以上解放した。"
+      }
+    },
+    "50489": {
+      "zh-CN": {
+        "name": "召唤好手",
+        "condition": "施展召唤达到一定次数以上。"
+      },
+      "en-US": {
+        "name": "Summoning Novice",
+        "condition": "Summon a certain number of times."
+      },
+      "ja-JP": {
+        "name": "あやかし使役の使い手",
+        "condition": "使役符であやかしを一定回数以上呼びだした。"
+      }
+    },
+    "50964": {
+      "zh-CN": {
+        "name": "格挡好手",
+        "condition": "成功发动格挡达到一定次数以上。"
+      },
+      "en-US": {
+        "name": "Deflect Novice",
+        "condition": "Successfully Deflect a certain number of times."
+      },
+      "ja-JP": {
+        "name": "捌きの使い手",
+        "condition": "捌きを一定回数以上成功させた。"
+      }
+    },
+    "51019": {
+      "zh-CN": {
+        "name": "讨伐猪头修罗者",
+        "condition": "打倒了一定数量以上的猪头修罗。"
+      },
+      "en-US": {
+        "name": "Boarhead Demon Conqueror",
+        "condition": "Defeat Boarhead Demon a certain number of times."
+      },
+      "ja-JP": {
+        "name": "猪頭の修羅を討つ者",
+        "condition": "猪頭の修羅を一定数以上倒した。"
+      }
+    },
+    "51162": {
+      "zh-CN": {
+        "name": "参拜众多神社者",
+        "condition": "解锁了一定以上数量的神社。"
+      },
+      "en-US": {
+        "name": "Pious Pilgrim",
+        "condition": "Unlock a certain number of shrines."
+      },
+      "ja-JP": {
+        "name": "数多の社に詣でる者",
+        "condition": "社を一定数以上解放した。"
+      }
+    },
+    "51345": {
+      "zh-CN": {
+        "name": "心血来潮的岛原好心人",
+        "condition": "在天草大乱中完成了一定以上数量的奇谭。"
+      },
+      "en-US": {
+        "name": "Fickle Helper in Shimabara",
+        "condition": "Complete a certain number of Myths in Bloody Insurrection."
+      },
+      "ja-JP": {
+        "name": "島原の気まぐれな世話焼き",
+        "condition": "「天草大乱」で奇譚を一定数以上達成した。"
+      }
+    },
+    "51398": {
+      "zh-CN": {
+        "name": "善用地狱武技者",
+        "condition": "学习了一定以上数量的地狱武技。"
+      },
+      "en-US": {
+        "name": "Crucible Arts Expert",
+        "condition": "Learn a certain number of Crucible Arts."
+      },
+      "ja-JP": {
+        "name": "地獄武技を活かす者",
+        "condition": "地獄武技を一定数以上習得した。"
+      }
+    },
+    "51512": {
+      "zh-CN": {
+        "name": "讨伐夜枭者",
+        "condition": "打倒了一定数量以上的夜枭。"
+      },
+      "en-US": {
+        "name": "Nue Conqueror",
+        "condition": "Defeat Nue a certain number of times."
+      },
+      "ja-JP": {
+        "name": "鵺を討つ者",
+        "condition": "鵺を一定数以上倒した。"
+      }
+    },
+    "51632": {
+      "zh-CN": {
+        "name": "与守护灵心意相通者",
+        "condition": "守护灵总数达到了一定以上数量。"
+      },
+      "en-US": {
+        "name": "Guardian Spirit Communicator",
+        "condition": "Acquire a certain number of Guardian Spirits."
+      },
+      "ja-JP": {
+        "name": "守護霊と心通わせし者",
+        "condition": "守護霊の数が一定数以上になった。"
+      }
+    },
+    "51670": {
+      "zh-CN": {
+        "name": "武艺高超的弓箭手",
+        "condition": "使用弓打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Expert Bowman",
+        "condition": "Defeat a certain number of enemies with bows."
+      },
+      "ja-JP": {
+        "name": "手練れの弓使い",
+        "condition": "弓で敵を一定数以上倒した。"
+      }
+    },
+    "51735": {
+      "zh-CN": {
+        "name": "地狱战斗者",
+        "condition": "在地狱（包含小地狱）打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Crucible Brawler",
+        "condition": "Defeat a certain number of enemies in Crucibles (including Lesser Crucibles)."
+      },
+      "ja-JP": {
+        "name": "地獄で戦う者",
+        "condition": "地獄（小地獄含む）で敵を一定数以上倒した。"
+      }
+    },
+    "51799": {
+      "zh-CN": {
+        "name": "鉴赏地狱武器者",
+        "condition": "获得一定以上数量的地狱武器。"
+      },
+      "en-US": {
+        "name": "Crucible Weapon Collector",
+        "condition": "Acquire a certain number of Crucible weapons."
+      },
+      "ja-JP": {
+        "name": "地獄武器を見た者",
+        "condition": "地獄武器を一定数以上入手した。"
+      }
+    },
+    "52052": {
+      "zh-CN": {
+        "name": "收集制作指南者",
+        "condition": "获得一定以上数量的制作指南。"
+      },
+      "en-US": {
+        "name": "Craft Guides Curator",
+        "condition": "Acquire a certain number of craft guides."
+      },
+      "ja-JP": {
+        "name": "作製手引を集める者",
+        "condition": "作製手引を一定数以上入手した。"
+      }
+    },
+    "52084": {
+      "zh-CN": {
+        "name": "狩猎盗贼者",
+        "condition": "打倒了一定以上数量的盗贼。"
+      },
+      "en-US": {
+        "name": "Outlaw Hunter",
+        "condition": "Defeat a certain number of outlaws."
+      },
+      "ja-JP": {
+        "name": "賊を狩る者",
+        "condition": "賊を一定数以上倒した。"
+      }
+    },
+    "52376": {
+      "zh-CN": {
+        "name": "对柳生十兵卫完全胜利者",
+        "condition": "未曾受到江户城的柳生十兵卫攻击并将其击破。"
+      },
+      "en-US": {
+        "name": "Yagyu Jubei Subjugator",
+        "condition": "Defeat Yagyu Jubei at Edo Castle without getting hit."
+      },
+      "ja-JP": {
+        "name": "柳生十兵衛に完勝せし者",
+        "condition": "江戸城の柳生十兵衛を一度も攻撃を食らわず撃破した。"
+      }
+    },
+    "52438": {
+      "zh-CN": {
+        "name": "狩猎泼油翁者",
+        "condition": "打倒了一定数量以上的泼油翁。"
+      },
+      "en-US": {
+        "name": "Abura-sumashi Hunter",
+        "condition": "Defeat a certain number of Abura-sumashi."
+      },
+      "ja-JP": {
+        "name": "油すましを狩る者",
+        "condition": "油すましを一定数以上倒した。"
+      }
+    },
+    "52471": {
+      "zh-CN": {
+        "name": "奉献无数物品者",
+        "condition": "奉献了一定以上数量的道具。"
+      },
+      "en-US": {
+        "name": "Ultimate Dedicator",
+        "condition": "Make offerings with items a certain number of times."
+      },
+      "ja-JP": {
+        "name": "無数の品を奉納せし者",
+        "condition": "アイテムを一定数以上奉納した。"
+      }
+    },
+    "52807": {
+      "zh-CN": {
+        "name": "追击名手",
+        "condition": "成功发动追击达到一定次数以上。"
+      },
+      "en-US": {
+        "name": "Finishing Expert",
+        "condition": "Successfully deliver Final Blows a certain number of times."
+      },
+      "ja-JP": {
+        "name": "追い討ちの名人",
+        "condition": "追い討ちを一定回数以上成功させた。"
+      }
+    },
+    "52874": {
+      "zh-CN": {
+        "name": "收集绘卷者",
+        "condition": "获得一定数量以上的百境百怪绘卷。"
+      },
+      "en-US": {
+        "name": "Picture Scroll Collector",
+        "condition": "Acquire a set number of Hundred Demon Realms Picture Scrolls."
+      },
+      "ja-JP": {
+        "name": "絵巻を集める者",
+        "condition": "百境百怪絵巻を一定数以上入手した。"
+      }
+    },
+    "52888": {
+      "zh-CN": {
+        "name": "见过战界的武士",
+        "condition": "使用武士风格，打倒了一定数量以上的修罗战场敌人。"
+      },
+      "en-US": {
+        "name": "Witness to Calamity (Samurai)",
+        "condition": "Defeat a certain number of enemies on the Battlefield of Carnage while in Samurai Style."
+      },
+      "ja-JP": {
+        "name": "戦界を見た侍",
+        "condition": "サムライスタイルで修羅の戦場の敵を一定数以上倒した。"
+      }
+    },
+    "52977": {
+      "zh-CN": {
+        "name": "狩猎猿鬼者",
+        "condition": "打倒了一定以上数量的猿鬼。"
+      },
+      "en-US": {
+        "name": "Enki Hunter",
+        "condition": "Defeat a certain number of Enki."
+      },
+      "ja-JP": {
+        "name": "猿鬼を狩る者",
+        "condition": "猿鬼を一定数以上倒した。"
+      }
+    },
+    "53033": {
+      "zh-CN": {
+        "name": "获得大名器者",
+        "condition": "获得一定以上数量的大名器装备品。"
+      },
+      "en-US": {
+        "name": "Rare Item Finder",
+        "condition": "Acquire a certain amount of Rare equipment."
+      },
+      "ja-JP": {
+        "name": "大名物を得た者",
+        "condition": "大名物の装備品を一定数以上入手した。"
+      }
+    },
+    "53241": {
+      "zh-CN": {
+        "name": "千千古爱好家",
+        "condition": "在各地抚摸了一定以上数量的千千古。"
+      },
+      "en-US": {
+        "name": "Chijiko Enthusiast",
+        "condition": "Pet Chijiko in each region a certain number of times."
+      },
+      "ja-JP": {
+        "name": "千々古愛好家",
+        "condition": "各地の千々古を一定数以上撫でた。"
+      }
+    },
+    "53565": {
+      "zh-CN": {
+        "name": "魑魅的熟客",
+        "condition": "与魑魅进行一定以上次数的交换。"
+      },
+      "en-US": {
+        "name": "Sudama Regular",
+        "condition": "Exchange with Sudama a certain number of times."
+      },
+      "ja-JP": {
+        "name": "魑魅のお得意様",
+        "condition": "魑魅と一定回数以上交換した。"
+      }
+    },
+    "53578": {
+      "zh-CN": {
+        "name": "讨伐怨灵鬼者",
+        "condition": "打倒了一定以上数量的怨灵鬼。"
+      },
+      "en-US": {
+        "name": "Onryoki Conqueror",
+        "condition": "Defeat Onryoki a certain number of times."
+      },
+      "ja-JP": {
+        "name": "怨霊鬼を討つ者",
+        "condition": "怨霊鬼を一定数以上倒した。"
+      }
+    },
+    "53650": {
+      "zh-CN": {
+        "name": "击溃岛原高手者",
+        "condition": "在天草大乱中打倒了一定以上数量的高手。"
+      },
+      "en-US": {
+        "name": "Master Crusher in Shimabara",
+        "condition": "Defeat a certain number of Masters in Bloody Insurrection."
+      },
+      "ja-JP": {
+        "name": "島原の達人を打ち破りし者",
+        "condition": "「天草大乱」で達人を一定数以上倒した。"
+      }
+    },
+    "54208": {
+      "zh-CN": {
+        "name": "善擦狂热者",
+        "condition": "在各地抚摸了一定以上数量的善擦。"
+      },
+      "en-US": {
+        "name": "Scampuss Maniac",
+        "condition": "Pet Scampusses in each region a certain number of times."
+      },
+      "ja-JP": {
+        "name": "すねこすり熱狂者",
+        "condition": "各地のすねこすりを一定数以上撫でた。"
+      }
+    },
+    "54375": {
+      "zh-CN": {
+        "name": "狩猎防人者",
+        "condition": "打倒了一定以上数量的防人。"
+      },
+      "en-US": {
+        "name": "Sentry Hunter",
+        "condition": "Defeat a certain number of Sentries."
+      },
+      "ja-JP": {
+        "name": "防人を狩る者",
+        "condition": "防人を一定数以上倒した。"
+      }
+    },
+    "54406": {
+      "zh-CN": {
+        "name": "诅咒的阴阳师",
+        "condition": "使用阴阳术对敌人附加负面效果达到了一定以上次数。"
+      },
+      "en-US": {
+        "name": "Accursed Onmyo Mage",
+        "condition": "Apply a certain number of Negative Effects to enemies with Onmyo Magic."
+      },
+      "ja-JP": {
+        "name": "呪詛の陰陽師",
+        "condition": "陰陽術で敵に不利効果を一定回数以上付与した。"
+      }
+    },
+    "54568": {
+      "zh-CN": {
+        "name": "狩猎琵琶牧牧者",
+        "condition": "打倒了一定以上数量的琵琶牧牧。"
+      },
+      "en-US": {
+        "name": "Biwa Boku-boku Hunter",
+        "condition": "Defeat a certain number of Biwa Boku-boku."
+      },
+      "ja-JP": {
+        "name": "琵琶牧々を狩る者",
+        "condition": "琵琶牧々を一定数以上倒した。"
+      }
+    },
+    "54634": {
+      "zh-CN": {
+        "name": "消去常暗者",
+        "condition": "消弭了一定以上数量的常暗。"
+      },
+      "en-US": {
+        "name": "Dark Realm Eradicator",
+        "condition": "Dispel a certain number of Dark Realms."
+      },
+      "ja-JP": {
+        "name": "常闇を消し去る者",
+        "condition": "常闇を一定数以上晴らした。"
+      }
+    },
+    "54729": {
+      "zh-CN": {
+        "name": "独当一面的武士",
+        "condition": "使用武士风格攻击，打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Adept Samurai",
+        "condition": "Defeat a certain number of enemies with attacks while in Samurai Style."
+      },
+      "ja-JP": {
+        "name": "一人前の侍",
+        "condition": "サムライスタイル中の攻撃で敵を一定数以上倒した。"
+      }
+    },
+    "55087": {
+      "zh-CN": {
+        "name": "木灵发现者",
+        "condition": "在各地送回了一定以上数量的木灵。"
+      },
+      "en-US": {
+        "name": "Kodama Watcher",
+        "condition": "Return a certain number of Kodama in each region."
+      },
+      "ja-JP": {
+        "name": "木霊発見者",
+        "condition": "各地の木霊を一定数以上帰した。"
+      }
+    },
+    "55164": {
+      "zh-CN": {
+        "name": "穷极技能的武人",
+        "condition": "共通技能的技能容量上限达到了一定程度以上。"
+      },
+      "en-US": {
+        "name": "Highly Skilled Warrior",
+        "condition": "Increase skill capacity for Common Skills to a certain amount."
+      },
+      "ja-JP": {
+        "name": "スキルを極めし武人",
+        "condition": "共通スキルのスキル容量上限が一定以上になった。"
+      }
+    },
+    "55649": {
+      "zh-CN": {
+        "name": "击溃服部半藏者",
+        "condition": "打倒了一定以上数量的服部半藏。"
+      },
+      "en-US": {
+        "name": "Hattori Hanzo Crusher",
+        "condition": "Defeat Hattori Hanzo a certain number of times."
+      },
+      "ja-JP": {
+        "name": "服部半蔵を打ち破りし者",
+        "condition": "服部半蔵を一定数以上倒した。"
+      }
+    },
+    "55767": {
+      "zh-CN": {
+        "name": "奉献者",
+        "condition": "奉献了一定以上数量的道具。"
+      },
+      "en-US": {
+        "name": "Dedicator",
+        "condition": "Make offerings with items a certain number of times."
+      },
+      "ja-JP": {
+        "name": "奉納せし者",
+        "condition": "アイテムを一定数以上奉納した。"
+      }
+    },
+    "55856": {
+      "zh-CN": {
+        "name": "双刀高手",
+        "condition": "使用双刀打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Dual Swords Master",
+        "condition": "Defeat a certain number of enemies with dual swords."
+      },
+      "ja-JP": {
+        "name": "二刀の達人",
+        "condition": "二刀で敵を一定数以上倒した。"
+      }
+    },
+    "56370": {
+      "zh-CN": {
+        "name": "狩猎人鱼者",
+        "condition": "打倒了一定以上数量的人鱼。"
+      },
+      "en-US": {
+        "name": "Mermaid Hunter",
+        "condition": "Defeat a certain number of Mermaids."
+      },
+      "ja-JP": {
+        "name": "人魚を狩る者",
+        "condition": "人魚を一定数以上倒した。"
+      }
+    },
+    "56512": {
+      "zh-CN": {
+        "name": "狩猎赤河童者",
+        "condition": "打倒了一定以上数量的赤河童。"
+      },
+      "en-US": {
+        "name": "Red Kappa Hunter",
+        "condition": "Defeat a certain number of Red Kappa."
+      },
+      "ja-JP": {
+        "name": "赤河童を狩る者",
+        "condition": "赤河童を一定数以上倒した。"
+      }
+    },
+    "56707": {
+      "zh-CN": {
+        "name": "讨伐执心鬼者",
+        "condition": "打倒了执心鬼一定次数以上。"
+      },
+      "en-US": {
+        "name": "Demon of Obsession Conqueror",
+        "condition": "Defeat Demon of Obsession a certain number of times."
+      },
+      "ja-JP": {
+        "name": "執心鬼を討つ者",
+        "condition": "執心鬼を一定数以上倒した。"
+      }
+    },
+    "56719": {
+      "zh-CN": {
+        "name": "见过百境百怪者",
+        "condition": "完成一定次数以上的百境百怪绘卷。"
+      },
+      "en-US": {
+        "name": "Hundred Demon Realms Picture Scroll Admirer",
+        "condition": "Complete a set number of Hundred Demon Realms Picture Scroll Missions."
+      },
+      "ja-JP": {
+        "name": "百境百怪を見た者",
+        "condition": "百境百怪絵巻を一定回数以上クリアした。"
+      }
+    },
+    "56986": {
+      "zh-CN": {
+        "name": "武艺高超的手甲钩好手",
+        "condition": "使用手甲钩打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Talon Veteran",
+        "condition": "Defeat a certain number of enemies with talons."
+      },
+      "ja-JP": {
+        "name": "手練れの手甲鉤使い",
+        "condition": "手甲鉤で敵を一定数以上倒した。"
+      }
+    },
+    "56998": {
+      "zh-CN": {
+        "name": "讨伐两面宿傩者",
+        "condition": "打倒了一定以上数量的两面宿傩。"
+      },
+      "en-US": {
+        "name": "Ryomen Sukuna Conqueror",
+        "condition": "Defeat Ryomen Sukuna a certain number of times."
+      },
+      "ja-JP": {
+        "name": "両面宿儺を討つ者",
+        "condition": "両面宿儺を一定数以上倒した。"
+      }
+    },
+    "57038": {
+      "zh-CN": {
+        "name": "窥见灵脉者",
+        "condition": "通过了一定以上数量的灵脉。"
+      },
+      "en-US": {
+        "name": "Spirit Vein Seeker",
+        "condition": "Traverse a certain number of Spirit Veins."
+      },
+      "ja-JP": {
+        "name": "霊脈を見た者",
+        "condition": "霊脈を一定数以上踏破した。"
+      }
+    },
+    "57210": {
+      "zh-CN": {
+        "name": "受守护灵宠爱者",
+        "condition": "守护灵总数达到了一定以上数量。"
+      },
+      "en-US": {
+        "name": "Blessed by Guardian Spirits",
+        "condition": "Acquire a certain number of Guardian Spirits."
+      },
+      "ja-JP": {
+        "name": "守護霊に愛されし者",
+        "condition": "守護霊の数が一定数以上になった。"
+      }
+    },
+    "57320": {
+      "zh-CN": {
+        "name": "恩赐的阴阳师",
+        "condition": "使用阴阳术对玩家自身附加正面效果达到了一定以上次数。"
+      },
+      "en-US": {
+        "name": "Favorable Onmyo Mage",
+        "condition": "Apply a certain number of Status Enhancements to yourself with Onmyo Magic."
+      },
+      "ja-JP": {
+        "name": "恵みの陰陽師",
+        "condition": "陰陽術でプレイヤー自身に有利効果を一定回数以上付与した。"
+      }
+    },
+    "57344": {
+      "zh-CN": {
+        "name": "合魂高手",
+        "condition": "进行一定以上次数的合魂。"
+      },
+      "en-US": {
+        "name": "Soul Match Master",
+        "condition": "Perform Soul Matching a certain number of times."
+      },
+      "ja-JP": {
+        "name": "幾多の魂合わせを行いし者",
+        "condition": "魂合わせを一定回数以上行った。"
+      }
+    },
+    "57619": {
+      "zh-CN": {
+        "name": "狩猎地狱蜂者",
+        "condition": "打倒了一定以上数量的地狱蜂。"
+      },
+      "en-US": {
+        "name": "Crucible Wasp Hunter",
+        "condition": "Defeat a certain number of Crucible Wasps."
+      },
+      "ja-JP": {
+        "name": "地獄蜂を狩る者",
+        "condition": "地獄蜂を一定数以上倒した。"
+      }
+    },
+    "57682": {
+      "zh-CN": {
+        "name": "穷极改造者",
+        "condition": "进行一定以上次数的改造。"
+      },
+      "en-US": {
+        "name": "Remodeling Master",
+        "condition": "Remodel a certain number of times."
+      },
+      "ja-JP": {
+        "name": "改造を極めし者",
+        "condition": "改造を一定回数以上行った。"
+      }
+    },
+    "57968": {
+      "zh-CN": {
+        "name": "忍刀高手",
+        "condition": "使用忍刀打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Ninja Sword Master",
+        "condition": "Defeat a certain number of enemies with ninja swords."
+      },
+      "ja-JP": {
+        "name": "忍刀の達人",
+        "condition": "忍刀で敵を一定数以上倒した。"
+      }
+    },
+    "58278": {
+      "zh-CN": {
+        "name": "穷极中段者",
+        "condition": "使用中段架式攻击，打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Mid Stance Master",
+        "condition": "Defeat a certain number of enemies with Mid Stance attacks."
+      },
+      "ja-JP": {
+        "name": "中段を極めし者",
+        "condition": "中段構え攻撃で敵を一定数以上倒した。"
+      }
+    },
+    "58315": {
+      "zh-CN": {
+        "name": "武艺高超的忍双刀手",
+        "condition": "使用忍双刀打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Dual Ninja Swords Veteran",
+        "condition": "Defeat a certain number of enemies with dual ninja swords."
+      },
+      "ja-JP": {
+        "name": "手練れの忍二刀使い",
+        "condition": "忍二刀で敵を一定数以上倒した。"
+      }
+    },
+    "58332": {
+      "zh-CN": {
+        "name": "击溃卑弥呼者",
+        "condition": "打倒了一定以上数量的卑弥呼。"
+      },
+      "en-US": {
+        "name": "Himiko Crusher",
+        "condition": "Defeat Himiko a certain number of times."
+      },
+      "ja-JP": {
+        "name": "卑弥呼を打ち破りし者",
+        "condition": "卑弥呼を一定数以上倒した。"
+      }
+    },
+    "58369": {
+      "zh-CN": {
+        "name": "克服苦难者",
+        "condition": "使敌人身上的一难效果失效达到一定次数。"
+      },
+      "en-US": {
+        "name": "Curse Ruler",
+        "condition": "Nullify enemy Curses a set number of times."
+      },
+      "ja-JP": {
+        "name": "一難を制する者",
+        "condition": "敵に付与された一難を一定回数以上無効化した。"
+      }
+    },
+    "58515": {
+      "zh-CN": {
+        "name": "武艺高超的火绳枪手",
+        "condition": "使用火枪打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Matchlock Expert",
+        "condition": "Defeat a certain number of enemies with rifles."
+      },
+      "ja-JP": {
+        "name": "手練れの火縄銃使い",
+        "condition": "銃で敵を一定数以上倒した。"
+      }
+    },
+    "58566": {
+      "zh-CN": {
+        "name": "狩猎牛头鬼者",
+        "condition": "打倒了一定以上数量的牛头鬼。"
+      },
+      "en-US": {
+        "name": "Gozuki Hunter",
+        "condition": "Defeat a certain number of Gozuki."
+      },
+      "ja-JP": {
+        "name": "牛頭鬼を狩る者",
+        "condition": "牛頭鬼を一定数以上倒した。"
+      }
+    },
+    "59082": {
+      "zh-CN": {
+        "name": "狩猎妖蟹者",
+        "condition": "打倒了一定以上数量的妖蟹。"
+      },
+      "en-US": {
+        "name": "Bakegani Hunter",
+        "condition": "Defeat a certain number of Bakegani."
+      },
+      "ja-JP": {
+        "name": "化け蟹を狩る者",
+        "condition": "化け蟹を一定数以上倒した。"
+      }
+    },
+    "59170": {
+      "zh-CN": {
+        "name": "获得神器者",
+        "condition": "获得一定以上数量的神器装备品。"
+      },
+      "en-US": {
+        "name": "Divine Item Finder",
+        "condition": "Acquire a certain amount of Divine equipment."
+      },
+      "ja-JP": {
+        "name": "神器を得た者",
+        "condition": "神器の装備品を一定数以上入手した。"
+      }
+    },
+    "59389": {
+      "zh-CN": {
+        "name": "阴阳术高手",
+        "condition": "使用阴阳术对敌人累计造成一定数值以上的伤害。"
+      },
+      "en-US": {
+        "name": "Onmyo Magic Master",
+        "condition": "Deal a certain amount of total damage to enemies with Onmyo Magic."
+      },
+      "ja-JP": {
+        "name": "陰陽術の達人",
+        "condition": "陰陽術で敵に累計で一定量以上のダメージを与えた。"
+      }
+    },
+    "59514": {
+      "zh-CN": {
+        "name": "手斧高手",
+        "condition": "使用手斧打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Hatchet Master",
+        "condition": "Defeat a certain number of enemies with hatchets."
+      },
+      "ja-JP": {
+        "name": "手斧の達人",
+        "condition": "手斧で敵を一定数以上倒した。"
+      }
+    },
+    "59714": {
+      "zh-CN": {
+        "name": "对抗战界一难者",
+        "condition": "使敌人身上的战界一难效果失效的次数达到一定次数以上。"
+      },
+      "en-US": {
+        "name": "Calamitous Curse Breaker",
+        "condition": "Nullify enemy Curses of the Calamity a set number of times."
+      },
+      "ja-JP": {
+        "name": "戦界の一難に抗う者",
+        "condition": "敵に付与された戦界の一難を一定回数以上無効化した。"
+      }
+    },
+    "59892": {
+      "zh-CN": {
+        "name": "武艺高超的斧头手",
+        "condition": "使用斧打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Axe Expert",
+        "condition": "Defeat a certain number of enemies with axes."
+      },
+      "ja-JP": {
+        "name": "手練れの斧使い",
+        "condition": "斧で敵を一定数以上倒した。"
+      }
+    },
+    "59988": {
+      "zh-CN": {
+        "name": "对碧眼武士完全胜利者",
+        "condition": "未曾受到渔村的碧眼武士攻击并将其击破。"
+      },
+      "en-US": {
+        "name": "Blue-Eyed Samurai Subjugator",
+        "condition": "Defeat the Blue-Eyed Samurai at the fishing village without getting hit."
+      },
+      "ja-JP": {
+        "name": "青き目のサムライに完勝せし者",
+        "condition": "漁村の青き目のサムライを一度も攻撃を食らわず撃破した。"
+      }
+    },
+    "59991": {
+      "zh-CN": {
+        "name": "善擦钟情家",
+        "condition": "在各地抚摸了一定以上数量的善擦。"
+      },
+      "en-US": {
+        "name": "Scampuss Fan",
+        "condition": "Pet Scampusses in each region a certain number of times."
+      },
+      "ja-JP": {
+        "name": "すねこすり好事家",
+        "condition": "各地のすねこすりを一定数以上撫でた。"
+      }
+    },
+    "60341": {
+      "zh-CN": {
+        "name": "地狱狩猎者",
+        "condition": "在地狱（包含小地狱）打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Crucible Hunter",
+        "condition": "Defeat a certain number of enemies in Crucibles (including Lesser Crucibles)."
+      },
+      "ja-JP": {
+        "name": "地獄で狩る者",
+        "condition": "地獄（小地獄含む）で敵を一定数以上倒した。"
+      }
+    },
+    "60383": {
+      "zh-CN": {
+        "name": "鉴赏特级大名器者",
+        "condition": "获得一定以上数量的特级大名器装备品。"
+      },
+      "en-US": {
+        "name": "Exotic Item Seeker",
+        "condition": "Acquire a certain amount of Exotic equipment."
+      },
+      "ja-JP": {
+        "name": "最上大名物を見た者",
+        "condition": "最上大名物の装備品を一定数以上入手した。"
+      }
+    },
+    "60805": {
+      "zh-CN": {
+        "name": "武艺高超的手斧好手",
+        "condition": "使用手斧打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Hatchet Expert",
+        "condition": "Defeat a certain number of enemies with hatchets."
+      },
+      "ja-JP": {
+        "name": "手練れの手斧使い",
+        "condition": "手斧で敵を一定数以上倒した。"
+      }
+    },
+    "60825": {
+      "zh-CN": {
+        "name": "引领雷之力者",
+        "condition": "对敌人累计造成一定数值以上的雷属性伤害。"
+      },
+      "en-US": {
+        "name": "Lightning Master",
+        "condition": "Deal a certain amount of total Lightning damage to enemies."
+      },
+      "ja-JP": {
+        "name": "雷の力を従える者",
+        "condition": "敵に累計で一定量以上の雷属性ダメージを与えた。"
+      }
+    },
+    "61116": {
+      "zh-CN": {
+        "name": "活用常世封装者",
+        "condition": "进行常世封装的次数达到一定次数以上。"
+      },
+      "en-US": {
+        "name": "Defilement Expert",
+        "condition": "Successfully perform a certain number of defilements."
+      },
+      "ja-JP": {
+        "name": "常世包みを活かす者",
+        "condition": "常世包みを一定回数以上行った。"
+      }
+    },
+    "61214": {
+      "zh-CN": {
+        "name": "讨伐山姬者",
+        "condition": "打倒了一定数量以上的山姬。"
+      },
+      "en-US": {
+        "name": "Yamahime Conqueror",
+        "condition": "Defeat Yamahime a certain number of times."
+      },
+      "ja-JP": {
+        "name": "山姫を討つ者",
+        "condition": "山姫を一定数以上倒した。"
+      }
+    },
+    "61296": {
+      "zh-CN": {
+        "name": "识破名手",
+        "condition": "成功发动识破达到一定次数以上。"
+      },
+      "en-US": {
+        "name": "Evade Expert",
+        "condition": "Successfully Evade a certain number of times."
+      },
+      "ja-JP": {
+        "name": "見切りの名人",
+        "condition": "見切りを一定回数以上成功させた。"
+      }
+    },
+    "61344": {
+      "zh-CN": {
+        "name": "九十九化身好手",
+        "condition": "施展九十九化身达到一定次数以上。"
+      },
+      "en-US": {
+        "name": "Living Artifact Novice",
+        "condition": "Perform a certain amount of Living Artifact transformations."
+      },
+      "ja-JP": {
+        "name": "九十九化身の使い手",
+        "condition": "九十九化身を一定回数以上行った。"
+      }
+    },
+    "61394": {
+      "zh-CN": {
+        "name": "与妖怪共生者",
+        "condition": "召唤的妖怪种类达到了一定以上数量。"
+      },
+      "en-US": {
+        "name": "Life with Yokai",
+        "condition": "Summon a certain number of different types of yokai."
+      },
+      "ja-JP": {
+        "name": "あやかしと生きる者",
+        "condition": "使役符で呼び出したあやかしの種類が一定数以上になった。"
+      }
+    },
+    "61399": {
+      "zh-CN": {
+        "name": "收集配件者",
+        "condition": "获得一定以上数量的配件。"
+      },
+      "en-US": {
+        "name": "Accessory Curator",
+        "condition": "Acquire a certain number of accessories."
+      },
+      "ja-JP": {
+        "name": "小物を集める者",
+        "condition": "小物を一定数以上入手した。"
+      }
+    },
+    "61409": {
+      "zh-CN": {
+        "name": "独当一面的手甲钩好手",
+        "condition": "使用手甲钩打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Talon Adept",
+        "condition": "Defeat a certain number of enemies with talons."
+      },
+      "ja-JP": {
+        "name": "一人前の手甲鉤使い",
+        "condition": "手甲鉤で敵を一定数以上倒した。"
+      }
+    },
+    "61441": {
+      "zh-CN": {
+        "name": "身经百战的武士",
+        "condition": "使用武士风格攻击，打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Veteran Samurai",
+        "condition": "Defeat a certain number of enemies with attacks while in Samurai Style."
+      },
+      "ja-JP": {
+        "name": "手練れの侍",
+        "condition": "サムライスタイル中の攻撃で敵を一定数以上倒した。"
+      }
+    },
+    "61575": {
+      "zh-CN": {
+        "name": "穷极技能的忍者",
+        "condition": "忍者技能的技能容量上限达到了一定程度以上。"
+      },
+      "en-US": {
+        "name": "Highly Skilled Ninja",
+        "condition": "Increase skill capacity for Ninja Skills to a certain amount."
+      },
+      "ja-JP": {
+        "name": "スキルを極めし忍者",
+        "condition": "ニンジャスキルのスキル容量上限が一定以上になった。"
+      }
+    },
+    "61657": {
+      "zh-CN": {
+        "name": "地狱武技传教士",
+        "condition": "使用地狱武技打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Crucible Arts Evangelist",
+        "condition": "Defeat a certain number of enemies with Crucible Arts."
+      },
+      "ja-JP": {
+        "name": "地獄武技の伝道師",
+        "condition": "地獄武技で敵を一定数以上倒した。"
+      }
+    },
+    "62273": {
+      "zh-CN": {
+        "name": "狩猎一反木棉者",
+        "condition": "打倒了一定以上数量的一反木棉。"
+      },
+      "en-US": {
+        "name": "Flying Bolt Hunter",
+        "condition": "Defeat a certain number of Flying Bolts."
+      },
+      "ja-JP": {
+        "name": "一反木綿を狩る者",
+        "condition": "一反木綿を一定数以上倒した。"
+      }
+    },
+    "62284": {
+      "zh-CN": {
+        "name": "一流的忍术好手",
+        "condition": "使用忍术打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Ninjutsu Elite",
+        "condition": "Defeat a certain number of enemies with Ninjutsu."
+      },
+      "ja-JP": {
+        "name": "一流の忍術使い",
+        "condition": "忍術で敵を一定数以上倒した。"
+      }
+    },
+    "62312": {
+      "zh-CN": {
+        "name": "霞高手",
+        "condition": "霞成功达一定次数以上。"
+      },
+      "en-US": {
+        "name": "Mist Master",
+        "condition": "Successfully use Mist a certain number of times."
+      },
+      "ja-JP": {
+        "name": "霞の達人",
+        "condition": "霞を一定回数以上成功させた。"
+      }
+    },
+    "62439": {
+      "zh-CN": {
+        "name": "穷极下段者",
+        "condition": "使用下段架式攻击，打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Low Stance Master",
+        "condition": "Defeat a certain number of enemies with Low Stance attacks."
+      },
+      "ja-JP": {
+        "name": "下段を極めし者",
+        "condition": "下段構え攻撃で敵を一定数以上倒した。"
+      }
+    },
+    "62558": {
+      "zh-CN": {
+        "name": "武艺高超的忍术好手",
+        "condition": "使用忍术打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Ninjutsu Veteran",
+        "condition": "Defeat a certain number of enemies with Ninjutsu."
+      },
+      "ja-JP": {
+        "name": "手練れの忍術使い",
+        "condition": "忍術で敵を一定数以上倒した。"
+      }
+    },
+    "62850": {
+      "zh-CN": {
+        "name": "抹除小地狱者",
+        "condition": "净化了一定以上数量的小地狱。"
+      },
+      "en-US": {
+        "name": "Lesser Crucible Eraser",
+        "condition": "Cleanse a certain number of Lesser Crucibles."
+      },
+      "ja-JP": {
+        "name": "小地獄を抹消する者",
+        "condition": "小地獄を一定数以上浄化した。"
+      }
+    },
+    "62869": {
+      "zh-CN": {
+        "name": "狩猎小海坊主者",
+        "condition": "打倒了一定以上数量的小海坊主。"
+      },
+      "en-US": {
+        "name": "Lesser Umi-Bozu Hunter",
+        "condition": "Defeat a certain number of Lesser Umi-bozu."
+      },
+      "ja-JP": {
+        "name": "小海坊主を狩る者",
+        "condition": "小海坊主を一定数以上倒した。"
+      }
+    },
+    "62895": {
+      "zh-CN": {
+        "name": "擅长下段者",
+        "condition": "使用下段架式攻击，打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Low Stance Novice",
+        "condition": "Defeat a certain number of enemies with Low Stance attacks."
+      },
+      "ja-JP": {
+        "name": "下段を学びし者",
+        "condition": "下段構え攻撃で敵を一定数以上倒した。"
+      }
+    },
+    "63031": {
+      "zh-CN": {
+        "name": "布施地藏者",
+        "condition": "在各地参拜了一定以上数量的六地藏。"
+      },
+      "en-US": {
+        "name": "Jizo Benefactor",
+        "condition": "Pray at the Six Jizo in each region a certain number of times."
+      },
+      "ja-JP": {
+        "name": "地蔵に施す者",
+        "condition": "各地の六地蔵を一定数以上拝んだ。"
+      }
+    },
+    "63334": {
+      "zh-CN": {
+        "name": "狩猎马头鬼者",
+        "condition": "打倒了一定以上数量的马头鬼。"
+      },
+      "en-US": {
+        "name": "Mezuki Hunter",
+        "condition": "Defeat a certain number of Mezuki."
+      },
+      "ja-JP": {
+        "name": "馬頭鬼を狩る者",
+        "condition": "馬頭鬼を一定数以上倒した。"
+      }
+    },
+    "63907": {
+      "zh-CN": {
+        "name": "受福神宠爱者",
+        "condition": "累计获得一定金额以上的金钱。"
+      },
+      "en-US": {
+        "name": "Blessed by the God of Fortune",
+        "condition": "Acquire a certain total amount of gold."
+      },
+      "ja-JP": {
+        "name": "福の神に愛されし者",
+        "condition": "銭を累計で一定額以上入手した。"
+      }
+    },
+    "64122": {
+      "zh-CN": {
+        "name": "讨伐空亡者",
+        "condition": "打倒了一定以上数量的空亡。"
+      },
+      "en-US": {
+        "name": "Death Veil Conqueror",
+        "condition": "Defeat Death Veil a certain number of times."
+      },
+      "ja-JP": {
+        "name": "空亡を討つ者",
+        "condition": "空亡を一定数以上倒した。"
+      }
+    },
+    "64183": {
+      "zh-CN": {
+        "name": "穷极加工者",
+        "condition": "进行一定以上次数的加工。"
+      },
+      "en-US": {
+        "name": "Reforging Master",
+        "condition": "Reforge a certain number of times."
+      },
+      "ja-JP": {
+        "name": "加工を極めし者",
+        "condition": "加工を一定回数以上行った。"
+      }
+    },
+    "64262": {
+      "zh-CN": {
+        "name": "无声逼近者",
+        "condition": "成功完成暗杀达到一定次数以上。"
+      },
+      "en-US": {
+        "name": "Stealthy One",
+        "condition": "Successfully perform a certain number of Assassinations."
+      },
+      "ja-JP": {
+        "name": "忍び寄る者",
+        "condition": "暗殺を一定回数以上成功させた。"
+      }
+    },
+    "64278": {
+      "zh-CN": {
+        "name": "活在战界的忍者",
+        "condition": "使用忍者风格，打倒了一定数量以上的修罗战场敌人。"
+      },
+      "en-US": {
+        "name": "Survivor of Calamity (Ninja)",
+        "condition": "Defeat a certain number of enemies on the Battlefield of Carnage while in Ninja Style."
+      },
+      "ja-JP": {
+        "name": "戦界に生きる忍",
+        "condition": "ニンジャスタイルで修羅の戦場の敵を一定数以上倒した。"
+      }
+    },
+    "64301": {
+      "zh-CN": {
+        "name": "不败的探索者",
+        "condition": "在从未死亡也从未参拜地狱佛的状态下完成地狱。"
+      },
+      "en-US": {
+        "name": "Invincible Traveler",
+        "condition": "Clear the Crucible without dying or praying at Bodhisattva Statues."
+      },
+      "ja-JP": {
+        "name": "無敗の踏破者",
+        "condition": "一度も落命せず、一度も地獄仏で拝まずに地獄をクリアした。"
+      }
+    },
+    "64659": {
+      "zh-CN": {
+        "name": "收藏名器者",
+        "condition": "获得一定以上数量的名器装备品。"
+      },
+      "en-US": {
+        "name": "Uncommon Item Collector",
+        "condition": "Acquire a certain amount of Uncommon equipment."
+      },
+      "ja-JP": {
+        "name": "名物を集める者",
+        "condition": "名物の装備品を一定数以上入手した。"
+      }
+    },
+    "64740": {
+      "zh-CN": {
+        "name": "奉献众多物品者",
+        "condition": "奉献了一定以上数量的道具。"
+      },
+      "en-US": {
+        "name": "Ardent Dedicator",
+        "condition": "Make offerings with items a certain number of times."
+      },
+      "ja-JP": {
+        "name": "数多の品を奉納せし者",
+        "condition": "アイテムを一定数以上奉納した。"
+      }
+    },
+    "64912": {
+      "zh-CN": {
+        "name": "亲近妖怪者",
+        "condition": "召唤的妖怪种类达到了一定以上数量。"
+      },
+      "en-US": {
+        "name": "Friend of the Yokai",
+        "condition": "Summon a certain number of different types of yokai."
+      },
+      "ja-JP": {
+        "name": "あやかしに親しむ者",
+        "condition": "使役符で呼び出したあやかしの種類が一定数以上になった。"
+      }
+    },
+    "64918": {
+      "zh-CN": {
+        "name": "地狱武技高手",
+        "condition": "使用地狱武技打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Crucible Arts Master",
+        "condition": "Defeat a certain number of enemies with Crucible Arts."
+      },
+      "ja-JP": {
+        "name": "地獄武技の達人",
+        "condition": "地獄武技で敵を一定数以上倒した。"
+      }
+    },
+    "65009": {
+      "zh-CN": {
+        "name": "狩猎猥裸者",
+        "condition": "打倒了一定以上数量的猥裸。"
+      },
+      "en-US": {
+        "name": "Waira Hunter",
+        "condition": "Defeat a certain number of Waira."
+      },
+      "ja-JP": {
+        "name": "わいらを狩る者",
+        "condition": "わいらを一定数以上倒した。"
+      }
+    },
+    "65019": {
+      "zh-CN": {
+        "name": "与守护灵一同胜利者",
+        "condition": "在地狱（包含小地狱）使用了一定以上次数的守护灵技。"
+      },
+      "en-US": {
+        "name": "Guardian Spirit Collaborator",
+        "condition": "Use a certain number of Guardian Spirit Skills in Crucibles (including Lesser Crucibles)."
+      },
+      "ja-JP": {
+        "name": "守護霊と共に勝利する者",
+        "condition": "地獄（小地獄含む）にて守護霊技を一定回数以上使用した。"
+      }
+    },
+    "65074": {
+      "zh-CN": {
+        "name": "独当一面的用刀好手",
+        "condition": "使用刀打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Sword Adept",
+        "condition": "Defeat a certain number of enemies with swords."
+      },
+      "ja-JP": {
+        "name": "一人前の刀使い",
+        "condition": "刀で敵を一定数以上倒した。"
+      }
+    },
+    "65178": {
+      "zh-CN": {
+        "name": "参拜者",
+        "condition": "解锁了一定以上数量的神社。"
+      },
+      "en-US": {
+        "name": "Devout One",
+        "condition": "Unlock a certain number of shrines."
+      },
+      "ja-JP": {
+        "name": "詣でる者",
+        "condition": "社を一定数以上解放した。"
+      }
+    },
+    "65276": {
+      "zh-CN": {
+        "name": "熟知战界的忍者",
+        "condition": "使用忍者风格，打倒了一定数量以上的修罗战场敌人。"
+      },
+      "en-US": {
+        "name": "Knower of Calamity (Ninja)",
+        "condition": "Defeat a certain number of enemies on the Battlefield of Carnage while in Ninja Style."
+      },
+      "ja-JP": {
+        "name": "戦界を知る忍",
+        "condition": "ニンジャスタイルで修羅の戦場の敵を一定数以上倒した。"
+      }
+    },
+    "65416": {
+      "zh-CN": {
+        "name": "独当一面的薙刀镰好手",
+        "condition": "使用薙刀镰打倒了一定以上数量的敌人。"
+      },
+      "en-US": {
+        "name": "Switchglaive Adept",
+        "condition": "Defeat a certain number of enemies with switchglaives."
+      },
+      "ja-JP": {
+        "name": "一人前の薙刀鎌使い",
+        "condition": "薙刀鎌で敵を一定数以上倒した。"
+      }
+    },
+    "65445": {
+      "zh-CN": {
+        "name": "秘汤爱好家",
+        "condition": "在地图上登录了一定以上数量的温泉。"
+      },
+      "en-US": {
+        "name": "Hot Spring Lover",
+        "condition": "Mark a certain number of hot springs on the map."
+      },
+      "ja-JP": {
+        "name": "秘湯の愛好家",
+        "condition": "地図に温泉を一定数以上登録した。"
+      }
+    }
+  }
+}

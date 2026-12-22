@@ -21,6 +21,7 @@ pub(crate) fn assert_no_pending(root: &Path) -> Result<(), HostError> {
         "prestige-points",
         "player-resources",
         crate::shura_jade::NAMESPACE,
+        "title-progress",
     ] {
         if pending(root, namespace)?.is_some() {
             return Err(fail("Check the previous player edit before another write"));
@@ -110,4 +111,41 @@ pub(crate) fn store(root: &Path, namespace: &str, value: &Value) -> Result<(), H
         .map_err(|e| fail(e.to_string()))?;
     std::fs::rename(temporary, target).map_err(|e| fail(e.to_string()))?;
     Ok(())
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn assert_no_pending_blocks_on_all_four_namespaces_without_clearing() {
+        let root = std::env::temp_dir().join(format!(
+            "nioh3-player-receipts-union-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        for namespace in [
+            "prestige-points",
+            "player-resources",
+            crate::shura_jade::NAMESPACE,
+            "title-progress",
+        ] {
+            let dir = root.join(namespace);
+            std::fs::create_dir_all(&dir).unwrap();
+            let id = "11111111-1111-4111-8111-111111111111";
+            let receipt = serde_json::json!({
+                "operation_id": id,
+                "request_digest": "a".repeat(64),
+                "state": "uncertain",
+            });
+            store(&root, namespace, &receipt).unwrap();
+            let path = dir.join(format!("{id}.json"));
+            assert!(assert_no_pending(&root).is_err(), "must block on {namespace}");
+            assert!(path.exists(), "must never silently clear {namespace}");
+            std::fs::remove_file(&path).unwrap();
+        }
+        assert!(assert_no_pending(&root).is_ok());
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

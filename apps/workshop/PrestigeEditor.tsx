@@ -1,8 +1,13 @@
 import React, { useEffect, useRef, useState } from "react";
-import type { PrestigeSnapshot, PrestigeEdit } from "../../packages/contracts/player-editor";
+import type {
+  PrestigeSnapshot,
+  PrestigeEdit,
+  TitleProgressSnapshot,
+} from "../../packages/contracts/player-editor";
 import { runtimeObserver } from "./save-workspace";
 import { Notice } from "./Notice";
-import { errorText } from "./public-errors";
+import { errorText, publicError } from "./public-errors";
+import { TitleProgressPanel } from "./TitleProgressPanel";
 import "./prestige-editor.css";
 
 const storageKey = "nioh3-prestige-operation-v1";
@@ -24,6 +29,9 @@ const terminal = (state: Result["state"]) => state !== "uncertain";
 /** One category at a time; response loss retains its UUID and never replays a write. */
 export function PrestigeEditor({ onBusy }: { onBusy?: (value: boolean) => void }) {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
+  const [titleSnapshot, setTitleSnapshot] = useState<TitleProgressSnapshot["title_progress"] | null>(null);
+  const [titleError, setTitleError] = useState("");
+  const [titleLoading, setTitleLoading] = useState(false);
   const [drafts, setDrafts] = useState<Record<number, string>>({});
   const [review, setReview] = useState<Review | null>(null);
   const [pending, setPending] = useState<string | null>(pendingId);
@@ -62,14 +70,56 @@ export function PrestigeEditor({ onBusy }: { onBusy?: (value: boolean) => void }
       callbacks.current?.(false);
     }
   }
+  async function readTitles(expected?: { process_id: number; process_birth: string }) {
+    if (!mounted.current) return;
+    setTitleLoading(true);
+    setTitleError("");
+    try {
+      const titles = await window.operations.execute({
+        method: "runtime.title_progress_snapshot",
+        params: {},
+      });
+      if (!mounted.current) return;
+      if (!titles || !("title_progress" in titles)) {
+        throw Error("TITLE_PROGRESS_SNAPSHOT_EXPECTED");
+      }
+      const next = titles.title_progress;
+      if (
+        expected &&
+        (next.process_id !== expected.process_id ||
+          next.process_birth !== expected.process_birth)
+      ) {
+        throw Error("TITLE_PROGRESS_STALE");
+      }
+      setTitleSnapshot(next);
+      setTitleError("");
+    } catch (error) {
+      if (!mounted.current) return;
+      setTitleSnapshot(null);
+      const raw = errorText(error);
+      const mapped = publicError(raw);
+      setTitleError(
+        mapped === raw ? "暂时无法读取称号进度。可重新读取人物数据。" : mapped,
+      );
+    } finally {
+      if (mounted.current) setTitleLoading(false);
+    }
+  }
   async function read() {
     setSnapshot(null);
+    setTitleSnapshot(null);
+    setTitleError("");
     setReview(null);
     const reply = await window.operations.execute({ method: "runtime.prestige_snapshot", params: {} });
     if (!reply || !("prestige" in reply)) throw Error("PRESTIGE_SNAPSHOT_EXPECTED");
     if (!mounted.current) return;
     setSnapshot(reply.prestige); setReview(null);
     setDrafts(Object.fromEntries(reply.prestige.categories.map(row => [row.category_id, String(row.available)])));
+    // Title inspection failure must never disable valid Prestige Points or Resources editing.
+    await readTitles({
+      process_id: reply.prestige.process_id,
+      process_birth: reply.prestige.process_birth,
+    });
   }
   function adopt(reply: unknown, id: string) {
     if (!reply || typeof reply !== "object" || !("prestige_edit" in reply)) throw Error("PRESTIGE_RESULT_EXPECTED");
@@ -206,5 +256,24 @@ export function PrestigeEditor({ onBusy }: { onBusy?: (value: boolean) => void }
       </section>)}
     </div>}
     {!snapshot && !busy && !pending && !result && !message && <p className="character-empty">进入游戏后读取恩惠点数。</p>}
+    <TitleProgressPanel
+      snapshot={titleSnapshot}
+      categories={snapshot?.categories}
+      loading={titleLoading}
+      error={titleError}
+      disabled={busy || !!pending}
+      onReload={() => {
+        void run(async () => {
+          if (snapshot) {
+            await readTitles({
+              process_id: snapshot.process_id,
+              process_birth: snapshot.process_birth,
+            });
+          } else {
+            await read();
+          }
+        });
+      }}
+    />
   </section>;
 }

@@ -11,12 +11,12 @@ export function PlayerEditor({ onBusy }: { onBusy?: (value: boolean) => void }) 
   return <main className="player-editor" aria-label="人物编辑">
     <header className="player-editor-heading">
       <h2>人物编辑</h2>
-      <p>修改角色的恩惠点数、储存精华、武功、武家阶级、常世的残思和修罗血玉。</p>
+      <p>修改角色的称号进度、恩惠点数、储存精华、武功、武家阶级、常世的残思和修罗血玉。</p>
     </header>
     <div className="player-editor-sections" role="tablist" aria-label="人物编辑功能">
       <button id="player-prestige-tab" role="tab" aria-selected={section==="prestige"} disabled={busy}
         onClick={()=>setSection("prestige")} aria-controls="player-prestige-panel" className={section==="prestige"?"active":""}>
-        恩惠点数<small>九类称号恩惠点数</small>
+        称号与恩惠点数<small>九类称号进度与恩惠点数</small>
       </button>
       <button id="player-ingot-tab" role="tab" aria-selected={section==="ingot"} disabled={busy}
         onClick={()=>setSection("ingot")} aria-controls="player-ingot-panel" className={section==="ingot"?"active":""}>
