@@ -418,9 +418,9 @@ try {
     characterEditorSha256: createHash('sha256').update(await readFile(join(repoRoot, 'apps/workshop/CharacterEditor.tsx'))).digest('hex'),
   };
   const words = {
-    'zh-CN': { revert: '还原', max: '最高', allMax: '全部取合法最高', changed: '有未应用的修改', unchanged: '尚未修改' },
-    'en-US': { revert: 'Revert', max: 'Highest', allMax: 'Set all to legal maximum', changed: 'Unsaved changes', unchanged: 'Unchanged' },
-    'ja-JP': { revert: '元に戻す', max: '最高', allMax: 'すべて合法な最大値にする', changed: '未適用の変更あり', unchanged: '変更なし' },
+    'zh-CN': { revert: '还原', cancel: '取消', max: '最高', allMax: '全部取合法最高', changed: '有未应用的修改', unchanged: '尚未修改' },
+    'en-US': { revert: 'Revert', cancel: 'Cancel', max: 'Max', allMax: 'Set all to legal maximum', changed: 'Unsaved changes', unchanged: 'Unchanged' },
+    'ja-JP': { revert: '元に戻す', cancel: 'キャンセル', max: '最大', allMax: 'すべて合法な最大値にする', changed: '未適用の変更あり', unchanged: '変更なし' },
   };
   async function move(page, slot) {
     const count = await page.evaluate(slot => {
@@ -432,12 +432,13 @@ try {
   for (const locale of (runLabel === 'before' ? ['zh-CN'] : ['zh-CN', 'en-US', 'ja-JP'])) {
     const page = await openEditor(locale);
     const w = words[locale];
-    const revert = page.locator('.character-detail .character-actions button').filter({ hasText: new RegExp('^' + w.revert + '$') });
+    const revert = page.locator('.character-detail .equipment-dock button').filter({ hasText: new RegExp('^' + w.cancel + '$') });
+    const itemRevert = page.locator('.character-detail .character-actions button').filter({ hasText: new RegExp('^' + w.revert + '$') });
     await page.locator('[data-row="equipment-42"]').click();
     await page.locator('.character-value button').first().waitFor();
-    record(locale + ': initial draft has no revert action', await revert.count() === 0);
+    record(locale + ': initial draft has no revert action', await revert.isDisabled());
     await page.locator('.character-value button').first().click();
-    record(locale + ': already-highest click preserves unchanged draft', await revert.count() === 0);
+    record(locale + ': already-highest click preserves unchanged draft', await revert.isDisabled());
     await move(page, 43);
     record(locale + ': following continues after an already-highest click', await page.locator('[data-row="equipment-43"]').getAttribute('class') === 'selected', await page.locator('.character-hint').innerText());
     if (runLabel !== 'before') {
@@ -445,12 +446,12 @@ try {
       await page.evaluate(() => { window.__seed.cursor.slot_index = 42; });
       await page.locator('.character-value button').first().waitFor();
       await page.locator('.character-detail .character-actions > button').first().click();
-      record(locale + ': bulk maximum preserves unchanged draft', await revert.count() === 0);
+      record(locale + ': bulk maximum preserves unchanged draft', await revert.isDisabled());
       record(locale + ': unchanged status is localized', await page.locator('[data-draft-state="unchanged"]').innerText() === w.unchanged);
       const value = page.locator('.character-value input').first();
       await value.fill('50');
       await page.locator('.character-value button').first().click();
-      record(locale + ': returning to the source maximum clears the edit', await revert.count() === 0 && await value.inputValue() === '100');
+      record(locale + ': returning to the source maximum clears the edit', await revert.isDisabled() && await value.inputValue() === '100');
       await value.fill('50');
       record(locale + ': visible edit has localized unapplied status', await page.locator('[data-draft-state="changed"]').innerText() === w.changed);
       await move(page, 43);
@@ -556,17 +557,25 @@ try {
         (await originBadge.getAttribute('title')).includes(originReason));
       const accessoryPicker = page.locator('.character-effects .effect-picker input').nth(1);
       const effectOptions = page.locator('.character-effects .effect-picker-list button');
+      const enabledEffectOptions = page.locator('.character-effects .effect-picker-list button:not([aria-disabled="true"])');
       const categoryWords = {
         'zh-CN': ['同类词条超过自然生成上限', '效果持续力', '水属性伤害'],
         'en-US': ['Too many effects in this category for a natural drop', 'Effect Duration', 'Water Damage'],
         'ja-JP': ['同じカテゴリの特殊効果が自然生成の上限を超えています', '効果持続力', '水ダメージ'],
       }[locale];
+      const inlineCategoryWords = {
+        'zh-CN': ['同类上限冲突', '效果持续力', '水属性伤害'],
+        'en-US': ['category cap', 'Effect Duration', 'Water Damage'],
+        'ja-JP': ['同分類上限で競合', '効果持続力', '水ダメージ'],
+      }[locale];
       const showsPair = text => categoryWords.every(word => text.includes(word));
+      const showsInlinePair = text => inlineCategoryWords.every(word => text.includes(word));
+      await page.locator('.character-edit-modes button').nth(0).click();
       await accessoryPicker.focus();
       await accessoryPicker.fill('0xE6FD');
-      requireCheck(locale + ': legal accessory picker hides the conflicting category effect', await effectOptions.count() === 1);
+      requireCheck(locale + ': legal accessory picker hides the conflicting category effect', await enabledEffectOptions.count() === 1);
       await accessoryPicker.fill('0x5B82');
-      requireCheck(locale + ': legal accessory picker retains another category', await effectOptions.count() === 2);
+      requireCheck(locale + ': legal accessory picker retains another category', await enabledEffectOptions.count() === 2);
       record(locale + ': allowed accessory has no draft findings', await page.locator('.character-findings li').count() === 0);
       await accessoryPicker.press('Escape');
       await page.locator('.character-edit-modes button').nth(1).click();
@@ -577,7 +586,7 @@ try {
       const bottomCapTexts = await page.locator('.character-findings li').allInnerTexts();
       const capacityExplanation = [...inlineCapTexts, ...bottomCapTexts].join('\n');
       record(locale + ': accessory capacity warning names both effects without duplicating bottom findings',
-        showsPair(capacityExplanation) && bottomCapTexts.length === 0, capacityExplanation);
+        showsInlinePair(capacityExplanation) && bottomCapTexts.length === 0, capacityExplanation);
       const draftVerdict = page.locator('.character-detail .character-verdict');
       record(locale + ': editor shows the draft conflict verdict with both effects',
         await draftVerdict.evaluate(element => element.classList.contains('unnatural')) && showsPair(await draftVerdict.getAttribute('title') ?? ''));
@@ -622,6 +631,7 @@ try {
       await page.evaluate(() => { window.__seed.cursor = { menu_open: true, container: 'equipment', slot_index: 42, item_id: 171 }; }); await move(page, 42);
       await page.evaluate(() => { window.__seed.cursor = { menu_open: true, container: 'equipment', slot_index: 48, item_id: 0x27bf }; });
       await move(page, 48);
+      await page.locator('.character-edit-modes button').nth(0).click();
       await page.locator('.character-value input').first().fill('50');
       await page.locator('.character-detail .character-verdict.unnatural').waitFor();
       requireCheck(locale + ': incompatible runtime environments is shown inline without duplicate bottom findings',
@@ -637,6 +647,7 @@ try {
 
       await page.evaluate(() => { window.__seed.cursor = { menu_open: true, container: 'equipment', slot_index: 49, item_id: 0x066a }; });
       await move(page, 49);
+      await page.locator('.character-edit-modes button').nth(0).click();
       await page.locator('.character-value input').first().fill('50');
       requireCheck(locale + ': skill-restricted accessory edit produces no bogus pending warning',
         await page.locator('.character-findings li').count() === 0
@@ -650,9 +661,9 @@ try {
       const ordinaryPicker = page.locator('.character-effects .effect-picker input').nth(2);
       await ordinaryPicker.focus();
       await ordinaryPicker.fill('0x3DA6');
-      requireCheck(locale + ': legal ordinary picker excludes the skill-only effect', await effectOptions.count() === 1);
+      requireCheck(locale + ': legal ordinary picker excludes the skill-only effect', await enabledEffectOptions.count() === 1);
       await ordinaryPicker.fill('0xE6FD');
-      requireCheck(locale + ': ordinary picker offers water damage beside the existing skill effect', await effectOptions.count() === 2);
+      requireCheck(locale + ': ordinary picker offers water damage beside the existing skill effect', await enabledEffectOptions.count() === 2);
       await effectOptions.nth(1).click();
       const ordinaryEdit = await inspectEdit();
       requireCheck(locale + ': editing an ordinary slot keeps the restricted entry byte-for-byte unrequested',
@@ -669,7 +680,7 @@ try {
       await page.locator('[data-row="equipment-54"].selected').waitFor();
       const starEditor = page.locator('.character-effects tbody tr').nth(1);
       const starPicker = starEditor.locator('.effect-picker input');
-      const highest = starEditor.locator('.character-value button');
+      const highest = starEditor.locator('.character-value button').filter({ hasText: new RegExp('^' + w.max + '$') });
       await highest.waitFor();
       await starPicker.focus();
       await starPicker.fill('0xCDCC');
@@ -699,7 +710,7 @@ try {
       await page.locator('[data-row="items-8001"]').click();
       await page.locator('.character-detail .character-fields input').fill('6');
       record(locale + ': quantity edits show the localized status', await page.locator('[data-draft-state="changed"]').innerText() === w.changed);
-      await revert.click();
+      await itemRevert.click();
       record(locale + ': quantity revert clears the status', await page.locator('[data-draft-state="unchanged"]').innerText() === w.unchanged);
     }
     const mutations = await page.evaluate(() => window.__seed.calls.filter(call => !call.inspection && /commit|prepare_character_edit|character_edit|add_equipment/.test(call.method)));
@@ -824,10 +835,10 @@ try {
     await stage('Modded mode stages an explicit clear of a stored R5 Set Bonus+', 44, { set_bonus_plus: false });
     await legal.click();
     await checkSetPlus('Legal also drops a clear from the current draft after staging it', true, false);
-    await detail.getByRole('button', { name: '还原', exact: true }).click();
+    await detail.locator('.equipment-dock').getByRole('button', { name: '取消', exact: true }).click();
     await checkSetPlus('Restoring the staged clear also restores Modded mode', false, true);
     await page.locator('[data-row="equipment-44"] .pin-toggle').click();
-    await checkSetPlus('The favorite shortcut opens a protected Legal draft without the staged clear', true, false);
+    await checkSetPlus('The favorite shortcut preserves Modded mode and the staged clear', false, true);
 
     await select(45);
     await checkSetPlus('Imported R4 keeps its stored Set Bonus+ visible and disabled', true, false);
@@ -887,7 +898,7 @@ try {
     const original=await level.inputValue();
     await level.fill('193');
     await page.locator('[data-draft-state="changed"]').waitFor();
-    const write=page.locator('.character-detail').getByRole('button',{name:'写入',exact:true});
+    const write=page.locator('.character-detail').getByRole('button',{name:'应用修改',exact:true});
     const counts=()=>page.evaluate(()=>({
       snapshots:window.__seed.calls.filter(call=>call.method==='runtime.character_snapshot').length,
       writes:window.__seed.calls.filter(call=>call.method==='runtime.character_edit').length,

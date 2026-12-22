@@ -3,11 +3,18 @@ import resources from "./ui-locales.json";
 import { publicError } from "./public-errors";
 import { fillTemplateSlots, plainGameText as plainText, withoutTemplateArguments } from "./game-text";
 export type UiLocale = "zh-CN" | "en-US" | "ja-JP";
-let locale: UiLocale =
-  typeof localStorage !== "undefined" &&
-  ["en-US", "ja-JP"].includes(localStorage.getItem("nioh3-ui-locale") || "")
-    ? (localStorage.getItem("nioh3-ui-locale") as UiLocale)
-    : "zh-CN";
+function readStoredLocale(): UiLocale {
+  try {
+    if (typeof localStorage !== "undefined") {
+      const saved = localStorage.getItem("nioh3-ui-locale") || "";
+      if (["en-US", "ja-JP"].includes(saved)) return saved as UiLocale;
+    }
+  } catch {
+    // Fall back to the default locale when storage access is blocked.
+  }
+  return "zh-CN";
+}
+let locale: UiLocale = readStoredLocale();
 const listeners = new Set<() => void>();
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
@@ -30,7 +37,11 @@ export function localizeFormat(
 export const useUiLocale = () => useSyncExternalStore(subscribe, currentLocale);
 export function setUiLocale(value: UiLocale) {
   locale = value;
-  localStorage.setItem("nioh3-ui-locale", value);
+  try {
+    localStorage.setItem("nioh3-ui-locale", value);
+  } catch {
+    // Keep the in-memory locale when storage writes are blocked.
+  }
   document.documentElement.lang = value;
   listeners.forEach((fn) => fn());
 }

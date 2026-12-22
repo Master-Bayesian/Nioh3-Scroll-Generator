@@ -446,9 +446,12 @@ fn installed_goki_core_r3_endpoints_diagnostics_and_role_guards() -> Result<(), 
         }
         let values = equipment.values(effect_id, Some(goki), 3, 180, false)?;
         assert!(!values.is_empty());
-        assert_eq!(values.first().unwrap().value, expected_vals[0].1);
-        assert_eq!(values.last().unwrap().value, expected_vals[2].1);
-        assert_eq!(values.last().unwrap().roll_max, 100);
+        let (Some(first), Some(last)) = (values.first(), values.last()) else {
+            return Err(format!("expected non-empty values for effect {effect_id}"));
+        };
+        assert_eq!(first.value, expected_vals[0].1);
+        assert_eq!(last.value, expected_vals[2].1);
+        assert_eq!(last.roll_max, 100);
     }
 
     // Build a clean R3 Goki core record carrying 11841 (slot 2) and 19171 (slot 3) at roll 100.
@@ -466,7 +469,8 @@ fn installed_goki_core_r3_endpoints_diagnostics_and_role_guards() -> Result<(), 
         let norm = equipment.r.normalize_slot(id, roll, level, false, false)?;
         rec[at + 4..at + 8].copy_from_slice(&u32::from(id).to_le_bytes());
         rec[at + 14] = u8::from(row[0x20] & 8 != 0) * 4;
-        let entry = <&mut [u8; 24]>::try_from(&mut rec[at..at + 24]).unwrap();
+        let entry = <&mut [u8; 24]>::try_from(&mut rec[at..at + 24])
+            .map_err(|err| err.to_string())?;
         norm.apply(entry);
         Ok(())
     };
@@ -574,7 +578,8 @@ fn installed_goki_core_r3_endpoints_diagnostics_and_role_guards() -> Result<(), 
         let norm = equipment.r.normalize_slot(id, 100, 210, false, nioh3_pc30001::equipment_rules::secondary(armor_tpl))?;
         rec[at + 4..at + 8].copy_from_slice(&u32::from(id).to_le_bytes());
         rec[at + 14] = role_byte;
-        let entry = <&mut [u8; 24]>::try_from(&mut rec[at..at + 24]).unwrap();
+        let entry = <&mut [u8; 24]>::try_from(&mut rec[at..at + 24])
+            .map_err(|err| err.to_string())?;
         norm.apply(entry);
         Ok(())
     };
@@ -585,10 +590,8 @@ fn installed_goki_core_r3_endpoints_diagnostics_and_role_guards() -> Result<(), 
     check_reason(&mg_audit, "findings", "role_marker_mismatch")?;
     let mg = mg_audit["findings"]
         .as_array()
-        .unwrap()
-        .iter()
-        .find(|f| f["code"] == "multiple_graces")
-        .unwrap();
+        .and_then(|findings| findings.iter().find(|f| f["code"] == "multiple_graces"))
+        .ok_or_else(|| format!("missing multiple_graces finding: {mg_audit}"))?;
     assert_eq!(mg["slots"], serde_json::json!([0, 1]));
 
     // Fixed-level (bit 21 = 0x0020_0000) equipment uses value level 0.

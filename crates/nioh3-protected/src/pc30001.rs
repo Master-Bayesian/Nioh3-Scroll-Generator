@@ -1085,7 +1085,8 @@ mod tests {
         let slot0 = 52;
         raw[slot0 + 4..slot0 + 8].copy_from_slice(&0xEDDEu32.to_le_bytes());
         raw[slot0 + 14] = 0x48; // high bits 0x48, low 3 bits = 0x00 (unmarked Grace!)
-        let entry0 = <&mut [u8; 24]>::try_from(&mut raw[slot0..slot0 + 24]).unwrap();
+        let entry0 = <&mut [u8; 24]>::try_from(&mut raw[slot0..slot0 + 24])
+            .map_err(|err| err.to_string())?;
         grace_norm.apply(entry0);
         // Pre-populate slot 1 as an ordinary effect with a stale Grace bit.
         let ord_id = 0x629du16;
@@ -1093,7 +1094,8 @@ mod tests {
         let slot1 = 52 + 24;
         raw[slot1 + 4..slot1 + 8].copy_from_slice(&u32::from(ord_id).to_le_bytes());
         raw[slot1 + 14] = 0x02; // stale Grace marker
-        let entry1 = <&mut [u8; 24]>::try_from(&mut raw[slot1..slot1 + 24]).unwrap();
+        let entry1 = <&mut [u8; 24]>::try_from(&mut raw[slot1..slot1 + 24])
+            .map_err(|err| err.to_string())?;
         ord_norm.apply(entry1);
         let slot1_before = raw[slot1..slot1 + 24].to_vec();
 

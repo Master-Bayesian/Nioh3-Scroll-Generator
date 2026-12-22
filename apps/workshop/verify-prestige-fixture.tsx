@@ -13,6 +13,8 @@ declare global {
 
 window.setLocale = setUiLocale;
 document.documentElement.dataset.theme = "light";
+document.documentElement.dataset.accent = "vermilion";
+document.documentElement.dataset.surface = "workshop";
 
 const root = document.getElementById("root");
 if (root) {

@@ -41,8 +41,8 @@ export const detectTextFit = () => {
   for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
     const a = boxes[i], c = boxes[j];
     if (a.el === c.el || a.el.contains(c.el) || c.el.contains(a.el)) continue;
-    // An open popup or dialog covers the page by design.
-    const layer = e => e.closest(".side-popup,dialog,[role=dialog],.toast,.popover");
+    // An open popup, dialog, or opaque sticky action dock covers content behind it by design.
+    const layer = e => e.closest(".side-popup,dialog,[role=dialog],.toast,.popover,.equipment-dock-stack");
     if (layer(a.el) !== layer(c.el)) continue;
     const w = Math.min(a.q.right, c.q.right) - Math.max(a.q.left, c.q.left), h = Math.min(a.q.bottom, c.q.bottom) - Math.max(a.q.top, c.q.top);
     if (w > 3 && h > 3) {
