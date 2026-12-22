@@ -8,7 +8,7 @@ use std::{
 const ABI: u32 = 3;
 const CALAMITY_PATH_REVEAL: u32 = 1 << 4;
 #[cfg(windows)]
-const CUDA_PC3_SHA256: &str = "c594c98e9333bb2c738f9e14d67179c4e68239516af3d34d2c944c181645196a";
+const CUDA_PC3_SHA256: &str = "c97b5619e15a515f63262c0b3b3ced83d01843f06dbbcbb352662be59675351d";
 pub const WINDOW_TRIALS: u64 = 16_384;
 const EVALUATION_FAULT: u32 = 5;
 
