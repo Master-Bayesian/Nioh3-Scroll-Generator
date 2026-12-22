@@ -45,7 +45,7 @@ export function ScrollCompletion({recordHex,identity,disabled=false}:{recordHex?
         const raw=String(error);
         setMessage(/matching PC|UnsupportedContext/.test(raw) ? (pc30001 ? "无法在当前 PC 3.00.01 游戏资源下预测这张绘卷，请核对版本和绘卷数据。" : "目前仅支持当前游戏版本的三周目稀有度 4 绘卷。") :
           /NoAttempts/.test(raw) ? "这张绘卷已没有挑战次数。" :
-          /UnknownRecordSemantics|UnknownEffect|CounterOverflow|EmptyPool/.test(raw) ? "这张绘卷的数据暂不能可靠预测。" :errorText(error));
+          /UnknownRecordSemantics|UnknownEffect|CounterOverflow|EmptyPool/.test(raw) ? "这张绘卷的数据暂不能可靠预测。" : errorText(error));
       }
     } finally {if(token===request.current && latest.current===started)setBusy(false);}
   }

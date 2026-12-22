@@ -485,3 +485,47 @@ test("B1: unresolved effect IDs and special rule keys never leak raw identifiers
   assert.match(mainSource, /<Notice text=\{status\} names=\{errorNameContext\} \/>/);
   assert.match(mainSource, /publicError\(reason, "scroll", errorNameContext\)/);
 });
+
+test("all 7 structured scroll_completion_predict errors localize cleanly in all three locales", async () => {
+  const { localize, setUiLocale } = await import("../../workshop/presentation");
+  const samples = [
+    { raw: "slot 3: occupied slot after empty slot", expectSlot: "4" },
+    { raw: "slot 2: invalid effect id 0x0", expectSlot: "3" },
+    { raw: "slot 1: unsupported effect id 0xdead", expectSlot: "2" },
+    { raw: "slot 2: unknown effect id 57005", expectSlot: "3" },
+    { raw: "slot 3: roll out of range (101)", expectSlot: "4", expectNum: "101" },
+    { raw: "slot 2: category out of range (32)", expectSlot: "3", expectNum: "32" },
+    { raw: "empty scroll" },
+  ];
+
+  for (const locale of ["zh-CN", "en-US", "ja-JP"] as const) {
+    setUiLocale(locale);
+    for (const sample of samples) {
+      const fromRaw = localize(sample.raw);
+      const fromPublic = localize(publicError(sample.raw));
+      assert.equal(fromPublic, fromRaw, `${locale} double-wrap mismatch for ${sample.raw}`);
+      if (sample.expectSlot) {
+        assert.ok(fromRaw.includes(sample.expectSlot), `${locale} missing 1-based slot ${sample.expectSlot}: ${fromRaw}`);
+      }
+      if (sample.expectNum) {
+        assert.ok(fromRaw.includes(sample.expectNum), `${locale} missing numeric ${sample.expectNum}: ${fromRaw}`);
+      }
+      assert.doesNotMatch(fromRaw, /^slot \d+:|0x[0-9a-f]+|57005|\bempty scroll$/i,
+        `${locale} leaked raw internal string: ${fromRaw}`);
+      if (locale !== "en-US") {
+        assert.doesNotMatch(fromRaw, /occupied slot|invalid effect|unsupported effect|unknown effect|out of range|empty scroll/i,
+          `${locale} leaked English internal phrase: ${fromRaw}`);
+      }
+      if (locale === "zh-CN") {
+        assert.match(fromRaw, /[\u4e00-\u9fff]/, `zh-CN expected Chinese: ${fromRaw}`);
+      }
+      if (locale === "en-US") {
+        assert.doesNotMatch(fromRaw, /[\u4e00-\u9fff]/, `en-US leaked Han: ${fromRaw}`);
+      }
+      if (locale === "ja-JP") {
+        assert.match(fromRaw, /[\u3040-\u30ff\u4e00-\u9fff]/, `ja-JP expected Japanese: ${fromRaw}`);
+      }
+    }
+  }
+  setUiLocale("zh-CN");
+});

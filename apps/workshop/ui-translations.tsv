@@ -2591,3 +2591,16 @@ R5 初版	R5 First clear	R5 初版
 地狱武器与强化武技不能同时保留。	Hell and Enhanced Martial Arts cannot be kept together.	地獄武器と強化武技は併用できません。
 更正数值	Correct value	数値を修正
 套装+ 待确认	Set Bonus+ pending verification	揃え効果+ は確認待ちです
+铁匠铺洗练	Blacksmith Temper	鍛冶屋焼き直し
+此恩宠在该稀有度下可通过铁匠铺洗练合法获得	This Grace can be legitimately obtained via Blacksmith tempering at this rarity.	この恩寵はこの希少度で鍛冶屋の焼き直しにより正当に入手できます。
+此词条的原始数值可能被游戏忽略或重算	The game may ignore or recalculate the raw value for this effect.	この効果の生の数値はゲーム内で無視または再計算される可能性があります。
+可用恩惠点数	Available Prestige Points	使用可能な恩恵ポイント
+修改点数	Edit points	ポイント変更
+仅查看	Read-only	閲覧専用
+这张绘卷没有有效词条，无法进行预测。	This scroll has no valid effects to predict.	この絵巻には予測可能な有効な特殊効果がありません。
+第 {slot} 槽位在空槽后仍存在词条，无法进行预测。	Slot {slot} is occupied after an empty slot and cannot be predicted.	スロット {slot} に空きスロット後の特殊効果があるため予測できません。
+第 {slot} 槽位的词条编号无效，无法进行预测。	Slot {slot} has an invalid effect ID and cannot be predicted.	スロット {slot} の特殊効果IDが無効なため予測できません。
+第 {slot} 槽位的词条暂不支持预测。	Slot {slot} contains an effect that is not supported for prediction yet.	スロット {slot} の特殊効果は現在予測に対応していません。
+第 {slot} 槽位包含未知词条，无法进行预测。	Slot {slot} contains an unknown effect and cannot be predicted.	スロット {slot} に不明な特殊効果があるため予測できません。
+第 {slot} 槽位的分位超出允许范围（{roll}），无法进行预测。	Slot {slot} has a roll value outside the allowed range ({roll}) and cannot be predicted.	スロット {slot} の数値評価が許容範囲外（{roll}）のため予測できません。
+第 {slot} 槽位的词条类别超出允许范围（{category}），无法进行预测。	Slot {slot} has an effect category outside the allowed range ({category}) and cannot be predicted.	スロット {slot} の特殊効果カテゴリが許容範囲外（{category}）のため予測できません。

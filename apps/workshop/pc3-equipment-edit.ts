@@ -9,6 +9,178 @@ export interface Pc3EquipmentRulesFields {
   blacksmith_graces?: number[];
 }
 
+/**
+ * Blacksmith-temperable Graces that are NOT in the natural-drop `graces` pool.
+ * Preserves `rules.graces` as the strict natural-drop set.
+ */
+export function blacksmithOnlyGraces(
+  rules: { graces?: readonly number[] | null; blacksmith_graces?: readonly number[] | null } | null | undefined,
+): number[] {
+  if (!rules || !Array.isArray(rules.blacksmith_graces) || rules.blacksmith_graces.length === 0) return [];
+  const natural = new Set(rules.graces ?? []);
+  const seen = new Set<number>();
+  const out: number[] = [];
+  for (const id of rules.blacksmith_graces) {
+    if (natural.has(id) || seen.has(id)) continue;
+    seen.add(id);
+    out.push(id);
+  }
+  return out;
+}
+
+export function isBlacksmithOnlyGrace(
+  effectId: number | null | undefined,
+  rules: { graces?: readonly number[] | null; blacksmith_graces?: readonly number[] | null } | null | undefined,
+): boolean {
+  if (effectId == null || !rules || !Array.isArray(rules.blacksmith_graces)) return false;
+  if (rules.graces?.includes(effectId)) return false;
+  return rules.blacksmith_graces.includes(effectId);
+}
+
+export type SelectedEffectActualRole =
+  | "empty"
+  | "set"
+  | "grace"
+  | "innate"
+  | "hell"
+  | "random"
+  | "ordinary"
+  | "unknown";
+
+export interface SelectedEffectValuePolicyInput {
+  effectId: number | null;
+  rules: (Pc3EquipmentRulesFields & {
+    innate?: readonly number[] | null;
+    set_effect?: number | null;
+    graces?: readonly number[] | null;
+    random_pool?: readonly { effect_id: number }[] | null;
+    skill_pool?: readonly { effect_id: number }[] | null;
+    hell_pool?: readonly { effect_id: number }[] | null;
+  }) | null | undefined;
+  /** True when the selected ID is a known Grace in version-specific rules/metadata. */
+  isCatalogGrace?: boolean;
+  /** True when the selected ID is a known Set effect in version-specific metadata (e.g. item-sets table). */
+  isCatalogSet?: boolean;
+  /** False only when the ID is outside the supported effect catalog. */
+  isSupportedEffect?: boolean;
+  /** Legal vs Modded edit mode. */
+  modded: boolean;
+  /** True when the selected effect is a proven flag-only affix with no numeric gameplay value. */
+  isFlagOnly?: boolean;
+}
+
+export interface SelectedEffectValuePolicy {
+  /** Resolved role of the SELECTED effect ID (never inferred from template slot role). */
+  actualRole: SelectedEffectActualRole;
+  /** Whether a numeric `<input>` must be rendered and editable for this slot. */
+  showNumericInput: boolean;
+  /** Whether this slot holds a fixed/non-numeric value (Set, Grace, or flag-only in Legal mode). */
+  isFixedValue: boolean;
+  /** Whether this slot is empty (`0xFFFFFFFF` / null). */
+  isEmpty: boolean;
+  /** Whether Legal mode default-fill, `最高`, and `maximize()` may fill this slot. */
+  allowMaximize: boolean;
+  /** Whether Legal mode value validation should check the draft value against natural values. */
+  validateNaturalValue: boolean;
+  /** Whether Legal mode requires a roll when value or ID changed. */
+  requiresRoll: boolean;
+  /** Whether Legal mode value range / top-fraction details should be shown. */
+  showValueDetails: boolean;
+  /** Value serialized when the slot is empty. */
+  emptyWriteValue: 0;
+  /** True when Modded mode should show a non-blocking hint that raw values may be ignored/recalculated. */
+  showModdedRawValueHint: boolean;
+}
+
+/**
+ * Single-source numeric value policy for an equipment effect slot.
+ *
+ * Determines the selected effect's actual role from version-specific definitions
+ * and local template fields (respecting the PC3 `0xF6B6` innate-vs-Set collision:
+ * local innate takes precedence over global Set fallback when local `set_effect` differs).
+ * Never infers role from the template slot role (`rules.roles[index]`).
+ */
+export function resolveSelectedEffectValuePolicy(
+  input: SelectedEffectValuePolicyInput,
+): SelectedEffectValuePolicy {
+  const { effectId, rules, modded, isCatalogGrace, isCatalogSet, isSupportedEffect, isFlagOnly } = input;
+  if (effectId === null || effectId === 0xffffffff) {
+    return {
+      actualRole: "empty",
+      showNumericInput: false,
+      isFixedValue: true,
+      isEmpty: true,
+      allowMaximize: false,
+      validateNaturalValue: false,
+      requiresRoll: false,
+      showValueDetails: false,
+      emptyWriteValue: 0,
+      showModdedRawValueHint: false,
+    };
+  }
+
+  let actualRole: SelectedEffectActualRole;
+  const isGrace =
+    (rules?.graces?.includes(effectId) ?? false) ||
+    (rules?.blacksmith_graces?.includes(effectId) ?? false) ||
+    Boolean(isCatalogGrace);
+  const isLocalSet = rules?.set_effect != null && rules.set_effect > 0 && rules.set_effect === effectId;
+  const isLocalInnate = rules?.innate?.includes(effectId) ?? false;
+
+  if (isGrace) {
+    actualRole = "grace";
+  } else if (isLocalSet) {
+    actualRole = "set";
+  } else if (isLocalInnate) {
+    // PC 3.x innate-vs-Set collision guard (e.g. 0xF6B6 / 63158 on Yokai/Hell weapons):
+    // when local innate matches and differs from local set_effect, treat as innate (numeric), NOT Set.
+    actualRole = "innate";
+  } else if (isCatalogSet) {
+    actualRole = "set";
+  } else if (rules?.hell_pool?.some(entry => entry.effect_id === effectId)) {
+    actualRole = "hell";
+  } else if (
+    rules?.random_pool?.some(entry => entry.effect_id === effectId) ||
+    rules?.skill_pool?.some(entry => entry.effect_id === effectId)
+  ) {
+    actualRole = "random";
+  } else if (isSupportedEffect !== false && effectId > 0 && effectId <= 0xffff) {
+    actualRole = "ordinary";
+  } else {
+    actualRole = "unknown";
+  }
+
+  const nonNumericRole = actualRole === "set" || actualRole === "grace" || Boolean(isFlagOnly);
+  if (modded) {
+    const supported = isSupportedEffect !== false && effectId > 0 && effectId <= 0xffff;
+    return {
+      actualRole,
+      showNumericInput: supported,
+      isFixedValue: !supported,
+      isEmpty: false,
+      allowMaximize: supported && !nonNumericRole,
+      validateNaturalValue: false,
+      requiresRoll: false,
+      showValueDetails: supported && !nonNumericRole,
+      emptyWriteValue: 0,
+      showModdedRawValueHint: supported && nonNumericRole,
+    };
+  }
+
+  return {
+    actualRole,
+    showNumericInput: !nonNumericRole,
+    isFixedValue: nonNumericRole,
+    isEmpty: false,
+    allowMaximize: !nonNumericRole,
+    validateNaturalValue: !nonNumericRole,
+    requiresRoll: !nonNumericRole,
+    showValueDetails: !nonNumericRole,
+    emptyWriteValue: 0,
+    showModdedRawValueHint: false,
+  };
+}
+
 export interface InstalledStarMap {
   starred: Set<number>;
   ranges: [number, number][];

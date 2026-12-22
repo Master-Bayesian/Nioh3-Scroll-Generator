@@ -1,6 +1,6 @@
 import { commitWarning } from "./operation-feedback";
 import {DropMode, type DropMask} from "./DropMode";
-import { installedSkillNames, pc30001 } from "../tauri/pc30001-data";
+import { installedEffects, installedSkillNames, pc30001 } from "../tauri/pc30001-data";
 import {
   canEditEnhancedSkill,
   pc3SkillText,
@@ -27,6 +27,7 @@ import type {
 } from "../../packages/contracts/protected-responses";
 import { data } from "./model";
 import itemNames from "./item-names.json";
+import itemSets from "./item-sets.json";
 import hellSkillNames from "./hell-skill-names.json";
 import effectSources from "./effect-sources.json";
 import { copyText, desktop } from "./desktop-bridge";
@@ -60,7 +61,8 @@ import { localize, localizeFormat, localizeName } from "./presentation";
 import {
   PC3_EDIT_RANGE_ERROR, PC3_LEVEL_CAP, PC3_MODDED_FAMILIARITY_CAP, PC3_OUT_OF_RANGE,
   PC3_RANGE_LABELS, PC3_RARITY_CAP, pc3LegalChangesFit, pc3LegalRange, pc3PlusCap,
-  buildInstalledStarMap, canUseMaxValue, createSlotCache, hasRollAuditMismatch, manualStar, matchingSetRow, queuedEffect, rollRepair,
+  blacksmithOnlyGraces, buildInstalledStarMap, canUseMaxValue, createSlotCache, hasRollAuditMismatch,
+  isBlacksmithOnlyGrace, manualStar, matchingSetRow, queuedEffect, resolveSelectedEffectValuePolicy, rollRepair,
   isSetBonusPlusDowngraded, lookupInstalledStar, maxStarMarkers, setBonusPlusChange,
   setBonusPlusControl, setBonusPlusStatus, setBonusPlusIntentOnModeChange,
   setBonusPlusIntentOnRarityChange, setBonusPlusIntentOnRulesResolved, setBonusPlusIntentOnToggle,
@@ -104,6 +106,7 @@ type Finding = NonNullable<CharacterEquipment["audit"]>["findings"][number];
 interface Candidate {
   id: number;
   star?: boolean;
+  blacksmithTemper?: boolean;
   min?: number;
   max?: number;
   best?: NonNullable<EquipmentRules["random_pool"]>[number]["best"];
@@ -242,6 +245,7 @@ const FINDING_LABEL: Record<string, string> = {
   invalid_defiled_state: "该装备类别不能污染，或污染等级无效（允许 0–3）。",
   defiled_state_unverified: "装备的污染状态待核实。",
   enhanced_skill_dead_roll: "这项强化武技为地狱武技，额外伤害加成为 +0%。",
+  blacksmith_temperable_grace: "此恩宠在该稀有度下可通过铁匠铺洗练合法获得",
   unverified_acquisition: "游戏能重现这组词条，原件的取得条件还未证实。",
   reward_requires_dlc: "词条与原生掉落一致。这条途径需要对应 DLC，存档中没有当时的授权记录。",
   effect_count: "词条数量与该稀有度不符",
@@ -529,6 +533,13 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   const preferredModdedRef = useRef(false);
   const [ruleState, setRuleState] = useState<DraftRulesState>({ kind: "idle" });
   const [valueState, setValueState] = useState<{ identity: string; slots: SlotValuesState[] } | null>(null);
+  const pendingDefaultRef = useRef<Map<number, { effectId: number; token: number }>>(new Map());
+  const defaultTokenRef = useRef(0);
+  const manualEditedRef = useRef<Set<number>>(new Set());
+  const resetSlotEditGuards = () => {
+    pendingDefaultRef.current.clear();
+    manualEditedRef.current.clear();
+  };
   type StagedGear = { patch: Record<string, unknown>; draft: Draft; modded: boolean };
   const [plan, setPlan] = useState<{ plan_id: string; preview: Record<string, unknown>; gear: Map<number, StagedGear> } | null>(null);
   const staged = (slot: number) => plan?.gear.get(slot);
@@ -603,8 +614,9 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   const candidateLabel = (candidate: Candidate) => {
     const range = rangeText(candidate.min, candidate.max);
     const source = modded && !range ? sourceOf(candidate.id) : "";
+    const smithTag = candidate.blacksmithTemper ? " · " + localize("铁匠铺洗练") : "";
     return (candidate.star ? "✦ " : "") + effectText(candidate.id) +
-      (range ? "（" + range + "）" : source ? "〔" + source + "〕" : "");
+      (range ? "（" + range + "）" : source ? "〔" + source + "〕" : "") + smithTag;
   };
 
   const row: CharacterEquipment | null = selected === NEW_SLOT ? newItem : character?.equipment.find(entry => entry.slot_index === selected) ?? null;
@@ -1019,6 +1031,27 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     return () => { live = false; };
   }, [tierRuleIdentity]);
   const tierSnapshots = tierRuleState.identity === tierRuleIdentity ? tierRuleState.snapshots : [];
+  const globalSetIds = useMemo(() => new Set(Object.values(itemSets.items)), [rules]);
+  const knownGraceIds = useMemo(() => {
+    const ids = new Set<number>();
+    for (const id of rules?.graces ?? []) ids.add(id);
+    for (const id of rules?.blacksmith_graces ?? []) ids.add(id);
+    for (const snapshot of tierSnapshots) {
+      for (const id of snapshot.graces ?? []) ids.add(id);
+    }
+    for (const context of Object.values(data.contexts)) {
+      for (const grace of context.graces) ids.add(Number(grace.id));
+    }
+    return ids;
+  }, [rules, tierSnapshots]);
+  const valuePolicyFor = (effectId: number | null, overrideModded = modded) =>
+    resolveSelectedEffectValuePolicy({
+      effectId,
+      rules,
+      modded: overrideModded,
+      isCatalogGrace: effectId !== null && effectId !== EMPTY_EFFECT && knownGraceIds.has(effectId),
+      isCatalogSet: effectId !== null && effectId !== EMPTY_EFFECT && globalSetIds.has(effectId),
+    });
   const quickSwitchTo = (nextRarity: 5, nextDropMask: DropMask) => {
     setDropMask(nextDropMask);
     setDraft(current => {
@@ -1133,20 +1166,33 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     return installedStarCache.get(versionKey) ?? null;
   }, [rules]);
 
-  // A new item's effects start at their best natural value.
+  // Fill natural best values for newly added slots or newly picked effects that
+  // have not been manually edited since selection.
   useEffect(() => {
-    if (!adding || !draft || !values.length) return;
+    if (!draft || !values.length) return;
     let changed = false;
     const effects = draft.effects.map((effect, index) => {
       const list = values[index]?.values;
-      const role = rules?.roles?.[index];
-      if (effect.value.trim() || !list?.length || role === "set" || role === "grace") return effect;
+      if (!list?.length) return effect;
+      const id = parseEffectId(effect.id);
+      const policy = valuePolicyFor(id);
+      const pending = pendingDefaultRef.current.get(index);
+      const matchesPending = pending && id !== null && pending.effectId === id;
+      const shouldFillNew = adding && !effect.value.trim() && !manualEditedRef.current.has(index);
+      if (!matchesPending && !shouldFillNew) return effect;
+      if (matchesPending) pendingDefaultRef.current.delete(index);
+      if (!policy.allowMaximize) return effect;
       changed = true;
       const top = list[list.length - 1];
-      return { ...effect, value: String(top.value), roll: top.roll_max, star: values[index]?.star ?? null };
+      return {
+        ...effect,
+        value: String(top.value),
+        roll: top.roll_max,
+        star: values[index]?.star ?? effect.star ?? null,
+      };
     });
     if (changed) setDraft({ ...draft, effects });
-  }, [values]);
+  }, [values, adding, rules, modded, tierSnapshots]);
 
   /** The generator's player state, read from the save. */
   const generation = characterMatchesSave && character && "generation" in character ? character.generation ?? null : null;
@@ -1334,7 +1380,11 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     let list: Candidate[] = [];
     if (role === "innate") list = (rules.innate ?? []).map(id => ({ id }));
     else if (role === "set") list = rules.set_effect == null ? [] : [{ id: rules.set_effect }];
-    else if (role === "grace") list = (rules.graces ?? []).map(id => ({ id }));
+    else if (role === "grace") {
+      const naturalGraces: Candidate[] = (rules.graces ?? []).map(id => ({ id }));
+      const smithGraces: Candidate[] = blacksmithOnlyGraces(rules).map(id => ({ id, blacksmithTemper: true }));
+      list = [...naturalGraces, ...smithGraces];
+    }
     else if (role === "hell")
       list = (rules.hell_pool ?? []).map(entry => ({ id: entry.effect_id, min: entry.min, max: entry.max, best: entry.best, group: entry.group, masks: entry.masks }));
     else if (role === "random")
@@ -1503,12 +1553,43 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     const derivedStar = id === EMPTY_EFFECT
       ? null
       : (candidate.star ?? lookupInstalledStar(id, installedStarMap));
+    manualEditedRef.current.delete(index);
+    if (id === EMPTY_EFFECT) {
+      pendingDefaultRef.current.delete(index);
+      setEffect(index, {
+        id: "",
+        value: "",
+        roll: null,
+        star: null,
+        star_intent: "inherit",
+      });
+      return;
+    }
+    const policy = valuePolicyFor(id);
+    if (candidate.best && policy.allowMaximize) {
+      pendingDefaultRef.current.delete(index);
+      setEffect(index, {
+        id: hex(id),
+        value: String(candidate.best.value),
+        roll: candidate.best.roll,
+        star: derivedStar,
+        star_intent: starIntentOnIdChange(),
+      });
+      return;
+    }
+    // Discard stale roll and old value immediately; populate selected effect's
+    // natural default once effect_values resolves (unless edited manually first).
+    if (policy.allowMaximize) {
+      pendingDefaultRef.current.set(index, { effectId: id, token: ++defaultTokenRef.current });
+    } else {
+      pendingDefaultRef.current.delete(index);
+    }
     setEffect(index, {
-      id: id === EMPTY_EFFECT ? "" : hex(id),
-      value: !modded && candidate.best ? String(candidate.best.value) : draft?.effects[index].value ?? "",
-      roll: !modded ? candidate.best?.roll ?? null : null,
+      id: hex(id),
+      value: "0",
+      roll: null,
       star: derivedStar,
-      star_intent: id === EMPTY_EFFECT ? "inherit" : starIntentOnIdChange(),
+      star_intent: starIntentOnIdChange(),
     });
   }
 
@@ -1542,6 +1623,8 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   }
 
   function chooseValue(index: number, text: string) {
+    pendingDefaultRef.current.delete(index);
+    manualEditedRef.current.add(index);
     const current = draft?.effects[index];
     const next = valueFields(index, text);
     if (current && current.value === next.value && current.roll === next.roll) return;
@@ -1556,9 +1639,12 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   function maximize() {
     if (!draft) return;
     const effects = draft.effects.map((effect, index) => {
-      const role = rules?.roles?.[index];
+      const id = parseEffectId(effect.id);
+      const policy = valuePolicyFor(id);
       const top = best(index);
-      if (!top || role === "set" || role === "grace") return effect;
+      if (!top || !policy.allowMaximize || !canUseMaxValue(slotValueStates[index])) return effect;
+      pendingDefaultRef.current.delete(index);
+      manualEditedRef.current.add(index);
       return { ...effect, ...valueFields(index, String(top.value)) };
     });
     setDraft({ ...draft, effects });
@@ -1691,7 +1777,8 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
         }
         observedInnates.add(id);
       }
-      if (role === "set" || role === "grace") return;
+      const policy = valuePolicyFor(id);
+      if (!policy.validateNaturalValue) return;
       const legal = values[index]?.values;
       if (legal && !legal.some(entry => String(entry.value) === effect.value.trim())) {
         const msg = localize("数值不是自然生成能出现的值");
@@ -1812,9 +1899,9 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     && (!draftHell || rules.hell_capable);
   const draftNeedsRoll = !adding && !!draft?.effects.some((effect, index) => {
     const id = parseEffectId(effect.id);
-    const role = rules?.roles?.[index];
+    const policy = valuePolicyFor(id);
     const original = row?.effects[index];
-    return id !== null && id !== EMPTY_EFFECT && role !== "set" && role !== "grace"
+    return policy.requiresRoll
       && effect.roll === null && (id !== original?.effect_id || effect.value.trim() !== String(original?.value));
   });
   const draftEnvironmentNotes: string[] = [];
@@ -2452,13 +2539,16 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     if (verdict === "unverified") reasons.unshift(localize("需要更多规则或取得历史证据才能确认。"));
     const info = (audit as typeof audit & { info?: Finding[] }).info ?? [];
     return <><span className={"character-verdict " + verdict} title={reasons.join("\n")}>{VERDICT_LABEL[verdict]}</span>{info.map(finding =>
-      <small key={finding.code} className="character-muted"> {localize(findingText(finding))}</small>)}</>;
+      finding.code === "blacksmith_temperable_grace"
+        ? <small key={`${finding.code}-${finding.slot ?? ""}`} className="character-info-pill" title={findingText(finding, entry)}>{localize("铁匠铺洗练")}</small>
+        : <small key={`${finding.code}-${finding.slot ?? ""}`} className="character-muted"> {localize(findingText(finding))}</small>)}</>;
   }
 
   if (!desktop) return <main className="equipment-page"><Notice text="请在桌面版中使用此功能。" /></main>;
   const selectEquipment = (entry: CharacterEquipment) => {
     if (authority.reviewRequired) return;
     if (entry.slot_index !== selected) clearDockNotice();
+    resetSlotEditGuards();
     setSelected(entry.slot_index);
     const pending = staged(entry.slot_index);
     const nextDraft = pending ? structuredClone(pending.draft) : draftOf(entry);
@@ -2489,6 +2579,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     if (baselineDraft.set_bonus_plus_intent === "explicit_clear") setModded(true);
     setWeaponPending(null);
     setEnhancedClearReason(null);
+    resetSlotEditGuards();
     setDraft(structuredClone(baselineDraft));
     clearDockNotice();
   };
@@ -2497,6 +2588,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     if (authority.reviewRequired || next === section) return;
     if (plan?.gear.size) { setMessage("请先写入或放弃当前修改计划。"); return; }
     setSection(next);
+    resetSlotEditGuards();
     setSelected(next === "add" ? NEW_SLOT : null);
     setNewItem(null);
     setDraft(null);
@@ -2523,6 +2615,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       enhanced_skill: 0,
       effects: [],
     };
+    resetSlotEditGuards();
     setNewItem(item);
     setDraft(draftOf(item));
     clearDockNotice();
@@ -2546,6 +2639,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       enhanced_skill: !favorite.hell && favorite.rarity >= 5 ? favorite.enhanced_skill ?? 0 : 0,
       effects: favorite.effects.map((effect, index) => ({ index, ...effect })) as CharacterEquipment["effects"],
     };
+    resetSlotEditGuards();
     setNewItem(item);
     setDraft(draftOf(item));
     setModded(true);
@@ -3282,10 +3376,17 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
             const role = rules?.roles?.[index];
             const slotValState = slotValueStates[index];
             const legal = slotValState?.kind === "ready" ? slotValState.entries.values : [];
-            const fixed = role === "set" || role === "grace";
             const chosen = legal.find(entry => String(entry.value) === effect.value.trim());
             const top = best(index);
             const id = parseEffectId(effect.id);
+            const policy = valuePolicyFor(id);
+            const showSetPlus = !policy.isEmpty && matchingSetRow(role, id, rules?.set_effect) && pc30001 && !rules?.soul_core && (setPlusEligible || storedSetPlus);
+            const isSmithGraceSlot = !policy.isEmpty && (
+              (pc30001 && role === "grace" && isBlacksmithOnlyGrace(id, rules))
+              || Boolean((row?.audit as (typeof row.audit & { info?: Finding[] }) | undefined)?.info?.some(
+                finding => finding.code === "blacksmith_temperable_grace" && finding.slot === index,
+              ))
+            );
             const rollMismatch = rollRepair(row.audit, index, row.effects[index]?.effect_id, id, effect.value, effect.roll, legal);
             const slotReady = canUseMaxValue(slotValState);
             const effectiveStar = row && id !== null && id !== EMPTY_EFFECT
@@ -3326,6 +3427,11 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
                       </button>
                     </span>
                   )}
+                  {isSmithGraceSlot && !conflict?.effectConflict && (
+                    <div className="character-row-info-note" role="note" data-info-code="blacksmith_temperable_grace">
+                      <span>{localize(FINDING_LABEL.blacksmith_temperable_grace)}</span>
+                    </div>
+                  )}
                   {conflict?.reasons && conflict.reasons.length > 0 && (
                     <div className="character-row-conflict-note" role="alert">
                       <span>{conflict.reasons.join("；")}</span>
@@ -3344,60 +3450,70 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
                   )}
                 </td>
                 <td>
-                  {id === EMPTY_EFFECT ? null : matchingSetRow(role, id, rules?.set_effect) && pc30001 && !rules?.soul_core && (setPlusEligible || storedSetPlus) ? (
-                    <div
-                      className={"character-set-plus-slot" + (headerConflicts.setBonusPlus ? " field-conflict" : "")}
-                      data-conflict={headerConflicts.setBonusPlus ? "true" : undefined}
-                      title={headerConflicts.setBonusPlus ? headerConflicts.setBonusPlusReasons.join("\n") : undefined}
-                    >
-                      {adding ? <span>{setBonusPlusStatus(setPlusEligible)}</span> : (
-                        <>
-                          <label className="character-toggle">
-                            <input
-                              type="checkbox"
-                              checked={setPlusControl.checked}
-                              disabled={setPlusControl.disabled}
-                              onChange={event => setDraft({
-                                ...draft,
-                                set_bonus_plus_intent: setBonusPlusIntentOnToggle(storedSetPlus, event.target.checked),
-                              })}
-                            />
-                            {setBonusPlusStatus(setPlusControl.checked)}
-                          </label>
-                          {setPlusDowngraded && row.set_bonus_plus && <span className="character-muted">套装+ 将清除</span>}
-                        </>
-                      )}
-                      {headerConflicts.setBonusPlus && headerConflicts.setBonusPlusReasons[0] && (
-                        <small className="field-conflict-note" role="alert">{headerConflicts.setBonusPlusReasons[0]}</small>
-                      )}
-                    </div>
-                  ) : fixed ? <span className="character-muted">—</span> : (
-                    <span className={"character-value" + (conflict?.valueConflict ? " is-conflict" : "")} data-conflict={conflict?.valueConflict ? "true" : undefined}>
-                      <input inputMode="numeric" value={effect.value} onChange={event => chooseValue(index, event.target.value)} />
-                      {top && !modded ? (
-                        <button
-                          type="button"
-                          disabled={!slotReady}
-                          onClick={() => chooseValue(index, String(top.value))}
+                  {policy.isEmpty ? null : (
+                    <>
+                      {showSetPlus && (
+                        <div
+                          className={"character-set-plus-slot" + (headerConflicts.setBonusPlus ? " field-conflict" : "")}
+                          data-conflict={headerConflicts.setBonusPlus ? "true" : undefined}
+                          title={headerConflicts.setBonusPlus ? headerConflicts.setBonusPlusReasons.join("\n") : undefined}
                         >
-                          {localize("最高")}
-                        </button>
-                      ) : null}
-                      {rollMismatch?.kind === "correct_value" && top && slotReady && (
-                        <button type="button" data-action="correct-value" onClick={() => chooseValue(index, String(top.value))}>
-                          {localize("更正数值")} → {top.value}
-                        </button>
+                          {adding ? <span>{setBonusPlusStatus(setPlusEligible)}</span> : (
+                            <>
+                              <label className="character-toggle">
+                                <input
+                                  type="checkbox"
+                                  checked={setPlusControl.checked}
+                                  disabled={setPlusControl.disabled}
+                                  onChange={event => setDraft({
+                                    ...draft,
+                                    set_bonus_plus_intent: setBonusPlusIntentOnToggle(storedSetPlus, event.target.checked),
+                                  })}
+                                />
+                                {setBonusPlusStatus(setPlusControl.checked)}
+                              </label>
+                              {setPlusDowngraded && row.set_bonus_plus && <span className="character-muted">套装+ 将清除</span>}
+                            </>
+                          )}
+                          {headerConflicts.setBonusPlus && headerConflicts.setBonusPlusReasons[0] && (
+                            <small className="field-conflict-note" role="alert">{headerConflicts.setBonusPlusReasons[0]}</small>
+                          )}
+                        </div>
                       )}
-                      {rollMismatch?.kind === "repair" && slotReady ? (
-                        <button type="button" data-action="repair-roll" data-slot={index} onClick={() => setEffect(index, { roll: rollMismatch.roll })}>
-                          {localize("修复分位")}
-                        </button>
+                      {policy.showNumericInput ? (
+                        <span className={"character-value" + (conflict?.valueConflict ? " is-conflict" : "")} data-conflict={conflict?.valueConflict ? "true" : undefined}>
+                          <input inputMode="numeric" value={effect.value} onChange={event => chooseValue(index, event.target.value)} />
+                          {top && policy.allowMaximize && !modded ? (
+                            <button
+                              type="button"
+                              disabled={!slotReady}
+                              onClick={() => chooseValue(index, String(top.value))}
+                            >
+                              {localize("最高")}
+                            </button>
+                          ) : null}
+                          {rollMismatch?.kind === "correct_value" && top && slotReady && (
+                            <button type="button" data-action="correct-value" onClick={() => chooseValue(index, String(top.value))}>
+                              {localize("更正数值")} → {top.value}
+                            </button>
+                          )}
+                          {rollMismatch?.kind === "repair" && slotReady ? (
+                            <button type="button" data-action="repair-roll" data-slot={index} onClick={() => setEffect(index, { roll: rollMismatch.roll })}>
+                              {localize("修复分位")}
+                            </button>
+                          ) : null}
+                          {policy.showModdedRawValueHint && (
+                            <small className="character-muted character-raw-hint">{localize("此词条的原始数值可能被游戏忽略或重算")}</small>
+                          )}
+                        </span>
+                      ) : !showSetPlus ? (
+                        <span className="character-muted">—</span>
                       ) : null}
-                    </span>
+                    </>
                   )}
                 </td>
                 <td className="character-range">
-                  {id === EMPTY_EFFECT || fixed ? null : slotValState?.kind === "loading" ? (
+                  {policy.isEmpty || !policy.showValueDetails ? null : slotValState?.kind === "loading" ? (
                     <small className="character-muted">{localize("加载中…")}</small>
                   ) : slotValState?.kind === "unavailable" ? (
                     <span className="character-unnatural">

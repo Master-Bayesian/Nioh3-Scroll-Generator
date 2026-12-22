@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import type {
   PrestigeSnapshot,
   PrestigeEdit,
@@ -7,14 +7,12 @@ import type {
 import { runtimeObserver } from "./save-workspace";
 import { Notice } from "./Notice";
 import { errorText, publicError } from "./public-errors";
-import { TitleProgressPanel } from "./TitleProgressPanel";
+import { localize, localizeFormat, useUiLocale } from "./presentation";
+import { TITLE_CATEGORIES, TitleProgressPanel } from "./TitleProgressPanel";
 import "./prestige-editor.css";
 
 const storageKey = "nioh3-prestige-operation-v1";
-const labels: Record<number, string> = {
-  50152: "武士", 19338: "忍者", 41583: "战法", 29207: "讨伐", 60307: "强敌",
-  1486: "地狱", 18917: "探索", 50326: "设施", 41813: "收集",
-};
+const labels: Record<number, string> = Object.fromEntries(TITLE_CATEGORIES);
 type Snapshot = PrestigeSnapshot["prestige"];
 type Result = PrestigeEdit["prestige_edit"];
 type Review = { snapshot: Snapshot; category: Snapshot["categories"][number]; available: number };
@@ -26,12 +24,17 @@ function pendingId() {
 }
 const terminal = (state: Result["state"]) => state !== "uncertain";
 
-/** One category at a time; response loss retains its UUID and never replays a write. */
+/** Unified 9-category Prestige Points editor & read-only Title Progress viewer.
+ *  One category at a time; response loss retains its UUID and never replays a write. */
 export function PrestigeEditor({ onBusy }: { onBusy?: (value: boolean) => void }) {
+  const locale = useUiLocale();
+  const numberFormat = useMemo(() => new Intl.NumberFormat(locale), [locale]);
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [titleSnapshot, setTitleSnapshot] = useState<TitleProgressSnapshot["title_progress"] | null>(null);
   const [titleError, setTitleError] = useState("");
   const [titleLoading, setTitleLoading] = useState(false);
+  const [selectedCategory, setSelectedCategory] = useState<number>(50152);
+  const [editingCategory, setEditingCategory] = useState<number | null>(null);
   const [drafts, setDrafts] = useState<Record<number, string>>({});
   const [review, setReview] = useState<Review | null>(null);
   const [pending, setPending] = useState<string | null>(pendingId);
@@ -55,6 +58,22 @@ export function PrestigeEditor({ onBusy }: { onBusy?: (value: boolean) => void }
     document.addEventListener("keydown", close);
     return () => document.removeEventListener("keydown", close);
   }, [review]);
+
+  const titleStats = useMemo(() => {
+    const map = new Map<number, { done: number; total: number }>();
+    const activeTitles = snapshot && titleSnapshot && titleSnapshot.owner_binding === snapshot.owner_binding
+      ? titleSnapshot.titles
+      : null;
+    if (!activeTitles) return map;
+    for (const [id] of TITLE_CATEGORIES) {
+      const rows = activeTitles.filter((row) => row.category_id === id);
+      map.set(id, {
+        done: rows.filter((row) => row.acquisition === "acquired").length,
+        total: rows.length,
+      });
+    }
+    return map;
+  }, [snapshot, titleSnapshot]);
 
   async function run(task: () => Promise<void>) {
     if (running.current) return;
@@ -87,7 +106,7 @@ export function PrestigeEditor({ onBusy }: { onBusy?: (value: boolean) => void }
       if (
         !expected.owner_binding || next.owner_binding !== expected.owner_binding ||
         next.process_id !== expected.process_id ||
-          next.process_birth !== expected.process_birth
+        next.process_birth !== expected.process_birth
       ) {
         setTitleSnapshot(null);
         setTitleError("角色已切换，请重新读取。");
@@ -112,6 +131,7 @@ export function PrestigeEditor({ onBusy }: { onBusy?: (value: boolean) => void }
     setTitleSnapshot(null);
     setTitleError("");
     setReview(null);
+    setEditingCategory(null);
     const reply = await window.operations.execute({ method: "runtime.prestige_snapshot", params: {} });
     if (!reply || !("prestige" in reply)) throw Error("PRESTIGE_SNAPSHOT_EXPECTED");
     if (!mounted.current) return;
@@ -130,7 +150,7 @@ export function PrestigeEditor({ onBusy }: { onBusy?: (value: boolean) => void }
       catch { /* A retained terminal UUID is safe: status never replays its write. */ }
     }
     if (!mounted.current) return next;
-    setResult(next); setReview(null);
+    setResult(next); setReview(null); setEditingCategory(null);
     if (terminal(next.state)) setPending(null);
     setMessage(next.state === "verified"
       ? "恩惠点数已写入并核对。请在游戏中确认效果，并正常存档。"
@@ -151,13 +171,13 @@ export function PrestigeEditor({ onBusy }: { onBusy?: (value: boolean) => void }
     const reply = runtimeObserver ? await runtimeObserver.run(execute) : await execute();
     const next = adopt(reply, id);
     if (mounted.current && next && terminal(next.state)) {
-      setSnapshot(null); setDrafts({});
+      setSnapshot(null); setDrafts({}); setEditingCategory(null);
     }
   }
   useEffect(() => {
     // StrictMode re-runs effects; the running guard keeps one initial request.
     void run(async () => {
-      const resources = await window.operations.execute({method:"runtime.player_status",params:{}});
+      const resources = await window.operations.execute({ method: "runtime.player_status", params: {} });
       if (resources && "player_edit" in resources && resources.player_edit.state === "uncertain") {
         if (mounted.current) { setResourcesPending(true); setMessage("请到“灵银地金”、“武功与武家”或“常世的残思”核对上次操作。"); }
       }
@@ -179,7 +199,7 @@ export function PrestigeEditor({ onBusy }: { onBusy?: (value: boolean) => void }
     await run(async () => {
       const id = crypto.randomUUID();
       // Failure to retain the recovery reference aborts before any dispatch.
-      localStorage.setItem(storageKey, id); setPending(id); setReview(null);
+      localStorage.setItem(storageKey, id); setPending(id); setReview(null); setEditingCategory(null);
       const execute = () => window.operations.execute({
         method: "runtime.prestige_edit",
         params: {
@@ -208,69 +228,192 @@ export function PrestigeEditor({ onBusy }: { onBusy?: (value: boolean) => void }
     setMessage(""); setResult(null);
     setReview({ snapshot, category: row, available });
   }
-  return <section className="prestige-editor" aria-label="称号恩惠">
-    <div className="character-toolbar">
-      <h2>称号恩惠点数</h2>
-      <button onClick={() => void run(read)} disabled={busy || !!pending}>重新读取点数</button>
+
+  const selectedCategoryInfo = snapshot?.categories.find((row) => row.category_id === selectedCategory) ?? null;
+  const selectedStats = titleStats.get(selectedCategory);
+  const selectedLabel = labels[selectedCategory] ?? "";
+  const isEditingSelected = editingCategory === selectedCategory && !!selectedCategoryInfo;
+  const editDisabled = busy || !!pending || resourcesPending || !selectedCategoryInfo?.editable;
+
+  return <section className="prestige-editor" aria-label={localize("称号与恩惠点数")}>
+    <div className="character-toolbar prestige-toolbar">
+      <h2>{localize("称号与恩惠点数")}</h2>
+      <button type="button" onClick={() => void run(read)} disabled={busy || !!pending}>{localize("重新读取")}</button>
     </div>
-    <p className="character-hint">修改正在运行的游戏中的可用恩惠点数。九个类别独立计算，每类总点数最多设为 2000，已分配点数保持不变。</p>
-    <Notice tone="warning" text="此功能尚未完成实机验证。写入后请在游戏内核对，保存和重载效果仍待确认。" />
+    <p className="character-hint prestige-hint">{localize("此功能尚未完成实机验证。写入后请在游戏内核对，保存和重载效果仍待确认。")}</p>
     <Notice text={message} />
-    {pending && <section className="character-plan prestige-recovery" aria-label="恩惠操作核对">
-      <h3>有待核对的恩惠操作</h3>
-      <p>重新读取操作记录或核对当前游戏，只会检查结果，不会重复写入。</p>
+    {pending && <section className="character-plan prestige-recovery" aria-label={localize("恩惠操作核对")}>
+      <h3>{localize("有待核对的恩惠操作")}</h3>
+      <p>{localize("重新读取操作记录或核对当前游戏，只会检查结果，不会重复写入。")}</p>
       <div className="character-actions">
-        <button disabled={busy} onClick={() => void run(() => check(pending))}>读取操作记录</button>
-        <button disabled={busy} onClick={() => void run(() => check(pending, true))}>恢复核对</button>
+        <button type="button" disabled={busy} onClick={() => void run(() => check(pending))}>{localize("读取操作记录")}</button>
+        <button type="button" disabled={busy} onClick={() => void run(() => check(pending, true))}>{localize("恢复核对")}</button>
       </div>
     </section>}
     {review && <section className="character-plan prestige-review" aria-labelledby="prestige-review-title">
-      <h3 id="prestige-review-title" ref={reviewHeading} tabIndex={-1}>确认恩惠点数修改</h3>
+      <h3 id="prestige-review-title" ref={reviewHeading} tabIndex={-1}>{localize("确认恩惠点数修改")}</h3>
       <dl>
-        <div><dt>类别</dt><dd>{labels[review.category.category_id]}</dd></div>
-        <div><dt>可用点数</dt><dd>{review.category.available} → {review.available}</dd></div>
-        <div><dt>已分配点数</dt><dd>{review.category.spent}</dd></div>
+        <div><dt>{localize("类别")}</dt><dd>{localize(labels[review.category.category_id])}</dd></div>
+        <div><dt>{localize("可用点数")}</dt><dd>{review.category.available} → {review.available}</dd></div>
+        <div><dt>{localize("已分配点数")}</dt><dd>{review.category.spent}</dd></div>
       </dl>
-      <p>仅修改所选类别的点数，不改变称号、名声阶级或已分配的恩惠。</p>
+      <p>{localize("仅修改所选类别的点数，不改变称号、名声阶级或已分配的恩惠。")}</p>
       <div className="character-actions">
-        <button className="primary" disabled={busy} onClick={() => void write()}>确认写入恩惠点数</button>
-        <button disabled={busy} onClick={() => setReview(null)}>取消</button>
+        <button type="button" className="primary" disabled={busy} onClick={() => void write()}>{localize("确认写入恩惠点数")}</button>
+        <button type="button" disabled={busy} onClick={() => setReview(null)}>{localize("取消")}</button>
       </div>
     </section>}
-    {snapshot && <div className="prestige-grid">
-      {snapshot.categories.map(row => <section className="prestige-category" key={row.category_id} data-prestige-category={row.category_id}>
-        <h3>{labels[row.category_id]}</h3>
-        <dl>
-          <div><dt>名声阶级</dt><dd>{row.rank}</dd></div>
-          <div><dt>名声分数</dt><dd>{row.fame}</dd></div>
-          <div><dt>已分配点数</dt><dd>{row.spent}</dd></div>
-          <div><dt>可用点数</dt><dd>{row.available}</dd></div>
-        </dl>
-        <label><span>目标可用点数</span><input inputMode="numeric" aria-label="目标可用点数"
-          value={drafts[row.category_id] ?? ""} disabled={busy || !!pending || resourcesPending || !row.editable}
-          onChange={event => { setDrafts(old => ({ ...old, [row.category_id]: event.target.value })); setReview(null); }} /></label>
-        <button disabled={busy || !!pending || resourcesPending || !row.editable}
-          onClick={() => prepare(row)}>核对修改</button>
-        {!row.editable && <p className="character-muted">该类别尚无可修改的点数记录。请先在游戏中获得对应称号。</p>}
-      </section>)}
-    </div>}
-    {!snapshot && !busy && !pending && !result && !message && <p className="character-empty">进入游戏后读取恩惠点数。</p>}
-    <TitleProgressPanel
-      snapshot={titleSnapshot}
-      categories={snapshot?.categories}
-      ownerBinding={snapshot?.owner_binding}
-      loading={titleLoading}
-      error={titleError}
-      disabled={busy || !!pending}
-      onReload={() => {
-        void run(async () => {
-          if (snapshot) {
-            await readTitles(snapshot);
-          } else {
-            await read();
-          }
-        });
-      }}
-    />
+
+    {snapshot && (
+      <div className="prestige-layout">
+        <nav className="prestige-categories" aria-label={localize("称号类别")}>
+          <div className="prestige-category-heading">
+            <span>{localize("称号类别")}</span>
+            <span>{localize("已取得")}</span>
+          </div>
+          {TITLE_CATEGORIES.map(([id, label]) => {
+            const stat = titleStats.get(id);
+            return (
+              <button
+                key={id}
+                type="button"
+                data-title-category={id}
+                aria-pressed={selectedCategory === id}
+                onClick={() => {
+                  setSelectedCategory(id);
+                  setEditingCategory(null);
+                }}
+              >
+                <span>{localize(label)}</span>
+                <span>
+                  {stat
+                    ? `${numberFormat.format(stat.done)} / ${numberFormat.format(stat.total)}`
+                    : "—"}
+                </span>
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className="prestige-unified-panel" data-prestige-category={selectedCategory}>
+          <header className="prestige-category-summary">
+            <div>
+              <h3>{localize(selectedLabel)}</h3>
+              {selectedCategoryInfo && (
+                <p>
+                  {localizeFormat("名声阶级 {rank} · 名声分数 {fame}", {
+                    rank: selectedCategoryInfo.rank,
+                    fame: numberFormat.format(selectedCategoryInfo.fame),
+                  })}
+                </p>
+              )}
+            </div>
+            {selectedStats && (
+              <span className="prestige-summary-count">
+                {localizeFormat("已取得 {done} / {total}", {
+                  done: numberFormat.format(selectedStats.done),
+                  total: numberFormat.format(selectedStats.total),
+                })}
+              </span>
+            )}
+          </header>
+
+          {selectedCategoryInfo && (
+            <div className="prestige-points-strip" aria-label={localize("恩惠点数")}>
+              <div className="prestige-points-metrics">
+                <div className="prestige-points-stat">
+                  <span>{localize("可用恩惠点数")}</span>
+                  <strong data-testid="prestige-available">{numberFormat.format(selectedCategoryInfo.available)}</strong>
+                </div>
+                <div className="prestige-points-stat">
+                  <span>{localize("已分配点数")}</span>
+                  <strong data-testid="prestige-spent">{numberFormat.format(selectedCategoryInfo.spent)}</strong>
+                </div>
+              </div>
+              <div className="prestige-points-actions">
+                {!isEditingSelected ? (
+                  <button
+                    type="button"
+                    data-action="edit-prestige-points"
+                    disabled={editDisabled}
+                    onClick={() => {
+                      setDrafts(old => ({ ...old, [selectedCategoryInfo.category_id]: String(selectedCategoryInfo.available) }));
+                      setReview(null);
+                      setEditingCategory(selectedCategoryInfo.category_id);
+                    }}
+                  >
+                    {localize("修改点数")}
+                  </button>
+                ) : (
+                  <div className="prestige-points-inline-editor">
+                    <label>
+                      <span className="prestige-sr-only">{localize("目标可用点数")}</span>
+                      <input
+                        inputMode="numeric"
+                        aria-label={localize("目标可用点数")}
+                        value={drafts[selectedCategoryInfo.category_id] ?? ""}
+                        disabled={editDisabled}
+                        onChange={event => {
+                          setDrafts(old => ({ ...old, [selectedCategoryInfo.category_id]: event.target.value }));
+                          setReview(null);
+                        }}
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      className="primary"
+                      data-action="prepare-prestige-edit"
+                      disabled={editDisabled}
+                      onClick={() => prepare(selectedCategoryInfo)}
+                    >
+                      {localize("核对修改")}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => {
+                        setDrafts(old => ({ ...old, [selectedCategoryInfo.category_id]: String(selectedCategoryInfo.available) }));
+                        setEditingCategory(null);
+                      }}
+                    >
+                      {localize("取消")}
+                    </button>
+                  </div>
+                )}
+              </div>
+              {!selectedCategoryInfo.editable && (
+                <p className="character-muted prestige-points-note">
+                  {localize("该类别尚无可修改的点数记录。请先在游戏中获得对应称号。")}
+                </p>
+              )}
+            </div>
+          )}
+
+          <TitleProgressPanel
+            embedded
+            selectedCategory={selectedCategory}
+            onSelectCategory={(id) => {
+              setSelectedCategory(id);
+              setEditingCategory(null);
+            }}
+            snapshot={titleSnapshot}
+            categories={snapshot.categories}
+            ownerBinding={snapshot.owner_binding}
+            loading={titleLoading}
+            error={titleError}
+            disabled={busy || !!pending}
+            onReload={() => {
+              void run(async () => {
+                await readTitles(snapshot);
+              });
+            }}
+          />
+        </div>
+      </div>
+    )}
+
+    {!snapshot && !busy && !pending && !result && !message && (
+      <p className="character-empty">{localize("进入游戏后读取恩惠点数。")}</p>
+    )}
   </section>;
 }

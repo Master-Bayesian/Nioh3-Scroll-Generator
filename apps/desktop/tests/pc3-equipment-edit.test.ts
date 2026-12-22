@@ -5,6 +5,9 @@ import locales from "../../workshop/ui-locales.json";
 import {
   PC3_MODDED_FAMILIARITY_CAP, PC3_OUT_OF_RANGE,
   createSlotCache, manualStar, queuedEffect, rollRepair, matchingSetRow, validateEffectValuesResponse,
+  blacksmithOnlyGraces,
+  isBlacksmithOnlyGrace,
+  resolveSelectedEffectValuePolicy,
   buildInstalledStarMap, canUseMaxValue, fetchSlotValuesWithRetry, hasRollAuditMismatch,
   lookupInstalledStar, maxStarMarkers, pc3LegalChangesFit, pc3LegalRange, pc3PlusCap,
   isSetBonusPlusDowngraded, resolveSlotStarMarker, setBonusPlusChange, setBonusPlusControl,
@@ -358,4 +361,125 @@ test("held seventh effect stays pinned after selecting away and restores every s
     return buffer;
   };
   assert.deepEqual(bytes(draft), bytes(saved));
+});
+
+test("blacksmithOnlyGraces keeps natural graces separate and tags smith-only graces", () => {
+  const rules = {
+    graces: [0x6553, 0xCE68],
+    blacksmith_graces: [0x6553, 0xCE68, 0x4FA3, 0x4FA3, 0xB1E9],
+  };
+  assert.deepEqual(blacksmithOnlyGraces(rules), [0x4FA3, 0xB1E9]);
+  assert.equal(isBlacksmithOnlyGrace(0x4FA3, rules), true);
+  assert.equal(isBlacksmithOnlyGrace(0x6553, rules), false);
+  assert.equal(isBlacksmithOnlyGrace(0x1234, rules), false);
+  assert.deepEqual(blacksmithOnlyGraces({ graces: [0x6553] }), []);
+  assert.deepEqual(blacksmithOnlyGraces({ graces: [], blacksmith_graces: [] }), []);
+});
+
+test("resolveSelectedEffectValuePolicy resolves selected identity instead of template slot role", () => {
+  const baseRules = {
+    innate: [0x7266],
+    set_effect: null as number | null,
+    graces: [0x6553],
+    blacksmith_graces: [0x6553, 0x4FA3],
+    random_pool: [{ effect_id: 0xEA53 }],
+    hell_pool: [{ effect_id: 0x1111 }],
+    roles: ["innate", "random", "random", "random", "random", "grace"],
+  };
+
+  // Empty slot always hides numeric input and writes 0.
+  for (const modded of [false, true]) {
+    const empty = resolveSelectedEffectValuePolicy({ effectId: 0xffffffff, rules: baseRules, modded });
+    assert.equal(empty.isEmpty, true);
+    assert.equal(empty.showNumericInput, false);
+    assert.equal(empty.allowMaximize, false);
+    assert.equal(empty.emptyWriteValue, 0);
+  }
+
+  // Legal mode: Grace (natural OR blacksmith-only) is fixed with no numeric input.
+  const smithGraceLegal = resolveSelectedEffectValuePolicy({ effectId: 0x4FA3, rules: baseRules, modded: false });
+  assert.equal(smithGraceLegal.actualRole, "grace");
+  assert.equal(smithGraceLegal.showNumericInput, false);
+  assert.equal(smithGraceLegal.isFixedValue, true);
+  assert.equal(smithGraceLegal.allowMaximize, false);
+  assert.equal(smithGraceLegal.validateNaturalValue, false);
+  assert.equal(smithGraceLegal.requiresRoll, false);
+  assert.equal(smithGraceLegal.showValueDetails, false);
+
+  // Modded mode: replacing a Grace slot with an ordinary/innate/hell affix exposes numeric input with NO raw-value warning.
+  for (const [id, expectedRole] of [[0xEA53, "random"], [0x7266, "innate"], [0x1111, "hell"], [0x9999, "ordinary"]] as const) {
+    const policy = resolveSelectedEffectValuePolicy({ effectId: id, rules: baseRules, modded: true });
+    assert.equal(policy.actualRole, expectedRole);
+    assert.equal(policy.showNumericInput, true);
+    assert.equal(policy.allowMaximize, true);
+    assert.equal(policy.validateNaturalValue, false);
+    assert.equal(policy.showModdedRawValueHint, false);
+  }
+
+  // Modded mode: Grace or Set or flag-only effect STILL exposes raw numeric input with non-blocking hint.
+  const graceModded = resolveSelectedEffectValuePolicy({ effectId: 0x4FA3, rules: baseRules, modded: true });
+  assert.equal(graceModded.actualRole, "grace");
+  assert.equal(graceModded.showNumericInput, true);
+  assert.equal(graceModded.allowMaximize, false);
+  assert.equal(graceModded.showModdedRawValueHint, true);
+
+  const setModded = resolveSelectedEffectValuePolicy({
+    effectId: 0xF6B6,
+    rules: { ...baseRules, set_effect: 0xF6B6 },
+    modded: true,
+    isCatalogSet: true,
+  });
+  assert.equal(setModded.actualRole, "set");
+  assert.equal(setModded.showNumericInput, true);
+  assert.equal(setModded.showModdedRawValueHint, true);
+
+  const flagOnlyLegal = resolveSelectedEffectValuePolicy({
+    effectId: 0x2222,
+    rules: baseRules,
+    modded: false,
+    isFlagOnly: true,
+  });
+  assert.equal(flagOnlyLegal.showNumericInput, false);
+  assert.equal(flagOnlyLegal.isFixedValue, true);
+
+  const flagOnlyModded = resolveSelectedEffectValuePolicy({
+    effectId: 0x2222,
+    rules: baseRules,
+    modded: true,
+    isFlagOnly: true,
+  });
+  assert.equal(flagOnlyModded.showNumericInput, true);
+  assert.equal(flagOnlyModded.showModdedRawValueHint, true);
+
+  // Bug 5: PC3 Yokai weapon innate collision (0xF6B6 / 63158) is innate with numeric input, NOT Set.
+  const yokaiRules = {
+    innate: [0xF6B6],
+    set_effect: null,
+    graces: [],
+    blacksmith_graces: [],
+    random_pool: [],
+    hell_pool: [],
+  };
+  const yokaiLegal = resolveSelectedEffectValuePolicy({
+    effectId: 0xF6B6,
+    rules: yokaiRules,
+    isCatalogSet: true,
+    modded: false,
+  });
+  assert.equal(yokaiLegal.actualRole, "innate");
+  assert.equal(yokaiLegal.showNumericInput, true);
+  assert.equal(yokaiLegal.allowMaximize, true);
+  assert.equal(yokaiLegal.validateNaturalValue, true);
+  assert.equal(yokaiLegal.requiresRoll, true);
+
+  // Real Set control carrying 0xF6B6 at local set_effect stays Set.
+  const realSetLegal = resolveSelectedEffectValuePolicy({
+    effectId: 0xF6B6,
+    rules: { ...yokaiRules, innate: [], set_effect: 0xF6B6 },
+    isCatalogSet: true,
+    modded: false,
+  });
+  assert.equal(realSetLegal.actualRole, "set");
+  assert.equal(realSetLegal.showNumericInput, false);
+  assert.equal(realSetLegal.isFixedValue, true);
 });

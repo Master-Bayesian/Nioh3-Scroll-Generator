@@ -164,6 +164,23 @@ const saveEquipment = pc3 ? [
   { ...fixedSet(47, 5, false, 'unnatural'), hell: true, hell_skill: 123 },
   fixedSet(48, 5, false, 'natural'),
   { ...fixedSet(49, 5, true, 'unnatural'), effects: [{ index: 0, effect_id: 540, value: 100, star: false }] },
+  {
+    ...equipment(50), item_id: 0x3ace, appearance_id: 0x3ace, level: 190, level_before_forge: 190, plus: 46, rarity: 5,
+    effects: [
+      { index: 0, effect_id: 0x7266, value: 4, star: false },
+      { index: 1, effect_id: 15, value: 100, star: false },
+      { index: 2, effect_id: 540, value: 100, star: false },
+      { index: 3, effect_id: 15, value: 100, star: false },
+      { index: 4, effect_id: 540, value: 100, star: false },
+      { index: 5, effect_id: 0x4fa3, value: 0, star: false },
+    ],
+    audit: { natural: true, verdict: 'natural', findings: [], info: [{ code: 'blacksmith_temperable_grace', slot: 5 }] },
+  },
+  {
+    ...equipment(51), item_id: 30572, appearance_id: 30572, level: 190, level_before_forge: 190, plus: 0, rarity: 5,
+    effects: [{ index: 0, effect_id: 63158, value: 12, star: false }],
+    audit: { natural: true, verdict: 'natural', findings: [] },
+  },
 ] : [equipment(42), equipment(43)];
 const saveCharacter = {
   save_id: saveId, source_sha256: sourceSha, currencies: { amrita: 0, gold: 0 },
@@ -206,11 +223,51 @@ window.__seed.execute = async (command) => {
       window.__seed.holdSetRules = false;
       await new Promise(resolve => { window.__seed.releaseSetRules = resolve; });
     }
+    if (params.item_id === 0x3ace) {
+      return {
+        item_id: 0x3ace, known: true, rarity: params.rarity, level: params.level, hell: false, hell_capable: true,
+        soul_core: false, familiarity_cap: 99900,
+        roles: ['innate', 'random', 'random', 'random', 'random', 'grace'],
+        innate: [0x7266], set_effect: null,
+        graces: [0x6553],
+        blacksmith_graces: params.rarity >= 4 ? [0x6553, 0x4fa3] : [],
+        random_pool: [candidate(15, 1), candidate(540, 2)],
+        skill_pool: [], hell_pool: [], hell_skills: [],
+      };
+    }
+    if (params.item_id === 30572) {
+      return {
+        item_id: 30572, known: true, rarity: params.rarity, level: params.level, hell: false, hell_capable: false,
+        soul_core: false, familiarity_cap: 99900,
+        roles: ['innate'],
+        innate: [63158], set_effect: null,
+        graces: [], blacksmith_graces: [],
+        random_pool: [], skill_pool: [], hell_pool: [], hell_skills: [],
+      };
+    }
     return {
       ...rules(params.item_id), rarity: params.rarity, roles: ['set'], set_effect: 15, familiarity_cap: 99900,
       hell_capable: true, hell_skills: [41288], enhanced_skills: [{skill:1542,bonus_kind:'hell_override_no_extra'}],
       set_bonus_plus_eligible: params.rarity === 5 && !window.__seed.ineligibleSetRules,
     };
+  }
+  if (method === 'save.effect_values' && pc3) {
+    const header = { effect_id: params.effect_id, rarity: params.rarity, level: params.level };
+    if (params.effect_id === 0xea53) {
+      const response = { ...header, star: false, values: [{ value: 50, roll_min: 1, roll_max: 1, probability: 0.5, top_fraction: 1 }, { value: 100, roll_min: 100, roll_max: 100, probability: 0.5, top_fraction: 0.5 }] };
+      if (window.__seed.holdRaceValues) {
+        window.__seed.holdRaceValues = false;
+        return new Promise(resolve => { window.__seed.releaseRaceValues = () => resolve(response); });
+      }
+      return response;
+    }
+    if (params.effect_id === 63158) {
+      return { ...header, star: false, values: [{ value: 10, roll_min: 1, roll_max: 50, probability: 0.5, top_fraction: 1 }, { value: 12, roll_min: 51, roll_max: 100, probability: 0.5, top_fraction: 0.5 }] };
+    }
+    if (params.effect_id === 0x4fa3 || params.effect_id === 0x6553) {
+      return { ...header, star: false, values: [{ value: 0, roll_min: 0, roll_max: 100, probability: 1, top_fraction: 1 }] };
+    }
+    return { ...header, star: false, values: [{ value: 4, roll_min: 1, roll_max: 100, probability: 1, top_fraction: 1 }] };
   }
   if (method === 'runtime.equipment_rules') {
     if (params.item_id === 0xfffe) return { item_id: params.item_id, known: false };
@@ -934,6 +991,47 @@ try {
     await checkSetPlus('Replaced Set row keeps the stored marker disabled', true, false);
     assert.equal(await detail.locator('.character-effects .character-set-plus-slot').count(), 0);
     record('Weapon conflicts and pending mode survive rule refresh', true);
+
+    // Bug 3: Held R5 Hell Saw (0x3ACE) + Inari Grace (0x4FA3) via blacksmith_graces has ZERO red border and shows smith info note.
+    await select(50);
+    await legal.click();
+    const hellSawSlot5 = detail.locator('.character-effects tbody tr').nth(5);
+    await hellSawSlot5.locator('[data-info-code="blacksmith_temperable_grace"]').waitFor();
+    assert.equal(await hellSawSlot5.getAttribute('data-conflict'), null, 'Smith Grace row must have zero conflict border');
+    assert.equal(await hellSawSlot5.locator('.character-row-conflict-note').count(), 0, 'Smith Grace row must have zero mismatch error note');
+    assert.equal(await hellSawSlot5.locator('.character-value input').count(), 0, 'Legal Grace row hides numeric input');
+    const hellSawPickerVal = await hellSawSlot5.locator('.effect-picker input').inputValue();
+    assert.ok(hellSawPickerVal.includes('铁匠铺洗练'), `Expected smith badge on slot 5 label, got: ${hellSawPickerVal}`);
+    assert.equal(await page.locator('[data-row="equipment-50"] .character-info-pill').innerText(), '铁匠铺洗练');
+    record('Bug 3: R5 Hell Saw Inari Grace renders cleanly with blacksmith temper badge', true);
+
+    // Bug 4: Modded Grace slot -> ordinary affix (0xEA53) exposes numeric input and protects manual edits from late async effect_values.
+    await modded.click();
+    assert.equal(await hellSawSlot5.locator('.character-value input').count(), 1, 'Modded Grace exposes raw numeric input');
+    assert.equal(await hellSawSlot5.locator('.character-raw-hint').count(), 1, 'Modded Grace displays non-blocking raw-value hint');
+    await page.evaluate(() => { window.__seed.holdRaceValues = true; });
+    await hellSawSlot5.locator('.effect-picker input').click();
+    await hellSawSlot5.locator('.effect-picker input').fill('0xEA53');
+    await hellSawSlot5.locator('.effect-picker-list button[role="option"]').nth(1).click();
+    await page.waitForFunction(() => !!window.__seed.releaseRaceValues);
+    const slot5Num = hellSawSlot5.locator('.character-value input');
+    assert.equal(await slot5Num.inputValue(), '0', 'ID change must discard old value and initialize to 0 before async resolves');
+    await slot5Num.fill('777');
+    await page.evaluate(() => { window.__seed.releaseRaceValues(); });
+    await page.waitForTimeout(80);
+    assert.equal(await slot5Num.inputValue(), '777', 'Manual edit must survive late async effect_values response');
+    assert.equal(await hellSawSlot5.locator('.character-raw-hint').count(), 0, 'Ordinary affix in Grace slot has no raw-value warning');
+    record('Bug 4: Modded Grace->ordinary numeric input and async race guard verified', true);
+
+    // Bug 5: PC3 Yokai weapon (30572) innate collision (63158 / 0xF6B6) renders numeric input in Legal mode (NOT Set).
+    await select(51);
+    await legal.click();
+    const yokaiRow = detail.locator('.character-effects tbody tr').nth(0);
+    await yokaiRow.locator('.character-value input').waitFor();
+    assert.equal(await yokaiRow.locator('.character-value input').inputValue(), '12');
+    assert.equal(await yokaiRow.getAttribute('data-conflict'), null);
+    record('Bug 5: PC3 Yokai innate 63158 renders numeric input in Legal mode', true);
+
     await page.close();
   }
   if (nativePage && runLabel !== 'before') {

@@ -145,12 +145,143 @@ export function isLiveAddLockError(message: string): boolean {
   return LIVE_ADD_LOCK.test(message);
 }
 
+export type ScrollCompletionErrorDetail =
+  | { kind: "empty_scroll" }
+  | { kind: "occupied_after_empty"; slot: number }
+  | { kind: "invalid_effect_id"; slot: number }
+  | { kind: "unsupported_effect_id"; slot: number }
+  | { kind: "unknown_effect_id"; slot: number }
+  | { kind: "roll_out_of_range"; slot: number; roll: number }
+  | { kind: "category_out_of_range"; slot: number; category: number };
+
+const SCROLL_COMPLETION_ERROR_TEMPLATES = {
+  empty_scroll: "这张绘卷没有有效词条，无法进行预测。",
+  occupied_after_empty: "第 {slot} 槽位在空槽后仍存在词条，无法进行预测。",
+  invalid_effect_id: "第 {slot} 槽位的词条编号无效，无法进行预测。",
+  unsupported_effect_id: "第 {slot} 槽位的词条暂不支持预测。",
+  unknown_effect_id: "第 {slot} 槽位包含未知词条，无法进行预测。",
+  roll_out_of_range: "第 {slot} 槽位的分位超出允许范围（{roll}），无法进行预测。",
+  category_out_of_range: "第 {slot} 槽位的词条类别超出允许范围（{category}），无法进行预测。",
+} as const;
+
+export function parseScrollCompletionError(message: string): {
+  template: (typeof SCROLL_COMPLETION_ERROR_TEMPLATES)[ScrollCompletionErrorDetail["kind"]];
+  values: Record<string, number>;
+  detail: ScrollCompletionErrorDetail;
+} | null {
+  const cleaned = stripErrorPrefix(message).trim();
+  const occupied = cleaned.match(/(?:^|:\s*)slot (\d+): occupied slot after empty slot$/i);
+  if (occupied) {
+    const slot = Number(occupied[1]);
+    return {
+      template: SCROLL_COMPLETION_ERROR_TEMPLATES.occupied_after_empty,
+      values: { slot: slot + 1 },
+      detail: { kind: "occupied_after_empty", slot },
+    };
+  }
+  const invalidId = cleaned.match(/(?:^|:\s*)slot (\d+): invalid effect id 0x[0-9a-f]+$/i);
+  if (invalidId) {
+    const slot = Number(invalidId[1]);
+    return {
+      template: SCROLL_COMPLETION_ERROR_TEMPLATES.invalid_effect_id,
+      values: { slot: slot + 1 },
+      detail: { kind: "invalid_effect_id", slot },
+    };
+  }
+  const unsupportedId = cleaned.match(/(?:^|:\s*)slot (\d+): unsupported effect id 0x[0-9a-f]+$/i);
+  if (unsupportedId) {
+    const slot = Number(unsupportedId[1]);
+    return {
+      template: SCROLL_COMPLETION_ERROR_TEMPLATES.unsupported_effect_id,
+      values: { slot: slot + 1 },
+      detail: { kind: "unsupported_effect_id", slot },
+    };
+  }
+  const unknownId = cleaned.match(/(?:^|:\s*)slot (\d+): unknown effect id \d+$/i);
+  if (unknownId) {
+    const slot = Number(unknownId[1]);
+    return {
+      template: SCROLL_COMPLETION_ERROR_TEMPLATES.unknown_effect_id,
+      values: { slot: slot + 1 },
+      detail: { kind: "unknown_effect_id", slot },
+    };
+  }
+  const roll = cleaned.match(/(?:^|:\s*)slot (\d+): roll out of range \((\d+)\)$/i);
+  if (roll) {
+    const slot = Number(roll[1]);
+    const value = Number(roll[2]);
+    return {
+      template: SCROLL_COMPLETION_ERROR_TEMPLATES.roll_out_of_range,
+      values: { slot: slot + 1, roll: value },
+      detail: { kind: "roll_out_of_range", slot, roll: value },
+    };
+  }
+  const category = cleaned.match(/(?:^|:\s*)slot (\d+): category out of range \((\d+)\)$/i);
+  if (category) {
+    const slot = Number(category[1]);
+    const value = Number(category[2]);
+    return {
+      template: SCROLL_COMPLETION_ERROR_TEMPLATES.category_out_of_range,
+      values: { slot: slot + 1, category: value },
+      detail: { kind: "category_out_of_range", slot, category: value },
+    };
+  }
+  if (/(?:^|:\s*)empty scroll$/i.test(cleaned)) {
+    return {
+      template: SCROLL_COMPLETION_ERROR_TEMPLATES.empty_scroll,
+      values: {},
+      detail: { kind: "empty_scroll" },
+    };
+  }
+  // Also match already-converted Chinese messages so localize(publicError(raw)) works in en-US/ja-JP.
+  if (cleaned === SCROLL_COMPLETION_ERROR_TEMPLATES.empty_scroll) {
+    return { template: SCROLL_COMPLETION_ERROR_TEMPLATES.empty_scroll, values: {}, detail: { kind: "empty_scroll" } };
+  }
+  const zhOccupied = cleaned.match(/^第 (\d+) 槽位在空槽后仍存在词条，无法进行预测。$/);
+  if (zhOccupied) {
+    const slot = Number(zhOccupied[1]);
+    return { template: SCROLL_COMPLETION_ERROR_TEMPLATES.occupied_after_empty, values: { slot }, detail: { kind: "occupied_after_empty", slot: slot - 1 } };
+  }
+  const zhInvalid = cleaned.match(/^第 (\d+) 槽位的词条编号无效，无法进行预测。$/);
+  if (zhInvalid) {
+    const slot = Number(zhInvalid[1]);
+    return { template: SCROLL_COMPLETION_ERROR_TEMPLATES.invalid_effect_id, values: { slot }, detail: { kind: "invalid_effect_id", slot: slot - 1 } };
+  }
+  const zhUnsupported = cleaned.match(/^第 (\d+) 槽位的词条暂不支持预测。$/);
+  if (zhUnsupported) {
+    const slot = Number(zhUnsupported[1]);
+    return { template: SCROLL_COMPLETION_ERROR_TEMPLATES.unsupported_effect_id, values: { slot }, detail: { kind: "unsupported_effect_id", slot: slot - 1 } };
+  }
+  const zhUnknown = cleaned.match(/^第 (\d+) 槽位包含未知词条，无法进行预测。$/);
+  if (zhUnknown) {
+    const slot = Number(zhUnknown[1]);
+    return { template: SCROLL_COMPLETION_ERROR_TEMPLATES.unknown_effect_id, values: { slot }, detail: { kind: "unknown_effect_id", slot: slot - 1 } };
+  }
+  const zhRoll = cleaned.match(/^第 (\d+) 槽位的分位超出允许范围（(\d+)），无法进行预测。$/);
+  if (zhRoll) {
+    const slot = Number(zhRoll[1]);
+    const value = Number(zhRoll[2]);
+    return { template: SCROLL_COMPLETION_ERROR_TEMPLATES.roll_out_of_range, values: { slot, roll: value }, detail: { kind: "roll_out_of_range", slot: slot - 1, roll: value } };
+  }
+  const zhCategory = cleaned.match(/^第 (\d+) 槽位的词条类别超出允许范围（(\d+)），无法进行预测。$/);
+  if (zhCategory) {
+    const slot = Number(zhCategory[1]);
+    const value = Number(zhCategory[2]);
+    return { template: SCROLL_COMPLETION_ERROR_TEMPLATES.category_out_of_range, values: { slot, category: value }, detail: { kind: "category_out_of_range", slot: slot - 1, category: value } };
+  }
+  return null;
+}
+
 /** User-facing next steps; the broker keeps full technical errors in rolling logs. */
 export function publicError(
   message: string,
   subject: ErrorSubject = "scroll",
   namesCtx?: ErrorNameContext,
 ): string {
+  const scrollErr = parseScrollCompletionError(message);
+  if (scrollErr) {
+    return scrollErr.template.replace(/\{(\w+)\}/g, (_, key: string) => String(scrollErr.values[key] ?? ""));
+  }
   const isEquipment = subject === "equipment";
   if (message.includes("STAR_EFFECT_UNAVAILABLE"))
     return isEquipment

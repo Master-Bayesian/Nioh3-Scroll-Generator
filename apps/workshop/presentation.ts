@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import resources from "./ui-locales.json";
-import { publicError } from "./public-errors";
+import { parseScrollCompletionError, publicError } from "./public-errors";
 import { fillTemplateSlots, plainGameText as plainText, withoutTemplateArguments } from "./game-text";
 export type UiLocale = "zh-CN" | "en-US" | "ja-JP";
 function readStoredLocale(): UiLocale {
@@ -73,6 +73,8 @@ export function localizeTerrainGroup(name: string): string {
 }
 export function localize(text: string): string {
   text=text.replace(/\s+/g,' ');
+  const scrollErr = parseScrollCompletionError(text);
+  if (scrollErr) return localizeFormat(scrollErr.template, scrollErr.values);
   text = publicError(text);
   if (locale === "zh-CN" || !text) return plainGameText(text);
   if (!maps.has(locale)) {
