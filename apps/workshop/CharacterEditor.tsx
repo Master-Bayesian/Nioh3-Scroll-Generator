@@ -54,11 +54,14 @@ import { localize, localizeFormat, localizeName } from "./presentation";
 import {
   PC3_EDIT_RANGE_ERROR, PC3_LEVEL_CAP, PC3_MODDED_FAMILIARITY_CAP, PC3_OUT_OF_RANGE,
   PC3_RANGE_LABELS, PC3_RARITY_CAP, pc3LegalChangesFit, pc3LegalRange, pc3PlusCap,
-  isSetBonusPlusDowngraded, maxStarMarkers, setBonusPlusChange, setBonusPlusControl, setBonusPlusStatus,
-  setBonusPlusIntentOnModeChange, setBonusPlusIntentOnRarityChange,
-  setBonusPlusIntentOnRulesResolved, setBonusPlusIntentOnToggle, soulCoreKeepsMarker,
-  starMarkerLimitMessage,
-  type Pc3BoundField, type Pc3EquipmentRulesFields, type Pc3SetBonusPlusField, type SetBonusPlusIntent,
+  buildInstalledStarMap, canUseMaxValue, fetchSlotValuesWithRetry, hasRollAuditMismatch,
+  isSetBonusPlusDowngraded, lookupInstalledStar, maxStarMarkers, setBonusPlusChange,
+  setBonusPlusControl, setBonusPlusStatus, setBonusPlusIntentOnModeChange,
+  setBonusPlusIntentOnRarityChange, setBonusPlusIntentOnRulesResolved, setBonusPlusIntentOnToggle,
+  slotValuesIdentity, soulCoreKeepsMarker, starIntentEffective, starIntentOnIdChange,
+  starIntentOnModeChange, starIntentPatchValue, starMarkerLimitMessage,
+  type InstalledStarMap, type Pc3BoundField, type Pc3EquipmentRulesFields, type Pc3SetBonusPlusField,
+  type SetBonusPlusIntent, type SlotValuesState, type StarIntent,
 } from "./pc3-equipment-edit";
 
 type CharacterEquipment = BaseCharacterEquipment & Pc3SetBonusPlusField;
@@ -248,6 +251,8 @@ const FINDING_LABEL: Record<string, string> = {
   star_below_rarity: "星号词条需要更高稀有度",
   multiple_stars: "星号词条超过一条",
   star_flag_mismatch: "星号标记与词条不一致",
+  role_marker_mismatch: "角色标记与词条定义不一致",
+  multiple_graces: "存在多条恩宠词条",
   group_conflict: "与另一条词条互斥",
   category_capacity: "同类词条超过自然生成上限",
   value_not_natural: "数值不是自然生成能出现的值",
@@ -291,6 +296,7 @@ interface DraftEffect {
   value: string;
   roll: number | null;
   star: boolean | null;
+  star_intent?: StarIntent;
 }
 interface Draft {
   level: string;
@@ -325,6 +331,7 @@ function draftOf(row: CharacterEquipment & EnhancedSkillFields): Draft {
       value: String(effect.value),
       roll: null,
       star: null,
+      star_intent: "inherit",
     })),
   };
 }
@@ -335,11 +342,16 @@ function draftOf(row: CharacterEquipment & EnhancedSkillFields): Draft {
  * random slot); a new effect elsewhere takes the marker a drop would give it.
  */
 function markerOf(row: CharacterEquipment, draft: Draft, index: number, keepsMarker: boolean, rowStar?: boolean | null) {
-  const id = parseEffectId(draft.effects[index].id);
+  const entry = draft.effects[index];
+  const id = parseEffectId(entry.id);
   const before = row.effects[index];
   if (id === null || id === EMPTY_EFFECT) return false;
+  const intent: StarIntent = entry.star_intent ?? "inherit";
+  if (intent === "force_on" || intent === "force_off") {
+    return starIntentEffective(intent, before?.star, entry.star ?? rowStar);
+  }
   if (before?.effect_id === id || keepsMarker) return before?.star ?? false;
-  return draft.effects[index].star ?? rowStar ?? false;
+  return entry.star ?? rowStar ?? false;
 }
 
 /** The changed fields of one record, or an error message when a field is invalid. */
@@ -384,16 +396,25 @@ function patchOf(row: CharacterEquipment, draft: Draft, keepsMarker: (index: num
     const value = id === EMPTY_EFFECT ? 0 : parseAmount(effect.value, 4294967295);
     if (id === null || value === null) return { error: "请输入有效的词条和数值。" };
     const before = row.effects[index];
-    // An unchanged effect keeps the star marker it has: a re-rolled soul-core
-    // effect is unmarked even on a star row, and the game shows it that way.
-    const star = before?.effect_id === id ? null : keepsMarker(index) ? markerOf(row, draft, index, true) : effect.star;
-    if (!before || before.effect_id !== id || (id !== EMPTY_EFFECT && before.value !== value) || effect.roll !== null)
+    const sameId = before?.effect_id === id;
+    const intent: StarIntent = effect.star_intent ?? "inherit";
+    const explicitStar = id === EMPTY_EFFECT
+      ? null
+      : (intent === "force_on" || intent === "force_off")
+        ? starIntentPatchValue(intent, sameId, before?.star, effect.star)
+        : sameId
+          ? null
+          : keepsMarker(index)
+            ? markerOf(row, draft, index, true)
+            : effect.star;
+    const starChanged = explicitStar !== null && (!sameId || before?.star !== explicitStar);
+    if (!before || !sameId || (id !== EMPTY_EFFECT && before.value !== value) || effect.roll !== null || starChanged)
       effects.push({
         index,
         effect_id: id,
         value,
         ...(effect.roll !== null && id !== EMPTY_EFFECT ? { roll: effect.roll } : {}),
-        ...(star !== null && id !== EMPTY_EFFECT ? { star } : {}),
+        ...(explicitStar !== null && id !== EMPTY_EFFECT ? { star: explicitStar } : {}),
       });
   }
   if (effects.length) patch.effects = effects;
@@ -428,43 +449,53 @@ const FIELD_LABEL: [keyof CharacterEquipment, string][] = [
 
 
 
-const valueCache = new Map<string, Promise<EffectValues | null>>();
-function legalValues(
+const valueCache = new Map<string, EffectValues>();
+const installedStarCache = new Map<string, InstalledStarMap>();
+async function loadSlotValues(
+  mode: Mode,
   effectId: number,
   rarity: number,
   level: number,
   itemId: number | undefined,
-  familiarityActive = false,
-): Promise<EffectValues | null> {
-  const key = [itemId, effectId, rarity, level, familiarityActive ? 1 : 0].join(":");
-  let pending = valueCache.get(key);
-  if (!pending) {
-    pending = window.operations
-      .execute({
-        method: pc30001 ? "save.effect_values" : "runtime.effect_values",
-        params: {
-          effect_id: effectId,
-          rarity,
-          level,
-          item_id: itemId,
-          ...(familiarityActive ? { familiarity_active: true } : {}),
-        },
-      })
-      .then(result => {
-        if (result && "values" in result && "effect_id" in result && "rarity" in result && "level" in result
-          && result.effect_id === effectId && result.rarity === rarity && result.level === level) {
-          return result;
-        }
-        valueCache.delete(key);
-        return null;
-      })
-      .catch(() => {
-        valueCache.delete(key);
-        return null;
-      });
-    valueCache.set(key, pending);
+  familiarityActive: boolean,
+  isCurrent: () => boolean,
+): Promise<SlotValuesState> {
+  const retryKey = slotValuesIdentity({
+    isPc30001: pc30001,
+    mode,
+    itemId,
+    effectId,
+    rarity,
+    level,
+    familiarityActive,
+  });
+  const cached = valueCache.get(retryKey);
+  if (cached) {
+    return { kind: "ready", retryKey, entries: cached, star: cached.star };
   }
-  return pending;
+  const state = await fetchSlotValuesWithRetry({
+    retryKey,
+    effectId,
+    rarity,
+    level,
+    isCurrent,
+    load: () => window.operations.execute({
+      method: pc30001 ? "save.effect_values" : "runtime.effect_values",
+      params: {
+        effect_id: effectId,
+        rarity,
+        level,
+        item_id: itemId,
+        ...(familiarityActive ? { familiarity_active: true } : {}),
+      },
+    }),
+  });
+  if (state.kind === "ready") {
+    valueCache.set(retryKey, state.entries as EffectValues);
+  } else {
+    valueCache.delete(retryKey);
+  }
+  return state;
 }
 
 export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
@@ -499,7 +530,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   const [modded, setModded] = useState(false);
   const preferredModdedRef = useRef(false);
   const [ruleState, setRuleState] = useState<DraftRulesState>({ kind: "idle" });
-  const [valueState, setValueState] = useState<{ identity: string; entries: (EffectValues | null)[] } | null>(null);
+  const [valueState, setValueState] = useState<{ identity: string; slots: SlotValuesState[] } | null>(null);
   type StagedGear = { patch: Record<string, unknown>; draft: Draft; modded: boolean };
   const [plan, setPlan] = useState<{ plan_id: string; preview: Record<string, unknown>; gear: Map<number, StagedGear> } | null>(null);
   const staged = (slot: number) => plan?.gear.get(slot);
@@ -1002,22 +1033,94 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     if (JSON.stringify(effects) !== JSON.stringify(draft.effects)) setDraft({ ...draft, effects });
   }, [adding, newItem, rolesKey, rules]);
 
-  // Legal values of every chosen effect.
+  // Legal values of every chosen effect (discriminated state per slot with retry & stale guard).
   const effectKey = draft?.effects.map((effect, index) => effect.id + (slotFamiliarityActive(index) ? ":f" : "")).join(",") ?? "";
-  const valueIdentity = JSON.stringify([row?.item_id, rarity, level, effectKey]);
-  const values = valueState?.identity === valueIdentity ? valueState.entries : NO_EFFECT_VALUES;
+  const valueIdentity = JSON.stringify([pc30001, mode, row?.item_id, rarity, level, effectKey]);
+  const slotValueStates: SlotValuesState[] = valueState?.identity === valueIdentity
+    ? valueState.slots
+    : [];
+  const values = slotValueStates.map(slot => (slot.kind === "ready" ? slot.entries as EffectValues : null));
+  const valueGeneration = useRef(0);
   useEffect(() => {
     if (!draft || rarity === null || level === null || rarity > 5) return;
-    let live = true;
-    Promise.all(draft.effects.map((effect, index) => {
+    const gen = ++valueGeneration.current;
+    const isCurrent = () => gen === valueGeneration.current;
+    const initial: SlotValuesState[] = draft.effects.map((effect, index) => {
       const id = parseEffectId(effect.id);
-      return id === null || id === EMPTY_EFFECT || id > 0xffff
-        ? Promise.resolve(null)
-        : legalValues(id, rarity, level, row?.item_id, slotFamiliarityActive(index));
-    })).then(entries => { if (live) setValueState({ identity: valueIdentity, entries }); })
-      .catch(() => { if (live) setValueState(null); });
-    return () => { live = false; };
+      if (id === null || id === EMPTY_EFFECT || id > 0xffff) return { kind: "empty" };
+      const retryKey = slotValuesIdentity({
+        isPc30001: pc30001,
+        mode,
+        itemId: row?.item_id,
+        effectId: id,
+        rarity,
+        level,
+        familiarityActive: slotFamiliarityActive(index),
+      });
+      const cached = valueCache.get(retryKey);
+      return cached ? { kind: "ready", retryKey, entries: cached, star: cached.star } : { kind: "loading", retryKey };
+    });
+    setValueState({ identity: valueIdentity, slots: initial });
+    draft.effects.forEach((effect, index) => {
+      const id = parseEffectId(effect.id);
+      if (id === null || id === EMPTY_EFFECT || id > 0xffff) return;
+      if (initial[index].kind === "ready") return;
+      const fam = slotFamiliarityActive(index);
+      void loadSlotValues(mode, id, rarity, level, row?.item_id, fam, isCurrent).then(result => {
+        if (!isCurrent() || result.kind === "empty") return;
+        setValueState(prev => {
+          if (!prev || prev.identity !== valueIdentity) return prev;
+          const next = prev.slots.slice();
+          next[index] = result;
+          return { identity: valueIdentity, slots: next };
+        });
+      });
+    });
+    return () => { valueGeneration.current += 1; };
   }, [valueIdentity]);
+
+  function retrySlotValues(index: number) {
+    if (!draft || rarity === null || level === null || rarity > 5) return;
+    const id = parseEffectId(draft.effects[index].id);
+    if (id === null || id === EMPTY_EFFECT || id > 0xffff) return;
+    const retryKey = slotValuesIdentity({
+      isPc30001: pc30001,
+      mode,
+      itemId: row?.item_id,
+      effectId: id,
+      rarity,
+      level,
+      familiarityActive: slotFamiliarityActive(index),
+    });
+    valueCache.delete(retryKey);
+    const gen = valueGeneration.current;
+    const isCurrent = () => gen === valueGeneration.current;
+    setValueState(prev => {
+      if (!prev || prev.identity !== valueIdentity) return prev;
+      const next = prev.slots.slice();
+      next[index] = { kind: "loading", retryKey };
+      return { identity: valueIdentity, slots: next };
+    });
+    void loadSlotValues(mode, id, rarity, level, row?.item_id, slotFamiliarityActive(index), isCurrent).then(result => {
+      if (!isCurrent() || result.kind === "empty") return;
+      setValueState(prev => {
+        if (!prev || prev.identity !== valueIdentity) return prev;
+        const next = prev.slots.slice();
+        next[index] = result;
+        return { identity: valueIdentity, slots: next };
+      });
+    });
+  }
+
+  const installedStarMap = useMemo(() => {
+    const versionKey = pc30001 ? "pc3" : "pc2";
+    const fresh = buildInstalledStarMap(rules);
+    if (fresh) {
+      installedStarCache.set(versionKey, fresh);
+      return fresh;
+    }
+    return installedStarCache.get(versionKey) ?? null;
+  }, [rules]);
 
   // A new item's effects start at their best natural value.
   useEffect(() => {
@@ -1199,7 +1302,13 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       // What this slot can naturally hold comes first, then everything else.
       const own = candidatesFor(index, true);
       const ids = new Set(own.map(candidate => candidate.id));
-      return [...own, ...ALL_EFFECTS.filter(candidate => !ids.has(candidate.id))];
+      const extras = ALL_EFFECTS
+        .filter(candidate => !ids.has(candidate.id))
+        .map(candidate => {
+          const star = lookupInstalledStar(candidate.id, installedStarMap);
+          return star === null ? candidate : { ...candidate, star };
+        });
+      return [...own, ...extras];
     }
     const role = rules.roles[index];
     let list: Candidate[] = [];
@@ -1371,24 +1480,58 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
 
   function pickEffect(index: number, candidate: Candidate) {
     const id = candidate.id;
+    const derivedStar = id === EMPTY_EFFECT
+      ? null
+      : (candidate.star ?? lookupInstalledStar(id, installedStarMap));
     setEffect(index, {
       id: id === EMPTY_EFFECT ? "" : hex(id),
       value: !modded && candidate.best ? String(candidate.best.value) : draft?.effects[index].value ?? "",
       roll: !modded ? candidate.best?.roll ?? null : null,
-      star: id === EMPTY_EFFECT ? null : candidate.star ?? null,
+      star: derivedStar,
+      star_intent: id === EMPTY_EFFECT ? "inherit" : starIntentOnIdChange(),
     });
   }
 
   /** Match a changed value to its roll; restoring the source value clears the edit. */
   function valueFields(index: number, text: string): Partial<DraftEffect> {
     const before = row?.effects[index];
-    const audit = row?.audit;
-    const wrongRoll = [...(audit?.findings ?? []), ...(audit?.unverified ?? [])].some(finding =>
-      finding.slot === index && (finding.code === "value_not_natural" || finding.code === "roll_out_of_range"));
+    const wrongRoll = hasRollAuditMismatch(row?.audit, index);
     const restored = !wrongRoll && before?.effect_id === parseEffectId(draft?.effects[index].id ?? "")
       && String(before?.value) === text;
     const match = values[index]?.values.find(entry => String(entry.value) === text.trim());
     return { value: text, roll: restored ? null : match?.roll_max ?? null, star: restored ? null : values[index]?.star ?? null };
+  }
+
+  function repairRoll(index: number) {
+    if (!draft) return;
+    const list = values[index]?.values;
+    if (!list?.length) return;
+    const trimmed = draft.effects[index].value.trim();
+    const match = list.find(entry => String(entry.value) === trimmed) ?? list[list.length - 1];
+    setEffect(index, {
+      value: String(match.value),
+      roll: match.roll_max,
+      star: values[index]?.star ?? draft.effects[index].star,
+    });
+  }
+
+  function toggleStarIntent(index: number) {
+    if (!draft || !row) return;
+    const entry = draft.effects[index];
+    const currentStar = markerOf(row, draft, index, keepsMarker(index), lookupInstalledStar(parseEffectId(entry.id) ?? -1, installedStarMap));
+    setEffect(index, { star_intent: currentStar ? "force_off" : "force_on" });
+  }
+
+  function restoreDefaultStar(index: number) {
+    if (!draft) return;
+    const entry = draft.effects[index];
+    const id = parseEffectId(entry.id);
+    const defStar = id === null || id === EMPTY_EFFECT ? null : (values[index]?.star ?? lookupInstalledStar(id, installedStarMap));
+    if (defStar === null) {
+      setEffect(index, { star_intent: "inherit" });
+    } else {
+      setEffect(index, { star_intent: defStar ? "force_on" : "force_off" });
+    }
   }
 
   function chooseValue(index: number, text: string) {
@@ -2330,7 +2473,15 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     setDraft(current => {
       if (!current) return current;
       const intent = setBonusPlusIntentOnModeChange(current.set_bonus_plus_intent, nextModded);
-      return intent === current.set_bonus_plus_intent ? current : { ...current, set_bonus_plus_intent: intent };
+      const effects = nextModded
+        ? current.effects
+        : current.effects.map(effect => {
+          const nextStarIntent = starIntentOnModeChange(effect.star_intent ?? "inherit", false);
+          return nextStarIntent === (effect.star_intent ?? "inherit") ? effect : { ...effect, star_intent: nextStarIntent };
+        });
+      const effectsChanged = effects.some((e, i) => e !== current.effects[i]);
+      if (intent === current.set_bonus_plus_intent && !effectsChanged) return current;
+      return { ...current, set_bonus_plus_intent: intent, effects };
     });
   };
   const revertEquipmentDraft = () => {
@@ -3091,11 +3242,17 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
         <tbody>
           {draft.effects.map((effect, index) => {
             const role = rules?.roles?.[index];
-            const legal = values[index]?.values ?? [];
+            const slotValState = slotValueStates[index];
+            const legal = slotValState?.kind === "ready" ? slotValState.entries.values : [];
             const fixed = role === "set" || role === "grace";
             const chosen = legal.find(entry => String(entry.value) === effect.value.trim());
             const top = best(index);
             const id = parseEffectId(effect.id);
+            const rollMismatch = hasRollAuditMismatch(row?.audit, index);
+            const slotReady = canUseMaxValue(slotValState);
+            const effectiveStar = row && id !== null && id !== EMPTY_EFFECT
+              ? markerOf(row, draft, index, keepsMarker(index), lookupInstalledStar(id, installedStarMap))
+              : undefined;
             const slotCandidates = candidatesFor(index);
             const conflict = rowConflictStates[index];
             const hasRowConflict = !!(conflict?.effectConflict || conflict?.valueConflict);
@@ -3107,7 +3264,30 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
               >
                 <td>{role ? ROLE_LABEL[role] ?? role : "—"}</td>
                 <td className={conflict?.effectConflict ? "is-conflict" : undefined} data-conflict={conflict?.effectConflict ? "true" : undefined}>
-                  <EffectPicker value={effect.id} showIds={showIds} star={row && (keepsMarker(index) || row.effects[index]?.effect_id === parseEffectId(effect.id)) ? markerOf(row, draft, index, keepsMarker(index)) : undefined} candidates={slotCandidates} label={candidateLabel} accessibleName={localize("词条") + " " + (index + 1)} onPick={candidate => pickEffect(index, candidate)} unlockHint={!modded ? renderTierUnlockHint(slotCandidates) : undefined} />
+                  <EffectPicker value={effect.id} showIds={showIds} star={effectiveStar} candidates={slotCandidates} label={candidateLabel} accessibleName={localize("词条") + " " + (index + 1)} onPick={candidate => pickEffect(index, candidate)} unlockHint={!modded ? renderTierUnlockHint(slotCandidates) : undefined} />
+                  {pc30001 && modded && id !== null && id !== EMPTY_EFFECT && (
+                    <span className="character-star-repair">
+                      <button
+                        type="button"
+                        data-action="repair-star"
+                        data-slot={index}
+                        aria-pressed={!!effectiveStar}
+                        title={localize("切换星号")}
+                        onClick={() => toggleStarIntent(index)}
+                      >
+                        {effectiveStar ? localize("星号：开") : localize("星号：关")}
+                      </button>
+                      <button
+                        type="button"
+                        data-action="restore-star"
+                        data-slot={index}
+                        title={localize("恢复默认星号")}
+                        onClick={() => restoreDefaultStar(index)}
+                      >
+                        {localize("恢复默认星号")}
+                      </button>
+                    </span>
+                  )}
                   {conflict?.reasons && conflict.reasons.length > 0 && (
                     <div className="character-row-conflict-note" role="alert">
                       <span>{conflict.reasons.join("；")}</span>
@@ -3129,17 +3309,45 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
                   {id === EMPTY_EFFECT ? null : fixed ? <span className="character-muted">—</span> : (
                     <span className={"character-value" + (conflict?.valueConflict ? " is-conflict" : "")} data-conflict={conflict?.valueConflict ? "true" : undefined}>
                       <input inputMode="numeric" value={effect.value} onChange={event => chooseValue(index, event.target.value)} />
-                      {top && !modded ? <button type="button" onClick={() => chooseValue(index, String(top.value))}>最高</button> : null}
+                      {top && !modded ? (
+                        <button
+                          type="button"
+                          disabled={!slotReady}
+                          onClick={() => rollMismatch && String(effect.value).trim() === String(top.value) ? repairRoll(index) : chooseValue(index, String(top.value))}
+                        >
+                          {localize("最高")}
+                        </button>
+                      ) : null}
+                      {rollMismatch && slotReady ? (
+                        <button type="button" data-action="repair-roll" data-slot={index} onClick={() => repairRoll(index)}>
+                          {localize("修复分位")}
+                        </button>
+                      ) : null}
                     </span>
                   )}
                 </td>
                 <td className="character-range">
-                  {id === EMPTY_EFFECT || fixed || !legal.length ? null : (
+                  {id === EMPTY_EFFECT || fixed ? null : slotValState?.kind === "loading" ? (
+                    <small className="character-muted">{localize("加载中…")}</small>
+                  ) : slotValState?.kind === "unavailable" ? (
+                    <span className="character-unnatural">
+                      <small>{localize("数值范围加载失败")}</small>{" "}
+                      <button
+                        type="button"
+                        data-action="retry-slot-values"
+                        data-slot={index}
+                        onClick={() => retrySlotValues(index)}
+                      >
+                        {localize("重试")}
+                      </button>
+                    </span>
+                  ) : !legal.length ? null : (
                     <>
                       {rangeText(legal[0].value, legal[legal.length - 1].value)}
                       {chosen
                         ? <small>{" · 前 " + percent(chosen.top_fraction)}</small>
                         : <small className="character-unnatural">{" · 非自然值"}</small>}
+                      {rollMismatch ? <small className="character-unnatural">{" · " + localize("分位异常")}</small> : null}
                     </>
                   )}
                 </td>

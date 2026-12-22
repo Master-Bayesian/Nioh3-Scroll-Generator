@@ -192,6 +192,7 @@ export function publicError(
     [/\bEQUIPMENT_HELL_COMBINATION_UNSUPPORTED\b/, "此装备、地狱标记和武技的组合不受支持。"],
     [/\bINVALID_ENHANCED_SKILL\b/, "该强化武技不适用于当前装备、稀有度或地狱状态。"],
     [/\bEQUIPMENT_SET_BONUS_PLUS_UNSUPPORTED\b/, "套装+ 仅支持神宝固定套装装备，清除时请使用魔改。"],
+    [/\bEQUIPMENT_EFFECT_ROLE_AMBIGUOUS\b/, "该词条的角色定义存在冲突，无法写入。"],
     [/\bEQUIPMENT_EFFECT_ID_UNSUPPORTED\b/, "所选词条不受支持。"],
     [/\bEQUIPMENT_EFFECT_SLOT_INVALID\b/, "词条槽位无效或重复。"],
     [/\bCHARACTER_EQUIPMENT_STALE\b/, "装备在游戏中已变化，请重新读取角色后再修改。"],

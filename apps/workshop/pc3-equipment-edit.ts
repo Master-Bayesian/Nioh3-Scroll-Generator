@@ -4,6 +4,184 @@ export interface Pc3SetBonusPlusField {
 
 export interface Pc3EquipmentRulesFields {
   set_bonus_plus_eligible?: boolean;
+  starred_effect_ids?: number[];
+  known_effect_ranges?: [number, number][];
+}
+
+export interface InstalledStarMap {
+  starred: Set<number>;
+  ranges: [number, number][];
+}
+
+export function buildInstalledStarMap(rules: Pc3EquipmentRulesFields | null | undefined): InstalledStarMap | null {
+  if (!rules || !Array.isArray(rules.starred_effect_ids) || !Array.isArray(rules.known_effect_ranges)) {
+    return null;
+  }
+  return {
+    starred: new Set(rules.starred_effect_ids),
+    ranges: rules.known_effect_ranges,
+  };
+}
+
+export function lookupInstalledStar(effectId: number, map: InstalledStarMap | null): boolean | null {
+  if (!map || !Number.isInteger(effectId) || effectId <= 0 || effectId > 0xffff) return null;
+  if (map.starred.has(effectId)) return true;
+  for (const [lo, hi] of map.ranges) {
+    if (effectId >= lo && effectId <= hi) return false;
+    if (effectId < lo) break;
+  }
+  return null;
+}
+
+/** Explicit star-marker intent for a draft effect slot (PC 3.x modded toggle & repair). */
+export type StarIntent = "inherit" | "derive" | "force_on" | "force_off";
+
+export function starIntentOnIdChange(): StarIntent {
+  return "derive";
+}
+
+export function starIntentOnModeChange(intent: StarIntent, modded: boolean): StarIntent {
+  if (!modded && (intent === "force_on" || intent === "force_off")) return "inherit";
+  return intent;
+}
+
+export function starIntentEffective(
+  intent: StarIntent,
+  savedStar: boolean | undefined,
+  derivedStar: boolean | null | undefined,
+): boolean {
+  switch (intent) {
+    case "force_on": return true;
+    case "force_off": return false;
+    case "derive": return derivedStar ?? savedStar ?? false;
+    case "inherit": return savedStar ?? false;
+  }
+  const unreachable: never = intent;
+  return unreachable;
+}
+
+export function starIntentPatchValue(
+  intent: StarIntent,
+  sameId: boolean,
+  savedStar: boolean | undefined,
+  derivedStar: boolean | null | undefined,
+): boolean | null {
+  switch (intent) {
+    case "force_on": return sameId && savedStar === true ? null : true;
+    case "force_off": return sameId && savedStar === false ? null : false;
+    case "derive": return derivedStar ?? null;
+    case "inherit": return null;
+  }
+  const unreachable: never = intent;
+  return unreachable;
+}
+
+export interface SlotEffectValuesPayload {
+  effect_id: number;
+  rarity: number;
+  level: number;
+  star: boolean | null;
+  values: {
+    value: number;
+    roll_min: number;
+    roll_max: number;
+    probability: number;
+    top_fraction: number;
+  }[];
+}
+
+export type SlotValuesState =
+  | { kind: "empty" }
+  | { kind: "loading"; retryKey: string }
+  | { kind: "ready"; retryKey: string; entries: SlotEffectValuesPayload; star: boolean | null }
+  | { kind: "unavailable"; retryKey: string; reason: string; attempts: number };
+
+export function slotValuesIdentity(params: {
+  isPc30001: boolean;
+  mode: string;
+  itemId: number | undefined;
+  effectId: number;
+  rarity: number;
+  level: number;
+  familiarityActive: boolean;
+}): string {
+  return [
+    params.isPc30001 ? "pc3" : "pc2",
+    params.mode,
+    params.itemId ?? "",
+    params.effectId,
+    params.rarity,
+    params.level,
+    params.familiarityActive ? 1 : 0,
+  ].join(":");
+}
+
+export function validateEffectValuesResponse(
+  result: unknown,
+  effectId: number,
+  rarity: number,
+  level: number,
+): result is SlotEffectValuesPayload {
+  if (!result || typeof result !== "object") return false;
+  const candidate = result as Partial<SlotEffectValuesPayload>;
+  return candidate.effect_id === effectId
+    && candidate.rarity === rarity
+    && candidate.level === level
+    && Array.isArray(candidate.values)
+    && candidate.values.length > 0;
+}
+
+export function canUseMaxValue(state: SlotValuesState | undefined): state is Extract<SlotValuesState, { kind: "ready" }> {
+  return state?.kind === "ready" && state.entries.values.length > 0;
+}
+
+export function shouldAutoRetrySlotValues(state: SlotValuesState | undefined): boolean {
+  return state?.kind === "unavailable" && state.attempts < 2;
+}
+
+export function hasRollAuditMismatch(
+  audit: { findings?: { code: string; slot?: number | null }[]; unverified?: { code: string; slot?: number | null }[] } | null | undefined,
+  slot: number,
+): boolean {
+  if (!audit) return false;
+  return [...(audit.findings ?? []), ...(audit.unverified ?? [])].some(finding =>
+    finding.slot === slot && (finding.code === "value_not_natural" || finding.code === "roll_out_of_range"));
+}
+
+/**
+ * Load per-slot legal values with validation, cache eviction on failure,
+ * single auto-retry per identity, and stale-completion rejection.
+ */
+export async function fetchSlotValuesWithRetry(params: {
+  retryKey: string;
+  effectId: number;
+  rarity: number;
+  level: number;
+  load: (attempt: number) => Promise<unknown>;
+  isCurrent?: () => boolean;
+}): Promise<SlotValuesState> {
+  let lastReason = "unavailable";
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    if (params.isCurrent && !params.isCurrent()) {
+      return { kind: "empty" };
+    }
+    try {
+      const result = await params.load(attempt);
+      if (params.isCurrent && !params.isCurrent()) {
+        return { kind: "empty" };
+      }
+      if (validateEffectValuesResponse(result, params.effectId, params.rarity, params.level)) {
+        return { kind: "ready", retryKey: params.retryKey, entries: result, star: result.star };
+      }
+      lastReason = "invalid_response";
+    } catch (error) {
+      if (params.isCurrent && !params.isCurrent()) {
+        return { kind: "empty" };
+      }
+      lastReason = error instanceof Error ? error.message : String(error);
+    }
+  }
+  return { kind: "unavailable", retryKey: params.retryKey, reason: lastReason, attempts: 2 };
 }
 
 export const PC3_LEVEL_CAP = 200;

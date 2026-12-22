@@ -2,10 +2,14 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import locales from "../../workshop/ui-locales.json";
 import {
-  PC3_MODDED_FAMILIARITY_CAP, PC3_OUT_OF_RANGE, maxStarMarkers, pc3LegalChangesFit,
-  pc3LegalRange, pc3PlusCap, isSetBonusPlusDowngraded, resolveSlotStarMarker, setBonusPlusChange, setBonusPlusControl,
+  PC3_MODDED_FAMILIARITY_CAP, PC3_OUT_OF_RANGE,
+  buildInstalledStarMap, canUseMaxValue, fetchSlotValuesWithRetry, hasRollAuditMismatch,
+  lookupInstalledStar, maxStarMarkers, pc3LegalChangesFit, pc3LegalRange, pc3PlusCap,
+  isSetBonusPlusDowngraded, resolveSlotStarMarker, setBonusPlusChange, setBonusPlusControl,
   setBonusPlusIntentOnModeChange, setBonusPlusIntentOnRarityChange, setBonusPlusIntentOnRulesResolved,
-  setBonusPlusIntentOnToggle, setBonusPlusStatus, soulCoreKeepsMarker, starMarkerLimitMessage,
+  setBonusPlusIntentOnToggle, setBonusPlusStatus, slotValuesIdentity, soulCoreKeepsMarker,
+  starIntentEffective, starIntentOnIdChange, starIntentOnModeChange, starIntentPatchValue,
+  starMarkerLimitMessage,
   type SetBonusPlusIntent,
 } from "../../workshop/pc3-equipment-edit";
 import { publicError } from "../../workshop/public-errors";
@@ -150,4 +154,111 @@ test("PC 3.0.x soul cores update star markers on pick and allow up to 2 stars", 
     isPc30001: false, soulCore: true, role: "random",
     savedEffectId: 0x100, savedStar: true, draftEffectId: 0x200, draftStar: false,
   }), true);
+});
+
+test("EQUIPMENT_EFFECT_ROLE_AMBIGUOUS and new finding labels exist in all three locales", () => {
+  const translations: Record<string, string[]> = locales.ui;
+  const message = publicError("Error: EQUIPMENT_EFFECT_ROLE_AMBIGUOUS: detail");
+  assert.match(message, /[\u3400-\u9fff]/);
+  assert.ok(translations[message]?.every(Boolean));
+  for (const label of [
+    "角色标记与词条定义不一致",
+    "存在多条恩宠词条",
+    "不在所选范围内（已保留原有词条）",
+    "数值范围加载失败",
+    "重试",
+    "分位异常",
+    "修复分位",
+    "切换星号",
+    "恢复默认星号",
+    "星号：开",
+    "星号：关",
+    "加载中…",
+  ]) {
+    assert.ok(translations[label]?.length === 2 && translations[label].every(Boolean), label);
+  }
+});
+
+test("concurrent slot legalValues retry recovers slot #4 while keeping slot #3 and ignoring stale item switch", async () => {
+  const mk = (effectId: number, value: number) => ({
+    effect_id: effectId,
+    rarity: 3,
+    level: 180,
+    star: false,
+    values: [{ value, roll_min: 100, roll_max: 100, probability: 0.0005, top_fraction: 0.0005 }],
+  });
+  let slot4Attempts = 0;
+  let currentItem = 55206;
+  const results = await Promise.all([
+    fetchSlotValuesWithRetry({
+      retryKey: slotValuesIdentity({ isPc30001: true, mode: "save", itemId: 55206, effectId: 1, rarity: 3, level: 180, familiarityActive: false }),
+      effectId: 1, rarity: 3, level: 180, load: async () => mk(1, 10), isCurrent: () => currentItem === 55206,
+    }),
+    fetchSlotValuesWithRetry({
+      retryKey: slotValuesIdentity({ isPc30001: true, mode: "save", itemId: 55206, effectId: 2, rarity: 3, level: 180, familiarityActive: false }),
+      effectId: 2, rarity: 3, level: 180, load: async () => mk(2, 20), isCurrent: () => currentItem === 55206,
+    }),
+    fetchSlotValuesWithRetry({
+      retryKey: slotValuesIdentity({ isPc30001: true, mode: "save", itemId: 55206, effectId: 11841, rarity: 3, level: 180, familiarityActive: false }),
+      effectId: 11841, rarity: 3, level: 180, load: async () => mk(11841, 124), isCurrent: () => currentItem === 55206,
+    }),
+    fetchSlotValuesWithRetry({
+      retryKey: slotValuesIdentity({ isPc30001: true, mode: "save", itemId: 55206, effectId: 19171, rarity: 3, level: 180, familiarityActive: false }),
+      effectId: 19171, rarity: 3, level: 180,
+      load: async () => {
+        slot4Attempts += 1;
+        if (slot4Attempts <= 2) throw new Error("transient IPC failure");
+        return mk(19171, 180);
+      },
+      isCurrent: () => currentItem === 55206,
+    }),
+  ]);
+  assert.equal(canUseMaxValue(results[2]), true);
+  assert.equal(results[2].kind === "ready" ? results[2].entries.values[0].value : null, 124);
+  assert.equal(results[3].kind, "unavailable");
+  assert.equal(canUseMaxValue(results[3]), false);
+
+  // Explicit per-row retry recovers slot #4 to 180 with max enabled.
+  const recovered = await fetchSlotValuesWithRetry({
+    retryKey: slotValuesIdentity({ isPc30001: true, mode: "save", itemId: 55206, effectId: 19171, rarity: 3, level: 180, familiarityActive: false }),
+    effectId: 19171, rarity: 3, level: 180,
+    load: async () => mk(19171, 180),
+    isCurrent: () => currentItem === 55206,
+  });
+  assert.equal(canUseMaxValue(recovered), true);
+  assert.equal(recovered.kind === "ready" ? recovered.entries.values[0].value : null, 180);
+
+  // Stale item switch drops in-flight completion.
+  currentItem = 99999;
+  const stale = await fetchSlotValuesWithRetry({
+    retryKey: slotValuesIdentity({ isPc30001: true, mode: "save", itemId: 55206, effectId: 19171, rarity: 3, level: 180, familiarityActive: false }),
+    effectId: 19171, rarity: 3, level: 180,
+    load: async () => mk(19171, 180),
+    isCurrent: () => currentItem === 55206,
+  });
+  assert.equal(stale.kind, "empty");
+});
+
+test("StarIntent, installed star map and same-value roll mismatch repair work as specified", () => {
+  const starMap = buildInstalledStarMap({
+    starred_effect_ids: [11841],
+    known_effect_ranges: [[100, 110], [11840, 11845]],
+  });
+  assert.equal(lookupInstalledStar(11841, starMap), true);
+  assert.equal(lookupInstalledStar(11842, starMap), false);
+  assert.equal(lookupInstalledStar(50000, starMap), null);
+
+  assert.equal(starIntentOnIdChange(), "derive");
+  assert.equal(starIntentOnModeChange("force_on", false), "inherit");
+  assert.equal(starIntentOnModeChange("force_off", true), "force_off");
+  assert.equal(starIntentEffective("force_on", false, false), true);
+  assert.equal(starIntentEffective("force_off", true, true), false);
+  assert.equal(starIntentPatchValue("force_on", true, false, false), true);
+  assert.equal(starIntentPatchValue("force_off", true, true, true), false);
+  assert.equal(starIntentPatchValue("force_on", true, true, true), null);
+  assert.equal(starIntentPatchValue("inherit", true, true, true), null);
+
+  assert.equal(hasRollAuditMismatch({ findings: [{ code: "value_not_natural", slot: 3 }] }, 3), true);
+  assert.equal(hasRollAuditMismatch({ findings: [{ code: "value_not_natural", slot: 3 }] }, 2), false);
+  assert.equal(hasRollAuditMismatch({ unverified: [{ code: "roll_out_of_range", slot: 1 }] }, 1), true);
 });

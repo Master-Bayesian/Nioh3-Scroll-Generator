@@ -2503,3 +2503,16 @@ R5 初版	R5 First clear	R5 初版
 查看添画	Show Revision	添画を表示
 添画第 {paint} 次成功，不洗词条预测第 {slot} 槽。	Revision succeeds on clear {paint} (predicts slot {slot} with no rerolls).	添画は{paint}回目で成功します（効果変更なしで第{slot}枠を予測）。
 添画预测词条筛选仅支持稀有度 5（R5）绘卷。	Predicted Revision filtering is only supported for rarity 5 (R5) scrolls.	添画予測効果での絞り込みは希少度5（R5）の絵巻のみ対応しています。
+角色标记与词条定义不一致	Role marker does not match effect definition	役割フラグが効果定義と一致しません
+存在多条恩宠词条	Multiple Grace effects present	複数の恩寵効果が存在します
+该词条的角色定义存在冲突，无法写入。	Effect role definition is ambiguous and cannot be written.	効果の役割定義が競合しているため書き込めません。
+不在所选范围内（已保留原有词条）	Outside selected scope (preserved held effect)	選択範囲外（保持中の効果を維持）
+数值范围加载失败	Value range unavailable	数値範囲を読み込めません
+重试	Retry	再試行
+分位异常	Roll mismatch	数値評価の不整合
+修复分位	Repair roll	数値評価を修復
+切换星号	Toggle star	星マーク切替
+恢复默认星号	Restore default star	既定の星マークに戻す
+星号：开	Star: On	星：あり
+星号：关	Star: Off	星：なし
+加载中…	Loading…	読み込み中…

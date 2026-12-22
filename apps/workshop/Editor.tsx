@@ -661,6 +661,20 @@ export function Editor({ cart, showIds = false }: { cart: Sample[]; showIds?: bo
     () => new Set(candidates.filter(c => !c.disabledReason).map((c) => String(c.id))),
     [candidates],
   );
+  // Preserve held out-of-pool entries (e.g., carried ID 1 or legacy 7-slot R4)
+  // in the picker list instead of truncating or synthesizing another Grace.
+  const pickerCandidates = React.useMemo(() => {
+    const present = new Set(candidates.map(c => String(c.id)));
+    const extras: PickerCandidate[] = [];
+    for (const slot of draft.slots) {
+      if (slot.id === String(EMPTY_EFFECT) || present.has(slot.id)) continue;
+      const numericId = Number(slot.id);
+      if (!Number.isFinite(numericId)) continue;
+      present.add(slot.id);
+      extras.push({ id: numericId });
+    }
+    return extras.length ? [...candidates, ...extras] : candidates;
+  }, [candidates, draft.slots]);
   function replaceEffect(index: number, candidate: PickerCandidate) {
     if (candidate.id === EMPTY_EFFECT) {
       patchSlot(index, { id: String(EMPTY_EFFECT), name: "空槽", raw: "0" });
@@ -1295,7 +1309,7 @@ export function Editor({ cart, showIds = false }: { cart: Sample[]; showIds?: bo
                       <td>
                         <EffectPicker
                           value={s.id}
-                          candidates={candidates}
+                          candidates={pickerCandidates}
                           label={effectLabel}
                           scrollEffects
                           showIds={showIds}
@@ -1304,7 +1318,7 @@ export function Editor({ cart, showIds = false }: { cart: Sample[]; showIds?: bo
                           placeholder="空槽"
                         />
                         {!empty && !inScope.has(s.id) && (
-                          <small className="character-unnatural">不在所选范围内</small>
+                          <small className="character-unnatural">不在所选范围内（已保留原有词条）</small>
                         )}
                       </td>
                       <td>
