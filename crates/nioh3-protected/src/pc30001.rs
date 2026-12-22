@@ -623,8 +623,8 @@ impl Equipment {
             if e.effect_id == u32::MAX {
                 e.role = Some(nioh3_save::character::SlotRole::Empty);
                 e.star = Some(false);
-                e.familiarity_applied = Some(false);
-                e.skill_slot = Some(false);
+                e.familiarity_applied = None;
+                e.skill_slot = None;
                 continue;
             }
             let unsupported_effect = || HostError::coded(
@@ -644,7 +644,8 @@ impl Equipment {
             }
             let marker_only = same_id
                 && e.value == existing_value
-                && e.roll.is_none_or(|r| r == existing_roll)
+                // Supplying even the stored roll explicitly requests cache normalization.
+                && e.roll.is_none()
                 && patch.level.is_none()
                 && patch.rarity.is_none()
                 && patch.familiarity.is_none();
@@ -1072,6 +1073,58 @@ mod tests {
         let e = Box::leak(Box::new(Equipment::load(exe)?));
         let armor_id = 0x8d5bu16;
         let armor_tpl = e.r.item(armor_id)?;
+        let manual_id =
+            e.r.item
+                .rows()
+                .iter()
+                .filter(|row| row[386] == 3 && word(*row, 340) == 0)
+                .map(|row| word(row, 338))
+                .find(|id| *id != 0 && e.rules().item(*id).is_some())
+                .ok_or("missing armor without set")?;
+        let item = e.rules().item(manual_id).ok_or("missing armor")?;
+        let roles = e
+            .rules()
+            .slot_roles(item, 5, false)
+            .ok_or("missing slots")?;
+        use nioh3_domain::equipment::SlotRole as TemplateRole;
+        let random = roles
+            .iter()
+            .position(|r| *r == TemplateRole::Random)
+            .ok_or("missing random")?;
+        let grace = roles
+            .iter()
+            .position(|r| *r == TemplateRole::Grace)
+            .ok_or("missing grace")?;
+        for star in [Some(true), Some(false), None] {
+            let ordinary = e
+                .starred_effect_ids()
+                .iter()
+                .copied()
+                .find(|&id| {
+                    matches!(
+                        e.classify_effect_role(armor_tpl, id),
+                        Ok((SlotRole::Ordinary, _))
+                    )
+                })
+                .ok_or("missing starred effect")?;
+            let params = json!({"item_id":manual_id,"level":200,"rarity":5,"effects":[
+                {"index":random,"effect_id":0xEDDE,"value":0,"star":true},
+                {"index":grace,"effect_id":ordinary,"value":0,"star":star}
+            ]});
+            let new = crate::equipment_rules::new_equipment_for(
+                std::path::Path::new("."),
+                &params,
+                Some(e),
+            )
+            .map_err(|err| err.to_string())?;
+            let record = nioh3_save::character::build_equipment_record(&[0; 240], &new, 1, 2)
+                .map_err(|err| err.to_string())?;
+            assert_eq!(record[52 + random * 24 + 14] & 7, 6);
+            assert_eq!(
+                record[52 + grace * 24 + 14] & 7,
+                if star == Some(false) { 0 } else { 4 }
+            );
+        }
         let mut raw = [0u8; 240];
         raw[..2].copy_from_slice(&armor_id.to_le_bytes());
         raw[6..8].copy_from_slice(&200u16.to_le_bytes());

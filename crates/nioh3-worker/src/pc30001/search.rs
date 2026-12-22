@@ -229,12 +229,7 @@ impl SearchFactory for Factory {
         )
         .map_err(failed)?;
         let (backend, fused, continuation) = if qualified {
-            let relaxed_query = if q.include_revision_prediction && has_paint_sensitive_constraint(q)
-            {
-                Some(relaxed_revision_query(q))
-            } else {
-                None
-            };
+            let relaxed_query = fused_superset(q);
             let plan_query = relaxed_query.as_ref().unwrap_or(q);
             let plan = plan::Plan::compile(&pc.r, p, plan_query, &pivot, pc.map(p)).map_err(failed)?;
             // Older fused shaders do not model Unfinished Masterpiece (ID 1) on R4 rev 2,
@@ -302,6 +297,26 @@ fn has_paint_sensitive_constraint(q: &SearchQuery) -> bool {
         || q.minimum_roll_percent_by_effect_id
             .iter()
             .any(|(id, min)| *min > 0 && !q.primary_effect_ids.contains(id))
+}
+
+/// The device has no winner-dependent coarse predicate. Replay the same
+/// superset on CPU before discarding hits rejected by the original query.
+fn fused_superset(q: &SearchQuery) -> Option<SearchQuery> {
+    if q.include_revision_prediction && has_paint_sensitive_constraint(q) {
+        return Some(relaxed_revision_query(q));
+    }
+    if !q
+        .required_secondary_ids
+        .iter()
+        .any(|&id| crate::feasibility::is_conditional_secondary(q, id))
+    {
+        return None;
+    }
+    let mut superset = q.clone();
+    superset
+        .required_secondary_ids
+        .retain(|&id| !crate::feasibility::is_conditional_secondary(q, id));
+    Some(superset)
 }
 
 fn relaxed_revision_query(q: &SearchQuery) -> SearchQuery {
@@ -2057,6 +2072,24 @@ mod tests {
             json!([{"scope": "primary", "alternatives": [{"effect_id": 100, "minimum_roll_percent": 0}]}]),
         ));
         assert!(crate::feasibility::is_conditional_secondary(&with_occ, 100));
+
+        let mut strict = multi.clone();
+        strict.primary_effect_ids.push(100);
+        strict.required_secondary_id_groups = vec![vec![400, 500]];
+        strict.require_star_effect = true;
+        strict.initial_challenge_counts = vec![2];
+        strict.minimum_roll_percent_by_effect_id = vec![(100, 80), (200, 50), (300, 25)];
+        strict.auxiliary.required_special_rule_keys = vec![12];
+        strict.effect_occurrences = with_occ.effect_occurrences.clone();
+        let mut expected = strict.clone();
+        expected.required_secondary_ids = vec![300];
+        assert_eq!(fused_superset(&strict), Some(expected));
+        strict.include_revision_prediction = true;
+        assert_eq!(
+            fused_superset(&strict),
+            Some(relaxed_revision_query(&strict))
+        );
+        assert!(fused_superset(&dup_pinned).is_none());
 
         let profile = Profile::parse(&query_params(&multi, 0)).unwrap();
         let id_multi = continuation_identity_for_query("base".into(), profile, &multi, false);

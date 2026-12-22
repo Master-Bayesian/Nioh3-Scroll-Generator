@@ -79,6 +79,11 @@ impl Memory {
         );
         m.put(0x300000000, &data.to_le_bytes());
         if build == PlayerBuild::Pc30002 {
+            m.put(
+                BASE + crate::pc30001::V30002_PLAYER + 0x28,
+                &0x200200000u64.to_le_bytes(),
+            );
+            m.put(0x200200000, &0x200300000u64.to_le_bytes());
             for kind in [Container::Equipment, Container::ScrollMain] {
                 let (offset, stride, count) = kind.layout();
                 m.put(

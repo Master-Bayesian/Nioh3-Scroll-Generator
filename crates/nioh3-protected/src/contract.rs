@@ -578,6 +578,9 @@ impl Contract {
         let [mut request, mut response] = self.schemas.clone();
         extend(&mut request);
         extend(&mut response);
+        let phase = &mut response["definitions"]["AuditPhaseResult"]["properties"];
+        phase["history_dependent"] = json!({"type":"boolean"});
+        phase["context_note"] = json!({"type":"string","minLength":1,"maxLength":128});
         response["definitions"]["InventorySnapshot"]["properties"]["game_version"] =
             json!({"enum":["2.0.2.0","3.0.1.0","3.0.2.0"]});
         let variants = request["oneOf"]
@@ -947,5 +950,17 @@ fn grace_seeker_extension_preserves_raw_digest_and_validates_closed_shapes() -> 
         assert!(!contract.response_valid(&wrap_save_char(bad_flag.clone())));
         assert!(!contract.response_valid(&wrap_save_char(bad_extra.clone())));
     }
+    Ok(())
+}
+
+#[cfg(test)]
+include!("../../../tools/held_scroll_contract_cases.rs");
+
+#[test]
+fn installed_held_scroll_job_envelopes() -> Result<(), String> {
+    let mut contract =
+        Contract::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/contracts"))?;
+    contract.enable_pc30001()?;
+    check_held_scroll_jobs(|frame| contract.response_valid(frame));
     Ok(())
 }

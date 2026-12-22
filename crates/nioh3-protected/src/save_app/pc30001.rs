@@ -59,6 +59,13 @@ impl HeldScrollState {
         }
     }
 
+    fn annotate(self, result: &mut Value) {
+        if self.is_history_dependent() && result["matched"] == false {
+            result["history_dependent"] = json!(true);
+            result["context_note"] = json!("prior_scroll_history_unknown");
+        }
+    }
+
     pub(crate) const fn is_history_dependent(self) -> bool {
         !matches!(self, Self::Standard)
     }
@@ -334,15 +341,9 @@ impl Installed {
             let mut expected = *record;
             Self::write_effects(&mut expected, effects).map_err(|e| e.message)?;
             let bytes = ScrollRecordBytes::from_slice(&expected).map_err(|e| format!("{e:?}"))?;
-            let mut result = audit_phase_result(
-                name,
-                observed,
-                &audit_projection(&bytes, playthrough)?,
-            );
-            if held_state.is_history_dependent() && result["matches"] != true {
-                result["history_dependent"] = json!(true);
-                result["context_note"] = json!("preferred_grace_0xB11A_unknown");
-            }
+            let mut result =
+                audit_phase_result(name, observed, &audit_projection(&bytes, playthrough)?);
+            held_state.annotate(&mut result);
             Ok(result)
         };
         let mut phases = Vec::new();
@@ -712,6 +713,73 @@ impl SaveApplication {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clear_keeps_high_bits_through_both_hosts() -> Result<(), String> {
+        let Some(exe) = std::env::var_os("NIOH3_PC30001_EXECUTABLE") else {
+            return Ok(());
+        };
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let install = Installed::open(
+            exe.into(),
+            GameFileVersion(3, 0, 2, 0),
+            &root.join("data"),
+            &root.join("packages/contracts"),
+            None,
+        )
+        .map_err(|e| e.to_string())?;
+        for high in (0u8..=248).step_by(8) {
+            let mut raw = [0u8; 240];
+            raw[..2].copy_from_slice(&0x8d5bu16.to_le_bytes());
+            raw[6] = 200;
+            raw[8] = 200;
+            raw[48] = 5;
+            raw[56..60].copy_from_slice(&0xEDDEu32.to_le_bytes());
+            raw[65] = 0x93;
+            raw[66] = high | 7;
+            raw[67] = 0xA5;
+            raw[76] = 0x5A;
+            let request = json!({"effects":[{"index":0,"effect_id":u32::MAX,"value":0}]});
+            let mut patch: EquipmentPatch =
+                serde_json::from_value(request.clone()).map_err(|e| e.to_string())?;
+            install
+                .gear_patch(&raw, &mut patch)
+                .map_err(|e| e.to_string())?;
+            let save =
+                nioh3_save::character::patch_equipment(&raw, &patch).map_err(|e| e.to_string())?;
+            let live = crate::runtime_app::pc3_live_equipment_patch(
+                &raw,
+                serde_json::from_value(request).map_err(|e| e.to_string())?,
+            )
+            .map_err(|e| e.to_string())?;
+            assert_eq!(save, live);
+            assert_eq!(save[65], raw[65]);
+            assert_eq!(save[66], high);
+            assert_eq!(&save[67..], &raw[67..]);
+            assert_eq!(&save[..52], &raw[..52]);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn only_held_mismatches_receive_context() {
+        use HeldScrollState::*;
+        for state in [
+            Standard,
+            CarriedUnfinishedR5,
+            LegacySevenSlotR4,
+            CarriedUnfinishedSevenSlotR4,
+            Rev1EyeDemotedR4,
+        ] {
+            for matched in [json!(true), json!(false), Value::Null] {
+                let mut phase = json!({"matched":matched});
+                state.annotate(&mut phase);
+                let annotated = state != Standard && matched == false;
+                assert_eq!(phase.get("history_dependent").is_some(), annotated);
+                assert_eq!(phase.get("context_note").is_some(), annotated);
+            }
+        }
+    }
 
     #[test]
     fn save_selector_admits_only_reviewed_installed_builds() {

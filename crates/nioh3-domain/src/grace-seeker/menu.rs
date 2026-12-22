@@ -44,7 +44,7 @@ struct Group {
     manual: bool,
 }
 
-const fn cap_column(kind: u8, family: u32) -> Result<usize, MenuError> {
+pub(super) const fn cap_column(kind: u8, family: u32) -> Result<usize, MenuError> {
     match kind {
         1 => Ok(0),
         2 => Ok(1),
@@ -85,6 +85,68 @@ fn value(e: &[u8], curve: &[u8], roll: u8, secondary: bool) -> Result<i32, MenuE
     Ok(v)
 }
 
+/// Resolve ordinary identities without requiring curves, capacity or fixed-group data.
+struct Outgoing {
+    groups: HashMap<u16, u16>,
+    fixed: HashSet<u16>,
+}
+impl Outgoing {
+    fn resolve(t: &Tables<'_>, item: &[u8; ITEM_ROW_BYTES]) -> Self {
+        let mut fixed: HashSet<_> = t.items.iter().map(|row| word(row, 340)).collect();
+        fixed.extend([word(item, 344), word(item, 346)]);
+        fixed.extend(CATALOG.iter().map(|g| g.effect));
+        let mut groups = HashMap::new();
+        for row in t.effects.iter().skip(1) {
+            let id = word(row, 0);
+            if dword(row, 28) & 2 != 0 {
+                fixed.insert(id);
+            }
+            groups.entry(id).or_insert(word(row, 2));
+        }
+        Self { groups, fixed }
+    }
+    fn selectable(&self, r: &Record, slot: usize) -> Result<bool, MenuError> {
+        if slot >= EFFECT_ENTRY_COUNT {
+            return Ok(false);
+        }
+        let at = entry(slot);
+        let group = word(r, at);
+        let raw = dword(r, at + 4);
+        if group == 0 && matches!(raw, 0 | u32::MAX) {
+            return Ok(false);
+        }
+        let id = u16::try_from(raw).map_err(|_| MenuError::MissingEffect)?;
+        if group == 0 || self.groups.get(&id) != Some(&group) {
+            return Err(MenuError::MissingEffect);
+        }
+        Ok(editable(r, slot) && !self.fixed.contains(&id))
+    }
+}
+
+impl Tables<'_> {
+    pub fn editable_mask(&self, r: &Record, grace: usize) -> Result<u8, MenuError> {
+        let Some(item) = self.items.iter().find(|row| word(*row, 338) == word(r, 0)) else {
+            // A Grace-only record has no outgoing ordinary identity to resolve.
+            return if (0..EFFECT_ENTRY_COUNT).any(|i| i != grace && editable(r, i)) {
+                Err(MenuError::Item)
+            } else {
+                Ok(0)
+            };
+        };
+        if !super::supported_family(item[386], dword(item, 96)) {
+            return Err(MenuError::Item);
+        }
+        let outgoing = Outgoing::resolve(self, item);
+        let mut mask = 0;
+        for i in 0..EFFECT_ENTRY_COUNT {
+            if i != grace && outgoing.selectable(r, i)? {
+                mask |= 1 << i;
+            }
+        }
+        Ok(mask)
+    }
+}
+
 /// Precomputed for one item, level and rarity. Reuse across branches.
 pub struct Menu {
     item: u16,
@@ -94,7 +156,7 @@ pub struct Menu {
     fixed_mask: u64,
     caps: [u16; CATEGORY_CAPACITY_SLOTS],
     groups: HashMap<u16, Group>,
-    effect_groups: HashMap<u16, u16>,
+    outgoing: Outgoing,
     choices: Vec<OptionRow>,
 }
 
@@ -117,7 +179,7 @@ impl Menu {
         let kind = it[386];
         let col = word(it, 348) as usize;
         let flags = dword(it, 176);
-        if !(1..=3).contains(&kind) || kind != ctx.item_type || col >= 64 {
+        if !super::supported_family(kind, dword(it, 96)) || kind != ctx.item_type || col >= 64 {
             return Err(MenuError::Item);
         }
         let family = dword(it, 96);
@@ -156,10 +218,8 @@ impl Menu {
                 manual: dword(row, 104) != 0,
             });
         }
-        let mut effect_groups = HashMap::new();
-        for e in t.effects.iter().skip(1) {
-            effect_groups.entry(word(e, 0)).or_insert(word(e, 2));
-        }
+        let outgoing = Outgoing::resolve(t, it);
+        let effect_groups = &outgoing.groups;
         for g in &CATALOG {
             if effect_groups.get(&g.effect) != Some(&g.group) {
                 return Err(MenuError::Layout);
@@ -223,7 +283,7 @@ impl Menu {
             fixed_mask,
             caps,
             groups,
-            effect_groups,
+            outgoing,
             choices,
         })
     }
@@ -245,7 +305,7 @@ impl Menu {
         {
             return Err(MenuError::Context);
         }
-        if !editable(r, slot) {
+        if !self.outgoing.selectable(r, slot)? {
             return Ok(vec![]);
         }
         let mut masks = self.fixed_mask;
@@ -258,7 +318,7 @@ impl Menu {
                 continue;
             }
             let effect = u16::try_from(dword(r, a + 4)).map_err(|_| MenuError::MissingEffect)?;
-            if self.effect_groups.get(&effect) != Some(&group) {
+            if self.outgoing.groups.get(&effect) != Some(&group) {
                 return Err(MenuError::MissingEffect);
             }
             taken.insert(group);
@@ -285,8 +345,8 @@ impl Menu {
     }
 }
 
-/// Whether the physical slot can be offered as an ordinary replacement.
-pub fn editable(r: &Record, slot: usize) -> bool {
+/// Native marker eligibility alone never authorizes replacement.
+pub(super) fn editable(r: &Record, slot: usize) -> bool {
     if slot >= EFFECT_ENTRY_COUNT {
         return false;
     }

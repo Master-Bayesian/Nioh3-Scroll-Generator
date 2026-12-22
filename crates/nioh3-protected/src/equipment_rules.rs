@@ -535,8 +535,8 @@ fn audit_with_policy(
 /// A new equipment record's content from an editor request.
 ///
 /// Explicit slot indexes preserve gaps in manual drafts. Older requests use the
-/// array position. Each effect takes the role natural generation gives its entry
-/// (innate, random, grace, set, or the hell entry), its group marker and
+/// array position. Template position controls roll and skill eligibility.
+/// PC3 derives marker roles from each actual effect ID, alongside its group and
 /// category, and the roll its value comes from (the highest roll giving that
 /// value, or 100 for a value natural generation never gives). The request is
 /// not held to natural values: the preview audits the record like any edit.
@@ -642,14 +642,14 @@ pub(crate) fn new_equipment_for(
         let (group, category) = rules
             .effect_marker(effect_id)
             .ok_or_else(|| HostError::rejected(format!("Unknown effect {effect_id:#06x}")))?;
-        let role = match roles.get(index).copied().unwrap_or(SlotRole::Random) {
+        let structural_role = match roles.get(index).copied().unwrap_or(SlotRole::Random) {
             SlotRole::Innate => NewEntryRole::Innate,
             SlotRole::Hell => NewEntryRole::Hell,
             SlotRole::Random => NewEntryRole::Random,
             SlotRole::Grace => NewEntryRole::Grace,
             SlotRole::Set => NewEntryRole::Set,
         };
-        let roll = match role {
+        let roll = match structural_role {
             NewEntryRole::Grace | NewEntryRole::Set => 0,
             NewEntryRole::Innate | NewEntryRole::Hell | NewEntryRole::Random => match pc {
                 Some(e) => e
@@ -675,10 +675,34 @@ pub(crate) fn new_equipment_for(
                     .effect(effect_id)
                     .is_some_and(|definition| definition.normalization_flags & 0x08 != 0)
             });
-        let skill_slot = role == NewEntryRole::Random
+        let skill_slot = structural_role == NewEntryRole::Random
             && item.needs_random_slot_skill_state()
             && skill_pool.iter().any(|entry| entry.effect_id == effect_id)
             && !random_pool.iter().any(|entry| entry.effect_id == effect_id);
+        // Structural eligibility governs roll and skill state. PC3 markers
+        // describe the actual ID even on a modded, out-of-template slot.
+        let role = if let Some(equipment) = pc {
+            use nioh3_save::character::SlotRole as Marker;
+            let template = equipment.r.item(item_id).map_err(HostError::rejected)?;
+            match equipment.classify_effect_role(template, effect_id)?.0 {
+                Marker::Grace => NewEntryRole::Grace,
+                Marker::Set => NewEntryRole::Set,
+                Marker::Ordinary => match structural_role {
+                    NewEntryRole::Grace | NewEntryRole::Set => NewEntryRole::Random,
+                    NewEntryRole::Innate | NewEntryRole::Hell | NewEntryRole::Random => {
+                        structural_role
+                    }
+                },
+                Marker::Empty => {
+                    return Err(HostError::coded(
+                        "EQUIPMENT_EFFECT_ID_UNSUPPORTED",
+                        "Empty manual effect",
+                    ))
+                }
+            }
+        } else {
+            structural_role
+        };
         *slot = Some(NewEquipmentEffect {
             role,
             effect_id: u32::from(effect_id),

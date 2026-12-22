@@ -185,6 +185,11 @@ fn dword(r: &[u8], i: usize) -> u32 {
     u32::from_le_bytes(r[i..i + 4].try_into().unwrap())
 }
 
+/// The supported smith families exclude accessories, including on preview-only routes.
+pub fn supported_family(kind: u8, family: u32) -> bool {
+    family != 0x2d32 && menu::cap_column(kind, family).is_ok()
+}
+
 fn identify(r: &Record) -> Result<usize, Error> {
     let mut found = None;
     for i in 0..EFFECT_ENTRY_COUNT {

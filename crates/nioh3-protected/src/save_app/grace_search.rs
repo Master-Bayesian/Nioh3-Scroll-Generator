@@ -1,9 +1,8 @@
 //! Read-only, snapshot-bound grace offers. No equipment bytes cross the bridge.
 use super::*;
 use crate::pc30001::{long, word};
-use nioh3_domain::equipment::EFFECT_ENTRY_COUNT;
 use nioh3_domain::grace_seeker::{
-    menu::{editable, Menu, Tables},
+    menu::{Menu, Tables},
     predict,
     search::{search, Action, Failure, Settings},
     Context, End, Record, CATALOG,
@@ -23,7 +22,7 @@ pub(super) fn context(
         return None;
     }
     let item = resources.item(word(record, 0)).ok()?;
-    (long(item, 96) != 0x2d32 && matches!(item[386], 1..=3)).then_some(Context {
+    nioh3_domain::grace_seeker::supported_family(item[386], long(item, 96)).then_some(Context {
         version: (3, 0, 2),
         difficulty,
         item_type: item[386],
@@ -105,9 +104,9 @@ fn evaluate(
     cancel: &AtomicBool,
 ) -> Result<Value, HostError> {
     let seq = predict(record, ctx).map_err(|_| grace_error("GRACE_ITEM"))?;
-    let editable_mask = (0..EFFECT_ENTRY_COUNT)
-        .filter(|&i| i != seq.slot && editable(record, i))
-        .fold(0u8, |bits, i| bits | (1 << i));
+    let editable_mask = tables
+        .editable_mask(record, seq.slot)
+        .map_err(|_| grace_error("GRACE_ITEM"))?;
     if mask & !editable_mask != 0 {
         return Err(grace_error("GRACE_MASK"));
     }

@@ -39,6 +39,15 @@ use crate::app::FinalizeStep;
 use crate::app::{JobContext, Role, RoleApplication};
 use crate::error::HostError;
 
+#[cfg(any(windows, test))]
+pub(crate) fn pc3_live_equipment_patch(
+    original: &[u8],
+    mut patch: nioh3_save::character::EquipmentPatch,
+) -> Result<Vec<u8>, HostError> {
+    crate::pc30001::installed()?.patch(original, &mut patch)?;
+    nioh3_save::character::patch_equipment(original, &patch).map_err(HostError::from_save)
+}
+
 /// The one ownership reason a runtime host without a Windows binding can give.
 ///
 /// `shutdown` and the finalization decision both use it so the control plane's
@@ -2117,7 +2126,7 @@ mod imp {
                     )
                     .map_err(|_| HostError::invalid_request())?;
                     if nioh3_runtime::pc30001::is_pc3_version(&executable.version) {
-                        crate::pc30001::installed()?.patch(&original, &mut patch)?;
+                        return super::pc3_live_equipment_patch(&original, patch);
                     } else {
                         crate::pc30001::reject_legacy_set_bonus_plus(&patch)?;
                         crate::equipment_rules::fill_effect_markers_for_record(

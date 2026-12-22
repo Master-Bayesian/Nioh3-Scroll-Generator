@@ -740,6 +740,10 @@
               "type": "string",
               "pattern": "^[0-9a-f]{64}$"
             },
+            "owner_binding": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
             "max_budget": {
               "type": "integer",
               "minimum": 0,

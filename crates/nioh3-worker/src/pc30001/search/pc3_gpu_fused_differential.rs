@@ -391,14 +391,107 @@ fn wide_roster_boundaries_and_malformed_plan() {
 }
 
 #[test]
+fn conditional_coarse_device() {
+    let Some((pc, _device)) = fixture() else {
+        return;
+    };
+    let mut q = query(&pc, 2, 5, 5, true);
+    let profile = Profile::parse(&query_params(&q, 0)).unwrap();
+    let (a, b) = (44092, 19630);
+    q.primary_effect_ids = vec![a, b];
+    q.required_secondary_ids = vec![a];
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let factory = Factory::new(
+        &root,
+        None,
+        Arc::new(engine::Materializer::with_resource_version(
+            &root.join("data"),
+            "test",
+            Some(nioh3_data::PC30001_VERSION),
+        )),
+    );
+    let compare = |query: &SearchQuery, from: u64, to: u64| {
+        let pivot = compile(&pc.r, profile, query, pc.map(profile), true).unwrap();
+        let scan = factory.collector(query).unwrap();
+        let expected = (from + 1..=to)
+            .filter_map(|trial| {
+                let seed = window::pivot_seed(&pivot, trial).unwrap()?;
+                (oracle(&pc, query, seed) == 1).then_some(PivotMatch { trial, seed })
+            })
+            .collect::<Vec<_>>();
+        let mut req = BatchRequest {
+            query,
+            level: query.level,
+            result_count: 1,
+            max_trials_per_batch: to - from,
+            start_after_trial: from,
+            allow_cpu_fallback: false,
+        };
+        let cancelled = scan
+            .collect(&req, &mut |_| panic!("published on cancellation"), &|| true)
+            .unwrap();
+        assert_eq!(cancelled.next_start_after_trial, Some(from));
+        let mut actual = vec![];
+        while req.start_after_trial < to {
+            req.max_trials_per_batch = to - req.start_after_trial;
+            let page = scan.collect(&req, &mut |_| {}, &|| false).unwrap();
+            let next = page.next_start_after_trial.unwrap();
+            assert!(next > req.start_after_trial && next <= to);
+            actual.extend(page.matches);
+            req.start_after_trial = next;
+            req.result_count = 128;
+        }
+        assert_eq!(actual, expected);
+    };
+    // Unrestricted PrimaryPivot trial 26 wins B with A in a secondary.
+    let verify = |query: &SearchQuery, trial, primary, accepted| {
+        let pivot = compile(&pc.r, profile, query, pc.map(profile), true).unwrap();
+        let seed = window::pivot_seed(&pivot, trial).unwrap().unwrap();
+        let row = pc
+            .materialize(&fused_superset(query).unwrap(), seed, trial)
+            .unwrap();
+        assert_eq!(row.candidate.effects[0].effect_id, primary);
+        assert!(crate::jobs::accepts(&fused_superset(query).unwrap(), &row));
+        assert_eq!(oracle(&pc, query, seed), accepted);
+    };
+    verify(&q, 26, b, 1);
+    let mut loser = q.clone();
+    loser.required_secondary_ids.push(b);
+    compare(&loser, 25, 30);
+    let mut explicit = q.clone();
+    explicit.effect_occurrences = vec![EffectOccurrence {
+        scope: OccurrenceScope::Secondary,
+        alternatives: vec![EffectAlternative {
+            effect_id: a,
+            minimum_roll_percent: 0,
+        }],
+    }];
+    compare(&explicit, 25, 30);
+    q.grace_effect_id = pc.map(profile).unwrap().grace_id_for_first_u16(0);
+    verify(&q, 4659, b, 0);
+    verify(&q, 4682, a, 1);
+    compare(&q, 4658, 4700);
+    q.minimum_roll_percent_by_effect_id = vec![(a, 80), (b, 30)];
+    compare(&q, 4658, 4700);
+    eprintln!("conditional A={a} B={b}: B-only 4659, A-win 4682, B+A 26, pagination and cancellation verified");
+    for ids in [vec![a], vec![a, a]] {
+        q.primary_effect_ids = ids;
+        q.minimum_roll_percent_by_effect_id.clear();
+        assert!(fused_superset(&q).is_none());
+        assert!(factory.collector(&q).is_err());
+    }
+}
+
+#[test]
 fn public_collector_overflow_cancel_resume() {
     let Some((pc, device)) = fixture() else {
         return;
     };
     let mut q = if device.supports_calamity_path_reveal() {
-        query(&pc, 2, 4, 5, true)
+        // Expanded R4 with a Grace map must stay on masterpiece replay.
+        query(&pc, 1, 4, 5, true)
     } else {
-        query(&pc, 2, 4, 3, false)
+        query(&pc, 1, 4, 3, false)
     };
     let p = Profile::parse(&query_params(&q, 0)).unwrap();
     let natural = compile(&pc.r, p, &q, pc.map(p), true).unwrap();

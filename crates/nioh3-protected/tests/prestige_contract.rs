@@ -17,6 +17,24 @@ fn root() -> PathBuf {
 #[test]
 fn prestige_contract_rejects_unknown_categories_addresses_and_unconfirmed_writes() {
     let contract = Contract::load(&root().join("packages/contracts")).unwrap();
+    let build = nioh3_runtime::player_build::PlayerBuild::Pc30002;
+    let snapshot3 = snapshot(&Memory::for_build(build), build).unwrap();
+    let mut envelope = json!({"protocol":1,"id":"snapshot","ok":true,"result":snapshot3.json()});
+    assert!(contract.response_valid(&envelope));
+    let binding = &mut envelope["result"]["prestige"]["owner_binding"];
+    use sha2::{Digest, Sha256};
+    assert_eq!(
+        *binding,
+        json!(format!(
+            "{:x}",
+            Sha256::digest(format!(
+                "nioh3-title-owner/v1:{}:{}:{}:{}:{}",
+                snapshot3.pid, snapshot3.birth, 0x200000000u64, 0x200200000u64, 0x200300000u64
+            ))
+        ))
+    );
+    *binding = json!("raw address");
+    assert!(!contract.response_valid(&envelope));
     let request = json!({"protocol":1,"id":"points","method":"runtime.prestige_edit","params":{
         "operation_id":"11111111-1111-4111-8111-111111111111","process_id":42,"process_birth":"77",
         "snapshot_id":"a".repeat(64),"category_id":50152,"available":100,"confirmed":true}});

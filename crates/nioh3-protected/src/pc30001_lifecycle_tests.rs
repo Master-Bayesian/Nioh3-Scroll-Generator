@@ -499,6 +499,17 @@ fn installed_goki_core_r3_endpoints_diagnostics_and_role_guards() -> Result<(), 
     // Mutate bit 0x10 alone on slot 3: must flag value_not_natural.
     let mut bad_fam = core;
     bad_fam[52 + 3 * 24 + 14] |= 0x10;
+    let mut repair: nioh3_save::character::EquipmentPatch = serde_json::from_value(
+        serde_json::json!({"effects":[{"index":3,"effect_id":19171,"value":180,"roll":100}]}),
+    )
+    .map_err(|e| e.to_string())?;
+    equipment
+        .patch(&bad_fam, &mut repair)
+        .map_err(|e| e.to_string())?;
+    let fixed =
+        nioh3_save::character::patch_equipment(&bad_fam, &repair).map_err(|e| e.to_string())?;
+    assert_eq!(fixed[52 + 3 * 24 + 14] & 0x10, 0);
+    assert_eq!(fixed[52 + 3 * 24 + 12], 100);
     let fam_audit = equipment.audit(&bad_fam, false);
     assert!(
         fam_audit["findings"]

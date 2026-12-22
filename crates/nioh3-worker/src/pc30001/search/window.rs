@@ -267,7 +267,7 @@ impl Scan {
                             .materialize(relaxed, hit.seed, hit.trial, None)?;
                         if !crate::jobs::accepts(relaxed, &relaxed_verified) {
                             return Err(failed(format!(
-                                "PC3 relaxed acceptance mismatch at {}",
+                                "PC3 acceptance mismatch at {} (compiled superset)",
                                 hit.trial
                             )));
                         }

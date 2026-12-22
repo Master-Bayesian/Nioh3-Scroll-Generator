@@ -65,6 +65,7 @@ export type PlayerEditorOperation =
 
 export interface PrestigeSnapshot {
   prestige: {
+    owner_binding?: string;
     process_id: number;
     process_birth: string;
     snapshot_id: string;

@@ -566,6 +566,9 @@ fn extend(value: &mut Value) {
 fn extend_protected(request: &mut Value, response: &mut Value) -> Result<(), String> {
     extend(request);
     extend(response);
+    let phase = &mut response["definitions"]["AuditPhaseResult"]["properties"];
+    phase["history_dependent"] = json!({"type":"boolean"});
+    phase["context_note"] = json!({"type":"string","minLength":1,"maxLength":128});
     response["definitions"]["InventorySnapshot"]["properties"]["game_version"] =
         json!({"enum":["2.0.2.0","3.0.1.0","3.0.2.0"]});
     let variants = request["oneOf"]
@@ -1693,5 +1696,20 @@ fn grace_seeker_extension_preserves_raw_digest_and_validates_closed_shapes() -> 
             assert!(!schemas.response.is_valid(&wrap_save_char(bad_extra.clone())));
         }
     }
+    Ok(())
+}
+
+#[cfg(test)]
+include!("../../../../tools/held_scroll_contract_cases.rs");
+
+#[test]
+fn installed_held_scroll_job_envelopes() -> Result<(), String> {
+    let schemas = compile_schemas(
+        "save",
+        include_bytes!("../../../../packages/contracts/protected-request.schema.json"),
+        include_bytes!("../../../../packages/contracts/protected-response.schema.json"),
+        true,
+    )?;
+    check_held_scroll_jobs(|frame| schemas.response.is_valid(frame));
     Ok(())
 }

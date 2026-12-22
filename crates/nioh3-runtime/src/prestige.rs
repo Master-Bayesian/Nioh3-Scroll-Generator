@@ -239,12 +239,22 @@ pub struct Snapshot {
     pub birth: u64,
     build: PlayerBuild,
     owner: u64,
+    record_identity: Option<(u64, u64)>,
     wrapper: u64,
     category_map: Map,
     bonus_map: Map,
     pub categories: Vec<Category>,
     bonuses: Vec<(u16, Option<u64>, u32, u32)>,
 }
+pub(crate) fn owner_binding(pid: u32, birth: u64, owner: u64, record: u64, body: u64) -> String {
+    format!(
+        "{:x}",
+        Sha256::digest(format!(
+            "nioh3-title-owner/v1:{pid}:{birth}:{owner}:{record}:{body}"
+        ))
+    )
+}
+
 impl Snapshot {
     pub fn build(&self) -> PlayerBuild {
         self.build
@@ -256,14 +266,20 @@ impl Snapshot {
         )
     }
     pub fn json(&self) -> Value {
-        json!({"prestige": {
+        let mut result = json!({"prestige": {
             "process_id":self.pid,"process_birth":self.birth.to_string(),"snapshot_id":self.id(),
             "max_budget":MAX_BUDGET,"experimental":true,
             "categories":self.categories.iter().map(|r|json!({
                 "category_id":r.id,"rank":r.rank,"fame":r.fame,"earned":r.earned,
                 "spent":r.spent,"available":r.earned-r.spent,"editable":r.node.is_some()
             })).collect::<Vec<_>>()
-        }})
+        }});
+        if let Some((record, body)) = self.record_identity {
+            result["prestige"]["owner_binding"] = json!(owner_binding(
+                self.pid, self.birth, self.owner, record, body
+            ));
+        }
+        result
     }
     pub fn replacement(&self, category: u32, available: u32) -> Result<Self, RuntimeError> {
         let mut next = self.clone();
@@ -392,6 +408,16 @@ fn once(m: &dyn InventoryMemory, build: PlayerBuild) -> Result<Snapshot, Runtime
         birth: process.creation_filetime,
         build,
         owner,
+        record_identity: match build {
+            PlayerBuild::Pc202 => None,
+            PlayerBuild::Pc30002 => {
+                let slot = base
+                    .checked_add(crate::pc30001::V30002_PLAYER + 0x28)
+                    .ok_or_else(|| invalid("record slot overflow"))?;
+                let record = ptr_or_unloaded(m, slot)?;
+                Some((record, ptr_or_unloaded(m, record)?))
+            }
+        },
         wrapper,
         category_map,
         bonus_map,

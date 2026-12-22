@@ -204,43 +204,46 @@ impl TitleMap {
         })
     }
 
-    /// Look up a unique matching node in the hash bucket chain.
-    /// Rejects inconsistent empty buckets, cycles, runaway chains, and
-    /// duplicate/ambiguous matching keys.
-    fn find_unique(&self, m: &dyn InventoryMemory, key: &[u8]) -> Result<Option<u64>, RuntimeError> {
-        let hash = key.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
-            (h ^ u64::from(*b)).wrapping_mul(0x100_0000_01b3)
-        });
-        let bucket_offset = (hash & self.mask)
-            .checked_mul(16)
-            .ok_or_else(|| invalid("title progress bucket offset overflow"))?;
-        let bucket = checked_add(self.buckets, bucket_offset, "map bucket")?;
-        let first = read_ptr(m, bucket)?;
-        let mut node = read_ptr(m, checked_add(bucket, 8, "map bucket tail")?)?;
-        if node == self.sentinel {
-            if first != self.sentinel {
-                return Err(invalid("title progress inconsistent empty bucket"));
-            }
-            return Ok(None);
-        }
+    fn index(&self, m: &dyn InventoryMemory) -> Result<BTreeMap<u32, u64>, RuntimeError> {
         let mut seen = BTreeSet::new();
-        let mut matched: Option<u64> = None;
-        for _ in 0..self.count {
-            if node == self.sentinel || !seen.insert(node) {
-                return Err(invalid("title progress invalid bucket chain"));
-            }
-            if read_bytes(m, checked_add(node, 0x10, "node key")?, key.len())? == key {
-                if matched.is_some() {
-                    return Err(invalid("title progress ambiguous duplicate map node"));
+        let mut index = BTreeMap::new();
+        for i in 0..=self.mask {
+            let offset = i
+                .checked_mul(16)
+                .ok_or_else(|| invalid("map bucket overflow"))?;
+            let bucket = checked_add(self.buckets, offset, "map bucket")?;
+            let first = read_ptr(m, bucket)?;
+            let mut node = read_ptr(m, checked_add(bucket, 8, "map bucket tail")?)?;
+            if first == self.sentinel || node == self.sentinel {
+                if first != node {
+                    return Err(invalid("title progress inconsistent empty bucket"));
                 }
-                matched = Some(node);
+                continue;
             }
-            if node == first {
-                return Ok(matched);
+            loop {
+                if seen.len() as u64 >= self.count || node == self.sentinel || !seen.insert(node) {
+                    return Err(invalid("title progress invalid bucket chain"));
+                }
+                let key = read_word(m, checked_add(node, 0x10, "node key")?)?;
+                let hash = key
+                    .to_le_bytes()
+                    .into_iter()
+                    .fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
+                        (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3)
+                    });
+                if hash & self.mask != i || index.insert(key, node).is_some() {
+                    return Err(invalid("title progress misplaced or duplicate map key"));
+                }
+                if node == first {
+                    break;
+                }
+                node = read_ptr(m, checked_add(node, 8, "node next")?)?;
             }
-            node = read_ptr(m, checked_add(node, 8, "node next")?)?;
         }
-        Err(invalid("title progress bucket traversal exceeded node count"))
+        if seen.len() as u64 != self.count {
+            return Err(invalid("title progress unreachable map nodes"));
+        }
+        Ok(index)
     }
 }
 
@@ -316,13 +319,7 @@ impl Snapshot {
     /// same-process character switches are detected without leaking raw
     /// native addresses over IPC.
     pub fn owner_binding(&self) -> String {
-        format!(
-            "{:x}",
-            Sha256::digest(format!(
-                "nioh3-title-owner/v1:{}:{}:{}:{}:{}",
-                self.pid, self.birth, self.owner, self.record, self.body
-            ))
-        )
+        crate::prestige::owner_binding(self.pid, self.birth, self.owner, self.record, self.body)
     }
 
     pub fn id(&self) -> String {
@@ -668,12 +665,14 @@ fn read_rows_30002(m: &dyn InventoryMemory, profile: &Profile30002) -> Result<Sn
         cached,
         checked_add(body, DEFEAT_MAP_OFFSET, "defeat map")?,
         DEFEAT_MAP_MAX,
-    )?;
+    )?
+    .index(cached)?;
     let claimed = TitleMap::read(
         cached,
         checked_add(owner, CLAIM_MAP_OFFSET, "claim map")?,
         CLAIM_MAP_MAX,
-    )?;
+    )?
+    .index(cached)?;
 
     let mut rows = Vec::with_capacity(profile.titles.len());
     for (def, raw) in profile
@@ -722,7 +721,7 @@ fn read_rows_30002(m: &dyn InventoryMemory, profile: &Profile30002) -> Result<Sn
                 if key == 0 {
                     return Err(invalid("Invalid enemy record index"));
                 }
-                match defeats.find_unique(cached, &key.to_le_bytes())? {
+                match defeats.get(&key).copied() {
                     None => (key, None, Availability::Absent),
                     Some(node) => {
                         let raw_count = read_word(cached, checked_add(node, 0x18, "defeat count")?)?;
@@ -745,7 +744,7 @@ fn read_rows_30002(m: &dyn InventoryMemory, profile: &Profile30002) -> Result<Sn
             ));
         }
 
-        let acquisition = match claimed.find_unique(cached, &id.to_le_bytes())? {
+        let acquisition = match claimed.get(&id).copied() {
             None => Acquisition::Absent,
             Some(node) => {
                 let flag = read_bytes(cached, checked_add(node, 0x14, "claim flag")?, 1)?[0];
@@ -1076,6 +1075,29 @@ mod tests {
     }
 
     #[test]
+    fn prestige_and_titles_share_binding_only_for_the_same_owner() {
+        let (mem, profile) = build_valid_fixture();
+        mem.birth.set(77);
+        let titles = read_rows_30002(&mem, &profile).unwrap();
+        let build = PlayerBuild::Pc30002;
+        let prestige = crate::prestige::snapshot(
+            &crate::prestige::test_fixture::Memory::for_build(build),
+            build,
+        )
+        .unwrap();
+        let binding = &prestige.json()["prestige"]["owner_binding"];
+        assert_eq!(binding, &titles.owner_binding());
+        assert_ne!(
+            binding,
+            &Snapshot {
+                owner: titles.owner + 8,
+                ..titles
+            }
+            .owner_binding()
+        );
+    }
+
+    #[test]
     fn reads_raw_u64_max_event_unknown_absent_defeat_and_explicit_claim_states() {
         let (mem, profile) = build_valid_fixture();
         verify_profile(&mem, &profile).unwrap();
@@ -1108,6 +1130,45 @@ mod tests {
         assert_eq!(tp["snapshot_id"].as_str().unwrap().len(), 64);
         assert!(!rendered.to_string().contains("200000000"));
         assert!(tp["titles"].as_array().unwrap().iter().all(|t| t["editable"] == false));
+    }
+
+    #[test]
+    fn validates_all_buckets_before_reporting_absence() {
+        let (mut mem, _) = build_valid_fixture();
+        let (map, buckets, sentinel, n1, n2) = (
+            0x2_0080_0000,
+            0x2_0081_0000,
+            0x2_0082_0000,
+            0x2_0083_0000,
+            0x2_0084_0000,
+        );
+        let index = |m: &SparseMemory| TitleMap::read(m, map, 10).unwrap().index(m);
+        write_hash_map(
+            &mut mem,
+            map,
+            buckets,
+            sentinel,
+            1,
+            &[(1, n1, &[1]), (2, n2, &[0])],
+        );
+        assert!(!index(&mem).unwrap().contains_key(&3));
+        mem.write_u32(n2 + 0x10, 3);
+        assert!(index(&mem).is_err());
+        mem.write_u32(n2 + 0x10, 1);
+        assert!(index(&mem).is_err());
+        mem.write_u32(n2 + 0x10, 2);
+        mem.write_u64(map + 0x10, 3);
+        assert!(index(&mem).is_err());
+        write_hash_map(
+            &mut mem,
+            map,
+            buckets,
+            sentinel,
+            1,
+            &[(1, n1, &[1]), (3, n2, &[0])],
+        );
+        mem.write_u64(n2 + 8, n2);
+        assert!(index(&mem).is_err());
     }
 
     #[test]
@@ -1146,14 +1207,11 @@ mod tests {
 
         // Inconsistent empty bucket must be rejected.
         let (mut mem, _profile) = build_valid_fixture();
-        let target_key = (0u32..1000)
-            .find(|k| (fnv1a(&k.to_le_bytes()) & 15) == 0)
-            .unwrap();
         mem.write_u64(0x2_0060_0000, 0x2_0061_0000);
         mem.write_u64(0x2_0060_0008, 0x2_0060_F000);
         assert!(TitleMap::read(&mem, 0x2_0000_0000 + CLAIM_MAP_OFFSET, 477)
             .unwrap()
-            .find_unique(&mem, &target_key.to_le_bytes())
+            .index(&mem)
             .unwrap_err()
             .to_string()
             .contains("inconsistent empty bucket"));

@@ -125,6 +125,46 @@ fn menu_checks_conflicts_caps_flags_and_context() {
 }
 
 #[test]
+fn outgoing_identity_overrides_corrupt_markers() {
+    let mut r = initial();
+    let (mut item, effects, mut groups, rarity) = fixture_tables();
+    item[340..342].copy_from_slice(&100u16.to_le_bytes());
+    item[344..346].copy_from_slice(&200u16.to_le_bytes());
+    let complete = Tables {
+        items: &[item],
+        effects: &effects,
+        groups: &groups,
+        categories: &[[0; CATEGORY_ROW_BYTES]],
+        levels: &[[0; LEVEL_CURVE_ROW_BYTES]],
+        rarity: &rarity,
+    };
+    let menu = Menu::prepare(&complete, &r, CTX).unwrap();
+    for slot in [1, 2] {
+        assert_eq!(r[entry(slot) + 14] & 7, 0);
+        assert!(menu.options(&r, slot, CTX).unwrap().is_empty());
+    }
+    assert_eq!(complete.editable_mask(&r, 5), Ok(0));
+    groups.retain(|g| g[12] != 100);
+    let tables = Tables {
+        items: &[item],
+        effects: &effects,
+        groups: &groups,
+        categories: &[[0; CATEGORY_ROW_BYTES]],
+        levels: &[[0; LEVEL_CURVE_ROW_BYTES]],
+        rarity: &rarity,
+    };
+    assert!(!super::super::supported_family(3, 0xdead));
+    assert_eq!(tables.editable_mask(&r, 5), Ok(0));
+    assert!(super::super::predict(&r, CTX).is_ok());
+    assert_eq!(
+        Menu::prepare(&tables, &r, CTX).err(),
+        Some(MenuError::MissingGroup)
+    );
+    r[entry(1)] = 101;
+    assert_eq!(tables.editable_mask(&r, 5), Err(MenuError::MissingEffect));
+}
+
+#[test]
 fn menu_rejects_unknown_family_and_unresolved_fixed_group() {
     let r = initial();
     let (mut item, effects, groups, rarity) = fixture_tables();

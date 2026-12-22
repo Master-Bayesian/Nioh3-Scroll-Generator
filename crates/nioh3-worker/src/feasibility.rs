@@ -257,10 +257,7 @@ pub(crate) fn is_conditional_secondary(query: &SearchQuery, id: u32) -> bool {
     if !query.effect_occurrences.is_empty() {
         return true;
     }
-    let mut unique = query.primary_effect_ids.clone();
-    unique.sort_unstable();
-    unique.dedup();
-    unique.len() > 1
+    query.primary_effect_ids.iter().any(|&other| other != id)
 }
 
 /// `effective_required_secondary_ids`: the primary satisfies one duplicated
