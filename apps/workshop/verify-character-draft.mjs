@@ -766,6 +766,9 @@ try {
 
     await select(44);
     await checkSetPlus('Legal mode protects a stored R5 Set Bonus+', true, false);
+    requireCheck('Set Bonus+ is rendered inside the Set row value cell and absent from the drop row',
+      await detail.locator('.character-effects td .character-set-plus-slot input[type=checkbox]').count() === 1
+      && await detail.locator('.character-drop-row .character-set-plus-slot').count() === 0);
     await modded.click();
     await rarity.fill('4');
     await checkSetPlus('An actual downgrade suppresses the stored R5 flag', false, false);
@@ -779,12 +782,15 @@ try {
     await page.locator('.character-save-plan').waitFor({ state: 'hidden' });
 
     await select(42);
+    await page.waitForTimeout(50);
+    requireCheck('Ordinary R4 fixed-set item renders no Set Bonus+ control', await setPlus.count() === 0);
     await rarity.fill('5');
     await setPlus.check();
     await setPlus.uncheck();
     await setPlus.check();
     await rarity.fill('4');
-    await checkSetPlus('R4 rarity revert immediately clears and disables the pending repair', false, false);
+    await setPlus.waitFor({ state: 'hidden' });
+    requireCheck('R4 rarity revert immediately hides and clears the pending repair', await setPlus.count() === 0);
     await rarity.fill('5');
     await enabledSetPlus.waitFor();
     await checkSetPlus('Returning to eligible R5 does not revive the cancelled repair', false, true);

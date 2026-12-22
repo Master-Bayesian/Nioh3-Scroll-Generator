@@ -312,7 +312,9 @@ try{
   await enhanced.goto('http://127.0.0.1:'+server.address().port+'/?pc3');
   await enhanced.locator('[data-action=pick-equipment]').first().click();
   const rarity=enhanced.locator('[data-field=rarity]');
-  const arts=enhanced.locator('[data-action=select-live-add-enhanced-skill]');
+  const enhancedModeBtn=enhanced.locator('[data-action=weapon-mode] [data-mode=enhanced]');
+  const hellModeBtn=enhanced.locator('[data-action=weapon-mode] [data-mode=hell]');
+  const arts=enhanced.locator('[data-action=weapon-skill]');
   const pc3Prepare=enhanced.locator('[data-action=prepare-equipment]');
   const level=enhanced.locator('[data-field=level]');
   const plus=enhanced.locator('[data-field=plus]');
@@ -328,18 +330,22 @@ try{
   await plus.fill('0');
   check(locale+' PC3 plus 0 is accepted at R2',await pc3Prepare.isEnabled());
   await rarity.fill('4');
-  check(locale+' PC3 R4 has no Enhanced Martial Art selector',await arts.count()===0);
+  check(locale+' PC3 R4 disables Enhanced Martial Art mode and keeps Hell disabled',
+    await enhancedModeBtn.isDisabled() && await hellModeBtn.isDisabled() && await arts.isDisabled());
   await rarity.fill('5');
-  await arts.waitFor();
+  await enhanced.waitForFunction(()=>!document.querySelector('[data-action=weapon-mode] [data-mode=enhanced]')?.disabled);
+  await enhancedModeBtn.click();
   const labels=await arts.locator('option').allTextContents();
   check(locale+' PC3 selector displays all supported combat bonus tags',
     ['+0%','+50%','+20%'].every(tag=>labels.some(label=>label.includes(tag))));
   await arts.selectOption(String(0x0606));
-  check(locale+' +0% warning is visible',(await enhanced.locator('.live-equipment-fields > p.equipment-notes').innerText()).includes('+0%'));
+  check(locale+' +0% warning is visible',(await enhanced.locator('.weapon-skill-status').innerText()).includes('+0%'));
   await rarity.fill('4');
-  check(locale+' downgrade removes the selector',await arts.count()===0);
+  check(locale+' downgrade disables the selector and returns to normal mode',
+    await enhancedModeBtn.isDisabled() && await arts.isDisabled());
   await rarity.fill('5');
-  await arts.waitFor();
+  await enhanced.waitForFunction(()=>!document.querySelector('[data-action=weapon-mode] [data-mode=enhanced]')?.disabled);
+  await enhancedModeBtn.click();
   check(locale+' selection is cleared on downgrade',await arts.inputValue()==='');
   await arts.selectOption(String(0x0606));
   await enhanced.locator('[data-action=prepare-equipment]').click();

@@ -26,6 +26,58 @@ export interface EffectPickerPlacement {
   maxHeight: number;
 }
 
+export interface VerticalBounds {
+  top: number;
+  bottom: number;
+}
+
+export function intersectVerticalBounds(rects: readonly (VerticalBounds | null | undefined)[]): VerticalBounds | null {
+  let top = -Infinity;
+  let bottom = Infinity;
+  let found = false;
+  for (const rect of rects) {
+    if (!rect) continue;
+    found = true;
+    if (rect.top > top) top = rect.top;
+    if (rect.bottom < bottom) bottom = rect.bottom;
+  }
+  return found ? { top, bottom } : null;
+}
+
+const CLIPPING_OVERFLOW = new Set(["auto", "scroll", "hidden", "clip"]);
+
+function measureEffectPickerParentRect(el: HTMLElement): VerticalBounds | null {
+  const inputRect = el.getBoundingClientRect();
+  const scrollParent = el.closest(".character-side, .editor-work, main");
+  const bounds: VerticalBounds[] = [];
+  if (scrollParent) {
+    const rect = scrollParent.getBoundingClientRect();
+    bounds.push({ top: rect.top, bottom: rect.bottom });
+  }
+  for (let node = el.parentElement; node; node = node.parentElement) {
+    const style = window.getComputedStyle(node);
+    if (CLIPPING_OVERFLOW.has(style.overflowY)) {
+      const rect = node.getBoundingClientRect();
+      const top = rect.top + node.clientTop;
+      const bottom = node.clientHeight > 0 ? top + node.clientHeight : rect.bottom;
+      bounds.push({ top, bottom });
+    }
+    if (node instanceof HTMLDetailsElement && node.open) {
+      const rect = node.getBoundingClientRect();
+      const summary = node.querySelector(":scope > summary");
+      const summaryRect = summary ? summary.getBoundingClientRect() : null;
+      const body = node.querySelector(":scope > .editor-section-body");
+      const bodyRect = body ? body.getBoundingClientRect() : null;
+      const sectionTop = summaryRect && summaryRect.bottom <= inputRect.top + 1
+        ? Math.max(rect.top, summaryRect.bottom)
+        : rect.top;
+      const sectionBottom = bodyRect ? Math.min(rect.bottom, bodyRect.bottom) : rect.bottom;
+      bounds.push({ top: sectionTop, bottom: sectionBottom });
+    }
+  }
+  return intersectVerticalBounds(bounds);
+}
+
 export function computeEffectPickerPlacement({
   inputRect,
   parentRect,
@@ -33,7 +85,7 @@ export function computeEffectPickerPlacement({
   viewportHeight,
 }: {
   inputRect: { top: number; bottom: number; width?: number; height?: number };
-  parentRect?: { top: number; bottom: number } | null;
+  parentRect?: VerticalBounds | null;
   dockTop?: number;
   viewportHeight: number;
 }): { placement: EffectPickerPlacement; outOfBounds: boolean } {
@@ -125,7 +177,7 @@ export function EffectPicker<C extends PickerCandidate>({ value, star, candidate
     if (!el) return;
     const rect = el.getBoundingClientRect();
     const scrollParent = el.closest(".character-side, .editor-work, main");
-    const parentRect = scrollParent?.getBoundingClientRect();
+    const parentRect = measureEffectPickerParentRect(el);
     const dock = scrollParent?.querySelector(".equipment-dock");
     const dockTop = dock ? dock.getBoundingClientRect().top : undefined;
     const { placement: next, outOfBounds } = computeEffectPickerPlacement({
@@ -173,10 +225,20 @@ export function EffectPicker<C extends PickerCandidate>({ value, star, candidate
     const onResize = () => {
       schedule();
     };
+    const ancestorDetails: HTMLDetailsElement[] = [];
+    for (let node = box.current?.parentElement ?? null; node; node = node.parentElement) {
+      if (node instanceof HTMLDetailsElement) {
+        node.addEventListener("toggle", schedule);
+        ancestorDetails.push(node);
+      }
+    }
     window.addEventListener("scroll", onScroll, { capture: true, passive: true });
     window.addEventListener("resize", onResize, { passive: true });
     return () => {
       if (rafId !== null) window.cancelAnimationFrame(rafId);
+      for (const details of ancestorDetails) {
+        details.removeEventListener("toggle", schedule);
+      }
       window.removeEventListener("scroll", onScroll, { capture: true });
       window.removeEventListener("resize", onResize);
     };

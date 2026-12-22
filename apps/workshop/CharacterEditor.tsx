@@ -3,13 +3,17 @@ import {DropMode, type DropMask} from "./DropMode";
 import { installedSkillNames, pc30001 } from "../tauri/pc30001-data";
 import {
   canEditEnhancedSkill,
-  enhancedBonusHintKey,
-  enhancedBonusShortTag,
   pc3SkillText,
   type EnhancedRulesFields,
   type EnhancedSkillEntry,
   type EnhancedSkillFields,
 } from "./enhanced-skill";
+import {
+  WeaponSkillRow,
+  deriveWeaponSkillDraft,
+  isWeaponSkillDraftBlocking,
+  transitionWeaponMode,
+} from "./WeaponSkillRow";
 type EquipmentFieldsWithEnhanced = CharacterEquipment & EnhancedSkillFields;
 import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import type {
@@ -527,6 +531,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   const [selected, setSelected] = useState<number | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [enhancedClearReason, setEnhancedClearReason] = useState<"hell" | "rarity" | null>(null);
+  const [weaponPending, setWeaponPending] = useState<"hell" | "enhanced" | null>(null);
   const [modded, setModded] = useState(false);
   const preferredModdedRef = useRef(false);
   const [ruleState, setRuleState] = useState<DraftRulesState>({ kind: "idle" });
@@ -611,7 +616,10 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
 
   const row: CharacterEquipment | null = selected === NEW_SLOT ? newItem : character?.equipment.find(entry => entry.slot_index === selected) ?? null;
   const adding = selected === NEW_SLOT;
-  useEffect(() => { setEnhancedClearReason(null); }, [selected, row?.item_id]);
+  useEffect(() => {
+    setEnhancedClearReason(null);
+    setWeaponPending(null);
+  }, [selected, row?.item_id]);
   const addCandidates = useMemo(() => {
     const needle = addQuery.trim().toLowerCase();
     return ADD_CATALOG
@@ -917,6 +925,9 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   const setPlusIntent = draft?.set_bonus_plus_intent ?? "inherit_stored";
   const setPlusControl = setBonusPlusControl(storedSetPlus, setPlusIntent, setPlusEligible, modded, setPlusDowngraded);
   const rulesResolved = rules !== null || (ruleState.kind === "unverified" && ruleState.identity === ruleIdentity);
+  useEffect(() => {
+    setWeaponPending(null);
+  }, [rarity, level, dropMask, mode]);
 
   useEffect(() => {
     if (!pc30001 || adding || !rulesResolved) return;
@@ -1142,6 +1153,14 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   const admittedSkills = generation?.admitted_skills;
   /** A legal add is generated from a seed, as the game does. */
   const seedMode = adding && !modded && mode === "save" && character?.mode === "save";
+  const weaponDraft = deriveWeaponSkillDraft({
+    hell: draft?.hell ?? false,
+    hellSkill: draft?.hell_skill ?? 0,
+    enhancedSkill: draft?.enhanced_skill ?? 0,
+    pending: weaponPending,
+    seedMode,
+  });
+  const weaponDraftBlocked = isWeaponSkillDraftBlocking(weaponDraft);
   const draftPlus = draft ? parseAmount(draft.plus, 65535) : null;
   const wantedKey = wanted.map(entry => entry.key).join(";");
   const seedDifficulty = generation?.difficulties.find(entry => entry.difficulty === (difficulty ?? generation.difficulty));
@@ -1851,15 +1870,6 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     ...(draftNeedsRoll && !draftStaticNotes.length ? ["词条数值尚未确认"] : []),
   ])].filter(note => note !== headerSummaryFirst && !inlineReasonSet.has(note));
 
-  /** Turn the draft into (or out of) a hell weapon, keeping a legal skill. */
-  function setHell(on: boolean) {
-    if (!draft) return;
-    const skills = rules?.hell_skills ?? [];
-    const skill = on ? (skills.includes(draft.hell_skill) ? draft.hell_skill : seedMode ? 0 : skills[0] ?? draft.hell_skill) : 0;
-    if (pc30001 && on && draft.enhanced_skill > 0) setEnhancedClearReason("hell");
-    setDraft({ ...draft, hell: on, hell_skill: skill, enhanced_skill: on ? 0 : draft.enhanced_skill });
-  }
-
   function adopt(next: Character) {
     setCharacter(next);
     setCurrencyDraft({
@@ -2109,6 +2119,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   function applyEquipment() {
     return runDock(async () => {
       if (!row || !draft) return;
+      if (weaponDraftBlocked) throw new Error("请选择武技");
       // Preserve metadata-only edits (lock/favorite/+value) on items the backend
       // already audited natural (e.g. Stone of Penance or authored rewards).
       const onlyMetadataChanged = !adding
@@ -2487,6 +2498,8 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   const revertEquipmentDraft = () => {
     if (!baselineDraft) return;
     if (baselineDraft.set_bonus_plus_intent === "explicit_clear") setModded(true);
+    setWeaponPending(null);
+    setEnhancedClearReason(null);
     setDraft(structuredClone(baselineDraft));
     clearDockNotice();
   };
@@ -2950,7 +2963,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
         <button className="primary" data-action="find-equipment-seeds" onClick={() => void findSeeds()}
           disabled={busy || currentSeedState?.phase === "searching" || !generation || !seedSearchSupported}>查找</button>
         {seedResult ? (
-          <button data-action="queue-equipment-seed" onClick={addSeeded} disabled={busy || !selectedOutcome || !validSeedSkill}>加入待添加清单</button>
+          <button data-action="queue-equipment-seed" onClick={addSeeded} disabled={busy || !selectedOutcome || !validSeedSkill || weaponDraftBlocked}>加入待添加清单</button>
         ) : null}
       </div>
       {currentSeedState?.phase === "error" ? <p className="character-remove-note" role="alert">{currentSeedState.message}</p> : null}
@@ -2961,7 +2974,11 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
             <span>{localizeFormat("匹配种子数 {matches} / {seeds}（点击下方种子卡片即可选中）", { matches: seedResult.matches, seeds: seedResult.seeds })}</span>
           </div>
           <ul className="seed-outcomes" role="listbox" aria-label="生成结果">
-            {seedResult.outcomes.map(outcome => (
+            {seedResult.outcomes.map(outcome => {
+              const outcomeSetPlus = (outcome as Pc3SetBonusPlusField).set_bonus_plus;
+              const outcomeHasSet = outcome.effects.some(effect => effect.role === "set");
+              const showOutcomeSetPlus = typeof outcomeSetPlus === "boolean" && (outcomeSetPlus || setPlusEligible);
+              return (
               <li key={outcome.candidate_digest}>
                 <button type="button" role="option" aria-selected={selectedOutcome?.candidate_digest === outcome.candidate_digest}
                   data-candidate-digest={outcome.candidate_digest}
@@ -2970,15 +2987,18 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
                   {outcome.effects.map((effect, index) => (
                     <span key={index} className={"seed-effect" + (wanted.some(entry => entry.ids.includes(effect.effect_id)) ? " wanted" : "")}>
                       {effect.star ? "✦ " : ""}{effectText(effect.effect_id)}
-                      {effect.role === "set" || effect.role === "grace" ? null : <small> {effect.value}</small>}
+                      {effect.role === "set"
+                        ? (showOutcomeSetPlus ? <small> · {setBonusPlusStatus(outcomeSetPlus === true)}</small> : null)
+                        : effect.role === "grace" ? null : <small> {effect.value}</small>}
                     </span>
                   ))}
-                  {typeof (outcome as Pc3SetBonusPlusField).set_bonus_plus === "boolean" &&
-                    <small className="seed-id">{setBonusPlusStatus((outcome as Pc3SetBonusPlusField).set_bonus_plus === true)}</small>}
+                  {!outcomeHasSet && showOutcomeSetPlus &&
+                    <small className="seed-id">{setBonusPlusStatus(outcomeSetPlus === true)}</small>}
                   {showIds ? <small className="seed-id">种子 {hex(outcome.seed)}</small> : null}
                 </button>
               </li>
-            ))}
+              );
+            })}
           </ul>
         </div>
       ) : null}
@@ -3088,27 +3108,6 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       </div>
       {pc30001 && (
         <div className="character-drop-row">
-          {(adding ? rules?.set_bonus_plus_eligible !== undefined : row.set_bonus_plus !== undefined) && (
-            <div
-              className={"character-set-plus-slot" + (headerConflicts.setBonusPlus ? " field-conflict" : "")}
-              data-conflict={headerConflicts.setBonusPlus ? "true" : undefined}
-              title={headerConflicts.setBonusPlus ? headerConflicts.setBonusPlusReasons.join("\n") : undefined}
-            >
-              {adding ? <span>{setBonusPlusStatus(setPlusEligible)}</span> : <>
-                <label className="character-toggle">
-                  <input type="checkbox" checked={setPlusControl.checked} disabled={setPlusControl.disabled}
-                    onChange={event => setDraft({
-                      ...draft, set_bonus_plus_intent: setBonusPlusIntentOnToggle(storedSetPlus, event.target.checked),
-                    })} />
-                  {setBonusPlusStatus(setPlusControl.checked)}
-                </label>
-                {setPlusDowngraded && row.set_bonus_plus && <span className="character-muted">套装+ 将清除</span>}
-              </>}
-              {headerConflicts.setBonusPlus && headerConflicts.setBonusPlusReasons[0] && (
-                <small className="field-conflict-note" role="alert">{headerConflicts.setBonusPlusReasons[0]}</small>
-              )}
-            </div>
-          )}
           <DropMode
             value={dropMask}
             onChange={setDropMask}
@@ -3119,6 +3118,33 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
           />
         </div>
       )}
+      {(() => {
+        const hasSetRowRendered = !seedMode && !!rules?.roles?.some(role => role === "set");
+        const showFallbackSetPlus = pc30001 && !rules?.soul_core && !hasSetRowRendered && (
+          (!rulesResolved && (storedSetPlus || setPlusIntent === "explicit_enable"))
+          || setPlusDowngraded
+          || headerConflicts.setBonusPlus
+        );
+        if (!showFallbackSetPlus) return null;
+        return (
+          <div
+            className={"character-set-plus-slot character-set-plus-fallback" + (headerConflicts.setBonusPlus ? " field-conflict" : "")}
+            data-conflict={headerConflicts.setBonusPlus ? "true" : undefined}
+            title={headerConflicts.setBonusPlus ? headerConflicts.setBonusPlusReasons.join("\n") : undefined}
+          >
+            {!adding && !rulesResolved && (storedSetPlus || setPlusIntent === "explicit_enable") ? (
+              <label className="character-toggle">
+                <input type="checkbox" checked={setPlusControl.checked} disabled />
+                {setBonusPlusStatus(setPlusControl.checked)}
+              </label>
+            ) : null}
+            {setPlusDowngraded && row.set_bonus_plus && <span className="character-muted">套装+ 将清除</span>}
+            {headerConflicts.setBonusPlus && headerConflicts.setBonusPlusReasons[0] && (
+              <small className="field-conflict-note" role="alert">{headerConflicts.setBonusPlusReasons[0]}</small>
+            )}
+          </div>
+        );
+      })()}
       {(() => {
         if (headerSummaryReasons.length === 0) return null;
         const summaryQuickAction = rowConflictStates.find(state => state.quickAction)?.quickAction;
@@ -3152,85 +3178,92 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
           </label>
         </div>
       )}
-      {(seedMode ? rules?.hell_capable || draft.hell : itemGroups(row.item_id, row.type_class)[0] === "武器" || rules?.hell_capable || draft.hell) && (
-        <div className="character-hell-row">
-          <label className="character-toggle">
-            <input type="checkbox" checked={draft.hell} data-action="toggle-hell-equipment"
-              disabled={!draft.hell && !rules?.hell_capable && !modded}
-              onChange={event => setHell(event.target.checked)} />
-            地狱武器
-          </label>
-          <small>普通：常规掉落 / 地狱：附带地狱武技</small>
-          {draft.hell && (
-            <select value={draft.hell_skill} aria-label="地狱武技"
-              onChange={event => setDraft({ ...draft, hell_skill: Number(event.target.value) })}>
-              {seedMode ? <option value={0}>{skillText(0)}</option> : null}
-              {[...new Set([...(seedMode ? seedSkills : rules?.hell_skills ?? []), ...(!seedMode && draft.hell_skill ? [draft.hell_skill] : [])])].map(skill => (
-                <option key={skill} value={skill}>
-                  {skillText(skill)}
-                  {(seedMode ? seedSkills : rules?.hell_skills ?? []).includes(skill) ? "" : "（不会自然出现）"}
-                </option>
-              ))}
-            </select>
-          )}
-          <span className="character-muted">
-            {!rules?.known
-              ? ""
-              : !rules.hell_capable
-                ? "这件装备不会自然成为地狱武器，只能在魔改模式下切换。"
-                : !seedMode && draft.hell && !row.hell
-                  ? "切换后第一个位置变为地狱词条，请在下方选择。"
-                  : ""}
-          </span>
-        </div>
-      )}
       {(() => {
+        const [itemMajor, , subtype] = itemGroups(row.item_id, row.type_class);
+        const melee = itemMajor === "武器" && !["弓", "火枪", "大炮", ""].includes(subtype);
         const enhancedList: readonly EnhancedSkillEntry[] = (rules as EnhancedRulesFields | null)?.enhanced_skills ?? [];
         const targetRarity = parseAmount(draft.rarity, 255) ?? 0;
-        const eligible = canEditEnhancedSkill({ pc3: pc30001, hell: draft.hell, rarity: targetRarity, enhancedSkills: enhancedList });
-        const [major, , subtype] = itemGroups(row.item_id, row.type_class);
-        const melee = major === "武器" && !["弓", "火枪", "大炮", ""].includes(subtype);
+        const canEnhanceProspective = canEditEnhancedSkill({ pc3: pc30001, hell: false, rarity: targetRarity, enhancedSkills: enhancedList });
+        const showWeaponRow = seedMode
+          ? !!(rules?.hell_capable || draft.hell || canEnhanceProspective || draft.enhanced_skill > 0 || enhancedClearReason)
+          : !!(itemMajor === "武器" || rules?.hell_capable || draft.hell || canEnhanceProspective || draft.enhanced_skill > 0 || enhancedClearReason);
+        if (!showWeaponRow) return null;
+        const activeHellSkills = seedMode ? seedSkills : (rules?.hell_skills ?? []);
+        const canEnableHell = !!rules?.hell_capable || (modded && !seedMode);
+        const hellDisabledReason = !canEnableHell
+          ? (!rules?.known ? "这件装备当前无法选择地狱武器或强化武技" : "这件装备不会自然成为地狱武器，只能在魔改模式下切换。")
+          : undefined;
+        const enhancedDisabledReason = !pc30001
+          ? undefined
+          : !canEnhanceProspective && draft.enhanced_skill === 0
+            ? (melee && targetRarity === 4
+              ? "普通近战武器达到稀有度 5 后可选择强化武技。"
+              : "只有非地狱的稀有度 5 近战武器可携带强化武技。")
+            : undefined;
         const transitionNotice = enhancedClearReason === "hell"
           ? "转换为地狱武器后，强化武技已从草稿中清除。"
           : enhancedClearReason === "rarity"
-            ? "稀有度降到 5 以下后，强化武技已从草稿中清除。" : "";
-        if (!eligible && !(pc30001 && draft.enhanced_skill > 0)) return <>
-          {transitionNotice && <p className="character-muted" role="status">{transitionNotice}</p>}
-          {pc30001 && melee && !draft.hell && targetRarity === 4 &&
-            <p className="character-muted">普通近战武器达到稀有度 5 后可选择强化武技。</p>}
-        </>;
-        const selectedEntry = enhancedList.find(entry => entry.skill === draft.enhanced_skill);
-        const unexpected = draft.enhanced_skill > 0 && !selectedEntry;
+            ? "稀有度降到 5 以下后，强化武技已从草稿中清除。"
+            : !seedMode && draft.hell && !row.hell
+              ? "切换后第一个位置变为地狱词条，请在下方选择。"
+              : seedMode && canEnhanceProspective && weaponDraft.kind === "enhanced"
+                ? "种子搜索只筛选词条。所选强化武技会应用到生成的神宝普通近战武器。"
+                : "";
         return (
-          <div className="character-hell-row">
-            <label className="character-toggle">
-              强化武技
-              <select value={draft.enhanced_skill} aria-label="强化武技" data-action="select-enhanced-skill"
-                onChange={event => { setEnhancedClearReason(null); setDraft({ ...draft, enhanced_skill: Number(event.target.value) }); }}>
-                <option value={0}>无</option>
-                {enhancedList.map(entry => (
-                  <option key={entry.skill} value={entry.skill}>
-                    {skillText(entry.skill)} ({enhancedBonusShortTag(entry.bonus_kind)})
-                  </option>
-                ))}
-                {unexpected ? (
-                  <option value={draft.enhanced_skill}>
-                    {skillText(draft.enhanced_skill)}（不会自然出现）
-                  </option>
-                ) : null}
-              </select>
-            </label>
-            <span className="character-muted">
-              {selectedEntry
-                ? enhancedBonusHintKey(selectedEntry.bonus_kind)
-                : unexpected
-                  ? "这个强化武技不适用于当前装备或稀有度"
-                  : !eligible
-                    ? "只有非地狱的稀有度 5 近战武器可携带强化武技。"
-                    : ""}
-            </span>
-            {seedMode && eligible && <p className="character-muted">种子搜索只筛选词条。所选强化武技会应用到生成的神宝普通近战武器。</p>}
-          </div>
+          <WeaponSkillRow
+            draft={weaponDraft}
+            hellSkills={activeHellSkills}
+            enhancedSkills={enhancedList}
+            skillText={skillText}
+            disabled={busy}
+            hellDisabledReason={hellDisabledReason}
+            enhancedDisabledReason={pc30001 ? enhancedDisabledReason : "只有非地狱的稀有度 5 近战武器可携带强化武技。"}
+            seedMode={seedMode}
+            statusNote={transitionNotice}
+            statusTone={enhancedClearReason ? "warn" : "muted"}
+            onModeChange={target => {
+              const next = transitionWeaponMode({
+                target,
+                currentHell: draft.hell,
+                currentHellSkill: draft.hell_skill,
+                currentEnhancedSkill: draft.enhanced_skill,
+                hellSkills: activeHellSkills,
+                enhancedSkills: enhancedList,
+                pc3: pc30001,
+                rarity: targetRarity,
+                seedMode,
+                canEnableHell,
+              });
+              if (!next) return;
+              if (next.clearedEnhancedReason) setEnhancedClearReason(next.clearedEnhancedReason);
+              else if (next.mode === "enhanced") setEnhancedClearReason(null);
+              setWeaponPending(next.pending);
+              setDraft({
+                ...draft,
+                hell: next.hell,
+                hell_skill: next.hellSkill,
+                enhanced_skill: next.enhancedSkill,
+              });
+            }}
+            onHellSkillChange={skill => {
+              setWeaponPending(null);
+              setDraft({ ...draft, hell: true, hell_skill: skill, enhanced_skill: 0 });
+            }}
+            onEnhancedSkillChange={skill => {
+              setEnhancedClearReason(null);
+              setWeaponPending(null);
+              if (skill === null || skill === 0) {
+                setDraft({ ...draft, hell: false, hell_skill: 0, enhanced_skill: 0 });
+              } else {
+                setDraft({ ...draft, hell: false, hell_skill: 0, enhanced_skill: skill });
+              }
+            }}
+            onClearUnsupported={() => {
+              setEnhancedClearReason(null);
+              setWeaponPending(null);
+              setDraft({ ...draft, hell: false, hell_skill: 0, enhanced_skill: 0 });
+            }}
+          />
         );
       })()}
       {seedMode ? seedPanel : <>
@@ -3306,7 +3339,34 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
                   )}
                 </td>
                 <td>
-                  {id === EMPTY_EFFECT ? null : fixed ? <span className="character-muted">—</span> : (
+                  {id === EMPTY_EFFECT ? null : role === "set" && pc30001 && !rules?.soul_core && (setPlusEligible || storedSetPlus) ? (
+                    <div
+                      className={"character-set-plus-slot" + (headerConflicts.setBonusPlus ? " field-conflict" : "")}
+                      data-conflict={headerConflicts.setBonusPlus ? "true" : undefined}
+                      title={headerConflicts.setBonusPlus ? headerConflicts.setBonusPlusReasons.join("\n") : undefined}
+                    >
+                      {adding ? <span>{setBonusPlusStatus(setPlusEligible)}</span> : (
+                        <>
+                          <label className="character-toggle">
+                            <input
+                              type="checkbox"
+                              checked={setPlusControl.checked}
+                              disabled={setPlusControl.disabled}
+                              onChange={event => setDraft({
+                                ...draft,
+                                set_bonus_plus_intent: setBonusPlusIntentOnToggle(storedSetPlus, event.target.checked),
+                              })}
+                            />
+                            {setBonusPlusStatus(setPlusControl.checked)}
+                          </label>
+                          {setPlusDowngraded && row.set_bonus_plus && <span className="character-muted">套装+ 将清除</span>}
+                        </>
+                      )}
+                      {headerConflicts.setBonusPlus && headerConflicts.setBonusPlusReasons[0] && (
+                        <small className="field-conflict-note" role="alert">{headerConflicts.setBonusPlusReasons[0]}</small>
+                      )}
+                    </div>
+                  ) : fixed ? <span className="character-muted">—</span> : (
                     <span className={"character-value" + (conflict?.valueConflict ? " is-conflict" : "")} data-conflict={conflict?.valueConflict ? "true" : undefined}>
                       <input inputMode="numeric" value={effect.value} onChange={event => chooseValue(index, event.target.value)} />
                       {top && !modded ? (
@@ -3368,7 +3428,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
           {dockNoticeBanner}
           <div className="character-actions">
             <button onClick={maximize} disabled={busy || !values.some(Boolean)}>全部取理论最高</button>
-            <button className="primary" data-action="queue-manual-equipment" onClick={applyEquipment} disabled={busy || !rules?.known}>
+            <button className="primary" data-action="queue-manual-equipment" onClick={applyEquipment} disabled={busy || !rules?.known || weaponDraftBlocked}>
               {modded ? "加入待添加清单（魔改）" : "加入待添加清单"}
             </button>
           </div>
@@ -3391,7 +3451,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
         <div className="character-actions equipment-dock">
           <strong>{localizeFormat("已改 {count} 项", {count: changedFields})}</strong>
           <button onClick={revertEquipmentDraft} disabled={busy || !changedFields}>取消</button>
-          <button className="primary" onClick={applyEquipment} disabled={busy}>{mode === "save" ? staged(row.slot_index) ? "更新计划" : "加入修改计划" : modded ? "写入魔改" : "应用修改"}</button>
+          <button className="primary" onClick={applyEquipment} disabled={busy || weaponDraftBlocked}>{mode === "save" ? staged(row.slot_index) ? "更新计划" : "加入修改计划" : modded ? "写入魔改" : "应用修改"}</button>
         </div>
       </div>
       {character?.mode === "live" && row.worn && (

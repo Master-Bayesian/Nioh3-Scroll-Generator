@@ -1,10 +1,11 @@
 import {pc30001} from "../tauri/pc30001-data";
 import {DropMode, type DropMask} from "./DropMode";
-import {canEditEnhancedSkill, enhancedBonusHintKey, enhancedBonusShortTag, pc3SkillText,
+import {canEditEnhancedSkill, enhancedBonusShortTag, pc3SkillText,
   type EnhancedRulesFields, type EnhancedSkillBonusKind, type EnhancedSkillEntry, type EnhancedSkillFields} from "./enhanced-skill";
+import {WeaponSkillRow, deriveWeaponSkillDraft, transitionWeaponMode} from "./WeaponSkillRow";
 import {localize, localizeFormat} from "./presentation";
 import { PC3_LEVEL_CAP, PC3_RANGE_LABELS, PC3_RARITY_CAP, pc3PlusCap, setBonusPlusStatus,
-  type Pc3SetBonusPlusField } from "./pc3-equipment-edit";
+  type Pc3EquipmentRulesFields, type Pc3SetBonusPlusField } from "./pc3-equipment-edit";
 import React, {useEffect, useMemo, useRef, useState, useSyncExternalStore} from "react";
 import type {EquipmentAddition} from "../../packages/contracts/protected-responses";
 import {ADD_CATALOG,ADD_SETS,ADD_TYPES,FacetFilter,MAJOR_ORDER,SET_MAJOR,matchesClass,nameLabel} from "./equipment-facets";
@@ -67,7 +68,8 @@ function integer(value:string,min:number,max:number):number|null {
 export function LiveEquipmentAdd({onBusy,onAdded}:{onBusy?:(busy:boolean)=>void;onAdded?:()=>void}) {
   const [query,setQuery]=useState(""),[kind,setKind]=useState(""),[type,setType]=useState(""),[school,setSchool]=useState("");
   const [item,setItem]=useState<number|null>(null);
-  const [enhancedRules, setEnhancedRules] = useState<{item: number; skills: EnhancedSkillEntry[]} | null>(null);
+  const [enhancedRules, setEnhancedRules] = useState<{item: number; rarity: number; skills: EnhancedSkillEntry[]; setBonusPlusEligible?: boolean} | null>(null);
+  const [enhancedMode, setEnhancedMode] = useState(false);
   const [enhancedChoice, setEnhancedChoice] = useState<{item: number; skill: number} | null>(null);
   const [dropMask, setDropMask] = useState<DropMask>(1);
   const [level,setLevel]=useState(pc30001 ? "200" : "180"),[plus,setPlus]=useState("20"),[rarity,setRarity]=useState("4"),[manualSeed,setManualSeed]=useState("0");
@@ -121,17 +123,37 @@ export function LiveEquipmentAdd({onBusy,onAdded}:{onBusy?:(busy:boolean)=>void;
   const skills = enhancedRules?.item === item ? enhancedRules.skills : undefined;
   const canSelectSkill = canEditEnhancedSkill({pc3: pc30001, hell: false, rarity: numbers.rarity ?? 0, enhancedSkills: skills});
   const chosenSkill = canSelectSkill && enhancedChoice?.item === item ? enhancedChoice.skill : undefined;
-  const selectedSkill = skills?.find(entry => entry.skill === chosenSkill);
+  const weaponDraft = deriveWeaponSkillDraft({
+    hell: false,
+    hellSkill: 0,
+    enhancedSkill: chosenSkill ?? 0,
+    pending: null,
+    seededAuto: canSelectSkill && enhancedMode && chosenSkill === undefined,
+    allowSeededAuto: true,
+  });
+  const liveHellDisabledReason = "实时添加暂不支持直接生成地狱武器，请在存档编辑器中调整或使用合法掉落";
+  const liveEnhancedDisabledReason = !canSelectSkill
+    ? (numbers.rarity !== 5 ? "普通近战武器达到稀有度 5 后可选择强化武技。" : "只有非地狱的稀有度 5 近战武器可携带强化武技。")
+    : undefined;
   useEffect(() => {
-    if (!pc30001 || item === null || numbers.rarity !== 5) return;
+    if (!pc30001 || item === null) return;
+    const reqRarity = numbers.rarity ?? 4;
     let current = true;
     void window.operations.execute({method:"save.equipment_rules",params:{
-      item_id:item, rarity:numbers.rarity, level:numbers.level ?? 200, hell:false,
+      item_id:item, rarity:reqRarity, level:numbers.level ?? 200, hell:false,
     }}).then(reply => {
       if (!current) return;
-      const rules = reply as EnhancedRulesFields & {item_id?: number; known?: boolean};
-      setEnhancedRules(rules?.item_id === item && rules.known && Array.isArray(rules.enhanced_skills)
-        ? {item, skills:rules.enhanced_skills} : null);
+      const rules = reply as EnhancedRulesFields & Pc3EquipmentRulesFields & {item_id?: number; known?: boolean};
+      if (rules?.item_id === item && rules.known) {
+        setEnhancedRules({
+          item,
+          rarity: reqRarity,
+          skills: Array.isArray(rules.enhanced_skills) ? rules.enhanced_skills : [],
+          setBonusPlusEligible: rules.set_bonus_plus_eligible === true,
+        });
+      } else {
+        setEnhancedRules(null);
+      }
     }).catch(() => { if (current) setEnhancedRules(null); });
     return () => { current = false; };
   }, [item, numbers.rarity, numbers.level]);
@@ -226,6 +248,13 @@ export function LiveEquipmentAdd({onBusy,onAdded}:{onBusy?:(busy:boolean)=>void;
   const preview=result?.preview;
   const previewSkill=preview?.enhanced_skill ?? 0;
   const previewBonus=preview?.enhanced_skill_bonus_kind;
+  const showPreviewSetPlus = !!preview && preview.set_bonus_plus !== undefined && (
+    preview.set_bonus_plus === true
+    || (preview.rarity === PC3_RARITY_CAP
+      && enhancedRules?.item === preview.item_id
+      && enhancedRules.rarity === preview.rarity
+      && enhancedRules.setBonusPlusEligible === true)
+  );
   const lockExplanation = !operation
     ? ""
     : terminal
@@ -261,7 +290,7 @@ export function LiveEquipmentAdd({onBusy,onAdded}:{onBusy?:(busy:boolean)=>void;
         <Notice text={message} technical={messageTech} subject="equipment"/>
         <Notice text={recoveryMessage} technical={recoveryTech} subject="equipment"/>
         {result&&<div className="live-equipment-state-panel" data-state={result.state}>
-          {preview&&<div className="live-equipment-preview"><h3>游戏生成的装备</h3><p>{itemName(preview.item_id)} · {preview.level} +{preview.plus} · <span>稀有度</span> {preview.rarity}</p>{preview.set_bonus_plus !== undefined &&
+          {preview&&<div className="live-equipment-preview"><h3>游戏生成的装备</h3><p>{itemName(preview.item_id)} · {preview.level} +{preview.plus} · <span>稀有度</span> {preview.rarity}</p>{showPreviewSetPlus && preview.set_bonus_plus !== undefined &&
             <p>{setBonusPlusStatus(preview.set_bonus_plus)}</p>}{pc30001 && previewSkill > 0 && <p><span>强化武技</span> {pc3SkillText(previewSkill)} {previewBonus && enhancedBonusShortTag(previewBonus)}</p>}<ul>{preview.effects.filter(effect=>effect.effect_id!==0xffffffff).map((effect,index)=><li key={index}><span>{effect.star?"✦ ":""}{effectName(effect.effect_id)}</span><b>{effect.value}</b></li>)}</ul></div>}
           {result.state==="prepared"&&<>
             {wantedReview.kind==="known"&&wantedReview.groups.length>0&&<p className="equipment-notes"><span>本次要求的词条</span>：{wantedReview.groups.map(ids=>effectName(ids[0])).join("、")}</p>}
@@ -298,11 +327,11 @@ export function LiveEquipmentAdd({onBusy,onAdded}:{onBusy?:(busy:boolean)=>void;
       <div className="live-equipment-picker">
         <label><span>搜索装备</span><input value={query} onChange={event=>setQuery(event.target.value)} disabled={locked}/></label>
         <fieldset className="live-equipment-filters" disabled={locked}><FacetFilter majors={[...MAJOR_ORDER,SET_MAJOR].map(value=>[value,null])} major={kind} onMajor={value=>{setKind(value);setType("");setSchool("");}} types={kind===SET_MAJOR?ADD_SETS:(ADD_TYPES.get(kind)??[]).map(value=>[value,null])} type={type} onType={setType} school={school} onSchool={kind==="防具"?setSchool:null}/></fieldset>
-        <ul className="live-equipment-items">{rows.map(row=><li key={row.id}><button type="button" data-action="pick-equipment" aria-pressed={item===row.id} className={item===row.id?"active":""} disabled={locked} onClick={()=>{setItem(row.id);setEnhancedChoice(null);}}>{itemName(row.id)}<small>{[row.type||row.major,row.school].filter(Boolean).join(" · ")}</small></button></li>)}</ul>
+        <ul className="live-equipment-items">{rows.map(row=><li key={row.id}><button type="button" data-action="pick-equipment" aria-pressed={item===row.id} className={item===row.id?"active":""} disabled={locked} onClick={()=>{setItem(row.id);setEnhancedMode(false);setEnhancedChoice(null);}}>{itemName(row.id)}<small>{[row.type||row.major,row.school].filter(Boolean).join(" · ")}</small></button></li>)}</ul>
       </div>
       <div className="live-equipment-form">
         <h3>{item===null?"请选择装备":itemName(item)}</h3>
-        <div className="live-equipment-fields">{([["level","等级",level,setLevel],["plus","+值",plus,setPlus],["rarity","稀有度",rarity,(value: string)=>{setRarity(value);if(value!=="5")setEnhancedChoice(null);}],["seed","生成种子",seed,changeSeed]] as const).map(([key,label,value,setter])=><label key={key}><span>{label}</span><input data-field={key} inputMode="numeric" value={value}
+        <div className="live-equipment-fields">{([["level","等级",level,setLevel],["plus","+值",plus,setPlus],["rarity","稀有度",rarity,(value: string)=>{setRarity(value);if(value!=="5"){setEnhancedMode(false);setEnhancedChoice(null);}}],["seed","生成种子",seed,changeSeed]] as const).map(([key,label,value,setter])=><label key={key}><span>{label}</span><input data-field={key} inputMode="numeric" value={value}
           aria-invalid={pc30001 && key !== "seed" && numbers[key] === null}
           disabled={locked} onChange={event=>setter(event.target.value)}/>
           {pc30001 && key !== "seed" && <small className={numbers[key] === null ? "character-remove-note" : "equipment-notes"}>
@@ -314,17 +343,54 @@ export function LiveEquipmentAdd({onBusy,onAdded}:{onBusy?:(busy:boolean)=>void;
             <DropMode value={dropMask} onChange={mask=>{setDropMask(mask);setSelection(null);}} disabled={locked} />
           </div>
         )}
-        {canSelectSkill && item !== null && <div className="live-equipment-fields">
-          <label><span>强化武技</span>
-            <select data-action="select-live-add-enhanced-skill" value={chosenSkill ?? ""} disabled={locked}
-              onChange={event=>setEnhancedChoice(event.target.value === "" ? null : {item, skill:Number(event.target.value)})}>
-              <option value="">由种子决定</option>
-              <option value={0}>无</option>
-              {skills?.map(entry=><option key={entry.skill} value={entry.skill}>{pc3SkillText(entry.skill)} ({enhancedBonusShortTag(entry.bonus_kind)})</option>)}
-            </select>
-          </label>
-          {selectedSkill && <p className="equipment-notes">{enhancedBonusHintKey(selectedSkill.bonus_kind)}</p>}
-        </div>}
+        {pc30001 && item !== null && (
+          <WeaponSkillRow
+            draft={weaponDraft}
+            hellSkills={[]}
+            enhancedSkills={skills ?? []}
+            skillText={pc3SkillText}
+            disabled={locked}
+            hellDisabledReason={liveHellDisabledReason}
+            enhancedDisabledReason={liveEnhancedDisabledReason}
+            allowSeededAuto
+            selectTestId="select-live-add-enhanced-skill"
+            onModeChange={target => {
+              const next = transitionWeaponMode({
+                target,
+                currentHell: false,
+                currentHellSkill: 0,
+                currentEnhancedSkill: chosenSkill ?? 0,
+                hellSkills: [],
+                enhancedSkills: skills ?? [],
+                pc3: pc30001,
+                rarity: numbers.rarity ?? 0,
+                allowSeededAuto: true,
+                canEnableHell: false,
+              });
+              if (!next) return;
+              if (next.mode === "normal") {
+                setEnhancedMode(false);
+                setEnhancedChoice(null);
+              } else if (next.mode === "enhanced") {
+                setEnhancedMode(true);
+                setEnhancedChoice(next.seededAuto ? null : { item, skill: next.enhancedSkill });
+              }
+            }}
+            onHellSkillChange={() => {}}
+            onEnhancedSkillChange={skill => {
+              if (skill === null) {
+                setEnhancedMode(true);
+                setEnhancedChoice(null);
+              } else if (skill === 0) {
+                setEnhancedMode(false);
+                setEnhancedChoice({ item, skill: 0 });
+              } else {
+                setEnhancedMode(true);
+                setEnhancedChoice({ item, skill });
+              }
+            }}
+          />
+        )}
         <div className="live-equipment-backup">
           {saveSession&&<fieldset className="live-equipment-save" disabled={locked}><SavePicker compact/></fieldset>}
           <p className="equipment-notes">添加前会备份上面选中的存档。</p>

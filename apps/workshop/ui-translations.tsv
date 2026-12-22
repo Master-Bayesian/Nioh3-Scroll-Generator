@@ -2516,3 +2516,9 @@ R5 初版	R5 First clear	R5 初版
 星号：开	Star: On	星：あり
 星号：关	Star: Off	星：なし
 加载中…	Loading…	読み込み中…
+请选择武技	Select a martial art	武技を選択
+实时添加暂不支持直接生成地狱武器，请在存档编辑器中调整或使用合法掉落	Live add does not natively support creating Hell weapons yet. Edit in Save Editor or use natural drops.	リアルタイム追加は地獄武器の直接生成に未対応です。セーブ編集で調整するか自然ドロップをご利用ください。
+这件装备当前无法选择地狱武器或强化武技	This item cannot use Hell Weapon or Enhanced Martial Art in the current state.	この装備は現在の状態では地獄武器・強化武技を選択できません。
+清除强化武技	Clear enhanced art	強化武技を解除
+武器模式	Weapon mode	武器モード
+武技	Martial art	武技

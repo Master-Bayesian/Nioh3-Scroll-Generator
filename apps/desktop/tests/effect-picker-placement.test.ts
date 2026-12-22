@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { computeEffectPickerPlacement } from "../../workshop/EffectPicker";
+import { computeEffectPickerPlacement, intersectVerticalBounds } from "../../workshop/EffectPicker";
 
 test("opens upward near the bottom of .character-side and clamps to available space", () => {
   const result = computeEffectPickerPlacement({
@@ -93,4 +93,19 @@ test("returns safe default placement when element rect is empty", () => {
   });
   assert.equal(zero.outOfBounds, false);
   assert.deepEqual(zero.placement, { upward: false, maxHeight: 360 });
+});
+
+test("intersects nested clipping section bounds and flips upward with maxHeight 338", () => {
+  const work = { top: 50, bottom: 850 };
+  const section = { top: 200, bottom: 600 };
+  const parentRect = intersectVerticalBounds([work, section]);
+  assert.deepEqual(parentRect, { top: 200, bottom: 600 });
+  const result = computeEffectPickerPlacement({
+    inputRect: { top: 550, bottom: 582, width: 240, height: 32 },
+    parentRect,
+    viewportHeight: 900,
+  });
+  assert.equal(result.outOfBounds, false);
+  assert.equal(result.placement.upward, true);
+  assert.equal(result.placement.maxHeight, 338);
 });
