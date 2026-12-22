@@ -151,10 +151,30 @@ fn extend_equipment_unlock(request: &mut Value, response: &mut Value) -> Result<
     Ok(())
 }
 
+fn inject_grace_candidate(response: &mut Value) -> Result<(), String> {
+    let equipment = response["definitions"]["CharacterEquipment"]
+        .as_object_mut()
+        .ok_or("missing CharacterEquipment definition")?;
+    if equipment.get("additionalProperties") != Some(&json!(false)) {
+        return Err("CharacterEquipment must remain a closed object".into());
+    }
+    let props = equipment
+        .get_mut("properties")
+        .and_then(Value::as_object_mut)
+        .ok_or("missing CharacterEquipment properties")?;
+    if props.contains_key("grace_candidate") {
+        return Err("duplicate CharacterEquipment.grace_candidate property".into());
+    }
+    props.insert("grace_candidate".into(), json!({"type": "boolean"}));
+    Ok(())
+}
+
 fn extend_player_editor(request: &mut Value, response: &mut Value) -> Result<(), String> {
+    inject_grace_candidate(response)?;
     for raw in [
         include_str!("../../../../packages/contracts/player-editor-extension.json"),
         include_str!("../../../../packages/contracts/equipment-batch-extension.json"),
+        include_str!("../../../../packages/contracts/grace-seeker-extension.json"),
     ] {
         merge_editor_extension(request, response, raw)?;
     }
@@ -170,13 +190,31 @@ fn merge_editor_extension(
     let requests = extension["requests"]
         .as_array()
         .ok_or("missing player requests")?;
-    request["oneOf"]
+    let req_variants = request["oneOf"]
         .as_array_mut()
-        .ok_or("missing request variants")?
-        .extend(requests.iter().cloned());
+        .ok_or("missing request variants")?;
+    for entry in requests {
+        if let Some(method) = entry["properties"]["method"]["const"].as_str() {
+            if req_variants
+                .iter()
+                .any(|existing| existing["properties"]["method"]["const"].as_str() == Some(method))
+            {
+                return Err(format!("duplicate request method: {method}"));
+            }
+        }
+    }
+    req_variants.extend(requests.iter().cloned());
     let definitions = extension["definitions"]
         .as_object()
         .ok_or("missing player responses")?;
+    let defs = response["definitions"]
+        .as_object()
+        .ok_or("missing response definitions")?;
+    for name in definitions.keys() {
+        if defs.contains_key(name) {
+            return Err(format!("duplicate response definition: {name}"));
+        }
+    }
     for (name, definition) in definitions {
         let reference = json!({"$ref": format!("#/definitions/{name}")});
         response["definitions"][name] = definition.clone();
@@ -192,10 +230,15 @@ fn merge_editor_extension(
     let kinds = extension["job_kinds"]
         .as_array()
         .ok_or("missing player job kinds")?;
-    response["definitions"]["ProtectedJob"]["properties"]["kind"]["enum"]
+    let job_kinds = response["definitions"]["ProtectedJob"]["properties"]["kind"]["enum"]
         .as_array_mut()
-        .ok_or("missing job kinds")?
-        .extend(kinds.iter().cloned());
+        .ok_or("missing job kinds")?;
+    for kind in kinds {
+        if job_kinds.contains(kind) {
+            return Err(format!("duplicate job kind: {kind}"));
+        }
+    }
+    job_kinds.extend(kinds.iter().cloned());
     Ok(())
 }
 
@@ -1533,6 +1576,121 @@ fn equipment_batch_routes_and_closed_targets() -> Result<(), String> {
                 wire["params"]["targets"][0]["address"] = json!(1);
                 assert!(!schemas.request.is_valid(&wire), "{name}");
             }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn grace_seeker_extension_preserves_raw_digest_and_validates_closed_shapes() -> Result<(), String> {
+    let request_bytes =
+        include_bytes!("../../../../packages/contracts/protected-request.schema.json");
+    let response_bytes =
+        include_bytes!("../../../../packages/contracts/protected-response.schema.json");
+    let request = json!({
+        "protocol": 1,
+        "id": "grace-1",
+        "method": "save.grace_search",
+        "params": {
+            "save_id": "a".repeat(32),
+            "source_sha256": "B".repeat(64),
+            "slot_index": 0,
+            "target": 0,
+            "replace_mask": 0
+        }
+    });
+    let grace_result = json!({
+        "grace_slot": 5,
+        "sequence": [0x1b54, 0xe121],
+        "cycle_start": 0,
+        "targets": [0x6553, 0xae01],
+        "editable_mask": 4,
+        "status": "preview",
+        "moves": []
+    });
+    let direct_response = json!({
+        "protocol": 1,
+        "id": "grace-1",
+        "ok": true,
+        "result": grace_result
+    });
+    let job_response = json!({
+        "protocol": 1,
+        "id": "grace-1",
+        "ok": true,
+        "result": {
+            "job_id": "a".repeat(32),
+            "kind": "save.grace_search",
+            "state": "completed",
+            "sequence": 1,
+            "cancellable": false,
+            "progress": null,
+            "result": grace_result,
+            "error": null
+        }
+    });
+    let base_item = json!({
+        "slot_index": 0, "item_id": 1, "appearance_id": 1, "quantity": 1,
+        "level": 180, "level_before_forge": 180, "plus": 0,
+        "familiarity": 0, "inventory_key": 0, "seed": 7, "rarity": 5,
+        "effects": [], "audit": {"natural": true, "verdict": "natural", "findings": []}
+    });
+    let wrap_save_char = |item: Value| {
+        json!({
+            "protocol": 1, "id": "char", "ok": true,
+            "result": {
+                "job_id": "a".repeat(32),
+                "kind": "save.character",
+                "state": "completed",
+                "sequence": 1,
+                "cancellable": false,
+                "progress": null,
+                "error": null,
+                "result": {
+                    "save_id": "a".repeat(32),
+                    "source_sha256": "b".repeat(64),
+                    "currencies": {"amrita": 0, "gold": 0},
+                    "equipment_slots": 1,
+                    "equipment": [item]
+                }
+            }
+        })
+    };
+    let mut with_flag = base_item.clone();
+    with_flag["grace_candidate"] = json!(true);
+    let mut bad_flag = base_item.clone();
+    bad_flag["grace_candidate"] = json!("yes");
+    let mut bad_extra = base_item.clone();
+    bad_extra["unexpected"] = json!(true);
+
+    for role in ["save", "runtime"] {
+        for pc3 in [false, true] {
+            let schemas = compile_schemas(role, request_bytes, response_bytes, pc3)?;
+            assert_eq!(
+                schemas.digest,
+                "e72032aba64cbeb56f679a3d4d03372965f99c6dda565bc3fae45b5a1dbacef7"
+            );
+            assert!(schemas.request.is_valid(&request));
+            for (field, invalid) in [
+                ("slot_index", json!(2500)),
+                ("target", json!(65536)),
+                ("replace_mask", json!(128)),
+                ("source_sha256", json!("not-a-hash")),
+                ("extra", json!(1)),
+            ] {
+                let mut bad = request.clone();
+                bad["params"][field] = invalid;
+                assert!(!schemas.request.is_valid(&bad), "{role}/{pc3}: {field}");
+            }
+            assert!(schemas.response.is_valid(&direct_response));
+            assert!(schemas.response.is_valid(&job_response));
+            let mut bad_status = job_response.clone();
+            bad_status["result"]["result"]["status"] = json!("unknown");
+            assert!(!schemas.response.is_valid(&bad_status));
+            assert!(schemas.response.is_valid(&wrap_save_char(base_item.clone())));
+            assert!(schemas.response.is_valid(&wrap_save_char(with_flag.clone())));
+            assert!(!schemas.response.is_valid(&wrap_save_char(bad_flag.clone())));
+            assert!(!schemas.response.is_valid(&wrap_save_char(bad_extra.clone())));
         }
     }
     Ok(())

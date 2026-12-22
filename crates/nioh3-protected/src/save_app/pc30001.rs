@@ -15,6 +15,7 @@ pub(super) struct Installed {
     pub equipment: &'static crate::pc30001::Equipment,
     executable: PathBuf,
     pub engine: Engine,
+    pub(super) file_version: GameFileVersion,
 }
 
 const UNFINISHED_MASTERPIECE_ID: u32 = 1;
@@ -120,6 +121,7 @@ impl Installed {
             executable,
             equipment,
             engine,
+            file_version: GameFileVersion(a, b, c, d),
         })
     }
 
@@ -507,6 +509,7 @@ impl SaveSource {
             | "discover"
             | "inventory"
             | "character"
+            | "grace_search"
             | "skill_capacity"
             | "backups"
             | "backup_location"

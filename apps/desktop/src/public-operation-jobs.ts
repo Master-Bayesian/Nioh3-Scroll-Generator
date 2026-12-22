@@ -1,4 +1,4 @@
-import type { ProtectedJob } from '../../../packages/contracts/protected-responses';
+import type { PublicOperationJob } from './operations-api';
 
 /** Job recovery must not expose private templates, cache JSON, or raw records. */
 const publicKinds = new Set<string>([
@@ -6,7 +6,7 @@ const publicKinds = new Set<string>([
   'save.recycle_backups', 'save.discover', 'save.register', 'save.inventory', 'save.prepare_edit', 'save.prepare_delete',
   'runtime.player_edit', 'runtime.player_recover', 'runtime.prestige_edit', 'runtime.prestige_recover',
   'runtime.shura_jade_edit', 'runtime.shura_jade_recover', 'save.shura_jade_snapshot', 'save.shura_jade_prepare',
-  'save.character', 'save.prepare_character_edit', 'runtime.character_edit',
+  'save.character', 'save.grace_search', 'save.prepare_character_edit', 'runtime.character_edit',
   'save.equipment_collection',
   'runtime.equipment_collection',
   'save.equipment_batch_review',
@@ -23,11 +23,11 @@ const publicKinds = new Set<string>([
   'runtime.live_add_prepare', 'runtime.live_add_execute', 'runtime.live_add_status',
   'runtime.live_add_recover', 'runtime.live_add_cancel',
 ]);
-export const operationTerminal = (job: ProtectedJob) => job.state === 'completed' || job.state === 'failed';
-export function requirePublicJob(job: ProtectedJob): ProtectedJob {
+export const operationTerminal = (job: PublicOperationJob) => job.state === 'completed' || job.state === 'failed';
+export function requirePublicJob(job: PublicOperationJob): PublicOperationJob {
   if (!publicKinds.has(job.kind)) throw new Error('PRIVATE_OPERATION_JOB');
   return job;
 }
-export function publicCurrentJob(job: ProtectedJob | null) {
+export function publicCurrentJob(job: PublicOperationJob | null) {
   return { job: job && publicKinds.has(job.kind) ? job : null, busy: !!job && !operationTerminal(job) };
 }

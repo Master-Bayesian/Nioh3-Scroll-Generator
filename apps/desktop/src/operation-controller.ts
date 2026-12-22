@@ -1,13 +1,12 @@
-import type { OperationsApi, ProtectedResult } from './operations-api';
-import type { ProtectedJob } from '../../../packages/contracts/protected-responses';
+import type { OperationsApi, ProtectedResult, PublicOperationJob } from './operations-api';
 import { operationTerminal } from './public-operation-jobs';
 
 export type OperationRole = 'save' | 'runtime';
 const JOB_GONE = 'Unknown operation job';
 export interface OperationState {
   phase: 'idle' | 'submitting' | 'running' | 'completed' | 'failed' | 'interrupted' | 'busy_elsewhere';
-  job: ProtectedJob | null;
-  result: ProtectedResult | ProtectedJob['result'];
+  job: PublicOperationJob | null;
+  result: ProtectedResult | PublicOperationJob['result'];
   error: string | null;
   operationId: string | null;
   recovered: boolean;
@@ -69,7 +68,7 @@ export class OperationController {
     // A missing response does not prove that a protected write failed or stopped.
     this.update({ phase: 'interrupted', error: String(error) });
   }
-  private accept(job: ProtectedJob) {
+  private accept(job: PublicOperationJob) {
     if (!job.kind.startsWith(this.role + '.')) throw new Error('OPERATION_ROLE_MISMATCH');
     if (this.state.job && (this.state.job.job_id !== job.job_id || job.sequence < this.state.job.sequence)) return;
     if (this.state.operationId && job.state === 'completed' &&

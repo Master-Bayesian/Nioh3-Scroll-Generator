@@ -23,6 +23,10 @@ pub struct JobContext {
 }
 
 impl JobContext {
+    pub(crate) fn cancel_flag(&self) -> &AtomicBool {
+        &self.cancel
+    }
+
     /// `cancelled.is_set()` for the cancellable runtime loops.
     pub fn cancelled(&self) -> bool {
         self.cancel.load(Ordering::SeqCst)

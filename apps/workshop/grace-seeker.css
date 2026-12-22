@@ -1,0 +1,55 @@
+button.primary.grace-seeker-launch {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 42px;
+  margin: 12px 0;
+  background: var(--a-pri);
+  border: 1px solid var(--a-pri);
+  border-radius: 7px;
+  color: var(--a-prifg);
+  font-size: 15px;
+  font-weight: 650;
+}
+button.grace-seeker-launch:enabled:hover { filter: brightness(1.12); }
+button.grace-seeker-launch:focus-visible { outline: 2px solid var(--a-pri); outline-offset: 3px; }
+.grace-seeker {
+  width: min(740px, 94vw);
+  padding: 22px 26px;
+  font-size: 14px;
+  line-height: 1.55;
+}
+.grace-seeker > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.grace-seeker h3 { font-size: 15px; margin: 0 0 8px; }
+.grace-seeker section, .grace-controls {
+  border-top: 1px solid currentColor;
+  border-color: color-mix(in srgb, currentColor 20%, transparent);
+  padding: 14px 0;
+}
+.grace-note { margin: 4px 0 12px; font-size: 13px; opacity: .82; }
+.grace-chain, .grace-controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.grace-chain > strong, .grace-current, .grace-slots label {
+  background: color-mix(in srgb, currentColor 7%, transparent);
+  border-radius: 5px;
+  padding: 5px 9px;
+}
+.grace-current small, .grace-seeker li > span { margin-right: 10px; opacity: .8; }
+.grace-slots { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 285px), 1fr)); gap: 6px; }
+.grace-slots label { display: flex; align-items: center; gap: 7px; }
+.grace-slots label:has(:enabled) { cursor: pointer; }
+.grace-slots input[type=checkbox] { width: 16px; height: 16px; flex: none; }
+.grace-slots small { margin-left: auto; white-space: nowrap; }
+.grace-slots label:has(:enabled:not(:checked)) { box-shadow: inset 3px 0 var(--a-warn); }
+.grace-controls select { flex: 1; min-width: 140px; }
+.grace-seeker ol { padding-left: 24px; margin: 0; }
+.grace-seeker li { padding: 6px 0; }
+.grace-seeker li small { display: block; opacity: .8; }
+.grace-seeker [role=status]:not(:empty) { padding: 10px; border-left: 3px solid var(--a-warn); }

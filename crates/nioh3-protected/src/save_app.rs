@@ -192,6 +192,7 @@ struct Plan {
     expires_at: Instant,
 }
 
+mod grace_search;
 mod pc30001;
 pub(crate) use pc30001::pc30001_edit_scroll;
 use pc30001::SaveSource;
@@ -214,6 +215,9 @@ pub struct SaveApplication {
     /// unchanged bytes reuses it; any digest change falls back to a fresh
     /// decrypt, so the cache can never serve a stale generation.
     inventory_cache: HashMap<String, (String, SaveInventory)>,
+    // At most one validated container before an inventory exists (e.g. when
+    // opening equipment directly). Never consulted by character edit plans.
+    recent_read: Option<(String, String, DecryptedSave)>,
     /// `load_preview_resources`, held for the process lifetime after first use.
     preview_resources: Option<ResourceCache<PreviewResources>>,
     /// The shipped effect tables plus their measured Grace maps.
@@ -286,6 +290,7 @@ impl SaveApplication {
             plans: HashMap::new(),
             receipts: HashMap::new(),
             inventory_cache: HashMap::new(),
+            recent_read: None,
             preview_resources: None,
             materialization: None,
         }
@@ -337,6 +342,18 @@ impl SaveApplication {
         })
     }
 
+    /// Only call with a digest computed from the current file, never a UI value.
+    fn cached_read(&self, save_id: &str, digest: &str) -> Option<&DecryptedSave> {
+        if let Some((key, inventory)) = self.inventory_cache.get(save_id) {
+            if key.eq_ignore_ascii_case(digest) {
+                return Some(inventory.decrypted());
+            }
+        }
+        self.recent_read.as_ref().and_then(|(id, key, save)| {
+            (id == save_id && key.eq_ignore_ascii_case(digest)).then_some(save)
+        })
+    }
+
     fn register_path(&mut self, selected: PathBuf) -> Result<Value, HostError> {
         let name = selected
             .file_name()
@@ -370,9 +387,18 @@ impl SaveApplication {
         let summary = read_save_bytes(&selected)
             .map_err(|error| format!("read: {error}"))
             .and_then(|bytes| {
-                DecryptedSave::from_container(&bytes).map_err(|error| format!("decrypt: {error}"))
-            })
-            .and_then(|save| {
+                let digest = sha256_bytes(&bytes);
+                let save = match self.cached_read(&save_id, &digest) {
+                    Some(cached) => cached,
+                    None => {
+                        let decrypted = DecryptedSave::from_container(&bytes)
+                            .map_err(|error| format!("decrypt: {error}"))?;
+                        &self
+                            .recent_read
+                            .insert((save_id.clone(), digest, decrypted))
+                            .2
+                    }
+                };
                 nioh3_save::character::save_summary(save.as_bytes())
                     .ok_or_else(|| nioh3_save::character::save_summary_problem(save.as_bytes()))
             });
@@ -451,20 +477,25 @@ impl SaveApplication {
     /// The save's inventory as it is on disk now, with its digest.
     fn current_inventory(&mut self, save_id: &str) -> Result<(String, SaveInventory), HostError> {
         let save_path = self.save_path(save_id)?;
-        let before = sha256_file(&save_path)?;
+        let bytes = read_save_bytes(&save_path)?;
+        let before = sha256_bytes(&bytes).to_uppercase();
         // The decrypted inventory is a pure function of the validated container
         // bytes: reuse it when the digest is unchanged and decrypt again the
         // moment it is not.
         let inventory = match self.inventory_cache.get(save_id) {
             Some((digest, cached)) if digest.eq_ignore_ascii_case(&before) => cached.clone(),
             _ => {
-                let bytes = read_save_bytes(&save_path)?;
-                let decrypted =
-                    DecryptedSave::from_container(&bytes).map_err(HostError::from_save)?;
+                let decrypted = match self.cached_read(save_id, &before) {
+                    Some(save) => save.clone(),
+                    None => DecryptedSave::from_container(&bytes).map_err(HostError::from_save)?,
+                };
                 let loaded = SaveInventory::load(&save_path, decrypted, true)
                     .map_err(HostError::from_save)?;
                 if before != sha256_file(&save_path)? {
                     return Err(HostError::rejected("Save changed while reading inventory"));
+                }
+                if self.recent_read.as_ref().is_some_and(|(id, _, _)| id == save_id) {
+                    self.recent_read = None;
                 }
                 self.inventory_cache
                     .insert(save_id.to_string(), (before.clone(), loaded.clone()));
@@ -480,9 +511,18 @@ impl SaveApplication {
     /// that digest, so a save that changed since the read is never patched.
     fn character(&mut self, save_id: &str) -> Result<Value, HostError> {
         let save_path = self.save_path(save_id)?;
-        let before = sha256_file(&save_path)?;
         let bytes = read_save_bytes(&save_path)?;
-        let decrypted = DecryptedSave::from_container(&bytes).map_err(HostError::from_save)?;
+        let before = sha256_bytes(&bytes).to_uppercase();
+        let decrypted = match self.cached_read(save_id, &before) {
+            Some(cached) => cached,
+            None => {
+                let save = DecryptedSave::from_container(&bytes).map_err(HostError::from_save)?;
+                &self
+                    .recent_read
+                    .insert((save_id.to_owned(), before.clone(), save))
+                    .2
+            }
+        };
         if before != sha256_file(&save_path)? {
             return Err(HostError::rejected(
                 "Save changed while reading the character",
@@ -503,11 +543,15 @@ impl SaveApplication {
                 nioh3_save::character::EquipmentDropHistory::from_plain(plain),
             )
         });
+        let progress = self
+            .source
+            .installed()
+            .and_then(|_| nioh3_save::character::generation_progress(plain));
         let installed_generation = self.source.installed().map(|s| {
             let learned = nioh3_save::character::learned_skill_keys(plain)
                 .map(|keys| keys.intersection(&s.equipment.skills).copied().collect());
             crate::equipment_seeds::generation_json(
-                nioh3_save::character::generation_progress(plain).as_ref(),
+                progress.as_ref(),
                 learned.as_ref(),
             )
         });
@@ -540,6 +584,17 @@ impl SaveApplication {
             }
             if let Some(source) = self.source.installed() {
                 row["audit"] = source.equipment.audit(record, false);
+                if source.file_version == GameFileVersion(3, 0, 2, 0)
+                    && matches!(fields.rarity, 4 | 5)
+                    && progress
+                        .as_ref()
+                        .and_then(|p| grace_search::context(&source.equipment.r, record, p.difficulty))
+                        .is_some_and(|ctx| {
+                            nioh3_domain::grace_seeker::predict_limited(record, ctx, 1).is_ok()
+                        })
+                {
+                    row["grace_candidate"] = json!(true);
+                }
             }
             row["hell"] = json!(record.get(0x1A).is_some_and(|flags| flags & 0x10 != 0));
             equipment.push(row);
@@ -2520,10 +2575,15 @@ impl RoleApplication for SaveApplication {
         &mut self,
         operation: &str,
         params: Value,
-        _ctx: &JobContext,
+        ctx: &JobContext,
     ) -> Result<Value, HostError> {
         let started = std::time::Instant::now();
-        let result = self.dispatch(operation, params);
+        let result = if operation == "grace_search" {
+            self.source.authorize_operation(operation)?;
+            self.grace_search(&params, ctx.cancel_flag())
+        } else {
+            self.dispatch(operation, params)
+        };
         if host_timing_enabled() {
             // Diagnostic only, off unless the operator asks for it. The gate
             // reads these lines from stderr to separate real per-operation cost

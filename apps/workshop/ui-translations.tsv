@@ -2522,3 +2522,35 @@ R5 初版	R5 First clear	R5 初版
 清除强化武技	Clear enhanced art	強化武技を解除
 武器模式	Weapon mode	武器モード
 武技	Martial art	武技
+恩宠搜索	Grace Seeker	恩寵検索
+只读取已保存的装备，不包含编辑草稿。请在游戏内手动加工。	Uses saved equipment only. Draft edits are ignored. Temper manually in the game.	保存済みの装備のみを参照します。編集中の内容は含みません。ゲーム内で手動で加工してください。
+连续加工恩宠	Consecutive grace rolls	恩寵の連続加工
+循环周期	Cycle length	周期
+普通词条保护	Protect regular effects	通常効果の保護
+取消保护后，该词条可能被永久替换。	Unprotected effects may be replaced permanently.	保護を外した効果は元に戻せない場合があります。
+不可加工	Locked	加工不可
+非保护	Unprotected	保護なし
+目标恩宠	Target grace	目標の恩寵
+取消搜索	Cancel search	検索を中止
+搜索最短路径	Find shortest path	最短手順を検索
+最短路径	Shortest path	最短手順
+次加工	operations	回加工
+当前已是目标恩宠。	Already has the target grace.	既に目標の恩寵です。
+普通词条	Regular effect	通常効果
+下一候选	Next offer	次の候補
+不计材料与金钱，排除需手册解锁的词条。若候选不符，请停止加工并重新读取存档。	Costs are ignored. Manual-only effects are excluded. If an offer differs, stop and reload the save.	費用と素材は考慮せず、指南書が必要な効果は除外します。候補が異なる場合は加工を中止し、セーブデータを再読込してください。
+这件装备的恩宠已锁定，无法加工。	This grace is locked.	この恩寵は固定されているため加工できません。
+当前恩宠不在可加工范围内。	This grace cannot be tempered.	この恩寵は加工対象外です。
+在当前保护设置下无法到达目标。可取消保护部分普通词条后重试。	No path with these protections. Try unprotecting a regular effect.	現在の保護設定では到達できません。通常効果の保護を一部外して再検索してください。
+33 步内未找到路径。	No path found within 33 steps.	33 回以内の手順が見つかりません。
+已达到搜索上限。请保护更多普通词条后重试。	Search limit reached. Protect more effects and try again.	検索上限に達しました。保護する効果を増やして再検索してください。
+无法确认普通词条候选，请保护所有词条后重试。	Cannot verify regular effects. Protect all effects and try again.	通常効果の候補を確認できません。すべての効果を保護して再検索してください。
+搜索已取消。	Search cancelled.	検索を中止しました。
+存档已更新，请关闭窗口并重新读取装备。	The save changed. Close this window and reload your equipment.	セーブデータが更新されました。画面を閉じて装備を再読込してください。
+只支持难度字段为 4 的存档。	Only saves with difficulty field 4 are supported.	難易度フィールドが 4 のセーブデータのみ対応しています。
+恩宠搜索仅支持 PC 3.00.02。	Grace Seeker requires PC 3.00.02.	恩寵検索は PC 3.00.02 のみ対応しています。
+未识别到可预测的恩宠，请选择带有恩宠的武器或防具。	No supported grace found. Select a weapon or armor with a grace.	対応する恩寵がありません。恩寵付きの武器か防具を選んでください。
+读取失败，请重新读取存档后再试。	Could not read equipment. Reload the save and try again.	装備を読み取れませんでした。セーブデータを再読込してください。
+仅显示模型内的最短路径。候选不符时请停止并重读存档。	Shortest path within the model only. Stop and reload the save if offers differ.	モデル内の最短手順のみを表示します。候補が異なる場合は中止し、セーブデータを再読込してください。
+目标恩宠无效。	Invalid target grace.	目標の恩寵が無効です。
+保护设置无效。	Invalid protection settings.	保護設定が無効です。

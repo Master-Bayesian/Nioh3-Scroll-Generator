@@ -1,0 +1,163 @@
+{
+  "requests": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "protocol": {
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "method": {
+          "const": "save.grace_search"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "save_id": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32,64}$"
+            },
+            "source_sha256": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{64}$"
+            },
+            "slot_index": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2499
+            },
+            "target": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 65535
+            },
+            "replace_mask": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 127
+            }
+          },
+          "required": [
+            "save_id",
+            "source_sha256",
+            "slot_index",
+            "target",
+            "replace_mask"
+          ]
+        }
+      },
+      "required": [
+        "protocol",
+        "id",
+        "method",
+        "params"
+      ]
+    }
+  ],
+  "definitions": {
+    "GraceSearch": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "grace_slot": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 6
+        },
+        "sequence": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 65535
+          },
+          "maxItems": 33
+        },
+        "cycle_start": {
+          "type": "integer",
+          "minimum": -1,
+          "maximum": 32
+        },
+        "targets": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 65535
+          },
+          "maxItems": 32
+        },
+        "editable_mask": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 127
+        },
+        "status": {
+          "enum": [
+            "preview",
+            "found",
+            "locked",
+            "restricted",
+            "unreachable",
+            "step_limit",
+            "state_limit",
+            "cancelled",
+            "menu_unavailable"
+          ]
+        },
+        "moves": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "slot": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 6
+              },
+              "effect": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 65535
+              },
+              "value": {
+                "type": "integer"
+              },
+              "next": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 65535
+              }
+            },
+            "required": [
+              "slot",
+              "effect",
+              "value",
+              "next"
+            ]
+          },
+          "maxItems": 33
+        }
+      },
+      "required": [
+        "grace_slot",
+        "sequence",
+        "cycle_start",
+        "targets",
+        "editable_mask",
+        "status",
+        "moves"
+      ]
+    }
+  },
+  "job_kinds": [
+    "save.grace_search"
+  ]
+}

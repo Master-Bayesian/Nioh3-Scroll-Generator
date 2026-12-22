@@ -329,6 +329,60 @@ test("equipment batch validation, routing and localized domain errors stay align
   }
 });
 
+test("grace seeker additive extension, allowlists, candidate injection and locales stay aligned", () => {
+  const extension = JSON.parse(readSource("packages/contracts/grace-seeker-extension.json")) as {
+    requests: { properties: { method: { const: string } } }[];
+    definitions: Record<string, unknown>;
+    job_kinds: string[];
+  };
+  assert.deepEqual(extension.job_kinds, ["save.grace_search"]);
+  assert.equal(extension.requests.length, 1);
+  assert.equal(extension.requests[0].properties.method.const, "save.grace_search");
+  assert.ok("GraceSearch" in extension.definitions);
+  assert.ok(!("CharacterEquipment" in extension.definitions));
+
+  for (const host of [protectedContract, brokerSchemas]) {
+    const src = readSource(host);
+    assert.match(src, /grace-seeker-extension\.json/);
+    assert.match(src, /\binject_grace_candidate\s*\(\s*response\s*\)\s*\?/);
+  }
+  const broker = readSource("apps/tauri/src-tauri/src/broker.rs");
+  const brokerMatches = broker.match(/"save\.grace_search"/g) ?? [];
+  assert.equal(brokerMatches.length, 2, "save.grace_search must appear in both broker allowlists");
+  assert.match(readSource("apps/desktop/src/public-operation-jobs.ts"), /'save\.grace_search'/);
+
+  const worker = readSource("crates/nioh3-protected/src/save_app/grace_search.rs");
+  const errors = readSource("apps/workshop/public-errors.ts");
+  const ui = readSource("apps/workshop/GraceSeeker.tsx");
+  const locales = (JSON.parse(readSource("apps/workshop/ui-locales.json")) as { ui: Record<string, string[]> }).ui;
+  const translations = new Set(readSource("apps/workshop/ui-translations.tsv").split(/\r?\n/));
+  for (const code of [
+    "GRACE_STALE",
+    "GRACE_DIFFICULTY",
+    "GRACE_VERSION",
+    "GRACE_ITEM",
+    "GRACE_MENU",
+    "GRACE_TARGET",
+    "GRACE_MASK",
+  ]) {
+    assert.ok(worker.includes(`"${code}"`), `worker missing ${code}`);
+    assert.ok(ui.includes(`${code}:`), `GraceSeeker missing ${code}`);
+    const label = errors.split(`/\\b${code}\\b/, "`)[1]?.split(`"`)[0];
+    assert.ok(
+      label && locales[label]?.length === 2 && translations.has([label, ...locales[label]].join("\t")),
+      `locale parity missing for ${code}`,
+    );
+  }
+
+  for (const cssPath of ["apps/workshop/arc.css", "apps/workshop/grace-seeker.css"]) {
+    const css = readSource(cssPath);
+    assert.doesNotMatch(css, /#[0-9a-fA-F]{3,8}\b/, `${cssPath} must not contain hex color literals`);
+  }
+  const graceCss = readSource("apps/workshop/grace-seeker.css");
+  assert.doesNotMatch(graceCss, /data-theme\s*=\s*["']?dark|prefers-color-scheme\s*:\s*dark/i,
+    "grace-seeker.css must stay Light-only");
+});
+
 test("the local AGENTS.md is untracked", async () => {
   assert.equal((await trackedAgents).stdout, "", "Root AGENTS.md must stay local and gitignored");
 });

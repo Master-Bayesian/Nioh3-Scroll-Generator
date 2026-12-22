@@ -1,6 +1,9 @@
 import type { ProtectedParams } from './protected-client';
 import type { ProtectedResponse, ProtectedJob } from '../../../packages/contracts/protected-responses';
+import type { GraceSearch, GraceSearchJob, GraceSearchOperation } from '../../../packages/contracts/grace-seeker';
 import type { PlayerEditorOperation, PlayerEditorResult } from "../../../packages/contracts/player-editor";
+
+export type PublicOperationJob = ProtectedJob | GraceSearchJob;
 import type { SkillCapacityResult, SkillMarkerCommand, SkillMarkerOutcome, SkillMarkerStatus } from './skill-capacity-api';
 
 export interface EquipmentUnlockOptions {
@@ -48,6 +51,8 @@ export type EquipmentUnlockResult =
 
 export type ProtectedResult = Extract<ProtectedResponse, { ok: true }>['result']
   | import('../../../packages/contracts/equipment-batch').BatchResult
+  | GraceSearch
+  | GraceSearchJob
   | PlayerEditorResult
   | SkillCapacityResult
   | { skill_markers: SkillMarkerStatus }
@@ -69,6 +74,7 @@ export type PublicOperation =
   | { method: 'save.skill_capacity'; params: {save_id: string} }
   | { method: 'runtime.skill_capacity_markers'; params: SkillMarkerCommand }
   | { method: 'save.character'; params: ProtectedParams<'save.character'> }
+  | GraceSearchOperation
   | { method: 'save.equipment_unlock_preview'; params: { save_id: string } }
   | { method: 'save.prepare_equipment_unlock_all'; params: { save_id: string; source_sha256: string; options: EquipmentUnlockOptions } }
   | { method: 'runtime.equipment_unlock_preview'; params: Record<string, never> }
@@ -119,9 +125,9 @@ export interface OperationsApi {
   /** Native picker for another save, re-signed into the selected save (存档改签); null when cancelled. */
   resignSave(params: { save_id: string; snapshot_id: string }): Promise<ProtectedResult | null>;
   execute(command: PublicOperation): Promise<ProtectedResult>;
-  snapshot(role: 'save' | 'runtime', jobId: string): Promise<ProtectedJob>;
-  cancel(role: 'save' | 'runtime', jobId: string): Promise<ProtectedJob>;
-  current(role: 'save' | 'runtime'): Promise<{ job: ProtectedJob | null; busy: boolean }>;
+  snapshot(role: 'save' | 'runtime', jobId: string): Promise<PublicOperationJob>;
+  cancel(role: 'save' | 'runtime', jobId: string): Promise<PublicOperationJob>;
+  current(role: 'save' | 'runtime'): Promise<{ job: PublicOperationJob | null; busy: boolean }>;
   prepareInstall(params: { save_id: string; snapshot_id: string; source: 'search' | 'runtime'; job_id: string;
     candidate_id: string; recommended_level: number; transfer_count: number }): Promise<ProtectedResult>;
   generate(params: Omit<ProtectedParams<'runtime.generate'>, 'template'> & { save_id: string; snapshot_id: string }): Promise<ProtectedResult>;

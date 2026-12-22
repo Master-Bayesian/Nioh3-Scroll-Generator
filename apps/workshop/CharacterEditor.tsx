@@ -32,6 +32,8 @@ import effectSources from "./effect-sources.json";
 import { copyText, desktop } from "./desktop-bridge";
 import { fillTemplateSlots, plainGameText } from "./game-text";
 import { Notice } from "./Notice";
+import { GraceSeeker } from "./GraceSeeker";
+import type { GraceCharacterEquipment } from "../../packages/contracts/grace-seeker";
 import { LiveCharacterAuthority } from "./live-character-authority";
 import { LiveEquipmentAdd } from "./LiveEquipmentAdd";
 import { EquipmentBatchBar } from "./EquipmentBatchBar";
@@ -3045,6 +3047,18 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
           <button className={modded ? "active" : ""} onClick={() => changeEquipmentMode(true)}>魔改</button>
         </div>
       </div>
+      {!adding && mode === "save" && pc30001 && characterMatchesSave && character && "save_id" in character &&
+        (row as GraceCharacterEquipment).grace_candidate === true && (
+          <GraceSeeker
+            key={[character.save_id, character.source_sha256, row.slot_index].join(":")}
+            row={row as GraceCharacterEquipment}
+            title={itemLabel(row.item_id)}
+            busy={busy}
+            effectText={effectText}
+            saveId={character.save_id}
+            digest={character.source_sha256}
+          />
+        )}
       <p className="equipment-notes">
         {pc30001 && modded ? "魔改允许自定义词条和数值，结果可能无法自然获得。" : modded
           ? "魔改：任何词条、任何数值都可以填写，不受游戏生成规则约束，结果可能无法自然获得。同名词条后面的〔〕注明它会出现在哪类装备的哪种位置，以及它的数值（稀有度 4、等级 180 时）；“非装备掉落”表示掉落的装备上不会出现。"
