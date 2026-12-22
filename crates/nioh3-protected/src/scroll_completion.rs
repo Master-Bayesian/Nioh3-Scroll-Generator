@@ -217,6 +217,22 @@ fn installed_prediction(
     let eligible = n < 7 && b[27] & 32 == 0 && r.painting_eligible(b[48], n);
     let success = eligible && ticket.accepted();
     let preserved = sc::preserve_attempt(seed, counter, threshold);
+    let painting_effect = |i: usize, raw: u32| {
+        if raw == 0 {
+            return Err(format!("slot {i}: invalid effect id {raw:#x}"));
+        }
+        let id =
+            u16::try_from(raw).map_err(|_| format!("slot {i}: unsupported effect id {raw:#x}"))?;
+        r.effect(id)
+            .map_err(|_| format!("slot {i}: unknown effect id {id}"))
+    };
+    if success {
+        // Validate the original residual before any branch overwrites it.
+        let raw = long(&slots[n], 4);
+        if raw != u32::MAX {
+            painting_effect(n, raw)?;
+        }
+    }
     let mut branches = vec![];
     for choice in std::iter::once(None).chain(choices.into_iter().map(Some)) {
         let mut bytes = *b;
@@ -235,14 +251,7 @@ fn installed_prediction(
                 if raw == u32::MAX {
                     continue;
                 }
-                if raw == 0 {
-                    return Err(format!("slot {i}: invalid effect id {raw:#x}"));
-                }
-                let id = u16::try_from(raw)
-                    .map_err(|_| format!("slot {i}: unsupported effect id {raw:#x}"))?;
-                let effect = r
-                    .effect(id)
-                    .map_err(|_| format!("slot {i}: unknown effect id {id}"))?;
+                let effect = painting_effect(i, raw)?;
                 slot[..2].copy_from_slice(&effect[2..4]);
             }
             let at = r.exchange_tracking(ctx.item, &mut after, n)?;
@@ -324,15 +333,32 @@ mod tests {
                 installed_prediction(r, &next, 0)?;
             }
         }
-        source[200..204].copy_from_slice(&65535u32.to_le_bytes());
-        assert!(installed_prediction(
-            r,
-            &ScrollRecordBytes::from_slice(&source).map_err(|e| format!("{e:?}"))?,
-            0
-        )
-        .err()
-        .ok_or("expected rejection")?
-        .contains("slot 6"));
+        assert_eq!(long(&source, 176), 52840);
+        for id in [52840u32, u32::MAX] {
+            let mut raw = source;
+            raw[176..180].copy_from_slice(&id.to_le_bytes());
+            let record = ScrollRecordBytes::from_slice(&raw).map_err(|e| format!("{e:?}"))?;
+            let prediction = installed_prediction(r, &record, 0)?;
+            assert_eq!(
+                prediction["completion_prediction"]["painting"]["success"],
+                true
+            );
+        }
+        for (slot, id, expected) in [
+            (5, 0xffffu32, "slot 5: unknown effect id 65535"),
+            (5, 0, "slot 5: invalid effect id 0x0"),
+            (5, 0x10000, "slot 5: unsupported effect id 0x10000"),
+            (6, 0xffff, "slot 6: unknown effect id 65535"),
+        ] {
+            let mut raw = source;
+            let offset = 56 + 24 * slot;
+            raw[offset..offset + 4].copy_from_slice(&id.to_le_bytes());
+            let record = ScrollRecordBytes::from_slice(&raw).map_err(|e| format!("{e:?}"))?;
+            let error = installed_prediction(r, &record, 0)
+                .err()
+                .ok_or("expected rejection")?;
+            assert_eq!(error, expected);
+        }
         Ok(())
     }
 
