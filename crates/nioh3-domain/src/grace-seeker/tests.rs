@@ -268,3 +268,149 @@ fn rejects_invalid_inputs() {
     r[66] = 2;
     assert_eq!(predict(&r, CTX).unwrap_err(), Error::InconsistentSlot);
 }
+
+fn unhex_record(hex: &str) -> Record {
+    let mut bytes: Vec<u8> = hex
+        .as_bytes()
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
+        .collect();
+    if bytes.len() == 232 {
+        bytes.resize(EQUIPMENT_RECORD_BYTES, 0);
+    }
+    bytes.try_into().unwrap()
+}
+
+#[test]
+fn hell_saw_inari_predecessor_witness_and_blacksmith_eligibility() {
+    // Exact 232-byte sample from hell-saw-3ace-lv190-plus46.json
+    // (SHA-256 4f90841d5e8a7edb043574abffd190e2b19e1c22f0502b057f0e984693262b37).
+    const HELL_SAW_HEX: &str = "ce3ace3a0100be00be002e0000000040000015783c86010085000200832e020001004b2800000000b6e6ad000000000005000000a58100006672000004000000644a00000000000000000000552d000013bb00000a0000005e9708000000000000000000e99a000027cb00005e0000005f920400000000000000000071580000a07600002d0000005c030000000000000000000067f200004b84000032000000631f00000000000000000000cf0d0000a34f000000000000630c0200000000000000000000000000ffffffff00000000000000000000000000000000000000000000000000000000";
+    let record = unhex_record(HELL_SAW_HEX);
+    let slot5 = entry(5);
+    assert_eq!(word(&record, slot5), 0x0DCF);
+    assert_eq!(dword(&record, slot5 + 4), 0x4FA3);
+    assert_eq!(record[slot5 + 12], 99);
+    assert_eq!(record[slot5 + 13], 0x0C);
+    assert_eq!(record[slot5 + 14], 0x02);
+
+    let input = BlacksmithGraceCheckInput {
+        item_type: 1,
+        family: 0x6E73,
+        rarity: record[48],
+        effect_id: dword(&record, slot5 + 4) as u16,
+        group: word(&record, slot5),
+        roll: record[slot5 + 12],
+        byte_0d: record[slot5 + 13],
+        byte_0e: record[slot5 + 14],
+    };
+    assert_eq!(
+        check_blacksmith_grace_slot(input),
+        Ok(Grace {
+            effect: 0x4FA3,
+            group: 0x0DCF
+        })
+    );
+
+    // EB61 -> 4FA3 concrete predecessor witness round-trips byte-for-byte.
+    let eb61 = CATALOG[19];
+    assert_eq!(eb61.effect, 0xEB61);
+    let witness = blacksmith_transition_roundtrip(&record, CTX, 5, eb61)
+        .unwrap()
+        .expect("EB61 -> 4FA3 witness");
+    assert_eq!(witness.slot, 5);
+    assert_eq!(witness.predecessor, eb61);
+    assert_eq!(witness.target.effect, 0x4FA3);
+    assert_eq!(witness.seed, 0x29C0_A2FC);
+    assert_eq!(witness.high, 55941);
+    assert_eq!(witness.pool_size, 29);
+    assert_eq!(witness.index, 24);
+    assert!(blacksmith_predecessor_witness(&record, CTX, 5)
+        .unwrap()
+        .is_some());
+
+    // All 36 catalog rows: first 32 accepted, last 4 restricted.
+    for (i, &g) in CATALOG.iter().enumerate() {
+        let res = check_blacksmith_grace_slot(BlacksmithGraceCheckInput {
+            effect_id: g.effect,
+            group: g.group,
+            ..input
+        });
+        if i < BLACKSMITH_POOL_LEN {
+            assert_eq!(res, Ok(g), "catalog index {i} ({:#x})", g.effect);
+        } else {
+            assert_eq!(res, Err(BlacksmithGraceIneligibility::NotInCatalog));
+        }
+    }
+
+    // Paired-only transitions: F20A <-> AE01 and 1B54 <-> E121.
+    assert_eq!(blacksmith_predecessors(TAJIKARAO), vec![OMOIKANE]);
+    assert!(blacksmith_predecessors(OMOIKANE).contains(&TAJIKARAO));
+    assert_eq!(blacksmith_predecessors(SUKUNAHIKONA), vec![OKUNINUSHI]);
+    assert!(blacksmith_predecessors(OKUNINUSHI).contains(&SUKUNAHIKONA));
+
+    // Negative controls.
+    assert_eq!(
+        check_blacksmith_grace_slot(BlacksmithGraceCheckInput {
+            group: 0xCFA6,
+            ..input
+        }),
+        Err(BlacksmithGraceIneligibility::WrongRoleOrGroup)
+    );
+    assert_eq!(
+        check_blacksmith_grace_slot(BlacksmithGraceCheckInput {
+            byte_0e: 0x00,
+            ..input
+        }),
+        Err(BlacksmithGraceIneligibility::WrongRoleOrGroup)
+    );
+    assert_eq!(
+        check_blacksmith_grace_slot(BlacksmithGraceCheckInput {
+            byte_0d: 0x4C,
+            ..input
+        }),
+        Err(BlacksmithGraceIneligibility::Locked)
+    );
+    assert_eq!(
+        check_blacksmith_grace_slot(BlacksmithGraceCheckInput {
+            byte_0e: 0x03,
+            ..input
+        }),
+        Err(BlacksmithGraceIneligibility::SetFlagged)
+    );
+    assert_eq!(
+        check_blacksmith_grace_slot(BlacksmithGraceCheckInput {
+            byte_0e: 0x06,
+            ..input
+        }),
+        Err(BlacksmithGraceIneligibility::StarFlagged)
+    );
+    for roll in [0u8, 98, 100] {
+        assert_eq!(
+            check_blacksmith_grace_slot(BlacksmithGraceCheckInput { roll, ..input }),
+            Err(BlacksmithGraceIneligibility::InvalidRoll)
+        );
+    }
+    assert_eq!(
+        check_blacksmith_grace_slot(BlacksmithGraceCheckInput { rarity: 3, ..input }),
+        Err(BlacksmithGraceIneligibility::UnsupportedRarity)
+    );
+    assert_eq!(
+        check_blacksmith_grace_slot(BlacksmithGraceCheckInput {
+            item_type: 3,
+            family: 0x2D32,
+            ..input
+        }),
+        Err(BlacksmithGraceIneligibility::UnsupportedFamily)
+    );
+    assert_eq!(
+        check_blacksmith_grace_slot(BlacksmithGraceCheckInput {
+            item_type: 9,
+            family: 0,
+            ..input
+        }),
+        Err(BlacksmithGraceIneligibility::UnsupportedFamily)
+    );
+}

@@ -223,6 +223,15 @@ impl Equipment {
         let effect = self.r.effect(effect_id).map_err(|_| unsupported())?;
         let is_grace = long(effect, 0x1C) & 2 != 0;
         let template_set = word(template, 0x154);
+        let is_local_innate =
+            word(template, 0x158) == effect_id || word(template, 0x15A) == effect_id;
+        // PC 3.0.2.0 0x202573..0x202A83: when a template declares an effect as a
+        // local innate (+0x158/+0x15A) rather than its own Set (+0x154), the
+        // native builder writes it without a role marker bit even if another
+        // template declares the same ID at +0x154 (e.g. 0xF6B6 on 16 yokai weapons).
+        if is_local_innate && template_set != effect_id && !is_grace {
+            return Ok((nioh3_save::character::SlotRole::Ordinary, false));
+        }
         let is_set = self.set_effects.contains(&effect_id);
         if is_grace && is_set {
             return Err(HostError::coded(
@@ -274,6 +283,26 @@ impl Equipment {
             .map(|row| self.r.enhanced_skills_for_item(row))
             .unwrap_or_default()
     }
+    /// Eligible Blacksmith-temperable Grace effect IDs for R4/R5 non-set,
+    /// non-soul-core weapons and armor. Keeps `graces()` strictly natural-drop.
+    pub fn blacksmith_graces(&self, item: &[u8; 416], rarity: u8, hell: bool) -> Vec<u16> {
+        if !matches!(rarity, 4 | 5)
+            || word(item, 0x154) != 0
+            || !nioh3_domain::grace_seeker::supported_family(item[386], long(item, 0x60))
+        {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        for g in nioh3_domain::grace_seeker::blacksmith_catalog() {
+            if eq::blacksmith_grace_table_eligible(&self.r, item, g.effect, g.group, hell, 7) {
+                out.push(g.effect);
+            }
+        }
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
     pub fn graces(
         &self,
         item: &[u8; 416],
@@ -716,7 +745,8 @@ impl Equipment {
         use crate::equipment_rules::{finding_json, record_audit_json};
         use nioh3_domain::equipment::Finding;
 
-        let (mut audit, value_diags) = lifecycle::adjudicate_with_diagnostics(self, record);
+        let (mut audit, value_diags, blacksmith_grace_slots) =
+            lifecycle::adjudicate_detailed(self, record);
         if replayed && audit.findings.is_empty() {
             audit.unverified.push(Finding::UnverifiedAcquisition);
         }
@@ -743,6 +773,10 @@ impl Equipment {
             }
         }
         out["affixes_replayed"] = json!(replayed && audit.findings.is_empty());
+        let mut info = Vec::new();
+        for slot in blacksmith_grace_slots {
+            info.push(json!({ "code": "blacksmith_temperable_grace", "slot": slot }));
+        }
         if record.len() >= 0x31 {
             let skill = word(record, 0x12);
             let flags = long(record, 0x18);
@@ -757,8 +791,11 @@ impl Equipment {
                     )
                     .is_ok()
             {
-                out["info"] = json!([finding_json(&Finding::EnhancedSkillDeadRoll)]);
+                info.push(finding_json(&Finding::EnhancedSkillDeadRoll));
             }
+        }
+        if !info.is_empty() {
+            out["info"] = json!(info);
         }
         out
     }
@@ -1303,6 +1340,313 @@ mod tests {
         // Verify compact starred_effect_ids and known_effect_ranges exist.
         assert!(!e.starred_effect_ids().is_empty());
         assert!(!e.known_effect_ranges().is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn yokai_weapon_f6b6_innate_collision_and_set_controls() -> Result<(), String> {
+        use nioh3_save::character::{patch_equipment, EquipmentPatch, SlotRole};
+
+        let Some(exe) = crate::pc30001_test_input::game() else {
+            return Ok(());
+        };
+        let e = Box::leak(Box::new(Equipment::load(&exe)?));
+
+        const AFFECTED_YOKAI: [u16; 16] = [
+            49364, 3352, 10177, 30572, 23419, 29387, 24633, 40147, 27191, 23513, 15410, 65136,
+            26256, 11794, 41176, 22823,
+        ];
+        const SET_CONTROLS: [u16; 3] = [64913, 8271, 44243];
+        const EFFECT_F6B6: u16 = 0xF6B6;
+
+        let build_record = |item_id: u16, role_byte: u8| -> Result<[u8; 240], String> {
+            let tpl = e.r.item(item_id)?;
+            let mut raw = [0u8; 240];
+            raw[..2].copy_from_slice(&item_id.to_le_bytes());
+            raw[6..8].copy_from_slice(&190u16.to_le_bytes());
+            raw[8..10].copy_from_slice(&190u16.to_le_bytes());
+            raw[48] = 5;
+            for slot in raw[52..220].as_chunks_mut::<24>().0 {
+                slot[4..8].fill(0xFF);
+            }
+            let norm =
+                e.r.normalize_slot(EFFECT_F6B6, 100, 200, false, eq::secondary(tpl))?;
+            let entry0 = <&mut [u8; 24]>::try_from(&mut raw[52..76]).map_err(|e| e.to_string())?;
+            entry0[4..8].copy_from_slice(&u32::from(EFFECT_F6B6).to_le_bytes());
+            entry0[14] = role_byte;
+            norm.apply(entry0);
+            Ok(raw)
+        };
+
+        for item_id in AFFECTED_YOKAI {
+            let tpl = e.r.item(item_id)?;
+            assert_eq!(word(tpl, 0x154), 0, "yokai {item_id} must have local set 0");
+            assert_eq!(
+                e.classify_effect_role(tpl, EFFECT_F6B6)
+                    .map_err(|err| err.to_string())?,
+                (SlotRole::Ordinary, false),
+                "yokai {item_id}"
+            );
+            let ok_audit = e.audit(&build_record(item_id, 0x00)?, false);
+            assert!(
+                !ok_audit["findings"]
+                    .as_array()
+                    .ok_or("findings")?
+                    .iter()
+                    .any(|f| f["code"] == "role_marker_mismatch"),
+                "yokai {item_id} role 0 must not trigger role_marker_mismatch: {ok_audit}"
+            );
+            for bad_role in [0x01u8, 0x02u8] {
+                let bad_audit = e.audit(&build_record(item_id, bad_role)?, false);
+                assert!(
+                    bad_audit["findings"]
+                        .as_array()
+                        .ok_or("findings")?
+                        .iter()
+                        .any(|f| f["code"] == "role_marker_mismatch"
+                            && f["expected"] == 0
+                            && f["actual"] == bad_role),
+                    "yokai {item_id} role {bad_role} must fail role_marker_mismatch: {bad_audit}"
+                );
+            }
+        }
+
+        for item_id in SET_CONTROLS {
+            let tpl = e.r.item(item_id)?;
+            assert_eq!(word(tpl, 0x154), EFFECT_F6B6);
+            assert_eq!(
+                e.classify_effect_role(tpl, EFFECT_F6B6)
+                    .map_err(|err| err.to_string())?,
+                (SlotRole::Set, false),
+                "set control {item_id}"
+            );
+            let ok_audit = e.audit(&build_record(item_id, 0x01)?, false);
+            assert!(
+                !ok_audit["findings"]
+                    .as_array()
+                    .ok_or("findings")?
+                    .iter()
+                    .any(|f| f["code"] == "role_marker_mismatch"),
+                "set control {item_id} role 1 must pass: {ok_audit}"
+            );
+            let bad_audit = e.audit(&build_record(item_id, 0x00)?, false);
+            assert!(
+                bad_audit["findings"]
+                    .as_array()
+                    .ok_or("findings")?
+                    .iter()
+                    .any(|f| f["code"] == "role_marker_mismatch" && f["expected"] == 1),
+                "set control {item_id} role 0 must fail: {bad_audit}"
+            );
+        }
+
+        // Verify patch (marker-only, same-ID star edit, replacement) shares the classifier
+        // and leaves neighbor bytes unchanged.
+        let mut raw = build_record(30572, 0x01)?;
+        let neighbor_before = raw[76..100].to_vec();
+        let val = long(&raw, 52 + 8);
+        let mut marker_fix: EquipmentPatch = serde_json::from_value(json!({
+            "effects": [{"index": 0, "effect_id": EFFECT_F6B6, "value": val}]
+        }))
+        .map_err(|err| err.to_string())?;
+        e.patch(&raw, &mut marker_fix)
+            .map_err(|err| err.to_string())?;
+        assert_eq!(marker_fix.effects[0].role, Some(SlotRole::Ordinary));
+        let fixed = patch_equipment(&raw, &marker_fix).map_err(|err| err.to_string())?;
+        assert_eq!(fixed[52 + 14] & 0x03, 0);
+        assert_eq!(&fixed[76..100], neighbor_before.as_slice());
+
+        let mut star_on: EquipmentPatch = serde_json::from_value(json!({
+            "effects": [{"index": 0, "effect_id": EFFECT_F6B6, "value": val, "star": true}]
+        }))
+        .map_err(|err| err.to_string())?;
+        e.patch(&fixed, &mut star_on)
+            .map_err(|err| err.to_string())?;
+        let starred = patch_equipment(&fixed, &star_on).map_err(|err| err.to_string())?;
+        assert_eq!(starred[52 + 14] & 0x07, 4);
+        assert_eq!(&starred[76..100], neighbor_before.as_slice());
+
+        // Replacement preserves slot role as Ordinary when switching back to F6B6.
+        raw[52 + 4..52 + 8].copy_from_slice(&0x629Du32.to_le_bytes());
+        let mut replaced: EquipmentPatch = serde_json::from_value(json!({
+            "effects": [{"index": 0, "effect_id": EFFECT_F6B6, "value": val}]
+        }))
+        .map_err(|err| err.to_string())?;
+        e.patch(&raw, &mut replaced)
+            .map_err(|err| err.to_string())?;
+        assert_eq!(replaced.effects[0].role, Some(SlotRole::Ordinary));
+        let out = patch_equipment(&raw, &replaced).map_err(|err| err.to_string())?;
+        assert_eq!(out[52 + 14] & 0x03, 0);
+        assert_eq!(&out[76..100], neighbor_before.as_slice());
+        Ok(())
+    }
+
+    #[test]
+    fn hell_saw_inari_grace_audit_and_blacksmith_graces_rules() -> Result<(), String> {
+        use sha2::{Digest, Sha256};
+
+        const HELL_SAW_HEX: &str = "ce3ace3a0100be00be002e0000000040000015783c86010085000200832e020001004b2800000000b6e6ad000000000005000000a58100006672000004000000644a00000000000000000000552d000013bb00000a0000005e9708000000000000000000e99a000027cb00005e0000005f920400000000000000000071580000a07600002d0000005c030000000000000000000067f200004b84000032000000631f00000000000000000000cf0d0000a34f000000000000630c0200000000000000000000000000ffffffff00000000000000000000000000000000000000000000000000000000";
+        let bytes: Vec<u8> = HELL_SAW_HEX
+            .as_bytes()
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|p| u8::from_str_radix(std::str::from_utf8(p).unwrap_or("zz"), 16))
+            .collect::<Result<_, _>>()
+            .map_err(|e| e.to_string())?;
+        assert_eq!(bytes.len(), 232);
+        let digest = format!("{:x}", Sha256::digest(&bytes));
+        assert_eq!(
+            digest,
+            "4f90841d5e8a7edb043574abffd190e2b19e1c22f0502b057f0e984693262b37"
+        );
+
+        let Some(exe) = crate::pc30001_test_input::game() else {
+            return Ok(());
+        };
+        let e = Box::leak(Box::new(Equipment::load(&exe)?));
+        let item = e.r.item(0x3ACE)?;
+
+        // Natural R5 graces MUST still exclude 0x4FA3 across masks 1, 2, 4.
+        for m in [1u8, 2, 4] {
+            let mut natural = std::collections::BTreeSet::new();
+            for type_class in 1..=5 {
+                natural.extend(
+                    e.graces(
+                        item,
+                        5,
+                        m,
+                        false,
+                        PlayerState {
+                            type_class,
+                            progress: [65535; 4],
+                        },
+                    )
+                    .map_err(|err| err.to_string())?,
+                );
+            }
+            assert!(
+                !natural.contains(&0x4FA3),
+                "natural R5 graces for mask {m} must exclude Inari 0x4FA3"
+            );
+        }
+
+        // blacksmith_graces includes all 32 eligible catalog Graces on R5 non-set weapons,
+        // including 0x4FA3, and is empty on R3, accessories, soul cores, and Set items.
+        let smith = e.blacksmith_graces(item, 5, false);
+        assert!(smith.contains(&0x4FA3));
+        assert_eq!(smith.len(), 32);
+        assert!(e.blacksmith_graces(item, 3, false).is_empty());
+
+        let accessory =
+            e.r.item
+                .rows()
+                .iter()
+                .find(|r| eq::secondary(r))
+                .ok_or("missing accessory")?;
+        assert!(e.blacksmith_graces(accessory, 5, false).is_empty());
+
+        let set_item =
+            e.r.item
+                .rows()
+                .iter()
+                .find(|r| r[386] == 1 && word(*r, 0x154) != 0)
+                .ok_or("missing set weapon")?;
+        assert!(e.blacksmith_graces(set_item, 5, false).is_empty());
+
+        // Post-fix audit: ZERO hard findings, verdict natural, explicit info annotation.
+        let audit = e.audit(&bytes, false);
+        assert_eq!(audit["findings"], json!([]), "{audit}");
+        assert_eq!(audit["verdict"], "natural", "{audit}");
+        assert_eq!(
+            audit["info"],
+            json!([{"code": "blacksmith_temperable_grace", "slot": 5}]),
+            "{audit}"
+        );
+
+        // With replayed=true, keeps unverified_acquisition and affixes_replayed=true.
+        let replayed = e.audit(&bytes, true);
+        assert_eq!(replayed["findings"], json!([]), "{replayed}");
+        assert_eq!(replayed["verdict"], "unverified", "{replayed}");
+        assert_eq!(replayed["affixes_replayed"], true, "{replayed}");
+
+        // Slot 1 byte 0x0E bit 0x08 toggle does not affect Grace eligibility.
+        let mut toggled = bytes.clone();
+        toggled[0x34 + 24 + 14] ^= 0x08;
+        let toggled_audit = e.audit(&toggled, false);
+        assert_eq!(toggled_audit["findings"], json!([]), "{toggled_audit}");
+        assert_eq!(toggled_audit["verdict"], "natural", "{toggled_audit}");
+        assert_eq!(toggled_audit["info"], audit["info"]);
+
+        // Negative controls on the exact sample.
+        let mut forged_group = bytes.clone();
+        forged_group[0xAC..0xAE].copy_from_slice(&0xCFA6u16.to_le_bytes());
+        assert!(
+            !e.audit(&forged_group, false)["findings"]
+                .as_array()
+                .ok_or("findings")?
+                .is_empty(),
+            "forged group must fail audit"
+        );
+
+        let mut wrong_role = bytes.clone();
+        wrong_role[0xAC + 14] = 0x00;
+        assert!(
+            e.audit(&wrong_role, false)["findings"]
+                .as_array()
+                .ok_or("findings")?
+                .iter()
+                .any(|f| f["code"] == "role_marker_mismatch"),
+            "wrong role must fail audit"
+        );
+
+        let mut two_graces = bytes.clone();
+        let off6 = 0x34 + 6 * 24;
+        two_graces[off6..off6 + 2].copy_from_slice(&0xCFA6u16.to_le_bytes());
+        two_graces[off6 + 4..off6 + 8].copy_from_slice(&0xEB61u32.to_le_bytes());
+        two_graces[off6 + 12] = 99;
+        two_graces[off6 + 13] = 0x0C;
+        two_graces[off6 + 14] = 0x02;
+        assert!(
+            e.audit(&two_graces, false)["findings"]
+                .as_array()
+                .ok_or("findings")?
+                .iter()
+                .any(|f| f["code"] == "multiple_graces"),
+            "two graces must fail audit"
+        );
+
+        let mut bad_roll = bytes.clone();
+        bad_roll[0xAC + 12] = 98;
+        assert!(
+            e.audit(&bad_roll, false)["findings"]
+                .as_array()
+                .ok_or("findings")?
+                .iter()
+                .any(|f| f["code"] == "not_in_pool"),
+            "roll 98 must lose blacksmith Grace exemption"
+        );
+
+        let mut bad_star = bytes.clone();
+        bad_star[0xAC + 14] |= 0x04;
+        assert!(
+            !e.audit(&bad_star, false)["findings"]
+                .as_array()
+                .ok_or("findings")?
+                .is_empty(),
+            "star-flagged Grace must fail audit"
+        );
+
+        let mut bad_value = bytes.clone();
+        bad_value[0xAC + 8..0xAC + 12].copy_from_slice(&7u32.to_le_bytes());
+        assert!(
+            e.audit(&bad_value, false)["findings"]
+                .as_array()
+                .ok_or("findings")?
+                .iter()
+                .any(|f| f["code"] == "value_not_natural"),
+            "invalid value must NOT be suppressed by blacksmith Grace exemption"
+        );
         Ok(())
     }
 }

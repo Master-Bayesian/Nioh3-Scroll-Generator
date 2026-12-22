@@ -6,6 +6,7 @@ export interface Pc3EquipmentRulesFields {
   set_bonus_plus_eligible?: boolean;
   starred_effect_ids?: number[];
   known_effect_ranges?: [number, number][];
+  blacksmith_graces?: number[];
 }
 
 export interface InstalledStarMap {

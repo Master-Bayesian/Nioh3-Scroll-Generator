@@ -134,9 +134,58 @@ pub fn set_bonus_plus_check(item: &[u8; 416], rarity: u8, flags: u32) -> SetBonu
     }
 }
 
+/// Check whether a Grace effect ID/group pair passes the PC 3.0.2.0 table-level
+/// gates (Grace flag, non-star, unlocked group, reachable tier weight, school,
+/// Hell, and mode word) for Blacksmith tempering on `item`.
+///
+/// This deliberately does NOT require positive natural drop weight at `+0x28 + 4*rarity`.
+pub fn blacksmith_grace_table_eligible(
+    resources: &Resources,
+    item: &[u8; 416],
+    effect_id: u16,
+    group_id: u16,
+    hell: bool,
+    mask: u8,
+) -> bool {
+    let (Ok(effect), Ok(group)) = (resources.effect(effect_id), resources.group(group_id)) else {
+        return false;
+    };
+    if word(effect, 2) != group_id || group[0x6D] == 1 {
+        return false;
+    }
+    let effect_flags = long(effect, 0x1C);
+    let star = effect[0x20] & 8 != 0;
+    let reachable_tier = [0x44, 0x48, 0x4C]
+        .into_iter()
+        .any(|offset| f32::from_bits(long(effect, offset)) > 0.0);
+    effect_flags & 2 != 0
+        && !star
+        && reachable_tier
+        && mode_gate(
+            effect_flags,
+            word(effect, 0x50),
+            item_grace_kind(long(item, 0xB0)),
+            hell,
+            mask,
+        )
+}
+
 /// Check the saved destination and quote roll for ordinary or Grace tempering.
 /// The owned writer renormalizes the record, so the quote value is irrelevant.
 pub fn blacksmith_offer_shape(resources: &Resources, record: &[u8], slot: usize) -> bool {
+    blacksmith_offer_shape_with_graces(resources, record, slot, &[])
+}
+
+/// Same as [`blacksmith_offer_shape`], additionally accepting Graces present in
+/// `grace_catalog` (exact `(effect_id, group_id)` pairs from `grace_seeker`) on
+/// non-set, non-accessory R4/R5 weapons and armor even when natural rarity drop
+/// weight `+0x28 + 4*rarity` is zero.
+pub fn blacksmith_offer_shape_with_graces(
+    resources: &Resources,
+    record: &[u8],
+    slot: usize,
+    grace_catalog: &[(u16, u16)],
+) -> bool {
     let Some(entry) = record
         .get(0x34..0xDC)
         .and_then(|entries| entries.as_chunks::<24>().0.get(slot))
@@ -167,6 +216,17 @@ pub fn blacksmith_offer_shape(resources: &Resources, record: &[u8], slot: usize)
     let effect_flags = long(effect, 0x1C);
     let star = effect[0x20] & 8 != 0;
     if entry[14] & 2 != 0 {
+        let hell = long(record, 0x18) & 0x10_0000 != 0;
+        let group_id = word(entry, 0);
+        let in_smith_catalog = matches!(record[0x30], 4 | 5)
+            && !secondary(item)
+            && word(item, 0x154) == 0
+            && entry[14] & 4 == 0
+            && grace_catalog.contains(&(id, group_id))
+            && blacksmith_grace_table_eligible(resources, item, id, group_id, hell, 7);
+        if in_smith_catalog {
+            return true;
+        }
         // Fixed transition chains 4FB9 -> 7056 -> E121 and 7444 -> 2A1E -> AE01.
         let fixed_variant = matches!(id, 0x7056 | 0xE121 | 0x2A1E | 0xAE01);
         // Journey 5 can temper Grace tiers through tier 4. The record does
@@ -179,7 +239,7 @@ pub fn blacksmith_offer_shape(resources: &Resources, record: &[u8], slot: usize)
                 effect_flags,
                 word(effect, 0x50),
                 item_grace_kind(long(item, 0xB0)),
-                long(record, 0x18) & 0x10_0000 != 0,
+                hell,
                 7,
             )
             && f32::from_bits(long(effect, 0x28 + 4 * usize::from(record[0x30]))) > 0.0;

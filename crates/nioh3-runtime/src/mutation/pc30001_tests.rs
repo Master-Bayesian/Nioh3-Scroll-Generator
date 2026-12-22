@@ -528,3 +528,112 @@ fn v30002_profile_bindings_and_layouts_resolve_cleanly() -> Result<(), Box<dyn s
     assert!(hex(&wrapper).contains("88842483000000"));
     Ok(())
 }
+
+#[test]
+fn pc3_assembly_clears_template_residue_and_rejects_single_faults() -> Result<(), RuntimeError> {
+    use super::descriptor::{
+        assembly_descriptor_for, assembly_record_in_context_for_display,
+        new_assembly_record_for_ambient_for_display, new_assembly_record_for_display,
+        verify_assembly_preview, BUILDER_AMBIENT_IDENTITY_FIELD, BUILDER_OWN_IDENTITY_FLAG,
+    };
+
+    let own_account: u64 = 0x0110_0001_2233_4455;
+    let mut base = assembly_record(0xE604, 224_855_692, 4);
+    base[0x0F] = 0; // explicit zero revision
+    base[0x02..0x04].copy_from_slice(&((own_account >> 48) as u16).to_le_bytes());
+    base[0x04..0x06].copy_from_slice(&((own_account >> 32) as u16).to_le_bytes());
+    base[0x14..0x18].copy_from_slice(&(own_account as u32).to_le_bytes());
+    base[0x32] = 2; // nonzero pity must be cleared
+    base[0xDC..0xE0].copy_from_slice(&3u32.to_le_bytes());
+    // Distinct stage-one payload marker bytes that must survive pairing unchanged.
+    base[0x34..0x38].copy_from_slice(&0x1234_5678u32.to_le_bytes());
+    base[0x38..0x3C].copy_from_slice(&0x0000_BEEFu32.to_le_bytes());
+
+    let mut clean = base.clone();
+    clean[0x0A] = 0;
+    clean[0x0B] = 0;
+    clean[0x0E] = 0;
+
+    for display in [pc::DISPLAY, pc::V30002_DISPLAY] {
+        let expected_desc = assembly_descriptor_for(&clean, false, display)?;
+        let expected_fixed = new_assembly_record_for_display(&clean, display)?;
+        assert_eq!(&expected_fixed[0x0A..0x0C], &[0, 0]);
+        assert_eq!(expected_fixed[0x0E], 0);
+        assert_eq!(expected_fixed[0x0F], 0);
+        assert_eq!(expected_fixed[0x32], 0);
+        assert_eq!(&expected_fixed[0x34..0xDC], &clean[0x34..0xDC]);
+
+        for (b0a, b0b, b0e) in [
+            (0x00, 0x00, 0x00),
+            (0x00, 0x00, 0x01),
+            (0x00, 0x00, 0x10),
+            (0x01, 0x00, 0x00),
+            (0x00, 0x02, 0x00),
+            (0x34, 0x12, 0x10),
+        ] {
+            let mut template = base.clone();
+            template[0x0A] = b0a;
+            template[0x0B] = b0b;
+            template[0x0E] = b0e;
+            let snapshot = template.clone();
+
+            assert_eq!(
+                assembly_descriptor_for(&template, false, display)?,
+                expected_desc
+            );
+            assert_eq!(
+                new_assembly_record_for_display(&template, display)?,
+                expected_fixed
+            );
+            // Source template bytes are never mutated.
+            assert_eq!(template, snapshot);
+            assert_eq!(&expected_fixed[0x34..0xDC], &snapshot[0x34..0xDC]);
+
+            // Own ambient identity sets bit 25; foreign clears bit 25; absent keeps fixed.
+            let own_built =
+                new_assembly_record_for_ambient_for_display(&template, own_account, display)?;
+            let other_built =
+                new_assembly_record_for_ambient_for_display(&template, own_account ^ 1, display)?;
+            let own_flags = u32::from_le_bytes(own_built[0x18..0x1C].try_into().unwrap_or([0; 4]));
+            let other_flags =
+                u32::from_le_bytes(other_built[0x18..0x1C].try_into().unwrap_or([0; 4]));
+            assert_ne!(own_flags & BUILDER_OWN_IDENTITY_FLAG, 0);
+            assert_eq!(other_flags & BUILDER_OWN_IDENTITY_FLAG, 0);
+            assert_eq!(own_flags ^ other_flags, BUILDER_OWN_IDENTITY_FLAG);
+            assert_eq!(
+                assembly_record_in_context_for_display(
+                    &template,
+                    &json!({ BUILDER_AMBIENT_IDENTITY_FIELD: own_account.to_string() }),
+                    display,
+                )?,
+                own_built
+            );
+            assert_eq!(
+                assembly_record_in_context_for_display(&template, &json!({}), display)?,
+                expected_fixed
+            );
+        }
+
+        // Valid preview with [0xFF; 8] serial sentinel passes.
+        let mut preview = expected_fixed.clone();
+        preview[0x28..0x30].fill(0xFF);
+        verify_assembly_preview(&expected_fixed, &preview)?;
+
+        // Single-fault rejections: revision, flags, slot, transfer, serial.
+        for (offset, xor) in [
+            (0x0F, 0x01u8),
+            (0x1B, 0x02),
+            (0x38, 0x01),
+            (0xDC, 0x01),
+            (0x28, 0x01),
+        ] {
+            let mut bad = preview.clone();
+            bad[offset] ^= xor;
+            assert!(
+                verify_assembly_preview(&expected_fixed, &bad).is_err(),
+                "{display}: expected rejection for fault at offset {offset:#x}"
+            );
+        }
+    }
+    Ok(())
+}

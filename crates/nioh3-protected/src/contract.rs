@@ -149,6 +149,10 @@ fn extend(value: &mut Value) {
                         "known_effect_ranges".into(),
                         json!({"type":"array","maxItems":8192,"items":{"type":"array","minItems":2,"maxItems":2,"items":{"type":"integer","minimum":0,"maximum":65535}}}),
                     );
+                    p.insert(
+                        "blacksmith_graces".into(),
+                        json!({"type":"array","maxItems":64,"items":{"type":"integer","minimum":0,"maximum":65535}}),
+                    );
                 }
                 if p.contains_key("hell_skill") && p.contains_key("inventory_key") {
                     p.insert(
@@ -952,6 +956,32 @@ fn grace_seeker_extension_preserves_raw_digest_and_validates_closed_shapes() -> 
         assert!(!contract.response_valid(&wrap_save_char(bad_flag.clone())));
         assert!(!contract.response_valid(&wrap_save_char(bad_extra.clone())));
     }
+    Ok(())
+}
+
+#[test]
+fn blacksmith_graces_extension_preserves_digest() -> Result<(), String> {
+    let mut contract =
+        Contract::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/contracts"))?;
+    contract.enable_pc30001()?;
+    assert_eq!(
+        contract.digest(),
+        "e72032aba64cbeb56f679a3d4d03372965f99c6dda565bc3fae45b5a1dbacef7"
+    );
+    let response = json!({
+        "protocol": 1, "id": "rules", "ok": true,
+        "result": {
+            "item_id": 0x3ACE, "known": true, "rarity": 5, "level": 190,
+            "hell": false, "hell_capable": true, "soul_core": false,
+            "familiarity_cap": 99900, "roles": [], "innate": [],
+            "set_effect": null, "graces": [], "blacksmith_graces": [0x4FA3],
+            "random_pool": [], "skill_pool": [], "hell_pool": [], "hell_skills": []
+        }
+    });
+    assert!(contract.response_valid(&response));
+    let mut bad = response.clone();
+    bad["result"]["blacksmith_graces"] = json!(["0x4fa3"]);
+    assert!(!contract.response_valid(&bad));
     Ok(())
 }
 

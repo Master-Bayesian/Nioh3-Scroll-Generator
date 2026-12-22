@@ -894,6 +894,7 @@ pub(crate) fn equipment_rules_json_for(
             )?);
         }
         response["graces"] = json!(graces);
+        response["blacksmith_graces"] = json!(e.blacksmith_graces(row, rarity, hell));
         response["mode_mask"] = json!(mask);
         response["starred_effect_ids"] = json!(e.starred_effect_ids());
         response["known_effect_ranges"] = json!(e.known_effect_ranges());

@@ -54,6 +54,12 @@ pub fn new_assembly_record_for_display(
     let mut result = record.to_vec();
     result[0x18..0x1C].copy_from_slice(&ASSEMBLY_FLAGS.to_le_bytes());
     result[0x1C..0x20].copy_from_slice(&0u32.to_le_bytes());
+    if crate::pc30001::is_pc3_display(display) {
+        // PC 3.0.2.0 assemble_scroll (0x24FEEB8) always initializes +0x0A..+0x0B
+        // and +0x0E to zero; neither field is imported from the descriptor.
+        result[0x0A..0x0C].fill(0);
+        result[0x0E] = 0;
+    }
     result[BUILDER_ZEROED_BYTE] = 0;
     Ok(result)
 }

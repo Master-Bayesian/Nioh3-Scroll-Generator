@@ -655,17 +655,17 @@ pub(super) fn birth_value_level(mode: u8, level: u16, flags: u32, grade: Grade) 
 }
 
 pub(crate) fn adjudicate(equipment: &'static Equipment, record: &[u8]) -> RecordAudit {
-    adjudicate_with_diagnostics(equipment, record).0
+    adjudicate_detailed(equipment, record).0
 }
 
-pub(crate) fn adjudicate_with_diagnostics(
+pub(crate) fn adjudicate_detailed(
     equipment: &'static Equipment,
     record: &[u8],
-) -> (RecordAudit, Vec<ValueDiagnostic>) {
+) -> (RecordAudit, Vec<ValueDiagnostic>, Vec<usize>) {
     let mut audit = RecordAudit::default();
     if !matches!(record.len(), BAG_BYTES | STOREHOUSE_BYTES) {
         audit.findings.push(Finding::UnknownItem);
-        return (audit, Vec::new());
+        return (audit, Vec::new(), Vec::new());
     }
     let slots = std::array::from_fn(|index| {
         let entries = record[0x34..0xDC].as_chunks::<24>().0;
@@ -678,20 +678,20 @@ pub(crate) fn adjudicate_with_diagnostics(
         )
     });
     if !audit.findings.is_empty() {
-        return (audit, Vec::new());
+        return (audit, Vec::new(), Vec::new());
     }
     let item_id = word(record, 0);
     let Ok(template) = equipment.r.item(item_id) else {
         audit.unverified.push(Finding::UnknownItem);
-        return (audit, Vec::new());
+        return (audit, Vec::new(), Vec::new());
     };
     let Ok(grade) = Grade::new(record[0x30]) else {
         audit.findings.push(Finding::UnsupportedRarity);
-        return (audit, Vec::new());
+        return (audit, Vec::new(), Vec::new());
     };
     let Ok(rarity) = equipment.r.rarity(grade.get()) else {
         audit.findings.push(Finding::UnsupportedRarity);
-        return (audit, Vec::new());
+        return (audit, Vec::new(), Vec::new());
     };
     let flags = long(record, 0x18);
     let state = EquipmentState {
@@ -801,7 +801,8 @@ pub(crate) fn adjudicate_with_diagnostics(
             }
         }
     }
-    if grace_slots.len() > 1 {
+    let grace_slot_count = grace_slots.len();
+    if grace_slot_count > 1 {
         audit
             .findings
             .push(Finding::MultipleGraces { slots: grace_slots });
@@ -825,7 +826,7 @@ pub(crate) fn adjudicate_with_diagnostics(
                     .push(Finding::StarFlagMismatch { slot: index });
             }
         }
-        return (audit, value_diags);
+        return (audit, value_diags, Vec::new());
     }
     let core_stars = (state.mode() == 9).then(|| state.core_stars(grade, &mut audit));
     if core_stars == Some(SoulCoreStarTransition::UnverifiedCounter) {
@@ -841,14 +842,44 @@ pub(crate) fn adjudicate_with_diagnostics(
         .slots
         .map(|slot| matches!(slot, SlotIdentityIntegrity::Resolved(_)));
     let shape = rules.audit_pc3_structure(record, fresh.0, occupied);
+    let grace_catalog: Vec<(u16, u16)> = nioh3_domain::grace_seeker::blacksmith_catalog()
+        .iter()
+        .map(|g| (g.effect, g.group))
+        .collect();
     let mut temperable = [false; 7];
+    let mut blacksmith_grace_slots = Vec::new();
     for (index, slot) in state.occupied() {
-        temperable[index] = eq::blacksmith_offer_shape(&equipment.r, record, index);
-        if long(slot.effect, 0x1C) & 2 != 0
-            && !equipment.grace_allows(template, slot.effect, grade.get(), state.crucible())
-        {
+        let entry = &raw_entries[index];
+        let is_grace = long(slot.effect, 0x1C) & 2 != 0;
+        let natural_grace = is_grace
+            && equipment.grace_allows(template, slot.effect, grade.get(), state.crucible());
+        let smith_catalog_match = is_grace
+            && grace_slot_count == 1
+            && word(template, 0x154) == 0
+            && nioh3_domain::grace_seeker::check_blacksmith_grace_slot(
+                nioh3_domain::grace_seeker::BlacksmithGraceCheckInput {
+                    item_type: template[386],
+                    family: long(template, 0x60),
+                    rarity: grade.get(),
+                    effect_id: slot.id,
+                    group: word(entry, 0),
+                    roll: entry[12],
+                    byte_0d: entry[13],
+                    byte_0e: entry[14],
+                },
+            )
+            .is_ok()
+            && eq::blacksmith_offer_shape_with_graces(&equipment.r, record, index, &grace_catalog);
+        temperable[index] = if is_grace {
+            smith_catalog_match || eq::blacksmith_offer_shape(&equipment.r, record, index)
+        } else {
+            eq::blacksmith_offer_shape(&equipment.r, record, index)
+        };
+        if is_grace && !natural_grace {
             let finding = Finding::NotInPool { slot: index };
-            if !shape.findings.contains(&finding) && !temperable[index] {
+            if smith_catalog_match {
+                blacksmith_grace_slots.push(index);
+            } else if !shape.findings.contains(&finding) && !temperable[index] {
                 if open_route.admits(&finding, &state)
                     || eq::secondary(template)
                         && (0..grade.get()).any(|old| {
@@ -911,7 +942,9 @@ pub(crate) fn adjudicate_with_diagnostics(
         }
     }
     audit.roles = shape.roles;
-    (audit, value_diags)
+    blacksmith_grace_slots.sort_unstable();
+    blacksmith_grace_slots.dedup();
+    (audit, value_diags, blacksmith_grace_slots)
 }
 
 #[cfg(test)]

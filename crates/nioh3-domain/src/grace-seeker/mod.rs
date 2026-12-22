@@ -18,6 +18,208 @@ pub type Record = [u8; EQUIPMENT_RECORD_BYTES];
 const GRACE_FLAG: u8 = 0x02;
 const POOL_LEN: usize = 32;
 
+/// Number of Blacksmith-temperable Graces in [`CATALOG`] (`CATALOG[..BLACKSMITH_POOL_LEN]`).
+pub const BLACKSMITH_POOL_LEN: usize = POOL_LEN;
+
+/// The 32 Blacksmith-catalog Grace `(effect, group)` pairs in draw order.
+pub fn blacksmith_catalog() -> &'static [Grace] {
+    &CATALOG[..POOL_LEN]
+}
+
+/// Return true if `(effect, group)` exactly matches one of the 32 Blacksmith-catalog Graces.
+pub fn is_blacksmith_grace(effect: u16, group: u16) -> bool {
+    CATALOG[..POOL_LEN].contains(&Grace { effect, group })
+}
+
+/// Lookup a Blacksmith-catalog Grace by effect ID only.
+pub fn blacksmith_grace_by_id(effect: u16) -> Option<Grace> {
+    CATALOG[..POOL_LEN]
+        .iter()
+        .copied()
+        .find(|g| g.effect == effect)
+}
+
+/// Reason a held slot does not satisfy the Blacksmith-temperable Grace contract.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BlacksmithGraceIneligibility {
+    NotInCatalog,
+    UnsupportedFamily,
+    UnsupportedRarity,
+    WrongRoleOrGroup,
+    Locked,
+    SetFlagged,
+    StarFlagged,
+    InvalidRoll,
+}
+
+/// Encoded slot and item header fields needed to check Blacksmith Grace eligibility.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BlacksmithGraceCheckInput {
+    pub item_type: u8,
+    pub family: u32,
+    pub rarity: u8,
+    pub effect_id: u16,
+    pub group: u16,
+    pub roll: u8,
+    pub byte_0d: u8,
+    pub byte_0e: u8,
+}
+
+/// Validate one slot against the PC 3.0.2.0 Blacksmith Grace destination contract
+/// (exact ID + group, non-accessory weapon/armor family, R4/R5 grade, Grace role
+/// `0x02`, roll `99`, unlocked `+0x0D`, non-Set, non-star).
+///
+/// Table-level tier/mode/school/Hell gates are verified by the caller against the
+/// installed effect tables.
+pub fn check_blacksmith_grace_slot(
+    input: BlacksmithGraceCheckInput,
+) -> Result<Grace, BlacksmithGraceIneligibility> {
+    if !supported_family(input.item_type, input.family) {
+        return Err(BlacksmithGraceIneligibility::UnsupportedFamily);
+    }
+    if !matches!(input.rarity, 4 | 5) {
+        return Err(BlacksmithGraceIneligibility::UnsupportedRarity);
+    }
+    let Some(grace) = CATALOG
+        .iter()
+        .copied()
+        .find(|g| g.effect == input.effect_id)
+    else {
+        return Err(BlacksmithGraceIneligibility::NotInCatalog);
+    };
+    if grace.group != input.group || input.byte_0e & GRACE_FLAG == 0 {
+        return Err(BlacksmithGraceIneligibility::WrongRoleOrGroup);
+    }
+    if !CATALOG[..POOL_LEN].contains(&grace) {
+        return Err(BlacksmithGraceIneligibility::NotInCatalog);
+    }
+    if input.byte_0d & 0x40 != 0 {
+        return Err(BlacksmithGraceIneligibility::Locked);
+    }
+    if input.byte_0e & 0x01 != 0 {
+        return Err(BlacksmithGraceIneligibility::SetFlagged);
+    }
+    if input.byte_0e & STAR_ENTRY_FLAG != 0 {
+        return Err(BlacksmithGraceIneligibility::StarFlagged);
+    }
+    if input.roll != 99 {
+        return Err(BlacksmithGraceIneligibility::InvalidRoll);
+    }
+    Ok(grace)
+}
+
+/// Predecessor witness proving that tempering `predecessor` under the shipped
+/// Blacksmith draw/accept model reproduces the exact held record bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PredecessorWitness {
+    pub slot: usize,
+    pub predecessor: Grace,
+    pub target: Grace,
+    pub seed: u32,
+    pub high: u16,
+    pub pool_size: usize,
+    pub index: usize,
+}
+
+/// Legal predecessor Graces that can temper directly into `target`.
+/// Respects self-exclusion and paired-only transitions (`F20A <-> AE01`, `1B54 <-> E121`).
+pub fn blacksmith_predecessors(target: Grace) -> Vec<Grace> {
+    pool(target)
+}
+
+/// Check whether `predecessor` transitions into the exact held record bytes at `slot`.
+pub fn blacksmith_transition_roundtrip(
+    bytes: &[u8],
+    ctx: Context,
+    slot: usize,
+    predecessor: Grace,
+) -> Result<Option<PredecessorWitness>, Error> {
+    if ctx.version != (3, 0, 2) {
+        return Err(Error::UnsupportedVersion);
+    }
+    if ctx.difficulty != 4 {
+        return Err(Error::UnsupportedDifficulty);
+    }
+    if !(1..=3).contains(&ctx.item_type) {
+        return Err(Error::UnsupportedItem);
+    }
+    let r: Record = bytes.try_into().map_err(|_| Error::WrongLength)?;
+    if !matches!(r[48], 4 | 5) {
+        return Err(Error::UnsupportedRarity);
+    }
+    if word(&r, 12) != 0 {
+        return Err(Error::UnverifiedCounter);
+    }
+    if slot >= EFFECT_ENTRY_COUNT {
+        return Err(Error::InconsistentSlot);
+    }
+    let k = identify(&r)?;
+    if k != slot {
+        return Err(Error::InconsistentSlot);
+    }
+    let a = entry(slot);
+    if r[a + 12] != 99 || r[a + 13] & 0x40 != 0 || r[a + 14] & (0x01 | STAR_ENTRY_FLAG) != 0 {
+        return Ok(None);
+    }
+    let target = Grace {
+        effect: dword(&r, a + 4) as u16,
+        group: word(&r, a),
+    };
+    if !CATALOG[..POOL_LEN].contains(&target)
+        || !blacksmith_predecessors(target).contains(&predecessor)
+    {
+        return Ok(None);
+    }
+    let mut candidate = r;
+    accept(&mut candidate, slot, predecessor);
+    let (step, locked) = draw(&candidate, slot)?;
+    if locked || step.candidate != Some(target) {
+        return Ok(None);
+    }
+    let Some(index) = step.index else {
+        return Ok(None);
+    };
+    accept(&mut candidate, slot, target);
+    if candidate != r {
+        return Ok(None);
+    }
+    Ok(Some(PredecessorWitness {
+        slot,
+        predecessor,
+        target,
+        seed: step.seed,
+        high: step.high,
+        pool_size: step.pool_size,
+        index,
+    }))
+}
+
+/// Find the first normalized Blacksmith predecessor Grace that round-trips to `bytes`.
+pub fn blacksmith_predecessor_witness(
+    bytes: &[u8],
+    ctx: Context,
+    slot: usize,
+) -> Result<Option<PredecessorWitness>, Error> {
+    let r: Record = bytes.try_into().map_err(|_| Error::WrongLength)?;
+    if slot >= EFFECT_ENTRY_COUNT {
+        return Err(Error::InconsistentSlot);
+    }
+    let a = entry(slot);
+    let Ok(effect) = u16::try_from(dword(&r, a + 4)) else {
+        return Ok(None);
+    };
+    let target = Grace {
+        effect,
+        group: word(&r, a),
+    };
+    for pred in blacksmith_predecessors(target) {
+        if let Some(witness) = blacksmith_transition_roundtrip(bytes, ctx, slot, pred)? {
+            return Ok(Some(witness));
+        }
+    }
+    Ok(None)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Grace {
     pub effect: u16,

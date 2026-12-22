@@ -106,14 +106,31 @@ fn installed_prediction(
     slots.as_flattened_mut().copy_from_slice(&b[52..220]);
     let mut n = 0;
     for (i, s) in slots.iter().enumerate() {
-        let id = long(s, 4);
-        if id == u32::MAX && word(s, 0) == 0 {
+        // PC 3.0.2.0 2504C7C..9F / 2500E21..7C: occupancy is strictly prefix word != 0.
+        // Trailing zero-prefix slots (including residual Grace IDs) are unoccupied.
+        if word(s, 0) == 0 {
             continue;
         }
-        let x = r.effect(u16::try_from(id).map_err(|_| "invalid effect")?)?;
-        if n != i || id == 0 || s[12] > 100 || s[13] & 63 >= 32 || word(x, 2) != word(s, 0) {
-            return Err("invalid scroll slot".into());
+        if n != i {
+            return Err(format!("slot {i}: occupied slot after empty slot"));
         }
+        let id = long(s, 4);
+        if id == 0 || id == u32::MAX {
+            return Err(format!("slot {i}: invalid effect id {id:#x}"));
+        }
+        let id_u16 =
+            u16::try_from(id).map_err(|_| format!("slot {i}: unsupported effect id {id:#x}"))?;
+        let _x = r
+            .effect(id_u16)
+            .map_err(|_| format!("slot {i}: unknown effect id {id_u16}"))?;
+        if s[12] > 100 {
+            return Err(format!("slot {i}: roll out of range ({})", s[12]));
+        }
+        if s[13] & 63 >= 32 {
+            return Err(format!("slot {i}: category out of range ({})", s[13] & 63));
+        }
+        // PC 3.0.2.0 201FBA / 201FE6..F2 resolves exclusion groups from the effect
+        // table rather than comparing against the stored prefix word.
         n += 1;
     }
     if n == 0 {
@@ -121,6 +138,7 @@ fn installed_prediction(
     }
     let replace =
         |source: &Slots, target: usize, salt: u16, prior: &[u16]| -> Result<[u8; 24], String> {
+            // Preserve all 7 physical (id, roll) pairs for reroll_seed (2500CE7..D4B).
             let entries = source.map(|s| (long(&s, 4), s[12]));
             let (_, mut rng) = sc::reroll_seed(seed, ctx.grade, target as u8, salt, entries)?;
             let mut caps = r.capacities(ctx.grade);
@@ -130,7 +148,12 @@ fn installed_prediction(
                 if i == target {
                     continue;
                 }
-                groups.push(word(s, 0));
+                let id_u16 = u16::try_from(long(s, 4))
+                    .map_err(|_| format!("slot {i}: unsupported effect id {:#x}", long(s, 4)))?;
+                let effect = r
+                    .effect(id_u16)
+                    .map_err(|_| format!("slot {i}: unknown effect id {id_u16}"))?;
+                groups.push(word(effect, 2));
                 if s[14] & 3 == 0 {
                     let c = usize::from(s[13] & 63);
                     caps[c] = caps[c].saturating_sub(1);
@@ -140,16 +163,23 @@ fn installed_prediction(
             if target < n && !r.category_pool(ctx.grade, &used)?.is_empty() {
                 r.category_allocator(ctx.grade, &mut used, 0, &mut rng)?;
             }
+            // Preserve target tail on occupied replacements (tested by installed_calamity_path_round_trips);
+            // for painting into target == n, mask tail_1 to bit 0 per PC 3.0.2.0 2500DB6..DC2.
             let tail_1 = if target < n {
                 long(&source[target], 0x14)
             } else {
-                0
+                long(&source[target], 0x14) & 1
+            };
+            // PC 3.0.2.0 2500FA2 compares the original target ID even when target == n.
+            let old = match long(&source[target], 4) {
+                0 | u32::MAX => None,
+                raw => u16::try_from(raw).ok(),
             };
             let pool = r.candidates(
                 ctx,
                 CandidateFilter {
                     column: r.weight_slot(ctx.item, mode, target < n)?,
-                    old: (target < n).then(|| word(&source[target], 4)),
+                    old,
                     prior_groups: &groups,
                     caps: &caps,
                     slot: CandidateSlot::replacement(tail_1),
@@ -162,6 +192,8 @@ fn installed_prediction(
             let mut result = [0; 24];
             if target < n {
                 result[0x10..].copy_from_slice(&source[target][0x10..]);
+            } else {
+                result[0x14..0x18].copy_from_slice(&tail_1.to_le_bytes());
             }
             result[4..6].copy_from_slice(&id.to_le_bytes());
             result[14] = (r.effect(id)?[32] >> 1) & 4;
@@ -213,4 +245,149 @@ fn installed_prediction(
     Ok(
         json!({"completion_prediction":{"ordinary_completion_only":true,"reveal_status":"unknown","seed":seed,"counter":counter,"pity":pity,"attempts":attempts,"candidates":candidates,"painting":{"eligible":eligible,"draw":ticket.draw,"threshold":ticket.threshold,"success":success},"branches":branches}}),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FEEDBACK_627_HEX: &str = "04e610010100b400b400000000000001b700b700415bf3118000800f1ed60000efc74f0f00000000612c26000000000004040003c5ec000013b6000096000000574d0400000000000000000011370000f0df000096000000570d04000000000000000000804c000047460000120000006403000000000000000000005bbe000053ea00000f00000064110000000000000000000053a900007a3e0000500000006417000000000000000000000000000068ce000000000000000c0200000000000000000000000000ffffffff00000000000000000000000000000000000000000000000000000000";
+
+    fn decode_record(hex: &str) -> ScrollRecordBytes {
+        let bytes: Vec<u8> = hex
+            .as_bytes()
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| {
+                u8::from_str_radix(std::str::from_utf8(pair).unwrap_or("zz"), 16).unwrap_or(0)
+            })
+            .collect();
+        ScrollRecordBytes::from_slice(&bytes).expect("valid 232-byte scroll record")
+    }
+
+    #[test]
+    fn feedback_627_stale_prefix_and_trailing_zero_prefix_grace_parity() {
+        let Some(exe) = crate::pc30001_test_input::game() else {
+            return;
+        };
+        let _ = std::env::set_var("NIOH3_PC30001_EXECUTABLE", &exe);
+        let Ok(eq) = crate::pc30001::installed() else {
+            return;
+        };
+        let r = &eq.r;
+        let record = decode_record(FEEDBACK_627_HEX);
+
+        // Verify the installed effect groups for slots 2..=5.
+        assert_eq!(word(r.effect(17991).unwrap(), 2), 0xB6A5);
+        assert_eq!(word(r.effect(59987).unwrap(), 2), 0xECC1);
+        assert_eq!(word(r.effect(15994).unwrap(), 2), 0xD405);
+        assert_eq!(word(r.effect(52840).unwrap(), 2), 0xA953);
+
+        // Prediction succeeds with count=5 (reroll choices are slots 1, 2, 3, 4; never 5).
+        let pred = installed_prediction(r, &record, 0).expect("line 627 must succeed");
+        let cp = &pred["completion_prediction"];
+        let candidates = cp["candidates"].as_array().unwrap();
+        let choice_slots: Vec<u64> = candidates
+            .iter()
+            .map(|c| c["slot"].as_u64().unwrap())
+            .collect();
+        assert_eq!(choice_slots, vec![1, 2, 3, 4]);
+        assert_eq!(cp["painting"]["eligible"], true);
+
+        // Untouched slots keep their exact raw stale prefix bytes (never normalized in place).
+        let branches = cp["branches"].as_array().unwrap();
+        assert_eq!(branches.len(), 5); // keep + 4 reroll choices
+        let keep_bytes = decode_record(branches[0]["record_hex"].as_str().unwrap());
+        for untouched in [2usize, 3, 4] {
+            let off = 52 + untouched * 24;
+            assert_eq!(
+                &keep_bytes.as_bytes()[off..off + 24],
+                &record.as_bytes()[off..off + 24],
+                "untouched slot {untouched} must remain byte-identical"
+            );
+        }
+        // Painting (when successful) targets slot 5, overwriting the trailing zero-prefix Grace.
+        if cp["painting"]["success"] == true {
+            assert_eq!(branches[0]["painting_effect"]["slot"], 5);
+        } else {
+            // Confirm raw slot 5 bytes stay untouched when painting does not fire.
+            let off5 = 52 + 5 * 24;
+            assert_eq!(
+                &keep_bytes.as_bytes()[off5..off5 + 24],
+                &record.as_bytes()[off5..off5 + 24]
+            );
+        }
+
+        // Physical (id, roll) seed inputs stay unchanged: changing slot 5's residual roll
+        // from 0 to 50 still parses as count=5 AND changes the reroll RNG stream.
+        let mut residual_roll = record.as_bytes().to_vec();
+        residual_roll[52 + 5 * 24 + 12] = 50;
+        let pred_residual = installed_prediction(
+            r,
+            &ScrollRecordBytes::from_slice(&residual_roll).unwrap(),
+            0,
+        )
+        .expect("nonzero residual roll must remain accepted");
+        assert_ne!(
+            pred_residual["completion_prediction"]["candidates"], cp["candidates"],
+            "slot 5 physical roll must remain part of reroll_seed inputs"
+        );
+
+        // Multi-round branch validity: every returned branch feeds cleanly into the next round.
+        for branch in branches {
+            let next_rec = decode_record(branch["record_hex"].as_str().unwrap());
+            let next_pred = installed_prediction(r, &next_rec, 0).expect("round 2 branch valid");
+            assert_eq!(
+                next_pred["completion_prediction"]["counter"],
+                cp["counter"].as_u64().unwrap() + 1
+            );
+        }
+
+        // Negative controls with structured per-slot diagnostics.
+        let mutate = |f: &dyn Fn(&mut [u8])| {
+            let mut buf = record.as_bytes().to_vec();
+            f(&mut buf);
+            installed_prediction(r, &ScrollRecordBytes::from_slice(&buf).unwrap(), 0)
+        };
+        let err_hole = mutate(&|buf| {
+            buf[52 + 2 * 24] = 0;
+            buf[52 + 2 * 24 + 1] = 0;
+        })
+        .unwrap_err();
+        assert_eq!(err_hole, "slot 3: occupied slot after empty slot");
+
+        let err_roll = mutate(&|buf| {
+            buf[52 + 3 * 24 + 12] = 101;
+        })
+        .unwrap_err();
+        assert_eq!(err_roll, "slot 3: roll out of range (101)");
+
+        let err_cat = mutate(&|buf| {
+            buf[52 + 2 * 24 + 13] = 32;
+        })
+        .unwrap_err();
+        assert_eq!(err_cat, "slot 2: category out of range (32)");
+
+        let err_zero_id = mutate(&|buf| {
+            buf[52 + 2 * 24 + 4..52 + 2 * 24 + 8].fill(0);
+        })
+        .unwrap_err();
+        assert_eq!(err_zero_id, "slot 2: invalid effect id 0x0");
+
+        let err_unknown_id = mutate(&|buf| {
+            buf[52 + 2 * 24 + 4..52 + 2 * 24 + 8].copy_from_slice(&0xDEADu32.to_le_bytes());
+        })
+        .unwrap_err();
+        assert_eq!(err_unknown_id, "slot 2: unknown effect id 57005");
+
+        let err_empty = mutate(&|buf| {
+            for slot in 0..7 {
+                buf[52 + slot * 24] = 0;
+                buf[52 + slot * 24 + 1] = 0;
+            }
+        })
+        .unwrap_err();
+        assert_eq!(err_empty, "empty scroll");
+    }
 }
