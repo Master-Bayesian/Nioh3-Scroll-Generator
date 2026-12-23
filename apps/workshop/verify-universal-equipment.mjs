@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { writeFile } from "node:fs/promises";
 
-function fixture() {
+function fixture(triple = false) {
   const base = window.operations.execute;
   const jobs = new Map();
   let operation;
@@ -15,7 +15,7 @@ function fixture() {
     rarity: 4,
     candidate_digest: "e".repeat(64),
     quality: 89,
-    roles: ["random"],
+    roles: triple ? ["random", "random"] : ["random"],
     set_bonus_plus: true,
     slots: Array.from({ length: 7 }, (_, index) => ({
       index,
@@ -27,6 +27,10 @@ function fixture() {
       star: false,
     })),
   };
+  if (triple) {
+    hit.slots[0].effect_id = 2279;
+    hit.slots[1] = {...hit.slots[0], index: 1, effect_id: 2754};
+  }
   window.affix = { calls: [], cancel: [], fault: "" };
   const test = window.affix;
   window.operations.execute = async (cmd) => {
@@ -49,7 +53,7 @@ function fixture() {
                 ? "exhausted"
                 : "pass_limit",
         cursor: q.action === "search" && !q.cursor ? "next" : null,
-        choices: [[2254, 1], [2279, 1], [44634, 1]],
+        choices: [[2254, 1], [2279, 1], [triple ? 2754 : 44634, 1]],
         graces: [],
         counts: {
           scope: 1,
@@ -118,7 +122,7 @@ function fixture() {
     }
     if (method === "runtime.equipment_add_prepare") {
       const { candidate_digest, quality, roles, ...header } = hit;
-      assertFixture(candidate_digest.length === 64 && quality === 89 && roles.length === 1);
+      assertFixture(candidate_digest.length === 64 && quality === 89 && roles.length === (triple ? 2 : 1));
       const plan_digest = "a".repeat(64);
       const comparison = {
         ...structuredClone(header),
@@ -467,12 +471,81 @@ export async function verifyUniversal(openEditor, output, record) {
     await live.locator('[data-field="level"]').fill("190");
     assert.match(await live.locator(".live-equipment-form .seed-chip").innerText(), /体力.*或者.*技之深奥/);
     assert.ok(await button("prepare-equipment").isDisabled());
-    const trace = await live.evaluate(() => window.affix.calls.map((c) => c.method));
+    await live.locator(".character-sections button").first().click();
+    const earlier = await live.evaluate(() => window.affix.calls.map(c => c.method));
+    await live.evaluate(fixture, true);
+    await live.locator(".character-sections button").nth(1).click();
+    await button("universal-mode").click();
+    await button("affix-catalog").click();
+    for (const id of [2279, 2754]) {
+      await live.locator(".affix-search .effect-picker input").click();
+      await live.locator('.affix-search [data-effect-id="'+id+'"]').click();
+    }
+    await button("affix-search").click();
+    await button("affix-adopt").click();
+    await button("prepare-equipment").click();
+    await button("confirm-equipment").waitFor();
+    const key = "nioh3-live-equipment-add";
+    const stored = await live.evaluate(k => JSON.parse(localStorage.getItem(k)), key);
+    assert.deepEqual(stored.wanted, [[2279], [2754]]);
+    assert.deepEqual(stored.scopeIds, [2254, 2279, 2754]);
+    const requirements = live.locator(".live-equipment-state-panel p.equipment-notes");
+    const labels = {};
+    async function checkLabels(stage) {
+      for (const colors of ["on", "off"]) {
+        await live.evaluate(value => document.documentElement.dataset.affixRarityColors = value, colors);
+        for (const title of ["简体中文", "English", "日本語", "简体中文"]) {
+          if (title !== "简体中文" || await live.locator("html").getAttribute("lang") !== "zh-CN") {
+            await live.locator(".language-button").click();
+            await live.locator(".side-popup button").filter({hasText:title}).click();
+          }
+          const text = await requirements.innerText();
+          if (stage === "legacy") {
+            assert.match(text, /08E7.*0AC2/);
+            assert.doesNotMatch(text, /#\d/);
+          } else {
+            assert.match(text, title === "简体中文" ? /体力 · #2.*体力 · #3/ : /#2.*#3/);
+            if (stage === "prepared") labels[title] = text;
+            else assert.equal(text, labels[title]);
+          }
+        }
+      }
+      assert.ok(await button("confirm-equipment").isEnabled());
+      assert.ok(await button("execute-equipment").isDisabled());
+      await button("confirm-equipment").check();
+      assert.ok(await button("execute-equipment").isEnabled());
+    }
+    async function remount(review) {
+      await live.locator(".character-sections button").first().click();
+      if (review) await live.evaluate(([k,v]) => localStorage.setItem(k, JSON.stringify(v)), [key,review]);
+      await live.locator(".character-sections button").nth(1).click();
+      await button("confirm-equipment").waitFor();
+      assert.equal(await live.evaluate(() => window.affix.calls.filter(c => c.method.endsWith("_status")).at(-1).params.operation_id), stored.operation_id);
+    }
+    await checkLabels("prepared");
+    await remount();
+    await checkLabels("recovered");
+    delete stored.scopeIds;
+    await remount(stored);
+    await checkLabels("legacy");
+    for (const scopeIds of [[-1], [1.5], Array(4097).fill(2254)]) {
+      await remount({...stored, scopeIds});
+      assert.match(await requirements.innerText(), /08E7.*0AC2/);
+      assert.ok(await button("confirm-equipment").isEnabled());
+    }
+    delete stored.expected;
+    delete stored.version;
+    await remount(stored);
+    assert.ok(await button("confirm-equipment").isDisabled());
+    await button("cancel-equipment").click();
+    await button("new-equipment").click();
+    record("Live review preserves sibling ordinals or exact IDs without weakening provenance", true);
+    const trace = earlier.concat(await live.evaluate(() => window.affix.calls.map((c) => c.method)));
     assert.equal(trace.filter((m) => m.endsWith("_execute")).length, 0);
-    assert.equal(trace.filter((m) => m.endsWith("_prepare")).length, 6);
+    assert.equal(trace.filter((m) => m.endsWith("_prepare")).length, 7);
     assert.ok(trace.includes("runtime.equipment_add_status"));
     await live.close();
-    await writeFile(join(output, "universal-equipment.json"), JSON.stringify({ geometry, trace }, null, 2));
+    await writeFile(join(output, "universal-equipment.json"), JSON.stringify({ geometry, trace, labels }, null, 2));
     record("Universal live preview parity, missing and corrupt review recovery, no automatic write", true);
   } catch (error) {
     if (!page.isClosed()) await page.screenshot({ path: join(output, "affix-failure.png") });

@@ -49,15 +49,22 @@ const effectName=(id:number)=>fillTemplateSlots(plainGameText(effectNames.get(id
 // This catalog has Chinese item names only. Keep exact game names instead of
 // translating their substrings as unrelated interface terms.
 const itemName=(id:number)=>{const name=catalog.find(row=>row.id===id)?.name;return name?nameLabel(plainGameText(name)):String(id);};
-type WantedReview = {kind: "known"; groups: number[][]; expected?:AffixHit} | {kind: "invalid"};
+type WantedReview = {kind: "known"; groups: number[][]; expected?:AffixHit; scopeIds?:number[]} | {kind: "invalid"};
 const manualReview: WantedReview = {kind: "known", groups: []};
+
+// Display metadata only. Missing or malformed scope must never affect preview authorization.
+function displayScope(value: unknown): number[] | undefined {
+  if (!Array.isArray(value) || !value.length || value.length > 4096 ||
+      !value.every(id => Number.isInteger(id) && id >= 0 && id <= 65535)) return undefined;
+  return [...new Set<number>(value)];
+}
 
 function storedOperation(): {operationId: string; review: WantedReview} | null {
   const value = localStorage.getItem(STORAGE);
   const universal = localStorage.getItem(UNIVERSAL_STORAGE);
   const validId = (id: unknown): id is string => typeof id === "string" && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id);
   if (!value && !universal) return null;
-  let parsed: {operation_id?: unknown; wanted?: number[][];version?:number;expected?:AffixHit} | null = null;
+  let parsed: {operation_id?: unknown; wanted?: number[][];version?:number;expected?:AffixHit;scopeIds?:unknown} | null = null;
   try { parsed = JSON.parse(value ?? "null"); } catch { /* The independent UUID still owns status and cancel. */ }
   if (validId(universal) && parsed?.operation_id !== universal)
     return {operationId:universal,review:{kind:"invalid"}};
@@ -70,7 +77,7 @@ function storedOperation(): {operationId: string; review: WantedReview} | null {
   const verified=valid && parsed.version===2 && validHit(parsed.expected) && Array.isArray(parsed.wanted) &&
     matchesWanted(parsed.expected.slots, groups);
   if (!legacy && !universal) localStorage.setItem(UNIVERSAL_STORAGE,parsed.operation_id);
-  return {operationId: parsed.operation_id, review: valid&&(legacy||verified) ? {kind: "known", groups,expected:parsed.expected} : {kind: "invalid"}};
+  return {operationId: parsed.operation_id, review: valid&&(legacy||verified) ? {kind: "known", groups,expected:parsed.expected,scopeIds:displayScope(parsed.scopeIds)} : {kind: "invalid"}};
 }
 function integer(value:string,min:number,max:number):number|null {
   if(!/^\d+$/.test(value))return null;
@@ -100,7 +107,8 @@ export function LiveEquipmentAdd({onBusy,onAdded}:{onBusy?:(busy:boolean)=>void;
   const reviewRows = useMemo(() => {
     if (wantedReview.kind !== "known") return [];
     if (wantedReview.expected && adoptedRows.length) return adoptedRows;
-    return wantedReview.groups.flat().map(id => ({id}));
+    if (!wantedReview.scopeIds) return null;
+    return [...new Set([...wantedReview.scopeIds, ...wantedReview.groups.flat()])].map(id => ({id}));
   }, [wantedReview, adoptedRows]);
   const [selection, setSelection] = useState<{identity:string; seed:string;expected?:AffixHit}|null>(null);
   const mounted=useRef(false),running=useRef(false),current=useRef<string|null>(null);
@@ -256,12 +264,13 @@ export function LiveEquipmentAdd({onBusy,onAdded}:{onBusy?:(busy:boolean)=>void;
     if(!valid||locked)return;
     const id=crypto.randomUUID();
     const required=wanted.map(entry=>entry.ids);
+    const scopeIds=expected ? displayScope(adoptedRows.map(row=>row.id)) : undefined;
     try {
-      localStorage.setItem(STORAGE,JSON.stringify({operation_id:id,wanted:required,...(expected?{version:2,expected}:{})}));
+      localStorage.setItem(STORAGE,JSON.stringify({operation_id:id,wanted:required,scopeIds,...(expected?{version:2,expected}:{})}));
       if(expected) localStorage.setItem(UNIVERSAL_STORAGE,id);
     }
     catch(error){setNotice(error, "main");return;}
-    current.current=id;setOperation(id);setWantedReview({kind: "known", groups: required,expected});setResult(null);setConfirmed(false);void request("prepare",id);
+    current.current=id;setOperation(id);setWantedReview({kind: "known", groups: required,expected,scopeIds});setResult(null);setConfirmed(false);void request("prepare",id);
   }
   function clear(){
     localStorage.removeItem(STORAGE);localStorage.removeItem(UNIVERSAL_STORAGE);current.current=null;setOperation(null);setResult(null);setWantedReview(manualReview);setConfirmed(false);clearNotices();setDropping(false);
