@@ -162,6 +162,7 @@ test("PC 3.0.2.0 Grace mode words constrain each R5 switch on eligible equipment
   for (const [id, name, word] of rows) {
     for (const mask of masks) {
       for (const rarity of [4, 5]) {
+        assert.equal(effectTierRequirement(id, name, rarity, mask, []), null);
         const req = effectTierRequirement(id, name, rarity, mask, tiers);
         if (rarity === 5 && (word & mask)) {
           assert.equal(req, null);

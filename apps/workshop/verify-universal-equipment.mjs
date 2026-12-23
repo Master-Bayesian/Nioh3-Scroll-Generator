@@ -1,4 +1,5 @@
 // Run through verify-character-draft.mjs --affix, with the same production bundle and mock bridge.
+import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { writeFile } from "node:fs/promises";
@@ -489,6 +490,8 @@ export async function verifyUniversal(openEditor, output, record) {
     const stored = await live.evaluate(k => JSON.parse(localStorage.getItem(k)), key);
     assert.deepEqual(stored.wanted, [[2279], [2754]]);
     assert.deepEqual(stored.scopeIds, [2254, 2279, 2754]);
+    const digest = ids => createHash("sha256").update("scope-v1:" + ids.join(",")).digest("hex");
+    assert.equal(stored.scopeDigest, digest(stored.scopeIds));
     const requirements = live.locator(".live-equipment-state-panel p.equipment-notes");
     const labels = {};
     async function checkLabels(stage) {
@@ -501,7 +504,7 @@ export async function verifyUniversal(openEditor, output, record) {
           }
           const text = await requirements.innerText();
           if (stage === "legacy") {
-            assert.match(text, /08E7.*0AC2/);
+            assert.match(text, /0x08E7.*0x0AC2/);
             assert.doesNotMatch(text, /#\d/);
           } else {
             assert.match(text, title === "简体中文" ? /体力 · #2.*体力 · #3/ : /#2.*#3/);
@@ -525,12 +528,20 @@ export async function verifyUniversal(openEditor, output, record) {
     await checkLabels("prepared");
     await remount();
     await checkLabels("recovered");
-    delete stored.scopeIds;
-    await remount(stored);
-    await checkLabels("legacy");
-    for (const scopeIds of [[-1], [1.5], Array(4097).fill(2254)]) {
-      await remount({...stored, scopeIds});
-      assert.match(await requirements.innerText(), /08E7.*0AC2/);
+    for (const patch of [
+      {scopeIds: [2279, 2754]}, {scopeIds: [2279]}, {scopeDigest: undefined}, {scopeIds: undefined},
+      {scopeDigest: "0".repeat(64)},
+    ]) {
+      await remount({...stored, ...patch});
+      await checkLabels("legacy");
+    }
+    // Even a matching digest cannot make incomplete or noncanonical metadata usable.
+    for (const scopeIds of [[], [2279], [2279, 2279, 2754], [2754, 2279],
+      [-1, 2279, 2754], [1.5, 2279, 2754], [2279, 2754, 65536], Array.from({length:4097}, (_, i) => i)]) {
+      await remount({...stored, scopeIds, scopeDigest: digest(scopeIds)});
+      const text = await requirements.innerText();
+      assert.match(text, /0x08E7.*0x0AC2/);
+      assert.doesNotMatch(text, /#\d/);
       assert.ok(await button("confirm-equipment").isEnabled());
     }
     delete stored.expected;

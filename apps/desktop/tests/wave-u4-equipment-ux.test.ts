@@ -96,11 +96,7 @@ test("tier guidance offers one-click R5 upgrades and unlock-on-search hints", ()
     { id: 1, name: "近距离攻击伤害" },
   ];
   const currentIds = new Set([1]);
-  const graceHint = findHigherTierHint("天照", currentIds, 4, 1, catalog);
-  assert.ok(graceHint);
-  assert.equal(graceHint.totalCount, 1);
-  assert.equal(graceHint.matches[0].name, "天照大神的恩宠");
-  assert.deepEqual(graceHint.actions, [QUICK_SWITCH_NORMAL_R5]);
+  assert.equal(findHigherTierHint("天照", currentIds, 4, 1, catalog), null);
 
   const depthHint = findHigherTierHint("深奥", currentIds, 5, 2, catalog);
   assert.ok(depthHint);
@@ -178,11 +174,19 @@ test("PC 3.0.2.0 Grace hints respect Normal, Depths and Hell restrictions", () =
   }
   const hellTiers = [{ rarity: 5, dropMask: 4, graces: [20120] }] as const;
   assert.equal(findHigherTierHint("地藏", new Set(), 5, 1, catalog, hellTiers), null);
-  for (const mask of [1, 2, 4] as const) {
-    const hint = findHigherTierHint("藏王", new Set(), 4, mask, catalog);
-    assert.equal(hint?.matches[0].requiredLabel, "需 R5");
-    assert.deepEqual(hint.actions.map(a => a.dropMask), [mask]);
-    assert.equal(findHigherTierHint("藏王", new Set(), 5, mask, catalog), null);
+  const all = [...catalog, { id: 25939, name: "天照大神的恩宠" }];
+  const masks = [1, 2, 4] as const;
+  const amaterasu = masks.map(dropMask => ({ rarity: 5, dropMask, graces: [25939] }));
+  for (const mask of masks) {
+    for (const rarity of [4, 5]) {
+      for (const { name } of all) {
+        assert.equal(findHigherTierHint(name, new Set(), rarity, mask, all, []), null);
+      }
+      const hint = findHigherTierHint("天照", new Set(), rarity, mask, all, amaterasu);
+      assert.deepEqual(hint?.actions.map(action => action.dropMask) ?? [], rarity === 4 ? [mask] : []);
+      assert.equal(findHigherTierHint("天照", new Set(), rarity, mask, all,
+        [...amaterasu, { rarity: 4, dropMask: mask, graces: [25939] }]), null);
+    }
   }
   assert.equal(findHigherTierHint("unknown", new Set(), 4, 1, [{ id: -1, name: "unknown" }]), null);
 });

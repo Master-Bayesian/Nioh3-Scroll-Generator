@@ -57,9 +57,10 @@ function formatHit(h: AffixHit) {
 export function wantedLabel(ids: readonly number[], rows: WantedRows | null, effects: readonly {effect_id:number}[] = []) {
   const label = ({id}:{id:number}) => names.get(id) ?? "未识别词条";
   // Without the original scope, show exact IDs instead of renumbering selected siblings.
+  const exactIds = rows === null;
   const scope = pickerScope(rows ?? [],label,currentLocale());
   return ids.map(id => (effects.some(e => e.effect_id === id) ? "✓ " : "") +
-    pickerLabel({id},label,scope,rows === null).text).join(" " + localize("或者") + " ");
+    pickerLabel({id},label,scope,exactIds).text).join(" " + localize("或者") + " ");
 }
 export function UniversalEquipmentSearch({ target, locked, difficulty, onAdopt, children }: Props) {
   const locale = useUiLocale();

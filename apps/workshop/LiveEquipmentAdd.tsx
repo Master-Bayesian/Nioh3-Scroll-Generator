@@ -1,3 +1,5 @@
+import { sha256 } from "@noble/hashes/sha2.js";
+import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
 import {UniversalEquipmentSearch,wantedLabel,type WantedRows} from "./UniversalEquipmentSearch";
 import {groups,ownsAffix,liveAllowed,validHit,matchesPreview,type Adoption,type AffixHit,type Comparison} from "../../packages/contracts/equipment-affix";
 import {pc30001} from "../tauri/pc30001-data";
@@ -49,14 +51,23 @@ const effectName=(id:number)=>fillTemplateSlots(plainGameText(effectNames.get(id
 // This catalog has Chinese item names only. Keep exact game names instead of
 // translating their substrings as unrelated interface terms.
 const itemName=(id:number)=>{const name=catalog.find(row=>row.id===id)?.name;return name?nameLabel(plainGameText(name)):String(id);};
-type WantedReview = {kind: "known"; groups: number[][]; expected?:AffixHit; scopeIds?:number[]} | {kind: "invalid"};
-const manualReview: WantedReview = {kind: "known", groups: []};
+type WantedReview = {kind: "known"; groups: number[][]; expected?:AffixHit; scopeIds:number[] | null} | {kind: "invalid"};
+const manualReview: WantedReview = {kind: "known", groups: [], scopeIds: null};
 
 // Display metadata only. Missing or malformed scope must never affect preview authorization.
-function displayScope(value: unknown): number[] | undefined {
-  if (!Array.isArray(value) || !value.length || value.length > 4096 ||
-      !value.every(id => Number.isInteger(id) && id >= 0 && id <= 65535)) return undefined;
-  return [...new Set<number>(value)];
+function computeScopeDigest(ids: readonly number[]): string {
+  return bytesToHex(sha256(utf8ToBytes("scope-v1:" + ids.join(","))));
+}
+
+function validScope(ids: unknown): ids is number[] {
+  return Array.isArray(ids) && ids.length > 0 && ids.length <= 4096 &&
+    ids.every((id, i) => Number.isInteger(id) && id >= 0 && id <= 0xffff && (!i || ids[i - 1] < id));
+}
+
+function displayScope(ids: unknown, digest: unknown, groups: number[][]): number[] | null {
+  if (!validScope(ids) || typeof digest !== "string" || digest !== computeScopeDigest(ids)) return null;
+  const members = new Set(ids);
+  return groups.every(group => group.every(id => members.has(id))) ? ids : null;
 }
 
 function storedOperation(): {operationId: string; review: WantedReview} | null {
@@ -64,7 +75,7 @@ function storedOperation(): {operationId: string; review: WantedReview} | null {
   const universal = localStorage.getItem(UNIVERSAL_STORAGE);
   const validId = (id: unknown): id is string => typeof id === "string" && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id);
   if (!value && !universal) return null;
-  let parsed: {operation_id?: unknown; wanted?: number[][];version?:number;expected?:AffixHit;scopeIds?:unknown} | null = null;
+  let parsed: {operation_id?: unknown; wanted?: number[][];version?:number;expected?:AffixHit;scopeIds?:unknown;scopeDigest?:unknown} | null = null;
   try { parsed = JSON.parse(value ?? "null"); } catch { /* The independent UUID still owns status and cancel. */ }
   if (validId(universal) && parsed?.operation_id !== universal)
     return {operationId:universal,review:{kind:"invalid"}};
@@ -77,7 +88,7 @@ function storedOperation(): {operationId: string; review: WantedReview} | null {
   const verified=valid && parsed.version===2 && validHit(parsed.expected) && Array.isArray(parsed.wanted) &&
     matchesWanted(parsed.expected.slots, groups);
   if (!legacy && !universal) localStorage.setItem(UNIVERSAL_STORAGE,parsed.operation_id);
-  return {operationId: parsed.operation_id, review: valid&&(legacy||verified) ? {kind: "known", groups,expected:parsed.expected,scopeIds:displayScope(parsed.scopeIds)} : {kind: "invalid"}};
+  return {operationId: parsed.operation_id, review: valid&&(legacy||verified) ? {kind: "known", groups,expected:parsed.expected,scopeIds:displayScope(parsed.scopeIds, parsed.scopeDigest, groups)} : {kind: "invalid"}};
 }
 function integer(value:string,min:number,max:number):number|null {
   if(!/^\d+$/.test(value))return null;
@@ -106,10 +117,8 @@ export function LiveEquipmentAdd({onBusy,onAdded}:{onBusy?:(busy:boolean)=>void;
   const [wantedReview, setWantedReview] = useState<WantedReview>(manualReview);
   const reviewRows = useMemo(() => {
     if (wantedReview.kind !== "known") return [];
-    if (wantedReview.expected && adoptedRows.length) return adoptedRows;
-    if (!wantedReview.scopeIds) return null;
-    return [...new Set([...wantedReview.scopeIds, ...wantedReview.groups.flat()])].map(id => ({id}));
-  }, [wantedReview, adoptedRows]);
+    return wantedReview.scopeIds?.map(id => ({id})) ?? null;
+  }, [wantedReview]);
   const [selection, setSelection] = useState<{identity:string; seed:string;expected?:AffixHit}|null>(null);
   const mounted=useRef(false),running=useRef(false),current=useRef<string|null>(null);
   const statusCardRef = useRef<HTMLDivElement>(null);
@@ -264,9 +273,11 @@ export function LiveEquipmentAdd({onBusy,onAdded}:{onBusy?:(busy:boolean)=>void;
     if(!valid||locked)return;
     const id=crypto.randomUUID();
     const required=wanted.map(entry=>entry.ids);
-    const scopeIds=expected ? displayScope(adoptedRows.map(row=>row.id)) : undefined;
+    const ids = [...new Set([...adoptedRows.map(row => row.id), ...required.flat()])].sort((a, b) => a - b);
+    const scopeIds = expected && validScope(ids) ? ids : null;
+    const scopeDigest = scopeIds ? computeScopeDigest(scopeIds) : undefined;
     try {
-      localStorage.setItem(STORAGE,JSON.stringify({operation_id:id,wanted:required,scopeIds,...(expected?{version:2,expected}:{})}));
+      localStorage.setItem(STORAGE,JSON.stringify({operation_id:id,wanted:required,scopeIds,scopeDigest,...(expected?{version:2,expected}:{})}));
       if(expected) localStorage.setItem(UNIVERSAL_STORAGE,id);
     }
     catch(error){setNotice(error, "main");return;}

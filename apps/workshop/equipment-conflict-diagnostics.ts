@@ -149,18 +149,19 @@ export function effectTierRequirement(
   // Fallback before comparison snapshots finish loading (never overrides authoritative rules).
   const installed = installedEffects.get(effectId);
   const localized = localize(effectName);
-  const isGrace = GRACE_NAME_PATTERN.test(effectName) || GRACE_NAME_PATTERN.test(localized);
+  // Grace eligibility depends on the equipment and drop pools, even at R5.
+  if (installed?.grace || GRACE_NAME_PATTERN.test(effectName) || GRACE_NAME_PATTERN.test(localized)) return null;
   const isDepth = DEPTH_NAME_PATTERN.test(effectName) || DEPTH_NAME_PATTERN.test(localized);
   const metaMinRarity = installed && installed.raw_rarity_tier >= 4 && installed.raw_rarity_tier <= 5
     ? installed.raw_rarity_tier
     : null;
-  const minRarity = isGrace || isDepth ? 5 : metaMinRarity;
+  const minRarity = isDepth ? 5 : metaMinRarity;
   const allowedMasks: DropMask[] = isDepth ? [4] : [1, 2, 4];
   if (minRarity === null || ((currentRarity ?? 0) >= minRarity && allowedMasks.includes(currentDropMask))) return null;
   return {
     minRarity,
     allowedMasks,
-    isGrace,
+    isGrace: false,
     isDepthOnly: isDepth,
     requiredLabel: formatTierRequirementLabel(minRarity, allowedMasks),
     authoritative: false,

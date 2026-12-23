@@ -12,6 +12,7 @@
     "test": "tsx --test apps/desktop/tests/*.test.ts"
   },
   "dependencies": {
+    "@noble/hashes": "2.0.1",
     "ajv": "8.20.0",
     "react": "19.2.8",
     "react-dom": "19.2.8"

@@ -111,8 +111,8 @@ export function findHigherTierHint(
     const haystack = (entry.name + " " + localized + " " + hex(entry.id)).toLowerCase();
     if (!haystack.includes(needle)) continue;
     const requirement = effectTierRequirement(entry.id, entry.name, safeRarity, dropMask, tiers);
-    if (!requirement?.quickAction || (tiers.length && !requirement.authoritative)) continue;
-    if (!requirement.authoritative && requirement.minRarity !== 5) continue;
+    if (!requirement?.quickAction) continue;
+    if (!requirement.authoritative && (tiers.length || requirement.isGrace || requirement.minRarity !== 5)) continue;
     totalCount++;
     // Only advertise actions backed by a visible match, even for a truncated list.
     if (matches.length >= 4) continue;
