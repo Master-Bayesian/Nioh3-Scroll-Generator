@@ -1,12 +1,12 @@
-# Nioh 3 Studio v0.8.20
+# Nioh 3 Studio v0.8.21
 
-Download **Nioh3Studio-0.8.20-win-x64.exe**. Back up your save before editing.
+Download **Nioh3Studio-0.8.21-win-x64.exe**. Back up your save before editing.
 
-- Auto prefers CUDA ABI v3 for deep optimization and falls back to DirectCompute. RX 9070 users can use DirectCompute and its legacy recovery path.
-- Predict and search the seventh [添画] slot on R5 scrolls. Held effects outside the current pool can be restored in their original slots.
-- Grace Seeker uses saved equipment only. It suggests a route without applying changes or accounting for material and money costs. Stop if in-game results differ.
-- On verified PC 3.0.2.0, inspect progress for 477 titles (read-only). Player Editor separately supports editing resources, Prestige Points and Shura Blood Jade.
-- Review Set Bonus+ on eligible R5 fixed sets. Legal mode enforces game bounds. Modded mode allows supported exceptions within engine and storage limits and can produce unnatural equipment. The unified weapon selector distinguishes Normal, Hell and Enhanced arts. Live Add keeps Hell disabled and distinguishes seed selection from clearing an art.
-- Skill Capacity adds calibrated maps and live markers. RenoDX SDR controls are optional. Workshop is Light-only and defaults to vermilion + workshop. Version 0.8.20 does not automatically open the early-stable notice.
+- Plan ordinary PC 3.0.2.0 scroll rerolls with a read-only, cancellable shortest-path BFS that models completion transitions, extra painting and attempt preservation, while PC 2 keeps single-step prediction.
+- Distinguish same-name effects across all three locales with local range previews, scope and journey metadata, exact ID keyboard navigation, and folding only for byte-identical payload groups.
+- Enable native six-tier affix rarity ink colors (C through SSS, toggleable in Settings, default on) and live global font scaling from 80% to 150% in 5% steps without breaking layout reachability.
+- Unify Title Progress (477 read-only titles across 9 categories) with inline Prestige Points editing under one fail-closed review flow, scope Skill Capacity era tabs inside Map & Exploration, and remove redundant Player Editor subtitles.
+- Fix five post-v0.8.20 PC 3 issues: clear fresh live scroll assembly residue (+0x0A..+0x0B, +0x0E), align completion/painting occupancy and pre-overwrite residual validation with native PC 3.0.2.0 rules, allow all 32 Blacksmith-temperable Graces (including Inari on R5 Crucible weapons), base numeric input availability on the selected effect rather than the slot role, and resolve local innate `0xF6B6` precedence on 16 Yokai weapons.
+- Fix the Tauri CSP font rule for bundled Geist WOFF2 (`font-src 'self' data:;`). Title progress writes and One-Click Loadout remain deferred to v0.8.22 pending live PC 3.0.2.0 captures.
 
-Offline checks and simulated previews cannot establish live-game compatibility, native window appearance or save persistence. Use supported game versions and verify results in game.
+Offline checks, synthetic saves and simulated previews cannot establish live-game compatibility, native gameplay writes or save persistence. Use supported game versions and verify results in game.
