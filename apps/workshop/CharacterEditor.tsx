@@ -1,3 +1,6 @@
+import {sessionOwner, sessionRead} from "../desktop/src/session-reads";
+import { selectEquipment as readSelection, readValues, type SelectionView } from "./equipment-reads";
+import { resourceEpoch } from "../tauri/pc30001-data";
 import { commitWarning } from "./operation-feedback";
 import {DropMode, type DropMask} from "./DropMode";
 import { installedItemValues, installedEffects, installedSkillNames, pc30001 } from "../tauri/pc30001-data";
@@ -43,7 +46,7 @@ import { EquipmentUnlockModal } from "./EquipmentUnlockModal";
 import type { EquipmentUnlockCounts } from "../desktop/src/operations-api";
 import { LockMark, StarIcon } from "./StarIcon";
 import { pinnedFirst, togglePinned, usePinned } from "./pinned";
-import { EMPTY_EFFECT, EffectPicker, equipmentMetadata, hex, parseEffectId } from "./EffectPicker";
+import { EMPTY_EFFECT, EffectPicker, pickerLabel, pickerScope, hex, parseEffectId } from "./EffectPicker";
 import { favoriteKey, importEquipmentFavorites, removeEquipmentFavorite, toggleEquipmentFavorite, useEquipmentFavorites, type EquipmentFavorite } from "./equipment-favorites";
 import { decodeLoadout, encodeLoadout, type LoadoutPiece } from "./loadout-code";
 import { ADD_CATALOG, ADD_SETS, ADD_TYPES, FacetFilter, MAJOR_ORDER, SET_MAJOR, TYPE_ORDER, byOrder, facetsOf, itemCatalog, kindOf, matchesClass, nameLabel, setName, setOf } from "./equipment-facets";
@@ -84,7 +87,7 @@ type Mode = "live" | "save";
 type DraftRulesState =
   | { kind: "idle" }
   | { kind: "checking"; identity: string }
-  | { kind: "ready"; identity: string; rules: EquipmentRules }
+  | ({ kind: "ready"; identity: string } & SelectionView)
   | { kind: "unverified"; identity: string };
 type Tab = "equipment" | "items";
 /** Change what the character already has, or add new equipment. */
@@ -242,6 +245,7 @@ const FINDING_LABEL: Record<string, string> = {
   invalid_familiarity: "爱用度超出允许范围。",
   invalid_set_bonus_plus: "套装+标记只适用于神宝固定套装装备。",
   set_bonus_plus_missing: "这件神宝固定套装装备缺少套装+标记，取得或加工过程待核实。",
+  crucible_r5_purification_five_affixes: "符合游戏原生的地狱武器净化异常。R4 升至 R5 时可能只保留 5 条词条，其他检查均通过。",
   crucible_r5_five_effect_window: "没有固定词条的神宝地狱武器可能在净化升级后保留 5 条词条，待实机核实。",
   invalid_defiled_state: "该装备类别不能污染，或污染等级无效（允许 0–3）。",
   defiled_state_unverified: "装备的污染状态待核实。",
@@ -462,7 +466,19 @@ const FIELD_LABEL: [keyof CharacterEquipment, string][] = [
 
 
 
-const valueCache = createSlotCache();
+const savedCharacters = sessionRead<SaveCharacter>();
+const NO_TIERS: TierRuleSnapshot[] = [];
+type DefinitionIds = NonNullable<EquipmentRules["definition_ids"]>;
+const definitionIndexes = new WeakMap<DefinitionIds,ReturnType<typeof indexDefinitions>>();
+function indexDefinitions(ids:DefinitionIds) {
+  return {supported:new Set(ids.supported),grace:new Set(ids.grace),set:new Set(ids.set),fixedZero:new Set(ids.fixed_zero)};
+}
+const valueCaches = new Map<number,ReturnType<typeof createSlotCache>>();
+function slotCache() {
+  let cache = valueCaches.get(resourceEpoch);
+  if (!cache) {valueCaches.clear();cache=createSlotCache();valueCaches.set(resourceEpoch,cache);}
+  return cache;
+}
 const installedStarCache = new Map<string, InstalledStarMap>();
 async function loadSlotValues(
   mode: Mode,
@@ -482,24 +498,25 @@ async function loadSlotValues(
     level,
     familiarityActive,
   });
-  return valueCache.load({
+  return slotCache().load({
     retryKey,
     effectId,
     rarity,
     level,
     isCurrent,
-    load: () => window.operations.execute({
-      method: pc30001 ? "save.effect_values" : "runtime.effect_values",
-      params: {
-        effect_id: effectId,
-        rarity,
-        level,
-        item_id: itemId,
-        ...(familiarityActive ? { familiarity_active: true } : {}),
-      },
-    }),
+    queued:true,
+    load: () => readValues(pc30001 && mode === "save" ? "save" : "runtime", {
+      effect_id: effectId, rarity, level, item_id: itemId, familiarity_active: familiarityActive,
+    }, isCurrent),
   });
 }
+
+// Row event handlers read current draft intent through the latest callback ref.
+const InventoryRow = React.memo(function InventoryRow({render}: {
+  entry: CharacterEquipment; selected: boolean; dirty: boolean; staged: boolean;
+  locale: string; showIds: boolean; render: () => React.ReactNode;
+}) { return render(); },(a,b) => a.entry === b.entry && a.selected === b.selected && a.dirty === b.dirty &&
+  a.staged === b.staged && a.locale === b.locale && a.showIds === b.showIds);
 
 export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   const locale = useUiLocale();
@@ -591,12 +608,12 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   );
 
   const busy = taskRunning || (mode === "save" && !!save?.busy);
-  const effectText = (id: number) => {
+  const effectText = useCallback((id: number) => {
     if (id === EMPTY_EFFECT) return "（空）";
     const name = effectNames.get(id);
     if (!name) return hex(id);
     return showIds ? name + " " + hex(id) : name;
-  };
+  }, [showIds, locale]);
   const itemText = (id: number) => {
     const name = itemCatalog[String(id)]?.[0] || "";
     if (!name) return "未收录物品 " + hex(id);
@@ -633,13 +650,13 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       );
     });
   };
-  const candidateLabel = (candidate: Candidate) => {
+  const candidateLabel = useCallback((candidate: Candidate) => {
     const range = rangeText(candidate.min, candidate.max);
     const source = modded && !range ? sourceOf(candidate.id) : "";
     const smithTag = candidate.blacksmithTemper ? " · " + localize("铁匠铺洗练") : "";
     return (candidate.star ? "✦ " : "") + effectText(candidate.id) +
-      (range ? "（" + range + "）" : source ? "〔" + source + "〕" : "") + smithTag;
-  };
+      (source ? "〔" + source + "〕" : "") + smithTag;
+  }, [modded, effectText, locale]);
 
   const row: CharacterEquipment | null = selected === NEW_SLOT ? newItem : character?.equipment.find(entry => entry.slot_index === selected) ?? null;
   const adding = selected === NEW_SLOT;
@@ -649,10 +666,11 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   }, [selected, row?.item_id]);
   const addCandidates = useMemo(() => {
     const needle = addQuery.trim().toLowerCase();
+    if (section !== "add" || mode !== "save") return [];
     return ADD_CATALOG
       .filter(item => matchesClass(item.id, item, addKind, addType) && (!addSchool || item.school === addSchool))
       .filter(item => !needle || searchable(item.name + " " + item.major + " " + item.type + " " + hex(item.id)).toLowerCase().includes(needle));
-  }, [addQuery, addKind, addType, addSchool]);
+  }, [section, mode, addQuery, addKind, addType, addSchool]);
   /** Counts per class and per type within each class, for the filter chips. */
   const groups = useMemo(() => {
     const tree = new Map<string, { total: number; types: Map<string, number> }>();
@@ -783,7 +801,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     const identity = JSON.stringify([mode, saveId, save?.inventory?.source_sha256 ?? null]);
     if (automaticCharacterLoad.current === identity) return;
     automaticCharacterLoad.current = identity;
-    void load();
+    void load(mode,true);
   }, [mode, saveId, save?.busy, save?.inventory?.source_sha256, busy, characterMatchesSave]);
   const revealRef = useRef<{ tab: Tab; key: number } | null>(null);
   const missingRef = useRef<string | null>(null);
@@ -933,16 +951,25 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     : [30000, 55000, 75000, 90000, 99900, 99900][rarity] ?? 99900;
   const draftFamiliarity = draft ? parseFamiliarity(draft.familiarity) : null;
   const fullFamiliarity = !adding && familiarityCapForRarity > 0 && draftFamiliarity !== null && draftFamiliarity >= familiarityCapForRarity;
-  const ruleIdentity = row && rarity !== null && level !== null
-    ? JSON.stringify([row.slot_index, row.item_id, rarity, level, draftHell, fullFamiliarity, dropMask, mode])
+  const slotRequests = adding && !modded ? [] : draft?.effects.flatMap((effect,index) => {
+    const id = parseEffectId(effect.id);
+    const original = row?.effects[index];
+    return id === null || id > 0xffff ? [] : [{index,effect_id:id,
+      original_id:original && original.effect_id <= 0xffff ? original.effect_id : null,
+      original_applied: original?.familiarity_applied === true}];
+  }) ?? [];
+  const ruleIdentity = row && rarity !== null && level !== null && !(section === "add" && mode === "live")
+    ? JSON.stringify([row.slot_index, row.item_id, row.record_sha256,
+      mode === "save" ? save?.inventory?.source_sha256 : null, rarity, level, draftHell, fullFamiliarity,
+      dropMask, mode, resourceEpoch, pc30001 && [adding,draftFamiliarity,slotRequests]])
     : null;
   const rules = ruleState.kind === "ready" && ruleState.identity === ruleIdentity ? ruleState.rules : null;
   const cap = rules?.familiarity_cap;
-  const activeValueContext = row && rules?.known && cap !== undefined ? {
+  const activeValueContext = useMemo(() => row && rules?.known && cap !== undefined ? {
     level: level ?? undefined, rarity: rarity ?? undefined,
     familiar: !adding && cap > 0 && draftFamiliarity !== null && draftFamiliarity >= cap,
     accessory: itemValues?.accessory,
-  } : undefined;
+  } : undefined, [row?.item_id,rules?.known,cap,level,rarity,adding,draftFamiliarity,itemValues?.accessory]);
   const slotFamiliarityActive = (index: number) => {
     if (adding || !draftFamiliarity || (pc30001 && !(cap && cap > 0))) return false;
     if (pc30001 ? activeValueContext?.familiar : fullFamiliarity) return true;
@@ -991,86 +1018,32 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     }
     let live = true;
     setRuleState({ kind: "checking", identity: ruleIdentity });
-    window.operations
-      .execute({
-        method: pc30001 && mode==="save" ? "save.equipment_rules" : "runtime.equipment_rules",
-        params: {
-          item_id: row.item_id,
-          ...(pc30001 ? {mode_mask:dropMask} : {}),
-          rarity,
-          level,
-          hell: draftHell,
-          ...(fullFamiliarity ? { familiarity_active: true } : {}),
-        },
-      })
-      .then(result => {
-        if (!live) return;
-        if (result && "known" in result && result.known && (pc30001 || result.roles) &&
-          result.item_id === row.item_id &&
-          (result.rarity === undefined || result.rarity === rarity) &&
-          (result.level === undefined || result.level === level) &&
-          (result.hell === undefined || result.hell === draftHell)) {
-          setRuleState({ kind: "ready", identity: ruleIdentity, rules: result });
-        } else {
-          setRuleState({ kind: "unverified", identity: ruleIdentity });
-        }
-      })
-      .catch(() => { if (live) setRuleState({ kind: "unverified", identity: ruleIdentity }); });
+    setValueState(null);
+    void readSelection(pc30001 && mode === "save" ? "save" : "runtime", {
+      item_id: row.item_id, rarity, level, mode_mask: dropMask, hell: draftHell,
+      adding, familiarity: draftFamiliarity ?? 0, slots: slotRequests,
+    }, () => live, fullFamiliarity).then(view => {
+      if (!live) return;
+      if (pc30001 || view.rules.roles) setRuleState({kind:"ready", identity:ruleIdentity, ...view});
+      else setRuleState({kind:"unverified",identity:ruleIdentity});
+    }).catch(() => { if (live) setRuleState({kind:"unverified",identity:ruleIdentity}); });
     return () => { live = false; };
   }, [ruleIdentity, ruleRetry]);
 
-  // Fetch comparison tier rules for PC 3.0.x conflict diagnosis and dimmed higher-tier options.
-  const [tierRuleState, setTierRuleState] = useState<{ identity: string; snapshots: TierRuleSnapshot[] }>({
-    identity: "",
-    snapshots: [],
-  });
-  const tierRuleIdentity = pc30001 && row && level !== null
-    ? JSON.stringify([row.item_id, level, draftHell, mode])
-    : "";
-  useEffect(() => {
-    if (!tierRuleIdentity || !row || level === null) return;
-    let live = true;
-    const targets: { rarity: number; dropMask: DropMask }[] = [
-      ...([1, 2, 4] as const).map(dropMask => ({ rarity: 4, dropMask })),
-      ...([1, 2, 4] as const).map(dropMask => ({ rarity: 5, dropMask })),
-    ];
-    void Promise.all(
-      targets.map(target =>
-        window.operations
-          .execute({
-            method: pc30001 && mode === "save" ? "save.equipment_rules" : "runtime.equipment_rules",
-            params: {
-              item_id: row.item_id,
-              mode_mask: target.dropMask,
-              rarity: target.rarity,
-              level,
-              hell: draftHell,
-            },
-          })
-          .then(result =>
-            result && "known" in result && result.known
-              ? ({ ...result, rarity: target.rarity, dropMask: target.dropMask } as TierRuleSnapshot)
-              : null,
-          )
-          .catch(() => null),
-      ),
-    ).then(results => {
-      if (!live) return;
-      setTierRuleState({
-        identity: tierRuleIdentity,
-        snapshots: results.filter((entry): entry is TierRuleSnapshot => entry !== null),
-      });
-    });
-    return () => { live = false; };
-  }, [tierRuleIdentity]);
-  const tierSnapshots = tierRuleState.identity === tierRuleIdentity ? tierRuleState.snapshots : [];
+  const projection = ruleState.kind === "ready" && ruleState.identity === ruleIdentity ? ruleState : null;
+  const tierSnapshots = projection?.tiers ?? NO_TIERS;
   const definitions = useMemo(() => {
     const ids = rules?.definition_ids;
-    return ids && { supported: new Set(ids.supported), grace: new Set(ids.grace),
-      set: new Set(ids.set), fixedZero: new Set(ids.fixed_zero) };
-  }, [rules]);
-  const globalSetIds = useMemo(() => new Set(Object.values(itemSets.items)), [rules]);
+    if (!ids) return;
+    const cached = definitionIndexes.get(ids);
+    if (cached) return cached;
+    const index = indexDefinitions(ids);
+    definitionIndexes.set(ids,index);
+    return index;
+  }, [rules?.definition_ids]);
+  const globalSetIds = useMemo(() => new Set(Object.values(itemSets.items)), [resourceEpoch]);
   const knownGraceIds = useMemo(() => {
+    if (definitions) return definitions.grace;
     const ids = new Set<number>();
     for (const id of rules?.graces ?? []) ids.add(id);
     for (const id of rules?.blacksmith_graces ?? []) ids.add(id);
@@ -1081,7 +1054,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       for (const grace of context.graces) ids.add(Number(grace.id));
     }
     return ids;
-  }, [rules, tierSnapshots]);
+  }, [rules, tierSnapshots, definitions]);
   const valuePolicyFor = (effectId: number | null, overrideModded = modded) =>
     resolveSelectedEffectValuePolicy({
       effectId,
@@ -1120,15 +1093,28 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
 
   // Legal values of every chosen effect (discriminated state per slot with retry & stale guard).
   const effectKey = draft?.effects.map((effect, index) => effect.id + (slotFamiliarityActive(index) ? ":f" : "")).join(",") ?? "";
-  const valueIdentity = JSON.stringify([pc30001, mode, row?.item_id, rarity, level, effectKey]);
-  const slotValueStates: SlotValuesState[] = valueState?.identity === valueIdentity
-    ? valueState.slots
-    : [];
-  const values = slotValueStates.map(slot => (slot.kind === "ready" ? slot.entries as EffectValues : null));
+  const valueIdentity = JSON.stringify([resourceEpoch, ruleIdentity, effectKey]);
+  // The rules and slot evidence become visible in the same render. Only legacy
+  // hydration and explicit per-slot retries need a separate mutable overlay.
+  const projectedSlots = useMemo<SlotValuesState[]>(() => {
+    if (!projection?.slots || !draft || rarity === null || level === null) return [];
+    const slots = draft.effects.map((): SlotValuesState => ({kind:"empty"}));
+    for (const outcome of projection.slots) {
+      const retryKey = slotValuesIdentity({isPc30001:pc30001,mode,itemId:row?.item_id,
+        effectId:outcome.effect_id,rarity,level,familiarityActive:outcome.familiarity_active});
+      slots[outcome.index] = outcome.state === "ready"
+        ? {kind:"ready", retryKey, entries:outcome.entries, star:outcome.entries.star}
+        : {kind:"unavailable", retryKey, reason:"unavailable", attempts:1};
+    }
+    return slots;
+  },[projection,mode,row?.item_id,rarity,level,draft?.effects.length]);
+  const slotValueStates = valueState?.identity === valueIdentity ? valueState.slots : projectedSlots;
+  const values = useMemo(() => slotValueStates.map(slot => (slot.kind === "ready" ? slot.entries as EffectValues : null)), [slotValueStates]);
   const valueGeneration = useRef(0);
   useEffect(() => {
-    if (!draft || rarity === null || level === null || rarity > 5) return;
+    if (!projection || !draft || rarity === null || level === null || rarity > 5 || (adding && !modded)) return;
     const gen = ++valueGeneration.current;
+    if (projection.slots) return () => { valueGeneration.current += 1; };
     const isCurrent = () => gen === valueGeneration.current;
     const initial: SlotValuesState[] = draft.effects.map((effect, index) => {
       const id = parseEffectId(effect.id);
@@ -1142,7 +1128,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
         level,
         familiarityActive: slotFamiliarityActive(index),
       });
-      const cached = valueCache.get(retryKey);
+      const cached = slotCache().get(retryKey);
       return cached ? { kind: "ready", retryKey, entries: cached, star: cached.star } : { kind: "loading", retryKey };
     });
     setValueState({ identity: valueIdentity, slots: initial });
@@ -1162,7 +1148,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       });
     });
     return () => { valueGeneration.current += 1; };
-  }, [valueIdentity]);
+  }, [valueIdentity, projection, adding, modded]);
 
   function retrySlotValues(index: number) {
     if (!draft || rarity === null || level === null || rarity > 5) return;
@@ -1180,8 +1166,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     const gen = valueGeneration.current;
     const isCurrent = () => gen === valueGeneration.current;
     setValueState(prev => {
-      if (!prev || prev.identity !== valueIdentity) return prev;
-      const next = prev.slots.slice();
+      const next = (prev?.identity === valueIdentity ? prev.slots : projectedSlots).slice();
       next[index] = { kind: "loading", retryKey };
       return { identity: valueIdentity, slots: next };
     });
@@ -1197,14 +1182,14 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   }
 
   const installedStarMap = useMemo(() => {
-    const versionKey = pc30001 ? "pc3" : "pc2";
+    const versionKey = [resourceEpoch,mode].join(":");
     const fresh = buildInstalledStarMap(rules);
     if (fresh) {
       installedStarCache.set(versionKey, fresh);
       return fresh;
     }
     return installedStarCache.get(versionKey) ?? null;
-  }, [rules]);
+  }, [rules,mode]);
 
   // Fill natural best values for newly added slots or newly picked effects that
   // have not been manually edited since selection.
@@ -1290,7 +1275,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   /** Effects a legal add can ask for, rows that read the same merged into one choice. */
   const wantOptions = useMemo(() => {
     const options = new Map<string, { candidate: Candidate; ids: number[] }>();
-    if (!rules?.known) return options;
+    if (!seedMode || !rules?.known) return options;
     const pool: Candidate[] = (rules.random_pool ?? []).map(entry => ({
       id: entry.effect_id, star: entry.star, min: entry.min, max: entry.max, group: entry.group, masks: entry.masks,
     }));
@@ -1313,7 +1298,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       if (!options.has(key)) options.set(key, { candidate, ids: [candidate.id] });
     }
     return options;
-  }, [rules, rarity, draftHell, admittedSkills]);
+  }, [seedMode, rules, rarity, draftHell, admittedSkills]);
   // Keep wanted effects that are still offered, including when their displayed range changes.
   // Rules are temporarily null while a different item or generation condition is loading.
   useEffect(() => {
@@ -1331,6 +1316,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     });
   }, [wantOptions, rules, newItem?.item_id, rarity, level, draftHell]);
   const wantCandidates = useMemo(() => {
+    if (!seedMode) return [];
     const chosen = wanted.map(entry => ({ entry, candidate: wantOptions.get(entry.key)?.candidate }));
     const available: Candidate[] = [];
     const unavailable: Candidate[] = [];
@@ -1386,9 +1372,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       }
     }
     return [...available, ...unavailable];
-  }, [wantOptions, wantedKey, tierSnapshots, rarity, dropMask]);
-  const wantedMeta = useMemo(() => equipmentMetadata(wantCandidates, candidateLabel, locale, showIds,
-    activeValueContext), [wantCandidates, candidateLabel, locale, showIds, activeValueContext]);
+  }, [seedMode, wantOptions, wantedKey, tierSnapshots, rarity, dropMask, locale, showIds]);
   function pickWanted(candidate: Candidate) {
     if (candidate.id === EMPTY_EFFECT || wanted.length >= 7) return;
     for (const [key, option] of wantOptions) {
@@ -1401,37 +1385,34 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   const skillSlot = (index: number) => rules?.affix_context?.skill_state_required === true
     && row?.effects[index]?.skill_slot === true;
 
-  /** Natural candidates for one slot (with unavailable conflicts/higher tiers dimmed), or every effect in modded mode. */
-  function candidatesFor(index: number, natural = false): Candidate[] {
-    if (!rules?.known || !rules.roles) return natural ? [] : ALL_EFFECTS;
-    if (modded && !natural) {
-      // What this slot can naturally hold comes first, then everything else.
-      const own = candidatesFor(index, true);
-      const ids = new Set(own.map(candidate => candidate.id));
-      const extras = ALL_EFFECTS
-        .filter(candidate => !ids.has(candidate.id))
-        .map(candidate => {
-          const star = lookupInstalledStar(candidate.id, installedStarMap);
-          return star === null ? candidate : { ...candidate, star };
-        });
-      return [...own, ...extras];
+  const rolePools = useMemo(() => {
+    const build = (rows: Candidate[]) => {
+      const byId = new Map(rows.map(candidate => [candidate.id,candidate]));
+      return {byId, rows:[...byId.values()]};
+    };
+    const pool = (rows: EquipmentRules["random_pool"]) => build((rows ?? []).map(entry => ({...entry,id:entry.effect_id})));
+    return {
+      innate:build((rules?.innate ?? []).map(id => ({id}))),
+      set:build(rules?.set_effect == null ? [] : [{id:rules.set_effect}]),
+      grace:build([...(rules?.graces ?? []).map(id => ({id})),...blacksmithOnlyGraces(rules).map(id => ({id,blacksmithTemper:true}))]),
+      hell:pool(rules?.hell_pool), random:pool(rules?.random_pool), skill:pool(rules?.skill_pool), empty:build([]),
+    };
+  }, [rules]);
+  const scopeFor = (index:number) => {
+    const role = rules?.roles?.[index];
+    return rolePools[role === "random" && skillSlot(index) ? "skill" : role ?? "empty"];
+  };
+  function candidatesFor(index: number): Candidate[] {
+    if (!rules?.known || !rules.roles) return ALL_EFFECTS;
+    const {rows:list,byId} = scopeFor(index);
+    if (modded) {
+      const extras = ALL_EFFECTS.filter(candidate=>!byId.has(candidate.id)).map(candidate => {
+        const star = lookupInstalledStar(candidate.id, installedStarMap);
+        return star === null ? candidate : { ...candidate, star };
+      });
+      return [...list,...extras];
     }
     const role = rules.roles[index];
-    let list: Candidate[] = [];
-    if (role === "innate") list = (rules.innate ?? []).map(id => ({ id }));
-    else if (role === "set") list = rules.set_effect == null ? [] : [{ id: rules.set_effect }];
-    else if (role === "grace") {
-      const naturalGraces: Candidate[] = (rules.graces ?? []).map(id => ({ id }));
-      const smithGraces: Candidate[] = blacksmithOnlyGraces(rules).map(id => ({ id, blacksmithTemper: true }));
-      list = [...naturalGraces, ...smithGraces];
-    }
-    else if (role === "hell")
-      list = (rules.hell_pool ?? []).map(entry => ({ id: entry.effect_id, min: entry.min, max: entry.max, best: entry.best, group: entry.group, masks: entry.masks }));
-    else if (role === "random")
-      list = ((skillSlot(index) ? rules.skill_pool : rules.random_pool) ?? []).map(entry => ({
-        id: entry.effect_id, star: entry.star, min: entry.min, max: entry.max, best: entry.best, group: entry.group, masks: entry.masks,
-      }));
-    if (natural) return [...new Map(list.map(candidate => [candidate.id, candidate])).values()];
     const seenIds = new Set<number>();
     const available: Candidate[] = [];
     const unavailable: Candidate[] = [];
@@ -1791,7 +1772,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       const id = parseEffectId(effect.id);
       if (id === null || id === EMPTY_EFFECT) return;
       const role = rules.roles?.[index];
-      if (!candidatesFor(index, true).some(candidate => candidate.id === id)) {
+      if (!scopeFor(index).byId.has(id)) {
         const diagnosis = formatAffixSlotMismatchReason({
           effectId: id,
           effectName: effectText(id),
@@ -2076,7 +2057,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     }
   }
 
-  function load(target: Mode = mode) {
+  function load(target: Mode = mode, automatic = false) {
     if (target === "live" && authority.reviewRequired) return;
     return run(async () => {
       setPlan(null);
@@ -2103,15 +2084,23 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       } else {
         const selectedSave = saveSession?.getSnapshot().selected;
         if (!selectedSave) throw new Error("请先选择存档。");
-        // Edits are planned against the session snapshot's source digest, so
-        // read it again with the character; otherwise a save the game wrote
-        // after the first read stays "changed" however often this reloads.
-        await saveSession!.refresh();
-        const snapshot = saveSession!.getSnapshot().inventory;
-        const result = await saveObserver!.run(() =>
-          window.operations.execute({ method: "save.character", params: { save_id: selectedSave.save_id } }),
-        );
-        if (!result || !("equipment_slots" in result) || !("save_id" in result)) throw new Error("UNEXPECTED_CHARACTER_SNAPSHOT");
+        if (!automatic) {
+          savedCharacters.clear();
+          await saveSession!.refresh();
+        }
+        const session = saveSession!.getSnapshot();
+        const snapshot = session.inventory;
+        const owner = sessionOwner(session,resourceEpoch);
+        if (!snapshot || selectedSave.save_id !== snapshot.save_id) return;
+        const result = await savedCharacters.read(owner, async () => {
+          const reply = await saveObserver!.run(() =>
+            window.operations.execute({method:"save.character",params:{save_id:selectedSave.save_id}}));
+          if (!reply || !("equipment_slots" in reply) || !("save_id" in reply) ||
+            reply.save_id !== selectedSave.save_id || reply.source_sha256 !== snapshot.source_sha256)
+            throw Error("SAVE_VIEW_STALE");
+          return reply as SaveCharacter;
+        },!automatic);
+        if (owner !== sessionOwner(saveSession!.getSnapshot(),resourceEpoch)) return;
         const current = saveSession!.getSnapshot();
         if (current.selected?.save_id !== selectedSave.save_id || current.inventory?.snapshot_id !== snapshot?.snapshot_id ||
           current.inventory?.source_sha256 !== (result as SaveCharacter).source_sha256) return;
@@ -2624,9 +2613,10 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     return <><span className={"character-verdict " + verdict} title={reasons.join("\n")}>{VERDICT_LABEL[verdict]}</span>{info.map(finding =>
       finding.code === "blacksmith_temperable_grace"
         ? <small key={`${finding.code}-${finding.slot ?? ""}`} className="character-info-pill" title={findingText(finding, entry)}>{localize("铁匠铺洗练")}</small>
-        : <small key={`${finding.code}-${finding.slot ?? ""}`} className="character-muted"> {localize(findingText(finding))}</small>)}</>;
+        : <small key={`${finding.code}-${finding.slot ?? ""}`} className={finding.code === "crucible_r5_purification_five_affixes" ? "purification-info" : "character-muted"} title={localize(findingText(finding))} aria-label={localize(findingText(finding))}> {localize(findingText(finding))}</small>)}</>;
   }
 
+  const rowActions = useRef<{select:(entry:CharacterEquipment)=>void; favorite:(entry:CharacterEquipment)=>void} | null>(null);
   if (!desktop) return <main className="equipment-page"><Notice text="请在桌面版中使用此功能。" /></main>;
   const selectEquipment = (entry: CharacterEquipment) => {
     if (authority.reviewRequired) return;
@@ -2796,7 +2786,24 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       <StarIcon filled={pinned.has(key)} />
     </button>
   );
-  const equipmentList = (
+  rowActions.current = {
+    select: selectEquipment,
+    favorite: entry => {
+      if (dirty && entry.slot_index !== selected) { showDockNotice({ tone: "info", text: "右侧有未应用的修改，请先应用或放弃。" }); return; }
+      const pending = staged(entry.slot_index);
+      const base = entry.slot_index === selected && draft ? draft : pending?.draft ?? draftOf(entry);
+      const nextModded = !!pending?.modded || base.set_bonus_plus_intent === "explicit_clear" || preferredModdedRef.current;
+      if (entry.slot_index !== selected) resetSlotEditGuards();
+      setSelected(entry.slot_index);
+      setModded(nextModded);
+      setNewItem(null);
+      setDraft({
+        ...base, favorite: !base.favorite, locked: base.favorite ? base.locked : true,
+        set_bonus_plus_intent: nextModded ? base.set_bonus_plus_intent : setBonusPlusIntentOnModeChange(base.set_bonus_plus_intent, false),
+      });
+    },
+  };
+  const equipmentList = section === "edit" && tab === "equipment" && (
     <>
       <div className="character-filters">
         <FacetFilter
@@ -2872,12 +2879,13 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
           <tr><th>物品</th><th>类别</th>{sortHeader("level", "等级")}{sortHeader("rarity", "稀有度")}<th>判定</th><th className="pin-column"><span className="visually-hidden">收藏</span></th></tr>
         </thead>
         <tbody>
-          {filtered.map(entry => {
+          {filtered.map(entry => <InventoryRow key={entry.slot_index} entry={entry} selected={entry.slot_index === selected}
+            dirty={entry.slot_index === selected && dirty} staged={!!staged(entry.slot_index)} locale={locale} showIds={showIds} render={() => {
             const facets = facetsOf(entry.item_id, entry.type_class);
             const effects = entry.effects.filter(effect => effect.effect_id !== EMPTY_EFFECT).map(effect => effectText(effect.effect_id)).join("、");
             return (
               <tr key={entry.slot_index} data-row={"equipment-" + entry.slot_index}
-                className={entry.slot_index === selected ? "selected" : ""} onClick={() => selectEquipment(entry)}>
+                className={entry.slot_index === selected ? "selected" : ""} onClick={() => rowActions.current?.select(entry)}>
                 <td className="character-item-cell">
                   <span className="character-item-name">
                     {itemLabel(entry.item_id)}
@@ -2900,32 +2908,21 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
                     title={entry.favorite ? "游戏里的喜好项目。点一下在右侧草稿里移出（保护保留）" : "在右侧草稿里加入游戏的喜好项目，同时加上保护"}
                     onClick={event => {
                       event.stopPropagation();
-                      if (dirty && entry.slot_index !== selected) { showDockNotice({ tone: "info", text: "右侧有未应用的修改，请先应用或放弃。" }); return; }
-                      const pending = staged(entry.slot_index);
-                      const base = entry.slot_index === selected && draft ? draft : pending?.draft ?? draftOf(entry);
-                      const nextModded = !!pending?.modded || base.set_bonus_plus_intent === "explicit_clear" || preferredModdedRef.current;
-                      if (entry.slot_index !== selected) resetSlotEditGuards();
-                      setSelected(entry.slot_index);
-                      setModded(nextModded);
-                      setNewItem(null);
-                      setDraft({
-                        ...base, favorite: !base.favorite, locked: base.favorite ? base.locked : true,
-                        set_bonus_plus_intent: nextModded ? base.set_bonus_plus_intent : setBonusPlusIntentOnModeChange(base.set_bonus_plus_intent, false),
-                      });
+                      rowActions.current?.favorite(entry);
                     }}>
                     <StarIcon filled={!!entry.favorite} />
                   </button>
                 </td>
               </tr>
             );
-          })}
+          }} />)}
         </tbody>
       </table>
       </div>
     </>
   );
 
-  const itemList = character?.items == null ? (
+  const itemList = section !== "edit" || tab !== "items" ? null : character?.items == null ? (
     <p className="character-empty">道具区域没有通过布局校验，暂时无法读取。装备和精华不受影响。</p>
   ) : (
     <>
@@ -2972,7 +2969,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
 
   const shownFavorites = equipmentFavorites
     .filter(favorite => !addQuery.trim() || (itemCatalog[String(favorite.item_id)]?.[0] ?? "").includes(addQuery.trim()));
-  const addList = (
+  const addList = section === "add" && mode === "save" && (
     <>
       <div className="character-filters">
         <FacetFilter
@@ -3097,15 +3094,15 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       : draft.set_bonus_plus_intent;
     setDraft({ ...draft, rarity: String(nextRarity), set_bonus_plus_intent: intent });
   };
-  const renderTierUnlockHint = (candidates: Candidate[]) => {
+  const renderTierUnlockHint = (provide: () => Candidate[]) => {
     if (!pc30001) return undefined;
-    const currentIds = new Set(candidates.filter(candidate => !candidate.disabledReason).map(candidate => candidate.id));
     return (searchQuery: string) => {
-      const hint = findHigherTierHint(searchQuery, currentIds, rarity, dropMask, catalogEffects);
+      const currentIds = new Set(provide().filter(candidate => !candidate.disabledReason).map(candidate => candidate.id));
+      const hint = findHigherTierHint(searchQuery, currentIds, rarity, dropMask, catalogEffects,tierSnapshots);
       return hint ? <PickerUnlockHint hint={hint} disabled={busy} onQuickTier={handleQuickTier} /> : null;
     };
   };
-  const seedPanel = (
+  const seedPanel = seedMode && (
     <div className="seed-panel" data-seed-phase={currentSeedState?.phase ?? "idle"} aria-busy={currentSeedState?.phase === "searching"}>
       {templateNeedsSkillState && !Array.isArray(admittedSkills) ? (
         <p className="equipment-notes">没有从存档里读到技能状态，暂无法按词条查找这件饰品。可以重新读取存档，或切换到“魔改”添加。</p>
@@ -3127,13 +3124,13 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
                 data-affix-tier={wantRarity ? String(wantRarity.tier) : undefined}
               >
                 {wantRarity && <span className="scroll-effect-rarity" data-color={wantRarity.color} aria-hidden="true" />}
-                {candidateLabel(wantOptions.get(entry.key)?.candidate ?? { id: entry.ids[0] })} {wantedMeta.get(entry.ids[0])}
+                {pickerLabel(wantOptions.get(entry.key)?.candidate ?? { id: entry.ids[0] },candidateLabel,pickerScope(wantCandidates,candidateLabel,locale),showIds,activeValueContext).text}
                 <button type="button" aria-label="移除" onClick={() => setWanted(wanted.filter(other => other.key !== entry.key))}>×</button>
               </span>
             );
           })}
           {wanted.length < 7 ? (
-            <EffectPicker value="" candidates={wantCandidates} metadata={wantedMeta} valueContext={activeValueContext} label={candidateLabel} onPick={pickWanted} accessibleName="点这里添加想要的词条" placeholder="点这里添加想要的词条" unlockHint={renderTierUnlockHint(wantCandidates)} />
+            <EffectPicker value="" candidates={wantCandidates} showIds={showIds} valueContext={activeValueContext} label={candidateLabel} onPick={pickWanted} accessibleName="点这里添加想要的词条" placeholder="点这里添加想要的词条" unlockHint={renderTierUnlockHint(() => wantCandidates)} />
           ) : null}
         </div>
       </div>}
@@ -3199,7 +3196,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     </div>
   ) : null;
 
-  const equipmentDetail = adding && !newItem ? addHint : row && draft ? (
+  const equipmentDetail = (section === "add" ? mode === "live" : tab !== "equipment") ? null : adding && !newItem ? addHint : row && draft ? (
     <div className="character-detail">
       <div className="character-detail-head">
         <h3>
@@ -3496,7 +3493,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
             const effectiveStar = row && id !== null && id !== EMPTY_EFFECT
               ? markerOf(row, draft, index, keepsMarker(index), lookupInstalledStar(id, installedStarMap))
               : undefined;
-            const slotCandidates = candidatesFor(index);
+            const slotCandidates = () => candidatesFor(index);
             const conflict = rowConflictStates[index];
             const hasRowConflict = !!(conflict?.effectConflict || conflict?.valueConflict);
             return (
@@ -3507,7 +3504,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
               >
                 <td>{role ? ROLE_LABEL[role] ?? role : "—"}</td>
                 <td className={conflict?.effectConflict ? "is-conflict" : undefined} data-conflict={conflict?.effectConflict ? "true" : undefined}>
-                  <EffectPicker value={effect.id} showIds={showIds} star={effectiveStar} candidates={slotCandidates} valueContext={{ ...activeValueContext, appliedId: slotFamiliarityActive(index) ? row.effects[index]?.effect_id : undefined }} label={candidateLabel} accessibleName={localize("词条") + " " + (index + 1)} onPick={candidate => pickEffect(index, candidate)} unlockHint={!modded ? renderTierUnlockHint(slotCandidates) : undefined} />
+                  <EffectPicker value={effect.id} showIds={showIds} star={effectiveStar} candidates={modded ? ALL_EFFECTS : scopeFor(index).rows} overrides={modded ? scopeFor(index).byId : undefined} provideCandidates={slotCandidates} valueContext={{ ...activeValueContext, appliedId: slotFamiliarityActive(index) ? row.effects[index]?.effect_id : undefined }} label={candidateLabel} accessibleName={localize("词条") + " " + (index + 1)} onPick={candidate => pickEffect(index, candidate)} unlockHint={!modded ? renderTierUnlockHint(slotCandidates) : undefined} />
                   {pc30001 && modded && id !== null && id !== EMPTY_EFFECT && (
                     <span className="character-star-repair">
                       <button
@@ -3725,7 +3722,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     </>
   );
 
-  const itemDetail = itemRow ? (
+  const itemDetail = section === "edit" && tab === "items" && itemRow ? (
     <div className="character-detail">
       <div className="character-detail-head">
         <h3>{itemLabel(itemRow.item_id)}</h3>

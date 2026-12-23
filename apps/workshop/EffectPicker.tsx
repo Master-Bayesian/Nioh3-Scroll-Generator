@@ -1,8 +1,8 @@
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { installedEffects, installedLevelCurve, installedRollWindows } from "../tauri/pc30001-data";
-import { disambiguateEffects, foldPayloadDuplicates } from "./effect-disambiguation";
+import { resourceEpoch, installedEffects, installedLevelCurve, installedRollWindows } from "../tauri/pc30001-data";
+import { collisionIndex, formatEffectLabel, foldPayloadDuplicates } from "./effect-disambiguation";
 import { localize, localizeFormat, useUiLocale } from "./presentation";
-import { ScrollEffectLabel, scrollEffectJourney, scrollEffectMetadata, scrollEffectName, scrollEffectRarity } from "./scroll-effect-labels";
+import { ScrollEffectLabel, scrollEffectJourney, scrollEffectName, scrollEffectRarity } from "./scroll-effect-labels";
 
 /** The effect id that marks an empty slot. */
 export const EMPTY_EFFECT = 0xffffffff;
@@ -139,31 +139,33 @@ export interface EffectPickerValueContext {
   accessory?: boolean;
 }
 
-export function equipmentMetadata<C extends PickerCandidate>(candidates: C[], label: (candidate:C)=>string,
-  locale: ReturnType<typeof useUiLocale>, showIds: boolean, valueContext?: EffectPickerValueContext) {
-  const entries = disambiguateEffects(
-    candidates.map(candidate => {
-      const installed = installedEffects.get(candidate.id);
-      const displayName = installed?.names[locale] ?? localize(label(candidate));
-      return {
-        id: candidate.id,
-        name: displayName,
-        min: candidate.min,
-        max: candidate.max,
-        star: candidate.star,
-        disabledReason: candidate.disabledReason,
-      };
-    }),
-    {
-      ...valueContext,
-      rollWindows: installedRollWindows,
-      levelCurve: installedLevelCurve,
-      showIds,
-      translate: localize,
-      getMeta: (id) => installedEffects.get(id),
-    },
-  );
-  return new Map([...entries].map(([id, entry]) => [id, entry.text]));
+const indexes = new WeakMap<readonly PickerCandidate[], Map<string,ReturnType<typeof collisionIndex<PickerCandidate>>>>();
+
+export function pickerScope<C extends PickerCandidate>(candidates: C[], label: (candidate:C)=>string,
+  locale: ReturnType<typeof useUiLocale>, scroll = false) {
+  let cached = indexes.get(candidates);
+  if (!cached) { cached = new Map(); indexes.set(candidates,cached); }
+  const key = [resourceEpoch,locale,scroll].join(":");
+  let index = cached.get(key);
+  if (!index) {
+    index = collisionIndex<PickerCandidate>(candidates, candidate =>
+      installedEffects.get(candidate.id)?.names[locale] ?? localize(label(candidate as C)).replace(/^✦\s*/,"").replace(/\s+0x[0-9A-F]+$/i,""));
+    cached.set(key,index);
+  }
+  return index;
+}
+
+export function pickerLabel<C extends PickerCandidate>(candidate:C, label:(candidate:C)=>string,
+  scope:ReturnType<typeof pickerScope>, showIds:boolean, valueContext?:EffectPickerValueContext,
+  scroll = false, metadata?:string, overrides?:ReadonlyMap<number,C>) {
+  const name = scroll ? scrollEffectName({id:candidate.id,name:label(candidate)}) : localize(label(candidate));
+  const entry = scope.resolve(candidate.id,{
+    ...(scroll ? {familiar:false,accessory:false,alwaysShowJourney:true} : {}),
+    ...valueContext, rollWindows:installedRollWindows, levelCurve:installedLevelCurve,
+    showIds, translate:localize, getMeta:id=>installedEffects.get(id),
+  },overrides);
+  const fallback = showIds && !entry && !name.includes(hex(candidate.id)) ? hex(candidate.id) : undefined;
+  return formatEffectLabel(name,entry,metadata ?? fallback,scroll);
 }
 
 /**
@@ -173,7 +175,9 @@ export function equipmentMetadata<C extends PickerCandidate>(candidates: C[], la
 export function EffectPicker<C extends PickerCandidate>({
   value,
   star,
-  candidates,
+  candidates: scopeRows,
+  overrides,
+  provideCandidates,
   heldId,
   label,
   scrollEffects = false,
@@ -190,6 +194,8 @@ export function EffectPicker<C extends PickerCandidate>({
   /** The saved star marker of the current effect, when it is unchanged. */
   star?: boolean;
   candidates: C[];
+  overrides?: ReadonlyMap<number,C>;
+  provideCandidates?: () => C[];
   heldId?: number;
   label: (candidate: C) => string;
   scrollEffects?: boolean;
@@ -204,6 +210,7 @@ export function EffectPicker<C extends PickerCandidate>({
 }) {
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState("");
+  const openDirection = useRef<"first"|"last"|null>(null);
   const [activeId, setActiveId] = useState<number | null>(null);
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(() => new Set());
   const [placement, setPlacement] = useState<EffectPickerPlacement>({ upward: false, maxHeight: 360 });
@@ -212,14 +219,20 @@ export function EffectPicker<C extends PickerCandidate>({
   const box = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
   const current = parseEffectId(value);
+  const selected = current !== null && current !== EMPTY_EFFECT;
+  const scope = useMemo(() => selected || open ? pickerScope(scopeRows,label,locale,scrollEffects) : undefined,
+    [selected,open,scopeRows,label,locale,scrollEffects]);
+  const candidates = useMemo(() => open && provideCandidates ? provideCandidates() : scopeRows, [open,scopeRows,provideCandidates]);
+  const describe = (candidate:C) => pickerLabel(candidate,label,scope!,showIds,valueContext,scrollEffects,metadata?.get(candidate.id),overrides);
   const currentLabel =
     current === null
       ? value
       : current === EMPTY_EFFECT
         ? ""
-        : label({ ...(candidates.find(candidate => candidate.id === current) ?? { id: current }), ...(star === undefined ? {} : { star }) } as C);
+        : describe({ ...(overrides?.get(current) ?? scope?.byId.get(current) ?? { id: current }), ...(star === undefined ? {} : { star }) } as C).text;
   const currentRarity = current !== null && current !== EMPTY_EFFECT ? scrollEffectRarity(current) : undefined;
   const shown = useMemo(() => {
+    if (!open) return [];
     const needle = filter.trim().toLowerCase();
     const list = needle
       ? candidates.filter(candidate => {
@@ -229,20 +242,10 @@ export function EffectPicker<C extends PickerCandidate>({
       })
       : candidates;
     return visiblePickerOptions(candidates, list, heldId);
-  }, [candidates, heldId, filter, label, locale, scrollEffects]);
-
-  const details = useMemo(() => {
-    if (metadata) return metadata;
-    const context = [...candidates];
-    for (const id of [heldId, current]) {
-      if (id != null && id !== EMPTY_EFFECT && !context.some(row => row.id === id)) context.push({ id } as C);
-    }
-    return scrollEffects
-      ? scrollEffectMetadata(context.map(row => ({ id: row.id, name: label(row) })), showIds, valueContext?.level, valueContext?.rarity)
-      : equipmentMetadata(context, label, locale, showIds, valueContext);
-  }, [metadata, candidates, heldId, current, scrollEffects, label, locale, showIds, valueContext]);
+  }, [open, candidates, heldId, filter, label, locale, scrollEffects]);
 
   const foldedGroups = useMemo(() => {
+    if (!open) return [];
     const preferred = current !== null && current !== EMPTY_EFFECT ? current : heldId;
     return foldPayloadDuplicates(
       shown,
@@ -253,15 +256,11 @@ export function EffectPicker<C extends PickerCandidate>({
       (id) => installedEffects.get(id)?.payload_group ?? null,
       preferred,
     );
-  }, [shown, current, heldId, locale, scrollEffects, label]);
+  }, [open, shown, current, heldId, locale, scrollEffects, label]);
 
-  const baseName = current !== null && scrollEffects && current !== EMPTY_EFFECT
-    ? scrollEffectName({ id: current, name: currentLabel })
-    : localize(currentLabel);
-
-  const displayedName = [baseName, current != null && details.get(current)].filter(Boolean).join(" · ");
-
+  const displayedName = useMemo(() => current === null ? currentLabel : localize(currentLabel), [current,currentLabel,locale]);
   const flatVisibleCandidates = useMemo(() => {
+    if (!open) return [];
     const out: (C | PickerCandidate)[] = [{ id: EMPTY_EFFECT }];
     for (const group of foldedGroups) {
       out.push(group.primary);
@@ -273,10 +272,16 @@ export function EffectPicker<C extends PickerCandidate>({
       }
     }
     return out;
-  }, [foldedGroups, expandedGroups]);
+  }, [open, foldedGroups, expandedGroups]);
 
   const options = flatVisibleCandidates;
-  const resolved = options.findIndex(option => option.id === activeId);
+  useLayoutEffect(() => {
+    if (open && openDirection.current && options.length) {
+      setActiveId(options[openDirection.current === "first" ? 0 : options.length - 1].id);
+      openDirection.current = null;
+    }
+  }, [open,options]);
+  const resolved = open ? options.findIndex(option => option.id === activeId) : -1;
   const activeIndex = resolved < 0 ? null : resolved;
   const activeOption = open && activeIndex !== null ? options[activeIndex] : undefined;
   function toggle(group: typeof foldedGroups[number], expand: boolean) {
@@ -376,20 +381,18 @@ export function EffectPicker<C extends PickerCandidate>({
     }
   }, [open, activeIndex, activeId, expandedGroups]);
 
-  useEffect(() => { if (disabled) close(); }, [disabled]);
+  useEffect(() => { if (disabled && open) close(); }, [disabled,open]);
 
   function renderOptionButton(candidate: C | PickerCandidate, flatIndex: number, isVariant = false) {
     const isEmpty = flatIndex === 0 && candidate.id === EMPTY_EFFECT;
     const option = { id: candidate.id, name: isEmpty ? "（空）" : label(candidate as C) };
     const rarity = !isEmpty ? scrollEffectRarity(candidate.id) : undefined;
-    const extraMeta = details.get(candidate.id);
-    const name = scrollEffects ? scrollEffectName(option) : localize(option.name);
+    const display = isEmpty ? {primary:option.name,details:"",text:option.name} : describe(candidate as C);
+    const extraMeta = display.details;
     const journey = !isEmpty && scrollEffectJourney(candidate.id);
     const accessibleLabel = [
-      name,
-      extraMeta,
-      journey && !extraMeta?.includes(localize(journey)) && localize(journey),
-      showIds ? hex(candidate.id) : undefined,
+      display.text,
+      journey && !display.text.includes(localize(journey)) && localize(journey),
       rarity && localize(rarity.label),
     ].filter(Boolean).join(" ");
 
@@ -423,7 +426,7 @@ export function EffectPicker<C extends PickerCandidate>({
             >
               {rarity && <span className="scroll-effect-rarity" data-color={rarity.color}
                 role="img" title={localize(rarity.label)} aria-label={localize(rarity.label)} />}
-              {option.name}
+              {display.primary}
             </span>
             {extraMeta && <small className="effect-picker-option-meta">{extraMeta}</small>}
           </span>
@@ -441,7 +444,8 @@ export function EffectPicker<C extends PickerCandidate>({
         disabled={disabled}
         className={currentRarity ? "affix-rarity-ink" : undefined}
         data-affix-tier={currentRarity ? String(currentRarity.tier) : undefined}
-        aria-label={current === null || current === EMPTY_EFFECT ? accessibleName : `${accessibleName} ${displayedName}${showIds ? " " + hex(current) : ""}`}
+        title={displayedName || undefined}
+        aria-label={current === null || current === EMPTY_EFFECT ? accessibleName : accessibleName + " " + displayedName}
         aria-autocomplete="list"
         aria-expanded={open}
         aria-controls={open ? listId : undefined}
@@ -462,7 +466,7 @@ export function EffectPicker<C extends PickerCandidate>({
             event.preventDefault();
             const last = options.length - 1;
             const forward = event.key === "ArrowDown";
-            if (!open) reveal();
+            if (!open) { openDirection.current = forward ? "first" : "last"; reveal(); return; }
             const index = forward ? Math.min((activeIndex ?? -1) + 1, last)
               : Math.max((activeIndex ?? last + 1) - 1, 0);
             setActiveId(options[index].id);

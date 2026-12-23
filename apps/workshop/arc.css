@@ -1123,6 +1123,7 @@ html .character-effects td .character-set-plus-slot{display:inline-flex;flex-wra
 html .character-effects td .character-set-plus-slot label.character-toggle{font-size:0.75rem;white-space:nowrap}
 html .live-equipment-form .weapon-skill-row{margin:4px 0}
 html .live-equipment-form .weapon-skill-controls{flex-wrap:wrap}
+html .character-page .purification-info{display:block;color:var(--a-text2);line-height:1.45;white-space:normal;overflow-wrap:anywhere}
 html .character-info-pill{display:inline-flex;align-items:center;margin-inline-start:6px;padding:1px 7px;border:1px solid var(--a-line2);border-radius:999px;background:var(--a-fill,var(--a-card));color:var(--a-text2);font-size:0.6563rem;font-weight:600;line-height:1.4;white-space:nowrap}
 html .character-row-info-note{margin-top:2px;font-size:0.6563rem;line-height:1.25;color:var(--a-text2)}
 html .character-raw-hint{display:block;flex:1 1 100%;margin-top:2px;font-size:0.6563rem;line-height:1.25;color:var(--a-text2)}
@@ -1183,7 +1184,6 @@ html .search-page .selected-name{min-width:0;overflow-wrap:anywhere}
 [data-affix-rarity-colors="on"] .scroll-effect-rarity[data-color="green"]{--effect-rarity:var(--affix-tier-4)}
 [data-affix-rarity-colors="on"] .scroll-effect-rarity[data-color="orange"]{--effect-rarity:var(--affix-tier-5)}
 .scroll-effect-meta{white-space:normal;overflow-wrap:anywhere}
-.affix-tier-badge{display:inline-flex;align-items:center;padding:0 0.25rem;margin-inline-end:0.25rem;border:1px solid currentColor;border-radius:4px;font-size:0.625rem;font-weight:700;line-height:1.35;vertical-align:1px}
 .character-item-effects{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.4}
 .character-item-effects .affix-sep{color:var(--a-mute);margin-inline-end:0.125rem}
 

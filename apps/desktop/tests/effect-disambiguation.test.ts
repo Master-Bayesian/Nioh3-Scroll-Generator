@@ -154,7 +154,7 @@ test("disambiguateEffects distinguishes 13 auto-life-recovery (0x431C) and 10 da
     assert.doesNotMatch(text, /%|秒/); // never invent unverified units
   }
   // Value comes first
-  assert.match(result13.get(0x8d11)!.text, /^200 · S/);
+  assert.match(result13.get(0x8d11)!.text, /^200$/);
 
   // 10 rows mirroring group 0x2F79 (打倒敌人时赋予造成伤害增加)
   const damageRows: [number, EffectMetaInput][] = [

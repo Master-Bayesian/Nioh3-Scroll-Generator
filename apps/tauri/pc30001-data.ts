@@ -5,6 +5,7 @@ import labels from '../workshop/ui-locales.json'
 import {fillTemplateSlots,plainGameText,withTemplateArgument} from '../workshop/game-text'
 
 /** Only the desktop bootstrap can supply the verified installed catalog. */
+export let resourceEpoch=0
 export let pc30001=false
 export let pc30001Problem=''
 export type GameLanguage='zh-CN'|'en-US'|'ja-JP'
@@ -87,6 +88,7 @@ export function scrollTitle(recordHex?:string):string|undefined {
 }
 
 export function markUnavailable(problem:string){
+  resourceEpoch++
   pc30001=true
   pc30001Problem=problem
 }
@@ -97,6 +99,8 @@ export function installPC30001(zh:GameData,en:GameData,ja:GameData){
      [zh,en,ja].some(data=>Object.keys(data.items).length!==3785||Object.keys(data.effects).length!==3997)||
      Object.keys(zh.items).some(key=>!en.items[key]||!ja.items[key])||
      Object.keys(zh.effects).some(key=>!en.effects[key]||!ja.effects[key]))throw Error('PC30001_DATA_INCOMPLETE')
+  resourceEpoch++
+  pc30001Problem=""
   const mapped=labels.game as Record<'en-US'|'ja-JP',Record<string,string>>
   const claimed=new Map<string,string>()
   function named(name:string,english:string,japanese:string,k:number){

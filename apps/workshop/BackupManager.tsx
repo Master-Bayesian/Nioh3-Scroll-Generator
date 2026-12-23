@@ -1,5 +1,6 @@
 import { commitWarning } from "./operation-feedback";
-import { pc30001 } from "../tauri/pc30001-data";
+import {sessionOwner, sessionRead} from "../desktop/src/session-reads";
+import { pc30001, resourceEpoch } from "../tauri/pc30001-data";
 import { Notice } from "./Notice";
 import React, {
   useEffect,
@@ -37,6 +38,7 @@ export function BackupManager() {
     );
   return <ConnectedBackups />;
 }
+const listing = sessionRead<Backup[]>();
 function ConnectedBackups() {
   const state = useSyncExternalStore(
     saveSession!.subscribe,
@@ -56,40 +58,43 @@ function ConnectedBackups() {
     [resignConfirmed, setResignConfirmed] = useState(false);
   const loadedSnapshot = useRef("");
   const locked = busy || state.busy || !saveObserver!.canStart();
-  async function load() {
-    if (!state.selected) return;
+  const owner = sessionOwner(state,resourceEpoch);
+  const request = useRef(0);
+  async function load(refresh = true) {
+    const snapshot = saveSession!.getSnapshot();
+    const key = sessionOwner(snapshot, resourceEpoch);
+    if (!snapshot.selected || !key) return;
+    const save_id = snapshot.selected.save_id;
+    const generation = ++request.current;
     setBusy(true);
     try {
-      const result = await saveObserver!.run(() =>
-        window.operations.execute({
-          method: "save.backups",
-          params: { save_id: state.selected!.save_id },
-        }),
-      );
-      if (result && "backups" in result) {
-        setItems(newestFirst(result.backups));
-        setSelected([]);
-      }
-    } catch (e) {
-      setMessage(errorText(e));
+      const rows = await listing.read(key,async () => {
+        const result = await saveObserver!.run(() => window.operations.execute({method:"save.backups",params:{save_id}}));
+        if (!result || !("backups" in result)) throw Error("BACKUP_LIST_EXPECTED");
+        return newestFirst(result.backups);
+      },refresh);
+      if (generation !== request.current || key !== sessionOwner(saveSession!.getSnapshot(),resourceEpoch)) return;
+      setItems(rows);
+      setSelected([]);
+    } catch (error) {
+      if (generation === request.current) setMessage(errorText(error));
     } finally {
-      setBusy(false);
+      if (generation === request.current) setBusy(false);
     }
   }
   useEffect(() => {
-    if (
-      state.inventory &&
-      !locked &&
-      loadedSnapshot.current !== state.inventory.snapshot_id
-    ) {
-      loadedSnapshot.current = state.inventory.snapshot_id;
-      setResign(null);
-      setResignConfirmed(false);
-      void load();
-      setPlan(null);
-      setConfirmed(false);
+    loadedSnapshot.current = "";
+    setItems([]); setSelected([]); setPlan(null); setConfirmed(false);
+    setResign(null); setResignConfirmed(false);
+    setBusy(false);
+    return () => { request.current++; };
+  },[owner]);
+  useEffect(() => {
+    if (owner && !locked && loadedSnapshot.current !== owner) {
+      loadedSnapshot.current = owner;
+      void load(false);
     }
-  }, [state.inventory?.snapshot_id, state.busy, busy, operation.phase]);
+  }, [owner, state.busy, busy, operation.phase]);
   async function prepare() {
     setBusy(true);
     try {
@@ -117,8 +122,8 @@ function ConnectedBackups() {
           : "恢复结果尚未确认，请核对操作回执。"),
       );
       if (receipt.commit_status.startsWith("committed")) {
-        const inventory = await saveSession!.refresh();
-        loadedSnapshot.current = inventory.snapshot_id;
+        await saveSession!.refresh();
+        loadedSnapshot.current = sessionOwner(saveSession!.getSnapshot(),resourceEpoch);
         await load();
       }
     } catch (e) {
@@ -167,8 +172,8 @@ function ConnectedBackups() {
           : "改签结果尚未确认，请核对操作回执。"),
       );
       if (receipt.commit_status.startsWith("committed")) {
-        const inventory = await saveSession!.refresh();
-        loadedSnapshot.current = inventory.snapshot_id;
+        await saveSession!.refresh();
+        loadedSnapshot.current = sessionOwner(saveSession!.getSnapshot(),resourceEpoch);
         await load();
       }
     } catch (e) {
@@ -178,6 +183,7 @@ function ConnectedBackups() {
     }
   }
   async function recycle() {
+    listing.clear();
     setBusy(true);
     try {
       const result = await saveObserver!.run(() =>

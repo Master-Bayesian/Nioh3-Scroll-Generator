@@ -1,6 +1,7 @@
 import React from "react";
 import { dropTierLabel, type DropMask } from "./DropMode";
 import { localize, localizeFormat } from "./presentation";
+import {effectTierRequirement, type TierRuleSnapshot} from "./equipment-conflict-diagnostics";
 import { hex } from "./EffectPicker";
 
 export type TierGuidanceKind =
@@ -111,6 +112,7 @@ export function findHigherTierHint(
   rarity: number | null,
   dropMask: DropMask,
   allEffects: readonly { id: number; name: string }[],
+  tiers: readonly TierRuleSnapshot[] = [],
 ): HigherTierHint | null {
   const needle = query.trim().toLowerCase();
   if (!needle) return null;
@@ -127,6 +129,16 @@ export function findHigherTierHint(
     const localized = localize(entry.name);
     const haystack = (entry.name + " " + localized + " " + hex(entry.id)).toLowerCase();
     if (!haystack.includes(needle)) continue;
+    if (tiers.length) {
+      const requirement = effectTierRequirement(entry.id,entry.name,rarity,dropMask,tiers);
+      if (!requirement?.authoritative || !requirement.quickAction) continue;
+      const targetDropMask = requirement.quickAction.dropMask;
+      needsWarRealm ||= targetDropMask === 2;
+      needsDepths ||= targetDropMask === 4;
+      totalCount++;
+      if (matches.length < 4) matches.push({...entry,requiredLabel:requirement.requiredLabel,targetDropMask});
+      continue;
+    }
     totalCount++;
     const isGrace = GRACE_PATTERN.test(entry.name) || GRACE_PATTERN.test(localized);
     const isDepth = DEPTH_PATTERN.test(entry.name) || DEPTH_PATTERN.test(localized);

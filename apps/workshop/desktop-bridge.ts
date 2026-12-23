@@ -1,4 +1,4 @@
-import {installedEffects, installedEnemies, installedRules, pc30001, possessedKeys} from "../tauri/pc30001-data";
+import {resourceEpoch,installedEffects, installedEnemies, installedRules, pc30001, possessedKeys} from "../tauri/pc30001-data";
 import {catalogKey, hydrateCatalog, installedPool, poolKey} from "./installed-catalog";
 import type { CatalogOptions, InstalledFields, StartParams } from "../desktop/src/worker-client";
 import type {
@@ -17,6 +17,8 @@ export const searchController = desktop
   ? new SearchController(window.nioh)
   : null;
 const catalogs = new Map<string, SearchCatalog & InstalledFields>();
+let catalogEpoch = 0;
+const loading = new Map<string,Promise<SearchCatalog & InstalledFields>>();
 export async function loadDesktopCatalog(rarity: number, options: CatalogOptions = {}) {
   if(!pc30001){
     const catalog=await window.nioh.searchCatalog(rarity as 3|4|5,"zh-CN");
@@ -24,12 +26,20 @@ export async function loadDesktopCatalog(rarity: number, options: CatalogOptions
     return catalog;
   }
   const key=catalogKey(rarity,options);
+  const epoch = resourceEpoch;
+  if (catalogEpoch !== epoch) {catalogEpoch = epoch; catalogs.clear(); loading.clear();}
   const cached=catalogs.get(key);
   if(cached)return cached;
-  const catalog=await window.nioh.searchCatalog(rarity as 3|4|5,"zh-CN",options);
-  hydrateCatalog(rarity,options,catalog);
-  catalogs.set(key,catalog);
-  return catalog;
+  const existing = loading.get(key);
+  if (existing) return existing;
+  const pending = window.nioh.searchCatalog(rarity as 3|4|5,"zh-CN",options).then(catalog => {
+    if (epoch !== resourceEpoch) throw Error("RESOURCE_MISMATCH");
+    hydrateCatalog(rarity,options,catalog);
+    catalogs.set(key,catalog);
+    return catalog;
+  }).finally(() => { if (loading.get(key) === pending) loading.delete(key); });
+  loading.set(key,pending);
+  return pending;
 }
 
 export async function loadInstalledPools(){

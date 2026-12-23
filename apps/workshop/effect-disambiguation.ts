@@ -190,6 +190,11 @@ export interface DisambiguableItem {
 }
 
 export interface DisambiguationEntry {
+  name: string;
+  flags: string;
+  scope: string;
+  journey: string;
+  explicitId: string;
   text: string;
   rangeText: string;
   tier: AffixTierInfo | null;
@@ -235,7 +240,7 @@ function resolveRange(
 /**
  * Produces concise, natural-language disambiguating metadata for every effect ID
  * whose rendered name collides with at least one other distinct ID in `items`.
- * Order: attainable value/range -> rarity tier -> star/hell/grace -> scope -> journey -> ordinal.
+ * Order: attainable value/range -> star/hell/grace -> scope -> journey -> ordinal.
  * Never emits raw hex IDs unless `showIds` is true.
  */
 export function disambiguateEffects(
@@ -261,7 +266,7 @@ export function disambiguateEffects(
       const meta = ctx.getMeta(only.id);
       const tier = affixTierInfo(meta?.raw_rarity_tier);
       const rangeText = formatValueRange(resolveRange(only, meta, ctx));
-      out.set(only.id, { text: "", rangeText, tier, isDuplicate: false, ordinal: "" });
+      out.set(only.id, { name:only.name, flags:"", scope:"", journey:"", explicitId:ctx.showIds ? "0x"+formatHexId(only.id) : "", text: "", rangeText, tier, isDuplicate: false, ordinal: "" });
       continue;
     }
 
@@ -271,7 +276,7 @@ export function disambiguateEffects(
       const tier = affixTierInfo(meta?.raw_rarity_tier);
       const rangeText = formatValueRange(resolveRange(item, meta, ctx));
       const flags = [
-        item.star || meta?.star ? "✦" : "",
+        (item.star ?? meta?.star) ? "✦" : "",
         meta?.hell ? tr("地狱") : "",
         meta?.grace ? tr("恩宠") : "",
       ].filter(Boolean).join(" ");
@@ -282,17 +287,13 @@ export function disambiguateEffects(
       return { item, meta, tier, rangeText, flags, scopeText, journeyText };
     });
 
-    const distinctRanges = new Set(records.map((r) => r.rangeText)).size > 1;
-    const distinctTiers = new Set(records.map((r) => r.tier?.code ?? "")).size > 1;
     const distinctFlags = new Set(records.map((r) => r.flags)).size > 1;
     const distinctScopes = new Set(records.map((r) => r.scopeText)).size > 1;
     const distinctJourneys = new Set(records.map((r) => r.journeyText)).size > 1;
 
     const baseKeyOf = (r: (typeof records)[number]) => {
       const parts: string[] = [];
-      if (distinctRanges && r.rangeText) parts.push(r.rangeText);
-      else if (!distinctRanges && r.rangeText) parts.push(r.rangeText);
-      if (distinctTiers && r.tier) parts.push(r.tier.code);
+      if (r.rangeText) parts.push(r.rangeText);
       if (distinctFlags && r.flags) parts.push(r.flags);
       if (distinctScopes && r.scopeText) parts.push(r.scopeText);
       if ((distinctJourneys || ctx.alwaysShowJourney) && r.journeyText) parts.push(r.journeyText);
@@ -309,19 +310,12 @@ export function disambiguateEffects(
 
     for (const [baseKey, bucket] of byBaseKey) {
       bucket.forEach((r, idx) => {
-        let ordinal = "";
-        let text = baseKey;
-        if (ctx.showIds) {
-          const hex = formatHexId(r.item.id);
-          text = baseKey ? `${baseKey} · ${hex}` : hex;
-        } else if (bucket.length > 1) {
-          ordinal = `#${idx + 1}`;
-          text = baseKey ? `${baseKey} · ${ordinal}` : ordinal;
-        } else if (!baseKey) {
-          ordinal = "#1";
-          text = "#1";
-        }
+        const ordinal = !ctx.showIds && bucket.length > 1 ? "#" + (idx + 1) : "";
+        const explicitId = ctx.showIds ? formatHexId(r.item.id) : "";
+        const text = [baseKey, ordinal, explicitId].filter(Boolean).join(" · ");
         out.set(r.item.id, {
+          name:r.item.name, flags:distinctFlags ? r.flags : "", scope:distinctScopes ? r.scopeText : "",
+          journey:distinctJourneys || ctx.alwaysShowJourney ? r.journeyText : "", explicitId,
           text,
           rangeText: r.rangeText,
           tier: r.tier,
@@ -332,6 +326,64 @@ export function disambiguateEffects(
     }
   }
   return out;
+}
+
+// Match complete decorations only. A sign, unit, or qualifier is part of the name.
+function containsInterval(name: string, range: string) {
+  const normalize = (text: string) => text.replace(/[（]/g,"(").replace(/[）]/g,")")
+    .replace(/(\d)\s*[-–—~～]\s*(?=[+-]?\d)/g,"$1–").trim();
+  const token = normalize(range);
+  return normalize(name).split(/(?:[()·]|\s+)/).includes(token);
+}
+
+export function formatEffectLabel(name: string, entry?: DisambiguationEntry, metadata?: string, scroll = false) {
+  const range = entry?.rangeText;
+  const primary = !scroll && range && !containsInterval(name,range) ? name + "（" + range + "）" : name;
+  const parts = metadata ?? (entry?.isDuplicate ? entry.text : entry?.explicitId) ?? "";
+  const details = parts.split(" · ").map(part => primary.includes("✦") ? part.replace(/^✦\s*/, "") : part)
+    .filter(part => part && !(part === range && containsInterval(primary, part)) &&
+      !(part === entry?.explicitId && primary.includes(part.startsWith("0x") ? part : "0x"+part)) && !(part === entry?.journey && primary.includes(part)))
+    .join(" · ");
+  return {primary, details, text:[primary,details].filter(Boolean).join(" · ")};
+}
+
+/** An immutable scope owns its name buckets. Resolve only the requested collision group. */
+export function collisionIndex<T extends {id:number}>(scope: readonly T[], nameOf: (item:T)=>string) {
+  const byId = new Map<number,T>();
+  const groups = new Map<string,T[]>();
+  const names = new Map<number,string>();
+  for (const item of scope) {
+    if (byId.has(item.id)) continue;
+    byId.set(item.id,item);
+    const name = nameOf(item);
+    names.set(item.id,name);
+    const group = groups.get(name) ?? [];
+    group.push(item);
+    groups.set(name,group);
+  }
+  for (const group of groups.values()) if (group.length > 1) group.sort((a,b)=>a.id-b.id);
+  type Memo = Map<string,Map<number,DisambiguationEntry>>;
+  const base:Memo = new Map();
+  const projections = new WeakMap<ReadonlyMap<number,T>,Memo>();
+  return {
+    byId,
+    resolve(id:number, ctx:DisambiguationContext, override?:ReadonlyMap<number,T>) {
+      const memo = override ? projections.get(override) ?? new Map() : base;
+      if (override) projections.set(override,memo);
+      const name = names.get(id);
+      if (name === undefined) return;
+      const group = groups.get(name)!;
+      const key = JSON.stringify([name,ctx.level,ctx.rarity,ctx.familiar,ctx.accessory,
+        group.some(row=>row.id===ctx.appliedId) ? ctx.appliedId : null,ctx.showIds,ctx.alwaysShowJourney]);
+      let result = memo.get(key);
+      if (!result) {
+        result = disambiguateEffects(group.map(item => ({...(override?.get(item.id) ?? item),name})),ctx);
+        if (memo.size >= 512) memo.delete(memo.keys().next().value!);
+        memo.set(key,result);
+      }
+      return result.get(id);
+    },
+  };
 }
 
 export interface FoldedEffectGroup<T extends { id: number; disabledReason?: string }> {

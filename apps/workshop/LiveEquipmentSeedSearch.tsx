@@ -1,15 +1,16 @@
+import {selectEquipment, type SelectionView} from "./equipment-reads";
 import {pc30001} from "../tauri/pc30001-data";
 import {DropMode, type DropMask} from "./DropMode";
 import React, {useEffect, useMemo, useRef, useState} from "react";
 import type {PublicOperation} from "../desktop/src/operations-api";
-import type {EquipmentGraceSeeds, EquipmentRules, EquipmentSeeds} from "../../packages/contracts/protected-responses";
-import {EMPTY_EFFECT, EffectPicker, type PickerCandidate} from "./EffectPicker";
+import type {EquipmentGraceSeeds, EquipmentSeeds} from "../../packages/contracts/protected-responses";
+import {EMPTY_EFFECT, EffectPicker, pickerLabel, pickerScope, type PickerCandidate} from "./EffectPicker";
 import {excludes, seedOptions, type SeedCandidate, type WantedEffect} from "./equipment-seed-options";
 import {findHigherTierHint, PickerUnlockHint, TierGuidanceStrip} from "./equipment-tier-guidance";
 import {formatDisabledOptionReason, effectTierRequirement, type TierRuleSnapshot} from "./equipment-conflict-diagnostics";
 import {data} from "./model";
 import {Notice} from "./Notice";
-import {localizeFormat} from "./presentation";
+import {localizeFormat, useUiLocale} from "./presentation";
 import {errorText, publicError, stripErrorPrefix} from "./public-errors";
 import {runtimeObserver, saveObserver} from "./save-workspace";
 
@@ -26,6 +27,7 @@ export interface LiveEquipmentSearchContext {
 /** Search is read-only and save-scoped. Only the subsequent native preview is authoritative. */
 export function LiveEquipmentSeedSearch({
   context,
+  onRules,
   selectedSeed,
   locked,
   dropMask: controlledDropMask,
@@ -39,6 +41,7 @@ export function LiveEquipmentSeedSearch({
   effectName,
 }: {
   context: LiveEquipmentSearchContext;
+  onRules: (rules: SelectionView["rules"] | null) => void;
   selectedSeed: string | null;
   locked: boolean;
   dropMask?: DropMask;
@@ -55,7 +58,8 @@ export function LiveEquipmentSeedSearch({
   const [internalDropMask, setInternalDropMask] = useState<DropMask>(1);
   const dropMask = controlledDropMask ?? internalDropMask;
   const modeParams = pc30001 ? {mode_mask: dropMask} : {};
-  const [rulesState, setRules] = useState<{identity: string; rules: EquipmentRules} | null>(null);
+  const locale = useUiLocale();
+  const [rulesState, setRules] = useState<({identity: string} & SelectionView) | null>(null);
   const [message, setMessage] = useState("");
   const [messageTech, setMessageTech] = useState("");
   const [searching, setSearching] = useState(false);
@@ -112,14 +116,17 @@ export function LiveEquipmentSeedSearch({
   }, []);
   useEffect(() => {
     let active = true;
-    setRules(null); clearError(); callbacks.current.onWanted([]);
+    setRules(null); onRules(null); clearError(); callbacks.current.onWanted([]);
     if (item !== null && level !== null && rarity !== null) {
-      void window.operations.execute({method: "runtime.equipment_rules", params: {...modeParams, item_id: item, level, rarity, hell: false}})
-        .then(reply => {
-          if (!active) return;
-          if (!reply || !("known" in reply)) throw Error("EQUIPMENT_RULES_EXPECTED");
-          setRules({identity: rulesIdentity, rules: reply as EquipmentRules});
-        }).catch(error => {if (active) setError(error);});
+      const params = {mode_mask:dropMask,item_id:item,level,rarity,hell:false,adding:true,familiarity:0,slots:[]};
+      void selectEquipment("runtime",params,()=>active).then(async view => {
+        if (!active) return;
+        setRules({identity:rulesIdentity,...view});
+        if (!pc30001) return;
+        const details = view.slots && Array.isArray(view.rules.enhanced_skills) && typeof view.rules.set_bonus_plus_eligible === "boolean"
+          ? view.rules : (await selectEquipment("save",params,()=>active)).rules;
+        if (active) onRules(details);
+      }).catch(error => {if (active) setError(error);});
     }
     return () => {active = false;};
   }, [rulesIdentity]);
@@ -129,30 +136,7 @@ export function LiveEquipmentSeedSearch({
   const searchSupported = rules?.known === true;
   const maxWanted = 7;
   const canSearch = searchSupported;
-  const [tierSnapshots, setTierSnapshots] = useState<TierRuleSnapshot[]>([]);
-  useEffect(() => {
-    if (!pc30001 || item === null || level === null || rarity === null || (rarity >= 5 && dropMask === 4)) {
-      setTierSnapshots([]);
-      return;
-    }
-    let active = true;
-    const targets: { rarity: number; dropMask: DropMask }[] = [
-      ...(rarity < 4 ? ([1, 2, 4] as const).map(m => ({ rarity: 4, dropMask: m })) : []),
-      ...([1, 2, 4] as const).map(m => ({ rarity: 5, dropMask: m })),
-    ];
-    void Promise.all(
-      targets.map(target =>
-        window.operations
-          .execute({ method: "runtime.equipment_rules", params: { mode_mask: target.dropMask, item_id: item, level, rarity: target.rarity, hell: false } })
-          .then(reply => (reply && "known" in reply && reply.known ? { ...(reply as EquipmentRules), rarity: target.rarity, dropMask: target.dropMask } : null))
-          .catch(() => null),
-      ),
-    ).then(results => {
-      if (!active) return;
-      setTierSnapshots(results.filter((entry): entry is EquipmentRules & { rarity: number; dropMask: DropMask } => entry !== null));
-    });
-    return () => { active = false; };
-  }, [item, level, rarity, dropMask]);
+  const tierSnapshots: TierRuleSnapshot[] = rulesState?.identity === rulesIdentity ? rulesState.tiers : [];
   const candidates = useMemo(() => {
     const available: (SeedCandidate & PickerCandidate)[] = [];
     const unavailable: (SeedCandidate & PickerCandidate)[] = [];
@@ -205,13 +189,12 @@ export function LiveEquipmentSeedSearch({
     }
     return [...available, ...unavailable];
   }, [options, wanted, tierSnapshots, rarity, dropMask, effectName]);
-  const currentIds = useMemo(() => new Set(candidates.filter(candidate => !candidate.disabledReason).map(candidate => candidate.id)), [candidates]);
+  const currentIds = () => new Set(candidates.filter(candidate => !candidate.disabledReason).map(candidate => candidate.id));
   const catalogEffects = useMemo(
     () => (data.editorEffects as {id: string; name: string}[]).map(entry => ({id: Number(entry.id), name: effectName(Number(entry.id))})),
     [data.editorEffects, effectName],
   );
-  const label = (candidate: SeedCandidate) => (candidate.star ? "✦ " : "") + effectName(candidate.id) +
-    (candidate.min == null || candidate.max == null ? "" : "（" + candidate.min + "–" + candidate.max + "）");
+  const label = (candidate: SeedCandidate) => (candidate.star ? "✦ " : "") + effectName(candidate.id);
   function pick(candidate: {id: number}) {
     if (locked || candidate.id === EMPTY_EFFECT || wanted.length >= maxWanted) return;
     for (const [key, option] of options) {
@@ -296,7 +279,7 @@ export function LiveEquipmentSeedSearch({
       <span className="seed-want-label">想要的词条（可不选，最多 7 个）</span>
       <div className="seed-want-chips">
         {wanted.map(entry => <span key={entry.key} className="seed-chip">
-          {label(options.get(entry.key)?.candidate ?? {id: entry.ids[0]})}
+          {pickerLabel(options.get(entry.key)?.candidate ?? {id: entry.ids[0]},label,pickerScope(candidates,label,locale),false).text}
           <button type="button" aria-label="移除" onClick={() => onWanted(wanted.filter(other => other.key !== entry.key))}>×</button>
         </span>)}
         {searchSupported && wanted.length < maxWanted && (
@@ -308,7 +291,7 @@ export function LiveEquipmentSeedSearch({
             accessibleName="点这里添加想要的词条"
             placeholder="点这里添加想要的词条"
             unlockHint={pc30001 ? (query) => {
-              const hint = findHigherTierHint(query, currentIds, rarity, dropMask, catalogEffects);
+              const hint = findHigherTierHint(query, currentIds(), rarity, dropMask, catalogEffects,tierSnapshots);
               return hint ? <PickerUnlockHint hint={hint} disabled={locked || searching} onQuickTier={handleQuickTier} /> : null;
             } : undefined}
           />

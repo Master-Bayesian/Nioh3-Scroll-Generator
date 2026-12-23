@@ -272,12 +272,31 @@ export function parseScrollCompletionError(message: string): {
   return null;
 }
 
+export const unsupportedExecutable = "当前游戏程序版本不受支持。请检查游戏版本和工具支持范围。";
+const archiveFailure = "游戏数据表校验失败（archive 03，成员 {member}）。文件可能被修改或损坏。请检查模组和游戏目录，并在 Steam 验证游戏文件完整性。";
+const unknownResource = "无法加载游戏资源。请检查游戏目录，并在 Steam 验证游戏文件完整性。";
+
+const unsupportedVersionSignal = /\b(?:GAME_VERSION_UNSUPPORTED|GAME_EXECUTABLE_UNSUPPORTED|UNSUPPORTED_GAME_VERSION|UNSUPPORTED_EXECUTABLE_VERSION|GAME_VERSION_MISMATCH|unsupported (?:Nioh 3 |game )?(?:executable )?version)\b/i;
+
+export function startupProblems(problem: string, mismatch: boolean,
+  format = (message: string, values: Record<string, string>) => message.replace("{member}", values.member ?? "")) {
+  const member = /PC30001_INVALID_DATA:\s*archive 03 member (\d+)\b/i.exec(problem)?.[1];
+  const explicit = unsupportedVersionSignal.test(problem);
+  const resource = member ? format(archiveFailure, { member })
+    : problem && !explicit ? format(unknownResource, {}) : "";
+  return { resource, unsupported: mismatch || explicit };
+}
+
 /** User-facing next steps; the broker keeps full technical errors in rolling logs. */
 export function publicError(
   message: string,
   subject: ErrorSubject = "scroll",
   namesCtx?: ErrorNameContext,
 ): string {
+  if (/PC30001_INVALID_DATA|RESOURCE_MISMATCH/.test(message) || unsupportedVersionSignal.test(message)) {
+    const issue = startupProblems(message, false);
+    return [issue.resource, issue.unsupported && unsupportedExecutable].filter(Boolean).join(" ");
+  }
   const scrollErr = parseScrollCompletionError(message);
   if (scrollErr) {
     return scrollErr.template.replace(/\{(\w+)\}/g, (_, key: string) => String(scrollErr.values[key] ?? ""));
@@ -340,7 +359,6 @@ export function publicError(
     [/RESIGN_VALIDATION_FAILED/, "来源文件校验失败，未修改目标存档。"],
     [/PC30001_SAVE_REQUIRED/, "请先用 PC 3.00.01 载入这个角色并存档一次，然后重新读取。"],
     [/UNVERIFIED_FOR_PC30001|PC30001_UNVERIFIED_OPERATION|GENERATION_UNVERIFIED/, "这项功能正在适配当前游戏版本。"],
-    [/PC30001_INVALID_DATA/, "当前游戏版本号或数据文件与本工具适配版本不一致，可能出现 bug，请先备份存档并检查游戏安装目录或等待工具更新。"],
     [/RESET_GAME_RUNNING/, "游戏正在运行。请先关闭游戏，再点“确认重置”。"],
     [/RESET_WORKER_BUSY/, "工具还有操作没有结束。请等它完成，或关闭并重新打开工具后再重置。"],
     [/RESET_ARCHIVE_FAILED/, "有文件正被占用，无法移走。请关闭并重新打开工具后再重置；仍不行时请导出反馈文件发给开发者。"],
@@ -486,7 +504,6 @@ export function publicError(
       "无法读取《仁王3》游戏程序的版本信息。请在设置中重新选择实际的 Nioh3.exe，并确认文件完整。",
     ],
     [/GAME_EXECUTABLE_SELECTION_INVALID|GAME_INSTALL_CONFIG_INVALID/,"游戏程序路径记录无效，请在设置中重新选择实际的 Nioh3.exe。"],
-    [/GAME_VERSION_UNSUPPORTED/,"当前游戏版本号与本工具适配版本不一致，继续使用可能出现 bug，操作前请务必先备份存档，并检查工具更新。"],
     [/COMPATIBILITY_CONFIRMATION_REQUIRED/,"检测到旧版本或不同的游戏程序，请核对兼容提示和存档备份后继续。"],
     [/COMPATIBILITY_PLAN_EXPIRED|COMPATIBILITY_PLAN_MISMATCH/,"兼容计划已失效。请重新准备并验证备份，再核对新计划。"],
     [/COMPATIBILITY_BACKUP_REQUIRED|COMPATIBILITY_BACKUP_UNVERIFIED/,"存档备份尚未通过验证，无法确认兼容计划。请查看兼容提示，解决备份问题后重试。"],
@@ -668,7 +685,7 @@ export function publicError(
       "游戏还没有加载好角色。请进入角色存档、能自由行动后再试。",
     ],
     [
-      /(?:Live addition|Count editing) is not accepted for this game version|Equipment (?:rules|generation) (?:are|is) unavailable for this game version|PC v2\.01 is required|validated only for PC v2\.01|UNSUPPORTED_CONTEXT|RESOURCE_MISMATCH/,
+      /(?:Live addition|Count editing) is not accepted for this game version|Equipment (?:rules|generation) (?:are|is) unavailable for this game version|PC v2\.01 is required|validated only for PC v2\.01|UNSUPPORTED_CONTEXT/,
       "当前游戏版本尚未支持，请检查更新。",
     ],
     [

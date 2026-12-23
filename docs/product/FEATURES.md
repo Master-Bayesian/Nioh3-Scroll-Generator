@@ -15,6 +15,11 @@ The PC 2.02 generation and live profiles remain isolated from the PC 3.x profile
 
 ## PC 3.0.2.0 offline corrections under review
 
+- `EQUIPMENT-EDIT` and `LIVE-EQUIPMENT-ADD` share direct installed reads. One selection returns role pools, six comparison tiers and up to seven slot outcomes. Definition IDs and star membership are cached by role and resource revision. The legacy fallback has no compact call-count guarantee. A stale or unavailable result cannot establish legality. Generation, preview, confirmation and recovery retain their prior authority.
+- `SCROLL-PREVIEW` and equipment pickers show one numeric interval, native color cues and stable ordinals for visually identical alternatives. Hidden search and editor controllers retain job and draft ownership. Inventory, backups and capacity reuse only matching session evidence. Refresh and protected writes bypass or invalidate display caches.
+- Startup distinguishes a named archive 03 table failure from an unsupported executable. The two warnings may coexist. Unknown resource failures make no executable diagnosis. A qualifying Natural Crucible audit shows its localized five-affix explanation separately from pending findings.
+- Offline verification uses `apps/workshop/verify-w2-perf.mjs`, the installed compact-selection regression and [read ownership model](../../spec/equipment_read_queue/README.md). Chromium fixtures cover six tabs and three locales. Native WebView2, packaged performance, live game behavior and comparative CPU measurements remain unverified.
+
 - `SCROLL-PREVIEW` uses the stored level for fresh assembly. Replacement levels and R4 stage-one pairing remain separate. The installed synthetic save test covers seed 0x1912B0F0, stale review rejection and readback. Live insertion and reload remain unverified.
 - `EQUIPMENT-EDIT` synchronizes fixed markers on changed identities only. A clean five-affix Crucible append window can be Natural with an informational note. This describes compatibility, without certifying an item's history. See the protected purification and Set movement regressions.
 - Prestige reads the shared 26-rank title schedule for all nine categories. Only the earned budget remains editable. Runtime memory fixtures cover ranks, missing nodes and stale reviews. Index discrepancies still refuse equipment additions.

@@ -2,7 +2,7 @@ import {useAffixRarityColors, useAppearance, useFontScaleControl} from "./Appear
 import { clearArchivedOperations } from "./operation-feedback";
 import { calamityScroll, deepShura, installedPool, normalShura, scrollTypeLabel, selectedTerrainGroups, standardBattleScroll, terrainGroups } from "./installed-catalog";
 import { installedTitle, pc30001, pc30001Problem } from "../tauri/pc30001-data";
-import { useUiLocale, setUiLocale, currentLocale, localize, localizeTerrainGroup } from "./presentation";
+import { useUiLocale, setUiLocale, currentLocale, localizeFormat, localize, localizeTerrainGroup } from "./presentation";
 import { ScrollCard } from "./ScrollCard";
 import {
   decideUpdatePrompt,
@@ -66,7 +66,7 @@ import {
 } from "./telemetry";
 import { DesktopCartActions, SavePicker } from "./CartActions";
 import { FeedbackSaved, Notice } from "./Notice";
-import { errorText, publicError, type ErrorNameContext } from "./public-errors";
+import { startupProblems, unsupportedExecutable, errorText, publicError, type ErrorNameContext } from "./public-errors";
 import {
   desktop,
   searchController,
@@ -348,6 +348,11 @@ function ConditionGroups<T extends { id: string; mode?: number }>({
   );
 }
 
+// Keep mounted controls and scroll anchors while the controller owns background work.
+const SearchView = React.memo(function SearchView({render}: {active:boolean; render:()=>React.ReactNode}) {
+  return render();
+}, (_, next) => !next.active);
+
 function App() {
   const [playerBusy, setPlayerBusy] = useState(false);
   const locale = useUiLocale();
@@ -472,6 +477,8 @@ function App() {
   useEffect(() => setNativeConfirmed(false), [q.ng]);
   const observedJob = useRef("");
   const sorting = useRef("primary");
+  const searchVisible = useRef(true);
+  const resumeResults = useRef<(() => void) | null>(null);
   useEffect(() => {
     if (!searchController || pc30001Problem) return;
     const controller = searchController;
@@ -503,6 +510,10 @@ function App() {
         setIndex(0);
         if (!pendingQuery.current) setQ(submittedForm);
       }
+      setResumeAvailable(!!job.resume_token);
+      setResultOrigin("search");
+      setStatus(searchStatusText(job));
+      if (!searchVisible.current) { resumeResults.current = update; return; }
       const next = job.candidates
         .map((c) =>
           candidateSample(
@@ -521,16 +532,20 @@ function App() {
         (s) => s.seed + ":" + s.rarity === viewedSeed.current,
       );
       if (viewed >= 0) setIndex(viewed);
-      setResumeAvailable(!!job.resume_token);
-      setResultOrigin("search");
-      setStatus(searchStatusText(job));
     };
-    const unsubscribe = controller.subscribe(update);
+    let frame = 0;
+    const unsubscribe = controller.subscribe(() => {
+      const {job,error} = controller.getSnapshot();
+      if (!job || terminal(job) || error) {
+        cancelAnimationFrame(frame); frame = 0; update();
+      } else if (!frame) frame = requestAnimationFrame(() => { frame = 0; update(); });
+    });
     void Promise.all([3, 4, 5].map(rarity=>loadDesktopCatalog(rarity)))
       .then(() => controller.connect())
       .catch((e) => setStatus(String(e)));
     return () => {
       disposed = true;
+      cancelAnimationFrame(frame);
       unsubscribe();
       controller.dispose();
     };
@@ -619,6 +634,15 @@ function App() {
   const [page, setPage] = useState(pc30001Problem ? "editor" : "search"),
     [sortMode, setSortMode] = useState("primary"),
     [popup, setPopup] = useState("");
+  const searching = page === "search";
+  useLayoutEffect(() => {
+    searchVisible.current = searching;
+    if (searching && resumeResults.current) {
+      const resume = resumeResults.current;
+      resumeResults.current = null;
+      resume();
+    }
+  },[searching]);
   useEffect(() => setFeedbackState(""), [popup]);
   const [appVersion, setAppVersion] = useState("");
   const [betaNoticeOpen, setBetaNoticeOpen] = useState(false);
@@ -633,6 +657,8 @@ function App() {
     setBetaNoticeOpen(next);
   }
   const [installInfo, setInstallInfo] = useState<GameInstallationInspection | null>(null);
+  const startup = startupProblems(pc30001Problem, installInfo?.compatibility.version_mismatch ??
+    installInfo?.compatibility.status === "mismatch", localizeFormat);
   const [telemetryStatus, setTelemetryStatus] = useState<TelemetryStatus | null>(null);
   const telemetrySent = useRef(false);
   useEffect(() => {
@@ -719,7 +745,8 @@ function App() {
   function placeGlide(target?: Element | null) {
     const button = (target ??
       navRef.current?.querySelector("button.active")) as HTMLElement | null;
-    setGlide(button ? { x: button.offsetLeft, y: button.offsetTop, w: button.offsetWidth, h: button.offsetHeight } : null);
+    const next = button ? { x: button.offsetLeft, y: button.offsetTop, w: button.offsetWidth, h: button.offsetHeight } : null;
+    setGlide(old => old?.x === next?.x && old?.y === next?.y && old?.w === next?.w && old?.h === next?.h ? old : next);
   }
   useLayoutEffect(() => {
     placeGlide();
@@ -750,7 +777,7 @@ function App() {
   const dialogBackdropDismiss = useDialogBackdropDismiss();
   const pool = pc30001 && installedPool(q.ng,q.rarity,q.calamityExtra,q.revision);
   const catalog = pool || data;
-  const exactTerrainGroups = pool ? terrainGroups(pool.terrains) : [];
+  const exactTerrainGroups = useMemo(() => searching && pool ? terrainGroups(pool.terrains) : [], [searching,pool,locale]);
   const terrainChips = pool
     ? selectedTerrainGroups(exactTerrainGroups, q.terrains)
     : q.terrains.map(id => ({
@@ -784,7 +811,11 @@ function App() {
     }),
     [context, catalog],
   );
-  const effectMetadata = scrollEffectMetadata(context.effects, showIds);
+  const effectMetadata = useMemo(() => searching ? scrollEffectMetadata(context.effects, showIds) : new Map<number,string>(), [searching,context.effects,showIds,locale]);
+  const submittedContext = (pc30001 && installedPool(submitted.ng,submitted.rarity,submitted.calamityExtra,submitted.revision)) ||
+    data.contexts[`${submitted.ng}-${submitted.rarity}` as keyof typeof data.contexts];
+  const resultMetadata = useMemo(() => searching && submittedContext && submittedContext !== context
+    ? scrollEffectMetadata(submittedContext.effects,showIds) : effectMetadata,[searching,submittedContext,context,effectMetadata,showIds,locale]);
   const change = <K extends keyof Query>(key: K, value: Query[K]) => {
     if(!primaryAllowed({...q,[key]:value})) {
       setStatus('该词条只能在第 2 槽自然生成');
@@ -1089,6 +1120,7 @@ function App() {
   const [conflictIds, setConflictIds] = useState<string[]>([]);
   const [conflictRuleKeys, setConflictRuleKeys] = useState<number[]>([]);
   useEffect(() => {
+    if (!searching) return;
     if (!desktop || (!pc30001 && q.ng >= 4) || !connected || starFilterUnsupported) {
       setPreflight(null);
       setConflictIds([]);
@@ -1150,7 +1182,7 @@ function App() {
       stale = true;
       clearTimeout(timer);
     };
-  }, [q, connected, starFilterUnsupported, errorNameContext]);
+  }, [searching,q, connected, starFilterUnsupported, errorNameContext]);
   async function search(next = false) {
     const problem = (next ? "" : conditionProblem) || queryProblem(q, desktop);
     if (problem) {
@@ -1332,15 +1364,15 @@ function App() {
   ];
   const effectChosen = (id: string) => q.effects.some((x) => x.id === id);
   const enemyChosen = (id: string) => q.enemies.some((x) => x.id === id);
-  const effectRows = chosenFirst(
+  const effectRows = useMemo(() => !searching ? [] : chosenFirst(
     context.effects.filter((e) =>
       `${e.name} ${scrollEffectName(e)} ${hex(e.id)}`
         .toLowerCase()
         .includes(effectFind.toLowerCase()),
     ),
     (e) => effectChosen(e.id),
-  );
-  const enemyRows = chosenFirst(
+  ),[searching,context.effects,q.effects,locale,effectFind]);
+  const enemyRows = useMemo(() => !searching ? [] : chosenFirst(
     catalog.enemies.filter(
       (e) =>
         (tier === "全部" || e.tier.includes(tier.replace("手", ""))) &&
@@ -1349,48 +1381,14 @@ function App() {
           .includes(enemyFind.toLowerCase()),
     ),
     (e) => enemyChosen(e.id),
-  );
-  const ruleRows = catalog.rules.filter((r) =>
+  ),[searching,catalog.enemies,q.enemies,locale,tier,enemyFind]);
+  const ruleRows = useMemo(() => !searching ? [] : catalog.rules.filter((r) =>
     `${r.name} ${localize(`${r.name} ${r.variants.map((v) => v.label).join(" ")}`)}`
       .toLowerCase()
       .includes(ruleFind.toLowerCase()),
-  );
+  ),[searching,catalog.rules,locale,ruleFind]);
   const categories = [...new Set(ruleRows.map((r) => r.category))];
-  const favoriteQuery = favoriteFind.trim().toLocaleLowerCase();
-  const visibleFavorites = favoriteQuery
-    ? favorites.filter((sample) =>
-        collectionSearchText(sample).includes(favoriteQuery),
-      )
-    : favorites;
-  return (
-    <div className="shell">
-      <header className="topbar">
-        <div className="brand">
-          <BrandMark />
-          <div className="brand-text">
-            <b>独脚踏鞴工作室</b>
-            <small className="brand-metadata">
-              <span className="credits" title={localize("作者：MasterBayesian · Saber_Li")}>作者：MasterBayesian · Saber_Li</span>
-              {appVersion && <span className="app-version" title={"v" + appVersion}>v{appVersion}</span>}
-            </small>
-          </div>
-        </div>
-        <h1 className="visually-hidden">
-          {page === "search"
-            ? "绘卷搜索"
-            : page === "favorites"
-              ? "收藏夹"
-              : page === "backups"
-              ? "存档管理"
-              : page === "equipment"
-                ? "装备与道具"
-                : page === "player"
-                  ? "人物编辑"
-                  : page === "visual" ? "护眼模式"
-                  : page === "skill-capacity"
-                    ? "技能容量"
-                    : "绘卷编辑"}
-        </h1>
+  const navigation = useMemo(() => (
         <nav
           className="nav"
           ref={navRef}
@@ -1476,6 +1474,43 @@ function App() {
               onClick={() => setPage("visual")} aria-label="护眼模式"><span>护眼模式</span></button>
           )}
         </nav>
+  ), [page,locale,glide,playerBusy,favorites.length]);
+  const favoriteQuery = favoriteFind.trim().toLocaleLowerCase();
+  const visibleFavorites = favoriteQuery
+    ? favorites.filter((sample) =>
+        collectionSearchText(sample).includes(favoriteQuery),
+      )
+    : favorites;
+  return (
+    <div className="shell">
+      <header className="topbar">
+        <div className="brand">
+          <BrandMark />
+          <div className="brand-text">
+            <b>独脚踏鞴工作室</b>
+            <small className="brand-metadata">
+              <span className="credits" title={localize("作者：MasterBayesian · Saber_Li")}>作者：MasterBayesian · Saber_Li</span>
+              {appVersion && <span className="app-version" title={"v" + appVersion}>v{appVersion}</span>}
+            </small>
+          </div>
+        </div>
+        <h1 className="visually-hidden">
+          {page === "search"
+            ? "绘卷搜索"
+            : page === "favorites"
+              ? "收藏夹"
+              : page === "backups"
+              ? "存档管理"
+              : page === "equipment"
+                ? "装备与道具"
+                : page === "player"
+                  ? "人物编辑"
+                  : page === "visual" ? "护眼模式"
+                  : page === "skill-capacity"
+                    ? "技能容量"
+                    : "绘卷编辑"}
+        </h1>
+        {navigation}
         <div className="toplinks">
           {desktop && <UpdateNotice onOpen={openUpdatePrompt} />}
           <button
@@ -1558,15 +1593,10 @@ function App() {
         )}
       </header>
       <div className="shell-banners">
-        {pc30001Problem && <Notice tone="error" text="当前游戏版本号或数据文件与本工具适配版本不一致，可能出现 bug，请先备份存档并检查游戏安装目录或等待工具更新。" />}
-        {desktop && !pc30001Problem && installInfo?.compatibility.status === "mismatch" && (
-          <aside className="version-mismatch-banner" role="status" data-version-mismatch={installInfo.file_version || "mismatch"}>
-            <span className="version-mismatch-text">
-              <strong>游戏版本号不一致</strong>：
-              <span>当前检测到</span> <code>{installInfo.file_version}</code>，
-              <span>本工具适配版本为</span> <code>{installInfo.compatibility.expected_version || "3.0.2.0"}</code>。
-              <span>继续使用可能出现 bug，操作前请务必先备份存档（实时内存功能暂未适配，请使用存档模式）。</span>
-            </span>
+        {startup.resource && <Notice tone="error" text={startup.resource} />}
+        {startup.unsupported && (
+          <aside className="version-mismatch-banner" role="status" data-version-mismatch={installInfo?.file_version || "mismatch"}>
+            <span className="version-mismatch-text">{localize(unsupportedExecutable)}</span>
             <div className="version-mismatch-actions">
               <button type="button" onClick={() => setPopup("game")}>查看版本详情</button>
               <button type="button" onClick={() => void window.review.openBackupFolder().catch(() => {})}>打开备份目录</button>
@@ -1576,6 +1606,7 @@ function App() {
         {desktop&&!pc30001Problem&&<RuntimeCompatibility hideMismatchBanner={installInfo?.compatibility.status === "mismatch"}/>}
       </div>
       <div className="search-page" hidden={page !== "search"} data-search-ready={connected ? "true" : undefined}>
+        <SearchView active={searching} render={() => <>
           <PanelContext.Provider
             value={{
               opened: { catalog: opened.catalog || "主副词条" },
@@ -2773,7 +2804,7 @@ function App() {
               <div className="result-detail">
                 <ScrollCard
                   sample={selected}
-                  metadata={effectMetadata}
+                  metadata={resultMetadata}
                   level={submitted.recommended}
                   showIds={showIds}
                 />
@@ -2877,9 +2908,10 @@ function App() {
             </button>
           </section>
         </aside>
+        </>} />
       </div>
       <div className="editor-host" hidden={page !== "editor"}>
-        {!pc30001Problem && <Editor cart={cart} showIds={showIds} />}
+        {!pc30001Problem && <Editor active={page === "editor"} cart={cart} showIds={showIds} />}
       </div>
       {popup && (
         <>

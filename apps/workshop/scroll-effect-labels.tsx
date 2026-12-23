@@ -54,10 +54,9 @@ export function scrollEffectRarity(id: EffectName["id"]) {
   return affixTierInfo(tier) ?? undefined;
 }
 
-export function ScrollEffectLabel({ effect, metadata, showTierCode = false, children }: {
+export function ScrollEffectLabel({ effect, metadata, children }: {
   effect: EffectName;
   metadata?: string;
-  showTierCode?: boolean;
   children?: React.ReactNode;
 }) {
   const rarity = scrollEffectRarity(effect.id);
@@ -69,7 +68,6 @@ export function ScrollEffectLabel({ effect, metadata, showTierCode = false, chil
     >
       {rarity && <span className="scroll-effect-rarity" data-color={rarity.color}
         role="img" title={rarityLabel} aria-label={rarityLabel} />}
-      {showTierCode && rarity && <span className="affix-tier-badge">{rarity.code}</span>}
       {children}{React.createElement(React.Fragment, null, scrollEffectName(effect))}
     </span>
     {metadata && <>{" "}<span className="scroll-effect-meta">{metadata}</span></>}

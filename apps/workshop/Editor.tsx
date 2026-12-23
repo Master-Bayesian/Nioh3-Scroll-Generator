@@ -1,3 +1,5 @@
+import {readValues as queuedValues} from "./equipment-reads";
+import {resourceEpoch} from "../tauri/pc30001-data";
 import {installedPool, type Pool} from "./installed-catalog";
 import { installedEffects, pc30001, scrollTitle } from "../tauri/pc30001-data";
 import { sameSnapshot } from "../desktop/src/save-session";
@@ -46,11 +48,13 @@ const rawData = rawCatalog as {
   sets: number[][];
 };
 const installedValues = new Map<string,number[]>();
-async function readValues(id:number,rarity:number,level:number) {
-  const key=[id,rarity,level].join(":");
+async function readValues(id:number,rarity:number,level:number,current:()=>boolean) {
+  const key=[resourceEpoch,id,rarity,level].join(":");
   if(installedValues.has(key) || id===EMPTY_EFFECT || !Number.isInteger(id) ||
     ![3,4,5].includes(rarity) || !Number.isInteger(level) || level<1 || level>200)return;
-  const result=await window.operations.execute({method:"save.effect_values",params:{effect_id:id,rarity,level}});
+  const result=await queuedValues("save",{effect_id:id,rarity,level},current);
+  if (!current()) return;
+  if (installedValues.size >= 256) installedValues.delete(installedValues.keys().next().value!);
   if(result && "values" in result && result.effect_id===id && result.level===level && result.rarity===rarity)
     installedValues.set(key,result.values.map(v=>v.value).sort((a,b)=>a-b));
 }
@@ -68,7 +72,7 @@ function nativeValues(
     ![3, 4, 5].includes(rarity)
   )
     return;
-  if(pc30001)return installedValues.get([id,rarity,level].join(":"));
+  if(pc30001)return installedValues.get([resourceEpoch,id,rarity,level].join(":"));
   return rawData.sets[rawData.patterns[pattern][level * 3 + rarity - 3]];
 }
 /** The natural "min–max" of one effect at this rarity and level, or "". */
@@ -214,7 +218,11 @@ function fromSample(s: Sample): Draft {
     }),
   };
 }
-export function Editor({ cart, showIds = false }: { cart: Sample[]; showIds?: boolean }) {
+const EditorView = React.memo(function EditorView({visible, render}: {visible:boolean; render:()=>React.ReactNode}) {
+  return visible ? render() : null;
+}, (_, next) => !next.visible);
+
+export function Editor({ cart, showIds = false, active: visible = true }: { cart: Sample[]; showIds?: boolean; active?: boolean }) {
   const [saveState, setSaveState] = useState(() => saveSession?.getSnapshot());
   const [writeMode, setWriteModeRaw] = useState<WriteMode>(storedWriteMode);
   const [livePlan, setLivePlan] = useState<{ operation_id: string; plan_digest: string } | null>(null);
@@ -274,12 +282,13 @@ export function Editor({ cart, showIds = false }: { cart: Sample[]; showIds?: bo
   // reviewed plan opens it, so a successful check is never invisible.
   const reviewPrompt = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (review) reviewPrompt.current?.scrollIntoView?.({ block: "nearest" });
-  }, [review]);
+    if (visible && review) reviewPrompt.current?.scrollIntoView?.({ block: "nearest" });
+  }, [review,visible]);
   // A verified live overlay belongs to these exact file bytes and this read only.
   // It is never the baseline for editing the save file.
   const records = useRef<Record<string, Draft>>({});
-  const displayedInventory = useRef(saveState?.inventory);
+  const displayedInventory = useRef<NonNullable<typeof saveState>["inventory"] | undefined>(undefined);
+  const appliedOwner = useRef<string | undefined>(undefined);
   function recordKey(sample: Sample) {
     const source = displayedInventory.current;
     return desktop ? JSON.stringify([source?.save_id, source?.source_sha256, source?.snapshot_id,
@@ -350,12 +359,14 @@ export function Editor({ cart, showIds = false }: { cart: Sample[]; showIds?: bo
   }
   useEffect(() => {
     if (!desktop) return;
+    if (displayedInventory.current === saveState?.inventory && appliedOwner.current === saveState?.selected?.save_id) return;
     activeRead.current++;
     // The editor stays mounted behind the other tabs. A refresh or restore
     // by another view invalidates its previous change notice as well.
     if (pc30001 && !backendBusy) setMessage("");
     records.current = {};
-    displayedInventory.current = saveState?.inventory;
+    displayedInventory.current = undefined;
+    appliedOwner.current = undefined;
     setPending(null);
     setReview(false);
     setReviewedPlan(null);
@@ -365,6 +376,9 @@ export function Editor({ cart, showIds = false }: { cart: Sample[]; showIds?: bo
     setRedoStack([]);
     setDeleteLockedPrompt(0);
     setDeleteLockedConfirmed(false);
+    if (!visible) return;
+    displayedInventory.current = saveState?.inventory;
+    appliedOwner.current = saveState?.selected?.save_id;
     const entries = saveState?.inventory?.entries.map(entrySample) ?? [];
     setInventory(entries);
     if (entries.length)
@@ -374,12 +388,13 @@ export function Editor({ cart, showIds = false }: { cart: Sample[]; showIds?: bo
         ) || entries[0],
       );
     else if (saveState?.inventory) setMessage("当前存档没有绘卷。");
-  }, [saveState?.selected?.save_id, saveState?.inventory]);
+  }, [visible, saveState?.selected?.save_id, saveState?.inventory]);
   // The preview shows the dungeon content of the drafted seed and playthrough;
   // a changed seed is read again shortly after typing stops.
   const [previewSample, setPreviewSample] = useState<Sample | null>(null);
   const [previewFailed, setPreviewFailed] = useState(false);
   useEffect(() => {
+    if (!visible) return;
     setPreviewSample(null);
     setPreviewFailed(false);
     const seed = Number(draft.seed),
@@ -405,7 +420,7 @@ export function Editor({ cart, showIds = false }: { cart: Sample[]; showIds?: bo
       live = false;
       clearTimeout(timer);
     };
-  }, [draft.seed, draft.ng, draft.rarity, current]);
+  }, [visible, draft.seed, draft.ng, draft.rarity, current]);
   const seedChanged =
     draft.seed !== current.seed || Number(draft.ng) !== (current.playthrough || 3) || (pc30001 && Number(draft.rarity)!==current.rarity);
   // Never show the old seed's content under a new seed.
@@ -639,12 +654,12 @@ export function Editor({ cart, showIds = false }: { cart: Sample[]; showIds?: bo
   const [,refreshValues]=useState(0);
   const ids=draft.slots.map(slot=>slot.id).join(",");
   useEffect(()=>{
-    if(!pc30001 || !current.saveEntry)return;
+    if(!visible || !pc30001 || !current.saveEntry || !ownsCurrentRecord())return;
     let active=true;
-    void Promise.allSettled([...new Set(ids.split(","))].map(id=>readValues(Number(id),Number(draft.rarity),Number(draft.level))))
+    void Promise.allSettled([...new Set(ids.split(","))].map(id=>readValues(Number(id),Number(draft.rarity),Number(draft.level),()=>active)))
       .then(()=>{if(active)refreshValues(v=>v+1);});
     return ()=>{active=false;};
-  },[ids,draft.rarity,draft.level,current.saveEntry]);
+  },[visible,ids,draft.rarity,draft.level,current.saveEntry,saveState?.inventory]);
   const ng=Number(draft.ng);
   const pool=pc30001 ? installedPool(ng,Number(draft.rarity),!!(Number(draft.seed)&0x20000000),current.revision) : undefined;
   const slotNative = (slot: Slot) =>
@@ -654,13 +669,14 @@ export function Editor({ cart, showIds = false }: { cart: Sample[]; showIds?: bo
   const slotRange = (slot: Slot) =>
     slot.id === String(EMPTY_EFFECT) ? "" : nativeRange(slot.id, Number(draft.rarity), Number(draft.level));
   const candidates = React.useMemo(
-    () => scopeCandidates(effectScope, draft.ng, draft.rarity, pool),
-    [effectScope, draft.ng, draft.rarity, pool],
+    () => visible ? scopeCandidates(effectScope, draft.ng, draft.rarity, pool) : [],
+    [visible, effectScope, draft.ng, draft.rarity, pool],
   );
   const inScope = React.useMemo(
     () => new Set(candidates.filter(c => !c.disabledReason).map((c) => String(c.id))),
     [candidates],
   );
+  const pickerContext = React.useMemo(() => ({ level:Number(draft.level) || undefined,rarity:Number(draft.rarity) }),[draft.level,draft.rarity]);
   // Restore the complete physical slot, including metadata and opaque tails.
   function replaceEffect(index: number, candidate: PickerCandidate) {
     const held = restoreHeldSlot(saved.slots, index, candidate.id, inScope);
@@ -721,7 +737,7 @@ export function Editor({ cart, showIds = false }: { cart: Sample[]; showIds?: bo
       slots: draft.slots.map((slot, i) => (i === index ? { ...slot, ...change } : slot)),
     });
   }
-  const changes = [
+  const changes = !visible ? [] : [
     ...fields
       .filter(([k]) => draft[k] !== saved[k])
       .map(([k, n]) => `${n}：${saved[k]} → ${draft[k]}`),
@@ -989,6 +1005,7 @@ export function Editor({ cart, showIds = false }: { cart: Sample[]; showIds?: bo
       setBackendBusy(false);
     }
   }
+  return <EditorView visible={visible} render={() => {
   // Do not mount mutation controls with a previous selection during source transitions.
   if (desktop && (!saveState?.inventory?.entries.length || !ownsCurrentRecord()))
     return (
@@ -1306,7 +1323,7 @@ export function Editor({ cart, showIds = false }: { cart: Sample[]; showIds?: bo
                           label={effectLabel}
                           scrollEffects
                           showIds={showIds}
-                          valueContext={{ level: Number(draft.level) || undefined, rarity: Number(draft.rarity) }}
+                          valueContext={pickerContext}
                           accessibleName={localize("词条") + " " + (i + 1)}
                           onPick={(candidate) => replaceEffect(i, candidate)}
                           placeholder="空槽"
@@ -1818,4 +1835,5 @@ export function Editor({ cart, showIds = false }: { cart: Sample[]; showIds?: bo
       </dialog>
     </div>
   );
+  }} />;
 }

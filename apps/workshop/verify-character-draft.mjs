@@ -246,6 +246,7 @@ window.__seed.execute = async (command) => {
   if (method === 'save.inventory') return structuredClone(emptyInventory);
   if (method === 'save.operations') return { operations: [] };
   if (method === 'save.character') return structuredClone(saveCharacter);
+  if (method.endsWith('.equipment_selection')) throw Error('UNKNOWN_METHOD');
   if ((method === 'save.equipment_rules' || method === 'runtime.equipment_rules') && pc3) {
     if (window.__seed.failSetRules) throw Error("RULES_UNAVAILABLE");
     if (window.__seed.holdSetRules) {
@@ -285,7 +286,7 @@ window.__seed.execute = async (command) => {
       set_bonus_plus_eligible: params.rarity === 5 && !window.__seed.ineligibleSetRules,
     };
   }
-  if (method === 'save.effect_values' && pc3) {
+  if ((method === 'save.effect_values' || method === 'runtime.effect_values') && pc3) {
     const header = { effect_id: params.effect_id, rarity: params.rarity, level: params.level };
     if (params.effect_id === 0xea53) {
       const response = { ...header, star: false, values: [{ value: 50, roll_min: 1, roll_max: 1, probability: 0.5, top_fraction: 1 }, { value: 100, roll_min: 100, roll_max: 100, probability: 0.5, top_fraction: 0.5 }] };

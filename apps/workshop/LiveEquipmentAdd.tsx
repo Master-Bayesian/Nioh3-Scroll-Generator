@@ -40,7 +40,8 @@ const PENDING_LABEL: Record<Exclude<PendingAction, null>, string> = {
 
 const STORAGE="nioh3-live-equipment-add";
 const catalog=ADD_CATALOG;
-const effectName=(id:number)=>fillTemplateSlots(plainGameText(data.editorEffects.find(row=>row.id===String(id))?.name||`0x${id.toString(16).toUpperCase()}`),"增益效果","异常状态").replaceAll("{}","（特定对象）");
+const effectNames = new Map(data.editorEffects.map(row=>[Number(row.id),row.name]));
+const effectName=(id:number)=>fillTemplateSlots(plainGameText(effectNames.get(id)||`0x${id.toString(16).toUpperCase()}`),"增益效果","异常状态").replaceAll("{}","（特定对象）");
 // This catalog has Chinese item names only. Keep exact game names instead of
 // translating their substrings as unrelated interface terms.
 const itemName=(id:number)=>{const name=catalog.find(row=>row.id===id)?.name;return name?nameLabel(plainGameText(name)):String(id);};
@@ -140,29 +141,12 @@ export function LiveEquipmentAdd({onBusy,onAdded}:{onBusy?:(busy:boolean)=>void;
   const liveEnhancedDisabledReason = !canSelectSkill
     ? (numbers.rarity !== 5 ? "普通近战武器达到稀有度 5 后可选择强化武技。" : "只有非地狱的稀有度 5 近战武器可携带强化武技。")
     : undefined;
-  useEffect(() => {
-    if (!pc30001 || item === null) return;
-    setEnhancedRules(null);
-    const reqRarity = numbers.rarity ?? 4;
-    let current = true;
-    void window.operations.execute({method:"save.equipment_rules",params:{
-      item_id:item, rarity:reqRarity, level:numbers.level ?? 200, hell:false,
-    }}).then(reply => {
-      if (!current) return;
-      const rules = reply as EnhancedRulesFields & Pc3EquipmentRulesFields & {item_id?: number; known?: boolean};
-      if (rules?.item_id === item && rules.known) {
-        setEnhancedRules({
-          item,
-          rarity: reqRarity,
-          skills: Array.isArray(rules.enhanced_skills) ? rules.enhanced_skills : [],
-          setBonusPlusEligible: rules.set_bonus_plus_eligible === true,
-        });
-      } else {
-        setEnhancedRules(null);
-      }
-    }).catch(() => { if (current) setEnhancedRules(null); });
-    return () => { current = false; };
-  }, [item, numbers.rarity, numbers.level]);
+  function adoptRules(rules: (EnhancedRulesFields & Pc3EquipmentRulesFields & {item_id:number; known:boolean}) | null) {
+    setEnhancedRules(item !== null && rules?.item_id === item && rules.known ? {
+      item, rarity: numbers.rarity ?? 4, skills: rules.enhanced_skills ?? [],
+      setBonusPlusEligible: rules.set_bonus_plus_eligible === true,
+    } : null);
+  }
   const valid=intentValid&&item!==null&&Object.values(numbers).every(value=>value!==null);
   const locked=busy||operation!==null;
   const terminal=result&&["verified","dispatched_unverified","cancelled","rejected_before_dispatch","rejected_before_insertion"].includes(result.state);
@@ -386,6 +370,7 @@ export function LiveEquipmentAdd({onBusy,onAdded}:{onBusy?:(busy:boolean)=>void;
           <p className="equipment-notes">添加前会备份上面选中的存档。</p>
         </div>
         <LiveEquipmentSeedSearch
+          onRules={adoptRules}
           context={context}
           selectedSeed={selectedSeed}
           locked={locked||!!save?.busy}

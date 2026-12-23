@@ -11,6 +11,7 @@ import { localize, localizeFormat, useUiLocale } from "./presentation";
 import { TITLE_CATEGORIES, TitleProgressPanel } from "./TitleProgressPanel";
 import "./prestige-editor.css";
 
+const titleReads = new Map<string, ReturnType<typeof window.operations.execute>>();
 const storageKey = "nioh3-prestige-operation-v1";
 const labels: Record<number, string> = Object.fromEntries(TITLE_CATEGORIES);
 type Snapshot = PrestigeSnapshot["prestige"];
@@ -103,10 +104,10 @@ export function PrestigeEditor({ onBusy }: { onBusy?: (value: boolean) => void }
     setTitleLoading(true);
     setTitleError("");
     try {
-      const titles = await window.operations.execute({
-        method: "runtime.title_progress_snapshot",
-        params: {},
-      });
+      const key = JSON.stringify([expected.process_id,expected.process_birth,expected.owner_binding,expected.snapshot_id]);
+      const task = titleReads.get(key) ?? window.operations.execute({method:"runtime.title_progress_snapshot",params:{}});
+      titleReads.set(key,task);
+      const titles = await task.finally(() => { if (titleReads.get(key) === task) titleReads.delete(key); });
       if (!current()) return;
       if (!titles || !("title_progress" in titles)) {
         throw Error("TITLE_PROGRESS_SNAPSHOT_EXPECTED");

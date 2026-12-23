@@ -1,6 +1,8 @@
 import React, {useEffect, useMemo, useState, useSyncExternalStore} from "react";
 import type {SkillCapacityResult} from "../desktop/src/skill-capacity-api";
 import {SavePicker} from "./CartActions";
+import {resourceEpoch} from "../tauri/pc30001-data";
+import {sessionOwner, sessionRead} from "../desktop/src/session-reads";
 import {saveSession} from "./save-workspace";
 import {localizeFormat, useUiLocale} from "./presentation";
 import {CapacityMap} from "./SkillCapacityMap";
@@ -25,30 +27,35 @@ function CapacityTitle({refresh, busy}: {refresh?: () => void; busy?: boolean}) 
 
 export function SkillCapacity() {
   useUiLocale();
-  const {selected} = useSyncExternalStore(saveSession!.subscribe, saveSession!.getSnapshot);
+  const session = useSyncExternalStore(saveSession!.subscribe, saveSession!.getSnapshot);
+  const {selected} = session;
+  const owner = sessionOwner(session,resourceEpoch);
   return <main className="skill-capacity-page">
-    {selected ? <SaveReport key={selected.save_id} saveId={selected.save_id} /> :
+    {selected && owner ? <SaveReport key={owner} owner={owner} saveId={selected.save_id} /> :
       <><CapacityTitle /><p>请选择角色存档</p></>}
   </main>;
 }
 
-function SaveReport({saveId}: {saveId: string}) {
+const reports = sessionRead<SkillCapacityResult>();
+function SaveReport({saveId, owner}: {saveId: string; owner:string}) {
   const [report, setReport] = useState<SkillCapacityResult>();
   const [revision, setRevision] = useState(0);
   const [state, setState] = useState<ReadState>("reading");
   useEffect(() => {
     let active = true;
-    void window.operations.execute({method: "save.skill_capacity", params: {save_id: saveId}}).then(result => {
+    void reports.read(owner,async () => {
+      const result = await window.operations.execute({method: "save.skill_capacity", params: {save_id: saveId}});
       if (!("skill_capacity" in result)) throw new Error("SKILL_CAPACITY_RESPONSE");
-      if (active) {
-        setReport(result);
-        setState("ready");
+      return result;
+    },revision > 0).then(result => {
+      if (active && sessionOwner(saveSession!.getSnapshot(),resourceEpoch) === owner) {
+        React.startTransition(() => { setReport(result); setState("ready"); });
       }
     }).catch(() => {
       if (active) setState("failed");
     });
     return () => { active = false; };
-  }, [saveId, revision]);
+  }, [saveId, owner, revision]);
   return <>
     <CapacityTitle busy={state === "reading"} refresh={() => {
       setState("reading");
@@ -129,9 +136,16 @@ function EraTabs({index, era, select}: {index: EraIndex[]; era: Era; select: (er
   </div>;
 }
 
+const indexes = new WeakMap<SkillCapacityResult, ReturnType<typeof capacityIndex>>();
 function CapacityReport({report}: {report: SkillCapacityResult}) {
   const progress = report.skill_capacity;
-  const index = useMemo(() => capacityIndex(report), [report]);
+  const index = useMemo(() => {
+    const previous = indexes.get(report);
+    if (previous) return previous;
+    const next = capacityIndex(report);
+    indexes.set(report,next);
+    return next;
+  }, [report]);
   const [eraChoice, setEraChoice] = useState<Era>(() => firstMissingEra(index));
   const entry = index.find(entry => entry.era === eraChoice && entry.eligible) ?? index[0];
   const {era} = entry;

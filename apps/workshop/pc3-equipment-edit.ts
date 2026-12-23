@@ -1,3 +1,4 @@
+export const transientRead = (error: unknown) => /TOO_MANY_REQUESTS|HOST_BUSY|transient IPC|WORKER_TIMEOUT/i.test(String(error));
 export interface Pc3SetBonusPlusField {
   set_bonus_plus?: boolean;
 }
@@ -203,9 +204,18 @@ export function resolveSelectedEffectValuePolicy(
 export interface InstalledStarMap {
   starred: Set<number>;
   ranges: [number, number][];
+  known?: ReadonlySet<number>;
 }
 
+const indexedStars = new WeakMap<number[], InstalledStarMap>();
 export function buildInstalledStarMap(rules: Pc3EquipmentRulesFields | null | undefined): InstalledStarMap | null {
+  if (rules?.starred_effect_ids && rules.definition_ids && !rules.known_effect_ranges) {
+    const cached = indexedStars.get(rules.starred_effect_ids);
+    if (cached) return cached;
+    const index = {starred:new Set(rules.starred_effect_ids), known:new Set(rules.definition_ids.supported), ranges:[]};
+    indexedStars.set(rules.starred_effect_ids,index);
+    return index;
+  }
   if (!rules || !Array.isArray(rules.starred_effect_ids) || !Array.isArray(rules.known_effect_ranges)) {
     return null;
   }
@@ -218,6 +228,7 @@ export function buildInstalledStarMap(rules: Pc3EquipmentRulesFields | null | un
 export function lookupInstalledStar(effectId: number, map: InstalledStarMap | null): boolean | null {
   if (!map || !Number.isInteger(effectId) || effectId <= 0 || effectId > 0xffff) return null;
   if (map.starred.has(effectId)) return true;
+  if (map.known) return map.known.has(effectId) ? false : null;
   for (const [lo, hi] of map.ranges) {
     if (effectId >= lo && effectId <= hi) return false;
     if (effectId < lo) break;
@@ -356,6 +367,7 @@ export async function fetchSlotValuesWithRetry(params: {
   level: number;
   load: (attempt: number) => Promise<unknown>;
   isCurrent?: () => boolean;
+  queued?: boolean;
 }): Promise<SlotValuesState> {
   let lastReason = "unavailable";
   for (let attempt = 1; attempt <= 2; attempt += 1) {
@@ -370,12 +382,14 @@ export async function fetchSlotValuesWithRetry(params: {
       if (validateEffectValuesResponse(result, params.effectId, params.rarity, params.level)) {
         return { kind: "ready", retryKey: params.retryKey, entries: result, star: result.star };
       }
-      lastReason = "invalid_response";
+      return {kind:"unavailable", retryKey:params.retryKey, reason:"invalid_response", attempts:attempt};
     } catch (error) {
       if (params.isCurrent && !params.isCurrent()) {
         return { kind: "empty" };
       }
       lastReason = error instanceof Error ? error.message : String(error);
+      if (params.queued || !transientRead(error)) return {kind:"unavailable", retryKey:params.retryKey, reason:lastReason, attempts:attempt};
+      if (attempt === 1) await new Promise(resolve => setTimeout(resolve, 100));
     }
   }
   return { kind: "unavailable", retryKey: params.retryKey, reason: lastReason, attempts: 2 };
@@ -396,10 +410,12 @@ export function createSlotCache() {
       if (isCurrent && requests) pending.set(isCurrent, requests);
       const task = requests?.get(retryKey) ?? fetchSlotValuesWithRetry(params);
       requests?.set(retryKey, task);
-      const state = await task;
+      const state = await task.finally(() => {
+        if (requests?.get(retryKey) === task) requests.delete(retryKey);
+      });
       if (state.kind === "empty" || (isCurrent && !isCurrent())) return { kind: "empty" };
-      if (requests?.get(retryKey) === task) requests.delete(retryKey);
       if (state.kind === "ready" && !ready.has(retryKey)) ready.set(retryKey, state.entries);
+      if (ready.size > 256) ready.delete(ready.keys().next().value!);
       const sibling = ready.get(retryKey);
       return sibling ? { kind: "ready", retryKey, entries: sibling, star: sibling.star } : state;
     },

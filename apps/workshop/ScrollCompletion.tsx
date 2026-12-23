@@ -3,13 +3,13 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { ScrollCompletionPrediction } from "../../packages/contracts/protected-responses";
 import type { ScrollRoutePlan } from "../../packages/contracts/scroll-route";
 import { isScrollRoutePlanResult } from "../../packages/contracts/scroll-route";
-import { EffectPicker, EMPTY_EFFECT, type PickerCandidate } from "./EffectPicker";
+import { EffectPicker, pickerScope, pickerLabel, EMPTY_EFFECT, type PickerCandidate } from "./EffectPicker";
 import { data } from "./model";
 import { Notice } from "./Notice";
 import { localize, localizeFormat, useUiLocale } from "./presentation";
 import { errorText } from "./public-errors";
 import { runtimeObserver, saveObserver } from "./save-workspace";
-import { ScrollEffectLabel, scrollEffectMetadata, scrollEffectName } from "./scroll-effect-labels";
+import { ScrollEffectLabel, scrollEffectName } from "./scroll-effect-labels";
 import {
   clampRouteInt,
   parseScrollRecordSlots,
@@ -116,13 +116,15 @@ export function ScrollCompletion({ recordHex, identity, disabled = false }: {
 
   const allTargets = useMemo<PickerCandidate[]>(() => [...installedEffects.keys()]
     .filter(id => id > 0 && id < 0xffff).map(id => ({ id })), []);
-  const targetCandidates = useMemo(() => allTargets.filter(row => !targetIds.includes(row.id)), [allTargets, targetIds]);
   const targetLabel = (candidate: PickerCandidate) => effectName(candidate.id);
+  const targetContext = useMemo(() => ({
+    level: recordHex ? parseInt(recordHex.slice(14, 16) + recordHex.slice(12, 14), 16) : undefined,
+    rarity: recordHex ? parseInt(recordHex.slice(96, 98), 16) : undefined,
+  }), [recordHex]);
   const selectedTargetMeta = useMemo(() => {
-    const level = recordHex ? parseInt(recordHex.slice(14, 16) + recordHex.slice(12, 14), 16) : undefined;
-    const rarity = recordHex ? parseInt(recordHex.slice(96, 98), 16) : undefined;
-    return scrollEffectMetadata(allTargets.map(({ id }) => ({ id, name: effectName(id) })), false, level, rarity);
-  }, [allTargets, locale, recordHex]);
+    const scope = pickerScope(allTargets,targetLabel,locale,true);
+    return {get:(id:number) => pickerLabel({id},targetLabel,scope,false,targetContext,true).details};
+  }, [allTargets,locale,targetContext]);
 
   function invalidateRouteRequest() {
     routeEpoch.current += 1;
@@ -370,8 +372,9 @@ export function ScrollCompletion({ recordHex, identity, disabled = false }: {
                 <EffectPicker
                   value=""
                   disabled={disabled || routeBusy || busy}
-                  metadata={selectedTargetMeta}
-                  candidates={targetCandidates}
+                  valueContext={targetContext}
+                  candidates={allTargets}
+                  provideCandidates={() => allTargets.filter(row => !targetIds.includes(row.id))}
                   label={targetLabel}
                   scrollEffects
                   accessibleName={localize("添加目标词条")}

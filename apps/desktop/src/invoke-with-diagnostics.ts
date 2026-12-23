@@ -1,3 +1,5 @@
+import { invalidateSessionReads } from "./session-reads";
+
 type Invoke = (channel: string, value?: unknown) => Promise<unknown>;
 
 const REPORTING_CHANNELS = new Set([
@@ -26,6 +28,16 @@ const TRACED_CHANNELS = new Set([
   "review:prepare-cart",
   "review:update",
 ]);
+
+const routine = /^(save|runtime|search)\.(equipment_rules|equipment_selection|equipment_definitions|effect_values|character(?:_snapshot)?|inventory(?:_snapshot)?|backups|skill_capacity|catalog|equipment_(?:grace_)?seeds)$/;
+function readTrace(method: string, elapsed: number, result: unknown) {
+  const job = jobFrom(result);
+  const data = (job?.result ?? result) as Record<string, unknown> | null;
+  const rows = ["slots", "values", "items", "equipment", "backups", "rows", "outcomes", "random_pool"]
+    .map(key => data?.[key]).find(Array.isArray);
+  return { method, role: method.split(".")[0], elapsed_ms: elapsed, cache: "bridge",
+    rows: rows?.length, item: typeof data?.item_id === "number" ? data.item_id : undefined };
+}
 
 function diagnosticJson(value: unknown): string {
   // Formatting must never prevent a submission or turn success into failure.
@@ -104,11 +116,11 @@ export function createDiagnosticInvoker(rawInvoke: Invoke, diagnosticTimeoutMs =
     if (!job) return;
     const jobId = String(job.job_id);
     const state = String(job.state);
-    const signature = `${state}:${String(job.sequence ?? "")}`;
+    const signature = state;
     if (jobStates.get(jobId) === signature) return;
     jobStates.set(jobId, signature);
     if (jobStates.size > 64) jobStates.delete(jobStates.keys().next().value!);
-    await write(`[operation-job] channel=${channel} ${diagnosticJson(job)}`);
+    void write(`[operation-job] channel=${channel} ${diagnosticJson({ job_id: jobId.slice(0, 64), state, kind: job.kind, sequence: job.sequence })}`);
   };
 
   const report = async (channel: string, failure: string) => {
@@ -128,17 +140,23 @@ export function createDiagnosticInvoker(rawInvoke: Invoke, diagnosticTimeoutMs =
   return async (channel: string, value: unknown = null) => {
     const requestId = ++requestSequence;
     const traced = TRACED_CHANNELS.has(channel) && !(channel === "review:update" && (value as { action?: unknown } | null)?.action === "status");
-    if (traced) await write(line("start", channel, requestId, value));
+    const method = (value as { method?: unknown } | null)?.method;
+    const read = typeof method === "string" && routine.test(method) ? method : null;
+    const started = Date.now();
+    if (typeof method === "string" && /\.(?:commit|recycle_backups|.*_execute|.*_recover|backup|restore|resign)$/.test(method)) invalidateSessionReads();
+    if (traced && !read) await write(line("start", channel, requestId, value));
     try {
       const result = await rawInvoke(channel, value);
       await recordJobTransition(channel, result);
       const failure = operationFailure(result);
       if (failure) await report(channel, failure);
+      else if (traced && read) void write(line("accepted", channel, requestId, readTrace(read, Date.now() - started, result)));
       else if (traced) await write(line("accepted", channel, requestId, result));
       return result;
     } catch (error) {
-      if (traced) await write(line("error", channel, requestId, { error: String(error) }));
-      await report(channel, String(error));
+      const reason = read ? String(error).match(/^(?:Error: )?([A-Z][A-Z_0-9]{1,63})\b/)?.[1] ?? "READ_FAILED" : String(error);
+      if (traced) await write(line("error", channel, requestId, { method: read, error: reason }));
+      await report(channel, reason);
       throw error;
     }
   };

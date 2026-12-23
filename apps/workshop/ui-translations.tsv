@@ -2662,3 +2662,7 @@ R5 初版	R5 First clear	R5 初版
 无法可靠预测下一次通关结果。	The next clear cannot be predicted reliably.	次のクリア結果を正確に予測できません。
 无法确定具体原因。	The exact reason is unknown.	詳しい原因は不明です。
 最短路径规划仅支持已验证并加载游戏资源的 PC 3.x 版本。	Route planning requires a verified PC 3.x version with game resources loaded.	最短手順の検索には、確認済みの PC 3.x 版と読み込み済みのゲームデータが必要です。
+游戏数据表校验失败（archive 03，成员 {member}）。文件可能被修改或损坏。请检查模组和游戏目录，并在 Steam 验证游戏文件完整性。	Game data validation failed (archive 03, member {member}). Files may be modified or damaged. Check mods and the game folder, then verify game files in Steam.	ゲームデータの検証に失敗しました（archive 03、メンバー {member}）。ファイルが変更または破損している可能性があります。MOD とゲームフォルダーを確認し、Steam でゲームファイルの整合性を確認してください。
+当前游戏程序版本不受支持。请检查游戏版本和工具支持范围。	This game executable version is unsupported. Check the game version and Studio compatibility.	このゲームの実行ファイルのバージョンには対応していません。ゲームのバージョンとツールの対応範囲を確認してください。
+无法加载游戏资源。请检查游戏目录，并在 Steam 验证游戏文件完整性。	Game resources could not be loaded. Check the game folder and verify game files in Steam.	ゲームリソースを読み込めませんでした。ゲームフォルダーを確認し、Steam でゲームファイルの整合性を確認してください。
+符合游戏原生的地狱武器净化异常。R4 升至 R5 时可能只保留 5 条词条，其他检查均通过。	Matches a game bug that can leave a Crucible weapon with five affixes after R4 → R5 purification. All other checks passed.	地獄武器の浄化で R4 から R5 に上がる際、特殊効果が 5 枠のままになるゲーム側の不具合に該当します。ほかの検査はすべて合格しています。

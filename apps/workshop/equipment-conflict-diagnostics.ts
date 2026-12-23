@@ -4,6 +4,7 @@ import { localize, localizeFormat } from "./presentation";
 import type { TierQuickAction } from "./equipment-tier-guidance";
 
 export interface TierRuleSnapshot {
+  index?: ReadonlyMap<number,boolean>;
   rarity: number;
   dropMask: DropMask;
   roles?: readonly string[] | null;
@@ -51,6 +52,7 @@ const GRACE_NAME_PATTERN = /恩宠|grace|恩寵/i;
 const DEPTH_NAME_PATTERN = /深奥|深处|depth|深層|深処/i;
 
 function snapshotContainsEffect(snapshot: TierRuleSnapshot, effectId: number): { found: boolean; isGrace: boolean } {
+  if (snapshot.index) return {found: snapshot.index.has(effectId), isGrace: snapshot.index.get(effectId) === true};
   if (snapshot.graces?.includes(effectId)) return { found: true, isGrace: true };
   if (snapshot.innate?.includes(effectId)) return { found: true, isGrace: false };
   if (snapshot.set_effect === effectId) return { found: true, isGrace: false };

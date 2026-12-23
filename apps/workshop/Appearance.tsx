@@ -1,4 +1,4 @@
-import React, { useLayoutEffect, useState } from "react";
+import React, { useLayoutEffect, useState, useRef } from "react";
 import { localize, localizeFormat } from "./presentation";
 
 const choices = {
@@ -107,10 +107,26 @@ export function useAppearance(kind: AppearanceKind) {
 
 export function useFontScaleControl() {
   const [scale, setScale] = useState<number>(() => readFontScale());
+  const frame = useRef<number | null>(null);
+  const pending = useRef(scale);
+  const dragging = useRef(false);
+  const persist = () => {
+    try { localStorage.setItem(FONT_SCALE_STORAGE_KEY, String(pending.current)); } catch { /* Session only. */ }
+  };
+  const settle = () => { dragging.current = false; persist(); };
+  function changeScale(next: number) {
+    pending.current = clampFontScale(next);
+    if (!dragging.current) persist();
+    if (frame.current !== null) return;
+    frame.current = requestAnimationFrame(() => {
+      frame.current = null;
+      setScale(applyFontScale(pending.current));
+    });
+  }
   useLayoutEffect(() => {
-    applyFontScale(scale);
-    try { localStorage.setItem(FONT_SCALE_STORAGE_KEY, String(scale)); } catch { /* Session only. */ }
-  }, [scale]);
+    applyFontScale(pending.current);
+    return () => { if (frame.current !== null) cancelAnimationFrame(frame.current); settle(); };
+  }, []);
   const label = localize("全局文字大小");
   return <div className="font-scale-setting" role="group" aria-label={label}>
     <div className="font-scale-header">
@@ -127,14 +143,16 @@ export function useFontScaleControl() {
         aria-label={label}
         aria-valuetext={localizeFormat("{percent}%", { percent: scale })}
         data-testid="font-scale-slider"
-        onChange={(event) => setScale(clampFontScale(Number(event.target.value)))}
+        onPointerDown={() => { dragging.current = true; }}
+        onPointerUp={settle} onPointerCancel={settle} onBlur={settle} onLostPointerCapture={settle}
+        onChange={(event) => changeScale(Number(event.target.value))}
       />
       <button
         type="button"
         className="font-scale-reset"
         data-testid="font-scale-reset"
         disabled={scale === FONT_SCALE_DEFAULT}
-        onClick={() => setScale(FONT_SCALE_DEFAULT)}
+        onClick={() => changeScale(FONT_SCALE_DEFAULT)}
       >
         {localize("恢复默认")}
       </button>

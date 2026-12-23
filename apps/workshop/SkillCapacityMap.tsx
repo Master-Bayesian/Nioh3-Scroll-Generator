@@ -246,12 +246,14 @@ function MapDrawing({surface, entry, targets, selected, nav, image, onImageError
   const [size, setSize] = useState({width: 440, height: 320});
   useEffect(() => {
     if (!ref.current) return;
+    let frame = 0;
     const observer = new ResizeObserver(([entry]) => {
       const {width, height} = entry.contentRect;
-      if (width > 0 && height > 0) setSize({width, height});
+      cancelAnimationFrame(frame);
+      if (width > 0 && height > 0) frame = requestAnimationFrame(() => setSize(old => old.width === width && old.height === height ? old : {width,height}));
     });
     observer.observe(ref.current);
-    return () => observer.disconnect();
+    return () => { cancelAnimationFrame(frame); observer.disconnect(); };
   }, []);
   const {camera} = nav;
   const width = surface.width / camera.scale, height = surface.height / camera.scale;
