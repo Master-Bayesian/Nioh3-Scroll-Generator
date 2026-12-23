@@ -5,7 +5,7 @@ fn put(bytes: &mut [u8], at: usize, value: u32) {
     bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
 }
 
-fn fixture() -> Vec<u8> {
+pub(super) fn fixture() -> Vec<u8> {
     let mut buf = vec![0u8; USER_SAVE_BYTES];
     buf[..6].copy_from_slice(USER_SAVE_MAGIC);
     for (offset, n) in [
@@ -75,6 +75,110 @@ fn fixture() -> Vec<u8> {
     }
     nioh3_save::patch_user_checksum(&mut buf).unwrap();
     buf
+}
+
+#[test]
+fn installed_fresh_r5_review_materialization_and_stale_guard() {
+    use nioh3_save::transform::{InstallRequest, SaveTransformHost};
+    let Some(exe) = std::env::var_os("NIOH3_PC30001_EXECUTABLE") else {
+        return;
+    };
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let root = std::env::temp_dir().join(format!("fresh-r5-{}", new_snapshot_id()));
+    let save = root.join("76561198000000123/SAVEDATA00/SAVEDATA.BIN");
+    std::fs::create_dir_all(save.parent().unwrap()).unwrap();
+    let mut plain = fixture();
+    for i in 0..5 {
+        put(&mut plain, 0x176f6e + i * RECORD_BYTES + 0x28, i as u32 + 1);
+    }
+    nioh3_save::patch_user_checksum(&mut plain).unwrap();
+    let original = nioh3_save::encrypt_container(&plain).unwrap();
+    std::fs::write(&save, &original).unwrap();
+    let mut app = SaveApplication::from_pc30001_with_contract(
+        root.join("state"),
+        &repo.join("data"),
+        exe.into(),
+        GameFileVersion(3, 0, 2, 0),
+        &repo.join("packages/contracts"),
+        None,
+    )
+    .unwrap();
+    let registered = app.register(save.to_str().unwrap()).unwrap();
+    let id = registered["save_id"].as_str().unwrap();
+    let inv = app.inventory(id).unwrap();
+    let snap = inv["snapshot_id"].as_str().unwrap();
+    let source = app.snapshot(id, snap).unwrap().inventory.clone();
+    let SaveSource::Pc30001(pc) = &mut app.source else {
+        unreachable!()
+    };
+    let result=pc.preview_result(&json!({"seed":0x1912b0f0,"playthrough":5,"revision":2,"rarity":5,"level":200,"calamity_extra":false})).unwrap();
+    let tx = &result["transfer"];
+    assert_eq!(tx["effects"], tx["stage_one_effects"]);
+    assert_eq!(tx["effects"][4]["value"], 388);
+    let (record, _) = pc.install(&source, tx, 585, u32::MAX).unwrap();
+    assert_eq!(crate::pc30001::long(&record, 0x9c), 388);
+    assert_eq!(record[0xa0], 94);
+    assert_eq!(crate::pc30001::long(&record, 0xc8), u32::MAX);
+    for field in [
+        "effects",
+        "stage_one_effects",
+        "candidate_id",
+        "context_digest",
+    ] {
+        let mut bad = tx.clone();
+        if bad[field].is_array() {
+            bad[field][4]["value"] = json!(407);
+        } else {
+            bad[field] = json!("0".repeat(64));
+        }
+        assert!(pc.install(&source, &bad, 585, u32::MAX).is_err());
+        assert!(pc
+            .materialize_for_live(&source, &bad, 585, u32::MAX)
+            .is_err());
+    }
+    let request = json!([tx]);
+    let live = app
+        .materialize_live_many(id, snap, &request, 585, u32::MAX)
+        .unwrap();
+    for key in ["record_hex", "installation_record_hex"] {
+        assert_eq!(live["candidates"][0][key], hex(&record));
+    }
+    let plan = SaveTransformHost::register(&save)
+        .unwrap()
+        .install_many(&[InstallRequest {
+            candidate_record: record,
+            transfer_count: u32::MAX,
+        }])
+        .unwrap();
+    let changed = nioh3_save::encrypt_container(&plan.plaintext).unwrap();
+    std::fs::write(&save, &changed).unwrap();
+    let err = app
+        .materialize_live_many(id, snap, &request, 585, u32::MAX)
+        .unwrap_err();
+    assert!(err.message.contains("Save changed"));
+    assert!(app.pending_refresh.contains_key(id));
+    assert!(app.plans.is_empty());
+    assert_eq!(std::fs::read(&save).unwrap(), changed);
+    assert!(app
+        .materialize_live_many(id, snap, &request, 585, u32::MAX)
+        .unwrap_err()
+        .message
+        .contains("expired"));
+    let fresh = app.inventory(id).unwrap();
+    let new_id = fresh["snapshot_id"].as_str().unwrap();
+    assert_ne!(snap, new_id);
+    assert!(app.pending_refresh.is_empty());
+    let reopened = app
+        .snapshot(id, new_id)
+        .unwrap()
+        .inventory
+        .entry(plan.slot_indices[0])
+        .unwrap();
+    assert_eq!(&reopened.record_bytes()[0x34..0xdc], &record[0x34..0xdc]);
+    assert!(app
+        .materialize_live_many(id, new_id, &request, 585, u32::MAX)
+        .is_ok());
+    std::fs::remove_dir_all(root).unwrap();
 }
 
 const CALAMITY_PATHS: [u32; 9] = [

@@ -123,9 +123,18 @@ fn title_progress_contract_is_strictly_read_only_and_pc30002_only() {
             "params": {}
         })));
     }
-    let ranks: Vec<_> = (0..26)
-        .map(|i| json!({"level": i, "fame": i * 50, "points": i * 50}))
-        .collect();
+    let ranks: Vec<_> = [
+        include_str!("../../nioh3-runtime/src/title_progress_catalog.json"),
+        include_str!("../../nioh3-runtime/src/title_progress_30002.json"),
+    ]
+    .into_iter()
+    .flat_map(|raw| {
+        serde_json::from_str::<serde_json::Value>(raw).unwrap()["ranks"]
+            .as_array()
+            .unwrap()
+            .clone()
+    })
+    .collect();
     let titles: Vec<_> = (0..477)
         .map(|i| {
             json!({

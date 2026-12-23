@@ -461,7 +461,11 @@ fn parse_profile(legacy_raw: &str, v3_raw: &str) -> Result<Profile30002, Runtime
             points,
         });
     }
-    if ranks.len() != RANK_COUNT || ranks[RANK_COUNT - 1].fame != 1250 {
+    if ranks.len() != RANK_COUNT
+        || ranks[0].fame != 0
+        || ranks[RANK_COUNT - 1].fame != 1250
+        || ranks.windows(2).any(|pair| pair[0].fame >= pair[1].fame)
+    {
         return Err(invalid("rank catalog count or endpoint mismatch"));
     }
 
@@ -549,6 +553,31 @@ fn catalog_30002() -> Result<&'static Profile30002, RuntimeError> {
         .map_err(|e| e.to_string())
     });
     cached.as_ref().map_err(|e| invalid(e.clone()))
+}
+
+pub(crate) struct RankInterval {
+    pub rank: u32,
+    pub minimum: u32,
+    pub maximum: u32,
+    pub last: &'static Rank,
+}
+
+pub(crate) fn rank_interval(fame: u32) -> Result<RankInterval, RuntimeError> {
+    let ranks = &catalog_30002()?.ranks;
+    let last = ranks.last().ok_or_else(|| invalid("empty rank catalog"))?;
+    let index = ranks
+        .partition_point(|r| r.fame <= fame)
+        .checked_sub(1)
+        .ok_or_else(|| invalid("missing fame origin"))?;
+    let row = ranks
+        .get(index)
+        .ok_or_else(|| invalid("invalid fame index"))?;
+    Ok(RankInterval {
+        rank: row.level,
+        minimum: row.fame,
+        maximum: ranks.get(index + 1).map_or(last.fame, |next| next.fame - 1),
+        last,
+    })
 }
 
 fn verify_profile(m: &dyn InventoryMemory, profile: &Profile30002) -> Result<(), RuntimeError> {
@@ -1121,6 +1150,26 @@ mod tests {
         );
 
         (mem, profile)
+    }
+
+    #[test]
+    fn rank_catalog_rejects_bad_origin_order_and_endpoint() {
+        let legacy = include_str!("title_progress_catalog.json");
+        let v3 = include_str!("title_progress_30002.json");
+        for (index, field, value) in [
+            (0, "level", 1),
+            (0, "fame", 1),
+            (2, "fame", 20),
+            (2, "fame", 19),
+            (5, "level", 6),
+        ] {
+            let mut raw: Value = serde_json::from_str(legacy).unwrap();
+            raw["ranks"][index][field] = json!(value);
+            assert!(parse_profile(&raw.to_string(), v3).is_err());
+        }
+        let mut raw: Value = serde_json::from_str(v3).unwrap();
+        raw["ranks"][2]["fame"] = json!(1251);
+        assert!(parse_profile(legacy, &raw.to_string()).is_err());
     }
 
     #[test]

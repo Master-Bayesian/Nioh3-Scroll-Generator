@@ -349,3 +349,88 @@ fn r5_revision_gpu_relaxed_superset_matches_cpu_exhaustively() {
         hits_pp.len()
     );
 }
+
+#[test]
+fn r5_revision_assembly_uses_stored_level_before_painting() {
+    let Some((_, source)) = load_source() else {
+        return;
+    };
+    let pc = source.pc().unwrap();
+    let mut raw = base_r5_query(5, false);
+    raw["primary_effect_ids"] = json!([41286]);
+    raw["required_secondary_ids"] = json!([58081, 38873, 19976]);
+    raw["grace_effect_id"] = json!(32462);
+    raw["include_revision_prediction"] = json!(true);
+    let mut query = SearchQuery::for_version(&raw, true).unwrap();
+    pc.resolve(&mut query).unwrap();
+    let seed = 0x1912_b0f0;
+    let hit = pc.materialize(&query, seed, 1).unwrap();
+    assert_eq!(hit.auxiliary_match, Some(true));
+    assert_eq!(hit.projected_effects.unwrap()[5].effect_id, 19976);
+    let mut params = query_params(&query, seed);
+    let (candidate, payload, transfer, _) = pc.compose(&params, Some(1)).unwrap();
+    assert_eq!(candidate.seed, seed);
+    assert_eq!(transfer["record_type"], 0xd523);
+    assert_eq!(transfer["mode_mask"], 2);
+    assert_eq!(payload["revision_prediction"]["painting_attempts"], 1);
+    let expected = [
+        (41286, 0xecc5, 150, 0x44d5c, 0),
+        (58081, 0x432, 0, 0xd5c, 1),
+        (38873, 0x3800, 68, 0x195d, 0),
+        (10966, 0xe538, 34, 0x962, 0),
+        (41127, 0xf0be, 388, 0x145e, 0),
+        (32462, 0xe3cd, 0, 0x20c00, 0),
+    ];
+    assert_eq!(candidate.effects.len(), expected.len());
+    for (effect, (id, prefix, value, metadata, tail)) in candidate.effects.iter().zip(expected) {
+        assert_eq!(
+            (
+                effect.effect_id,
+                effect.prefix,
+                effect.value,
+                effect.metadata,
+                effect.tail_0,
+                effect.tail_1
+            ),
+            (id, prefix, value, metadata, 0, tail)
+        );
+    }
+    for obj in [&payload, &transfer] {
+        assert_eq!(obj["effects"], obj["stage_one_effects"]);
+        assert_eq!(obj["effects"][4]["value"], 388);
+    }
+    let profile = Profile::parse(&params).unwrap();
+    assert_eq!(profile.ctx.grade.value_level(200), 210);
+    assert_eq!(
+        pc.r.normalize_slot(41127, 94, 210, false, false)
+            .unwrap()
+            .value,
+        407
+    );
+    params["level"] = json!(180);
+    let (lower, _, _, _) = pc.compose(&params, None).unwrap();
+    assert_eq!(
+        lower.effects[4].value,
+        pc.r.normalize_slot(41127, 94, 180, false, false)
+            .unwrap()
+            .value
+    );
+    assert_ne!(lower.effects[4].value, 388);
+    for level in [0, 201] {
+        params["level"] = json!(level);
+        assert!(pc.compose(&params, None).is_err());
+    }
+    for (ng, grade, revision, extra) in [
+        (3, 3, 1, false),
+        (4, 4, 2, false),
+        (5, 5, 1, true),
+        (5, 5, 2, false),
+    ] {
+        let (_,data,tx,_)=pc.compose(&json!({"playthrough":ng,"seed":42,"revision":revision,"rarity":grade,"calamity_extra":extra}),None).unwrap();
+        assert_eq!(tx["stage_one_effects"], data["stage_one_effects"]);
+        assert_eq!(tx["effects"], data["effects"]);
+        if grade == 4 {
+            assert_ne!(tx["effects"], tx["stage_one_effects"]);
+        }
+    }
+}

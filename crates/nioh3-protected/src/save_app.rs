@@ -213,6 +213,7 @@ pub struct SaveApplication {
     source: SaveSource,
     saves: HashMap<String, PathBuf>,
     snapshots: HashMap<String, Snapshot>,
+    pending_refresh: HashMap<String, String>,
     plans: HashMap<String, Plan>,
     receipts: HashMap<String, Value>,
     /// The last validated decrypt per save, keyed by the container digest that
@@ -292,6 +293,7 @@ impl SaveApplication {
             source,
             saves: HashMap::new(),
             snapshots: HashMap::new(),
+            pending_refresh: HashMap::new(),
             plans: HashMap::new(),
             receipts: HashMap::new(),
             inventory_cache: HashMap::new(),
@@ -440,6 +442,22 @@ impl SaveApplication {
     }
 
     fn inventory(&mut self, save_id: &str) -> Result<Value, HostError> {
+        let result = self.refresh_inventory(save_id);
+        if let Some(correlation) = self.pending_refresh.get(save_id) {
+            let status = if result.is_ok() {
+                "succeeded"
+            } else {
+                "failed"
+            };
+            eprintln!("save_guard stage=inventory correlation_id={correlation} refresh={status} dispatch=false");
+            if result.is_ok() {
+                self.pending_refresh.remove(save_id);
+            }
+        }
+        result
+    }
+
+    fn refresh_inventory(&mut self, save_id: &str) -> Result<Value, HostError> {
         let (before, inventory) = self.current_inventory(save_id)?;
         let snapshot_id = new_snapshot_id();
         let mut entries = Vec::new();
@@ -1183,7 +1201,7 @@ impl SaveApplication {
 
     fn audit_scrolls(&mut self, save_id: &str, snapshot_id: &str) -> Result<Value, HostError> {
         let source_sha256 = self
-            .current_snapshot_hash(save_id, snapshot_id)?
+            .current_snapshot_hash(save_id, snapshot_id, "audit_scrolls")?
             .to_lowercase();
         let (_, inventory) = self.snapshot_copy(save_id, snapshot_id)?;
         let context = audit_context_payload(self.source.generation()?);
@@ -1285,7 +1303,7 @@ impl SaveApplication {
     /// `SaveApplication.live_add_source`: broker-only handoff of the registered,
     /// still-current save path for the runtime side's backup checks.
     fn live_add_source(&mut self, save_id: &str, snapshot_id: &str) -> Result<Value, HostError> {
-        self.current_snapshot_hash(save_id, snapshot_id)?;
+        self.current_snapshot_hash(save_id, snapshot_id, "live_add_source")?;
         Ok(json!({"save_path": python_path_string(&self.save_path(save_id)?)}))
     }
 
@@ -1327,10 +1345,21 @@ impl SaveApplication {
     }
 
     /// `SaveApplication._snapshot`: the retained hash, re-checked against disk.
-    fn current_snapshot_hash(&self, save_id: &str, snapshot_id: &str) -> Result<String, HostError> {
+    fn current_snapshot_hash(
+        &mut self,
+        save_id: &str,
+        snapshot_id: &str,
+        stage: &'static str,
+    ) -> Result<String, HostError> {
         let snapshot = self.snapshot(save_id, snapshot_id)?;
         let save_path = self.save_path(save_id)?;
-        if sha256_file(&save_path)? != snapshot.source_sha256 {
+        let current = sha256_file(&save_path)?;
+        if current != snapshot.source_sha256 {
+            let correlation = new_snapshot_id();
+            eprintln!("save_guard stage={stage} correlation_id={correlation} snapshot={:.8} expected={:.12} current={current:.12} refresh=pending dispatch=false",
+                snapshot.snapshot_id,snapshot.source_sha256);
+            self.snapshots.remove(save_id);
+            self.pending_refresh.insert(save_id.to_owned(), correlation);
             return Err(HostError::rejected(
                 "Save changed after preview; refresh inventory",
             ));
@@ -1501,7 +1530,7 @@ impl SaveApplication {
         playthrough: u8,
         rarity: u8,
     ) -> Result<Value, HostError> {
-        self.current_snapshot_hash(save_id, snapshot_id)?;
+        self.current_snapshot_hash(save_id, snapshot_id, "cached_grace")?;
         let (_source_hash, inventory) = self.snapshot_copy(save_id, snapshot_id)?;
         let fingerprint = inventory.decrypted().sha256();
         let digest = self.source.generation()?.digest().to_string();
@@ -1560,7 +1589,7 @@ impl SaveApplication {
             seen.push(candidate_id);
         }
 
-        self.current_snapshot_hash(save_id, snapshot_id)?;
+        self.current_snapshot_hash(save_id, snapshot_id, "materialize_live_many")?;
         let (_source_hash, inventory) = self.snapshot_copy(save_id, snapshot_id)?;
         let save_path = python_path_string(&self.save_path(save_id)?);
         let context_digest = self.source.generation()?.digest().to_string();

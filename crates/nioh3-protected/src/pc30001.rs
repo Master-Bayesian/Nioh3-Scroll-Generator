@@ -722,8 +722,11 @@ impl Equipment {
             && (patch.familiarity.unwrap_or(fields.familiarity) > 0 || record[24] & 1 != 0);
         let skills = self.rules().skill_pool(item, grade.get());
         let ordinary = self.rules().random_pool(item, grade.get());
+        use nioh3_save::character::{FixedMarker, SlotRole};
+        // Resolve the complete destination before considering reordered innates.
+        let mut target_ids: [u32; 7] = std::array::from_fn(|i| long(record, 0x38 + 24 * i));
         let mut seen = [false; 7];
-        for e in &mut patch.effects {
+        for e in &patch.effects {
             if seen
                 .get_mut(e.index)
                 .is_none_or(|slot| std::mem::replace(slot, true))
@@ -733,10 +736,27 @@ impl Equipment {
                     format!("Effect slot {} is out of range or repeated", e.index),
                 ));
             }
+            target_ids[e.index] = e.effect_id;
+        }
+        let roles = self
+            .rules()
+            .slot_roles(item, grade.get(), target_hell)
+            .unwrap_or_default();
+        let innate_roles = eq::innate(row)
+            .into_iter()
+            .filter(|&id| id != 0)
+            .zip(&roles);
+        for e in &mut patch.effects {
             let entry_offset = 0x34 + 24 * e.index;
             let existing_id = long(record, entry_offset + 4);
             let existing_value = long(record, entry_offset + 8);
             let existing_roll = record[entry_offset + 12];
+            let same_id = existing_id == e.effect_id;
+            e.fixed_marker = if same_id {
+                FixedMarker::Preserve
+            } else {
+                FixedMarker::Clear
+            };
             if e.effect_id == u32::MAX {
                 e.role = Some(nioh3_save::character::SlotRole::Empty);
                 e.star = Some(false);
@@ -757,7 +777,24 @@ impl Equipment {
             let (role, _template_set_mismatch) = self.classify_effect_role(row, key)?;
             let effect_row = self.r.effect(key).map_err(|_| unsupported_effect())?;
             e.role = Some(role);
-            let same_id = existing_id == e.effect_id;
+            if !same_id {
+                e.fixed_marker = match role {
+                    SlotRole::Set => FixedMarker::Set,
+                    // Only an unambiguous local weapon innate occupies the fixed branch.
+                    // A Hell replacement consumes the first innate, even after reordering.
+                    SlotRole::Ordinary
+                        if matches!(row[386], 1 | 2)
+                            && key != word(row, 0x154)
+                            && innate_roles.clone().any(|(id, &r)| {
+                                id == key && r == nioh3_domain::equipment::SlotRole::Innate
+                            })
+                            && target_ids.iter().filter(|&&id| id == e.effect_id).count() == 1 =>
+                    {
+                        FixedMarker::Set
+                    }
+                    SlotRole::Ordinary | SlotRole::Grace | SlotRole::Empty => FixedMarker::Clear,
+                };
+            }
             if !same_id && e.star.is_none() {
                 e.star = Some(effect_row[0x20] & 8 != 0);
             }
@@ -811,11 +848,9 @@ impl Equipment {
         use crate::equipment_rules::{finding_json, record_audit_json};
         use nioh3_domain::equipment::Finding;
 
-        let (mut audit, value_diags, blacksmith_grace_slots) =
+        let (mut audit, value_diags, blacksmith_grace_slots, candidate) =
             lifecycle::adjudicate_detailed(self, record);
-        if replayed && audit.findings.is_empty() {
-            audit.unverified.push(Finding::UnverifiedAcquisition);
-        }
+        let purification = candidate.finalize(&mut audit, replayed);
         let mut out = record_audit_json(&audit);
         if let Some(slots) = record.get(0x34..0xdc) {
             out["unlocked_slots"] = json!(slots
@@ -849,6 +884,9 @@ impl Equipment {
         }
         out["affixes_replayed"] = json!(replayed && audit.findings.is_empty());
         let mut info = Vec::new();
+        if purification == lifecycle::Purification::Compatible {
+            info.push(json!({"code":"crucible_r5_purification_five_affixes"}));
+        }
         for slot in blacksmith_grace_slots {
             info.push(json!({ "code": "blacksmith_temperable_grace", "slot": slot }));
         }
@@ -1419,6 +1457,98 @@ mod tests {
     }
 
     #[test]
+    fn fixed_marker_transitions_follow_target_roles_and_reject_bad_slots() -> Result<(), String> {
+        use nioh3_save::character::{patch_equipment, EquipmentPatch};
+        let Some(exe) = crate::pc30001_test_input::game() else {
+            return Ok(());
+        };
+        let e = Box::leak(Box::new(Equipment::load(&exe)?));
+        let mut raw = [0u8; 240];
+        raw[..2].copy_from_slice(&0x98d8u16.to_le_bytes());
+        raw[6] = 188;
+        raw[8] = 188;
+        raw[48] = 5;
+        for slot in raw[52..220].as_chunks_mut::<24>().0 {
+            slot[4..8].fill(0xff);
+        }
+        let edit = |record: &[u8], data: Value| -> Result<Vec<u8>, String> {
+            let mut patch: EquipmentPatch =
+                serde_json::from_value(data).map_err(|err| err.to_string())?;
+            e.patch(record, &mut patch).map_err(|err| err.to_string())?;
+            patch_equipment(record, &patch).map_err(|err| err.to_string())
+        };
+        // Foreign Set (Modded), smith Grace, ordinary innate, Hell, random and removal.
+        let targets = [
+            (0xf6b6u32, 64, 1),
+            (0x4fa3, 0, 2),
+            (0xfb3a, 64, 0),
+            (0xe9b1, 0, 0),
+            (0x6503, 0, 0),
+            (u32::MAX, 0, 0),
+        ];
+        for (source, _, role) in targets {
+            raw[0x98..0x9c].copy_from_slice(&source.to_le_bytes());
+            for (target, fixed, role_bits) in targets {
+                for high in [0u8, 64, 128, 192] {
+                    raw[0xa1] = high | 3;
+                    raw[0xa2] = 0xa8 | role;
+                    let hell = target == 0xe9b1;
+                    let result = edit(
+                        &raw,
+                        json!({"hell":hell,"hell_skill":if hell {0x99af}else{0},
+                        "effects":[{"index":4,"effect_id":target,"value":0,"star":true}]}),
+                    )?;
+                    let expected = if source == target { high & 64 } else { fixed };
+                    assert_eq!(
+                        result[0xa1] & 0xc0,
+                        (high & 128) | expected,
+                        "{source:x}->{target:x}"
+                    );
+                    assert_eq!(
+                        result[0xa2] & 0xaf,
+                        0xa8 | role_bits | if target == u32::MAX { 0 } else { 4 }
+                    );
+                    assert_eq!(&raw[0x34..0x94], &result[0x34..0x94]);
+                    assert_eq!(&raw[0xa3..], &result[0xa3..]);
+                }
+            }
+        }
+        raw[0x38..0x3c].copy_from_slice(&0xfb3au32.to_le_bytes());
+        raw[0x41] = 0x40;
+        let duplicate = edit(
+            &raw,
+            json!({"effects":[{"index":4,"effect_id":0xfb3a,"value":0}]}),
+        )?;
+        assert_eq!(duplicate[0xa1] & 64, 0);
+        assert_eq!(duplicate[0x41] & 64, 64);
+        let reordered = edit(
+            &raw,
+            json!({"effects":[{"index":4,"effect_id":0xfb3a,"value":0},{"index":0,"effect_id":0x6503,"value":0}]}),
+        )?;
+        assert_eq!(reordered[0xa1] & 64, 64);
+        assert_eq!(reordered[0x41] & 64, 0);
+        let converted = edit(
+            &raw,
+            json!({"hell":true,"hell_skill":0x99af,"effects":[{"index":0,"effect_id":0xe9b1,"value":80}]}),
+        )?;
+        assert_eq!(converted[0x41] & 64, 0);
+        let restored = edit(
+            &converted,
+            json!({"hell":false,"effects":[{"index":0,"effect_id":0xfb3a,"value":0}]}),
+        )?;
+        assert_eq!(restored[0x41] & 64, 64);
+        assert_eq!(&edit(&raw, json!({"rarity":4}))?[0x34..], &raw[0x34..]);
+        for bad in [
+            json!([{"index":7,"effect_id":1,"value":0}]),
+            json!([{"index":0,"effect_id":0,"value":0}]),
+            json!([{"index":0,"effect_id":0x6503,"value":0},{"index":0,"effect_id":0x6503,"value":0}]),
+        ] {
+            assert!(edit(&raw, json!({"effects":bad})).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
     fn yokai_weapon_f6b6_innate_collision_and_set_controls() -> Result<(), String> {
         use nioh3_save::character::{patch_equipment, EquipmentPatch, SlotRole};
 
@@ -1552,6 +1682,7 @@ mod tests {
         assert_eq!(replaced.effects[0].role, Some(SlotRole::Ordinary));
         let out = patch_equipment(&raw, &replaced).map_err(|err| err.to_string())?;
         assert_eq!(out[52 + 14] & 0x03, 0);
+        assert_eq!(out[52 + 13] & 0x40, 0x40);
         assert_eq!(&out[76..100], neighbor_before.as_slice());
         Ok(())
     }
@@ -1674,6 +1805,7 @@ mod tests {
             source[0xac..0xae].copy_from_slice(&0xcfa6u16.to_le_bytes());
             source[0xb0..0xb4].copy_from_slice(&0xeb61u32.to_le_bytes());
             source[0xb8] = roll;
+            source[0xb9] |= 0x40;
             let patch = || {
                 serde_json::from_value::<nioh3_save::character::EquipmentPatch>(json!({
                     "effects":[{"index":5,"effect_id":0x4fa3,"value":0,"roll":99,"star":false}]

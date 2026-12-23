@@ -34,13 +34,23 @@ pub(super) fn promotion(r: &Resources, ctx: ScrollContext) -> Result<(u32, u32)>
 }
 impl Generation<'_> {
     fn effect(&self, id: u16, roll: u8, slot: usize, flags: u8) -> Result<Effect> {
-        let normalized = self.r.normalize_slot(
+        self.effect_at(
             id,
             roll,
+            slot,
+            flags,
             self.p.ctx.grade.value_level(self.p.level),
-            false,
-            false,
-        )?;
+        )
+    }
+    fn effect_at(
+        &self,
+        id: u16,
+        roll: u8,
+        slot: usize,
+        flags: u8,
+        value_level: u16,
+    ) -> Result<Effect> {
+        let normalized = self.r.normalize_slot(id, roll, value_level, false, false)?;
         let category = normalized.category | if slot == 0 { 64 } else { 0 };
         let star = (self.r.effect(id)?[32] >> 1) & 4;
         Ok(Effect::from_generated(
@@ -54,6 +64,8 @@ impl Generation<'_> {
         ))
     }
     pub fn stage(&self, map: Option<&GraceMap>) -> Result<Vec<Effect>> {
+        // The assembly builder reads the stored level directly at 0x24FF072.
+        let level = self.p.level;
         let ctx = self.p.ctx;
         let mut rng = Stream::new(self.p.seed & sc::DISPLAY_MASK);
         let grace = map
@@ -93,7 +105,7 @@ impl Generation<'_> {
             .enumerate()
         {
             let slot = s.ok_or_else(|| format!("empty stage pool at slot {i}"))?;
-            let mut effect = self.effect(slot.id, slot.roll, i, 0)?;
+            let mut effect = self.effect_at(slot.id, slot.roll, i, 0, level)?;
             if req[i].special {
                 effect.tail_1 |= SPECIAL_POOL_TAIL_BIT;
             }
@@ -106,9 +118,9 @@ impl Generation<'_> {
                 .r
                 .is_unfinished_masterpiece(self.p.revision, ctx.grade, 0.0, &mut rng)?
         {
-            out.push(self.effect(1, 0, out.len(), 0x80)?);
+            out.push(self.effect_at(1, 0, out.len(), 0x80, level)?);
         } else if let Some(id) = grace {
-            out.push(self.effect(id as u16, 0, out.len(), 2)?);
+            out.push(self.effect_at(id as u16, 0, out.len(), 2, level)?);
         }
         Ok(out)
     }
@@ -368,4 +380,17 @@ impl Generation<'_> {
             json!({"rerolls":choices.iter().map(payload::effect_json).collect::<Vec<_>>(),"attempt_preserved":preserved,"remaining_attempts":attempts-i32::from(!preserved),"next_counter":next,"effects":after.iter().map(payload::effect_json).collect::<Vec<_>>(),"painting":{"eligible":eligible,"target":target,"draw":ticket.draw,"threshold":ticket.threshold,"success":success,"effect":added.as_ref().map(payload::effect_json),"next_pity":if eligible&&!success{sc::failed_pity(pity)}else{pity},"flags":sc::painting_flags(0,success)}}),
         )
     }
+}
+
+#[cfg(test)]
+#[test]
+fn r5_replacement_keeps_grade_value_level() -> Result<()> {
+    let Some(path) = std::env::var_os("NIOH3_PC30001_EXECUTABLE") else {
+        return Ok(());
+    };
+    let r = Resources::load(std::path::Path::new(&path))?;
+    let p = Profile::parse(&json!({"playthrough":5,"rarity":5,"seed":0x1912b0f0,"level":200}))?;
+    let generator = Generation { r: &r, p, mode: 0 };
+    assert_eq!(generator.effect(41127, 94, 4, 0)?.value, 407);
+    Ok(())
 }

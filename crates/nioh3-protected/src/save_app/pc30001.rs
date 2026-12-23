@@ -765,6 +765,91 @@ mod tests {
     }
 
     #[test]
+    fn set_move_has_identical_save_and_live_bytes() -> Result<(), String> {
+        let Some(exe) = std::env::var_os("NIOH3_PC30001_EXECUTABLE") else {
+            return Ok(());
+        };
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let pc = Installed::open(
+            exe.into(),
+            GameFileVersion(3, 0, 2, 0),
+            &root.join("data"),
+            &root.join("packages/contracts"),
+            None,
+        )
+        .map_err(|e| e.to_string())?;
+        let apply = |raw: &[u8], request: Value| -> Result<Vec<u8>, String> {
+            let mut patch: EquipmentPatch =
+                serde_json::from_value(request).map_err(|e| e.to_string())?;
+            let live = crate::runtime_app::pc3_live_equipment_patch(raw, patch.clone())
+                .map_err(|e| e.to_string())?;
+            pc.gear_patch(raw, &mut patch).map_err(|e| e.to_string())?;
+            let save = patch_equipment(raw, &patch).map_err(|e| e.to_string())?;
+            assert_eq!(save, live);
+            Ok(save)
+        };
+        for k in 0..6 {
+            let mut raw = [0u8; 240];
+            raw[..2].copy_from_slice(&64913u16.to_le_bytes());
+            raw[6] = 200;
+            raw[8] = 200;
+            raw[48] = 4;
+            for slot in raw[52..220].as_chunks_mut::<24>().0 {
+                slot[4..8].fill(0xff);
+            }
+            let b = 52 + 24 * k;
+            raw[b + 4..b + 8].copy_from_slice(&0xf6b6u32.to_le_bytes());
+            raw[b + 13] = 0xc0;
+            raw[b + 14] = 9;
+            let moved = apply(
+                &raw,
+                json!({"rarity":5,"effects":[
+                {"index":k,"effect_id":0x629d,"value":0,"roll":95,"star":true},
+                {"index":k+1,"effect_id":0xf6b6,"value":0,"roll":0,"star":false}]}),
+            )?;
+            assert_eq!(moved[b + 13] & 0xc0, 0x80);
+            assert_eq!(moved[b + 14] & 15, 12);
+            assert_eq!(moved[b + 37] & 64, 64);
+            assert_eq!(moved[b + 38] & 7, 1);
+            for (at, id, roll) in [(b, 0x629d, 95), (b + 24, 0xf6b6, 0)] {
+                let norm = pc.equipment.r.normalize_slot(id, roll, 210, false, false)?;
+                assert_eq!(crate::pc30001::word(&moved, at), norm.group);
+                assert_eq!(moved[at + 13] & 63, norm.category);
+            }
+            for i in 0..240 {
+                if i != 48
+                    && ![b, b + 24]
+                        .iter()
+                        .any(|&at| (at..at + 2).contains(&i) || (at + 4..at + 15).contains(&i))
+                {
+                    assert_eq!(moved[i], raw[i]);
+                }
+            }
+            if k == 4 {
+                let mut plain = super::installed_tests::fixture();
+                plain[0x270306..0x270306 + 240].copy_from_slice(&moved);
+                nioh3_save::patch_user_checksum(&mut plain).map_err(|e| e.to_string())?;
+                let bytes = nioh3_save::encrypt_container(&plain).map_err(|e| e.to_string())?;
+                let reopened = DecryptedSave::from_container(&bytes).map_err(|e| e.to_string())?;
+                assert_eq!(&reopened.as_bytes()[0x270306..0x270306 + 240], &moved);
+            }
+            let audit = pc.equipment.audit(&moved, false);
+            let unlocked = audit["unlocked_slots"].as_array().ok_or("unlocked")?;
+            assert!(unlocked.contains(&json!(k)) && !unlocked.contains(&json!(k + 1)));
+            let reverse = apply(
+                &moved,
+                json!({"rarity":4,"effects":[{"index":k,"effect_id":0xf6b6,"value":0,"star":false},{"index":k+1,"effect_id":u32::MAX,"value":0}]}),
+            )?;
+            assert_eq!(reverse[b + 13] & 0xc0, 0xc0);
+            assert_eq!(reverse[b + 14] & 7, 1);
+            assert_eq!(reverse[b + 37] & 64, 0);
+            assert_eq!(reverse[b + 38] & 7, 0);
+            assert_eq!(crate::pc30001::word(&reverse, b + 24), 0);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn only_held_mismatches_receive_context() {
         use HeldScrollState::*;
         for state in [

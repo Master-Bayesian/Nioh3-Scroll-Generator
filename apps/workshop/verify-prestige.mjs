@@ -82,7 +82,7 @@ const syntheticPrestige = {
     categories: CATEGORIES.map((id, i) => ({
       category_id: id,
       rank: Math.min(25, 10 + i),
-      fame: Math.min(1250, (10 + i) * 50),
+      fame: allRanks[Math.min(25, 10 + i)].fame,
       earned: 600,
       spent: 100,
       available: 500,

@@ -1430,6 +1430,15 @@ impl SlotRole {
     }
 }
 
+/// Host decision for entry +0x0D bit 6, independent of the role and star.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FixedMarker {
+    #[default]
+    Preserve,
+    Set,
+    Clear,
+}
+
 /// One effect entry to overwrite.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EquipmentEffectPatch {
@@ -1447,6 +1456,8 @@ pub struct EquipmentEffectPatch {
     /// never by the caller.
     #[serde(skip, default)]
     pub role: Option<SlotRole>,
+    #[serde(skip, default)]
+    pub fixed_marker: FixedMarker,
     /// Entry `+0x00` (u16): the effect's group, which the game shows the icon
     /// from. Filled by the host from the effect tables, never by the caller.
     #[serde(skip)]
@@ -1588,6 +1599,11 @@ pub fn patch_equipment(record: &[u8], patch: &EquipmentPatch) -> Result<Vec<u8>,
         }
         if let Some(category) = effect.category {
             patched[offset + 9] = (patched[offset + 9] & !0x3F) | (category & 0x3F);
+        }
+        match effect.fixed_marker {
+            FixedMarker::Preserve => {}
+            FixedMarker::Set => patched[offset + 9] |= 0x40,
+            FixedMarker::Clear => patched[offset + 9] &= !0x40,
         }
     }
     Ok(patched)
@@ -2098,6 +2114,7 @@ mod tests {
             plus: Some(20),
             effects: vec![
                 EquipmentEffectPatch {
+                    fixed_marker: FixedMarker::Preserve,
                     index: 0,
                     effect_id: 0x8D2B,
                     value: 4,
@@ -2110,6 +2127,7 @@ mod tests {
                     skill_slot: None,
                 },
                 EquipmentEffectPatch {
+                    fixed_marker: FixedMarker::Preserve,
                     index: 3,
                     effect_id: EMPTY_EFFECT_ID,
                     value: 9,
@@ -2224,6 +2242,7 @@ mod tests {
         let record = forged_record();
         let with = |star: bool| EquipmentPatch {
             effects: vec![EquipmentEffectPatch {
+                fixed_marker: FixedMarker::Preserve,
                 index: 1,
                 effect_id: 0x010A,
                 value: 180,
@@ -2251,6 +2270,7 @@ mod tests {
         let record = forged_record();
         let patch = EquipmentPatch {
             effects: vec![EquipmentEffectPatch {
+                fixed_marker: FixedMarker::Preserve,
                 index: 1,
                 effect_id: 0xD4F0,
                 value: 126,
@@ -2294,6 +2314,7 @@ mod tests {
                         };
                         let patch = EquipmentPatch {
                             effects: vec![EquipmentEffectPatch {
+                                fixed_marker: FixedMarker::Preserve,
                                 index: 1,
                                 effect_id,
                                 value: 180,
@@ -2324,6 +2345,44 @@ mod tests {
                             neighbor_before.as_slice()
                         );
                     }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn fixed_marker_is_host_only_and_independent_of_category_and_flags() {
+        for index in 0..7 {
+            let at = effect_offset(index);
+            for high in [0, 0x40, 0x80, 0xc0] {
+                for flags in [0x08, 0x10, 0x20, 0x40, 0x80, 0xff] {
+                    let mut raw = forged_record();
+                    raw[at + 9] = high | 9;
+                    raw[at + 10] = flags;
+                    let mut patch: EquipmentPatch = serde_json::from_value(serde_json::json!({
+                        "effects":[{"index":index,"effect_id":266,"value":180,"fixed_marker":"Set"}]
+                    }))
+                    .unwrap();
+                    assert_eq!(patch.effects[0].fixed_marker, FixedMarker::Preserve);
+                    for marker in [FixedMarker::Preserve, FixedMarker::Set, FixedMarker::Clear] {
+                        for category in [None, Some(0x1f)] {
+                            patch.effects[0].fixed_marker = marker;
+                            patch.effects[0].category = category;
+                            let mut expected = raw.clone();
+                            expected[at..at + 4].copy_from_slice(&266u32.to_le_bytes());
+                            expected[at + 4..at + 8].copy_from_slice(&180u32.to_le_bytes());
+                            let fixed = match marker {
+                                FixedMarker::Preserve => high & 64,
+                                FixedMarker::Set => 64,
+                                FixedMarker::Clear => 0,
+                            };
+                            expected[at + 9] = (high & 128) | fixed | category.unwrap_or(9);
+                            assert_eq!(patch_equipment(&raw, &patch).unwrap(), expected);
+                        }
+                    }
+                    assert!(serde_json::to_value(&patch).unwrap()["effects"][0]
+                        .get("fixed_marker")
+                        .is_none());
                 }
             }
         }

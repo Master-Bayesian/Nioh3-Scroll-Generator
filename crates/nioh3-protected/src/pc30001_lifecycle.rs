@@ -654,18 +654,85 @@ pub(super) fn birth_value_level(mode: u8, level: u16, flags: u32, grade: Grade) 
     lane.value_level(mode, level, flags, grade)
 }
 
-pub(crate) fn adjudicate(equipment: &'static Equipment, record: &[u8]) -> RecordAudit {
-    adjudicate_detailed(equipment, record).0
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum Purification {
+    #[default]
+    Ineligible,
+    FiveAffixCandidate,
+    Compatible,
 }
 
-pub(crate) fn adjudicate_detailed(
+impl Purification {
+    pub(super) fn finalize(self, audit: &mut RecordAudit, replayed: bool) -> Self {
+        if replayed && audit.findings.is_empty() {
+            audit.unverified.push(Finding::UnverifiedAcquisition);
+        }
+        if self == Self::FiveAffixCandidate
+            && audit.findings.is_empty()
+            && audit.unverified == [Finding::CrucibleR5FiveEffectWindow]
+        {
+            audit.unverified.pop();
+            Self::Compatible
+        } else {
+            Self::Ineligible
+        }
+    }
+}
+
+impl EquipmentState<'_> {
+    fn five_affix_shape(&self, equipment: &Equipment, shape: &RecordAudit) -> bool {
+        use nioh3_domain::equipment::SlotRole;
+        let roles = |role| shape.roles.iter().filter(|&&r| r == Some(role)).count();
+        let mut innates = eq::innate(self.template).into_iter().filter(|&id| id != 0);
+        matches!(self.mode(), 1 | 2)
+            && self.crucible()
+            && self.flags & (FORGED | SPECIAL_RECORD_FLAGS) == 0
+            && DefilementState::read(self.template, self.flags, self.record[0xe])
+                == DefilementState::Clear
+            && word(self.record, 0x10) != 0
+            && word(self.record, 0x12) == 0
+            && word(self.template, 0x154) == 0
+            && innates.next().is_some_and(|id| !self.has(id))
+            && innates.next().is_none()
+            && equipment
+                .r
+                .rarity(4)
+                .is_ok_and(|r| self.budgets(r).0 == FreshBudget(5))
+            && shape.findings.contains(&Finding::EffectCount {
+                expected: 6,
+                actual: 5,
+            })
+            && roles(SlotRole::Hell) == 1
+            && roles(SlotRole::Random) == 3
+            && roles(SlotRole::Grace) == 1
+            && self.slots.iter().enumerate().all(|(i, slot)| {
+                let entry = &self.record[0x34 + i * 24..][..24];
+                entry[13] & 0x40 == 0
+                    && if i < 5 {
+                        matches!(slot, SlotIdentityIntegrity::Resolved(_)) && word(entry, 0) != 0
+                    } else {
+                        matches!(slot, SlotIdentityIntegrity::Empty)
+                            && word(entry, 0) == 0
+                            && entry[14] & ROLE_ENTRY_MASK == 0
+                    }
+            })
+    }
+}
+
+pub(crate) fn adjudicate(equipment: &'static Equipment, record: &[u8]) -> RecordAudit {
+    let (mut audit, _, _, candidate) = adjudicate_detailed(equipment, record);
+    candidate.finalize(&mut audit, false);
+    audit
+}
+
+pub(super) fn adjudicate_detailed(
     equipment: &'static Equipment,
     record: &[u8],
-) -> (RecordAudit, Vec<ValueDiagnostic>, Vec<usize>) {
+) -> (RecordAudit, Vec<ValueDiagnostic>, Vec<usize>, Purification) {
     let mut audit = RecordAudit::default();
     if !matches!(record.len(), BAG_BYTES | STOREHOUSE_BYTES) {
         audit.findings.push(Finding::UnknownItem);
-        return (audit, Vec::new(), Vec::new());
+        return (audit, Vec::new(), Vec::new(), Purification::Ineligible);
     }
     let slots = std::array::from_fn(|index| {
         let entries = record[0x34..0xDC].as_chunks::<24>().0;
@@ -678,20 +745,20 @@ pub(crate) fn adjudicate_detailed(
         )
     });
     if !audit.findings.is_empty() {
-        return (audit, Vec::new(), Vec::new());
+        return (audit, Vec::new(), Vec::new(), Purification::Ineligible);
     }
     let item_id = word(record, 0);
     let Ok(template) = equipment.r.item(item_id) else {
         audit.unverified.push(Finding::UnknownItem);
-        return (audit, Vec::new(), Vec::new());
+        return (audit, Vec::new(), Vec::new(), Purification::Ineligible);
     };
     let Ok(grade) = Grade::new(record[0x30]) else {
         audit.findings.push(Finding::UnsupportedRarity);
-        return (audit, Vec::new(), Vec::new());
+        return (audit, Vec::new(), Vec::new(), Purification::Ineligible);
     };
     let Ok(rarity) = equipment.r.rarity(grade.get()) else {
         audit.findings.push(Finding::UnsupportedRarity);
-        return (audit, Vec::new(), Vec::new());
+        return (audit, Vec::new(), Vec::new(), Purification::Ineligible);
     };
     let flags = long(record, 0x18);
     let state = EquipmentState {
@@ -826,7 +893,7 @@ pub(crate) fn adjudicate_detailed(
                     .push(Finding::StarFlagMismatch { slot: index });
             }
         }
-        return (audit, value_diags, Vec::new());
+        return (audit, value_diags, Vec::new(), Purification::Ineligible);
     }
     let core_stars = (state.mode() == 9).then(|| state.core_stars(grade, &mut audit));
     if core_stars == Some(SoulCoreStarTransition::UnverifiedCounter) {
@@ -847,6 +914,7 @@ pub(crate) fn adjudicate_detailed(
         .map(|g| (g.effect, g.group))
         .collect();
     let mut temperable = [false; 7];
+    let mut allowed_grace = false;
     let mut blacksmith_grace_slots = Vec::new();
     for (index, slot) in state.occupied() {
         let entry = &raw_entries[index];
@@ -870,6 +938,7 @@ pub(crate) fn adjudicate_detailed(
             )
             .is_ok()
             && eq::blacksmith_offer_shape_with_graces(&equipment.r, record, index, &grace_catalog);
+        allowed_grace |= natural_grace || smith_catalog_match;
         temperable[index] = if is_grace {
             smith_catalog_match || eq::blacksmith_offer_shape(&equipment.r, record, index)
         } else {
@@ -893,6 +962,17 @@ pub(crate) fn adjudicate_detailed(
             }
         }
     }
+    // Leave the count uncertainty in place until acquisition has also been checked.
+    let candidate = if count_route == CountRoute::CrucibleAppend
+        && fresh == FreshBudget(6)
+        && append == AppendWindow(5)
+        && allowed_grace
+        && state.five_affix_shape(equipment, &shape)
+    {
+        Purification::FiveAffixCandidate
+    } else {
+        Purification::Ineligible
+    };
     audit.unverified.extend(shape.unverified);
     for finding in shape.findings {
         if let Finding::EffectCount { .. } = finding {
@@ -944,7 +1024,7 @@ pub(crate) fn adjudicate_detailed(
     audit.roles = shape.roles;
     blacksmith_grace_slots.sort_unstable();
     blacksmith_grace_slots.dedup();
-    (audit, value_diags, blacksmith_grace_slots)
+    (audit, value_diags, blacksmith_grace_slots, candidate)
 }
 
 #[cfg(test)]

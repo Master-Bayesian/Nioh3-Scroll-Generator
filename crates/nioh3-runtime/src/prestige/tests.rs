@@ -105,7 +105,12 @@ impl Memory {
                     [
                         key.to_le_bytes(),
                         10u32.to_le_bytes(),
-                        505u32.to_le_bytes(),
+                        (if build == PlayerBuild::Pc30002 {
+                            305u32
+                        } else {
+                            505
+                        })
+                        .to_le_bytes(),
                         500u32.to_le_bytes(),
                     ]
                     .concat()
@@ -394,6 +399,23 @@ fn pc30002_prestige_checks_shifted_maps_and_native_sites() {
         apply(&m, &mut writer, &reviewed, CATEGORIES[0], 460),
         LiveEditOutcome::Verified
     ));
+    let updated = snapshot(&m, build).unwrap();
+    let public = updated.json();
+    let row = &public["prestige"]["categories"][0];
+    assert_eq!(row["rank"], 10);
+    assert_eq!(row["fame"], 305);
+    assert!(matches!(
+        apply(&m, &mut writer, &reviewed, CATEGORIES[0], 450),
+        LiveEditOutcome::Rejected(_)
+    ));
+    let empty = Memory::for_build(build);
+    empty.map(0x5ed0, vec![]);
+    empty.map(0x5f10, vec![]);
+    assert!(snapshot(&empty, build)
+        .unwrap()
+        .categories
+        .iter()
+        .all(|r| r.node.is_none() && (r.rank, r.fame, r.earned) == (0, 0, 0)));
     m.put(BASE + PC30002_SITES[0].0, &[0]);
     assert!(snapshot(&m, build).is_err());
 }
@@ -409,6 +431,13 @@ fn prestige_fame_uses_the_caps_for_the_verified_build() {
         (PlayerBuild::Pc30002, 25, 1249, false),
         (PlayerBuild::Pc30002, 25, 1250, true),
         (PlayerBuild::Pc30002, 26, 1300, false),
+        (PlayerBuild::Pc202, 22, 1101, false),
+        (PlayerBuild::Pc202, 23, 1100, false),
+        (PlayerBuild::Pc30002, 14, 572, true),
+        (PlayerBuild::Pc30002, 17, 735, true),
+        (PlayerBuild::Pc30002, 26, 1250, false),
+        (PlayerBuild::Pc30002, 25, 1251, false),
+        (PlayerBuild::Pc30002, 25, u32::MAX, false),
     ] {
         let memory = Memory::for_build(build);
         let map = Map::read(&memory, OWNER + PrestigeOffsets::for_build(build).maps.0, 9).unwrap();
@@ -438,5 +467,26 @@ fn prestige_distinguishes_a_missing_character() {
     assert_eq!(
         snapshot(&memory, PlayerBuild::Pc30002),
         Err(RuntimeError::PrestigeCharacterUnloaded),
+    );
+}
+
+#[test]
+fn every_category_uses_the_shared_inclusive_thresholds() {
+    let thresholds = [
+        0, 20, 40, 60, 80, 105, 135, 170, 210, 255, 305, 355, 410, 470, 530, 595, 660, 730, 810,
+        900, 1000, 1050, 1100, 1150, 1200, 1250,
+    ];
+    for id in CATEGORIES {
+        for fame in 0..=1250 {
+            let rank = thresholds.iter().take_while(|&&f| f <= fame).count() as u32 - 1;
+            validate_rank(PlayerBuild::Pc30002, id, rank, fame).unwrap();
+            for wrong in [rank.wrapping_sub(1), rank + 1] {
+                assert!(validate_rank(PlayerBuild::Pc30002, id, wrong, fame).is_err());
+            }
+        }
+    }
+    assert_eq!(
+        crate::title_progress::rank_interval(u32::MAX).unwrap().rank,
+        25
     );
 }

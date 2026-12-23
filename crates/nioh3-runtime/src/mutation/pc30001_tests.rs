@@ -538,6 +538,39 @@ fn pc3_assembly_clears_template_residue_and_rejects_single_faults() -> Result<()
     };
 
     let own_account: u64 = 0x0110_0001_2233_4455;
+    let mut r5 = assembly_record(0xd523, 0x1912b0f0, 5);
+    r5[6] = 200;
+    r5[8] = 200;
+    r5[15] = 2;
+    r5[0x28..0x30].copy_from_slice(&42u64.to_le_bytes());
+    r5[0x94..0xac].fill(0);
+    r5[0x94..0x96].copy_from_slice(&0xf0beu16.to_le_bytes());
+    r5[0x98..0x9c].copy_from_slice(&41127u32.to_le_bytes());
+    r5[0x9c..0xa0].copy_from_slice(&388u32.to_le_bytes());
+    r5[0xa0..0xa2].copy_from_slice(&[94, 20]);
+    r5[0xdc..0xe0].fill(0xff);
+    let expected = new_assembly_record_for_display(&r5, pc::V30002_DISPLAY)?;
+    let mut preview = expected.clone();
+    preview[0x28..0x30].fill(0xff);
+    assert_eq!(preview[0x9c], 0x84);
+    verify_assembly_preview(&expected, &preview)?;
+    let mut stale = expected.clone();
+    stale[0x9c..0xa0].copy_from_slice(&407u32.to_le_bytes());
+    assert!(verify_assembly_preview(&stale, &preview).is_err());
+    for offset in (0..0x24).chain(0x28..0xe4) {
+        let mut fault = preview.clone();
+        fault[offset] ^= if offset == 0xa2 { 4 } else { 1 };
+        assert!(
+            verify_assembly_preview(&expected, &fault).is_err(),
+            "offset {offset:x}"
+        );
+    }
+    for allocate in [false, true] {
+        let descriptor = assembly_descriptor_for(&expected, allocate, pc::V30002_DISPLAY)?;
+        assert_eq!(descriptor[0x21], u8::from(!allocate));
+        assert_eq!(descriptor[0x8c], 0x84);
+    }
+
     let mut base = assembly_record(0xE604, 224_855_692, 4);
     base[0x0F] = 0; // explicit zero revision
     base[0x02..0x04].copy_from_slice(&((own_account >> 48) as u16).to_le_bytes());

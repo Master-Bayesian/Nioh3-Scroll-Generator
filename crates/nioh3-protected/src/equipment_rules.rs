@@ -1178,6 +1178,7 @@ mod tests {
         // group 0x90D7 and category bits 0x1B into the entry.
         let mut patch = nioh3_save::character::EquipmentPatch {
             effects: vec![nioh3_save::character::EquipmentEffectPatch {
+                fixed_marker: Default::default(),
                 index: 3,
                 effect_id: 0xB3DB,
                 value: 33,

@@ -789,7 +789,7 @@ fn pc3_contract_extensions_preserve_base_digest() -> Result<(), String> {
     addition["preview"]["enhanced_skill"] = json!(0x0606);
     addition["preview"]["set_bonus_plus"] = json!(false);
     addition["preview"]["enhanced_skill_bonus_kind"] = json!("hell_override_no_extra");
-    addition["preview"]["audit"]["info"] = json!([{"code":"enhanced_skill_dead_roll"}]);
+    addition["preview"]["audit"]["info"] = json!([{"code":"enhanced_skill_dead_roll"},{"code":"crucible_r5_purification_five_affixes"}]);
     assert!(!base_contract.response_valid(&added));
     assert!(c.response_valid(&added));
     let save_edit = json!({

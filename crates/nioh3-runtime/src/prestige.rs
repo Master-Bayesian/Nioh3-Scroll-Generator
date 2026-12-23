@@ -94,7 +94,6 @@ const PC30002_SITES: &[(u64, &[u8])] = &[
 
 struct PrestigeOffsets {
     maps: (u64, u64),
-    max_rank: u32,
     sites: &'static [(u64, &'static [u8])],
 }
 
@@ -103,16 +102,40 @@ impl PrestigeOffsets {
         match build {
             PlayerBuild::Pc202 => Self {
                 maps: (0x5e68, 0x5ea8),
-                max_rank: 22,
                 sites: SITES,
             },
             PlayerBuild::Pc30002 => Self {
                 maps: (0x5ed0, 0x5f10),
-                max_rank: 25,
                 sites: PC30002_SITES,
             },
         }
     }
+}
+
+fn validate_rank(build: PlayerBuild, id: u32, rank: u32, fame: u32) -> Result<(), RuntimeError> {
+    let expected = match build {
+        PlayerBuild::Pc202 => {
+            if rank <= 22 && fame <= 1100 {
+                return Ok(());
+            }
+            "0..=22 interval=0..=1100".to_owned()
+        }
+        PlayerBuild::Pc30002 => {
+            let interval = crate::title_progress::rank_interval(fame)?;
+            if rank <= interval.last.level && fame <= interval.last.fame && rank == interval.rank {
+                return Ok(());
+            }
+            format!(
+                "{} interval={}..={}",
+                interval.rank, interval.minimum, interval.maximum
+            )
+        }
+    };
+    Err(RuntimeError::PrestigeStateInvalid {
+        detail: format!(
+            "build={build:?} category={id} rank={rank} fame={fame} expected_rank={expected}"
+        ),
+    })
 }
 
 fn invalid(detail: &str) -> RuntimeError {
@@ -341,15 +364,7 @@ fn once(m: &dyn InventoryMemory, build: PlayerBuild) -> Result<Snapshot, Runtime
         } else {
             (0, 0, 0)
         };
-        const FAME_PER_RANK: u32 = 50;
-        if rank > offsets.max_rank
-            || fame > offsets.max_rank * FAME_PER_RANK
-            || (build == PlayerBuild::Pc30002 && rank != offsets.max_rank.min(fame / FAME_PER_RANK))
-        {
-            return Err(RuntimeError::PrestigeStateInvalid {
-                detail: format!("category {id} has invalid rank {rank} and fame {fame}"),
-            });
-        }
+        validate_rank(build, id, rank, fame)?;
         categories.push(Category {
             id,
             rank,

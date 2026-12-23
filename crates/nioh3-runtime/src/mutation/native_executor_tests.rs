@@ -761,6 +761,58 @@ fn pc30001_preview_insert_and_readback_require_the_exact_hash() -> Result<(), Ru
 }
 
 #[test]
+fn pc30002_stored_level_survives_preview_insertion_and_readback() -> Result<(), RuntimeError> {
+    use crate::mutation::{
+        descriptor::assembly_descriptor_for, inventory::PC_V30002_INVENTORY_LAYOUT,
+        native_abi::PC_V30002_LIVE_ADD,
+    };
+    use crate::pc30001::{V30002_DISPLAY, V30002_SHA256};
+    let fixture = Fixture::new("pc30002-stored-level");
+    let inventory = InventoryFixture::new_for_layout(
+        PC_V30002_INVENTORY_LAYOUT,
+        &[(4, 0x1234, 0xf00d)],
+        0x3345,
+        11,
+    );
+    let transport = FakeLiveAddTransport::with_layout_faults(
+        &fixture.root,
+        inventory,
+        PC_V30002_LIVE_ADD,
+        Some(V30002_SHA256),
+        NativeFaults::default(),
+    )?;
+    let mut executor = NativeLiveAddExecutor::new(transport, PC_V30002_LIVE_ADD, V30002_DISPLAY)
+        .with_budget(budget());
+    let mut assembly = assembly_record(0xd523, 0x1912b0f0, 5);
+    assembly[0x0f] = 2;
+    assembly[6] = 200;
+    assembly[8] = 200;
+    assembly[0x94..0xac].fill(0);
+    assembly[0x94..0x96].copy_from_slice(&0xf0beu16.to_le_bytes());
+    assembly[0x98..0x9c].copy_from_slice(&41127u32.to_le_bytes());
+    assembly[0x9c..0xa0].copy_from_slice(&388u32.to_le_bytes());
+    assembly[0xa0..0xa2].copy_from_slice(&[94, 20]);
+    let (plan, _, _) = executor.inspect()?;
+    let mut plan = prepared_plan(&plan, &assembly);
+    assert_eq!(executor.preview(&plan, &assembly)?["phase"], "completed");
+    plan["descriptor_hex"] = json!(hex(&assembly_descriptor_for(
+        &assembly,
+        true,
+        V30002_DISPLAY
+    )?));
+    let receipt = executor.insert(&plan)?;
+    assert_eq!(receipt["phase"], "completed");
+    let (after, index) = executor.readback()?;
+    assert_eq!(index.slot_of("13125"), Some(0));
+    let row = after.entry(0).ok_or(RuntimeError::LiveAddPlanExpired)?;
+    let destination = hex_decode(&row.record_hex)?;
+    assert_eq!(&destination[0x28..0x30], &0x3345u64.to_le_bytes());
+    assert_eq!(&destination[0x94..0xac], &assembly[0x94..0xac]);
+    assert_eq!(executor.transport().submissions.len(), 2);
+    Ok(())
+}
+
+#[test]
 fn the_pinned_candidate_binding_plans_and_inserts() -> Result<(), RuntimeError> {
     let fixture = Fixture::new("candidate-binding");
     let transport = transport_for_layout(

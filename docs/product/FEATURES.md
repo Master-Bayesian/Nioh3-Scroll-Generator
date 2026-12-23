@@ -13,6 +13,12 @@ The [0.8.21 record](releases/v0.8.21.md) describes the unpublished local candida
 Earlier PC `3.0.2.0` work has accepted controlled live writes and fresh-PID cold-reload evidence for its tested operations, while PC `3.0.1.0` keeps its live-write warning and native scroll generation remains disabled on PC 3.x (`product_enablement_allowed: false`).
 The PC 2.02 generation and live profiles remain isolated from the PC 3.x profiles.
 
+## PC 3.0.2.0 offline corrections under review
+
+- `SCROLL-PREVIEW` uses the stored level for fresh assembly. Replacement levels and R4 stage-one pairing remain separate. The installed synthetic save test covers seed 0x1912B0F0, stale review rejection and readback. Live insertion and reload remain unverified.
+- `EQUIPMENT-EDIT` synchronizes fixed markers on changed identities only. A clean five-affix Crucible append window can be Natural with an informational note. This describes compatibility, without certifying an item's history. See the protected purification and Set movement regressions.
+- Prestige reads the shared 26-rank title schedule for all nine categories. Only the earned budget remains editable. Runtime memory fixtures cover ranks, missing nodes and stale reviews. Index discrepancies still refuse equipment additions.
+
 ## Installed Scroll Search and Editor
 
 The read-only shortest-path planner requires a verified PC 3.x context and installed resources. PC 2 retains single-step prediction. A plan belongs to one record, context, target set, lock mask and set of search limits. Changing inputs hides the result and invalidates queued work. Restorable painting residuals defer static exclusions to search. Search limits count discovered states including the root.

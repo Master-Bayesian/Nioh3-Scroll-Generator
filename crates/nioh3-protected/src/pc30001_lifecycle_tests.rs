@@ -649,3 +649,172 @@ fn installed_goki_core_r3_endpoints_diagnostics_and_role_guards() -> Result<(), 
     assert_eq!(lv0, 0);
     Ok(())
 }
+
+const FIVE: &str = "crucible_r5_purification_five_affixes";
+
+#[test]
+fn purification_finalizer_never_waives_another_finding() {
+    use super::lifecycle::Purification;
+    use nioh3_domain::equipment::{Finding, RecordAudit};
+    for candidate in [Purification::Ineligible, Purification::FiveAffixCandidate] {
+        for replayed in [false, true] {
+            for extra in [false, true] {
+                for hard in [false, true] {
+                    let mut audit = RecordAudit::default();
+                    audit.unverified.push(Finding::CrucibleR5FiveEffectWindow);
+                    if extra {
+                        audit.unverified.push(Finding::UnverifiedRoute);
+                    }
+                    if hard {
+                        audit.findings.push(Finding::MissingGrace);
+                    }
+                    let expected = candidate == Purification::FiveAffixCandidate
+                        && !replayed
+                        && !extra
+                        && !hard;
+                    assert_eq!(
+                        candidate.finalize(&mut audit, replayed) == Purification::Compatible,
+                        expected
+                    );
+                    assert_eq!(audit.natural(), expected);
+                    assert_eq!(
+                        audit
+                            .unverified
+                            .contains(&Finding::CrucibleR5FiveEffectWindow),
+                        !expected
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn purification_appendix_delta_is_only_case_eleven() -> Result<(), String> {
+    let Some(cases) = load_cases()? else {
+        return Ok(());
+    };
+    let exe = crate::pc30001_test_input::game().ok_or("installed PC3 game required")?;
+    let e = Box::leak(Box::new(Equipment::load(&exe)?));
+    let mut changed = Vec::new();
+    for (i, row) in cases.iter().enumerate() {
+        let prior = super::lifecycle::adjudicate_detailed(e, row).0;
+        let final_audit = super::lifecycle::adjudicate(e, row);
+        assert_eq!(prior.roles, final_audit.roles);
+        let result = e.audit(row, false);
+        assert_eq!(result["verdict"], final_audit.verdict());
+        if final_audit.verdict() != prior.verdict() {
+            changed.push(i + 1);
+            assert_eq!(prior.verdict(), "unverified");
+            assert!(final_audit.natural());
+            assert_eq!(result["info"], serde_json::json!([{"code":FIVE}]));
+            assert_eq!(result["affixes_replayed"], false);
+        }
+    }
+    assert_eq!(changed, [11]);
+    Ok(())
+}
+
+#[test]
+fn purification_requires_clean_shape_and_known_acquisition() -> Result<(), String> {
+    use serde_json::json;
+    let Some(exe) = crate::pc30001_test_input::game() else {
+        return Ok(());
+    };
+    let e = Box::leak(Box::new(Equipment::load(&exe)?));
+    let mut record = [0u8; 240];
+    for (offset, value) in [(0, 0x98d8u16), (6, 188), (8, 149), (10, 38), (16, 0x99af)] {
+        record[offset..offset + 2].copy_from_slice(&value.to_le_bytes());
+    }
+    record[0x18..0x1c].copy_from_slice(&0x0012_0081u32.to_le_bytes());
+    record[0x30] = 5;
+    for entry in record[0x34..0xdc].as_chunks_mut::<24>().0 {
+        entry[4..8].fill(0xff);
+    }
+    for (i, (id, group, value, roll, d, flags)) in [
+        (0xe9b1u32, 0xaf2cu16, 80u32, 93, 3, 0),
+        (0x6503, 0x4843, 132, 94, 0x85, 4),
+        (0x5737, 0x2d91, 6, 99, 0x94, 0),
+        (0xff4d, 0xbf9, 18, 99, 5, 0),
+        (0x71f6, 0x186c, 0, 0, 12, 2),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let slot = &mut record[0x34 + 24 * i..][..24];
+        slot[..2].copy_from_slice(&group.to_le_bytes());
+        slot[4..8].copy_from_slice(&id.to_le_bytes());
+        slot[8..12].copy_from_slice(&value.to_le_bytes());
+        slot[12..15].copy_from_slice(&[roll, d, flags]);
+    }
+    let clean = audit_case(e, &record, "natural");
+    assert_eq!(clean["info"], json!([{"code":FIVE}]));
+    assert_eq!(clean["findings"], json!([]));
+    assert_eq!(clean["unverified"], json!([]));
+    let no_note = |v: Value| {
+        assert!(
+            !v["info"]
+                .as_array()
+                .is_some_and(|a| a.iter().any(|n| n["code"] == FIVE)),
+            "{v}"
+        )
+    };
+    let replay = e.audit(&record, true);
+    assert_eq!(replay["verdict"], "unverified");
+    no_note(replay);
+    for offset in [0x3c, 0x34, 0x10, 0x5a, 0xa2] {
+        let mut bad = record;
+        bad[offset] ^= if offset == 0x5a { 4 } else { 1 };
+        no_note(audit_case(e, &bad, "unnatural"));
+    }
+    for src in [0x94, 0x64] {
+        let mut bad = record;
+        bad.copy_within(src..src + 24, 0x4c);
+        no_note(audit_case(e, &bad, "unnatural"));
+    }
+    let mut pending = record;
+    pending[0x18..0x1c].copy_from_slice(
+        &(long(&record, 0x18) | nioh3_domain::equipment::DEFILED_RECORD_FLAG).to_le_bytes(),
+    );
+    no_note(audit_case(e, &pending, "unverified"));
+    for (offset, mask) in [
+        (0x1a, 0x10),
+        (0x30, 1),
+        (0x19, 1),
+        (0x41, 64),
+        (0xb9, 64),
+        (0xac, 1),
+        (0xba, 2),
+        (0x12, 1),
+    ] {
+        let mut bad = record;
+        bad[offset] ^= mask;
+        no_note(e.audit(&bad, false));
+    }
+    for template in [64913u16, 0x8d5b] {
+        let mut control = record;
+        control[..2].copy_from_slice(&template.to_le_bytes());
+        no_note(e.audit(&control, false));
+    }
+    let mut six = record;
+    six.copy_within(0x64..0x7c, 0xac);
+    no_note(e.audit(&six, false));
+    let mut reordered = record;
+    reordered[0x34..0x4c].copy_from_slice(&record[0x94..0xac]);
+    reordered[0x94..0xac].copy_from_slice(&record[0x34..0x4c]);
+    assert_eq!(audit_case(e, &reordered, "natural")["info"], clean["info"]);
+    let mut hole = record;
+    hole.copy_within(0x64..0x7c, 0xac);
+    hole[0x64..0x7c].copy_from_slice(&record[0xac..0xc4]);
+    no_note(e.audit(&hole, false));
+    let mut tail = record;
+    tail[0xb0..0xb4].copy_from_slice(&0xffff0000u32.to_le_bytes());
+    no_note(e.audit(&tail[..232], false));
+    let mut patch: nioh3_save::character::EquipmentPatch =
+        serde_json::from_value(json!({"favorite":false})).map_err(|e| e.to_string())?;
+    e.patch(&record, &mut patch).map_err(|e| e.to_string())?;
+    let edited =
+        nioh3_save::character::patch_equipment(&record, &patch).map_err(|e| e.to_string())?;
+    assert_eq!(audit_case(e, &edited, "natural")["info"], clean["info"]);
+    Ok(())
+}
