@@ -392,11 +392,11 @@ impl Equipment {
             .map(|pool| pool.into_iter().map(|(id, _)| id).collect())
             .map_err(HostError::rejected)
     }
-    pub fn projected(
+    pub(crate) fn projection_key(
         &self,
         p: &Value,
         state: PlayerState,
-    ) -> Result<EffectResourceBytes, HostError> {
+    ) -> Result<(Vec<u16>, bool), HostError> {
         validate(p)?;
         let rarity = p["rarity"]
             .as_u64()
@@ -408,6 +408,7 @@ impl Equipment {
             .ok_or_else(HostError::invalid_request)?;
         let item = self.r.item(id).map_err(HostError::rejected)?;
         let graces = self.graces(item, rarity, mask(p)?, hell, state)?;
+
         if !matches!(item[386], 1..=3 | 9) {
             return Err(HostError::rejected("Unsupported equipment class"));
         }
@@ -431,11 +432,22 @@ impl Equipment {
                 return Err(HostError::rejected("Hell grade exceeds progress"));
             }
         }
+
+        Ok((graces, hell && rarity == 5))
+    }
+    pub fn projected(
+        &self,
+        p: &Value,
+        state: PlayerState,
+    ) -> Result<EffectResourceBytes, HostError> {
+        let (graces, fifth) = self.projection_key(p, state)?;
+        Ok(self.project_tables(&graces, fifth))
+    }
+    pub(crate) fn project_tables(&self, graces: &[u16], fifth: bool) -> EffectResourceBytes {
         let mut data = self.bytes.clone();
         // The shared Hell preparation accepts at most grade four. Its generator
         // branches on >=4 and reads all grade-specific inputs from these three
         // tables. Project grade five into that lane only for this preparation.
-        let fifth = hell && rarity == 5;
         if fifth {
             data.rarity_roll.rows.copy_within(5 * 248..6 * 248, 4 * 248);
             for row in data.category.rows.as_chunks_mut::<108>().0 {
@@ -450,7 +462,7 @@ impl Equipment {
                 row[28] &= !2;
             }
         }
-        Ok(data)
+        data
     }
     pub fn generator<'a>(&'a self, data: &'a EffectResourceBytes) -> EquipmentGenerator<'a> {
         EquipmentGenerator::new(data, &self.index)

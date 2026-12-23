@@ -1274,3 +1274,81 @@ fn equipment_batch_review_commit_reload() {
     assert_eq!(plain, std::fs::read(path).unwrap());
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn installed_affix_snapshot_projection_and_job() {
+    let Some(exe) = std::env::var_os("NIOH3_PC30001_EXECUTABLE") else {
+        return;
+    };
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let root = std::env::temp_dir().join(format!("w3-affix-{}", new_snapshot_id()));
+    let save = root.join("76561198000000123/SAVEDATA00/SAVEDATA.BIN");
+    std::fs::create_dir_all(save.parent().unwrap()).unwrap();
+    let mut plain = fixture();
+    for i in 0..5 {
+        put(&mut plain, 0x176f6e + i * RECORD_BYTES + 0x28, i as u32 + 1);
+    }
+    // Same tags as fixture(), current journey two with positive counters on four.
+    plain[0x73_d515 + 8] = 2;
+    for i in 0..3 {
+        put(&mut plain, 0x73_d515 + 9 + i * 44 + 28, 9999);
+    }
+    nioh3_save::patch_user_checksum(&mut plain).unwrap();
+    let original = nioh3_save::encrypt_container(&plain).unwrap();
+    std::fs::write(&save, &original).unwrap();
+    let mut app = SaveApplication::from_pc30001_with_contract(
+        root.join("state"),
+        &repo.join("data"),
+        exe.into(),
+        GameFileVersion(3, 0, 1, 0),
+        &repo.join("packages/contracts"),
+        None,
+    )
+    .unwrap();
+    let registered = app.register(save.to_str().unwrap()).unwrap();
+    let id = registered["save_id"].as_str().unwrap();
+    let inv = app.inventory(id).unwrap();
+    assert_eq!(inv["highest_played"], 4);
+    let mut contract = crate::Contract::load(&repo.join("packages/contracts")).unwrap();
+    contract.enable_pc30001().unwrap();
+    let response = |r: &Value| json!({"protocol":1,"id":"w3","ok":true,"result":r});
+    let mut inventory_job = json!({"job_id":"a".repeat(32),"kind":"save.inventory","state":"completed",
+        "sequence":1,"cancellable":false,"progress":null,"error":null,"result":inv});
+    assert!(contract.response_valid(&response(&inventory_job)));
+    inventory_job["result"]["highest_played"] = json!(6);
+    assert!(!contract.response_valid(&response(&inventory_job)));
+    inventory_job["result"]
+        .as_object_mut()
+        .unwrap()
+        .remove("highest_played");
+    assert!(contract.response_valid(&response(&inventory_job)));
+    let mut request = json!({"save_id":id,"snapshot_id":inv["snapshot_id"],"source_sha256":inv["source_sha256"],
+        "version":"3.0.2.0","context_digest":inv["context_digest"],"revision":1,"target":"live",
+        "action":"catalog","major":"armor","subtype":20,"school":2048,"difficulty":4,"rarity":4,
+        "level":190,"plus":0,"mode_mask":1,"hell":false,"set_plus":"any","want":[]});
+    let method = "save.equipment_affix_search";
+    assert!(
+        contract.request_valid(&json!({"protocol":1,"id":"w3","method":method,"params":request}))
+    );
+    let action = app.affix_job(request.clone()).unwrap();
+    let jobs = crate::jobs::ProtectedJobs::new();
+    let initial = jobs.start(method, true, action).unwrap();
+    assert!(contract.response_valid(&response(&initial)));
+    let job_id = initial["job_id"].as_str().unwrap();
+    jobs.join();
+    let terminal = jobs.snapshot(job_id).unwrap();
+    assert!(contract.response_valid(&response(&terminal)));
+    let page = &terminal["result"]["equipment_affix"];
+    assert_eq!(page["termination"], "catalog", "{:?}", terminal["error"]);
+    assert_eq!(page["job_id"], job_id);
+    assert!(!page["choices"].as_array().unwrap().is_empty());
+    eprintln!(
+        "installed projection {:?} {} bytes; synthetic fixture {}",
+        page["counts"],
+        terminal.to_string().len(),
+        save.display()
+    );
+    request["snapshot_id"] = json!("stale");
+    assert!(app.affix_job(request).is_err());
+    assert_eq!(std::fs::read(&save).unwrap(), original);
+}

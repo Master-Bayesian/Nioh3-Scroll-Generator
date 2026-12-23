@@ -29,13 +29,13 @@ const MAX_LIMIT: usize = 200;
 
 /// Supported effect-generation contexts. Skill selection is independent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum EquipmentGenerationContext {
+pub(crate) enum EquipmentGenerationContext {
     RewardZeroFlags,
     HellConversionZeroFlags,
 }
 
 impl EquipmentGenerationContext {
-    fn for_hell(hell: bool) -> Self {
+    pub(crate) fn for_hell(hell: bool) -> Self {
         if hell {
             Self::HellConversionZeroFlags
         } else {
@@ -43,7 +43,7 @@ impl EquipmentGenerationContext {
         }
     }
 
-    fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Self::RewardZeroFlags => "reward_zero_flags",
             Self::HellConversionZeroFlags => "hell_conversion_zero_flags",
@@ -135,7 +135,9 @@ fn load(data_root: &Path) -> Option<EquipmentGenerator<'static>> {
     Some(EquipmentGenerator::new(resource, index))
 }
 
-fn generator(data_root: &Path) -> Result<&'static EquipmentGenerator<'static>, HostError> {
+pub(crate) fn generator(
+    data_root: &Path,
+) -> Result<&'static EquipmentGenerator<'static>, HostError> {
     GENERATOR
         .get_or_init(|| load(data_root))
         .as_ref()
@@ -144,7 +146,7 @@ fn generator(data_root: &Path) -> Result<&'static EquipmentGenerator<'static>, H
         })
 }
 
-fn generation_error(error: GenerationError) -> HostError {
+pub(crate) fn generation_error(error: GenerationError) -> HostError {
     match error {
         GenerationError::UnknownItem(_) | GenerationError::NotEquipment(_) => {
             HostError::rejected("This item cannot be generated: it is not equipment")
@@ -287,7 +289,7 @@ fn role(generator: &EquipmentGenerator<'_>, entry: &GeneratedEntry) -> &'static 
 }
 
 /// How good a seed's drawn effects are: their rolls, and a star above any roll.
-fn quality(generator: &EquipmentGenerator<'_>, entries: &[GeneratedEntry; 7]) -> u32 {
+pub(crate) fn quality(generator: &EquipmentGenerator<'_>, entries: &[GeneratedEntry; 7]) -> u32 {
     entries
         .iter()
         .filter(|entry| {
@@ -298,7 +300,7 @@ fn quality(generator: &EquipmentGenerator<'_>, entries: &[GeneratedEntry; 7]) ->
 }
 
 /// The effects of a built record, in the order the game stores them.
-fn record_effects(
+pub(crate) fn record_effects(
     generator: &EquipmentGenerator<'_>,
     record: &[u8; GENERATED_RECORD_BYTES],
 ) -> Vec<Value> {
@@ -327,6 +329,63 @@ fn record_effects(
         .collect()
 }
 
+pub(crate) fn matches_groups(entries: &[GeneratedEntry; 7], wanted: &[Vec<u32>]) -> bool {
+    wanted
+        .iter()
+        .all(|any| entries.iter().any(|entry| any.contains(&entry.effect_id)))
+}
+
+/// Both discovery and live review retain all physical positions, including empty ones.
+pub(crate) fn comparison(record: &[u8]) -> Result<Value, HostError> {
+    use crate::pc30001::{long, word};
+    if record.len() != GENERATED_RECORD_BYTES {
+        return Err(HostError::coded("AFFIX_PREVIEW", "AFFIX_PREVIEW"));
+    }
+    let slots = record[52..220]
+        .as_chunks::<24>()
+        .0
+        .iter()
+        .enumerate()
+        .map(|(index, s)| {
+            json!({
+                "index":index,"effect_id":long(s,4),"value":long(s,8) as i32,"roll":s[12],
+                "marker":s[13],"flags":s[14],"star":s[14]&4!=0
+            })
+        })
+        .collect::<Vec<_>>();
+    Ok(
+        json!({"item_id":word(record,0),"level":word(record,6),"plus":word(record,10),"rarity":record[48],
+        "seed":word(record,0x22),"slots":slots,"set_bonus_plus":long(record,0x18)&SET_BONUS_PLUS_FLAG!=0}),
+    )
+}
+
+pub(crate) struct Materializer<'a> {
+    pub pc: Option<&'a crate::pc30001::Equipment>,
+    pub state: PlayerState,
+    pub context: EquipmentGenerationContext,
+    pub level: u16,
+    pub plus: u16,
+    pub rarity: u8,
+    pub params: &'a Value,
+}
+impl Materializer<'_> {
+    pub fn build(
+        &self,
+        prepared: &PreparedItem<'_, '_>,
+        entries: &[GeneratedEntry; 7],
+        seed: u16,
+    ) -> Result<([u8; GENERATED_RECORD_BYTES], String), HostError> {
+        let mut record = prepared
+            .build_record(entries, seed, self.level, self.plus)
+            .map_err(generation_error)?;
+        if let Some(e) = self.pc {
+            e.normalize(&mut record, self.level, self.rarity)
+                .map_err(HostError::rejected)?;
+        }
+        let digest = bound_digest(self.pc, self.context, self.state, &record, self.params)?;
+        Ok((record, digest))
+    }
+}
 struct Search {
     matches: u32,
     empty: u32,
@@ -360,10 +419,7 @@ fn search(
                             found.empty += 1;
                             continue;
                         }
-                        if !wanted
-                            .iter()
-                            .all(|any| entries.iter().any(|entry| any.contains(&entry.effect_id)))
-                        {
+                        if !matches_groups(&entries, wanted) {
                             continue;
                         }
                         found.matches += 1;
@@ -502,16 +558,19 @@ pub(crate) fn equipment_seeds_json_for(
     let mut outcomes = Vec::new();
     for (_, seed) in &found.best {
         let entries = prepared.generate(*seed);
-        let mut record = prepared
-            .build_record(&entries, *seed, level, plus)
-            .map_err(generation_error)?;
-        if let Some(e) = pc {
-            e.normalize(&mut record, level, rarity)
-                .map_err(HostError::rejected)?;
+        let (record, digest) = Materializer {
+            pc,
+            state,
+            context,
+            level,
+            plus,
+            rarity,
+            params,
         }
+        .build(&prepared, &entries, *seed)?;
         let mut outcome = json!({
             "seed": seed,
-            "candidate_digest": bound_digest(pc,context,state,&record,params)?,
+            "candidate_digest": digest,
             "effects": record_effects(generator, &record),
         });
         if pc.is_some() {
@@ -737,7 +796,7 @@ pub(crate) fn generated_record_with_skills_for(
         .map_err(generation_error)
 }
 
-fn bound_digest(
+pub(crate) fn bound_digest(
     pc: Option<&crate::pc30001::Equipment>,
     context: EquipmentGenerationContext,
     state: PlayerState,
@@ -753,7 +812,7 @@ fn bound_digest(
         Sha256::digest(format!("pc30001:{}:{base}", crate::pc30001::mask(p)?))
     ))
 }
-fn prepare_with_skills<'g, 'a>(
+pub(crate) fn prepare_with_skills<'g, 'a>(
     generator: &'g EquipmentGenerator<'a>,
     item_id: u16,
     rarity: u8,
@@ -776,7 +835,7 @@ fn prepare_with_skills<'g, 'a>(
 }
 
 /// Hell martial skills +0x2286D6C can draw for this weapon at this level.
-fn natural_hell_skills(data_root: &Path, item_id: u16, level: u16) -> Vec<u16> {
+pub(crate) fn natural_hell_skills(data_root: &Path, item_id: u16, level: u16) -> Vec<u16> {
     crate::equipment_rules::rules(data_root)
         .and_then(|rules| {
             let item = rules.item(item_id)?;

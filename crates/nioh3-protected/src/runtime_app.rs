@@ -2895,6 +2895,13 @@ mod imp {
                 // The builder output has no equipment-set membership. Only
                 // the committed slot's tail is an owned-record worn marker.
                 fields.worn = false;
+                if state["operation_id"].is_string() && state["plan_digest"].is_string() {
+                    let mut projection = crate::equipment_seeds::comparison(&record)?;
+                    projection["operation_id"] = state["operation_id"].clone();
+                    projection["plan_digest"] = state["plan_digest"].clone();
+                    projection["enhanced_skill"] = json!(fields.enhanced_skill);
+                    state["comparison"] = projection;
+                }
                 let mut preview = crate::save_app::equipment_json_for(
                     state["slot_index"].as_u64().unwrap_or(0) as usize,
                     &fields,

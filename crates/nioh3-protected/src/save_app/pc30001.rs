@@ -13,7 +13,7 @@ pub(super) enum SaveSource {
 }
 pub(super) struct Installed {
     pub equipment: &'static crate::pc30001::Equipment,
-    executable: PathBuf,
+    pub(super) executable: PathBuf,
     pub engine: Engine,
     pub(super) file_version: GameFileVersion,
 }
@@ -528,6 +528,7 @@ impl SaveSource {
             | "equipment_selection"
             | "equipment_definitions"
             | "effect_values"
+            | "equipment_affix_search"
             | "equipment_seeds"
             | "equipment_grace_seeds"
             | "scroll_completion_predict"

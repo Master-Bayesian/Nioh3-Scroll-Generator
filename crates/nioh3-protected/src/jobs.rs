@@ -18,11 +18,20 @@ use crate::error::HostError;
 
 /// The cancel/progress handles the host hands to a running action.
 pub struct JobContext {
+    pub(crate) id: String,
     cancel: Arc<AtomicBool>,
     progress: Arc<dyn Fn(Value) + Send + Sync>,
 }
 
 impl JobContext {
+    #[cfg(test)]
+    pub(crate) fn affix_fixture(cancel: Arc<AtomicBool>) -> Self {
+        Self {
+            id: "fixture".into(),
+            cancel,
+            progress: Arc::new(|_| {}),
+        }
+    }
     pub(crate) fn cancel_flag(&self) -> &AtomicBool {
         &self.cancel
     }
@@ -208,6 +217,7 @@ impl ProtectedJobs {
         let cancel = Arc::clone(&self.cancel);
         let progress_shared = Arc::clone(&self.job);
         let context = JobContext {
+            id: initial["job_id"].as_str().unwrap_or_default().to_owned(),
             cancel: Arc::clone(&cancel),
             progress: Arc::new(move |value: Value| {
                 if let Ok(mut guard) = progress_shared.lock() {
@@ -282,6 +292,16 @@ impl ProtectedJobs {
             Some(record) if record.job_id == job_id => Ok(record.to_json()),
             _ => Err(HostError::rejected("Unknown operation job")),
         }
+    }
+
+    pub(crate) fn affix_running(&self) -> bool {
+        let guard = self
+            .job
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard
+            .as_ref()
+            .is_some_and(|j| j.kind == "save.equipment_affix_search" && !j.state.is_terminal())
     }
 
     /// `ProtectedJobs.current`: `{'job': job_or_null}` recovery shape.

@@ -171,6 +171,13 @@ fn inject_grace_candidate(response: &mut Value) -> Result<(), String> {
 
 fn extend_player_editor(request: &mut Value, response: &mut Value) -> Result<(), String> {
     inject_grace_candidate(response)?;
+    let affix = include_str!("../../../../packages/contracts/equipment-affix-extension.json");
+    merge_editor_extension(request, response, affix)?;
+    let extension: Value = serde_json::from_str(affix).map_err(|e| e.to_string())?;
+    response["definitions"]["EquipmentAddition"]["properties"]["equipment_add"]["properties"]
+        ["comparison"] = extension["comparison"].clone();
+    response["definitions"]["SaveInventory"]["properties"]["context_digest"] =
+        json!({"type":"string","pattern":"^[a-fA-F0-9]{64}$"});
     response["definitions"]["SaveInventory"]["properties"]["highest_played"] =
         json!({"type":"integer","minimum":1,"maximum":5});
     for raw in [
@@ -2029,5 +2036,53 @@ fn scroll_route_and_effect_metadata_validate_in_worker_schemas() -> Result<(), S
         bad_meta["result"]["effect_metadata"]["20387"]["raw_rarity_tier"] = json!(6);
         assert!(!schemas.response.is_valid(&bad_meta));
     }
+    Ok(())
+}
+
+#[test]
+fn affix_schema_closed_and_bound() -> Result<(), String> {
+    let c = compile_schemas(
+        "save",
+        include_bytes!("../../../../packages/contracts/protected-request.schema.json"),
+        include_bytes!("../../../../packages/contracts/protected-response.schema.json"),
+        true,
+    )?;
+    let request = json!({"protocol":1,"id":"a","method":"save.equipment_affix_search","params":{
+        "save_id":"s","snapshot_id":"x","source_sha256":"A".repeat(64),"context_digest":"b".repeat(64),"version":"3.0.2.0","revision":1,
+        "action":"search","target":"save","major":"weapon","level":180,"rarity":4,"plus":0,"difficulty":2,"hell":false,"set_plus":"any","want":[[1,2],[2]]}});
+    assert!(c.request.is_valid(&request));
+    for (field, value) in [
+        ("path", json!("x")),
+        ("version", json!("3.0.1.0")),
+        ("want", json!([vec![1; 17]])),
+        ("mode_mask", json!(8)),
+        ("level", json!(201)),
+    ] {
+        let mut bad = request.clone();
+        bad["params"][field] = value;
+        assert!(!c.request.is_valid(&bad));
+    }
+    let mut bad = request.clone();
+    bad["method"] = json!("runtime.equipment_affix_search");
+    assert!(!c.request.is_valid(&bad));
+    let mut response = json!({"protocol":1,"id":"a","ok":true,"result":{"equipment_affix":{"job_id":"j","query":request["params"],
+        "progress":[0,0,0,0],"generation_context":"reward_zero_flags","termination":"exhausted","cursor":null,"rows":[],"choices":[],"graces":[],
+        "counts":{"scope":0,"unknown":0,"placeholders":0,"excluded":0,"unsupported":0,"blocked":0,"pending":0,"exhausted":0,"matched":0,"scanned":0,"total":0,"elapsed_ms":1}}}});
+    assert!(c.response.is_valid(&response));
+    response["result"]["equipment_affix"]["rows"] = json!([{"item_id":1}]);
+    assert!(!c.response.is_valid(&response));
+    response["result"] = json!({"item_id":1,"seed":0,"candidate_digest":"a".repeat(64)});
+    assert!(!c.response.is_valid(&response));
+    let mut req: Value = serde_json::from_str(include_str!(
+        "../../../../packages/contracts/protected-request.schema.json"
+    ))
+    .map_err(|e| e.to_string())?;
+    let mut res: Value = serde_json::from_str(include_str!(
+        "../../../../packages/contracts/protected-response.schema.json"
+    ))
+    .map_err(|e| e.to_string())?;
+    let raw = include_str!("../../../../packages/contracts/equipment-affix-extension.json");
+    merge_editor_extension(&mut req, &mut res, raw)?;
+    assert!(merge_editor_extension(&mut req, &mut res, raw).is_err());
     Ok(())
 }

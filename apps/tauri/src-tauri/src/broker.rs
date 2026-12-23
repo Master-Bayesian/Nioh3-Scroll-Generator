@@ -56,24 +56,26 @@ struct ReadTrace {
 }
 
 fn routine_read(method: &str) -> bool {
-    matches!(
-        method.rsplit('.').next(),
-        Some(
-            "equipment_rules"
-                | "equipment_selection"
-                | "equipment_definitions"
-                | "effect_values"
-                | "character"
-                | "character_snapshot"
-                | "inventory"
-                | "inventory_snapshot"
-                | "backups"
-                | "skill_capacity"
-                | "catalog"
-                | "equipment_seeds"
-                | "equipment_grace_seeds"
+    method == "job.cancel"
+        || matches!(
+            method.rsplit('.').next(),
+            Some(
+                "equipment_rules"
+                    | "equipment_selection"
+                    | "equipment_affix_search"
+                    | "equipment_definitions"
+                    | "effect_values"
+                    | "character"
+                    | "character_snapshot"
+                    | "inventory"
+                    | "inventory_snapshot"
+                    | "backups"
+                    | "skill_capacity"
+                    | "catalog"
+                    | "equipment_seeds"
+                    | "equipment_grace_seeds"
+            )
         )
-    )
 }
 
 fn read_summary(role: &str, method: &str, value: &Value, trace: &ReadTrace) -> String {
@@ -110,6 +112,9 @@ fn routine_read_trace_is_bounded() {
     let line = read_summary("save", "save.equipment_selection", &payload, &trace);
     assert!(line.len() < 256 && line.contains("rows=7") && line.contains("frame_bytes=38895"));
     assert!(!line.contains("private") && !line.contains("raw"));
+    assert!(routine_read("save.equipment_affix_search"));
+    let summary = read_summary("save", "save.equipment_affix_search", &payload, &trace);
+    assert!(summary.len() < 256 && !summary.contains("private") && !summary.contains("raw"));
     if let Some(dir) = std::env::var_os("NIOH3_SELECTION_FIXTURE_DIR") {
         let dir = PathBuf::from(dir);
         let data = dir.join(uuid::Uuid::new_v4().to_string());
@@ -426,6 +431,7 @@ impl Broker {
                     "save.inventory",
                     "save.audit_scrolls",
                     "save.character",
+                    "save.equipment_affix_search",
                     "save.grace_search",
                     "save.equipment_collection",
                     "runtime.equipment_collection",
@@ -925,6 +931,7 @@ fn require_public(job: &Value) -> Result<(), String> {
         "save.inventory",
         "save.audit_scrolls",
         "save.character",
+        "save.equipment_affix_search",
         "save.grace_search",
         "save.equipment_collection",
         "runtime.equipment_collection",

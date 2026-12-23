@@ -181,7 +181,7 @@ const AUDIT_IGNORED_FIELDS: [&str; 8] = [
 struct Snapshot {
     snapshot_id: String,
     source_sha256: String,
-    inventory: SaveInventory,
+    inventory: std::sync::Arc<SaveInventory>,
 }
 
 struct Plan {
@@ -192,6 +192,7 @@ struct Plan {
     expires_at: Instant,
 }
 
+mod equipment_affix_search;
 mod grace_search;
 mod pc30001;
 pub(crate) use pc30001::pc30001_edit_scroll;
@@ -199,6 +200,7 @@ use pc30001::SaveSource;
 
 /// The save role application.
 pub struct SaveApplication {
+    affix_resume: equipment_affix_search::Cache,
     batch_review: Option<(
         String,
         String,
@@ -284,6 +286,7 @@ impl SaveApplication {
 
     fn with_source(state_root: PathBuf, data_root: &Path, source: SaveSource) -> Self {
         Self {
+            affix_resume: Default::default(),
             batch_review: None,
             fault_mode: SaveFaultMode::Disabled,
             settings_root: default_state_root(data_root),
@@ -486,6 +489,7 @@ impl SaveApplication {
             "empty_slots": inventory.empty_slots.len(),
             "entries": entries,
         });
+        response["context_digest"] = self.context_payload()["context_digest"].clone();
         if let Some(progress) =
             nioh3_save::character::generation_progress(inventory.decrypted().as_bytes())
         {
@@ -496,7 +500,7 @@ impl SaveApplication {
             Snapshot {
                 snapshot_id,
                 source_sha256: before,
-                inventory,
+                inventory: std::sync::Arc::new(inventory),
             },
         );
         Ok(response)
@@ -1378,7 +1382,10 @@ impl SaveApplication {
         snapshot_id: &str,
     ) -> Result<(String, SaveInventory), HostError> {
         let snapshot = self.snapshot(save_id, snapshot_id)?;
-        Ok((snapshot.source_sha256.clone(), snapshot.inventory.clone()))
+        Ok((
+            snapshot.source_sha256.clone(),
+            (*snapshot.inventory).clone(),
+        ))
     }
 
     /// The resource selection the frozen generation context resolved to.
@@ -2580,6 +2587,10 @@ impl SaveApplication {
 }
 
 impl RoleApplication for SaveApplication {
+    fn affix_job(&self, params: Value) -> Result<crate::app::AffixJob, HostError> {
+        self.affix_snapshot(params)
+    }
+
     fn role(&self) -> Role {
         Role::Save
     }

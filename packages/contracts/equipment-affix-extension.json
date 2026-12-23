@@ -1,0 +1,941 @@
+{
+  "requests": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "protocol": {
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "method": {
+          "const": "save.equipment_affix_search"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "save_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "snapshot_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "source_sha256": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{64}$"
+            },
+            "context_digest": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{64}$"
+            },
+            "version": {
+              "enum": [
+                "2.0.2.0",
+                "3.0.2.0"
+              ]
+            },
+            "revision": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295
+            },
+            "target": {
+              "enum": [
+                "save",
+                "live"
+              ]
+            },
+            "major": {
+              "enum": [
+                "weapon",
+                "armor",
+                "accessory",
+                "core"
+              ]
+            },
+            "difficulty": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 5
+            },
+            "rarity": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 5
+            },
+            "level": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200
+            },
+            "plus": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 65535
+            },
+            "hell": {
+              "type": "boolean"
+            },
+            "set_plus": {
+              "enum": [
+                "any",
+                "required",
+                "excluded"
+              ]
+            },
+            "want": {
+              "type": "array",
+              "minItems": 0,
+              "maxItems": 7,
+              "items": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 16,
+                "items": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 65535
+                },
+                "uniqueItems": true
+              }
+            },
+            "action": {
+              "enum": [
+                "catalog",
+                "search",
+                "verify"
+              ]
+            },
+            "subtype": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 27
+            },
+            "school": {
+              "enum": [
+                2048,
+                4096
+              ]
+            },
+            "set_id": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65535
+            },
+            "mode_mask": {
+              "enum": [
+                1,
+                2,
+                4
+              ]
+            },
+            "grace": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65535
+            },
+            "hell_skill": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65535
+            },
+            "policy": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "seeds": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 65536
+                },
+                "evaluations": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 2000000
+                },
+                "millis": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 15000
+                },
+                "items": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100
+                },
+                "alternatives": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 3
+                }
+              },
+              "required": [
+                "seeds",
+                "evaluations",
+                "millis",
+                "items",
+                "alternatives"
+              ]
+            },
+            "cursor": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "pick": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "item_id": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 65535
+                },
+                "seed": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 65535
+                },
+                "candidate_digest": {
+                  "type": "string",
+                  "pattern": "^[a-fA-F0-9]{64}$"
+                }
+              },
+              "required": [
+                "item_id",
+                "seed",
+                "candidate_digest"
+              ]
+            }
+          },
+          "required": [
+            "save_id",
+            "snapshot_id",
+            "source_sha256",
+            "context_digest",
+            "version",
+            "revision",
+            "target",
+            "major",
+            "difficulty",
+            "rarity",
+            "level",
+            "plus",
+            "hell",
+            "set_plus",
+            "want",
+            "action"
+          ]
+        }
+      },
+      "required": [
+        "protocol",
+        "id",
+        "method",
+        "params"
+      ]
+    }
+  ],
+  "definitions": {
+    "EquipmentAffixResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "equipment_affix": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "job_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "query": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "save_id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                },
+                "snapshot_id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                },
+                "source_sha256": {
+                  "type": "string",
+                  "pattern": "^[a-fA-F0-9]{64}$"
+                },
+                "context_digest": {
+                  "type": "string",
+                  "pattern": "^[a-fA-F0-9]{64}$"
+                },
+                "version": {
+                  "enum": [
+                    "2.0.2.0",
+                    "3.0.2.0"
+                  ]
+                },
+                "revision": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 4294967295
+                },
+                "target": {
+                  "enum": [
+                    "save",
+                    "live"
+                  ]
+                },
+                "major": {
+                  "enum": [
+                    "weapon",
+                    "armor",
+                    "accessory",
+                    "core"
+                  ]
+                },
+                "difficulty": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 5
+                },
+                "rarity": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 5
+                },
+                "level": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 200
+                },
+                "plus": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 65535
+                },
+                "hell": {
+                  "type": "boolean"
+                },
+                "set_plus": {
+                  "enum": [
+                    "any",
+                    "required",
+                    "excluded"
+                  ]
+                },
+                "want": {
+                  "type": "array",
+                  "minItems": 0,
+                  "maxItems": 7,
+                  "items": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 16,
+                    "items": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 65535
+                    },
+                    "uniqueItems": true
+                  }
+                },
+                "action": {
+                  "enum": [
+                    "catalog",
+                    "search",
+                    "verify"
+                  ]
+                },
+                "subtype": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 27
+                },
+                "school": {
+                  "enum": [
+                    2048,
+                    4096
+                  ]
+                },
+                "set_id": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 65535
+                },
+                "mode_mask": {
+                  "enum": [
+                    1,
+                    2,
+                    4
+                  ]
+                },
+                "grace": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 65535
+                },
+                "hell_skill": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 65535
+                },
+                "policy": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "seeds": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 65536
+                    },
+                    "evaluations": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 2000000
+                    },
+                    "millis": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 15000
+                    },
+                    "items": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 100
+                    },
+                    "alternatives": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 3
+                    }
+                  },
+                  "required": [
+                    "seeds",
+                    "evaluations",
+                    "millis",
+                    "items",
+                    "alternatives"
+                  ]
+                },
+                "cursor": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                },
+                "pick": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "item_id": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 65535
+                    },
+                    "seed": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 65535
+                    },
+                    "candidate_digest": {
+                      "type": "string",
+                      "pattern": "^[a-fA-F0-9]{64}$"
+                    }
+                  },
+                  "required": [
+                    "item_id",
+                    "seed",
+                    "candidate_digest"
+                  ]
+                }
+              },
+              "required": [
+                "save_id",
+                "snapshot_id",
+                "source_sha256",
+                "context_digest",
+                "version",
+                "revision",
+                "target",
+                "major",
+                "difficulty",
+                "rarity",
+                "level",
+                "plus",
+                "hell",
+                "set_plus",
+                "want",
+                "action"
+              ]
+            },
+            "termination": {
+              "enum": [
+                "catalog",
+                "verified",
+                "exhausted",
+                "blocked",
+                "cancelled",
+                "time_limit",
+                "work_limit",
+                "result_limit",
+                "pass_limit"
+              ]
+            },
+            "cursor": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "progress": {
+              "type": "array",
+              "minItems": 4,
+              "maxItems": 4,
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 4294967295
+              }
+            },
+            "generation_context": {
+              "enum": [
+                "reward_zero_flags",
+                "hell_conversion_zero_flags"
+              ]
+            },
+            "counts": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "scope": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 4294967295
+                },
+                "excluded": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 4294967295
+                },
+                "unsupported": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 4294967295
+                },
+                "blocked": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 4294967295
+                },
+                "pending": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 4294967295
+                },
+                "exhausted": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 4294967295
+                },
+                "matched": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 4294967295
+                },
+                "scanned": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 4294967295
+                },
+                "total": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 4294967295
+                },
+                "elapsed_ms": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 4294967295
+                },
+                "placeholders": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 4294967295
+                },
+                "unknown": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 4294967295
+                }
+              },
+              "required": [
+                "scope",
+                "excluded",
+                "unsupported",
+                "blocked",
+                "pending",
+                "exhausted",
+                "matched",
+                "scanned",
+                "total",
+                "elapsed_ms",
+                "placeholders",
+                "unknown"
+              ]
+            },
+            "choices": {
+              "type": "array",
+              "minItems": 0,
+              "maxItems": 65536,
+              "items": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 2,
+                "items": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 65535
+                }
+              }
+            },
+            "graces": {
+              "type": "array",
+              "minItems": 0,
+              "maxItems": 4096,
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 65535
+              }
+            },
+            "rows": {
+              "type": "array",
+              "minItems": 0,
+              "maxItems": 100,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "item_id": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 65535
+                  },
+                  "covered": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 65536
+                  },
+                  "matches": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 65536
+                  },
+                  "empty": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 65536
+                  },
+                  "outcomes": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 4,
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "item_id": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 65535
+                        },
+                        "rarity": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 5
+                        },
+                        "level": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 65535
+                        },
+                        "plus": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 65535
+                        },
+                        "seed": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 65535
+                        },
+                        "set_bonus_plus": {
+                          "type": "boolean"
+                        },
+                        "slots": {
+                          "type": "array",
+                          "minItems": 7,
+                          "maxItems": 7,
+                          "items": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                              "index": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 6
+                              },
+                              "effect_id": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 4294967295
+                              },
+                              "value": {
+                                "type": "integer",
+                                "minimum": -2147483648,
+                                "maximum": 2147483647
+                              },
+                              "roll": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 255
+                              },
+                              "marker": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 255
+                              },
+                              "flags": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 255
+                              },
+                              "star": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [
+                              "index",
+                              "effect_id",
+                              "value",
+                              "roll",
+                              "marker",
+                              "flags",
+                              "star"
+                            ]
+                          }
+                        },
+                        "candidate_digest": {
+                          "type": "string",
+                          "pattern": "^[a-fA-F0-9]{64}$"
+                        },
+                        "quality": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 4294967295
+                        },
+                        "roles": {
+                          "type": "array",
+                          "minItems": 1,
+                          "maxItems": 7,
+                          "items": {
+                            "enum": [
+                              "random",
+                              "hell",
+                              "set",
+                              "innate",
+                              "grace"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "item_id",
+                        "rarity",
+                        "level",
+                        "plus",
+                        "seed",
+                        "set_bonus_plus",
+                        "slots",
+                        "candidate_digest",
+                        "quality",
+                        "roles"
+                      ]
+                    }
+                  },
+                  "hell_skills": {
+                    "type": "array",
+                    "minItems": 0,
+                    "maxItems": 256,
+                    "items": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 65535
+                    }
+                  }
+                },
+                "required": [
+                  "item_id",
+                  "covered",
+                  "matches",
+                  "empty",
+                  "outcomes",
+                  "hell_skills"
+                ]
+              }
+            }
+          },
+          "required": [
+            "job_id",
+            "query",
+            "termination",
+            "cursor",
+            "progress",
+            "generation_context",
+            "counts",
+            "choices",
+            "graces",
+            "rows"
+          ]
+        }
+      },
+      "required": [
+        "equipment_affix"
+      ]
+    }
+  },
+  "job_kinds": [
+    "save.equipment_affix_search"
+  ],
+  "comparison": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "item_id": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 65535
+      },
+      "rarity": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 5
+      },
+      "level": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 65535
+      },
+      "plus": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 65535
+      },
+      "seed": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 65535
+      },
+      "set_bonus_plus": {
+        "type": "boolean"
+      },
+      "slots": {
+        "type": "array",
+        "minItems": 7,
+        "maxItems": 7,
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "index": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 6
+            },
+            "effect_id": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295
+            },
+            "value": {
+              "type": "integer",
+              "minimum": -2147483648,
+              "maximum": 2147483647
+            },
+            "roll": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 255
+            },
+            "marker": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 255
+            },
+            "flags": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 255
+            },
+            "star": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "index",
+            "effect_id",
+            "value",
+            "roll",
+            "marker",
+            "flags",
+            "star"
+          ]
+        }
+      },
+      "operation_id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      },
+      "plan_digest": {
+        "type": "string",
+        "pattern": "^[a-fA-F0-9]{64}$"
+      },
+      "enhanced_skill": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 65535
+      }
+    },
+    "required": [
+      "item_id",
+      "rarity",
+      "level",
+      "plus",
+      "seed",
+      "set_bonus_plus",
+      "slots",
+      "operation_id",
+      "plan_digest",
+      "enhanced_skill"
+    ]
+  }
+}

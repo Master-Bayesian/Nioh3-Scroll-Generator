@@ -527,7 +527,24 @@ fn dispatch(
                     | "runtime.equipment_grace_seeds"
                     | "runtime.scroll_completion_predict"
             ) {
-                let mut guard = lock(application).map_err(HostError::rejected)?;
+                if role == Role::Save
+                    && jobs.affix_running()
+                    && matches!(
+                        method,
+                        "save.equipment_seeds"
+                            | "save.equipment_grace_seeds"
+                            | "save.scroll_completion_predict"
+                    )
+                {
+                    return Err(HostError::coded("AFFIX_BUSY", "AFFIX_BUSY"));
+                }
+                let mut guard = if role == Role::Save {
+                    application
+                        .try_lock()
+                        .map_err(|_| HostError::coded("AFFIX_BUSY", "AFFIX_BUSY"))?
+                } else {
+                    lock(application).map_err(HostError::rejected)?
+                };
                 return Ok((guard.direct(method, &params)?, false));
             }
             let operation = method
@@ -541,6 +558,7 @@ fn dispatch(
             let cancellable = matches!(
                 method,
                 "save.grace_search"
+                    | "save.equipment_affix_search"
                     | "save.scroll_completion_plan"
                     | "runtime.scroll_completion_plan"
                     | "runtime.generate"
@@ -557,6 +575,11 @@ fn dispatch(
                 let mut guard = shared
                     .lock()
                     .map_err(|_| HostError::rejected("protected application lock poisoned"))?;
+                if operation == "equipment_affix_search" {
+                    let owned = guard.affix_job(params)?;
+                    drop(guard);
+                    return owned(context);
+                }
                 let outcome = guard.run(&operation, params, context);
                 if role == Role::Runtime {
                     if let Ok(status) = guard.direct("runtime.status", &Value::Null) {

@@ -29,7 +29,7 @@ const TRACED_CHANNELS = new Set([
   "review:update",
 ]);
 
-const routine = /^(save|runtime|search)\.(equipment_rules|equipment_selection|equipment_definitions|effect_values|character(?:_snapshot)?|inventory(?:_snapshot)?|backups|skill_capacity|catalog|equipment_(?:grace_)?seeds)$/;
+const routine = /^(save|runtime|search)\.(equipment_affix_search|equipment_rules|equipment_selection|equipment_definitions|effect_values|character(?:_snapshot)?|inventory(?:_snapshot)?|backups|skill_capacity|catalog|equipment_(?:grace_)?seeds)$/;
 function readTrace(method: string, elapsed: number, result: unknown) {
   const job = jobFrom(result);
   const data = (job?.result ?? result) as Record<string, unknown> | null;
@@ -141,7 +141,8 @@ export function createDiagnosticInvoker(rawInvoke: Invoke, diagnosticTimeoutMs =
     const requestId = ++requestSequence;
     const traced = TRACED_CHANNELS.has(channel) && !(channel === "review:update" && (value as { action?: unknown } | null)?.action === "status");
     const method = (value as { method?: unknown } | null)?.method;
-    const read = typeof method === "string" && routine.test(method) ? method : null;
+    const read = channel==="operations:cancel" ? "job.cancel" :
+      typeof method === "string" && routine.test(method) ? method : null;
     const started = Date.now();
     if (typeof method === "string" && /\.(?:commit|recycle_backups|.*_execute|.*_recover|backup|restore|resign)$/.test(method)) invalidateSessionReads();
     if (traced && !read) await write(line("start", channel, requestId, value));
@@ -156,7 +157,7 @@ export function createDiagnosticInvoker(rawInvoke: Invoke, diagnosticTimeoutMs =
     } catch (error) {
       const reason = read ? String(error).match(/^(?:Error: )?([A-Z][A-Z_0-9]{1,63})\b/)?.[1] ?? "READ_FAILED" : String(error);
       if (traced) await write(line("error", channel, requestId, { method: read, error: reason }));
-      await report(channel, reason);
+      await report(channel, read ? reason + ": " + read : reason);
       throw error;
     }
   };

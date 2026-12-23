@@ -916,6 +916,19 @@ impl<'a> EquipmentGenerator<'a> {
         self.groups.get(&u16_at(effect_row, 2)).copied()
     }
 
+    /// The same table as prepare(), for matching named PC2 catalog rows.
+    pub fn item_facets(&self, id: u16) -> Option<(u8, u32, u32, u16)> {
+        let r = self.item_row(id)?;
+        let mode = r[0x182];
+        let subtype = match mode {
+            1 => u32_at(r, 0x58),
+            2 => u32_at(r, 0x5c),
+            3 => u32_at(r, 0x60),
+            _ => 0,
+        };
+        Some((mode, subtype, u32_at(r, 0xb0) & 0x1800, u16_at(r, 0x154)))
+    }
+
     /// Whether the item exists and generation supports it (not a scroll).
     pub fn supports(&self, item_id: u16) -> bool {
         self.item_row(item_id)
@@ -1672,6 +1685,26 @@ pub struct PreparedItem<'g, 'a> {
 }
 
 impl PreparedItem<'_, '_> {
+    /// Conservative support for a fresh reward. Promotion changes the draw
+    /// lane, and final exchange only permutes slots. Never use display pools.
+    pub fn possible_effects(&self) -> impl Iterator<Item = u32> + '_ {
+        self.pool
+            .iter()
+            .chain(&self.skill_pool)
+            .chain(self.hell_pool.iter().flatten())
+            .map(|c| u32::from(c.effect_id))
+            .chain(self.innates.iter().map(|(_, id, _)| u32::from(*id)))
+            .chain((self.set_effect != 0).then_some(u32::from(self.set_effect)))
+            .chain(self.possible_graces())
+    }
+    pub fn possible_graces(&self) -> impl Iterator<Item = u32> + '_ {
+        self.graces
+            .0
+            .iter()
+            .filter(|_| self.set_effect == 0 && self.rarity >= 4 && !self.soul_core)
+            .map(|(id, _)| *id)
+    }
+
     pub fn item_id(&self) -> u16 {
         self.item_id
     }

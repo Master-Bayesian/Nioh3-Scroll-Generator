@@ -86,11 +86,17 @@ impl Role {
 
 /// One protected role application.
 ///
+pub type AffixJob = Box<dyn FnOnce(&JobContext) -> Result<Value, HostError> + Send>;
+
 /// The host calls exactly the two entry points the shipped worker uses:
 /// [`Self::direct`] for the methods it answers inline (`runtime.status`), and
 /// [`Self::run`] for every role-prefixed method it defers to the job machine.
 pub trait RoleApplication: Send {
     fn role(&self) -> Role;
+
+    fn affix_job(&self, _params: Value) -> Result<AffixJob, HostError> {
+        Err(HostError::role_mismatch())
+    }
 
     /// The handshake `context` object.
     fn context_payload(&self) -> Value;

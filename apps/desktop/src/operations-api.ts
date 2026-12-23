@@ -1,10 +1,11 @@
+import type {AffixJob,AffixResult,AffixOperation} from "../../../packages/contracts/equipment-affix";
 import type { ProtectedParams } from './protected-client';
 import type { ProtectedResponse, ProtectedJob } from '../../../packages/contracts/protected-responses';
 import type { GraceSearch, GraceSearchJob, GraceSearchOperation } from '../../../packages/contracts/grace-seeker';
 import type { ScrollRouteJob, ScrollRouteOperation, ScrollRoutePlan } from '../../../packages/contracts/scroll-route';
 import type { PlayerEditorOperation, PlayerEditorResult } from "../../../packages/contracts/player-editor";
 
-export type PublicOperationJob = ProtectedJob | GraceSearchJob | ScrollRouteJob;
+export type PublicOperationJob = AffixJob | ProtectedJob | GraceSearchJob | ScrollRouteJob;
 import type { SkillCapacityResult, SkillMarkerCommand, SkillMarkerOutcome, SkillMarkerStatus } from './skill-capacity-api';
 
 export interface EquipmentUnlockOptions {
@@ -51,7 +52,7 @@ export type EquipmentUnlockResult =
       failure_code: EquipmentUnlockFailureCode; error: string };
 
 import type { EquipmentDefinitions, EquipmentSelection, SelectionRequest } from '../../../packages/contracts/equipment-selection';
-export type ProtectedResult = EquipmentSelection | EquipmentDefinitions | Extract<ProtectedResponse, { ok: true }>['result']
+export type ProtectedResult = AffixJob | AffixResult | EquipmentSelection | EquipmentDefinitions | Extract<ProtectedResponse, { ok: true }>['result']
   | import('../../../packages/contracts/equipment-batch').BatchResult
   | GraceSearch
   | GraceSearchJob
@@ -66,6 +67,7 @@ export type ProtectedResult = EquipmentSelection | EquipmentDefinitions | Extrac
 
 // The renderer cannot register arbitrary paths, obtain templates, or submit raw records.
 export type PublicOperation =
+  | AffixOperation
   | { method: 'save.equipment_selection' | 'runtime.equipment_selection'; params: SelectionRequest }
   | { method: 'save.equipment_definitions' | 'runtime.equipment_definitions'; params: Record<string,never> }
   | import('../../../packages/contracts/equipment-batch').BatchOperation
