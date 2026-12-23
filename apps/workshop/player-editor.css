@@ -1,11 +1,11 @@
 .player-editor { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
 .player-editor-heading, .player-editor-sections, .player-editor > [role=tabpanel] { flex: none; min-width: 0; }
 .player-editor-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
-.player-editor-heading h2 { margin: 0; font-size: 17px; font-weight: 650; }
-.player-editor-heading p { margin: 0; font-size: 12px; color: var(--a-text2, #5b7180); }
+.player-editor-heading h2 { margin: 0; font-size: 1.0625rem; font-weight: 650; }
+.player-editor-heading p { margin: 0; font-size: 0.75rem; color: var(--a-text2, #5b7180); }
 .player-editor-sections { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
-.player-editor-sections > button { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; padding: 7px 12px; font-size: 13.5px; }
-.player-editor-sections > button small { font-size: 11px; font-weight: 400; }
+.player-editor-sections > button { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; padding: 7px 12px; font-size: 0.8438rem; }
+.player-editor-sections > button small { font-size: 0.6875rem; font-weight: 400; }
 .player-editor-sections > button.active { background: var(--a-pri, #214d63); color: var(--a-prifg, #fff); border-color: var(--a-pri, #214d63); }
 .player-editor .prestige-editor { overflow: visible; padding: 0; }
 .player-editor .character-hint, .player-editor .character-muted { color: var(--a-text2, #5b7180); }
@@ -16,11 +16,11 @@ html .player-editor .notice-success { border-left-color: var(--a-ok); }
 .player-resource-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
 .player-resource-card, .player-review, .player-recovery { padding: 12px 14px; margin: 6px 0; border: 1px solid var(--a-line2); border-radius: 12px; background: var(--a-card); min-width: 0; }
 .player-resources .character-toolbar { margin: 0 0 2px; gap: 6px 10px; }
-.player-resources .character-toolbar h2 { margin: 0 auto 0 0; font-size: 15.5px; }
-.player-resource-card h3 { margin: 0 0 8px; font-size: 14.5px; }
+.player-resources .character-toolbar h2 { margin: 0 auto 0 0; font-size: 0.9688rem; }
+.player-resource-card h3 { margin: 0 0 8px; font-size: 0.9063rem; }
 .player-resource-card label { display: flex; flex-direction: column; gap: 5px; margin: 8px 0; }
 .player-resource-card input, .player-resource-card select { width: 100%; min-width: 0; }
-.player-resources dl { display: grid; gap: 5px; margin: 8px 0; font-size: 12.5px; }
+.player-resources dl { display: grid; gap: 5px; margin: 8px 0; font-size: 0.7813rem; }
 .player-resources dl > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; }
 .player-resources dt { color: var(--a-text2); }
 .player-resources dd { margin: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
@@ -32,12 +32,12 @@ html .player-editor .notice-success { border-left-color: var(--a-ok); }
 
 .jade-resources .player-resource-grid { align-items: start; }
 .jade-delta-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 4px 12px; margin: 0 0 6px; }
-.jade-delta-row label { flex: 1 1 180px; margin: 0; font-size: 12px; }
-.jade-delta-row #jade-gain-limit { margin: 0 0 6px; font-size: 11.5px; white-space: nowrap; }
-.jade-edit-card h4 { margin: 6px 0 4px; font-size: 12.5px; color: var(--a-text2); }
-.jade-edit-card form > dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 10px; margin: 4px 0 10px; font-size: 12px; }
+.jade-delta-row label { flex: 1 1 180px; margin: 0; font-size: 0.75rem; }
+.jade-delta-row #jade-gain-limit { margin: 0 0 6px; font-size: 0.7188rem; white-space: nowrap; }
+.jade-edit-card h4 { margin: 6px 0 4px; font-size: 0.7813rem; color: var(--a-text2); }
+.jade-edit-card form > dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 10px; margin: 4px 0 10px; font-size: 0.75rem; }
 .jade-edit-card form > dl > div { padding: 3px 8px; border-radius: 7px; background: var(--a-fill); gap: 2px 8px; }
 .jade-submit-row { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
 .jade-edit-card button.primary { background: var(--a-accent); color: var(--a-accent-fg); border-color: var(--a-accent-border); border-radius: 999px; font-weight: 600; min-height: 34px; padding: 0 20px; }
-.jade-advanced { margin-top: 10px; font-size: 12.5px; }
+.jade-advanced { margin-top: 10px; font-size: 0.7813rem; }
 .jade-advanced summary { cursor: pointer; }

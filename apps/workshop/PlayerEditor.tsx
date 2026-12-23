@@ -13,7 +13,6 @@ export function PlayerEditor({ onBusy }: { onBusy?: (value: boolean) => void }) 
   return <main className="player-editor" aria-label="人物编辑">
     <header className="player-editor-heading">
       <h2>人物编辑</h2>
-      <p>{localize("查看称号进度，修改恩惠点数、储存精华、武功、武家阶级、常世的残思与修罗血玉。")}</p>
     </header>
     <div className="player-editor-sections" role="tablist" aria-label="人物编辑功能">
       <button id="player-prestige-tab" role="tab" aria-selected={section==="prestige"} disabled={busy}

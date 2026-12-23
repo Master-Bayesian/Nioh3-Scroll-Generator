@@ -1,0 +1,210 @@
+.scroll-route-planner {
+  margin-top: 1rem;
+  padding-top: 0.875rem;
+  border-top: 1px solid var(--a-line2);
+  display: flex;
+  flex-direction: column;
+  gap: 0.625rem;
+  min-width: 0;
+}
+.scroll-route-planner h4 {
+  margin: 0;
+  font-size: 0.9375rem;
+  font-weight: 650;
+}
+.scroll-route-planner h5 {
+  margin: 0 0 0.375rem;
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+.scroll-route-note {
+  margin: 0;
+  font-size: 0.75rem;
+  color: var(--a-text2);
+  line-height: 1.45;
+}
+.scroll-route-targets {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+  min-width: 0;
+}
+.scroll-route-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+  align-items: center;
+  min-width: 0;
+}
+.scroll-route-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.1875rem 0.5rem;
+  border: 1px solid var(--a-line2);
+  border-radius: 999px;
+  background: var(--a-card);
+  font-size: 0.75rem;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.scroll-route-chip button {
+  padding: 0 0.25rem;
+  min-height: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  font-size: 0.875rem;
+  line-height: 1;
+}
+.scroll-route-targets .effect-picker {
+  flex: 1 1 14rem;
+  min-width: 10rem;
+}
+.scroll-route-locks {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: 0.375rem;
+}
+.scroll-route-lock-item {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.3125rem 0.5rem;
+  border: 1px solid var(--a-line);
+  border-radius: 6px;
+  background: var(--a-card);
+  font-size: 0.75rem;
+  min-width: 0;
+}
+.scroll-route-lock-item input[type=checkbox] {
+  flex: none;
+}
+.scroll-route-lock-item small {
+  margin-inline-start: auto;
+  color: var(--a-mute);
+  white-space: nowrap;
+}
+.scroll-route-params {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.75rem;
+  align-items: flex-end;
+}
+.scroll-route-params label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: 0.75rem;
+  min-width: 0;
+}
+.scroll-route-params input,
+.scroll-route-params select {
+  width: 7.5rem;
+  max-width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+.scroll-route-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+.scroll-route-status {
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--a-line2);
+  border-inline-start: 3px solid var(--a-pri);
+  border-radius: 6px;
+  background: var(--a-card);
+  font-size: 0.8125rem;
+  line-height: 1.45;
+}
+.scroll-route-status[data-status="impossible"] {
+  border-inline-start-color: var(--a-danger);
+}
+.scroll-route-status[data-status="depth_limit"],
+.scroll-route-status[data-status="state_limit"],
+.scroll-route-status[data-status="time_limit"],
+.scroll-route-status[data-status="exhausted"],
+.scroll-route-status[data-status="insufficient_data"] {
+  border-inline-start-color: var(--a-warn);
+}
+.scroll-route-status[data-status="already_satisfied"],
+.scroll-route-status[data-status="found"] {
+  border-inline-start-color: var(--a-ok);
+}
+.scroll-route-reason {
+  margin: 0.25rem 0 0;
+  font-size: 0.75rem;
+  color: var(--a-text2);
+}
+.scroll-route-switcher {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+  align-items: center;
+}
+.scroll-route-switcher button {
+  padding: 0.25rem 0.625rem;
+  font-size: 0.75rem;
+}
+.scroll-route-switcher button[aria-pressed="true"] {
+  background: var(--a-pri);
+  border-color: var(--a-pri);
+  color: var(--a-prifg);
+}
+.scroll-route-steps {
+  margin: 0;
+  padding-inline-start: 1.25rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.scroll-route-step {
+  padding: 0.5rem 0.625rem;
+  border: 1px solid var(--a-line);
+  border-radius: 6px;
+  background: var(--a-card);
+  font-size: 0.75rem;
+  line-height: 1.45;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-width: 0;
+}
+.scroll-route-step-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem 0.625rem;
+  align-items: center;
+}
+.scroll-route-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 0.375rem;
+  border-radius: 999px;
+  border: 1px solid var(--a-line2);
+  background: var(--a-fill);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.scroll-route-badge.is-preserved {
+  border-color: var(--a-ok);
+  color: var(--a-ok);
+}
+.scroll-route-effects-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.5rem;
+  align-items: center;
+  font-size: 0.75rem;
+}
+.scroll-route-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem 0.875rem;
+  font-size: 0.6875rem;
+  color: var(--a-mute);
+  font-variant-numeric: tabular-nums;
+}

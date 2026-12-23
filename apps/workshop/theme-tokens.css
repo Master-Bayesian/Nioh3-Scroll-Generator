@@ -1,0 +1,17 @@
+:root {
+  --ui-font-scale: 1;
+  /* Native in-game 6-tier affix rarity ink colors (WCAG AA >= 4.5:1 on white / #F7F8FA) */
+  --affix-tier-0: #374151; /* C · Common / white */
+  --affix-tier-1: #805600; /* B · Uncommon / yellow */
+  --affix-tier-2: #1558A6; /* A · Rare / blue */
+  --affix-tier-3: #7434A4; /* S · Exotic / purple */
+  --affix-tier-4: #14683C; /* SS · Divine / green */
+  --affix-tier-5: #A13F00; /* SSS · Ethereal / orange */
+  /* High-contrast counterparts used strictly on dark scroll card surfaces */
+  --affix-tier-on-dark-0: #E5E7EB;
+  --affix-tier-on-dark-1: #F3D17A;
+  --affix-tier-on-dark-2: #93C5FD;
+  --affix-tier-on-dark-3: #D8B4FE;
+  --affix-tier-on-dark-4: #86EFAC;
+  --affix-tier-on-dark-5: #FDBA74;
+}

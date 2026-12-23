@@ -13,6 +13,7 @@ import {data} from "./model";
 import {fillTemplateSlots,plainGameText} from "./game-text";
 import {Notice} from "./Notice";
 import {errorText, publicError, stripErrorPrefix} from "./public-errors";
+import {scrollEffectRarity} from "./scroll-effect-labels";
 import {runtimeObserver, saveSession} from "./save-workspace";
 import {SavePicker} from "./CartActions";
 import {LiveEquipmentSeedSearch, type LiveEquipmentSearchContext} from "./LiveEquipmentSeedSearch";
@@ -296,7 +297,7 @@ export function LiveEquipmentAdd({onBusy,onAdded}:{onBusy?:(busy:boolean)=>void;
         <Notice text={recoveryMessage} technical={recoveryTech} subject="equipment"/>
         {result&&<div className="live-equipment-state-panel" data-state={result.state}>
           {preview&&<div className="live-equipment-preview"><h3>游戏生成的装备</h3><p>{itemName(preview.item_id)} · {preview.level} +{preview.plus} · <span>稀有度</span> {preview.rarity}</p>{showPreviewSetPlus && preview.set_bonus_plus !== undefined &&
-            <p>{setBonusPlusStatus(preview.set_bonus_plus)}</p>}{pc30001 && previewSkill > 0 && <p><span>强化武技</span> {pc3SkillText(previewSkill)} {previewBonus && enhancedBonusShortTag(previewBonus)}</p>}<ul>{preview.effects.filter(effect=>effect.effect_id!==0xffffffff).map((effect,index)=><li key={index}><span>{effect.star?"✦ ":""}{effectName(effect.effect_id)}</span><b>{effect.value}</b></li>)}</ul></div>}
+            <p>{setBonusPlusStatus(preview.set_bonus_plus)}</p>}{pc30001 && previewSkill > 0 && <p><span>强化武技</span> {pc3SkillText(previewSkill)} {previewBonus && enhancedBonusShortTag(previewBonus)}</p>}<ul>{preview.effects.filter(effect=>effect.effect_id!==0xffffffff).map((effect,index)=>{const tier=scrollEffectRarity(effect.effect_id);return <li key={index}><span className="affix-rarity-ink" data-affix-tier={tier?String(tier.tier):undefined}>{tier&&<span className="scroll-effect-rarity" data-color={tier.color} aria-hidden="true"/>}{effect.star?"✦ ":""}{effectName(effect.effect_id)}</span><b>{effect.value}</b></li>;})}</ul></div>}
           {result.state==="prepared"&&<>
             {wantedReview.kind==="known"&&wantedReview.groups.length>0&&<p className="equipment-notes"><span>本次要求的词条</span>：{wantedReview.groups.map(ids=>effectName(ids[0])).join("、")}</p>}
             {wantedReview.kind==="invalid"&&<Notice subject="equipment" text="无法核对已保存的词条条件。请取消本次添加，然后重新准备。"/>}

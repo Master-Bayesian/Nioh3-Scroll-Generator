@@ -11,6 +11,24 @@ const STORAGE = "nioh3-theme";
 export function applyLightThemeOnly(): Theme {
   if (typeof document !== "undefined") {
     document.documentElement.dataset.theme = "light";
+    try {
+      const savedScale = localStorage.getItem("nioh3-font-scale");
+      const parsed = savedScale ? Number(savedScale) : 100;
+      const clamped = Number.isFinite(parsed)
+        ? Math.round(Math.min(150, Math.max(80, parsed)) / 5) * 5
+        : 100;
+      document.documentElement.style?.setProperty("--ui-font-scale", String(clamped / 100));
+      document.documentElement.dataset.fontScale = String(clamped);
+    } catch {
+      document.documentElement.style?.setProperty("--ui-font-scale", "1");
+      document.documentElement.dataset.fontScale = "100";
+    }
+    try {
+      const savedColors = localStorage.getItem("nioh3-native-affix-colors");
+      document.documentElement.dataset.affixRarityColors = savedColors === "off" || savedColors === "false" ? "off" : "on";
+    } catch {
+      document.documentElement.dataset.affixRarityColors = "on";
+    }
   }
   return "light";
 }

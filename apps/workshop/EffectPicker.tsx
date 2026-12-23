@@ -1,11 +1,15 @@
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { localize, useUiLocale } from "./presentation";
+import { installedEffects, installedLevelCurve } from "../tauri/pc30001-data";
+import { disambiguateEffects, foldPayloadDuplicates } from "./effect-disambiguation";
+import { localize, localizeFormat, useUiLocale } from "./presentation";
 import { ScrollEffectLabel, scrollEffectJourney, scrollEffectMetadata, scrollEffectName, scrollEffectRarity } from "./scroll-effect-labels";
 
 /** The effect id that marks an empty slot. */
 export const EMPTY_EFFECT = 0xffffffff;
 export interface PickerCandidate {
   id: number;
+  min?: number;
+  max?: number;
   star?: boolean;
   disabledReason?: string;
   disabledAction?: { label: string; onClick: () => void };
@@ -127,11 +131,30 @@ export function computeEffectPickerPlacement({
   };
 }
 
+export interface EffectPickerValueContext {
+  level?: number;
+  familiar?: boolean;
+  accessory?: boolean;
+}
+
 /**
  * Effect picker: opening it always lists every candidate; only text typed after
  * opening filters the list, so the current effect never hides the others.
  */
-export function EffectPicker<C extends PickerCandidate>({ value, star, candidates, heldId, label, scrollEffects = false, showIds = false, onPick, accessibleName, placeholder = "（空）", unlockHint }: {
+export function EffectPicker<C extends PickerCandidate>({
+  value,
+  star,
+  candidates,
+  heldId,
+  label,
+  scrollEffects = false,
+  showIds = false,
+  valueContext,
+  onPick,
+  accessibleName,
+  placeholder = "（空）",
+  unlockHint,
+}: {
   value: string;
   /** The saved star marker of the current effect, when it is unchanged. */
   star?: boolean;
@@ -140,6 +163,7 @@ export function EffectPicker<C extends PickerCandidate>({ value, star, candidate
   label: (candidate: C) => string;
   scrollEffects?: boolean;
   showIds?: boolean;
+  valueContext?: EffectPickerValueContext;
   onPick: (candidate: C | PickerCandidate) => void;
   accessibleName: string;
   placeholder?: string;
@@ -148,6 +172,7 @@ export function EffectPicker<C extends PickerCandidate>({ value, star, candidate
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState("");
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
+  const [expandedGroups, setExpandedGroups] = useState<Set<string>>(() => new Set());
   const [placement, setPlacement] = useState<EffectPickerPlacement>({ upward: false, maxHeight: 360 });
   const locale = useUiLocale();
   const listId = useId();
@@ -160,6 +185,7 @@ export function EffectPicker<C extends PickerCandidate>({ value, star, candidate
       : current === EMPTY_EFFECT
         ? ""
         : label({ ...(candidates.find(candidate => candidate.id === current) ?? { id: current }), ...(star === undefined ? {} : { star }) } as C);
+  const currentRarity = current !== null && current !== EMPTY_EFFECT ? scrollEffectRarity(current) : undefined;
   const shown = useMemo(() => {
     const needle = filter.trim().toLowerCase();
     const list = needle
@@ -171,13 +197,76 @@ export function EffectPicker<C extends PickerCandidate>({ value, star, candidate
       : candidates;
     return visiblePickerOptions(candidates, list, heldId);
   }, [candidates, heldId, filter, label, locale, scrollEffects]);
-  const metadata = open && scrollEffects
-    ? scrollEffectMetadata(shown.map(candidate => ({ id: candidate.id, name: label(candidate) })), showIds)
-    : undefined;
+
+  const scrollMetadata = useMemo(() => {
+    if (!open || !scrollEffects) return undefined;
+    return scrollEffectMetadata(
+      shown.map(candidate => ({ id: candidate.id, name: label(candidate) })),
+      showIds,
+      valueContext?.level,
+    );
+  }, [open, scrollEffects, shown, label, showIds, valueContext?.level]);
+
+  const equipmentDisambiguation = useMemo(() => {
+    if (!open || scrollEffects) return undefined;
+    return disambiguateEffects(
+      shown.map(candidate => {
+        const installed = installedEffects.get(candidate.id);
+        const displayName = installed?.names[locale] ?? localize(label(candidate));
+        return {
+          id: candidate.id,
+          name: displayName,
+          min: candidate.min,
+          max: candidate.max,
+          star: candidate.star,
+          disabledReason: candidate.disabledReason,
+        };
+      }),
+      {
+        level: valueContext?.level,
+        familiar: valueContext?.familiar,
+        accessory: valueContext?.accessory,
+        levelCurve: installedLevelCurve,
+        showIds,
+        translate: localize,
+        getMeta: (id) => installedEffects.get(id),
+      },
+    );
+  }, [open, scrollEffects, shown, label, locale, showIds, valueContext?.level, valueContext?.familiar, valueContext?.accessory]);
+
+  const foldedGroups = useMemo(() => {
+    if (!open) return [];
+    const preferred = current !== null && current !== EMPTY_EFFECT ? current : heldId;
+    return foldPayloadDuplicates(
+      shown,
+      (candidate) => {
+        const installed = installedEffects.get(candidate.id);
+        return installed?.names[locale] ?? (scrollEffects ? scrollEffectName({ id: candidate.id, name: label(candidate) }) : localize(label(candidate)));
+      },
+      (id) => installedEffects.get(id)?.payload_group ?? null,
+      preferred,
+    );
+  }, [open, shown, current, heldId, locale, scrollEffects, label]);
+
   const displayedName = current !== null && scrollEffects && current !== EMPTY_EFFECT
     ? scrollEffectName({ id: current, name: currentLabel })
     : localize(currentLabel);
-  const options: (C | PickerCandidate)[] = [{ id: EMPTY_EFFECT }, ...shown];
+
+  const flatVisibleCandidates = useMemo(() => {
+    const out: (C | PickerCandidate)[] = [{ id: EMPTY_EFFECT }];
+    for (const group of foldedGroups) {
+      out.push(group.primary);
+      if (group.variants.length > 0 && group.payloadGroup !== null) {
+        const groupKey = `${group.payloadGroup}:${group.primary.id}`;
+        if (expandedGroups.has(groupKey)) {
+          out.push(...group.variants);
+        }
+      }
+    }
+    return out;
+  }, [foldedGroups, expandedGroups]);
+
+  const options = open ? flatVisibleCandidates : ([{ id: EMPTY_EFFECT }, ...shown] as (C | PickerCandidate)[]);
   const activeOption = open && activeIndex !== null ? options[activeIndex] : undefined;
   const optionId = (index: number) => listId + "-option-" + index;
 
@@ -211,6 +300,7 @@ export function EffectPicker<C extends PickerCandidate>({ value, star, candidate
   function reveal() {
     if (open) return;
     setFilter("");
+    setExpandedGroups(new Set());
     setOpen(true);
   }
 
@@ -263,10 +353,74 @@ export function EffectPicker<C extends PickerCandidate>({ value, star, candidate
       box.current?.querySelectorAll('[role="option"]')[activeIndex]?.scrollIntoView({ block: "nearest" });
     }
   }, [open, activeIndex]);
+
+  function renderOptionButton(candidate: C | PickerCandidate, flatIndex: number, isVariant = false) {
+    const isEmpty = flatIndex === 0 && candidate.id === EMPTY_EFFECT;
+    const option = { id: candidate.id, name: isEmpty ? "（空）" : label(candidate as C) };
+    const rarity = !isEmpty ? scrollEffectRarity(candidate.id) : undefined;
+    const scrollDetail = scrollMetadata?.get(candidate.id);
+    const equipMeta = equipmentDisambiguation?.get(candidate.id);
+    const name = scrollEffects ? scrollEffectName(option) : localize(option.name);
+    const journey = scrollDetail && scrollEffectJourney(candidate.id);
+    const extraMeta = scrollEffects
+      ? scrollDetail
+      : equipMeta?.isDuplicate
+        ? equipMeta.text
+        : "";
+    const accessibleLabel = [
+      name,
+      equipMeta?.isDuplicate ? equipMeta.text : journey,
+      showIds ? hex(candidate.id) : undefined,
+      rarity && localize(rarity.label),
+    ].filter(Boolean).join(" ");
+
+    return (
+      <button
+        id={optionId(flatIndex)}
+        type="button"
+        role="option"
+        tabIndex={-1}
+        aria-disabled={candidate.disabledReason ? true : undefined}
+        aria-describedby={candidate.disabledReason ? optionId(flatIndex) + "-reason" : undefined}
+        title={candidate.disabledReason ? localize(candidate.disabledReason) : undefined}
+        aria-label={isEmpty ? undefined : accessibleLabel}
+        aria-selected={activeIndex === null ? candidate.id === current : activeIndex === flatIndex}
+        data-effect-id={isEmpty ? undefined : String(candidate.id)}
+        className={[
+          activeIndex === flatIndex ? "keyboard-active" : candidate.id === current ? "current" : "",
+          candidate.disabledReason ? "is-unavailable" : "",
+          isVariant ? "is-payload-variant" : "",
+        ].filter(Boolean).join(" ") || undefined}
+        onMouseDown={event => event.preventDefault()}
+        onClick={() => pick(candidate)}
+      >
+        {scrollEffects && !isEmpty ? (
+          <ScrollEffectLabel effect={option} metadata={scrollDetail} />
+        ) : !isEmpty ? (
+          <span className="effect-picker-option-label">
+            <span
+              className="affix-rarity-ink"
+              data-affix-tier={rarity ? String(rarity.tier) : undefined}
+            >
+              {rarity && <span className="scroll-effect-rarity" data-color={rarity.color}
+                role="img" title={localize(rarity.label)} aria-label={localize(rarity.label)} />}
+              {option.name}
+            </span>
+            {extraMeta && <small className="effect-picker-option-meta">{extraMeta}</small>}
+          </span>
+        ) : option.name}
+      </button>
+    );
+  }
+
+  let cursorIndex = 0;
+
   return (
     <div className="effect-picker" ref={box}>
       <input
         role="combobox"
+        className={currentRarity ? "affix-rarity-ink" : undefined}
+        data-affix-tier={currentRarity ? String(currentRarity.tier) : undefined}
         aria-label={current === null || current === EMPTY_EFFECT ? accessibleName : `${accessibleName} ${displayedName}${showIds ? " " + hex(current) : ""}`}
         aria-autocomplete="list"
         aria-expanded={open}
@@ -319,54 +473,77 @@ export function EffectPicker<C extends PickerCandidate>({ value, star, candidate
           role="listbox"
           aria-label={accessibleName}
         >
-          {options.map((candidate, index) => {
-            const option = { id: candidate.id, name: index === 0 ? "（空）" : label(candidate as C) };
-            const detail = metadata?.get(candidate.id);
-            const name = scrollEffects ? scrollEffectName(option) : localize(option.name);
-            const rarity = scrollEffects ? scrollEffectRarity(candidate.id) : undefined;
-            const journey = detail && scrollEffectJourney(candidate.id);
-            const accessibleLabel = [
-              name, journey, showIds ? hex(candidate.id) : undefined, rarity && localize(rarity.label),
-            ].filter(Boolean).join(" ");
+          {(() => {
+            const emptyIdx = cursorIndex++;
             return (
-              <li key={index === 0 ? "empty" : candidate.id} role="presentation" className={candidate.disabledReason ? "effect-picker-option-unavailable" : undefined}>
-                <button
-                  id={optionId(index)}
-                  type="button"
-                  role="option"
-                  tabIndex={-1}
-                  aria-disabled={candidate.disabledReason ? true : undefined}
-                  aria-describedby={candidate.disabledReason ? optionId(index) + '-reason' : undefined}
-                  title={candidate.disabledReason ? localize(candidate.disabledReason) : undefined}
-                  aria-label={index === 0 ? undefined : accessibleLabel}
-                  aria-selected={activeIndex === null ? candidate.id === current : activeIndex === index}
-                  className={[
-                    activeIndex === index ? "keyboard-active" : candidate.id === current ? "current" : "",
-                    candidate.disabledReason ? "is-unavailable" : "",
-                  ].filter(Boolean).join(" ") || undefined}
-                  onMouseDown={event => event.preventDefault()}
-                  onClick={() => pick(candidate)}
-                >
-                  {scrollEffects && index !== 0 ? <ScrollEffectLabel effect={option} metadata={detail} /> : option.name}
-                </button>
-                {candidate.disabledReason && (
+              <li key="empty" role="presentation">
+                {renderOptionButton({ id: EMPTY_EFFECT }, emptyIdx)}
+              </li>
+            );
+          })()}
+          {foldedGroups.map(group => {
+            const primary = group.primary;
+            const primaryIdx = cursorIndex++;
+            const groupKey = group.payloadGroup !== null ? `${group.payloadGroup}:${primary.id}` : "";
+            const hasVariants = group.variants.length > 0 && groupKey !== "";
+            const isExpanded = hasVariants && expandedGroups.has(groupKey);
+            return (
+              <li key={primary.id} role="presentation" className={primary.disabledReason ? "effect-picker-option-unavailable" : undefined}>
+                <div className="effect-picker-option-main">
+                  {renderOptionButton(primary, primaryIdx)}
+                  {hasVariants && (
+                    <button
+                      type="button"
+                      className="effect-variant-toggle"
+                      data-payload-group={group.payloadGroup}
+                      aria-expanded={isExpanded}
+                      onMouseDown={event => event.preventDefault()}
+                      onClick={event => {
+                        event.stopPropagation();
+                        setExpandedGroups(prev => {
+                          const next = new Set(prev);
+                          if (next.has(groupKey)) next.delete(groupKey);
+                          else next.add(groupKey);
+                          return next;
+                        });
+                      }}
+                    >
+                      {isExpanded
+                        ? localize("收起变体")
+                        : localizeFormat("+{count} 同数据变体", { count: group.variants.length })}
+                    </button>
+                  )}
+                </div>
+                {primary.disabledReason && (
                   <div className="option-restriction-row">
-                    <small className="option-restriction" id={optionId(index) + '-reason'}>{localize(candidate.disabledReason)}</small>
-                    {candidate.disabledAction && (
+                    <small className="option-restriction" id={optionId(primaryIdx) + "-reason"}>{localize(primary.disabledReason)}</small>
+                    {primary.disabledAction && (
                       <button
                         type="button"
                         className="tier-quick-chip option-restriction-action"
                         onMouseDown={event => event.preventDefault()}
                         onClick={event => {
                           event.stopPropagation();
-                          candidate.disabledAction?.onClick();
+                          primary.disabledAction?.onClick();
                           close();
                         }}
                       >
-                        {localize(candidate.disabledAction.label)}
+                        {localize(primary.disabledAction.label)}
                       </button>
                     )}
                   </div>
+                )}
+                {isExpanded && (
+                  <ul className="effect-variant-list" role="presentation">
+                    {group.variants.map(variant => {
+                      const variantIdx = cursorIndex++;
+                      return (
+                        <li key={variant.id} role="presentation">
+                          {renderOptionButton(variant, variantIdx, true)}
+                        </li>
+                      );
+                    })}
+                  </ul>
                 )}
               </li>
             );

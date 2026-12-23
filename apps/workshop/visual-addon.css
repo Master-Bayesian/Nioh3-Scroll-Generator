@@ -1,6 +1,6 @@
-.visual-addon { display: grid; gap: 12px; font-size: 13px; }
+.visual-addon { display: grid; gap: 12px; font-size: 0.8125rem; }
 .visual-addon section { border: 1px solid #ccd5e1; border-radius: 8px; padding: 10px; min-width: 0; }
-.visual-addon section h3 { margin: 0 0 8px; font-size: 14px; }
+.visual-addon section h3 { margin: 0 0 8px; font-size: 0.875rem; }
 .visual-addon p { margin: 6px 0; }
 .visual-addon-path, .visual-addon code { overflow-wrap: anywhere; }
 .visual-addon-warning { color: #865419; }

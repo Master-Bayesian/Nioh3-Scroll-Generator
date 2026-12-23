@@ -336,7 +336,8 @@ test("Workshop capacity flow exercises the desktop bridge, embedded maps and loc
       const t = (key: string) => translate(key, locale);
       const button = (key: string) => page.getByRole("button", {name: t(key), exact: true});
       const pageRoot = page.locator(".skill-capacity-page");
-      assert.equal(await pageRoot.locator(".capacity-era-tabs [role=tab]").count(), 5);
+      assert.equal(await pageRoot.locator("#capacity-panel-map .capacity-era-tabs [role=tab]").count(), 5);
+      assert.ok(await pageRoot.locator(".capacity-era-tabs").isVisible());
       const shimabara = page.locator("#capacity-era-shimabara");
       assert.equal(await shimabara.isEnabled(), index !== 0);
       assert.equal(await shimabara.locator("progress").count(), index === 0 ? 0 : 1);
@@ -461,6 +462,7 @@ test("Workshop capacity flow exercises the desktop bridge, embedded maps and loc
         await refresh.click();
         await row.waitFor({state: "detached"});
         await panel("mission").click();
+        assert.equal(await pageRoot.locator(".capacity-era-tabs").isVisible(), false, "Map era progress cards must be hidden on mission tab");
         const missionName = page.getByRole("searchbox", {name: t("任务名称")});
         await missionName.fill("ZZZ");
         await textVisible(page, t("无匹配项目"));
@@ -469,7 +471,10 @@ test("Workshop capacity flow exercises the desktop bridge, embedded maps and loc
         await missionName.fill("");
         await page.getByLabel(t("时代"), {exact: true}).selectOption("all");
         await textVisible(page, t("岛原敌人奖励"));
+        await page.getByLabel(t("时代"), {exact: true}).selectOption("shimabara");
+        await textVisible(page, t("岛原敌人奖励"));
         await panel("sudama").click();
+        assert.equal(await pageRoot.locator(".capacity-era-tabs").isVisible(), false, "Map era progress cards must be hidden on sudama tab");
         await textVisible(page, t("剩余数量未知"));
         assert.equal(await page.locator("#capacity-panel-sudama .capacity-empty").count(), 0);
         assert.ok(await clear.isEnabled());
@@ -501,7 +506,8 @@ test("Workshop capacity flow exercises the desktop bridge, embedded maps and loc
       if (index !== 0) {
         await shimabara.click();
         await page.locator("#capacity-module-mission").click();
-        await page.getByLabel(t("时代"), {exact: true}).selectOption("active");
+        assert.equal(await pageRoot.locator(".capacity-era-tabs").isVisible(), false);
+        await page.getByLabel(t("时代"), {exact: true}).selectOption("shimabara");
         for (const name of encounterNames) {
           const row = page.locator(".capacity-mission-row").filter({hasText: t(name)});
           await row.waitFor();
@@ -596,6 +602,7 @@ async function captureWaveF4(browser: Browser, url: string, output: string) {
       assert.equal(await page.locator("html").getAttribute("data-theme"), "light");
       await page.locator("#capacity-era-shimabara").click();
       await page.locator("#capacity-module-mission").click();
+      await page.getByLabel("时代", {exact: true}).selectOption("shimabara");
       await page.getByRole("checkbox", {name: "仅显示未完成"}).uncheck();
 
       const mission = page.locator("#capacity-panel-mission");
@@ -646,7 +653,7 @@ async function captureWaveF4(browser: Browser, url: string, output: string) {
       const headings = ["一周目", "二周目", "三周目", "四周目"];
       assert.deepEqual(await sudama.locator("h3").allTextContents(), headings);
       assert.doesNotMatch(await root.innerText(), excludedLabels);
-      const playthrough = root.getByLabel("周目", {exact: true});
+      const playthrough = sudama.getByLabel("周目", {exact: true});
       await playthrough.selectOption("4");
       assert.deepEqual(await sudama.locator("h3").allTextContents(), ["四周目"]);
       await playthrough.selectOption("");

@@ -33,6 +33,7 @@ import effectSources from "./effect-sources.json";
 import { copyText, desktop } from "./desktop-bridge";
 import { fillTemplateSlots, plainGameText } from "./game-text";
 import { Notice } from "./Notice";
+import { scrollEffectRarity } from "./scroll-effect-labels";
 import { GraceSeeker } from "./GraceSeeker";
 import type { GraceCharacterEquipment } from "../../packages/contracts/grace-seeker";
 import { LiveCharacterAuthority } from "./live-character-authority";
@@ -612,6 +613,25 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     if (!name) return pc30001 ? pc3SkillText(id) : "其他武技 " + hex(id);
     return showIds ? name + " " + hex(id) : name;
   };
+  const renderColoredEffectList = (effects: readonly { effect_id: number; star?: boolean }[]) => {
+    const visible = effects.filter(effect => effect.effect_id !== EMPTY_EFFECT);
+    return visible.map((effect, idx) => {
+      const tier = scrollEffectRarity(effect.effect_id);
+      const label = (effect.star ? "✦ " : "") + effectText(effect.effect_id);
+      return (
+        <React.Fragment key={idx}>
+          {idx > 0 && <span className="affix-sep" aria-hidden="true" title="、">、</span>}
+          <span
+            className="affix-rarity-ink"
+            data-affix-tier={tier ? String(tier.tier) : undefined}
+            title={label}
+          >
+            {label}
+          </span>
+        </React.Fragment>
+      );
+    });
+  };
   const candidateLabel = (candidate: Candidate) => {
     const range = rangeText(candidate.min, candidate.max);
     const source = modded && !range ? sourceOf(candidate.id) : "";
@@ -909,6 +929,11 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   const familiarityCapForRarity = rarity !== null ? ([30000, 55000, 75000, 90000, 99900, 99900][rarity] ?? 99900) : 99900;
   const draftFamiliarity = draft ? parseFamiliarity(draft.familiarity) : null;
   const fullFamiliarity = !adding && draftFamiliarity !== null && draftFamiliarity >= familiarityCapForRarity;
+  const activeValueContext = row ? {
+    level: level ?? undefined,
+    familiar: fullFamiliarity,
+    accessory: facetsOf(row.item_id, row.type_class).major === "饰品",
+  } : undefined;
   const slotFamiliarityActive = (index: number) => {
     if (adding || !draftFamiliarity) return false;
     if (fullFamiliarity) return true;
@@ -2861,7 +2886,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
                     {entry.slot_index === selected && dirty ? <span className="character-dirty" title="右侧有未应用的修改">未应用</span> : null}
                     {showIds ? <small> #{entry.slot_index}</small> : null}
                   </span>
-                  <span className="character-item-effects" title={effects}>{effects}</span>
+                  <span className="character-item-effects" title={effects}>{renderColoredEffectList(entry.effects)}</span>
                 </td>
                 <td className="character-kind">{[facets.type || facets.major, facets.school].filter(Boolean).join(" · ")}</td>
                 <td className="character-num">{entry.level}{entry.plus ? <small> +{entry.plus}</small> : null}</td>
@@ -2988,7 +3013,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
               <tr key={favorite.key} className={newItem && favoriteKey(newItem) === favorite.key ? "selected" : ""} onClick={() => chooseFavorite(favorite)}>
                 <td className="character-item-cell">
                   <span className="character-item-name">{itemLabel(favorite.item_id)}{favorite.hell ? <span className="character-hell">地狱</span> : null}</span>
-                  <span className="character-item-effects" title={favorite.effects.filter(effect => effect.effect_id !== EMPTY_EFFECT).map(effect => effectText(effect.effect_id)).join("、")}>{favorite.effects.filter(effect => effect.effect_id !== EMPTY_EFFECT).map(effect => effectText(effect.effect_id)).join("、")}</span>
+                  <span className="character-item-effects" title={favorite.effects.filter(effect => effect.effect_id !== EMPTY_EFFECT).map(effect => effectText(effect.effect_id)).join("、")}>{renderColoredEffectList(favorite.effects)}</span>
                 </td>
                 <td className="character-num">{favorite.level}{favorite.plus ? <small> +{favorite.plus}</small> : null}</td>
                 <td className="character-num">{favorite.rarity}</td>
@@ -3092,14 +3117,22 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       {seedSearchSupported && <div className="seed-want">
         <span className="seed-want-label">想要的词条（可不选，最多 7 个）</span>
         <div className="seed-want-chips">
-          {wanted.map(entry => (
-            <span key={entry.key} className="seed-chip">
-              {candidateLabel(wantOptions.get(entry.key)?.candidate ?? { id: entry.ids[0] })}
-              <button type="button" aria-label="移除" onClick={() => setWanted(wanted.filter(other => other.key !== entry.key))}>×</button>
-            </span>
-          ))}
+          {wanted.map(entry => {
+            const wantRarity = scrollEffectRarity(entry.ids[0]);
+            return (
+              <span
+                key={entry.key}
+                className="seed-chip affix-chip"
+                data-affix-tier={wantRarity ? String(wantRarity.tier) : undefined}
+              >
+                {wantRarity && <span className="scroll-effect-rarity" data-color={wantRarity.color} aria-hidden="true" />}
+                {candidateLabel(wantOptions.get(entry.key)?.candidate ?? { id: entry.ids[0] })}
+                <button type="button" aria-label="移除" onClick={() => setWanted(wanted.filter(other => other.key !== entry.key))}>×</button>
+              </span>
+            );
+          })}
           {wanted.length < 7 ? (
-            <EffectPicker value="" candidates={wantCandidates} label={candidateLabel} onPick={pickWanted} accessibleName="点这里添加想要的词条" placeholder="点这里添加想要的词条" unlockHint={renderTierUnlockHint(wantCandidates)} />
+            <EffectPicker value="" candidates={wantCandidates} valueContext={activeValueContext} label={candidateLabel} onPick={pickWanted} accessibleName="点这里添加想要的词条" placeholder="点这里添加想要的词条" unlockHint={renderTierUnlockHint(wantCandidates)} />
           ) : null}
         </div>
       </div>}
@@ -3128,14 +3161,22 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
                   data-candidate-digest={outcome.candidate_digest}
                   className={selectedOutcome?.candidate_digest === outcome.candidate_digest ? "chosen" : ""}
                   onClick={() => dispatchSeed({ type: "select", identity: seedSearchIdentity, candidateDigest: outcome.candidate_digest })}>
-                  {outcome.effects.map((effect, index) => (
-                    <span key={index} className={"seed-effect" + (wanted.some(entry => entry.ids.includes(effect.effect_id)) ? " wanted" : "")}>
+                  {outcome.effects.map((effect, index) => {
+                    const effectTier = scrollEffectRarity(effect.effect_id);
+                    return (
+                    <span
+                      key={index}
+                      className={"seed-effect affix-rarity-ink" + (wanted.some(entry => entry.ids.includes(effect.effect_id)) ? " wanted" : "")}
+                      data-affix-tier={effectTier ? String(effectTier.tier) : undefined}
+                    >
+                      {effectTier && <span className="scroll-effect-rarity" data-color={effectTier.color} aria-hidden="true" />}
                       {effect.star ? "✦ " : ""}{effectText(effect.effect_id)}
                       {effect.role === "set"
                         ? (showOutcomeSetPlus ? <small> · {setBonusPlusStatus(outcomeSetPlus === true)}</small> : null)
                         : effect.role === "grace" ? null : <small> {effect.value}</small>}
                     </span>
-                  ))}
+                    );
+                  })}
                   {!outcomeHasSet && showOutcomeSetPlus &&
                     <small className="seed-id">{setBonusPlusStatus(outcomeSetPlus === true)}</small>}
                   {showIds ? <small className="seed-id">种子 {hex(outcome.seed)}</small> : null}
@@ -3465,7 +3506,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
               >
                 <td>{role ? ROLE_LABEL[role] ?? role : "—"}</td>
                 <td className={conflict?.effectConflict ? "is-conflict" : undefined} data-conflict={conflict?.effectConflict ? "true" : undefined}>
-                  <EffectPicker value={effect.id} showIds={showIds} star={effectiveStar} candidates={slotCandidates} label={candidateLabel} accessibleName={localize("词条") + " " + (index + 1)} onPick={candidate => pickEffect(index, candidate)} unlockHint={!modded ? renderTierUnlockHint(slotCandidates) : undefined} />
+                  <EffectPicker value={effect.id} showIds={showIds} star={effectiveStar} candidates={slotCandidates} valueContext={activeValueContext} label={candidateLabel} accessibleName={localize("词条") + " " + (index + 1)} onPick={candidate => pickEffect(index, candidate)} unlockHint={!modded ? renderTierUnlockHint(slotCandidates) : undefined} />
                   {pc30001 && modded && id !== null && id !== EMPTY_EFFECT && (
                     <span className="character-star-repair">
                       <button

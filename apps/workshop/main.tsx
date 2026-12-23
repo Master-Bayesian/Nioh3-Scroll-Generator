@@ -1,4 +1,4 @@
-import {useAppearance} from "./Appearance";
+import {useAffixRarityColors, useAppearance, useFontScaleControl} from "./Appearance";
 import { clearArchivedOperations } from "./operation-feedback";
 import { calamityScroll, deepShura, installedPool, normalShura, scrollTypeLabel, selectedTerrainGroups, standardBattleScroll, terrainGroups } from "./installed-catalog";
 import { installedTitle, pc30001, pc30001Problem } from "../tauri/pc30001-data";
@@ -45,6 +45,7 @@ import {
   type Sample,
   type SelectedEffect,
 } from "./model";
+import "./theme-tokens.css";
 import "./style.css";
 import "./arc.css";
 import { BackupManager } from "./BackupManager";
@@ -368,6 +369,8 @@ function App() {
     [favoriteFind, setFavoriteFind] = useState("");
   const accentChoices = useAppearance("accent");
   const styleChoices = useAppearance("style");
+  const fontScaleControl = useFontScaleControl();
+  const [affixRarityColors, setAffixRarityColors] = useAffixRarityColors();
   const [auxiliaryBusy, setAuxiliaryBusy] = useState(false);
   const [showIds, setShowIds] = useState(false),
     [modal, setModal] = useState(""),
@@ -2929,6 +2932,12 @@ function App() {
               <>
                 {accentChoices}
                 {styleChoices}
+                {fontScaleControl}
+                <ToggleSwitch
+                  label="词条原生稀有度配色"
+                  checked={affixRarityColors}
+                  onChange={setAffixRarityColors}
+                />
                 <ToggleSwitch
                   label="显示词条与敌人 ID"
                   checked={showIds}

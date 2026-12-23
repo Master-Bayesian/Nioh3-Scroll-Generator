@@ -1,6 +1,11 @@
 import React from "react";
-import { installedEffects } from "../tauri/pc30001-data";
+import { installedEffects, installedLevelCurve } from "../tauri/pc30001-data";
 import { currentLocale, localize } from "./presentation";
+import {
+  affixTierInfo,
+  disambiguateEffects,
+  JOURNEY_LABELS,
+} from "./effect-disambiguation";
 
 type EffectName = { id: string | number; name: string };
 
@@ -8,85 +13,62 @@ export function scrollEffectName({ id, name }: EffectName): string {
   return installedEffects.get(Number(id))?.names[currentLocale()] ?? localize(name);
 }
 
-const journeyLabels: Record<number, string> = {
-  1: "一周目起",
-  3: "三周目起",
-  4: "四周目起",
-};
-
 export function scrollEffectJourney(id: number): string | undefined {
   const journey = installedEffects.get(id)?.journey_start;
-  return journey == null ? undefined : journeyLabels[journey];
+  return journey == null ? undefined : JOURNEY_LABELS[journey];
 }
 
-export function scrollEffectMetadata(effects: readonly EffectName[], showIds = false) {
-  const idsByName = new Map<string, Set<number>>();
-  for (const effect of effects) {
-    const name = scrollEffectName(effect);
-    const ids = idsByName.get(name) ?? new Set<number>();
-    ids.add(Number(effect.id));
-    idsByName.set(name, ids);
-  }
-
+export function scrollEffectMetadata(
+  effects: readonly EffectName[],
+  showIds = false,
+  level?: number,
+) {
+  const items = effects.map((effect) => ({
+    id: Number(effect.id),
+    name: scrollEffectName(effect),
+  }));
+  const disambiguated = disambiguateEffects(items, {
+    level,
+    familiar: false,
+    accessory: false,
+    levelCurve: installedLevelCurve,
+    showIds,
+    alwaysShowJourney: true,
+    translate: localize,
+    getMeta: (id) => installedEffects.get(id),
+  });
   const metadata = new Map<number, string>();
-  for (const ids of idsByName.values()) {
-    if (ids.size < 2) continue;
-    const sortedIds = [...ids].sort((a, b) => a - b);
-    if (showIds) {
-      for (const id of sortedIds) {
-        const scope = scrollEffectJourney(id);
-        const code = id.toString(16).toUpperCase().padStart(4, "0");
-        metadata.set(id, scope ? scope + " · " + code : code);
-      }
-      continue;
-    }
-    const idsByScope = new Map<string, number[]>();
-    for (const id of sortedIds) {
-      const scope = scrollEffectJourney(id) ?? "";
-      const group = idsByScope.get(scope) ?? [];
-      group.push(id);
-      idsByScope.set(scope, group);
-    }
-    for (const [scope, group] of idsByScope) {
-      if (group.length === 1) {
-        metadata.set(group[0], scope || "#1");
-      } else {
-        group.forEach((id, index) => {
-          const ordinal = "#" + (index + 1);
-          metadata.set(id, scope ? scope + " · " + ordinal : ordinal);
-        });
-      }
+  for (const [id, entry] of disambiguated) {
+    if (entry.isDuplicate && entry.text) {
+      metadata.set(id, entry.text);
     }
   }
   return metadata;
 }
 
-const rarityColors = [
-  { color: "white", label: "稀有度 · 白色" },
-  { color: "yellow", label: "稀有度 · 黄色" },
-  { color: "blue", label: "稀有度 · 蓝色" },
-  { color: "purple", label: "稀有度 · 紫色" },
-  { color: "green", label: "稀有度 · 绿色" },
-  { color: "orange", label: "稀有度 · 橙色" },
-];
-
-// PC 3.0.1.0 effect rows select these rarity text tiers at RVA 0x2167928.
+// PC 3.0.1.0/3.0.2.0 effect rows select these six rarity tiers at +0x24.
 // Read only installed, identified effect rows and leave unrecognized values unmarked.
 export function scrollEffectRarity(id: EffectName["id"]) {
   const tier = installedEffects.get(Number(id))?.raw_rarity_tier;
-  return tier === undefined ? undefined : rarityColors[tier];
+  return affixTierInfo(tier) ?? undefined;
 }
 
-export function ScrollEffectLabel({ effect, metadata, children }: {
+export function ScrollEffectLabel({ effect, metadata, showTierCode = false, children }: {
   effect: EffectName;
   metadata?: string;
+  showTierCode?: boolean;
   children?: React.ReactNode;
 }) {
   const rarity = scrollEffectRarity(effect.id);
+  const rarityLabel = rarity ? localize(rarity.label) : undefined;
   return <span className="scroll-effect-label">
-    <span className="scroll-effect-title">
+    <span
+      className="scroll-effect-title affix-rarity-ink"
+      data-affix-tier={rarity ? String(rarity.tier) : undefined}
+    >
       {rarity && <span className="scroll-effect-rarity" data-color={rarity.color}
-        role="img" title={rarity.label} aria-label={rarity.label} />}
+        role="img" title={rarityLabel} aria-label={rarityLabel} />}
+      {showTierCode && rarity && <span className="affix-tier-badge">{rarity.code}</span>}
       {children}{React.createElement(React.Fragment, null, scrollEffectName(effect))}
     </span>
     {metadata && <>{" "}<span className="scroll-effect-meta">{metadata}</span></>}

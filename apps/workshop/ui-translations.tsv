@@ -2604,3 +2604,56 @@ R5 初版	R5 First clear	R5 初版
 第 {slot} 槽位包含未知词条，无法进行预测。	Slot {slot} contains an unknown effect and cannot be predicted.	スロット {slot} に不明な特殊効果があるため予測できません。
 第 {slot} 槽位的分位超出允许范围（{roll}），无法进行预测。	Slot {slot} has a roll value outside the allowed range ({roll}) and cannot be predicted.	スロット {slot} の数値評価が許容範囲外（{roll}）のため予測できません。
 第 {slot} 槽位的词条类别超出允许范围（{category}），无法进行预测。	Slot {slot} has an effect category outside the allowed range ({category}) and cannot be predicted.	スロット {slot} の特殊効果カテゴリが許容範囲外（{category}）のため予測できません。
+全局文字大小	Global font size	全体の文字サイズ
+恢复默认	Reset default	デフォルトに戻す
+收起变体	Collapse variants	バリアントを閉じる
++{count} 同数据变体	+{count} identical-data variants	+{count} 同一データ変種
+词条原生稀有度配色	Native affix rarity colors	特殊効果のゲーム内レアリティ配色
+当前绘卷已满足全部目标词条，无需再洗练。	This scroll already has all target effects. No rerolls needed.	この絵巻はすでにすべての目標効果を満たしており、入れ替えは不要です。
+已在已探索范围内找到最短普通通关路径。	Shortest ordinary-clear route found within the explored range.	探索済みの範囲内で最短の通常クリア手順が見つかりました。
+在当前游戏规则与锁定条件下，目标组合不可能同时达成。	The target combination cannot be achieved simultaneously under current rules and locks.	現在のルールとロック条件では、目標の組み合わせを同時に満たすことはできません。
+已穷举全部可达状态，未找到满足目标的路径；这仅反映当前锁定与次数限制。	All reachable states were exhausted without finding a matching route under the current locks and attempt limit.	到達可能な全状態を探索しましたが、現在のロックと回数制限のもとでは目標手順が見つかりませんでした。
+已达到最大通关深度上限，当前范围内未找到路径（不代表目标无法实现）。	Reached the maximum clear-depth limit without finding a route in range (this does not prove impossibility).	最大クリア深度の上限に達し、この範囲では手順が見つかりませんでした（達成不可を意味しません）。
+已达到搜索状态数上限，当前范围内未找到路径（不代表目标无法实现）。	Reached the maximum expanded-state limit without finding a route in range (this does not prove impossibility).	最大探索状態数の上限に達し、この範囲では手順が見つかりませんでした（達成不可を意味しません）。
+已达到搜索时间上限，当前范围内未找到路径（不代表目标无法实现）。	Reached the time budget limit without finding a route in range (this does not prove impossibility).	探索時間の上限に達し、この範囲では手順が見つかりませんでした（達成不可を意味しません）。
+现有绘卷数据不足以继续可靠预测。	Insufficient scroll data to continue reliable prediction.	信頼できる予測を続けるための絵巻データが不足しています。
+同时要求的目标词条数量超过可用槽位上限。	More target effects are requested than available slots.	指定された目標効果数が利用可能なスロット上限を超えています。
+所选目标词条无法在当前游戏资源中解析。	A selected target effect could not be resolved in the installed game data.	選択された目標効果を現在のゲームデータで解決できません。
+不可替换或已锁定的槽位占满，没有足够槽位容纳新目标词条。	Unreplaceable or locked slots leave no room for the new target effects.	固定またはロックされたスロットが多く、新しい目標効果を入れる空きがありません。
+目标词条之间或与已锁定词条属于同一互斥组，不能同时存在。	Target effects conflict with each other or a locked effect in the same exclusion group.	目標効果同士、またはロック中の効果と同じ排他グループに属し共存できません。
+目标词条之间或与已锁定词条存在互斥屏蔽规则，不能同时存在。	Target effects conflict with each other or a locked effect via an exclusion mask.	目標効果同士、またはロック中の効果と排他マスク規則で競合します。
+目标词条与已锁定词条的类别数量超出当前绘卷品级上限。	Required and locked effects exceed the category capacity for this scroll grade.	目標効果とロック中の効果のカテゴリ数がこの絵巻品級の上限を超えています。
+当前绘卷已没有剩余挑战次数。	This scroll has no remaining attempts.	この絵巻に残りの挑戦回数がありません。
+通关计数器已达上限，无法继续推进。	The clear counter has reached its maximum and cannot advance further.	クリアカウンターが上限に達しており、これ以上進められません。
+当前绘卷记录格式未通过校验。	This scroll record failed format validation.	この絵巻レコードは形式検証を通過しませんでした。
+预测添画结果时发现残余词条校验异常。	Residual effect validation failed while predicting revision.	補筆結果の予測中に残留効果の検証エラーが発生しました。
+最短洗练路径	Shortest reroll route	最短入れ替えルート
+只读规划，不会修改装备或存档。仅在已探索范围内计算所需普通通关次数最少的路径；若当前范围内未找到路径，不代表目标无法实现。	Read-only planning; never modifies gear or saves. Computes the fewest ordinary clears within the explored range; finding no route does not prove impossibility.	読み取り専用の計画です。装備やセーブデータは変更しません。探索済みの範囲内で最少クリア回数の手順を計算します。見つからない場合でも達成不可を意味しません。
+目标词条（{count}/7）	Target effects ({count}/7)	目標効果（{count}/7）
+添加目标词条	Add target effect	目標効果を追加
+必须保留的现有槽位	Existing slots to keep	保持する既存スロット
+固定不可换	Fixed	固定・変更不可
+锁定	Locked	ロック
+可替换	Replaceable	入替可
+保留槽位会在搜索中禁止被替换；未锁定的槽位可作为过渡步骤暂时替换。	Kept slots cannot be replaced during search; unlocked slots may be temporarily swapped along the way.	保持スロットは探索中に入れ替え対象から除外されます。未ロックスロットは途中経過で変更可能です。
+最大通关深度	Max clear depth	最大クリア深度
+保留次数门槛	Attempt preservation threshold	回数保持しきい値
+最多方案数	Max solutions	最大候補数
+计算最短路径	Plan shortest route	最短ルートを計算
+相关词条	Related effects	関連効果
+已展开状态 {count}	Expanded states {count}	展開状態数 {count}
+完整搜索深度 {depth}	Complete depth {depth}	完全探索深度 {depth}
+耗时 {ms} ms	Elapsed {ms} ms	所要時間 {ms} ms
+已枚举全部等长解	All tied shortest routes enumerated	同じ最短手数の全解を列挙済み
+可能仍有未枚举的等长解	Additional tied shortest routes may exist	他に同手数の解が存在する可能性があります
+备选等长方案	Alternative tied routes	同手数の代替ルート
+方案 {index}	Option {index}	案 {index}
+第 {step} 次普通通关	Ordinary clear #{step}	通常クリア {step} 回目
+保留当前词条	Keep current effects	現在の効果を維持
+替换槽位 #{slot}	Replace slot #{slot}	スロット #{slot} を入替
+挑战次数 {before} → {after}	Attempts {before} → {after}	挑戦回数 {before} → {after}
+保留了挑战次数	Attempt preserved	挑戦回数を温存
+数值 {value}	Value {value}	数値 {value}
+分位 {roll}	Roll {roll}	ロール {roll}
+自动添画 · 槽位 #{slot}	Auto revision · slot #{slot}	自動補筆・スロット #{slot}
+步骤后词条	Effects after step	この手順後の効果

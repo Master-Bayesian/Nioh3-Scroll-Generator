@@ -112,7 +112,7 @@ function EraTabs({index, era, select}: {index: EraIndex[]; era: Era; select: (er
   return <div className="capacity-era-section">
     <div className="capacity-era-tabs" role="tablist" aria-label="选择时代" onKeyDown={tabKeys}>
       {index.map(({era: candidate, eligible, targets, completed, missing}) => <button key={candidate.folder}
-        role="tab" id={`capacity-era-${candidate.folder}`} aria-controls="capacity-era-panel"
+        role="tab" id={`capacity-era-${candidate.folder}`} aria-controls="capacity-map-era-panel"
         aria-selected={candidate === era} tabIndex={candidate === era ? 0 : -1}
         disabled={!eligible} onClick={() => select(candidate)}>
         <strong>{candidate.folder === "shimabara" ? "岛原 · DLC2" : candidate.name}</strong>
@@ -139,7 +139,7 @@ function CapacityReport({report}: {report: SkillCapacityResult}) {
   const [missingOnly, setMissingOnly] = useState(true);
   const [source, setSource] = useState("");
   const [reward, setReward] = useState("");
-  const [allMissionEras, setAllMissionEras] = useState(false);
+  const [missionEra, setMissionEra] = useState<"all" | Era["folder"]>(() => firstMissingEra(index).folder);
   const [playthrough, setPlaythrough] = useState("");
   const [search, setSearch] = useState("");
   const [shopPlaythrough, setShopPlaythrough] = useState("");
@@ -155,6 +155,11 @@ function CapacityReport({report}: {report: SkillCapacityResult}) {
     (!reward || reward === target.reward.category) && (!missingOnly || !target.completed));
   const collected = missingOnly && scopedSelection?.completed ? scopedSelection : undefined;
   const visibleSelection = module === "map" ? visibleTargets.find(target => target.key === selectedKey) : undefined;
+  const eligibleMissionEntry = missionEra === "all"
+    ? undefined
+    : index.find(item => item.eligible && item.era.folder === missionEra);
+  const effectiveMissionEra = missionEra === "all" ? "all" : (eligibleMissionEntry?.era.folder ?? era.folder);
+  const missionScopeEra = eligibleMissionEntry?.era ?? era;
 
   function changeRegionScope(region: RegionKey | undefined) {
     setRegionView(region === undefined ? undefined : {era, region});
@@ -179,19 +184,20 @@ function CapacityReport({report}: {report: SkillCapacityResult}) {
 
   return <>
     <Summary summary={progress.summary} />
-    <EraTabs index={index} era={era} select={setEraChoice} />
-    <div className="capacity-era-panel" role="tabpanel" id="capacity-era-panel" aria-labelledby={`capacity-era-${era.folder}`}>
+    <div className="capacity-era-panel">
       <div className="capacity-module-tabs" role="tablist" aria-label="技能容量分类" onKeyDown={tabKeys}>
         {modules.map(item => <button key={item.id} role="tab" id={`capacity-module-${item.id}`}
           aria-selected={module === item.id} aria-controls={`capacity-panel-${item.id}`}
           tabIndex={module === item.id ? 0 : -1} onClick={() => setModule(item.id)}>{item.name}</button>)}
       </div>
-      <div className="capacity-filters">
-        <label className="capacity-missing-toggle">
-          <input type="checkbox" checked={missingOnly} onChange={event => setMissingOnly(event.target.checked)} />
-          仅显示未完成
-        </label>
-        {module === "map" && <>
+      <section className="capacity-module-panel" id="capacity-panel-map"
+        role="tabpanel" aria-labelledby="capacity-module-map" hidden={module !== "map"}>
+        <EraTabs index={index} era={era} select={setEraChoice} />
+        <div className="capacity-filters">
+          <label className="capacity-missing-toggle">
+            <input type="checkbox" checked={missingOnly} onChange={event => setMissingOnly(event.target.checked)} />
+            仅显示未完成
+          </label>
           <label>来源类型<select aria-label="来源类型" value={source} onChange={event => setSource(event.target.value)}>
             <option value="">全部来源</option>
             {sources.map(source => <option key={source} value={source}>{sourceLabels[source]}</option>)}
@@ -200,38 +206,50 @@ function CapacityReport({report}: {report: SkillCapacityResult}) {
             <option value="">全部类别</option>
             {Object.entries(categories).map(([key, name]) => <option key={key} value={key}>{name}</option>)}
           </select></label>
-        </>}
-        {module === "mission" && <>
-          <label>时代<select aria-label="时代" value={allMissionEras ? "all" : "active"} onChange={event => setAllMissionEras(event.target.value === "all")}>
-            <option value="active">{era.name}</option><option value="all">全部时代</option>
+        </div>
+        <div className="capacity-map-era-panel" role="tabpanel" id="capacity-map-era-panel" aria-labelledby={`capacity-era-${era.folder}`}>
+          <p className="capacity-sr-only" role="status">{collected ? "已领取选中的奖励，已从未完成列表移除。" : visibleSelection ?
+            targetLabel(visibleSelection, entry.regions.find(region => region.key === visibleSelection.region)?.name ?? "") : ""}</p>
+          <CapacityMap entry={entry} calibration={report.map_calibration} targets={visibleTargets} selected={visibleSelection}
+            regionScope={regionScope} onRegionScopeChange={changeRegionScope}
+            onSelect={target => setSelection(previous => ({...previous, [era.folder]: target.key}))}
+            collected={collected} markers={markers} active={module === "map"} empty={empty} />
+        </div>
+      </section>
+      <section className="capacity-module-panel" id="capacity-panel-mission"
+        role="tabpanel" aria-labelledby="capacity-module-mission" hidden={module !== "mission"}>
+        <div className="capacity-filters">
+          <label className="capacity-missing-toggle">
+            <input type="checkbox" checked={missingOnly} onChange={event => setMissingOnly(event.target.checked)} />
+            仅显示未完成
+          </label>
+          <label>时代<select aria-label="时代" value={effectiveMissionEra} onChange={event => setMissionEra(event.target.value as "all" | Era["folder"])}>
+            <option value="all">全部时代</option>
+            {index.filter(item => item.eligible).map(({era: candidate}) => <option key={candidate.folder} value={candidate.folder}>
+              {candidate.folder === "shimabara" ? "岛原 · DLC2" : candidate.name}
+            </option>)}
           </select></label>
           <label>周目<select aria-label="周目" value={playthrough} onChange={event => setPlaythrough(event.target.value)}>
             <option value="">全部周目</option>
             {playthroughs.map(count => <option key={count} value={count}>{localizeFormat("第 {count} 周目", {count})}</option>)}
           </select></label>
           <label>任务名称<input type="search" value={search} onChange={event => setSearch(event.target.value)} /></label>
-        </>}
-        {module === "sudama" && <label>周目<select aria-label="周目" value={shopPlaythrough} onChange={event => setShopPlaythrough(event.target.value)}>
-          <option value="">全部周目</option>
-          {shopPlaythroughs.map(count => <option key={count} value={count}>{shopPlaythroughLabel(count)}</option>)}
-        </select></label>}
-      </div>
-      <section className="capacity-module-panel" id="capacity-panel-map"
-        role="tabpanel" aria-labelledby="capacity-module-map" hidden={module !== "map"}>
-        <p className="capacity-sr-only" role="status">{collected ? "已领取选中的奖励，已从未完成列表移除。" : visibleSelection ?
-          targetLabel(visibleSelection, entry.regions.find(region => region.key === visibleSelection.region)?.name ?? "") : ""}</p>
-        <CapacityMap entry={entry} calibration={report.map_calibration} targets={visibleTargets} selected={visibleSelection}
-          regionScope={regionScope} onRegionScopeChange={changeRegionScope}
-          onSelect={target => setSelection(previous => ({...previous, [era.folder]: target.key}))}
-          collected={collected} markers={markers} active={module === "map"} empty={empty} />
-      </section>
-      <section className="capacity-module-panel" id="capacity-panel-mission"
-        role="tabpanel" aria-labelledby="capacity-module-mission" hidden={module !== "mission"}>
-        {module === "mission" && <MissionRewards index={index} report={progress} era={era} allEras={allMissionEras}
+        </div>
+        {module === "mission" && <MissionRewards index={index} report={progress} era={missionScopeEra} allEras={effectiveMissionEra === "all"}
           playthrough={playthrough} search={search} missingOnly={missingOnly} empty={empty} />}
       </section>
       <section className="capacity-module-panel" id="capacity-panel-sudama"
         role="tabpanel" aria-labelledby="capacity-module-sudama" hidden={module !== "sudama"}>
+        <div className="capacity-filters">
+          <label className="capacity-missing-toggle">
+            <input type="checkbox" checked={missingOnly} onChange={event => setMissingOnly(event.target.checked)} />
+            仅显示未完成
+          </label>
+          <label>周目<select aria-label="周目" value={shopPlaythrough} onChange={event => setShopPlaythrough(event.target.value)}>
+            <option value="">全部周目</option>
+            {shopPlaythroughs.map(count => <option key={count} value={count}>{shopPlaythroughLabel(count)}</option>)}
+          </select></label>
+        </div>
         {module === "sudama" && <SudamaRewards scope={sudamaScope(shops, shopPlaythrough, missingOnly)} empty={empty} />}
       </section>
     </div>

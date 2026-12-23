@@ -10,7 +10,7 @@ button.primary.grace-seeker-launch {
   border: 1px solid var(--a-pri);
   border-radius: 7px;
   color: var(--a-prifg);
-  font-size: 15px;
+  font-size: 0.9375rem;
   font-weight: 650;
 }
 button.grace-seeker-launch:enabled:hover { filter: brightness(1.12); }
@@ -18,7 +18,7 @@ button.grace-seeker-launch:focus-visible { outline: 2px solid var(--a-pri); outl
 .grace-seeker {
   width: min(740px, 94vw);
   padding: 22px 26px;
-  font-size: 14px;
+  font-size: 0.875rem;
   line-height: 1.55;
 }
 .grace-seeker > header {
@@ -28,13 +28,13 @@ button.grace-seeker-launch:focus-visible { outline: 2px solid var(--a-pri); outl
   gap: 12px;
   margin-bottom: 12px;
 }
-.grace-seeker h3 { font-size: 15px; margin: 0 0 8px; }
+.grace-seeker h3 { font-size: 0.9375rem; margin: 0 0 8px; }
 .grace-seeker section, .grace-controls {
   border-top: 1px solid currentColor;
   border-color: color-mix(in srgb, currentColor 20%, transparent);
   padding: 14px 0;
 }
-.grace-note { margin: 4px 0 12px; font-size: 13px; opacity: .82; }
+.grace-note { margin: 4px 0 12px; font-size: 0.8125rem; opacity: .82; }
 .grace-chain, .grace-controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .grace-chain > strong, .grace-current, .grace-slots label {
   background: color-mix(in srgb, currentColor 7%, transparent);
