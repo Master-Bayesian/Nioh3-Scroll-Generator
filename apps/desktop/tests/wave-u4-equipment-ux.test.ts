@@ -143,10 +143,13 @@ test("M2: seed lookup shows the top status card without a premature terminal res
   assert.ok(locales.ui["正在按词条查找匹配种子，查找完成前下方表单已锁定"]?.length === 2);
 });
 
-test("Normal-only snapshots override any Grace name, including a synthetic Jizo restriction", () => {
-  const catalog = [{ id: 10671, name: "藏王权现的恩宠" }, { id: 20207, name: "地藏菩萨的恩宠" }];
-  const tiers = [{ rarity: 5, dropMask: 1, graces: catalog.map(e => e.id) }] as const;
-  for (const { id, name } of catalog) {
+test("PC 3.0.2.0 Grace hints respect Normal, Depths and Hell restrictions", () => {
+  const normal = [{ id: 10671, name: "藏王权现的恩宠" }, { id: 60894, name: "爱宕权现的恩宠" }];
+  const depths = [{ id: 20207, name: "地藏菩萨的恩宠" }, { id: 20120, name: "牛头天王的恩宠" }];
+  const catalog = [...normal, ...depths];
+  for (const { id, name } of normal) {
+    // Each equipment style admits only its own Normal-only Grace.
+    const tiers = [{ rarity: 5, dropMask: 1, graces: [id] }] as const;
     for (const [rarity, mask] of [[4, 1], [5, 2], [5, 4]] as const) {
       const req = effectTierRequirement(id, name, rarity, mask, tiers);
       const hint = findHigherTierHint(name, new Set(), rarity, mask, catalog, tiers);
@@ -155,9 +158,26 @@ test("Normal-only snapshots override any Grace name, including a synthetic Jizo 
       assert.equal(hint?.matches[0].requiredLabel, req.requiredLabel);
       assert.deepEqual(hint?.actions, [QUICK_SWITCH_NORMAL_R5]);
       assert.equal(findHigherTierHint(name, new Set([id]), rarity, mask, catalog, tiers), null);
-      assert.equal(effectTierRequirement(id, name, 5, 1, tiers), null);
     }
+    assert.equal(effectTierRequirement(id, name, 5, 1, tiers), null);
+    assert.equal(findHigherTierHint(name, new Set(), 5, 1, catalog, tiers), null);
   }
+
+  const tiers = [{ rarity: 5, dropMask: 4, graces: depths.map(e => e.id) }] as const;
+  for (const { id, name } of depths) {
+    for (const [rarity, mask] of [[4, 1], [5, 1], [5, 2]] as const) {
+      const req = effectTierRequirement(id, name, rarity, mask, tiers);
+      const hint = findHigherTierHint(name, new Set(), rarity, mask, catalog, tiers);
+      assert.equal(req?.requiredLabel, "稀有度 5 · 深处");
+      assert.deepEqual(req?.quickAction, QUICK_SWITCH_DEPTHS);
+      assert.equal(hint?.matches[0].requiredLabel, req.requiredLabel);
+      assert.deepEqual(hint?.actions, [QUICK_SWITCH_DEPTHS]);
+    }
+    assert.equal(effectTierRequirement(id, name, 5, 4, tiers), null);
+    assert.equal(findHigherTierHint(name, new Set(), 5, 4, catalog, tiers), null);
+  }
+  const hellTiers = [{ rarity: 5, dropMask: 4, graces: [20120] }] as const;
+  assert.equal(findHigherTierHint("地藏", new Set(), 5, 1, catalog, hellTiers), null);
   for (const mask of [1, 2, 4] as const) {
     const hint = findHigherTierHint("藏王", new Set(), 4, mask, catalog);
     assert.equal(hint?.matches[0].requiredLabel, "需 R5");
