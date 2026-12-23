@@ -480,6 +480,7 @@
                 "action"
               ]
             },
+            "advanced": { "type": "boolean" },
             "termination": {
               "enum": [
                 "catalog",
@@ -806,6 +807,7 @@
           "required": [
             "job_id",
             "query",
+            "advanced",
             "termination",
             "cursor",
             "progress",

@@ -234,6 +234,13 @@ try {
       }
       for (const amount of ["827","114514","-1","1.5","1e2","","500","826"]) {
         await input.fill(amount);
+        const syntax = /^\d+$/.test(amount);
+        const invalid = !syntax || Number(amount) > 826;
+        assert.equal(await page.locator('[data-action="prepare-prestige-edit"]').isDisabled(), invalid, amount);
+        if (invalid) {
+          const alert = await page.locator(".prestige-points-inline-editor [role=alert]").innerText();
+          assert.equal(alert.includes("826"), syntax, alert);
+        }
         await page.locator('[data-action="prepare-prestige-edit"]').evaluate(b => b.click());
         assert.equal(await page.locator(".prestige-review").count(), Number(amount==="826"),amount);
       }
@@ -377,7 +384,7 @@ try {
     await page.click(".prestige-toolbar button");
     await page.click('[data-action="edit-prestige-points"]');
     assert.equal(await page.locator(".prestige-points-inline-editor input").getAttribute("max"),max);
-    assert.equal(await page.locator('[data-action="prepare-prestige-edit"]').isDisabled(),max===null);
+    assert.equal(await page.locator('[data-action="prepare-prestige-edit"]').isDisabled(),max===null || Number(max)<500);
   }
   await page.fill(".prestige-points-inline-editor input","826");
   await page.click('[data-action="prepare-prestige-edit"]');

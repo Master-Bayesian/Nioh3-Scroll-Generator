@@ -24,7 +24,48 @@ pub(super) struct Resume {
     expires: Instant,
     token: String,
     key: Value,
+    work: Work,
+}
+// A cursor owns the immutable scope, projected tables and a rotating preparation
+// frontier. PreparedItem borrows a generator and stays local to a single pass.
+#[derive(Default)]
+struct Work {
+    scope: Option<Scope>,
+    routes: BTreeMap<u16, (Vec<u16>, bool)>,
+    tables: BTreeMap<(Vec<u16>, bool), nioh3_domain::effect::EffectResourceBytes>,
     items: BTreeMap<u16, Coverage>,
+    resolved: BTreeSet<u16>,
+}
+impl Scope {
+    fn prioritize(&mut self, resolved: &BTreeSet<u16>, coverage: &BTreeMap<u16, Coverage>) {
+        // Stable ties keep the rotation made at the previous deadline.
+        self.ids
+            .sort_by_key(|id| (resolved.contains(id), coverage.get(id).map(|c| c.next)));
+    }
+    fn advance(ids: &mut [u16], last: Option<u16>) {
+        if let Some(i) = last.and_then(|id| ids.iter().position(|v| *v == id)) {
+            ids.rotate_left(i + 1);
+        }
+    }
+}
+impl Work {
+    fn pending(&self) -> usize {
+        self.scope.as_ref().map_or(0, |s| {
+            s.ids
+                .iter()
+                .filter(|id| {
+                    !self.resolved.contains(id) && self.items.get(id).is_none_or(|c| c.next < 65536)
+                })
+                .count()
+        })
+    }
+}
+fn check_source(path: &Path, expected: &Value) -> ResultOf<()> {
+    let digest = sha256_file(path).map_err(|_| err("SOURCE_STALE"))?;
+    if *expected != digest {
+        return Err(err("SOURCE_STALE"));
+    }
+    Ok(())
 }
 pub(super) type Cache = Arc<Mutex<Option<Resume>>>;
 struct Source {
@@ -415,7 +456,7 @@ fn identity(p: &Value) -> Value {
     }
     key
 }
-fn resume(cache: &Cache, p: &Value) -> ResultOf<BTreeMap<u16, Coverage>> {
+fn resume(cache: &Cache, p: &Value) -> ResultOf<Work> {
     let mut guard = cache.lock().map_err(|_| err("AFFIX_BUSY"))?;
     if let Some(token) = p.get("cursor") {
         if !guard.as_ref().is_some_and(|v| {
@@ -425,13 +466,13 @@ fn resume(cache: &Cache, p: &Value) -> ResultOf<BTreeMap<u16, Coverage>> {
         }
         return guard
             .take()
-            .map(|v| v.items)
+            .map(|v| v.work)
             .ok_or_else(|| err("CURSOR_STALE"));
     }
     if p["action"] != "verify" {
         *guard = None
     }
-    Ok(BTreeMap::new())
+    Ok(Work::default())
 }
 impl Source {
     fn run(self, p: Value, ctx: &JobContext, save: &DecryptedSave) -> ResultOf<Value> {
@@ -469,9 +510,7 @@ impl Source {
         } else if level > 180 || p.get("mode_mask").is_some() || p["set_plus"] != "any" {
             return Err(err("UNSUPPORTED_ROUTE"));
         }
-        if p["source_sha256"] != sha256_file(&self.path)? {
-            return Err(err("SOURCE_STALE"));
-        }
+        check_source(&self.path, &p["source_sha256"])?;
         let plain = save.as_bytes();
         let progress = nioh3_save::character::generation_progress(plain);
         let state = seeds::state_from_save(progress.as_ref(), &p)
@@ -499,17 +538,46 @@ impl Source {
             deadline,
             ctx,
         };
-        let mut coverage = resume(&self.cache, &p)?;
-        let Scope {
-            mut ids,
-            mut reasons,
-        } = self.scope(&p)?;
-        if verify {
-            ids.retain(|id| p["pick"]["item_id"] == *id)
+        let mut work = resume(&self.cache, &p)?;
+        let cancelled = || {
+            json!({"equipment_affix":{"job_id":ctx.id,"query":p,"progress":state.progress,
+            "generation_context":context.name(),"termination":"cancelled","advanced":false,"cursor":null,
+            "rows":[],"choices":[],"graces":[],"counts":{"scope":0,"excluded":0,"unknown":0,"placeholders":0,
+            "unsupported":0,"blocked":0,"pending":0,"exhausted":0,"scanned":0,"total":0,"matched":0,
+            "elapsed_ms":started.elapsed().as_millis()}}})
+        };
+        if ctx.cancelled() {
+            return Ok(cancelled());
         }
+        if work.scope.is_none() {
+            let mut scope = self.scope(&p)?;
+            if verify {
+                scope.ids.retain(|id| p["pick"]["item_id"] == *id);
+            }
+            scope.ids.dedup();
+            work.scope = Some(scope);
+        }
+        if ctx.cancelled() {
+            return Ok(cancelled());
+        }
+        let routes_before = work.routes.len();
+        let before = work.resolved.len() + work.items.len();
+        let scanned_before = work.items.values().map(|c| c.next).sum::<u32>();
+        let Work {
+            scope: roster,
+            routes: projected,
+            tables,
+            items: coverage,
+            resolved,
+        } = &mut work;
+        let roster = roster
+            .as_mut()
+            .ok_or_else(|| err("GENERATION_UNAVAILABLE"))?;
+        roster.prioritize(resolved, coverage);
+        let Scope { ids, reasons } = roster;
         let scope = ids.len();
+        let prep_limit = started + Duration::from_millis(u64::from(policy.millis)) / 2;
         let mut params = p.clone();
-        let mut tables = BTreeMap::new();
         let mut routes = Vec::new();
         let rules = if let Some(pc) = self.pc {
             pc.rules()
@@ -525,11 +593,19 @@ impl Source {
         {
             return Err(err("AFFIX_QUERY_INVALID"));
         }
-        for &id in &ids {
-            if scan.stop() {
+        for &id in ids.iter() {
+            if resolved.contains(&id) || coverage.get(&id).is_some_and(|c| c.next == 65536) {
+                continue;
+            }
+            if scan.stop() || (!catalog && !routes.is_empty() && Instant::now() >= prep_limit) {
                 break;
             }
+            if let Some(key) = projected.get(&id) {
+                routes.push((id, key.clone()));
+                continue;
+            }
             if rules.item(id).is_none() {
+                resolved.insert(id);
                 reasons.unsupported += 1;
                 continue;
             }
@@ -538,12 +614,14 @@ impl Source {
                     .item(id)
                     .is_some_and(|i| i.needs_random_slot_skill_state())
             {
+                resolved.insert(id);
                 reasons.blocked += 1;
                 continue;
             }
             params["item_id"] = json!(id);
             let key = if let Some(pc) = self.pc {
                 let Ok(key) = pc.projection_key(&params, state) else {
+                    resolved.insert(id);
                     reasons.unsupported += 1;
                     continue;
                 };
@@ -558,19 +636,23 @@ impl Source {
             } else {
                 (vec![], false)
             };
+            projected.insert(id, key.clone());
             routes.push((id, key));
         }
         let gens: BTreeMap<_, _> = tables
             .iter()
+            .take_while(|_| !scan.stop())
             .filter_map(|(k, t)| self.pc.map(|pc| (k, pc.generator(t))))
             .collect();
         let mut lanes = Vec::new();
         let mut index = Index::default();
         let mut candidates = Vec::new();
+        let mut last_prepared = None;
         for (id, key) in routes {
-            if scan.stop() {
+            if scan.stop() || (!catalog && !candidates.is_empty() && Instant::now() >= prep_limit) {
                 break;
             }
+            last_prepared = Some(id);
             let generator = if self.pc.is_some() {
                 gens.get(&key)
                     .ok_or_else(|| err("GENERATION_UNAVAILABLE"))?
@@ -585,6 +667,7 @@ impl Source {
             let Ok(prepared) =
                 seeds::prepare_with_skills(generator, id, grade, state, context, skills.as_ref())
             else {
+                resolved.insert(id);
                 reasons.unsupported += 1;
                 continue;
             };
@@ -598,6 +681,7 @@ impl Source {
                     || p.get("hell_skill")
                         .is_some_and(|s| !hell_skills.iter().any(|v| *s == *v))
                 {
+                    resolved.insert(id);
                     reasons.unsupported += 1;
                     continue;
                 }
@@ -609,22 +693,25 @@ impl Source {
                 if (p["set_plus"] == "required" && !eligible)
                     || (p["set_plus"] == "excluded" && eligible)
                 {
+                    resolved.insert(id);
                     reasons.excluded += 1;
                     continue;
                 }
             }
             if grace.is_some_and(|v| !prepared.possible_graces().any(|n| n == v)) {
+                resolved.insert(id);
                 reasons.excluded += 1;
                 continue;
             }
             index.add(candidates.len(), scope, &prepared);
             candidates.push((id, generator, prepared, hell_skills));
         }
-        let unprepared = scope
-            - candidates.len()
-            - ((reasons.blocked + reasons.excluded + reasons.unsupported) as usize);
+        Scope::advance(ids, last_prepared);
+        let catalog_count = candidates.len();
+        let catalog_incomplete = catalog && candidates.len() + resolved.len() < scope;
         for (i, (id, generator, prepared, skills)) in candidates.into_iter().enumerate() {
-            if !index.possible(i, &scan.wanted) {
+            if !catalog && !index.possible(i, &scan.wanted) {
+                resolved.insert(id);
                 reasons.excluded += 1;
                 continue;
             }
@@ -675,21 +762,37 @@ impl Source {
             rows.push(row);
             c.dirty = false;
         }
-        let pending = coverage.values().filter(|c| c.next < 65536).count() + unprepared;
+        let classified = resolved.len() + coverage.len();
+        let advanced = projected.len() > routes_before
+            || classified > before
+            || !rows.is_empty()
+            || coverage.values().map(|c| c.next).sum::<u32>() > scanned_before;
         let exhausted = coverage.values().filter(|c| c.next == 65536).count();
         let matched = coverage.values().filter(|c| !c.best.is_empty()).count();
         let scanned = coverage.values().map(|c| c.next).sum::<u32>();
         let mut cursor = None;
         let mut choices = vec![];
         let mut graces = vec![];
-        if sha256_file(&self.path)? != p["source_sha256"] {
-            return Err(err("SOURCE_STALE"));
-        }
         if ctx.cancelled() {
-            termination = "cancelled";
-            rows.clear()
-        } else if catalog {
-            termination = if unprepared > 0 {
+            return Ok(cancelled());
+        }
+        check_source(&self.path, &p["source_sha256"])?;
+        let counts = json!({"scope":scope,"excluded":reasons.excluded,"unknown":reasons.unknown,"placeholders":reasons.placeholders,
+            "unsupported":reasons.unsupported,"blocked":reasons.blocked,"exhausted":exhausted,
+            "scanned":scanned,"total":scope*65536,"matched":matched,"elapsed_ms":started.elapsed().as_millis()});
+        let blocked = reasons.blocked + reasons.unsupported > 0;
+        let dirty = coverage.values().any(|c| c.dirty);
+        let pending = if catalog {
+            scope - classified - catalog_count
+        } else {
+            work.pending()
+        };
+        if ctx.cancelled() {
+            return Ok(cancelled());
+        }
+        let mut continuation = None;
+        if catalog {
+            termination = if catalog_incomplete {
                 "time_limit"
             } else {
                 "catalog"
@@ -707,29 +810,30 @@ impl Source {
                 return Err(err("AFFIX_PREVIEW"));
             }
             termination = "verified";
-        } else if pending == 0 && !coverage.values().any(|c| c.dirty) {
-            termination = if reasons.blocked + reasons.unsupported > 0 {
-                "blocked"
-            } else {
-                "exhausted"
-            };
+        } else if pending == 0 && !dirty {
+            termination = if blocked { "blocked" } else { "exhausted" };
         } else {
             let token = new_snapshot_id();
-            *self.cache.lock().map_err(|_| err("AFFIX_BUSY"))? = Some(Resume {
+            continuation = Some(Resume {
                 token: token.clone(),
                 expires: Instant::now() + Duration::from_secs(300),
                 key: identity(&p),
-                items: coverage,
+                work,
             });
             cursor = Some(token);
         }
-        let result = json!({"equipment_affix":{"job_id":ctx.id,"query":p,"progress":state.progress,"generation_context":context.name(),
+        let mut result = json!({"equipment_affix":{"job_id":ctx.id,"query":p,"progress":state.progress,"generation_context":context.name(),
         "termination":termination,"cursor":cursor,"rows":rows,"choices":choices,"graces":graces,
-        "counts":{"scope":scope,"excluded":reasons.excluded,"unknown":reasons.unknown,"placeholders":reasons.placeholders,
-        "unsupported":reasons.unsupported,"blocked":reasons.blocked,"pending":pending,"exhausted":exhausted,
-        "scanned":scanned,"total":scope*65536,"matched":matched,"elapsed_ms":started.elapsed().as_millis()}}});
+        "advanced":advanced,"counts":counts}});
+        result["equipment_affix"]["counts"]["pending"] = json!(pending);
         if result.to_string().len() > 512 * 1024 {
             return Err(err("AFFIX_BOUNDS"));
+        }
+        if ctx.cancelled() {
+            return Ok(cancelled());
+        }
+        if let Some(next) = continuation {
+            *self.cache.lock().map_err(|_| err("AFFIX_BUSY"))? = Some(next);
         }
         Ok(result)
     }
@@ -741,6 +845,71 @@ mod tests {
     use super::*;
     use nioh3_domain::equipment_generation::PlayerState;
     #[test]
+    fn affix_short_preparation_resumes_at_unseen_identity() -> ResultOf<()> {
+        let cache = Cache::default();
+        let p = json!({"cursor":"short","policy":{"millis":1}});
+        let mut work = Work::default();
+        let mut ids = vec![1, 2, 3, 4];
+        // The deadline interrupts preparation after two lanes. One finished
+        // classification, and one has a partially scanned seed interval.
+        Scope::advance(&mut ids, Some(2));
+        work.resolved.insert(1);
+        work.items.insert(
+            2,
+            Coverage {
+                next: 64,
+                ..Coverage::default()
+            },
+        );
+        work.routes.insert(2, (vec![], false));
+        work.scope = Some(Scope {
+            ids,
+            reasons: Reasons::default(),
+        });
+        *cache.lock().unwrap() = Some(Resume {
+            expires: Instant::now() + Duration::from_secs(1),
+            token: "short".into(),
+            key: identity(&p),
+            work,
+        });
+        let mut next = resume(&cache, &p)?;
+        assert_eq!(next.pending(), 3);
+        let scope = next.scope.as_mut().unwrap();
+        scope.prioritize(&next.resolved, &next.items);
+        assert_eq!(scope.ids, [3, 4, 2, 1]);
+        assert_eq!(next.items[&2].next, 64);
+        assert!(next.routes.contains_key(&2));
+        Ok(())
+    }
+    #[test]
+    fn affix_pending_is_unique_and_io_is_path_free() {
+        let mut work = Work {
+            scope: Some(Scope {
+                ids: vec![9],
+                reasons: Reasons::default(),
+            }),
+            ..Work::default()
+        };
+        assert_eq!(work.pending(), 1);
+        work.items.insert(
+            9,
+            Coverage {
+                next: 1,
+                ..Coverage::default()
+            },
+        );
+        assert_eq!(work.pending(), 1);
+        work.items.get_mut(&9).unwrap().next = 65536;
+        assert_eq!(work.pending(), 0);
+        let error = check_source(
+            &std::env::temp_dir().join("SENTINEL-ACCOUNT/missing.bin"),
+            &Value::Null,
+        )
+        .unwrap_err();
+        assert_eq!(error.job_code(), "SOURCE_STALE");
+        assert_eq!(error.message, "SOURCE_STALE");
+    }
+    #[test]
     fn affix_cursor_expiry_cancellation_and_bounds() -> ResultOf<()> {
         let cache = Cache::default();
         let p = json!({"cursor":"a","snapshot_id":"s1","want":[[2,3],[3]],"mode_mask":2});
@@ -749,7 +918,7 @@ mod tests {
                 expires,
                 token: "a".into(),
                 key: identity(&p),
-                items: BTreeMap::new(),
+                work: Work::default(),
             })
         };
         *cache.lock().unwrap() = saved(Instant::now() + Duration::from_secs(1));
@@ -833,6 +1002,10 @@ mod tests {
             );
             Ok(page.clone())
         };
+        let cancelled = JobContext::affix_fixture(Arc::new(AtomicBool::new(true)));
+        let stopped = source().run(p.clone(), &cancelled, &save)?;
+        assert_eq!(stopped["equipment_affix"]["termination"], "cancelled");
+        assert!(cache.lock().unwrap().is_none());
         let catalog = call(&p)?;
         assert_eq!(catalog["termination"], "catalog");
         // A feasible union member is not necessarily drawn in this bounded pass.
@@ -876,6 +1049,29 @@ mod tests {
         next["cursor"] = page["cursor"].clone();
         let resumed = call(&next)?;
         assert!(resumed["counts"]["scanned"].as_u64() > page["counts"]["scanned"].as_u64());
+        assert_eq!(resumed["advanced"], true);
+        if pc.is_some() {
+            for set in [42913, 44682, 24986] {
+                let mut q = p.clone();
+                q.as_object_mut().unwrap().remove("subtype");
+                q["major"] = json!("armor");
+                q["set_id"] = json!(set);
+                let roster = source().scope(&q)?;
+                assert!(!roster.ids.is_empty());
+                for id in roster.ids {
+                    assert_eq!(CATALOG.get().unwrap().items[&id].set_id, set);
+                }
+            }
+        }
+        let mut short = p.clone();
+        short["policy"]["millis"] = json!(1);
+        let short_page = call(&short)?;
+        assert!(short_page["counts"]["pending"].as_u64() <= short_page["counts"]["scope"].as_u64());
+        short["cursor"] = short_page["cursor"].clone();
+        let again = call(&short)?;
+        assert!(again["counts"]["pending"].as_u64() <= again["counts"]["scope"].as_u64());
+        assert!(cache.lock().unwrap().as_ref().unwrap().work.scope.is_some());
+        assert_eq!(again["advanced"], false);
         let best = &page["rows"][0]["outcomes"][0];
         p["action"] = json!("verify");
         p["pick"] = json!({"seed":best["seed"],"item_id":best["item_id"],"candidate_digest":best["candidate_digest"]});

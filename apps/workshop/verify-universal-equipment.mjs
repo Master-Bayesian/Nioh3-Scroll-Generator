@@ -16,7 +16,7 @@ function fixture() {
     candidate_digest: "e".repeat(64),
     quality: 89,
     roles: ["random"],
-    set_bonus_plus: false,
+    set_bonus_plus: true,
     slots: Array.from({ length: 7 }, (_, index) => ({
       index,
       effect_id: index ? 4294967295 : 44634,
@@ -35,6 +35,7 @@ function fixture() {
     if (method === "save.equipment_affix_search") {
       const job_id = "fixture-" + test.calls.length;
       const page = {
+        advanced: true,
         job_id,
         query: structuredClone(q),
         generation_context: "reward_zero_flags",
@@ -48,7 +49,7 @@ function fixture() {
                 ? "exhausted"
                 : "pass_limit",
         cursor: q.action === "search" && !q.cursor ? "next" : null,
-        choices: [[44634, 1]],
+        choices: [[2254, 1], [2279, 1], [44634, 1]],
         graces: [],
         counts: {
           scope: 1,
@@ -78,6 +79,17 @@ function fixture() {
                 },
               ],
       };
+      if (q.set_id && page.rows.length) {
+        const item = {42913:6804,44682:9366,24986:54932}[q.set_id];
+        page.rows[0].item_id = item;
+        page.rows[0].outcomes[0].item_id = item;
+      }
+      if (q.action === "search" && ["stall","limit"].includes(test.fault)) {
+        page.termination = "pass_limit";
+        page.cursor = job_id;
+        page.advanced = test.fault !== "stall";
+        if (!page.advanced) page.rows = [];
+      }
       if (q.action === "verify" && test.fault === "seed") page.rows[0].outcomes[0].seed++;
       if (q.action === "verify" && test.fault === "mask") page.query.mode_mask = 4;
       const job = {
@@ -124,6 +136,8 @@ function fixture() {
     if (["runtime.equipment_add_status", "runtime.equipment_add_cancel"].includes(method))
       return { equipment_add: structuredClone(operation) };
     if (method.includes("_execute") || method === "save.commit") throw Error("Unexpected write");
+    if (test.fault === "changed" && ["save.character","save.inventory"].includes(method))
+      return {...await base(cmd),source_sha256:"c".repeat(64)};
     return base(cmd);
   };
   function assertFixture(ok) {
@@ -131,6 +145,8 @@ function fixture() {
   }
   window.operations.snapshot = async (role, id) => {
     assertFixture(role === "save");
+    if (test.fault === "interrupt") {test.fault = "";test.lost = id;throw Error("INTERRUPTED");}
+    if (test.lost) {assertFixture(id === test.lost);test.lost = null;}
     return structuredClone(jobs.get(id));
   };
   window.operations.cancel = async (role, id) => {
@@ -156,8 +172,30 @@ export async function verifyUniversal(openEditor, output, record) {
     assert.equal(await action("specified-mode").getAttribute("aria-pressed"), "true");
     async function choose() {
       await action("specified-mode").press("ArrowRight");
+      const set = page.locator('[data-field="affix-set"]');
+      for (const id of [42913,44682,24986]) {
+        await set.selectOption(String(id));
+        await action("affix-catalog").click();
+        await phase("draft");
+        assert.equal(await page.evaluate(() => window.affix.calls.at(-1).params.set_id),id);
+      }
+      await set.selectOption("0");
       await action("affix-catalog").click();
       const picker = page.locator(".affix-search .effect-picker input");
+      for (const colors of ["on","off"]) {
+        await page.evaluate(value => document.documentElement.dataset.affixRarityColors = value, colors);
+        await picker.click();
+        const option = id => page.locator('.affix-search [data-effect-id="'+id+'"]');
+        assert.notEqual(await option(2254).innerText(),await option(2279).innerText());
+        await picker.press("Escape");
+      }
+      await picker.click();
+      await page.locator('.affix-search [data-effect-id="2254"]').click();
+      assert.match(await page.locator(".affix-actions button").filter({hasText:"体力"}).innerText(), /#1/);
+      await picker.click();
+      await page.locator('.affix-search [data-effect-id="2279"]').click();
+      await page.locator(".affix-actions button").filter({hasText:"#2"}).click();
+      await page.locator('.affix-search .affix-actions input[type=checkbox]').first().check();
       await picker.click();
       await page.locator('.affix-search [data-effect-id="44634"]').click();
       await action("affix-search").click();
@@ -167,6 +205,22 @@ export async function verifyUniversal(openEditor, output, record) {
     await action("affix-continue").click();
     await action("affix-continue").waitFor({ state: "hidden" });
     await phase("results");
+    await fault("interrupt");
+    await action("affix-search").click();
+    await phase("failed");
+    await action("affix-search").click();
+    await phase("results");
+    assert.equal(await page.evaluate(() => window.affix.lost),null);
+    const auto = page.locator('.affix-search input[type=checkbox]').last();
+    for (const [mode, count] of [["stall",1],["limit",9]]) {
+      await fault(mode);
+      const before = (await calls()).length;
+      await action("affix-search").click();
+      await auto.check();
+      await page.waitForFunction(() => ![...document.querySelectorAll('.affix-search input[type=checkbox]')].at(-1).checked);
+      assert.equal((await calls()).length-before,count);
+      assert.match(await page.locator('.affix-search > [role=status]').innerText(), /没有进展|8/);
+    }
     for (const f of ["seed", "mask"]) {
       await fault(f);
       await action("affix-adopt").click();
@@ -195,6 +249,36 @@ export async function verifyUniversal(openEditor, output, record) {
         await page.locator(".language-button").click();
         await page.locator(".side-popup button").filter({ hasText: title }).click();
       }
+      const setLabels = {
+        "zh-CN":["怨恨盖世","风流才智之士","绝景哉"],
+        "en-US":["Matchless Resentment","Exemplary Eye for Elegance","Picturesque Scenery"],
+        "ja-JP":["怨憎蓋世","風流の利発人","絶景かな"],
+      };
+      assert.ok((await page.locator(".affix-hit b").innerText()).includes(
+        {"zh-CN":"套装效果+","en-US":"Set Bonus+","ja-JP":"揃え効果+"}[locale]));
+      const options = await page.locator('[data-field="affix-set"] option').evaluateAll(rows => rows.map(o=>[o.value,o.textContent]));
+      const byId = new Map(options);
+      assert.equal(byId.size,options.length);
+      for (const [i,id] of ["42913","44682","24986"].entries())
+        assert.equal(byId.get(id),setLabels[locale][i]+" ("+(i===2?11:7)+")");
+      const set = page.locator('[data-field="affix-set"]');
+      const itemLabels = {
+        "zh-CN":["凶王之剑","大般若长光·刨切","万两义贼手甲钩"],
+        "en-US":["Kyo-Oh's Blade","Wisdom Sutra Sword & Plane Cutter","Thief's Talons"],
+        "ja-JP":["凶王の剣","大般若長光・鉋切","万両義賊の手甲鉤"],
+      };
+      for (const [i,id] of [42913,44682,24986].entries()) {
+        await set.selectOption(String(id));
+        await action("affix-search").click();
+        await phase("results");
+        assert.equal(await page.evaluate(() => window.affix.calls.at(-1).params.set_id),id);
+        assert.equal(await page.locator(".affix-search article h4").innerText(),itemLabels[locale][i]);
+      }
+      await set.selectOption("0");
+      await action("affix-catalog").click();
+      await phase("draft");
+      await action("affix-search").click();
+      await phase("results");
       await action("affix-adopt").focus();
       for (const [width, height] of [
         [1280, 720],
@@ -221,8 +305,24 @@ export async function verifyUniversal(openEditor, output, record) {
       await page.screenshot({ path: join(output, "affix-save-" + locale + ".png") });
     }
     await page.evaluate(() => document.documentElement.style.removeProperty("font-size"));
+    await page.setViewportSize({width:1280,height:720});
+    await action("affix-adopt").scrollIntoViewIfNeeded();
+    const anchor = await page.locator(".affix-search").evaluate(el=>el.scrollTop);
     await action("affix-adopt").click();
     await action("queue-equipment-seed").waitFor();
+    assert.match(await page.locator(".seed-want-chips .seed-chip").first().innerText(),/または.*✓/);
+    await page.locator('[data-field-name="plus"] input').fill("1");
+    await action("queue-equipment-seed").waitFor({state:"hidden"});
+    assert.match(await page.locator(".seed-want-chips .seed-chip").first().innerText(),/体力.*または.*技の深奥/);
+    await action("universal-mode").click();
+    assert.equal(await page.locator(".affix-search").evaluate(el=>el.scrollTop),anchor);
+    assert.ok(await action("affix-continue").isVisible());
+    assert.ok(await action("affix-adopt").isVisible());
+    const picks = () => page.evaluate(() => window.affix.calls.filter(c=>c.params?.action==="verify").length);
+    const beforePick = await picks();
+    await action("affix-adopt").click();
+    await action("queue-equipment-seed").waitFor();
+    assert.equal(await picks(),beforePick+1);
     assert.equal(await page.locator(".character-queue li").count(), 0);
     assert.ok(!(await calls()).some((m) => m.includes("prepare") || m.includes("execute")));
     await action("queue-equipment-seed").click();
@@ -234,6 +334,11 @@ export async function verifyUniversal(openEditor, output, record) {
       [10175, 321, 1, "e".repeat(64), [3, 2, 1, 0]],
     );
     assert.equal((await calls()).filter((m) => m === "save.character").length, 0);
+    await fault("changed");
+    await page.locator(".character-toolbar > button").first().click();
+    await page.locator(".character-queue [role=alert]").waitFor();
+    assert.ok(await page.locator(".character-queue button.primary").isDisabled());
+    assert.ok(!(await calls()).includes("save.prepare_character_edit"));
     record(
       "Universal save adoption, wrong seed/mask, continuation, pre-ack cancellation and explicit queue",
       true,
@@ -245,36 +350,47 @@ export async function verifyUniversal(openEditor, output, record) {
     await live.locator(".character-modes button").first().click();
     await live.locator(".character-sections button").nth(1).click();
     const button = (name) => live.locator('[data-action="' + name + '"]');
-    await button("universal-mode").click();
-    await button("affix-catalog").click();
-    await live.locator(".affix-search .effect-picker input").click();
-    await live.locator('.affix-search [data-effect-id="44634"]').click();
-    await button("affix-search").click();
-    await button("affix-adopt").click();
-    await button("prepare-equipment").waitFor();
-    assert.equal(await live.locator('[data-field="seed"]').inputValue(), "321");
-    assert.equal(await live.locator(".live-equipment-form .seed-chip").count(), 1);
+    async function chooseLive() {
+      await button("universal-mode").click();
+      await button("affix-catalog").click();
+      await live.locator(".affix-search .effect-picker input").click();
+      await live.locator('.affix-search [data-effect-id="2254"]').click();
+      await live.locator('.affix-search .affix-actions input[type=checkbox]').first().check();
+      await live.locator(".affix-search .effect-picker input").click();
+      await live.locator('.affix-search [data-effect-id="44634"]').click();
+      await button("affix-search").click();
+      await button("affix-adopt").click();
+      await button("prepare-equipment").waitFor();
+      assert.equal(await live.locator('[data-field="seed"]').inputValue(), "321");
+      assert.equal(await live.locator(".live-equipment-form .seed-chip").count(), 1);
+    }
+    await chooseLive();
     assert.equal(
       await live.evaluate(() => window.affix.calls.filter((c) => c.method.includes("_prepare")).length),
       0,
     );
-    for (const problem of ["roll", "missing", ""]) {
+    for (const problem of ["roll", "missing", "", "truncated", "absent", "invalid"]) {
+      if (["truncated","absent","invalid"].includes(problem)) await chooseLive();
       await live.evaluate((f) => {
         window.affix.fault = f;
       }, problem);
       await button("prepare-equipment").click();
       await button("confirm-equipment").waitFor();
-      assert.equal(await button("confirm-equipment").isDisabled(), !!problem);
+      assert.equal(await button("confirm-equipment").isDisabled(), ["roll","missing"].includes(problem));
       assert.ok(await button("execute-equipment").isDisabled());
-      if (!problem) {
+      if (!["roll","missing"].includes(problem)) {
+        assert.match(await live.locator(".live-equipment-state-panel").innerText(),/体力.*或者.*✓.*技之深奥/);
         await button("confirm-equipment").check();
         assert.ok(await button("execute-equipment").isEnabled());
-        await live.evaluate(() => {
+        await live.evaluate((problem) => {
           const k = "nioh3-live-equipment-add";
           const v = JSON.parse(localStorage.getItem(k));
-          delete v.expected;
+          if (problem === "absent") {localStorage.removeItem(k);return;}
+          if (problem === "invalid") v.expected.slots.pop();
+          else delete v.expected;
+          if (problem === "truncated") delete v.version;
           localStorage.setItem(k, JSON.stringify(v));
-        });
+        },problem);
         await live.locator(".character-sections button").first().click();
         await live.locator(".character-sections button").nth(1).click();
         await button("confirm-equipment").waitFor();
@@ -283,9 +399,14 @@ export async function verifyUniversal(openEditor, output, record) {
       await button("cancel-equipment").click();
       await button("new-equipment").click();
     }
+    await chooseLive();
+    await live.locator('[data-field="plus"]').fill("1");
+    await live.locator('[data-field="level"]').fill("190");
+    assert.match(await live.locator(".live-equipment-form .seed-chip").innerText(), /体力.*或者.*技之深奥/);
+    assert.ok(await button("prepare-equipment").isDisabled());
     const trace = await live.evaluate(() => window.affix.calls.map((c) => c.method));
     assert.equal(trace.filter((m) => m.endsWith("_execute")).length, 0);
-    assert.equal(trace.filter((m) => m.endsWith("_prepare")).length, 3);
+    assert.equal(trace.filter((m) => m.endsWith("_prepare")).length, 6);
     assert.ok(trace.includes("runtime.equipment_add_status"));
     await live.close();
     await writeFile(join(output, "universal-equipment.json"), JSON.stringify({ geometry, trace }, null, 2));

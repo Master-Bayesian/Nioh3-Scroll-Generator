@@ -146,6 +146,10 @@ fn skill_capacity_reads_a_registered_save_through_the_real_rust_worker() {
         result["result"]["skill_capacity"]["summary"][0]["gap_notes"],
         8
     );
+    assert_eq!(
+        result["result"]["source_sha256"],
+        sha256_hex(&encrypted).to_uppercase()
+    );
     assert_eq!(result["result"]["skill_capacity"]["dlc2"], false);
     assert_eq!(
         result["result"]["skill_capacity"]["regions"]

@@ -2698,3 +2698,7 @@ R5 初版	R5 First clear	R5 初版
 类型	Type	種類
 显示备选种子	Show alternative seeds	別のシードも表示
 实时预览与已选装备不一致或缺少核对信息，请取消后重新搜索。	The live preview differs from the selection or lacks verification data. Cancel and search again.	リアルタイムプレビューが選択内容と異なるか、照合情報が不足しています。キャンセルして再検索してください。
+或者	or	または
+本轮搜索没有进展，已停止自动搜索。	Automatic search stopped because this pass made no progress.	今回の検索に進展がなかったため、自動検索を停止しました。
+已自动续搜 8 轮，可手动继续。	Automatic search stopped after 8 passes. You can continue manually.	自動検索を8回で停止しました。手動で続行できます。
+清单中有其他存档或旧快照的装备，请移除并重新核对。	Remove and reverify queued equipment from another save or an older snapshot.	別のセーブまたは古い読み込み時点の装備をリストから削除し、再確認してください。

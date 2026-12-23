@@ -111,6 +111,13 @@ export const ADD_SETS: [string, number][] = [...ADD_CATALOG.reduce((sets, item) 
   if (set != null) sets.set(String(set), (sets.get(String(set)) ?? 0) + 1);
   return sets;
 }, new Map<string, number>())].sort(([left], [right]) => setName(Number(left)).localeCompare(setName(Number(right)), "zh-CN"));
+export function localizedAddSets() {
+  return ADD_SETS.flatMap(([id, count]) => {
+    const name = SET_NAMES.get(Number(id));
+    const translated = name && localizeName(name);
+    return translated ? [{ id, count, name: translated }] : [];
+  });
+}
 /** Types present in each class of the add catalog, in menu order. */
 export const ADD_TYPES = new Map(MAJOR_ORDER.map(major => [
   major,

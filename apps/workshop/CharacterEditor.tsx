@@ -1,5 +1,5 @@
-import {UniversalEquipmentSearch} from "./UniversalEquipmentSearch";
-import {groups as affixGroups, sameFields, type Adoption} from "../../packages/contracts/equipment-affix";
+import {UniversalEquipmentSearch,wantedLabel} from "./UniversalEquipmentSearch";
+import {groups as affixGroups, sameFields, affixOwner, ownsAffix, type AffixOwner, type Adoption} from "../../packages/contracts/equipment-affix";
 import {rememberGeneration} from "./scroll-defaults";
 import {sessionOwner, sessionRead} from "../desktop/src/session-reads";
 import { selectEquipment as readSelection, readValues, type SelectionView } from "./equipment-reads";
@@ -154,6 +154,7 @@ interface NewEquipmentRequest {
 }
 /** One wanted effect: ids that read the same, any of which counts. */
 interface WantedEffect {
+  original?: readonly number[];
   key: string;
   ids: number[];
 }
@@ -594,7 +595,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   const [addSchool, setAddSchool] = useState("");
   const equipmentFavorites = useEquipmentFavorites();
   /** Items waiting to be added together in one plan. */
-  const [queue, setQueue] = useState<{ key: number; request: NewEquipmentRequest; modded: boolean; candidate?: EquipmentSeeds["outcomes"][number] }[]>([]);
+  const [queue, setQueue] = useState<{ key: number; owner?: AffixOwner; request: NewEquipmentRequest; modded: boolean; candidate?: EquipmentSeeds["outcomes"][number] }[]>([]);
   const queueKey = useRef(0);
   /** The player confirmed the game is at the title screen. */
   const [titleConfirmed, setTitleConfirmed] = useState(false);
@@ -1020,18 +1021,19 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       return;
     }
     let live = true;
+    const current = () => live && (mode !== "save" || saveSession?.getSnapshot().inventory === save?.inventory);
     setRuleState({ kind: "checking", identity: ruleIdentity });
     setValueState(null);
     void readSelection(pc30001 && mode === "save" ? "save" : "runtime", {
       item_id: row.item_id, rarity, level, mode_mask: dropMask, hell: draftHell,
       adding, familiarity: draftFamiliarity ?? 0, slots: slotRequests,
-    }, () => live, fullFamiliarity).then(view => {
-      if (!live) return;
+    }, current, fullFamiliarity).then(view => {
+      if (!current()) return;
       if (pc30001 || view.rules.roles) setRuleState({kind:"ready", identity:ruleIdentity, ...view});
       else setRuleState({kind:"unverified",identity:ruleIdentity});
-    }).catch(() => { if (live) setRuleState({kind:"unverified",identity:ruleIdentity}); });
+    }).catch(() => { if (current()) setRuleState({kind:"unverified",identity:ruleIdentity}); });
     return () => { live = false; };
-  }, [ruleIdentity, ruleRetry]);
+  }, [ruleIdentity, ruleRetry, save?.inventory]);
 
   const projection = ruleState.kind === "ready" && ruleState.identity === ruleIdentity ? ruleState : null;
   const tierSnapshots = projection?.tiers ?? NO_TIERS;
@@ -1237,7 +1239,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   const weaponDraftBlocked = isWeaponSkillDraftBlocking(weaponDraft)
     || (!seedMode && weaponDraft.kind === "hell" && !rules?.hell_skills?.includes(weaponDraft.skill));
   const draftPlus = draft ? parseAmount(draft.plus, 65535) : null;
-  const wantedKey = wanted.map(entry => entry.key).join(";");
+  const wantedKey = JSON.stringify(wanted);
   const seedDifficulty = generation?.difficulties.find(entry => entry.difficulty === (difficulty ?? generation.difficulty));
   const seedSearchIdentity = JSON.stringify({
     mode,
@@ -1316,13 +1318,17 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     setWanted(previous => {
       const next: WantedEffect[] = [];
       for (const entry of previous) {
-        const option = [...wantOptions.entries()].find(([, option]) => option.ids.some(id => entry.ids.includes(id)));
+        // Preserve the complete adopted predicate until explicit chip removal,
+        // even when this item only lists a subset (or an innate is fixed).
+        if (entry.original) { next.push(entry); continue; }
+        const option = [...wantOptions.entries()].find(([, option]) => sameFields(option.ids, entry.ids));
         if (option && !next.some(kept => kept.key === option[0])) next.push({ key: option[0], ids: option[1].ids });
       }
       return JSON.stringify(previous) === JSON.stringify(next) ? previous : next;
     });
   }, [wantOptions, rules, newItem?.item_id, rarity, level, draftHell,fromUniversal]);
-  const wantCandidates = useMemo(() => {
+  const wantScope = useMemo(() => [...wantOptions.values()].map(option => option.candidate), [wantOptions]);
+  const wantCandidates = useMemo(() => () => {
     if (!seedMode) return [];
     const chosen = wanted.map(entry => ({ entry, candidate: wantOptions.get(entry.key)?.candidate }));
     const available: Candidate[] = [];
@@ -1395,7 +1401,8 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   const rolePools = useMemo(() => {
     const build = (rows: Candidate[]) => {
       const byId = new Map(rows.map(candidate => [candidate.id,candidate]));
-      return {byId, rows:[...byId.values()]};
+      const scopeRows = [...byId.values()];
+      return {byId, rows:scopeRows, index:pickerScope(scopeRows,candidateLabel,locale)};
     };
     const pool = (rows: EquipmentRules["random_pool"]) => build((rows ?? []).map(entry => ({...entry,id:entry.effect_id})));
     return {
@@ -1404,7 +1411,8 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       grace:build([...(rules?.graces ?? []).map(id => ({id})),...blacksmithOnlyGraces(rules).map(id => ({id,blacksmithTemper:true}))]),
       hell:pool(rules?.hell_pool), random:pool(rules?.random_pool), skill:pool(rules?.skill_pool), empty:build([]),
     };
-  }, [rules]);
+  }, [rules,candidateLabel,locale]);
+  const allIndex = useMemo(() => modded ? pickerScope(ALL_EFFECTS,candidateLabel,locale) : undefined, [modded,candidateLabel,locale]);
   const scopeFor = (index:number) => {
     const role = rules?.roles?.[index];
     return rolePools[role === "random" && skillSlot(index) ? "skill" : role ?? "empty"];
@@ -2414,7 +2422,9 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
         ...(seedResult.hell ? { hell_skill: draft.hell_skill } : {}),
         ...(canEnhanced && draft.enhanced_skill > 0 ? { enhanced_skill: draft.enhanced_skill } : {}),
       };
-      setQueue([...queue, { key: ++queueKey.current, request, modded: false, candidate: structuredClone(selectedOutcome) }]);
+      if (fromUniversal && !ownsAffix(fromUniversal, saveSession?.getSnapshot().inventory, pc30001 ? "3.0.2.0" : "2.0.2.0"))
+        throw Error("SOURCE_STALE");
+      setQueue([...queue, { key: ++queueKey.current, owner: fromUniversal || undefined, request, modded: false, candidate: structuredClone(selectedOutcome) }]);
       setPlan(null);
       setMessage("已加入待添加清单。可以继续挑选其他装备，全部选好后点“生成修改计划”。");
     });
@@ -2456,9 +2466,12 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   }
 
   /** Turn the waiting list into one save plan. */
+  const staleQueue = (session: typeof save) => queue.some(({owner}) => owner && (
+    session?.selected?.save_id !== owner.save_id || !ownsAffix(owner, session.inventory, pc30001 ? "3.0.2.0" : "2.0.2.0")));
   function planQueue() {
     return run(async () => {
       if (!queue.length) throw new Error("待添加清单是空的。请先在左侧选一件装备，设置好后点“加入待添加清单”。");
+      if (staleQueue(saveSession!.getSnapshot())) throw Error("SOURCE_STALE");
       await submit({ add: queue.map(entry => entry.request) });
     });
   }
@@ -2683,7 +2696,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     const inv=saveSession?.getSnapshot().inventory;
     const played=generation?.difficulties.find(row=>row.difficulty===q.difficulty);
     if(busy||plan||!characterMatchesSave||q.target!=="save"||!ADDABLE_IDS.has(hit.item_id)||
-       inv?.snapshot_id!==q.snapshot_id||inv.source_sha256!==q.source_sha256||inv.save_id!==q.save_id||
+       !ownsAffix(q,inv,pc30001?"3.0.2.0":"2.0.2.0")||
        !sameFields(played?.progress,progress)||q.hell&&!skills.length)throw Error("SOURCE_STALE");
     const item:EquipmentFieldsWithEnhanced={slot_index:NEW_SLOT,item_id:hit.item_id,appearance_id:hit.item_id,
       quantity:1,level:q.level,level_before_forge:q.level,plus:q.plus,familiarity:0,inventory_key:0,
@@ -2701,9 +2714,9 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       progress,hell_skills:skills,seeds:covered,empty:0,matches:1,outcomes:[candidate]};
     resetSlotEditGuards();clearDockNotice();setSelected(NEW_SLOT);setModded(false);setWeaponPending(null);
     setNewItem(item);setDraft(draftOf(item));setDropMask(q.mode_mask??1);setDifficulty(q.difficulty);
-    setWanted(want.map((ids,i)=>({key:"affix-"+i,ids})));
+    setWanted(want.map((ids,i)=>({key:"affix-"+i,ids:[...ids],original:Object.freeze([...ids])})));
     adopting.current=identity===seedSearchIdentity?null:identity;
-    dispatchSeed({type:"adopt",identity,requestId:++seedRequestId.current,result,candidateDigest:hit.candidate_digest});
+    dispatchSeed({type:"adopt",owner:affixOwner(q),identity,requestId:++seedRequestId.current,result,candidateDigest:hit.candidate_digest});
   }
   const chooseNewItem = (itemId: number) => {
     // Start at the highest level the character's equipment has reached.
@@ -3105,7 +3118,8 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
           </li>
         ))}
       </ul>
-      <button className="primary" onClick={planQueue} disabled={busy || !!save?.busy}>生成修改计划</button>
+      {staleQueue(save) && <p role="alert">清单中有其他存档或旧快照的装备，请移除并重新核对。</p>}
+      <button className="primary" onClick={planQueue} disabled={busy || !!save?.busy || staleQueue(save)}>生成修改计划</button>
       <button onClick={() => { setQueue([]); setPlan(null); }} disabled={busy}>清空</button>
     </section>
   ) : null;
@@ -3158,13 +3172,13 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
                 data-affix-tier={wantRarity ? String(wantRarity.tier) : undefined}
               >
                 {wantRarity && <span className="scroll-effect-rarity" data-color={wantRarity.color} aria-hidden="true" />}
-                {pickerLabel(wantOptions.get(entry.key)?.candidate ?? { id: entry.ids[0] },candidateLabel,pickerScope(wantCandidates,candidateLabel,locale),showIds,activeValueContext).text}
+                {entry.original ? wantedLabel(entry.original,selectedOutcome?.effects) : pickerLabel(wantOptions.get(entry.key)?.candidate ?? { id: entry.ids[0] },candidateLabel,pickerScope(wantScope,candidateLabel,locale),showIds,activeValueContext).text}
                 <button type="button" aria-label="移除" onClick={() => setWanted(wanted.filter(other => other.key !== entry.key))}>×</button>
               </span>
             );
           })}
           {wanted.length < 7 ? (
-            <EffectPicker value="" candidates={wantCandidates} showIds={showIds} valueContext={activeValueContext} label={candidateLabel} onPick={pickWanted} accessibleName="点这里添加想要的词条" placeholder="点这里添加想要的词条" unlockHint={renderTierUnlockHint(() => wantCandidates)} />
+            <EffectPicker value="" candidates={wantScope} provideCandidates={wantCandidates} showIds={showIds} valueContext={activeValueContext} label={candidateLabel} onPick={pickWanted} accessibleName="点这里添加想要的词条" placeholder="点这里添加想要的词条" unlockHint={renderTierUnlockHint(wantCandidates)} />
           ) : null}
         </div>
       </div>}
@@ -3538,7 +3552,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
               >
                 <td>{role ? ROLE_LABEL[role] ?? role : "—"}</td>
                 <td className={conflict?.effectConflict ? "is-conflict" : undefined} data-conflict={conflict?.effectConflict ? "true" : undefined}>
-                  <EffectPicker value={effect.id} showIds={showIds} star={effectiveStar} candidates={modded ? ALL_EFFECTS : scopeFor(index).rows} overrides={modded ? scopeFor(index).byId : undefined} provideCandidates={slotCandidates} valueContext={{ ...activeValueContext, appliedId: slotFamiliarityActive(index) ? row.effects[index]?.effect_id : undefined }} label={candidateLabel} accessibleName={localize("词条") + " " + (index + 1)} onPick={candidate => pickEffect(index, candidate)} unlockHint={!modded ? renderTierUnlockHint(slotCandidates) : undefined} />
+                  <EffectPicker value={effect.id} showIds={showIds} star={effectiveStar} indexedScope={modded ? allIndex : scopeFor(index).index} candidates={modded ? ALL_EFFECTS : scopeFor(index).rows} overrides={modded ? scopeFor(index).byId : undefined} provideCandidates={slotCandidates} valueContext={{ ...activeValueContext, appliedId: slotFamiliarityActive(index) ? row.effects[index]?.effect_id : undefined }} label={candidateLabel} accessibleName={localize("词条") + " " + (index + 1)} onPick={candidate => pickEffect(index, candidate)} unlockHint={!modded ? renderTierUnlockHint(slotCandidates) : undefined} />
                   {pc30001 && modded && id !== null && id !== EMPTY_EFFECT && (
                     <span className="character-star-repair">
                       <button

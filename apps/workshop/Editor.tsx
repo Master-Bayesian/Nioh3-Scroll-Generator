@@ -6,7 +6,7 @@ import { sameSnapshot } from "../desktop/src/save-session";
 import { Notice } from "./Notice";
 import {CountEditor} from "./CountEditor";
 import {ScrollCompletion} from "./ScrollCompletion";
-import { localize } from "./presentation";
+import { localize, useUiLocale } from "./presentation";
 import { useDialogBackdropDismiss } from "./use-dialog-backdrop-dismiss";
 import React, { useEffect, useState, useRef } from "react";
 import { data, ruleValueLabel, type Sample, toRecordTransferCount } from "./model";
@@ -17,7 +17,7 @@ import {
   entrySample,
   enrichEntry,
 } from "./save-workspace";
-import { restoreHeldSlot, EMPTY_EFFECT, EffectPicker, hex, type PickerCandidate } from "./EffectPicker";
+import { restoreHeldSlot, EMPTY_EFFECT, EffectPicker, pickerScope, hex, type PickerCandidate } from "./EffectPicker";
 import { ScrollEffectLabel } from "./scroll-effect-labels";
 import { LockMark, StarIcon } from "./StarIcon";
 import { pinnedFirst, togglePinned, usePinned } from "./pinned";
@@ -674,6 +674,8 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
     () => visible ? scopeCandidates(effectScope, draft.ng, draft.rarity, pool) : [],
     [visible, effectScope, draft.ng, draft.rarity, pool],
   );
+  const locale = useUiLocale();
+  const candidateIndex = React.useMemo(() => visible ? pickerScope(candidates,effectLabel,locale,true) : undefined, [visible,candidates,locale]);
   const inScope = React.useMemo(
     () => new Set(candidates.filter(c => !c.disabledReason).map((c) => String(c.id))),
     [candidates],
@@ -1095,10 +1097,7 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
     );
   }
   return <EditorView visible={visible} snapshot={saveState?.inventory?.snapshot_id} render={() => {
-  if (!visible) {
-    const entries=saveState?.inventory?.entries;
-    return entries?.length ? <section className="inventory-pane" inert>{inventoryList(entries.map(entrySample))}</section> : null;
-  }
+  if (!visible) return null;
   // Do not mount mutation controls with a previous selection during source transitions.
   if (desktop && (!saveState?.inventory?.entries.length || !ownsCurrentRecord()))
     return (
@@ -1330,6 +1329,7 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
                         <EffectPicker
                           value={s.id}
                           candidates={candidates}
+                          indexedScope={candidateIndex}
                           heldId={Number(saved.slots[i]?.id)}
                           label={effectLabel}
                           scrollEffects

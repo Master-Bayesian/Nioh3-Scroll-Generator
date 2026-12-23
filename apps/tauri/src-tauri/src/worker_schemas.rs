@@ -169,13 +169,18 @@ fn inject_grace_candidate(response: &mut Value) -> Result<(), String> {
     Ok(())
 }
 
-fn extend_player_editor(request: &mut Value, response: &mut Value) -> Result<(), String> {
-    inject_grace_candidate(response)?;
+// Install closed projections after the legacy PC 3 recursive expansion.
+fn extend_affix(request: &mut Value, response: &mut Value) -> Result<(), String> {
     let affix = include_str!("../../../../packages/contracts/equipment-affix-extension.json");
     merge_editor_extension(request, response, affix)?;
     let extension: Value = serde_json::from_str(affix).map_err(|e| e.to_string())?;
     response["definitions"]["EquipmentAddition"]["properties"]["equipment_add"]["properties"]
         ["comparison"] = extension["comparison"].clone();
+    Ok(())
+}
+
+fn extend_player_editor(request: &mut Value, response: &mut Value) -> Result<(), String> {
+    inject_grace_candidate(response)?;
     response["definitions"]["SaveInventory"]["properties"]["context_digest"] =
         json!({"type":"string","pattern":"^[a-fA-F0-9]{64}$"});
     response["definitions"]["SaveInventory"]["properties"]["highest_played"] =
@@ -345,7 +350,9 @@ fn extend_skill_capacity(request: &mut Value, response: &mut Value) -> Result<()
         "regions":rows(region,42),"shops":rows(shop,64),"map_points":rows(point,128),
         "missions":rows(mission,64),"enemies":rows(enemy,16),"markers":rows(marker,600)}),
     );
-    let result = object(json!({"skill_capacity":report,"map_calibration":calibration}));
+    let result = object(
+        json!({"skill_capacity":report,"map_calibration":calibration,"source_sha256":{"type":"string","pattern":"^[A-F0-9]{64}$"}}),
+    );
     let marker_status = object(json!({"skill_markers":object(json!({
         "eras":rows(uint.clone(),16),
         "markers":rows(object(json!({"era":uint,"icon_id":uint,"x":uint,"z":uint,"owned":flag})),800),
@@ -401,6 +408,9 @@ pub(super) fn compile_schemas(
             "save" | "runtime" => extend_protected(&mut request, &mut response)?,
             _ => return Err("INVALID_ROLE".into()),
         }
+    }
+    if matches!(role, "save" | "runtime") {
+        extend_affix(&mut request, &mut response)?;
     }
     let compile = |v: &Value| jsonschema::validator_for(v).map_err(|e| e.to_string());
     Ok(Schemas {
@@ -2056,6 +2066,7 @@ fn affix_schema_closed_and_bound() -> Result<(), String> {
         ("version", json!("3.0.1.0")),
         ("want", json!([vec![1; 17]])),
         ("mode_mask", json!(8)),
+        ("enhanced_skill", json!(42)),
         ("level", json!(201)),
     ] {
         let mut bad = request.clone();
@@ -2066,9 +2077,37 @@ fn affix_schema_closed_and_bound() -> Result<(), String> {
     bad["method"] = json!("runtime.equipment_affix_search");
     assert!(!c.request.is_valid(&bad));
     let mut response = json!({"protocol":1,"id":"a","ok":true,"result":{"equipment_affix":{"job_id":"j","query":request["params"],
-        "progress":[0,0,0,0],"generation_context":"reward_zero_flags","termination":"exhausted","cursor":null,"rows":[],"choices":[],"graces":[],
+        "progress":[0,0,0,0],"generation_context":"reward_zero_flags","termination":"exhausted","advanced":true,"cursor":null,"rows":[],"choices":[],"graces":[],
         "counts":{"scope":0,"unknown":0,"placeholders":0,"excluded":0,"unsupported":0,"blocked":0,"pending":0,"exhausted":0,"matched":0,"scanned":0,"total":0,"elapsed_ms":1}}}});
     assert!(c.response.is_valid(&response));
+    let mut bad = response.clone();
+    bad["result"]["equipment_affix"]["query"]["enhanced_skill"] = json!(42);
+    assert!(!c.response.is_valid(&bad));
+    let slots: Vec<_> = (0..7).map(|i| json!({"index":i,"effect_id":1,"value":1,"roll":0,"marker":0,"flags":0,"star":false})).collect();
+    let mut projection = json!({"item_id":1,"seed":0,"level":180,"plus":0,"rarity":4,"set_bonus_plus":false,"slots":slots});
+    let mut hit = projection.clone();
+    hit["roles"] = json!(vec!["random"; 7]);
+    hit["candidate_digest"] = json!("a".repeat(64));
+    hit["quality"] = json!(0);
+    response["result"]["equipment_affix"]["rows"] =
+        json!([{"item_id":1,"covered":1,"empty":0,"matches":1,"hell_skills":[],"outcomes":[hit]}]);
+    assert!(c.response.is_valid(&response));
+    projection["operation_id"] = json!("cccccccc-cccc-cccc-cccc-cccccccccccc");
+    projection["plan_digest"] = json!("a".repeat(64));
+    projection["enhanced_skill"] = json!(0);
+    let live = json!({"protocol":1,"id":"a","ok":true,"result":{"equipment_add":{
+        "operation_id":projection["operation_id"],"plan_digest":projection["plan_digest"],"state":"prepared","process_id":42,"slot_index":7,"error":null,
+        "preview":{"slot_index":7,"item_id":1,"appearance_id":1,"quantity":1,"level":180,"level_before_forge":180,"plus":0,"familiarity":0,"inventory_key":0,"seed":0,"rarity":4,"effects":[],"audit":{"natural":true,"verdict":"natural","findings":[]}},
+        "comparison":projection}}});
+    assert!(c.response.is_valid(&live));
+    for key in ["mode_mask", "grace_mask"] {
+        let mut bad = response.clone();
+        bad["result"]["equipment_affix"]["rows"][0]["outcomes"][0][key] = json!(1);
+        assert!(!c.response.is_valid(&bad));
+        let mut bad = live.clone();
+        bad["result"]["equipment_add"]["comparison"][key] = json!(1);
+        assert!(!c.response.is_valid(&bad));
+    }
     response["result"]["equipment_affix"]["rows"] = json!([{"item_id":1}]);
     assert!(!c.response.is_valid(&response));
     response["result"] = json!({"item_id":1,"seed":0,"candidate_digest":"a".repeat(64)});

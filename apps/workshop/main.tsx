@@ -1078,7 +1078,7 @@ function App() {
   const followLocked=!desktop || !connected || busy || !!modal || !!directAdd || !!pc30001Problem;
   function follow(force:boolean) {
     const current=settled(saveSession?.getSnapshot()??null);
-    if(!current || followLocked || (!force && !shouldFollow(owner.current,current.epoch,desktop)))return;
+    if(!current || followLocked || (current.unreadable && owner.current.kind !== "following") || (!force && !shouldFollow(owner.current,current.epoch,desktop)))return;
     const target=resolveDefaults(pc30001?3:2,current.evidence,p=>pc30001?
       !!installedPool(p.ng,p.rarity,false,q.revision):!!data.contexts[`${p.ng}-${p.rarity}` as keyof typeof data.contexts]);
     if(!target)return;

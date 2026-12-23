@@ -1190,10 +1190,9 @@ impl SaveApplication {
         let bytes = read_save_bytes(&path)?;
         let save = DecryptedSave::from_container(&bytes).map_err(HostError::from_save)?;
         self.source.layout_gate(save.layout(), false)?;
-        if !sha256_bytes(&bytes).eq_ignore_ascii_case(&sha256_file(&path)?) {
-            return Err(HostError::rejected(
-                "Save changed while reading skill capacity",
-            ));
+        let source = sha256_bytes(&bytes).to_uppercase();
+        if source != sha256_file(&path)? {
+            return Err(HostError::coded("SOURCE_STALE", "SOURCE_STALE"));
         }
         let report = nioh3_save::skill_capacity::analyze(
             &save,
@@ -1205,7 +1204,7 @@ impl SaveApplication {
                 .map_err(|error| {
                     HostError::rejected(format!("Invalid skill capacity map calibration: {error}"))
                 })?;
-        Ok(json!({"skill_capacity":report,"map_calibration":calibration}))
+        Ok(json!({"skill_capacity":report,"map_calibration":calibration,"source_sha256":source}))
     }
 
     fn audit_scrolls(&mut self, save_id: &str, snapshot_id: &str) -> Result<Value, HostError> {

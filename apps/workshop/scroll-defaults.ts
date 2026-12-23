@@ -31,7 +31,12 @@ export function rememberGeneration(value: NonNullable<typeof character>) {
   character = { save_id: value.save_id, source_sha256: value.source_sha256, generation: value.generation };
 }
 export function settled(state: SaveSessionState | null) {
-  if (!state?.selected || state.busy || state.plan || state.uncertainOperationId || state.error) return;
+  if (!state?.selected || state.busy || state.plan || state.uncertainOperationId) return;
+  if (state.error) {
+    if (!state.inventory && state.failedSelectionEpoch !== undefined && state.failedSelectionEpoch === state.selectionEpoch)
+      return { epoch: state.failedSelectionEpoch, evidence: {} as Evidence, unreadable: true };
+    return;
+  }
   const { inventory: i, selected: s } = state;
   if (!i || !i.snapshot_id || i.save_id !== s.save_id || !/^[0-9a-f]{64}$/i.test(i.source_sha256)) return;
   return {

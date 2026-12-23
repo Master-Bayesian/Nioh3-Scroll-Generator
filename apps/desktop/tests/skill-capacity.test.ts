@@ -49,6 +49,7 @@ const shimabaraEnemies = [9077457, 9082692, 9046228];
 function fixture(dlc2: boolean): SkillCapacityResult {
   const shape = {era: eras[0].name, cx: 230, cz: 260, min_x: 60, max_x: 440, min_z: 100, max_z: 420};
   return {
+    source_sha256: "A".repeat(64),
     skill_capacity: {
       dlc2, summary: [
         {category: "common", total: 12, notes_held: 5, scrolls_held: 2, gap_notes: 1},
@@ -245,7 +246,7 @@ function installFixture({locale, report, theme}: {locale: UiLocale; report: Skil
       execute: async ({method, params}: {method: string; params: {action: string; object_id?: number}}) => {
         state.requests.push(method);
         if (method === "save.discover") return {saves: [save]};
-        if (method === "save.inventory") return {...save, snapshot_id: "fixture", source_sha256: "fixture", empty_slots: 0, entries: []};
+        if (method === "save.inventory") return {...save, snapshot_id: "fixture", source_sha256: "a".repeat(64), empty_slots: 0, entries: []};
         if (method === "save.operations") return {operations: []};
         if (method === "runtime.compatibility") return {compatibility: {present: false}};
         if (method === "save.skill_capacity") {
@@ -522,6 +523,14 @@ test("Workshop capacity flow exercises the desktop bridge, embedded maps and loc
         if (await missing.isChecked()) await missing.uncheck();
         assert.equal(await missionPanel.locator(".capacity-empty").count(), 0);
       }
+      // A stable but different file must not replace or populate this inventory's cache.
+      await page.evaluate("window.getCapacityFixture().report.source_sha256 = 'B'.repeat(64)");
+      await button("刷新技能容量").click();
+      await textVisible(page, t("重新读取存档后重试。"));
+      assert.equal(await pageRoot.locator(".capacity-era-tabs").count(), 0);
+      await page.evaluate("window.getCapacityFixture().report.source_sha256 = 'A'.repeat(64)");
+      await button("刷新技能容量").click();
+      await pageRoot.locator(".capacity-era-tabs").waitFor();
       assert.deepEqual(errors, []);
       const activity = await page.evaluate("({requests: window.getCapacityFixture().requests, markerCalls: window.getCapacityFixture().markerCalls})");
       receipts.push({locale, theme, viewport, layout, activity});

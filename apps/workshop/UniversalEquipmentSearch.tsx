@@ -1,8 +1,8 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { pc30001 } from "../tauri/pc30001-data";
-import { localize, localizeFormat, useUiLocale } from "./presentation";
-import { ADD_CATALOG, ADD_SETS, nameLabel } from "./equipment-facets";
-import { EffectPicker, EMPTY_EFFECT } from "./EffectPicker";
+import { currentLocale, localize, localizeFormat, useUiLocale } from "./presentation";
+import { ADD_CATALOG, localizedAddSets, nameLabel } from "./equipment-facets";
+import { EffectPicker, EMPTY_EFFECT, pickerScope, pickerLabel } from "./EffectPicker";
 import { DropMode } from "./DropMode";
 import { saveObserver, saveSession } from "./save-workspace";
 import { errorText, publicError } from "./public-errors";
@@ -53,8 +53,16 @@ function formatHit(h: AffixHit) {
       </span>
     ));
 }
+export function wantedLabel(ids: readonly number[], effects: readonly {effect_id:number}[] = []) {
+  const rows = ids.map(id => ({id}));
+  const label = ({id}:{id:number}) => names.get(id) ?? "未识别词条";
+  const scope = pickerScope(rows,label,currentLocale());
+  return ids.map(id => (effects.some(e => e.effect_id === id) ? "✓ " : "") +
+    pickerLabel({id},label,scope,false).text).join(" " + localize("或者") + " ");
+}
 export function UniversalEquipmentSearch({ target, locked, difficulty, onAdopt, children }: Props) {
-  useUiLocale();
+  const locale = useUiLocale();
+  const sets = useMemo(localizedAddSets, [locale]);
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState({
     major: "weapon" as AffixQuery["major"],
@@ -80,6 +88,9 @@ export function UniversalEquipmentSearch({ target, locked, difficulty, onAdopt, 
   const [alternatives, setAlternatives] = useState(false);
   const [automatic, setAutomatic] = useState(false);
   const [progress, setProgress] = useState(0);
+  const panel = useRef<HTMLElement>(null);
+  const scroll = useRef(0);
+  const autoPasses = useRef(0);
   const owned = useRef<Owner | null>(null);
   const epoch = useRef(0);
   const state = useSyncExternalStore(
@@ -89,7 +100,10 @@ export function UniversalEquipmentSearch({ target, locked, difficulty, onAdopt, 
   );
   const inventory = state?.inventory as
     (NonNullable<typeof state>["inventory"] & { context_digest?: string; highest_played?: number }) | null;
+  const ng =
+    draft.difficulty || difficulty || inventory?.highest_played || state?.selected?.summary?.playthrough || 3;
   const source = JSON.stringify([
+    ng, pc30001,
     state?.selected?.save_id,
     inventory?.snapshot_id,
     inventory?.source_sha256,
@@ -104,10 +118,15 @@ export function UniversalEquipmentSearch({ target, locked, difficulty, onAdopt, 
     !state?.plan;
   const active = open && !locked;
   const running = ["starting", "running", "cancelling", "validating"].includes(phase);
-  function invalidate() {
+  function detach() {
     ++epoch.current;
     stop(owned.current);
     owned.current = null;
+  }
+  function invalidate() {
+    detach();
+    scroll.current = 0;
+    autoPasses.current = 0;
     setRows([]);
     setResult(null);
     setMessage("");
@@ -117,12 +136,16 @@ export function UniversalEquipmentSearch({ target, locked, difficulty, onAdopt, 
   useLayoutEffect(() => {
     invalidate();
     setCatalog(null);
-    return () => {
-      ++epoch.current;
-      stop(owned.current);
-      owned.current = null;
-    };
-  }, [source, active]);
+    return detach;
+  }, [source]);
+  useLayoutEffect(() => {
+    if (active && panel.current) panel.current.scrollTop = scroll.current;
+    if (!active) {
+      detach();
+      setAutomatic(false);
+      setPhase(result ? result.termination === "blocked" ? "blocked" : "results" : "draft");
+    }
+  }, [active]);
   useEffect(
     () =>
       saveObserver?.subscribe(() => {
@@ -138,8 +161,6 @@ export function UniversalEquipmentSearch({ target, locked, difficulty, onAdopt, 
     if (reset) setCatalog(null);
     setDraft((prev) => ({ ...prev, ...change }));
   }
-  const ng =
-    draft.difficulty || difficulty || inventory?.highest_played || state?.selected?.summary?.playthrough || 3;
   const valid =
     /^\d+$/.test(draft.level) &&
     Number(draft.level) > 0 &&
@@ -149,13 +170,11 @@ export function UniversalEquipmentSearch({ target, locked, difficulty, onAdopt, 
   const total = draft.want.length + Number(!!draft.grace);
   const canSearch = valid && available && !running && total <= 7 && (total > 0 || draft.setPlus !== "any");
   const choices = useMemo(() => new Map(catalog?.choices), [catalog]);
-  const provide = () =>
-    Array.from(choices.keys())
-      .filter((id) => names.has(id))
-      .map((id) => ({ id }));
-  const label = ({ id }: { id: number }) =>
-    localize(names.get(id) ?? "未识别词条") + " · " + (choices.get(id) ?? 0);
-  async function submit(action: AffixQuery["action"], cursor?: string, pick?: AffixHit) {
+  const scopeRows = useMemo(() => Array.from(choices.keys()).filter(id => names.has(id)).map(id => ({id})), [choices]);
+  const label = ({ id }: { id: number }) => names.get(id) ?? "未识别词条";
+  const scope = useMemo(() => pickerScope(scopeRows, label, locale), [scopeRows, locale]);
+  const describe = (id:number) => pickerLabel({id},label,scope,false).text;
+  async function submit(action: AffixQuery["action"], cursor?: string, pick?: AffixHit, auto = false) {
     if (!inventory?.context_digest || !available || !active || !valid || owned.current || !saveObserver) return;
     if (
       (cursor || pick) &&
@@ -164,10 +183,21 @@ export function UniversalEquipmentSearch({ target, locked, difficulty, onAdopt, 
         result.query.snapshot_id !== inventory.snapshot_id)
     )
       return;
+    const ticket = epoch.current;
+    const ready = () => epoch.current === ticket && !owned.current && saveSession?.getSnapshot().inventory === inventory &&
+      saveSession.getSnapshot().selected?.save_id === inventory.save_id && !saveSession.getSnapshot().busy &&
+      !saveSession.getSnapshot().plan && !saveSession.getSnapshot().uncertainOperationId;
+    if (!auto && !pick && saveObserver.getSnapshot().phase === "interrupted") {
+      await saveObserver.readyForRead(ready);
+      if (!ready()) return;
+    }
     if (!saveObserver.canStart()) {
+      setAutomatic(false);
       setMessage(publicError("AFFIX_BUSY"));
       return;
     }
+    if (!auto) autoPasses.current = 0;
+    else autoPasses.current++;
     const owner: Owner = { epoch: ++epoch.current, cancelled: false };
     owned.current = owner;
     const query: AffixQuery = {
@@ -255,6 +285,8 @@ export function UniversalEquipmentSearch({ target, locked, difficulty, onAdopt, 
           skills: page.rows[0].hell_skills,
           covered: rows.find((r) => r.item_id === pick.item_id)!.covered,
         });
+        scroll.current = panel.current?.scrollTop ?? 0;
+        setPhase("results");
         setOpen(false);
       } else if (action === "catalog") {
         if (page.termination !== "catalog") throw Error("GENERATION_UNAVAILABLE");
@@ -274,6 +306,8 @@ export function UniversalEquipmentSearch({ target, locked, difficulty, onAdopt, 
       }
     } catch (e) {
       if (current()) {
+        setAutomatic(false);
+        if (cursor && errorText(e).includes("CURSOR_STALE")) setResult(old => old && {...old, cursor:null});
         setPhase(owner.cancelled ? "cancelled" : "failed");
         if (!owner.cancelled) setMessage(publicError(errorText(e), "equipment"));
       }
@@ -282,13 +316,18 @@ export function UniversalEquipmentSearch({ target, locked, difficulty, onAdopt, 
     }
   }
   useEffect(() => {
-    if (!active || !automatic || phase !== "results" || !result?.cursor || result.counts.scanned === 0) return;
-    const timer = setTimeout(() => void submit("search", result.cursor!), 250);
+    if (!active || !automatic || phase !== "results" || !result?.cursor) return;
+    if (!result.advanced || autoPasses.current >= 8) {
+      setAutomatic(false);
+      setMessage(!result.advanced ? "本轮搜索没有进展，已停止自动搜索。" : "已自动续搜 8 轮，可手动继续。");
+      return;
+    }
+    const timer = setTimeout(() => void submit("search", result.cursor!, undefined, true), 250);
     return () => clearTimeout(timer);
   }, [result, automatic, phase, active]);
   function toggle(value: boolean) {
     if (!locked) {
-      invalidate();
+      if (!value) scroll.current = panel.current?.scrollTop ?? 0;
       setOpen(value);
     }
   }
@@ -330,7 +369,7 @@ export function UniversalEquipmentSearch({ target, locked, difficulty, onAdopt, 
       {!active ? (
         children
       ) : (
-        <section className="affix-search" data-phase={phase}>
+        <section ref={panel} className="affix-search" data-phase={phase}>
           {target === "live" && <SavePicker compact />}
           {!available && <p>{localize("请先选择并读取存档。")}</p>}
           <div className="affix-fields">
@@ -384,11 +423,11 @@ export function UniversalEquipmentSearch({ target, locked, difficulty, onAdopt, 
             {draft.major !== "core" && (
               <label>
                 套装
-                <select value={draft.set} onChange={(e) => update({ set: Number(e.target.value) })}>
+                <select data-field="affix-set" value={draft.set} onChange={(e) => update({ set: Number(e.target.value) })}>
                   <option value={0}>全部</option>
-                  {ADD_SETS.map(([name, id]) => (
+                  {sets.map(({name, id, count}) => (
                     <option key={id} value={id}>
-                      {localize(name)}
+                      {name} ({count})
                     </option>
                   ))}
                 </select>
@@ -464,8 +503,9 @@ export function UniversalEquipmentSearch({ target, locked, difficulty, onAdopt, 
             {catalog && (
               <EffectPicker
                 value=""
-                candidates={[]}
-                provideCandidates={provide}
+                candidates={scopeRows}
+                indexedScope={scope}
+                availability={choices}
                 label={label}
                 disabled={total >= 7 && !or}
                 accessibleName="点这里添加想要的词条"
@@ -514,7 +554,7 @@ export function UniversalEquipmentSearch({ target, locked, difficulty, onAdopt, 
                   )
                 }
               >
-                {ids.map((id) => localize(names.get(id) ?? "未识别词条")).join(" / ")} ×
+                {ids.map(describe).join(" " + localize("或者") + " ")} ×
               </button>
             ))}
           </div>
@@ -591,7 +631,7 @@ export function UniversalEquipmentSearch({ target, locked, difficulty, onAdopt, 
               {row.outcomes.map((hit) => (
                 <div className="affix-hit" key={hit.candidate_digest}>
                   <b>
-                    #{hit.seed} · {hit.level} +{hit.plus} {hit.set_bonus_plus ? "Set+" : ""}
+                    #{hit.seed} · {hit.level} +{hit.plus} {hit.set_bonus_plus ? localize("套装效果+") : ""}
                   </b>
                   {formatHit(hit)}
                   {target === "live" && result && !liveAllowed(result.query, hit) ? (

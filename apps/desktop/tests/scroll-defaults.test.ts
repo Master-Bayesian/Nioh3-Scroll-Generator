@@ -8,7 +8,7 @@ import {
   losesFilters,
   rememberGeneration,
 } from "../../workshop/scroll-defaults";
-import type { SaveSessionState } from "../src/save-session";
+import { SaveSession, type SaveSessionState } from "../src/save-session";
 import type { Query } from "../../workshop/model";
 test("journey presets use played evidence, never infer depth or research profiles", () => {
   for (const version of [2, 3] as const) {
@@ -74,4 +74,19 @@ test("settled evidence is source-bound and manual, restored, sample and stale ow
   assert.equal(shouldFollow({ kind: "waiting" }, 2), true);
   const q = { effects: [], rules: [], terrains: [], graces: [], enemies: [] } as unknown as Query;
   for (const key of Object.keys(q)) assert.ok(losesFilters({ ...q, [key]: [1] }, q));
+});
+
+test("only a terminal unreadable new selection supplies a one-time fallback", async () => {
+  const session = new SaveSession({execute:async()=>{throw Error("unreadable")},prepareInstall:async()=>{throw Error()}});
+  const select = (save_id:string) => session.select({save_id} as Parameters<SaveSession["select"]>[0]);
+  await assert.rejects(select("A"));
+  await assert.rejects(select("B"));
+  const failed = settled(session.getSnapshot())!;
+  assert.ok(shouldFollow({kind:"following",selectionEpoch:1}, failed.epoch));
+  assert.equal(resolveDefaults(3,failed.evidence,()=>true)?.ng,3);
+  assert.equal(shouldFollow({kind:"following",selectionEpoch:failed.epoch},failed.epoch),false);
+  await assert.rejects(session.refresh());
+  assert.equal(settled(session.getSnapshot()),undefined);
+  await assert.rejects(select("B"));
+  assert.equal(settled(session.getSnapshot()),undefined);
 });

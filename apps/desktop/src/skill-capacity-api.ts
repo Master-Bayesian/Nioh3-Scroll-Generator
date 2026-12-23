@@ -14,6 +14,7 @@ export type SkillMarkerOutcome = 'placed' | 'already_present' | 'cleared' | 'not
 export type SkillMarkerCommand = {action: 'inspect'} | {action: 'place' | 'clear'; object_id: number};
 
 export interface SkillCapacityResult {
+  source_sha256: string;
   skill_capacity: {
     dlc2: boolean;
     summary: {category: SkillCategory; base: number; added: number; total: number;

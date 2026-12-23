@@ -5,6 +5,8 @@ import {
   liveAllowed,
   matchesPreview,
   validHit,
+  validAffixQuery,
+  affixOwner, ownsAffix,
   type AffixHit,
   type AffixQuery,
   type Projection,
@@ -51,6 +53,7 @@ const query: AffixQuery = {
   set_plus: "any",
 };
 const page = {
+  advanced: true,
   job_id: "owned",
   query,
   progress: [1, 2, 3, 3],
@@ -79,6 +82,9 @@ test("affix decoder checks identity, closed fields, limits, overlapping OR group
   const frame = { equipment_affix: page };
   assert.equal(decodeAffix(frame, "owned", query).rows.length, 1);
   assert.throws(() => decodeAffix(frame, "foreign", query));
+  const extra = { ...query, enhanced_skill: 42 };
+  assert.equal(validAffixQuery(extra), false);
+  assert.throws(() => decodeAffix({ equipment_affix: { ...page, query: extra } }, "owned", query));
   for (const patch of [
     { mode_mask: 4 },
     { revision: 3 },
@@ -95,6 +101,8 @@ test("affix decoder checks identity, closed fields, limits, overlapping OR group
     decodeAffix({ equipment_affix: { ...page, rows: Array(101).fill(page.rows[0]) } }, "owned", query),
   );
   for (const bad of [
+    { mode_mask: 1 },
+    { grace_mask: 1 },
     { seed: 65536 },
     { roles: [] },
     { slots: hit.slots.slice(1) },
@@ -117,6 +125,8 @@ test("live comparison binds operation, plan, all seven slots and every stored fi
   assert.ok(matches(comparison));
   assert.equal(matches(null), false);
   for (const patch of [
+    { mode_mask: 1 },
+    { grace_mask: 1 },
     { operation_id: "foreign" },
     { plan_digest: "b".repeat(64) },
     { item_id: 30 },
@@ -160,4 +170,29 @@ test("affix dispatch and cancel log summaries without source, cursor, groups or 
   await invoke("operations:cancel", { role: "save", jobId: "owned" });
   assert.ok(logs.length > 0 && Buffer.byteLength(logs.join("")) < 4096);
   assert.doesNotMatch(logs.join(""), /source_sha256|candidate_digest|cursor|want|snapshot_id|record_hex/);
+});
+
+test("affix rejection and nested failed snapshots keep first failure without a path", async () => {
+  const logs: string[] = [];
+  const message = "SOURCE_STALE: D:/SENTINEL/123456/SAVEDATA.BIN";
+  const invoke = createDiagnosticInvoker(async (channel, value) => {
+    if (channel === "review:log") return logs.push(String(value));
+    if (channel === "operations:execute") throw Error(message);
+    return {job:{job_id:"job-1",kind:"save.equipment_affix_search",state:"failed",sequence:2,
+      progress:{phase:"scan"},error:{code:"SOURCE_STALE",message}}};
+  });
+  await assert.rejects(invoke("operations:execute", {method:"save.equipment_affix_search",params:query}));
+  await invoke("operations:snapshot");
+  await invoke("operations:snapshot");
+  assert.equal(logs.filter(line => line.includes("[automatic-failure]")).length, 2);
+  assert.match(logs.join(""), /SOURCE_STALE.*scan/);
+  assert.doesNotMatch(logs.join(""), /SENTINEL|123456|SAVEDATA/);
+});
+
+test("queued universal requests remain bound to the verified save and snapshot", () => {
+  const owner = affixOwner(query);
+  assert.ok(ownsAffix(owner,query,query.version));
+  for (const patch of [{save_id:"B"},{snapshot_id:"changed"},{source_sha256:"f".repeat(64)},{context_digest:"c".repeat(64)}])
+    assert.equal(ownsAffix(owner,{...query,...patch},query.version),false);
+  assert.equal(ownsAffix(owner,query,"2.0.2.0"),false);
 });

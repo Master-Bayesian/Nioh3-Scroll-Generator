@@ -1,0 +1,4 @@
+[
+  {"name":"stale","overrides":{"AcceptStale":true},"expected":"Invariant OnlyCurrentReadCanApply is violated"},
+  {"name":"demote","overrides":{"Demote":true},"expected":"Invariant CompactEvidenceWins is violated"}
+]

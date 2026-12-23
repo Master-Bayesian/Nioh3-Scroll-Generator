@@ -263,6 +263,7 @@ export function PrestigeEditor({ onBusy }: { onBusy?: (value: boolean) => void }
   const selectedCategoryInfo = snapshot?.categories.find((row) => row.category_id === selectedCategory) ?? null;
   const maxAvailable = remainingBudget(snapshot?.max_budget, selectedCategoryInfo?.spent);
   const hintId = `prestige-budget-${selectedCategory}`;
+  const syntaxValid = /^\d+$/.test(drafts[selectedCategory] ?? "");
   const invalidAmount = !validAmount(drafts[selectedCategory] ?? "", maxAvailable);
   const selectedStats = titleStats.get(selectedCategory);
   const selectedLabel = labels[selectedCategory] ?? "";
@@ -401,7 +402,7 @@ export function PrestigeEditor({ onBusy }: { onBusy?: (value: boolean) => void }
                         {maxAvailable === undefined ? localize("不可用") :
                           localizeFormat("最多可输入 {max}", {max:numberFormat.format(maxAvailable)})}
                         {invalidAmount && maxAvailable !== undefined && <span role="alert">
-                          {localizeFormat("目标可用点数不得超过 {max}。", {max:numberFormat.format(maxAvailable)})}
+                          {!syntaxValid ? localize("请输入有效的非负整数。") : localizeFormat("目标可用点数不得超过 {max}。", {max:numberFormat.format(maxAvailable)})}
                         </span>}
                       </small>
                     </label>
@@ -409,7 +410,7 @@ export function PrestigeEditor({ onBusy }: { onBusy?: (value: boolean) => void }
                       type="button"
                       className="primary"
                       data-action="prepare-prestige-edit"
-                      disabled={editDisabled || maxAvailable === undefined}
+                      disabled={editDisabled || invalidAmount}
                       onClick={() => prepare(selectedCategoryInfo)}
                     >
                       {localize("核对修改")}

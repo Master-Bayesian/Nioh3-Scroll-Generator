@@ -4,6 +4,7 @@ import {DropMode, type DropMask} from "./DropMode";
 import React, {useEffect, useMemo, useRef, useState} from "react";
 import type {PublicOperation} from "../desktop/src/operations-api";
 import type {EquipmentGraceSeeds, EquipmentSeeds} from "../../packages/contracts/protected-responses";
+import {wantedLabel} from "./UniversalEquipmentSearch";
 import {EMPTY_EFFECT, EffectPicker, pickerLabel, pickerScope, type PickerCandidate} from "./EffectPicker";
 import {excludes, seedOptions, type SeedCandidate, type WantedEffect} from "./equipment-seed-options";
 import {findHigherTierHint, PickerUnlockHint, TierGuidanceStrip} from "./equipment-tier-guidance";
@@ -28,6 +29,7 @@ export interface LiveEquipmentSearchContext {
 export function LiveEquipmentSeedSearch({
   context,
   identity,
+  matched,
   hydrating=false,
   onRules,
   selectedSeed,
@@ -44,6 +46,7 @@ export function LiveEquipmentSeedSearch({
 }: {
   context: LiveEquipmentSearchContext;
   identity:string;
+  matched?: readonly {effect_id:number}[];
   hydrating?:boolean;
   onRules: (rules: SelectionView["rules"] | null) => void;
   selectedSeed: string | null;
@@ -123,7 +126,7 @@ export function LiveEquipmentSeedSearch({
   useEffect(() => {
     let active = true;
     setRules(null); onRules(null); clearError();
-    if(!hydrating && previousRules.current!==rulesIdentity)callbacks.current.onWanted([]);
+    if(!hydrating && previousRules.current!==rulesIdentity)callbacks.current.onWanted(wanted.filter(entry => entry.original));
     previousRules.current=rulesIdentity;
     if (item !== null && level !== null && rarity !== null) {
       const params = {mode_mask:dropMask,item_id:item,level,rarity,hell:false,adding:true,familiarity:0,slots:[]};
@@ -145,7 +148,8 @@ export function LiveEquipmentSeedSearch({
   const maxWanted = 7;
   const canSearch = searchSupported;
   const tierSnapshots: TierRuleSnapshot[] = rulesState?.identity === rulesIdentity ? rulesState.tiers : [];
-  const candidates = useMemo(() => {
+  const scope = useMemo(() => [...options.values()].map(option => option.candidate),[options]);
+  const candidates = useMemo(() => () => {
     const available: (SeedCandidate & PickerCandidate)[] = [];
     const unavailable: (SeedCandidate & PickerCandidate)[] = [];
     const seenIds = new Set<number>();
@@ -197,16 +201,16 @@ export function LiveEquipmentSeedSearch({
     }
     return [...available, ...unavailable];
   }, [options, wanted, tierSnapshots, rarity, dropMask, effectName]);
-  const currentIds = () => new Set(candidates.filter(candidate => !candidate.disabledReason).map(candidate => candidate.id));
+  const currentIds = () => new Set(candidates().filter(candidate => !candidate.disabledReason).map(candidate => candidate.id));
   const catalogEffects = useMemo(
-    () => (data.editorEffects as {id: string; name: string}[]).map(entry => ({id: Number(entry.id), name: effectName(Number(entry.id))})),
+    () => () => (data.editorEffects as {id: string; name: string}[]).map(entry => ({id: Number(entry.id), name: effectName(Number(entry.id))})),
     [data.editorEffects, effectName],
   );
   const label = (candidate: SeedCandidate) => (candidate.star ? "✦ " : "") + effectName(candidate.id);
   function pick(candidate: {id: number}) {
     if (locked || candidate.id === EMPTY_EFFECT || wanted.length >= maxWanted) return;
     for (const [key, option] of options) {
-      if (option.candidate.id === candidate.id && candidates.includes(option.candidate)) {
+      if (option.candidate.id === candidate.id && candidates().includes(option.candidate)) {
         onWanted([...wanted, {key, ids: option.ids}]); return;
       }
     }
@@ -287,19 +291,20 @@ export function LiveEquipmentSeedSearch({
       <span className="seed-want-label">想要的词条（可不选，最多 7 个）</span>
       <div className="seed-want-chips">
         {wanted.map(entry => <span key={entry.key} className="seed-chip">
-          {pickerLabel(options.get(entry.key)?.candidate ?? {id: entry.ids[0]},label,pickerScope(candidates,label,locale),false).text}
+          {entry.original ? wantedLabel(entry.original,matched ?? outcomes?.find(row=>String(row.seed)===selectedSeed)?.effects) : pickerLabel(options.get(entry.key)?.candidate ?? {id: entry.ids[0]},label,pickerScope(scope,label,locale),false).text}
           <button type="button" aria-label="移除" onClick={() => onWanted(wanted.filter(other => other.key !== entry.key))}>×</button>
         </span>)}
         {searchSupported && wanted.length < maxWanted && (
           <EffectPicker
             value=""
-            candidates={candidates}
+            candidates={scope}
+            provideCandidates={candidates}
             label={label}
             onPick={pick}
             accessibleName="点这里添加想要的词条"
             placeholder="点这里添加想要的词条"
             unlockHint={pc30001 ? (query) => {
-              const hint = findHigherTierHint(query, currentIds(), rarity, dropMask, catalogEffects,tierSnapshots);
+              const hint = findHigherTierHint(query, currentIds(), rarity, dropMask, catalogEffects(),tierSnapshots);
               return hint ? <PickerUnlockHint hint={hint} disabled={locked || searching} onQuickTier={handleQuickTier} /> : null;
             } : undefined}
           />

@@ -1,5 +1,5 @@
-import {UniversalEquipmentSearch} from "./UniversalEquipmentSearch";
-import {groups,liveAllowed,validHit,matchesPreview,type Adoption,type AffixHit,type Comparison} from "../../packages/contracts/equipment-affix";
+import {UniversalEquipmentSearch,wantedLabel} from "./UniversalEquipmentSearch";
+import {groups,ownsAffix,liveAllowed,validHit,matchesPreview,type Adoption,type AffixHit,type Comparison} from "../../packages/contracts/equipment-affix";
 import {pc30001} from "../tauri/pc30001-data";
 import {DropMode, type DropMask} from "./DropMode";
 import {canEditEnhancedSkill, enhancedBonusShortTag, pc3SkillText,
@@ -42,6 +42,7 @@ const PENDING_LABEL: Record<Exclude<PendingAction, null>, string> = {
 };
 
 const STORAGE="nioh3-live-equipment-add";
+const UNIVERSAL_STORAGE=STORAGE+"-universal-v2";
 const catalog=ADD_CATALOG;
 const effectNames = new Map(data.editorEffects.map(row=>[Number(row.id),row.name]));
 const effectName=(id:number)=>fillTemplateSlots(plainGameText(effectNames.get(id)||`0x${id.toString(16).toUpperCase()}`),"增益效果","异常状态").replaceAll("{}","（特定对象）");
@@ -53,17 +54,22 @@ const manualReview: WantedReview = {kind: "known", groups: []};
 
 function storedOperation(): {operationId: string; review: WantedReview} | null {
   const value = localStorage.getItem(STORAGE);
-  if (!value) return null;
-  const parsed = JSON.parse(value) as {operation_id?: unknown; wanted?: number[][];version?:number;expected?:AffixHit} | null;
-  if (typeof parsed?.operation_id !== "string" || !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(parsed.operation_id)) {
-    throw Error("INVALID_EQUIPMENT_OPERATION");
-  }
+  const universal = localStorage.getItem(UNIVERSAL_STORAGE);
+  const validId = (id: unknown): id is string => typeof id === "string" && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id);
+  if (!value && !universal) return null;
+  let parsed: {operation_id?: unknown; wanted?: number[][];version?:number;expected?:AffixHit} | null = null;
+  try { parsed = JSON.parse(value ?? "null"); } catch { /* The independent UUID still owns status and cancel. */ }
+  if (validId(universal) && parsed?.operation_id !== universal)
+    return {operationId:universal,review:{kind:"invalid"}};
+  if (!validId(parsed?.operation_id)) throw Error("INVALID_EQUIPMENT_OPERATION");
   const groups = parsed.wanted ?? [];
   const valid = parsed.wanted !== null && Array.isArray(groups) && groups.length <= 7 &&
     groups.every(ids => Array.isArray(ids) && ids.length > 0 && ids.length <= 16 &&
       ids.every(id => Number.isInteger(id) && id >= 0 && id <= 65535));
-  const legacy=parsed.version===undefined&&parsed.expected===undefined;
-  const verified=parsed.version===2&&validHit(parsed.expected)&&Array.isArray(parsed.wanted);
+  const legacy=universal===null&&parsed.version===undefined&&parsed.expected===undefined;
+  const verified=valid && parsed.version===2 && validHit(parsed.expected) && Array.isArray(parsed.wanted) &&
+    matchesWanted(parsed.expected.slots, groups);
+  if (!legacy && !universal) localStorage.setItem(UNIVERSAL_STORAGE,parsed.operation_id);
   return {operationId: parsed.operation_id, review: valid&&(legacy||verified) ? {kind: "known", groups,expected:parsed.expected} : {kind: "invalid"}};
 }
 function integer(value:string,min:number,max:number):number|null {
@@ -116,8 +122,8 @@ export function LiveEquipmentAdd({onBusy,onAdded}:{onBusy?:(busy:boolean)=>void;
   function adoptAffix({query:q,hit}:Adoption){
     const inv=saveSession?.getSnapshot().inventory;
     if(locked||!liveAllowed(q,hit)||q.target!=="live"||!catalog.some(i=>i.id===hit.item_id)||
-        inv?.snapshot_id!==q.snapshot_id||inv.source_sha256!==q.source_sha256||inv.save_id!==q.save_id)throw Error("SOURCE_STALE");
-    const want=groups(q).map((ids,i)=>({key:"affix-"+i,ids}));
+        !ownsAffix(q,inv,pc30001?"3.0.2.0":"2.0.2.0"))throw Error("SOURCE_STALE");
+    const want=groups(q).map((ids,i)=>({key:"affix-"+i,ids:[...ids],original:Object.freeze([...ids])}));
     const intent:WeaponIntent={kind:"seeded_auto"};
     const next={...context,item:hit.item_id,level:q.level,plus:q.plus,rarity:q.rarity,wanted:want};
     setWeaponIntent(intent);setDropMask(1);setItem(hit.item_id);setLevel(String(q.level));setPlus(String(q.plus));
@@ -243,12 +249,15 @@ export function LiveEquipmentAdd({onBusy,onAdded}:{onBusy?:(busy:boolean)=>void;
     if(!valid||locked)return;
     const id=crypto.randomUUID();
     const required=wanted.map(entry=>entry.ids);
-    try{localStorage.setItem(STORAGE,JSON.stringify({operation_id:id,wanted:required,...(expected?{version:2,expected}:{})}));}
+    try {
+      localStorage.setItem(STORAGE,JSON.stringify({operation_id:id,wanted:required,...(expected?{version:2,expected}:{})}));
+      if(expected) localStorage.setItem(UNIVERSAL_STORAGE,id);
+    }
     catch(error){setNotice(error, "main");return;}
     current.current=id;setOperation(id);setWantedReview({kind: "known", groups: required,expected});setResult(null);setConfirmed(false);void request("prepare",id);
   }
   function clear(){
-    localStorage.removeItem(STORAGE);current.current=null;setOperation(null);setResult(null);setWantedReview(manualReview);setConfirmed(false);clearNotices();setDropping(false);
+    localStorage.removeItem(STORAGE);localStorage.removeItem(UNIVERSAL_STORAGE);current.current=null;setOperation(null);setResult(null);setWantedReview(manualReview);setConfirmed(false);clearNotices();setDropping(false);
   }
   function newItem(){
     if(!terminal||busy)return;
@@ -308,7 +317,7 @@ export function LiveEquipmentAdd({onBusy,onAdded}:{onBusy?:(busy:boolean)=>void;
           {preview&&<div className="live-equipment-preview"><h3>游戏生成的装备</h3><p>{itemName(preview.item_id)} · {preview.level} +{preview.plus} · <span>稀有度</span> {preview.rarity}</p>{showPreviewSetPlus && preview.set_bonus_plus !== undefined &&
             <p>{setBonusPlusStatus(preview.set_bonus_plus)}</p>}{pc30001 && previewSkill > 0 && <p><span>强化武技</span> {pc3SkillText(previewSkill)} {previewBonus && enhancedBonusShortTag(previewBonus)}</p>}<ul>{preview.effects.filter(effect=>effect.effect_id!==0xffffffff).map((effect,index)=>{const tier=scrollEffectRarity(effect.effect_id);return <li key={index}><span className="affix-rarity-ink" data-affix-tier={tier?String(tier.tier):undefined}>{tier&&<span className="scroll-effect-rarity" data-color={tier.color} aria-hidden="true"/>}{effect.star?"✦ ":""}{effectName(effect.effect_id)}</span><b>{effect.value}</b></li>;})}</ul></div>}
           {result.state==="prepared"&&<>
-            {wantedReview.kind==="known"&&wantedReview.groups.length>0&&<p className="equipment-notes"><span>本次要求的词条</span>：{wantedReview.groups.map(ids=>effectName(ids[0])).join("、")}</p>}
+            {wantedReview.kind==="known"&&wantedReview.groups.length>0&&<p className="equipment-notes"><span>本次要求的词条</span>：{wantedReview.groups.map(ids=>wantedLabel(ids,preview?.effects)).join("、")}</p>}
             {wantedReview.kind==="invalid"&&<Notice subject="equipment" text="无法核对已保存的词条条件。请取消本次添加，然后重新准备。"/>}
             {wantedReview.kind==="known"&&wantedReview.expected&&!previewMatches&&<Notice subject="equipment" text="实时预览与已选装备不一致或缺少核对信息，请取消后重新搜索。"/>}
             {wantedReview.kind==="known"&&!wantedReview.expected&&!previewMatches&&<Notice subject="equipment" text="游戏预览未包含全部所选词条，不能确认添加。请取消本次添加，核对目标存档与当前角色及进度后重新查找。"/>}
@@ -400,6 +409,7 @@ export function LiveEquipmentAdd({onBusy,onAdded}:{onBusy?:(busy:boolean)=>void;
           onRules={adoptRules}
           context={context}
           identity={identity}
+          matched={expected?.slots}
           hydrating={!!expected}
           selectedSeed={selectedSeed}
           locked={locked||!!save?.busy}

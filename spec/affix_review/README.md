@@ -8,16 +8,22 @@ This companion to equipment_seed_selection and live_equipment_seed_review models
 |---|---|---|---|
 | Draft or terminal read | Start | Valid policy, matching inventory, idle save observer | UniversalEquipmentSearch.submit starts one read. Invalid input is rejected. |
 | Starting | Ack | Matching save job kind and ID | Running, or cancelling the acknowledged ID when Cancel arrived first |
-| Starting, running, results or adopted | ChangeSource | Selection, snapshot, mode, navigation or query changed | Invalidate the read epoch and detach. The model permits the old job to finish late. No stale result becomes a selection. |
+| Starting, running, results or adopted | ChangeSource | Selection, snapshot or query changed | Invalidate the read epoch and detach. Review mode alone detaches active work and preserves settled rows, scroll offset and cursor. The model permits the old job to finish late. No stale result becomes a selection. |
 | Pending read | Cancel | Own ticket only | Cancel pending or cancelling. A competing completion is discarded. |
 | Running | Complete | Matching epoch, job and query | Catalog, bounded results, blocked coverage, cancellation or failure. Only the current cursor may continue. |
+| Interrupted | Explicit retry | Recover the original observer once and recheck owner and idle state | New read or AFFIX_BUSY. Recovery never replays a command. |
+| Results | Auto | Matching owner, cursor, advanced pass and fewer than eight automatic passes | Continue or stop with a localized reason. Manual continuation remains available. |
 | Results | Adopt | Fresh verification job, exact digest, candidate, progress and target | Atomically select a legal draft. No queue or preview is requested. |
 | Adopted | Prepare | Separate user action | Save queue and existing plan review, or live checkpoint and preview bound to UUID and plan digest |
+| Queued | Plan | Match save ID, source, snapshot, context and version | Existing plan or SOURCE_STALE. Stale entries must be removed and reverified. |
+| Prepared | LoseReview | Universal UUID survives separately | Status and cancellation remain available. Invalid reviews cannot confirm. |
 | Prepared | Confirm | Explicit confirmation and matching projection | Existing execution path, verified or uncertain. Corrupt or missing comparison disables confirmation. |
 | Uncertain | Recover | Original UUID | Status or recovery only. No replay. |
 | Any | Edit, Follow, Reset | Follow requires pristine ownership. Reset clears manual intent. | Manual values stay sticky. Restored queries use the same exclusion. Incompatible filters wait for explicit application. |
 
-OnlyCurrentJobCanAdopt maps to the owner epoch, observer and verification checks. NoExecutionWithoutMatchingPreview maps to LiveEquipmentAdd.previewMatches and the existing regenerated save request. NoWriteFromSearch counts only Confirm as a write. ManualDefaultsAreSticky maps to shouldFollow and the grouped manual owner. The three negative configurations remove the epoch, preview and dirty guards individually.
+OnlyCurrentJobCanAdopt maps to the owner epoch, observer and verification checks. NoExecutionWithoutMatchingPreview maps to LiveEquipmentAdd.previewMatches and the existing regenerated save request. NoWriteFromSearch counts only Confirm as a write. ManualDefaultsAreSticky maps to shouldFollow and the grouped manual owner. Queue and Plan model the universal owner guard before CharacterEditor copies requests. LoseReview models a missing or corrupt versioned review under a retained operation UUID. AutoRequiresProgress models the per-pass advancement flag and the eight-continuation limit. Start resets the counter. Negative controls remove each guard separately, including a search that writes without confirmation. Follow includes the one-time no-evidence fallback on an unreadable new selection. Same-save refresh does not advance the epoch.
+
+The worker keeps scope IDs, resolved exclusions, projected tables, a rotating preparation frontier and per-item coverage under a single five-minute cursor. Only a newly classified item, evaluation or delivered row advances a pass. Pending counts unique unresolved IDs. A budget shorter than source validation can produce a zero-progress pass. The UI stops automatic submission in that case. The explicit retry path still validates token expiry, source and query.
 
 ## Bounds
 

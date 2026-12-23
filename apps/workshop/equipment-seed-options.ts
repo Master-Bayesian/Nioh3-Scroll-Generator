@@ -8,7 +8,7 @@ export interface SeedCandidate {
   group?: number;
   masks?: number[];
 }
-export interface WantedEffect { key: string; ids: number[] }
+export interface WantedEffect { original?: readonly number[]; key: string; ids: number[] }
 
 /** The same group or either conflict-mask bit excludes a simultaneous draw. */
 export function excludes(a: SeedCandidate, b: SeedCandidate) {

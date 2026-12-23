@@ -61,6 +61,7 @@ export type AffixRow = {
   hell_skills: number[];
 };
 export type AffixPage = {
+  advanced: boolean;
   job_id: string;
   query: AffixQuery;
   cursor: string | null;
@@ -158,6 +159,9 @@ function accepts(s: Shape, v: unknown): boolean {
       return false;
   }
 }
+export function validAffixQuery(value: unknown): value is AffixQuery {
+  return accepts(extension.requests[0].properties.params, value);
+}
 const resultSchema = extension.definitions.EquipmentAffixResult;
 const hitSchema = resultSchema.properties.equipment_affix.properties.rows.items.properties.outcomes.items;
 export function validHit(value: unknown): value is AffixHit {
@@ -184,7 +188,7 @@ export function sameFields(a: unknown, b: unknown): boolean {
   );
 }
 export function decodeAffix(value: unknown, jobId: string, query: AffixQuery): AffixPage {
-  if (!accepts(resultSchema, value)) throw Error("AFFIX_PREVIEW");
+  if (!validAffixQuery(query) || !accepts(resultSchema, value)) throw Error("AFFIX_PREVIEW");
   const page = (value as AffixResult).equipment_affix;
   if (
     page.job_id !== jobId ||
@@ -245,4 +249,13 @@ export function liveAllowed(q: AffixQuery, h: AffixHit) {
 }
 export function groups(q: Pick<AffixQuery, "want" | "grace">) {
   return q.grace === undefined ? q.want : [...q.want, [q.grace]];
+}
+
+export type AffixOwner = Readonly<Pick<AffixQuery, "save_id" | "source_sha256" | "snapshot_id" | "context_digest" | "version">>;
+export function affixOwner({save_id,source_sha256,snapshot_id,context_digest,version}: AffixOwner): AffixOwner {
+  return {save_id,source_sha256,snapshot_id,context_digest,version};
+}
+export function ownsAffix(owner: AffixOwner, inventory: Omit<AffixOwner,"version"|"context_digest"> & {context_digest?:string} | null | undefined, version: AffixOwner["version"]) {
+  return !!inventory && inventory.save_id === owner.save_id && inventory.source_sha256 === owner.source_sha256 &&
+    inventory.snapshot_id === owner.snapshot_id && inventory.context_digest === owner.context_digest && version === owner.version;
 }

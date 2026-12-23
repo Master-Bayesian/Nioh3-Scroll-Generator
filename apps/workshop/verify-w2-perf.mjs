@@ -27,7 +27,7 @@ const result = await build({
     import React from "react";
     import {createRoot} from "react-dom/client";
     import {flushSync} from "react-dom";
-    import {EffectPicker} from "./EffectPicker";
+    import {EffectPicker,pickerScope} from "./EffectPicker";
     import {installedEffects,markUnavailable} from "../tauri/pc30001-data";
     import {createDiagnosticInvoker} from "../desktop/src/invoke-with-diagnostics";
     import {selectEquipment} from "./equipment-reads";
@@ -59,7 +59,7 @@ const result = await build({
       if(method==="save.operations")return {operations:[]};
       if(method==="save.backups")return {backups:[]};
       if(method==="save.character")return {save_id:"sample",source_sha256:inventory.source_sha256,currencies:{amrita:0,gold:0},equipment_slots:rows.length,equipment:rows,items:[]};
-      if(method==="save.skill_capacity")return {map_calibration:window.calibration,skill_capacity:{
+      if(method==="save.skill_capacity")return {source_sha256:inventory.source_sha256,map_calibration:window.calibration,skill_capacity:{
         dlc2:true,summary:["common","samurai","ninja"].map(category=>({category,total:3,base:3,added:0,notes_held:0,scrolls_held:0,explained_note_units:0,gap_notes:0})),
         map_points:[],regions:[],missions:[],shops:[],enemies:[],markers:[]}};
       if(method==="runtime.player_status")return {player_edit:{state:"idle"}};
@@ -106,6 +106,27 @@ const result = await build({
       }
       await Promise.all(tasks);
     };
+    window.verifyCapability=async()=>{
+      const orig=window.operations.execute;
+      const methods=[];
+      let rejectLate;
+      let active=true;
+      window.operations.execute=cmd=>{
+        methods.push(cmd.method);
+        if(cmd.params.level===151)return new Promise((_,reject)=>{rejectLate=reject;});
+        return orig(cmd);
+      };
+      try {
+        const read=(level,current)=>selectEquipment("runtime",{...cases[0].params,level},current);
+        const stale=read(151,()=>active).then(()=>{throw Error("stale success");},error=>String(error));
+        await read(152,()=>true);
+        active=false;
+        rejectLate(Error("UNKNOWN_METHOD"));
+        await stale;
+        await read(153,()=>true);
+        return methods;
+      } finally {window.operations.execute=orig;}
+    };
     if(location.pathname==="/pickers"){
       const root=createRoot(document.getElementById("root"));
       const names=["刺击伤害","空中攻击伤害","近距离攻击伤害（无伤）"];
@@ -115,10 +136,19 @@ const result = await build({
         installedEffects.set(i+1,{names:{"zh-CN":name,"en-US":name,"ja-JP":name},raw_rarity_tier:3+i%2,star:true,journey_start:1});
       }
       const label=c=>"✦ "+(names[Math.floor((c.id-1)/2)]||("Effect "+c.id));
+      const beforeCold={...window.counts};
+      const coldCandidates=new Proxy(candidates,{get(target,key){
+        if(key===Symbol.iterator || key==="map" || key==="filter" || key==="find")throw Error("Closed picker traversed scope");
+        return Reflect.get(target,key);
+      }});
+      flushSync(()=>root.render(<EffectPicker candidates={coldCandidates} value="1" label={label}
+        provideCandidates={()=>{throw Error("Closed picker requested conflicts");}} accessibleName="Cold" onPick={()=>{}}/>));
+      window.coldDelta=Object.fromEntries(Object.keys(beforeCold).map(k=>[k,window.counts[k]-beforeCold[k]]));
       window.draw=(n,locale="zh-CN")=>{
         setUiLocale(locale);
+        const indexedScope=pickerScope(candidates,label,locale);
         flushSync(()=>root.render(<div style={{width:520,padding:20}} data-refresh={n}>
-          {Array.from({length:7},(_,i)=><EffectPicker key={i} candidates={candidates} value={String(i%6+1)}
+          {Array.from({length:7},(_,i)=><EffectPicker key={i} indexedScope={indexedScope} candidates={candidates} value={String(i%6+1)}
              label={label} accessibleName={"Slot "+i} onPick={()=>{}}/>)}
         </div>));
       };
@@ -256,6 +286,9 @@ try {
     reports[method] = metrics.calls.filter((name) => name === method).length;
     assert.equal(reports[method], 1, method);
   }
+  const capability = await page.evaluate(() => window.verifyCapability());
+  assert.ok(!capability.some(method=>method.endsWith(".equipment_rules")));
+  assert.equal(capability.filter(method=>method.endsWith(".equipment_selection")).length,3);
   await page.goto("http://fixture.test/banners");
   for (const [locale, archive, version] of [
     ["zh-CN", "成员 351", "当前游戏程序版本不受支持"],
@@ -283,9 +316,10 @@ try {
       if (i > 5) samples.push(performance.now() - start);
     }
     const delta = Object.fromEntries(Object.keys(before).map((key) => [key, window.counts[key] - before[key]]));
-    return { delta, p95ms: samples.sort((a, b) => a - b)[28], initial: before };
+    return { coldDelta:window.coldDelta, delta, p95ms: samples.sort((a, b) => a - b)[28], initial: before };
   });
   assert.ok(Object.values(closed.delta).every((n) => n === 0));
+  assert.ok(Object.values(closed.coldDelta).every(n=>n===0));
   assert.equal(closed.initial.indexes, 1);
   const shots = [];
   for (const locale of ["zh-CN", "en-US", "ja-JP"]) {

@@ -19,5 +19,9 @@
       "SkipDirty": true
     },
     "expected": "Invariant ManualDefaultsAreSticky is violated"
-  }
+  },
+  {"name":"stale-queue","overrides":{"SkipOwner":true},"expected":"Invariant OnlyCurrentJobCanAdopt is violated"},
+  {"name":"no-progress","overrides":{"SkipProgress":true},"expected":"Invariant AutoRequiresProgress is violated"},
+  {"name":"lost-review","overrides":{"SkipReview":true},"expected":"Invariant NoExecutionWithoutMatchingPreview is violated"},
+  {"name":"search-write","overrides":{"SearchWrites":true},"expected":"Invariant NoWriteFromSearch is violated"}
 ]

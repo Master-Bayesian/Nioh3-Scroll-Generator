@@ -176,6 +176,8 @@ export function EffectPicker<C extends PickerCandidate>({
   value,
   star,
   candidates: scopeRows,
+  indexedScope,
+  availability,
   overrides,
   provideCandidates,
   heldId,
@@ -194,6 +196,8 @@ export function EffectPicker<C extends PickerCandidate>({
   /** The saved star marker of the current effect, when it is unchanged. */
   star?: boolean;
   candidates: C[];
+  indexedScope?: ReturnType<typeof pickerScope>;
+  availability?: ReadonlyMap<number, number>;
   overrides?: ReadonlyMap<number,C>;
   provideCandidates?: () => C[];
   heldId?: number;
@@ -219,11 +223,16 @@ export function EffectPicker<C extends PickerCandidate>({
   const box = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
   const current = parseEffectId(value);
-  const selected = current !== null && current !== EMPTY_EFFECT;
-  const scope = useMemo(() => selected || open ? pickerScope(scopeRows,label,locale,scrollEffects) : undefined,
-    [selected,open,scopeRows,label,locale,scrollEffects]);
+  const scope = useMemo(() => indexedScope ?? (open ? pickerScope(scopeRows,label,locale,scrollEffects) : undefined),
+    [indexedScope,open,scopeRows,label,locale,scrollEffects]);
   const candidates = useMemo(() => open && provideCandidates ? provideCandidates() : scopeRows, [open,scopeRows,provideCandidates]);
-  const describe = (candidate:C) => pickerLabel(candidate,label,scope!,showIds,valueContext,scrollEffects,metadata?.get(candidate.id),overrides);
+  const describe = (candidate:C) => {
+    const display = scope ? pickerLabel(candidate,label,scope,showIds,valueContext,scrollEffects,metadata?.get(candidate.id),overrides)
+      : formatEffectLabel(localize(label(candidate)));
+    const count = availability?.get(candidate.id);
+    return count === undefined ? display : {...display,text:display.text+" · "+count,
+      details:[display.details,String(count)].filter(Boolean).join(" · ")};
+  };
   const currentLabel =
     current === null
       ? value

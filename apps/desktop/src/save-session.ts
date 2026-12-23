@@ -44,6 +44,7 @@ export function saveGateway(api: Pick<OperationsApi, 'execute' | 'prepareInstall
 }
 export interface SaveSessionState {
   selectionEpoch?: number;
+  failedSelectionEpoch?: number;
   summaryStale?: boolean;
   selected: SaveReference | null;
   inventory: SaveInventory | null;
@@ -83,7 +84,7 @@ export class SaveSession {
   }
   private async perform<T>(action: () => Promise<T>) {
     if (this.state.busy) throw new Error('BUSY: save workflow is already running');
-    this.update({ busy: true, error: null });
+    this.update({ busy: true, error: null, failedSelectionEpoch: undefined });
     try { return await action(); }
     catch (error) {
       // A native dialog cancellation is a terminal non-write, not an I/O failure.
@@ -128,9 +129,14 @@ export class SaveSession {
   select(reference: SaveReference) {
     return this.perform(async () => {
       this.requireReviewedOutcome(); await this.discardPlan();
+      const changed = this.state.selected?.save_id !== reference.save_id;
       this.update({ selected: structuredClone(reference), inventory: null, receipt: null,
-        selectionEpoch:(this.state.selectionEpoch ?? 0) + Number(this.state.selected?.save_id !== reference.save_id) });
-      return this.loadInventory();
+        selectionEpoch:(this.state.selectionEpoch ?? 0) + Number(changed) });
+      try { return await this.loadInventory(); }
+      catch (error) {
+        if (changed) this.update({ failedSelectionEpoch: this.state.selectionEpoch });
+        throw error;
+      }
     });
   }
   refresh() {

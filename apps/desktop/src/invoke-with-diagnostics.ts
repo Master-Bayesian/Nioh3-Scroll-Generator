@@ -79,13 +79,25 @@ function jobFrom(result: unknown): Record<string, unknown> | null {
   return null;
 }
 
-function operationFailure(result: unknown): string | null {
+function readCode(error: unknown) {
+  const code = (error as {code?:unknown} | null)?.code;
+  return String(code ?? error).match(/^(?:Error: )?([A-Z][A-Z_0-9]{1,63})\b/)?.[1] ?? "READ_FAILED";
+}
+
+function operationFailure(result: unknown, read: string | null): string | null {
   const seen = new Set<unknown>();
   const inspect = (input: unknown, depth: number): string | null => {
     if (!input || typeof input !== "object" || seen.has(input) || depth > 4) return null;
     seen.add(input);
     const value = input as Record<string, unknown>;
-    if (value.state === "failed") return diagnosticJson(value.error ?? "Operation failed");
+    if (value.state === "failed") {
+      const kind = typeof value.kind === "string" && routine.test(value.kind) ? value.kind : read;
+      if (!kind) return diagnosticJson(value.error ?? "Operation failed");
+      const phase = (value.progress as {phase?: unknown} | null)?.phase;
+      return diagnosticJson({method:kind, code:readCode(value.error),
+        phase: phase === "prepare" || phase === "scan" ? phase : "failed",
+        sequence: Number.isSafeInteger(value.sequence) ? value.sequence : undefined});
+    }
     if (["not_committed", "unknown", "committed_with_warning"].includes(String(value.commit_status)))
       return diagnosticJson({ operation_id: value.operation_id, commit_status: value.commit_status, warning: value.warning, details: value.details });
     if (["uncertain", "rejected_before_dispatch", "partial"].includes(String(value.state)))
@@ -149,15 +161,16 @@ export function createDiagnosticInvoker(rawInvoke: Invoke, diagnosticTimeoutMs =
     try {
       const result = await rawInvoke(channel, value);
       await recordJobTransition(channel, result);
-      const failure = operationFailure(result);
+      const failure = operationFailure(result, read);
       if (failure) await report(channel, failure);
       else if (traced && read) void write(line("accepted", channel, requestId, readTrace(read, Date.now() - started, result)));
       else if (traced) await write(line("accepted", channel, requestId, result));
       return result;
     } catch (error) {
-      const reason = read ? String(error).match(/^(?:Error: )?([A-Z][A-Z_0-9]{1,63})\b/)?.[1] ?? "READ_FAILED" : String(error);
+      const routineFailure = read ?? (["operations:snapshot","operations:current"].includes(channel) ? "job.observe" : null);
+      const reason = routineFailure ? readCode(error) : String(error);
       if (traced) await write(line("error", channel, requestId, { method: read, error: reason }));
-      await report(channel, read ? reason + ": " + read : reason);
+      await report(channel, routineFailure ? reason + ": " + routineFailure : reason);
       throw error;
     }
   };

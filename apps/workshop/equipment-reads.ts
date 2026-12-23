@@ -131,7 +131,7 @@ export class ReadQueue {
 type RoleState = {
   views: Map<string, SelectionView>;
   queue: ReadQueue;
-  legacy: boolean;
+  capability: "unknown" | "compact" | "legacy";
   definitions?: EquipmentDefinitions;
 };
 let epoch = -1;
@@ -143,7 +143,7 @@ function roleState(role: ReadRole) {
   }
   let state = roles.get(role);
   if (!state) {
-    state = { views: new Map(), queue: new ReadQueue(), legacy: !pc30001 };
+    state = { views: new Map(), queue: new ReadQueue(), capability: pc30001 ? "unknown" : "legacy" };
     roles.set(role, state);
   }
   return state;
@@ -274,6 +274,11 @@ export function projectSelection(
   return { rules, tiers, slots: result.slots };
 }
 
+export function canUseLegacy(capability: "unknown" | "legacy" | "compact", current: boolean, error: unknown) {
+  return current && capability === "unknown" &&
+    /\b(?:PRIVATE_OR_UNKNOWN_OPERATION|UNKNOWN_METHOD|UNEXPECTED_METHOD|UNSUPPORTED_METHOD)\b/.test(String(error));
+}
+
 export async function selectEquipment(
   role: ReadRole,
   params: SelectionRequest,
@@ -283,7 +288,7 @@ export async function selectEquipment(
   const state = roleState(role);
   const current = () => roleState(role) === state && isCurrent();
   const { item_id, level, rarity, hell, mode_mask } = params;
-  if (!state.legacy) {
+  if (state.capability !== "legacy") {
     const key = JSON.stringify(params);
     const hit = state.views.get(key);
     if (hit && current()) {
@@ -323,19 +328,15 @@ export async function selectEquipment(
         state.definitions = defs;
       }
       const view = projectSelection(params, raw, state.definitions);
+      state.capability = "compact";
       if (view.slots?.every((slot) => slot.state === "ready")) {
         state.views.set(key, view);
         if (state.views.size > 24) state.views.delete(state.views.keys().next().value!);
       }
       return view;
     } catch (error) {
-      if (
-        !/INVALID_REQUEST|PRIVATE_OR_UNKNOWN_OPERATION|UNKNOWN_METHOD|UNEXPECTED_METHOD|UNSUPPORTED_METHOD/.test(
-          String(error),
-        )
-      )
-        throw error;
-      state.legacy = true;
+      if (!canUseLegacy(state.capability, current(), error)) throw error;
+      state.capability = "legacy";
     }
   }
   const legacy = {

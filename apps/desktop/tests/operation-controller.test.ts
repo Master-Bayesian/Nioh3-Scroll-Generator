@@ -26,7 +26,10 @@ test('protected interruption retains job identity and never replays an operation
     assert.equal(controller.getSnapshot().phase, 'interrupted');
     assert.equal(controller.getSnapshot().job!.state, 'running'); assert.equal(controller.canStart(), false);
     assert.equal(await controller.start(async () => { submits++; return running; }), false);
-    available = true; await controller.recover(); assert.equal(controller.getSnapshot().phase, 'completed');
+    available = true;
+    assert.equal(await controller.readyForRead(() => false),false);
+    assert.equal(controller.getSnapshot().phase, 'completed');
+    assert.equal(await controller.readyForRead(() => true),true);
     assert.equal(submits, 1);
   } finally { controller.dispose(); }
 });

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ReadQueue, projectSelection } from "../../workshop/equipment-reads";
-import { sessionRead } from "../src/session-reads";
+import { ReadQueue, projectSelection, canUseLegacy } from "../../workshop/equipment-reads";
+import { sessionRead, requireReportSource } from "../src/session-reads";
 import { createDiagnosticInvoker } from "../src/invoke-with-diagnostics";
 import { collisionIndex, formatEffectLabel } from "../../workshop/effect-disambiguation";
 import type {
@@ -222,4 +222,25 @@ test("tier-only ties use stable ordinals and matching numeric intervals appear o
         assert.ok(formatEffectLabel(name + decoration, entry).primary.endsWith("（107–113）"));
     }
   }
+});
+
+test("delayed unsupported method cannot demote a sibling compact success", async () => {
+  let capability: "unknown" | "compact" = "unknown";
+  let live = true;
+  const delayed = Promise.reject(Error("UNKNOWN_METHOD")).catch(error => canUseLegacy(capability, live, error));
+  capability = "compact";
+  live = false;
+  assert.equal(await delayed, false);
+  assert.equal(canUseLegacy("compact", true, "UNSUPPORTED_METHOD"), false);
+  assert.equal(canUseLegacy("unknown", false, "UNKNOWN_METHOD"), false);
+  assert.equal(canUseLegacy("unknown", true, "INVALID_REQUEST"), false);
+  assert.equal(canUseLegacy("unknown", true, "UNKNOWN_METHOD"), true);
+});
+
+test("capacity never caches a report for a different inventory digest", async () => {
+  const reports = sessionRead<{source_sha256:string}>();
+  const expected = "a".repeat(64);
+  const load = (digest: string) => reports.read(expected, async () => requireReportSource({source_sha256:digest},expected));
+  await assert.rejects(load("b".repeat(64)), /SOURCE_STALE/);
+  assert.equal((await load(expected)).source_sha256,expected);
 });

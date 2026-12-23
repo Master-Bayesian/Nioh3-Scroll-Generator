@@ -28,6 +28,12 @@ export function sessionOwner(state: SaveSessionState, epoch: number) {
   ]);
 }
 
+export function requireReportSource<T extends {source_sha256?:string}>(report:T, expected:string) {
+  if (!/^[a-f0-9]{64}$/i.test(expected) || report.source_sha256?.toLowerCase() !== expected.toLowerCase())
+    throw Error("SOURCE_STALE");
+  return report;
+}
+
 export function sessionRead<T>(ttl = 15_000) {
   let cached: { owner: string; pending: Promise<T>; expires: number } | undefined;
   return {

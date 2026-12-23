@@ -2,7 +2,7 @@ import React, {useEffect, useMemo, useState, useSyncExternalStore} from "react";
 import type {SkillCapacityResult} from "../desktop/src/skill-capacity-api";
 import {SavePicker} from "./CartActions";
 import {resourceEpoch} from "../tauri/pc30001-data";
-import {sessionOwner, sessionRead} from "../desktop/src/session-reads";
+import {sessionOwner, sessionRead, requireReportSource} from "../desktop/src/session-reads";
 import {saveSession} from "./save-workspace";
 import {localizeFormat, useUiLocale} from "./presentation";
 import {CapacityMap} from "./SkillCapacityMap";
@@ -13,7 +13,7 @@ import {capacityIndex, firstMissingEra, shopItems, sudamaScope, sourceLabels} fr
 import type {Era, EraIndex, RegionKey, Report} from "./skill-capacity-model";
 import "./skill-capacity.css";
 
-type ReadState = "reading" | "ready" | "failed";
+type ReadState = "reading" | "ready" | "failed" | "stale";
 
 function CapacityTitle({refresh, busy}: {refresh?: () => void; busy?: boolean}) {
   return <header className="skill-capacity-toolbar">
@@ -31,13 +31,13 @@ export function SkillCapacity() {
   const {selected} = session;
   const owner = sessionOwner(session,resourceEpoch);
   return <main className="skill-capacity-page">
-    {selected && owner ? <SaveReport key={owner} owner={owner} saveId={selected.save_id} /> :
+    {selected && owner ? <SaveReport key={owner} owner={owner} source={session.inventory!.source_sha256} saveId={selected.save_id} /> :
       <><CapacityTitle /><p>请选择角色存档</p></>}
   </main>;
 }
 
 const reports = sessionRead<SkillCapacityResult>();
-function SaveReport({saveId, owner}: {saveId: string; owner:string}) {
+function SaveReport({saveId, owner, source}: {saveId: string; owner:string; source:string}) {
   const [report, setReport] = useState<SkillCapacityResult>();
   const [revision, setRevision] = useState(0);
   const [state, setState] = useState<ReadState>("reading");
@@ -46,22 +46,31 @@ function SaveReport({saveId, owner}: {saveId: string; owner:string}) {
     void reports.read(owner,async () => {
       const result = await window.operations.execute({method: "save.skill_capacity", params: {save_id: saveId}});
       if (!("skill_capacity" in result)) throw new Error("SKILL_CAPACITY_RESPONSE");
-      return result;
+      return requireReportSource(result, source);
     },revision > 0).then(result => {
       if (active && sessionOwner(saveSession!.getSnapshot(),resourceEpoch) === owner) {
         React.startTransition(() => { setReport(result); setState("ready"); });
       }
-    }).catch(() => {
-      if (active) setState("failed");
+    }).catch(error => {
+      if (!active) return;
+      if (String(error).includes("SOURCE_STALE")) { setReport(undefined); setState("stale"); }
+      else setState("failed");
     });
     return () => { active = false; };
-  }, [saveId, owner, revision]);
+  }, [saveId, owner, source, revision]);
   return <>
     <CapacityTitle busy={state === "reading"} refresh={() => {
+      if (state === "stale") {
+        const current = saveSession!.getSnapshot();
+        if (current.busy || current.plan || current.uncertainOperationId || sessionOwner(current,resourceEpoch) !== owner) return;
+        void saveSession!.refresh().catch(() => {});
+        return;
+      }
       setState("reading");
       setRevision(value => value + 1);
     }} />
     {state === "reading" && <p className="capacity-status" role="status">正在读取技能容量…</p>}
+    {state === "stale" && <p className="capacity-status" role="alert">重新读取存档后重试。</p>}
     {state === "failed" && <p className="capacity-status" role="alert">
       {report ? "刷新失败，仍显示上一次读取的技能容量。" : "无法读取此存档的技能容量。"}
     </p>}

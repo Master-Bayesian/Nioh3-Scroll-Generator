@@ -29,6 +29,11 @@ export class OperationController {
     this.waiters.forEach(listener => listener(this.state));
   }
   connect() { this.disposed = false; return this.recover(); }
+  /** Explicit retry only. Recover the same observer without replaying a submission. */
+  async readyForRead(current: () => boolean) {
+    if (this.state.phase === 'interrupted') await this.recover();
+    return current() && this.canStart();
+  }
   async run(operation: () => Promise<ProtectedResult | null>, operationId: string | null = null) {
     // A refused or unanswered submission leaves the observer interrupted. That
     // must not lock every later operation: reading the worker's current state
