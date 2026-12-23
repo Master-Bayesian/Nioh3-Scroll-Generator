@@ -610,7 +610,7 @@ try {
       if (theme === 'light') {
         await page.goto(origin + '/effect-picker');
         await page.getByRole('combobox', { name: 'Fixture effect' }).click();
-        const duplicateName = [pickerEffects.find(([id]) => id === 0x190a)[1][index], t('一周目起'), t('稀有度 · 蓝色')].join(' ');
+        const duplicateName = [pickerEffects.find(([id]) => id === 0x190a)[1][index], '·', t('一周目起'), t('稀有度 · 蓝色')].join(' ');
         const singletonName = [pickerEffects.find(([id]) => id === 0x2ad6)[1][index], t('四周目起'), t('稀有度 · 绿色')].join(' ');
         check(locale + ' duplicate EffectPicker option accessible name',
           await page.getByRole('option', { name: duplicateName, exact: true }).count(), 1);

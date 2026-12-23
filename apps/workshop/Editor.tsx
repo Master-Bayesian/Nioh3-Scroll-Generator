@@ -218,9 +218,11 @@ function fromSample(s: Sample): Draft {
     }),
   };
 }
-const EditorView = React.memo(function EditorView({visible, render}: {visible:boolean; render:()=>React.ReactNode}) {
-  return visible ? render() : null;
-}, (_, next) => !next.visible);
+// Keep the inventory sidebar synchronized with completed save reads. Only a
+// visible editor owns detail enrichment, draft controls and effect pickers.
+const EditorView = React.memo(function EditorView({render}: {visible:boolean; snapshot?:string; render:()=>React.ReactNode}) {
+  return render();
+}, (prev,next) => !next.visible && !prev.visible && prev.snapshot===next.snapshot);
 
 export function Editor({ cart, showIds = false, active: visible = true }: { cart: Sample[]; showIds?: boolean; active?: boolean }) {
   const [saveState, setSaveState] = useState(() => saveSession?.getSnapshot());
@@ -1005,67 +1007,8 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
       setBackendBusy(false);
     }
   }
-  return <EditorView visible={visible} render={() => {
-  // Do not mount mutation controls with a previous selection during source transitions.
-  if (desktop && (!saveState?.inventory?.entries.length || !ownsCurrentRecord()))
+  function inventoryList(inventory:Sample[]){
     return (
-      <section className="editor-empty">
-        <h2>选择存档中的绘卷</h2>
-        <SavePicker />
-        <p>
-          {saveState?.inventory && !saveState.inventory.entries.length
-            ? "当前存档没有绘卷，可以先从购物车添加。"
-            : "读取后可编辑词条和修改副本内容。"}
-        </p>
-      </section>
-    );
-  return (
-    <div
-      className="editor-page"
-      onKeyDown={(e) => {
-        if (e.ctrlKey && (e.key === "z" || e.key === "y")) {
-          e.preventDefault();
-          e.key === "y" || e.shiftKey ? redo() : undo();
-        }
-      }}
-    >
-      <section className="inventory-pane">
-        <h2>我的绘卷</h2>
-        {desktop ? (
-          <SavePicker />
-        ) : (
-          <>
-            <label>
-              账户与角色
-              <select aria-label="编辑账户">
-                <option>示例角色 · 存档 1</option>
-              </select>
-            </label>
-            <button
-              onClick={() =>
-                setMessage("此预览展示示例绘卷，暂不读取游戏存档。")
-              }
-            >
-              读取存档
-            </button>
-          </>
-        )}
-        <div className="inventory-find">
-          <input
-            aria-label="查找已有绘卷"
-            placeholder="查找绘卷 ID 或词条"
-            value={find}
-            onChange={(e) => setFind(e.target.value)}
-          />
-          <label className="pinned-filter">
-            <input
-              type="checkbox"
-              checked={pinnedOnly}
-              onChange={(e) => setPinnedOnly(e.target.checked)}
-            />
-            只看收藏{inventory.some(isFavorite) ? `（${inventory.filter(isFavorite).length}）` : ""}
-          </label>
-        </div>
         <div className="inventory-list">
           {pinnedFirst(
             inventory
@@ -1149,6 +1092,74 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
             <p className="inventory-empty">还没有收藏的绘卷。点绘卷右边的星标即可收藏。</p>
           )}
         </div>
+    );
+  }
+  return <EditorView visible={visible} snapshot={saveState?.inventory?.snapshot_id} render={() => {
+  if (!visible) {
+    const entries=saveState?.inventory?.entries;
+    return entries?.length ? <section className="inventory-pane" inert>{inventoryList(entries.map(entrySample))}</section> : null;
+  }
+  // Do not mount mutation controls with a previous selection during source transitions.
+  if (desktop && (!saveState?.inventory?.entries.length || !ownsCurrentRecord()))
+    return (
+      <section className="editor-empty">
+        <h2>选择存档中的绘卷</h2>
+        <SavePicker />
+        <p>
+          {saveState?.inventory && !saveState.inventory.entries.length
+            ? "当前存档没有绘卷，可以先从购物车添加。"
+            : "读取后可编辑词条和修改副本内容。"}
+        </p>
+      </section>
+    );
+  return (
+    <div
+      className="editor-page"
+      onKeyDown={(e) => {
+        if (e.ctrlKey && (e.key === "z" || e.key === "y")) {
+          e.preventDefault();
+          e.key === "y" || e.shiftKey ? redo() : undo();
+        }
+      }}
+    >
+      <section className="inventory-pane">
+        <h2>我的绘卷</h2>
+        {desktop ? (
+          <SavePicker />
+        ) : (
+          <>
+            <label>
+              账户与角色
+              <select aria-label="编辑账户">
+                <option>示例角色 · 存档 1</option>
+              </select>
+            </label>
+            <button
+              onClick={() =>
+                setMessage("此预览展示示例绘卷，暂不读取游戏存档。")
+              }
+            >
+              读取存档
+            </button>
+          </>
+        )}
+        <div className="inventory-find">
+          <input
+            aria-label="查找已有绘卷"
+            placeholder="查找绘卷 ID 或词条"
+            value={find}
+            onChange={(e) => setFind(e.target.value)}
+          />
+          <label className="pinned-filter">
+            <input
+              type="checkbox"
+              checked={pinnedOnly}
+              onChange={(e) => setPinnedOnly(e.target.checked)}
+            />
+            只看收藏{inventory.some(isFavorite) ? `（${inventory.filter(isFavorite).length}）` : ""}
+          </label>
+        </div>
+        {inventoryList(inventory)}
         {desktop && (
           <button onClick={() => void locateSelected()} disabled={backendBusy}>
             定位游戏里选中的绘卷

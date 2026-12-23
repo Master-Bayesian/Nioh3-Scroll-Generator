@@ -27,6 +27,24 @@ impl Binding {
         #[cfg(not(test))]
         {
             let path = SELECTED.get_or_init(|| {
+                // Isolated debug acceptance uses a PC2 synthetic container. Only
+                // the explicit two-worker PC2 profile may opt out of discovery.
+                #[cfg(debug_assertions)]
+                if std::env::var_os("NIOH3_SYNTHETIC_PC2").as_deref()
+                    == Some(std::ffi::OsStr::new("1"))
+                    && std::env::var_os("NIOH3_TAURI_TEST_ROOT").as_deref()
+                        == Some(data.as_os_str())
+                    && std::env::var_os("NIOH3_TAURI_PACKAGE_ROOT").is_none()
+                    && [
+                        "NIOH3_RUST_SEARCH_GAME_FILE_VERSION",
+                        "NIOH3_RUST_PROTECTED_GAME_FILE_VERSION",
+                    ]
+                    .iter()
+                    .all(|k| std::env::var(k).as_deref() == Ok("2.0.2.0"))
+                    && matches!(crate::game_install::selected(data), Ok(None))
+                {
+                    return None;
+                }
                 let path = match crate::game_install::selected(data).ok()? {
                     Some(path) => path,
                     None => discover_game_executable().ok()?,

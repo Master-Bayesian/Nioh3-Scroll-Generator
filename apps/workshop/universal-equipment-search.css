@@ -1,0 +1,35 @@
+.affix-switch, .affix-actions, .affix-hit {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .45rem;
+  min-width: 0;
+}
+.affix-switch { flex-shrink: 0; margin-block-end: .55rem; }
+.affix-switch button[aria-pressed="true"] {
+  background: var(--a-accent);
+  border-color: var(--a-accent-border);
+  color: var(--a-accent-fg);
+}
+.affix-search {
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+  background: var(--a-card);
+  color: var(--a-text);
+  padding: .75rem;
+  border-radius: var(--a-radius);
+  font-size: .875rem;
+  font-variant-numeric: tabular-nums;
+}
+.affix-search > * + * { margin-block-start: .65rem; }
+.affix-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); gap: .5rem; }
+.affix-search label { min-width: 0; color: var(--a-text2); }
+.affix-fields :is(select, input:not([type="checkbox"])) { width: 100%; min-width: 0; min-height: 2rem; }
+.affix-search article { padding-block: .5rem; border-top: 1px solid var(--a-line); }
+.affix-search h4 { margin: 0 0 .35rem; }
+.affix-hit { padding-block: .4rem; overflow-wrap: anywhere; }
+.affix-hit span { color: var(--a-text2); }
+.affix-hit button { margin-inline-start: auto; }
+.affix-search .effect-picker { flex: 1 1 12rem; min-width: 0; }

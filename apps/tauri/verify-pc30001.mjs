@@ -9,7 +9,7 @@ import {chromium} from 'playwright'
 import {isolatedEnvironment,closeSession,digest,inspectOnefile,pause,shouldShowStartupBetaNotice,dismissBetaStartupNotice} from './onefile-acceptance.mjs'
 
 const {values:o}=parseArgs({options:{exe:{type:'string'},game:{type:'string'},source:{type:'string'},legacy:{type:'string'},
-  out:{type:'string'},packaged:{type:'boolean'},automatic:{type:'boolean'},running:{type:'boolean'},resign:{type:'string'}}})
+  out:{type:'string'},played:{type:'string'},affix:{type:'boolean'},packaged:{type:'boolean'},automatic:{type:'boolean'},running:{type:'boolean'},resign:{type:'string'}}})
 const out=resolve(o.out)
 await mkdir(out,{recursive:false})
 const settings=await isolatedEnvironment(out)
@@ -40,10 +40,11 @@ if(o.packaged)report.payload=(await inspectOnefile(exe)).payloadSha256
 const check=(name,value)=>{assert(value,name);report.checks.push(name)}
 if(!o.packaged){
   const root=resolve('apps/tauri/../..')
-  env.NIOH3_RUST_SEARCH_WORKER=join(process.env.CARGO_TARGET_DIR,'debug','nioh3-readonly-worker.exe')
+  const workerProfile=o.affix?'release':'debug'
+  env.NIOH3_RUST_SEARCH_WORKER=join(process.env.CARGO_TARGET_DIR,workerProfile,'nioh3-readonly-worker.exe')
   env.NIOH3_RUST_SEARCH_DATA_ROOT=join(root,'data')
   env.NIOH3_RUST_SEARCH_CONTRACT_DIR=join(root,'packages','contracts')
-  env.NIOH3_RUST_PROTECTED_WORKER=join(process.env.CARGO_TARGET_DIR,'debug','nioh3-protected-worker.exe')
+  env.NIOH3_RUST_PROTECTED_WORKER=join(process.env.CARGO_TARGET_DIR,workerProfile,'nioh3-protected-worker.exe')
   env.NIOH3_RUST_PROTECTED_DATA_ROOT=join(root,'data')
   env.NIOH3_RUST_PROTECTED_CONTRACT_DIR=join(root,'packages','contracts')
   env.NIOH3_GAME_FILE_VERSION='3.0.1.0'
@@ -105,6 +106,14 @@ try {
   await shot('zh-CN-version-mismatch-banner')
  }
  check('search opens with installed level cap',await el('.search-page input[aria-label="绘卷等级"]').getAttribute('max')==='200')
+ if(o.affix)await page.evaluate(()=>{
+   window.affixTrace=[]
+   const execute=window.operations.execute.bind(window.operations)
+   window.operations.execute=async cmd=>{
+     window.affixTrace.push({method:cmd.method,action:cmd.params?.action})
+     return execute(cmd)
+   }
+ })
  await nav('绘卷编辑').click()
  await pick.locator('option').nth(2).waitFor({state:'attached'})
  check('original Studio navigation',await nav('绘卷编辑').isVisible() && await nav('装备与道具').isVisible())
@@ -115,6 +124,74 @@ try {
  await el('.inventory-item').first().waitFor()
  check('scroll records displayed',await el('.inventory-item').count()>0)
  report.scrolls=await el('.inventory-item').count()
+ if(o.affix){
+  assert(o.played&&!o.resign&&!o.running&&!o.packaged)
+  await nav('绘卷搜索').click()
+  const ng=Number(o.played)
+  await page.waitForFunction(ng=>document.querySelector('.search-page select[aria-label="周目"]')?.value===String(ng),ng)
+  const preset=await Promise.all(['周目','稀有度','绘卷等级'].map(label=>el('.search-page [aria-label="'+label+'"]').first().inputValue()))
+  check('inventory progress preset',JSON.stringify(preset)===JSON.stringify([String(ng),ng<=3?'3':'4',String([0,150,160,170,190,200][ng])]))
+  report.playedPreset=preset
+  check('no extra character audit',await page.evaluate(()=>!window.affixTrace.some(c=>c.method==='save.character')))
+  await shot('played-preset')
+  await nav('装备与道具').click()
+  await el('.character-sections button').nth(1).click()
+  const action=k=>el('[data-action="'+k+'"]')
+  await action('universal-mode').click()
+  const panel=el('.affix-search')
+  await panel.locator('select').nth(0).selectOption('armor')
+  await panel.locator('select').nth(1).selectOption('20')
+  await panel.locator('select').nth(2).selectOption('2048')
+  await action('affix-catalog').click()
+  const picker=panel.locator('.effect-picker input')
+  await picker.click()
+  const options=panel.locator('[role=option][data-effect-id]:not([data-effect-id="4294967295"])')
+  await options.first().waitFor()
+  check('multiple named affixes',await options.count()>1)
+  await options.first().click()
+  await action('affix-search').click()
+  await el('.affix-search:is([data-phase=results],[data-phase=blocked])').waitFor()
+  report.phase=await panel.getAttribute('data-phase')
+  report.coverage=await panel.getByRole('status').innerText()
+  await shot('universal-results')
+  if(await action('affix-adopt').count()){
+    await action('affix-adopt').first().click()
+    await action('queue-equipment-seed').waitFor()
+    check('selection waits for explicit queue',await el('.character-queue li').count()===0)
+    await shot('universal-selected')
+  }
+  report.trace=await page.evaluate(()=>[...window.affixTrace])
+  // Exercise cancellation against the real observer. Each bounded pass owns one ID.
+  if(await action('queue-equipment-seed').count()){
+    await action('universal-mode').click()
+    await panel.locator('select').first().selectOption('weapon')
+    await panel.locator('.affix-fields select').last().selectOption('excluded')
+    await page.evaluate(()=>{
+      const cancel=window.operations.cancel.bind(window.operations)
+      window.cancelTimes=[]
+      window.operations.cancel=async(role,id)=>{
+        const start=performance.now()
+        const job=await cancel(role,id)
+        if(role!=='save'||job.job_id!==id||job.kind!=='save.equipment_affix_search')throw Error('Wrong owner')
+        window.cancelTimes.push(performance.now()-start)
+        return job
+      }
+    })
+    const elapsed=[]
+    for(let i=0;i<5;i++){
+      await action('affix-search').click()
+      await el('.affix-search[data-phase=running]').waitFor()
+      const start=Date.now()
+      await action('affix-cancel').click()
+      await el('.affix-search[data-phase=cancelled]').waitFor()
+      elapsed.push(Date.now()-start)
+    }
+    report.cancellation={ack:await page.evaluate(()=>window.cancelTimes),elapsed}
+    check('five cancellations target only owned save reads',report.cancellation.ack.length===5)
+  }
+  check('one job for each read phase',report.trace.filter(c=>c.method==='save.equipment_affix_search').map(c=>c.action).join(',')===(report.trace.some(c=>c.action==='verify')?'catalog,search,verify':'catalog,search'))
+  check('no prepare or commit',!report.trace.some(c=>c.method.includes('prepare')||c.method.endsWith('_execute')||c.method==='save.commit'))
+ }else{
  check('eye care follows skill capacity',await el('.nav [aria-label="技能容量"] + [aria-label="护眼模式"]').isVisible())
  await nav('护眼模式').click()
  await el('.visual-page').getByText('RenoDX SDR',{exact:true}).waitFor()
@@ -202,6 +279,13 @@ try {
     const control=search.locator('select[aria-label="'+label+'"]')
     await control.selectOption(value)
     check(label+' selected',await control.inputValue()===value)
+  }
+  if(o.played){
+    const ng=Number(o.played)
+    assert.ok(Number.isInteger(ng)&&ng>=1&&ng<=5)
+    const actual=await Promise.all(['周目','稀有度','绘卷等级'].map(label=>search.locator('[aria-label="'+label+'"]').first().inputValue()))
+    check('selected save uses highest played journey preset',JSON.stringify(actual)===JSON.stringify([String(ng),ng<=3?'3':'4',String([0,150,160,170,190,200][ng])]))
+    report.playedPreset=actual
   }
   await select('周目','5')
   await select('绘卷修订','2')
@@ -455,6 +539,7 @@ try {
       await shot('constrained-'+factor)
     }finally{await cdp.send('Emulation.clearDeviceMetricsOverride');await cdp.detach()}
   }
+ }
  }
  check('original copy and inputs unchanged',digest(await readFile(main))===report.source &&
    digest(await readFile(source))===report.source && digest(await readFile(legacy))===digest(prior))

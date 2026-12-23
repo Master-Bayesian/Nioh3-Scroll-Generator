@@ -5,13 +5,14 @@
  * bridge, or drives the matching outer one-file in native WebView2. Both paths
  * use read-only snapshot/cursor fixtures; commits and live writes are forbidden.
  */
+import {verifyUniversal} from "./verify-universal-equipment.mjs";
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import { execFileSync, spawn } from 'node:child_process';
 import { parseArgs } from 'node:util';
 import { isolatedEnvironment, inspectOnefile, closeSession, pause } from '../tauri/onefile-acceptance.mjs';
-const { values: options } = parseArgs({ options: { exe: { type: 'string' }, onefile: { type: 'boolean', default: false }, out: { type: 'string' }, game: { type: 'string' } } });
+const { values: options } = parseArgs({ options: { affix:{type:'boolean'},exe: { type: 'string' }, onefile: { type: 'boolean', default: false }, out: { type: 'string' }, game: { type: 'string' } } });
 assert.ok(!options.exe || options.onefile, 'Native acceptance requires an outer one-file candidate');
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
@@ -78,7 +79,7 @@ const bridge = `
 const saveId = 'seed-ui-save';
 const sourceSha = 'a'.repeat(64);
 const saveReference = { save_id: saveId, path: 'D:/synthetic/SAVEDATA00.BIN', account_id: '10001', save_slot: 0 };
-const emptyInventory = { save_id: saveId, snapshot_id: 'snapshot-1', source_sha256: sourceSha, account_id: '10001', empty_slots: 10, entries: [] };
+const emptyInventory = { context_digest:'b'.repeat(64),save_id: saveId, snapshot_id: 'snapshot-1', source_sha256: sourceSha, account_id: '10001', empty_slots: 10, entries: [] };
 const generation = { difficulty: 3, difficulties: [
   { difficulty: 2, progress: [2, 1, 1, 0] },
   { difficulty: 3, progress: [3, 2, 1, 0] },
@@ -546,6 +547,8 @@ try {
     }, slot);
     await page.waitForFunction(count => window.__seed.calls.filter(call => call.method === 'runtime.menu_selection').length >= count + 2, count);
   }
+  if(options.affix&&!nativePage)await verifyUniversal(openEditor,output,record);
+  else {
   for (const locale of (runLabel === 'before' ? ['zh-CN'] : ['zh-CN', 'en-US', 'ja-JP'])) {
     const page = await openEditor(locale);
     const w = words[locale];
@@ -1236,6 +1239,7 @@ try {
       await level.inputValue()===original&&await level.isEnabled()&&
       afterDirty.snapshots===beforeDirty.snapshots+1&&afterDirty.writes===beforeDirty.writes);
     await page.close();
+  }
   }
   record('no browser page errors', browserErrors.length === 0, browserErrors);
 } catch (error) {

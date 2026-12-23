@@ -27,6 +27,8 @@ export interface LiveEquipmentSearchContext {
 /** Search is read-only and save-scoped. Only the subsequent native preview is authoritative. */
 export function LiveEquipmentSeedSearch({
   context,
+  identity,
+  hydrating=false,
   onRules,
   selectedSeed,
   locked,
@@ -41,6 +43,8 @@ export function LiveEquipmentSeedSearch({
   effectName,
 }: {
   context: LiveEquipmentSearchContext;
+  identity:string;
+  hydrating?:boolean;
   onRules: (rules: SelectionView["rules"] | null) => void;
   selectedSeed: string | null;
   locked: boolean;
@@ -63,14 +67,16 @@ export function LiveEquipmentSeedSearch({
   const [message, setMessage] = useState("");
   const [messageTech, setMessageTech] = useState("");
   const [searching, setSearching] = useState(false);
-  const [search, setSearch] = useState<{context: LiveEquipmentSearchContext; result: EquipmentSeeds | EquipmentGraceSeeds} | null>(null);
+  const [search, setSearch] = useState<{context:string; result: EquipmentSeeds | EquipmentGraceSeeds} | null>(null);
   const running = useRef(false), mounted = useRef(false);
   const requestEpoch = useRef(0);
   const callbacks = useRef({onBusy, onSearching, onWanted}); callbacks.current = {onBusy, onSearching, onWanted};
   const rulesIdentity = JSON.stringify([item, level, rarity, dropMask]);
+  // A mode switch remounts this panel with the parent's specified-item draft.
+  const previousRules = useRef(rulesIdentity);
   const rules = rulesState?.identity === rulesIdentity ? rulesState.rules : null;
-  // A new context object distinguishes A → B → A from an unchanged A.
-  const current = useRef(context); current.current = context;
+  const current = useRef(identity);
+  if(current.current!==identity){current.current=identity;requestEpoch.current++}
 
   function setError(error: unknown) {
     const raw = stripErrorPrefix(errorText(error)).trim();
@@ -116,7 +122,9 @@ export function LiveEquipmentSeedSearch({
   }, []);
   useEffect(() => {
     let active = true;
-    setRules(null); onRules(null); clearError(); callbacks.current.onWanted([]);
+    setRules(null); onRules(null); clearError();
+    if(!hydrating && previousRules.current!==rulesIdentity)callbacks.current.onWanted([]);
+    previousRules.current=rulesIdentity;
     if (item !== null && level !== null && rarity !== null) {
       const params = {mode_mask:dropMask,item_id:item,level,rarity,hell:false,adding:true,familiarity:0,slots:[]};
       void selectEquipment("runtime",params,()=>active).then(async view => {
@@ -130,7 +138,7 @@ export function LiveEquipmentSeedSearch({
     }
     return () => {active = false;};
   }, [rulesIdentity]);
-  useEffect(() => {setSearch(null); clearError();}, [context]);
+  useEffect(() => {setSearch(null); clearError();}, [identity]);
   const skillStateRequired = rules?.affix_context?.skill_state_required === true;
   const options = useMemo(() => seedOptions(rules, rarity, effectName, "all"), [rules, rarity, effectName]);
   const searchSupported = rules?.known === true;
@@ -205,7 +213,7 @@ export function LiveEquipmentSeedSearch({
   }
   async function find() {
     if (locked || running.current || !saveId || !source || item === null || level === null || plus === null || rarity === null || !canSearch) return;
-    const requested = context;
+    const requested = identity;
     const epoch = ++requestEpoch.current;
     const isCurrent = () => mounted.current && current.current === requested && requestEpoch.current === epoch;
     running.current = true; setSearching(true); onBusy(true); onSearching?.(true); setSearch(null); clearError();
@@ -261,7 +269,7 @@ export function LiveEquipmentSeedSearch({
       }
     }
   }
-  const result = search?.context === context ? search.result : null;
+  const result = search?.context === identity ? search.result : null;
   const outcomes = result && ("candidate_seeds" in result ? result.candidate_seeds.map(seed => ({
     seed, effects: [{effect_id: result.grace_id, role: "grace", star: false, value: 0}],
   })) : result.outcomes);

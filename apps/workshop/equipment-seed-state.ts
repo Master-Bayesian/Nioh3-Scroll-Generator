@@ -6,10 +6,11 @@ export type EquipmentSeedState =
   | { phase: "searching"; identity: string; requestId: number }
   | { phase: "empty"; identity: string; requestId: number; result: EquipmentSeeds }
   | { phase: "results"; identity: string; requestId: number; result: EquipmentSeeds }
-  | { phase: "selected"; identity: string; requestId: number; result: EquipmentSeeds; candidateDigest: string }
+  | { phase: "selected"; identity: string; requestId: number; result: EquipmentSeeds; candidateDigest: string; universal?:boolean }
   | { phase: "error"; identity: string; requestId: number; message: string };
 
 export type EquipmentSeedAction =
+  | {type:"adopt";identity:string;requestId:number;result:EquipmentSeeds;candidateDigest:string}
   | { type: "invalidate"; identity: string }
   | { type: "start"; identity: string; requestId: number }
   | { type: "resolve"; identity: string; requestId: number; result: EquipmentSeeds }
@@ -18,6 +19,9 @@ export type EquipmentSeedAction =
 
 export function equipmentSeedReducer(state: EquipmentSeedState, action: EquipmentSeedAction): EquipmentSeedState {
   switch (action.type) {
+    case "adopt":
+      if(action.result.outcomes.length!==1||action.result.outcomes[0].candidate_digest!==action.candidateDigest)return state;
+      return {phase:"selected",identity:action.identity,requestId:action.requestId,result:action.result,candidateDigest:action.candidateDigest,universal:true};
     case "invalidate":
       return { phase: "idle", identity: action.identity };
     case "start":

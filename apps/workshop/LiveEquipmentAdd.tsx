@@ -1,3 +1,5 @@
+import {UniversalEquipmentSearch} from "./UniversalEquipmentSearch";
+import {groups,liveAllowed,validHit,matchesPreview,type Adoption,type AffixHit,type Comparison} from "../../packages/contracts/equipment-affix";
 import {pc30001} from "../tauri/pc30001-data";
 import {DropMode, type DropMask} from "./DropMode";
 import {canEditEnhancedSkill, enhancedBonusShortTag, pc3SkillText,
@@ -22,6 +24,7 @@ import "../desktop/src/operations-api";
 
 type BaseAddition = EquipmentAddition["equipment_add"];
 type Addition = BaseAddition & {
+  comparison?:Comparison;
   enhanced_skill_unverified?: boolean;
   preview: (NonNullable<BaseAddition["preview"]> & EnhancedSkillFields & Pc3SetBonusPlusField & {
     enhanced_skill_bonus_kind?: EnhancedSkillBonusKind;
@@ -45,13 +48,13 @@ const effectName=(id:number)=>fillTemplateSlots(plainGameText(effectNames.get(id
 // This catalog has Chinese item names only. Keep exact game names instead of
 // translating their substrings as unrelated interface terms.
 const itemName=(id:number)=>{const name=catalog.find(row=>row.id===id)?.name;return name?nameLabel(plainGameText(name)):String(id);};
-type WantedReview = {kind: "known"; groups: number[][]} | {kind: "invalid"};
+type WantedReview = {kind: "known"; groups: number[][]; expected?:AffixHit} | {kind: "invalid"};
 const manualReview: WantedReview = {kind: "known", groups: []};
 
 function storedOperation(): {operationId: string; review: WantedReview} | null {
   const value = localStorage.getItem(STORAGE);
   if (!value) return null;
-  const parsed = JSON.parse(value) as {operation_id?: unknown; wanted?: number[][]} | null;
+  const parsed = JSON.parse(value) as {operation_id?: unknown; wanted?: number[][];version?:number;expected?:AffixHit} | null;
   if (typeof parsed?.operation_id !== "string" || !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(parsed.operation_id)) {
     throw Error("INVALID_EQUIPMENT_OPERATION");
   }
@@ -59,7 +62,9 @@ function storedOperation(): {operationId: string; review: WantedReview} | null {
   const valid = parsed.wanted !== null && Array.isArray(groups) && groups.length <= 7 &&
     groups.every(ids => Array.isArray(ids) && ids.length > 0 && ids.length <= 16 &&
       ids.every(id => Number.isInteger(id) && id >= 0 && id <= 65535));
-  return {operationId: parsed.operation_id, review: valid ? {kind: "known", groups} : {kind: "invalid"}};
+  const legacy=parsed.version===undefined&&parsed.expected===undefined;
+  const verified=parsed.version===2&&validHit(parsed.expected)&&Array.isArray(parsed.wanted);
+  return {operationId: parsed.operation_id, review: valid&&(legacy||verified) ? {kind: "known", groups,expected:parsed.expected} : {kind: "invalid"}};
 }
 function integer(value:string,min:number,max:number):number|null {
   if(!/^\d+$/.test(value))return null;
@@ -85,7 +90,7 @@ export function LiveEquipmentAdd({onBusy,onAdded}:{onBusy?:(busy:boolean)=>void;
   const [dropping,setDropping]=useState(false);
   const [wanted, setWanted] = useState<WantedEffect[]>([]);
   const [wantedReview, setWantedReview] = useState<WantedReview>(manualReview);
-  const [selection, setSelection] = useState<{context: LiveEquipmentSearchContext; seed: string} | null>(null);
+  const [selection, setSelection] = useState<{identity:string; seed:string;expected?:AffixHit}|null>(null);
   const mounted=useRef(false),running=useRef(false),current=useRef<string|null>(null);
   const statusCardRef = useRef<HTMLDivElement>(null);
   const callbacks=useRef({onBusy,onAdded});callbacks.current={onBusy,onAdded};
@@ -100,8 +105,25 @@ export function LiveEquipmentAdd({onBusy,onAdded}:{onBusy?:(busy:boolean)=>void;
       saveId: selectedSave?.save_id ?? null, source: selectedInventory?.source_sha256 ?? null, wanted,
     };
   }, [item, level, plus, rarity, selectedSave, selectedInventory, wanted]);
-  const selectedSeed = selection?.context === context ? selection.seed : null;
+  const identityFor=(c:LiveEquipmentSearchContext,mask:DropMask,intent:WeaponIntent)=>JSON.stringify([
+    pc30001?3:2,c.item,c.level,c.plus,c.rarity,mask,intent,c.saveId,c.source,selectedInventory?.snapshot_id,
+    (selectedInventory as {context_digest?:string}|null)?.context_digest,c.wanted.map(w=>w.ids)]);
+  const identity=identityFor(context,dropMask,weaponIntent);
+  const selectedSeed = selection?.identity === identity ? selection.seed : null;
+  const expected=selectedSeed!==null?selection?.expected:undefined;
+  useEffect(()=>{if(selection&&selection.identity!==identity)setSelection(null)},[selection,identity]);
   const seed = selectedSeed ?? manualSeed;
+  function adoptAffix({query:q,hit}:Adoption){
+    const inv=saveSession?.getSnapshot().inventory;
+    if(locked||!liveAllowed(q,hit)||q.target!=="live"||!catalog.some(i=>i.id===hit.item_id)||
+        inv?.snapshot_id!==q.snapshot_id||inv.source_sha256!==q.source_sha256||inv.save_id!==q.save_id)throw Error("SOURCE_STALE");
+    const want=groups(q).map((ids,i)=>({key:"affix-"+i,ids}));
+    const intent:WeaponIntent={kind:"seeded_auto"};
+    const next={...context,item:hit.item_id,level:q.level,plus:q.plus,rarity:q.rarity,wanted:want};
+    setWeaponIntent(intent);setDropMask(1);setItem(hit.item_id);setLevel(String(q.level));setPlus(String(q.plus));
+    setRarity(String(q.rarity));setManualSeed("");setWanted(want);clearNotices();
+    setSelection({identity:identityFor(next,1,intent),seed:String(hit.seed),expected:hit});
+  }
   const numbers = {level: context.level, plus: context.plus, rarity: context.rarity, seed: integer(seed, 0, 65535)};
   function setNotice(rawValue: unknown, target: "main" | "recovery" = "main") {
     const raw = stripErrorPrefix(errorText(rawValue)).trim();
@@ -147,10 +169,13 @@ export function LiveEquipmentAdd({onBusy,onAdded}:{onBusy?:(busy:boolean)=>void;
       setBonusPlusEligible: rules.set_bonus_plus_eligible === true,
     } : null);
   }
-  const valid=intentValid&&item!==null&&Object.values(numbers).every(value=>value!==null);
+  const valid=(!expected||!!selectedInventory&&!save?.busy)&&intentValid&&item!==null&&Object.values(numbers).every(value=>value!==null);
   const locked=busy||operation!==null;
   const terminal=result&&["verified","dispatched_unverified","cancelled","rejected_before_dispatch","rejected_before_insertion"].includes(result.state);
-  const previewMatches = wantedReview.kind === "known" && !!result?.preview && matchesWanted(result.preview.effects, wantedReview.groups);
+  const previewMatches = wantedReview.kind === "known" && !!result?.preview && matchesWanted(result.preview.effects, wantedReview.groups) &&
+    (!wantedReview.expected || (result.preview.hell!==true && result.preview.item_id===wantedReview.expected.item_id && result.preview.seed===wantedReview.expected.seed &&
+      result.preview.rarity===wantedReview.expected.rarity && result.preview.level===wantedReview.expected.level && result.preview.plus===wantedReview.expected.plus &&
+      matchesPreview(wantedReview.expected,result.comparison,result.operation_id,result.plan_digest)));
   const showStatusCard = !!(pendingAction || busy || operation || result || message || recoveryMessage);
 
   // Bring the top status & review card into view whenever a preview, error, or terminal outcome arrives.
@@ -218,9 +243,9 @@ export function LiveEquipmentAdd({onBusy,onAdded}:{onBusy?:(busy:boolean)=>void;
     if(!valid||locked)return;
     const id=crypto.randomUUID();
     const required=wanted.map(entry=>entry.ids);
-    try{localStorage.setItem(STORAGE,JSON.stringify({operation_id:id,wanted:required}));}
+    try{localStorage.setItem(STORAGE,JSON.stringify({operation_id:id,wanted:required,...(expected?{version:2,expected}:{})}));}
     catch(error){setNotice(error, "main");return;}
-    current.current=id;setOperation(id);setWantedReview({kind: "known", groups: required});setResult(null);setConfirmed(false);void request("prepare",id);
+    current.current=id;setOperation(id);setWantedReview({kind: "known", groups: required,expected});setResult(null);setConfirmed(false);void request("prepare",id);
   }
   function clear(){
     localStorage.removeItem(STORAGE);current.current=null;setOperation(null);setResult(null);setWantedReview(manualReview);setConfirmed(false);clearNotices();setDropping(false);
@@ -285,7 +310,8 @@ export function LiveEquipmentAdd({onBusy,onAdded}:{onBusy?:(busy:boolean)=>void;
           {result.state==="prepared"&&<>
             {wantedReview.kind==="known"&&wantedReview.groups.length>0&&<p className="equipment-notes"><span>本次要求的词条</span>：{wantedReview.groups.map(ids=>effectName(ids[0])).join("、")}</p>}
             {wantedReview.kind==="invalid"&&<Notice subject="equipment" text="无法核对已保存的词条条件。请取消本次添加，然后重新准备。"/>}
-            {wantedReview.kind==="known"&&!previewMatches&&<Notice subject="equipment" text="游戏预览未包含全部所选词条，不能确认添加。请取消本次添加，核对目标存档与当前角色及进度后重新查找。"/>}
+            {wantedReview.kind==="known"&&wantedReview.expected&&!previewMatches&&<Notice subject="equipment" text="实时预览与已选装备不一致或缺少核对信息，请取消后重新搜索。"/>}
+            {wantedReview.kind==="known"&&!wantedReview.expected&&!previewMatches&&<Notice subject="equipment" text="游戏预览未包含全部所选词条，不能确认添加。请取消本次添加，核对目标存档与当前角色及进度后重新查找。"/>}
             <label className="live-equipment-confirm"><input data-action="confirm-equipment" type="checkbox" checked={confirmed} disabled={busy||!previewMatches} onChange={event=>setConfirmed(event.target.checked)}/>我已核对预览，确认添加这一件装备</label>
             <div className="live-equipment-actions">
               <button type="button" data-action="execute-equipment" className="primary" disabled={busy||!previewMatches||!confirmed||!result.plan_digest} onClick={()=>operation&&void request("execute",operation)}>{pendingAction==="execute"?"正在将装备加入背包并回读核对…":"确认加入背包"}</button>
@@ -313,6 +339,7 @@ export function LiveEquipmentAdd({onBusy,onAdded}:{onBusy?:(busy:boolean)=>void;
         {operation&&<details className="equipment-notes"><summary>操作记录</summary><code>{operation}</code><p>切换页面或重启工具后可继续核对此记录，无需重新添加。</p></details>}
       </section>
     )}
+    <UniversalEquipmentSearch target="live" locked={locked} onAdopt={adoptAffix}>
     <div className="live-equipment-layout">
       <div className="live-equipment-picker">
         <label><span>搜索装备</span><input value={query} onChange={event=>setQuery(event.target.value)} disabled={locked}/></label>
@@ -372,13 +399,15 @@ export function LiveEquipmentAdd({onBusy,onAdded}:{onBusy?:(busy:boolean)=>void;
         <LiveEquipmentSeedSearch
           onRules={adoptRules}
           context={context}
+          identity={identity}
+          hydrating={!!expected}
           selectedSeed={selectedSeed}
           locked={locked||!!save?.busy}
           dropMask={dropMask}
           onDropMaskChange={mask=>{setDropMask(mask);setSelection(null);}}
           onQuickTier={handleQuickTier}
           onWanted={setWanted}
-          onSelect={nextSeed=>setSelection({context, seed:nextSeed})}
+          onSelect={nextSeed=>setSelection({identity, seed:nextSeed})}
           onResetSelection={()=>setSelection(null)}
           effectName={effectName}
           onBusy={value=>{setBusy(value);callbacks.current.onBusy?.(value);}}
@@ -400,5 +429,6 @@ export function LiveEquipmentAdd({onBusy,onAdded}:{onBusy?:(busy:boolean)=>void;
         </div>
       </div>
     </div>
+    </UniversalEquipmentSearch>
   </section>;
 }

@@ -2,6 +2,8 @@
 
 ## v0.8.22 development (offline evidence only)
 
+- LEGAL-EQUIPMENT-GENERATION retains specified-item search by default. Under Add equipment, select universal search, choose a scope and generation settings, load available effects and start a bounded search. Continued passes can improve a result. Selecting a verified seed only populates the existing form. A separate queue action or native preview is required. Live preview requires mask 1 and matching stored fields. Hell routes, cores and unverified R5 weapon skill intent remain save-only. See [review and bounds](../../spec/affix_review/README.md). The isolated WebView2 workflow exercises the installed PC 3 catalog and a synthetic save. Live comparison and recovery have mock evidence only.
+
 - Player Editor shows the remaining category budget before Prestige review and rejects unavailable or excessive amounts. Confirmation and uncertain-operation recovery are preserved. See `verify-prestige.mjs`.
 - SCROLL-PREVIEW follows the highest observed played journey once per selected save. Level presets are heuristics. Manual and restored settings stay fixed until reset. Incompatible filters require explicit application. No unlock or Shura depth is inferred. See `scroll-defaults.test.ts` and `verify-pc30001-scroll-filters.mjs`. Packaged and live acceptance remain open.
 

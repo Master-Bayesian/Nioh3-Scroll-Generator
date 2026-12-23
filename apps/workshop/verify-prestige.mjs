@@ -221,6 +221,17 @@ try {
       assert.equal(await input.getAttribute("max"),"826");
       assert.equal(await page.locator("#prestige-budget-"+catId).innerText(),
         ({"zh-CN":"最多可输入 826","en-US":"Max 826","ja-JP":"上限 826"})[locale]);
+      if(catId===50152){
+        await page.evaluate(()=>{document.documentElement.style.fontSize="150%"});
+        const bounds=await input.evaluate(el=>{
+          const hint=document.getElementById(el.getAttribute("aria-describedby"));
+          const box=el.closest(".prestige-points-inline-editor");
+          return {hint:hint.offsetHeight>0,fit:box.scrollWidth<=box.clientWidth+2,readable:el.clientHeight>=parseFloat(getComputedStyle(el).fontSize)};
+        });
+        assert.deepEqual(bounds,{hint:true,fit:true,readable:true});
+        await page.screenshot({path:join(outputDir,"prestige-cap-"+locale+".png"),fullPage:true});
+        await page.evaluate(()=>document.documentElement.style.removeProperty("font-size"));
+      }
       for (const amount of ["827","114514","-1","1.5","1e2","","500","826"]) {
         await input.fill(amount);
         await page.locator('[data-action="prepare-prestige-edit"]').evaluate(b => b.click());

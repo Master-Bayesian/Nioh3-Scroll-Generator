@@ -1,0 +1,23 @@
+[
+  {
+    "name": "skip-epoch",
+    "overrides": {
+      "SkipEpoch": true
+    },
+    "expected": "Invariant OnlyCurrentJobCanAdopt is violated"
+  },
+  {
+    "name": "skip-preview",
+    "overrides": {
+      "SkipPreview": true
+    },
+    "expected": "Invariant NoExecutionWithoutMatchingPreview is violated"
+  },
+  {
+    "name": "skip-dirty",
+    "overrides": {
+      "SkipDirty": true
+    },
+    "expected": "Invariant ManualDefaultsAreSticky is violated"
+  }
+]

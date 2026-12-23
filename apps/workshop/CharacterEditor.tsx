@@ -1,3 +1,5 @@
+import {UniversalEquipmentSearch} from "./UniversalEquipmentSearch";
+import {groups as affixGroups, sameFields, type Adoption} from "../../packages/contracts/equipment-affix";
 import {rememberGeneration} from "./scroll-defaults";
 import {sessionOwner, sessionRead} from "../desktop/src/session-reads";
 import { selectEquipment as readSelection, readValues, type SelectionView } from "./equipment-reads";
@@ -1259,7 +1261,9 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   });
   const currentSeedSearchIdentity = useRef(seedSearchIdentity);
   currentSeedSearchIdentity.current = seedSearchIdentity;
+  const adopting=useRef<string|null>(null);
   const currentSeedState = seedState.identity === seedSearchIdentity ? seedState : null;
+  const fromUniversal=currentSeedState?.phase==="selected" && currentSeedState.universal;
   const seedResult = currentSeedState && "result" in currentSeedState ? currentSeedState.result : null;
   const selectedOutcome = currentSeedState?.phase === "selected"
     ? currentSeedState.result.outcomes.find(outcome => outcome.candidate_digest === currentSeedState.candidateDigest) ?? null
@@ -1270,6 +1274,8 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   // A response cannot survive a change of draft, generation route, source or mode.
   useEffect(() => {
     seedRequestId.current += 1;
+    if(adopting.current===seedSearchIdentity){adopting.current=null;return}
+    adopting.current=null;
     dispatchSeed({ type: "invalidate", identity: seedSearchIdentity });
   }, [seedSearchIdentity]);
 
@@ -1303,7 +1309,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   // Keep wanted effects that are still offered, including when their displayed range changes.
   // Rules are temporarily null while a different item or generation condition is loading.
   useEffect(() => {
-    if (!rules?.known || rules.item_id !== newItem?.item_id ||
+    if (fromUniversal || !rules?.known || rules.item_id !== newItem?.item_id ||
       (rules.rarity != null && rules.rarity !== rarity) ||
       (rules.level != null && rules.level !== level) ||
       (rules.hell != null && rules.hell !== draftHell)) return;
@@ -1315,7 +1321,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       }
       return JSON.stringify(previous) === JSON.stringify(next) ? previous : next;
     });
-  }, [wantOptions, rules, newItem?.item_id, rarity, level, draftHell]);
+  }, [wantOptions, rules, newItem?.item_id, rarity, level, draftHell,fromUniversal]);
   const wantCandidates = useMemo(() => {
     if (!seedMode) return [];
     const chosen = wanted.map(entry => ({ entry, candidate: wantOptions.get(entry.key)?.candidate }));
@@ -2673,6 +2679,32 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     setModded(next === "add" ? false : preferredModdedRef.current);
     clearDockNotice();
   };
+  function adoptAffix({query:q,hit,progress,skills,covered}:Adoption){
+    const inv=saveSession?.getSnapshot().inventory;
+    const played=generation?.difficulties.find(row=>row.difficulty===q.difficulty);
+    if(busy||plan||!characterMatchesSave||q.target!=="save"||!ADDABLE_IDS.has(hit.item_id)||
+       inv?.snapshot_id!==q.snapshot_id||inv.source_sha256!==q.source_sha256||inv.save_id!==q.save_id||
+       !sameFields(played?.progress,progress)||q.hell&&!skills.length)throw Error("SOURCE_STALE");
+    const item:EquipmentFieldsWithEnhanced={slot_index:NEW_SLOT,item_id:hit.item_id,appearance_id:hit.item_id,
+      quantity:1,level:q.level,level_before_forge:q.level,plus:q.plus,familiarity:0,inventory_key:0,
+      seed:hit.seed,rarity:q.rarity,hell:q.hell,hell_skill:q.hell?skills[0]:0,enhanced_skill:0,effects:[]};
+    const want=affixGroups(q);
+    const identity=JSON.stringify({...JSON.parse(seedSearchIdentity),legal:true,
+      ...(pc30001?{mode_mask:q.mode_mask}:{}),item_id:hit.item_id,rarity:q.rarity,level:q.level,plus:q.plus,
+      difficulty:q.difficulty,progress,hell:q.hell,want});
+    const effects=hit.slots.filter(s=>s.effect_id!==EMPTY_EFFECT).map((s,i)=>({effect_id:s.effect_id,value:s.value,
+      roll:s.roll,star:s.star,role:hit.roles[i]}));
+    const candidate={seed:hit.seed,candidate_digest:hit.candidate_digest,set_bonus_plus:hit.set_bonus_plus,
+      effects:effects as EquipmentSeeds["outcomes"][number]["effects"]};
+    const result:EquipmentSeeds={item_id:hit.item_id,rarity:hit.rarity,level:hit.level,plus:hit.plus,hell:q.hell,
+      generation_context:q.hell?"hell_conversion_zero_flags":"reward_zero_flags",generation_level:q.level,difficulty:q.difficulty,
+      progress,hell_skills:skills,seeds:covered,empty:0,matches:1,outcomes:[candidate]};
+    resetSlotEditGuards();clearDockNotice();setSelected(NEW_SLOT);setModded(false);setWeaponPending(null);
+    setNewItem(item);setDraft(draftOf(item));setDropMask(q.mode_mask??1);setDifficulty(q.difficulty);
+    setWanted(want.map((ids,i)=>({key:"affix-"+i,ids})));
+    adopting.current=identity===seedSearchIdentity?null:identity;
+    dispatchSeed({type:"adopt",identity,requestId:++seedRequestId.current,result,candidateDigest:hit.candidate_digest});
+  }
   const chooseNewItem = (itemId: number) => {
     // Start at the highest level the character's equipment has reached.
     const level = Math.max(0, ...(character?.equipment ?? []).map(entry => entry.level)) || 170;
@@ -3140,15 +3172,15 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
         <button className="primary" data-action="find-equipment-seeds" onClick={() => void findSeeds()}
           disabled={busy || currentSeedState?.phase === "searching" || !generation || !seedSearchSupported}>查找</button>
         {seedResult ? (
-          <button data-action="queue-equipment-seed" onClick={addSeeded} disabled={busy || !selectedOutcome || !validSeedSkill || weaponDraftBlocked}>加入待添加清单</button>
+          <button data-action="queue-equipment-seed" onClick={addSeeded} disabled={busy || !selectedOutcome || !validSeedSkill || weaponDraftBlocked || !!fromUniversal&&!seedSearchSupported}>加入待添加清单</button>
         ) : null}
       </div>
       {currentSeedState?.phase === "error" ? <p className="character-remove-note" role="alert">{currentSeedState.message}</p> : null}
-      {seedResult ? <p className="seed-summary">{seedSummary}</p> : null}
+      {seedResult ? <p className="seed-summary">{fromUniversal?localize("已核对所选种子，搜索可能尚未完成。"):seedSummary}</p> : null}
       {seedResult?.outcomes.length ? (
         <div className="seed-results-box">
           <div className="seed-results-header">
-            <span>{localizeFormat("匹配种子数 {matches} / {seeds}（点击下方种子卡片即可选中）", { matches: seedResult.matches, seeds: seedResult.seeds })}</span>
+            <span>{fromUniversal?localize("已选种子"):localizeFormat("匹配种子数 {matches} / {seeds}（点击下方种子卡片即可选中）", { matches: seedResult.matches, seeds: seedResult.seeds })}</span>
           </div>
           <ul className="seed-outcomes" role="listbox" aria-label="生成结果">
             {seedResult.outcomes.map(outcome => {
@@ -3842,7 +3874,10 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
         <LiveEquipmentAdd onBusy={setBusy} />
       ) : character && section === "add" ? (
         <div className="character-body">
-          <section className="character-list">{addList}</section>
+          <section className="character-list">
+            <UniversalEquipmentSearch target="save" difficulty={generation?.difficulty} locked={busy||!!plan||!!save?.uncertainOperationId}
+              onAdopt={adoptAffix}>{addList}</UniversalEquipmentSearch>
+          </section>
           <aside className="character-side">
             {planPanel}
             {queuePanel}

@@ -2669,3 +2669,32 @@ R5 初版	R5 First clear	R5 初版
 最多可输入 {max}	Max {max}	上限 {max}
 目标可用点数不得超过 {max}。	Available points cannot exceed {max}.	使用可能ポイントの上限は {max} です。
 应用存档周目并移除不兼容条件	Apply save journey and remove incompatible filters	セーブの周回を適用し、非対応条件を解除
+指定装备搜索	Search a specific item	指定装備検索
+通用装备词条搜索	Search across equipment	装備横断の特殊効果検索
+搜索方式	Search mode	検索方式
+开始搜索	Start search	検索開始
+继续搜索	Continue search	検索を続ける
+自动继续搜索	Continue automatically	自動で検索を続ける
+已取消搜索	Search cancelled	検索をキャンセルしました
+读取可选词条	Load available effects	候補の特殊効果を読み込む
+与上一项任选其一	Allow either this or the previous effect	直前の条件といずれか一つ
+套装效果+	Set Bonus+	揃え効果+
+必须有	Required	必須
+排除	Exclude	除外
+选择并预览	Select and preview	選択してプレビュー
+仅限存档	Save only	セーブのみ
+暂未找到匹配装备	No matches yet	一致する装備はまだありません
+已选种子	Selected seed	選択したシード
+已核对所选种子，搜索可能尚未完成。	Selected seed verified. The search may be incomplete.	選択したシードを照合しました。検索が完了していない場合があります。
+未识别词条	Unknown effect	不明な特殊効果
+请核对装备等级和加值。	Check the equipment level and plus value.	装備レベルと＋値を確認してください。
+存档或搜索条件已变化，请重新搜索。	The save or filters changed. Search again.	セーブまたは条件が変わりました。再検索してください。
+请核对装备搜索条件。	Check your equipment search settings.	装備の検索条件を確認してください。
+无法核对搜索结果，请重新搜索。	Could not verify the result. Search again.	検索結果を照合できません。再検索してください。
+正在处理存档，请稍后重试。	The save is busy. Try again shortly.	セーブを処理中です。しばらくしてから再試行してください。
+无法验证此存档的装备生成条件。	Cannot verify equipment generation for this save.	このセーブの装備生成条件を確認できません。
+已检查 {count} 个种子	Checked {count} seeds	{count} 個のシードを確認
+已检查 {count} 个种子，匹配 {matched} 件，待查 {pending} 件，排除 {excluded} 件，无法验证 {blocked} 件。	Checked {count} seeds. Matched {matched}, pending {pending}, excluded {excluded}, unverified {blocked}.	{count} 個のシードを確認。一致 {matched} 件、未完了 {pending} 件、除外 {excluded} 件、未検証 {blocked} 件。
+类型	Type	種類
+显示备选种子	Show alternative seeds	別のシードも表示
+实时预览与已选装备不一致或缺少核对信息，请取消后重新搜索。	The live preview differs from the selection or lacks verification data. Cancel and search again.	リアルタイムプレビューが選択内容と異なるか、照合情報が不足しています。キャンセルして再検索してください。

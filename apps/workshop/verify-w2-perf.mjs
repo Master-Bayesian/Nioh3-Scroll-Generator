@@ -10,7 +10,7 @@ import { chromium } from "playwright";
 
 const here = import.meta.dirname;
 const source = process.env.NIOH3_SELECTION_FIXTURE_DIR ?? process.env.TEMP;
-const output = join(process.env.NIOH3_BUILD_ROOT, "deliverables/v0822-planning");
+const output = process.env.NIOH3_UI_OUTPUT ?? join(process.env.NIOH3_BUILD_ROOT, "deliverables/v0822-planning");
 await mkdir(output, { recursive: true });
 const fixture = await readFile(join(source, "selection.json"), "utf8");
 const host = await readFile(join(source, "selection-host.log"), "utf8");

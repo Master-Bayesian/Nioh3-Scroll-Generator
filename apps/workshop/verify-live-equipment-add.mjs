@@ -12,7 +12,7 @@ await mkdir(output,{recursive:true});await mkdir(join(evidence,'tmp'),{recursive
 const profile=await mkdtemp(join(evidence,'tmp','equipment-ui-'));
 const built=await build({stdin:{contents:`
 import React,{useState} from 'react';import {createRoot} from 'react-dom/client';
-import {LiveEquipmentAdd} from './LiveEquipmentAdd';import {saveSession} from './save-workspace';import './style.css';
+import {LiveEquipmentAdd} from './LiveEquipmentAdd';import {saveSession} from './save-workspace';import './theme-tokens.css';import './style.css';import './arc.css';
 import {markUnavailable} from '../tauri/pc30001-data';
 if(new URLSearchParams(location.search).has('pc3'))markUnavailable('');
 const reference=id=>({save_id:id,account_id:'123',save_slot:0,path:'D:/fixture/'+id+'/SAVEDATA.BIN'});
@@ -22,7 +22,7 @@ saveSession.subscribe(()=>{
 });
 function Harness(){const [visible,setVisible]=useState(true);return <><button id="mount" onClick={()=>setVisible(!visible)}>Mount</button><button id="select-save" onClick={()=>void saveSession.select(reference('fixture'))}>Select fixture</button><button id="switch-save" onClick={()=>void saveSession.select(reference('other'))}>Switch fixture</button>{visible&&<LiveEquipmentAdd onAdded={()=>window.__added++}/>}</>}
 createRoot(document.getElementById('root')).render(<Harness/>);
-`,resolveDir:join(root,'apps/workshop'),loader:'tsx'},bundle:true,write:false,outdir:'out',format:'iife',platform:'browser',jsx:'transform',jsxFactory:'localizedElement',tsconfigRaw:{compilerOptions:{jsx:'react',jsxFactory:'localizedElement'}},inject:[join(root,'apps/workshop/presentation-jsx.ts')],define:{'process.env.NODE_ENV':'"production"'}});
+`,resolveDir:join(root,'apps/workshop'),loader:'tsx'},bundle:true,write:false,loader:{'.woff2':'dataurl'},outdir:'out',format:'iife',platform:'browser',jsx:'transform',jsxFactory:'localizedElement',tsconfigRaw:{compilerOptions:{jsx:'react',jsxFactory:'localizedElement'}},inject:[join(root,'apps/workshop/presentation-jsx.ts')],define:{'process.env.NODE_ENV':'"production"'}});
 const fixture=()=>{
  window.__calls=[];window.__states=JSON.parse(sessionStorage.getItem('fixture-receipts')??'{}');window.__jobs={};window.__lost=false;window.__added=0;window.__fault=null;window.__statusError=null;
  window.nioh={};window.review={};
@@ -87,7 +87,7 @@ const fixture=()=>{
  }};
 };
 const js=built.outputFiles.find(f=>f.path.endsWith('.js')).text,css=built.outputFiles.find(f=>f.path.endsWith('.css')).text;
-const html='<html><head><meta charset="utf-8"><style>'+css+'</style></head><body><div id="root"></div><script>('+fixture.toString()+')();</script><script>'+js.replaceAll('</script','<\\/script')+'</script></body></html>';
+const html='<html><head><meta charset="utf-8"><style>'+css+' #root{display:flex;flex-direction:column;height:100vh}#root>button{align-self:flex-start;flex-shrink:0}</style></head><body><div id="root"></div><script>('+fixture.toString()+')();</script><script>'+js.replaceAll('</script','<\\/script')+'</script></body></html>';
 const server=createServer((_,res)=>res.end(html));await new Promise(r=>server.listen(0,'127.0.0.1',r));
 const report={pass:false,boundary:'Production component and job observer; mocked bridge only; no native window, game or save access',viewport:{width:1020,height:640,deviceScaleFactor:1},checks:[],screenshots:[],locales:[],profile};
 const check=(name,condition)=>{report.checks.push({name,pass:!!condition});assert(condition,name);};
@@ -165,6 +165,10 @@ try{
   check(locale+' seed search requires selected save',await find.isDisabled());
   await selectSave('fixture');await selectWanted();
   check(locale+' effect picker selected two groups',await chips.count()===2);
+  await page.locator('[data-action="universal-mode"]').click();
+  await page.locator('[data-action="specified-mode"]').click();
+  await picker.waitFor();
+  check(locale+' specified draft survives a universal mode round trip',await chips.count()===2);
   const savePicker=page.locator('.live-equipment-save');
   const reload=savePicker.getByRole('button',{name:{'zh-CN':'重新读取','en-US':'Reload','ja-JP':'再読み込み'}[locale],exact:true});
   const scan=savePicker.getByRole('button',{name:{'zh-CN':'重新检测','en-US':'Scan again','ja-JP':'再検出'}[locale],exact:true});
