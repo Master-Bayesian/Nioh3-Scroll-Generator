@@ -256,6 +256,11 @@ test("installed PC 3 display labels resolve affixes and customized Martial Arts"
   const ranges = scrollEffectMetadata(variants, false, 200, 5);
   assert.match(ranges.get(0xa0a7) ?? "", /^399–420/);
   assert.match(ranges.get(0xd75f) ?? "", /^260/);
+  const r4 = scrollEffectMetadata(variants, false, 210, 4);
+  assert.match(r4.get(0xd75f) ?? "", /^250\b/);
+  const r5 = scrollEffectMetadata(variants, false, 201, 5);
+  assert.match(r5.get(0xd75f) ?? "", /^260\b/);
+  assert.match(r5.get(0xa0a7) ?? "", /^399–420\b/);
   assert.ok(Object.values(zh.items).some(item => item.accessory && item.familiarity_caps?.every(cap => cap === 0)));
   assert.ok(Object.values(zh.items).some(item => item.core && item.familiarity_caps?.every(cap => cap === 0)));
   assert.ok(Object.values(zh.items).some(item => item.mode === 3 && !item.accessory &&

@@ -205,6 +205,8 @@ function formatHexId(id: number): string {
   return id.toString(16).toUpperCase().padStart(4, "0");
 }
 
+const STORED_LEVEL_CAP = 200;
+
 function resolveRange(
   item: DisambiguableItem,
   meta: EffectMetaInput | undefined,
@@ -221,7 +223,7 @@ function resolveRange(
     return computeEffectValueRange(
       meta.value_params,
       ctx.levelCurve,
-      ctx.level + (ctx.rarity >= 5 ? 10 : 0),
+      Math.min(ctx.level, STORED_LEVEL_CAP) + (ctx.rarity >= 5 ? 10 : 0),
       ctx.familiar || ctx.appliedId === item.id,
       ctx.accessory,
       window,

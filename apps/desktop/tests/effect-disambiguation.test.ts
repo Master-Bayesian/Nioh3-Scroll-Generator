@@ -26,6 +26,11 @@ test("R5 level 200 uses installed lottery at value level 210 and respects worker
   assert.equal(result.get(0xa0a7)?.rangeText, "399–420");
   assert.equal(result.get(0xd75f)?.rangeText, "260");
   assert.equal(disambiguateEffects([{ ...items[0], min: 7, max: 12 }], installed).get(0xa0a7)?.rangeText, "7–12");
+  const r4 = disambiguateEffects(items, { ...installed, level: 210, rarity: 4 });
+  assert.equal(r4.get(0xd75f)?.rangeText, "250");
+  const r5 = disambiguateEffects(items, { ...installed, level: 201 });
+  assert.equal(r5.get(0xd75f)?.rangeText, "260");
+  assert.equal(r5.get(0xa0a7)?.rangeText, "399–420");
   const held = disambiguateEffects(items, { ...installed, appliedId: 0xd75f });
   assert.equal(held.get(0xd75f)?.rangeText, "269");
   assert.equal(held.get(0xa0a7)?.rangeText, "399–420");
