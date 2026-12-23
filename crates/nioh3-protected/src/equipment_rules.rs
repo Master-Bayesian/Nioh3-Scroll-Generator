@@ -772,6 +772,15 @@ pub(crate) fn equipment_rules_json_for(
     params: &Value,
     pc: Option<&'static crate::pc30001::Equipment>,
 ) -> Result<Value, HostError> {
+    rule_projection(data_root, params, pc, false)
+}
+
+fn rule_projection(
+    data_root: &Path,
+    params: &Value,
+    pc: Option<&'static crate::pc30001::Equipment>,
+    compact: bool,
+) -> Result<Value, HostError> {
     let rules = match pc {
         Some(e) => {
             crate::pc30001::validate(params)?;
@@ -813,6 +822,21 @@ pub(crate) fn equipment_rules_json_for(
         let min = values.iter().map(|value| value.value).min().unwrap_or(0);
         let max = values.iter().map(|value| value.value).max().unwrap_or(0);
         let (group, masks) = rules.conflict_key(effect_id).unwrap_or((0, [0, 0]));
+        if compact {
+            let best = values.last();
+            return json!([
+                effect_id,
+                star,
+                best.map(|_| min),
+                best.map(|_| max),
+                group,
+                masks[0],
+                masks[1],
+                best.map(|v| v.value),
+                best.map(|v| v.roll_max),
+                rules.effect_skill_key(effect_id)
+            ]);
+        }
         let mut entry = json!({
             "effect_id": effect_id,
             "star": star,
@@ -859,7 +883,6 @@ pub(crate) fn equipment_rules_json_for(
         .filter_map(|id| rules.effect(id).map(|effect| (id, (effect.flags >> 6) & 3)))
         .collect();
     let mut response = json!({
-        "definition_ids": definition_ids(rules),
         "item_id": item_id,
         "known": true,
         "rarity": rarity,
@@ -877,11 +900,16 @@ pub(crate) fn equipment_rules_json_for(
         "innate": item.innate_effects.iter().flatten().collect::<Vec<_>>(),
         "set_effect": item.set_effect,
         "graces": rules.graces().collect::<Vec<_>>(),
-        "random_pool": random,
-        "skill_pool": skill_random,
-        "hell_pool": hell_pool,
         "hell_skills": rules.hell_skills(&item, level),
     });
+    if compact {
+        response["pools"] = json!({"random": random, "skill": skill_random, "hell": hell_pool});
+    } else {
+        response["definition_ids"] = definition_ids(rules);
+        response["random_pool"] = Value::Array(random);
+        response["skill_pool"] = Value::Array(skill_random);
+        response["hell_pool"] = Value::Array(hell_pool);
+    }
     if let Some(e) = pc {
         let row = e.r.item(item_id).map_err(HostError::rejected)?;
         response["hell_capable"] =
@@ -898,43 +926,33 @@ pub(crate) fn equipment_rules_json_for(
         response["familiarity_cap"] =
             json!(nioh3_pc30001::equipment_rules::familiarity_cap(row, rarity));
         let mask = crate::pc30001::mask(params)?;
-        let mut graces = std::collections::BTreeSet::new();
-        for type_class in 1..=5 {
-            graces.extend(e.graces(
-                row,
-                rarity,
-                mask,
-                hell,
-                nioh3_domain::equipment_generation::PlayerState {
-                    type_class,
-                    progress: [65535; 4],
-                },
-            )?);
-        }
+        let graces = projected_graces(e, row, rarity, mask, hell)?;
         let bs_graces = e.blacksmith_graces(row, rarity, hell);
-        let mut meta_ids = std::collections::BTreeSet::new();
-        meta_ids.extend(item.innate_effects.into_iter().flatten());
-        if let Some(s) = item.set_effect {
-            meta_ids.insert(s);
+        if !compact {
+            let mut meta_ids = std::collections::BTreeSet::new();
+            meta_ids.extend(item.innate_effects.into_iter().flatten());
+            if let Some(s) = item.set_effect {
+                meta_ids.insert(s);
+            }
+            meta_ids.extend(random_pool.iter().map(|effect| effect.effect_id));
+            meta_ids.extend(skill_pool.iter().map(|effect| effect.effect_id));
+            meta_ids.extend(hell_ids.iter().copied());
+            meta_ids.extend(graces.iter().copied());
+            meta_ids.extend(bs_graces.iter().copied());
+            let effect_metadata: std::collections::BTreeMap<String, Value> = meta_ids
+                .into_iter()
+                .filter_map(|id| {
+                    e.effect_metadata_json(id)
+                        .map(|meta| (id.to_string(), meta))
+                })
+                .collect();
+            response["effect_metadata"] = json!(effect_metadata);
+            response["starred_effect_ids"] = json!(e.starred_effect_ids());
+            response["known_effect_ranges"] = json!(e.known_effect_ranges());
         }
-        meta_ids.extend(random_pool.iter().map(|effect| effect.effect_id));
-        meta_ids.extend(skill_pool.iter().map(|effect| effect.effect_id));
-        meta_ids.extend(hell_ids.iter().copied());
-        meta_ids.extend(graces.iter().copied());
-        meta_ids.extend(bs_graces.iter().copied());
-        let effect_metadata: std::collections::BTreeMap<String, Value> = meta_ids
-            .into_iter()
-            .filter_map(|id| {
-                e.effect_metadata_json(id)
-                    .map(|meta| (id.to_string(), meta))
-            })
-            .collect();
         response["graces"] = json!(graces);
         response["blacksmith_graces"] = json!(bs_graces);
-        response["effect_metadata"] = json!(effect_metadata);
         response["mode_mask"] = json!(mask);
-        response["starred_effect_ids"] = json!(e.starred_effect_ids());
-        response["known_effect_ranges"] = json!(e.known_effect_ranges());
         response["installed_rules"] = e
             .facts(item_id, rarity, level)
             .map_err(HostError::rejected)?;
@@ -965,6 +983,179 @@ pub(crate) fn equipment_rules_json_for(
             json!({ "limits": limits, "effects": effects, "fixed_keys": fixed_keys });
     }
     Ok(response)
+}
+
+type Installed = &'static crate::pc30001::Equipment;
+
+pub(crate) fn equipment_definitions(e: Installed) -> Value {
+    e.definitions
+        .get_or_init(|| {
+            json!({
+                "definitions_revision": e.r.parameter_digest(),
+                "definition_ids": definition_ids(e.rules()),
+                "starred_effect_ids": e.starred_effect_ids(),
+            })
+        })
+        .clone()
+}
+
+fn projected_graces(
+    e: Installed,
+    row: &[u8; 416],
+    rarity: u8,
+    mask: u8,
+    hell: bool,
+) -> Result<std::collections::BTreeSet<u16>, HostError> {
+    let mut graces = std::collections::BTreeSet::new();
+    for type_class in 1..=5 {
+        graces.extend(e.graces(
+            row,
+            rarity,
+            mask,
+            hell,
+            nioh3_domain::equipment_generation::PlayerState {
+                type_class,
+                progress: [65535; 4],
+            },
+        )?);
+    }
+    Ok(graces)
+}
+
+// Only Grace varies with the mask. Bits 0..2 are R4 and 3..5 are R5.
+fn comparison(
+    e: Installed,
+    id: u16,
+    hell: bool,
+    active: &Value,
+    pools: &Value,
+) -> Result<Value, HostError> {
+    use std::collections::BTreeMap;
+    let mut cache = e
+        .comparisons
+        .lock()
+        .map_err(|_| HostError::rejected("PC3 cache unavailable"))?;
+    if let Some(hit) = cache.get(&(id, hell)) {
+        return Ok(hit.clone());
+    }
+    let rules = e.rules();
+    let item = rules
+        .item(id)
+        .ok_or_else(|| HostError::rejected("Unknown equipment item"))?;
+    let row = e.r.item(id).map_err(HostError::rejected)?;
+    let mut random = BTreeMap::<u16, u8>::new();
+    let mut skill = BTreeMap::<u16, u8>::new();
+    let mut grace = BTreeMap::<u16, u8>::new();
+    for rarity in [4, 5] {
+        let shift = (rarity - 4) * 3;
+        if active["rarity"] == rarity {
+            for (pool, target) in [("random", &mut random), ("skill", &mut skill)] {
+                for entry in pools[pool].as_array().into_iter().flatten() {
+                    *target.entry(pool_id(&entry[0])?).or_default() |= 7 << shift;
+                }
+            }
+        } else {
+            for candidate in rules.random_pool(item, rarity) {
+                *random.entry(candidate.effect_id).or_default() |= 7 << shift;
+            }
+            for candidate in rules.skill_pool(item, rarity) {
+                if rules
+                    .effect_skill_key(candidate.effect_id)
+                    .is_some_and(|k| e.skills.contains(&k))
+                {
+                    *skill.entry(candidate.effect_id).or_default() |= 7 << shift;
+                }
+            }
+        }
+        for mask in [1, 2, 4] {
+            let ids = if active["rarity"] == rarity && active["mode_mask"] == mask {
+                active["graces"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(pool_id)
+                    .collect::<Result<_, _>>()?
+            } else {
+                projected_graces(e, row, rarity, mask, hell)?
+            };
+            for effect in ids {
+                *grace.entry(effect).or_default() |= mask << shift;
+            }
+        }
+    }
+    let pairs = |m: BTreeMap<u16, u8>| m.into_iter().collect::<Vec<_>>();
+    let result = json!({"random":pairs(random),"skill":pairs(skill),"grace":pairs(grace),
+        "hell":rules.hell_pool(item).into_iter().map(|id|(id,63)).collect::<Vec<_>>()});
+    if cache.len() >= 24 {
+        cache.pop_first();
+    }
+    cache.insert((id, hell), result.clone());
+    Ok(result)
+}
+
+fn pool_id(v: &Value) -> Result<u16, HostError> {
+    v.as_u64()
+        .and_then(|id| u16::try_from(id).ok())
+        .ok_or_else(|| HostError::rejected("Invalid pool identity"))
+}
+
+pub(crate) fn equipment_selection(
+    root: &Path,
+    params: &Value,
+    e: Installed,
+) -> Result<Value, HostError> {
+    crate::pc30001::validate(params)?;
+    let id = param_u64(params, "item_id", 65535)? as u16;
+    let rarity = param_u64(params, "rarity", 5)? as u8;
+    let level = param_u64(params, "level", 200)?;
+    let row = e.r.item(id).map_err(HostError::rejected)?;
+    let cap = nioh3_pc30001::equipment_rules::familiarity_cap(row, rarity);
+    let familiarity = param_u64(params, "familiarity", u32::MAX.into())?;
+    let eligible = params["adding"] == false && cap > 0 && familiarity > 0;
+    let full = eligible && familiarity >= u64::from(cap);
+    let mut input = params.clone();
+    input["familiarity_active"] = json!(full);
+    let mut rules = rule_projection(root, &input, Some(e), true)?;
+    let pools = rules
+        .as_object_mut()
+        .and_then(|r| r.remove("pools"))
+        .ok_or_else(|| HostError::rejected("Unknown equipment item"))?;
+    let comparison = comparison(e, id, params["hell"] == true, &rules, &pools)?;
+    let mut seen = [false; 7];
+    let mut outcomes = Vec::new();
+    let mut resolved = std::collections::BTreeMap::new();
+    for slot in params["slots"]
+        .as_array()
+        .ok_or_else(HostError::invalid_request)?
+    {
+        let index = param_u64(slot, "index", 6)? as usize;
+        if std::mem::replace(&mut seen[index], true) {
+            return Err(HostError::rejected("Duplicate equipment slot"));
+        }
+        let effect = param_u64(slot, "effect_id", 65535)?;
+        let active = eligible
+            && (full || (slot["original_applied"] == true && slot["original_id"] == effect));
+        let result = resolved.entry((effect, active)).or_insert_with(|| {
+            effect_values_json_for(
+                root,
+                &json!({"item_id":id,"rarity":rarity,"level":level,
+                "effect_id":effect,"familiarity_active":active}),
+                Some(e),
+            )
+            .ok()
+            .filter(|v| v["values"].as_array().is_some_and(|rows| !rows.is_empty()))
+        });
+        let mut outcome = json!({"index":index,"effect_id":effect,"familiarity_active":active,"state":"unavailable"});
+        if let Some(entries) = result {
+            outcome["state"] = json!("ready");
+            outcome["entries"] = entries.clone();
+        }
+        outcomes.push(outcome);
+    }
+    Ok(
+        json!({"definitions_revision":e.r.parameter_digest(),"rules":rules,"familiarity_active":full,
+        "pools":pools,"comparison":comparison,"slots":outcomes}),
+    )
 }
 
 /// `save.effect_values`: every raw value an effect naturally takes, worst first.
@@ -1195,6 +1386,101 @@ mod tests {
         fill_effect_markers(&data(), &mut patch);
         assert_eq!(patch.effects[0].group, Some(0x90D7));
         assert_eq!(patch.effects[0].category, Some(0x1B));
+    }
+
+    #[test]
+    fn installed_compact_selection() -> Result<(), String> {
+        let Some(path) = crate::pc30001_test_input::game() else {
+            return Ok(());
+        };
+        let e = Box::leak(Box::new(crate::pc30001::Equipment::load(&path)?));
+        let mut contract = crate::contract::Contract::load(&data().join("../packages/contracts"))?;
+        contract.enable_pc30001()?;
+        let definitions = equipment_definitions(e);
+        let frame = |value: &Value| json!({"protocol":1,"ok":true,"id":"selection","result":value});
+        assert!(contract.response_valid(&frame(&definitions)));
+        let known = e
+            .known_effect_ranges()
+            .iter()
+            .flat_map(|[lo, hi]| *lo..=*hi)
+            .collect::<Vec<_>>();
+        assert_eq!(definitions["definition_ids"]["supported"], json!(known));
+        let mut cases = vec![];
+        for (item, rarity, level, mode_mask) in [(31292, 5, 190, 1), (21631, 4, 200, 4)] {
+            let slots = [26925,28297,13705,60566,59105,54115,26925].into_iter().enumerate().map(|(i,effect)|
+                json!({"index":i,"effect_id":effect,"original_id":effect,"original_applied":i==0})).collect::<Vec<_>>();
+            let mut params = json!({"item_id":item,"rarity":rarity,"mode_mask":mode_mask,"level":level,
+                "hell":false,"adding":false,"familiarity":1,"slots":slots});
+            for role in ["save", "runtime"] {
+                assert!(contract.request_valid(&json!({"protocol":1,"id":"q","method":format!("{role}.equipment_selection"),"params":params})));
+            }
+            let result =
+                equipment_selection(&data(), &params, e).map_err(|err| format!("{err:?}"))?;
+            let bytes = serde_json::to_vec(&frame(&result)).unwrap().len();
+            eprintln!("item {item} selection {bytes} bytes");
+            assert!(bytes <= 128 * 1024);
+            assert!(contract.response_valid(&frame(&result)));
+            assert!(result["rules"].get("definition_ids").is_none());
+            assert_eq!(
+                result["definitions_revision"],
+                definitions["definitions_revision"]
+            );
+            assert_eq!(
+                result["slots"][0]["familiarity_active"],
+                result["rules"]["familiarity_cap"] != 0
+            );
+            assert_eq!(result["slots"][6]["familiarity_active"], false);
+            for (bit, (grade, mask)) in [(4, 1), (4, 2), (4, 4), (5, 1), (5, 2), (5, 4)]
+                .into_iter()
+                .enumerate()
+            {
+                let legacy = equipment_rules_json_for(
+                    &data(),
+                    &json!({"item_id":item,"level":level,"rarity":grade,"mode_mask":mask}),
+                    Some(e),
+                )
+                .unwrap();
+                for (pool, key) in [
+                    ("random", "random_pool"),
+                    ("skill", "skill_pool"),
+                    ("hell", "hell_pool"),
+                    ("grace", "graces"),
+                ] {
+                    let ids = |v: &Value| v.as_u64().unwrap();
+                    let expected = legacy[key]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|v| {
+                            if pool == "grace" {
+                                ids(v)
+                            } else {
+                                ids(&v["effect_id"])
+                            }
+                        })
+                        .collect::<std::collections::BTreeSet<_>>();
+                    let actual = result["comparison"][pool]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .filter(|pair| ids(&pair[1]) & (1 << bit) != 0)
+                        .map(|pair| ids(&pair[0]))
+                        .collect::<std::collections::BTreeSet<_>>();
+                    assert_eq!(actual, expected);
+                }
+            }
+            cases.push(json!({"params":params,"result":result}));
+            params["slots"][1]["index"] = json!(0);
+            assert!(equipment_selection(&data(), &params, e).is_err());
+        }
+        if let Some(dir) = std::env::var_os("NIOH3_SELECTION_FIXTURE_DIR") {
+            std::fs::write(
+                Path::new(&dir).join("selection.json"),
+                serde_json::to_vec(&json!({"definitions":definitions,"cases":cases})).unwrap(),
+            )
+            .map_err(|err| err.to_string())?;
+        }
+        Ok(())
     }
 
     #[test]

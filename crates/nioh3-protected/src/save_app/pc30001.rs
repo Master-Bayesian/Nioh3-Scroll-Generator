@@ -525,6 +525,8 @@ impl SaveSource {
             | "auxiliary_preview"
             | "audit_scrolls" => Ok(()),
             "equipment_rules"
+            | "equipment_selection"
+            | "equipment_definitions"
             | "effect_values"
             | "equipment_seeds"
             | "equipment_grace_seeds"

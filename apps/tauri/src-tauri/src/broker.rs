@@ -49,6 +49,95 @@ fn single_live_defaults_preserve_explicit_zero_and_refuse_overflow() {
     }
 }
 
+struct ReadTrace {
+    id: uuid::Uuid,
+    started: std::time::Instant,
+    frame_bytes: u64,
+}
+
+fn routine_read(method: &str) -> bool {
+    matches!(
+        method.rsplit('.').next(),
+        Some(
+            "equipment_rules"
+                | "equipment_selection"
+                | "equipment_definitions"
+                | "effect_values"
+                | "character"
+                | "character_snapshot"
+                | "inventory"
+                | "inventory_snapshot"
+                | "backups"
+                | "skill_capacity"
+                | "catalog"
+                | "equipment_seeds"
+                | "equipment_grace_seeds"
+        )
+    )
+}
+
+fn read_summary(role: &str, method: &str, value: &Value, trace: &ReadTrace) -> String {
+    let data = value.get("result").unwrap_or(value);
+    let rows = [
+        "slots",
+        "values",
+        "equipment",
+        "items",
+        "backups",
+        "rows",
+        "seeds",
+        "random_pool",
+    ]
+    .iter()
+    .find_map(|key| data[*key].as_array().map(Vec::len))
+    .unwrap_or_default();
+    let item = data["item_id"]
+        .as_u64()
+        .or_else(|| data["rules"]["item_id"].as_u64());
+    let state = value["state"].as_str().unwrap_or("direct");
+    format!("role={role} method={method} request={} elapsed_ms={} frame_bytes={} item={item:?} rows={rows} state={state} cache=worker",trace.id,trace.started.elapsed().as_millis(),trace.frame_bytes)
+}
+
+#[test]
+fn routine_read_trace_is_bounded() {
+    let trace = ReadTrace {
+        id: uuid::Uuid::nil(),
+        started: std::time::Instant::now(),
+        frame_bytes: 38895,
+    };
+    let payload =
+        json!({"rules":{"item_id":31292},"path":"private","slots":vec!["raw".repeat(4096);7]});
+    let line = read_summary("save", "save.equipment_selection", &payload, &trace);
+    assert!(line.len() < 256 && line.contains("rows=7") && line.contains("frame_bytes=38895"));
+    assert!(!line.contains("private") && !line.contains("raw"));
+    if let Some(dir) = std::env::var_os("NIOH3_SELECTION_FIXTURE_DIR") {
+        let dir = PathBuf::from(dir);
+        let data = dir.join(uuid::Uuid::new_v4().to_string());
+        let fixture: Value =
+            serde_json::from_slice(&std::fs::read(dir.join("selection.json")).unwrap()).unwrap();
+        let broker = Broker::new(data.clone(), data.clone(), data.clone(), false);
+        for (method, params, result) in [
+            (
+                "save.equipment_selection",
+                &fixture["cases"][1]["params"],
+                &fixture["cases"][1]["result"],
+            ),
+            (
+                "save.equipment_definitions",
+                &Value::Null,
+                &fixture["definitions"],
+            ),
+        ] {
+            broker.trace_worker("worker-request", "save", method, params, &trace);
+            broker.trace_worker("worker-response", "save", method, result, &trace);
+        }
+        let text = std::fs::read_to_string(data.join("logs/desktop.log")).unwrap();
+        assert!(!text.contains("part=") && !text.contains("payload=") && text.len() < 2048);
+        std::fs::write(dir.join("selection-host.log"), text).unwrap();
+        std::fs::remove_dir_all(data).unwrap();
+    }
+}
+
 pub struct Broker {
     pub root: PathBuf,
     pub data: PathBuf,
@@ -72,12 +161,20 @@ impl Broker {
         )
     }
 
-    fn trace_worker(&self, category: &str, role: &str, method: &str, value: &Value) {
-        crate::storage::log(
-            &self.data,
-            category,
-            &format!("role={role} method={method} payload={value}"),
-        );
+    fn trace_worker(
+        &self,
+        category: &str,
+        role: &str,
+        method: &str,
+        value: &Value,
+        trace: &ReadTrace,
+    ) {
+        let message = if routine_read(method) {
+            read_summary(role, method, value, trace)
+        } else {
+            format!("role={role} method={method} payload={value}")
+        };
+        crate::storage::log(&self.data, category, &message);
     }
 
     pub async fn diagnostics(&self) -> Value {
@@ -129,41 +226,66 @@ impl Broker {
         Ok(worker)
     }
     pub async fn call(&self, role: &str, method: &str, params: Value) -> Reply {
-        let traced = Self::trace_worker_method(method);
-        if traced {
-            self.trace_worker("worker-request", role, method, &params);
-        }
-        let result = match self.host(role).await {
-            Ok(worker) => worker.call(method, params).await,
-            Err(error) => Err(error),
-        };
-        match &result {
-            Ok(value) if traced => self.trace_worker("worker-response", role, method, value),
-            Err(error) => crate::storage::log(
-                &self.data,
-                "worker-error",
-                &format!("role={role} method={method} error={error}"),
-            ),
-            _ => {}
-        }
-        result
+        self.dispatch_worker(role, method, params, false).await
     }
     pub async fn run(&self, role: &str, method: &str, params: Value) -> Reply {
+        self.dispatch_worker(role, method, params, true).await
+    }
+    async fn dispatch_worker(&self, role: &str, method: &str, params: Value, run: bool) -> Reply {
         let traced = Self::trace_worker_method(method);
-        if traced {
-            self.trace_worker("worker-run", role, method, &params);
-        }
-        let result = match self.host(role).await {
-            Ok(worker) => worker.run(method, params).await,
-            Err(error) => Err(error),
+        let mut trace = ReadTrace {
+            id: uuid::Uuid::new_v4(),
+            started: std::time::Instant::now(),
+            frame_bytes: 0,
         };
+        if traced {
+            self.trace_worker(
+                if run { "worker-run" } else { "worker-request" },
+                role,
+                method,
+                &params,
+                &trace,
+            );
+        }
+        let (result, bytes) = worker::measured(async {
+            let worker = self.host(role).await?;
+            if run {
+                worker.run(method, params).await
+            } else {
+                worker.call(method, params).await
+            }
+        })
+        .await;
+        trace.frame_bytes = bytes;
         match &result {
-            Ok(value) if traced => self.trace_worker("worker-result", role, method, value),
-            Err(error) => crate::storage::log(
-                &self.data,
-                "worker-error",
-                &format!("role={role} method={method} error={error}"),
+            Ok(value) if traced => self.trace_worker(
+                if run {
+                    "worker-result"
+                } else {
+                    "worker-response"
+                },
+                role,
+                method,
+                value,
+                &trace,
             ),
+            Err(error) => {
+                let reason = if routine_read(method) {
+                    error
+                        .split(':')
+                        .next()
+                        .filter(|s| {
+                            s.len() <= 64
+                                && s.bytes().all(|b| {
+                                    b.is_ascii_uppercase() || b == b'_' || b.is_ascii_digit()
+                                })
+                        })
+                        .unwrap_or("READ_FAILED")
+                } else {
+                    error
+                };
+                crate::storage::log(&self.data,"worker-error",&format!("role={role} method={method} request={} elapsed_ms={} frame_bytes={bytes} error={reason}",trace.id,trace.started.elapsed().as_millis()));
+            }
             _ => {}
         }
         result
@@ -288,6 +410,8 @@ impl Broker {
                 let method = p["method"].as_str().ok_or("PRIVATE_OR_UNKNOWN_OPERATION")?;
                 const PUBLIC: &[&str] = &[
                     "save.equipment_rules",
+                    "save.equipment_selection",
+                    "save.equipment_definitions",
                     "save.effect_values",
                     "save.equipment_seeds",
                     "save.equipment_grace_seeds",
@@ -348,6 +472,8 @@ impl Broker {
                     "runtime.reset_live_add_lock",
                     "runtime.character_edit",
                     "runtime.equipment_rules",
+                    "runtime.equipment_selection",
+                    "runtime.equipment_definitions",
                     "runtime.effect_values",
                     "runtime.equipment_seeds",
                     "runtime.equipment_grace_seeds",

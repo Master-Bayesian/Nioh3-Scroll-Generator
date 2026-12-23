@@ -3535,6 +3535,8 @@ mod imp {
                 && matches!(
                     method,
                     "runtime.equipment_rules"
+                        | "runtime.equipment_selection"
+                        | "runtime.equipment_definitions"
                         | "runtime.effect_values"
                         | "runtime.equipment_seeds"
                         | "runtime.equipment_grace_seeds"
@@ -4034,6 +4036,8 @@ mod imp {
                 && matches!(
                     method,
                     "runtime.equipment_rules"
+                        | "runtime.equipment_selection"
+                        | "runtime.equipment_definitions"
                         | "runtime.effect_values"
                         | "runtime.equipment_seeds"
                         | "runtime.equipment_grace_seeds"

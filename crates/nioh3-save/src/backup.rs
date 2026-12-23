@@ -453,11 +453,49 @@ fn validated_backup_directory_at_root(
 /// unreadable manifest still yields an entry (with no identity), and the main
 /// digest comes from the manifest when present, otherwise from the file.
 pub fn list_backup_entries(state_root: &Path) -> Result<Vec<BackupEntry>, SaveReadError> {
+    Ok(scan_backups(state_root, |_| true, usize::MAX)?
+        .into_iter()
+        .map(|listing| listing.entry)
+        .collect())
+}
+
+/// Return matching validated bundles with the directory timestamp captured during enumeration.
+pub fn backup_page(
+    state_root: &Path,
+    account: u64,
+    slot: u8,
+    installed: bool,
+) -> Result<Vec<ListedBackup>, SaveReadError> {
+    scan_backups(
+        state_root,
+        |manifest| {
+            manifest.is_some_and(|m| {
+                m.steam_account_id == account
+                    && m.save_slot_index == slot
+                    && (installed || m.save_schema_profile != PC30001_SCHEMA_PROFILE)
+            })
+        },
+        256,
+    )
+}
+
+/// Read-only directory evidence. Restore and recycle revalidate the selected bundle.
+pub struct ListedBackup {
+    pub entry: BackupEntry,
+    pub save_schema_profile: Option<String>,
+    pub modified: Option<std::time::SystemTime>,
+}
+
+fn scan_backups(
+    state_root: &Path,
+    include: impl Fn(Option<&BackupManifest>) -> bool,
+    limit: usize,
+) -> Result<Vec<ListedBackup>, SaveReadError> {
     let root = backups_root(state_root);
     if !root.is_dir() {
         return Ok(Vec::new());
     }
-    let mut names: Vec<String> = Vec::new();
+    let mut names = Vec::new();
     for entry in fs::read_dir(&root).map_err(|error| SaveReadError::Io {
         path: root.display().to_string(),
         message: error.to_string(),
@@ -471,15 +509,21 @@ pub fn list_backup_entries(state_root: &Path) -> Result<Vec<BackupEntry>, SaveRe
             message: error.to_string(),
         })?;
         if metadata.is_dir() {
-            names.push(entry.file_name().to_string_lossy().to_string());
+            names.push((
+                entry.file_name().to_string_lossy().to_string(),
+                metadata.modified().ok(),
+            ));
         }
     }
     names.sort();
     names.reverse();
-    let mut entries = Vec::with_capacity(names.len());
-    for name in names {
+    let mut entries = Vec::with_capacity(names.len().min(limit));
+    for (name, modified) in names {
         let directory = root.join(&name);
         let manifest = read_backup_manifest(state_root, &name).ok();
+        if !include(manifest.as_ref()) {
+            continue;
+        }
         let file_count = fs::read_dir(&directory)
             .map(|iterator| {
                 iterator
@@ -502,20 +546,27 @@ pub fn list_backup_entries(state_root: &Path) -> Result<Vec<BackupEntry>, SaveRe
             .flatten()
             .map(|digest| digest.to_ascii_uppercase()),
         };
-        entries.push(BackupEntry {
-            backup_id: name,
-            action: manifest
-                .as_ref()
-                .map(|manifest| manifest.action.clone())
-                .unwrap_or_else(|| "unknown".to_string()),
-            account_id: manifest.as_ref().map(|manifest| manifest.steam_account_id),
-            save_slot_index: manifest.as_ref().map(|manifest| manifest.save_slot_index),
-            manifest_schema: manifest
-                .as_ref()
-                .map(|manifest| manifest.backup_manifest_schema.clone()),
-            file_count,
-            main_save_sha256,
+        entries.push(ListedBackup {
+            entry: BackupEntry {
+                backup_id: name,
+                action: manifest
+                    .as_ref()
+                    .map(|manifest| manifest.action.clone())
+                    .unwrap_or_else(|| "unknown".to_string()),
+                account_id: manifest.as_ref().map(|manifest| manifest.steam_account_id),
+                save_slot_index: manifest.as_ref().map(|manifest| manifest.save_slot_index),
+                manifest_schema: manifest
+                    .as_ref()
+                    .map(|manifest| manifest.backup_manifest_schema.clone()),
+                file_count,
+                main_save_sha256,
+            },
+            save_schema_profile: manifest.map(|manifest| manifest.save_schema_profile),
+            modified,
         });
+        if entries.len() == limit {
+            break;
+        }
     }
     Ok(entries)
 }
@@ -526,12 +577,9 @@ pub fn list_backups_for(
     account_id: u64,
     save_slot: u8,
 ) -> Result<Vec<BackupEntry>, SaveReadError> {
-    Ok(list_backup_entries(state_root)?
+    Ok(backup_page(state_root, account_id, save_slot, true)?
         .into_iter()
-        .filter(|entry| {
-            entry.account_id == Some(account_id) && entry.save_slot_index == Some(save_slot)
-        })
-        .take(256)
+        .map(|listing| listing.entry)
         .collect())
 }
 
@@ -671,6 +719,38 @@ mod tests {
             0
         );
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn page_filters_profiles_before_count_and_limit() {
+        let root = temp_root("pages");
+        let page = |installed| backup_page(&root, 76561198000000000, 3, installed).unwrap();
+        assert!(page(false).is_empty());
+        for index in 0..260 {
+            let bundle = backups_root(&root).join(format!("bundle-{index:03}"));
+            fs::create_dir_all(&bundle).unwrap();
+            let mut entry = manifest("page");
+            if index >= 257 {
+                entry.save_schema_profile = PC30001_SCHEMA_PROFILE.to_string();
+            }
+            write_backup_manifest(&bundle, &entry).unwrap();
+            if index == 49 {
+                assert_eq!(page(false).len(), 50);
+            }
+        }
+        let legacy = page(false);
+        assert_eq!(legacy.len(), 256);
+        assert_eq!(legacy[0].entry.backup_id, "bundle-256");
+        assert_eq!(legacy[255].entry.backup_id, "bundle-001");
+        assert_eq!(legacy[0].entry.file_count, 1);
+        assert!(legacy[0].modified.is_some());
+        let installed = page(true);
+        assert_eq!(installed[0].entry.backup_id, "bundle-259");
+        assert_eq!(
+            installed[0].save_schema_profile.as_deref(),
+            Some(PC30001_SCHEMA_PROFILE)
+        );
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

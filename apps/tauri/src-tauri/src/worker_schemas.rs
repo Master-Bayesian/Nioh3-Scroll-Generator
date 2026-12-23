@@ -227,10 +227,17 @@ fn merge_editor_extension(
     for (name, definition) in definitions {
         let reference = json!({"$ref": format!("#/definitions/{name}")});
         response["definitions"][name] = definition.clone();
+        let direct = extension.get("direct_results").and_then(Value::as_array);
+        if direct.is_some_and(|names| !names.iter().any(|entry| entry == name)) {
+            continue;
+        }
         response["oneOf"][0]["properties"]["result"]["anyOf"]
             .as_array_mut()
             .ok_or("missing response variants")?
             .push(reference.clone());
+        if direct.is_some() {
+            continue;
+        }
         response["definitions"]["ProtectedJob"]["properties"]["result"]["anyOf"]
             .as_array_mut()
             .ok_or("missing job result variants")?
@@ -607,6 +614,11 @@ fn extend(value: &mut Value) {
 fn extend_protected(request: &mut Value, response: &mut Value) -> Result<(), String> {
     extend(request);
     extend(response);
+    merge_editor_extension(
+        request,
+        response,
+        include_str!("../../../../packages/contracts/equipment-selection-extension.json"),
+    )?;
     let phase = &mut response["definitions"]["AuditPhaseResult"]["properties"];
     phase["history_dependent"] = json!({"type":"boolean"});
     phase["context_note"] = json!({"type":"string","minLength":1,"maxLength":128});
@@ -1792,6 +1804,30 @@ fn grace_seeker_extension_preserves_raw_digest_and_validates_closed_shapes() -> 
 
 #[cfg(test)]
 include!("../../../../tools/equipment_definition_contract_cases.rs");
+
+#[test]
+fn compact_selection_is_a_direct_installed_read() -> Result<(), String> {
+    for role in ["save", "runtime"] {
+        let schemas = compile_schemas(
+            role,
+            include_bytes!("../../../../packages/contracts/protected-request.schema.json"),
+            include_bytes!("../../../../packages/contracts/protected-response.schema.json"),
+            true,
+        )?;
+        let mut request = json!({"protocol":1,"id":"q","method":format!("{role}.equipment_selection"),"params":{
+        "item_id":1,"rarity":4,"level":200,"mode_mask":2,"hell":false,"adding":true,"familiarity":0,"slots":[]}});
+        assert!(schemas.request.is_valid(&request));
+        request["params"]["slots"] =
+            json!([{"effect_id":1,"index":7,"original_id":null,"original_applied":false}]);
+        assert!(!schemas.request.is_valid(&request));
+        let mut frame = json!({"protocol":1,"id":"q","ok":true,"result":{"definitions_revision":"fixture","rules":{"item_id":1,"known":true},
+            "familiarity_active":false,"pools":{"random":[],"skill":[],"hell":[]},"comparison":{"random":[[1,63]],"skill":[],"hell":[],"grace":[]},"slots":[]}});
+        assert!(schemas.response.is_valid(&frame));
+        frame["result"]["comparison"]["random"][0][1] = json!(64);
+        assert!(!schemas.response.is_valid(&frame));
+    }
+    Ok(())
+}
 
 #[test]
 fn blacksmith_graces_extension_validates_in_worker_schemas() -> Result<(), String> {

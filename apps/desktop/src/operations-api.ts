@@ -50,7 +50,8 @@ export type EquipmentUnlockResult =
       first_failed_container: 'bag' | 'storehouse'; first_failed_slot: number;
       failure_code: EquipmentUnlockFailureCode; error: string };
 
-export type ProtectedResult = Extract<ProtectedResponse, { ok: true }>['result']
+import type { EquipmentDefinitions, EquipmentSelection, SelectionRequest } from '../../../packages/contracts/equipment-selection';
+export type ProtectedResult = EquipmentSelection | EquipmentDefinitions | Extract<ProtectedResponse, { ok: true }>['result']
   | import('../../../packages/contracts/equipment-batch').BatchResult
   | GraceSearch
   | GraceSearchJob
@@ -65,6 +66,8 @@ export type ProtectedResult = Extract<ProtectedResponse, { ok: true }>['result']
 
 // The renderer cannot register arbitrary paths, obtain templates, or submit raw records.
 export type PublicOperation =
+  | { method: 'save.equipment_selection' | 'runtime.equipment_selection'; params: SelectionRequest }
+  | { method: 'save.equipment_definitions' | 'runtime.equipment_definitions'; params: Record<string,never> }
   | import('../../../packages/contracts/equipment-batch').BatchOperation
   | PlayerEditorOperation
   | { method: 'catalog.import_names'; params: ProtectedParams<'catalog.import_names'> }

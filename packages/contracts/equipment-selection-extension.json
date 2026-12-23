@@ -1,0 +1,844 @@
+{
+  "requests": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "protocol": {
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "method": {
+          "const": "save.equipment_selection"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "item_id": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 65535
+            },
+            "level": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200
+            },
+            "rarity": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 5
+            },
+            "mode_mask": {
+              "enum": [
+                1,
+                2,
+                4
+              ]
+            },
+            "hell": {
+              "type": "boolean"
+            },
+            "adding": {
+              "type": "boolean"
+            },
+            "familiarity": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295
+            },
+            "slots": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "index": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 6
+                  },
+                  "effect_id": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 65535
+                  },
+                  "original_applied": {
+                    "type": "boolean"
+                  },
+                  "original_id": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 65535
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "index",
+                  "effect_id",
+                  "original_applied",
+                  "original_id"
+                ]
+              },
+              "minItems": 0,
+              "maxItems": 7
+            }
+          },
+          "required": [
+            "item_id",
+            "level",
+            "rarity",
+            "mode_mask",
+            "hell",
+            "adding",
+            "familiarity",
+            "slots"
+          ]
+        }
+      },
+      "required": [
+        "protocol",
+        "id",
+        "method",
+        "params"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "protocol": {
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "method": {
+          "const": "save.equipment_definitions"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {},
+          "required": []
+        }
+      },
+      "required": [
+        "protocol",
+        "id",
+        "method",
+        "params"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "protocol": {
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "method": {
+          "const": "runtime.equipment_selection"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "item_id": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 65535
+            },
+            "level": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200
+            },
+            "rarity": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 5
+            },
+            "mode_mask": {
+              "enum": [
+                1,
+                2,
+                4
+              ]
+            },
+            "hell": {
+              "type": "boolean"
+            },
+            "adding": {
+              "type": "boolean"
+            },
+            "familiarity": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295
+            },
+            "slots": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "index": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 6
+                  },
+                  "effect_id": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 65535
+                  },
+                  "original_applied": {
+                    "type": "boolean"
+                  },
+                  "original_id": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 65535
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "index",
+                  "effect_id",
+                  "original_applied",
+                  "original_id"
+                ]
+              },
+              "minItems": 0,
+              "maxItems": 7
+            }
+          },
+          "required": [
+            "item_id",
+            "level",
+            "rarity",
+            "mode_mask",
+            "hell",
+            "adding",
+            "familiarity",
+            "slots"
+          ]
+        }
+      },
+      "required": [
+        "protocol",
+        "id",
+        "method",
+        "params"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "protocol": {
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "method": {
+          "const": "runtime.equipment_definitions"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {},
+          "required": []
+        }
+      },
+      "required": [
+        "protocol",
+        "id",
+        "method",
+        "params"
+      ]
+    }
+  ],
+  "definitions": {
+    "EquipmentSelection": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "definitions_revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "rules": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/EquipmentRules"
+            },
+            {
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "definition_ids"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "random_pool"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "skill_pool"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "hell_pool"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "effect_metadata"
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "familiarity_active": {
+          "type": "boolean"
+        },
+        "pools": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "random": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 65535
+                  },
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": -2147483648,
+                        "maximum": 2147483647
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": -2147483648,
+                        "maximum": 2147483647
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 65535
+                  },
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 4294967295
+                  },
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 4294967295
+                  },
+                  {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": -2147483648,
+                        "maximum": 2147483647
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 255
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 65535
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                ],
+                "minItems": 10,
+                "maxItems": 10
+              },
+              "minItems": 0,
+              "maxItems": 4096
+            },
+            "skill": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 65535
+                  },
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": -2147483648,
+                        "maximum": 2147483647
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": -2147483648,
+                        "maximum": 2147483647
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 65535
+                  },
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 4294967295
+                  },
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 4294967295
+                  },
+                  {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": -2147483648,
+                        "maximum": 2147483647
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 255
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 65535
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                ],
+                "minItems": 10,
+                "maxItems": 10
+              },
+              "minItems": 0,
+              "maxItems": 4096
+            },
+            "hell": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 65535
+                  },
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": -2147483648,
+                        "maximum": 2147483647
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": -2147483648,
+                        "maximum": 2147483647
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 65535
+                  },
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 4294967295
+                  },
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 4294967295
+                  },
+                  {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": -2147483648,
+                        "maximum": 2147483647
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 255
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 65535
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                ],
+                "minItems": 10,
+                "maxItems": 10
+              },
+              "minItems": 0,
+              "maxItems": 4096
+            }
+          },
+          "required": [
+            "random",
+            "skill",
+            "hell"
+          ]
+        },
+        "comparison": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "random": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 65535
+                  },
+                  {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 63
+                  }
+                ],
+                "minItems": 2,
+                "maxItems": 2
+              },
+              "minItems": 0,
+              "maxItems": 8192
+            },
+            "skill": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 65535
+                  },
+                  {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 63
+                  }
+                ],
+                "minItems": 2,
+                "maxItems": 2
+              },
+              "minItems": 0,
+              "maxItems": 8192
+            },
+            "hell": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 65535
+                  },
+                  {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 63
+                  }
+                ],
+                "minItems": 2,
+                "maxItems": 2
+              },
+              "minItems": 0,
+              "maxItems": 8192
+            },
+            "grace": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 65535
+                  },
+                  {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 63
+                  }
+                ],
+                "minItems": 2,
+                "maxItems": 2
+              },
+              "minItems": 0,
+              "maxItems": 8192
+            }
+          },
+          "required": [
+            "random",
+            "skill",
+            "hell",
+            "grace"
+          ]
+        },
+        "slots": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "index": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 6
+                  },
+                  "effect_id": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 65535
+                  },
+                  "familiarity_active": {
+                    "type": "boolean"
+                  },
+                  "state": {
+                    "const": "ready"
+                  },
+                  "entries": {
+                    "$ref": "#/definitions/EffectValues"
+                  }
+                },
+                "required": [
+                  "index",
+                  "effect_id",
+                  "familiarity_active",
+                  "state",
+                  "entries"
+                ]
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "index": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 6
+                  },
+                  "effect_id": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 65535
+                  },
+                  "familiarity_active": {
+                    "type": "boolean"
+                  },
+                  "state": {
+                    "const": "unavailable"
+                  }
+                },
+                "required": [
+                  "index",
+                  "effect_id",
+                  "familiarity_active",
+                  "state"
+                ]
+              }
+            ]
+          },
+          "minItems": 0,
+          "maxItems": 7
+        }
+      },
+      "required": [
+        "definitions_revision",
+        "rules",
+        "familiarity_active",
+        "pools",
+        "comparison",
+        "slots"
+      ]
+    },
+    "EquipmentDefinitions": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "definitions_revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "definition_ids": {
+          "$ref": "#/definitions/EquipmentRules/properties/definition_ids"
+        },
+        "starred_effect_ids": {
+          "$ref": "#/definitions/EquipmentRules/properties/starred_effect_ids"
+        }
+      },
+      "required": [
+        "definitions_revision",
+        "definition_ids",
+        "starred_effect_ids"
+      ]
+    }
+  },
+  "direct_results": [
+    "EquipmentSelection",
+    "EquipmentDefinitions"
+  ],
+  "job_kinds": []
+}

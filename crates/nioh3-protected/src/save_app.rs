@@ -44,7 +44,7 @@ use nioh3_domain::record::{
 };
 use nioh3_domain::sequence::generate_challenge_attempt_count;
 use nioh3_domain::sequence::materialize_ng3_rarity4_stage_one_record;
-use nioh3_save::backup::{list_backup_entries, move_backup_to_recycle_bin};
+use nioh3_save::backup::{backup_page, move_backup_to_recycle_bin};
 use nioh3_save::character::{
     build_equipment_record, equipment_counters, equipment_fields, equipment_record,
     equipment_slot_is_empty, free_equipment_slot_unequipping, item_quantity, item_quantity_limit,
@@ -1989,34 +1989,21 @@ impl SaveApplication {
             .map_err(HostError::from_save)?;
         let slot = nioh3_save::paths::save_slot_index_from_path(&save_path)
             .map_err(HostError::from_save)?;
-        let entries = list_backup_entries(&self.state_root).map_err(HostError::from_save)?;
+        let entries = backup_page(
+            &self.state_root,
+            account,
+            slot,
+            self.source.installed().is_some(),
+        )
+        .map_err(HostError::from_save)?;
         let mut backups = Vec::new();
-        for entry in entries {
-            if entry.account_id != Some(account) || entry.save_slot_index != Some(slot) {
-                continue;
-            }
-            if let Ok(manifest) =
-                nioh3_save::read_backup_manifest(&self.state_root, &entry.backup_id)
-            {
-                if manifest.save_schema_profile == nioh3_save::backup::PC30001_SCHEMA_PROFILE
-                    && self.source.installed().is_none()
-                {
-                    continue;
-                }
-            } else if self.source.installed().is_some() {
-                continue;
-            }
-            // The timestamp is the backup directory's modification time in Unix
-            // milliseconds. Directory names mix nanosecond stamps, dates and
-            // operation ids, so they are neither readable nor sortable.
-            let modified = std::fs::metadata(
-                nioh3_save::backup::backups_root(&self.state_root).join(&entry.backup_id),
-            )
-            .and_then(|metadata| metadata.modified())
-            .ok()
-            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-            .map(|duration| duration.as_millis().to_string())
-            .unwrap_or_default();
+        for listing in entries {
+            let entry = listing.entry;
+            let modified = listing
+                .modified
+                .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|duration| duration.as_millis().to_string())
+                .unwrap_or_default();
             backups.push(json!({
                 "timestamp": modified,
                 "backup_id": entry.backup_id,
@@ -2024,9 +2011,6 @@ impl SaveApplication {
                 "manifest_schema": entry.manifest_schema.unwrap_or_default(),
                 "file_count": entry.file_count,
             }));
-            if backups.len() == 256 {
-                break;
-            }
         }
         Ok(json!({"backups": backups}))
     }
@@ -2646,7 +2630,12 @@ impl SaveApplication {
     fn dispatch(&mut self, operation: &str, params: Value) -> Result<Value, HostError> {
         self.source.authorize_operation(operation)?;
         match operation {
-            "equipment_rules" | "equipment_seeds" | "equipment_grace_seeds" | "effect_values"
+            "equipment_rules"
+            | "equipment_selection"
+            | "equipment_definitions"
+            | "equipment_seeds"
+            | "equipment_grace_seeds"
+            | "effect_values"
                 if self.source.installed().is_some() =>
             {
                 crate::pc30001::query(&self.data_root, operation, &params)

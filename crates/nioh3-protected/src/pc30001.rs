@@ -29,6 +29,8 @@ pub(crate) fn long(r: &[u8], i: usize) -> u32 {
 
 pub struct Equipment {
     pub r: Resources,
+    pub(crate) definitions: OnceLock<Value>,
+    pub(crate) comparisons: std::sync::Mutex<BTreeMap<(u16, bool), Value>>,
     bytes: EffectResourceBytes,
     index: EffectTableIndex,
     rolls: [[f64; 101]; 6],
@@ -232,6 +234,8 @@ impl Equipment {
             }
         }
         Ok(Self {
+            definitions: OnceLock::new(),
+            comparisons: Default::default(),
             r,
             bytes,
             index,
@@ -934,8 +938,11 @@ impl Equipment {
 }
 
 pub fn query(root: &Path, op: &str, p: &Value) -> Result<Value, HostError> {
-    let pc = Some(installed()?);
+    let equipment = installed()?;
+    let pc = Some(equipment);
     match op {
+        "equipment_selection" => crate::equipment_rules::equipment_selection(root, p, equipment),
+        "equipment_definitions" => Ok(crate::equipment_rules::equipment_definitions(equipment)),
         "equipment_rules" => crate::equipment_rules::equipment_rules_json_for(root, p, pc),
         "effect_values" => crate::equipment_rules::effect_values_json_for(root, p, pc),
         "equipment_seeds" => crate::equipment_seeds::equipment_seeds_json_for(root, p, pc),

@@ -811,7 +811,7 @@ pub struct Worker {
     binary_sha256: Option<String>,
     child: Mutex<Child>,
     input: Mutex<Option<ChildStdin>>,
-    pending: Mutex<HashMap<String, oneshot::Sender<Reply>>>,
+    pending: Mutex<HashMap<String, oneshot::Sender<(Reply, u32)>>>,
     lifecycle: std::sync::Mutex<Lifecycle>,
     request_schema: jsonschema::Validator,
     response_schema: jsonschema::Validator,
@@ -942,6 +942,19 @@ pub fn resolve_role_launch(
         }
     }
     Ok(launch)
+}
+
+tokio::task_local! {
+    static FRAME_BYTES: std::cell::Cell<u64>;
+}
+
+pub(crate) async fn measured(future: impl std::future::Future<Output = Reply>) -> (Reply, u64) {
+    FRAME_BYTES
+        .scope(std::cell::Cell::new(0), async {
+            let reply = future.await;
+            (reply, FRAME_BYTES.get().get())
+        })
+        .await
 }
 
 impl Worker {
@@ -1099,7 +1112,7 @@ impl Worker {
         let reader = worker.clone();
         tokio::spawn(async move {
             loop {
-                let result: Result<Value, String> = async {
+                let result: Result<(Value, u32), String> = async {
                     let length = output.read_u32_le().await.map_err(|e| e.to_string())?;
                     if length == 0 || length > 4_194_304 {
                         return Err("INVALID_FRAME_SIZE".into());
@@ -1113,20 +1126,20 @@ impl Worker {
                     if !reader.response_schema.is_valid(&value) {
                         return Err("INVALID_WORKER_RESPONSE".into());
                     }
-                    Ok(value)
+                    Ok((value, length))
                 }
                 .await;
                 match result {
-                    Ok(value) => {
+                    Ok((mut value, length)) => {
                         let id = value["id"].as_str().unwrap_or("");
                         let sender = { reader.pending.lock().await.remove(id) };
                         if let Some(sender) = sender {
                             let reply = if value["ok"] == true {
-                                Ok(value["result"].clone())
+                                Ok(value["result"].take())
                             } else {
                                 Err(worker_error(&value["error"]))
                             };
-                            let _ = sender.send(reply);
+                            let _ = sender.send((reply, length));
                         } else {
                             reader.fail("UNEXPECTED_RESPONSE_ID").await;
                             break;
@@ -1144,7 +1157,7 @@ impl Worker {
     async fn fail(&self, error: &str) {
         self.lose();
         for (_, sender) in self.pending.lock().await.drain() {
-            let _ = sender.send(Err(error.to_string()));
+            let _ = sender.send((Err(error.to_string()), 0));
         }
         self.input.lock().await.take(); // EOF lets a protected host finish and restore.
         if self.may_force_kill() {
@@ -1201,7 +1214,13 @@ impl Worker {
         )
         .await
         {
-            Ok(Ok(reply)) => reply,
+            Ok(Ok((reply, length))) => {
+                if method != "handshake" {
+                    let _ =
+                        FRAME_BYTES.try_with(|bytes| bytes.set(bytes.get() + u64::from(length)));
+                }
+                reply
+            }
             _ => {
                 // Keep the pending ID for a possible late reply. Never replay it.
                 if self.role == "offline_search" {

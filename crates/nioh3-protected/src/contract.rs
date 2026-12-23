@@ -450,10 +450,17 @@ fn merge_editor_extension(
     for (name, definition) in definitions {
         let reference = json!({"$ref": format!("#/definitions/{name}")});
         response["definitions"][name] = definition.clone();
+        let direct = extension.get("direct_results").and_then(Value::as_array);
+        if direct.is_some_and(|names| !names.iter().any(|entry| entry == name)) {
+            continue;
+        }
         response["oneOf"][0]["properties"]["result"]["anyOf"]
             .as_array_mut()
             .ok_or("missing response variants")?
             .push(reference.clone());
+        if direct.is_some() {
+            continue;
+        }
         response["definitions"]["ProtectedJob"]["properties"]["result"]["anyOf"]
             .as_array_mut()
             .ok_or("missing job result variants")?
@@ -661,6 +668,11 @@ impl Contract {
             facts["properties"][key] =
                 json!({"type":"array","maxItems":n,"items":{"type":"integer","minimum":0}});
         }
+        merge_editor_extension(
+            &mut request,
+            &mut response,
+            include_str!("../../../packages/contracts/equipment-selection-extension.json"),
+        )?;
         let req = jsonschema::validator_for(&request).map_err(|e| e.to_string())?;
         let res = jsonschema::validator_for(&response).map_err(|e| e.to_string())?;
         self.request = req;
