@@ -436,6 +436,107 @@ pub fn capture_pc30001_index<M: InventoryProcess + ?Sized>(
     data: u64,
     map: SerialMap,
 ) -> Result<(u64, u64, Vec<IndexEntry>), RuntimeError> {
+    capture_index_with_context(memory, data, map, None)
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct IndexContext<'a> {
+    pub build: crate::pc30001::Pc3Build,
+    pub operation_id: &'a str,
+    pub phase: &'static str,
+    pub attempt: u8,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum KeyStatus {
+    Absent,
+    Elsewhere,
+    EquipmentZero,
+}
+#[derive(Debug, PartialEq, Eq)]
+enum Destination {
+    OutOfRange,
+    Empty,
+    OtherSerial,
+}
+
+#[derive(Debug)]
+struct Discrepancy {
+    key: u64,
+    mapped: u32,
+    physical: Option<u32>,
+    occupied: usize,
+}
+
+impl Discrepancy {
+    fn key_status(&self) -> KeyStatus {
+        match (self.key, self.physical) {
+            (0, _) => KeyStatus::EquipmentZero,
+            (_, None) => KeyStatus::Absent,
+            (_, Some(_)) => KeyStatus::Elsewhere,
+        }
+    }
+    fn destination<'a>(&self, raw: &'a [u8], stride: usize) -> (Destination, Option<&'a [u8]>) {
+        let Some(slot) = usize::try_from(self.mapped)
+            .ok()
+            .filter(|&i| i < raw.len() / stride)
+        else {
+            return (Destination::OutOfRange, None);
+        };
+        let record = &raw[slot * stride..][..stride];
+        let status = if record[..2] == [0, 0] {
+            Destination::Empty
+        } else {
+            Destination::OtherSerial
+        };
+        (status, Some(record))
+    }
+    fn evidence(&self, raw: &[u8], stride: usize, buckets: u64) -> serde_json::Value {
+        use serde_json::json;
+        let key = self.key;
+        let mapped = self.mapped;
+        let (destination, record) = self.destination(raw, stride);
+        let record=record.map(|row|{
+            let word=|i:usize|u32::from_le_bytes([row[i],row[i+1],row[i+2],row[i+3]]);
+            let serial=&row[SERIAL_OFFSET..SERIAL_OFFSET+8];
+            json!({"offset":mapped as usize*stride,"prefix":hex(&row[..4]),"occupied":u16::from_le_bytes([row[0],row[1]]),
+                "flags":word(0x18usize),"acquisition":word(0x1cusize),"serial_le":hex(serial),
+                "serial":u64_at(row,SERIAL_OFFSET).ok().map(|n|n.to_string())})
+        });
+        let key_status = match self.key_status() {
+            KeyStatus::EquipmentZero => "equipment_zero_key",
+            KeyStatus::Absent => "key_absent",
+            KeyStatus::Elsewhere => "key_elsewhere",
+        };
+        let destination_status = match destination {
+            Destination::OutOfRange => "mapped_out_of_range",
+            Destination::Empty => "mapped_empty",
+            Destination::OtherSerial => "mapped_other_serial",
+        };
+        json!({"key_status":key_status,"destination_status":destination_status,"occupied_count":self.occupied,
+            "fnv_bucket":fnv(key)&(buckets-1),"key":key.to_string(),"key_hex":format!("{key:016x}"),
+            "node_le":format!("{}{}",hex(&key.to_le_bytes()),hex(&mapped.to_le_bytes())),
+            "mapped_slot":mapped,"mapped_hex":format!("{mapped:08x}"),"physical_slot":self.physical,"destination":record})
+    }
+}
+
+#[derive(Debug)]
+enum IndexFailure {
+    Invalid(RuntimeError),
+    Mismatch(Discrepancy),
+}
+impl From<RuntimeError> for IndexFailure {
+    fn from(error: RuntimeError) -> Self {
+        Self::Invalid(error)
+    }
+}
+
+pub(super) fn capture_index_with_context<M: InventoryProcess + ?Sized>(
+    memory: &mut M,
+    data: u64,
+    map: SerialMap,
+    context: Option<IndexContext<'_>>,
+) -> Result<(u64, u64, Vec<IndexEntry>), RuntimeError> {
     use crate::pc30001::Container;
     let (kind, index) = match map {
         SerialMap::Equipment => (Container::Equipment, crate::pc30001::EQUIPMENT_INDEX),
@@ -458,19 +559,65 @@ pub fn capture_pc30001_index<M: InventoryProcess + ?Sized>(
     if raw.len() != size {
         return Err(invalid("Short indexed container"));
     }
-    let (_, buckets, entries) = inspect_index(memory, data + index)?;
-    let entries = occupied_index(map, &raw, entries)?;
-    if raw != memory.read(start, size)? || read_u64(memory, cap)? != capacity as u64 {
-        return Err(invalid("Indexed container changed"));
+    let (nodes, buckets, entries) = inspect_index(memory, data + index)?;
+    let validation = occupied_index(map, &raw, &entries);
+    // Always finish the container observation. A failed observation cannot
+    // displace the original discrepancy or turn a rejection into admission.
+    let reread = memory.read(start, size);
+    let capacity_read = read_u64(memory, cap);
+    match validation {
+        Ok(()) => {
+            if raw != reread? || capacity_read? != capacity as u64 {
+                return Err(invalid("Indexed container changed"));
+            }
+            let normalized: Vec<_> = entries
+                .into_iter()
+                .filter(|entry| !entry.serial.parse().is_ok_and(|key| map.reserved(key)))
+                .collect();
+            Ok((normalized.len() as u64, buckets, normalized))
+        }
+        Err(IndexFailure::Invalid(err)) => Err(err),
+        Err(IndexFailure::Mismatch(issue)) => {
+            let container = match (reread, capacity_read) {
+                (Ok(bytes), Ok(n)) if bytes.len() == size => {
+                    if raw == bytes && n == capacity as u64 {
+                        "stable"
+                    } else {
+                        "changed"
+                    }
+                }
+                _ => "unreadable",
+            };
+            let stability = match inspect_index(memory, data + index) {
+                Ok((n, b, rows)) if n == nodes && b == buckets && rows == entries => "stable",
+                Ok(_) => "changed",
+                Err(RuntimeError::InventoryInvalid { detail })
+                    if detail == "Serial index changed during capture" =>
+                {
+                    "changed"
+                }
+                Err(_) => "unreadable",
+            };
+            let event = serde_json::json!({"event":"serial_index_rejected","build":context.map(|c|c.build.version()),
+                "operation_id":context.map(|c|c.operation_id),"phase":context.map(|c|c.phase),
+                "attempt":context.map(|c|c.attempt),"map":format!("{map:?}"),"capacity":capacity,
+                "node_count":nodes,"bucket_count":buckets,"mask":buckets-1,
+                "reserved_count":entries.iter().filter(|e|e.serial.parse().is_ok_and(|key|map.reserved(key))).count(),
+                "stride":stride,"container_stability":container,"map_stability":stability,
+                "later_checks":"not_reached","discrepancy":issue.evidence(&raw,stride,buckets)});
+            eprintln!("{event}");
+            Err(invalid("Serial does not match indexed slot"))
+        }
     }
-    Ok((entries.len() as u64, buckets, entries))
 }
 
-fn occupied_index(
-    map: SerialMap,
-    raw: &[u8],
-    entries: Vec<IndexEntry>,
-) -> Result<Vec<IndexEntry>, RuntimeError> {
+impl SerialMap {
+    fn reserved(self, key: u64) -> bool {
+        key == u64::MAX || (self == Self::Scroll && key == 0)
+    }
+}
+
+fn occupied_index(map: SerialMap, raw: &[u8], entries: &[IndexEntry]) -> Result<(), IndexFailure> {
     let stride = match map {
         SerialMap::Equipment => 0xF0,
         SerialMap::Scroll => 0xE8,
@@ -482,10 +629,10 @@ fn occupied_index(
         }
         let serial = u64_at(record, SERIAL_OFFSET)?;
         if matches!(serial, 0 | u64::MAX) || occupied.insert(serial, slot as u32).is_some() {
-            return Err(invalid("Invalid occupied serial"));
+            return Err(invalid("Invalid occupied serial").into());
         }
     }
-    let mut result = Vec::new();
+    let mut matched = std::collections::BTreeSet::new();
     let mut seen = std::collections::BTreeSet::new();
     for entry in entries {
         let key = entry
@@ -493,20 +640,26 @@ fn occupied_index(
             .parse::<u64>()
             .map_err(|_| invalid("Invalid serial key"))?;
         if !seen.insert(key) {
-            return Err(invalid("Duplicate serial key"));
+            return Err(invalid("Duplicate serial key").into());
         }
-        if key == u64::MAX || (map == SerialMap::Scroll && key == 0) {
+        if map.reserved(key) {
             continue;
         }
-        if occupied.remove(&key) != Some(entry.slot) {
-            return Err(invalid("Serial does not match indexed slot"));
+        let physical = occupied.get(&key).copied();
+        if physical != Some(entry.slot) {
+            return Err(IndexFailure::Mismatch(Discrepancy {
+                key,
+                mapped: entry.slot,
+                physical,
+                occupied: occupied.len(),
+            }));
         }
-        result.push(entry);
+        matched.insert(key);
     }
-    if !occupied.is_empty() {
-        return Err(invalid("Missing occupied serial"));
+    if matched.len() != occupied.len() {
+        return Err(invalid("Missing occupied serial").into());
     }
-    Ok(result)
+    Ok(())
 }
 
 fn u64_at(raw: &[u8], offset: usize) -> Result<u64, RuntimeError> {
@@ -551,6 +704,9 @@ pub fn inspect_index<M: InventoryProcess + ?Sized>(
         }
         let raw = memory.read(node, 0x20)?;
         let next = u64_at(&raw, 0)?;
+        if raw.len() != 0x20 {
+            return Err(invalid("Short serial-index node"));
+        }
         let serial = u64_at(&raw, 0x10)?.to_string();
         let slot = u32::from_le_bytes(
             raw[0x18..0x1C]
@@ -834,9 +990,7 @@ fn read_u64<M: InventoryProcess + ?Sized>(
     address: u64,
 ) -> Result<u64, RuntimeError> {
     let raw = memory.read(address, 8)?;
-    let mut bytes = [0u8; 8];
-    bytes.copy_from_slice(&raw[..8]);
-    Ok(u64::from_le_bytes(bytes))
+    u64_at(&raw, 0)
 }
 
 /// Port of `live_inventory.capture_inventory`.
@@ -1364,6 +1518,51 @@ mod tests {
         assert_ne!(PC_V201_INVENTORY_LAYOUT, PC_V202_INVENTORY_LAYOUT_CANDIDATE);
     }
     #[test]
+    fn pc30001_discrepancies_are_bounded_and_unambiguous() -> Result<(), String> {
+        use super::{occupied_index, IndexEntry, IndexFailure, SerialMap};
+        let mut raw = [0u8; 0xf0 * 3];
+        for i in 0..2 {
+            raw[0xf0 * i] = 7;
+            raw[0xf0 * i + 0x28..0xf0 * i + 0x30].copy_from_slice(&(42 + i as u64).to_le_bytes());
+        }
+        for (key, slot, k, d) in [
+            (42, 1, "key_elsewhere", "mapped_other_serial"),
+            (42, 2, "key_elsewhere", "mapped_empty"),
+            (44, 1, "key_absent", "mapped_other_serial"),
+            (44, u32::MAX, "key_absent", "mapped_out_of_range"),
+            (0, 2, "equipment_zero_key", "mapped_empty"),
+        ] {
+            let entry = IndexEntry {
+                serial: key.to_string(),
+                slot,
+            };
+            let Err(IndexFailure::Mismatch(problem)) =
+                occupied_index(SerialMap::Equipment, &raw, &[entry])
+            else {
+                return Err("expected mismatch".into());
+            };
+            let evidence = problem.evidence(&raw, 0xf0, 1024);
+            assert_eq!(evidence["key_status"], k);
+            assert_eq!(evidence["destination_status"], d);
+            assert_eq!(evidence["destination"].is_null(), slot == u32::MAX);
+            assert_eq!(evidence["physical_slot"].is_null(), key != 42);
+            assert_eq!(evidence["occupied_count"], 2);
+            if key == 42 && slot == 1 {
+                assert_eq!(evidence["node_le"], "2a0000000000000001000000");
+                assert_eq!(evidence["destination"]["serial"], "43");
+            }
+        }
+        let zero = IndexEntry {
+            serial: "0".into(),
+            slot: u32::MAX,
+        };
+        assert!(occupied_index(SerialMap::Scroll, &[], std::slice::from_ref(&zero)).is_ok());
+        assert!(occupied_index(SerialMap::Equipment, &[], std::slice::from_ref(&zero)).is_err());
+        assert!(occupied_index(SerialMap::Scroll, &[], &[zero.clone(), zero]).is_err());
+        Ok(())
+    }
+
+    #[test]
     fn pc30001_closed_session_counts_and_sentinels() -> Result<(), crate::RuntimeError> {
         use super::{occupied_index, IndexEntry, SerialMap};
         for (map, stride, slots, count, keys, nodes) in [
@@ -1388,18 +1587,18 @@ mod tests {
                 });
             }
             assert_eq!(entries.len(), nodes);
-            assert_eq!(occupied_index(map, &data, entries.clone())?.len(), count);
+            assert!(occupied_index(map, &data, &entries).is_ok());
             let mut bad = entries.clone();
             bad[0].slot += 1;
-            assert!(occupied_index(map, &data, bad).is_err());
+            assert!(occupied_index(map, &data, &bad).is_err());
             let mut missing = entries.clone();
             missing.remove(0);
-            assert!(occupied_index(map, &data, missing).is_err());
+            assert!(occupied_index(map, &data, &missing).is_err());
             entries.push(IndexEntry {
                 serial: "0".into(),
                 slot: 0,
             });
-            assert!(occupied_index(map, &data, entries).is_err());
+            assert!(occupied_index(map, &data, &entries).is_err());
         }
         Ok(())
     }

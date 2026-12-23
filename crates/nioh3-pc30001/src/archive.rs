@@ -221,7 +221,7 @@ impl Archive {
         if offset(&self.data, at + 24)? == 0 {
             return Ok(src.to_vec());
         }
-        decode(src, len)
+        decode(src, len).map_err(|cause| format!("archive member {i} stage=decode: {cause}"))
     }
 }
 
@@ -287,6 +287,22 @@ pub(crate) fn source_digest() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn member_decode_errors_include_stage_and_ordinal() {
+        let mut data = vec![0; 96];
+        data[64..72].copy_from_slice(&96u64.to_le_bytes());
+        data[72] = 1;
+        data[88] = 1;
+        let archive = Archive {
+            data,
+            entries: 2,
+            digest: String::new(),
+        };
+        assert_eq!(
+            archive.bytes(1).as_deref(),
+            Err(&"archive member 1 stage=decode: short u32".to_owned())
+        );
+    }
     #[test]
     fn literal_padding_and_limits() {
         let mut raw = vec![2, 0, 0, 0, 1, 2, 0];

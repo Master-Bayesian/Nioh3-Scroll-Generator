@@ -48,10 +48,12 @@ pub struct EngineError {
 
 impl EngineError {
     pub fn new(code: &'static str, message: impl Into<String>) -> Self {
-        Self {
-            code,
-            message: message.into(),
+        let mut message = message.into();
+        if code == "RESOURCE_MISMATCH" {
+            let prefix = message.len() - message.trim_start_matches("RESOURCE_MISMATCH: ").len();
+            message.drain(..prefix);
         }
+        Self { code, message }
     }
 }
 
@@ -1173,6 +1175,18 @@ fn from_context_error(error: ContextError) -> EngineError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn startup_resource_error_has_one_prefix() {
+        let error = EngineError::new(
+            "RESOURCE_MISMATCH",
+            "RESOURCE_MISMATCH: RESOURCE_MISMATCH: PC30001_INVALID_DATA: archive 03 member 351",
+        );
+        assert_eq!(
+            format!("{}: {}", error.code, error.message),
+            "RESOURCE_MISMATCH: PC30001_INVALID_DATA: archive 03 member 351"
+        );
+    }
 
     #[test]
     fn contract_digest_matches_the_shipped_contract_files() {

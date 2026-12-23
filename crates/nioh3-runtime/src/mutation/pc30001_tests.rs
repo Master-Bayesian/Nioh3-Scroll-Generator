@@ -294,6 +294,86 @@ impl Snapshot {
 }
 
 #[test]
+fn equipment_index_mismatch_rereads_without_dispatch() {
+    struct Changing {
+        fixture: Snapshot,
+        reads: usize,
+        headers: usize,
+        mode: u8,
+    }
+    impl InventoryProcess for Changing {
+        fn pid(&self) -> u32 {
+            FIXTURE_PID
+        }
+        fn module_base(&self) -> u64 {
+            0
+        }
+        fn creation_time(&mut self) -> Result<String, RuntimeError> {
+            self.fixture.creation_time()
+        }
+        fn read(&mut self, address: u64, size: usize) -> Result<Vec<u8>, RuntimeError> {
+            if address == 0x1010 {
+                self.reads += 1;
+                if self.reads == 2 {
+                    match self.mode {
+                        1 => self.fixture.word(0x1010 + 0x28, 99),
+                        2 => return Err(RuntimeError::RegionNotReadable { address, size }),
+                        _ => {}
+                    }
+                }
+            }
+            if address == 0x1000 + pc::EQUIPMENT_INDEX {
+                self.headers += 1;
+                if self.headers == 3 {
+                    match self.mode {
+                        3 => self.fixture.word(0x255018, 0),
+                        4 => return Err(RuntimeError::RegionNotReadable { address, size }),
+                        _ => {}
+                    }
+                }
+            }
+            self.fixture.read(address, size)
+        }
+    }
+    for mode in 0..5 {
+        let mut fixture = Snapshot(vec![0; 0x290000]);
+        fixture.populate(
+            pc::Container::Equipment,
+            PC_V30001_EQUIPMENT_ADD,
+            1,
+            0x250000,
+            &[],
+        );
+        fixture.word(0x255018, 1);
+        let mut memory = Changing {
+            fixture,
+            mode,
+            reads: 0,
+            headers: 0,
+        };
+        let mut dispatched = false;
+        let result = super::inventory::capture_index_with_context(
+            &mut memory,
+            0x1000,
+            SerialMap::Equipment,
+            Some(super::inventory::IndexContext {
+                build: pc::Pc3Build::V30002,
+                operation_id: "test-01",
+                phase: "prepare",
+                attempt: 1,
+            }),
+        )
+        .map(|_| dispatched = true);
+        assert!(
+            matches!(result,Err(RuntimeError::InventoryInvalid{detail}) if detail=="Serial does not match indexed slot")
+        );
+        assert!(!dispatched);
+        assert_eq!(memory.reads, 2);
+        assert!(memory.headers >= 3);
+    }
+}
+
+#[test]
 fn closed_sample_dual_index_walk_rechecks_reserved_buckets() -> Result<(), RuntimeError> {
     let mut snapshot = Snapshot(vec![0; 0x290000]);
     snapshot.populate(

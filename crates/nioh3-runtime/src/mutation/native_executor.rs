@@ -336,6 +336,7 @@ pub(super) fn validate_equipment_index<T: LiveAddTransport>(
     transport: &mut T,
     module_base: u64,
     data: u64,
+    context: super::inventory::IndexContext<'_>,
 ) -> Result<(), RuntimeError> {
     let creation_time = transport.creation_time()?;
     let mut view = TransportInventoryView {
@@ -343,10 +344,11 @@ pub(super) fn validate_equipment_index<T: LiveAddTransport>(
         module_base,
         creation_time,
     };
-    crate::mutation::inventory::capture_pc30001_index(
+    crate::mutation::inventory::capture_index_with_context(
         &mut view,
         data,
         crate::mutation::inventory::SerialMap::Equipment,
+        Some(context),
     )?;
     Ok(())
 }

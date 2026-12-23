@@ -2,7 +2,7 @@
 //! Raw slices omit the eight-byte header and any trailing string pool.
 //! The old 88-byte bonus and 48-byte special-context layouts are incompatible.
 use crate::{
-    archive::{read32, Archive, Source},
+    archive::{Archive, Source},
     catalog::{long, word},
     check, verify_executable, Catalog, Locale, Result, Revision, ScrollMath,
 };
@@ -11,6 +11,10 @@ use std::{collections::BTreeMap, path::Path};
 
 pub(crate) fn float(r: &[u8], i: usize) -> f32 {
     f32::from_bits(long(r, i))
+}
+
+fn read_count(data: &[u8]) -> Option<usize> {
+    Some(u32::from_le_bytes(data.get(4..8)?.try_into().ok()?) as usize)
 }
 
 pub struct Table<const W: usize> {
@@ -25,15 +29,43 @@ impl<const W: usize> Table<W> {
         tail: usize,
         sha: &str,
     ) -> Result<(Self, bool)> {
-        let data = a.bytes(ordinal)?;
+        Self::parse_checked(&a.bytes(ordinal)?, ordinal, count, tail, sha)
+    }
+    fn parse_checked(
+        data: &[u8],
+        ordinal: usize,
+        count: usize,
+        tail: usize,
+        sha: &str,
+    ) -> Result<(Self, bool)> {
+        const MAGIC: [u8; 4] = [0, 34, 4, 32];
         let end = 8 + count * W;
-        if data.len() != end + tail
-            || !data.starts_with(&[0, 34, 4, 32])
-            || read32(&data, 4)? as usize != count
-        {
-            return Err(format!("PC30001_INVALID_DATA: archive 03 member {ordinal}"));
+        let expected = end + tail;
+        let observed = read_count(data);
+        let digest = sha256_hex(data);
+        let reasons = [
+            (data.len() != expected, "length"),
+            (!data.starts_with(&MAGIC), "magic"),
+            (observed != Some(count), "count"),
+        ]
+        .into_iter()
+        .filter_map(|(bad, reason)| bad.then_some(reason))
+        .collect::<Vec<_>>();
+        if !reasons.is_empty() {
+            let header = data.iter().take(8).fold(String::new(), |mut s, b| {
+                use std::fmt::Write;
+                let _ = write!(s, "{b:02x}");
+                s
+            });
+            let implied = observed.filter(|&n| n != 0).and_then(|n| {
+                let payload = data.len().checked_sub(8 + tail)?;
+                payload.is_multiple_of(n).then_some(payload / n)
+            });
+            let show =
+                |n: Option<usize>| n.map_or_else(|| "unavailable".to_owned(), |v| v.to_string());
+            return Err(format!("PC30001_INVALID_DATA: archive 03 member {ordinal} reasons={} expected_length={expected} observed_length={} header_bytes={} header_hex={header} expected_magic=00220420 observed_count={} expected_rows={count} stride={W} tail={tail} implied_stride={} expected_sha256={sha:.12} actual_sha256={digest:.12}",reasons.join(","),data.len(),data.len().min(8),show(observed),show(implied)));
         }
-        let exact = sha256_hex(&data) == sha;
+        let exact = digest == sha;
         Ok((
             Self {
                 records: data[8..end].as_chunks::<W>().0.to_vec(),
@@ -862,6 +894,57 @@ mod tests {
         assert!(!r.painting_eligible(6, 0));
         Ok(())
     }
+    #[test]
+    fn checked_table_reports_only_bounded_header_and_preserves_body_drift() -> Result<()> {
+        let reference = [0, 34, 4, 32, 2, 0, 0, 0, 1, 2, 3, 4, 0xab];
+        let sha = sha256_hex(&reference);
+        let parse = |data: &[u8]| Table::<2>::parse_checked(data, 351, 2, 1, &sha);
+        let failure = |data: &[u8], reason: &str| -> Result<String> {
+            let err = parse(data).err().ok_or("expected structural rejection")?;
+            assert!(
+                err.starts_with(&format!(
+                    "PC30001_INVALID_DATA: archive 03 member 351 reasons={reason} "
+                )),
+                "{err}"
+            );
+            assert!(err.contains(&format!("header_bytes={} ", data.len().min(8))));
+            assert!(err.contains(&format!("expected_sha256={} ", &sha[..12])));
+            assert!(err.ends_with(&sha256_hex(data)[..12]));
+            assert!(err.len() < 350);
+            Ok(err)
+        };
+        for len in 0..8 {
+            let error = failure(
+                &reference[..len],
+                if len < 4 {
+                    "length,magic,count"
+                } else {
+                    "length,count"
+                },
+            )?;
+            assert!(error.contains("observed_count=unavailable"));
+        }
+        assert!(parse(&reference)?.1);
+        let mut body = reference;
+        body[8] ^= 1;
+        assert!(!parse(&body)?.1);
+        failure(&reference[..12], "length")?;
+        let mut long = reference.to_vec();
+        long.push(0);
+        assert!(failure(&long, "length")?.contains("implied_stride=unavailable"));
+        let mut bad = reference;
+        bad[0] = 1;
+        assert!(failure(&bad, "magic")?.contains("implied_stride=2"));
+        for count in [0u32, 1, u32::MAX] {
+            bad = reference;
+            bad[4..8].copy_from_slice(&count.to_le_bytes());
+            failure(&bad, "count")?;
+            bad[0] = 1;
+            failure(&bad[..12], "length,magic,count")?;
+        }
+        Ok(())
+    }
+
     #[test]
     fn invalid_switch_and_ambiguous_keys() {
         assert!(EnemyDatabase::from_manager(2).is_err());

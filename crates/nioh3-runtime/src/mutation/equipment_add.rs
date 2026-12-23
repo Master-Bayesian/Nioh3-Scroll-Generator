@@ -704,7 +704,12 @@ impl EquipmentAddition {
                 .map_err(|_| rejected("Short equipment owner read"))?,
         ))
     }
-    fn capture_once(&mut self) -> Result<Value, RuntimeError> {
+    fn capture_once(
+        &mut self,
+        operation_id: &str,
+        phase: &'static str,
+        attempt: u8,
+    ) -> Result<Value, RuntimeError> {
         let base = self.transport.module_base()?;
         let layout = self.abi.layout();
         let (player_global, vtable) = self.abi.player();
@@ -762,7 +767,17 @@ impl EquipmentAddition {
                             .map_err(|_| rejected("Short mode"))?,
                     )
                 };
-                super::native_executor::validate_equipment_index(&mut self.transport, base, data)?;
+                super::native_executor::validate_equipment_index(
+                    &mut self.transport,
+                    base,
+                    data,
+                    super::inventory::IndexContext {
+                        build,
+                        operation_id,
+                        phase,
+                        attempt,
+                    },
+                )?;
                 let sites: &[(u64, usize, &str)] = match build {
                     crate::pc30001::Pc3Build::V30001 => &[
                         (0x348918, 0x20, "4883ec2833c06689014889410488410c"),
@@ -837,10 +852,10 @@ impl EquipmentAddition {
             "native_chain":native_chain,"function_address":base+layout.insertion_rva}),
         )
     }
-    fn capture(&mut self) -> Result<Value, RuntimeError> {
+    fn capture(&mut self, id: &str, phase: &'static str) -> Result<Value, RuntimeError> {
         self.binding()?;
-        let first = self.capture_once()?;
-        if first != self.capture_once()? {
+        let first = self.capture_once(id, phase, 1)?;
+        if first != self.capture_once(id, phase, 2)? {
             return Err(rejected(
                 "Equipment changed during the read; try when the game is idle",
             ));
@@ -899,7 +914,7 @@ impl EquipmentAddition {
             return Err(rejected("Enhanced Martial Arts require PC 3.x"));
         }
         let checkpoint = self.require_checkpoint(id, input.get("save_checkpoint"))?;
-        let mut capture = self.capture()?;
+        let mut capture = self.capture(id, "prepare")?;
         // An unresolved addition blocks only its own game process: one made in
         // a process that has since exited cannot own or race this inventory.
         for unresolved in self.operations.unresolved_ids()? {
@@ -987,7 +1002,7 @@ impl EquipmentAddition {
         }
         // A prepared item is bound to the exact inventory the nonallocating
         // preview proved unchanged, not to a new post-preview inventory.
-        if self.capture()? != capture {
+        if self.capture(id, "after_preview")? != capture {
             return Err(rejected(
                 "Equipment changed during the preview; prepare again",
             ));
@@ -1019,7 +1034,7 @@ impl EquipmentAddition {
             return Err(rejected("Equipment plan digest changed"));
         }
         self.require_checkpoint(id, plan.get("save_checkpoint"))?;
-        let current = self.capture()?;
+        let current = self.capture(id, "execute")?;
         // Only the process and the game's code must be the ones reviewed. The
         // previewed item depends on its seed and descriptor alone, so pickups,
         // sales or auto-dismantling since the preview just refresh the counters,
@@ -1174,7 +1189,7 @@ impl EquipmentAddition {
         if receipt["equipment_guard_rejected_before_insertion"] == true
             && verify_dispatch_evidence(&receipt).is_ok()
         {
-            let current = match self.capture() {
+            let current = match self.capture(id, "recover_guard") {
                 Ok(value) => value,
                 Err(_) => return self.public(id),
             };
@@ -1214,7 +1229,7 @@ impl EquipmentAddition {
         if receipt["slot"] != slot {
             return self.public(id);
         }
-        let observed = match self.capture() {
+        let observed = match self.capture(id, "recover_readback") {
             Ok(value) => value,
             Err(_) => return self.public(id),
         };
