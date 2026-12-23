@@ -1,4 +1,4 @@
-import {UniversalEquipmentSearch,wantedLabel} from "./UniversalEquipmentSearch";
+import {UniversalEquipmentSearch,wantedLabel,type WantedRows} from "./UniversalEquipmentSearch";
 import {groups as affixGroups, sameFields, affixOwner, ownsAffix, type AffixOwner, type Adoption} from "../../packages/contracts/equipment-affix";
 import {rememberGeneration} from "./scroll-defaults";
 import {sessionOwner, sessionRead} from "../desktop/src/session-reads";
@@ -600,6 +600,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   /** The player confirmed the game is at the title screen. */
   const [titleConfirmed, setTitleConfirmed] = useState(false);
   /** Legal adds: the effects wanted, the difficulty, and the seed search. */
+  const [adoptedRows, setAdoptedRows] = useState<WantedRows>([]);
   const [wanted, setWanted] = useState<WantedEffect[]>([]);
   const [difficulty, setDifficulty] = useState<number | null>(null);
   const [seedState, dispatchSeed] = useReducer(equipmentSeedReducer, { phase: "idle", identity: "" });
@@ -2692,7 +2693,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     setModded(next === "add" ? false : preferredModdedRef.current);
     clearDockNotice();
   };
-  function adoptAffix({query:q,hit,progress,skills,covered}:Adoption){
+  function adoptAffix({query:q,hit,progress,skills,covered}:Adoption, rows:WantedRows){
     const inv=saveSession?.getSnapshot().inventory;
     const played=generation?.difficulties.find(row=>row.difficulty===q.difficulty);
     if(busy||plan||!characterMatchesSave||q.target!=="save"||!ADDABLE_IDS.has(hit.item_id)||
@@ -2714,6 +2715,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       progress,hell_skills:skills,seeds:covered,empty:0,matches:1,outcomes:[candidate]};
     resetSlotEditGuards();clearDockNotice();setSelected(NEW_SLOT);setModded(false);setWeaponPending(null);
     setNewItem(item);setDraft(draftOf(item));setDropMask(q.mode_mask??1);setDifficulty(q.difficulty);
+    setAdoptedRows(rows);
     setWanted(want.map((ids,i)=>({key:"affix-"+i,ids:[...ids],original:Object.freeze([...ids])})));
     adopting.current=identity===seedSearchIdentity?null:identity;
     dispatchSeed({type:"adopt",owner:affixOwner(q),identity,requestId:++seedRequestId.current,result,candidateDigest:hit.candidate_digest});
@@ -3172,7 +3174,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
                 data-affix-tier={wantRarity ? String(wantRarity.tier) : undefined}
               >
                 {wantRarity && <span className="scroll-effect-rarity" data-color={wantRarity.color} aria-hidden="true" />}
-                {entry.original ? wantedLabel(entry.original,selectedOutcome?.effects) : pickerLabel(wantOptions.get(entry.key)?.candidate ?? { id: entry.ids[0] },candidateLabel,pickerScope(wantScope,candidateLabel,locale),showIds,activeValueContext).text}
+                {entry.original ? wantedLabel(entry.original,adoptedRows,selectedOutcome?.effects) : pickerLabel(wantOptions.get(entry.key)?.candidate ?? { id: entry.ids[0] },candidateLabel,pickerScope(wantScope,candidateLabel,locale),showIds,activeValueContext).text}
                 <button type="button" aria-label="移除" onClick={() => setWanted(wanted.filter(other => other.key !== entry.key))}>×</button>
               </span>
             );

@@ -79,6 +79,13 @@ function fixture() {
                 },
               ],
       };
+      if (q.level === 179 && page.rows.length) {
+        const outcome = page.rows[0].outcomes[0];
+        outcome.level = q.level;
+        outcome.roles = q.want.map(() => "random");
+        outcome.slots = hit.slots.map((slot, index) => index < q.want.length
+          ? {...hit.slots[0], index, effect_id: q.want[index][0]} : slot);
+      }
       if (q.set_id && page.rows.length) {
         const item = {42913:6804,44682:9366,24986:54932}[q.set_id];
         page.rows[0].item_id = item;
@@ -156,7 +163,7 @@ function fixture() {
   };
 }
 export async function verifyUniversal(openEditor, output, record) {
-  const page = await openEditor("zh-CN", "ready", "?pc3");
+  let page = await openEditor("zh-CN", "ready", "?pc3");
   page.setDefaultTimeout(6500);
   const action = (name) => page.locator('[data-action="' + name + '"]');
   const phase = (name) => page.locator('.affix-search[data-phase="' + name + '"]').waitFor();
@@ -170,6 +177,62 @@ export async function verifyUniversal(openEditor, output, record) {
     await page.evaluate(fixture);
     await page.locator(".character-sections button").nth(1).click();
     assert.equal(await action("specified-mode").getAttribute("aria-pressed"), "true");
+    await action("universal-mode").click();
+    const level = page.locator('.affix-fields input[type="number"]').first();
+    const chips = page.locator(".affix-actions button").filter({hasText:"×"});
+    const review = page.locator(".seed-want-chips .seed-chip");
+    const switchLanguage = async title => {
+      await page.locator(".language-button").click();
+      await page.locator(".side-popup button").filter({hasText:title}).click();
+    };
+    const assertPair = async locator => {
+      const labels = await locator.allInnerTexts();
+      assert.equal(labels.length, 2);
+      assert.match(labels[0], /#1/);
+      assert.match(labels[1], /#2/);
+      assert.notEqual(labels[0], labels[1]);
+      return labels;
+    };
+    for (const [colors, remove, remaining] of [["on", 1, 2279], ["off", 2, 2254]]) {
+      await page.evaluate(value => document.documentElement.dataset.affixRarityColors = value, colors);
+      await level.fill("180");
+      await action("affix-catalog").click();
+      for (const id of [2254, 2279]) {
+        await page.locator(".affix-search .effect-picker input").click();
+        await page.locator('.affix-search [data-effect-id="'+id+'"]').click();
+      }
+      const original = await assertPair(chips);
+      await level.fill("179");
+      assert.equal(await page.locator(".affix-search .effect-picker").count(), 0);
+      assert.deepEqual(await assertPair(chips), original);
+      await switchLanguage("English");
+      assert.notDeepEqual(await assertPair(chips), original);
+      await action("affix-search").click();
+      await phase("results");
+      assert.deepEqual(await page.evaluate(() => window.affix.calls.at(-1).params.want), [[2254],[2279]]);
+      await action("affix-adopt").click();
+      await review.nth(1).waitFor();
+      const english = await assertPair(review);
+      await switchLanguage("简体中文");
+      assert.notDeepEqual(await assertPair(review), english);
+      await action("universal-mode").click();
+      await chips.filter({hasText:"#"+remove}).click();
+      assert.equal(await chips.innerText(), original[2-remove]);
+      await action("affix-search").click();
+      await phase("results");
+      assert.deepEqual(await page.evaluate(() => window.affix.calls.at(-1).params.want), [[remaining]]);
+      await action("affix-adopt").click();
+      await review.nth(1).waitFor({state:"detached"});
+      assert.ok((await review.innerText()).includes("#"+(3-remove)));
+      await action("universal-mode").click();
+      await chips.click();
+    }
+    await page.close();
+    page = await openEditor("zh-CN", "ready", "?pc3");
+    page.setDefaultTimeout(6500);
+    await page.evaluate(fixture);
+    await page.locator(".character-sections button").nth(1).click();
+    record("Equal-count affix labels survive reset, locale, adoption and either removal with colors on/off", true);
     async function choose() {
       await action("specified-mode").press("ArrowRight");
       const set = page.locator('[data-field="affix-set"]');

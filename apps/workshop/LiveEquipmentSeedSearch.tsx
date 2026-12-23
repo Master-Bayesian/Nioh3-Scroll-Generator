@@ -4,7 +4,7 @@ import {DropMode, type DropMask} from "./DropMode";
 import React, {useEffect, useMemo, useRef, useState} from "react";
 import type {PublicOperation} from "../desktop/src/operations-api";
 import type {EquipmentGraceSeeds, EquipmentSeeds} from "../../packages/contracts/protected-responses";
-import {wantedLabel} from "./UniversalEquipmentSearch";
+import {wantedLabel, type WantedRows} from "./UniversalEquipmentSearch";
 import {EMPTY_EFFECT, EffectPicker, pickerLabel, pickerScope, type PickerCandidate} from "./EffectPicker";
 import {excludes, seedOptions, type SeedCandidate, type WantedEffect} from "./equipment-seed-options";
 import {findHigherTierHint, PickerUnlockHint, TierGuidanceStrip} from "./equipment-tier-guidance";
@@ -28,6 +28,7 @@ export interface LiveEquipmentSearchContext {
 /** Search is read-only and save-scoped. Only the subsequent native preview is authoritative. */
 export function LiveEquipmentSeedSearch({
   context,
+  adoptedRows,
   identity,
   matched,
   hydrating=false,
@@ -45,6 +46,7 @@ export function LiveEquipmentSeedSearch({
   effectName,
 }: {
   context: LiveEquipmentSearchContext;
+  adoptedRows: WantedRows;
   identity:string;
   matched?: readonly {effect_id:number}[];
   hydrating?:boolean;
@@ -291,7 +293,7 @@ export function LiveEquipmentSeedSearch({
       <span className="seed-want-label">想要的词条（可不选，最多 7 个）</span>
       <div className="seed-want-chips">
         {wanted.map(entry => <span key={entry.key} className="seed-chip">
-          {entry.original ? wantedLabel(entry.original,matched ?? outcomes?.find(row=>String(row.seed)===selectedSeed)?.effects) : pickerLabel(options.get(entry.key)?.candidate ?? {id: entry.ids[0]},label,pickerScope(scope,label,locale),false).text}
+          {entry.original ? wantedLabel(entry.original,adoptedRows,matched ?? outcomes?.find(row=>String(row.seed)===selectedSeed)?.effects) : pickerLabel(options.get(entry.key)?.candidate ?? {id: entry.ids[0]},label,pickerScope(scope,label,locale),false).text}
           <button type="button" aria-label="移除" onClick={() => onWanted(wanted.filter(other => other.key !== entry.key))}>×</button>
         </span>)}
         {searchSupported && wanted.length < maxWanted && (

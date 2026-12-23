@@ -1,4 +1,4 @@
-import {UniversalEquipmentSearch,wantedLabel} from "./UniversalEquipmentSearch";
+import {UniversalEquipmentSearch,wantedLabel,type WantedRows} from "./UniversalEquipmentSearch";
 import {groups,ownsAffix,liveAllowed,validHit,matchesPreview,type Adoption,type AffixHit,type Comparison} from "../../packages/contracts/equipment-affix";
 import {pc30001} from "../tauri/pc30001-data";
 import {DropMode, type DropMask} from "./DropMode";
@@ -94,8 +94,14 @@ export function LiveEquipmentAdd({onBusy,onAdded}:{onBusy?:(busy:boolean)=>void;
   const [busy,setBusy]=useState(false),[pendingAction,setPendingAction]=useState<PendingAction>(null);
   const [confirmed,setConfirmed]=useState(false),[message,setMessage]=useState(""),[messageTech,setMessageTech]=useState("");
   const [dropping,setDropping]=useState(false);
+  const [adoptedRows, setAdoptedRows] = useState<WantedRows>([]);
   const [wanted, setWanted] = useState<WantedEffect[]>([]);
   const [wantedReview, setWantedReview] = useState<WantedReview>(manualReview);
+  const reviewRows = useMemo(() => {
+    if (wantedReview.kind !== "known") return [];
+    if (wantedReview.expected && adoptedRows.length) return adoptedRows;
+    return wantedReview.groups.flat().map(id => ({id}));
+  }, [wantedReview, adoptedRows]);
   const [selection, setSelection] = useState<{identity:string; seed:string;expected?:AffixHit}|null>(null);
   const mounted=useRef(false),running=useRef(false),current=useRef<string|null>(null);
   const statusCardRef = useRef<HTMLDivElement>(null);
@@ -119,10 +125,11 @@ export function LiveEquipmentAdd({onBusy,onAdded}:{onBusy?:(busy:boolean)=>void;
   const expected=selectedSeed!==null?selection?.expected:undefined;
   useEffect(()=>{if(selection&&selection.identity!==identity)setSelection(null)},[selection,identity]);
   const seed = selectedSeed ?? manualSeed;
-  function adoptAffix({query:q,hit}:Adoption){
+  function adoptAffix({query:q,hit}:Adoption, rows:WantedRows){
     const inv=saveSession?.getSnapshot().inventory;
     if(locked||!liveAllowed(q,hit)||q.target!=="live"||!catalog.some(i=>i.id===hit.item_id)||
         !ownsAffix(q,inv,pc30001?"3.0.2.0":"2.0.2.0"))throw Error("SOURCE_STALE");
+    setAdoptedRows(rows);
     const want=groups(q).map((ids,i)=>({key:"affix-"+i,ids:[...ids],original:Object.freeze([...ids])}));
     const intent:WeaponIntent={kind:"seeded_auto"};
     const next={...context,item:hit.item_id,level:q.level,plus:q.plus,rarity:q.rarity,wanted:want};
@@ -317,7 +324,7 @@ export function LiveEquipmentAdd({onBusy,onAdded}:{onBusy?:(busy:boolean)=>void;
           {preview&&<div className="live-equipment-preview"><h3>游戏生成的装备</h3><p>{itemName(preview.item_id)} · {preview.level} +{preview.plus} · <span>稀有度</span> {preview.rarity}</p>{showPreviewSetPlus && preview.set_bonus_plus !== undefined &&
             <p>{setBonusPlusStatus(preview.set_bonus_plus)}</p>}{pc30001 && previewSkill > 0 && <p><span>强化武技</span> {pc3SkillText(previewSkill)} {previewBonus && enhancedBonusShortTag(previewBonus)}</p>}<ul>{preview.effects.filter(effect=>effect.effect_id!==0xffffffff).map((effect,index)=>{const tier=scrollEffectRarity(effect.effect_id);return <li key={index}><span className="affix-rarity-ink" data-affix-tier={tier?String(tier.tier):undefined}>{tier&&<span className="scroll-effect-rarity" data-color={tier.color} aria-hidden="true"/>}{effect.star?"✦ ":""}{effectName(effect.effect_id)}</span><b>{effect.value}</b></li>;})}</ul></div>}
           {result.state==="prepared"&&<>
-            {wantedReview.kind==="known"&&wantedReview.groups.length>0&&<p className="equipment-notes"><span>本次要求的词条</span>：{wantedReview.groups.map(ids=>wantedLabel(ids,preview?.effects)).join("、")}</p>}
+            {wantedReview.kind==="known"&&wantedReview.groups.length>0&&<p className="equipment-notes"><span>本次要求的词条</span>：{wantedReview.groups.map(ids=>wantedLabel(ids,reviewRows,preview?.effects)).join("、")}</p>}
             {wantedReview.kind==="invalid"&&<Notice subject="equipment" text="无法核对已保存的词条条件。请取消本次添加，然后重新准备。"/>}
             {wantedReview.kind==="known"&&wantedReview.expected&&!previewMatches&&<Notice subject="equipment" text="实时预览与已选装备不一致或缺少核对信息，请取消后重新搜索。"/>}
             {wantedReview.kind==="known"&&!wantedReview.expected&&!previewMatches&&<Notice subject="equipment" text="游戏预览未包含全部所选词条，不能确认添加。请取消本次添加，核对目标存档与当前角色及进度后重新查找。"/>}
@@ -407,6 +414,7 @@ export function LiveEquipmentAdd({onBusy,onAdded}:{onBusy?:(busy:boolean)=>void;
         </div>
         <LiveEquipmentSeedSearch
           onRules={adoptRules}
+          adoptedRows={adoptedRows}
           context={context}
           identity={identity}
           matched={expected?.slots}

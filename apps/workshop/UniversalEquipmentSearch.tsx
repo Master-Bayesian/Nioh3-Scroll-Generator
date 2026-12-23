@@ -23,11 +23,12 @@ import {
 import taxonomy from "../../packages/contracts/equipment-taxonomy.json";
 import "./universal-equipment-search.css";
 
+export type WantedRows = {id: number}[];
 type Props = {
   target: "save" | "live";
   locked: boolean;
   difficulty?: number;
-  onAdopt: (a: Adoption) => void;
+  onAdopt: (a: Adoption, rows: WantedRows) => void;
   children: React.ReactNode;
 };
 type Owner = { epoch: number; jobId?: string; cancelled: boolean };
@@ -53,8 +54,7 @@ function formatHit(h: AffixHit) {
       </span>
     ));
 }
-export function wantedLabel(ids: readonly number[], effects: readonly {effect_id:number}[] = []) {
-  const rows = ids.map(id => ({id}));
+export function wantedLabel(ids: readonly number[], rows: WantedRows, effects: readonly {effect_id:number}[] = []) {
   const label = ({id}:{id:number}) => names.get(id) ?? "未识别词条";
   const scope = pickerScope(rows,label,currentLocale());
   return ids.map(id => (effects.some(e => e.effect_id === id) ? "✓ " : "") +
@@ -135,6 +135,7 @@ export function UniversalEquipmentSearch({ target, locked, difficulty, onAdopt, 
   }
   useLayoutEffect(() => {
     invalidate();
+    if (total) setRetained(displayRows);
     setCatalog(null);
     return detach;
   }, [source]);
@@ -159,6 +160,9 @@ export function UniversalEquipmentSearch({ target, locked, difficulty, onAdopt, 
   function update(change: Partial<typeof draft>, reset = true) {
     invalidate();
     if (reset) setCatalog(null);
+    const hasWanted = (change.want ?? draft.want).length > 0 || !!(change.grace ?? draft.grace);
+    if (reset && hasWanted) setRetained(displayRows);
+    else if (!hasWanted && retained.length) setRetained([]);
     setDraft((prev) => ({ ...prev, ...change }));
   }
   const valid =
@@ -172,7 +176,14 @@ export function UniversalEquipmentSearch({ target, locked, difficulty, onAdopt, 
   const choices = useMemo(() => new Map(catalog?.choices), [catalog]);
   const scopeRows = useMemo(() => Array.from(choices.keys()).filter(id => names.has(id)).map(id => ({id})), [choices]);
   const label = ({ id }: { id: number }) => names.get(id) ?? "未识别词条";
-  const scope = useMemo(() => pickerScope(scopeRows, label, locale), [scopeRows, locale]);
+  // Retain IDs only. Availability belongs to the active catalog, labels to the current locale.
+  const [retained, setRetained] = useState<WantedRows>([]);
+  const displayRows = useMemo(() => {
+    const rows = !scopeRows.length ? retained : !retained.length ? scopeRows
+      : [...scopeRows, ...retained.filter(row => !choices.has(row.id))];
+    return draft.grace && !rows.some(row => row.id === draft.grace) ? [...rows, {id: draft.grace}] : rows;
+  }, [scopeRows, retained, choices, draft.grace]);
+  const scope = useMemo(() => pickerScope(displayRows, label, locale), [displayRows, locale]);
   const describe = (id:number) => pickerLabel({id},label,scope,false).text;
   async function submit(action: AffixQuery["action"], cursor?: string, pick?: AffixHit, auto = false) {
     if (!inventory?.context_digest || !available || !active || !valid || owned.current || !saveObserver) return;
@@ -284,12 +295,13 @@ export function UniversalEquipmentSearch({ target, locked, difficulty, onAdopt, 
           progress: page.progress,
           skills: page.rows[0].hell_skills,
           covered: rows.find((r) => r.item_id === pick.item_id)!.covered,
-        });
+        }, displayRows);
         scroll.current = panel.current?.scrollTop ?? 0;
         setPhase("results");
         setOpen(false);
       } else if (action === "catalog") {
         if (page.termination !== "catalog") throw Error("GENERATION_UNAVAILABLE");
+        if (total) setRetained(displayRows);
         setCatalog(page);
         setPhase("draft");
       } else {
