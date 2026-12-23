@@ -1340,7 +1340,6 @@ function App() {
     ),
     (e) => effectChosen(e.id),
   );
-  const visibleEffectMetadata = effectFind ? scrollEffectMetadata(effectRows, showIds) : effectMetadata;
   const enemyRows = chosenFirst(
     catalog.enemies.filter(
       (e) =>
@@ -1371,7 +1370,7 @@ function App() {
           <div className="brand-text">
             <b>独脚踏鞴工作室</b>
             <small className="brand-metadata">
-              <span className="credits">作者：MasterBayesian · Saber_Li</span>
+              <span className="credits" title={localize("作者：MasterBayesian · Saber_Li")}>作者：MasterBayesian · Saber_Li</span>
               {appVersion && <span className="app-version" title={"v" + appVersion}>v{appVersion}</span>}
             </small>
           </div>
@@ -1638,8 +1637,8 @@ function App() {
                   </div>
                   <div className="catalog-list effects-list">
                     {effectRows.map((e) => {
-                      const detail = visibleEffectMetadata.get(Number(e.id));
-                      const journey = detail && scrollEffectJourney(Number(e.id));
+                      const detail = effectMetadata.get(Number(e.id));
+                      const journey = scrollEffectJourney(Number(e.id));
                       const guidanceBlocked = !effectChosen(e.id) && !q.unrestricted && q.effects.length < q.primaryCount && !canBePrimary(e);
                       return (
                         <div
@@ -1654,8 +1653,9 @@ function App() {
                             aria-label={
                               (effectChosen(e.id) ? "取消选择词条" : "添加词条") +
                               scrollEffectName(e) +
-                              (journey ? " " + journey : "") +
-                              (showIds ? " " + hex(e.id) : "")
+                              (detail ? " " + detail : "") +
+                              (journey && !detail?.includes(localize(journey)) ? " " + localize(journey) : "") +
+                              (showIds && !detail ? " " + hex(e.id) : "")
                             }
                             title={guidanceBlocked ? "该词条只能在第 2 槽自然生成" : effectChosen(e.id) ? "再点一次取消选择" : undefined}
                             aria-disabled={guidanceBlocked || undefined}
@@ -2741,7 +2741,7 @@ function App() {
                 className="result-navigation"
                 style={
                   {
-                    height: `calc(var(--result-row-height, 23px) * ${Math.max(1, results.length)})`,
+                    height: `calc(var(--result-row-height, 1.4375rem) * ${Math.max(1, results.length)})`,
                     "--result-count": Math.max(1, results.length),
                   } as React.CSSProperties
                 }
@@ -2773,6 +2773,7 @@ function App() {
               <div className="result-detail">
                 <ScrollCard
                   sample={selected}
+                  metadata={effectMetadata}
                   level={submitted.recommended}
                   showIds={showIds}
                 />

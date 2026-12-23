@@ -116,6 +116,8 @@ pub struct Item {
     pub weight_slot: u16,
     pub core: bool,
     pub subtype: u32,
+    pub accessory: bool,
+    pub familiarity_caps: [u32; 6],
     pub school: u32,
     pub set_id: u16,
     pub text_id: u32,
@@ -440,6 +442,7 @@ pub struct Catalog {
     pub enemy_names: BTreeMap<u32, String>,
     pub skills: BTreeMap<u16, String>,
     pub terrain_effect_names: BTreeMap<u16, String>,
+    pub grade_roll_windows: Vec<[u32; 2]>,
     pub level_curve: Vec<[u16; 5]>,
 }
 
@@ -525,6 +528,12 @@ impl Catalog {
                 payload_group_by_id.insert(id, gid);
             }
         }
+        let grade_roll_windows = rows(&params, 66, 6, 248, 0)?
+            .as_chunks::<248>()
+            .0
+            .iter()
+            .map(|row| [long(row, 28), long(row, 32)])
+            .collect();
         let level_curve_bytes = rows(&params, 918, 501, 10, 0)?;
         let level_curve: Vec<[u16; 5]> = level_curve_bytes
             .as_chunks::<10>()
@@ -624,6 +633,10 @@ impl Catalog {
                 placeholder,
                 class: (raw_class <= 64).then_some(raw_class),
                 subtype,
+                accessory: crate::equipment_rules::secondary(r),
+                familiarity_caps: std::array::from_fn(|grade| {
+                    crate::equipment_rules::familiarity_cap(r, grade as u8)
+                }),
                 school: long(r, 0xb0) & 0x1800,
                 set_id: word(r, 0x154),
             };
@@ -738,6 +751,7 @@ impl Catalog {
             enemy_names,
             skills,
             terrain_effect_names,
+            grade_roll_windows,
             level_curve,
             scrolls: crate::ScrollMath::load(&params)?,
         })
@@ -1022,6 +1036,7 @@ mod tests {
         let catalog = Catalog::load(&exe, Locale::Chinese)?;
         assert_eq!(catalog.effects.len(), 3997);
         assert_eq!(catalog.level_curve.len(), 211);
+        assert_eq!(catalog.grade_roll_windows[5], [90, 100]);
 
         let mut tier_counts = [0usize; 6];
         let mut by_payload_group: BTreeMap<u16, Vec<u16>> = BTreeMap::new();

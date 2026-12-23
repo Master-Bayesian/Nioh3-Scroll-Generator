@@ -56,10 +56,12 @@ export function ScrollCard({
   sample,
   level,
   showIds = false,
+  metadata,
 }: {
   sample: Sample;
   level: number;
   showIds?: boolean;
+  metadata?: ReadonlyMap<number, string>;
 }) {
   const scrollTitle =
     installedTitle(sample.record_type) || ((sample.playthrough || 3) === 3
@@ -75,7 +77,7 @@ export function ScrollCard({
   const effects = projected ? projected.effects : revised ? revised.effects : sample.effects;
   const slotCount = upgrade ? effects.length : revision ? effects.length : sample.record_type ? Math.max(6, effects.length) : 6;
   const enemyDisplay = enemyDisplayState(sample);
-  const effectMetadata = scrollEffectMetadata(effects);
+  const effectMetadata = metadata ?? scrollEffectMetadata(effects);
   return (
     <article
       className={"scroll rarity-" + sample.rarity + (slotCount > 6 ? " scroll-extra-slots" : "")}

@@ -1,6 +1,23 @@
 // Additive Scroll Route Planner contract types checked after the base schema digest.
 import type { ProtectedJob } from "./protected-responses";
 
+export const SCROLL_ROUTE_REASONS = [
+  "too_many_required_effects",
+  "unknown_target_effect",
+  "fixed_slot_capacity",
+  "conflict_group",
+  "conflict_mask",
+  "category_cap_exceeded",
+  "no_attempts_remaining",
+  "counter_limit_reached",
+  "invalid_record",
+  "painting_residual_invalid",
+  "transition_unavailable",
+  "pool_index_failed",
+  "unreachable_in_scroll_pool",
+] as const;
+export type ScrollRouteReason = typeof SCROLL_ROUTE_REASONS[number];
+
 export type ScrollRouteStatus =
   | "already_satisfied"
   | "found"
@@ -58,7 +75,7 @@ export interface ScrollRouteMetrics {
 
 export interface ScrollRoutePlan {
   status: ScrollRouteStatus;
-  reason_code: string | null;
+  reason_code: ScrollRouteReason | null;
   reason_detail: string | null;
   /** @maxItems 7 */
   reason_effect_ids: number[];
@@ -186,7 +203,7 @@ export function isScrollRoutePlanResult(value: unknown): value is ScrollRoutePla
   return (
     typeof data.status === "string" &&
     SCROLL_ROUTE_STATUSES.has(data.status) &&
-    (data.reason_code === null || (typeof data.reason_code === "string" && data.reason_code.length <= 64)) &&
+    (data.reason_code === null || (typeof data.reason_code === "string" && SCROLL_ROUTE_REASONS.some(code => code === data.reason_code))) &&
     (data.reason_detail === null || (typeof data.reason_detail === "string" && data.reason_detail.length <= 512)) &&
     Array.isArray(data.reason_effect_ids) &&
     data.reason_effect_ids.length <= 7 &&

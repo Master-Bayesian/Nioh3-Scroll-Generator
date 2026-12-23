@@ -5,6 +5,20 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 
+import { SCROLL_ROUTE_REASONS } from "../../../packages/contracts/scroll-route";
+import { SCROLL_ROUTE_REASON_LABELS } from "../../workshop/scroll-route-ui";
+
+test("route producer, additive contract and localized reasons agree", () => {
+  const source = readFileSync("crates/nioh3-protected/src/scroll_route.rs", "utf8").split("#[cfg(test)]")[0].split("fn preflight_targets(")[1];
+  const reasons = [...new Set([...source.matchAll(/"([a-z]+(?:_[a-z]+)+)"/g)].map(match => match[1])
+    .filter(reason => !source.includes('"' + reason + '":') && !source.includes('["' + reason + '"]')
+      && !["already_satisfied", "depth_limit", "state_limit", "time_limit", "insufficient_data"].includes(reason)))].sort();
+  const schema = JSON.parse(readFileSync("packages/contracts/scroll-route-extension.json", "utf8"));
+  assert.deepEqual(reasons, [...SCROLL_ROUTE_REASONS].sort());
+  assert.deepEqual(schema.definitions.ScrollRoutePlan.properties.reason_code.enum.filter(Boolean).sort(), reasons);
+  assert.deepEqual(Object.keys(SCROLL_ROUTE_REASON_LABELS).sort(), reasons);
+});
+
 const engineeringDocs = "docs/engineering/";
 const gateDocName = "EXPLICIT_CONTRACTS_GATE.md";
 const gateDoc = engineeringDocs + gateDocName;

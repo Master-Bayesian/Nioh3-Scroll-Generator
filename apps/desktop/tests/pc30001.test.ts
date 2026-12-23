@@ -252,6 +252,15 @@ test("installed PC 3 display labels resolve affixes and customized Martial Arts"
   ]);
   installPC30001(zh, en, ja);
 
+  const variants = [0xa0a7, 0xd75f].map(id => ({ id, name: "" }));
+  const ranges = scrollEffectMetadata(variants, false, 200, 5);
+  assert.match(ranges.get(0xa0a7) ?? "", /^399–420/);
+  assert.match(ranges.get(0xd75f) ?? "", /^260/);
+  assert.ok(Object.values(zh.items).some(item => item.accessory && item.familiarity_caps?.every(cap => cap === 0)));
+  assert.ok(Object.values(zh.items).some(item => item.core && item.familiarity_caps?.every(cap => cap === 0)));
+  assert.ok(Object.values(zh.items).some(item => item.mode === 3 && !item.accessory &&
+    item.familiarity_caps?.[3] === 0 && item.familiarity_caps[5] > 0));
+
   const idFixture = new URL("../../../crates/nioh3-pc30001/tests/fixtures/bare-affix-ids.txt", import.meta.url);
   const ids = (await readFile(idFixture, "utf8")).trim().split(/\s+/);
   assert.equal(new Set(ids).size, 223);

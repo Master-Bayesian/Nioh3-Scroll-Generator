@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { installedEffects, installedLevelCurve } from "../tauri/pc30001-data";
+import { installedEffects, installedLevelCurve, installedRollWindows } from "../tauri/pc30001-data";
 import { disambiguateEffects, foldPayloadDuplicates } from "./effect-disambiguation";
 import { localize, localizeFormat, useUiLocale } from "./presentation";
 import { ScrollEffectLabel, scrollEffectJourney, scrollEffectMetadata, scrollEffectName, scrollEffectRarity } from "./scroll-effect-labels";
@@ -133,8 +133,37 @@ export function computeEffectPickerPlacement({
 
 export interface EffectPickerValueContext {
   level?: number;
+  rarity?: number;
+  appliedId?: number;
   familiar?: boolean;
   accessory?: boolean;
+}
+
+export function equipmentMetadata<C extends PickerCandidate>(candidates: C[], label: (candidate:C)=>string,
+  locale: ReturnType<typeof useUiLocale>, showIds: boolean, valueContext?: EffectPickerValueContext) {
+  const entries = disambiguateEffects(
+    candidates.map(candidate => {
+      const installed = installedEffects.get(candidate.id);
+      const displayName = installed?.names[locale] ?? localize(label(candidate));
+      return {
+        id: candidate.id,
+        name: displayName,
+        min: candidate.min,
+        max: candidate.max,
+        star: candidate.star,
+        disabledReason: candidate.disabledReason,
+      };
+    }),
+    {
+      ...valueContext,
+      rollWindows: installedRollWindows,
+      levelCurve: installedLevelCurve,
+      showIds,
+      translate: localize,
+      getMeta: (id) => installedEffects.get(id),
+    },
+  );
+  return new Map([...entries].map(([id, entry]) => [id, entry.text]));
 }
 
 /**
@@ -150,6 +179,8 @@ export function EffectPicker<C extends PickerCandidate>({
   scrollEffects = false,
   showIds = false,
   valueContext,
+  disabled = false,
+  metadata,
   onPick,
   accessibleName,
   placeholder = "（空）",
@@ -163,6 +194,8 @@ export function EffectPicker<C extends PickerCandidate>({
   label: (candidate: C) => string;
   scrollEffects?: boolean;
   showIds?: boolean;
+  disabled?: boolean;
+  metadata?: ReadonlyMap<number,string>;
   valueContext?: EffectPickerValueContext;
   onPick: (candidate: C | PickerCandidate) => void;
   accessibleName: string;
@@ -171,7 +204,7 @@ export function EffectPicker<C extends PickerCandidate>({
 }) {
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState("");
-  const [activeIndex, setActiveIndex] = useState<number | null>(null);
+  const [activeId, setActiveId] = useState<number | null>(null);
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(() => new Set());
   const [placement, setPlacement] = useState<EffectPickerPlacement>({ upward: false, maxHeight: 360 });
   const locale = useUiLocale();
@@ -198,44 +231,18 @@ export function EffectPicker<C extends PickerCandidate>({
     return visiblePickerOptions(candidates, list, heldId);
   }, [candidates, heldId, filter, label, locale, scrollEffects]);
 
-  const scrollMetadata = useMemo(() => {
-    if (!open || !scrollEffects) return undefined;
-    return scrollEffectMetadata(
-      shown.map(candidate => ({ id: candidate.id, name: label(candidate) })),
-      showIds,
-      valueContext?.level,
-    );
-  }, [open, scrollEffects, shown, label, showIds, valueContext?.level]);
-
-  const equipmentDisambiguation = useMemo(() => {
-    if (!open || scrollEffects) return undefined;
-    return disambiguateEffects(
-      shown.map(candidate => {
-        const installed = installedEffects.get(candidate.id);
-        const displayName = installed?.names[locale] ?? localize(label(candidate));
-        return {
-          id: candidate.id,
-          name: displayName,
-          min: candidate.min,
-          max: candidate.max,
-          star: candidate.star,
-          disabledReason: candidate.disabledReason,
-        };
-      }),
-      {
-        level: valueContext?.level,
-        familiar: valueContext?.familiar,
-        accessory: valueContext?.accessory,
-        levelCurve: installedLevelCurve,
-        showIds,
-        translate: localize,
-        getMeta: (id) => installedEffects.get(id),
-      },
-    );
-  }, [open, scrollEffects, shown, label, locale, showIds, valueContext?.level, valueContext?.familiar, valueContext?.accessory]);
+  const details = useMemo(() => {
+    if (metadata) return metadata;
+    const context = [...candidates];
+    for (const id of [heldId, current]) {
+      if (id != null && id !== EMPTY_EFFECT && !context.some(row => row.id === id)) context.push({ id } as C);
+    }
+    return scrollEffects
+      ? scrollEffectMetadata(context.map(row => ({ id: row.id, name: label(row) })), showIds, valueContext?.level, valueContext?.rarity)
+      : equipmentMetadata(context, label, locale, showIds, valueContext);
+  }, [metadata, candidates, heldId, current, scrollEffects, label, locale, showIds, valueContext]);
 
   const foldedGroups = useMemo(() => {
-    if (!open) return [];
     const preferred = current !== null && current !== EMPTY_EFFECT ? current : heldId;
     return foldPayloadDuplicates(
       shown,
@@ -246,11 +253,13 @@ export function EffectPicker<C extends PickerCandidate>({
       (id) => installedEffects.get(id)?.payload_group ?? null,
       preferred,
     );
-  }, [open, shown, current, heldId, locale, scrollEffects, label]);
+  }, [shown, current, heldId, locale, scrollEffects, label]);
 
-  const displayedName = current !== null && scrollEffects && current !== EMPTY_EFFECT
+  const baseName = current !== null && scrollEffects && current !== EMPTY_EFFECT
     ? scrollEffectName({ id: current, name: currentLabel })
     : localize(currentLabel);
+
+  const displayedName = [baseName, current != null && details.get(current)].filter(Boolean).join(" · ");
 
   const flatVisibleCandidates = useMemo(() => {
     const out: (C | PickerCandidate)[] = [{ id: EMPTY_EFFECT }];
@@ -266,13 +275,27 @@ export function EffectPicker<C extends PickerCandidate>({
     return out;
   }, [foldedGroups, expandedGroups]);
 
-  const options = open ? flatVisibleCandidates : ([{ id: EMPTY_EFFECT }, ...shown] as (C | PickerCandidate)[]);
+  const options = flatVisibleCandidates;
+  const resolved = options.findIndex(option => option.id === activeId);
+  const activeIndex = resolved < 0 ? null : resolved;
   const activeOption = open && activeIndex !== null ? options[activeIndex] : undefined;
+  function toggle(group: typeof foldedGroups[number], expand: boolean) {
+    const key = group.payloadGroup + ":" + group.primary.id;
+    const next = new Set(expandedGroups);
+    if (expand) next.add(key);
+    else {
+      next.delete(key);
+      if (group.variants.some(item => item.id === activeId)) setActiveId(group.primary.id);
+    }
+    setExpandedGroups(next);
+  }
   const optionId = (index: number) => listId + "-option-" + index;
 
   function close() {
     setOpen(false);
-    setActiveIndex(null);
+    setFilter("");
+    setExpandedGroups(new Set());
+    setActiveId(null);
   }
 
   function computePlacement(closeIfOutOfBounds = false) {
@@ -290,22 +313,21 @@ export function EffectPicker<C extends PickerCandidate>({
       viewportHeight: window.innerHeight,
     });
     if (closeIfOutOfBounds && outOfBounds) {
-      setOpen(false);
-      setActiveIndex(null);
+      close();
       return;
     }
     setPlacement(prev => (prev.upward === next.upward && prev.maxHeight === next.maxHeight ? prev : next));
   }
 
   function reveal() {
-    if (open) return;
+    if (open || disabled) return;
     setFilter("");
     setExpandedGroups(new Set());
     setOpen(true);
   }
 
   function pick(candidate: C | PickerCandidate) {
-    if (candidate.disabledReason) return;
+    if (disabled || candidate.disabledReason) return;
     onPick(candidate);
     close();
   }
@@ -352,24 +374,21 @@ export function EffectPicker<C extends PickerCandidate>({
     if (open && activeIndex !== null) {
       box.current?.querySelectorAll('[role="option"]')[activeIndex]?.scrollIntoView({ block: "nearest" });
     }
-  }, [open, activeIndex]);
+  }, [open, activeIndex, activeId, expandedGroups]);
+
+  useEffect(() => { if (disabled) close(); }, [disabled]);
 
   function renderOptionButton(candidate: C | PickerCandidate, flatIndex: number, isVariant = false) {
     const isEmpty = flatIndex === 0 && candidate.id === EMPTY_EFFECT;
     const option = { id: candidate.id, name: isEmpty ? "（空）" : label(candidate as C) };
     const rarity = !isEmpty ? scrollEffectRarity(candidate.id) : undefined;
-    const scrollDetail = scrollMetadata?.get(candidate.id);
-    const equipMeta = equipmentDisambiguation?.get(candidate.id);
+    const extraMeta = details.get(candidate.id);
     const name = scrollEffects ? scrollEffectName(option) : localize(option.name);
-    const journey = scrollDetail && scrollEffectJourney(candidate.id);
-    const extraMeta = scrollEffects
-      ? scrollDetail
-      : equipMeta?.isDuplicate
-        ? equipMeta.text
-        : "";
+    const journey = !isEmpty && scrollEffectJourney(candidate.id);
     const accessibleLabel = [
       name,
-      equipMeta?.isDuplicate ? equipMeta.text : journey,
+      extraMeta,
+      journey && !extraMeta?.includes(localize(journey)) && localize(journey),
       showIds ? hex(candidate.id) : undefined,
       rarity && localize(rarity.label),
     ].filter(Boolean).join(" ");
@@ -395,7 +414,7 @@ export function EffectPicker<C extends PickerCandidate>({
         onClick={() => pick(candidate)}
       >
         {scrollEffects && !isEmpty ? (
-          <ScrollEffectLabel effect={option} metadata={scrollDetail} />
+          <ScrollEffectLabel effect={option} metadata={extraMeta} />
         ) : !isEmpty ? (
           <span className="effect-picker-option-label">
             <span
@@ -419,6 +438,7 @@ export function EffectPicker<C extends PickerCandidate>({
     <div className="effect-picker" ref={box}>
       <input
         role="combobox"
+        disabled={disabled}
         className={currentRarity ? "affix-rarity-ink" : undefined}
         data-affix-tier={currentRarity ? String(currentRarity.tier) : undefined}
         aria-label={current === null || current === EMPTY_EFFECT ? accessibleName : `${accessibleName} ${displayedName}${showIds ? " " + hex(current) : ""}`}
@@ -433,7 +453,7 @@ export function EffectPicker<C extends PickerCandidate>({
         onBlur={close}
         onChange={event => {
           setFilter(event.target.value);
-          setActiveIndex(null);
+          setActiveId(null);
           setOpen(true);
         }}
         onKeyDown={event => {
@@ -442,22 +462,25 @@ export function EffectPicker<C extends PickerCandidate>({
             event.preventDefault();
             const last = options.length - 1;
             const forward = event.key === "ArrowDown";
-            if (!open) {
-              setFilter("");
-              setOpen(true);
-              setActiveIndex(forward ? 0 : Math.min(candidates.length, 400));
-              return;
+            if (!open) reveal();
+            const index = forward ? Math.min((activeIndex ?? -1) + 1, last)
+              : Math.max((activeIndex ?? last + 1) - 1, 0);
+            setActiveId(options[index].id);
+          }
+          if (open && activeOption && (event.key === "ArrowRight" || event.key === "ArrowLeft")) {
+            const group = foldedGroups.find(g => g.variants.length &&
+              (g.primary.id === activeId || g.variants.some(v => v.id === activeId)));
+            if (group) {
+              event.preventDefault();
+              toggle(group, event.key === "ArrowRight");
             }
-            setActiveIndex(index => forward
-              ? Math.min((index ?? -1) + 1, last)
-              : Math.max((index ?? last + 1) - 1, 0));
           }
           if (event.key === "Escape" && open) {
             event.preventDefault();
             event.stopPropagation();
             close();
           }
-          const candidate = activeOption ?? shown[0];
+          const candidate = activeId === null ? foldedGroups[0]?.primary : activeOption;
           if (event.key === "Enter" && open && candidate) {
             event.preventDefault();
             pick(candidate);
@@ -500,12 +523,7 @@ export function EffectPicker<C extends PickerCandidate>({
                       onMouseDown={event => event.preventDefault()}
                       onClick={event => {
                         event.stopPropagation();
-                        setExpandedGroups(prev => {
-                          const next = new Set(prev);
-                          if (next.has(groupKey)) next.delete(groupKey);
-                          else next.add(groupKey);
-                          return next;
-                        });
+                        toggle(group, !isExpanded);
                       }}
                     >
                       {isExpanded
@@ -538,8 +556,9 @@ export function EffectPicker<C extends PickerCandidate>({
                     {group.variants.map(variant => {
                       const variantIdx = cursorIndex++;
                       return (
-                        <li key={variant.id} role="presentation">
+                        <li key={variant.id} role="presentation" className={variant.disabledReason ? "effect-picker-option-unavailable" : undefined}>
                           {renderOptionButton(variant, variantIdx, true)}
+                          {variant.disabledReason && <small className="option-restriction" id={optionId(variantIdx) + "-reason"}>{localize(variant.disabledReason)}</small>}
                         </li>
                       );
                     })}

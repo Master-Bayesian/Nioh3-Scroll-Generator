@@ -1,6 +1,6 @@
 import { commitWarning } from "./operation-feedback";
 import {DropMode, type DropMask} from "./DropMode";
-import { installedEffects, installedSkillNames, pc30001 } from "../tauri/pc30001-data";
+import { installedItemValues, installedEffects, installedSkillNames, pc30001 } from "../tauri/pc30001-data";
 import {
   canEditEnhancedSkill,
   pc3SkillText,
@@ -43,7 +43,7 @@ import { EquipmentUnlockModal } from "./EquipmentUnlockModal";
 import type { EquipmentUnlockCounts } from "../desktop/src/operations-api";
 import { LockMark, StarIcon } from "./StarIcon";
 import { pinnedFirst, togglePinned, usePinned } from "./pinned";
-import { EMPTY_EFFECT, EffectPicker, hex, parseEffectId } from "./EffectPicker";
+import { EMPTY_EFFECT, EffectPicker, equipmentMetadata, hex, parseEffectId } from "./EffectPicker";
 import { favoriteKey, importEquipmentFavorites, removeEquipmentFavorite, toggleEquipmentFavorite, useEquipmentFavorites, type EquipmentFavorite } from "./equipment-favorites";
 import { decodeLoadout, encodeLoadout, type LoadoutPiece } from "./loadout-code";
 import { ADD_CATALOG, ADD_SETS, ADD_TYPES, FacetFilter, MAJOR_ORDER, SET_MAJOR, TYPE_ORDER, byOrder, facetsOf, itemCatalog, kindOf, matchesClass, nameLabel, setName, setOf } from "./equipment-facets";
@@ -58,7 +58,7 @@ import {
   type RowConflictState,
   type TierRuleSnapshot,
 } from "./equipment-conflict-diagnostics";
-import { localize, localizeFormat, localizeName } from "./presentation";
+import { localize, localizeFormat, localizeName, useUiLocale } from "./presentation";
 import {
   PC3_EDIT_RANGE_ERROR, PC3_LEVEL_CAP, PC3_MODDED_FAMILIARITY_CAP, PC3_OUT_OF_RANGE,
   PC3_RANGE_LABELS, PC3_RARITY_CAP, pc3LegalChangesFit, pc3LegalRange, pc3PlusCap,
@@ -502,6 +502,7 @@ async function loadSlotValues(
 }
 
 export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
+  const locale = useUiLocale();
   const [dropMask,setDropMask]=useState<DropMask>(1);
   const catalogEffects = useMemo(
     () => (data.editorEffects as { id: string; name: string }[]).map(entry => ({ id: Number(entry.id), name: effectNames.get(Number(entry.id)) ?? entry.name })),
@@ -926,25 +927,29 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     ? (storedLevel > 0 && (!adding || storedLevel <= PC3_LEVEL_CAP) ? Math.min(storedLevel, PC3_LEVEL_CAP) : null)
     : storedLevel;
   const draftHell = draft?.hell ?? false;
-  const familiarityCapForRarity = rarity !== null ? ([30000, 55000, 75000, 90000, 99900, 99900][rarity] ?? 99900) : 99900;
+  const itemValues = row && pc30001 ? installedItemValues.get(row.item_id) : undefined;
+  const familiarityCapForRarity = rarity === null ? 0 : pc30001
+    ? itemValues?.caps[rarity] ?? 0
+    : [30000, 55000, 75000, 90000, 99900, 99900][rarity] ?? 99900;
   const draftFamiliarity = draft ? parseFamiliarity(draft.familiarity) : null;
-  const fullFamiliarity = !adding && draftFamiliarity !== null && draftFamiliarity >= familiarityCapForRarity;
-  const activeValueContext = row ? {
-    level: level ?? undefined,
-    familiar: fullFamiliarity,
-    accessory: facetsOf(row.item_id, row.type_class).major === "饰品",
-  } : undefined;
-  const slotFamiliarityActive = (index: number) => {
-    if (adding || !draftFamiliarity) return false;
-    if (fullFamiliarity) return true;
-    const original = row?.effects[index];
-    const currentId = draft ? parseEffectId(draft.effects[index]?.id ?? "") : null;
-    return original?.familiarity_applied === true && currentId === original.effect_id;
-  };
+  const fullFamiliarity = !adding && familiarityCapForRarity > 0 && draftFamiliarity !== null && draftFamiliarity >= familiarityCapForRarity;
   const ruleIdentity = row && rarity !== null && level !== null
     ? JSON.stringify([row.slot_index, row.item_id, rarity, level, draftHell, fullFamiliarity, dropMask, mode])
     : null;
   const rules = ruleState.kind === "ready" && ruleState.identity === ruleIdentity ? ruleState.rules : null;
+  const cap = rules?.familiarity_cap;
+  const activeValueContext = row && rules?.known && cap !== undefined ? {
+    level: level ?? undefined, rarity: rarity ?? undefined,
+    familiar: !adding && cap > 0 && draftFamiliarity !== null && draftFamiliarity >= cap,
+    accessory: itemValues?.accessory,
+  } : undefined;
+  const slotFamiliarityActive = (index: number) => {
+    if (adding || !draftFamiliarity || (pc30001 && !(cap && cap > 0))) return false;
+    if (pc30001 ? activeValueContext?.familiar : fullFamiliarity) return true;
+    const original = row?.effects[index];
+    const currentId = draft ? parseEffectId(draft.effects[index]?.id ?? "") : null;
+    return original?.familiarity_applied === true && currentId === original.effect_id;
+  };
   const draftBounds = draft && {
     level: storedLevel,
     level_before_forge: parseAmount(draft.level_before_forge, 65535),
@@ -1304,10 +1309,8 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       : [];
     const fixedSet: Candidate[] = rules.set_effect == null || !rules.roles?.some(role => role === "set") ? [] : [{ id: rules.set_effect }];
     for (const candidate of [...pool, ...skillPool, ...hellPool, ...graces, ...fixedSet]) {
-      const key = effectNames.get(candidate.id) + "|" + !!candidate.star + "|" + candidate.min + "|" + candidate.max;
-      const option = options.get(key);
-      if (option) option.ids.push(candidate.id);
-      else options.set(key, { candidate, ids: [candidate.id] });
+      const key = String(candidate.id);
+      if (!options.has(key)) options.set(key, { candidate, ids: [candidate.id] });
     }
     return options;
   }, [rules, rarity, draftHell, admittedSkills]);
@@ -1384,6 +1387,8 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
     }
     return [...available, ...unavailable];
   }, [wantOptions, wantedKey, tierSnapshots, rarity, dropMask]);
+  const wantedMeta = useMemo(() => equipmentMetadata(wantCandidates, candidateLabel, locale, showIds,
+    activeValueContext), [wantCandidates, candidateLabel, locale, showIds, activeValueContext]);
   function pickWanted(candidate: Candidate) {
     if (candidate.id === EMPTY_EFFECT || wanted.length >= 7) return;
     for (const [key, option] of wantOptions) {
@@ -1426,16 +1431,12 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       list = ((skillSlot(index) ? rules.skill_pool : rules.random_pool) ?? []).map(entry => ({
         id: entry.effect_id, star: entry.star, min: entry.min, max: entry.max, best: entry.best, group: entry.group, masks: entry.masks,
       }));
-    if (natural) return list;
-    // Keep same-name, marker, and range rows deduplicated while preserving conflicting/duplicate entries as dimmed options.
-    const seen = new Set<string>();
+    if (natural) return [...new Map(list.map(candidate => [candidate.id, candidate])).values()];
     const seenIds = new Set<number>();
     const available: Candidate[] = [];
     const unavailable: Candidate[] = [];
     for (const candidate of list) {
-      const key = effectNames.get(candidate.id) + "|" + candidate.star + "|" + candidate.min + "|" + candidate.max;
-      if (seen.has(key)) continue;
-      seen.add(key);
+      if (seenIds.has(candidate.id)) continue;
       seenIds.add(candidate.id);
       const dupSlot = draft?.effects.findIndex((entry, slot) => slot !== index && parseEffectId(entry.id) === candidate.id) ?? -1;
       const conflictSlot = draftGroupConflict(index, candidate.id);
@@ -3126,13 +3127,13 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
                 data-affix-tier={wantRarity ? String(wantRarity.tier) : undefined}
               >
                 {wantRarity && <span className="scroll-effect-rarity" data-color={wantRarity.color} aria-hidden="true" />}
-                {candidateLabel(wantOptions.get(entry.key)?.candidate ?? { id: entry.ids[0] })}
+                {candidateLabel(wantOptions.get(entry.key)?.candidate ?? { id: entry.ids[0] })} {wantedMeta.get(entry.ids[0])}
                 <button type="button" aria-label="移除" onClick={() => setWanted(wanted.filter(other => other.key !== entry.key))}>×</button>
               </span>
             );
           })}
           {wanted.length < 7 ? (
-            <EffectPicker value="" candidates={wantCandidates} valueContext={activeValueContext} label={candidateLabel} onPick={pickWanted} accessibleName="点这里添加想要的词条" placeholder="点这里添加想要的词条" unlockHint={renderTierUnlockHint(wantCandidates)} />
+            <EffectPicker value="" candidates={wantCandidates} metadata={wantedMeta} valueContext={activeValueContext} label={candidateLabel} onPick={pickWanted} accessibleName="点这里添加想要的词条" placeholder="点这里添加想要的词条" unlockHint={renderTierUnlockHint(wantCandidates)} />
           ) : null}
         </div>
       </div>}
@@ -3506,7 +3507,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
               >
                 <td>{role ? ROLE_LABEL[role] ?? role : "—"}</td>
                 <td className={conflict?.effectConflict ? "is-conflict" : undefined} data-conflict={conflict?.effectConflict ? "true" : undefined}>
-                  <EffectPicker value={effect.id} showIds={showIds} star={effectiveStar} candidates={slotCandidates} valueContext={activeValueContext} label={candidateLabel} accessibleName={localize("词条") + " " + (index + 1)} onPick={candidate => pickEffect(index, candidate)} unlockHint={!modded ? renderTierUnlockHint(slotCandidates) : undefined} />
+                  <EffectPicker value={effect.id} showIds={showIds} star={effectiveStar} candidates={slotCandidates} valueContext={{ ...activeValueContext, appliedId: slotFamiliarityActive(index) ? row.effects[index]?.effect_id : undefined }} label={candidateLabel} accessibleName={localize("词条") + " " + (index + 1)} onPick={candidate => pickEffect(index, candidate)} unlockHint={!modded ? renderTierUnlockHint(slotCandidates) : undefined} />
                   {pc30001 && modded && id !== null && id !== EMPTY_EFFECT && (
                     <span className="character-star-repair">
                       <button

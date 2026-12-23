@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { ScrollRouteStatus } from "../../../packages/contracts/scroll-route";
+import { SCROLL_ROUTE_REASONS, type ScrollRouteStatus } from "../../../packages/contracts/scroll-route";
 import locales from "../../workshop/ui-locales.json";
 import {
   clampRouteInt,
@@ -79,6 +79,8 @@ test("all 9 scroll route statuses and all reason codes have trilingual entries",
     const entry = ui[label];
     assert.ok(entry && entry.length === 2 && entry[0].trim() && entry[1].trim(), `missing locale for ${status}`);
   }
+  assert.deepEqual(Object.keys(SCROLL_ROUTE_REASON_LABELS).sort(), [...SCROLL_ROUTE_REASONS].sort());
+  assert.ok(ui[scrollRouteReasonText("unexpected")]?.every(Boolean));
   for (const [code, label] of Object.entries(SCROLL_ROUTE_REASON_LABELS)) {
     assert.equal(scrollRouteReasonText(code), label);
     const entry = ui[label];

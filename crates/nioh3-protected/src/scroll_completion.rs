@@ -446,8 +446,33 @@ pub(crate) fn evaluate_step(
     b: &[u8; 232],
     threshold: u32,
 ) -> Result<ScrollStepPlan, String> {
+    evaluate_checked_step(r, pool_index, b, threshold).map_err(|error| match error {
+        StepError::Residual(detail) | StepError::Transition(detail) => detail,
+    })
+}
+
+#[derive(Debug)]
+pub(crate) enum StepError {
+    Residual(String),
+    Transition(String),
+}
+impl From<String> for StepError {
+    fn from(detail: String) -> Self {
+        Self::Transition(detail)
+    }
+}
+
+pub(crate) fn evaluate_checked_step(
+    r: &Resources,
+    pool_index: Option<&PoolIndex>,
+    b: &[u8; 232],
+    threshold: u32,
+) -> Result<ScrollStepPlan, StepError> {
     let header = validate_scroll_state(r, b, true)?;
-    let next = header.counter.checked_add(1).ok_or("counter overflow")?;
+    let next = header
+        .counter
+        .checked_add(1)
+        .ok_or_else(|| "counter overflow".to_owned())?;
     let n = header.occupied;
     let mut prior = Vec::new();
     let mut offers = Vec::new();
@@ -475,7 +500,7 @@ pub(crate) fn evaluate_step(
         // Validate the original residual before any branch overwrites it.
         let raw = long(&header.slots[n], 4);
         if raw != u32::MAX {
-            validate_painting_effect(r, n, raw)?;
+            validate_painting_effect(r, n, raw).map_err(StepError::Residual)?;
         }
     }
     let attempts_after = header.attempts - u8::from(!preserved);
@@ -500,7 +525,7 @@ pub(crate) fn evaluate_step(
                 if raw == u32::MAX {
                     continue;
                 }
-                let effect = validate_painting_effect(r, i, raw)?;
+                let effect = validate_painting_effect(r, i, raw).map_err(StepError::Residual)?;
                 slot[..2].copy_from_slice(&effect[2..4]);
             }
             origins = r.exchange_tracking_all(header.ctx.item, &mut after)?;

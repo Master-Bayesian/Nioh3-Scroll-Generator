@@ -1,5 +1,5 @@
 import React from "react";
-import { installedEffects, installedLevelCurve } from "../tauri/pc30001-data";
+import { installedEffects, installedLevelCurve, installedRollWindows } from "../tauri/pc30001-data";
 import { currentLocale, localize } from "./presentation";
 import {
   affixTierInfo,
@@ -22,13 +22,14 @@ export function scrollEffectMetadata(
   effects: readonly EffectName[],
   showIds = false,
   level?: number,
+  rarity?: number,
 ) {
   const items = effects.map((effect) => ({
     id: Number(effect.id),
     name: scrollEffectName(effect),
   }));
   const disambiguated = disambiguateEffects(items, {
-    level,
+    level, rarity, rollWindows: installedRollWindows,
     familiar: false,
     accessory: false,
     levelCurve: installedLevelCurve,

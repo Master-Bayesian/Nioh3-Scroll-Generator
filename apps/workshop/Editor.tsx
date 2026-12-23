@@ -1306,7 +1306,7 @@ export function Editor({ cart, showIds = false }: { cart: Sample[]; showIds?: bo
                           label={effectLabel}
                           scrollEffects
                           showIds={showIds}
-                          valueContext={{ level: Number(draft.level) || undefined }}
+                          valueContext={{ level: Number(draft.level) || undefined, rarity: Number(draft.rarity) }}
                           accessibleName={localize("词条") + " " + (i + 1)}
                           onPick={(candidate) => replaceEffect(i, candidate)}
                           placeholder="空槽"

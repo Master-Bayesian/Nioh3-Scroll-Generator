@@ -3,8 +3,8 @@
 
 use crate::pc30001::{long, word};
 use crate::scroll_completion::{
-    context_supports_pc3, decode_record_hex, evaluate_step, validate_scroll_state, PoolIndex,
-    ScrollBranchStep, ValidatedScrollHeader,
+    context_supports_pc3, decode_record_hex, evaluate_checked_step, validate_scroll_state,
+    PoolIndex, ScrollBranchStep, StepError, ValidatedScrollHeader,
 };
 use crate::HostError;
 use nioh3_pc30001::Resources;
@@ -246,7 +246,7 @@ fn is_fixed_slot(slot: &[u8; 24], locked: bool) -> bool {
     slot[13] & 64 != 0 || slot[14] & 2 != 0 || long(slot, 4) == 1 || locked
 }
 
-fn result_effects_json(r: &Resources, b: &[u8; 232], locked_mask: u8) -> Value {
+fn result_effects_json(b: &[u8; 232], locked_mask: u8) -> Value {
     let slots = b[52..220].as_chunks::<24>().0;
     let mut out = Vec::new();
     for (slot_idx, s) in slots.iter().enumerate() {
@@ -254,9 +254,8 @@ fn result_effects_json(r: &Resources, b: &[u8; 232], locked_mask: u8) -> Value {
             break;
         }
         let effect_id = word(s, 4);
-        let row = r.effect(effect_id).ok();
-        let star = row.is_some_and(|x| long(x, 32) & 8 != 0);
-        let is_grace = row.is_some_and(|x| long(x, 28) & 2 != 0);
+        let is_grace = s[14] & 2 != 0;
+        let star = s[14] & 4 != 0 && !is_grace && effect_id != 1;
         out.push(json!({
             "slot": slot_idx,
             "effect_id": effect_id,
@@ -353,7 +352,7 @@ fn preflight_targets(
     let mut fixed_ids = BTreeSet::new();
     let mut fixed_infos = Vec::new();
     let mut fixed_cat_used = [0u8; 32];
-    let mut replaceable_count = 0usize;
+
     for (i, s) in header.slots[..header.occupied].iter().enumerate() {
         let id = word(s, 4);
         current_present.insert(id);
@@ -373,8 +372,6 @@ fn preflight_targets(
                     fixed_cat_used[c] = fixed_cat_used[c].saturating_add(1);
                 }
             }
-        } else {
-            replaceable_count += 1;
         }
     }
 
@@ -382,57 +379,66 @@ fn preflight_targets(
     let can_paint = header.occupied < 7
         && !header.painted
         && r.painting_eligible(header.ctx.grade.get(), header.occupied);
-    let max_total_slots = if can_paint {
-        (header.occupied + 1).min(7)
-    } else {
-        header.occupied
-    };
-    let painting_tail_special = can_paint && (long(&header.slots[header.occupied], 0x14) & 1 != 0);
-    let replaceable_special = header.slots[..header.occupied]
-        .iter()
-        .enumerate()
-        .any(|(i, s)| !is_fixed_slot(s, locked_mask & (1 << i) != 0) && (long(s, 0x14) & 1 != 0));
-    let replaceable_normal = header.slots[..header.occupied]
-        .iter()
-        .enumerate()
-        .any(|(i, s)| !is_fixed_slot(s, locked_mask & (1 << i) != 0) && (long(s, 0x14) & 1 == 0));
+    // Painting refreshes all physical prefixes, including rows beyond its destination.
+    if can_paint
+        && header.slots[header.occupied + 1..]
+            .iter()
+            .any(|s| long(s, 4) != u32::MAX)
+    {
+        return None;
+    }
 
+    // Tail provenance follows each slot through exchange. A held ID can stay
+    // in its own slot even if it could never be drawn there today.
+    let mut choices = Vec::new();
     let mut missing_new = Vec::new();
     for &info @ (id, _, _, _, _) in &infos {
-        if current_present.contains(&id) {
+        if fixed_ids.contains(&id) {
             continue;
         }
-        let reachable = (replaceable_normal
-            && pool_index.bucket(true, false).iter().any(|e| e.id == id))
-            || (replaceable_special && pool_index.bucket(true, true).iter().any(|e| e.id == id))
-            || (can_paint
-                && pool_index
-                    .bucket(false, painting_tail_special)
+        let mut mask = 0u8;
+        for (i, s) in header.slots[..header.occupied + usize::from(can_paint)]
+            .iter()
+            .enumerate()
+        {
+            let painting = i == header.occupied;
+            if !painting && is_fixed_slot(s, locked_mask & (1 << i) != 0) {
+                continue;
+            }
+            let special = long(s, 20) & 1 != 0;
+            let drawable = |reveal| {
+                pool_index
+                    .bucket(reveal, special)
                     .iter()
-                    .any(|e| e.id == id));
-        if !reachable {
+                    .any(|e| e.id == id)
+            };
+            if (!painting && word(s, 4) == id) || drawable(true) || (painting && drawable(false)) {
+                mask |= 1 << i;
+            }
+        }
+        if mask == 0 {
             return Some((
                 "unreachable_in_scroll_pool",
                 format!("effect {id} cannot roll on this scroll"),
                 vec![id],
             ));
         }
-        missing_new.push(info);
+        choices.push(mask);
+        if !current_present.contains(&id) {
+            missing_new.push(info);
+        }
     }
-
-    // 4. Check slot capacity for newly required effects.
-    let max_new_slots = replaceable_count + usize::from(can_paint);
-    let required_kept_replaceable = infos
-        .iter()
-        .filter(|(id, _, _, _, _)| current_present.contains(id) && !fixed_ids.contains(id))
-        .count();
-    if missing_new.len() + required_kept_replaceable > max_new_slots
-        || fixed_infos.len() + missing_new.len() + required_kept_replaceable > max_total_slots
-    {
+    fn assign(choices: &[u8], used: u8) -> bool {
+        let Some((&mask, rest)) = choices.split_first() else {
+            return true;
+        };
+        (0..7).any(|i| mask & !used & (1 << i) != 0 && assign(rest, used | (1 << i)))
+    }
+    if !assign(&choices, 0) {
         return Some((
             "fixed_slot_capacity",
-            "not enough replaceable or painting slots for all required effects".into(),
-            missing_new.iter().map(|(id, _, _, _, _)| *id).collect(),
+            "not enough compatible slots for required effects".into(),
+            missing_new.iter().map(|info| info.0).collect(),
         ));
     }
 
@@ -441,6 +447,9 @@ fn preflight_targets(
         for j in (i + 1)..infos.len() {
             let (id_a, ga, _, ma0, ma1) = infos[i];
             let (id_b, gb, _, mb0, mb1) = infos[j];
+            if current_present.contains(&id_a) && current_present.contains(&id_b) {
+                continue;
+            }
             if ga == gb {
                 return Some((
                     "conflict_group",
@@ -478,25 +487,22 @@ fn preflight_targets(
         }
     }
 
-    // 7. Category capacity check across fixed occupants + required effects.
+    // Only a new draw can violate a cap. A held row may be replaced and
+    // redrawn, so charge it only when every stored copy agrees with the table.
     let mut need_cat = fixed_cat_used;
     for &(id, _, cat, _, _) in &infos {
-        if fixed_ids.contains(&id) {
-            continue;
-        }
-        if let Some(slot) = current_present
-            .contains(&id)
-            .then(|| {
-                header.slots[..header.occupied]
-                    .iter()
-                    .find(|s| word(*s, 4) == id)
-            })
-            .flatten()
+        if !fixed_ids.contains(&id)
+            && current_present.contains(&id)
+            && header.slots[..header.occupied]
+                .iter()
+                .filter(|s| word(*s, 4) == id)
+                .all(|s| s[14] & 3 == 0 && s[13] & 63 == cat)
+            && cat < 32
         {
-            if slot[14] & 3 != 0 {
-                continue;
-            }
+            need_cat[usize::from(cat)] += 1;
         }
+    }
+    for &(_, _, cat, _, _) in &missing_new {
         let c = usize::from(cat);
         if c < 32 {
             need_cat[c] = need_cat[c].saturating_add(1);
@@ -522,7 +528,6 @@ fn preflight_targets(
 }
 
 fn reconstruct_solutions(
-    r: &Resources,
     nodes: &[Node],
     goal_indices: &[usize],
     max_solutions: usize,
@@ -570,7 +575,7 @@ fn reconstruct_solutions(
                         "attempts_after": meta.attempts_after,
                         "counter_after": meta.counter_after,
                         "pity_after": meta.pity_after,
-                        "result_effects": result_effects_json(r, &after_node.record, after_node.locked_mask),
+                        "result_effects": result_effects_json(&after_node.record, after_node.locked_mask),
                     }));
                 }
                 out.push(json!({ "steps": steps }));
@@ -725,7 +730,7 @@ pub(crate) fn plan_scroll_route(r: &Resources, req: &RouteRequest, cancel: &Atom
     let mut expanded_states: u32 = 0;
     let mut deepest_complete_depth: u8 = 0;
     let mut current_layer: u8 = 0;
-    let mut current_layer_clean = true;
+    let mut generated = false;
     let mut hit_depth_limit = false;
     let mut cutoff: Option<Cutoff> = None;
     let mut winning_depth: Option<u8> = None;
@@ -737,11 +742,11 @@ pub(crate) fn plan_scroll_route(r: &Resources, req: &RouteRequest, cancel: &Atom
         let node_locked = nodes[node_idx].locked_mask;
 
         if node_depth > current_layer {
-            if current_layer_clean {
+            if generated {
                 deepest_complete_depth = current_layer + 1;
             }
             current_layer = node_depth;
-            current_layer_clean = true;
+            generated = false;
         }
 
         if let Some(win_d) = winning_depth {
@@ -751,7 +756,6 @@ pub(crate) fn plan_scroll_route(r: &Resources, req: &RouteRequest, cancel: &Atom
         }
         if node_depth >= req.max_depth {
             hit_depth_limit = true;
-            current_layer_clean = false;
             continue;
         }
 
@@ -763,26 +767,28 @@ pub(crate) fn plan_scroll_route(r: &Resources, req: &RouteRequest, cancel: &Atom
 
         if cancel.load(Ordering::Relaxed) {
             cutoff = Some(Cutoff::Cancelled);
-            current_layer_clean = false;
             break;
         }
         if expanded_states & 31 == 0 && started.elapsed().as_millis() >= time_budget_ms {
             cutoff = Some(Cutoff::TimeLimit);
-            current_layer_clean = false;
             break;
         }
 
-        let step_plan = match evaluate_step(
+        let step_plan = match evaluate_checked_step(
             r,
             Some(&pool_index),
             &node_record,
             req.preservation_threshold,
         ) {
             Ok(plan) => plan,
-            Err(detail) => {
+            Err(error) => {
+                let (reason, detail) = match error {
+                    StepError::Residual(detail) => ("painting_residual_invalid", detail),
+                    StepError::Transition(detail) => ("transition_unavailable", detail),
+                };
                 return build_plan_json(
                     RouteStatus::InsufficientData,
-                    Some("painting_residual_invalid"),
+                    Some(reason),
                     Some(detail),
                     Vec::new(),
                     Vec::new(),
@@ -807,6 +813,7 @@ pub(crate) fn plan_scroll_route(r: &Resources, req: &RouteRequest, cancel: &Atom
                     continue;
                 }
             }
+            generated = true;
             let child_locked = remap_locked_mask(node_locked, &branch.origins);
             let key = (branch.record, child_locked);
             let meta = StepMeta::from_branch(branch);
@@ -828,7 +835,6 @@ pub(crate) fn plan_scroll_route(r: &Resources, req: &RouteRequest, cancel: &Atom
 
             if nodes.len() >= max_states {
                 cutoff = Some(Cutoff::StateLimit);
-                current_layer_clean = false;
                 break;
             }
 
@@ -848,12 +854,13 @@ pub(crate) fn plan_scroll_route(r: &Resources, req: &RouteRequest, cancel: &Atom
             if goal.satisfied_by(&branch.record) {
                 winning_depth = Some(child_depth);
                 goal_indices.push(child_idx);
-            } else if winning_depth.is_none() && child_depth < req.max_depth {
-                queue.push_back(child_idx);
-            } else if winning_depth.is_none() && child_depth == req.max_depth {
-                let c_attempts = branch.record[51];
-                let c_counter = word(&branch.record, 12);
-                if c_attempts > 0 && c_counter < u16::MAX {
+            } else if winning_depth.is_none()
+                && branch.record[51] > 0
+                && word(&branch.record, 12) < u16::MAX
+            {
+                if child_depth < req.max_depth {
+                    queue.push_back(child_idx);
+                } else {
                     hit_depth_limit = true;
                 }
             }
@@ -864,14 +871,14 @@ pub(crate) fn plan_scroll_route(r: &Resources, req: &RouteRequest, cancel: &Atom
         }
     }
 
-    if cutoff.is_none() && current_layer_clean {
+    if cutoff.is_none() && generated {
         deepest_complete_depth = current_layer + 1;
     }
 
     let discovered_states = nodes.len() as u32;
     if winning_depth.is_some() {
         let (solutions, more_available) =
-            reconstruct_solutions(r, &nodes, &goal_indices, max_solutions);
+            reconstruct_solutions(&nodes, &goal_indices, max_solutions);
         let all_ties_enumerated = cutoff.is_none() && !more_available;
         return build_plan_json(
             RouteStatus::Found,
@@ -954,6 +961,68 @@ mod tests {
             max_solutions: 3,
             time_budget_ms: 5_000,
         }
+    }
+
+    #[test]
+    fn route_residual_held_and_terminal_controls() -> Result<(), String> {
+        let Some(exe) = crate::pc30001_test_input::game() else {
+            return Ok(());
+        };
+        let eq = crate::pc30001::Equipment::load(&exe)?;
+        let r = &eq.r;
+        let run = |req: RouteRequest| plan_scroll_route(r, &req, &AtomicBool::new(false));
+        let mut root = decode_627()?;
+        root[50] = 5;
+        root.copy_within(172..196, 196);
+        let restored = run(base_req(root, vec![0xce68]));
+        assert_eq!(restored["status"], "found", "{restored}");
+        assert_eq!(
+            restored["solutions"][0]["steps"][0]["result_effects"][6]["effect_id"],
+            0xce68
+        );
+        let mut held = decode_627()?;
+        held[27] |= 32;
+        held[80..84].copy_from_slice(&0xa146u32.to_le_bytes());
+        let step = evaluate_step(r, None, &held, 0)?;
+        let offer = step
+            .branches
+            .iter()
+            .find(|b| b.choice == Some(2))
+            .and_then(|b| b.offer)
+            .ok_or("slot two")?;
+        let mut req = base_req(held, vec![0xb613, 0xa146, offer.effect_id]);
+        req.locked_mask = 2;
+        let plan = run(req);
+        assert_eq!(plan["status"], "found", "{plan}");
+        assert_eq!(plan["solutions"][0]["steps"].as_array().unwrap().len(), 1);
+        let mut spent = decode_627()?;
+        spent[27] |= 32;
+        spent[51] = 1;
+        let step = evaluate_step(r, None, &spent, 0)?;
+        let pool = PoolIndex::build(r, step.header.ctx, step.header.mode)?;
+        let target = pool
+            .bucket(true, false)
+            .iter()
+            .map(|e| e.id)
+            .find(|&id| {
+                let goal = GoalCheck::new(&[id], &[]);
+                !step.branches.iter().any(|b| goal.satisfied_by(&b.record))
+                    && preflight_targets(r, &pool, &step.header, &goal, 0).is_none()
+            })
+            .ok_or("missing exhaustion control")?;
+        let exhausted = run(base_req(spent, vec![target]));
+        assert_eq!(exhausted["status"], "exhausted", "{exhausted}");
+        assert_eq!(exhausted["metrics"]["deepest_complete_depth"], 1);
+        spent[96] |= 1;
+        let failed = run(base_req(spent, vec![target]));
+        assert_eq!(failed["reason_code"], "transition_unavailable", "{failed}");
+        spent[..2].copy_from_slice(&0xdd82u16.to_le_bytes());
+        let impossible = run(base_req(spent, vec![0x5a80, 0xe2e1]));
+        assert_eq!(
+            impossible["reason_code"], "fixed_slot_capacity",
+            "{impossible}"
+        );
+        Ok(())
     }
 
     #[test]
@@ -1158,6 +1227,10 @@ mod tests {
         shift_root[162] = 0x80;
         let s1_shift = evaluate_step(r, None, &shift_root, 0)?;
         assert!(s1_shift.painting.success);
+        let projected = result_effects_json(&s1_shift.branches[0].record, 0);
+        assert_eq!(projected[5]["effect_id"], 1);
+        assert_eq!(projected[5]["star"], false);
+        assert_eq!(projected[5]["is_grace"], false);
         assert_eq!(
             s1_shift.branches[0].painting.ok_or("missing paint")?.slot,
             4
@@ -1412,6 +1485,19 @@ mod tests {
                 }
             });
             assert!(contract.response_valid(&resp), "{method}");
+            let mut changed = resp.clone();
+            for code in [
+                "transition_unavailable",
+                "painting_residual_invalid",
+                "pool_index_failed",
+                "unreachable_in_scroll_pool",
+                "counter_limit_reached",
+            ] {
+                changed["result"]["result"]["reason_code"] = json!(code);
+                assert!(contract.response_valid(&changed), "{method} {code}");
+            }
+            changed["result"]["result"]["reason_code"] = json!("obsolete");
+            assert!(!contract.response_valid(&changed), "{method}");
         }
         Ok(())
     }

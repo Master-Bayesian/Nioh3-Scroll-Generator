@@ -8,7 +8,7 @@ import {fillTemplateSlots,plainGameText,withTemplateArgument} from '../workshop/
 export let pc30001=false
 export let pc30001Problem=''
 export type GameLanguage='zh-CN'|'en-US'|'ja-JP'
-interface Entry {id:number; name:string; mode:number; category:number; subtype:number; school:number; set_id:number; core:boolean; placeholder:boolean}
+interface Entry {accessory?:boolean; familiarity_caps?:number[]; id:number; name:string; mode:number; category:number; subtype:number; school:number; set_id:number; core:boolean; placeholder:boolean}
 interface EffectValueParams {scale:number; base:number; lo:number; hi:number; fam_scale:number; fam_base:number; fam_hi:number; acc_scale:number; acc_base:number; acc_lo:number; acc_hi:number; upper20:boolean}
 interface Effect {id:number; name:string; argument:string|null; group:number; category:number;star:boolean; hell?:boolean; grace?:boolean; raw_rarity_tier:number; journey_start:number|null; scroll_special:boolean; scroll_weights:number[]; scope?:number; payload_group?:number|null; value_params?:EffectValueParams}
 type RulePresentation = {kind:'percent'|'seconds';value:number} | {kind:'grade';value:string} | {kind:'none'}
@@ -20,6 +20,8 @@ export const installedEffects = new Map<number,{
   name:string; names:Record<GameLanguage,string>; raw_rarity_tier:number; journey_start:number|null; scroll_special:boolean;
   star?:boolean; hell?:boolean; grace?:boolean; scope?:number; payload_group?:number|null; value_params?:EffectValueParams
 }>()
+export const installedItemValues = new Map<number, {accessory:boolean; caps:number[]}>()
+export const installedRollWindows: [number,number][]=[]
 export const installedLevelCurve:number[][]=[]
 export const installedTerrainLabels = new Map<number,string>()
 export const installedSkillNames = new Map<number,string>()
@@ -34,6 +36,7 @@ export interface GameData {
   items:Record<string,Entry>
   effects:Record<string,Effect>
   terrain_effect_names:Record<string,string>
+  grade_roll_windows?:[number,number][]
   level_curve?:number[][]
   levels:{first:number;last:number;displayed:number[]}
 }
@@ -150,7 +153,10 @@ export function installPC30001(zh:GameData,en:GameData,ja:GameData){
   }
   const nativeItems=itemNames.items as Record<string,string[]>
   const sets=itemSets.items as Record<string,number>
+  installedItemValues.clear()
   for(const [id,item] of Object.entries(zh.items)){
+    if(typeof item.accessory==='boolean' && item.familiarity_caps?.length===6)
+      installedItemValues.set(Number(id),{accessory:item.accessory,caps:item.familiarity_caps})
     const label=named(itemName(item,'zh-CN'),itemName(en.items[id],'en-US'),itemName(ja.items[id],'ja-JP'),item.id)
     const older=nativeItems[id]
     if(label)nativeItems[id]=[label,...facet(item,older)]
@@ -174,6 +180,7 @@ export function installPC30001(zh:GameData,en:GameData,ja:GameData){
       star:e.star,hell:e.hell,grace:e.grace,scope:e.scope,payload_group:e.payload_group??null,value_params:e.value_params})
     return {id,name}
   })
+  installedRollWindows.splice(0,installedRollWindows.length,...(zh.grade_roll_windows ?? []))
   installedLevelCurve.length=0
   if(zh.level_curve)installedLevelCurve.push(...zh.level_curve)
   const levels=catalog.levels as Record<string,number|null>

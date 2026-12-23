@@ -109,16 +109,36 @@ export function normalizeEffectValue(
   return base + bonus + acc;
 }
 
+const rollSupport = new Map<number, number[]>();
+function supportedRolls(lo: number, hi: number) {
+  const key = lo * 101 + hi;
+  const cached = rollSupport.get(key);
+  if (cached) return cached;
+  // Two positive-weight draws in 0..45, with +10 on ties, support 1..89
+  // and the even totals 90..100. Match Equipment::load's f32 truncation.
+  const samples = Array.from({ length: 95 }, (_, i) => {
+    const sum = i < 89 ? i + 1 : 90 + 2 * (i - 89);
+    return Math.trunc(Math.fround(lo + Math.fround((hi - lo) * sum / 100)));
+  });
+  const distinct = [...new Set(samples)];
+  rollSupport.set(key, distinct);
+  return distinct;
+}
+
+/** Without a window this is the theoretical range, never the picker fallback. */
 export function computeEffectValueRange(
   params: EffectValueParams | null | undefined,
   levelCurve: readonly (readonly number[])[],
   level: number,
   familiar: boolean,
   accessory: boolean,
+  window?: readonly [number, number],
 ): [number, number] | null {
   if (!params || !levelCurve.length) return null;
   if (!Number.isInteger(level) || level < 0 || level >= levelCurve.length) return null;
-  const samples = params.upper20 ? [0, 79, 80, 100] : [0, 100];
+  const [lo, hi] = window ?? [0, 100];
+  if (!Number.isInteger(lo) || !Number.isInteger(hi) || lo < 0 || hi > 100 || lo > hi) return null;
+  const samples = window ? supportedRolls(lo, hi) : [0, 79, 80, 100];
   let min = Infinity;
   let max = -Infinity;
   for (const roll of samples) {
@@ -148,6 +168,9 @@ export interface EffectMetaInput {
 
 export interface DisambiguationContext {
   level?: number;
+  rarity?: number;
+  rollWindows?: readonly (readonly [number, number])[];
+  appliedId?: number;
   familiar?: boolean;
   accessory?: boolean;
   levelCurve?: readonly (readonly number[])[];
@@ -192,13 +215,16 @@ function resolveRange(
   }
   if (typeof item.min === "number") return [item.min, item.min];
   if (typeof item.max === "number") return [item.max, item.max];
-  if (ctx.level !== undefined && ctx.levelCurve && ctx.levelCurve.length > 0 && meta?.value_params) {
+  const window = ctx.rarity === undefined ? undefined : ctx.rollWindows?.[ctx.rarity];
+  if (window && ctx.rarity !== undefined && ctx.accessory !== undefined && ctx.familiar !== undefined &&
+      ctx.level !== undefined && ctx.levelCurve && ctx.levelCurve.length > 0 && meta?.value_params) {
     return computeEffectValueRange(
       meta.value_params,
       ctx.levelCurve,
-      ctx.level,
-      Boolean(ctx.familiar),
-      Boolean(ctx.accessory),
+      ctx.level + (ctx.rarity >= 5 ? 10 : 0),
+      ctx.familiar || ctx.appliedId === item.id,
+      ctx.accessory,
+      window,
     );
   }
   return null;

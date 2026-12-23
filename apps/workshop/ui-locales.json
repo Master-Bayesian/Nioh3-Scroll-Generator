@@ -10460,9 +10460,9 @@
       "Reached the maximum clear-depth limit without finding a route in range (this does not prove impossibility).",
       "最大クリア深度の上限に達し、この範囲では手順が見つかりませんでした（達成不可を意味しません）。"
     ],
-    "已达到搜索状态数上限，当前范围内未找到路径（不代表目标无法实现）。": [
-      "Reached the maximum expanded-state limit without finding a route in range (this does not prove impossibility).",
-      "最大探索状態数の上限に達し、この範囲では手順が見つかりませんでした（達成不可を意味しません）。"
+    "已发现的状态数（含初始状态）达到上限，当前范围内未找到路径（不代表目标无法实现）。": [
+      "The discovered-state limit (including the initial state) was reached without finding a route. This does not prove impossibility.",
+      "初期状態を含む発見済み状態数が上限に達しました。手順は見つかりませんでしたが、達成不可を意味しません。"
     ],
     "已达到搜索时间上限，当前范围内未找到路径（不代表目标无法实现）。": [
       "Reached the time budget limit without finding a route in range (this does not prove impossibility).",
@@ -10631,6 +10631,26 @@
     "步骤后词条": [
       "Effects after step",
       "この手順後の効果"
+    ],
+    "该词条不在当前绘卷的可抽取范围内。": [
+      "This effect cannot roll on this scroll.",
+      "この絵巻ではこの特殊効果を抽選できません。"
+    ],
+    "无法读取当前绘卷的词条抽取表。": [
+      "The effect pool for this scroll could not be loaded.",
+      "この絵巻の特殊効果抽選表を読み込めませんでした。"
+    ],
+    "无法可靠预测下一次通关结果。": [
+      "The next clear cannot be predicted reliably.",
+      "次のクリア結果を正確に予測できません。"
+    ],
+    "无法确定具体原因。": [
+      "The exact reason is unknown.",
+      "詳しい原因は不明です。"
+    ],
+    "最短路径规划仅支持已验证并加载游戏资源的 PC 3.x 版本。": [
+      "Route planning requires a verified PC 3.x version with game resources loaded.",
+      "最短手順の検索には、確認済みの PC 3.x 版と読み込み済みのゲームデータが必要です。"
     ]
   },
   "game": {

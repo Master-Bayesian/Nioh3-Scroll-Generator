@@ -411,6 +411,14 @@ fn merge_editor_extension(
     raw: &str,
 ) -> Result<(), String> {
     let extension: Value = serde_json::from_str(raw).map_err(|error| error.to_string())?;
+    if let Some(plan) = extension["definitions"].get("ScrollRoutePlan") {
+        let reasons = plan["properties"]["reason_code"]["enum"]
+            .as_array()
+            .ok_or("missing closed route reasons")?;
+        if !reasons.contains(&Value::Null) || !reasons.iter().any(Value::is_string) {
+            return Err("invalid route reasons".into());
+        }
+    }
     let requests = extension["requests"]
         .as_array()
         .ok_or("missing player requests")?;

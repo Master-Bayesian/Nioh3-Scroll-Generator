@@ -206,11 +206,22 @@
           ]
         },
         "reason_code": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "maxLength": 64
+          "enum": [
+            "too_many_required_effects",
+            "unknown_target_effect",
+            "fixed_slot_capacity",
+            "conflict_group",
+            "conflict_mask",
+            "category_cap_exceeded",
+            "no_attempts_remaining",
+            "counter_limit_reached",
+            "invalid_record",
+            "painting_residual_invalid",
+            "transition_unavailable",
+            "pool_index_failed",
+            "unreachable_in_scroll_pool",
+            null
+          ]
         },
         "reason_detail": {
           "type": [

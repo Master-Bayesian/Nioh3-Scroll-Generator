@@ -1,4 +1,4 @@
-import type { ScrollRouteStatus } from "../../packages/contracts/scroll-route";
+import type { ScrollRouteReason, ScrollRouteStatus } from "../../packages/contracts/scroll-route";
 
 export interface ParsedScrollSlot {
   slot: number;
@@ -91,13 +91,13 @@ export const SCROLL_ROUTE_STATUS_LABELS: Record<ScrollRouteStatus, string> = {
   impossible: "在当前游戏规则与锁定条件下，目标组合不可能同时达成。",
   exhausted: "已穷举全部可达状态，未找到满足目标的路径；这仅反映当前锁定与次数限制。",
   depth_limit: "已达到最大通关深度上限，当前范围内未找到路径（不代表目标无法实现）。",
-  state_limit: "已达到搜索状态数上限，当前范围内未找到路径（不代表目标无法实现）。",
+  state_limit: "已发现的状态数（含初始状态）达到上限，当前范围内未找到路径（不代表目标无法实现）。",
   time_limit: "已达到搜索时间上限，当前范围内未找到路径（不代表目标无法实现）。",
   cancelled: "搜索已取消。",
   insufficient_data: "现有绘卷数据不足以继续可靠预测。",
 };
 
-export const SCROLL_ROUTE_REASON_LABELS: Record<string, string> = {
+export const SCROLL_ROUTE_REASON_LABELS: Record<ScrollRouteReason, string> = {
   too_many_required_effects: "同时要求的目标词条数量超过可用槽位上限。",
   unknown_target_effect: "所选目标词条无法在当前游戏资源中解析。",
   fixed_slot_capacity: "不可替换或已锁定的槽位占满，没有足够槽位容纳新目标词条。",
@@ -105,7 +105,10 @@ export const SCROLL_ROUTE_REASON_LABELS: Record<string, string> = {
   conflict_mask: "目标词条之间或与已锁定词条存在互斥屏蔽规则，不能同时存在。",
   category_cap_exceeded: "目标词条与已锁定词条的类别数量超出当前绘卷品级上限。",
   no_attempts_remaining: "当前绘卷已没有剩余挑战次数。",
-  counter_overflow: "通关计数器已达上限，无法继续推进。",
+  unreachable_in_scroll_pool: "该词条不在当前绘卷的可抽取范围内。",
+  pool_index_failed: "无法读取当前绘卷的词条抽取表。",
+  transition_unavailable: "无法可靠预测下一次通关结果。",
+  counter_limit_reached: "通关计数器已达上限，无法继续推进。",
   invalid_record: "当前绘卷记录格式未通过校验。",
   painting_residual_invalid: "预测添画结果时发现残余词条校验异常。",
 };
@@ -116,7 +119,8 @@ export function scrollRouteStatusText(status: ScrollRouteStatus): string {
 
 export function scrollRouteReasonText(code: string | null | undefined): string {
   if (!code) return "";
-  return SCROLL_ROUTE_REASON_LABELS[code] ?? code;
+  return Object.hasOwn(SCROLL_ROUTE_REASON_LABELS, code)
+    ? SCROLL_ROUTE_REASON_LABELS[code as ScrollRouteReason] : "无法确定具体原因。";
 }
 
 export function isNonExhaustiveStatus(status: ScrollRouteStatus): boolean {

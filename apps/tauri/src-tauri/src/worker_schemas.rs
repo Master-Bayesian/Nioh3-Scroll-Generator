@@ -188,6 +188,14 @@ fn merge_editor_extension(
     raw: &str,
 ) -> Result<(), String> {
     let extension: Value = serde_json::from_str(raw).map_err(|error| error.to_string())?;
+    if let Some(plan) = extension["definitions"].get("ScrollRoutePlan") {
+        let reasons = plan["properties"]["reason_code"]["enum"]
+            .as_array()
+            .ok_or("missing closed route reasons")?;
+        if !reasons.contains(&Value::Null) || !reasons.iter().any(Value::is_string) {
+            return Err("invalid route reasons".into());
+        }
+    }
     let requests = extension["requests"]
         .as_array()
         .ok_or("missing player requests")?;
@@ -1948,6 +1956,19 @@ fn scroll_route_and_effect_metadata_validate_in_worker_schemas() -> Result<(), S
             }
         });
         assert!(schemas.response.is_valid(&resp), "{method}");
+        let mut changed = resp.clone();
+        for code in [
+            "transition_unavailable",
+            "painting_residual_invalid",
+            "pool_index_failed",
+            "unreachable_in_scroll_pool",
+            "counter_limit_reached",
+        ] {
+            changed["result"]["result"]["reason_code"] = json!(code);
+            assert!(schemas.response.is_valid(&changed), "{method} {code}");
+        }
+        changed["result"]["result"]["reason_code"] = json!("obsolete");
+        assert!(!schemas.response.is_valid(&changed), "{method}");
 
         let rules = json!({
             "protocol": 1, "id": "rules", "ok": true,

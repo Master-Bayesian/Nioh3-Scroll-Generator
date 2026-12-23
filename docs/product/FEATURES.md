@@ -8,6 +8,10 @@ The PC 2.02 generation and live profiles remain isolated from the PC 3.x profile
 
 ## Installed Scroll Search and Editor
 
+The read-only shortest-path planner requires a verified PC 3.x context and installed resources. PC 2 retains single-step prediction. A plan belongs to one record, context, target set, lock mask and set of search limits. Changing inputs hides the result and invalidates queued work. Restorable painting residuals defer static exclusions to search. Search limits count discovered states including the root.
+
+The picker keeps exact effect identities across filtering and folding. Left and Right collapse and expand variants. Worker candidate ranges take precedence. Installed fallback ranges use grade-adjusted levels, obtainable rolls and item eligibility. Light cards use the normal tier inks and the color switch also controls dots. Regression anchors include `scroll_route.rs`, `verify-scroll-completion.mjs` and `verify-font-scale.mjs`. Planner browser jobs are scripted. Packaged WebView2 and live-game acceptance remain pending.
+
 PC 3.x Scroll Search and Editor identify distinct effect IDs with the same localized name in the picker scope using inline playthrough eligibility and native ID. Known installed effect tiers use a small color marker with an accessible label. Effects without a recognized tier have no marker. Ordinary Calamity generation reserves Slot 2 for Guidance. Search checks this position in the chooser and worker. Restricted Graces stay visible with an explanation based on the installed maps. The Editor preserves the original IDs in existing records. Special Rule values follow the native dispatch by qualifier, and terrain labels describe the installed variant's effects while keeping the exact variant ID for overrides.
 
 The installed worker protocol and three-locale catalog checks cover the generation and presentation inputs. Packaged and live-game display acceptance are pending. See the [Scroll Paths notes](../knowledge/versions/pc-v3.00.02/scroll-paths.md) for the Slot 2 evidence.

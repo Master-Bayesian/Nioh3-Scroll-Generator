@@ -12,6 +12,25 @@ import {
   type EffectMetaInput,
 } from "../../workshop/effect-disambiguation";
 
+test("R5 level 200 uses installed lottery at value level 210 and respects worker ranges", () => {
+  const curve = Array.from({ length: 211 }, (_, i) => [0, 0, i * 20, 0, 0]);
+  const params = { scale: 2, base: 0, lo: 50, hi: 100, upper20: false,
+    fam_scale: 0, fam_base: 9, fam_hi: 0, acc_scale: 0, acc_base: 0, acc_lo: 0, acc_hi: 0 };
+  const items = [0xa0a7, 0xd75f].map(id => ({ id, name: "same" }));
+  const ctx = { level: 200, rarity: 5, levelCurve: curve, familiar: false, accessory: false,
+    getMeta: (id: number) => ({ value_params: id === 0xa0a7 ? params : { ...params, base: 50, hi: 50 } }) };
+  const installed = { ...ctx, rollWindows: Array<[number, number]>(6).fill([90, 100]) };
+  assert.deepEqual(computeEffectValueRange(params, curve, 210, false, false), [210, 420]);
+  assert.equal(disambiguateEffects(items, ctx).get(0xa0a7)?.rangeText, "");
+  const result = disambiguateEffects(items, installed);
+  assert.equal(result.get(0xa0a7)?.rangeText, "399–420");
+  assert.equal(result.get(0xd75f)?.rangeText, "260");
+  assert.equal(disambiguateEffects([{ ...items[0], min: 7, max: 12 }], installed).get(0xa0a7)?.rangeText, "7–12");
+  const held = disambiguateEffects(items, { ...installed, appliedId: 0xd75f });
+  assert.equal(held.get(0xd75f)?.rangeText, "269");
+  assert.equal(held.get(0xa0a7)?.rangeText, "399–420");
+});
+
 function makeCurve(rows: [number, number, number, number, number][]): number[][] {
   return rows;
 }
@@ -117,7 +136,7 @@ test("disambiguateEffects distinguishes 13 auto-life-recovery (0x431C) and 10 da
 
   const items13 = autoLifeRows.map(([id]) => ({ id, name: "打倒敌人时赋予自动恢复体力" }));
   const result13 = disambiguateEffects(items13, {
-    level: 0,
+    level: 0, rarity: 0, rollWindows: [[0, 100]], familiar: false, accessory: false,
     levelCurve: curve,
     showIds: false,
     getMeta: (id) => metaMap.get(id),
@@ -148,7 +167,7 @@ test("disambiguateEffects distinguishes 13 auto-life-recovery (0x431C) and 10 da
   for (const [id, meta] of damageRows) metaMap.set(id, meta);
   const items10 = damageRows.map(([id]) => ({ id, name: "打倒敌人时赋予造成伤害增加" }));
   const result10 = disambiguateEffects(items10, {
-    level: 0,
+    level: 0, rarity: 0, rollWindows: [[0, 100]], familiar: false, accessory: false,
     levelCurve: curve,
     showIds: false,
     getMeta: (id) => metaMap.get(id),

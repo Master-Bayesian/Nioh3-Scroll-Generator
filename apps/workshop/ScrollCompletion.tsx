@@ -1,4 +1,4 @@
-import { installedEffects, pc30001 } from "../tauri/pc30001-data";
+import { installedEffects, pc30001, pc30001Problem } from "../tauri/pc30001-data";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { ScrollCompletionPrediction } from "../../packages/contracts/protected-responses";
 import type { ScrollRoutePlan } from "../../packages/contracts/scroll-route";
@@ -35,7 +35,7 @@ type Effect = Prediction["candidates"][number];
 const effectName = (id: number) => {
   const installed = installedEffects.get(id);
   if (installed) return scrollEffectName({ id, name: installed.name });
-  return data.editorEffects.find((e) => e.id === String(id))?.name || `0x${id.toString(16).toUpperCase()}`;
+  return (!pc30001 && data.editorEffects.find((e) => e.id === String(id))?.name) || localize("未知词条");
 };
 
 function EffectResult({ effect }: { effect: Effect }) {
@@ -52,7 +52,7 @@ function EffectResult({ effect }: { effect: Effect }) {
 
 type RouteInvocation = {
   epoch: number;
-  scope: string;
+  planKey: string;
   role: "save" | "runtime";
   jobId: string | null;
   cancelled: boolean;
@@ -64,7 +64,7 @@ export function ScrollCompletion({ recordHex, identity, disabled = false }: {
   identity: string;
   disabled?: boolean;
 }) {
-  useUiLocale();
+  const locale = useUiLocale();
   const scope = JSON.stringify([identity, recordHex, disabled]);
   const latest = useRef(scope);
   latest.current = scope;
@@ -84,33 +84,45 @@ export function ScrollCompletion({ recordHex, identity, disabled = false }: {
   const [threshold, setThreshold] = useState(SCROLL_ROUTE_DEFAULT_THRESHOLD);
   const [maxSolutions, setMaxSolutions] = useState(SCROLL_ROUTE_DEFAULT_SOLUTIONS);
   const [routeBusy, setRouteBusy] = useState(false);
-  const [routeError, setRouteError] = useState("");
-  const [routePlan, setRoutePlan] = useState<{ scope: string; plan: ScrollRoutePlan } | null>(null);
+  const [routeError, setRouteError] = useState<{planKey: string; message: string} | null>(null);
+  const [routePlan, setRoutePlan] = useState<{ planKey: string; plan: ScrollRoutePlan } | null>(null);
   const [solutionIndex, setSolutionIndex] = useState(0);
 
   const parsedRecord = useMemo(() => parseScrollRecordSlots(recordHex), [recordHex]);
 
-  const targetCandidates = useMemo<PickerCandidate[]>(() => {
-    const seen = new Set<number>(targetIds);
-    const list: PickerCandidate[] = [];
-    if (installedEffects.size > 0) {
-      for (const id of installedEffects.keys()) {
-        if (id > 0 && id < 0xffff && !seen.has(id)) list.push({ id });
-      }
-      return list;
-    }
-    for (const effect of data.editorEffects) {
-      const id = Number(effect.id);
-      if (Number.isInteger(id) && id > 0 && id < 0xffff && !seen.has(id)) list.push({ id });
-    }
-    return list;
-  }, [targetIds]);
+  const [digest, setDigest] = useState("");
+  useEffect(() => {
+    setDigest("");
+    if (!pc30001 || pc30001Problem || !installedEffects.size) return;
+    let valid = true;
+    void window.nioh.handshake().then(({ context }) => {
+      if (valid && context.production_authority && ["3.0.1.0", "3.0.2.0"].includes(context.game_file_version)
+          && /^[a-f0-9]{64}$/.test(context.context_digest)) setDigest(context.context_digest);
+    }).catch(() => { if (valid) setDigest(""); });
+    return () => { valid = false; };
+  }, [identity, recordHex]);
+  const params = Object.freeze({
+    record_hex: recordHex?.toLowerCase() ?? "",
+    context_digest: digest,
+    target_effect_ids: [...targetIds].sort((a, b) => a - b),
+    locked_mask: lockedMask & 0x7f,
+    preservation_threshold: clampRouteInt(threshold, 0, SCROLL_ROUTE_MAX_THRESHOLD, SCROLL_ROUTE_DEFAULT_THRESHOLD),
+    max_depth: clampRouteInt(maxDepth, SCROLL_ROUTE_MIN_DEPTH, SCROLL_ROUTE_MAX_DEPTH, SCROLL_ROUTE_DEFAULT_DEPTH),
+    max_solutions: clampRouteInt(maxSolutions, SCROLL_ROUTE_MIN_SOLUTIONS, SCROLL_ROUTE_MAX_SOLUTIONS, SCROLL_ROUTE_DEFAULT_SOLUTIONS),
+  });
+  const planKey = JSON.stringify([scope, params]);
+  const latestKey = useRef(planKey);
+  latestKey.current = planKey;
 
+  const allTargets = useMemo<PickerCandidate[]>(() => [...installedEffects.keys()]
+    .filter(id => id > 0 && id < 0xffff).map(id => ({ id })), []);
+  const targetCandidates = useMemo(() => allTargets.filter(row => !targetIds.includes(row.id)), [allTargets, targetIds]);
   const targetLabel = (candidate: PickerCandidate) => effectName(candidate.id);
-  const selectedTargetMeta = useMemo(
-    () => scrollEffectMetadata(targetIds.map((id) => ({ id, name: effectName(id) }))),
-    [targetIds],
-  );
+  const selectedTargetMeta = useMemo(() => {
+    const level = recordHex ? parseInt(recordHex.slice(14, 16) + recordHex.slice(12, 14), 16) : undefined;
+    const rarity = recordHex ? parseInt(recordHex.slice(96, 98), 16) : undefined;
+    return scrollEffectMetadata(allTargets.map(({ id }) => ({ id, name: effectName(id) })), false, level, rarity);
+  }, [allTargets, locale, recordHex]);
 
   function invalidateRouteRequest() {
     routeEpoch.current += 1;
@@ -142,20 +154,27 @@ export function ScrollCompletion({ recordHex, identity, disabled = false }: {
     setChoice(null);
     setBusy(false);
     setMessage("");
-    setRouteBusy(false);
-    setRouteError("");
-    setRoutePlan(null);
-    setSolutionIndex(0);
-    setLockedMask(0);
   }, [scope]);
 
+  useEffect(() => {
+    setLockedMask(0);
+  }, [identity, recordHex]);
+
+  useEffect(() => {
+    invalidateRouteRequest();
+    setRouteBusy(false);
+    setRouteError(null);
+    setRoutePlan(null);
+    setSolutionIndex(0);
+  }, [planKey]);
+
   const shown = result?.scope === scope && !disabled ? result : null;
-  const shownRoute = routePlan?.scope === scope && !disabled ? routePlan.plan : null;
+  const shownRoute = routePlan?.planKey === planKey && !disabled ? routePlan.plan : null;
   const branch = shown?.prediction.branches.find((b) => b.choice === choice);
   const activeSolution = shownRoute?.solutions[solutionIndex] ?? shownRoute?.solutions[0] ?? null;
 
   async function predict(record = recordHex, round = 1) {
-    if (!record || disabled) return;
+    if (!record || disabled || routeActive.current) return;
     const token = ++request.current;
     const started = scope;
     setBusy(true);
@@ -192,33 +211,20 @@ export function ScrollCompletion({ recordHex, identity, disabled = false }: {
   }
 
   async function planRoute() {
-    if (!recordHex || disabled || routeBusy || targetIds.length === 0) return;
+    if (!digest || !recordHex || disabled || busy || routeBusy || routeActive.current || targetIds.length === 0) return;
     const epoch = ++routeEpoch.current;
-    const started = scope;
     const role: "save" | "runtime" = pc30001 ? "save" : "runtime";
     const observer = role === "save" ? saveObserver : runtimeObserver;
-    const invocation: RouteInvocation = { epoch, scope: started, role, jobId: null, cancelled: false };
+    const invocation: RouteInvocation = { epoch, planKey, role, jobId: null, cancelled: false };
     routeActive.current = invocation;
     setRouteBusy(true);
-    setRouteError("");
+    setRouteError(null);
     setRoutePlan(null);
     setSolutionIndex(0);
     try {
-      const handshake = await window.nioh.handshake();
-      if (invocation.cancelled || routeEpoch.current !== epoch || latest.current !== started) return;
       const runCall = async () => {
-        const reply = await window.operations.execute({
-          method: scrollRouteMethod(pc30001),
-          params: {
-            record_hex: recordHex,
-            context_digest: handshake.context.context_digest,
-            target_effect_ids: targetIds,
-            locked_mask: lockedMask & 0x7f,
-            preservation_threshold: clampRouteInt(threshold, 0, SCROLL_ROUTE_MAX_THRESHOLD, SCROLL_ROUTE_DEFAULT_THRESHOLD),
-            max_depth: clampRouteInt(maxDepth, SCROLL_ROUTE_MIN_DEPTH, SCROLL_ROUTE_MAX_DEPTH, SCROLL_ROUTE_DEFAULT_DEPTH),
-            max_solutions: clampRouteInt(maxSolutions, SCROLL_ROUTE_MIN_SOLUTIONS, SCROLL_ROUTE_MAX_SOLUTIONS, SCROLL_ROUTE_DEFAULT_SOLUTIONS),
-          },
-        });
+        if (invocation.cancelled || routeEpoch.current !== epoch || latestKey.current !== invocation.planKey) return null;
+        const reply = await window.operations.execute({ method: scrollRouteMethod(pc30001), params });
         if (
           reply &&
           typeof reply === "object" &&
@@ -234,17 +240,17 @@ export function ScrollCompletion({ recordHex, identity, disabled = false }: {
         return reply;
       };
       const raw = observer ? await observer.run(runCall) : await runCall();
-      if (!mountedRef.current || routeEpoch.current !== epoch || latest.current !== started) return;
+      if (!mountedRef.current || routeEpoch.current !== epoch || latestKey.current !== planKey) return;
       if (!isScrollRoutePlanResult(raw)) {
         throw new Error("INVALID_SCROLL_ROUTE_PLAN");
       }
-      setRoutePlan({ scope: started, plan: raw });
+      setRoutePlan({ planKey, plan: raw });
       setSolutionIndex(0);
     } catch (error) {
-      if (!mountedRef.current || routeEpoch.current !== epoch || latest.current !== started) return;
-      setRouteError(errorText(error));
+      if (!mountedRef.current || routeEpoch.current !== epoch || latestKey.current !== planKey) return;
+      setRouteError({ planKey, message: errorText(error) });
     } finally {
-      if (mountedRef.current && routeEpoch.current === epoch && latest.current === started) {
+      if (mountedRef.current && routeEpoch.current === epoch && latestKey.current === planKey) {
         routeActive.current = null;
         setRouteBusy(false);
       }
@@ -254,11 +260,11 @@ export function ScrollCompletion({ recordHex, identity, disabled = false }: {
   function cancelRoute() {
     invalidateRouteRequest();
     setRouteBusy(false);
-    setRouteError("");
+    setRouteError(null);
     setRoutePlan((previous) =>
-      previous?.scope === scope
+      previous?.planKey === planKey
         ? {
-            scope,
+            planKey,
             plan: {
               ...previous.plan,
               status: "cancelled",
@@ -269,7 +275,7 @@ export function ScrollCompletion({ recordHex, identity, disabled = false }: {
             },
           }
         : {
-            scope,
+            planKey,
             plan: {
               status: "cancelled",
               reason_code: null,
@@ -331,14 +337,14 @@ export function ScrollCompletion({ recordHex, identity, disabled = false }: {
               </details>
             </div>
             <div className="completion-actions">
-              <button data-action="next" disabled={busy || !branch || shown.prediction.attempts <= 1 || shown.round >= 5} onClick={() => branch && void predict(branch.record_hex, shown.round + 1)}>按此选择预测下一轮</button>
-              <button disabled={busy} onClick={() => void predict()}>从当前存档重新预测</button>
+              <button data-action="next" disabled={busy || routeBusy || !branch || shown.prediction.attempts <= 1 || shown.round >= 5} onClick={() => branch && void predict(branch.record_hex, shown.round + 1)}>按此选择预测下一轮</button>
+              <button disabled={busy || routeBusy} onClick={() => void predict()}>从当前存档重新预测</button>
             </div>
             {shown.round >= 5 && <p>已模拟五轮；可从当前存档重新开始。</p>}
           </div>
         )}
 
-        <section className="scroll-route-planner" data-testid="scroll-route-planner" aria-label="最短洗练路径">
+        {!digest ? <p data-testid="planner-unavailable">最短路径规划仅支持已验证并加载游戏资源的 PC 3.x 版本。</p> : <section className="scroll-route-planner" data-testid="scroll-route-planner" aria-label="最短洗练路径">
           <h4>最短洗练路径</h4>
           <p className="scroll-route-note">
             {localize("只读规划，不会修改装备或存档。仅在已探索范围内计算所需普通通关次数最少的路径；若当前范围内未找到路径，不代表目标无法实现。")}
@@ -363,13 +369,15 @@ export function ScrollCompletion({ recordHex, identity, disabled = false }: {
               {targetIds.length < 7 && (
                 <EffectPicker
                   value=""
+                  disabled={disabled || routeBusy || busy}
+                  metadata={selectedTargetMeta}
                   candidates={targetCandidates}
                   label={targetLabel}
                   scrollEffects
                   accessibleName={localize("添加目标词条")}
                   placeholder={localize("添加目标词条")}
                   onPick={(candidate) => {
-                    if (candidate.id === EMPTY_EFFECT || candidate.id <= 0 || candidate.id >= 0xffff) return;
+                    if (disabled || busy || routeBusy || routeActive.current || candidate.id === EMPTY_EFFECT || candidate.id <= 0 || candidate.id >= 0xffff) return;
                     setTargetIds((prev) => (prev.includes(candidate.id) || prev.length >= 7 ? prev : [...prev, candidate.id]));
                   }}
                 />
@@ -395,7 +403,7 @@ export function ScrollCompletion({ recordHex, identity, disabled = false }: {
                       />
                       <span>
                         #{slot.slot + 1}{" "}
-                        <ScrollEffectLabel effect={{ id: slot.effect_id, name: effectName(slot.effect_id) }} />
+                        <ScrollEffectLabel metadata={selectedTargetMeta.get(slot.effect_id)} effect={{ id: slot.effect_id, name: effectName(slot.effect_id) }} />
                       </span>
                       <small>{localize(slot.fixed ? "固定不可换" : checked ? "锁定" : "可替换")}</small>
                     </label>
@@ -466,7 +474,7 @@ export function ScrollCompletion({ recordHex, identity, disabled = false }: {
             )}
           </div>
 
-          {routeError && <Notice text={routeError} />}
+          {routeError?.planKey === planKey && <Notice text={routeError.message} />}
 
           {shownRoute && (
             <div className="scroll-route-status" data-status={shownRoute.status} role="status" aria-live="polite">
@@ -479,7 +487,7 @@ export function ScrollCompletion({ recordHex, identity, disabled = false }: {
                   <small>{localize("相关词条")}</small>
                   {shownRoute.reason_effect_ids.map((id) => (
                     <span key={id} className="scroll-route-chip">
-                      <ScrollEffectLabel effect={{ id, name: effectName(id) }} />
+                      <ScrollEffectLabel effect={{ id, name: effectName(id) }} metadata={selectedTargetMeta.get(id)} />
                     </span>
                   ))}
                 </div>
@@ -534,11 +542,11 @@ export function ScrollCompletion({ recordHex, identity, disabled = false }: {
                     <div className="scroll-route-effects-row">
                       {step.replaced_effect_id !== null && (
                         <>
-                          <ScrollEffectLabel effect={{ id: step.replaced_effect_id, name: effectName(step.replaced_effect_id) }} />
+                          <ScrollEffectLabel metadata={selectedTargetMeta.get(step.replaced_effect_id)} effect={{ id: step.replaced_effect_id, name: effectName(step.replaced_effect_id) }} />
                           <span aria-hidden="true">→</span>
                         </>
                       )}
-                      <ScrollEffectLabel effect={{ id: step.gained_effect_id, name: effectName(step.gained_effect_id) }} />
+                      <ScrollEffectLabel metadata={selectedTargetMeta.get(step.gained_effect_id)} effect={{ id: step.gained_effect_id, name: effectName(step.gained_effect_id) }} />
                       {step.gained_value !== null && <small>{localizeFormat("数值 {value}", { value: step.gained_value })}</small>}
                       {step.gained_roll !== null && <small>{localizeFormat("分位 {roll}", { roll: step.gained_roll })}</small>}
                     </div>
@@ -548,7 +556,7 @@ export function ScrollCompletion({ recordHex, identity, disabled = false }: {
                       <span className="scroll-route-badge">
                         {localizeFormat("自动添画 · 槽位 #{slot}", { slot: (step.painting_slot ?? 0) + 1 })}
                       </span>
-                      <ScrollEffectLabel effect={{ id: step.painting_effect_id, name: effectName(step.painting_effect_id) }} />
+                      <ScrollEffectLabel metadata={selectedTargetMeta.get(step.painting_effect_id)} effect={{ id: step.painting_effect_id, name: effectName(step.painting_effect_id) }} />
                     </div>
                   )}
                   <div className="scroll-route-effects-row">
@@ -556,7 +564,7 @@ export function ScrollCompletion({ recordHex, identity, disabled = false }: {
                     {step.result_effects.map((eff) => (
                       <span key={eff.slot} className="scroll-route-chip">
                         #{eff.slot + 1}{" "}
-                        <ScrollEffectLabel effect={{ id: eff.effect_id, name: effectName(eff.effect_id) }}>
+                        <ScrollEffectLabel metadata={selectedTargetMeta.get(eff.effect_id)} effect={{ id: eff.effect_id, name: effectName(eff.effect_id) }}>
                           {eff.star ? "✦ " : ""}
                         </ScrollEffectLabel>
                         <small>{eff.value}</small>
@@ -567,7 +575,7 @@ export function ScrollCompletion({ recordHex, identity, disabled = false }: {
               ))}
             </ol>
           )}
-        </section>
+        </section>}
       </div>
     </details>
   );
