@@ -529,6 +529,7 @@ impl SaveSource {
             | "equipment_seeds"
             | "equipment_grace_seeds"
             | "scroll_completion_predict"
+            | "scroll_completion_plan"
             | "prepare_install"
             | "prepare_install_many"
             | "template"

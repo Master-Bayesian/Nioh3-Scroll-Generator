@@ -911,8 +911,27 @@ pub(crate) fn equipment_rules_json_for(
                 },
             )?);
         }
+        let bs_graces = e.blacksmith_graces(row, rarity, hell);
+        let mut meta_ids = std::collections::BTreeSet::new();
+        meta_ids.extend(item.innate_effects.into_iter().flatten());
+        if let Some(s) = item.set_effect {
+            meta_ids.insert(s);
+        }
+        meta_ids.extend(random_pool.iter().map(|effect| effect.effect_id));
+        meta_ids.extend(skill_pool.iter().map(|effect| effect.effect_id));
+        meta_ids.extend(hell_ids.iter().copied());
+        meta_ids.extend(graces.iter().copied());
+        meta_ids.extend(bs_graces.iter().copied());
+        let effect_metadata: std::collections::BTreeMap<String, Value> = meta_ids
+            .into_iter()
+            .filter_map(|id| {
+                e.effect_metadata_json(id)
+                    .map(|meta| (id.to_string(), meta))
+            })
+            .collect();
         response["graces"] = json!(graces);
-        response["blacksmith_graces"] = json!(e.blacksmith_graces(row, rarity, hell));
+        response["blacksmith_graces"] = json!(bs_graces);
+        response["effect_metadata"] = json!(effect_metadata);
         response["mode_mask"] = json!(mask);
         response["starred_effect_ids"] = json!(e.starred_effect_ids());
         response["known_effect_ranges"] = json!(e.known_effect_ranges());

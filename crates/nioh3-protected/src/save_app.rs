@@ -2589,6 +2589,9 @@ impl RoleApplication for SaveApplication {
         let result = if operation == "grace_search" {
             self.source.authorize_operation(operation)?;
             self.grace_search(&params, ctx.cancel_flag())
+        } else if operation == "scroll_completion_plan" {
+            self.source.authorize_operation(operation)?;
+            crate::scroll_route::plan_json(self.source.generation()?, &params, ctx.cancel_flag())
         } else {
             self.dispatch(operation, params)
         };

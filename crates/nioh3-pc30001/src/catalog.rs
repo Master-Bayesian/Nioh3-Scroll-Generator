@@ -122,6 +122,61 @@ pub struct Item {
     pub placeholder: bool,
     pub class: Option<u32>,
 }
+pub const EFFECT_SCOPE_MELEE: u8 = 1 << 0;
+pub const EFFECT_SCOPE_RANGED: u8 = 1 << 1;
+pub const EFFECT_SCOPE_ARMOR: u8 = 1 << 2;
+pub const EFFECT_SCOPE_ACCESSORY: u8 = 1 << 3;
+pub const EFFECT_SCOPE_SOUL_CORE: u8 = 1 << 4;
+pub const EFFECT_SCOPE_SCROLL: u8 = 1 << 5;
+
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+pub struct EffectValueParams {
+    pub scale: u16,
+    pub base: i16,
+    pub lo: i16,
+    pub hi: i16,
+    pub fam_scale: u16,
+    pub fam_base: i16,
+    pub fam_hi: i16,
+    pub acc_scale: u16,
+    pub acc_base: i16,
+    pub acc_lo: i16,
+    pub acc_hi: i16,
+    pub upper20: bool,
+}
+
+impl EffectValueParams {
+    pub(crate) fn from_effect_row(r: &[u8; 216]) -> Self {
+        Self {
+            scale: word(r, 6),
+            base: word(r, 8) as i16,
+            lo: word(r, 10) as i16,
+            hi: word(r, 12) as i16,
+            fam_scale: word(r, 14),
+            fam_base: word(r, 16) as i16,
+            fam_hi: word(r, 18) as i16,
+            acc_scale: word(r, 20),
+            acc_base: word(r, 22) as i16,
+            acc_lo: word(r, 24) as i16,
+            acc_hi: word(r, 26) as i16,
+            upper20: r[32] & 16 != 0,
+        }
+    }
+}
+
+pub fn effect_scope_mask(r: &[u8; 216], column_scopes: &[u8; 64]) -> u8 {
+    let mut scope = 0u8;
+    for (col, &col_scope) in column_scopes.iter().enumerate() {
+        if col_scope != 0 && word(r, 88 + 2 * col) != 0 {
+            scope |= col_scope;
+        }
+    }
+    if (59..=62).any(|col| word(r, 88 + 2 * col) != 0) {
+        scope |= EFFECT_SCOPE_SCROLL;
+    }
+    scope
+}
+
 #[derive(Debug, Serialize)]
 pub struct Effect {
     pub id: u16,
@@ -132,9 +187,14 @@ pub struct Effect {
     pub scroll_weights: [u16; 4],
     pub mode_word: u16,
     pub star: bool,
+    pub hell: bool,
+    pub grace: bool,
     pub raw_rarity_tier: u32,
     pub journey_start: Option<u8>,
     pub scroll_special: bool,
+    pub scope: u8,
+    pub payload_group: Option<u16>,
+    pub value_params: EffectValueParams,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum EffectSubject {
@@ -380,6 +440,7 @@ pub struct Catalog {
     pub enemy_names: BTreeMap<u32, String>,
     pub skills: BTreeMap<u16, String>,
     pub terrain_effect_names: BTreeMap<u16, String>,
+    pub level_curve: Vec<[u16; 5]>,
 }
 
 impl Catalog {
@@ -418,18 +479,69 @@ impl Catalog {
                 .ok_or("missing terrain display name")?;
             terrain_effect_names.insert(key, name.clone());
         }
+        let mut column_scopes = [0u8; 64];
+        for r in item_rows.as_chunks::<416>().0.iter() {
+            let mode = r[0x182];
+            let subtype = match mode {
+                1 => long(r, 0x58),
+                2 => long(r, 0x5c),
+                3 => long(r, 0x60),
+                _ => 0,
+            };
+            let bit = match mode {
+                1 => EFFECT_SCOPE_MELEE,
+                2 => EFFECT_SCOPE_RANGED,
+                3 if subtype == 0x2d32 => EFFECT_SCOPE_ACCESSORY,
+                3 => EFFECT_SCOPE_ARMOR,
+                9 => EFFECT_SCOPE_SOUL_CORE,
+                _ => 0,
+            };
+            let col = long(r, 0x15c);
+            if bit != 0 && col < 64 {
+                column_scopes[col as usize] |= bit;
+            }
+        }
+        let effect_bytes = rows(&params, 901, 3997, 216, 0)?;
+        let mut payload_members: BTreeMap<&[u8], Vec<u16>> = BTreeMap::new();
+        for r in effect_bytes.as_chunks::<216>().0.iter() {
+            payload_members
+                .entry(&r[2..216])
+                .or_default()
+                .push(word(r, 0));
+        }
+        let mut dup_groups: Vec<Vec<u16>> = payload_members
+            .into_values()
+            .filter(|ids| ids.len() >= 2)
+            .map(|mut ids| {
+                ids.sort_unstable();
+                ids
+            })
+            .collect();
+        dup_groups.sort_by_key(|ids| ids[0]);
+        let mut payload_group_by_id = BTreeMap::new();
+        for (idx, ids) in dup_groups.into_iter().enumerate() {
+            let gid = (idx + 1) as u16;
+            for id in ids {
+                payload_group_by_id.insert(id, gid);
+            }
+        }
+        let level_curve_bytes = rows(&params, 918, 501, 10, 0)?;
+        let level_curve: Vec<[u16; 5]> = level_curve_bytes
+            .as_chunks::<10>()
+            .0
+            .iter()
+            .take(211)
+            .map(|row| std::array::from_fn(|i| word(row, 2 * i)))
+            .collect();
         let groups = rows(&params, 329, 1260, 112, 0)?;
         let group_index = lookup(&groups, 112, 12)?;
         let mut effects = BTreeMap::new();
-        for r in rows(&params, 901, 3997, 216, 0)?
-            .as_chunks::<216>()
-            .0
-            .iter()
-        {
+        for r in effect_bytes.as_chunks::<216>().0.iter() {
             let id = word(r, 0);
             let group = word(r, 2);
             let desc = group_index.get(&group).ok_or("missing effect group")?;
             let name = label(&texts, long(desc, 44))?;
+            let flags = long(r, 28);
             let effect = Effect {
                 id,
                 group,
@@ -438,12 +550,17 @@ impl Catalog {
                 category: word(desc, 36),
                 mode_word: word(r, 80),
                 star: long(r, 32) & 8 != 0,
+                hell: flags & 0x10 != 0,
+                grace: flags & 2 != 0,
                 raw_rarity_tier: long(r, 36),
-                scroll_special: long(r, 28) & 0x0400 != 0,
+                scroll_special: flags & 0x0400 != 0,
                 journey_start: [(1, 68), (3, 72), (4, 76)]
                     .into_iter()
                     .find_map(|(ng, offset)| (f32::from_bits(long(r, offset)) > 0.0).then_some(ng)),
                 scroll_weights: std::array::from_fn(|i| word(r, 88 + 2 * (59 + i))),
+                scope: effect_scope_mask(r, &column_scopes),
+                payload_group: payload_group_by_id.get(&id).copied(),
+                value_params: EffectValueParams::from_effect_row(r),
             };
             check(effects.insert(id, effect).is_none(), "duplicate effect")?;
         }
@@ -621,6 +738,7 @@ impl Catalog {
             enemy_names,
             skills,
             terrain_effect_names,
+            level_curve,
             scrolls: crate::ScrollMath::load(&params)?,
         })
     }
@@ -893,6 +1011,104 @@ mod tests {
                 .values()
                 .all(|name| !visible_message(name).trim().is_empty()));
         }
+        Ok(())
+    }
+
+    #[test]
+    fn installed_effect_metadata_and_duplicate_groups_match_report_18() -> Result<()> {
+        let Some(exe) = crate::pc30001_test_input::game() else {
+            return Ok(());
+        };
+        let catalog = Catalog::load(&exe, Locale::Chinese)?;
+        assert_eq!(catalog.effects.len(), 3997);
+        assert_eq!(catalog.level_curve.len(), 211);
+
+        let mut tier_counts = [0usize; 6];
+        let mut by_payload_group: BTreeMap<u16, Vec<u16>> = BTreeMap::new();
+        for effect in catalog.effects.values() {
+            let tier = effect.raw_rarity_tier as usize;
+            assert!(tier < 6, "unexpected tier {tier} for {:#x}", effect.id);
+            tier_counts[tier] += 1;
+            if let Some(gid) = effect.payload_group {
+                by_payload_group.entry(gid).or_default().push(effect.id);
+            }
+        }
+        assert_eq!(tier_counts, [1048, 1060, 379, 639, 808, 63]);
+        assert_eq!(by_payload_group.len(), 20);
+        let dup_row_count: usize = by_payload_group.values().map(Vec::len).sum();
+        assert_eq!(dup_row_count, 46);
+
+        let auto_life_ids: BTreeSet<u16> = [
+            0x2493, 0xC965, 0xE7E5, 0x8D11, 0x400F, 0xE0C6, 0xED4A, 0x84E9, 0xBFD3, 0x23A7, 0xF8AD,
+            0xAA67, 0x6B5B,
+        ]
+        .into_iter()
+        .collect();
+        let dmg_inc_ids: BTreeSet<u16> = [
+            0xDA6E, 0xFF1E, 0xFDBB, 0x3CD7, 0x886C, 0x7640, 0x38AE, 0x5D27, 0xC5EA, 0x4C13,
+        ]
+        .into_iter()
+        .collect();
+        let actual_auto_life: BTreeSet<u16> = catalog
+            .effects
+            .values()
+            .filter(|e| e.group == 0x431C)
+            .map(|e| e.id)
+            .collect();
+        let actual_dmg_inc: BTreeSet<u16> = catalog
+            .effects
+            .values()
+            .filter(|e| e.group == 0x2F79)
+            .map(|e| e.id)
+            .collect();
+        assert_eq!(actual_auto_life, auto_life_ids);
+        assert_eq!(actual_dmg_inc, dmg_inc_ids);
+
+        // Verify scope flags distinguish the melee/ranged/accessory/soul_core rows.
+        assert_eq!(catalog.effects[&0x400F].scope, EFFECT_SCOPE_MELEE);
+        assert_eq!(catalog.effects[&0xE0C6].scope, EFFECT_SCOPE_RANGED);
+        assert_eq!(catalog.effects[&0xED4A].scope, EFFECT_SCOPE_ACCESSORY);
+        assert_eq!(catalog.effects[&0x84E9].scope, EFFECT_SCOPE_SOUL_CORE);
+        assert_eq!(catalog.effects[&0x2493].scope, 0);
+
+        // Verify level_curve matches Resources::scale across 0..=210.
+        let r = crate::Resources::load(&exe)?;
+        for level in 0u16..=210 {
+            for col in 0u16..5 {
+                assert_eq!(
+                    catalog.level_curve[usize::from(level)][usize::from(col)],
+                    r.scale(col, level)
+                );
+            }
+        }
+
+        // Verify all 20 exact duplicate groups match report 18 IDs.
+        let expected_groups: BTreeSet<Vec<u16>> = [
+            vec![0x4E5F, 0xBFA0, 0xD5B4],
+            vec![0x8962, 0x9DF6, 0xE632],
+            vec![0x21C4, 0x4941, 0xFA32],
+            vec![0x0E4B, 0xA6A5, 0xE06A],
+            vec![0x655C, 0x8D8E, 0x9403],
+            vec![0x17C6, 0xC978, 0xDF70],
+            vec![0xD614, 0xEDCF],
+            vec![0x598F, 0xEE8B],
+            vec![0x5D89, 0x66BA],
+            vec![0xEB42, 0xF5A1],
+            vec![0x0E5C, 0xDA0A],
+            vec![0xBAF7, 0xE5F0],
+            vec![0x514D, 0xE5AE],
+            vec![0x2ADD, 0xB946],
+            vec![0x9833, 0x9A12],
+            vec![0x000F, 0x021C],
+            vec![0x0ADB, 0x5E46],
+            vec![0x5FFB, 0xD7AC],
+            vec![0x0416, 0x090F],
+            vec![0x410D, 0x9913],
+        ]
+        .into_iter()
+        .collect();
+        let actual_groups: BTreeSet<Vec<u16>> = by_payload_group.into_values().collect();
+        assert_eq!(actual_groups, expected_groups);
         Ok(())
     }
 

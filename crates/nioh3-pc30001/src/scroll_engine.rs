@@ -250,7 +250,7 @@ impl CandidateSlot {
         }
     }
 
-    fn matches(self, flags: u32, starred: bool) -> bool {
+    pub fn matches(self, flags: u32, starred: bool) -> bool {
         let special = flags & 0x0400 != 0;
         match self {
             Self::Stage(request) => special == request.special && starred == request.bonus,

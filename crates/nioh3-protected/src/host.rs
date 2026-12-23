@@ -537,6 +537,8 @@ fn dispatch(
             let cancellable = matches!(
                 method,
                 "save.grace_search"
+                    | "save.scroll_completion_plan"
+                    | "runtime.scroll_completion_plan"
                     | "runtime.generate"
                     | "runtime.search"
                     | "runtime.capture_grace"

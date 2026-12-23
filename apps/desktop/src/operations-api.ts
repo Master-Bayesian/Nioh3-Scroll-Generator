@@ -1,9 +1,10 @@
 import type { ProtectedParams } from './protected-client';
 import type { ProtectedResponse, ProtectedJob } from '../../../packages/contracts/protected-responses';
 import type { GraceSearch, GraceSearchJob, GraceSearchOperation } from '../../../packages/contracts/grace-seeker';
+import type { ScrollRouteJob, ScrollRouteOperation, ScrollRoutePlan } from '../../../packages/contracts/scroll-route';
 import type { PlayerEditorOperation, PlayerEditorResult } from "../../../packages/contracts/player-editor";
 
-export type PublicOperationJob = ProtectedJob | GraceSearchJob;
+export type PublicOperationJob = ProtectedJob | GraceSearchJob | ScrollRouteJob;
 import type { SkillCapacityResult, SkillMarkerCommand, SkillMarkerOutcome, SkillMarkerStatus } from './skill-capacity-api';
 
 export interface EquipmentUnlockOptions {
@@ -53,6 +54,8 @@ export type ProtectedResult = Extract<ProtectedResponse, { ok: true }>['result']
   | import('../../../packages/contracts/equipment-batch').BatchResult
   | GraceSearch
   | GraceSearchJob
+  | ScrollRoutePlan
+  | ScrollRouteJob
   | PlayerEditorResult
   | SkillCapacityResult
   | { skill_markers: SkillMarkerStatus }
@@ -75,6 +78,7 @@ export type PublicOperation =
   | { method: 'runtime.skill_capacity_markers'; params: SkillMarkerCommand }
   | { method: 'save.character'; params: ProtectedParams<'save.character'> }
   | GraceSearchOperation
+  | ScrollRouteOperation
   | { method: 'save.equipment_unlock_preview'; params: { save_id: string } }
   | { method: 'save.prepare_equipment_unlock_all'; params: { save_id: string; source_sha256: string; options: EquipmentUnlockOptions } }
   | { method: 'runtime.equipment_unlock_preview'; params: Record<string, never> }

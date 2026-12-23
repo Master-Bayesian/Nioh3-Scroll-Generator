@@ -388,6 +388,42 @@ impl RuntimeApplication {
             "Generation resources are not loaded for this operation; prepare it again after selecting a supported game"))
     }
 
+    fn completion_plan(
+        &self,
+        params: &Value,
+        cancel: &std::sync::atomic::AtomicBool,
+    ) -> Result<Value, HostError> {
+        if let Some(loader) = &self.context_loader {
+            let selection =
+                loader
+                    .selection
+                    .unwrap_or(nioh3_worker::engine::ContextSelection::Production(
+                        if self.uses_pc30001() {
+                            nioh3_worker::GameFileVersion(3, 0, 1, 0)
+                        } else {
+                            nioh3_worker::GameFileVersion(2, 0, 2, 0)
+                        },
+                    ));
+            let engine = nioh3_worker::engine::Engine::load(
+                &self.data_root,
+                &loader.contract_dir,
+                loader.accelerator.clone(),
+                selection,
+            )
+            .map_err(|error| {
+                HostError::coded(
+                    error.code,
+                    format!(
+                        "{}; restore the resource files for this operation and prepare again",
+                        error.message
+                    ),
+                )
+            })?;
+            return crate::scroll_route::plan_json(engine.context(), params, cancel);
+        }
+        crate::scroll_route::plan_json(self.generation_context()?, params, cancel)
+    }
+
     /// Ordinary completion is a read-only version-bound resource operation. It must
     /// work with the game closed and must not replace a live target's context.
     fn completion_prediction(&self, params: &Value) -> Result<Value, HostError> {
@@ -3545,6 +3581,7 @@ mod imp {
             }
             match operation {
                 "status" => self.status(),
+                "scroll_completion_plan" => self.completion_plan(&params, ctx.cancel_flag()),
                 "equipment_collection"
                 | "equipment_batch_review"
                 | "apply_equipment_batch"
@@ -4045,6 +4082,7 @@ mod imp {
                     })
                 }
                 "status"
+                | "scroll_completion_plan"
                 | "stop_override"
                 | "start_override"
                 | "generate"

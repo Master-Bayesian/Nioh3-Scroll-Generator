@@ -175,6 +175,7 @@ fn extend_player_editor(request: &mut Value, response: &mut Value) -> Result<(),
         include_str!("../../../../packages/contracts/player-editor-extension.json"),
         include_str!("../../../../packages/contracts/equipment-batch-extension.json"),
         include_str!("../../../../packages/contracts/grace-seeker-extension.json"),
+        include_str!("../../../../packages/contracts/scroll-route-extension.json"),
     ] {
         merge_editor_extension(request, response, raw)?;
     }
@@ -528,6 +529,26 @@ fn extend(value: &mut Value) {
                     p.insert(
                         "blacksmith_graces".into(),
                         json!({"type":"array","maxItems":64,"items":{"type":"integer","minimum":0,"maximum":65535}}),
+                    );
+                    p.insert(
+                        "effect_metadata".into(),
+                        json!({
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "required": ["raw_rarity_tier", "star", "hell", "grace", "journey_start", "scope", "payload_group"],
+                                "properties": {
+                                    "raw_rarity_tier": {"type": "integer", "minimum": 0, "maximum": 5},
+                                    "star": {"type": "boolean"},
+                                    "hell": {"type": "boolean"},
+                                    "grace": {"type": "boolean"},
+                                    "journey_start": {"type": ["integer", "null"], "enum": [1, 3, 4, null]},
+                                    "scope": {"type": "integer", "minimum": 0, "maximum": 63},
+                                    "payload_group": {"type": ["integer", "null"], "minimum": 1, "maximum": 65535}
+                                }
+                            }
+                        }),
                     );
                 }
                 if p.contains_key("hell_skill") && p.contains_key("inventory_key") {
@@ -1822,5 +1843,132 @@ fn installed_held_scroll_job_envelopes() -> Result<(), String> {
         true,
     )?;
     check_held_scroll_jobs(|frame| schemas.response.is_valid(frame));
+    Ok(())
+}
+
+#[test]
+fn scroll_route_and_effect_metadata_validate_in_worker_schemas() -> Result<(), String> {
+    let record_hex = "04".repeat(232);
+    for role in ["save", "runtime"] {
+        let schemas = compile_schemas(
+            role,
+            include_bytes!("../../../../packages/contracts/protected-request.schema.json"),
+            include_bytes!("../../../../packages/contracts/protected-response.schema.json"),
+            true,
+        )?;
+        assert_eq!(
+            schemas.digest,
+            "e72032aba64cbeb56f679a3d4d03372965f99c6dda565bc3fae45b5a1dbacef7"
+        );
+        let method = format!("{role}.scroll_completion_plan");
+        let req = json!({
+            "protocol": 1,
+            "id": "sr",
+            "method": method,
+            "params": {
+                "record_hex": record_hex,
+                "context_digest": "a".repeat(64),
+                "target_effect_ids": [1234],
+                "keep_effect_ids": [5678],
+                "locked_mask": 3,
+                "preservation_threshold": 5000,
+                "max_depth": 5,
+                "max_states": 50000,
+                "max_solutions": 3,
+                "time_budget_ms": 5000
+            }
+        });
+        assert!(schemas.request.is_valid(&req), "{method}");
+        for bad_mut in [
+            json!({"target_effect_ids": []}),
+            json!({"locked_mask": 128}),
+            json!({"max_depth": 11}),
+            json!({"max_solutions": 6}),
+            json!({"extra": true}),
+        ] {
+            let mut bad = req.clone();
+            if let (Some(dst), Some(src)) = (bad["params"].as_object_mut(), bad_mut.as_object()) {
+                for (k, v) in src {
+                    dst.insert(k.clone(), v.clone());
+                }
+            }
+            assert!(!schemas.request.is_valid(&bad), "{method} {bad_mut}");
+        }
+        let step = json!({
+            "step": 1,
+            "action": "replace",
+            "target_slot": 1,
+            "replaced_effect_id": 100,
+            "gained_effect_id": 1234,
+            "gained_value": -12,
+            "gained_roll": 55,
+            "painting_effect_id": null,
+            "painting_slot": null,
+            "attempt_preserved": false,
+            "attempts_before": 5,
+            "attempts_after": 4,
+            "counter_after": 2,
+            "pity_after": 1,
+            "result_effects": [{
+                "slot": 0,
+                "effect_id": 1234,
+                "value": -12,
+                "roll_percent": 55,
+                "star": true,
+                "is_grace": false,
+                "is_locked": false
+            }]
+        });
+        let resp = json!({
+            "protocol": 1,
+            "id": "sr",
+            "ok": true,
+            "result": {
+                "job_id": "a".repeat(32),
+                "kind": method,
+                "state": "completed",
+                "sequence": 1,
+                "cancellable": false,
+                "progress": null,
+                "result": {
+                    "status": "found",
+                    "reason_code": null,
+                    "reason_detail": null,
+                    "reason_effect_ids": [],
+                    "solutions": [{ "steps": [step] }],
+                    "metrics": {
+                        "expanded_states": 1,
+                        "discovered_states": 5,
+                        "elapsed_ms": 2,
+                        "deepest_complete_depth": 1,
+                        "all_ties_enumerated": true
+                    }
+                },
+                "error": null
+            }
+        });
+        assert!(schemas.response.is_valid(&resp), "{method}");
+
+        let rules = json!({
+            "protocol": 1, "id": "rules", "ok": true,
+            "result": {
+                "item_id": 0x3ACE, "known": true, "rarity": 5, "level": 190,
+                "hell": false, "hell_capable": true, "soul_core": false,
+                "familiarity_cap": 99900, "roles": [], "innate": [],
+                "set_effect": null, "graces": [], "blacksmith_graces": [0x4FA3],
+                "effect_metadata": {
+                    "20387": {
+                        "raw_rarity_tier": 4, "star": false, "hell": false,
+                        "grace": true, "journey_start": 4, "scope": 5, "payload_group": null
+                    }
+                },
+                "random_pool": [], "skill_pool": [], "hell_pool": [], "hell_skills": []
+            }
+        });
+        assert!(schemas.response.is_valid(&rules), "{role} effect_metadata");
+        let mut bad_meta = rules.clone();
+        bad_meta["result"]["effect_metadata"]["20387"]["raw_rarity_tier"] = json!(6);
+        assert!(!schemas.response.is_valid(&bad_meta));
+    }
     Ok(())
 }

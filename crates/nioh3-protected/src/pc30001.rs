@@ -36,6 +36,8 @@ pub struct Equipment {
     set_effects: std::collections::BTreeSet<u16>,
     starred_effects: Vec<u16>,
     known_effect_ranges: Vec<[u16; 2]>,
+    column_scopes: [u8; 64],
+    payload_groups: BTreeMap<u16, u16>,
 }
 static CACHE: OnceLock<(PathBuf, Equipment)> = OnceLock::new();
 
@@ -184,6 +186,51 @@ impl Equipment {
                     }
                     acc
                 });
+        let mut column_scopes = [0u8; 64];
+        for row in r.item.rows() {
+            let mode = row[0x182];
+            let subtype = match mode {
+                1 => long(row, 0x58),
+                2 => long(row, 0x5c),
+                3 => long(row, 0x60),
+                _ => 0,
+            };
+            let bit = match mode {
+                1 => nioh3_pc30001::EFFECT_SCOPE_MELEE,
+                2 => nioh3_pc30001::EFFECT_SCOPE_RANGED,
+                3 if subtype == 0x2d32 => nioh3_pc30001::EFFECT_SCOPE_ACCESSORY,
+                3 => nioh3_pc30001::EFFECT_SCOPE_ARMOR,
+                9 => nioh3_pc30001::EFFECT_SCOPE_SOUL_CORE,
+                _ => 0,
+            };
+            let col = long(row, 0x15c);
+            if bit != 0 && col < 64 {
+                column_scopes[col as usize] |= bit;
+            }
+        }
+        let mut payload_members: BTreeMap<&[u8], Vec<u16>> = BTreeMap::new();
+        for row in r.effect.rows() {
+            payload_members
+                .entry(&row[2..216])
+                .or_default()
+                .push(word(row, 0));
+        }
+        let mut dup_groups: Vec<Vec<u16>> = payload_members
+            .into_values()
+            .filter(|ids| ids.len() >= 2)
+            .map(|mut ids| {
+                ids.sort_unstable();
+                ids
+            })
+            .collect();
+        dup_groups.sort_by_key(|ids| ids[0]);
+        let mut payload_groups = BTreeMap::new();
+        for (idx, ids) in dup_groups.into_iter().enumerate() {
+            let gid = (idx + 1) as u16;
+            for id in ids {
+                payload_groups.insert(id, gid);
+            }
+        }
         Ok(Self {
             r,
             bytes,
@@ -193,7 +240,26 @@ impl Equipment {
             set_effects,
             starred_effects,
             known_effect_ranges,
+            column_scopes,
+            payload_groups,
         })
+    }
+
+    pub(crate) fn effect_metadata_json(&self, id: u16) -> Option<Value> {
+        let row = self.r.effect(id).ok()?;
+        let flags = long(row, 28);
+        let journey_start = [(1u8, 68usize), (3, 72), (4, 76)]
+            .into_iter()
+            .find_map(|(ng, off)| (f32::from_bits(long(row, off)) > 0.0).then_some(ng));
+        Some(json!({
+            "raw_rarity_tier": long(row, 36),
+            "star": long(row, 32) & 8 != 0,
+            "hell": flags & 0x10 != 0,
+            "grace": flags & 2 != 0,
+            "journey_start": journey_start,
+            "scope": nioh3_pc30001::effect_scope_mask(row, &self.column_scopes),
+            "payload_group": self.payload_groups.get(&id).copied(),
+        }))
     }
 
     pub(crate) fn starred_effect_ids(&self) -> &[u16] {

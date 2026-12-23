@@ -1,0 +1,1418 @@
+//! Read-only, cancellable, bounded FIFO BFS shortest-path planner for PC 3.x
+//! ordinary scroll clears. Reuses `scroll_completion::evaluate_step` verbatim.
+
+use crate::pc30001::{long, word};
+use crate::scroll_completion::{
+    context_supports_pc3, decode_record_hex, evaluate_step, validate_scroll_state, PoolIndex,
+    ScrollBranchStep, ValidatedScrollHeader,
+};
+use crate::HostError;
+use nioh3_pc30001::Resources;
+use nioh3_worker::EngineContext;
+use serde_json::{json, Value};
+use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Instant;
+
+pub(crate) const DEFAULT_PRESERVATION_THRESHOLD: u32 = 0;
+pub(crate) const DEFAULT_MAX_DEPTH: u8 = 5;
+pub(crate) const DEFAULT_MAX_STATES: u32 = 50_000;
+pub(crate) const DEFAULT_MAX_SOLUTIONS: u8 = 3;
+pub(crate) const DEFAULT_TIME_BUDGET_MS: u32 = 5_000;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RouteStatus {
+    AlreadySatisfied,
+    Found,
+    Impossible,
+    Exhausted,
+    DepthLimit,
+    StateLimit,
+    TimeLimit,
+    Cancelled,
+    InsufficientData,
+}
+
+impl RouteStatus {
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Self::AlreadySatisfied => "already_satisfied",
+            Self::Found => "found",
+            Self::Impossible => "impossible",
+            Self::Exhausted => "exhausted",
+            Self::DepthLimit => "depth_limit",
+            Self::StateLimit => "state_limit",
+            Self::TimeLimit => "time_limit",
+            Self::Cancelled => "cancelled",
+            Self::InsufficientData => "insufficient_data",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct RouteRequest {
+    pub record: [u8; 232],
+    pub target_effect_ids: Vec<u16>,
+    pub keep_effect_ids: Vec<u16>,
+    pub locked_mask: u8,
+    pub preservation_threshold: u32,
+    pub max_depth: u8,
+    pub max_states: u32,
+    pub max_solutions: u8,
+    pub time_budget_ms: u32,
+}
+
+impl RouteRequest {
+    fn from_params(params: &Value) -> Result<Self, HostError> {
+        let hex = params["record_hex"]
+            .as_str()
+            .ok_or_else(HostError::invalid_request)?;
+        let decoded = decode_record_hex(hex)?;
+        let record: [u8; 232] = *decoded.as_bytes();
+        let parse_id_list = |key: &str, required: bool| -> Result<Vec<u16>, HostError> {
+            let Some(raw) = params.get(key) else {
+                return if required {
+                    Err(HostError::invalid_request())
+                } else {
+                    Ok(Vec::new())
+                };
+            };
+            let arr = raw.as_array().ok_or_else(HostError::invalid_request)?;
+            let mut seen = BTreeSet::new();
+            let mut out = Vec::with_capacity(arr.len());
+            for item in arr {
+                let id = item
+                    .as_u64()
+                    .and_then(|n| u16::try_from(n).ok())
+                    .filter(|&id| id >= 1)
+                    .ok_or_else(HostError::invalid_request)?;
+                if !seen.insert(id) {
+                    return Err(HostError::invalid_request());
+                }
+                out.push(id);
+            }
+            if (required && out.is_empty()) || out.len() > 7 {
+                return Err(HostError::invalid_request());
+            }
+            Ok(out)
+        };
+        let target_effect_ids = parse_id_list("target_effect_ids", true)?;
+        let keep_effect_ids = parse_id_list("keep_effect_ids", false)?;
+        let locked_mask = params
+            .get("locked_mask")
+            .map_or(Some(0), Value::as_u64)
+            .filter(|&n| n <= 127)
+            .ok_or_else(HostError::invalid_request)? as u8;
+        let preservation_threshold = params
+            .get("preservation_threshold")
+            .map_or(
+                Some(u64::from(DEFAULT_PRESERVATION_THRESHOLD)),
+                Value::as_u64,
+            )
+            .filter(|&n| n <= 10_000)
+            .ok_or_else(HostError::invalid_request)? as u32;
+        let max_depth = params
+            .get("max_depth")
+            .map_or(Some(u64::from(DEFAULT_MAX_DEPTH)), Value::as_u64)
+            .filter(|&n| (1..=10).contains(&n))
+            .ok_or_else(HostError::invalid_request)? as u8;
+        let max_states = params
+            .get("max_states")
+            .map_or(Some(u64::from(DEFAULT_MAX_STATES)), Value::as_u64)
+            .filter(|&n| (1..=100_000).contains(&n))
+            .ok_or_else(HostError::invalid_request)? as u32;
+        let max_solutions = params
+            .get("max_solutions")
+            .map_or(Some(u64::from(DEFAULT_MAX_SOLUTIONS)), Value::as_u64)
+            .filter(|&n| (1..=5).contains(&n))
+            .ok_or_else(HostError::invalid_request)? as u8;
+        let time_budget_ms = params
+            .get("time_budget_ms")
+            .map_or(Some(u64::from(DEFAULT_TIME_BUDGET_MS)), Value::as_u64)
+            .filter(|&n| (100..=30_000).contains(&n))
+            .ok_or_else(HostError::invalid_request)? as u32;
+        Ok(Self {
+            record,
+            target_effect_ids,
+            keep_effect_ids,
+            locked_mask,
+            preservation_threshold,
+            max_depth,
+            max_states,
+            max_solutions,
+            time_budget_ms,
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct StepMeta {
+    choice: Option<u8>,
+    replaced_effect_id: Option<u16>,
+    gained_effect_id: Option<u16>,
+    gained_value: Option<i32>,
+    gained_roll: Option<u8>,
+    painting_effect_id: Option<u16>,
+    painting_slot: Option<u8>,
+    attempt_preserved: bool,
+    attempts_before: u8,
+    attempts_after: u8,
+    counter_after: u16,
+    pity_after: u8,
+}
+
+impl StepMeta {
+    fn from_branch(branch: &ScrollBranchStep) -> Self {
+        Self {
+            choice: branch.choice.map(|s| s as u8),
+            replaced_effect_id: branch.replaced_effect_id,
+            gained_effect_id: branch.offer.map(|o| o.effect_id),
+            gained_value: branch.offer.map(|o| o.value),
+            gained_roll: branch.offer.map(|o| o.roll),
+            painting_effect_id: branch.painting.map(|o| o.effect_id),
+            painting_slot: branch.painting.map(|o| o.slot as u8),
+            attempt_preserved: branch.attempt_preserved,
+            attempts_before: branch.attempts_before,
+            attempts_after: branch.attempts_after,
+            counter_after: branch.counter_after,
+            pity_after: branch.pity_after,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+struct ParentEdge {
+    parent_idx: usize,
+    meta: StepMeta,
+}
+
+struct Node {
+    record: [u8; 232],
+    locked_mask: u8,
+    depth: u8,
+    parents: Vec<ParentEdge>,
+    overflowed_ties: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Cutoff {
+    StateLimit,
+    TimeLimit,
+    Cancelled,
+}
+
+struct GoalCheck {
+    required_ids: Vec<u16>,
+}
+
+impl GoalCheck {
+    fn new(targets: &[u16], keeps: &[u16]) -> Self {
+        let mut set = BTreeSet::new();
+        set.extend(targets.iter().copied());
+        set.extend(keeps.iter().copied());
+        Self {
+            required_ids: set.into_iter().collect(),
+        }
+    }
+
+    fn satisfied_by(&self, b: &[u8; 232]) -> bool {
+        let slots = b[52..220].as_chunks::<24>().0;
+        let mut present = [0u16; 7];
+        let mut count = 0usize;
+        for s in slots {
+            if word(s, 0) == 0 {
+                break;
+            }
+            present[count] = word(s, 4);
+            count += 1;
+        }
+        self.required_ids
+            .iter()
+            .all(|&req| present[..count].contains(&req))
+    }
+}
+
+fn remap_locked_mask(old_mask: u8, origins: &[usize; 7]) -> u8 {
+    let mut next = 0u8;
+    for (new_idx, &origin) in origins.iter().enumerate() {
+        if old_mask & (1 << origin) != 0 {
+            next |= 1 << new_idx;
+        }
+    }
+    next
+}
+
+fn is_fixed_slot(slot: &[u8; 24], locked: bool) -> bool {
+    slot[13] & 64 != 0 || slot[14] & 2 != 0 || long(slot, 4) == 1 || locked
+}
+
+fn result_effects_json(r: &Resources, b: &[u8; 232], locked_mask: u8) -> Value {
+    let slots = b[52..220].as_chunks::<24>().0;
+    let mut out = Vec::new();
+    for (slot_idx, s) in slots.iter().enumerate() {
+        if word(s, 0) == 0 {
+            break;
+        }
+        let effect_id = word(s, 4);
+        let row = r.effect(effect_id).ok();
+        let star = row.is_some_and(|x| long(x, 32) & 8 != 0);
+        let is_grace = row.is_some_and(|x| long(x, 28) & 2 != 0);
+        out.push(json!({
+            "slot": slot_idx,
+            "effect_id": effect_id,
+            "value": long(s, 8) as i32,
+            "roll_percent": s[12].min(100),
+            "star": star,
+            "is_grace": is_grace,
+            "is_locked": locked_mask & (1 << slot_idx) != 0,
+        }));
+    }
+    Value::Array(out)
+}
+
+#[derive(Clone, Copy, Debug)]
+struct RouteMetrics {
+    expanded_states: u32,
+    discovered_states: u32,
+    elapsed_ms: u32,
+    deepest_complete_depth: u8,
+    all_ties_enumerated: bool,
+}
+
+fn build_plan_json(
+    status: RouteStatus,
+    reason_code: Option<&str>,
+    reason_detail: Option<String>,
+    reason_effect_ids: Vec<u16>,
+    solutions: Vec<Value>,
+    metrics: RouteMetrics,
+) -> Value {
+    json!({
+        "status": status.label(),
+        "reason_code": reason_code,
+        "reason_detail": reason_detail,
+        "reason_effect_ids": reason_effect_ids,
+        "solutions": solutions,
+        "metrics": {
+            "expanded_states": metrics.expanded_states,
+            "discovered_states": metrics.discovered_states,
+            "elapsed_ms": metrics.elapsed_ms,
+            "deepest_complete_depth": metrics.deepest_complete_depth,
+            "all_ties_enumerated": metrics.all_ties_enumerated,
+        }
+    })
+}
+
+fn preflight_targets(
+    r: &Resources,
+    pool_index: &PoolIndex,
+    header: &ValidatedScrollHeader,
+    goal: &GoalCheck,
+    locked_mask: u8,
+) -> Option<(&'static str, String, Vec<u16>)> {
+    if goal.required_ids.len() > 7 {
+        return Some((
+            "too_many_required_effects",
+            format!(
+                "{} unique required effects exceed 7 scroll slots",
+                goal.required_ids.len()
+            ),
+            goal.required_ids.iter().copied().take(7).collect(),
+        ));
+    }
+
+    // 1. Validate every required ID exists in the effect table.
+    let mut infos = Vec::with_capacity(goal.required_ids.len());
+    for &id in &goal.required_ids {
+        let Ok(eff) = r.effect(id) else {
+            return Some((
+                "unknown_target_effect",
+                format!("effect {id} does not exist in installed table"),
+                vec![id],
+            ));
+        };
+        let group = word(eff, 2);
+        let Ok(g_row) = r.group(group) else {
+            return Some((
+                "unknown_target_effect",
+                format!("effect {id} references unknown group {group}"),
+                vec![id],
+            ));
+        };
+        infos.push((
+            id,
+            group,
+            word(g_row, 36) as u8,
+            long(g_row, 84),
+            long(g_row, 88),
+        ));
+    }
+
+    // 2. Partition current occupants into fixed (unreplaceable or user-locked) vs replaceable.
+    let mut current_present = BTreeSet::new();
+    let mut fixed_ids = BTreeSet::new();
+    let mut fixed_infos = Vec::new();
+    let mut fixed_cat_used = [0u8; 32];
+    let mut replaceable_count = 0usize;
+    for (i, s) in header.slots[..header.occupied].iter().enumerate() {
+        let id = word(s, 4);
+        current_present.insert(id);
+        let fixed = is_fixed_slot(s, locked_mask & (1 << i) != 0);
+        if fixed {
+            fixed_ids.insert(id);
+            if let Ok(eff) = r.effect(id) {
+                let group = word(eff, 2);
+                if let Ok(g_row) = r.group(group) {
+                    let cat = word(g_row, 36) as u8;
+                    fixed_infos.push((id, group, cat, long(g_row, 84), long(g_row, 88)));
+                }
+            }
+            if s[14] & 3 == 0 {
+                let c = usize::from(s[13] & 63);
+                if c < 32 {
+                    fixed_cat_used[c] = fixed_cat_used[c].saturating_add(1);
+                }
+            }
+        } else {
+            replaceable_count += 1;
+        }
+    }
+
+    // 3. Check reachability for required IDs that are not already present on root.
+    let can_paint = header.occupied < 7
+        && !header.painted
+        && r.painting_eligible(header.ctx.grade.get(), header.occupied);
+    let max_total_slots = if can_paint {
+        (header.occupied + 1).min(7)
+    } else {
+        header.occupied
+    };
+    let painting_tail_special = can_paint && (long(&header.slots[header.occupied], 0x14) & 1 != 0);
+    let replaceable_special = header.slots[..header.occupied]
+        .iter()
+        .enumerate()
+        .any(|(i, s)| !is_fixed_slot(s, locked_mask & (1 << i) != 0) && (long(s, 0x14) & 1 != 0));
+    let replaceable_normal = header.slots[..header.occupied]
+        .iter()
+        .enumerate()
+        .any(|(i, s)| !is_fixed_slot(s, locked_mask & (1 << i) != 0) && (long(s, 0x14) & 1 == 0));
+
+    let mut missing_new = Vec::new();
+    for &info @ (id, _, _, _, _) in &infos {
+        if current_present.contains(&id) {
+            continue;
+        }
+        let reachable = (replaceable_normal
+            && pool_index.bucket(true, false).iter().any(|e| e.id == id))
+            || (replaceable_special && pool_index.bucket(true, true).iter().any(|e| e.id == id))
+            || (can_paint
+                && pool_index
+                    .bucket(false, painting_tail_special)
+                    .iter()
+                    .any(|e| e.id == id));
+        if !reachable {
+            return Some((
+                "unreachable_in_scroll_pool",
+                format!("effect {id} cannot roll on this scroll"),
+                vec![id],
+            ));
+        }
+        missing_new.push(info);
+    }
+
+    // 4. Check slot capacity for newly required effects.
+    let max_new_slots = replaceable_count + usize::from(can_paint);
+    let required_kept_replaceable = infos
+        .iter()
+        .filter(|(id, _, _, _, _)| current_present.contains(id) && !fixed_ids.contains(id))
+        .count();
+    if missing_new.len() + required_kept_replaceable > max_new_slots
+        || fixed_infos.len() + missing_new.len() + required_kept_replaceable > max_total_slots
+    {
+        return Some((
+            "fixed_slot_capacity",
+            "not enough replaceable or painting slots for all required effects".into(),
+            missing_new.iter().map(|(id, _, _, _, _)| *id).collect(),
+        ));
+    }
+
+    // 5. Pairwise group/mask conflict among required effects.
+    for i in 0..infos.len() {
+        for j in (i + 1)..infos.len() {
+            let (id_a, ga, _, ma0, ma1) = infos[i];
+            let (id_b, gb, _, mb0, mb1) = infos[j];
+            if ga == gb {
+                return Some((
+                    "conflict_group",
+                    format!("effects {id_a} and {id_b} share exclusion group {ga:#06x}"),
+                    vec![id_a, id_b],
+                ));
+            }
+            if (ma0 & mb0) != 0 || (ma1 & mb1) != 0 {
+                return Some((
+                    "conflict_mask",
+                    format!("effects {id_a} and {id_b} have overlapping exclusion masks"),
+                    vec![id_a, id_b],
+                ));
+            }
+        }
+    }
+
+    // 6. Conflict between newly required effects and fixed/unreplaceable/locked occupants.
+    for &(id_req, gr, _, mr0, mr1) in &missing_new {
+        for &(id_fix, gf, _, mf0, mf1) in &fixed_infos {
+            if gr == gf {
+                return Some((
+                    "conflict_group",
+                    format!("target {id_req} conflicts with fixed/locked effect {id_fix}"),
+                    vec![id_req, id_fix],
+                ));
+            }
+            if (mr0 & mf0) != 0 || (mr1 & mf1) != 0 {
+                return Some((
+                    "conflict_mask",
+                    format!("target {id_req} exclusion mask conflicts with fixed/locked effect {id_fix}"),
+                    vec![id_req, id_fix],
+                ));
+            }
+        }
+    }
+
+    // 7. Category capacity check across fixed occupants + required effects.
+    let mut need_cat = fixed_cat_used;
+    for &(id, _, cat, _, _) in &infos {
+        if fixed_ids.contains(&id) {
+            continue;
+        }
+        if let Some(slot) = current_present
+            .contains(&id)
+            .then(|| {
+                header.slots[..header.occupied]
+                    .iter()
+                    .find(|s| word(*s, 4) == id)
+            })
+            .flatten()
+        {
+            if slot[14] & 3 != 0 {
+                continue;
+            }
+        }
+        let c = usize::from(cat);
+        if c < 32 {
+            need_cat[c] = need_cat[c].saturating_add(1);
+            if need_cat[c] > pool_index.base_caps[c] {
+                let involved: Vec<u16> = infos
+                    .iter()
+                    .filter(|(_, _, ic, _, _)| *ic == cat)
+                    .map(|(iid, _, _, _, _)| *iid)
+                    .take(7)
+                    .collect();
+                return Some((
+                    "category_cap_exceeded",
+                    format!(
+                        "category {cat} requires {} slots but grade cap is {}",
+                        need_cat[c], pool_index.base_caps[c]
+                    ),
+                    involved,
+                ));
+            }
+        }
+    }
+    None
+}
+
+fn reconstruct_solutions(
+    r: &Resources,
+    nodes: &[Node],
+    goal_indices: &[usize],
+    max_solutions: usize,
+) -> (Vec<Value>, bool) {
+    let mut out = Vec::new();
+    let mut more_available = false;
+    let mut idx_stack: Vec<Vec<(usize, Option<StepMeta>)>> = Vec::new();
+    for &goal_idx in goal_indices {
+        if out.len() >= max_solutions {
+            more_available = true;
+            break;
+        }
+        idx_stack.clear();
+        idx_stack.push(vec![(goal_idx, None)]);
+        while let Some(path) = idx_stack.pop() {
+            if out.len() >= max_solutions {
+                more_available = true;
+                break;
+            }
+            let &(cur_idx, _) = path.last().unwrap_or(&(0, None));
+            let node = &nodes[cur_idx];
+            if node.overflowed_ties {
+                more_available = true;
+            }
+            if node.depth == 0 {
+                let mut steps = Vec::with_capacity(path.len().saturating_sub(1));
+                for (step_no, window) in path.windows(2).rev().enumerate() {
+                    let (after_idx, _) = window[0];
+                    let (_, Some(meta)) = window[1] else {
+                        continue;
+                    };
+                    let after_node = &nodes[after_idx];
+                    steps.push(json!({
+                        "step": step_no + 1,
+                        "action": if meta.choice.is_some() { "replace" } else { "keep" },
+                        "target_slot": meta.choice,
+                        "replaced_effect_id": meta.replaced_effect_id,
+                        "gained_effect_id": meta.gained_effect_id,
+                        "gained_value": meta.gained_value,
+                        "gained_roll": meta.gained_roll,
+                        "painting_effect_id": meta.painting_effect_id,
+                        "painting_slot": meta.painting_slot,
+                        "attempt_preserved": meta.attempt_preserved,
+                        "attempts_before": meta.attempts_before,
+                        "attempts_after": meta.attempts_after,
+                        "counter_after": meta.counter_after,
+                        "pity_after": meta.pity_after,
+                        "result_effects": result_effects_json(r, &after_node.record, after_node.locked_mask),
+                    }));
+                }
+                out.push(json!({ "steps": steps }));
+                continue;
+            }
+            for edge in node.parents.iter().rev() {
+                let mut next = path.clone();
+                next.push((edge.parent_idx, Some(edge.meta)));
+                idx_stack.push(next);
+            }
+        }
+    }
+    (out, more_available)
+}
+
+pub(crate) fn plan_scroll_route(r: &Resources, req: &RouteRequest, cancel: &AtomicBool) -> Value {
+    let started = Instant::now();
+    let elapsed_ms = || started.elapsed().as_millis().min(u128::from(u32::MAX)) as u32;
+
+    let header = match validate_scroll_state(r, &req.record, false) {
+        Ok(h) => h,
+        Err(detail) => {
+            return build_plan_json(
+                RouteStatus::InsufficientData,
+                Some("invalid_record"),
+                Some(detail),
+                Vec::new(),
+                Vec::new(),
+                RouteMetrics {
+                    expanded_states: 0,
+                    discovered_states: 0,
+                    elapsed_ms: elapsed_ms(),
+                    deepest_complete_depth: 0,
+                    all_ties_enumerated: false,
+                },
+            );
+        }
+    };
+
+    let goal = GoalCheck::new(&req.target_effect_ids, &req.keep_effect_ids);
+    if goal.satisfied_by(&req.record) {
+        return build_plan_json(
+            RouteStatus::AlreadySatisfied,
+            None,
+            None,
+            Vec::new(),
+            Vec::new(),
+            RouteMetrics {
+                expanded_states: 0,
+                discovered_states: 1,
+                elapsed_ms: elapsed_ms(),
+                deepest_complete_depth: 0,
+                all_ties_enumerated: true,
+            },
+        );
+    }
+
+    let pool_index = match PoolIndex::build(r, header.ctx, header.mode) {
+        Ok(idx) => idx,
+        Err(detail) => {
+            return build_plan_json(
+                RouteStatus::InsufficientData,
+                Some("pool_index_failed"),
+                Some(detail),
+                Vec::new(),
+                Vec::new(),
+                RouteMetrics {
+                    expanded_states: 0,
+                    discovered_states: 1,
+                    elapsed_ms: elapsed_ms(),
+                    deepest_complete_depth: 0,
+                    all_ties_enumerated: false,
+                },
+            );
+        }
+    };
+
+    if let Some((code, detail, ids)) =
+        preflight_targets(r, &pool_index, &header, &goal, req.locked_mask)
+    {
+        return build_plan_json(
+            RouteStatus::Impossible,
+            Some(code),
+            Some(detail),
+            ids,
+            Vec::new(),
+            RouteMetrics {
+                expanded_states: 0,
+                discovered_states: 1,
+                elapsed_ms: elapsed_ms(),
+                deepest_complete_depth: 0,
+                all_ties_enumerated: true,
+            },
+        );
+    }
+
+    if header.attempts == 0 || header.counter == u16::MAX {
+        return build_plan_json(
+            RouteStatus::Exhausted,
+            Some(if header.attempts == 0 {
+                "no_attempts_remaining"
+            } else {
+                "counter_limit_reached"
+            }),
+            None,
+            Vec::new(),
+            Vec::new(),
+            RouteMetrics {
+                expanded_states: 0,
+                discovered_states: 1,
+                elapsed_ms: elapsed_ms(),
+                deepest_complete_depth: 0,
+                all_ties_enumerated: true,
+            },
+        );
+    }
+
+    if cancel.load(Ordering::Relaxed) {
+        return build_plan_json(
+            RouteStatus::Cancelled,
+            None,
+            None,
+            Vec::new(),
+            Vec::new(),
+            RouteMetrics {
+                expanded_states: 0,
+                discovered_states: 1,
+                elapsed_ms: elapsed_ms(),
+                deepest_complete_depth: 0,
+                all_ties_enumerated: false,
+            },
+        );
+    }
+
+    let max_states = req.max_states as usize;
+    let max_solutions = req.max_solutions as usize;
+    let time_budget_ms = u128::from(req.time_budget_ms);
+
+    let mut nodes: Vec<Node> = vec![Node {
+        record: req.record,
+        locked_mask: req.locked_mask,
+        depth: 0,
+        parents: Vec::new(),
+        overflowed_ties: false,
+    }];
+    let mut visited: HashMap<([u8; 232], u8), usize> = HashMap::new();
+    visited.insert((req.record, req.locked_mask), 0);
+
+    let mut queue: VecDeque<usize> = VecDeque::new();
+    queue.push_back(0);
+
+    let mut expanded_states: u32 = 0;
+    let mut deepest_complete_depth: u8 = 0;
+    let mut current_layer: u8 = 0;
+    let mut current_layer_clean = true;
+    let mut hit_depth_limit = false;
+    let mut cutoff: Option<Cutoff> = None;
+    let mut winning_depth: Option<u8> = None;
+    let mut goal_indices: Vec<usize> = Vec::new();
+
+    while let Some(node_idx) = queue.pop_front() {
+        let node_depth = nodes[node_idx].depth;
+        let node_record = nodes[node_idx].record;
+        let node_locked = nodes[node_idx].locked_mask;
+
+        if node_depth > current_layer {
+            if current_layer_clean {
+                deepest_complete_depth = current_layer + 1;
+            }
+            current_layer = node_depth;
+            current_layer_clean = true;
+        }
+
+        if let Some(win_d) = winning_depth {
+            if node_depth >= win_d {
+                break;
+            }
+        }
+        if node_depth >= req.max_depth {
+            hit_depth_limit = true;
+            current_layer_clean = false;
+            continue;
+        }
+
+        let node_attempts = node_record[51];
+        let node_counter = word(&node_record, 12);
+        if node_attempts == 0 || node_counter == u16::MAX {
+            continue;
+        }
+
+        if cancel.load(Ordering::Relaxed) {
+            cutoff = Some(Cutoff::Cancelled);
+            current_layer_clean = false;
+            break;
+        }
+        if expanded_states & 31 == 0 && started.elapsed().as_millis() >= time_budget_ms {
+            cutoff = Some(Cutoff::TimeLimit);
+            current_layer_clean = false;
+            break;
+        }
+
+        let step_plan = match evaluate_step(
+            r,
+            Some(&pool_index),
+            &node_record,
+            req.preservation_threshold,
+        ) {
+            Ok(plan) => plan,
+            Err(detail) => {
+                return build_plan_json(
+                    RouteStatus::InsufficientData,
+                    Some("painting_residual_invalid"),
+                    Some(detail),
+                    Vec::new(),
+                    Vec::new(),
+                    RouteMetrics {
+                        expanded_states,
+                        discovered_states: nodes.len() as u32,
+                        elapsed_ms: elapsed_ms(),
+                        deepest_complete_depth,
+                        all_ties_enumerated: false,
+                    },
+                );
+            }
+        };
+        expanded_states += 1;
+
+        let child_depth = node_depth + 1;
+        for branch in &step_plan.branches {
+            // All native offers were already generated in native order inside
+            // `evaluate_step`. Only now suppress choices targeting user-locked slots.
+            if let Some(slot) = branch.choice {
+                if node_locked & (1 << slot) != 0 {
+                    continue;
+                }
+            }
+            let child_locked = remap_locked_mask(node_locked, &branch.origins);
+            let key = (branch.record, child_locked);
+            let meta = StepMeta::from_branch(branch);
+
+            if let Some(&existing_idx) = visited.get(&key) {
+                if nodes[existing_idx].depth == child_depth {
+                    let edge_cap = max_solutions.max(1);
+                    if nodes[existing_idx].parents.len() < edge_cap {
+                        nodes[existing_idx].parents.push(ParentEdge {
+                            parent_idx: node_idx,
+                            meta,
+                        });
+                    } else {
+                        nodes[existing_idx].overflowed_ties = true;
+                    }
+                }
+                continue;
+            }
+
+            if nodes.len() >= max_states {
+                cutoff = Some(Cutoff::StateLimit);
+                current_layer_clean = false;
+                break;
+            }
+
+            let child_idx = nodes.len();
+            nodes.push(Node {
+                record: branch.record,
+                locked_mask: child_locked,
+                depth: child_depth,
+                parents: vec![ParentEdge {
+                    parent_idx: node_idx,
+                    meta,
+                }],
+                overflowed_ties: false,
+            });
+            visited.insert(key, child_idx);
+
+            if goal.satisfied_by(&branch.record) {
+                winning_depth = Some(child_depth);
+                goal_indices.push(child_idx);
+            } else if winning_depth.is_none() && child_depth < req.max_depth {
+                queue.push_back(child_idx);
+            } else if winning_depth.is_none() && child_depth == req.max_depth {
+                let c_attempts = branch.record[51];
+                let c_counter = word(&branch.record, 12);
+                if c_attempts > 0 && c_counter < u16::MAX {
+                    hit_depth_limit = true;
+                }
+            }
+        }
+
+        if cutoff.is_some() {
+            break;
+        }
+    }
+
+    if cutoff.is_none() && current_layer_clean {
+        deepest_complete_depth = current_layer + 1;
+    }
+
+    let discovered_states = nodes.len() as u32;
+    if winning_depth.is_some() {
+        let (solutions, more_available) =
+            reconstruct_solutions(r, &nodes, &goal_indices, max_solutions);
+        let all_ties_enumerated = cutoff.is_none() && !more_available;
+        return build_plan_json(
+            RouteStatus::Found,
+            None,
+            None,
+            Vec::new(),
+            solutions,
+            RouteMetrics {
+                expanded_states,
+                discovered_states,
+                elapsed_ms: elapsed_ms(),
+                deepest_complete_depth: deepest_complete_depth.min(winning_depth.unwrap_or(0)),
+                all_ties_enumerated,
+            },
+        );
+    }
+
+    let status = match cutoff {
+        Some(Cutoff::Cancelled) => RouteStatus::Cancelled,
+        Some(Cutoff::TimeLimit) => RouteStatus::TimeLimit,
+        Some(Cutoff::StateLimit) => RouteStatus::StateLimit,
+        None if hit_depth_limit => RouteStatus::DepthLimit,
+        None => RouteStatus::Exhausted,
+    };
+
+    build_plan_json(
+        status,
+        None,
+        None,
+        Vec::new(),
+        Vec::new(),
+        RouteMetrics {
+            expanded_states,
+            discovered_states,
+            elapsed_ms: elapsed_ms(),
+            deepest_complete_depth,
+            all_ties_enumerated: status == RouteStatus::Exhausted,
+        },
+    )
+}
+
+pub fn plan_json(
+    context: &EngineContext,
+    params: &Value,
+    cancel: &AtomicBool,
+) -> Result<Value, HostError> {
+    if !context_supports_pc3(context) || params["context_digest"].as_str() != Some(context.digest())
+    {
+        return Err(HostError::rejected(
+            "Scroll route planner requires the matching PC 3.x production context",
+        ));
+    }
+    let req = RouteRequest::from_params(params)?;
+    let equipment = crate::pc30001::installed()?;
+    Ok(plan_scroll_route(&equipment.r, &req, cancel))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scroll_completion::evaluate_step;
+    use std::path::Path;
+
+    const FEEDBACK_627_HEX: &str = "04e610010100b400b400000000000001b700b700415bf3118000800f1ed60000efc74f0f00000000612c26000000000004040003c5ec000013b6000096000000574d0400000000000000000011370000f0df000096000000570d04000000000000000000804c000047460000120000006403000000000000000000005bbe000053ea00000f00000064110000000000000000000053a900007a3e0000500000006417000000000000000000000000000068ce000000000000000c0200000000000000000000000000ffffffff00000000000000000000000000000000000000000000000000000000";
+
+    fn decode_627() -> Result<[u8; 232], String> {
+        let bytes = decode_record_hex(FEEDBACK_627_HEX).map_err(|e| e.message)?;
+        Ok(*bytes.as_bytes())
+    }
+
+    fn base_req(record: [u8; 232], targets: Vec<u16>) -> RouteRequest {
+        RouteRequest {
+            record,
+            target_effect_ids: targets,
+            keep_effect_ids: Vec::new(),
+            locked_mask: 0,
+            preservation_threshold: 0,
+            max_depth: 5,
+            max_states: 50_000,
+            max_solutions: 3,
+            time_budget_ms: 5_000,
+        }
+    }
+
+    #[test]
+    fn route_already_satisfied_and_single_step_parity() -> Result<(), String> {
+        let Some(exe) = crate::pc30001_test_input::game() else {
+            return Ok(());
+        };
+        let eq = crate::pc30001::Equipment::load(&exe)?;
+        let r = &eq.r;
+        let root = decode_627()?;
+
+        // Already satisfied at root.
+        let satisfied =
+            plan_scroll_route(r, &base_req(root, vec![0xDF_F0]), &AtomicBool::new(false));
+        assert_eq!(satisfied["status"], "already_satisfied");
+        assert_eq!(satisfied["metrics"]["expanded_states"], 0);
+        assert_eq!(satisfied["metrics"]["discovered_states"], 1);
+        assert_eq!(satisfied["metrics"]["all_ties_enumerated"], true);
+
+        // Pick a real 1-step effect from evaluate_step and verify exact parity.
+        let step1 = evaluate_step(r, None, &root, 0)?;
+        let branch = step1
+            .branches
+            .iter()
+            .find(|b| b.offer.is_some())
+            .ok_or("missing replace branch")?;
+        let target_id = branch.offer.ok_or("missing offer")?.effect_id;
+        let req = base_req(root, vec![target_id]);
+        let plan = plan_scroll_route(r, &req, &AtomicBool::new(false));
+        assert_eq!(plan["status"], "found", "{plan}");
+        let steps = plan["solutions"][0]["steps"]
+            .as_array()
+            .ok_or("missing steps")?;
+        assert_eq!(steps.len(), 1);
+        assert_eq!(steps[0]["gained_effect_id"], target_id);
+        assert_eq!(steps[0]["target_slot"], json!(branch.choice));
+        assert_eq!(steps[0]["attempts_before"], root[51]);
+        assert_eq!(steps[0]["attempts_after"], root[51] - 1);
+        assert_eq!(steps[0]["counter_after"], word(&root, 12) + 1);
+        Ok(())
+    }
+
+    #[test]
+    fn route_multi_step_parity_and_depth5_benchmark() -> Result<(), String> {
+        let Some(exe) = crate::pc30001_test_input::game() else {
+            return Ok(());
+        };
+        let eq = crate::pc30001::Equipment::load(&exe)?;
+        let r = &eq.r;
+        let root = decode_627()?;
+
+        // Walk 2 real steps forward to obtain a reachable multi-step target.
+        let s1 = evaluate_step(r, None, &root, 0)?;
+        let b1 = &s1.branches[1];
+        let s2 = evaluate_step(r, None, &b1.record, 0)?;
+        let b2 = s2
+            .branches
+            .iter()
+            .find(|b| b.offer.is_some())
+            .ok_or("missing step2 replace")?;
+        let target = b2.offer.ok_or("missing offer")?.effect_id;
+        let mut req = base_req(root, vec![target]);
+        req.max_depth = 5;
+        let plan = plan_scroll_route(r, &req, &AtomicBool::new(false));
+        assert_eq!(plan["status"], "found", "{plan}");
+        let steps = plan["solutions"][0]["steps"]
+            .as_array()
+            .ok_or("missing steps")?;
+        assert!(!steps.is_empty() && steps.len() <= 2);
+
+        // Replay every step with evaluate_step verbatim to prove 1:1 parity.
+        let mut cur = root;
+        for step in steps {
+            let single = evaluate_step(r, None, &cur, 0)?;
+            let want_choice = step["target_slot"].as_u64().map(|n| n as usize);
+            let matched = single
+                .branches
+                .iter()
+                .find(|b| b.choice == want_choice)
+                .ok_or("missing matching branch")?;
+            assert_eq!(step["attempt_preserved"], matched.attempt_preserved);
+            assert_eq!(step["counter_after"], matched.counter_after);
+            assert_eq!(step["pity_after"], matched.pity_after);
+            if let Some(offer) = matched.offer {
+                assert_eq!(step["gained_effect_id"], offer.effect_id);
+                assert_eq!(step["gained_value"], offer.value);
+                assert_eq!(step["gained_roll"], offer.roll);
+            }
+            if let Some(paint) = matched.painting {
+                assert_eq!(step["painting_effect_id"], paint.effect_id);
+                assert_eq!(step["painting_slot"], paint.slot);
+            }
+            cur = matched.record;
+        }
+
+        // Depth-5 wall-clock benchmark searching for a reachable 3-target combo
+        // that exercises the full depth-5 frontier (up to max_states).
+        let mut bench_root = root;
+        bench_root[51] = 10;
+        let pool_idx = PoolIndex::build(r, s1.header.ctx, s1.header.mode)?;
+        let mut bench_targets = Vec::new();
+        let mut seen_groups = BTreeSet::new();
+        for e in pool_idx.bucket(true, false).iter().rev() {
+            let on_root = root[52..220]
+                .as_chunks::<24>()
+                .0
+                .iter()
+                .take(5)
+                .any(|s| word(s, 4) == e.id);
+            if !on_root && seen_groups.insert(e.group) {
+                bench_targets.push(e.id);
+                if bench_targets.len() == 3 {
+                    break;
+                }
+            }
+        }
+        let mut bench_req = base_req(bench_root, bench_targets.clone());
+        bench_req.max_depth = 5;
+        bench_req.max_states = 50_000;
+        bench_req.time_budget_ms = 30_000;
+        let bench = plan_scroll_route(r, &bench_req, &AtomicBool::new(false));
+        eprintln!(
+            "scroll_route depth-5 bench: targets={bench_targets:x?} status={} expanded={} discovered={} elapsed_ms={} deepest={}",
+            bench["status"],
+            bench["metrics"]["expanded_states"],
+            bench["metrics"]["discovered_states"],
+            bench["metrics"]["elapsed_ms"],
+            bench["metrics"]["deepest_complete_depth"],
+        );
+        assert_ne!(bench["status"], "insufficient_data");
+        Ok(())
+    }
+
+    #[test]
+    fn route_handles_preserve_attempt_on_last_attempt_and_counter_ceiling() -> Result<(), String> {
+        let Some(exe) = crate::pc30001_test_input::game() else {
+            return Ok(());
+        };
+        let eq = crate::pc30001::Equipment::load(&exe)?;
+        let r = &eq.r;
+        let mut root = decode_627()?;
+
+        // Force last attempt (1) + preservation_threshold=10000 -> attempt preserved (1 -> 1).
+        root[51] = 1;
+        let s1 = evaluate_step(r, None, &root, 10_000)?;
+        let b1 = &s1.branches[1];
+        assert!(b1.attempt_preserved);
+        assert_eq!(b1.attempts_after, 1);
+        let s2 = evaluate_step(r, None, &b1.record, 10_000)?;
+        let target = s2
+            .branches
+            .iter()
+            .find(|b| b.offer.is_some())
+            .ok_or("missing s2 offer")?
+            .offer
+            .ok_or("offer")?
+            .effect_id;
+        let mut req = base_req(root, vec![target]);
+        req.preservation_threshold = 10_000;
+        let plan = plan_scroll_route(r, &req, &AtomicBool::new(false));
+        assert_eq!(plan["status"], "found", "{plan}");
+        let steps = plan["solutions"][0]["steps"]
+            .as_array()
+            .ok_or("missing steps")?;
+        assert!(steps.iter().all(|s| s["attempt_preserved"] == true));
+        assert!(steps.iter().all(|s| s["attempts_after"] == 1));
+
+        // Counter at 65535 must NOT wrap and must return exhausted.
+        let mut max_counter = decode_627()?;
+        max_counter[12..14].copy_from_slice(&u16::MAX.to_le_bytes());
+        let exhausted = plan_scroll_route(
+            r,
+            &base_req(max_counter, vec![target]),
+            &AtomicBool::new(false),
+        );
+        assert_eq!(exhausted["status"], "exhausted");
+        assert_eq!(exhausted["reason_code"], "counter_limit_reached");
+        assert_eq!(exhausted["metrics"]["expanded_states"], 0);
+        Ok(())
+    }
+
+    #[test]
+    fn route_handles_locked_mask_across_painting_exchange_and_impossible_conflicts(
+    ) -> Result<(), String> {
+        let Some(exe) = crate::pc30001_test_input::game() else {
+            return Ok(());
+        };
+        let eq = crate::pc30001::Equipment::load(&exe)?;
+        let r = &eq.r;
+        let mut root = decode_627()?;
+        // Force painting on step 1 with residual intact -> painting lands at slot 5.
+        root[50] = 5;
+        let s1 = evaluate_step(r, None, &root, 0)?;
+        assert!(s1.painting.success);
+        let paint_at = s1.branches[0].painting.ok_or("missing paint")?.slot;
+        assert_eq!(paint_at, 5);
+        assert_eq!(remap_locked_mask(1 << 4, &s1.branches[0].origins), 1 << 4);
+
+        // Force painting exchange shift: put priority-4 placeholder ID 1 in slot 4.
+        let mut shift_root = root;
+        shift_root[152..156].copy_from_slice(&1u32.to_le_bytes());
+        shift_root[162] = 0x80;
+        let s1_shift = evaluate_step(r, None, &shift_root, 0)?;
+        assert!(s1_shift.painting.success);
+        assert_eq!(
+            s1_shift.branches[0].painting.ok_or("missing paint")?.slot,
+            4
+        );
+        assert_eq!(
+            remap_locked_mask(1 << 4, &s1_shift.branches[0].origins),
+            1 << 5
+        );
+
+        // Mutually exclusive targets: check conflict_group or conflict_mask across
+        // reachable scroll-pool effects (or against root's current occupants).
+        let pool_idx = PoolIndex::build(r, s1.header.ctx, s1.header.mode)?;
+        let mut reachable_all = Vec::new();
+        for reveal in [true, false] {
+            for special in [false, true] {
+                for e in pool_idx.bucket(reveal, special) {
+                    if !reachable_all
+                        .iter()
+                        .any(|x: &crate::scroll_completion::PoolEntry| x.id == e.id)
+                    {
+                        reachable_all.push(e.clone());
+                    }
+                }
+            }
+        }
+        if let Some((a_id, b_id, expected_code)) =
+            reachable_all.iter().enumerate().find_map(|(i, a)| {
+                reachable_all[i + 1..].iter().find_map(|b| {
+                    if a.id == b.id {
+                        return None;
+                    }
+                    if a.group == b.group {
+                        Some((a.id, b.id, "conflict_group"))
+                    } else if (a.mask0 & b.mask0) != 0 || (a.mask1 & b.mask1) != 0 {
+                        Some((a.id, b.id, "conflict_mask"))
+                    } else {
+                        None
+                    }
+                })
+            })
+        {
+            let impossible = plan_scroll_route(
+                r,
+                &base_req(decode_627()?, vec![a_id, b_id]),
+                &AtomicBool::new(false),
+            );
+            assert_eq!(impossible["status"], "impossible");
+            assert_eq!(impossible["reason_code"], expected_code);
+        } else {
+            // Fall back to checking fixed-slot capacity when this scroll pool has disjoint groups/masks.
+            let mut req_cap = base_req(
+                decode_627()?,
+                vec![reachable_all[0].id, reachable_all[1].id],
+            );
+            req_cap.locked_mask = 0x1F; // lock all 5 occupied slots (no painting room for 2 new targets)
+            let impossible = plan_scroll_route(r, &req_cap, &AtomicBool::new(false));
+            assert_eq!(impossible["status"], "impossible");
+            assert_eq!(impossible["reason_code"], "fixed_slot_capacity");
+        }
+
+        // Too many required effects (7 targets + 1 keep = 8 > 7).
+        let mut too_many = base_req(
+            decode_627()?,
+            reachable_all.iter().take(7).map(|e| e.id).collect(),
+        );
+        too_many.keep_effect_ids = vec![reachable_all[7].id];
+        let tm_res = plan_scroll_route(r, &too_many, &AtomicBool::new(false));
+        assert_eq!(tm_res["status"], "impossible");
+        assert_eq!(tm_res["reason_code"], "too_many_required_effects");
+
+        // Unknown target effect -> impossible.
+        let unknown = plan_scroll_route(
+            r,
+            &base_req(decode_627()?, vec![0xDEAD]),
+            &AtomicBool::new(false),
+        );
+        assert_eq!(unknown["status"], "impossible");
+        assert_eq!(unknown["reason_code"], "unknown_target_effect");
+        Ok(())
+    }
+
+    #[test]
+    fn route_distinguishes_depth_state_cancel_and_bad_residual() -> Result<(), String> {
+        let Some(exe) = crate::pc30001_test_input::game() else {
+            return Ok(());
+        };
+        let eq = crate::pc30001::Equipment::load(&exe)?;
+        let r = &eq.r;
+        let mut root = decode_627()?;
+        root[51] = 10;
+        let header = validate_scroll_state(r, &root, false)?;
+        let pool_idx = PoolIndex::build(r, header.ctx, header.mode)?;
+        let candidate = pool_idx
+            .bucket(true, false)
+            .iter()
+            .map(|e| e.id)
+            .find(|&id| {
+                !root[52..220]
+                    .as_chunks::<24>()
+                    .0
+                    .iter()
+                    .take(5)
+                    .any(|s| word(s, 4) == id)
+            })
+            .ok_or("missing candidate")?;
+
+        // Cancelled before start.
+        let cancelled =
+            plan_scroll_route(r, &base_req(root, vec![candidate]), &AtomicBool::new(true));
+        assert_eq!(cancelled["status"], "cancelled");
+
+        // State limit (1 = root only).
+        let mut state_lim_req = base_req(root, vec![candidate]);
+        state_lim_req.max_states = 1;
+        let state_lim = plan_scroll_route(r, &state_lim_req, &AtomicBool::new(false));
+        assert_eq!(state_lim["status"], "state_limit");
+
+        // Depth limit (1) when target is not found at depth 1.
+        let s1 = evaluate_step(r, None, &root, 0)?;
+        let not_at_depth1 = pool_idx
+            .bucket(true, false)
+            .iter()
+            .map(|e| e.id)
+            .find(|&id| {
+                !root[52..220]
+                    .as_chunks::<24>()
+                    .0
+                    .iter()
+                    .take(5)
+                    .any(|s| word(s, 4) == id)
+                    && !s1.offers.iter().any(|o| o.effect_id == id)
+            })
+            .ok_or("missing not_at_depth1")?;
+        let mut depth_lim_req = base_req(root, vec![not_at_depth1]);
+        depth_lim_req.max_depth = 1;
+        let depth_lim = plan_scroll_route(r, &depth_lim_req, &AtomicBool::new(false));
+        assert_eq!(depth_lim["status"], "depth_limit");
+        assert_eq!(depth_lim["metrics"]["deepest_complete_depth"], 1);
+
+        // Bad residual ID at painting destination slot fails closed with insufficient_data.
+        let mut bad_res = decode_627()?;
+        bad_res[50] = 5; // triggers painting
+        let offset = 56 + 24 * 5;
+        bad_res[offset..offset + 4].copy_from_slice(&0xFFFFu32.to_le_bytes());
+        let failed = plan_scroll_route(
+            r,
+            &base_req(bad_res, vec![candidate]),
+            &AtomicBool::new(false),
+        );
+        assert_eq!(failed["status"], "insufficient_data");
+        assert_eq!(failed["reason_code"], "painting_residual_invalid");
+        Ok(())
+    }
+
+    #[test]
+    fn route_ties_enumerated_up_to_max_solutions() -> Result<(), String> {
+        let Some(exe) = crate::pc30001_test_input::game() else {
+            return Ok(());
+        };
+        let eq = crate::pc30001::Equipment::load(&exe)?;
+        let r = &eq.r;
+        let root = decode_627()?;
+        // Any effect produced by painting (which fires on ALL branches? or Keep + replace)
+        // produces ties at depth 1. Find a forced painting result.
+        let mut painted_root = root;
+        painted_root[50] = 5;
+        let s1 = evaluate_step(r, None, &painted_root, 0)?;
+        assert!(s1.painting.success);
+        // Check if any painting_effect_id appears on >=2 branches at depth 1.
+        let mut counts = HashMap::<u16, usize>::new();
+        for b in &s1.branches {
+            if let Some(p) = b.painting {
+                *counts.entry(p.effect_id).or_default() += 1;
+            }
+        }
+        if let Some((&tied_id, &cnt)) = counts.iter().find(|&(_, &c)| c >= 2) {
+            let mut req = base_req(painted_root, vec![tied_id]);
+            req.max_solutions = 3;
+            let plan = plan_scroll_route(r, &req, &AtomicBool::new(false));
+            assert_eq!(plan["status"], "found");
+            let sols = plan["solutions"].as_array().ok_or("missing solutions")?;
+            assert_eq!(sols.len(), cnt.min(3));
+            assert_eq!(plan["metrics"]["all_ties_enumerated"], cnt <= 3);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn route_contract_accepts_valid_and_rejects_invalid_for_both_roles() -> Result<(), String> {
+        let mut contract = crate::Contract::load(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/contracts"),
+        )?;
+        contract.enable_pc30001()?;
+        for method in [
+            "save.scroll_completion_plan",
+            "runtime.scroll_completion_plan",
+        ] {
+            let req = json!({
+                "protocol": 1,
+                "id": "sr-1",
+                "method": method,
+                "params": {
+                    "record_hex": FEEDBACK_627_HEX,
+                    "context_digest": "a".repeat(64),
+                    "target_effect_ids": [0xDF_F0],
+                    "keep_effect_ids": [0xB6_13],
+                    "locked_mask": 0,
+                    "preservation_threshold": 0,
+                    "max_depth": 5,
+                    "max_states": 50000,
+                    "max_solutions": 3,
+                    "time_budget_ms": 5000
+                }
+            });
+            assert!(contract.request_valid(&req), "{method}");
+            let mut bad = req.clone();
+            bad["params"]["target_effect_ids"] = json!([]);
+            assert!(!contract.request_valid(&bad));
+            let mut bad2 = req.clone();
+            bad2["params"]["extra"] = json!(true);
+            assert!(!contract.request_valid(&bad2));
+            let mut bad3 = req.clone();
+            bad3["params"]["max_depth"] = json!(11);
+            assert!(!contract.request_valid(&bad3));
+
+            let resp = json!({
+                "protocol": 1,
+                "id": "sr-1",
+                "ok": true,
+                "result": {
+                    "job_id": "a".repeat(32),
+                    "kind": method,
+                    "state": "completed",
+                    "sequence": 1,
+                    "cancellable": false,
+                    "progress": null,
+                    "result": build_plan_json(
+                        RouteStatus::AlreadySatisfied,
+                        None,
+                        None,
+                        Vec::new(),
+                        Vec::new(),
+                        RouteMetrics {
+                            expanded_states: 0,
+                            discovered_states: 1,
+                            elapsed_ms: 1,
+                            deepest_complete_depth: 0,
+                            all_ties_enumerated: true,
+                        },
+                    ),
+                    "error": null
+                }
+            });
+            assert!(contract.response_valid(&resp), "{method}");
+        }
+        Ok(())
+    }
+}

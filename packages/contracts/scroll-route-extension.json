@@ -1,0 +1,455 @@
+{
+  "requests": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "protocol": {
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "method": {
+          "const": "save.scroll_completion_plan"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "record_hex": {
+              "type": "string",
+              "pattern": "^[0-9a-fA-F]{464}$"
+            },
+            "context_digest": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "target_effect_ids": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 7,
+              "uniqueItems": true,
+              "items": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 65535
+              }
+            },
+            "keep_effect_ids": {
+              "type": "array",
+              "maxItems": 7,
+              "uniqueItems": true,
+              "items": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 65535
+              }
+            },
+            "locked_mask": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 127
+            },
+            "preservation_threshold": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10000
+            },
+            "max_depth": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10
+            },
+            "max_states": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100000
+            },
+            "max_solutions": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 5
+            },
+            "time_budget_ms": {
+              "type": "integer",
+              "minimum": 100,
+              "maximum": 30000
+            }
+          },
+          "required": [
+            "record_hex",
+            "context_digest",
+            "target_effect_ids"
+          ]
+        }
+      },
+      "required": [
+        "protocol",
+        "id",
+        "method",
+        "params"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "protocol": {
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "method": {
+          "const": "runtime.scroll_completion_plan"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "record_hex": {
+              "type": "string",
+              "pattern": "^[0-9a-fA-F]{464}$"
+            },
+            "context_digest": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "target_effect_ids": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 7,
+              "uniqueItems": true,
+              "items": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 65535
+              }
+            },
+            "keep_effect_ids": {
+              "type": "array",
+              "maxItems": 7,
+              "uniqueItems": true,
+              "items": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 65535
+              }
+            },
+            "locked_mask": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 127
+            },
+            "preservation_threshold": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10000
+            },
+            "max_depth": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10
+            },
+            "max_states": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100000
+            },
+            "max_solutions": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 5
+            },
+            "time_budget_ms": {
+              "type": "integer",
+              "minimum": 100,
+              "maximum": 30000
+            }
+          },
+          "required": [
+            "record_hex",
+            "context_digest",
+            "target_effect_ids"
+          ]
+        }
+      },
+      "required": [
+        "protocol",
+        "id",
+        "method",
+        "params"
+      ]
+    }
+  ],
+  "definitions": {
+    "ScrollRoutePlan": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "status": {
+          "enum": [
+            "already_satisfied",
+            "found",
+            "impossible",
+            "exhausted",
+            "depth_limit",
+            "state_limit",
+            "time_limit",
+            "cancelled",
+            "insufficient_data"
+          ]
+        },
+        "reason_code": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 64
+        },
+        "reason_detail": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 512
+        },
+        "reason_effect_ids": {
+          "type": "array",
+          "maxItems": 7,
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535
+          }
+        },
+        "solutions": {
+          "type": "array",
+          "maxItems": 5,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "steps": {
+                "type": "array",
+                "maxItems": 10,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "step": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 10
+                    },
+                    "action": {
+                      "enum": [
+                        "keep",
+                        "replace"
+                      ]
+                    },
+                    "target_slot": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "minimum": 0,
+                      "maximum": 6
+                    },
+                    "replaced_effect_id": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "minimum": 1,
+                      "maximum": 65535
+                    },
+                    "gained_effect_id": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "minimum": 1,
+                      "maximum": 65535
+                    },
+                    "gained_value": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "gained_roll": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "minimum": 0,
+                      "maximum": 100
+                    },
+                    "painting_effect_id": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "minimum": 1,
+                      "maximum": 65535
+                    },
+                    "painting_slot": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "minimum": 0,
+                      "maximum": 6
+                    },
+                    "attempt_preserved": {
+                      "type": "boolean"
+                    },
+                    "attempts_before": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 255
+                    },
+                    "attempts_after": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 255
+                    },
+                    "counter_after": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 65535
+                    },
+                    "pity_after": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 255
+                    },
+                    "result_effects": {
+                      "type": "array",
+                      "maxItems": 7,
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "slot": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 6
+                          },
+                          "effect_id": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 65535
+                          },
+                          "value": {
+                            "type": "integer"
+                          },
+                          "roll_percent": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "star": {
+                            "type": "boolean"
+                          },
+                          "is_grace": {
+                            "type": "boolean"
+                          },
+                          "is_locked": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "slot",
+                          "effect_id",
+                          "value",
+                          "roll_percent",
+                          "star",
+                          "is_grace",
+                          "is_locked"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "step",
+                    "action",
+                    "target_slot",
+                    "replaced_effect_id",
+                    "gained_effect_id",
+                    "gained_value",
+                    "gained_roll",
+                    "painting_effect_id",
+                    "painting_slot",
+                    "attempt_preserved",
+                    "attempts_before",
+                    "attempts_after",
+                    "counter_after",
+                    "pity_after",
+                    "result_effects"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "steps"
+            ]
+          }
+        },
+        "metrics": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "expanded_states": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100000
+            },
+            "discovered_states": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100000
+            },
+            "elapsed_ms": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "deepest_complete_depth": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10
+            },
+            "all_ties_enumerated": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "expanded_states",
+            "discovered_states",
+            "elapsed_ms",
+            "deepest_complete_depth",
+            "all_ties_enumerated"
+          ]
+        }
+      },
+      "required": [
+        "status",
+        "reason_code",
+        "reason_detail",
+        "reason_effect_ids",
+        "solutions",
+        "metrics"
+      ]
+    }
+  },
+  "job_kinds": [
+    "save.scroll_completion_plan",
+    "runtime.scroll_completion_plan"
+  ]
+}

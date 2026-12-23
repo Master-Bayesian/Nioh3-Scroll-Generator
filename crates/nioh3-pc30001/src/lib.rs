@@ -12,7 +12,11 @@ pub use math::{Revision, ScrollMath, Selection};
 pub use resources::Resources;
 
 pub use archive::{archive_digest, is_exact_pinned_executable, verify_executable, EXE_SHA256};
-pub use catalog::{rule_presentation, Catalog, Locale, RulePresentation};
+pub use catalog::{
+    effect_scope_mask, rule_presentation, Catalog, EffectValueParams, Locale, RulePresentation,
+    EFFECT_SCOPE_ACCESSORY, EFFECT_SCOPE_ARMOR, EFFECT_SCOPE_MELEE, EFFECT_SCOPE_RANGED,
+    EFFECT_SCOPE_SCROLL, EFFECT_SCOPE_SOUL_CORE,
+};
 pub type Result<T> = std::result::Result<T, String>;
 pub const VERSION: &str = "3.0.1.0";
 

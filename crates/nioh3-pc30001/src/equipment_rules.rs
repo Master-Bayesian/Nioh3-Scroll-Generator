@@ -807,11 +807,25 @@ impl Resources {
         &self,
         item: u16,
         slots: &mut [[u8; 24]; 7],
-        mut tracked: usize,
+        tracked: usize,
     ) -> Result<usize> {
         if tracked >= slots.len() {
             return Err("slot index".into());
         }
+        let origins = self.exchange_tracking_all(item, slots)?;
+        origins
+            .iter()
+            .position(|&origin| origin == tracked)
+            .ok_or_else(|| "slot index".into())
+    }
+
+    /// Sort all seven slots by native priority and return `origins`, where
+    /// `origins[new_index]` is the original physical slot index before sorting.
+    pub fn exchange_tracking_all(
+        &self,
+        item: u16,
+        slots: &mut [[u8; 24]; 7],
+    ) -> Result<[usize; 7]> {
         let [a, b] = innate(self.item(item)?);
         let mut priorities = [0; 7];
         for (i, s) in slots.iter().enumerate() {
@@ -836,20 +850,17 @@ impl Resources {
                 3
             };
         }
+        let mut origins = [0, 1, 2, 3, 4, 5, 6];
         for i in 0..7 {
             for j in i + 1..7 {
                 if priorities[j] < priorities[i] {
                     slots.swap(i, j);
-                    if tracked == i {
-                        tracked = j;
-                    } else if tracked == j {
-                        tracked = i;
-                    }
+                    origins.swap(i, j);
                     priorities.swap(i, j)
                 }
             }
         }
-        Ok(tracked)
+        Ok(origins)
     }
 }
 

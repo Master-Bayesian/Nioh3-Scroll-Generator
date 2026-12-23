@@ -154,6 +154,26 @@ fn extend(value: &mut Value) {
                         "blacksmith_graces".into(),
                         json!({"type":"array","maxItems":64,"items":{"type":"integer","minimum":0,"maximum":65535}}),
                     );
+                    p.insert(
+                        "effect_metadata".into(),
+                        json!({
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "required": ["raw_rarity_tier", "star", "hell", "grace", "journey_start", "scope", "payload_group"],
+                                "properties": {
+                                    "raw_rarity_tier": {"type": "integer", "minimum": 0, "maximum": 5},
+                                    "star": {"type": "boolean"},
+                                    "hell": {"type": "boolean"},
+                                    "grace": {"type": "boolean"},
+                                    "journey_start": {"type": ["integer", "null"], "enum": [1, 3, 4, null]},
+                                    "scope": {"type": "integer", "minimum": 0, "maximum": 63},
+                                    "payload_group": {"type": ["integer", "null"], "minimum": 1, "maximum": 65535}
+                                }
+                            }
+                        }),
+                    );
                 }
                 if p.contains_key("hell_skill") && p.contains_key("inventory_key") {
                     p.insert(
@@ -378,6 +398,7 @@ fn extend_player_editor(request: &mut Value, response: &mut Value) -> Result<(),
         include_str!("../../../packages/contracts/player-editor-extension.json"),
         include_str!("../../../packages/contracts/equipment-batch-extension.json"),
         include_str!("../../../packages/contracts/grace-seeker-extension.json"),
+        include_str!("../../../packages/contracts/scroll-route-extension.json"),
     ] {
         merge_editor_extension(request, response, raw)?;
     }

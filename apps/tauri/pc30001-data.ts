@@ -9,15 +9,18 @@ export let pc30001=false
 export let pc30001Problem=''
 export type GameLanguage='zh-CN'|'en-US'|'ja-JP'
 interface Entry {id:number; name:string; mode:number; category:number; subtype:number; school:number; set_id:number; core:boolean; placeholder:boolean}
-interface Effect {id:number; name:string; argument:string|null; group:number; category:number;star:boolean; raw_rarity_tier:number; journey_start:number|null; scroll_special:boolean; scroll_weights:number[]}
+interface EffectValueParams {scale:number; base:number; lo:number; hi:number; fam_scale:number; fam_base:number; fam_hi:number; acc_scale:number; acc_base:number; acc_lo:number; acc_hi:number; upper20:boolean}
+interface Effect {id:number; name:string; argument:string|null; group:number; category:number;star:boolean; hell?:boolean; grace?:boolean; raw_rarity_tier:number; journey_start:number|null; scroll_special:boolean; scroll_weights:number[]; scope?:number; payload_group?:number|null; value_params?:EffectValueParams}
 type RulePresentation = {kind:'percent'|'seconds';value:number} | {kind:'grade';value:string} | {kind:'none'}
 interface Rule {id:number; name:string; qualifier:string; presentation:RulePresentation; suffix:string}
 interface Enemy {id:number; name:string}
 export const installedEnemies = new Map<number,string>()
 export const installedRules = new Map<number,{name:string; category:string; label:string; suffix:Record<GameLanguage,string>; presentation:RulePresentation}>()
 export const installedEffects = new Map<number,{
-  name:string; names:Record<GameLanguage,string>; raw_rarity_tier:number; journey_start:number|null; scroll_special:boolean
+  name:string; names:Record<GameLanguage,string>; raw_rarity_tier:number; journey_start:number|null; scroll_special:boolean;
+  star?:boolean; hell?:boolean; grace?:boolean; scope?:number; payload_group?:number|null; value_params?:EffectValueParams
 }>()
+export const installedLevelCurve:number[][]=[]
 export const installedTerrainLabels = new Map<number,string>()
 export const installedSkillNames = new Map<number,string>()
 export const possessedKeys = new Set<number>()
@@ -31,6 +34,7 @@ export interface GameData {
   items:Record<string,Entry>
   effects:Record<string,Effect>
   terrain_effect_names:Record<string,string>
+  level_curve?:number[][]
   levels:{first:number;last:number;displayed:number[]}
 }
 
@@ -166,9 +170,12 @@ export function installPC30001(zh:GameData,en:GameData,ja:GameData){
     const name=named(chinese,english,japanese,e.id)
     // The scroll UI resolves collisions by ID in the active pool and locale.
     installedEffects.set(e.id,{name,names:{'zh-CN':chinese,'en-US':english,'ja-JP':japanese},
-      raw_rarity_tier:e.raw_rarity_tier,journey_start:e.journey_start,scroll_special:e.scroll_special})
+      raw_rarity_tier:e.raw_rarity_tier,journey_start:e.journey_start,scroll_special:e.scroll_special,
+      star:e.star,hell:e.hell,grace:e.grace,scope:e.scope,payload_group:e.payload_group??null,value_params:e.value_params})
     return {id,name}
   })
+  installedLevelCurve.length=0
+  if(zh.level_curve)installedLevelCurve.push(...zh.level_curve)
   const levels=catalog.levels as Record<string,number|null>
   for(const key of Object.keys(levels))delete levels[key]
   displayed.forEach((value,index)=>{levels[String(value)]??=first+index})

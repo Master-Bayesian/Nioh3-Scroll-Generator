@@ -14,21 +14,7 @@ fn effect(value: &Replacement) -> Value {
     json!({"slot":value.slot,"effect_id":value.effect_id,"roll":value.roll,"value":value.value})
 }
 
-pub fn prediction_json(
-    data_root: &Path,
-    context: &EngineContext,
-    params: &Value,
-) -> Result<Value, HostError> {
-    let supported = matches!(context,EngineContext::Production(c) if c.game_file_version==GameFileVersion(2,0,2,0));
-    let pc = matches!(context,EngineContext::Production(c) if matches!(c.game_file_version, GameFileVersion(3,0,1,0) | GameFileVersion(3,0,2,0)));
-    if (!supported && !pc) || params["context_digest"].as_str() != Some(context.digest()) {
-        return Err(HostError::rejected(
-            "Scroll prediction requires the matching production context",
-        ));
-    }
-    let text = params["record_hex"]
-        .as_str()
-        .ok_or_else(HostError::invalid_request)?;
+pub(crate) fn decode_record_hex(text: &str) -> Result<ScrollRecordBytes, HostError> {
     if text.len() != 0xE8 * 2 {
         return Err(HostError::invalid_request());
     }
@@ -44,8 +30,33 @@ pub fn prediction_json(
                 .ok_or_else(HostError::invalid_request)
         })
         .collect();
-    let record =
-        ScrollRecordBytes::from_slice(&bytes?).map_err(|_| HostError::invalid_request())?;
+    ScrollRecordBytes::from_slice(&bytes?).map_err(|_| HostError::invalid_request())
+}
+
+pub(crate) fn context_supports_pc3(context: &EngineContext) -> bool {
+    matches!(
+        context,
+        EngineContext::Production(c)
+            if matches!(c.game_file_version, GameFileVersion(3, 0, 1, 0) | GameFileVersion(3, 0, 2, 0))
+    )
+}
+
+pub fn prediction_json(
+    data_root: &Path,
+    context: &EngineContext,
+    params: &Value,
+) -> Result<Value, HostError> {
+    let supported = matches!(context,EngineContext::Production(c) if c.game_file_version==GameFileVersion(2,0,2,0));
+    let pc = context_supports_pc3(context);
+    if (!supported && !pc) || params["context_digest"].as_str() != Some(context.digest()) {
+        return Err(HostError::rejected(
+            "Scroll prediction requires the matching production context",
+        ));
+    }
+    let text = params["record_hex"]
+        .as_str()
+        .ok_or_else(HostError::invalid_request)?;
+    let record = decode_record_hex(text)?;
     if pc {
         let threshold = params
             .get("preservation_threshold")
@@ -81,22 +92,194 @@ use nioh3_pc30001::{
     Resources, Revision,
 };
 
-type Slots = [[u8; 24]; 7];
+pub(crate) type Slots = [[u8; 24]; 7];
 
-fn installed_prediction(
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ValidatedScrollHeader {
+    pub ctx: ScrollContext,
+    pub mode: u8,
+    pub level: u16,
+    pub seed: u32,
+    pub counter: u16,
+    pub pity: u8,
+    pub attempts: u8,
+    pub occupied: usize,
+    pub painted: bool,
+    pub slots: Slots,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ScrollOffer {
+    pub slot: usize,
+    pub bytes: [u8; 24],
+    pub effect_id: u16,
+    pub roll: u8,
+    pub value: i32,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ScrollPaintingInfo {
+    pub eligible: bool,
+    pub draw: u32,
+    pub threshold: u32,
+    pub success: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ScrollBranchStep {
+    pub choice: Option<usize>,
+    pub offer: Option<ScrollOffer>,
+    pub replaced_effect_id: Option<u16>,
+    pub painting: Option<ScrollOffer>,
+    pub attempt_preserved: bool,
+    pub attempts_before: u8,
+    pub attempts_after: u8,
+    pub counter_after: u16,
+    pub pity_after: u8,
+    /// Origin mapping from `exchange_tracking_all`: `origins[new_idx]` is the
+    /// physical slot index before sorting. Identity `[0,1,2,3,4,5,6]` when
+    /// painting did not run.
+    pub origins: [usize; 7],
+    pub record: [u8; 232],
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct ScrollStepPlan {
+    pub header: ValidatedScrollHeader,
+    pub offers: Vec<ScrollOffer>,
+    pub painting: ScrollPaintingInfo,
+    pub branches: Vec<ScrollBranchStep>,
+}
+
+/// Pre-indexed scroll candidate table for one fixed `(ctx, mode)`.
+/// Preserves the exact row iteration order and weight calculations of
+/// `Resources::candidates`.
+#[derive(Clone, Debug)]
+pub(crate) struct PoolEntry {
+    pub id: u16,
+    pub group: u16,
+    pub category: u8,
+    pub mask0: u32,
+    pub mask1: u32,
+    pub weight: u32,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct PoolIndex {
+    pub ctx: ScrollContext,
+    pub mode: u8,
+    pub base_caps: [u8; 32],
+    /// Indexed by `(usize::from(reveal) << 1) | usize::from(special)`.
+    entries: [Vec<PoolEntry>; 4],
+}
+
+impl PoolIndex {
+    pub(crate) fn build(r: &Resources, ctx: ScrollContext, mode: u8) -> Result<Self, String> {
+        let school = long(r.item(ctx.item)?, 176);
+        let weight_ctx = ctx.weight()?;
+        let base_caps = r.capacities(ctx.grade);
+        let col_false = r.weight_slot(ctx.item, mode, false)?;
+        let col_true = r.weight_slot(ctx.item, mode, true)?;
+        let mut entries: [Vec<PoolEntry>; 4] = Default::default();
+        for x in r.effect.rows().iter().skip(1) {
+            if !x[206..214].iter().any(|&b| b != 0) {
+                continue;
+            }
+            let flags = long(x, 28);
+            if flags & 64 == 0
+                || flags & 4 != 0 && school & 2048 == 0
+                || flags & 8 != 0 && school & 4096 == 0
+            {
+                continue;
+            }
+            let id = word(x, 0);
+            let group = word(x, 2);
+            let g_row = r.group(group)?;
+            let category = word(g_row, 36) as u8;
+            if base_caps.get(usize::from(category)).copied().unwrap_or(0) == 0 {
+                continue;
+            }
+            let mask0 = long(g_row, 84);
+            let mask1 = long(g_row, 88);
+            let w_false = r.effect_weight(x, col_false, weight_ctx)?;
+            let w_true = r.effect_weight(x, col_true, weight_ctx)?;
+            for (reveal, w) in [(false, w_false), (true, w_true)] {
+                if w == 0 {
+                    continue;
+                }
+                for special in [false, true] {
+                    if (CandidateSlot::Replacement { special }).matches(flags, x[32] & 8 != 0) {
+                        let bucket = (usize::from(reveal) << 1) | usize::from(special);
+                        entries[bucket].push(PoolEntry {
+                            id,
+                            group,
+                            category,
+                            mask0,
+                            mask1,
+                            weight: w,
+                        });
+                    }
+                }
+            }
+        }
+        Ok(Self {
+            ctx,
+            mode,
+            base_caps,
+            entries,
+        })
+    }
+
+    pub(crate) fn bucket(&self, reveal: bool, special: bool) -> &[PoolEntry] {
+        &self.entries[(usize::from(reveal) << 1) | usize::from(special)]
+    }
+
+    pub(crate) fn candidates(
+        &self,
+        r: &Resources,
+        reveal: bool,
+        special: bool,
+        old: Option<u16>,
+        prior_groups: &[u16],
+        caps: &[u8; 32],
+    ) -> Result<Vec<(u16, u32)>, String> {
+        let mut prior_masks = Vec::with_capacity(prior_groups.len());
+        for &prior in prior_groups {
+            let p = r.group(prior)?;
+            prior_masks.push((prior, long(p, 84), long(p, 88)));
+        }
+        let mut out = Vec::new();
+        'row: for entry in self.bucket(reveal, special) {
+            if Some(entry.id) == old || caps[usize::from(entry.category)] == 0 {
+                continue;
+            }
+            for &(prior, pm0, pm1) in &prior_masks {
+                if entry.group == prior || (pm0 & entry.mask0) != 0 || (pm1 & entry.mask1) != 0 {
+                    continue 'row;
+                }
+            }
+            out.push((entry.id, entry.weight));
+        }
+        Ok(out)
+    }
+}
+
+pub(crate) fn validate_scroll_state(
     r: &Resources,
-    record: &ScrollRecordBytes,
-    threshold: u32,
-) -> Result<Value, String> {
-    let b = record.as_bytes();
-    let ctx = ScrollContext::new(record.record_type(), b[48])?;
+    b: &[u8; 232],
+    require_attempts: bool,
+) -> Result<ValidatedScrollHeader, String> {
+    let item_id = word(b, 0);
+    let ctx = ScrollContext::new(item_id, b[48])?;
     let rev = Revision::read(b[15])?;
-    let level = record.level();
-    let seed = record.displayed_seed();
-    let counter = record.completion_salt();
-    let next = counter.checked_add(1).ok_or("counter overflow")?;
+    let level = u16::from_le_bytes([b[6], b[7]]);
+    let seed = long(b, 32);
+    let counter = word(b, 12);
     let (pity, attempts) = (b[50], b[51]);
-    if !(1..=200).contains(&level) || attempts == 0 {
+    if !(1..=200).contains(&level) {
+        return Err("invalid level".into());
+    }
+    if require_attempts && attempts == 0 {
         return Err("invalid level or no attempts".into());
     }
     let (mode, _) = r
@@ -136,114 +319,180 @@ fn installed_prediction(
     if n == 0 {
         return Err("empty scroll".into());
     }
-    let replace =
-        |source: &Slots, target: usize, salt: u16, prior: &[u16]| -> Result<[u8; 24], String> {
-            // Preserve all 7 physical (id, roll) pairs for reroll_seed (2500CE7..D4B).
-            let entries = source.map(|s| (long(&s, 4), s[12]));
-            let (_, mut rng) = sc::reroll_seed(seed, ctx.grade, target as u8, salt, entries)?;
-            let mut caps = r.capacities(ctx.grade);
-            let mut used = [0; 32];
-            let mut groups = prior.to_vec();
-            for (i, s) in source[..n].iter().enumerate() {
-                if i == target {
-                    continue;
-                }
-                let id_u16 = u16::try_from(long(s, 4))
-                    .map_err(|_| format!("slot {i}: unsupported effect id {:#x}", long(s, 4)))?;
-                let effect = r
-                    .effect(id_u16)
-                    .map_err(|_| format!("slot {i}: unknown effect id {id_u16}"))?;
-                groups.push(word(effect, 2));
-                if s[14] & 3 == 0 {
-                    let c = usize::from(s[13] & 63);
-                    caps[c] = caps[c].saturating_sub(1);
-                    used[c] += 1;
-                }
-            }
-            if target < n && !r.category_pool(ctx.grade, &used)?.is_empty() {
-                r.category_allocator(ctx.grade, &mut used, 0, &mut rng)?;
-            }
-            // Preserve target tail on occupied replacements (tested by installed_calamity_path_round_trips);
-            // for painting into target == n, mask tail_1 to bit 0 per PC 3.0.2.0 2500DB6..DC2.
-            let tail_1 = if target < n {
-                long(&source[target], 0x14)
-            } else {
-                long(&source[target], 0x14) & 1
-            };
-            // PC 3.0.2.0 2500FA2 compares the original target ID even when target == n.
-            let old = match long(&source[target], 4) {
-                0 | u32::MAX => None,
-                raw => u16::try_from(raw).ok(),
-            };
-            let pool = r.candidates(
-                ctx,
-                CandidateFilter {
-                    column: r.weight_slot(ctx.item, mode, target < n)?,
-                    old,
-                    prior_groups: &groups,
-                    caps: &caps,
-                    slot: CandidateSlot::replacement(tail_1),
-                },
-            )?;
-            let (id, v) = r.replacement(&pool, ctx.grade, level, &mut rng)?;
-            if v.category >= 32 {
-                return Err("unsupported category".into());
-            }
-            let mut result = [0; 24];
-            if target < n {
-                result[0x10..].copy_from_slice(&source[target][0x10..]);
-            } else {
-                result[0x14..0x18].copy_from_slice(&tail_1.to_le_bytes());
-            }
-            result[4..6].copy_from_slice(&id.to_le_bytes());
-            result[14] = (r.effect(id)?[32] >> 1) & 4;
-            v.apply(&mut result);
-            Ok(result)
-        };
-    let describe = |slot: usize, s: &[u8; 24]| json!({"slot":slot,"effect_id":word(s,4),"roll":s[12],"value":long(s,8) as i32});
-    let mut prior = vec![];
-    let mut choices = vec![];
-    let mut candidates = vec![];
-    for (i, s) in slots[..n].iter().enumerate() {
+    Ok(ValidatedScrollHeader {
+        ctx,
+        mode,
+        level,
+        seed,
+        counter,
+        pity,
+        attempts,
+        occupied: n,
+        painted: b[27] & 32 != 0,
+        slots,
+    })
+}
+
+fn describe_offer(slot: usize, s: &[u8; 24]) -> ScrollOffer {
+    ScrollOffer {
+        slot,
+        bytes: *s,
+        effect_id: word(s, 4),
+        roll: s[12],
+        value: long(s, 8) as i32,
+    }
+}
+
+fn replace_slot(
+    r: &Resources,
+    pool_index: Option<&PoolIndex>,
+    header: &ValidatedScrollHeader,
+    source: &Slots,
+    target: usize,
+    salt: u16,
+    prior: &[u16],
+) -> Result<[u8; 24], String> {
+    let ctx = header.ctx;
+    let n = header.occupied;
+    // Preserve all 7 physical (id, roll) pairs for reroll_seed (2500CE7..D4B).
+    let entries = source.map(|s| (long(&s, 4), s[12]));
+    let (_, mut rng) = sc::reroll_seed(header.seed, ctx.grade, target as u8, salt, entries)?;
+    let mut caps = pool_index.map_or_else(|| r.capacities(ctx.grade), |idx| idx.base_caps);
+    let mut used = [0; 32];
+    let mut groups = prior.to_vec();
+    for (i, s) in source[..n].iter().enumerate() {
+        if i == target {
+            continue;
+        }
+        let id_u16 = u16::try_from(long(s, 4))
+            .map_err(|_| format!("slot {i}: unsupported effect id {:#x}", long(s, 4)))?;
+        let effect = r
+            .effect(id_u16)
+            .map_err(|_| format!("slot {i}: unknown effect id {id_u16}"))?;
+        groups.push(word(effect, 2));
+        if s[14] & 3 == 0 {
+            let c = usize::from(s[13] & 63);
+            caps[c] = caps[c].saturating_sub(1);
+            used[c] += 1;
+        }
+    }
+    if target < n && !r.category_pool(ctx.grade, &used)?.is_empty() {
+        r.category_allocator(ctx.grade, &mut used, 0, &mut rng)?;
+    }
+    // Preserve target tail on occupied replacements (tested by installed_calamity_path_round_trips);
+    // for painting into target == n, mask tail_1 to bit 0 per PC 3.0.2.0 2500DB6..DC2.
+    let tail_1 = if target < n {
+        long(&source[target], 0x14)
+    } else {
+        long(&source[target], 0x14) & 1
+    };
+    // PC 3.0.2.0 2500FA2 compares the original target ID even when target == n.
+    let old = match long(&source[target], 4) {
+        0 | u32::MAX => None,
+        raw => u16::try_from(raw).ok(),
+    };
+    let pool = match pool_index {
+        Some(idx)
+            if idx.ctx.item == ctx.item
+                && idx.ctx.grade == ctx.grade
+                && idx.mode == header.mode =>
+        {
+            idx.candidates(r, target < n, tail_1 & 1 != 0, old, &groups, &caps)?
+        }
+        _ => r.candidates(
+            ctx,
+            CandidateFilter {
+                column: r.weight_slot(ctx.item, header.mode, target < n)?,
+                old,
+                prior_groups: &groups,
+                caps: &caps,
+                slot: CandidateSlot::replacement(tail_1),
+            },
+        )?,
+    };
+    let (id, v) = r.replacement(&pool, ctx.grade, header.level, &mut rng)?;
+    if v.category >= 32 {
+        return Err("unsupported category".into());
+    }
+    let mut result = [0; 24];
+    if target < n {
+        result[0x10..].copy_from_slice(&source[target][0x10..]);
+    } else {
+        result[0x14..0x18].copy_from_slice(&tail_1.to_le_bytes());
+    }
+    result[4..6].copy_from_slice(&id.to_le_bytes());
+    result[14] = (r.effect(id)?[32] >> 1) & 4;
+    v.apply(&mut result);
+    Ok(result)
+}
+
+fn validate_painting_effect(r: &Resources, i: usize, raw: u32) -> Result<&[u8; 216], String> {
+    if raw == 0 {
+        return Err(format!("slot {i}: invalid effect id {raw:#x}"));
+    }
+    let id = u16::try_from(raw).map_err(|_| format!("slot {i}: unsupported effect id {raw:#x}"))?;
+    r.effect(id)
+        .map_err(|_| format!("slot {i}: unknown effect id {id}"))
+}
+
+/// Shared single-step ordinary-clear transition used verbatim by both
+/// `installed_prediction` and the bounded BFS route planner in `scroll_route`.
+///
+/// Generates ALL native offers in native order BEFORE any caller-side lock
+/// filtering so `prior_groups` exclusion matches the game identically.
+pub(crate) fn evaluate_step(
+    r: &Resources,
+    pool_index: Option<&PoolIndex>,
+    b: &[u8; 232],
+    threshold: u32,
+) -> Result<ScrollStepPlan, String> {
+    let header = validate_scroll_state(r, b, true)?;
+    let next = header.counter.checked_add(1).ok_or("counter overflow")?;
+    let n = header.occupied;
+    let mut prior = Vec::new();
+    let mut offers = Vec::new();
+    for (i, s) in header.slots[..n].iter().enumerate() {
         if s[13] & 64 != 0 || s[14] & 2 != 0 || long(s, 4) == 1 {
             continue;
         }
-        let new = replace(&slots, i, counter, &prior)?;
+        let new = replace_slot(
+            r,
+            pool_index,
+            &header,
+            &header.slots,
+            i,
+            header.counter,
+            &prior,
+        )?;
         prior.push(word(&new, 0));
-        candidates.push(describe(i, &new));
-        choices.push((i, new));
+        offers.push(describe_offer(i, &new));
     }
-    let ticket = r.painting_ticket(seed, pity)?;
-    let eligible = n < 7 && b[27] & 32 == 0 && r.painting_eligible(b[48], n);
+    let ticket = r.painting_ticket(header.seed, header.pity)?;
+    let eligible = n < 7 && !header.painted && r.painting_eligible(b[48], n);
     let success = eligible && ticket.accepted();
-    let preserved = sc::preserve_attempt(seed, counter, threshold);
-    let painting_effect = |i: usize, raw: u32| {
-        if raw == 0 {
-            return Err(format!("slot {i}: invalid effect id {raw:#x}"));
-        }
-        let id =
-            u16::try_from(raw).map_err(|_| format!("slot {i}: unsupported effect id {raw:#x}"))?;
-        r.effect(id)
-            .map_err(|_| format!("slot {i}: unknown effect id {id}"))
-    };
+    let preserved = sc::preserve_attempt(header.seed, header.counter, threshold);
     if success {
         // Validate the original residual before any branch overwrites it.
-        let raw = long(&slots[n], 4);
+        let raw = long(&header.slots[n], 4);
         if raw != u32::MAX {
-            painting_effect(n, raw)?;
+            validate_painting_effect(r, n, raw)?;
         }
     }
-    let mut branches = vec![];
-    for choice in std::iter::once(None).chain(choices.into_iter().map(Some)) {
+    let attempts_after = header.attempts - u8::from(!preserved);
+    let mut branches = Vec::with_capacity(1 + offers.len());
+    for choice in std::iter::once(None).chain(offers.iter().copied().map(Some)) {
         let mut bytes = *b;
-        let mut after = slots;
-        if let Some((i, new)) = choice {
-            after[i] = new;
-        }
+        let mut after = header.slots;
+        let replaced_effect_id = choice.map(|offer| {
+            let old_id = word(&after[offer.slot], 4);
+            after[offer.slot] = offer.bytes;
+            old_id
+        });
         bytes[12..14].copy_from_slice(&next.to_le_bytes());
-        bytes[51] -= u8::from(!preserved);
+        bytes[51] = attempts_after;
+        let mut origins = [0, 1, 2, 3, 4, 5, 6];
         let painting = if success {
-            let new = replace(&after, n, next, &[])?;
+            let new = replace_slot(r, pool_index, &header, &after, n, next, &[])?;
             after[n] = new;
             // PC 3.0.2.0 3478C2..34798F refreshes all seven prefixes before 347CB4.
             for (i, slot) in after.iter_mut().enumerate() {
@@ -251,24 +500,91 @@ fn installed_prediction(
                 if raw == u32::MAX {
                     continue;
                 }
-                let effect = painting_effect(i, raw)?;
+                let effect = validate_painting_effect(r, i, raw)?;
                 slot[..2].copy_from_slice(&effect[2..4]);
             }
-            let at = r.exchange_tracking(ctx.item, &mut after, n)?;
+            origins = r.exchange_tracking_all(header.ctx.item, &mut after)?;
+            let at = origins
+                .iter()
+                .position(|&origin| origin == n)
+                .ok_or_else(|| "painting slot tracking failed".to_string())?;
             bytes[27] |= 32;
-            Some(describe(at, &after[at]))
+            Some(describe_offer(at, &after[at]))
         } else {
             if eligible {
-                bytes[50] = sc::failed_pity(pity)
+                bytes[50] = sc::failed_pity(header.pity);
             }
             None
         };
         bytes[52..220].copy_from_slice(after.as_flattened());
-        branches.push(json!({"choice":choice.map(|(i,_)|i),"painting_effect":painting,"record_hex":bytes.iter().map(|b|format!("{b:02x}")).collect::<String>()}));
+        branches.push(ScrollBranchStep {
+            choice: choice.map(|o| o.slot),
+            offer: choice,
+            replaced_effect_id,
+            painting,
+            attempt_preserved: preserved,
+            attempts_before: header.attempts,
+            attempts_after,
+            counter_after: next,
+            pity_after: bytes[50],
+            origins,
+            record: bytes,
+        });
     }
-    Ok(
-        json!({"completion_prediction":{"ordinary_completion_only":true,"reveal_status":"unknown","seed":seed,"counter":counter,"pity":pity,"attempts":attempts,"candidates":candidates,"painting":{"eligible":eligible,"draw":ticket.draw,"threshold":ticket.threshold,"success":success},"branches":branches}}),
-    )
+    Ok(ScrollStepPlan {
+        header,
+        offers,
+        painting: ScrollPaintingInfo {
+            eligible,
+            draw: ticket.draw,
+            threshold: ticket.threshold,
+            success,
+        },
+        branches,
+    })
+}
+
+fn offer_json(offer: &ScrollOffer) -> Value {
+    json!({"slot":offer.slot,"effect_id":offer.effect_id,"roll":offer.roll,"value":offer.value})
+}
+
+fn installed_prediction(
+    r: &Resources,
+    record: &ScrollRecordBytes,
+    threshold: u32,
+) -> Result<Value, String> {
+    let b: &[u8; 232] = record.as_bytes();
+    let step = evaluate_step(r, None, b, threshold)?;
+    let candidates: Vec<_> = step.offers.iter().map(offer_json).collect();
+    let branches: Vec<_> = step
+        .branches
+        .iter()
+        .map(|branch| {
+            json!({
+                "choice": branch.choice,
+                "painting_effect": branch.painting.as_ref().map(offer_json),
+                "record_hex": branch.record.iter().map(|byte| format!("{byte:02x}")).collect::<String>(),
+            })
+        })
+        .collect();
+    Ok(json!({
+        "completion_prediction": {
+            "ordinary_completion_only": true,
+            "reveal_status": "unknown",
+            "seed": step.header.seed,
+            "counter": step.header.counter,
+            "pity": step.header.pity,
+            "attempts": step.header.attempts,
+            "candidates": candidates,
+            "painting": {
+                "eligible": step.painting.eligible,
+                "draw": step.painting.draw,
+                "threshold": step.painting.threshold,
+                "success": step.painting.success,
+            },
+            "branches": branches,
+        }
+    }))
 }
 
 #[cfg(test)]
@@ -288,6 +604,41 @@ mod tests {
             })
             .collect();
         ScrollRecordBytes::from_slice(&bytes).map_err(|e| format!("{e:?}"))
+    }
+
+    #[test]
+    fn pool_index_matches_resources_candidates_order_and_weights() -> Result<(), String> {
+        let Some(exe) = crate::pc30001_test_input::game() else {
+            return Ok(());
+        };
+        let eq = crate::pc30001::Equipment::load(&exe)?;
+        let r = &eq.r;
+        let record = decode_record(FEEDBACK_627_HEX)?;
+        let b: &[u8; 232] = record.as_bytes().try_into().map_err(|_| "len")?;
+        let header = validate_scroll_state(r, b, false)?;
+        let idx = PoolIndex::build(r, header.ctx, header.mode)?;
+        let caps = r.capacities(header.ctx.grade);
+        let sample_group = word(r.effect(0xDF_F0)?, 2);
+        for reveal in [false, true] {
+            let col = r.weight_slot(header.ctx.item, header.mode, reveal)?;
+            for special in [false, true] {
+                for (old, prior) in [(None, &[][..]), (Some(0xDF_F0), &[sample_group][..])] {
+                    let expected = r.candidates(
+                        header.ctx,
+                        CandidateFilter {
+                            column: col,
+                            old,
+                            prior_groups: prior,
+                            caps: &caps,
+                            slot: CandidateSlot::Replacement { special },
+                        },
+                    )?;
+                    let actual = idx.candidates(r, reveal, special, old, prior, &caps)?;
+                    assert_eq!(actual, expected, "reveal={reveal} special={special}");
+                }
+            }
+        }
+        Ok(())
     }
 
     #[test]
