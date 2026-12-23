@@ -203,7 +203,7 @@ export function LiveEquipmentSeedSearch({
     }
     return [...available, ...unavailable];
   }, [options, wanted, tierSnapshots, rarity, dropMask, effectName]);
-  const currentIds = () => new Set(candidates().filter(candidate => !candidate.disabledReason).map(candidate => candidate.id));
+  const currentIds = () => new Set(candidates().map(candidate => candidate.id));
   const catalogEffects = useMemo(
     () => () => (data.editorEffects as {id: string; name: string}[]).map(entry => ({id: Number(entry.id), name: effectName(Number(entry.id))})),
     [data.editorEffects, effectName],

@@ -51,7 +51,7 @@ export interface RowConflictState {
 const GRACE_NAME_PATTERN = /恩宠|grace|恩寵/i;
 const DEPTH_NAME_PATTERN = /深奥|深处|depth|深層|深処/i;
 
-function snapshotContainsEffect(snapshot: TierRuleSnapshot, effectId: number): { found: boolean; isGrace: boolean } {
+export function snapshotContainsEffect(snapshot: TierRuleSnapshot, effectId: number): { found: boolean; isGrace: boolean } {
   if (snapshot.index) return {found: snapshot.index.has(effectId), isGrace: snapshot.index.get(effectId) === true};
   if (snapshot.graces?.includes(effectId)) return { found: true, isGrace: true };
   if (snapshot.innate?.includes(effectId)) return { found: true, isGrace: false };
@@ -80,19 +80,25 @@ export function formatTierRequirementLabel(minRarity: number | null, allowedMask
   return rarityLabel || maskLabel || localize("更高稀有度 / 掉落规则");
 }
 
-function quickActionFor(minRarity: number | null, allowedMasks: readonly DropMask[]): TierQuickAction | undefined {
-  if (minRarity !== null && minRarity > 5) return undefined;
-  const targetRarity: 5 = 5;
-  if (allowedMasks.includes(4) && !allowedMasks.includes(2) && !allowedMasks.includes(1)) {
-    return { rarity: targetRarity, dropMask: 4, label: "切到 R5 · 深处" };
-  }
-  if (allowedMasks.includes(2) && !allowedMasks.includes(1)) {
-    return { rarity: targetRarity, dropMask: 2, label: "切到 R5 · 战界" };
-  }
-  if (minRarity === 5) {
-    return { rarity: targetRarity, dropMask: allowedMasks.includes(4) ? 4 : allowedMasks.includes(2) ? 2 : 1, label: allowedMasks.includes(4) && !allowedMasks.includes(1) ? "切到 R5 · 深处" : "切到 R5" };
-  }
-  return undefined;
+export const QUICK_SWITCH_NORMAL_R5: TierQuickAction = { rarity: 5, dropMask: 1, label: "切到 R5 · 普通" };
+export const QUICK_SWITCH_WAR_REALM: TierQuickAction = { rarity: 5, dropMask: 2, label: "切到 R5 · 战界" };
+export const QUICK_SWITCH_DEPTHS: TierQuickAction = { rarity: 5, dropMask: 4, label: "切到 R5 · 深处" };
+
+function quickActionFor(
+  minRarity: number | null,
+  allowedMasks: readonly DropMask[],
+  currentDropMask: DropMask,
+): TierQuickAction | undefined {
+  if ((minRarity !== null && minRarity > 5) || !allowedMasks.length) return undefined;
+  const target = allowedMasks.includes(currentDropMask) ? currentDropMask
+    : allowedMasks.includes(2) ? 2 : allowedMasks.includes(1) ? 1 : 4;
+  return target === 1 ? QUICK_SWITCH_NORMAL_R5 : target === 2 ? QUICK_SWITCH_WAR_REALM : QUICK_SWITCH_DEPTHS;
+}
+
+export function graceOnlyInTierPools(id: number, tiers: readonly TierRuleSnapshot[]): boolean {
+  return tiers.some(tier => tier.graces?.includes(id)) && !tiers.some(tier =>
+    tier.random_pool?.some(entry => entry.effect_id === id) || tier.skill_pool?.some(entry => entry.effect_id === id),
+  );
 }
 
 /**
@@ -120,7 +126,7 @@ export function effectTierRequirement(
       );
       const isGrace = matches.some(entry => entry.isGrace);
       const isDepthOnly = allowedMasks.length === 1 && allowedMasks[0] === 4;
-      const needsHigherRarity = currentRarity !== null && currentRarity < minRarity;
+      const needsHigherRarity = (currentRarity ?? 0) < minRarity;
       const needsHigherMask = allowedMasks.length > 0 && !allowedMasks.includes(currentDropMask);
       if (needsHigherRarity || needsHigherMask) {
         const requiredLabel = formatTierRequirementLabel(minRarity, allowedMasks);
@@ -131,11 +137,13 @@ export function effectTierRequirement(
           isDepthOnly,
           requiredLabel,
           authoritative: true,
-          quickAction: quickActionFor(minRarity, allowedMasks),
+          quickAction: quickActionFor(minRarity, allowedMasks.filter(mask =>
+            matches.some(match => match.rarity === 5 && match.dropMask === mask),
+          ), currentDropMask),
         };
       }
-      return null;
     }
+    return null;
   }
 
   // Fallback before comparison snapshots finish loading (never overrides authoritative rules).
@@ -146,36 +154,18 @@ export function effectTierRequirement(
   const metaMinRarity = installed && installed.raw_rarity_tier >= 4 && installed.raw_rarity_tier <= 5
     ? installed.raw_rarity_tier
     : null;
-  if (isGrace) {
-    const minRarity = metaMinRarity ?? 5;
-    const allowedMasks: DropMask[] = isDepth ? [4] : [2, 4];
-    const needsHigherRarity = currentRarity !== null && currentRarity < minRarity;
-    const needsHigherMask = !allowedMasks.includes(currentDropMask);
-    if (needsHigherRarity || needsHigherMask) {
-      return {
-        minRarity,
-        allowedMasks,
-        isGrace: true,
-        isDepthOnly: isDepth,
-        requiredLabel: formatTierRequirementLabel(minRarity, allowedMasks),
-        authoritative: false,
-        quickAction: quickActionFor(minRarity, allowedMasks),
-      };
-    }
-  }
-  if (metaMinRarity !== null && currentRarity !== null && currentRarity < metaMinRarity) {
-    const allowedMasks: DropMask[] = isDepth ? [4] : [1, 2, 4];
-    return {
-      minRarity: metaMinRarity,
-      allowedMasks,
-      isGrace: false,
-      isDepthOnly: isDepth,
-      requiredLabel: formatTierRequirementLabel(metaMinRarity, allowedMasks),
-      authoritative: false,
-      quickAction: quickActionFor(metaMinRarity, allowedMasks),
-    };
-  }
-  return null;
+  const minRarity = isGrace || isDepth ? 5 : metaMinRarity;
+  const allowedMasks: DropMask[] = isDepth ? [4] : [1, 2, 4];
+  if (minRarity === null || ((currentRarity ?? 0) >= minRarity && allowedMasks.includes(currentDropMask))) return null;
+  return {
+    minRarity,
+    allowedMasks,
+    isGrace,
+    isDepthOnly: isDepth,
+    requiredLabel: formatTierRequirementLabel(minRarity, allowedMasks),
+    authoritative: false,
+    quickAction: quickActionFor(minRarity, allowedMasks, currentDropMask),
+  };
 }
 
 /**
@@ -202,6 +192,14 @@ export function formatAffixSlotMismatchReason({
   tierSnapshots: readonly TierRuleSnapshot[];
 }): { message: string; tierReq: EffectTierRequirement | null; requiresHigherRarity: boolean; requiresHigherDropMask: boolean } {
   const name = localize(effectName);
+  if (slotRole === "random" && graceOnlyInTierPools(effectId, tierSnapshots)) {
+    return {
+      message: localizeFormat("{name}仅出现在恩宠槽位，不适用于当前位置", { name }),
+      tierReq: null,
+      requiresHigherRarity: false,
+      requiresHigherDropMask: false,
+    };
+  }
   const tierReq = effectTierRequirement(effectId, effectName, currentRarity, currentDropMask, tierSnapshots);
   const curRarity = currentRarity ?? 0;
   const curMaskLabel = localize(dropTierLabel(currentDropMask));

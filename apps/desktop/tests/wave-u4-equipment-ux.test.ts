@@ -6,10 +6,12 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { DROP_TIER_OPTIONS, DropMode, dropTierLabel } from "../../workshop/DropMode";
 import {
   findHigherTierHint,
+  QUICK_SWITCH_NORMAL_R5,
   QUICK_SWITCH_DEPTHS,
   QUICK_SWITCH_WAR_REALM,
   tierGuidanceInfo,
 } from "../../workshop/equipment-tier-guidance";
+import { effectTierRequirement } from "../../workshop/equipment-conflict-diagnostics";
 import { errorText, publicError } from "../../workshop/public-errors";
 
 const repoFile = (path: string) => new URL("../../../" + path, import.meta.url);
@@ -98,7 +100,7 @@ test("tier guidance offers one-click R5 upgrades and unlock-on-search hints", ()
   assert.ok(graceHint);
   assert.equal(graceHint.totalCount, 1);
   assert.equal(graceHint.matches[0].name, "天照大神的恩宠");
-  assert.deepEqual(graceHint.actions, [QUICK_SWITCH_WAR_REALM, QUICK_SWITCH_DEPTHS]);
+  assert.deepEqual(graceHint.actions, [QUICK_SWITCH_NORMAL_R5]);
 
   const depthHint = findHigherTierHint("深奥", currentIds, 5, 2, catalog);
   assert.ok(depthHint);
@@ -139,4 +141,68 @@ test("M2: seed lookup shows the top status card without a premature terminal res
     ui: Record<string, [string, string]>;
   };
   assert.ok(locales.ui["正在按词条查找匹配种子，查找完成前下方表单已锁定"]?.length === 2);
+});
+
+test("Normal-only snapshots override any Grace name, including a synthetic Jizo restriction", () => {
+  const catalog = [{ id: 10671, name: "藏王权现的恩宠" }, { id: 20207, name: "地藏菩萨的恩宠" }];
+  const tiers = [{ rarity: 5, dropMask: 1, graces: catalog.map(e => e.id) }] as const;
+  for (const { id, name } of catalog) {
+    for (const [rarity, mask] of [[4, 1], [5, 2], [5, 4]] as const) {
+      const req = effectTierRequirement(id, name, rarity, mask, tiers);
+      const hint = findHigherTierHint(name, new Set(), rarity, mask, catalog, tiers);
+      assert.equal(req?.requiredLabel, "稀有度 5 · 普通");
+      assert.deepEqual(req?.quickAction, { rarity: 5, dropMask: 1, label: "切到 R5 · 普通" });
+      assert.equal(hint?.matches[0].requiredLabel, req.requiredLabel);
+      assert.deepEqual(hint?.actions, [QUICK_SWITCH_NORMAL_R5]);
+      assert.equal(findHigherTierHint(name, new Set([id]), rarity, mask, catalog, tiers), null);
+      assert.equal(effectTierRequirement(id, name, 5, 1, tiers), null);
+    }
+  }
+  for (const mask of [1, 2, 4] as const) {
+    const hint = findHigherTierHint("藏王", new Set(), 4, mask, catalog);
+    assert.equal(hint?.matches[0].requiredLabel, "需 R5");
+    assert.deepEqual(hint.actions.map(a => a.dropMask), [mask]);
+    assert.equal(findHigherTierHint("藏王", new Set(), 5, mask, catalog), null);
+  }
+  assert.equal(findHigherTierHint("unknown", new Set(), 4, 1, [{ id: -1, name: "unknown" }]), null);
+});
+
+test("every picker action unlocks a visible match across all seven mask combinations", () => {
+  const catalog = [{ id: 99, name: "Test Grace" }];
+  const masks = [1, 2, 4] as const;
+  for (let word = 1; word <= 7; word++) {
+    const tiers = masks.map(dropMask => ({ rarity: 5, dropMask, graces: word & dropMask ? [99] : [] }));
+    for (const mask of masks) {
+      for (const rarity of [4, 5]) {
+        const hint = findHigherTierHint("Grace", new Set(), rarity, mask, catalog, tiers);
+        if (rarity === 5 && (word & mask)) {
+          assert.equal(hint, null);
+          continue;
+        }
+        assert.ok(hint?.actions.length);
+        if (word & mask) assert.deepEqual(hint.actions.map(a => a.dropMask), [mask]);
+        if (word === 6 && mask === 1) assert.deepEqual(hint.actions, [QUICK_SWITCH_WAR_REALM, QUICK_SWITCH_DEPTHS]);
+        for (const action of hint.actions) {
+          assert.ok(word & action.dropMask);
+          assert.equal(effectTierRequirement(99, "Test Grace", action.rarity, action.dropMask, tiers), null);
+        }
+      }
+    }
+  }
+  const many = Array.from({ length: 5 }, (_, id) => ({ id, name: "Grace " + id }));
+  const truncated = findHigherTierHint("Grace", new Set(), 4, 1, many, [
+    { rarity: 5, dropMask: 1, graces: [0, 1, 2, 3] }, { rarity: 5, dropMask: 4, graces: [4] },
+  ]);
+  assert.equal(truncated?.totalCount, 5);
+  assert.deepEqual(truncated.actions, [QUICK_SWITCH_NORMAL_R5]);
+});
+
+test("editor and live pickers exclude dimmed rows and respect slot-specific pools", () => {
+  const editor = readSource("apps/workshop/CharacterEditor.tsx");
+  const live = readSource("apps/workshop/LiveEquipmentSeedSearch.tsx");
+  assert.ok(editor.includes("new Set(provide().map(candidate => candidate.id))"));
+  assert.ok(live.includes("new Set(candidates().map(candidate => candidate.id))"));
+  assert.ok(editor.includes("!tierSnapshots.length ? renderTierUnlockHint(slotCandidates)"));
+  const rows = editor.slice(editor.indexOf("for (const id of tierPoolIds)"));
+  assert.match(rows, /role === "random" && graceOnlyInTierPools.*?"slot_role".*?continue;.*?effectTierRequirement/s);
 });

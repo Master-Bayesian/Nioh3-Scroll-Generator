@@ -14,6 +14,7 @@ The [0.8.21 record](releases/v0.8.21.md) describes the unpublished local candida
 ### Candidate changes in 0.8.21
 
 - `SCROLL-ADD` clears stale assembly bytes on fresh PC 3 live records. `SCROLL-COMPLETION-PREDICTION` follows native prefix occupancy and checks the destination before painting. The read-only planner below shares the single-step transition and returns tied shortest paths within the selected limits.
+- `EQUIPMENT-EDIT` and live equipment search share drop-rule diagnostics. Picker actions follow the equipment snapshots, preserve an eligible drop rule and never repeat dimmed rows. Before snapshots arrive, Grace names alone imply no specific drop rule. Offline coverage in `equipment-conflict-diagnostics.test.ts` and `wave-u4-equipment-ux.test.ts` excludes live-game acceptance.
 - `EQUIPMENT-EDIT` distinguishes 32 Blacksmith Graces from natural pools. Legal mode rechecks fixed values before submission. Modded mode exposes raw values on seven slots. An item-local innate takes precedence over an unrelated Set with the same ID. See `pc3-equipment-edit.ts` and `pc30001_lifecycle.rs`.
 - Player Editor combines read-only title progress and inline prestige review across nine categories. Skill Capacity places the five era tabs under Map and Exploration and provides an era dropdown for Mission Rewards. Title writes and One-Click Loadout remain deferred pending live evidence.
 

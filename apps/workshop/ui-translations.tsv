@@ -2428,6 +2428,9 @@ ReShade 官网 · BSD-3-Clause	ReShade official website · BSD-3-Clause	ReShade 
 战界（修罗 ≤20）	Calamity (Shura ≤20)	戦界（修羅 ≤20）
 深处	Depths	深層
 深处（修罗 >20）	Depths (Shura >20)	深層（修羅 >20）
+切到 R5 · 普通	Switch to R5 · Normal	R5・通常へ切替
+需 R5	Requires R5	R5 が必要
+需 R5 · 普通	Requires R5 · Normal	R5・通常が必要
 切到 R5 · 战界	Switch to R5 · Calamity	R5・戦界へ切替
 切到 R5 · 深处	Switch to R5 · Depths	R5・深層へ切替
 当前为 {tier} · R{rarity}，部分神宝恩宠与战界/深处词条未解锁	Current: {tier} · R{rarity}. Some Ethereal Graces and Calamity/Depths affixes are locked.	現在：{tier}・R{rarity}。一部の神宝恩寵と戦界/深層の効果は未解放です。

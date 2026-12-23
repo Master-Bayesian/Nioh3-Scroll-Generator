@@ -1,7 +1,7 @@
 import React from "react";
 import { dropTierLabel, type DropMask } from "./DropMode";
 import { localize, localizeFormat } from "./presentation";
-import {effectTierRequirement, type TierRuleSnapshot} from "./equipment-conflict-diagnostics";
+import { effectTierRequirement, snapshotContainsEffect, QUICK_SWITCH_NORMAL_R5, QUICK_SWITCH_WAR_REALM, QUICK_SWITCH_DEPTHS, type TierRuleSnapshot } from "./equipment-conflict-diagnostics";
 import { hex } from "./EffectPicker";
 
 export type TierGuidanceKind =
@@ -23,17 +23,7 @@ export interface TierGuidanceInfo {
   actions: TierQuickAction[];
 }
 
-export const QUICK_SWITCH_WAR_REALM: TierQuickAction = {
-  rarity: 5,
-  dropMask: 2,
-  label: "切到 R5 · 战界",
-};
-
-export const QUICK_SWITCH_DEPTHS: TierQuickAction = {
-  rarity: 5,
-  dropMask: 4,
-  label: "切到 R5 · 深处",
-};
+export { QUICK_SWITCH_NORMAL_R5, QUICK_SWITCH_WAR_REALM, QUICK_SWITCH_DEPTHS };
 
 /**
  * Pure state machine describing which Grace/drop-tier affixes are unlocked at
@@ -96,16 +86,7 @@ export interface HigherTierHint {
   actions: TierQuickAction[];
 }
 
-const GRACE_PATTERN = /恩宠|grace|恩寵/i;
-const DEPTH_PATTERN = /深奥|深处|depth|深層|深処/i;
-
-/**
- * Inspect the full catalog for effects matching `query` that are excluded from
- * the current picker pool while the player is below `R5 · 深处`.
- *
- * This never overrides backend legality validation; it only explains that
- * raising rarity / drop tier may unlock the searched Grace or affix.
- */
+/** Explain only matches missing from the picker, including its dimmed rows. */
 export function findHigherTierHint(
   query: string,
   currentIds: ReadonlySet<number>,
@@ -117,9 +98,9 @@ export function findHigherTierHint(
   const needle = query.trim().toLowerCase();
   if (!needle) return null;
   const safeRarity = rarity ?? 0;
-  if (safeRarity >= 5 && dropMask === 4) return null;
 
   const matches: HigherTierMatch[] = [];
+  let needsNormalR5 = false;
   let needsWarRealm = false;
   let needsDepths = false;
   let totalCount = 0;
@@ -129,43 +110,33 @@ export function findHigherTierHint(
     const localized = localize(entry.name);
     const haystack = (entry.name + " " + localized + " " + hex(entry.id)).toLowerCase();
     if (!haystack.includes(needle)) continue;
-    if (tiers.length) {
-      const requirement = effectTierRequirement(entry.id,entry.name,rarity,dropMask,tiers);
-      if (!requirement?.authoritative || !requirement.quickAction) continue;
-      const targetDropMask = requirement.quickAction.dropMask;
-      needsWarRealm ||= targetDropMask === 2;
-      needsDepths ||= targetDropMask === 4;
-      totalCount++;
-      if (matches.length < 4) matches.push({...entry,requiredLabel:requirement.requiredLabel,targetDropMask});
-      continue;
-    }
+    const requirement = effectTierRequirement(entry.id, entry.name, safeRarity, dropMask, tiers);
+    if (!requirement?.quickAction || (tiers.length && !requirement.authoritative)) continue;
+    if (!requirement.authoritative && requirement.minRarity !== 5) continue;
     totalCount++;
-    const isGrace = GRACE_PATTERN.test(entry.name) || GRACE_PATTERN.test(localized);
-    const isDepth = DEPTH_PATTERN.test(entry.name) || DEPTH_PATTERN.test(localized);
-    const targetDropMask: DropMask = isDepth || dropMask === 2 ? 4 : 2;
-    if (isGrace && dropMask === 1) {
-      needsWarRealm = true;
-      needsDepths = true;
-    } else if (targetDropMask === 4) {
-      needsDepths = true;
-    } else {
-      needsWarRealm = true;
-    }
-    if (matches.length < 4) {
-      matches.push({
-        id: entry.id,
-        name: entry.name,
-        requiredLabel: isDepth || dropMask === 2 ? "需 R5 · 深处" : isGrace ? "需 R5 · 战界 / 深处" : "需 R5 · 战界",
-        targetDropMask,
-      });
-    }
+    // Only advertise actions backed by a visible match, even for a truncated list.
+    if (matches.length >= 4) continue;
+    const targetDropMask = requirement.quickAction.dropMask;
+    const requiredLabel = requirement.authoritative
+      ? requirement.requiredLabel
+      : requirement.isDepthOnly ? localize("需 R5 · 深处") : localize("需 R5");
+    matches.push({ ...entry, requiredLabel, targetDropMask });
+    const allowed = requirement.allowedMasks;
+    const offerBoth = requirement.authoritative && dropMask === 1 && !allowed.includes(1)
+      && allowed.includes(2) && allowed.includes(4);
+    needsNormalR5 ||= targetDropMask === 1;
+    needsWarRealm ||= targetDropMask === 2;
+    needsDepths ||= targetDropMask === 4 || (offerBoth && tiers.some(tier =>
+      tier.rarity === 5 && tier.dropMask === 4 &&
+      snapshotContainsEffect(tier, entry.id).found,
+    ));
   }
 
-  if (totalCount === 0) return null;
   const actions: TierQuickAction[] = [];
-  if (needsWarRealm && (safeRarity < 5 || dropMask < 2)) actions.push(QUICK_SWITCH_WAR_REALM);
-  if ((needsDepths || actions.length === 0) && (safeRarity < 5 || dropMask < 4)) actions.push(QUICK_SWITCH_DEPTHS);
-  return { matches, totalCount, actions };
+  if (needsNormalR5 && (safeRarity < 5 || dropMask !== 1)) actions.push(QUICK_SWITCH_NORMAL_R5);
+  if (needsWarRealm && (safeRarity < 5 || dropMask !== 2)) actions.push(QUICK_SWITCH_WAR_REALM);
+  if (needsDepths && (safeRarity < 5 || dropMask !== 4)) actions.push(QUICK_SWITCH_DEPTHS);
+  return actions.length ? { matches, totalCount, actions } : null;
 }
 
 /** Compact inline strip above affix / wanted-effect pickers with 1-click tier switches. */
@@ -191,7 +162,7 @@ export function TierGuidanceStrip({ rarity, dropMask, disabled, onQuickTier }: {
               disabled={disabled}
               onClick={() => onQuickTier(action.rarity, action.dropMask)}
             >
-              {action.label}
+              {localize(action.label)}
             </button>
           ))}
         </div>
@@ -208,12 +179,12 @@ export function PickerUnlockHint({ hint, disabled, onQuickTier }: {
 }) {
   return (
     <li className="effect-picker-unlock" role="presentation">
-      <div className="effect-picker-unlock-title">提高稀有度或掉落规则可解锁</div>
+      <div className="effect-picker-unlock-title">{localize("提高稀有度或掉落规则可解锁")}</div>
       <ul className="effect-picker-unlock-list">
         {hint.matches.map(match => (
           <li key={match.id}>
             <span className="effect-picker-unlock-name">{localize(match.name)}</span>
-            <small className="effect-picker-unlock-req">{localize(match.requiredLabel)}</small>
+            <small className="effect-picker-unlock-req">{match.requiredLabel}</small>
           </li>
         ))}
         {hint.totalCount > hint.matches.length && (
@@ -233,7 +204,7 @@ export function PickerUnlockHint({ hint, disabled, onQuickTier }: {
             onMouseDown={event => event.preventDefault()}
             onClick={() => onQuickTier(action.rarity, action.dropMask)}
           >
-            {action.label}
+            {localize(action.label)}
           </button>
         ))}
       </div>

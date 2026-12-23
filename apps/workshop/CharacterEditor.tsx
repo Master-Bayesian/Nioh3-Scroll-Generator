@@ -58,6 +58,7 @@ import { findHigherTierHint, PickerUnlockHint, TierGuidanceStrip } from "./equip
 import {
   createEmptyHeaderConflicts,
   effectTierRequirement,
+  graceOnlyInTierPools,
   formatAffixSlotMismatchReason,
   formatDisabledOptionReason,
   type HeaderFieldConflicts,
@@ -1487,6 +1488,11 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
       }
       for (const id of tierPoolIds) {
         if (seenIds.has(id)) continue;
+        if (role === "random" && graceOnlyInTierPools(id, tierSnapshots)) {
+          seenIds.add(id);
+          unavailable.push({ id, disabledReason: formatDisabledOptionReason("slot_role", { isGrace: true }) });
+          continue;
+        }
         const req = effectTierRequirement(id, effectText(id), rarity, dropMask, tierSnapshots);
         if (req) {
           seenIds.add(id);
@@ -1500,12 +1506,6 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
             disabledAction: req.quickAction
               ? { label: req.quickAction.label, onClick: () => quickSwitchTo(req.quickAction!.rarity, req.quickAction!.dropMask) }
               : undefined,
-          });
-        } else if (role === "random" && tierSnapshots.some(snapshot => snapshot.graces?.includes(id))) {
-          seenIds.add(id);
-          unavailable.push({
-            id,
-            disabledReason: formatDisabledOptionReason("slot_role", { isGrace: true }),
           });
         }
       }
@@ -3147,7 +3147,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
   const renderTierUnlockHint = (provide: () => Candidate[]) => {
     if (!pc30001) return undefined;
     return (searchQuery: string) => {
-      const currentIds = new Set(provide().filter(candidate => !candidate.disabledReason).map(candidate => candidate.id));
+      const currentIds = new Set(provide().map(candidate => candidate.id));
       const hint = findHigherTierHint(searchQuery, currentIds, rarity, dropMask, catalogEffects,tierSnapshots);
       return hint ? <PickerUnlockHint hint={hint} disabled={busy} onQuickTier={handleQuickTier} /> : null;
     };
@@ -3554,7 +3554,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
               >
                 <td>{role ? ROLE_LABEL[role] ?? role : "—"}</td>
                 <td className={conflict?.effectConflict ? "is-conflict" : undefined} data-conflict={conflict?.effectConflict ? "true" : undefined}>
-                  <EffectPicker value={effect.id} showIds={showIds} star={effectiveStar} indexedScope={modded ? allIndex : scopeFor(index).index} candidates={modded ? ALL_EFFECTS : scopeFor(index).rows} overrides={modded ? scopeFor(index).byId : undefined} provideCandidates={slotCandidates} valueContext={{ ...activeValueContext, appliedId: slotFamiliarityActive(index) ? row.effects[index]?.effect_id : undefined }} label={candidateLabel} accessibleName={localize("词条") + " " + (index + 1)} onPick={candidate => pickEffect(index, candidate)} unlockHint={!modded ? renderTierUnlockHint(slotCandidates) : undefined} />
+                  <EffectPicker value={effect.id} showIds={showIds} star={effectiveStar} indexedScope={modded ? allIndex : scopeFor(index).index} candidates={modded ? ALL_EFFECTS : scopeFor(index).rows} overrides={modded ? scopeFor(index).byId : undefined} provideCandidates={slotCandidates} valueContext={{ ...activeValueContext, appliedId: slotFamiliarityActive(index) ? row.effects[index]?.effect_id : undefined }} label={candidateLabel} accessibleName={localize("词条") + " " + (index + 1)} onPick={candidate => pickEffect(index, candidate)} unlockHint={!modded && !tierSnapshots.length ? renderTierUnlockHint(slotCandidates) : undefined} />
                   {pc30001 && modded && id !== null && id !== EMPTY_EFFECT && (
                     <span className="character-star-repair">
                       <button

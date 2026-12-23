@@ -1,16 +1,19 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
   effectTierRequirement,
+  graceOnlyInTierPools,
   formatAffixSlotMismatchReason,
   formatDisabledOptionReason,
   type TierRuleSnapshot,
 } from "../../workshop/equipment-conflict-diagnostics";
 import { DropMode } from "../../workshop/DropMode";
 
-const GOZU_GRACE_ID = 25941;
+const GOZU_GRACE_ID = 20120;
 const AMATERASU_GRACE_ID = 25939;
 
 const SNAPSHOTS: TierRuleSnapshot[] = [
@@ -133,4 +136,57 @@ test("DropMode renders red-frame conflict markers when a Grace requires a higher
   assert.match(compactHtml, /class="drop-rule field-conflict"/);
   assert.match(compactHtml, /title="牛头天王的恩宠仅在 稀有度 5 · 深处 掉落（当前为 普通）"/);
   assert.doesNotMatch(compactHtml, /field-conflict-note/);
+});
+
+test("PC 3.0.2.0 Grace mode words constrain each R5 switch on eligible equipment", () => {
+  // check_catalog Chinese effect rows, mode_word & 7. R5-only snapshots isolate the mask gate.
+  const rows = [
+    [10671, "藏王权现的恩宠", 1],
+    [60894, "爱宕权现的恩宠", 1],
+    [20207, "地藏菩萨的恩宠", 4],
+    [20120, "牛头天王的恩宠", 4],
+    [25939, "天照大神的恩宠", 7],
+  ] as const;
+  const dir = process.env.NIOH3_PC3_CATALOG_TEST_DIR;
+  if (dir) {
+    const { effects } = JSON.parse(readFileSync(join(dir, "zh-CN.json"), "utf8"));
+    for (const [id, name, word] of rows) {
+      const effect = effects[id];
+      assert.deepEqual([effect.id, effect.name, effect.mode_word & 7, effect.raw_rarity_tier], [id, name, word, 5]);
+    }
+  }
+  const masks = [1, 2, 4] as const;
+  const tiers = masks.map(dropMask => ({
+    rarity: 5, dropMask, graces: rows.filter(([, , word]) => word & dropMask).map(([id]) => id),
+  }));
+  for (const [id, name, word] of rows) {
+    for (const mask of masks) {
+      for (const rarity of [4, 5]) {
+        const req = effectTierRequirement(id, name, rarity, mask, tiers);
+        if (rarity === 5 && (word & mask)) {
+          assert.equal(req, null);
+          continue;
+        }
+        assert.ok(req?.authoritative && req.quickAction);
+        assert.deepEqual(req.allowedMasks, masks.filter(m => word & m));
+        assert.equal(req.quickAction.dropMask, word === 7 ? mask : word);
+        assert.equal(effectTierRequirement(id, name, req.quickAction.rarity, req.quickAction.dropMask, tiers), null);
+      }
+    }
+  }
+});
+
+test("random slots reject Grace-only effects before offering a tier switch", () => {
+  const id = 10671;
+  const tiers = [{ rarity: 5, dropMask: 1, graces: [id] }] as const;
+  assert.ok(graceOnlyInTierPools(id, tiers));
+  for (const pool of ["random_pool", "skill_pool"]) {
+    assert.equal(graceOnlyInTierPools(id, [{ ...tiers[0], [pool]: [{ effect_id: id }] }]), false);
+  }
+  const result = formatAffixSlotMismatchReason({
+    effectId: id, effectName: "藏王权现的恩宠", slotRole: "random", usedCount: 1, roleCap: 5,
+    currentRarity: 4, currentDropMask: 4, tierSnapshots: tiers,
+  });
+  assert.match(result.message, /仅出现在恩宠槽位/);
+  assert.equal(result.tierReq, null);
 });
