@@ -19,6 +19,12 @@ WebView2 Runtime, normally already present on Windows.
 [Download the latest release](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/latest)
 · [Read the current release notes](packaging/release-notes.md)
 
+## Local preview of 0.8.21 (unpublished)
+
+The public stable version remains 0.8.20. On verified PC 3.x installations, the scroll editor can show tied shortest reroll paths without changing the scroll. You can cancel the search. Reaching a search limit leaves other routes possible. PC 2 keeps single-step prediction.
+
+Same-name effects show distinguishing details and ranges where available. Appearance lets you turn off the six default rarity colors and adjust text from 80% to 150% in 5% steps. Equipment editing distinguishes Blacksmith Graces from natural drops. You can review prestige changes beside read-only title progress. One-Click Loadout remains unavailable.
+
 ## What you can do
 
 ### Search for game-legal scrolls

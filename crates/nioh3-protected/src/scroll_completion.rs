@@ -639,7 +639,7 @@ mod tests {
         let eq = crate::pc30001::Equipment::load(&exe)?;
         let r = &eq.r;
         let record = decode_record(FEEDBACK_627_HEX)?;
-        let b: &[u8; 232] = record.as_bytes().try_into().map_err(|_| "len")?;
+        let b: &[u8; 232] = record.as_bytes();
         let header = validate_scroll_state(r, b, false)?;
         let idx = PoolIndex::build(r, header.ctx, header.mode)?;
         let caps = r.capacities(header.ctx.grade);

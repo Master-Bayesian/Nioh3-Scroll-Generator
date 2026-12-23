@@ -994,7 +994,10 @@ mod tests {
         req.locked_mask = 2;
         let plan = run(req);
         assert_eq!(plan["status"], "found", "{plan}");
-        assert_eq!(plan["solutions"][0]["steps"].as_array().unwrap().len(), 1);
+        let steps = plan["solutions"][0]["steps"]
+            .as_array()
+            .ok_or("missing route steps")?;
+        assert_eq!(steps.len(), 1);
         let mut spent = decode_627()?;
         spent[27] |= 32;
         spent[51] = 1;
