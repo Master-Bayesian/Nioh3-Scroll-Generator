@@ -56,26 +56,32 @@ struct ReadTrace {
 }
 
 fn routine_read(method: &str) -> bool {
-    method == "job.cancel"
-        || matches!(
-            method.rsplit('.').next(),
-            Some(
-                "equipment_rules"
-                    | "equipment_selection"
-                    | "equipment_affix_search"
-                    | "equipment_definitions"
-                    | "effect_values"
-                    | "character"
-                    | "character_snapshot"
-                    | "inventory"
-                    | "inventory_snapshot"
-                    | "backups"
-                    | "skill_capacity"
-                    | "catalog"
-                    | "equipment_seeds"
-                    | "equipment_grace_seeds"
-            )
+    matches!(
+        method,
+        "job.cancel"
+            | "candidate.preview"
+            | "job.snapshot"
+            | "job.current"
+            | "recommended_level.resolve"
+    ) || matches!(
+        method.rsplit('.').next(),
+        Some(
+            "equipment_rules"
+                | "equipment_selection"
+                | "equipment_affix_search"
+                | "equipment_definitions"
+                | "effect_values"
+                | "character"
+                | "character_snapshot"
+                | "inventory"
+                | "inventory_snapshot"
+                | "backups"
+                | "skill_capacity"
+                | "catalog"
+                | "equipment_seeds"
+                | "equipment_grace_seeds"
         )
+    )
 }
 
 fn read_summary(role: &str, method: &str, value: &Value, trace: &ReadTrace) -> String {
@@ -89,9 +95,13 @@ fn read_summary(role: &str, method: &str, value: &Value, trace: &ReadTrace) -> S
         "rows",
         "seeds",
         "random_pool",
+        "effects",
+        "results",
+        "candidates",
     ]
     .iter()
     .find_map(|key| data[*key].as_array().map(Vec::len))
+    .or_else(|| data["candidate"]["effects"].as_array().map(Vec::len))
     .unwrap_or_default();
     let item = data["item_id"]
         .as_u64()
@@ -115,6 +125,25 @@ fn routine_read_trace_is_bounded() {
     assert!(routine_read("save.equipment_affix_search"));
     let summary = read_summary("save", "save.equipment_affix_search", &payload, &trace);
     assert!(summary.len() < 256 && !summary.contains("private") && !summary.contains("raw"));
+    for (method, key) in [
+        ("candidate.preview", "effects"),
+        ("job.snapshot", "results"),
+        ("job.current", "candidates"),
+    ] {
+        assert!(routine_read(method));
+        let data = json!({(key): vec!["raw".repeat(2300); 2]});
+        let payload = if method == "candidate.preview" {
+            json!({"candidate": data})
+        } else {
+            json!({"state": "completed", "result": data})
+        };
+        let summary = read_summary("offline_search", method, &payload, &trace);
+        assert!(summary.len() < 300 && summary.contains("rows=2"));
+        assert!(!summary.contains("raw"));
+    }
+    assert!(routine_read("recommended_level.resolve"));
+    assert!(routine_read("job.cancel"));
+    assert!(!routine_read("save.commit"));
     if let Some(dir) = std::env::var_os("NIOH3_SELECTION_FIXTURE_DIR") {
         let dir = PathBuf::from(dir);
         let data = dir.join(uuid::Uuid::new_v4().to_string());
