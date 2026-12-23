@@ -111,7 +111,7 @@ const server = createServer((request, response) => {
 await new Promise(ready => server.listen(0, '127.0.0.1', ready));
 const origin = 'http://127.0.0.1:' + server.address().port;
 
-function mockDesktop({ locale, installed, capability, restore, terrains, theme, pickerEntries, onlyPickerEffects }) {
+function mockDesktop({ progress, locale, installed, capability, restore, terrains, theme, pickerEntries, onlyPickerEffects }) {
   localStorage.setItem('nioh3-ui-locale', locale);
   localStorage.setItem('nioh3-theme', theme);
   const log = (method, params) => state.requests.push({ method, params: structuredClone(params) });
@@ -216,6 +216,11 @@ function mockDesktop({ locale, installed, capability, restore, terrains, theme, 
   });
   window.operations = readOnly({
     execute: async command => {
+      if(progress){
+        if(command.method==='save.discover')return {saves:[{save_id:"fixture",account_id:"1",save_slot:1,summary:{playthrough:2,character_level:100}}]};
+        if(command.method==='save.inventory')return {save_id:"fixture",snapshot_id:"fixture",source_sha256:"a".repeat(64),account_id:"1",empty_slots:1,entries:[],highest_played:4};
+        if(command.method==='save.operations')return {operations:[]};
+      }
       if (command.method === 'save.discover') return { state: 'completed', result: { saves: [] } };
       if (command.method === 'runtime.compatibility' && command.params.action === 'inspect')
         return { compatibility: { present: false } };
@@ -312,9 +317,9 @@ async function verifyEffectPicker(page, locale, index, theme) {
       t('稀有度 · ' + ['白色', '黄色', '蓝色', '紫色', '绿色', '橙色'][rarityTiers[id]]));
     check(prefix + ' 8px rarity marker ' + code, (await rarity.boundingBox()).width, 8);
     check(prefix + ' scoped metadata ' + code, await meta.count(), Number(duplicate));
-    const scope = duplicate ? t({ 1: '一周目起', 3: '三周目起', 4: '四周目起' }[journey]) : '';
-    if (duplicate) check(prefix + ' metadata text ' + code, await meta.innerText(), scope + ' · ' + code);
-    const optionName = [names[index], scope, '0x' + code].filter(Boolean).join(' ');
+    const scope = t({ 1: '一周目起', 3: '三周目起', 4: '四周目起' }[journey]);
+    if (duplicate) check(prefix + ' metadata text ' + code, await meta.innerText(), scope);
+    const optionName = [names[index], scope].filter(Boolean).join(' ');
     const accessibleName = await row.getByRole('button').getAttribute('aria-label');
     check(prefix + ' accessible row name ' + code, accessibleName.slice(-optionName.length), optionName);
     const box = await row.boundingBox();
@@ -330,7 +335,7 @@ async function verifyEffectPicker(page, locale, index, theme) {
   const finder = page.getByRole('textbox', { name: t('搜索词条名称或 ID') });
   await finder.fill('0xECD8');
   check(prefix + ' ID search', await list.locator('.scroll-picker-row').count(), 1);
-  check(prefix + ' a narrowed list has no duplicate tag', await list.locator('.scroll-effect-meta').count(), 0);
+  check(prefix + ' a narrowed list retains the stable duplicate tag', await list.locator('.scroll-effect-meta').count(), 1);
   await finder.fill('');
 }
 
@@ -504,13 +509,13 @@ try {
     await unknown.waitFor();
     check(locale + ' unknown raw tier has no dot', await unknown.locator('.scroll-effect-rarity').count(), 0);
 
-    const guidance = page.locator('.effects-list').getByRole('button',{name:/0x5A80/});
+    const guidance = page.locator('.effects-list [data-effect-id="23168"] button');
     check(locale + ' Guidance disallows primary',await guidance.getAttribute('aria-disabled'),'true');
     await guidance.focus();
     await page.keyboard.press('Enter');
     check(locale + ' Guidance keyboard rejection',await page.locator('.selected-row[data-effect-id="23168"]').count(),0);
     await page.getByRole('tab',name('恩宠')).click();
-    const disabledGrace=page.locator('.grace-list').getByRole('button',{name:/0x0019/});
+    const disabledGrace=page.locator('.grace-list [aria-describedby="grace-restriction-25"]');
     check(locale + ' restricted Grace visible',await disabledGrace.getAttribute('aria-disabled'),'true');
     check(locale + ' restricted Grace reason',await page.locator('#grace-restriction-25').innerText(),
       t('该恩宠无法在当前周目下自然生成，且无法在当前稀有度下自然生成'));
@@ -540,7 +545,7 @@ try {
     await start.click();
     const submitted = await lastRequest(page, 'search.start', before);
     check(locale + ' OR wire group preserved', submitted.query.required_secondary_id_groups[0].length, 2);
-    await page.locator('.search-actions button').nth(2).click();
+    await page.locator('.search-actions .stop-search').click();
     await lastRequest(page, 'job.cancel', before);
     const cancelled = await requestCount(page);
     await page.getByRole('button', name('下一批 →')).click();
@@ -606,7 +611,7 @@ try {
         await page.goto(origin + '/effect-picker');
         await page.getByRole('combobox', { name: 'Fixture effect' }).click();
         const duplicateName = [pickerEffects.find(([id]) => id === 0x190a)[1][index], t('一周目起'), t('稀有度 · 蓝色')].join(' ');
-        const singletonName = [pickerEffects.find(([id]) => id === 0x2ad6)[1][index], t('稀有度 · 绿色')].join(' ');
+        const singletonName = [pickerEffects.find(([id]) => id === 0x2ad6)[1][index], t('四周目起'), t('稀有度 · 绿色')].join(' ');
         check(locale + ' duplicate EffectPicker option accessible name',
           await page.getByRole('option', { name: duplicateName, exact: true }).count(), 1);
         check(locale + ' singleton EffectPicker option accessible name',
@@ -642,6 +647,18 @@ try {
       check(id + ' cleared draft allows start', await start.isEnabled());
     }
     await close(page, id);
+  }
+  {
+    const page=await open("zh-CN",viewports[0],{progress:true});
+    const journey=page.getByRole("combobox",{name:"周目",exact:true});
+    if(await journey.inputValue()!=="4") await page.locator('input[type="radio"]').last().check();
+    await page.waitForFunction(()=>document.querySelector('input[aria-label="绘卷等级"]')?.value==="190");
+    check("inventory overrides summary",await journey.inputValue(),"4");
+    await journey.selectOption("2");
+    await page.locator(".selection > header button").last().click();
+    await page.waitForFunction(()=>document.querySelector('input[aria-label="绘卷等级"]')?.value==="190");
+    check("explicit reset follows",await journey.inputValue(),"4");
+    await close(page,"follow-selected-save");
   }
   check('browser runtime errors', report.failures.length, 0);
   report.pass = true;

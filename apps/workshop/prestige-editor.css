@@ -31,7 +31,10 @@
 .prestige-points-stat > strong { font-size: 1rem; line-height: 1.2; font-weight: 700; font-variant-numeric: tabular-nums; }
 .prestige-points-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-inline-start: auto; }
 .prestige-points-inline-editor { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.prestige-points-inline-editor input { width: 96px; height: 30px; box-sizing: border-box; font-variant-numeric: tabular-nums; }
+.prestige-points-inline-editor input { width: 6.5rem; min-width: 0; min-height: 2rem; height: auto; box-sizing: border-box; font-variant-numeric: tabular-nums; }
+.prestige-points-inline-editor label { display: flex; flex-wrap: wrap; align-items: center; gap: .375rem; min-width: 0; }
+.prestige-points-inline-editor small { min-width: 0; font-size: .8125rem; color: var(--a-text2); font-variant-numeric: tabular-nums; }
+.prestige-points-inline-editor [role="alert"] { display: block; }
 .prestige-points-note { flex: 1 1 100%; margin: 2px 0 0; font-size: 0.7188rem; }
 .prestige-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 

@@ -478,7 +478,7 @@ impl SaveApplication {
         for entry in inventory.scroll_entries(false) {
             entries.push(self.entry_json(&entry, legacy_curve.as_ref())?);
         }
-        let response = json!({
+        let mut response = json!({
             "save_id": save_id,
             "snapshot_id": snapshot_id,
             "source_sha256": before,
@@ -486,6 +486,11 @@ impl SaveApplication {
             "empty_slots": inventory.empty_slots.len(),
             "entries": entries,
         });
+        if let Some(progress) =
+            nioh3_save::character::generation_progress(inventory.decrypted().as_bytes())
+        {
+            response["highest_played"] = json!(progress.highest_played());
+        }
         self.snapshots.insert(
             save_id.to_string(),
             Snapshot {

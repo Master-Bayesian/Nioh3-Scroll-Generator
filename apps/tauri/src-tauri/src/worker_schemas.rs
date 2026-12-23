@@ -171,6 +171,8 @@ fn inject_grace_candidate(response: &mut Value) -> Result<(), String> {
 
 fn extend_player_editor(request: &mut Value, response: &mut Value) -> Result<(), String> {
     inject_grace_candidate(response)?;
+    response["definitions"]["SaveInventory"]["properties"]["highest_played"] =
+        json!({"type":"integer","minimum":1,"maximum":5});
     for raw in [
         include_str!("../../../../packages/contracts/player-editor-extension.json"),
         include_str!("../../../../packages/contracts/equipment-batch-extension.json"),

@@ -1,5 +1,10 @@
 # Product feature catalog
 
+## v0.8.22 development (offline evidence only)
+
+- Player Editor shows the remaining category budget before Prestige review and rejects unavailable or excessive amounts. Confirmation and uncertain-operation recovery are preserved. See `verify-prestige.mjs`.
+- SCROLL-PREVIEW follows the highest observed played journey once per selected save. Level presets are heuristics. Manual and restored settings stay fixed until reset. Incompatible filters require explicit application. No unlock or Shura depth is inferred. See `scroll-defaults.test.ts` and `verify-pc30001-scroll-filters.mjs`. Packaged and live acceptance remain open.
+
 ## PC 3.00.01 / 3.00.02 compatibility
 
 The [0.8.21 record](releases/v0.8.21.md) describes the unpublished local candidate. [0.8.20](releases/v0.8.20.md) remains the published stable baseline.

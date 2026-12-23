@@ -84,7 +84,7 @@ const syntheticPrestige = {
       rank: Math.min(25, 10 + i),
       fame: allRanks[Math.min(25, 10 + i)].fame,
       earned: 600,
-      spent: 100,
+      spent: 1174,
       available: 500,
       editable: true,
     })),
@@ -130,7 +130,7 @@ try {
 
   await page.addInitScript(
     ({ prestige, titleProgress }) => {
-      window.__calls = [];
+      window.__fixture = prestige.prestige; window.__calls = [];
       window.__titleFail = false;
       window.__prestigeOutcome = "verified";
       window.nioh = {};
@@ -216,6 +216,17 @@ try {
     const seenIds = [];
     for (const catId of CATEGORIES) {
       await page.click(`[data-title-category="${catId}"]`);
+      await page.click('[data-action="edit-prestige-points"]');
+      const input = page.locator(".prestige-points-inline-editor input");
+      assert.equal(await input.getAttribute("max"),"826");
+      assert.equal(await page.locator("#prestige-budget-"+catId).innerText(),
+        ({"zh-CN":"最多可输入 826","en-US":"Max 826","ja-JP":"上限 826"})[locale]);
+      for (const amount of ["827","114514","-1","1.5","1e2","","500","826"]) {
+        await input.fill(amount);
+        await page.locator('[data-action="prepare-prestige-edit"]').evaluate(b => b.click());
+        assert.equal(await page.locator(".prestige-review").count(), Number(amount==="826"),amount);
+      }
+      await page.locator(".prestige-points-inline-editor button").last().click();
       const expected = syntheticTitles.filter((t) => t.category_id === catId);
       const featured = FEATURED[catId] ?? [];
       const expectedOrder = [
@@ -346,6 +357,22 @@ try {
   await page.waitForSelector("[data-title-id]");
   checks.push("pending-title-independent-tabs-and-edit");
 
+  for(const [cap,spent,max] of [[2000,0,"2000"],[2000,2000,"0"],[750,700,"50"],[750,751,null],[null,0,null],[-1,0,null],[2000,1174,"826"]]){
+    await page.evaluate(([cap,spent])=>{
+      if(cap===null)delete window.__fixture.max_budget;
+      else window.__fixture.max_budget=cap;
+      window.__fixture.categories.forEach(row=>{row.spent=spent;});
+    },[cap,spent]);
+    await page.click(".prestige-toolbar button");
+    await page.click('[data-action="edit-prestige-points"]');
+    assert.equal(await page.locator(".prestige-points-inline-editor input").getAttribute("max"),max);
+    assert.equal(await page.locator('[data-action="prepare-prestige-edit"]').isDisabled(),max===null);
+  }
+  await page.fill(".prestige-points-inline-editor input","826");
+  await page.click('[data-action="prepare-prestige-edit"]');
+  await page.click(".prestige-toolbar button");
+  await page.locator(".prestige-review").waitFor({state:"detached"});
+  checks.push("dynamic-cap-invalid-snapshot-refresh-no-dispatch");
   // 5. Verify inline [修改点数] -> [核对修改] -> review modal -> uncertain -> recovery contract!
   await page.evaluate(() => { window.__titleFail = false; window.__prestigeOutcome = "uncertain"; });
   await page.click('[data-action="edit-prestige-points"]');

@@ -1,3 +1,4 @@
+import {rememberGeneration} from "./scroll-defaults";
 import {sessionOwner, sessionRead} from "../desktop/src/session-reads";
 import { selectEquipment as readSelection, readValues, type SelectionView } from "./equipment-reads";
 import { resourceEpoch } from "../tauri/pc30001-data";
@@ -2104,6 +2105,7 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
         const current = saveSession!.getSnapshot();
         if (current.selected?.save_id !== selectedSave.save_id || current.inventory?.snapshot_id !== snapshot?.snapshot_id ||
           current.inventory?.source_sha256 !== (result as SaveCharacter).source_sha256) return;
+        rememberGeneration(result as SaveCharacter);
         adopt({ ...(result as SaveCharacter), mode: "save" });
       }
     });

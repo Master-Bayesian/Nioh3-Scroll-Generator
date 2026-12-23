@@ -2666,3 +2666,6 @@ R5 初版	R5 First clear	R5 初版
 当前游戏程序版本不受支持。请检查游戏版本和工具支持范围。	This game executable version is unsupported. Check the game version and Studio compatibility.	このゲームの実行ファイルのバージョンには対応していません。ゲームのバージョンとツールの対応範囲を確認してください。
 无法加载游戏资源。请检查游戏目录，并在 Steam 验证游戏文件完整性。	Game resources could not be loaded. Check the game folder and verify game files in Steam.	ゲームリソースを読み込めませんでした。ゲームフォルダーを確認し、Steam でゲームファイルの整合性を確認してください。
 符合游戏原生的地狱武器净化异常。R4 升至 R5 时可能只保留 5 条词条，其他检查均通过。	Matches a game bug that can leave a Crucible weapon with five affixes after R4 → R5 purification. All other checks passed.	地獄武器の浄化で R4 から R5 に上がる際、特殊効果が 5 枠のままになるゲーム側の不具合に該当します。ほかの検査はすべて合格しています。
+最多可输入 {max}	Max {max}	上限 {max}
+目标可用点数不得超过 {max}。	Available points cannot exceed {max}.	使用可能ポイントの上限は {max} です。
+应用存档周目并移除不兼容条件	Apply save journey and remove incompatible filters	セーブの周回を適用し、非対応条件を解除

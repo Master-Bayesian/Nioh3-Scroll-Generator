@@ -16,6 +16,14 @@ const storageKey = "nioh3-prestige-operation-v1";
 const labels: Record<number, string> = Object.fromEntries(TITLE_CATEGORIES);
 type Snapshot = PrestigeSnapshot["prestige"];
 type Result = PrestigeEdit["prestige_edit"];
+function remainingBudget(cap?:number, spent?:number) {
+  if (cap === undefined || spent === undefined || !Number.isSafeInteger(cap) ||
+      !Number.isSafeInteger(spent) || cap < 0 || spent < 0 || spent > cap) return undefined;
+  return Math.max(0, cap - spent);
+}
+function validAmount(text:string, max:number | undefined) {
+  return max !== undefined && /^\d+$/.test(text) && Number.isSafeInteger(Number(text)) && Number(text) <= max;
+}
 type Review = { snapshot: Snapshot; category: Snapshot["categories"][number]; available: number };
 function pendingId() {
   try {
@@ -92,7 +100,7 @@ export function PrestigeEditor({ onBusy }: { onBusy?: (value: boolean) => void }
       callbacks.current?.(false);
     }
   }
-  async function readTitles(expected: Snapshot) {
+  async function readTitles(expected: Snapshot, refresh=false) {
     if (!mounted.current) return;
     const generation = ++titleGeneration.current;
     const current = () => {
@@ -105,7 +113,7 @@ export function PrestigeEditor({ onBusy }: { onBusy?: (value: boolean) => void }
     setTitleError("");
     try {
       const key = JSON.stringify([expected.process_id,expected.process_birth,expected.owner_binding,expected.snapshot_id]);
-      const task = titleReads.get(key) ?? window.operations.execute({method:"runtime.title_progress_snapshot",params:{}});
+      const task = (refresh ? undefined : titleReads.get(key)) ?? window.operations.execute({method:"runtime.title_progress_snapshot",params:{}});
       titleReads.set(key,task);
       const titles = await task.finally(() => { if (titleReads.get(key) === task) titleReads.delete(key); });
       if (!current()) return;
@@ -136,7 +144,7 @@ export function PrestigeEditor({ onBusy }: { onBusy?: (value: boolean) => void }
       if (current()) setTitleLoading(false);
     }
   }
-  async function read() {
+  async function read(refresh=false) {
     titleGeneration.current++;
     titleOwner.current = null;
     setSnapshot(null);
@@ -151,7 +159,7 @@ export function PrestigeEditor({ onBusy }: { onBusy?: (value: boolean) => void }
     setSnapshot(reply.prestige); setReview(null);
     setDrafts(Object.fromEntries(reply.prestige.categories.map(row => [row.category_id, String(row.available)])));
     // Title inspection failure must never disable valid Prestige Points or Resources editing.
-    void readTitles(reply.prestige);
+    void readTitles(reply.prestige,refresh);
   }
   function adopt(reply: unknown, id: string) {
     if (!reply || typeof reply !== "object" || !("prestige_edit" in reply)) throw Error("PRESTIGE_RESULT_EXPECTED");
@@ -214,7 +222,10 @@ export function PrestigeEditor({ onBusy }: { onBusy?: (value: boolean) => void }
     await run(async () => {
       const category = selected.category.category_id;
       const text = drafts[category]?.trim() ?? "";
-      if (snapshot?.snapshot_id !== selected.snapshot.snapshot_id ||
+      if (snapshot !== selected.snapshot || titleOwner.current !== snapshot ||
+          snapshot.snapshot_id !== selected.snapshot.snapshot_id || !selectedCategoryInfo?.editable ||
+          snapshot.process_id !== selected.snapshot.process_id || snapshot.process_birth !== selected.snapshot.process_birth ||
+          !validAmount(text, remainingBudget(snapshot.max_budget, selectedCategoryInfo.spent)) ||
           selectedCategory !== category || editingCategory !== category ||
           !/^\d+$/.test(text) || Number(text) !== selected.available) {
         setReview(null);
@@ -242,17 +253,17 @@ export function PrestigeEditor({ onBusy }: { onBusy?: (value: boolean) => void }
   function prepare(row: Snapshot["categories"][number]) {
     if (!snapshot || pending || resourcesPending || busy) return;
     const text = drafts[row.category_id]?.trim() ?? "";
-    if (!/^\d+$/.test(text)) { setMessage("请输入有效的非负整数。"); return; }
+    if (!validAmount(text, remainingBudget(snapshot.max_budget, row.spent)) || !row.editable) return;
     const available = Number(text);
-    if (!Number.isSafeInteger(available) || available + row.spent > snapshot.max_budget) {
-      setMessage("目标可用点数加已分配点数不得超过 2000。"); return;
-    }
     if (available === row.available) { setMessage("没有需要修改的内容。"); return; }
     setMessage(""); setResult(null);
     setReview({ snapshot, category: row, available });
   }
 
   const selectedCategoryInfo = snapshot?.categories.find((row) => row.category_id === selectedCategory) ?? null;
+  const maxAvailable = remainingBudget(snapshot?.max_budget, selectedCategoryInfo?.spent);
+  const hintId = `prestige-budget-${selectedCategory}`;
+  const invalidAmount = !validAmount(drafts[selectedCategory] ?? "", maxAvailable);
   const selectedStats = titleStats.get(selectedCategory);
   const selectedLabel = labels[selectedCategory] ?? "";
   const isEditingSelected = editingCategory === selectedCategory && !!selectedCategoryInfo;
@@ -261,7 +272,7 @@ export function PrestigeEditor({ onBusy }: { onBusy?: (value: boolean) => void }
   return <section className="prestige-editor" aria-label={localize("称号与恩惠点数")}>
     <div className="character-toolbar prestige-toolbar">
       <h2>{localize("称号与恩惠点数")}</h2>
-      <button type="button" onClick={() => void run(read)} disabled={busy || !!pending}>{localize("重新读取")}</button>
+      <button type="button" onClick={() => void run(()=>read(true))} disabled={busy || !!pending}>{localize("重新读取")}</button>
     </div>
     <p className="character-hint prestige-hint">{localize("此功能尚未完成实机验证。写入后请在游戏内核对，保存和重载效果仍待确认。")}</p>
     <Notice text={message} />
@@ -374,21 +385,31 @@ export function PrestigeEditor({ onBusy }: { onBusy?: (value: boolean) => void }
                     <label>
                       <span className="prestige-sr-only">{localize("目标可用点数")}</span>
                       <input
-                        inputMode="numeric"
+                        type="number" min={0} max={maxAvailable} step={1}
+                        inputMode="numeric" aria-describedby={hintId} aria-invalid={invalidAmount}
                         aria-label={localize("目标可用点数")}
                         value={drafts[selectedCategoryInfo.category_id] ?? ""}
                         disabled={editDisabled}
                         onChange={event => {
-                          setDrafts(old => ({ ...old, [selectedCategoryInfo.category_id]: event.target.value }));
+                          const value = event.target.value;
+                          setMessage("");
+                          setDrafts(old => ({ ...old, [selectedCategoryInfo.category_id]: value }));
                           setReview(null);
                         }}
                       />
+                      <small id={hintId} aria-live="polite">
+                        {maxAvailable === undefined ? localize("不可用") :
+                          localizeFormat("最多可输入 {max}", {max:numberFormat.format(maxAvailable)})}
+                        {invalidAmount && maxAvailable !== undefined && <span role="alert">
+                          {localizeFormat("目标可用点数不得超过 {max}。", {max:numberFormat.format(maxAvailable)})}
+                        </span>}
+                      </small>
                     </label>
                     <button
                       type="button"
                       className="primary"
                       data-action="prepare-prestige-edit"
-                      disabled={editDisabled}
+                      disabled={editDisabled || maxAvailable === undefined}
                       onClick={() => prepare(selectedCategoryInfo)}
                     >
                       {localize("核对修改")}

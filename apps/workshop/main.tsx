@@ -1,3 +1,5 @@
+import {resolveDefaults,settled,shouldFollow,losesFilters,type DefaultOwner} from "./scroll-defaults";
+import {saveObserver} from "./save-workspace";
 import {useAffixRarityColors, useAppearance, useFontScaleControl} from "./Appearance";
 import { clearArchivedOperations } from "./operation-feedback";
 import { calamityScroll, deepShura, installedPool, normalShura, scrollTypeLabel, selectedTerrainGroups, standardBattleScroll, terrainGroups } from "./installed-catalog";
@@ -353,7 +355,62 @@ const SearchView = React.memo(function SearchView({render}: {active:boolean; ren
   return render();
 }, (_, next) => !next.active);
 
+function transitionContext(q:Query, ng:number, rarity:number, level:number, extra=false, revision:1|2=q.revision??2):Query|undefined{
+  if(pc30001){
+    const calamityExtra=ng===5 && extra;
+    const next=installedPool(ng,rarity,calamityExtra,revision);
+    if(!next)return;
+    const updated={...q,ng,level,rarity,revision,calamityExtra,record_type:undefined,
+    effects:q.effects.flatMap(e=>{
+      const candidate=next.effects.find(v=>v.id===e.id);
+      return candidate ? [{...e,...candidate}] : [];
+    }),
+    graces:q.graces.filter(id=>next.graces.some(v=>v.id===id)),
+    enemies:q.enemies.filter(e=>e.keys.every(k=>next.enemies.some(v=>v.keys.includes(k)))),
+    rules:q.rules.filter(r=>r.keys.every(k=>next.rules.some(v=>v.keys.includes(k)))),
+    terrains:q.terrains.filter(id=>next.terrains.some(t=>t.option_id===id))};
+    return primaryAllowed(updated) ? updated : {...updated,unrestricted:true};
+
+  }
+  const c = data.contexts[`${ng}-${rarity}` as keyof typeof data.contexts];
+  if(!c)return;
+  const kept = q.effects
+    .filter((e) => c.effects.some((v) => v.id === e.id))
+    .map((e) => (ng <= 3 ? e : { ...e, roll: 0 }));
+  return {
+    ...q,
+    level,
+    ng,
+    rarity,
+    effects: kept,
+    graces: q.graces.filter((id) => c.graces.some((e) => e.id === id)),
+    enemyVariant: ng === 3 ? q.enemyVariant : "solo",
+    enemies:
+      ng === 3
+        ? q.enemies
+        : q.enemies.map((enemy) => ({
+            ...enemy,
+            state: "any",
+            availability: "any",
+          })),
+  } satisfies Query;
+
+}
+const noStore=()=>()=>{};
+const emptyStore=()=>null;
+function FollowSave({apply,locked}:{apply:(force:boolean)=>void;locked:boolean}){
+  const state=React.useSyncExternalStore(saveSession?.subscribe??noStore,saveSession?.getSnapshot??emptyStore,emptyStore);
+  const observer=React.useSyncExternalStore(saveObserver?.subscribe??noStore,saveObserver?.getSnapshot??emptyStore,emptyStore);
+  useEffect(()=>{
+    if(!locked && state===saveSession?.getSnapshot() && (!observer || ["idle","completed","failed"].includes(observer.phase)))apply(false);
+  },[apply,locked,state,observer]);
+  return null;
+}
 function App() {
+  const owner=useRef<DefaultOwner>({kind:"waiting"});
+  const explicitDestination=useRef(false);
+  const [offerFollow,setOfferFollow]=useState(false);
+  function manual(){owner.current={kind:"manual"};setOfferFollow(false)}
   const [playerBusy, setPlayerBusy] = useState(false);
   const locale = useUiLocale();
   useEffect(()=>{document.documentElement.lang=locale;document.title=localize('独脚踏鞴工作室');if(desktop)void window.preferences.setLocale(locale).catch(error=>window.review.log(String(error)))},[locale]);
@@ -508,7 +565,7 @@ function App() {
         observedJob.current = job.job_id;
         setSubmitted(submittedForm);
         setIndex(0);
-        if (!pendingQuery.current) setQ(submittedForm);
+        if (!pendingQuery.current) { owner.current={kind:"restored"};setOfferFollow(false);setQ(submittedForm); }
       }
       setResumeAvailable(!!job.resume_token);
       setResultOrigin("search");
@@ -817,6 +874,7 @@ function App() {
   const resultMetadata = useMemo(() => searching && submittedContext && submittedContext !== context
     ? scrollEffectMetadata(submittedContext.effects,showIds) : effectMetadata,[searching,submittedContext,context,effectMetadata,showIds,locale]);
   const change = <K extends keyof Query>(key: K, value: Query[K]) => {
+    if(["ng","rarity","level","revision","calamityExtra"].includes(key))manual();
     if(!primaryAllowed({...q,[key]:value})) {
       setStatus('该词条只能在第 2 槽自然生成');
       return;
@@ -1007,54 +1065,33 @@ function App() {
     }
   }
   function swapContext(ng: number, rarity: number, extra = !!q.calamityExtra, revision = q.revision ?? 2) {
-    if(pc30001){
-      const calamityExtra=ng===5 && q.ng===5 && extra;
-      const next=installedPool(ng,rarity,calamityExtra,revision);
-      if(!next)return;
-      void loadDesktopCatalog(rarity,{playthrough:ng as 1|2|3|4|5,calamity_extra:calamityExtra,revision});
-      setQ(prev=>{
-        const updated={...prev,ng,rarity,revision,calamityExtra,record_type:undefined,
-        effects:prev.effects.flatMap(e=>{
-          const candidate=next.effects.find(v=>v.id===e.id);
-          return candidate ? [{...e,...candidate}] : [];
-        }),
-        graces:prev.graces.filter(id=>next.graces.some(v=>v.id===id)),
-        enemies:prev.enemies.filter(e=>e.keys.every(k=>next.enemies.some(v=>v.keys.includes(k)))),
-        rules:prev.rules.filter(r=>r.keys.every(k=>next.rules.some(v=>v.keys.includes(k)))),
-        terrains:prev.terrains.filter(id=>next.terrains.some(t=>t.option_id===id))};
-        return primaryAllowed(updated) ? updated : {...updated,unrestricted:true};
-      });
-      setStatus(q.graces.some(id=>!next.graces.some(grace=>grace.id===id))
-        ? "目录已更新，已移除无法在当前设置下自然生成的恩宠条件。"
-        : "周目／稀有度已切换，目录已更新。");
-      return;
+    manual();
+    const next=transitionContext(q,ng,rarity,q.level,extra,revision);
+    if(!next)return;
+    if(!pc30001 && ng!==3)setInstallMode("save");
+    setQ(next);
+    setStatus(pc30001 && next.graces.length!==q.graces.length
+      ? "目录已更新，已移除无法在当前设置下自然生成的恩宠条件。"
+      : !pc30001 && ng>3 ? "当前周目使用原生生成，支持词条组合筛选；抽取评分暂不可用，数值已设为不限。"
+      : "周目／稀有度已切换，目录已更新。");
+  }
+  const followLocked=!desktop || !connected || busy || !!modal || !!directAdd || !!pc30001Problem;
+  function follow(force:boolean) {
+    const current=settled(saveSession?.getSnapshot()??null);
+    if(!current || followLocked || (!force && !shouldFollow(owner.current,current.epoch,desktop)))return;
+    const target=resolveDefaults(pc30001?3:2,current.evidence,p=>pc30001?
+      !!installedPool(p.ng,p.rarity,false,q.revision):!!data.contexts[`${p.ng}-${p.rarity}` as keyof typeof data.contexts]);
+    if(!target)return;
+    const next=transitionContext(q,target.ng,target.rarity,target.level,target.calamityExtra);
+    if(!next)return;
+    const needsSave=!pc30001 && target.ng!==3 && installMode!=="save";
+    if(!force && (losesFilters(q,next) || (needsSave && explicitDestination.current))){
+      setOfferFollow(true);return;
     }
-    if (ng !== 3) setInstallMode("save");
-    const c = data.contexts[`${ng}-${rarity}` as keyof typeof data.contexts];
-    const kept = q.effects
-      .filter((e) => c.effects.some((v) => v.id === e.id))
-      .map((e) => (ng <= 3 ? e : { ...e, roll: 0 }));
-    setQ({
-      ...q,
-      ng,
-      rarity,
-      effects: kept,
-      graces: q.graces.filter((id) => c.graces.some((e) => e.id === id)),
-      enemyVariant: ng === 3 ? q.enemyVariant : "solo",
-      enemies:
-        ng === 3
-          ? q.enemies
-          : q.enemies.map((enemy) => ({
-              ...enemy,
-              state: "any",
-              availability: "any",
-            })),
-    });
-    setStatus(
-      ng <= 3
-        ? "周目／稀有度已切换，目录已更新。"
-        : "当前周目使用原生生成，支持词条组合筛选；抽取评分暂不可用，数值已设为不限。",
-    );
+    if(needsSave)setInstallMode("save");
+    owner.current={kind:"following",selectionEpoch:current.epoch};
+    setOfferFollow(false);
+    setQ(next);
   }
   function move(i: number, delta: number) {
     const effects = [...q.effects];
@@ -1272,7 +1309,9 @@ function App() {
   function reset() {
     setExpandedCart(false);
     cancel.current = true;
-    setQ({ ...initialQuery(), effects: [] });
+    owner.current={kind:"waiting"};
+    setOfferFollow(false);
+    setQ({ ...initialQuery(), recommended:q.recommended, effects: [] });
     setStatus("已清空全部条件；搜索设置恢复默认。");
   }
   async function copy(text: string) {
@@ -1483,6 +1522,7 @@ function App() {
     : favorites;
   return (
     <div className="shell">
+      <FollowSave apply={follow} locked={followLocked}/>
       <header className="topbar">
         <div className="brand">
           <BrandMark />
@@ -2133,6 +2173,7 @@ function App() {
               </h2>
               <p className="selection-hint">每一块都要满足；虚线框内满足其一即可</p>
               <button onClick={() => open("使用说明")}>使用说明</button>
+              {offerFollow && <button disabled={followLocked} onClick={()=>follow(true)}>{localize("应用存档周目并移除不兼容条件")}</button>}
               <button onClick={reset} disabled={busy}>
                 清空全部
               </button>
@@ -2884,7 +2925,7 @@ function App() {
                 type="radio"
                 name="install-mode"
                 checked={installMode === "live"}
-                onChange={() => setInstallMode("live")}
+                onChange={() => {explicitDestination.current=true;setInstallMode("live")}}
               />
               游戏内实时添加
             </label>
@@ -2893,7 +2934,7 @@ function App() {
                 type="radio"
                 name="install-mode"
                 checked={installMode === "save"}
-                onChange={() => setInstallMode("save")}
+                onChange={() => {explicitDestination.current=true;setInstallMode("save")}}
               />
               回标题界面后添加到存档
             </label>

@@ -456,6 +456,14 @@ impl GenerationProgress {
         [a, b, c, a.max(b).max(c)]
     }
 
+    /// Highest observed journey, including a current journey with no counters.
+    pub fn highest_played(&self) -> u8 {
+        self.difficulties()
+            .into_iter()
+            .max()
+            .unwrap_or(self.difficulty)
+    }
+
     /// Difficulties an item could have dropped on: the current one and every
     /// one with progress.
     pub fn difficulties(&self) -> Vec<u8> {
@@ -2890,6 +2898,17 @@ mod generation_state_tests {
         }
         plain.extend([0u8; 0x40]);
         plain
+    }
+
+    #[test]
+    fn highest_played_includes_current_and_only_positive_other_journeys() {
+        let mut state = super::GenerationProgress {
+            difficulty: 2,
+            counters: [[0; 8]; 3],
+        };
+        assert_eq!(state.highest_played(), 2);
+        state.counters[1][4] = 1;
+        assert_eq!(state.highest_played(), 4);
     }
 
     #[test]

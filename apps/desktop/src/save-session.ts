@@ -43,6 +43,8 @@ export function saveGateway(api: Pick<OperationsApi, 'execute' | 'prepareInstall
   };
 }
 export interface SaveSessionState {
+  selectionEpoch?: number;
+  summaryStale?: boolean;
   selected: SaveReference | null;
   inventory: SaveInventory | null;
   plan: SavePlan | null;
@@ -70,6 +72,8 @@ export function editFromEntry(entry: SaveInventory['entries'][number]): Edit {
 export class SaveSession {
   private state: SaveSessionState = { selected: null, inventory: null, plan: null, planExpiresAt: null,
     receipt: null, uncertainOperationId: null, busy: false, error: null };
+  private readonly sources = new Map<string, string>();
+  private readonly staleSummaries = new Set<string>();
   private listeners = new Set<() => void>();
   constructor(private gateway: SaveGateway, private clock = Date.now) {}
   getSnapshot = () => this.state;
@@ -113,7 +117,10 @@ export class SaveSession {
     const unresolved = history.operations.find(receipt => receipt.save_id === result.save_id &&
       (receipt.commit_status === 'unknown' || receipt.commit_status === 'executing'));
     const previousUncertainty = this.state.uncertainOperationId;
-    this.update({ inventory: structuredClone(result),
+    const previous = this.sources.get(result.save_id);
+    if (previous && previous !== result.source_sha256) this.staleSummaries.add(result.save_id);
+    this.sources.set(result.save_id,result.source_sha256);
+    this.update({ inventory: structuredClone(result), summaryStale:this.staleSummaries.has(result.save_id),
       uncertainOperationId: previousUncertainty || unresolved?.operation_id || null,
       receipt: unresolved || this.state.receipt});
     return result;
@@ -121,7 +128,8 @@ export class SaveSession {
   select(reference: SaveReference) {
     return this.perform(async () => {
       this.requireReviewedOutcome(); await this.discardPlan();
-      this.update({ selected: structuredClone(reference), inventory: null, receipt: null });
+      this.update({ selected: structuredClone(reference), inventory: null, receipt: null,
+        selectionEpoch:(this.state.selectionEpoch ?? 0) + Number(this.state.selected?.save_id !== reference.save_id) });
       return this.loadInventory();
     });
   }
