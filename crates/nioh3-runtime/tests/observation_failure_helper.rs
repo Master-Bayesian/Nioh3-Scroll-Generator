@@ -455,3 +455,92 @@ fn a_verified_live_instance_still_restores_its_original_debug_state() -> Result<
     helper.quit();
     Ok(())
 }
+
+/// Immediate post-restore `GetThreadContext(CONTEXT_DEBUG_REGISTERS)` readback
+/// regression: if hardware still reports active `DR7 = 0x405` after
+/// `SetThreadContext`, `restore_threads()` must fail closed with
+/// `HOOK_RESTORE_UNVERIFIED`, keep `cleanup_state == "restore_failed"`, and
+/// block `detach()`.
+#[test]
+fn a_stale_dr_readback_keeps_thread_unresolved_and_blocks_detach() -> Result<(), RuntimeError> {
+    let _test_guard = lock_observation_test();
+    ObservationFault::clear();
+    let mut helper = Helper::spawn()?;
+    let image = std::path::Path::new(env!("CARGO_BIN_EXE_runtime_mutation_helper"))
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let mut session = WindowsDebugSession::open(helper.pid, &image)?;
+    let (tid, barrier) = attach_and_arm(&mut session)?;
+    let handle = adopted_handle(&session, tid)?;
+
+    ObservationFault::make_stale_dr_readback(handle);
+    let restore_err = match session.restore_threads() {
+        Ok(()) => {
+            ObservationFault::clear();
+            return Err(RuntimeError::NativeDispatch {
+                detail: "stale DR readback was mistakenly accepted as restored".to_string(),
+            });
+        }
+        Err(error) => error,
+    };
+    ObservationFault::clear();
+
+    assert_eq!(
+        restore_err.code(),
+        "HOOK_RESTORE_UNVERIFIED",
+        "stale readback must fail closed with HOOK_RESTORE_UNVERIFIED: {restore_err}"
+    );
+    assert!(
+        restore_err.message().contains("readback mismatch"),
+        "error should name readback mismatch: {restore_err}"
+    );
+
+    let snapshot = session.observed_threads();
+    let record = snapshot
+        .iter()
+        .find(|thread| thread.tid == tid)
+        .cloned()
+        .ok_or(RuntimeError::SessionNotOpen)?;
+    assert_eq!(record.cleanup_state, "restore_failed");
+    assert!(
+        record
+            .error
+            .as_deref()
+            .is_some_and(|detail| detail.contains("readback mismatch")),
+        "record error should retain readback mismatch detail: {:?}",
+        record.error
+    );
+
+    // Continue the barrier so no debug event is pending; detach must STILL be
+    // blocked by the unrestored debug-register record.
+    let resume = session.resume(&barrier, true);
+    let drained = serve_until_idle(&mut session);
+    let detach = session.detach();
+    let released = release_target(&mut session, &mut helper);
+    drop(session);
+
+    resume?;
+    drained?;
+    released?;
+    let detach_err = match detach {
+        Ok(()) => {
+            return Err(RuntimeError::NativeDispatch {
+                detail: "detach was allowed despite stale DR readback failure".to_string(),
+            });
+        }
+        Err(error) => error,
+    };
+    assert_eq!(
+        detach_err.code(),
+        "HOOK_RESTORE_UNVERIFIED",
+        "detach must stay blocked: {detach_err}"
+    );
+    assert!(
+        detach_err
+            .message()
+            .contains("Debug-register restoration is not confirmed"),
+        "detach block must name unrestored debug registers: {detach_err}"
+    );
+    Ok(())
+}

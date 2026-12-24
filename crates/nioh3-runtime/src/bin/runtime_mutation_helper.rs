@@ -242,6 +242,106 @@ struct LiveAddRuntime {
 
 static LIVE_ADD: std::sync::Mutex<Option<LiveAddRuntime>> = std::sync::Mutex::new(None);
 
+#[cfg(windows)]
+#[repr(C)]
+struct ApcShared {
+    entered: std::sync::atomic::AtomicU32,
+    release: std::sync::atomic::AtomicU32,
+    done: std::sync::atomic::AtomicU32,
+    exit: std::sync::atomic::AtomicU32,
+}
+
+#[cfg(windows)]
+struct ApcWaiterRuntime {
+    _thread: std::thread::JoinHandle<()>,
+    handle: usize,
+    shared: Box<ApcShared>,
+}
+
+#[cfg(windows)]
+static APC_WAITER: std::sync::Mutex<Option<ApcWaiterRuntime>> = std::sync::Mutex::new(None);
+
+#[cfg(windows)]
+unsafe extern "system" fn apc_waiter_callback(param: usize) {
+    use std::sync::atomic::Ordering;
+    use windows_sys::Win32::System::Threading::SwitchToThread;
+    let shared = &*(param as *const ApcShared);
+    shared.entered.store(1, Ordering::SeqCst);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while shared.release.load(Ordering::SeqCst) == 0 && std::time::Instant::now() < deadline {
+        SwitchToThread();
+    }
+}
+
+#[cfg(windows)]
+fn start_apc_waiter() -> Result<(u32, u64, u64, u64, u64), String> {
+    use std::os::windows::io::AsRawHandle;
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use windows_sys::Win32::System::Threading::{GetCurrentThreadId, SleepEx};
+
+    const WAIT_IO_COMPLETION: u32 = 0x0000_00C0;
+    let shared = Box::new(ApcShared {
+        entered: AtomicU32::new(0),
+        release: AtomicU32::new(0),
+        done: AtomicU32::new(0),
+        exit: AtomicU32::new(0),
+    });
+    let entered_addr = &shared.entered as *const AtomicU32 as u64;
+    let release_addr = &shared.release as *const AtomicU32 as u64;
+    let done_addr = &shared.done as *const AtomicU32 as u64;
+    let exit_addr = &shared.exit as *const AtomicU32 as u64;
+    let shared_ptr = (&*shared as *const ApcShared) as usize;
+    let (tid_tx, tid_rx) = std::sync::mpsc::channel::<u32>();
+    let thread = std::thread::spawn(move || {
+        let tid = unsafe { GetCurrentThreadId() };
+        let _ = tid_tx.send(tid);
+        let shared = unsafe { &*(shared_ptr as *const ApcShared) };
+        while shared.exit.load(Ordering::SeqCst) == 0 {
+            let waited = unsafe { SleepEx(500, 1) };
+            if waited == WAIT_IO_COMPLETION {
+                shared.done.store(1, Ordering::SeqCst);
+            }
+        }
+    });
+    let tid = tid_rx
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .map_err(|_| "apc-waiter thread did not report tid".to_string())?;
+    let handle = thread.as_raw_handle() as usize;
+    let mut guard = APC_WAITER
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    *guard = Some(ApcWaiterRuntime {
+        _thread: thread,
+        handle,
+        shared,
+    });
+    Ok((tid, entered_addr, release_addr, done_addr, exit_addr))
+}
+
+#[cfg(windows)]
+fn queue_apc_waiter() -> Result<(), String> {
+    use windows_sys::Win32::Foundation::HANDLE;
+    use windows_sys::Win32::System::Threading::QueueUserAPC;
+    let guard = APC_WAITER
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some(runtime) = guard.as_ref() else {
+        return Err("no apc-waiter thread running".to_string());
+    };
+    let shared_ptr = (&*runtime.shared as *const ApcShared) as usize;
+    let ok = unsafe {
+        QueueUserAPC(
+            Some(apc_waiter_callback),
+            runtime.handle as HANDLE,
+            shared_ptr,
+        )
+    };
+    if ok == 0 {
+        return Err("QueueUserAPC returned 0".to_string());
+    }
+    Ok(())
+}
+
 /// Equipment-specific owned target. The actual descriptor no-serial byte and
 /// 0xF0 stride are used; builder/insert are stand-ins, never game functions.
 #[cfg(windows)]
@@ -822,7 +922,43 @@ fn main() -> std::process::ExitCode {
                 }
                 let _ = std::io::stdout().flush();
             }
-            "quit" => break,
+            "apc-waiter" => {
+                #[cfg(windows)]
+                match start_apc_waiter() {
+                    Ok((tid, entered, release, done, exit)) => {
+                        println!("apc-waiter\t{tid}\t{entered:x}\t{release:x}\t{done:x}\t{exit:x}");
+                    }
+                    Err(error) => println!("error\t{error}"),
+                }
+                let _ = std::io::stdout().flush();
+            }
+            "apc-queue" => {
+                #[cfg(windows)]
+                match queue_apc_waiter() {
+                    Ok(()) => println!("apc-queued"),
+                    Err(error) => println!("error\t{error}"),
+                }
+                let _ = std::io::stdout().flush();
+            }
+            "quit" => {
+                #[cfg(windows)]
+                {
+                    let guard = APC_WAITER
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    if let Some(runtime) = guard.as_ref() {
+                        runtime
+                            .shared
+                            .release
+                            .store(1, std::sync::atomic::Ordering::SeqCst);
+                        runtime
+                            .shared
+                            .exit
+                            .store(1, std::sync::atomic::Ordering::SeqCst);
+                    }
+                }
+                break;
+            }
             other => {
                 println!("error\tunknown command {other}");
                 let _ = std::io::stdout().flush();

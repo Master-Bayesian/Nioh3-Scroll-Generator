@@ -468,3 +468,178 @@ fn destination_diagnostic_classifies_every_range_and_preserves_free_padding() {
         Ok(())
     );
 }
+
+#[test]
+fn resolve_enhanced_skill_plan_covers_all_gear_and_version_cases() {
+    // 1. PC 3.x ordinary R5 melee weapon with previewed skill 0x286E (10350).
+    let mut r5_melee = [0_u8; 0xF0];
+    r5_melee[0x30] = 5;
+    r5_melee[0x12..0x14].copy_from_slice(&10350_u16.to_le_bytes());
+    let pinned = resolve_enhanced_skill_plan(true, None, &r5_melee).unwrap();
+    assert_eq!(pinned, EnhancedSkillPlan::PinnedFromPreview(10350));
+    assert_eq!(pinned.target_skill(), Some(10350));
+    let explicit = resolve_enhanced_skill_plan(true, Some(0x91B3), &r5_melee).unwrap();
+    assert_eq!(explicit, EnhancedSkillPlan::ExplicitOverride(0x91B3));
+    assert_eq!(explicit.target_skill(), Some(0x91B3));
+    let cleared = resolve_enhanced_skill_plan(true, Some(0), &r5_melee).unwrap();
+    assert_eq!(cleared, EnhancedSkillPlan::ExplicitOverride(0));
+    assert_eq!(cleared.target_skill(), Some(0));
+
+    // 2. PC 3.x R5 armor / accessory / ranged weapon (preview skill == 0).
+    let mut r5_non_melee = [0_u8; 0xF0];
+    r5_non_melee[0x30] = 5;
+    let strict = resolve_enhanced_skill_plan(true, None, &r5_non_melee).unwrap();
+    assert_eq!(strict, EnhancedSkillPlan::StrictNative);
+    assert_eq!(strict.target_skill(), None);
+    assert_eq!(
+        resolve_enhanced_skill_plan(true, Some(0), &r5_non_melee).unwrap(),
+        EnhancedSkillPlan::ExplicitOverride(0)
+    );
+
+    // 3. PC 3.x R4 weapon / armor.
+    let mut r4 = [0_u8; 0xF0];
+    r4[0x30] = 4;
+    assert_eq!(
+        resolve_enhanced_skill_plan(true, None, &r4).unwrap(),
+        EnhancedSkillPlan::StrictNative
+    );
+    assert!(resolve_enhanced_skill_plan(true, Some(10350), &r4).is_err());
+    // Fail closed if an R4 preview ever carried a non-zero +0x12.
+    let mut r4_anomalous = r4;
+    r4_anomalous[0x12..0x14].copy_from_slice(&10350_u16.to_le_bytes());
+    assert!(resolve_enhanced_skill_plan(true, None, &r4_anomalous).is_err());
+
+    // 4. PC 3.x R5 Hell weapon (+0x1A bit 4 / 0x10).
+    let mut r5_hell = [0_u8; 0xF0];
+    r5_hell[0x30] = 5;
+    r5_hell[0x1A] |= 0x10;
+    assert_eq!(
+        resolve_enhanced_skill_plan(true, None, &r5_hell).unwrap(),
+        EnhancedSkillPlan::StrictNative
+    );
+    assert!(resolve_enhanced_skill_plan(true, Some(10350), &r5_hell).is_err());
+    let mut r5_hell_anomalous = r5_hell;
+    r5_hell_anomalous[0x12..0x14].copy_from_slice(&10350_u16.to_le_bytes());
+    assert!(resolve_enhanced_skill_plan(true, None, &r5_hell_anomalous).is_err());
+
+    // 5. PC 2.x (is_pc3 == false).
+    assert_eq!(
+        resolve_enhanced_skill_plan(false, None, &r5_melee).unwrap(),
+        EnhancedSkillPlan::StrictNative
+    );
+    assert!(resolve_enhanced_skill_plan(false, Some(0), &r5_melee).is_err());
+    assert!(resolve_enhanced_skill_plan(false, Some(10350), &r5_melee).is_err());
+
+    // 6. Malformed record length.
+    assert!(resolve_enhanced_skill_plan(true, None, &[0_u8; 0xE8]).is_err());
+    assert!(resolve_enhanced_skill_plan(true, Some(0), &[0_u8; 0xE8]).is_err());
+}
+
+#[test]
+fn pinned_preview_skill_matches_live_l1_reroll_and_binds_plan_digest() {
+    let fixture = Fixture::new();
+    let ops = LiveAddOperations::new(&fixture.root.join("pinned-ops")).unwrap();
+    let planned_serial = 14_114_994_u64; // 0xD760B2 from live capture 13941c09
+    let allocation = 0x0000_0200_0000_0000_u64;
+
+    let mut preview = [0_u8; 0xF0];
+    preview[0..2].copy_from_slice(&61230_u16.to_le_bytes());
+    preview[0x12..0x14].copy_from_slice(&10350_u16.to_le_bytes()); // 0x286E from live capture 047b178a
+    preview[0x1A] |= 0x08; // Set Bonus+ bit 19
+    preview[0x22..0x24].copy_from_slice(&22222_u16.to_le_bytes());
+    preview[0x28..0x30].copy_from_slice(&[0xFF; 8]);
+    preview[0x30] = 5;
+    preview[0x34..0x38].copy_from_slice(&0x0000_1234_u32.to_le_bytes());
+
+    let skill_plan = resolve_enhanced_skill_plan(true, None, &preview).unwrap();
+    assert_eq!(skill_plan, EnhancedSkillPlan::PinnedFromPreview(10350));
+    let pinned_skill = skill_plan.target_skill().unwrap();
+
+    let mut plan = json!({
+        "operation_id": ID,
+        "kind": "equipment_native_add",
+        "preview_record_hex": hex(&preview),
+        "enhanced_skill": pinned_skill,
+    });
+    let digest_10350 = ops.prepare(ID, &plan).unwrap().plan_digest;
+    plan["enhanced_skill"] = json!(25061_u16);
+    let digest_25061 = sha256_hex(super::super::count::canonical_json(&plan).as_bytes());
+    assert_ne!(
+        digest_10350, digest_25061,
+        "plan_digest must bind the pinned enhanced_skill"
+    );
+
+    let mut expected = preview;
+    expected[0x28..0x30].copy_from_slice(&planned_serial.to_le_bytes());
+
+    // Live capture rerolls (13941c09 -> 0x61E5 = 25061; c5aac585 -> 0xF465 = 62565)
+    // fail strict comparison (None) but pass with pinned skill Some(10350).
+    for rerolled_skill in [25061_u16, 62565_u16] {
+        let mut rebuilt = expected;
+        rebuilt[0x12..0x14].copy_from_slice(&rerolled_skill.to_le_bytes());
+        assert!(!equipment_matches(&rebuilt, &expected, None));
+        assert!(equipment_matches(&rebuilt, &expected, Some(pinned_skill)));
+
+        // Applying Option A CAS replacement restores exact byte-for-byte equality.
+        let replacement = with_enhanced_skill(&rebuilt, pinned_skill).unwrap();
+        assert_eq!(replacement.as_slice(), expected.as_slice());
+
+        // Verified receipt hashes post-CAS container bytes.
+        let slot = 1_usize;
+        let offset = slot * 0xF0;
+        let mut container = vec![0x33_u8; 3 * 0xF0];
+        container[offset..offset + 0xF0].copy_from_slice(&rebuilt);
+        let before_sha = sha256_hex(&container);
+        let mut expected_post_cas = container.clone();
+        expected_post_cas[offset..offset + 0xF0].copy_from_slice(&replacement);
+        let receipt =
+            verified_equipment_receipt(ID, slot, &json!({}), container, Some(&replacement));
+        assert_eq!(receipt["container_sha256"], sha256_hex(&expected_post_cas));
+        assert_ne!(receipt["container_sha256"], before_sha);
+    }
+
+    // Any non-skill mutation still fails equipment_matches and is diagnosed at its exact offset.
+    let mut base_rebuilt = expected;
+    base_rebuilt[0x12..0x14].copy_from_slice(&25061_u16.to_le_bytes());
+    for (offset, expected_branch, expected_category) in [
+        (
+            0x1A_usize,
+            PreInsertGuardBranch::RebuiltRecordMismatch,
+            "flags_or_bit19",
+        ),
+        (
+            0x34_usize,
+            PreInsertGuardBranch::RebuiltRecordMismatch,
+            "effects",
+        ),
+        (
+            0x28_usize,
+            PreInsertGuardBranch::SourceSerialMismatch,
+            "serial",
+        ),
+    ] {
+        let mut mutated = base_rebuilt;
+        mutated[offset] ^= 0x08;
+        assert!(!equipment_matches(&mutated, &expected, Some(pinned_skill)));
+        let receipt = json!({
+            "allocation": allocation,
+            "builder_result": allocation + DISPATCH_SOURCE_OFFSET,
+            "source_hex": hex(&mutated),
+            "equipment_preview_before": { "serial": planned_serial },
+            "equipment_preview_after": { "serial": planned_serial + 1 },
+        });
+        let diag = classify_pre_insert_guard(&receipt, &preview, planned_serial, true);
+        assert_eq!(diag.branch, expected_branch);
+        assert_eq!(diag.first_diff_offset, Some(offset));
+        assert_eq!(diag.field_category, Some(expected_category));
+    }
+
+    // Coincidental match (insert rolled 10350) requires no CAS replacement and hashes observed container.
+    let slot = 1_usize;
+    let offset = slot * 0xF0;
+    let mut container = vec![0x44_u8; 3 * 0xF0];
+    container[offset..offset + 0xF0].copy_from_slice(&expected);
+    let observed_sha = sha256_hex(&container);
+    let receipt = verified_equipment_receipt(ID, slot, &json!({}), container, None);
+    assert_eq!(receipt["container_sha256"], observed_sha);
+}

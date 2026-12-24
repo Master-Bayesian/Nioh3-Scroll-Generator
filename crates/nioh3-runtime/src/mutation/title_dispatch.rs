@@ -5,8 +5,8 @@
 mod tests;
 use super::native_abi::{marker, save_xmm, CodeBuilder, PC_V30002_LIVE_ADD as L};
 use super::native_executor::windows_transport::{
-    cleanup_barrier, enroll, thread_cleanup_complete, DispatchDiagnostics, DispatchWindow,
-    EventBudget,
+    cleanup_barrier, enroll, thread_cleanup_complete, verify_post_resume_debug_registers,
+    DispatchDiagnostics, DispatchWindow, EventBudget,
 };
 use super::win_session::{
     DebugEvent, DebugSession, RuntimeOwnerSession, ThreadContext, ThreadRestoreAccounting,
@@ -195,6 +195,33 @@ pub enum Completion {
     Mixed,
     Unknown,
 }
+
+const DIAGNOSTIC_DETAIL_MAX_BYTES: usize = 256;
+const DIAGNOSTIC_RESURRECTED_MAX: usize = 16;
+
+fn truncate_utf8_bytes(text: &str, max_bytes: usize) -> String {
+    if text.len() <= max_bytes {
+        return text.to_string();
+    }
+    let mut end = max_bytes;
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text[..end].to_string()
+}
+
+/// Bounded diagnostic summary carried on [`Report`] for internal durable
+/// receipts (no raw stack traces or secrets, strings <= 256 UTF-8 bytes,
+/// `resurrected_tids` <= 16 entries).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DispatchDiagnosticSummary {
+    pub failure_stage: Option<&'static str>,
+    pub failure_detail: Option<String>,
+    pub cleanup_detail: Option<String>,
+    pub verification_passes: u32,
+    pub resurrected_tids: Vec<(u32, u64)>,
+}
+
 #[derive(Debug, Clone)]
 pub struct Report {
     pub cancelled: bool,
@@ -204,6 +231,7 @@ pub struct Report {
     pub attempted: bool,
     pub marker: Option<[u8; 32]>,
     pub thread_accounting: ThreadRestoreAccounting,
+    pub diagnostics: DispatchDiagnosticSummary,
 }
 fn decode(bytes: &[u8], input: Input) -> Option<Completion> {
     let raw: [u8; 32] = bytes.try_into().ok()?;
@@ -260,17 +288,32 @@ fn idle(s: &mut impl RuntimeOwnerSession, b: u64, c: ThreadContext) -> Result<bo
         && s.read(q + L.scheduler_pending_offset, 4)? == [0; 4]
         && s.read(q + L.scheduler_ready_offset, 1)? == [1])
 }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HeldEvent {
+    LoopEvent(DebugEvent, bool),
+    CleanupBarrier(DebugEvent),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ReleasePhase {
+    PendingRestore,
+    RestoredPendingVerify,
+    VerifiedPendingDetach,
+    Detached,
+}
+
 struct Flight {
     input: Input,
     allocation: Option<u64>,
-    held: Option<(DebugEvent, bool)>,
+    held: Option<HeldEvent>,
     entry: Option<(Attempt, ThreadContext)>,
     marker: Option<[u8; 32]>,
     acknowledged: bool,
     completion: Completion,
     initial_break: bool,
-    restored: bool,
+    release_phase: ReleasePhase,
     thread_accounting: ThreadRestoreAccounting,
+    diagnostics: DispatchDiagnosticSummary,
 }
 impl Flight {
     fn new(input: Input) -> Self {
@@ -283,12 +326,40 @@ impl Flight {
             acknowledged: false,
             completion: Completion::Refused,
             initial_break: false,
-            restored: false,
+            release_phase: ReleasePhase::PendingRestore,
             thread_accounting: ThreadRestoreAccounting::default(),
+            diagnostics: DispatchDiagnosticSummary::default(),
         }
     }
+    fn record_failure(&mut self, stage: &'static str, detail: &str) {
+        if self.diagnostics.failure_stage.is_none() {
+            self.diagnostics.failure_stage = Some(stage);
+            self.diagnostics.failure_detail =
+                Some(truncate_utf8_bytes(detail, DIAGNOSTIC_DETAIL_MAX_BYTES));
+        }
+    }
+    fn record_cleanup_error(&mut self, detail: &str) {
+        self.diagnostics.cleanup_detail =
+            Some(truncate_utf8_bytes(detail, DIAGNOSTIC_DETAIL_MAX_BYTES));
+    }
+    fn record_resurrected(&mut self, tid: u32, instance: u64) {
+        let pair = (tid, instance);
+        if self.diagnostics.resurrected_tids.len() < DIAGNOSTIC_RESURRECTED_MAX
+            && !self.diagnostics.resurrected_tids.contains(&pair)
+        {
+            self.diagnostics.resurrected_tids.push(pair);
+        }
+    }
+    fn refresh_accounting(&mut self, s: &impl RuntimeOwnerSession) {
+        let snapshot = s.runtime_owner_snapshot();
+        self.thread_accounting = ThreadRestoreAccounting::from_snapshot(&snapshot);
+    }
     fn resume(&mut self, s: &mut impl DebugSession) -> Result<(), RuntimeError> {
-        if let Some((e, handled)) = self.held {
+        if let Some(held) = self.held {
+            let (e, handled) = match held {
+                HeldEvent::LoopEvent(e, handled) => (e, handled),
+                HeldEvent::CleanupBarrier(e) => (e, true),
+            };
             s.resume(&e, handled)?;
             self.held = None;
         }
@@ -318,7 +389,7 @@ impl Flight {
         let b = self.input.base;
         let entry = b + L.dispatch_rva;
         let tid = event.tid;
-        self.held = Some((event, !event.is_exception()));
+        self.held = Some(HeldEvent::LoopEvent(event, !event.is_exception()));
         if event.pid != 0 && event.pid != s.pid() {
             return Err(error());
         }
@@ -327,14 +398,17 @@ impl Flight {
                 return Err(error());
             }
         } else if event.is_exit_process() {
-            return Err(error());
+            self.allocation = None;
+            return Err(RuntimeError::NativeDispatch {
+                detail: "Process exited during title dispatch".into(),
+            });
         } else if event.exception_code == Some(EXCEPTION_BREAKPOINT) {
             if !self.initial_break && s.is_owned_breakpoint(&event) {
                 self.initial_break = true;
-                self.held = Some((event, true));
+                self.held = Some(HeldEvent::LoopEvent(event, true));
             } else {
                 // Foreign or unexpected breakpoint: do not consume initial_break or swallow it.
-                self.held = Some((event, false));
+                self.held = Some(HeldEvent::LoopEvent(event, false));
             }
         } else if event.exception_code == Some(EXCEPTION_SINGLE_STEP) {
             let mut c = s.context(tid)?;
@@ -345,11 +419,15 @@ impl Flight {
             let Some(instance) = s.stopped_instance(tid) else {
                 return self.resume(s);
             };
-            self.held = Some((event, true));
+            self.held = Some(HeldEvent::LoopEvent(event, true));
             c.dr6 &= !which;
             c.eflags |= 0x10000;
             if which == 1 && self.entry.is_none() && idle(s, b, c)? {
                 let allocation = self.allocation.ok_or_else(error)?;
+                // Disarm every non-dispatch thread BEFORE `hooks.recheck()` (~1 s
+                // freeze) and `ContinueDebugEvent(DR0)` so alertable-wait threads
+                // cannot wake into `KiInitializeUserApc` while still armed.
+                s.disarm_other_threads(tid)?;
                 if s.module_base()? != b
                     || !h.recheck()
                     || s.read(allocation, 4096)? != image(self.input)?
@@ -448,38 +526,127 @@ impl Flight {
     }
     fn release(&mut self, s: &mut impl RuntimeOwnerSession) -> Result<(), RuntimeError> {
         if self.entry.is_some() && !self.acknowledged {
-            return Err(error());
+            let err = error();
+            self.record_cleanup_error(&err.message());
+            return Err(err);
         }
-        if s.attached() && !self.restored {
-            if self.held.is_none() {
-                self.held = Some((
-                    cleanup_barrier(s, &mut DispatchDiagnostics::default())?,
-                    true,
-                ))
+        let mut diag = DispatchDiagnostics::default();
+        if self.release_phase == ReleasePhase::PendingRestore {
+            if s.attached() {
+                if !matches!(self.held, Some(HeldEvent::CleanupBarrier(_))) {
+                    // Never treat a LoopEvent (ack_event, fake CREATE_THREAD, or LOAD_DLL)
+                    // as a process-freezing restore barrier. Clear our local held wrapper
+                    // so `cleanup_barrier` -> `begin_cleanup_barrier()` continues the
+                    // pending event cleanly before raising an owned breakpoint barrier.
+                    self.held = None;
+                    let barrier = match cleanup_barrier(s, &mut diag) {
+                        Ok(barrier) => barrier,
+                        Err(err) => {
+                            self.refresh_accounting(s);
+                            self.record_cleanup_error(&err.message());
+                            return Err(err);
+                        }
+                    };
+                    self.held = Some(HeldEvent::CleanupBarrier(barrier));
+                }
+                if let Err(err) = s.restore_threads() {
+                    self.refresh_accounting(s);
+                    self.record_cleanup_error(&err.message());
+                    return Err(err);
+                }
+                let snapshot = s.runtime_owner_snapshot();
+                self.thread_accounting = ThreadRestoreAccounting::from_snapshot(&snapshot);
+                if !thread_cleanup_complete(&snapshot) || !self.thread_accounting.is_complete() {
+                    let err = RuntimeError::HookRestoreUnverified {
+                        detail: "Thread cleanup accounting is incomplete after restore".to_string(),
+                    };
+                    self.record_cleanup_error(&err.message());
+                    return Err(err);
+                }
+            } else {
+                self.refresh_accounting(s);
             }
-            s.restore_threads()?;
+            self.release_phase = ReleasePhase::RestoredPendingVerify;
+        }
+        if self.release_phase == ReleasePhase::RestoredPendingVerify {
+            if let Some(addr) = self.allocation {
+                if let Err(err) = s.free(addr) {
+                    self.record_cleanup_error(&err.message());
+                    return Err(err);
+                }
+                self.allocation = None;
+            }
+            if s.attached() {
+                let barrier = match self.held.take() {
+                    Some(HeldEvent::CleanupBarrier(barrier)) => barrier,
+                    Some(HeldEvent::LoopEvent(..)) | None => match cleanup_barrier(s, &mut diag) {
+                        Ok(barrier) => barrier,
+                        Err(err) => {
+                            self.refresh_accounting(s);
+                            self.record_cleanup_error(&err.message());
+                            return Err(err);
+                        }
+                    },
+                };
+                let (final_barrier, verification) =
+                    match verify_post_resume_debug_registers(s, &mut diag, barrier) {
+                        Ok(result) => result,
+                        Err(err) => {
+                            self.refresh_accounting(s);
+                            self.release_phase = ReleasePhase::PendingRestore;
+                            self.record_cleanup_error(&err.message());
+                            return Err(err);
+                        }
+                    };
+                self.diagnostics.verification_passes = self
+                    .diagnostics
+                    .verification_passes
+                    .saturating_add(verification.passes);
+                for hit in verification.resurrected {
+                    self.record_resurrected(hit.tid, hit.instance);
+                }
+                self.held = Some(HeldEvent::CleanupBarrier(final_barrier));
+                let snapshot = s.runtime_owner_snapshot();
+                self.thread_accounting = ThreadRestoreAccounting::from_snapshot(&snapshot);
+                if !thread_cleanup_complete(&snapshot) || !self.thread_accounting.is_complete() {
+                    self.release_phase = ReleasePhase::PendingRestore;
+                    let err = RuntimeError::HookRestoreUnverified {
+                        detail:
+                            "Thread cleanup accounting is incomplete after post-resume verification"
+                                .to_string(),
+                    };
+                    self.record_cleanup_error(&err.message());
+                    return Err(err);
+                }
+            }
+            self.release_phase = ReleasePhase::VerifiedPendingDetach;
+        }
+        if self.release_phase == ReleasePhase::VerifiedPendingDetach {
+            if let Err(err) = self.resume(s) {
+                self.record_cleanup_error(&err.message());
+                return Err(err);
+            }
+            if s.attached() {
+                if let Err(err) = s.detach() {
+                    self.refresh_accounting(s);
+                    self.record_cleanup_error(&err.message());
+                    return Err(err);
+                }
+            }
             let snapshot = s.runtime_owner_snapshot();
             self.thread_accounting = ThreadRestoreAccounting::from_snapshot(&snapshot);
-            if !thread_cleanup_complete(&snapshot) || !self.thread_accounting.is_complete() {
-                return Err(error());
+            if s.attached()
+                || !thread_cleanup_complete(&snapshot)
+                || !self.thread_accounting.is_complete()
+            {
+                let err = RuntimeError::HookRestoreUnverified {
+                    detail: "Debugger detach or thread cleanup is incomplete".to_string(),
+                };
+                self.record_cleanup_error(&err.message());
+                return Err(err);
             }
-            self.restored = true;
-        }
-        if let Some(addr) = self.allocation {
-            s.free(addr)?;
-            self.allocation = None
-        }
-        self.resume(s)?;
-        if s.attached() {
-            s.detach()?
-        }
-        let snapshot = s.runtime_owner_snapshot();
-        self.thread_accounting = ThreadRestoreAccounting::from_snapshot(&snapshot);
-        if s.attached()
-            || !thread_cleanup_complete(&snapshot)
-            || !self.thread_accounting.is_complete()
-        {
-            return Err(error());
+            self.diagnostics.cleanup_detail = None;
+            self.release_phase = ReleasePhase::Detached;
         }
         Ok(())
     }
@@ -492,6 +659,7 @@ impl Flight {
             marker: self.marker,
             acknowledged: self.acknowledged,
             thread_accounting: self.thread_accounting.clone(),
+            diagnostics: self.diagnostics.clone(),
         }
     }
 }
@@ -536,19 +704,51 @@ pub fn dispatch(
         .name("title-owner".into())
         .spawn(move || {
             let mut flight = Flight::new(input);
-            let Ok(mut s) = WindowsDebugSession::open(pid, crate::GAME_MODULE_NAME) else {
-                let _ = proof.set(flight.report(true, &cancelled));
-                let _ = tx.send(flight.report(true, &cancelled));
-                return;
+            let mut s = match WindowsDebugSession::open(pid, crate::GAME_MODULE_NAME) {
+                Ok(session) => session,
+                Err(err) => {
+                    flight.record_failure("open", &err.message());
+                    let report = flight.report(true, &cancelled);
+                    let _ = proof.set(report.clone());
+                    let _ = tx.send(report);
+                    return;
+                }
             };
-            let same = |s: &mut WindowsDebugSession| {
-                s.module_base().ok() == Some(input.base)
-                    && s.creation_time().ok() == Some(birth.to_string())
+            let check_same = |s: &mut WindowsDebugSession| -> Result<(), String> {
+                let actual_base = s.module_base().map_err(|err| err.message())?;
+                if actual_base != input.base {
+                    return Err(format!(
+                        "module base mismatch: expected {:#x}, actual {:#x}",
+                        input.base, actual_base
+                    ));
+                }
+                let actual_birth = s.creation_time().map_err(|err| err.message())?;
+                if actual_birth != birth.to_string() {
+                    return Err(format!(
+                        "process birth mismatch: expected {birth}, actual {actual_birth}"
+                    ));
+                }
+                Ok(())
             };
-            if same(&mut s) && hooks.recheck() && flight.prepare(&mut s).is_ok() && same(&mut s) {
-                let _ = flight.pump(&mut s, &mut hooks, &cancelled);
+            if let Err(detail) = check_same(&mut s) {
+                flight.record_failure("same1", &detail);
+            } else if !hooks.recheck() {
+                flight.record_failure("recheck", "review recheck failed before debugger attach");
+            } else if let Err(err) = flight.prepare(&mut s) {
+                flight.record_failure("prepare", &err.message());
+            } else if let Err(detail) = check_same(&mut s) {
+                flight.record_failure("same2", &detail);
+            } else if let Err(err) = flight.pump(&mut s, &mut hooks, &cancelled) {
+                flight.record_failure("pump", &err.message());
             }
-            let released = flight.release(&mut s).is_ok();
+            let released = match flight.release(&mut s) {
+                Ok(()) => true,
+                Err(err) => {
+                    flight.record_failure("release", &err.message());
+                    flight.record_cleanup_error(&err.message());
+                    false
+                }
+            };
             if released {
                 let _ = proof.set(flight.report(true, &cancelled));
             }
@@ -589,6 +789,7 @@ pub fn dispatch(
                 released: false,
                 acknowledged: false,
                 thread_accounting: ThreadRestoreAccounting::default(),
+                diagnostics: DispatchDiagnosticSummary::default(),
             },
             Some(owner),
         )),

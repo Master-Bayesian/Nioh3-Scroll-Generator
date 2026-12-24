@@ -458,6 +458,61 @@ fn with_enhanced_skill(record: &[u8], skill: u16) -> Result<Vec<u8>, RuntimeErro
     Ok(replacement)
 }
 
+/// Explicit plan-bound Enhanced Martial Art resolution for equipment addition.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum EnhancedSkillPlan {
+    /// No `+0x12` override or pinning (PC 2.x, rarity < 5, Hell weapon, or non-melee
+    /// whose native preview rolled `0`). Enforces strict 240-byte equality in the
+    /// pre-insert shim and post-ack comparison.
+    StrictNative,
+    /// Caller explicitly requested `enhanced_skill` (`0` to clear, or a legal skill ID).
+    ExplicitOverride(u16),
+    /// Caller omitted `enhanced_skill` on PC 3.x and the native preview rolled a non-zero
+    /// `+0x12` on an ordinary rarity 5 weapon. Pin that previewed skill into the plan so
+    /// insertion delivers the reviewed skill via Option A post-insert CAS when the second
+    /// native builder call (`0x34762C` -> `0x2504408`/`0x2505934`) rolls a different ID.
+    PinnedFromPreview(u16),
+}
+
+impl EnhancedSkillPlan {
+    pub(super) const fn target_skill(self) -> Option<u16> {
+        match self {
+            Self::StrictNative => None,
+            Self::ExplicitOverride(skill) | Self::PinnedFromPreview(skill) => Some(skill),
+        }
+    }
+}
+
+pub(super) fn resolve_enhanced_skill_plan(
+    is_pc3: bool,
+    requested: Option<u16>,
+    preview_record: &[u8],
+) -> Result<EnhancedSkillPlan, RuntimeError> {
+    if !is_pc3 {
+        if requested.is_some() {
+            return Err(rejected("Enhanced Martial Arts require PC 3.x"));
+        }
+        return Ok(EnhancedSkillPlan::StrictNative);
+    }
+    if preview_record.len() != 0xF0 {
+        return Err(rejected("Invalid equipment record"));
+    }
+    if let Some(skill) = requested {
+        with_enhanced_skill(preview_record, skill)?;
+        return Ok(EnhancedSkillPlan::ExplicitOverride(skill));
+    }
+    let preview_skill = u16::from_le_bytes([
+        preview_record[ENHANCED_SKILL_OFFSET],
+        preview_record[ENHANCED_SKILL_OFFSET + 1],
+    ]);
+    if preview_skill != 0 {
+        // Fail closed if a non-R5 or Hell preview record ever carries a non-zero +0x12.
+        with_enhanced_skill(preview_record, preview_skill)?;
+        return Ok(EnhancedSkillPlan::PinnedFromPreview(preview_skill));
+    }
+    Ok(EnhancedSkillPlan::StrictNative)
+}
+
 fn equipment_creation_time(plan: &Value) -> Result<u64, RuntimeError> {
     text(plan, "process_creation_time")?
         .parse()
@@ -1017,8 +1072,9 @@ impl EquipmentAddition {
         }
         capture["slot"] = json!(slot);
         capture["save_checkpoint"] = checkpoint;
-        if let Some(skill) = enhanced_skill {
-            with_enhanced_skill(&raw, skill)?;
+        let skill_plan =
+            resolve_enhanced_skill_plan(self.abi.pc3_build().is_some(), enhanced_skill, &raw)?;
+        if let Some(skill) = skill_plan.target_skill() {
             capture["enhanced_skill"] = json!(skill);
         }
         self.operations.prepare(id, &capture)?;

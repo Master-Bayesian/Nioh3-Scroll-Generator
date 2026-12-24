@@ -24,9 +24,12 @@ struct Hooks {
     cancel: std::sync::Arc<AtomicBool>,
     cancel_in_review: bool,
     calls: usize,
+    recheck_calls: std::sync::atomic::AtomicUsize,
 }
 impl Evidence for Hooks {
     fn recheck(&self) -> bool {
+        self.recheck_calls
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         if self.cancel_in_review {
             self.cancel.store(true, std::sync::atomic::Ordering::SeqCst);
         }
@@ -72,6 +75,7 @@ fn fixture() -> (FakeDebugSession, Flight, Hooks) {
         cancel: Default::default(),
         cancel_in_review: false,
         calls: 0,
+        recheck_calls: std::sync::atomic::AtomicUsize::new(0),
     };
     for tid in [1, 2] {
         s.contexts.insert(
@@ -462,7 +466,7 @@ fn title_dispatch_and_cleanup_barrier_discriminate_foreign_exceptions() {
     assert!(s.owner.resumes.contains(&(foreign_cleanup_bp, false)));
     assert!(s.owner.resumes.contains(&(foreign_ss, false)));
     // Restore original context and finish release cleanly.
-    f.held = Some((barrier, true));
+    f.held = Some(HeldEvent::CleanupBarrier(barrier));
     f.release(&mut s).unwrap();
 }
 
@@ -616,4 +620,269 @@ fn title_dispatch_post_ack_read_failure_and_cleared_dr6_continue_single_step_han
     s.restore_threads().unwrap();
     s.resume(&barrier, true).unwrap();
     s.detach().unwrap();
+}
+
+#[test]
+fn title_dispatch_always_uses_cleanup_barrier_after_ack_and_after_enroll_failure() {
+    use crate::mutation::native_fakes::FAKE_OWNED_BREAKPOINT_ADDRESS;
+
+    // 1. After ack_event, Flight::release() must resume ack_event via cleanup_barrier()
+    //    and establish an owned breakpoint barrier BEFORE restoring threads (never restoring
+    //    directly on LoopEvent(ack_event)).
+    let (mut s, mut f, mut h) = fixture();
+    hit(&mut s, &mut f, &mut h, 1, false).unwrap();
+    s.memory
+        .write(f.allocation.unwrap() + 0x800, &result(3, 3, 1, 1));
+    hit(&mut s, &mut f, &mut h, 1, true).unwrap();
+    assert!(matches!(f.held, Some(HeldEvent::LoopEvent(_, true))));
+    let resumes_before = s.owner.resumes.len();
+    f.release(&mut s).unwrap();
+    let release_resumes = &s.owner.resumes[resumes_before..];
+    // First resume in release is the held ack_event continued by begin_cleanup_barrier(),
+    // followed by Barrier #1 and Verification Barrier #2 (both owned breakpoints).
+    assert!(
+        release_resumes.len() >= 3,
+        "release must continue ack, Barrier #1, and post-resume Verification Barrier: {release_resumes:?}"
+    );
+    assert_eq!(
+        release_resumes[0].0.exception_code,
+        Some(EXCEPTION_SINGLE_STEP)
+    );
+    assert!(release_resumes[0].1);
+    assert_eq!(
+        release_resumes[1].0.exception_address,
+        Some(FAKE_OWNED_BREAKPOINT_ADDRESS)
+    );
+    assert_eq!(
+        release_resumes[2].0.exception_address,
+        Some(FAKE_OWNED_BREAKPOINT_ADDRESS)
+    );
+    assert!(!s.attached());
+
+    // 2. After an enroll() failure on a fake CREATE_THREAD event (active HWBP on tid 7),
+    //    Flight::release() must NOT restore on LoopEvent(CREATE_THREAD); it must continue
+    //    the create event and establish an owned breakpoint cleanup_barrier() first.
+    let (mut s, mut f, mut h) = fixture();
+    s.contexts.insert(
+        7,
+        ThreadContext {
+            dr7: 0x405,
+            ..Default::default()
+        },
+    );
+    let create_bad = DebugEvent {
+        code: 2,
+        tid: 7,
+        thread_handle: Some(777),
+        ..Default::default()
+    };
+    s.events.push_back(create_bad);
+    let e = s.wait(0).unwrap().unwrap();
+    assert!(f.step(&mut s, &mut h, e, &AtomicBool::new(false)).is_err());
+    assert!(matches!(f.held, Some(HeldEvent::LoopEvent(ev, true)) if ev == create_bad));
+    let resumes_before = s.owner.resumes.len();
+    f.release(&mut s).unwrap();
+    let release_resumes = &s.owner.resumes[resumes_before..];
+    assert!(release_resumes.len() >= 3, "{release_resumes:?}");
+    assert_eq!(release_resumes[0], (create_bad, true));
+    assert_eq!(
+        release_resumes[1].0.exception_address,
+        Some(FAKE_OWNED_BREAKPOINT_ADDRESS)
+    );
+    assert_eq!(
+        release_resumes[2].0.exception_address,
+        Some(FAKE_OWNED_BREAKPOINT_ADDRESS)
+    );
+    assert!(!s.attached());
+}
+
+#[test]
+fn title_dispatch_disarms_other_threads_before_recheck_and_redirect() {
+    // 1. Even when hooks.recheck() rejects, tid 2 was already disarmed before recheck() ran.
+    let (mut s, mut f, mut h) = fixture();
+    h.valid = false;
+    assert_eq!(s.contexts[&2].dr7 & 0xFF, 5);
+    assert!(hit(&mut s, &mut f, &mut h, 1, false).is_err());
+    assert_eq!(h.recheck_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(s.contexts[&2].dr7 & 0xFF, 0);
+    let snap = s.runtime_owner_snapshot();
+    assert_eq!(
+        snap.threads
+            .iter()
+            .find(|t| t.tid == 2)
+            .map(|t| t.cleanup_state),
+        Some("original_restored")
+    );
+    assert_eq!(
+        snap.threads
+            .iter()
+            .find(|t| t.tid == 1)
+            .map(|t| t.cleanup_state),
+        Some("armed")
+    );
+    f.release(&mut s).unwrap();
+    let report = f.report(true, &h.cancel);
+    assert_eq!(report.thread_accounting.armed_tids, vec![(1, 1), (2, 2)]);
+    assert_eq!(report.thread_accounting.restored_tids, vec![(1, 1), (2, 2)]);
+
+    // 2. If disarm_other_threads fails on tid 2, step() aborts BEFORE hooks.recheck() runs.
+    let (mut s, mut f, mut h) = fixture();
+    s.owner.faults.disarm_other_tid_fault = Some(2);
+    assert!(hit(&mut s, &mut f, &mut h, 1, false).is_err());
+    assert_eq!(
+        h.recheck_calls.load(std::sync::atomic::Ordering::SeqCst),
+        0,
+        "disarm_other_threads must execute before hooks.recheck()"
+    );
+    assert_eq!(h.calls, 0);
+    assert!(f.entry.is_none());
+    s.owner.faults.disarm_other_tid_fault = None;
+    f.release(&mut s).unwrap();
+
+    // 3. Normal accepted redirect: tid 2 is disarmed before redirect and stays accounted in armed/restored.
+    let (mut s, mut f, mut h) = fixture();
+    hit(&mut s, &mut f, &mut h, 1, false).unwrap();
+    assert_eq!(s.contexts[&2].dr7 & 0xFF, 0);
+    assert_eq!(s.contexts[&1].dr7 & 0xFF, 5);
+    s.memory
+        .write(f.allocation.unwrap() + 0x800, &result(3, 3, 1, 1));
+    hit(&mut s, &mut f, &mut h, 1, true).unwrap();
+    f.release(&mut s).unwrap();
+    let report = f.report(true, &h.cancel);
+    assert!(report.thread_accounting.is_complete());
+    assert_eq!(report.thread_accounting.armed_tids, vec![(1, 1), (2, 2)]);
+    assert_eq!(report.thread_accounting.restored_tids, vec![(1, 1), (2, 2)]);
+}
+
+#[test]
+fn title_dispatch_fails_closed_on_immediate_post_restore_readback_mismatch() {
+    let (mut s, mut f, h) = fixture();
+    s.owner.faults.readback_mismatch_tid = Some(2);
+    let err = f.release(&mut s).unwrap_err();
+    assert_eq!(err.code(), "HOOK_RESTORE_UNVERIFIED");
+    assert!(s.attached());
+    assert!(s.freed.is_empty());
+    let report = f.report(false, &h.cancel);
+    assert!(!report.released);
+    assert_eq!(report.thread_accounting.unresolved_tids, vec![(2, 2)]);
+    assert!(
+        report
+            .diagnostics
+            .cleanup_detail
+            .as_deref()
+            .is_some_and(|d| d.contains("readback mismatch")),
+        "cleanup_detail should record readback mismatch: {:?}",
+        report.diagnostics.cleanup_detail
+    );
+}
+
+#[test]
+fn title_dispatch_detects_and_repairs_ntcontinue_dr7_resurrection_before_detach() {
+    let (mut s, mut f, mut h) = fixture();
+    hit(&mut s, &mut f, &mut h, 1, false).unwrap();
+    s.memory
+        .write(f.allocation.unwrap() + 0x800, &result(3, 3, 1, 1));
+    hit(&mut s, &mut f, &mut h, 1, true).unwrap();
+    s.owner.faults.resurrect_dr_on_resume = Some((2, 1));
+    f.release(&mut s).unwrap();
+    assert!(!s.attached());
+    assert_eq!(s.contexts[&2].dr7 & 0xFF, 0);
+    let report = f.report(true, &h.cancel);
+    assert!(report.released);
+    assert!(report.thread_accounting.is_complete());
+    assert_eq!(report.diagnostics.verification_passes, 2);
+    assert_eq!(report.diagnostics.resurrected_tids, vec![(2, 2)]);
+}
+
+#[test]
+fn title_dispatch_fails_closed_when_dr7_resurrection_exceeds_retry_budget() {
+    let (mut s, mut f, mut h) = fixture();
+    hit(&mut s, &mut f, &mut h, 1, false).unwrap();
+    s.memory
+        .write(f.allocation.unwrap() + 0x800, &result(3, 3, 1, 1));
+    hit(&mut s, &mut f, &mut h, 1, true).unwrap();
+    s.owner.faults.resurrect_dr_on_resume = Some((2, 99));
+    let err = f.release(&mut s).unwrap_err();
+    assert_eq!(err.code(), "HOOK_RESTORE_UNVERIFIED");
+    assert!(s.attached());
+    let snap = s.runtime_owner_snapshot();
+    assert_eq!(
+        snap.threads
+            .iter()
+            .find(|t| t.tid == 2)
+            .map(|t| t.cleanup_state),
+        Some("restore_failed")
+    );
+    let report = f.report(false, &h.cancel);
+    assert!(!report.released);
+    assert_eq!(report.thread_accounting.unresolved_tids, vec![(2, 2)]);
+    assert!(report.diagnostics.cleanup_detail.is_some());
+}
+
+#[test]
+fn title_dispatch_cleanup_barrier_drains_large_attach_burst_after_early_enroll_refusal() {
+    let mut mem = ByteMemory::default();
+    mem.write(M + L.dispatch_rva, &L.dispatch_signature);
+    let mut s = FakeDebugSession::from_parts(42, mem, M, 77);
+    let mut f = Flight::new(input());
+    f.prepare(&mut s).unwrap();
+    let mut h = Hooks {
+        valid: true,
+        cancel: Default::default(),
+        cancel_in_review: false,
+        calls: 0,
+        recheck_calls: std::sync::atomic::AtomicUsize::new(0),
+    };
+
+    // Queue 300 fake CREATE_THREAD + 150 LOAD_DLL events; thread #10 has active DR7=0x405.
+    for tid in 1..=300u32 {
+        let dr7 = if tid == 10 { 0x405 } else { 0 };
+        s.contexts.insert(
+            tid,
+            ThreadContext {
+                dr7,
+                ..Default::default()
+            },
+        );
+        s.events.push_back(DebugEvent {
+            code: 2,
+            pid: 42,
+            tid,
+            thread_handle: Some(1000 + u64::from(tid)),
+            ..Default::default()
+        });
+    }
+    for dll in 0..150u32 {
+        s.events.push_back(DebugEvent {
+            code: 6,
+            pid: 42,
+            tid: 1,
+            exit_code: Some(dll),
+            ..Default::default()
+        });
+    }
+
+    // Threads 1..=9 enroll and arm cleanly; thread 10 refuses with active hardware breakpoints.
+    for tid in 1..=9u32 {
+        let ev = s.wait(0).unwrap().unwrap();
+        assert_eq!(ev.tid, tid);
+        f.step(&mut s, &mut h, ev, &AtomicBool::new(false)).unwrap();
+    }
+    let ev10 = s.wait(0).unwrap().unwrap();
+    assert_eq!(ev10.tid, 10);
+    assert!(f
+        .step(&mut s, &mut h, ev10, &AtomicBool::new(false))
+        .is_err());
+
+    // cleanup_barrier() must drain all remaining 290 CREATE_THREAD + 150 LOAD_DLL = 440 events
+    // (exceeding the old 100-round cap) and cleanly restore threads 1..=9.
+    f.release(&mut s).unwrap();
+    assert!(!s.attached());
+    assert!(s.events.is_empty());
+    let report = f.report(true, &h.cancel);
+    assert!(report.released);
+    assert!(report.thread_accounting.is_complete());
+    assert_eq!(report.thread_accounting.armed_tids.len(), 9);
+    assert_eq!(report.thread_accounting.restored_tids.len(), 9);
+    assert!(report.thread_accounting.unresolved_tids.is_empty());
 }

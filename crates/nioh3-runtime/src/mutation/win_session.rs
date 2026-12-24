@@ -199,6 +199,55 @@ pub const STACK_PAGE_READWRITE: u32 = 0x04;
 pub const STACK_PAGE_GUARD: u32 = 0x100;
 pub const STACK_PAGE_NOACCESS: u32 = 0x01;
 
+/// Windows SDK `winnt.h` AMD64 `CONTEXT` flag constants.
+#[cfg(any(windows, test))]
+pub(crate) const CONTEXT_AMD64: u32 = 0x0010_0000u32;
+#[cfg(any(windows, test))]
+pub(crate) const CONTEXT_CONTROL: u32 = CONTEXT_AMD64 | 0x0000_0001u32;
+#[cfg(any(windows, test))]
+pub(crate) const CONTEXT_INTEGER: u32 = CONTEXT_AMD64 | 0x0000_0002u32;
+#[cfg(any(windows, test))]
+pub(crate) const CONTEXT_SEGMENTS: u32 = CONTEXT_AMD64 | 0x0000_0004u32;
+#[cfg(any(windows, test))]
+pub(crate) const CONTEXT_FLOATING_POINT: u32 = CONTEXT_AMD64 | 0x0000_0008u32;
+#[cfg(any(windows, test))]
+pub(crate) const CONTEXT_DEBUG_REGISTERS: u32 = CONTEXT_AMD64 | 0x0000_0010u32;
+#[cfg(any(windows, test))]
+pub(crate) const CONTEXT_ALL_AMD64: u32 = CONTEXT_CONTROL
+    | CONTEXT_INTEGER
+    | CONTEXT_SEGMENTS
+    | CONTEXT_FLOATING_POINT
+    | CONTEXT_DEBUG_REGISTERS;
+
+/// Verify that hardware debug registers read back after restoration match the
+/// saved baseline, ignoring architectural reserved-1 bits in `DR6` and `DR7`
+/// (`DR7` bit 10 `0x400`, `DR6` reserved bits outside `0xE00F`).
+pub(crate) fn debug_registers_restored(saved: [u64; 6], actual: [u64; 6]) -> bool {
+    actual[0] == saved[0]
+        && actual[1] == saved[1]
+        && actual[2] == saved[2]
+        && actual[3] == saved[3]
+        && (actual[4] & 0xE00F) == (saved[4] & 0xE00F)
+        && (actual[5] & 0xFFFF_00FF) == (saved[5] & 0xFFFF_00FF)
+}
+
+/// One live thread whose hardware debug registers were observed active after a
+/// post-restore resume (e.g. resurrected by `KiInitializeUserApc -> NtContinue`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ResurrectedThread {
+    pub tid: u32,
+    pub instance: u64,
+    pub dr0: u64,
+    pub dr1: u64,
+    pub dr7: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum PostResumeVerifyOutcome {
+    Clean,
+    Repaired(Vec<ResurrectedThread>),
+}
+
 /// One virtual memory region returned by `VirtualQueryEx` (or an offline fixture)
 /// for stack headroom and guard-page validation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -367,6 +416,60 @@ pub(crate) trait RuntimeOwnerSession: DebugSession {
         let id = matching.next()?.instance;
         matching.next().is_none().then_some(id)
     }
+
+    /// Return the stopped instance if `tid` was armed by this session and its
+    /// debug registers and RIP match our armed entry/ack breakpoints (whether
+    /// currently armed or resurrected via `NtContinue` after restore).
+    fn resurrected_or_owned_single_step_instance(
+        &self,
+        tid: u32,
+        context: &ThreadContext,
+    ) -> Option<u64> {
+        let which = context.dr6 & 0xe00f;
+        let matches_hw = self.armed_breakpoints().is_some_and(|(entry, ack)| {
+            context.dr0 == entry
+                && context.dr1 == ack
+                && context.dr7 & 0xffff_00ff == 5
+                && ((which == 1 && context.rip == entry) || (which == 2 && context.rip == ack))
+        });
+        if !matches_hw {
+            return None;
+        }
+        let snapshot = self.runtime_owner_snapshot();
+        let mut matching = snapshot.threads.iter().filter(|t| {
+            t.tid == tid
+                && t.run_state == "stopped"
+                && t.was_armed
+                && matches!(t.cleanup_state, "armed" | "original_restored")
+        });
+        let id = matching.next()?.instance;
+        matching.next().is_none().then_some(id)
+    }
+
+    /// True iff any owned or retired thread in this session was armed.
+    fn has_any_armed_history(&self) -> bool;
+
+    /// Quiescence duration pumped between post-restore resume and the next
+    /// verification barrier (`20 ms` on Windows, `0` on deterministic fakes).
+    fn post_restore_quiesce_window(&self) -> std::time::Duration;
+
+    /// Disarm every armed thread other than `keep_tid` at the current stop
+    /// using debug-register-only writes with immediate readback verification.
+    fn disarm_other_threads(&mut self, keep_tid: u32) -> Result<(), RuntimeError>;
+
+    /// Verify at an owned process-freezing barrier that every live previously
+    /// armed thread still reads back its original debug registers. When
+    /// `final_pass` is false, any resurrected thread is re-cleared and reported
+    /// in `Repaired`; when `final_pass` is true, any dirty thread fails closed.
+    fn verify_debug_registers_clean(
+        &mut self,
+        final_pass: bool,
+    ) -> Result<PostResumeVerifyOutcome, RuntimeError>;
+
+    /// Immediately restore `tid`'s saved debug registers at the current stop
+    /// (used if a resurrected owned `EXCEPTION_SINGLE_STEP` fires during
+    /// post-resume quiesce).
+    fn clear_thread_debug_registers_now(&mut self, tid: u32) -> Result<(), RuntimeError>;
 }
 
 /// Return true when `set_context` clears the owned hardware-breakpoint `DR6`
@@ -626,10 +729,12 @@ pub(crate) fn resolve_adoption(records: &[RecordedInstance], tid: u32, handle: u
 #[cfg(windows)]
 mod windows_impl {
     use super::{
-        recorded_instance_state, resolve_adoption, stack_region_is_committed_writable, Adoption,
-        DebugEvent, DebugSession, OwnerThreadSnapshot, RecordedHandleObservation, RecordedInstance,
-        RecordedInstanceState, RemoteSession, RuntimeOwnerSession, RuntimeOwnerSnapshot,
-        StackRegionProbe, ThreadContext, DBG_CONTINUE, DBG_EXCEPTION_NOT_HANDLED, WAIT_FAILED,
+        debug_registers_restored, recorded_instance_state, resolve_adoption,
+        stack_region_is_committed_writable, Adoption, DebugEvent, DebugSession,
+        OwnerThreadSnapshot, PostResumeVerifyOutcome, RecordedHandleObservation, RecordedInstance,
+        RecordedInstanceState, RemoteSession, ResurrectedThread, RuntimeOwnerSession,
+        RuntimeOwnerSnapshot, StackRegionProbe, ThreadContext, CONTEXT_ALL_AMD64,
+        CONTEXT_DEBUG_REGISTERS, DBG_CONTINUE, DBG_EXCEPTION_NOT_HANDLED, WAIT_FAILED,
     };
     use crate::error::RuntimeError;
     use crate::mutation::native_abi::{
@@ -652,7 +757,7 @@ mod windows_impl {
     };
     use windows_sys::Win32::System::Threading::{
         CreateRemoteThread, GetCurrentProcess, GetExitCodeThread, GetProcessTimes, GetThreadId,
-        OpenProcess, WaitForSingleObject,
+        OpenProcess, ResumeThread, SuspendThread, WaitForSingleObject,
     };
 
     #[link(name = "kernel32")]
@@ -761,6 +866,10 @@ mod windows_impl {
     static UNIDENTIFIABLE_HANDLE: std::sync::atomic::AtomicU64 =
         std::sync::atomic::AtomicU64::new(0);
 
+    #[cfg(feature = "test-observation")]
+    static FORCE_STALE_DR_READBACK_HANDLE: std::sync::atomic::AtomicU64 =
+        std::sync::atomic::AtomicU64::new(0);
+
     /// `WaitForSingleObject` as the binding observes it.
     fn wait_for_single_object(handle: HANDLE, milliseconds: u32) -> u32 {
         #[cfg(feature = "test-observation")]
@@ -812,8 +921,104 @@ mod windows_impl {
         }
     }
 
-    /// `CONTEXT_ALL` for x86-64: control, integer, floating point and debug.
-    const CONTEXT_ALL: u32 = 0x0010_003Bu32;
+    /// RAII suspension guard around debug-register reads/writes on a duplicated
+    /// debug-event thread handle so the target thread cannot execute concurrently
+    /// even if a fake attach event did not invoke `PsSuspendProcess`.
+    struct SuspendedThreadGuard {
+        handle: HANDLE,
+    }
+
+    impl SuspendedThreadGuard {
+        fn acquire(handle: HANDLE) -> Result<Self, u32> {
+            let previous = unsafe { SuspendThread(handle) };
+            if previous == u32::MAX {
+                return Err(last_error());
+            }
+            Ok(Self { handle })
+        }
+    }
+
+    impl Drop for SuspendedThreadGuard {
+        fn drop(&mut self) {
+            unsafe { ResumeThread(self.handle) };
+        }
+    }
+
+    fn read_debug_registers(handle: HANDLE) -> Result<[u64; 6], RuntimeError> {
+        let mut storage = AlignedContext::new();
+        let raw = storage.raw_ptr();
+        unsafe { (*raw).ContextFlags = CONTEXT_DEBUG_REGISTERS };
+        if unsafe { GetThreadContext(handle, raw) } == 0 {
+            return Err(failed(
+                "GetThreadContext(CONTEXT_DEBUG_REGISTERS)",
+                last_error(),
+            ));
+        }
+        let context = unsafe { *raw };
+        Ok([
+            context.Dr0,
+            context.Dr1,
+            context.Dr2,
+            context.Dr3,
+            context.Dr6,
+            context.Dr7,
+        ])
+    }
+
+    fn write_debug_registers_verified(
+        handle: HANDLE,
+        expected: [u64; 6],
+        verify_armed: bool,
+    ) -> Result<[u64; 6], RuntimeError> {
+        let _suspend =
+            SuspendedThreadGuard::acquire(handle).map_err(|code| failed("SuspendThread", code))?;
+        let mut storage = AlignedContext::new();
+        let raw = storage.raw_ptr();
+        unsafe {
+            (*raw).ContextFlags = CONTEXT_DEBUG_REGISTERS;
+            (*raw).Dr0 = expected[0];
+            (*raw).Dr1 = expected[1];
+            (*raw).Dr2 = expected[2];
+            (*raw).Dr3 = expected[3];
+            (*raw).Dr6 = expected[4];
+            (*raw).Dr7 = expected[5];
+        }
+        if unsafe { SetThreadContext(handle, raw) } == 0 {
+            return Err(failed(
+                "SetThreadContext(CONTEXT_DEBUG_REGISTERS)",
+                last_error(),
+            ));
+        }
+        let actual = read_debug_registers(handle)?;
+        #[cfg(feature = "test-observation")]
+        let actual = if !verify_armed {
+            let forced = FORCE_STALE_DR_READBACK_HANDLE.load(std::sync::atomic::Ordering::SeqCst);
+            if forced != 0 && forced == handle as u64 {
+                [0x1_0000, 0x1_0007, actual[2], actual[3], 0xFFFF_0FF0, 0x405]
+            } else {
+                actual
+            }
+        } else {
+            actual
+        };
+        let verified = if verify_armed {
+            actual[0] == expected[0]
+                && actual[1] == expected[1]
+                && (actual[5] & 0xFFFF_00FF) == (expected[5] & 0xFFFF_00FF)
+        } else {
+            debug_registers_restored(expected, actual)
+        };
+        if !verified {
+            return Err(RuntimeError::HookRestoreUnverified {
+                detail: format!(
+                    "Debug register readback mismatch (expected dr0={:#x} dr1={:#x} dr6={:#x} dr7={:#x}; actual dr0={:#x} dr1={:#x} dr6={:#x} dr7={:#x})",
+                    expected[0], expected[1], expected[4], expected[5],
+                    actual[0], actual[1], actual[4], actual[5],
+                ),
+            });
+        }
+        Ok(actual)
+    }
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     enum ThreadRunState {
@@ -844,6 +1049,10 @@ mod windows_impl {
         provenance: HandleProvenance,
         run_state: ThreadRunState,
         original_debug: Option<[u64; 6]>,
+        /// Retained baseline debug registers set once in `arm_thread()` so
+        /// post-resume verification can check every live `was_armed` thread
+        /// after `original_debug` has been cleared.
+        saved_original_debug: Option<[u64; 6]>,
         cleanup_state: &'static str,
         was_armed: bool,
         /// Whether the OS observation behind this record still authorizes
@@ -897,6 +1106,7 @@ mod windows_impl {
         pid: u32,
         process: HANDLE,
         attached: bool,
+        initial_break_seen: bool,
         owner_thread: Option<std::thread::ThreadId>,
         pending_event: Option<DebugEvent>,
         pending_owned_single_step_cleared: bool,
@@ -939,6 +1149,7 @@ mod windows_impl {
                 pid,
                 process,
                 attached: false,
+                initial_break_seen: false,
                 owner_thread: None,
                 pending_event: None,
                 pending_owned_single_step_cleared: false,
@@ -950,6 +1161,10 @@ mod windows_impl {
                 owned_break_addresses,
                 armed_breakpoints: None,
             })
+        }
+
+        pub(crate) fn is_process_frozen_barrier(&self, event: &DebugEvent) -> bool {
+            <Self as RuntimeOwnerSession>::is_owned_breakpoint(self, event)
         }
 
         fn thread(&self, tid: u32) -> Option<&OwnedThread> {
@@ -1131,6 +1346,84 @@ mod windows_impl {
             }
         }
 
+        /// Restore one verified-live thread's original debug registers using
+        /// `CONTEXT_DEBUG_REGISTERS` only with immediate readback verification.
+        fn restore_live_thread(
+            &mut self,
+            tid: u32,
+            instance: u64,
+            saved: [u64; 6],
+            pending_tid: u32,
+        ) -> Result<(), RuntimeError> {
+            let handle = {
+                let Some(thread) = self
+                    .threads
+                    .iter_mut()
+                    .find(|thread| thread.tid == tid && thread.instance == instance)
+                else {
+                    return Ok(());
+                };
+                // A fresh successful observation is the only evidence that
+                // re-authorizes the handle of a record that lost trust.
+                thread.handle_trusted = true;
+                if thread.run_state != ThreadRunState::Stopped {
+                    return Err(RuntimeError::NativeDispatch {
+                        detail: format!(
+                            "Thread tid {tid} instance {instance} is not stopped at barrier tid {pending_tid}"
+                        ),
+                    });
+                }
+                thread.handle
+            };
+
+            match write_debug_registers_verified(handle, saved, false) {
+                Ok(_) => {
+                    if let Some(thread) = self
+                        .threads
+                        .iter_mut()
+                        .find(|thread| thread.tid == tid && thread.instance == instance)
+                    {
+                        thread.original_debug = None;
+                        thread.cleanup_state = "original_restored";
+                        thread.error = None;
+                    }
+                    Ok(())
+                }
+                Err(error) => {
+                    // If a Win32 call failed because the thread terminated between
+                    // `observe_recorded_handle` and `SuspendThread`/`SetThreadContext`,
+                    // re-observe once and retire if proven `Stale`. A real DR readback
+                    // mismatch (`HookRestoreUnverified`) always fails closed.
+                    if matches!(error, RuntimeError::ProcessQuery { .. }) {
+                        let stale = self
+                            .threads
+                            .iter()
+                            .find(|thread| thread.tid == tid && thread.instance == instance)
+                            .is_some_and(|thread| {
+                                recorded_instance_state(
+                                    thread.tid,
+                                    Self::observe_recorded_handle(thread),
+                                ) == RecordedInstanceState::Stale
+                            });
+                        if stale {
+                            self.retire_thread_named(tid, instance, "exited");
+                            return Ok(());
+                        }
+                    }
+                    if let Some(thread) = self
+                        .threads
+                        .iter_mut()
+                        .find(|thread| thread.tid == tid && thread.instance == instance)
+                    {
+                        thread.original_debug = Some(saved);
+                        thread.cleanup_state = "restore_failed";
+                        thread.error = Some(error.message());
+                    }
+                    Err(error)
+                }
+            }
+        }
+
         /// Continue the one debug event a failed iteration left pending.
         ///
         /// The shipped dispatch loop continues every event it consumes. When a
@@ -1153,14 +1446,26 @@ mod windows_impl {
                             true
                         } else {
                             let mut context = <Self as DebugSession>::context(self, event.tid)?;
-                            let owned = <Self as RuntimeOwnerSession>::is_owned_single_step(
-                                self, event.tid, &context,
-                            );
+                            let currently_armed =
+                                <Self as RuntimeOwnerSession>::is_owned_single_step(
+                                    self, event.tid, &context,
+                                );
+                            let resurrected = !currently_armed
+                                && <Self as RuntimeOwnerSession>::resurrected_or_owned_single_step_instance(
+                                    self, event.tid, &context,
+                                )
+                                .is_some();
+                            let owned = currently_armed || resurrected;
                             if owned {
                                 let which = context.dr6 & 0xe00f;
                                 context.dr6 &= !which;
                                 context.eflags |= 0x10000;
                                 <Self as DebugSession>::set_context(self, event.tid, &context)?;
+                                if resurrected {
+                                    <Self as RuntimeOwnerSession>::clear_thread_debug_registers_now(
+                                        self, event.tid,
+                                    )?;
+                                }
                             }
                             owned
                         }
@@ -1338,6 +1643,7 @@ mod windows_impl {
                 return Err(failed("DebugActiveProcess", last_error()));
             }
             self.attached = true;
+            self.initial_break_seen = false;
             self.debugger_state = "attached";
             if unsafe { DebugSetProcessKillOnExit(0) } == 0 {
                 return Err(failed("DebugSetProcessKillOnExit", last_error()));
@@ -1373,6 +1679,7 @@ mod windows_impl {
                     return Err(failed("DebugActiveProcessStop", last_error()));
                 }
                 self.attached = false;
+                self.initial_break_seen = false;
                 self.debugger_state = "detached";
             }
             Ok(())
@@ -1418,7 +1725,14 @@ mod windows_impl {
             } else if decoded.is_load_dll() {
                 close_event_file(unsafe { event.u.LoadDll.hFile });
             }
-            for thread in &mut self.threads {
+            if <Self as RuntimeOwnerSession>::is_owned_breakpoint(self, &decoded) {
+                self.initial_break_seen = true;
+            }
+            if self.initial_break_seen || decoded.is_exception() {
+                for thread in &mut self.threads {
+                    thread.run_state = ThreadRunState::Stopped;
+                }
+            } else if let Some(thread) = self.thread_mut(decoded.tid) {
                 thread.run_state = ThreadRunState::Stopped;
             }
             self.pending_event = Some(decoded);
@@ -1468,7 +1782,7 @@ mod windows_impl {
             let handle = self.require_stopped_thread(tid)?;
             let mut storage = AlignedContext::new();
             let raw = storage.raw_ptr();
-            unsafe { (*raw).ContextFlags = CONTEXT_ALL };
+            unsafe { (*raw).ContextFlags = CONTEXT_ALL_AMD64 };
             if unsafe { GetThreadContext(handle, raw) } == 0 {
                 return Err(failed("GetThreadContext", last_error()));
             }
@@ -1511,7 +1825,7 @@ mod windows_impl {
             // below returns none of the groups this call then writes back and
             // every non-modelled register (XMM, floating point, control,
             // segment and debug state) would be written back as zeros.
-            unsafe { (*raw).ContextFlags = CONTEXT_ALL };
+            unsafe { (*raw).ContextFlags = CONTEXT_ALL_AMD64 };
             if unsafe { GetThreadContext(handle, raw) } == 0 {
                 return Err(failed("GetThreadContext", last_error()));
             }
@@ -1569,7 +1883,7 @@ mod windows_impl {
                 (*raw).Dr3 = context.dr3;
                 (*raw).Dr6 = context.dr6;
                 (*raw).Dr7 = context.dr7;
-                (*raw).ContextFlags = CONTEXT_ALL;
+                (*raw).ContextFlags = CONTEXT_ALL_AMD64;
             }
             if unsafe { SetThreadContext(handle, raw) } == 0 {
                 return Err(failed("SetThreadContext", last_error()));
@@ -1674,6 +1988,7 @@ mod windows_impl {
                 provenance,
                 run_state: ThreadRunState::Stopped,
                 original_debug: None,
+                saved_original_debug: None,
                 cleanup_state: "not_armed",
                 was_armed: false,
                 handle_trusted: true,
@@ -1689,31 +2004,34 @@ mod windows_impl {
             acknowledgement: u64,
         ) -> Result<(), RuntimeError> {
             self.ensure_owner_thread("arm_thread")?;
-            let mut context = self.context(tid)?;
-            if context.dr7 & 0xFF != 0 {
+            let handle = self.require_stopped_thread(tid)?;
+            let saved = {
+                let _suspend = SuspendedThreadGuard::acquire(handle)
+                    .map_err(|code| failed("SuspendThread", code))?;
+                read_debug_registers(handle)?
+            };
+            if saved[5] & 0xFF != 0 {
                 return Err(failed(
                     "a thread already has active hardware breakpoints",
                     0,
                 ));
             }
-            let saved = [
-                context.dr0,
-                context.dr1,
-                context.dr2,
-                context.dr3,
-                context.dr6,
-                context.dr7,
-            ];
             let thread = self.thread_mut(tid).ok_or(RuntimeError::SessionNotOpen)?;
             thread.original_debug = Some(saved);
+            thread.saved_original_debug = Some(saved);
             thread.cleanup_state = "armed";
             thread.was_armed = true;
             self.armed_breakpoints = Some((entry, acknowledgement));
-            context.dr0 = entry;
-            context.dr1 = acknowledgement;
-            context.dr6 = 0;
-            context.dr7 = (context.dr7 & !0xFFFF_00FF) | 5;
-            self.set_context(tid, &context)
+            let armed = [
+                entry,
+                acknowledgement,
+                saved[2],
+                saved[3],
+                0,
+                (saved[5] & !0xFFFF_00FF) | 5,
+            ];
+            write_debug_registers_verified(handle, armed, true)?;
+            Ok(())
         }
 
         fn restore_threads(&mut self) -> Result<(), RuntimeError> {
@@ -1772,56 +2090,14 @@ mod windows_impl {
             for (tid, instance, failed_api, last_error) in &unobserved {
                 self.retain_unobserved_thread_at(*tid, *instance, failed_api, *last_error);
             }
+            let mut first_error: Option<RuntimeError> = None;
             for (tid, instance, saved) in restorable {
-                if let Some(thread) = self
-                    .threads
-                    .iter_mut()
-                    .find(|thread| thread.tid == tid && thread.instance == instance)
-                {
-                    // A fresh successful observation is the only evidence that
-                    // re-authorizes the handle of a record that lost trust.
-                    thread.handle_trusted = true;
+                if let Err(error) = self.restore_live_thread(tid, instance, saved, pending.tid) {
+                    first_error.get_or_insert(error);
                 }
-                if self
-                    .thread(tid)
-                    .map(|thread| thread.run_state != ThreadRunState::Stopped)
-                    .unwrap_or(true)
-                {
-                    return Err(RuntimeError::NativeDispatch {
-                        detail: format!(
-                            "Thread tid {tid} instance {instance} is not stopped at barrier tid {}",
-                            pending.tid
-                        ),
-                    });
-                }
-                let mut context = match self.context(tid) {
-                    Ok(context) => context,
-                    Err(error) => {
-                        if let Some(thread) = self.thread_mut(tid) {
-                            thread.cleanup_state = "restore_failed";
-                            thread.error = Some(error.message());
-                        }
-                        return Err(error);
-                    }
-                };
-                context.dr0 = saved[0];
-                context.dr1 = saved[1];
-                context.dr2 = saved[2];
-                context.dr3 = saved[3];
-                context.dr6 = saved[4];
-                context.dr7 = saved[5];
-                if let Err(error) = self.set_context(tid, &context) {
-                    if let Some(thread) = self.thread_mut(tid) {
-                        thread.cleanup_state = "restore_failed";
-                        thread.error = Some(error.message());
-                    }
-                    return Err(error);
-                }
-                if let Some(thread) = self.thread_mut(tid) {
-                    thread.original_debug = None;
-                    thread.cleanup_state = "original_restored";
-                    thread.error = None;
-                }
+            }
+            if let Some(error) = first_error {
+                return Err(error);
             }
             // Every unresolved record still owes its cleanup, so this pass can
             // only report success when none is left. Refusing here is what keeps
@@ -1979,6 +2255,278 @@ mod windows_impl {
 
         fn armed_breakpoints(&self) -> Option<(u64, u64)> {
             self.armed_breakpoints
+        }
+
+        fn has_any_armed_history(&self) -> bool {
+            self.threads.iter().any(|thread| thread.was_armed)
+                || self.retired_threads.iter().any(|thread| thread.was_armed)
+        }
+
+        fn post_restore_quiesce_window(&self) -> std::time::Duration {
+            std::time::Duration::from_millis(20)
+        }
+
+        fn disarm_other_threads(&mut self, keep_tid: u32) -> Result<(), RuntimeError> {
+            self.ensure_owner_thread("disarm_other_threads")?;
+            let pending = self
+                .pending_event
+                .ok_or_else(|| RuntimeError::NativeDispatch {
+                    detail: "Disarming non-dispatch threads requires a pending stopped debug event"
+                        .to_string(),
+                })?;
+            let mut terminated = Vec::new();
+            let mut unobserved = Vec::new();
+            let mut restorable = Vec::new();
+            for thread in self.threads.iter() {
+                if thread.tid == keep_tid {
+                    continue;
+                }
+                let Some(saved) = thread.original_debug else {
+                    continue;
+                };
+                let observation = Self::observe_recorded_handle(thread);
+                match recorded_instance_state(thread.tid, observation) {
+                    RecordedInstanceState::Stale => {
+                        terminated.push((thread.tid, thread.instance, "exited"))
+                    }
+                    RecordedInstanceState::Unobserved => {
+                        let (failed_api, last_error) = if observation.wait_observed {
+                            ("GetThreadId", observation.identity_last_error)
+                        } else {
+                            (
+                                "WaitForSingleObject(WAIT_FAILED)",
+                                observation.wait_last_error,
+                            )
+                        };
+                        unobserved.push((thread.tid, thread.instance, failed_api, last_error))
+                    }
+                    RecordedInstanceState::Live => {
+                        restorable.push((thread.tid, thread.instance, saved))
+                    }
+                }
+            }
+            for (tid, instance, cleanup_state) in terminated {
+                self.retire_thread_named(tid, instance, cleanup_state);
+            }
+            for (tid, instance, failed_api, last_error) in &unobserved {
+                self.retain_unobserved_thread_at(*tid, *instance, failed_api, *last_error);
+            }
+            let mut first_error: Option<RuntimeError> = None;
+            for (tid, instance, saved) in restorable {
+                if let Err(error) = self.restore_live_thread(tid, instance, saved, pending.tid) {
+                    first_error.get_or_insert(error);
+                }
+            }
+            if let Some(error) = first_error {
+                return Err(error);
+            }
+            if let Some((tid, instance, failed_api, last_error)) = unobserved.first() {
+                return Err(RuntimeError::NativeDispatch {
+                    detail: format!(
+                        "Thread tid {tid} instance {instance} could not be identified while \
+                         disarming non-dispatch threads because {failed_api} failed; \
+                         last_error={last_error}; the owner is retained and unresolved"
+                    ),
+                });
+            }
+            Ok(())
+        }
+
+        fn verify_debug_registers_clean(
+            &mut self,
+            final_pass: bool,
+        ) -> Result<PostResumeVerifyOutcome, RuntimeError> {
+            self.ensure_owner_thread("verify_debug_registers_clean")?;
+            let pending = self
+                .pending_event
+                .ok_or_else(|| RuntimeError::NativeDispatch {
+                    detail:
+                        "Post-resume debug-register verification requires a stopped-event barrier"
+                            .to_string(),
+                })?;
+            if !self.is_process_frozen_barrier(&pending) {
+                return Err(RuntimeError::NativeDispatch {
+                    detail: "Post-resume debug-register verification requires an owned breakpoint barrier"
+                        .to_string(),
+                });
+            }
+            let mut terminated = Vec::new();
+            let mut unobserved = Vec::new();
+            let mut live = Vec::new();
+            for thread in self.threads.iter() {
+                let Some(saved) = thread.saved_original_debug else {
+                    continue;
+                };
+                let observation = Self::observe_recorded_handle(thread);
+                match recorded_instance_state(thread.tid, observation) {
+                    RecordedInstanceState::Stale => {
+                        terminated.push((thread.tid, thread.instance, "exited"))
+                    }
+                    RecordedInstanceState::Unobserved => {
+                        let (failed_api, last_error) = if observation.wait_observed {
+                            ("GetThreadId", observation.identity_last_error)
+                        } else {
+                            (
+                                "WaitForSingleObject(WAIT_FAILED)",
+                                observation.wait_last_error,
+                            )
+                        };
+                        unobserved.push((
+                            thread.tid,
+                            thread.instance,
+                            failed_api,
+                            last_error,
+                            saved,
+                        ))
+                    }
+                    RecordedInstanceState::Live => live.push((thread.tid, thread.instance, saved)),
+                }
+            }
+            for (tid, instance, cleanup_state) in terminated {
+                self.retire_thread_named(tid, instance, cleanup_state);
+            }
+            for (tid, instance, failed_api, last_error, saved) in &unobserved {
+                if let Some(thread) = self
+                    .threads
+                    .iter_mut()
+                    .find(|thread| thread.tid == *tid && thread.instance == *instance)
+                {
+                    thread.original_debug = Some(*saved);
+                }
+                self.retain_unobserved_thread_at(*tid, *instance, failed_api, *last_error);
+            }
+
+            let mut repaired = Vec::new();
+            let mut first_error: Option<RuntimeError> = None;
+            for (tid, instance, saved) in live {
+                let handle = {
+                    let Some(thread) = self
+                        .threads
+                        .iter_mut()
+                        .find(|thread| thread.tid == tid && thread.instance == instance)
+                    else {
+                        continue;
+                    };
+                    thread.handle_trusted = true;
+                    thread.handle
+                };
+                let read_result = match SuspendedThreadGuard::acquire(handle) {
+                    Ok(_suspend) => read_debug_registers(handle),
+                    Err(code) => Err(failed("SuspendThread", code)),
+                };
+                let actual = match read_result {
+                    Ok(actual) => actual,
+                    Err(error) => {
+                        if matches!(error, RuntimeError::ProcessQuery { .. }) {
+                            let stale = self
+                                .threads
+                                .iter()
+                                .find(|thread| thread.tid == tid && thread.instance == instance)
+                                .is_some_and(|thread| {
+                                    recorded_instance_state(
+                                        thread.tid,
+                                        Self::observe_recorded_handle(thread),
+                                    ) == RecordedInstanceState::Stale
+                                });
+                            if stale {
+                                self.retire_thread_named(tid, instance, "exited");
+                                continue;
+                            }
+                        }
+                        if let Some(thread) = self
+                            .threads
+                            .iter_mut()
+                            .find(|thread| thread.tid == tid && thread.instance == instance)
+                        {
+                            thread.original_debug = Some(saved);
+                            thread.cleanup_state = "restore_failed";
+                            thread.error = Some(error.message());
+                        }
+                        first_error.get_or_insert(error);
+                        continue;
+                    }
+                };
+                if debug_registers_restored(saved, actual) {
+                    continue;
+                }
+                let hit = ResurrectedThread {
+                    tid,
+                    instance,
+                    dr0: actual[0],
+                    dr1: actual[1],
+                    dr7: actual[5],
+                };
+                if final_pass {
+                    let detail = format!(
+                        "Debug registers resurrected on tid {tid} instance {instance} on final verification pass (dr0={:#x} dr1={:#x} dr7={:#x})",
+                        hit.dr0, hit.dr1, hit.dr7
+                    );
+                    if let Some(thread) = self
+                        .threads
+                        .iter_mut()
+                        .find(|thread| thread.tid == tid && thread.instance == instance)
+                    {
+                        thread.original_debug = Some(saved);
+                        thread.cleanup_state = "restore_failed";
+                        thread.error = Some(detail.clone());
+                    }
+                    first_error.get_or_insert(RuntimeError::HookRestoreUnverified { detail });
+                } else {
+                    if let Some(thread) = self
+                        .threads
+                        .iter_mut()
+                        .find(|thread| thread.tid == tid && thread.instance == instance)
+                    {
+                        thread.original_debug = Some(saved);
+                    }
+                    match self.restore_live_thread(tid, instance, saved, pending.tid) {
+                        Ok(()) => repaired.push(hit),
+                        Err(error) => {
+                            first_error.get_or_insert(error);
+                        }
+                    }
+                }
+            }
+            if let Some(error) = first_error {
+                return Err(error);
+            }
+            if let Some((tid, instance, failed_api, last_error, _)) = unobserved.first() {
+                return Err(RuntimeError::HookRestoreUnverified {
+                    detail: format!(
+                        "Thread tid {tid} instance {instance} could not be observed during \
+                         post-resume verification because {failed_api} failed; last_error={last_error}"
+                    ),
+                });
+            }
+            if repaired.is_empty() {
+                Ok(PostResumeVerifyOutcome::Clean)
+            } else {
+                Ok(PostResumeVerifyOutcome::Repaired(repaired))
+            }
+        }
+
+        fn clear_thread_debug_registers_now(&mut self, tid: u32) -> Result<(), RuntimeError> {
+            self.ensure_owner_thread("clear_thread_debug_registers_now")?;
+            let pending = self
+                .pending_event
+                .ok_or_else(|| RuntimeError::NativeDispatch {
+                    detail: "Clearing thread debug registers requires a pending stopped event"
+                        .to_string(),
+                })?;
+            let target = self
+                .threads
+                .iter()
+                .find(|thread| thread.tid == tid)
+                .and_then(|thread| {
+                    thread
+                        .saved_original_debug
+                        .or(thread.original_debug)
+                        .map(|saved| (thread.instance, saved))
+                });
+            let Some((instance, saved)) = target else {
+                return Ok(());
+            };
+            self.restore_live_thread(tid, instance, saved, pending.tid)
         }
     }
 
@@ -2181,11 +2729,19 @@ mod windows_impl {
             UNIDENTIFIABLE_HANDLE.store(handle, std::sync::atomic::Ordering::SeqCst);
         }
 
+        /// Inject a stale active DR7=0x405 readback after `SetThreadContext`
+        /// during restore for this handle.
+        #[cfg(feature = "test-observation")]
+        pub fn make_stale_dr_readback(handle: u64) {
+            FORCE_STALE_DR_READBACK_HANDLE.store(handle, std::sync::atomic::Ordering::SeqCst);
+        }
+
         /// Clear the fault so a later observation runs against the real OS.
         #[cfg(feature = "test-observation")]
         pub fn clear() {
             UNOBSERVABLE_HANDLE.store(0, std::sync::atomic::Ordering::SeqCst);
             UNIDENTIFIABLE_HANDLE.store(0, std::sync::atomic::Ordering::SeqCst);
+            FORCE_STALE_DR_READBACK_HANDLE.store(0, std::sync::atomic::Ordering::SeqCst);
         }
     }
 
@@ -2478,5 +3034,43 @@ mod identity_tests {
                 "invalid or empty owned breakpoint addresses must fail closed: {outcome:?}"
             );
         }
+    }
+
+    #[test]
+    fn debug_registers_restored_ignores_reserved_dr7_bit10_and_dr6_reserved_bits() {
+        let saved = [0, 0, 0, 0, 0, 0];
+        let clean_hw = [0, 0, 0, 0, 0xFFFF_0FF0, 0x400];
+        assert!(debug_registers_restored(saved, clean_hw));
+        assert!(debug_registers_restored(clean_hw, saved));
+
+        // Active DR7=0x405 or L0=1 fails closed.
+        assert!(!debug_registers_restored(
+            saved,
+            [0, 0, 0, 0, 0xFFFF_0FF0, 0x405]
+        ));
+        assert!(!debug_registers_restored(saved, [0, 0, 0, 0, 0, 0x1]));
+        // Non-zero DR0..DR3 fails closed.
+        assert!(!debug_registers_restored(
+            saved,
+            [0x7FF7_64D4_0B80, 0, 0, 0, 0, 0x400]
+        ));
+        // Non-zero R/W or LEN condition bits in upper DR7 word fail closed.
+        assert!(!debug_registers_restored(
+            saved,
+            [0, 0, 0, 0, 0, 0x0001_0400]
+        ));
+        // Non-zero DR6 status bits (B0..B3 / BD / BS / BT) fail closed.
+        assert!(!debug_registers_restored(saved, [0, 0, 0, 0, 0x1, 0x400]));
+    }
+
+    #[test]
+    fn amd64_context_flag_constants_match_winnt_spec() {
+        assert_eq!(CONTEXT_AMD64, 0x0010_0000);
+        assert_eq!(CONTEXT_DEBUG_REGISTERS, 0x0010_0010);
+        assert_eq!(CONTEXT_ALL_AMD64, 0x0010_001F);
+        assert_ne!(
+            CONTEXT_ALL_AMD64, 0x0010_003B,
+            "regression guard against invalid x86 CONTEXT_EXTENDED_REGISTERS bit 0x20"
+        );
     }
 }

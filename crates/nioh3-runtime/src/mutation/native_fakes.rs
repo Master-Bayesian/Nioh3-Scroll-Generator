@@ -20,9 +20,10 @@ use crate::mutation::live_fakes::{
 use crate::mutation::native_abi::{hex, LiveAddLayout, DISPATCH_SOURCE_OFFSET, PC_V201_LIVE_ADD};
 use crate::mutation::native_executor::{DispatchMode, LiveAddTransport, ReceiptStore};
 use crate::mutation::win_session::{
-    clears_owned_single_step, verify_stack_headroom_regions, DebugEvent, DebugSession,
-    OwnerThreadSnapshot, RemoteSession, RuntimeOwnerSession, RuntimeOwnerSnapshot,
-    StackRegionProbe, ThreadContext, EXCEPTION_BREAKPOINT, EXCEPTION_SINGLE_STEP,
+    clears_owned_single_step, debug_registers_restored, verify_stack_headroom_regions, DebugEvent,
+    DebugSession, OwnerThreadSnapshot, PostResumeVerifyOutcome, RemoteSession, ResurrectedThread,
+    RuntimeOwnerSession, RuntimeOwnerSnapshot, StackRegionProbe, ThreadContext,
+    EXCEPTION_BREAKPOINT, EXCEPTION_SINGLE_STEP,
 };
 
 pub const FAKE_OWNED_BREAKPOINT_ADDRESS: u64 = 0x7ff9_0000_1000;
@@ -815,6 +816,35 @@ impl DebugSession for FakeDebugSession {
         if event.is_exit_thread() {
             self.owner.retire_exit_thread(event.tid)?;
         }
+        if let Some((target_tid, remaining)) = self.owner.faults.resurrect_dr_on_resume {
+            if remaining > 0 {
+                let should_resurrect = self
+                    .owner
+                    .threads
+                    .get(&target_tid)
+                    .is_some_and(|thread| thread.was_armed && thread.restored);
+                if should_resurrect {
+                    self.owner.faults.resurrect_dr_on_resume = Some((target_tid, remaining - 1));
+                    let (entry, ack) = self
+                        .armed_breakpoints
+                        .unwrap_or((0x7FF7_64D4_0B80, 0x7FF7_64D4_0B87));
+                    if let Some(thread) = self.owner.threads.get_mut(&target_tid) {
+                        thread.current_debug[0] = entry;
+                        thread.current_debug[1] = ack;
+                        thread.current_debug[4] = 0xFFFF_0FF0;
+                        thread.current_debug[5] = 0x405;
+                        if let Some(context) = self.contexts.get_mut(&target_tid) {
+                            context.dr0 = thread.current_debug[0];
+                            context.dr1 = thread.current_debug[1];
+                            context.dr2 = thread.current_debug[2];
+                            context.dr3 = thread.current_debug[3];
+                            context.dr6 = thread.current_debug[4];
+                            context.dr7 = thread.current_debug[5];
+                        }
+                    }
+                }
+            }
+        }
         Ok(())
     }
 
@@ -885,25 +915,16 @@ impl DebugSession for FakeDebugSession {
         self.set_context(tid, &context)?;
         if let Some(thread) = self.owner.threads.get_mut(&tid) {
             thread.was_armed = true;
+            thread.restored = false;
+            thread.cleanup_state = "armed";
         }
         self.armed_breakpoints = Some((entry, acknowledgement));
         Ok(())
     }
 
     fn restore_threads(&mut self) -> Result<(), RuntimeError> {
-        let result = self.owner.restore_threads();
-        for thread in self.owner.threads.values() {
-            if thread.restored {
-                if let Some(context) = self.contexts.get_mut(&thread.tid) {
-                    context.dr0 = thread.current_debug[0];
-                    context.dr1 = thread.current_debug[1];
-                    context.dr2 = thread.current_debug[2];
-                    context.dr3 = thread.current_debug[3];
-                    context.dr6 = thread.current_debug[4];
-                    context.dr7 = thread.current_debug[5];
-                }
-            }
-        }
+        let result = self.owner.restore_armed_threads();
+        self.sync_contexts_from_owner();
         result
     }
 
@@ -917,6 +938,21 @@ impl DebugSession for FakeDebugSession {
 
     fn debug_break(&mut self) -> Result<(), RuntimeError> {
         Ok(())
+    }
+}
+
+impl FakeDebugSession {
+    fn sync_contexts_from_owner(&mut self) {
+        for thread in self.owner.threads.values() {
+            if let Some(context) = self.contexts.get_mut(&thread.tid) {
+                context.dr0 = thread.current_debug[0];
+                context.dr1 = thread.current_debug[1];
+                context.dr2 = thread.current_debug[2];
+                context.dr3 = thread.current_debug[3];
+                context.dr6 = thread.current_debug[4];
+                context.dr7 = thread.current_debug[5];
+            }
+        }
     }
 }
 
@@ -934,12 +970,20 @@ impl RuntimeOwnerSession for FakeDebugSession {
                         } else {
                             let mut context =
                                 self.contexts.get(&event.tid).copied().unwrap_or_default();
-                            let owned = self.is_owned_single_step(event.tid, &context);
+                            let currently_armed = self.is_owned_single_step(event.tid, &context);
+                            let resurrected = !currently_armed
+                                && self
+                                    .resurrected_or_owned_single_step_instance(event.tid, &context)
+                                    .is_some();
+                            let owned = currently_armed || resurrected;
                             if owned {
                                 let which = context.dr6 & 0xe00f;
                                 context.dr6 &= !which;
                                 context.eflags |= 0x10000;
                                 self.set_context(event.tid, &context)?;
+                                if resurrected {
+                                    self.clear_thread_debug_registers_now(event.tid)?;
+                                }
                             }
                             owned
                         }
@@ -988,6 +1032,17 @@ impl RuntimeOwnerSession for FakeDebugSession {
             })
             .collect::<Vec<_>>();
         threads.extend(self.owner.threads.values().map(|thread| {
+            let error = if thread.cleanup_state == "restore_failed" {
+                Some(
+                    if self.owner.faults.readback_mismatch_tid == Some(thread.tid) {
+                        "injected debug-register readback mismatch".to_string()
+                    } else {
+                        "injected debug-register restore failure".to_string()
+                    },
+                )
+            } else {
+                None
+            };
             OwnerThreadSnapshot {
                 tid: thread.tid,
                 instance: thread.instance,
@@ -998,16 +1053,9 @@ impl RuntimeOwnerSession for FakeDebugSession {
                     FakeThreadState::Stopped => "stopped",
                     FakeThreadState::Exited => "exited",
                 },
-                cleanup_state: if thread.restored {
-                    "original_restored"
-                } else if self.owner.faults.restore_tid == Some(thread.tid) {
-                    "restore_failed"
-                } else {
-                    "armed"
-                },
+                cleanup_state: thread.cleanup_state,
                 was_armed: thread.was_armed,
-                error: (self.owner.faults.restore_tid == Some(thread.tid))
-                    .then(|| "injected debug-register restore failure".to_string()),
+                error,
             }
         }));
         RuntimeOwnerSnapshot {
@@ -1044,6 +1092,138 @@ impl RuntimeOwnerSession for FakeDebugSession {
 
     fn armed_breakpoints(&self) -> Option<(u64, u64)> {
         self.armed_breakpoints
+    }
+
+    fn has_any_armed_history(&self) -> bool {
+        self.owner.threads.values().any(|thread| thread.was_armed)
+            || self.owner.retired.iter().any(|thread| thread.was_armed)
+    }
+
+    fn post_restore_quiesce_window(&self) -> std::time::Duration {
+        std::time::Duration::ZERO
+    }
+
+    fn disarm_other_threads(&mut self, keep_tid: u32) -> Result<(), RuntimeError> {
+        if self.owner.current_event.is_none() {
+            return Err(owner_model_error(
+                "disarm_other_threads requires a stopped debug event",
+            ));
+        }
+        let tids = self
+            .owner
+            .threads
+            .iter()
+            .filter(|(&tid, thread)| tid != keep_tid && thread.was_armed && !thread.restored)
+            .map(|(&tid, _)| tid)
+            .collect::<Vec<_>>();
+        let mut first_error = None;
+        for tid in tids {
+            if self.owner.faults.disarm_other_tid_fault == Some(tid) {
+                if let Some(thread) = self.owner.threads.get_mut(&tid) {
+                    thread.restored = false;
+                    thread.cleanup_state = "restore_failed";
+                }
+                first_error.get_or_insert_with(|| {
+                    owner_model_error("injected disarm_other_threads failure")
+                });
+                continue;
+            }
+            if let Err(error) = self.owner.restore_one_thread(tid) {
+                first_error.get_or_insert(error);
+            }
+        }
+        self.sync_contexts_from_owner();
+        if let Some(error) = first_error {
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    fn verify_debug_registers_clean(
+        &mut self,
+        final_pass: bool,
+    ) -> Result<PostResumeVerifyOutcome, RuntimeError> {
+        let pending = self
+            .owner
+            .current_event
+            .ok_or_else(|| owner_model_error("verify_debug_registers_clean requires a barrier"))?;
+        if !self.is_owned_breakpoint(&pending) {
+            return Err(owner_model_error(
+                "verify_debug_registers_clean requires an owned breakpoint barrier",
+            ));
+        }
+        let tids = self
+            .owner
+            .threads
+            .iter()
+            .filter(|(_, thread)| thread.was_armed)
+            .map(|(&tid, _)| tid)
+            .collect::<Vec<_>>();
+        let mut repaired = Vec::new();
+        let mut first_error: Option<RuntimeError> = None;
+        for tid in tids {
+            let Some(thread) = self.owner.threads.get(&tid).copied() else {
+                continue;
+            };
+            if debug_registers_restored(thread.original_debug, thread.current_debug) {
+                continue;
+            }
+            let hit = ResurrectedThread {
+                tid,
+                instance: thread.instance,
+                dr0: thread.current_debug[0],
+                dr1: thread.current_debug[1],
+                dr7: thread.current_debug[5],
+            };
+            if final_pass {
+                if let Some(live) = self.owner.threads.get_mut(&tid) {
+                    live.restored = false;
+                    live.cleanup_state = "restore_failed";
+                }
+                first_error.get_or_insert_with(|| RuntimeError::HookRestoreUnverified {
+                    detail: format!(
+                        "Debug registers resurrected on tid {tid} instance {} on final verification pass (dr0={:#x} dr1={:#x} dr7={:#x})",
+                        hit.instance, hit.dr0, hit.dr1, hit.dr7
+                    ),
+                });
+            } else {
+                if let Some(live) = self.owner.threads.get_mut(&tid) {
+                    live.restored = false;
+                }
+                match self.owner.restore_one_thread(tid) {
+                    Ok(()) => repaired.push(hit),
+                    Err(error) => {
+                        first_error.get_or_insert(error);
+                    }
+                }
+            }
+        }
+        self.sync_contexts_from_owner();
+        if let Some(error) = first_error {
+            return Err(error);
+        }
+        if repaired.is_empty() {
+            Ok(PostResumeVerifyOutcome::Clean)
+        } else {
+            Ok(PostResumeVerifyOutcome::Repaired(repaired))
+        }
+    }
+
+    fn clear_thread_debug_registers_now(&mut self, tid: u32) -> Result<(), RuntimeError> {
+        if self.owner.current_event.is_none() {
+            return Err(owner_model_error(
+                "clear_thread_debug_registers_now requires a stopped debug event",
+            ));
+        }
+        if self.owner.threads.get(&tid).is_none_or(|t| !t.was_armed) {
+            return Ok(());
+        }
+        if let Some(live) = self.owner.threads.get_mut(&tid) {
+            live.restored = false;
+        }
+        let result = self.owner.restore_one_thread(tid);
+        self.sync_contexts_from_owner();
+        result
     }
 }
 
@@ -1083,6 +1263,14 @@ pub struct RuntimeOwnerFaults {
     pub restore_tid: Option<u32>,
     /// Fail `DebugActiveProcessStop` and keep debugger ownership attached.
     pub detach: bool,
+    /// Simulate `SetThreadContext` returning `Ok(())` while immediate
+    /// `GetThreadContext` readback still reports active `DR7 = 0x405`.
+    pub readback_mismatch_tid: Option<u32>,
+    /// `(tid, times)`: simulate `NtContinue` restoring `DR0/DR1/DR7 = 0x405`
+    /// onto `tid` after `ContinueDebugEvent` for `times` post-resume cycles.
+    pub resurrect_dr_on_resume: Option<(u32, u32)>,
+    /// Fail `disarm_other_threads` on this specific thread.
+    pub disarm_other_tid_fault: Option<u32>,
 }
 
 /// A strict offline model of debugger ownership.
@@ -1169,7 +1357,7 @@ impl FakeRuntimeOwner {
                 current_debug: debug,
                 was_armed: false,
                 restored: false,
-                cleanup_state: "exited",
+                cleanup_state: "not_armed",
             },
         );
         Ok(instance)
@@ -1277,26 +1465,67 @@ impl FakeRuntimeOwner {
         Ok(retired)
     }
 
+    fn restore_one_thread(&mut self, tid: u32) -> Result<(), RuntimeError> {
+        let thread = self
+            .threads
+            .get_mut(&tid)
+            .ok_or_else(|| owner_model_error("thread instance is not owned"))?;
+        if thread.state != FakeThreadState::Stopped {
+            return Err(owner_model_error(
+                "restore requires a stopped event barrier",
+            ));
+        }
+        self.restore_attempts.push((tid, thread.instance));
+        if self.faults.restore_tid == Some(tid) {
+            thread.restored = false;
+            thread.cleanup_state = "restore_failed";
+            return Err(owner_model_error("injected debug-register restore failure"));
+        }
+        if self.faults.readback_mismatch_tid == Some(tid) {
+            thread.restored = false;
+            thread.cleanup_state = "restore_failed";
+            thread.current_debug[4] = 0xFFFF_0FF0;
+            thread.current_debug[5] = 0x405;
+            return Err(RuntimeError::HookRestoreUnverified {
+                detail: format!(
+                    "Debug register readback mismatch on tid {tid} instance {} (expected dr7={:#x}; actual dr7=0x405)",
+                    thread.instance, thread.original_debug[5]
+                ),
+            });
+        }
+        thread.current_debug = thread.original_debug;
+        thread.restored = true;
+        thread.cleanup_state = "original_restored";
+        Ok(())
+    }
+
     /// Restore in deterministic tid order. A fault leaves the failed and later
     /// instances owned, making partial cleanup visible to the caller.
     pub fn restore_threads(&mut self) -> Result<(), RuntimeError> {
-        let tids = self.threads.keys().copied().collect::<Vec<_>>();
+        let tids = self
+            .threads
+            .iter()
+            .filter(|(_, thread)| !thread.restored)
+            .map(|(&tid, _)| tid)
+            .collect::<Vec<_>>();
         for tid in tids {
-            let thread = self
-                .threads
-                .get_mut(&tid)
-                .ok_or_else(|| owner_model_error("thread instance is not owned"))?;
-            if thread.state != FakeThreadState::Stopped {
-                return Err(owner_model_error(
-                    "restore requires a stopped event barrier",
-                ));
-            }
-            self.restore_attempts.push((tid, thread.instance));
-            if self.faults.restore_tid == Some(tid) {
-                return Err(owner_model_error("injected debug-register restore failure"));
-            }
-            thread.current_debug = thread.original_debug;
-            thread.restored = true;
+            self.restore_one_thread(tid)?;
+        }
+        Ok(())
+    }
+
+    /// Restore every live thread that was armed and has not yet been restored
+    /// (mirrors `WindowsDebugSession::restore_threads` where unarmed or already
+    /// disarmed threads have `original_debug == None`).
+    pub fn restore_armed_threads(&mut self) -> Result<(), RuntimeError> {
+        let tids = self
+            .threads
+            .iter()
+            .filter(|(_, thread)| thread.was_armed && !thread.restored)
+            .map(|(&tid, _)| tid)
+            .collect::<Vec<_>>();
+        for tid in tids {
+            self.restore_one_thread(tid)?;
         }
         Ok(())
     }

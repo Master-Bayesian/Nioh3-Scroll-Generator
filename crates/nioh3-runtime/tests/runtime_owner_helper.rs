@@ -16,7 +16,18 @@ use nioh3_runtime::RuntimeError;
 use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::Mutex;
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessHandleCount};
+
+/// Serialize real-Windows debugger helper tests so process handle-count checks
+/// never observe another parallel test's child or debug handles.
+static LIVE_OWNER_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+fn lock_live_owner_test() -> std::sync::MutexGuard<'static, ()> {
+    LIVE_OWNER_TEST_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
 
 fn process_handle_count() -> u32 {
     let mut count = 0;
@@ -96,6 +107,16 @@ impl Helper {
         self.line()
     }
 
+    fn send_command_async(&mut self, command: &str) -> Result<(), RuntimeError> {
+        self.stdin
+            .write_all(format!("{command}\n").as_bytes())
+            .and_then(|()| self.stdin.flush())
+            .map_err(|error| RuntimeError::Io {
+                path: "runtime-owner helper stdin".to_string(),
+                detail: error.to_string(),
+            })
+    }
+
     fn quit(&mut self) {
         let _ = self.stdin.write_all(b"quit\n");
         let _ = self.stdin.flush();
@@ -134,6 +155,7 @@ fn drain_to_initial_breakpoint(
 
 #[test]
 fn controlled_helper_accepts_runtime_owner_lifecycle() -> Result<(), RuntimeError> {
+    let _test_guard = lock_live_owner_test();
     let mut helper = Helper::spawn()?;
     let handles_before_attach = process_handle_count();
     let image = std::path::Path::new(env!("CARGO_BIN_EXE_runtime_mutation_helper"))
@@ -274,6 +296,229 @@ fn controlled_helper_accepts_runtime_owner_lifecycle() -> Result<(), RuntimeErro
         helper.command("bytes")?.starts_with("bytes\t"),
         "handled breakpoint, cleanup and detach leave the target alive"
     );
+    helper.quit();
+    Ok(())
+}
+
+/// Real-Windows reproduction and clearing proof for Mechanism 1
+/// (`KiInitializeUserApc -> NtContinue` hardware-breakpoint resurrection):
+///
+/// 1. Spawn a real alertable-wait thread (`SleepEx(..., TRUE)`) in the helper.
+/// 2. Attach `WindowsDebugSession` and arm all threads (`DR7 = 0x405`).
+/// 3. Queue a user-mode APC (`QueueUserAPC`) while armed so the Windows kernel
+///    snapshots `DR0/DR1/DR7 = 0x405` onto the thread's user stack.
+/// 4. Break while the thread is inside the APC callback (before `NtContinue`)
+///    and run `restore_threads()`, verifying immediate readback `DR7 & 0xFF == 0`.
+/// 5. Release the APC callback so `KiUserApcDispatcher -> NtContinue` executes
+///    and resurrects `DR7 = 0x405`, then run `verify_post_resume_debug_registers`:
+///    proves real Windows resurrection occurred AND that post-resume verification
+///    detects, clears, and confirms `DR7 == 0` across a clean barrier before detach.
+#[test]
+fn apc_ntcontinue_dr7_resurrection_is_detected_and_cleared_before_detach(
+) -> Result<(), RuntimeError> {
+    use nioh3_runtime::mutation::native_executor::verify_post_resume_for_helper;
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Diagnostics::Debug::{GetThreadContext, CONTEXT};
+    use windows_sys::Win32::System::Threading::{OpenThread, THREAD_GET_CONTEXT};
+
+    const CONTEXT_DEBUG_REGISTERS: u32 = 0x0010_0010;
+    #[repr(align(64))]
+    struct Aligned([u8; 1280]);
+
+    let _test_guard = lock_live_owner_test();
+    let mut helper = Helper::spawn()?;
+    let reply = helper.command("apc-waiter")?;
+    let fields: Vec<&str> = reply.trim().split('\t').collect();
+    assert_eq!(
+        fields.first().copied(),
+        Some("apc-waiter"),
+        "helper must start apc-waiter: {reply}"
+    );
+    let apc_tid: u32 = fields
+        .get(1)
+        .and_then(|v| v.parse().ok())
+        .ok_or(RuntimeError::SessionNotOpen)?;
+    let entered_addr = fields
+        .get(2)
+        .and_then(|v| u64::from_str_radix(v, 16).ok())
+        .ok_or(RuntimeError::SessionNotOpen)?;
+    let release_addr = fields
+        .get(3)
+        .and_then(|v| u64::from_str_radix(v, 16).ok())
+        .ok_or(RuntimeError::SessionNotOpen)?;
+    let done_addr = fields
+        .get(4)
+        .and_then(|v| u64::from_str_radix(v, 16).ok())
+        .ok_or(RuntimeError::SessionNotOpen)?;
+    let exit_addr = fields
+        .get(5)
+        .and_then(|v| u64::from_str_radix(v, 16).ok())
+        .ok_or(RuntimeError::SessionNotOpen)?;
+
+    // Let the waiter thread settle into SleepEx(..., TRUE) before attaching.
+    std::thread::sleep(std::time::Duration::from_millis(20));
+
+    let image = std::path::Path::new(env!("CARGO_BIN_EXE_runtime_mutation_helper"))
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let mut session = WindowsDebugSession::open(helper.pid, &image)?;
+    session.attach()?;
+
+    let mut adopted_tids = Vec::new();
+    let mut initial_bp = None;
+    for _ in 0..128 {
+        let Some(event) = session.wait(1_000)? else {
+            continue;
+        };
+        if event.is_create_process() || event.is_create_thread() {
+            if let Some(handle) = event.thread_handle {
+                session.adopt_thread(event.tid, handle)?;
+                adopted_tids.push(event.tid);
+            }
+            session.resume(&event, true)?;
+            continue;
+        }
+        if event.exception_code == Some(EXCEPTION_BREAKPOINT) {
+            initial_bp = Some(event);
+            break;
+        }
+        session.resume(&event, !event.is_exception())?;
+    }
+    let initial_bp = initial_bp.ok_or(RuntimeError::SessionNotOpen)?;
+    assert!(
+        adopted_tids.contains(&apc_tid),
+        "apc waiter tid {apc_tid} must be adopted: {adopted_tids:?}"
+    );
+
+    // Arm all adopted threads (including apc_tid) while frozen at initial_bp.
+    let entry = helper.page;
+    let ack = helper.page + 7;
+    for &tid in &adopted_tids {
+        session.arm_thread(tid, entry, ack)?;
+    }
+    let armed_ctx = session.context(apc_tid)?;
+    assert_eq!(armed_ctx.dr0, entry);
+    assert_eq!(armed_ctx.dr1, ack);
+    assert_eq!(armed_ctx.dr7 & 0xFF, 5);
+
+    // Resume the helper and queue the user-mode APC while apc_tid is armed.
+    session.resume(&initial_bp, true)?;
+    helper.send_command_async("apc-queue")?;
+
+    // Wait (while pumping any stray debug events) until apc_waiter_callback sets ENTERED=1.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let mut entered = false;
+    while std::time::Instant::now() < deadline {
+        if let Some(event) = session.wait(5)? {
+            if event.is_create_thread() || event.is_create_process() {
+                if let Some(handle) = event.thread_handle {
+                    session.adopt_thread(event.tid, handle)?;
+                }
+            }
+            session.resume(&event, !event.is_exception())?;
+        }
+        let raw = session.read(entered_addr, 4)?;
+        let val = u32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]);
+        if val == 1 {
+            entered = true;
+            break;
+        }
+    }
+    assert!(
+        entered,
+        "apc_waiter_callback must enter while apc_tid is armed"
+    );
+
+    // Break the process while apc_tid is inside apc_waiter_callback (before NtContinue).
+    session.debug_break()?;
+    let mut barrier1 = None;
+    for _ in 0..128 {
+        let Some(event) = session.wait(1_000)? else {
+            continue;
+        };
+        if event.is_create_thread() || event.is_create_process() {
+            if let Some(handle) = event.thread_handle {
+                session.adopt_thread(event.tid, handle)?;
+            }
+            session.resume(&event, true)?;
+            continue;
+        }
+        if event.exception_code == Some(EXCEPTION_BREAKPOINT) {
+            barrier1 = Some(event);
+            break;
+        }
+        session.resume(&event, !event.is_exception())?;
+    }
+    let barrier1 = barrier1.ok_or(RuntimeError::SessionNotOpen)?;
+
+    // Barrier #1 restore clears KTRAP_FRAME to DR7 == 0 (immediate readback confirms 0),
+    // leaving UserStackContext snapshotted by KiInitializeUserApc untouched!
+    session.restore_threads()?;
+    let after_barrier1 = session.context(apc_tid)?;
+    assert_eq!(after_barrier1.dr0, 0);
+    assert_eq!(after_barrier1.dr1, 0);
+    assert_eq!(after_barrier1.dr7 & 0xFF, 0);
+
+    // Allow apc_waiter_callback to return into KiUserApcDispatcher -> NtContinue
+    // as soon as verify_post_resume_debug_registers resumes Barrier #1.
+    session.write(release_addr, &1u32.to_le_bytes())?;
+
+    let (final_barrier, passes, resurrected) =
+        verify_post_resume_for_helper(&mut session, barrier1)?;
+
+    // Confirm NtContinue actually executed and returned SleepEx with WAIT_IO_COMPLETION.
+    let done_raw = session.read(done_addr, 4)?;
+    let done_val = u32::from_le_bytes([done_raw[0], done_raw[1], done_raw[2], done_raw[3]]);
+    assert_eq!(
+        done_val, 1,
+        "SleepEx must have completed APC delivery via NtContinue"
+    );
+    assert!(
+        passes >= 2,
+        "expected >= 2 verification passes (repair + clean confirm), got {passes}"
+    );
+    assert!(
+        resurrected
+            .iter()
+            .any(|hit| hit.tid == apc_tid && hit.dr0 == entry && hit.dr1 == ack && (hit.dr7 & 0xFF) == 5),
+        "real Windows NtContinue must resurrect DR7=0x405 on apc_tid {apc_tid} and be caught by verify_post_resume_debug_registers: {resurrected:?}"
+    );
+
+    let after_verify = session.context(apc_tid)?;
+    assert_eq!(after_verify.dr0, 0);
+    assert_eq!(after_verify.dr1, 0);
+    assert_eq!(after_verify.dr7 & 0xFF, 0);
+
+    session.resume(&final_barrier, true)?;
+    session.detach()?;
+
+    // Independent post-detach Win32 GetThreadContext(CONTEXT_DEBUG_REGISTERS) check on apc_tid.
+    let thread_handle = unsafe { OpenThread(THREAD_GET_CONTEXT, 0, apc_tid) };
+    assert!(
+        !thread_handle.is_null(),
+        "OpenThread on live apc_tid must succeed"
+    );
+    let mut storage = Box::new(Aligned([0u8; 1280]));
+    let raw = storage.0.as_mut_ptr() as *mut CONTEXT;
+    unsafe { (*raw).ContextFlags = CONTEXT_DEBUG_REGISTERS };
+    let ok = unsafe { GetThreadContext(thread_handle, raw) };
+    let post_detach_ctx = unsafe { *raw };
+    unsafe { CloseHandle(thread_handle) };
+    assert_ne!(ok, 0, "post-detach GetThreadContext must succeed");
+    assert_eq!(post_detach_ctx.Dr0, 0, "post-detach Dr0 must be 0");
+    assert_eq!(post_detach_ctx.Dr1, 0, "post-detach Dr1 must be 0");
+    assert_eq!(
+        post_detach_ctx.Dr7 & 0xFF,
+        0,
+        "post-detach Dr7 enable bits must be 0"
+    );
+
+    // Signal waiter exit and cleanly quit helper.
+    let _ = session.write(exit_addr, &1u32.to_le_bytes());
+    drop(session);
+    // Drain the queued line from "apc-queue" before quitting.
+    let _ = helper.line();
     helper.quit();
     Ok(())
 }

@@ -358,8 +358,8 @@ fn a_context_write_back_preserves_the_groups_it_does_not_model() -> Result<(), R
     use windows_sys::Win32::System::Threading::{
         OpenThread, THREAD_GET_CONTEXT, THREAD_QUERY_INFORMATION, THREAD_SET_CONTEXT,
     };
-    /// `CONTEXT_ALL` for x86-64: control, integer, floating point and debug.
-    const CONTEXT_ALL: u32 = 0x0010_003B;
+    /// Official AMD64 `CONTEXT_ALL` (`CONTROL | INTEGER | SEGMENTS | FLOATING_POINT | DEBUG_REGISTERS`).
+    const CONTEXT_ALL_AMD64: u32 = 0x0010_001F;
     /// One `CONTEXT` slot with the 16-byte alignment the API requires.
     #[repr(align(64))]
     struct Aligned([u8; 1280]);
@@ -368,7 +368,7 @@ fn a_context_write_back_preserves_the_groups_it_does_not_model() -> Result<(), R
     unsafe fn read_context(handle: windows_sys::Win32::Foundation::HANDLE) -> Option<CONTEXT> {
         let mut storage = Box::new(Aligned([0u8; 1280]));
         let raw = storage.0.as_mut_ptr() as *mut CONTEXT;
-        (*raw).ContextFlags = CONTEXT_ALL;
+        (*raw).ContextFlags = CONTEXT_ALL_AMD64;
         if GetThreadContext(handle, raw) == 0 {
             return None;
         }
@@ -458,6 +458,42 @@ fn a_context_write_back_preserves_the_groups_it_does_not_model() -> Result<(), R
             let restored = unsafe { read_context(handle) }.ok_or(RuntimeError::SessionNotOpen)?;
             assert_eq!(restored.Rax, original.rax, "Rax is restored");
             assert_eq!(restored.MxCsr, mxcsr_before, "MxCsr is still untouched");
+
+            // Debug-register-only arm + restore (`CONTEXT_DEBUG_REGISTERS = 0x0010_0010`)
+            // must also preserve `MxCsr` and `Xmm0` untouched and read back DR0/DR1/DR7 == 0.
+            session.arm_thread(tid, helper.page, helper.page + 7)?;
+            let armed_raw = unsafe { read_context(handle) }.ok_or(RuntimeError::SessionNotOpen)?;
+            let xmm_armed = unsafe { armed_raw.Anonymous.Anonymous.Xmm0 };
+            assert_eq!(armed_raw.Dr0, helper.page);
+            assert_eq!(armed_raw.Dr1, helper.page + 7);
+            assert_eq!(armed_raw.Dr7 & 0xFF, 5);
+            assert_eq!(armed_raw.MxCsr, mxcsr_before, "arm_thread preserves MxCsr");
+            assert_eq!(
+                (xmm_armed.Low, xmm_armed.High),
+                (xmm_before.Low, xmm_before.High),
+                "arm_thread preserves Xmm0"
+            );
+
+            session.restore_threads()?;
+            let after_dr_restore =
+                unsafe { read_context(handle) }.ok_or(RuntimeError::SessionNotOpen)?;
+            let xmm_after_restore = unsafe { after_dr_restore.Anonymous.Anonymous.Xmm0 };
+            assert_eq!(after_dr_restore.Dr0, 0, "Dr0 restored to 0");
+            assert_eq!(after_dr_restore.Dr1, 0, "Dr1 restored to 0");
+            assert_eq!(
+                after_dr_restore.Dr7 & 0xFF,
+                0,
+                "Dr7 enable bits restored to 0"
+            );
+            assert_eq!(
+                after_dr_restore.MxCsr, mxcsr_before,
+                "restore_threads preserves MxCsr"
+            );
+            assert_eq!(
+                (xmm_after_restore.Low, xmm_after_restore.High),
+                (xmm_before.Low, xmm_before.High),
+                "restore_threads preserves Xmm0"
+            );
             Ok(())
         })();
 

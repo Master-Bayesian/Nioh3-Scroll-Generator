@@ -107,6 +107,7 @@ fn owner_model_exposes_partial_restore_and_detach_failure() -> Result<(), Runtim
     let mut owner = FakeRuntimeOwner::with_faults(RuntimeOwnerFaults {
         restore_tid: Some(31),
         detach: true,
+        ..RuntimeOwnerFaults::default()
     });
     owner.attach();
     owner.adopt_thread(30, 0x60, registers(40))?;

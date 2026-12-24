@@ -133,6 +133,60 @@ fn checksum(v: &Value) -> String {
     copy["checksum"] = Value::Null;
     format!("{:x}", Sha256::digest(copy.to_string()))
 }
+fn valid_tid_instance_list(v: &Value) -> bool {
+    v.as_array().is_some_and(|items| {
+        items.len() <= 16
+            && items.iter().all(|item| {
+                item.as_str().is_some_and(|s| {
+                    s.len() <= 32
+                        && s.split_once(':').is_some_and(|(tid, inst)| {
+                            !tid.is_empty()
+                                && !inst.is_empty()
+                                && tid.bytes().all(|b| b.is_ascii_digit())
+                                && inst.bytes().all(|b| b.is_ascii_digit())
+                                && tid.parse::<u32>().is_ok()
+                                && inst.parse::<u64>().is_ok()
+                        })
+                })
+            })
+    })
+}
+
+fn valid_bounded_detail(v: &Value) -> bool {
+    v.is_null() || v.as_str().is_some_and(|s| s.len() <= 256)
+}
+
+fn valid_dispatch_diagnostics(v: &Value) -> bool {
+    let diag_keys = [
+        "armed_count",
+        "restored_count",
+        "exited_count",
+        "unresolved_tids",
+        "verification_passes",
+        "resurrected_tids",
+        "failure_stage",
+        "failure_detail",
+        "cleanup_detail",
+    ];
+    v.as_object().is_some_and(|o| {
+        o.len() == diag_keys.len()
+            && diag_keys.iter().all(|k| o.contains_key(*k))
+            && o["armed_count"].is_u64()
+            && o["restored_count"].is_u64()
+            && o["exited_count"].is_u64()
+            && o["verification_passes"].is_u64()
+            && valid_tid_instance_list(&o["unresolved_tids"])
+            && valid_tid_instance_list(&o["resurrected_tids"])
+            && (o["failure_stage"].is_null()
+                || matches!(
+                    o["failure_stage"].as_str(),
+                    Some("open" | "same1" | "recheck" | "prepare" | "same2" | "pump" | "release")
+                ))
+            && valid_bounded_detail(&o["failure_detail"])
+            && valid_bounded_detail(&o["cleanup_detail"])
+    })
+}
+
 pub(crate) fn validate(path: &Path, v: &Value) -> Result<()> {
     let id = receipts::operation_id(v).map_err(|_| io())?;
     if v["phase"] == "not_admitted" {
@@ -175,9 +229,22 @@ pub(crate) fn validate(path: &Path, v: &Value) -> Result<()> {
         && v["namespace"] == NS
         && v["revision"] == 1
         && v.as_object().is_some_and(|o| {
-            (o.len() == keys.len()
-                || o.len() == keys.len() + 1 && v["cancel_requested"].is_boolean())
-                && keys.iter().all(|k| o.contains_key(*k))
+            let mut expected = keys.len();
+            let cancel_ok = match o.get("cancel_requested") {
+                Some(flag) => {
+                    expected += 1;
+                    flag.is_boolean()
+                }
+                None => true,
+            };
+            let diag_ok = match o.get("dispatch_diagnostics") {
+                Some(diag) => {
+                    expected += 1;
+                    valid_dispatch_diagnostics(diag)
+                }
+                None => true,
+            };
+            cancel_ok && diag_ok && o.len() == expected && keys.iter().all(|k| o.contains_key(*k))
         })
         && v["checksum"] == checksum(v)
         && v["request_digest"] == digest(&request(v))
@@ -505,10 +572,50 @@ mod live {
             }
         }
     }
+    fn truncate_detail(detail: &str) -> String {
+        if detail.len() <= 256 {
+            return detail.to_string();
+        }
+        let mut end = 256;
+        while end > 0 && !detail.is_char_boundary(end) {
+            end -= 1;
+        }
+        detail[..end].to_string()
+    }
+    fn dispatch_diagnostics_json(report: &native::Report) -> Value {
+        let format_pairs = |pairs: &[(u32, u64)]| -> Vec<String> {
+            pairs
+                .iter()
+                .take(16)
+                .map(|(tid, instance)| format!("{tid}:{instance}"))
+                .collect()
+        };
+        json!({
+            "armed_count": report.thread_accounting.armed_tids.len() as u64,
+            "restored_count": report.thread_accounting.restored_tids.len() as u64,
+            "exited_count": report.thread_accounting.exited_tids.len() as u64,
+            "unresolved_tids": format_pairs(&report.thread_accounting.unresolved_tids),
+            "verification_passes": u64::from(report.diagnostics.verification_passes),
+            "resurrected_tids": format_pairs(&report.diagnostics.resurrected_tids),
+            "failure_stage": report.diagnostics.failure_stage,
+            "failure_detail": report
+                .diagnostics
+                .failure_detail
+                .as_deref()
+                .map(truncate_detail),
+            "cleanup_detail": report
+                .diagnostics
+                .cleanup_detail
+                .as_deref()
+                .map(truncate_detail),
+        })
+    }
     fn evidence(v: &mut Value, report: &native::Report) {
+        let ownership_released = report.released && report.thread_accounting.is_complete();
         v["cancel_requested"] = json!(report.cancelled || v["cancel_requested"] == true);
-        v["released"] = json!(report.released);
+        v["released"] = json!(ownership_released);
         v["marker"] = json!(report.marker);
+        v["dispatch_diagnostics"] = dispatch_diagnostics_json(report);
         if report.acknowledged {
             v["ack"] = json!(match report.completion {
                 Completion::Returned => "returned",
@@ -636,7 +743,8 @@ mod live {
         } else if c != Completion::Returned {
             v["primary_error"] = json!(code)
         }
-        if !report.released {
+        let ownership_released = report.released && report.thread_accounting.is_complete();
+        if !ownership_released {
             v["cleanup_error"] = json!("TITLE_PROGRESS_OWNER_PENDING");
             Phase::Uncertain.apply(&mut v, Some("TITLE_PROGRESS_OWNER_PENDING"));
         } else {
@@ -805,6 +913,76 @@ mod tests {
         std::fs::rename(&path, path.with_extension("tmp")).unwrap();
         assert!(lookup(&root, &p).unwrap().is_none());
         assert!(receipts::assert_no_pending(&root).is_ok());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn title_progress_persists_bounded_dispatch_diagnostics_without_altering_public_wire_projection(
+    ) {
+        let (root, p, mut v) = fixture("diagnostics");
+        let path = root
+            .join(NS)
+            .join(format!("{}.json", receipts::operation_id(&p).unwrap()));
+        let public_before = public(&v);
+        // Existing revision-1 receipt without dispatch_diagnostics validates cleanly.
+        validate(&path, &v).unwrap();
+
+        // Adding valid bounded dispatch_diagnostics persists cleanly, passes validate(),
+        // stays far under the 65,536-byte limit, and keeps public(v) byte-identical.
+        v["dispatch_diagnostics"] = json!({
+            "armed_count": 328,
+            "restored_count": 327,
+            "exited_count": 1,
+            "unresolved_tids": [],
+            "verification_passes": 2,
+            "resurrected_tids": ["7576:287"],
+            "failure_stage": "pump",
+            "failure_detail": "a thread already has active hardware breakpoints",
+            "cleanup_detail": null,
+        });
+        save(&root, &mut v).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        assert!(
+            bytes.len() < 8192,
+            "bounded diagnostics receipt must stay far under 65,536 bytes: {}",
+            bytes.len()
+        );
+        let reloaded = lookup(&root, &p).unwrap().unwrap();
+        assert_eq!(public(&reloaded), public_before);
+        assert!(public(&reloaded)["title_progress_edit"]
+            .get("dispatch_diagnostics")
+            .is_none());
+        assert_eq!(reloaded["dispatch_diagnostics"]["armed_count"], 328);
+        assert_eq!(reloaded["dispatch_diagnostics"]["verification_passes"], 2);
+        assert_eq!(
+            reloaded["dispatch_diagnostics"]["resurrected_tids"],
+            json!(["7576:287"])
+        );
+
+        // Oversized failure_detail (> 256 bytes) is rejected by validate().
+        let mut bad_detail = reloaded.clone();
+        bad_detail["dispatch_diagnostics"]["failure_detail"] = json!("x".repeat(257));
+        bad_detail["checksum"] = json!(checksum(&bad_detail));
+        assert!(validate(&path, &bad_detail).is_err());
+
+        // Oversized unresolved_tids (> 16 entries) is rejected by validate().
+        let mut bad_tids = reloaded.clone();
+        bad_tids["dispatch_diagnostics"]["unresolved_tids"] =
+            json!((1..=17).map(|i| format!("{i}:{i}")).collect::<Vec<_>>());
+        bad_tids["checksum"] = json!(checksum(&bad_tids));
+        assert!(validate(&path, &bad_tids).is_err());
+
+        // Invalid failure_stage is rejected by validate().
+        let mut bad_stage = reloaded.clone();
+        bad_stage["dispatch_diagnostics"]["failure_stage"] = json!("unknown_stage");
+        bad_stage["checksum"] = json!(checksum(&bad_stage));
+        assert!(validate(&path, &bad_stage).is_err());
+
+        // Malformed tid:instance format is rejected by validate().
+        let mut bad_pair = reloaded;
+        bad_pair["dispatch_diagnostics"]["resurrected_tids"] = json!(["not-a-pair"]);
+        bad_pair["checksum"] = json!(checksum(&bad_pair));
+        assert!(validate(&path, &bad_pair).is_err());
+
         std::fs::remove_dir_all(root).unwrap();
     }
 }
