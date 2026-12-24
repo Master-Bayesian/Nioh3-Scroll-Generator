@@ -1,13 +1,13 @@
-# Nioh 3 Studio v0.8.22
+# Nioh 3 Studio v0.8.23
 
-Download **Nioh3Studio-0.8.22-win-x64.exe**. Back up your save before editing.
+Download **Nioh3Studio-0.8.23-win-x64.exe**. Back up your save before editing.
 
-- On PC 3.0.2.0, fresh scrolls use the stored level. In the verified level 200 case the effect value is 388 instead of 407. The editor also recognizes inherited values on upgraded R3/R4 scrolls.
-- Choose universal affix search under Add Equipment to compare matches across items. Equipment selection queues overlapping reads. Diagnostics limit what they record and omit private loadout details.
-- R5 Grace unlock guidance follows drop rules. Held gear edits preserve or update the fixed pin (D40) as needed. Qualifying purified Crucible items can pass the Natural check.
-- Prestige uses the fame table for all nine categories. Title Progress stays read-only while live writing awaits further safety evidence.
-- Changing a Shura Blood Jade stack alone can leave counters out of sync. Follow the warning to review a synchronized gain.
-- Open Loadout to inspect Battle Preparation, export a setup or review an import. Resolve ambiguous matches before preparing missing items in a save, one family at a time. Direct equip and preset application or writing remain unavailable.
-- Equipment cards show the active section more clearly. Import review provides accessible selection labels and clears stale choices when the review changes.
+- Settled live equipment additions automatically clear their pending lock and unblock Loadout and Shura Blood Jade navigation, while active or uncertain operations remain guarded.
+- Live Universal Equipment Search under Add Equipment now refreshes both game and save sources from the unified top Refresh control without a duplicate reload button.
+- Qualifying purified five-affix R5 Crucible weapons (including R4-only Graces preserved through defilement and purification) are recognized as Natural, showing a compact badge in the list and the full explanation in the detail pane.
+- Player Editor isolates Silabar Ingot container read failures so Glory, Clans, and Soul Fragments stay editable while Silabar Ingot editing fails closed with a localized reason.
+- Loadout import review evaluates build-relevant equivalence and displays localized per-row exclusion reasons instead of generic or raw failure codes.
+- Loadout uses Clan (`武家`) wording in Chinese, and Shrine preset shortcuts display cleanly without per-slot unavailable noise when item counts are absent.
+- Rarity 5 two-star Soul Cores with a zero reroll counter (such as Tatarimokke / `祟枭的魂核`) remain fail-closed as unverified pending a live PC 3.0.2.0 capture. Title Progress remains read-only while live writing awaits further safety evidence.
 
 Offline checks, synthetic saves and simulated previews cannot establish live-game compatibility, native gameplay writes or save persistence. Use supported game versions and verify results in game.

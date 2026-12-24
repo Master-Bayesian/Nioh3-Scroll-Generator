@@ -24,3 +24,11 @@ Local RC2 at `5647c7dd` passed the matching PC 2 fixture (18/18) and a three-lan
 - [PC 3.0.2.0 captures E1–E4](versions/pc-v3.00.02/runtime-and-live-evidence.md) cover the Jade gain, Bug #5 scroll, two title counter paths and preset 6 across PID 13120 → 15144. The game updated both the played slot and system data.
 - [Title Progress](../engineering/TITLE_PROGRESS_EDIT.md) has native research observations. Production `title_writer` returns `WriterCapability::Unavailable`. No release enablement follows from the captures.
 - [Loadout](../engineering/LOADOUT_AND_PRESETS.md) adds a third local Equipment & Items section. Level and seven attributes, both styles and eight shared cores are visible. Live is read-only. Save creation uses a reviewed single family with backup and receipt recovery. Equipping, applying and writing presets remain deferred.
+
+## Local RC1 — v0.8.23 (unpublished)
+
+[0.8.22](../product/releases/v0.8.22.md) remains the published stable release. The local unsigned [0.8.23 RC1](../product/releases/v0.8.23.md) on `codex/dlc2-pc30001` packages Waves 1–3C (`FB-01` through `FB-07`, `FB-08` static RE kept fail-closed, and offline `title_writer` debug-session hardening).
+
+- Production `title_writer` continues to return `WriterCapability::Unavailable`.
+- All 7 frozen anchors and the base raw schema SHA-256 (`e72032aba64cbeb56f679a3d4d03372965f99c6dda565bc3fae45b5a1dbacef7`) remain unchanged; worker identities are pinned to `0.8.23`.
+- No remote push, tag, signing, publication, or live-game write is authorized by this local RC1. Live gameplay attachment, native writes, save reload persistence, and any `FB-08` live capture remain open.

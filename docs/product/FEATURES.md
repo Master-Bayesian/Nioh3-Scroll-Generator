@@ -1,6 +1,14 @@
 # Product feature catalog
 
-## [v0.8.22 local RC1](releases/v0.8.22.md) (unpublished)
+## [v0.8.23 local RC1](releases/v0.8.23.md) (unpublished)
+
+- `LIVE-EQUIPMENT-ADD` (`FB-01`) automatically clears settled pending live-add locks (`verified` without `enhanced_skill_unverified`, `cancelled`, `rejected_before_dispatch`, `rejected_before_insertion`) and reconciles via read-only `runtime.equipment_add_status`, unblocking Loadout and Shura Blood Jade navigation while keeping active, uncertain, or unreadable locks fail-closed.
+- `LEGAL-EQUIPMENT-GENERATION` (`FB-02`) refreshes both live character and save sources from the unified top Refresh control in `CharacterEditor` and omits the duplicate inner `SavePicker` reload button during live Universal Equipment Search.
+- `EQUIPMENT-EDIT` (`FB-03`, `FB-08`) admits qualifying purified five-affix R5 Crucible weapons with preserved R4-only Graces (roll 0, clear defilement, exact Grace role bit) as `Natural` with slot 5 `Grace` role, a compact three-locale table pill, and the full explanation in the detail pane. Two-star Soul Cores with reroll counter `0` (`祟枭的魂核`) remain fail-closed (`unverified`) per [PC 3.0.2.0 static RE](../knowledge/versions/pc-v3.00.02/soul-core-two-star-re.md) pending live capture.
+- Player Editor (`FB-04`) isolates Silabar Ingot container read/framing/flag failures into typed `ingot_ownership_state` and 6 closed `ingot_ownership_reason` values so Glory, Clans, and Soul Fragments stay editable while Silabar Ingot writes fail closed with localized reasons. Production `title_writer` remains `WriterCapability::Unavailable` while offline debug-session safety guards are hardened in `nioh3-runtime`.
+- `LOADOUT-PRESETS` (`FB-05`, `FB-06`, `FB-07`) evaluates build-relevant equivalence, exposes 11 closed exclusion codes with localized per-row copy (zero raw enum keys), uses `武家` terminology in Chinese, and distinguishes `shortcut_counts_unavailable` from `unavailable_shortcuts` without per-slot unavailable noise on Shrine preset shortcuts.
+
+## [v0.8.22](releases/v0.8.22.md) (published stable)
 
 - Loadout supports inspection, export and import review for PC 3.0.2.0. Resolve ambiguous matches before preparing one item family in a backed-up save. Live inspection is read-only. Direct equip and preset apply/write are deferred. See the [loadout contract](../engineering/LOADOUT_AND_PRESETS.md).
 - Player Editor keeps Title Progress read-only. Shura Blood Jade warns about stack-only changes and links to guarded synchronized gain. The [capture record](../knowledge/versions/pc-v3.00.02/runtime-and-live-evidence.md) documents the limits of live evidence.

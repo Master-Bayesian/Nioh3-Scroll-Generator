@@ -19,9 +19,15 @@ WebView2 Runtime, normally already present on Windows.
 [Download the latest release](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/latest)
 · [Read the current release notes](packaging/release-notes.md)
 
-## 0.8.22 local preview
+## 0.8.23 local preview
 
-[0.8.21](docs/product/releases/v0.8.21.md) remains the public stable release. The [local candidate](docs/product/releases/v0.8.22.md) adds universal affix search under Add Equipment and corrects fresh scroll values on PC 3.0.2.0. Use the synchronized gain shortcut for Shura Blood Jade.
+[0.8.22](docs/product/releases/v0.8.22.md) remains the public stable release. The [local candidate](docs/product/releases/v0.8.23.md) addresses post-0.8.22 PC 3.0.2.0 feedback: settled live equipment addition locks clear automatically to unblock Loadout and Shura Blood Jade; live Universal Equipment Search uses a single unified top Refresh control; qualifying purified five-affix R5 Crucible weapons show as Natural with a compact list badge and full detail note; Silabar Ingot container failures fail closed without blocking Glory, Clans, or Soul Fragments; and Loadout import review adds build-relevant equivalence, localized per-row exclusion reasons, Clan (`武家`) wording in Chinese, and cleaner Shrine preset shortcut labels.
+
+Two-star R5 Soul Cores with a zero reroll counter remain fail-closed pending a live capture, and Title Progress stays read-only.
+
+## 0.8.22 highlights
+
+Adds universal affix search under Add Equipment and corrects fresh scroll values on PC 3.0.2.0. Use the synchronized gain shortcut for Shura Blood Jade.
 
 Under Equipment & Items, open Loadout to inspect Battle Preparation, export a setup or review an import. Prepare missing items one family at a time in a backed-up save. Direct equipping and preset changes remain unavailable. Title Progress stays read-only.
 
