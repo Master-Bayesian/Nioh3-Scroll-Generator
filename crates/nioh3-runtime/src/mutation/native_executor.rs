@@ -3026,7 +3026,6 @@ pub(super) mod windows_transport {
                     diagnostics.stop_reason = STOP_ACCEPTED;
                     context.dr6 &= !2;
                     context.eflags |= 0x10000;
-                    session.set_context(event.tid, &context)?;
                     let status = read_session_u32(session, address + DISPATCH_STATUS_OFFSET)?;
                     let source =
                         session.read(address + DISPATCH_SOURCE_OFFSET, layout.record_size)?;
@@ -3150,6 +3149,7 @@ pub(super) mod windows_transport {
                             object.insert("destination_hex".to_string(), json!(hex(&destination)));
                         }
                     }
+                    session.set_context(event.tid, &context)?;
                     acknowledged = true;
                     chosen = Some(event.tid);
                     session.resume(&event, true)?;
@@ -4324,7 +4324,7 @@ pub(super) mod windows_transport {
             assert!(!settled(&drifted_receipt));
             assert!(!preview_rejection_complete(&drifted_receipt));
 
-            let (unreadable, unreadable_receipt, _fixed) = run_preview(
+            let (unreadable, unreadable_receipt, unreadable_session) = run_preview(
                 "preview-unreadable",
                 SourceShape::Mismatch,
                 None,
@@ -4338,6 +4338,14 @@ pub(super) mod windows_transport {
             assert_eq!(unreadable_receipt["business_outcome"], "unknown");
             assert_eq!(unreadable_receipt["allocation_state"], "retained");
             assert!(!preview_rejection_complete(&unreadable_receipt));
+            assert!(
+                unreadable_session
+                    .owner
+                    .resumes
+                    .contains(&(step_event(2), true)),
+                "cleanup must continue the pending owned ack single-step as handled: {:?}",
+                unreadable_session.owner.resumes
+            );
 
             let (allocated, allocated_receipt, _fixed) = run_preview(
                 "preview-allocated",
@@ -4648,6 +4656,104 @@ pub(super) mod windows_transport {
                 !executor.safe_to_shutdown(),
                 "the retained allocation still fences shutdown"
             );
+        }
+
+        /// Regression for Finding 1: if a caller clears `DR6` and commits
+        /// `set_context` on an owned `EXCEPTION_SINGLE_STEP` acknowledgement and
+        /// a subsequent memory read fails before `resume`, `begin_cleanup_barrier`
+        /// must still continue that pending single-step with `handled = true`
+        /// (never `DBG_EXCEPTION_NOT_HANDLED`), while foreign single-steps remain
+        /// `handled = false`.
+        #[test]
+        fn post_ack_cleared_dr6_read_failure_resumes_single_step_as_handled() {
+            let layout = PC_V202_LIVE_ADD_CANDIDATE;
+            let entry = FIXTURE_BASE + layout.dispatch_rva;
+            let ack = entry + 7;
+            let inventory = InventoryFixture::new_for_layout(
+                crate::mutation::inventory::PC_V202_INVENTORY_LAYOUT_CANDIDATE,
+                &[(4, 0x1234, 0xF00D)],
+                0x3345,
+                11,
+            );
+            let mut session = FakeDebugSession::new(&inventory);
+            session.attach().expect("attach");
+            session.contexts.insert(
+                2,
+                ThreadContext {
+                    rip: ack,
+                    rsp: 0x1000_0008,
+                    eflags: 0x202,
+                    ..ThreadContext::default()
+                },
+            );
+            session.events.push_back(thread_event(1));
+            let create = session.wait(0).expect("wait create").expect("create event");
+            session
+                .adopt_thread(2, create.thread_handle.expect("handle"))
+                .expect("adopt");
+            session.arm_thread(2, entry, ack).expect("arm");
+            session.resume(&create, true).expect("resume create");
+
+            // Deliver owned DR1 acknowledgement single-step.
+            let ack_event = step_event(2);
+            session.events.push_back(ack_event);
+            let delivered = session.wait(0).expect("wait ack").expect("ack event");
+            assert_eq!(delivered, ack_event);
+            let mut ctx = session.context(2).expect("context");
+            assert!(session.is_owned_single_step(2, &ctx));
+            ctx.dr6 &= !2;
+            ctx.eflags |= 0x10000;
+            session
+                .set_context(2, &ctx)
+                .expect("set_context clears dr6");
+            assert!(session.pending_owned_single_step_cleared);
+            assert!(
+                !session.is_owned_single_step(2, &ctx),
+                "DR6 is now cleared so stateless check alone would return false"
+            );
+
+            // Inject memory read failure immediately after set_context, before resume.
+            let fail_addr = FIXTURE_BASE + 0x1_0000_0000 + DISPATCH_STATUS_OFFSET;
+            session.fail_read_address = Some(fail_addr);
+            assert!(session.read(fail_addr, 4).is_err());
+
+            // Cleanup barrier must continue the pending ack single-step as handled=true.
+            let mut diag = DispatchDiagnostics::default();
+            let barrier = cleanup_barrier(&mut session, &mut diag).expect("cleanup barrier");
+            assert!(
+                session.owner.resumes.contains(&(ack_event, true)),
+                "cleared owned ack single-step must resume handled=true: {:?}",
+                session.owner.resumes
+            );
+            assert!(!session.pending_owned_single_step_cleared);
+
+            // Negative control: a later foreign single-step is still resumed handled=false.
+            session.resume(&barrier, true).expect("resume barrier");
+            let foreign_event = DebugEvent {
+                code: 1,
+                pid: FIXTURE_PID,
+                tid: 2,
+                exception_code: Some(EXCEPTION_SINGLE_STEP),
+                exception_address: Some(FIXTURE_BASE + 0x9999),
+                ..DebugEvent::default()
+            };
+            session.contexts.get_mut(&2).expect("ctx").rip = FIXTURE_BASE + 0x9999;
+            session.contexts.get_mut(&2).expect("ctx").dr6 = 1;
+            session.events.push_back(foreign_event);
+            let _ = session
+                .wait(0)
+                .expect("wait foreign")
+                .expect("foreign event");
+            assert!(!session.pending_owned_single_step_cleared);
+            let barrier2 = cleanup_barrier(&mut session, &mut diag).expect("cleanup barrier 2");
+            assert!(
+                session.owner.resumes.contains(&(foreign_event, false)),
+                "foreign single-step must stay handled=false: {:?}",
+                session.owner.resumes
+            );
+            session.restore_threads().expect("restore");
+            session.resume(&barrier2, true).expect("resume barrier2");
+            session.detach().expect("detach");
         }
     }
 }

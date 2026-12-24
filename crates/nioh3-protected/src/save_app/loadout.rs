@@ -60,6 +60,49 @@ impl CreateExclusion {
     }
 }
 
+fn scroll_install_exclusion(error: nioh3_save::SaveReadError) -> CreateExclusion {
+    use nioh3_save::SaveReadError;
+    match error {
+        SaveReadError::AllocationExhausted { .. }
+        | SaveReadError::InsufficientContiguousSlots { .. }
+        | SaveReadError::SlotOccupied { .. } => CreateExclusion::CapacityFull,
+        SaveReadError::SaveLength { .. }
+        | SaveReadError::SaveMagic
+        | SaveReadError::InventoryRegionTruncated { .. }
+        | SaveReadError::SlotIndex { .. }
+        | SaveReadError::EmptyRecord { .. }
+        | SaveReadError::TemplateUnavailable { .. }
+        | SaveReadError::Playthrough { .. }
+        | SaveReadError::UnmappedRecord { .. }
+        | SaveReadError::SlotDirectory { .. }
+        | SaveReadError::AccountDirectory { .. }
+        | SaveReadError::DiscoveryRoot { .. }
+        | SaveReadError::ContainerLength { .. }
+        | SaveReadError::Io { .. }
+        | SaveReadError::SaveChanged { .. }
+        | SaveReadError::IntegrityMismatch { .. }
+        | SaveReadError::UnknownIdentifier { .. }
+        | SaveReadError::CommitUncertain { .. }
+        | SaveReadError::CommitCompletedWithWarning { .. }
+        | SaveReadError::ContainerAlreadyClear
+        | SaveReadError::ContainerAlreadyEncrypted
+        | SaveReadError::DecryptedMagic { .. }
+        | SaveReadError::Record(_)
+        | SaveReadError::FieldOutOfRange { .. }
+        | SaveReadError::RecordLength { .. }
+        | SaveReadError::RecordTypeZero
+        | SaveReadError::SlotNotZeroed { .. }
+        | SaveReadError::AllocationValue { .. }
+        | SaveReadError::InvalidTransform { .. }
+        | SaveReadError::ShuraJadeGain(_)
+        | SaveReadError::TamperedRecord { .. }
+        | SaveReadError::PlanTargetMismatch { .. }
+        | SaveReadError::InjectedFault { .. }
+        | SaveReadError::UnresolvedTargetOperation { .. }
+        | SaveReadError::AppendOnlyRepairRequired => CreateExclusion::ScrollInstallMismatch,
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Family {
     Equipment,
@@ -313,7 +356,7 @@ impl Target<'_> {
         }
         let staged = host
             .install_many(requests)
-            .map_err(|_| CreateExclusion::CapacityFull)?;
+            .map_err(scroll_install_exclusion)?;
         for (request, installed) in requests.iter().zip(&staged.installed_records) {
             let p = Payload(*installed);
             if self
@@ -469,7 +512,9 @@ impl Target<'_> {
                                         Ok(label)
                                     }
                                     Ok(_) => Err(CreateExclusion::CapacityFull),
-                                    Err(_) if !held_slots.is_empty() => {
+                                    Err(CreateExclusion::CapacityFull)
+                                        if !held_slots.is_empty() =>
+                                    {
                                         self.equipment(rec, &[]).map(|(_, label)| label)
                                     }
                                     Err(err) => Err(err),

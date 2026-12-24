@@ -239,6 +239,37 @@ export async function reconcilePendingEquipmentAddition(
   }
 }
 
+export interface LoadoutNavigationSnapshot {
+  reviewRequired: boolean;
+  blocksLocal: () => boolean;
+  enterLoadout: () => void;
+  onBlocked: () => void;
+}
+
+/**
+ * Complete an async `openSection("loadout")` request after reconciling a
+ * persisted live-add guard. Reads live blocking/navigation state from
+ * `latestRef` and aborts silently whenever `epochRef` changed in flight
+ * (e.g., mode switch, unmount, another tab click, or new local blocker).
+ */
+export async function completePendingLoadoutNavigation(
+  epochRef: { current: number },
+  latestRef: { current: LoadoutNavigationSnapshot },
+  queryStatus: (operationId: string) => Promise<unknown>,
+  storage?: StorageReadWrite | null,
+): Promise<"entered" | "blocked" | "cancelled"> {
+  const token = ++epochRef.current;
+  const outcome = await reconcilePendingEquipmentAddition(queryStatus, storage);
+  if (token !== epochRef.current) return "cancelled";
+  const current = latestRef.current;
+  if (outcome.kind === "clear" && !current.reviewRequired && !current.blocksLocal()) {
+    current.enterLoadout();
+    return "entered";
+  }
+  current.onBlocked();
+  return "blocked";
+}
+
 export function resetEquipmentAddGuardStateForTests(): void {
   settledOperationIds.clear();
   inFlightReconciliations.clear();

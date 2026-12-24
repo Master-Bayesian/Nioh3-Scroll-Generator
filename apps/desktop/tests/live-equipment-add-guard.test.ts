@@ -5,12 +5,14 @@ import {
   LIVE_EQUIPMENT_ADD_STORAGE,
   LIVE_EQUIPMENT_ADD_UNIVERSAL_STORAGE,
   classifyEquipmentAddState,
+  completePendingLoadoutNavigation,
   inspectStoredEquipmentAdd,
   observeEquipmentAddResult,
   pendingEquipmentAddition,
   reconcilePendingEquipmentAddition,
   resetEquipmentAddGuardStateForTests,
   subscribeEquipmentAddGuard,
+  type LoadoutNavigationSnapshot,
   type StorageReadWrite,
 } from "../../workshop/live-equipment-add-guard";
 
@@ -153,4 +155,114 @@ test("FB-02: CharacterEditor unifies live add refresh and suppresses duplicate S
   assert.match(liveAddSrc, /<UniversalEquipmentSearch target="live" locked=\{locked\} hasPageRefresh=\{hasPageRefresh\} refreshEpoch=\{refreshEpoch\}/);
   assert.match(liveAddSrc, /<SavePicker compact refresh=\{!hasPageRefresh\}\/>/);
   assert.match(universalSrc, /\{target === "live" && <SavePicker compact refresh=\{!hasPageRefresh\} \/>\}/);
+});
+
+test("FB-01 Wave 3B: mode switch or local blocker in flight cancels pending loadout transition and uses live ref", async () => {
+  // 1. Mode switch (epoch increment) while reconciliation is in flight cancels transition.
+  {
+    const storage = makeMemoryStorage({
+      [LIVE_EQUIPMENT_ADD_STORAGE]: JSON.stringify({ operation_id: LEGACY_UUID, wanted: [] }),
+    });
+    const epochRef = { current: 0 };
+    let entered = 0;
+    let blocked = 0;
+    const latestRef: { current: LoadoutNavigationSnapshot } = {
+      current: {
+        reviewRequired: false,
+        blocksLocal: () => false,
+        enterLoadout: () => { entered += 1; },
+        onBlocked: () => { blocked += 1; },
+      },
+    };
+    let resolveStatus!: (value: unknown) => void;
+    const pending = completePendingLoadoutNavigation(
+      epochRef,
+      latestRef,
+      () => new Promise(resolve => { resolveStatus = resolve; }),
+      storage,
+    );
+    // Simulate switchMode() bumping loadoutCheckEpoch while RPC is in flight.
+    epochRef.current += 1;
+    resolveStatus({ equipment_add: { operation_id: LEGACY_UUID, state: "verified", error: null } });
+    assert.equal(await pending, "cancelled");
+    assert.equal(entered, 0);
+    assert.equal(blocked, 0);
+  }
+
+  // 2. Local blocker becoming active (dirty draft or reviewRequired) prevents stale transition even without epoch bump.
+  for (const mode of ["blocksLocal", "reviewRequired"] as const) {
+    resetEquipmentAddGuardStateForTests();
+    const storage = makeMemoryStorage({
+      [LIVE_EQUIPMENT_ADD_STORAGE]: JSON.stringify({ operation_id: LEGACY_UUID, wanted: [] }),
+    });
+    const epochRef = { current: 0 };
+    let entered = 0;
+    let blocked = 0;
+    const latestRef: { current: LoadoutNavigationSnapshot } = {
+      current: {
+        reviewRequired: false,
+        blocksLocal: () => false,
+        enterLoadout: () => { entered += 1; },
+        onBlocked: () => { blocked += 1; },
+      },
+    };
+    let resolveStatus!: (value: unknown) => void;
+    const pending = completePendingLoadoutNavigation(
+      epochRef,
+      latestRef,
+      () => new Promise(resolve => { resolveStatus = resolve; }),
+      storage,
+    );
+    // Re-render updates ref to reflect newly active local blocker before RPC resolves.
+    latestRef.current = {
+      reviewRequired: mode === "reviewRequired",
+      blocksLocal: () => mode === "blocksLocal",
+      enterLoadout: () => { entered += 1; },
+      onBlocked: () => { blocked += 1; },
+    };
+    resolveStatus({ equipment_add: { operation_id: LEGACY_UUID, state: "verified", error: null } });
+    assert.equal(await pending, "blocked", mode);
+    assert.equal(entered, 0, mode);
+    assert.equal(blocked, 1, mode);
+  }
+
+  // 3. When clear and unblocked, invokes the latest render's enterLoadout closure (not stale initial one).
+  {
+    resetEquipmentAddGuardStateForTests();
+    const storage = makeMemoryStorage({
+      [LIVE_EQUIPMENT_ADD_STORAGE]: JSON.stringify({ operation_id: LEGACY_UUID, wanted: [] }),
+    });
+    const epochRef = { current: 0 };
+    const calls: string[] = [];
+    const latestRef: { current: LoadoutNavigationSnapshot } = {
+      current: {
+        reviewRequired: false,
+        blocksLocal: () => false,
+        enterLoadout: () => { calls.push("stale"); },
+        onBlocked: () => { calls.push("blocked"); },
+      },
+    };
+    let resolveStatus!: (value: unknown) => void;
+    const pending = completePendingLoadoutNavigation(
+      epochRef,
+      latestRef,
+      () => new Promise(resolve => { resolveStatus = resolve; }),
+      storage,
+    );
+    latestRef.current = {
+      reviewRequired: false,
+      blocksLocal: () => false,
+      enterLoadout: () => { calls.push("fresh"); },
+      onBlocked: () => { calls.push("blocked"); },
+    };
+    resolveStatus({ equipment_add: { operation_id: LEGACY_UUID, state: "verified", error: null } });
+    assert.equal(await pending, "entered");
+    assert.deepEqual(calls, ["fresh"]);
+  }
+
+  // 4. Verify CharacterEditor wires switchMode epoch invalidation, local-blocker effect, and loadoutNavRef.
+  const editorSrc = readFileSync(new URL("../../workshop/CharacterEditor.tsx", import.meta.url), "utf8");
+  assert.match(editorSrc, /function switchMode\(next: Mode\)[\s\S]*?if \(next === mode\) return;\s*loadoutCheckEpoch\.current \+= 1;/);
+  assert.match(editorSrc, /if \(localNavigationBlocked\) \{\s*loadoutCheckEpoch\.current \+= 1;\s*\}/);
+  assert.match(editorSrc, /completePendingLoadoutNavigation\(loadoutCheckEpoch, loadoutNavRef, queryLiveAddStatus\)/);
 });

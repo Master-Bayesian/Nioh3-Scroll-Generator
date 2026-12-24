@@ -45,7 +45,12 @@ import type { GraceCharacterEquipment } from "../../packages/contracts/grace-see
 import { LiveCharacterAuthority } from "./live-character-authority";
 import { LoadoutPanel } from "./LoadoutPanel";
 import { LiveEquipmentAdd, pendingEquipmentAddition } from "./LiveEquipmentAdd";
-import { reconcilePendingEquipmentAddition, subscribeEquipmentAddGuard } from "./live-equipment-add-guard";
+import {
+  completePendingLoadoutNavigation,
+  reconcilePendingEquipmentAddition,
+  subscribeEquipmentAddGuard,
+  type LoadoutNavigationSnapshot,
+} from "./live-equipment-add-guard";
 import { EquipmentBatchBar } from "./EquipmentBatchBar";
 import { EquipmentUnlockModal } from "./EquipmentUnlockModal";
 import type { EquipmentUnlockCounts } from "../desktop/src/operations-api";
@@ -2212,6 +2217,7 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
     // The current mode's button changes nothing; clearing here would leave an
     // empty page with no reload.
     if (next === mode) return;
+    loadoutCheckEpoch.current += 1;
     setMode(next);
     pausedFollow.current = null;
     automaticCharacterLoad.current = "";
@@ -2688,7 +2694,7 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
       return slot + "词条被替换过（槽位里还留着原词条「" + effectText(finding.original) + "」的标记），游戏自己生成不会这样";
     return slot + (FINDING_LABEL[finding.code] ?? finding.code);
   }
-  function verdictCell(entry: CharacterEquipment, showDraft = false) {
+  function verdictCell(entry: CharacterEquipment, showDraft = false, compact = false) {
     if (showDraft && dirty && (rules?.category_limits || rules?.affix_context)) {
       if (!draftNotes.length) return null;
       const verdict = draftStaticNotes.length ? "unnatural" : "unverified";
@@ -2703,10 +2709,28 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
     return <><span className={"character-verdict " + verdict} title={reasons.join("\n")}>{VERDICT_LABEL[verdict]}</span>{info.map(finding =>
       finding.code === "blacksmith_temperable_grace"
         ? <small key={`${finding.code}-${finding.slot ?? ""}`} className="character-info-pill" title={findingText(finding, entry)}>{localize("铁匠铺洗练")}</small>
-        : <small key={`${finding.code}-${finding.slot ?? ""}`} className={finding.code === "crucible_r5_purification_five_affixes" ? "purification-info" : "character-muted"} title={localize(findingText(finding))} aria-label={localize(findingText(finding))}> {localize(findingText(finding))}</small>)}</>;
+        : compact && finding.code === "crucible_r5_purification_five_affixes"
+          ? <small key={`${finding.code}-${finding.slot ?? ""}`} className="character-info-pill" title={localize(findingText(finding))}>{localize("净化 5 词条")}</small>
+          : <small key={`${finding.code}-${finding.slot ?? ""}`} className={finding.code === "crucible_r5_purification_five_affixes" ? "purification-info" : "character-muted"} title={localize(findingText(finding))} aria-label={localize(findingText(finding))}> {localize(findingText(finding))}</small>)}</>;
   }
 
   const rowActions = useRef<{select:(entry:CharacterEquipment)=>void; favorite:(entry:CharacterEquipment)=>void} | null>(null);
+  const localNavigationBlocked = !!(
+    dirty || dirtyCurrencies || plan || queue.length || newItem || save?.plan ||
+    save?.uncertainOperationId || save?.busy || reviewLiveDraft || liveAddDraft ||
+    authority.reviewRequired
+  );
+  useEffect(() => {
+    if (localNavigationBlocked) {
+      loadoutCheckEpoch.current += 1;
+    }
+  }, [localNavigationBlocked]);
+  const loadoutNavRef = useRef<LoadoutNavigationSnapshot>({
+    reviewRequired: false,
+    blocksLocal: () => false,
+    enterLoadout: () => {},
+    onBlocked: () => {},
+  });
   if (!desktop) return <main className="equipment-page"><Notice text="请在桌面版中使用此功能。" /></main>;
   const selectEquipment = (entry: CharacterEquipment) => {
     if (authority.reviewRequired) return;
@@ -2772,6 +2796,12 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
     setModded(next === "add" ? false : preferredModdedRef.current);
     clearDockNotice();
   };
+  loadoutNavRef.current = {
+    reviewRequired: authority.reviewRequired,
+    blocksLocal: blocksNavigationLocal,
+    enterLoadout: () => enterSection("loadout"),
+    onBlocked: () => setMessage("请先处理未完成的修改或核对上次写入。"),
+  };
   /** Keep pending edits and recovery ownership out of the loadout reader. */
   const openSection = (next: Section) => {
     if (authority.reviewRequired || next === section) return;
@@ -2781,15 +2811,7 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
         return;
       }
       if (pendingLiveAdd || pendingEquipmentAddition()) {
-        const token = ++loadoutCheckEpoch.current;
-        void reconcilePendingEquipmentAddition(queryLiveAddStatus).then(outcome => {
-          if (token !== loadoutCheckEpoch.current) return;
-          if (outcome.kind === "clear" && !authority.reviewRequired && !blocksNavigationLocal()) {
-            enterSection("loadout");
-          } else {
-            setMessage("请先处理未完成的修改或核对上次写入。");
-          }
-        });
+        void completePendingLoadoutNavigation(loadoutCheckEpoch, loadoutNavRef, queryLiveAddStatus);
         return;
       }
     }
@@ -3063,7 +3085,7 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
                 <td className="character-kind">{[facets.type || facets.major, facets.school].filter(Boolean).join(" · ")}</td>
                 <td className="character-num">{entry.level}{entry.plus ? <small> +{entry.plus}</small> : null}</td>
                 <td className="character-num">{entry.rarity}</td>
-                <td>{verdictCell(entry)}</td>
+                <td>{verdictCell(entry, false, true)}</td>
                 <td className="pin-column">
                   {entry.locked ? <LockMark /> : null}
                   <button type="button" className={"pin-toggle" + (entry.favorite ? " active" : "")} aria-pressed={!!entry.favorite}

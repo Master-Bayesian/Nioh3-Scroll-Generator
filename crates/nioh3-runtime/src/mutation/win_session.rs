@@ -279,7 +279,7 @@ impl ThreadRestoreAccounting {
             out.armed_tids.push(id);
             match thread.cleanup_state {
                 "original_restored" => out.restored_tids.push(id),
-                "exited" | "exited_before_restore" => out.exited_tids.push(id),
+                "exited" | "handle_reused" => out.exited_tids.push(id),
                 _ => out.unresolved_tids.push(id),
             }
         }
@@ -367,6 +367,74 @@ pub(crate) trait RuntimeOwnerSession: DebugSession {
         let id = matching.next()?.instance;
         matching.next().is_none().then_some(id)
     }
+}
+
+/// Return true when `set_context` clears the owned hardware-breakpoint `DR6`
+/// status bits and sets `EFLAGS.RF` for the currently pending
+/// `EXCEPTION_SINGLE_STEP` on `tid`.
+pub(crate) fn clears_owned_single_step<S: RuntimeOwnerSession + ?Sized>(
+    session: &S,
+    pending_event: Option<&DebugEvent>,
+    tid: u32,
+    previous: Option<&ThreadContext>,
+    context: &ThreadContext,
+) -> bool {
+    let pending_single_step = pending_event.is_some_and(|event| {
+        event.tid == tid
+            && event.is_exception()
+            && event.exception_code == Some(EXCEPTION_SINGLE_STEP)
+    });
+    pending_single_step
+        && session.stopped_instance(tid).is_some()
+        && session.armed_breakpoints().is_some_and(|(entry, ack)| {
+            context.dr0 == entry
+                && context.dr1 == ack
+                && context.dr7 & 0xffff_00ff == 5
+                && context.dr6 & 0xe00f == 0
+                && context.eflags & 0x10000 != 0
+                && (context.rip == entry
+                    || context.rip == ack
+                    || previous.is_some_and(|prev| session.is_owned_single_step(tid, prev)))
+        })
+}
+
+/// Rebase local `ntdll.dll` breakpoint export addresses into the target
+/// process's `ntdll.dll` module range, failing closed on invalid ranges,
+/// underflow/overflow, out-of-range offsets, or an empty result.
+#[cfg(any(windows, test))]
+pub(crate) fn rebase_owned_break_addresses(
+    local_base: u64,
+    local_symbols: &[u64],
+    target_base: u64,
+    target_size: u64,
+) -> Result<Vec<u64>, RuntimeError> {
+    if local_base == 0 || target_base == 0 || target_size == 0 {
+        return Err(RuntimeError::NativeDispatch {
+            detail: "Invalid ntdll.dll module range for debugger breakpoint ownership".to_string(),
+        });
+    }
+    let mut addresses = Vec::new();
+    for &symbol in local_symbols {
+        let Some(offset) = symbol.checked_sub(local_base) else {
+            continue;
+        };
+        if offset >= target_size {
+            continue;
+        }
+        let Some(rebased) = target_base.checked_add(offset) else {
+            continue;
+        };
+        if !addresses.contains(&rebased) {
+            addresses.push(rebased);
+        }
+    }
+    if addresses.is_empty() {
+        return Err(RuntimeError::NativeDispatch {
+            detail: "Could not resolve any owned ntdll.dll breakpoint address in target process"
+                .to_string(),
+        });
+    }
+    Ok(addresses)
 }
 
 /// The batch-oracle process surface (`NativeBatchOracle`).
@@ -593,27 +661,51 @@ mod windows_impl {
         fn GetProcAddress(module: *mut c_void, proc_name: *const std::ffi::c_char) -> *mut c_void;
     }
 
-    fn resolve_owned_break_addresses(pid: u32) -> Vec<u64> {
-        let mut addresses = Vec::new();
-        let target_ntdll = crate::platform::module_range(pid, "ntdll.dll").ok();
+    fn resolve_owned_break_addresses(pid: u32, process: HANDLE) -> Result<Vec<u64>, RuntimeError> {
+        let target_ntdll = crate::platform::module_range(pid, "ntdll.dll")?;
         let module = unsafe { GetModuleHandleA(c"ntdll.dll".as_ptr()) };
         if module.is_null() {
-            return addresses;
+            return Err(RuntimeError::NativeDispatch {
+                detail: "GetModuleHandleA(ntdll.dll) returned null".to_string(),
+            });
         }
+        let mut local_symbols = Vec::new();
         for symbol in [c"DbgBreakPoint", c"DbgUserBreakPoint"] {
             let ptr = unsafe { GetProcAddress(module, symbol.as_ptr()) };
-            if ptr.is_null() {
-                continue;
-            }
-            let addr = ptr as u64;
-            let in_target = target_ntdll.as_ref().is_none_or(|range| {
-                addr >= range.base && addr < range.base.saturating_add(range.size)
-            });
-            if in_target && !addresses.contains(&addr) {
-                addresses.push(addr);
+            if !ptr.is_null() {
+                local_symbols.push(ptr as u64);
             }
         }
-        addresses
+        let candidates = super::rebase_owned_break_addresses(
+            module as u64,
+            &local_symbols,
+            target_ntdll.base,
+            target_ntdll.size,
+        )?;
+        let mut verified = Vec::new();
+        for addr in candidates {
+            let mut byte = [0u8; 1];
+            let mut transferred: usize = 0;
+            let ok = unsafe {
+                ReadProcessMemory(
+                    process,
+                    addr as *const c_void,
+                    byte.as_mut_ptr() as *mut c_void,
+                    1,
+                    &mut transferred,
+                )
+            };
+            if ok != 0 && transferred == 1 && byte[0] == 0xCC {
+                verified.push(addr);
+            }
+        }
+        if verified.is_empty() {
+            return Err(RuntimeError::NativeDispatch {
+                detail: "Resolved target ntdll.dll breakpoint addresses do not contain int3 (0xCC)"
+                    .to_string(),
+            });
+        }
+        Ok(verified)
     }
 
     /// `DebugActiveProcess` is not a right, but the mask the shipped debug view
@@ -807,6 +899,7 @@ mod windows_impl {
         attached: bool,
         owner_thread: Option<std::thread::ThreadId>,
         pending_event: Option<DebugEvent>,
+        pending_owned_single_step_cleared: bool,
         next_thread_instance: u64,
         threads: Vec<OwnedThread>,
         retired_threads: Vec<OwnerThreadSnapshot>,
@@ -829,13 +922,26 @@ mod windows_impl {
                     code: last_error(),
                 });
             }
-            let owned_break_addresses = resolve_owned_break_addresses(pid);
+            let owned_break_addresses = match resolve_owned_break_addresses(pid, process) {
+                Ok(addresses) if !addresses.is_empty() => addresses,
+                Ok(_) => {
+                    unsafe { CloseHandle(process) };
+                    return Err(RuntimeError::NativeDispatch {
+                        detail: "Resolved owned breakpoint address list is empty".to_string(),
+                    });
+                }
+                Err(error) => {
+                    unsafe { CloseHandle(process) };
+                    return Err(error);
+                }
+            };
             Ok(Self {
                 pid,
                 process,
                 attached: false,
                 owner_thread: None,
                 pending_event: None,
+                pending_owned_single_step_cleared: false,
                 next_thread_instance: 0,
                 threads: Vec::new(),
                 retired_threads: Vec::new(),
@@ -1043,17 +1149,21 @@ mod windows_impl {
             let handled = if event.is_exception() {
                 match event.exception_code {
                     Some(code) if code == super::EXCEPTION_SINGLE_STEP => {
-                        let mut context = <Self as DebugSession>::context(self, event.tid)?;
-                        let owned = <Self as RuntimeOwnerSession>::is_owned_single_step(
-                            self, event.tid, &context,
-                        );
-                        if owned {
-                            let which = context.dr6 & 0xe00f;
-                            context.dr6 &= !which;
-                            context.eflags |= 0x10000;
-                            <Self as DebugSession>::set_context(self, event.tid, &context)?;
+                        if self.pending_owned_single_step_cleared {
+                            true
+                        } else {
+                            let mut context = <Self as DebugSession>::context(self, event.tid)?;
+                            let owned = <Self as RuntimeOwnerSession>::is_owned_single_step(
+                                self, event.tid, &context,
+                            );
+                            if owned {
+                                let which = context.dr6 & 0xe00f;
+                                context.dr6 &= !which;
+                                context.eflags |= 0x10000;
+                                <Self as DebugSession>::set_context(self, event.tid, &context)?;
+                            }
+                            owned
                         }
-                        owned
                     }
                     // Only a breakpoint owned by this debugger session is
                     // continued as handled; foreign breakpoints pass through.
@@ -1312,6 +1422,7 @@ mod windows_impl {
                 thread.run_state = ThreadRunState::Stopped;
             }
             self.pending_event = Some(decoded);
+            self.pending_owned_single_step_cleared = false;
             Ok(Some(decoded))
         }
 
@@ -1334,6 +1445,7 @@ mod windows_impl {
                 return Err(failed("ContinueDebugEvent", last_error()));
             }
             self.pending_event = None;
+            self.pending_owned_single_step_cleared = false;
             if event.is_exit_thread() {
                 if let Some(index) = self
                     .threads
@@ -1403,6 +1515,35 @@ mod windows_impl {
             if unsafe { GetThreadContext(handle, raw) } == 0 {
                 return Err(failed("GetThreadContext", last_error()));
             }
+            let previous = unsafe {
+                let current = *raw;
+                ThreadContext {
+                    rax: current.Rax,
+                    rbx: current.Rbx,
+                    rcx: current.Rcx,
+                    rdx: current.Rdx,
+                    rsi: current.Rsi,
+                    rdi: current.Rdi,
+                    rbp: current.Rbp,
+                    r8: current.R8,
+                    r9: current.R9,
+                    r10: current.R10,
+                    r11: current.R11,
+                    r12: current.R12,
+                    r13: current.R13,
+                    r14: current.R14,
+                    r15: current.R15,
+                    rsp: current.Rsp,
+                    rip: current.Rip,
+                    eflags: u64::from(current.EFlags),
+                    dr0: current.Dr0,
+                    dr1: current.Dr1,
+                    dr2: current.Dr2,
+                    dr3: current.Dr3,
+                    dr6: current.Dr6,
+                    dr7: current.Dr7,
+                }
+            };
             unsafe {
                 (*raw).Rax = context.rax;
                 (*raw).Rbx = context.rbx;
@@ -1432,6 +1573,15 @@ mod windows_impl {
             }
             if unsafe { SetThreadContext(handle, raw) } == 0 {
                 return Err(failed("SetThreadContext", last_error()));
+            }
+            if super::clears_owned_single_step(
+                self,
+                self.pending_event.as_ref(),
+                tid,
+                Some(&previous),
+                context,
+            ) {
+                self.pending_owned_single_step_cleared = true;
             }
             Ok(())
         }
@@ -2259,5 +2409,74 @@ mod identity_tests {
             },
             "a live record blocks any event that would share its tid"
         );
+    }
+
+    #[test]
+    fn rebase_owned_break_addresses_rebases_deduplicates_and_fails_closed() {
+        let rebased = rebase_owned_break_addresses(
+            0x7ff8_0000_0000,
+            &[
+                0x7ff8_000a_1230,
+                0x7ff8_000a_1240,
+                0x7ff8_000a_1230, // duplicate
+            ],
+            0x7ff9_1000_0000,
+            0x0020_0000,
+        );
+        assert_eq!(
+            rebased,
+            Ok(vec![0x7ff9_100a_1230, 0x7ff9_100a_1240]),
+            "different target ntdll base rebases cleanly"
+        );
+
+        // Underflow (symbol below local_base) and out-of-range offset are ignored;
+        // valid symbol in the same list still rebases.
+        let filtered = rebase_owned_break_addresses(
+            0x7ff8_0000_0000,
+            &[
+                0x7ff7_ffff_ff00, // underflow
+                0x7ff8_0020_0000, // offset == target_size (out of range)
+                0x7ff8_0005_0000, // valid
+            ],
+            0x7ff9_1000_0000,
+            0x0020_0000,
+        );
+        assert_eq!(
+            filtered,
+            Ok(vec![0x7ff9_1005_0000]),
+            "valid rebased symbol survives filtered invalid entries"
+        );
+
+        // All symbols out of range / overflow / empty fail closed with NativeDispatch.
+        for (local_base, symbols, target_base, target_size) in [
+            (0x7ff8_0000_0000, &[][..], 0x7ff9_1000_0000, 0x0020_0000),
+            (
+                0x7ff8_0000_0000,
+                &[0x7ff7_0000_0000, 0x7ff8_0020_0000][..],
+                0x7ff9_1000_0000,
+                0x0020_0000,
+            ),
+            (
+                0x7ff8_0000_0000,
+                &[0x7ff8_0000_1000][..],
+                u64::MAX - 0x100,
+                0x2000,
+            ),
+            (0, &[0x1000][..], 0x7ff9_1000_0000, 0x0020_0000),
+            (0x7ff8_0000_0000, &[0x7ff8_0000_1000][..], 0, 0x0020_0000),
+            (
+                0x7ff8_0000_0000,
+                &[0x7ff8_0000_1000][..],
+                0x7ff9_1000_0000,
+                0,
+            ),
+        ] {
+            let outcome =
+                rebase_owned_break_addresses(local_base, symbols, target_base, target_size);
+            assert!(
+                matches!(outcome, Err(RuntimeError::NativeDispatch { .. })),
+                "invalid or empty owned breakpoint addresses must fail closed: {outcome:?}"
+            );
+        }
     }
 }

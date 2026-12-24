@@ -511,3 +511,109 @@ fn title_dispatch_tracks_per_thread_restore_exited_and_unresolved_tids() {
     );
     assert!(final_report.thread_accounting.unresolved_tids.is_empty());
 }
+
+#[test]
+fn title_dispatch_handle_reused_retirement_completes_accounting_and_release() {
+    let (mut s, mut f, mut h) = fixture();
+    // Thread 2 was armed (instance 2), exited before EXIT_THREAD, and Windows
+    // reused its numeric handle for a newer thread -> retired as "handle_reused".
+    let retired = s.owner.retire_handle_reused(2).unwrap();
+    assert!(retired.was_armed);
+    assert_eq!(retired.cleanup_state, "handle_reused");
+
+    // Reusing handle 102 for tid 3 creates an unarmed or newly armed instance.
+    s.contexts.insert(
+        3,
+        ThreadContext {
+            rcx: RCX,
+            rip: M + L.dispatch_rva,
+            rsp: SP,
+            rbx: 55,
+            rdi: 66,
+            ..Default::default()
+        },
+    );
+    s.events.push_back(DebugEvent {
+        code: 2,
+        tid: 3,
+        thread_handle: Some(102),
+        ..Default::default()
+    });
+    let e = s.wait(0).unwrap().unwrap();
+    f.step(&mut s, &mut h, e, &AtomicBool::new(false)).unwrap();
+
+    f.release(&mut s).unwrap();
+    assert!(!s.attached());
+    assert_eq!(s.freed.len(), 1);
+    let report = f.report(true, &h.cancel);
+    assert!(report.thread_accounting.is_complete());
+    assert_eq!(
+        report.thread_accounting.armed_tids,
+        vec![(1, 1), (2, 2), (3, 3)]
+    );
+    assert_eq!(report.thread_accounting.restored_tids, vec![(1, 1), (3, 3)]);
+    assert_eq!(report.thread_accounting.exited_tids, vec![(2, 2)]);
+    assert!(report.thread_accounting.unresolved_tids.is_empty());
+}
+
+#[test]
+fn title_dispatch_post_ack_read_failure_and_cleared_dr6_continue_single_step_handled() {
+    // 1. Failing marker read during Flight::step leaves the ack single-step pending;
+    //    because set_context is deferred until after fallible reads, DR6 stays intact
+    //    and begin_cleanup_barrier continues the pending single-step with handled=true.
+    let (mut s, mut f, mut h) = fixture();
+    hit(&mut s, &mut f, &mut h, 1, false).unwrap();
+    let marker_addr = f.allocation.unwrap() + 0x800;
+    s.fail_read_address = Some(marker_addr);
+    let err = hit(&mut s, &mut f, &mut h, 1, true).unwrap_err();
+    assert!(matches!(err, RuntimeError::MemoryRead { address, .. } if address == marker_addr));
+    assert!(!f.acknowledged);
+    let pending = s.owner.current_event.unwrap();
+    assert_eq!(pending.exception_code, Some(EXCEPTION_SINGLE_STEP));
+    let mut diag = DispatchDiagnostics::default();
+    let barrier = cleanup_barrier(&mut s, &mut diag).unwrap();
+    assert!(
+        s.owner.resumes.contains(&(pending, true)),
+        "pending ack single-step must resume handled=true: {:?}",
+        s.owner.resumes
+    );
+    s.restore_threads().unwrap();
+    s.resume(&barrier, true).unwrap();
+    s.detach().unwrap();
+
+    // 2. Even if set_context ALREADY cleared DR6 and set EFLAGS.RF before a
+    //    subsequent read failure, begin_cleanup_barrier must still continue the
+    //    pending owned single-step with handled=true (never DBG_EXCEPTION_NOT_HANDLED).
+    let (mut s, mut f, mut h) = fixture();
+    hit(&mut s, &mut f, &mut h, 1, false).unwrap();
+    let marker_addr = f.allocation.unwrap() + 0x800;
+    let c = s.contexts.get_mut(&1).unwrap();
+    c.rip = M + L.dispatch_rva + 7;
+    c.rsp = SP - 72;
+    let ack_event = event(1);
+    s.events.push_back(ack_event);
+    let delivered = s.wait(0).unwrap().unwrap();
+    assert_eq!(delivered, ack_event);
+    let mut ctx = s.context(1).unwrap();
+    assert!(s.is_owned_single_step(1, &ctx));
+    ctx.dr6 &= !2;
+    ctx.eflags |= 0x10000;
+    s.set_context(1, &ctx).unwrap();
+    assert!(s.pending_owned_single_step_cleared);
+    assert!(!s.is_owned_single_step(1, &ctx));
+
+    s.fail_read_address = Some(marker_addr);
+    assert!(s.read(marker_addr, 32).is_err());
+
+    let mut diag = DispatchDiagnostics::default();
+    let barrier = cleanup_barrier(&mut s, &mut diag).unwrap();
+    assert!(
+        s.owner.resumes.contains(&(ack_event, true)),
+        "cleared owned ack single-step must resume handled=true: {:?}",
+        s.owner.resumes
+    );
+    assert!(!s.pending_owned_single_step_cleared);
+    s.restore_threads().unwrap();
+    s.resume(&barrier, true).unwrap();
+    s.detach().unwrap();
+}

@@ -394,12 +394,13 @@ impl Flight {
                         && qword(s, a.stack - 16)? == original.rdi
                         && s.read(entry, 7)? == L.dispatch_signature
                     {
-                        s.set_context(tid, &c)?;
                         let marker = s.read(a.allocation + 0x800, 32)?;
                         if let Some(done) = decode(&marker, self.input) {
+                            let base_matches = s.module_base()? == b;
+                            s.set_context(tid, &c)?;
                             self.marker = marker.try_into().ok();
                             self.acknowledged = true;
-                            if s.module_base()? == b && h.observe(done) {
+                            if base_matches && h.observe(done) {
                                 self.completion = done
                             } else {
                                 self.completion = Completion::Mixed

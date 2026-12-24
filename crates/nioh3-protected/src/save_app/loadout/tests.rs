@@ -1099,3 +1099,102 @@ fn loadout_five_sample_offline_regression() -> std::result::Result<(), Box<dyn s
     fs::remove_dir_all(tmp)?;
     Ok(())
 }
+
+#[test]
+fn scroll_install_exclusion_maps_capacity_vs_non_capacity_errors(
+) -> std::result::Result<(), Box<dyn std::error::Error>> {
+    use nioh3_save::SaveReadError;
+
+    // 1. Direct mapping: only true capacity variants map to CapacityFull.
+    for err in [
+        SaveReadError::AllocationExhausted {
+            kind: "scroll slot",
+        },
+        SaveReadError::InsufficientContiguousSlots {
+            first_slot: 399,
+            needed: 2,
+        },
+        SaveReadError::SlotOccupied { slot_index: 5 },
+    ] {
+        assert_eq!(scroll_install_exclusion(err), CreateExclusion::CapacityFull);
+    }
+    for err in [
+        SaveReadError::AppendOnlyRepairRequired,
+        SaveReadError::RecordTypeZero,
+        SaveReadError::InvalidTransform {
+            message: "bad".into(),
+        },
+        SaveReadError::SlotIndex { index: 500 },
+        SaveReadError::SaveMagic,
+    ] {
+        assert_eq!(
+            scroll_install_exclusion(err),
+            CreateExclusion::ScrollInstallMismatch
+        );
+    }
+
+    // 2. End-to-end SaveTransformHost::install_many over synthetic saves:
+    //    duplicate generation serials yield AppendOnlyRepairRequired -> ScrollInstallMismatch,
+    //    whereas a full 400-slot scroll bank yields AllocationExhausted -> CapacityFull.
+    let tmp = std::env::temp_dir().join(format!("loadout-scroll-err-{}", new_snapshot_id()));
+    let dup_path = tmp.join("123/SAVEDATA00/SAVEDATA.BIN");
+    fs::create_dir_all(dup_path.parent().ok_or("directory")?)?;
+
+    let mut dup_plain = synthetic()?;
+    let start = UserLayout::Pc30001.scroll_start();
+    let second = start + 232;
+    let first_copy = dup_plain[start..start + 232].to_vec();
+    dup_plain[second..second + 232].copy_from_slice(&first_copy);
+    nioh3_save::patch_user_checksum(&mut dup_plain)?;
+    fs::write(
+        &dup_path,
+        nioh3_save::crypto::encrypt_container(&dup_plain)?,
+    )?;
+
+    let dup_host = SaveTransformHost::register(&dup_path)?;
+    let mut candidate = [0u8; 232];
+    candidate.copy_from_slice(&first_copy);
+    let req = InstallRequest {
+        candidate_record: candidate,
+        transfer_count: 1,
+    };
+    let Err(dup_err) = dup_host.install_many(std::slice::from_ref(&req)) else {
+        return Err("duplicate serials must trigger AppendOnlyRepairRequired".into());
+    };
+    assert_eq!(dup_err, SaveReadError::AppendOnlyRepairRequired);
+    assert_eq!(
+        scroll_install_exclusion(dup_err),
+        CreateExclusion::ScrollInstallMismatch
+    );
+
+    let full_path = tmp.join("123/SAVEDATA01/SAVEDATA.BIN");
+    fs::create_dir_all(full_path.parent().ok_or("directory")?)?;
+    let mut full_plain = synthetic()?;
+    for slot in 0..400usize {
+        let off = start + slot * 232;
+        full_plain[off..off + 232].copy_from_slice(&first_copy);
+        u32_at(&mut full_plain[off..off + 232], 20, 1000 + slot as u32);
+        u32_at(&mut full_plain[off..off + 232], 28, 2 + slot as u32);
+        u32_at(&mut full_plain[off..off + 232], 40, 100 + slot as u32);
+    }
+    nioh3_save::patch_user_checksum(&mut full_plain)?;
+    fs::write(
+        &full_path,
+        nioh3_save::crypto::encrypt_container(&full_plain)?,
+    )?;
+    let full_host = SaveTransformHost::register(&full_path)?;
+    let Err(full_err) = full_host.install_many(&[req]) else {
+        return Err("full scroll bank must trigger AllocationExhausted".into());
+    };
+    assert!(matches!(
+        full_err,
+        SaveReadError::AllocationExhausted { .. }
+    ));
+    assert_eq!(
+        scroll_install_exclusion(full_err),
+        CreateExclusion::CapacityFull
+    );
+
+    fs::remove_dir_all(tmp)?;
+    Ok(())
+}

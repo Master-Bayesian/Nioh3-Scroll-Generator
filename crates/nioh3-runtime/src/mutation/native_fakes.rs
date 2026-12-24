@@ -20,9 +20,9 @@ use crate::mutation::live_fakes::{
 use crate::mutation::native_abi::{hex, LiveAddLayout, DISPATCH_SOURCE_OFFSET, PC_V201_LIVE_ADD};
 use crate::mutation::native_executor::{DispatchMode, LiveAddTransport, ReceiptStore};
 use crate::mutation::win_session::{
-    verify_stack_headroom_regions, DebugEvent, DebugSession, OwnerThreadSnapshot, RemoteSession,
-    RuntimeOwnerSession, RuntimeOwnerSnapshot, StackRegionProbe, ThreadContext,
-    EXCEPTION_BREAKPOINT, EXCEPTION_SINGLE_STEP,
+    clears_owned_single_step, verify_stack_headroom_regions, DebugEvent, DebugSession,
+    OwnerThreadSnapshot, RemoteSession, RuntimeOwnerSession, RuntimeOwnerSnapshot,
+    StackRegionProbe, ThreadContext, EXCEPTION_BREAKPOINT, EXCEPTION_SINGLE_STEP,
 };
 
 pub const FAKE_OWNED_BREAKPOINT_ADDRESS: u64 = 0x7ff9_0000_1000;
@@ -645,6 +645,7 @@ pub struct FakeSessionScript {
 /// A byte-addressable debug session: no syscall, same contract.
 pub struct FakeDebugSession {
     pub fail_free: bool,
+    pub fail_read_address: Option<u64>,
     pub pid: u32,
     pub memory: ByteMemory,
     pub base: u64,
@@ -660,6 +661,8 @@ pub struct FakeDebugSession {
     pub owned_breakpoint_address: u64,
     /// Last `(entry, ack)` hardware breakpoints armed by this session.
     pub armed_breakpoints: Option<(u64, u64)>,
+    /// True after `set_context` cleared `DR6` on the pending owned single-step.
+    pub pending_owned_single_step_cleared: bool,
     /// Optional explicit stack memory map for headroom/guard-page tests.
     pub stack_regions: Option<Vec<StackRegionProbe>>,
 }
@@ -676,10 +679,12 @@ impl FakeDebugSession {
             contexts: std::collections::BTreeMap::new(),
             owner: FakeRuntimeOwner::default(),
             fail_free: false,
+            fail_read_address: None,
             freed: Vec::new(),
             script: None,
             owned_breakpoint_address: FAKE_OWNED_BREAKPOINT_ADDRESS,
             armed_breakpoints: None,
+            pending_owned_single_step_cleared: false,
             stack_regions: None,
         }
     }
@@ -695,10 +700,12 @@ impl FakeDebugSession {
             contexts: std::collections::BTreeMap::new(),
             owner: FakeRuntimeOwner::default(),
             fail_free: false,
+            fail_read_address: None,
             freed: Vec::new(),
             script: None,
             owned_breakpoint_address: FAKE_OWNED_BREAKPOINT_ADDRESS,
             armed_breakpoints: None,
+            pending_owned_single_step_cleared: false,
             stack_regions: None,
         }
     }
@@ -718,6 +725,13 @@ impl DebugSession for FakeDebugSession {
     }
 
     fn read(&mut self, address: u64, size: usize) -> Result<Vec<u8>, RuntimeError> {
+        if self.fail_read_address == Some(address) {
+            return Err(RuntimeError::MemoryRead {
+                address,
+                size,
+                code: 299,
+            });
+        }
         if let Some(script) = &self.script {
             if script.fail_container_read
                 && script.applied
@@ -776,6 +790,7 @@ impl DebugSession for FakeDebugSession {
         };
         self.contexts.entry(event.tid).or_default();
         self.owner.begin_event(event)?;
+        self.pending_owned_single_step_cleared = false;
         if event.exception_code == Some(EXCEPTION_SINGLE_STEP) {
             if let Some(context) = self.contexts.get_mut(&event.tid) {
                 if context.rip == context.dr0 {
@@ -796,6 +811,7 @@ impl DebugSession for FakeDebugSession {
             });
         }
         self.owner.continue_event(handled)?;
+        self.pending_owned_single_step_cleared = false;
         if event.is_exit_thread() {
             self.owner.retire_exit_thread(event.tid)?;
         }
@@ -804,21 +820,13 @@ impl DebugSession for FakeDebugSession {
 
     fn context(&mut self, tid: u32) -> Result<ThreadContext, RuntimeError> {
         self.owner.context(tid)?;
-        self.contexts
-            .get(&tid)
-            .copied()
-            .ok_or(RuntimeError::SessionNotOpen)
-    }
-
-    fn set_context(&mut self, tid: u32, context: &ThreadContext) -> Result<(), RuntimeError> {
-        self.owner.set_context(tid, context)?;
         if let Some(mut script) = self.script.clone() {
             let pending_acknowledgement = self.owner.current_event.as_ref().is_some_and(|event| {
                 event.tid == tid && event.exception_code == Some(EXCEPTION_SINGLE_STEP)
             });
             if !script.applied && tid == script.ack_tid && pending_acknowledgement {
-                // Apply between the acknowledgement's context and its reads, so
-                // the stopped baseline has already been captured.
+                // Apply when the acknowledgement's context is read, so the
+                // stopped entry baseline has already been captured.
                 if let Some(source) = &script.source {
                     self.memory
                         .write(self.base + 0x1_0000_0000 + DISPATCH_SOURCE_OFFSET, source);
@@ -830,7 +838,25 @@ impl DebugSession for FakeDebugSession {
                 self.script = Some(script);
             }
         }
+        self.contexts
+            .get(&tid)
+            .copied()
+            .ok_or(RuntimeError::SessionNotOpen)
+    }
+
+    fn set_context(&mut self, tid: u32, context: &ThreadContext) -> Result<(), RuntimeError> {
+        let previous = self.contexts.get(&tid).copied();
+        self.owner.set_context(tid, context)?;
         self.contexts.insert(tid, *context);
+        if clears_owned_single_step(
+            self,
+            self.owner.current_event.as_ref(),
+            tid,
+            previous.as_ref(),
+            context,
+        ) {
+            self.pending_owned_single_step_cleared = true;
+        }
         Ok(())
     }
 
@@ -903,16 +929,20 @@ impl RuntimeOwnerSession for FakeDebugSession {
             let handled = if event.is_exception() {
                 match event.exception_code {
                     Some(EXCEPTION_SINGLE_STEP) => {
-                        let mut context =
-                            self.contexts.get(&event.tid).copied().unwrap_or_default();
-                        let owned = self.is_owned_single_step(event.tid, &context);
-                        if owned {
-                            let which = context.dr6 & 0xe00f;
-                            context.dr6 &= !which;
-                            context.eflags |= 0x10000;
-                            self.set_context(event.tid, &context)?;
+                        if self.pending_owned_single_step_cleared {
+                            true
+                        } else {
+                            let mut context =
+                                self.contexts.get(&event.tid).copied().unwrap_or_default();
+                            let owned = self.is_owned_single_step(event.tid, &context);
+                            if owned {
+                                let which = context.dr6 & 0xe00f;
+                                context.dr6 &= !which;
+                                context.eflags |= 0x10000;
+                                self.set_context(event.tid, &context)?;
+                            }
+                            owned
                         }
-                        owned
                     }
                     Some(EXCEPTION_BREAKPOINT) => self.is_owned_breakpoint(&event),
                     _ => false,
@@ -952,7 +982,7 @@ impl RuntimeOwnerSession for FakeDebugSession {
                 handle: thread.handle,
                 handle_provenance: "scripted_debug_event",
                 run_state: "exited",
-                cleanup_state: "exited",
+                cleanup_state: thread.cleanup_state,
                 was_armed: thread.was_armed,
                 error: None,
             })
@@ -1035,6 +1065,7 @@ pub struct FakeOwnedThread {
     pub current_debug: [u64; 6],
     pub was_armed: bool,
     pub restored: bool,
+    pub cleanup_state: &'static str,
 }
 
 /// Whether the owner may legally read or write one thread's context.
@@ -1138,6 +1169,7 @@ impl FakeRuntimeOwner {
                 current_debug: debug,
                 was_armed: false,
                 restored: false,
+                cleanup_state: "exited",
             },
         );
         Ok(instance)
@@ -1223,10 +1255,24 @@ impl FakeRuntimeOwner {
         if thread.state != FakeThreadState::Exited {
             return Err(owner_model_error("EXIT_THREAD was not continued"));
         }
-        let retired = self
+        let mut retired = self
             .threads
             .remove(&tid)
             .ok_or_else(|| owner_model_error("thread instance is not owned"))?;
+        retired.cleanup_state = "exited";
+        self.retired.push(retired);
+        Ok(retired)
+    }
+
+    /// Retire an exited instance whose numeric handle was reused by Windows.
+    pub fn retire_handle_reused(&mut self, tid: u32) -> Result<FakeOwnedThread, RuntimeError> {
+        let mut retired = self
+            .threads
+            .remove(&tid)
+            .ok_or_else(|| owner_model_error("thread instance is not owned"))?;
+        retired.handle_open = false;
+        retired.state = FakeThreadState::Exited;
+        retired.cleanup_state = "handle_reused";
         self.retired.push(retired);
         Ok(retired)
     }

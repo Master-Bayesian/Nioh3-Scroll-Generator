@@ -2886,3 +2886,4 @@ R5 初版	R5 First clear	R5 初版
 仓库道具列表包含未识别的标记	Storehouse items contain unrecognized flags	蔵のアイテム一覧に未対応のフラグが含まれています
 道具容器未通过布局校验	Item container layout check failed	アイテム領域の構造検証に失敗しました
 暂时无法核实是否持有灵银地金（{reason}），已禁止修改储存精华；武功、武家与常世的残思不受影响。	Silabar Ingot ownership could not be verified ({reason}). Stored Amrita editing is disabled; Glory, Clan rank, and Soul Fragments remain available.	霊銀の地金の所持状態を確認できないため（{reason}）、貯蔵アムリタの変更は無効です。武功・武家・常世の残思は引き続き利用できます。
+净化 5 词条	Purified 5-affix	浄化5枠

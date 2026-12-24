@@ -536,16 +536,30 @@ function installWave2Fixture({ locale, scale = 100, initialLiveAddStorage = null
             null, // soul core 1 matched
             null, // soul core 2 eligible
           ];
+          const createExclusions = new Set([
+            "capacity_full",
+            "equipment_builder_rejected",
+            "equipment_equivalence_mismatch",
+            "unsupported_item",
+            "scroll_modified_from_drop",
+            "scroll_preview_failed",
+            "scroll_install_mismatch",
+          ]);
           const rows = records.map((rec, i) => {
             const ex = exclusionsByIndex[i] ?? null;
             if (i === 9) {
               return { ref: rec.ref, status: "ambiguous", exclusion: null, eligible: null, choices: ["d".repeat(64), "e".repeat(64)], audit: "unverified" };
             }
             if (ex === "other_family") {
-              return { ref: rec.ref, status: "missing", exclusion: "other_family", eligible: "scroll", choices: [], audit: "replayed" };
+              return { ref: rec.ref, status: "missing", exclusion: "other_family", eligible: null, choices: [], audit: "replayed" };
             }
             if (ex !== null) {
-              return { ref: rec.ref, status: ex === "unverified_coverage" ? "unverified_coverage" : "unsupported", exclusion: ex, eligible: null, choices: [], audit: "unverified" };
+              const status = ex === "unverified_coverage"
+                ? "unverified_coverage"
+                : createExclusions.has(ex)
+                  ? "missing"
+                  : "unsupported";
+              return { ref: rec.ref, status, exclusion: ex, eligible: null, choices: [], audit: "unverified" };
             }
             if (i === 11 || i === 15) {
               return { ref: rec.ref, status: "missing", exclusion: null, eligible: "equipment", choices: [], audit: "replayed" };
@@ -744,6 +758,19 @@ try {
       assert.notEqual(txt, code, `${locale} leaked raw key ${code}`);
       assert.doesNotMatch(txt, /[a-z]+_[a-z]+/, `${locale} leaked snake_case key in ${code}: ${txt}`);
     }
+    const missingLabel = { "zh-CN": "缺少物品", "en-US": "Missing", "ja-JP": "不足" }[locale];
+    for (const code of [
+      "capacity_full",
+      "equipment_builder_rejected",
+      "equipment_equivalence_mismatch",
+      "unsupported_item",
+      "scroll_modified_from_drop",
+      "scroll_preview_failed",
+      "scroll_install_mismatch",
+    ]) {
+      const statusText = (await dialog.locator(`.lo-diff:has(.lo-exclusion-reason[data-exclusion="${code}"]) > span`).nth(2).innerText()).trim();
+      assert.ok(statusText.includes(missingLabel), `${locale} ${code} must render real missing status (${missingLabel}), got: ${statusText}`);
+    }
     assert.equal(await dialog.locator(".lo-switch-hint").count(), 1, `${locale} missing other_family switch hint`);
     // Verify ambiguous picker keeps 1 child & full width
     const pickerOk = await dialog.locator(".lo-diff select").evaluate(s =>
@@ -912,6 +939,14 @@ try {
     const infoNote = await detail.locator(".purification-info").innerText();
     assert.ok(infoNote.length > 0, `${locale} missing purification info note`);
     assert.doesNotMatch(detailText, /待实机核实|verification is pending|実機確認待ち/i, `${locale} leaked pending text`);
+
+    // Finding 4 regression check: left-table Verdict cell uses compact pill, NOT long wrapped text
+    const leftRow = page.locator('[data-row="equipment-10"]');
+    const expectedCompactPill = { "zh-CN": "净化 5 词条", "en-US": "Purified 5-affix", "ja-JP": "浄化5枠" }[locale];
+    assert.equal(await leftRow.locator(".purification-info").count(), 0, `${locale} left table must not render long .purification-info`);
+    assert.equal((await leftRow.locator(".character-info-pill").innerText()).trim(), expectedCompactPill, `${locale} left table compact pill mismatch`);
+    const leftRowHeight = await leftRow.evaluate(el => el.getBoundingClientRect().height);
+    assert.ok(leftRowHeight < 100, `${locale} left table row should stay compact (<100px), got ${leftRowHeight}px`);
 
     const slot5Role = await detail.locator(".character-effects tbody tr").nth(4).locator("td").first().innerText();
     const slot6Role = await detail.locator(".character-effects tbody tr").nth(5).locator("td").first().innerText();
