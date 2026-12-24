@@ -5,11 +5,18 @@ import type { GraceSearch, GraceSearchJob, GraceSearchOperation } from '../../..
 import type { ScrollRouteJob, ScrollRouteOperation, ScrollRoutePlan } from '../../../packages/contracts/scroll-route';
 import type { PlayerEditorOperation, PlayerEditorResult, TitleProgressEdit, TitleProgressOperation } from "../../../packages/contracts/player-editor";
 
+import type { LoadoutMethod, LoadoutParams, LoadoutResults } from '../../../packages/contracts/loadout';
+
+type LoadoutOperation = { [M in LoadoutMethod]: { method: M; params: LoadoutParams[M] } }[LoadoutMethod];
+type LoadoutJob = { [M in LoadoutMethod]: Omit<ProtectedJob, "kind" | "result"> & {
+  kind: M; result: LoadoutResults[M] | null;
+} }[LoadoutMethod];
+
 type TitleProgressJob = Omit<ProtectedJob, "kind" | "result"> & {
   kind: Extract<TitleProgressOperation["method"], "runtime.title_progress_edit" | "runtime.title_progress_recover">;
   result: TitleProgressEdit | null;
 };
-export type PublicOperationJob = TitleProgressJob | AffixJob | ProtectedJob | GraceSearchJob | ScrollRouteJob;
+export type PublicOperationJob = LoadoutJob | TitleProgressJob | AffixJob | ProtectedJob | GraceSearchJob | ScrollRouteJob;
 import type { SkillCapacityResult, SkillMarkerCommand, SkillMarkerOutcome, SkillMarkerStatus } from './skill-capacity-api';
 
 export interface EquipmentUnlockOptions {
@@ -56,7 +63,7 @@ export type EquipmentUnlockResult =
       failure_code: EquipmentUnlockFailureCode; error: string };
 
 import type { EquipmentDefinitions, EquipmentSelection, SelectionRequest } from '../../../packages/contracts/equipment-selection';
-export type ProtectedResult = TitleProgressJob | AffixJob | AffixResult | EquipmentSelection | EquipmentDefinitions | Extract<ProtectedResponse, { ok: true }>['result']
+export type ProtectedResult = LoadoutJob | LoadoutResults[LoadoutMethod] | TitleProgressJob | AffixJob | AffixResult | EquipmentSelection | EquipmentDefinitions | Extract<ProtectedResponse, { ok: true }>['result']
   | import('../../../packages/contracts/equipment-batch').BatchResult
   | GraceSearch
   | GraceSearchJob
@@ -71,6 +78,7 @@ export type ProtectedResult = TitleProgressJob | AffixJob | AffixResult | Equipm
 
 // The renderer cannot register arbitrary paths, obtain templates, or submit raw records.
 export type PublicOperation =
+  | LoadoutOperation
   | AffixOperation
   | { method: 'save.equipment_selection' | 'runtime.equipment_selection'; params: SelectionRequest }
   | { method: 'save.equipment_definitions' | 'runtime.equipment_definitions'; params: Record<string,never> }

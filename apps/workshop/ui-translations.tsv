@@ -2768,3 +2768,92 @@ R5 初版	R5 First clear	R5 初版
 无法保存或读取修改记录，请检查存储空间并核对上次修改。	Cannot save or read the record. Check storage and the previous change.	変更記録を保存または読み込めません。空き容量と前回の変更を確認してください。
 无法确认游戏是否执行了修改，请勿重复写入。	The game may have applied the change. Do not submit again.	ゲームへの反映を確認できません。再度書き込まないでください。
 称号进度修改已取消，请核对游戏内进度。	Change cancelled. Check progress in the game.	変更をキャンセルしました。ゲーム内の進捗を確認してください。
+配装	Loadouts	装備構成
+查看、导出或补齐配装物品	Inspect, export or add missing items	装備構成の確認・出力・不足品の追加
+请先处理未完成的修改或核对上次写入。	Finish pending edits or check the previous write first.	未完了の変更を処理するか、前回の書き込みを確認してください。
+神社战斗准备	Shrine presets	社の戦闘準備
+配装来源	Loadout source	装備構成の参照元
+导出 JSON	Export JSON	JSON出力
+导入并检查	Import & review	読み込んで確認
+实时模式仅供查看和导出。请切换到存档模式并选择存档后再添加物品。	Live mode is for viewing and export only. Switch to Save and select a save to add items.	リアルタイムでは確認と出力のみ可能です。追加するにはセーブモードでデータを選択してください。
+正在读取配装…	Reading loadout…	装備構成を読み込み中…
+原物品	Original	元の品
+等效物品	Equivalent	同等品
+有歧义	Ambiguous	候補複数
+仓库中	In storage	蔵に保管中
+缺少物品	Missing	不足
+库存未核实	Inventory unverified	所持状況未確認
+自然掉落	Natural	自然入手
+非自然掉落	Non-natural	自然入手不可
+已复现	Replayed	再現済み
+未核实	Unverified	未確認
+物品已变化	Item changed	アイテム変更あり
+库存不完整，无法判断是否缺少物品。	Incomplete inventory. Missing items cannot be determined.	所持品情報が不完全なため、不足を判定できません。
+部分设置无法解析。	Some settings could not be decoded.	一部の設定を読み取れません。
+此来源不提供快捷栏数据。	Shortcuts are unavailable from this source.	この参照元ではショートカットを取得できません。
+无法核实物品历史。	Item history is unverified.	アイテムの履歴を確認できません。
+保留数据不参与导入。	Reserved data is excluded from import.	予約データは読み込み対象外です。
+近战武器 1	Melee 1	近接武器 1
+近战武器 2	Melee 2	近接武器 2
+饰品 1	Accessory 1	小物 1
+饰品 2	Accessory 2	小物 2
+守护灵	Guardian Spirit	守護霊
+阳	Yang	陽
+阴	Yin	陰
+共用魂核	Shared Soul Cores	共通の魂代
+体	Constitution	体
+心	Heart	心
+刚	Stamina	剛
+武	Strength	武
+技	Skill	技
+智	Intellect	智
+咒	Magic	呪
+其他设置	Other settings	その他の設定
+快捷栏	Shortcuts	ショートカット
+技能概览	Default branch skills	初期分岐のスキル
+氏族恩惠	Clan benefits	武家の加護
+恩惠点数合计	Prestige spent	恩恵ポイント消費合計
+不可用（此来源未提供）	Unavailable (missing source data)	利用不可（参照元にデータなし）
+不可用（缺少名称）	Unavailable (name missing)	利用不可（名称なし）
+不可用（无法核实）	Unavailable (unverified)	利用不可（未確認）
+仅补齐物品，需在游戏内装备。	Adds items only. Equip them in game.	アイテムのみ追加します。装備はゲーム内で行ってください。
+目标角色等级 {level} · 存档 {slot}	Target character level {level} · Save slot {slot}	対象キャラクター レベル{level} · セーブ枠{slot}
+待创建	To create	作成可能
+不变	Unchanged	変更なし
+装备状态、角色进度与其他设置不变。仓库物品不会移出。	Equipped items, progress and settings stay unchanged. Stored items stay in storage.	装備状態・進行状況・設定は変更されません。蔵の品は移動しません。
+装备与魂核	Equipment & Soul Cores	装備と魂代
+创建类别	Item family	作成する種類
+选择等效物品	Choose an equivalent item	同等品を選択
+候选 {n}	Candidate {n}	候補 {n}
+请选择	Choose	選択してください
+先选择匹配的物品，再准备添加。	Resolve all ambiguous matches before preparing items.	追加の準備前にすべての候補を選んでください。
+检查添加计划	Review additions	追加内容の確認
+写入前会自动备份目标存档。	The target save will be backed up before writing.	書き込み前に対象のセーブデータを自動でバックアップします。
+游戏已停在标题界面	The game is at the title screen	ゲームはタイトル画面です
+备份并添加 {n} 件	Back up and add {n} items	バックアップして{n}件追加
+备份并添加 1 件	Back up and add 1 item	バックアップして1件追加
+最多选择 16 件同类物品。	Select up to 16 items of one family.	同じ種類から最大16点まで選択できます。
+无法确认写入结果。请核对记录，切勿重复添加。	Write unconfirmed. Check the receipt. Do not add again.	書き込み結果が不明です。再追加せずに記録を確認してください。
+已添加物品。请在游戏内装备。	Items added. Equip them in game.	追加しました。ゲーム内で装備してください。
+已写入但有警告。请核对存档后再继续。	Saved with a warning. Check the save before continuing.	警告付きで保存しました。続行前にセーブデータを確認してください。
+未确认添加成功，请重新读取存档。	Addition not verified. Reload the save.	追加を確認できません。セーブデータを再読み込みしてください。
+正在核对配装…	Checking loadout…	装備構成を確認中…
+计划已过期，请关闭并重新导入。	Plan expired. Close and import again.	期限切れです。閉じて再度読み込んでください。
+配装文件无效。请选择不超过 1 MiB 的原始配装 JSON。	Invalid loadout. Choose an original loadout JSON up to 1 MiB.	無効なファイルです。1 MiB以下の元の装備構成JSONを選んでください。
+配装来源或计划已变化，请重新读取并检查。	Source or plan changed. Reload and review again.	参照元または計画が変わりました。再読み込みして確認してください。
+当前版本或来源不支持此配装操作。	This game version or source does not support this loadout operation.	このバージョンまたは参照元ではこの操作を利用できません。
+无法核实配装数据结构，请检查游戏版本。	Loadout layout unverified. Check the game version.	データ構造を確認できません。ゲームのバージョンを確認してください。
+配装物品引用无效，请重新导出。	Invalid item references. Export again.	アイテム参照が無効です。再出力してください。
+配装包含无法核实的数值，请检查物品。	Unverified values in loadout. Check the items.	確認できない値があります。アイテムを確認してください。
+无法唯一匹配配装物品，请重新选择。	Match is ambiguous. Choose again.	一致する品を特定できません。選び直してください。
+物品空间不足，请减少选择或清理库存。	Insufficient space. Select fewer items or free up inventory space.	空きが不足しています。選択を減らすか所持品を整理してください。
+配装操作未完成，请重新读取后再试。	Loadout operation incomplete. Reload and try again.	操作が完了しませんでした。再読み込みしてお試しください。
+存档 {slot}	Save slot {slot}	セーブ枠{slot}
+未命名	Unnamed	名前なし
+日期未知	Date unavailable	日付不明
+查看词条	View effects	特殊効果を確認
+当前 → 请求	Current → Requested	現在 → 希望
+已选择 {n} 件	Selected items: {n}	選択数 {n}
+未选择物品	No items selected	未選択
+当前穿戴{suffix}	Current{suffix}	現在の装備{suffix}
+武士{suffix}	Samurai{suffix}	侍{suffix}

@@ -43,7 +43,8 @@ import { scrollEffectRarity } from "./scroll-effect-labels";
 import { GraceSeeker } from "./GraceSeeker";
 import type { GraceCharacterEquipment } from "../../packages/contracts/grace-seeker";
 import { LiveCharacterAuthority } from "./live-character-authority";
-import { LiveEquipmentAdd } from "./LiveEquipmentAdd";
+import { LoadoutPanel } from "./LoadoutPanel";
+import { LiveEquipmentAdd, pendingEquipmentAddition } from "./LiveEquipmentAdd";
 import { EquipmentBatchBar } from "./EquipmentBatchBar";
 import { EquipmentUnlockModal } from "./EquipmentUnlockModal";
 import type { EquipmentUnlockCounts } from "../desktop/src/operations-api";
@@ -94,8 +95,8 @@ type DraftRulesState =
   | ({ kind: "ready"; identity: string } & SelectionView)
   | { kind: "unverified"; identity: string };
 type Tab = "equipment" | "items";
-/** Change what the character already has, or add new equipment. */
-type Section = "edit" | "add";
+/** These sections share the current character and save owner. */
+type Section = "edit" | "add" | "loadout";
 type Character = (LiveCharacter | SaveCharacter) & { mode: Mode };
 type Currency = "amrita" | "gold";
 type Container = CharacterItem["container"];
@@ -596,6 +597,9 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
   const [addQuery, setAddQuery] = useState("");
   const [loadoutCode, setLoadoutCode] = useState("");
   const [section, setSection] = useState<Section>("edit");
+  const [liveAddDraft,setLiveAddDraft] = useState(false);
+  const pausedFollow = useRef<{owner:Character; revision:number; enabled:boolean} | null>(null);
+  const [loadoutEpoch, reloadLoadout] = useReducer((n: number) => n + 1, 0);
   const [addKind, setAddKind] = useState("");
   const [addType, setAddType] = useState("");
   const [addSchool, setAddSchool] = useState("");
@@ -807,13 +811,14 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
   const authority = useRef(new LiveCharacterAuthority()).current;
   const [reviewLiveDraft, setReviewLiveDraft] = useState(false);
   useEffect(() => {
+    if (section === "loadout") return;
     const currentCharacter = character && (mode !== "save" || characterMatchesSave);
     if (currentCharacter || busy || (mode === "save" && (!saveId || save?.busy || !save?.inventory))) return;
     const identity = JSON.stringify([mode, saveId, save?.inventory?.source_sha256 ?? null]);
     if (automaticCharacterLoad.current === identity) return;
     automaticCharacterLoad.current = identity;
     void load(mode,true);
-  }, [mode, saveId, save?.busy, save?.inventory?.source_sha256, busy, characterMatchesSave]);
+  }, [mode, saveId, save?.busy, save?.inventory?.source_sha256, busy, characterMatchesSave, section]);
   const revealRef = useRef<{ tab: Tab; key: number } | null>(null);
   const missingRef = useRef<string | null>(null);
   const baselineDraft = draft && row ? staged(row.slot_index)?.draft ?? draftOf(row) : null;
@@ -823,7 +828,7 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
   const dirty =
     changedFields > 0 ||
     !!(itemRow && JSON.stringify(itemDraft) !== JSON.stringify(itemDraftOf(itemRow)));
-  const dirtyCurrencies = character?.mode === "live" && (["amrita", "gold"] as const).some(key =>
+  const dirtyCurrencies = !!character && (["amrita", "gold"] as const).some(key =>
     currencyDraft[key] !== String(character.currencies[key] ?? ""));
   const latest = useRef({ selected, selectedItem, dirty, dirtyCurrencies, character, busy, filtered, filteredItems, itemRows });
   latest.current = { selected, selectedItem, dirty, dirtyCurrencies, character, busy, filtered, filteredItems, itemRows };
@@ -851,7 +856,7 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
     return () => window.removeEventListener("nioh3:compatibility-accepted", invalidateLiveSnapshot);
   }, [invalidateLiveSnapshot]);
   useEffect(() => {
-    if (reviewLiveDraft || !follow || mode !== "live" || !character || section === "add") return;
+    if (reviewLiveDraft || !follow || mode !== "live" || !character || section !== "edit") return;
     const revision = authority.revision;
     let inFlight = false;
     let stopped = false;
@@ -2152,7 +2157,9 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
     // empty page with no reload.
     if (next === mode) return;
     setMode(next);
-    setFollow(next === "live");
+    pausedFollow.current = null;
+    automaticCharacterLoad.current = "";
+    setFollow(next === "live" && section !== "loadout");
     setCharacter(null);
     setSelected(section === "add" ? NEW_SLOT : null);
     setNewItem(null);
@@ -2686,10 +2693,25 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
     setDraft(structuredClone(baselineDraft));
     clearDockNotice();
   };
-  /** Switch between changing what the character has and adding new equipment. */
+  /** Keep pending edits and recovery ownership out of the loadout reader. */
   const openSection = (next: Section) => {
     if (authority.reviewRequired || next === section) return;
+    if (next === "loadout" && (dirty || dirtyCurrencies || plan || queue.length || newItem || save?.plan ||
+        save?.uncertainOperationId || save?.busy || reviewLiveDraft || liveAddDraft || pendingEquipmentAddition())) {
+      setMessage("请先处理未完成的修改或核对上次写入。");
+      return;
+    }
+    if (next === "loadout" || section === "loadout") setMessage("");
     if (plan?.gear.size) { setMessage("请先写入或放弃当前修改计划。"); return; }
+    if (next === "loadout" && mode === "live") {
+      pausedFollow.current = character ? {owner:character,revision:authority.revision,enabled:follow} : null;
+      setFollow(false);
+      setFollowNote("");
+    } else if (section === "loadout") {
+      const prior = pausedFollow.current;
+      if (prior && prior.owner === character && authority.permits(prior.revision)) setFollow(prior.enabled);
+      pausedFollow.current = null;
+    }
     setSection(next);
     resetSlotEditGuards();
     setSelected(next === "add" ? NEW_SLOT : null);
@@ -3850,7 +3872,7 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
   ) : null;
 
   const characterControls = <>
-      <div className="character-sections" role="tablist" aria-label="功能">
+      <div className="character-sections with-loadouts" role="tablist" aria-label="功能">
         <button role="tab" aria-selected={section === "edit"} className={section === "edit" ? "active" : ""}
           onClick={() => openSection("edit")} disabled={busy}>
           修改已有物品<small>装备的词条与数值、道具数量、精华与金钱</small>
@@ -3859,21 +3881,25 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
           onClick={() => openSection("add")} disabled={busy}>
           添加新装备<small>像游戏掉落一样生成一件新装备，或自由魔改</small>
         </button>
+        <button role="tab" aria-selected={section === "loadout"} className={section === "loadout" ? "active" : ""}
+          onClick={() => openSection("loadout")} disabled={busy}>
+          配装<small>查看、导出或补齐配装物品</small>
+        </button>
       </div>
       <div className="character-toolbar">
         <div className="character-modes" role="tablist">
           <button className={mode === "live" ? "active" : ""} onClick={() => switchMode("live")} disabled={busy}>游戏内实时修改</button>
           <button className={mode === "save" ? "active" : ""} onClick={() => switchMode("save")} disabled={busy}>修改存档文件</button>
         </div>
-        <button onClick={() => load()} disabled={busy || (mode === "save" && !save?.selected)}>
+        <button onClick={() => section !== "loadout" ? load() : mode === "live" ? reloadLoadout() : saveSession!.refresh().catch(e => setMessage(errorText(e)))} disabled={busy || (mode === "save" && (!save?.selected || !!save.uncertainOperationId))}>
           重新读取
         </button>
-        {mode === "live" && character && (
+        {section !== "loadout" && mode === "live" && character && (
           <button className={follow ? "active" : ""} onClick={() => { setFollow(!follow); setFollowNote(""); }}>
             {follow ? "停止跟随" : "跟随游戏内选中"}
           </button>
         )}
-        {character && (
+        {section !== "loadout" && character && (
           <div className="character-currencies">
             {(["amrita", "gold"] as const).map(key => (
               <label key={key}>
@@ -3885,13 +3911,13 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
           </div>
         )}
       </div>
-      <p className="character-hint">
+      {section !== "loadout" && <p className="character-hint">
         {mode === "live"
           ? "直接修改正在运行的游戏，需要先读档进入游戏。修改后到神社存档即可保存。"
           : "修改存档文件，写入时让游戏停在标题界面即可，无需关闭。写入前会自动备份原存档。"}
         {follow && followNote ? <span className="character-follow-note">{followNote}</span> : null}
-      </p>
-      {mode === "save" && <SavePicker compact refresh={false} />}
+      </p>}
+      {mode === "save" && <SavePicker compact refresh={false} redact={section === "loadout"} />}
       {character?.mode === "live" && looksLikeTitlePlaceholder(character) && (
         <Notice
           tone="warning"
@@ -3901,8 +3927,10 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
       {!(mode === "save" && save?.error && message && stripErrorPrefix(save.error) === stripErrorPrefix(message)) && (
         <Notice text={message} subject="equipment" />
       )}
-      {section === "add" && mode === "live" ? (
-        <LiveEquipmentAdd onBusy={setBusy} />
+      {section === "loadout" ? (
+        <LoadoutPanel key={JSON.stringify([mode,saveId,loadoutEpoch,resourceEpoch])} mode={mode} save={save} effects={effectNames} />
+      ) : section === "add" && mode === "live" ? (
+        <LiveEquipmentAdd onBusy={setBusy} onDraft={setLiveAddDraft} />
       ) : character && section === "add" ? (
         <div className="character-body">
           <section className="character-list">

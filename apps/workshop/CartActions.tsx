@@ -1,3 +1,4 @@
+import { localizeFormat } from "./presentation";
 import { commitWarning } from "./operation-feedback";
 import {pc30001} from "../tauri/pc30001-data";
 import {collectionKey} from "./collections";
@@ -45,7 +46,8 @@ function resolutionMessage(receipt: OperationReceipt): string {
 }
 
 /** A save in two lines, as the game's load menu shows it (UI-014); its slot order changes with use. */
-function saveLines(s: SaveReference): [string, string] {
+function saveLines(s: SaveReference, redact = false): [string, string] {
+  if (redact && !s.summary) return [localizeFormat("存档 {slot}", {slot:s.save_slot + 1}), "未读出等级和周目"];
   // Whole strings, so the JSX localizer translates them.
   if (!s.summary)
     return [`存档 ${s.save_slot + 1}（SAVEDATA${String(s.save_slot).padStart(2, "0")}）`, `账户 ${s.account_id}`];
@@ -63,7 +65,7 @@ function saveLines(s: SaveReference): [string, string] {
 }
 
 /** The save every page works on. `refresh` hides the reload button where the page has its own. */
-export function SavePicker({ compact = false, refresh = true }: { compact?: boolean; refresh?: boolean }) {
+export function SavePicker({ compact = false, refresh = true, redact = false }: { compact?: boolean; refresh?: boolean; redact?: boolean }) {
   const state = useSyncExternalStore(
     saveSession!.subscribe,
     saveSession!.getSnapshot,
@@ -94,8 +96,8 @@ export function SavePicker({ compact = false, refresh = true }: { compact?: bool
         <span className="save-select-face" aria-hidden="true">
           {state.selected ? (
             <>
-              <b>{saveLines(state.selected)[0]}</b>
-              <small>{saveLines(state.selected)[1]}</small>
+              <b>{saveLines(state.selected, redact)[0]}</b>
+              <small>{saveLines(state.selected, redact)[1]}</small>
               {state.selected.summary_unavailable ? (
                 // Which step failed, so a report shows it without guessing (UI-028).
                 <small className="save-summary-missing">
@@ -109,7 +111,7 @@ export function SavePicker({ compact = false, refresh = true }: { compact?: bool
         </span>
         <select
           aria-label="自动检测的存档"
-          title={state.selected?.summary_unavailable}
+          title={redact ? undefined : state.selected?.summary_unavailable}
           disabled={state.busy || loading}
           value={state.selected?.save_id || ""}
           onChange={(e) => {
@@ -135,7 +137,7 @@ export function SavePicker({ compact = false, refresh = true }: { compact?: bool
               : []),
           ].map((s) => (
             <option key={s.save_id} value={s.save_id}>
-              {saveLines(s).join(" · ")}
+              {saveLines(s, redact).join(" · ")}
             </option>
           ))}
         </select>

@@ -96,7 +96,11 @@ function integer(value:string,min:number,max:number):number|null {
 }
 
 /** Durable UI ownership starts before prepare. Restoring never inserts again. */
-export function LiveEquipmentAdd({onBusy,onAdded}:{onBusy?:(busy:boolean)=>void;onAdded?:()=>void}) {
+export function pendingEquipmentAddition() {
+  try { return !!(localStorage.getItem(STORAGE) || localStorage.getItem(UNIVERSAL_STORAGE)); } catch { return true; }
+}
+
+export function LiveEquipmentAdd({onBusy,onAdded,onDraft}:{onBusy?:(busy:boolean)=>void;onAdded?:()=>void;onDraft?:(dirty:boolean)=>void}) {
   const [query,setQuery]=useState(""),[kind,setKind]=useState(""),[type,setType]=useState(""),[school,setSchool]=useState("");
   const [item,setItem]=useState<number|null>(null);
   const [enhancedRules, setEnhancedRules] = useState<{item: number; rarity: number; skills: EnhancedSkillEntry[]; setBonusPlusEligible?: boolean} | null>(null);
@@ -114,6 +118,11 @@ export function LiveEquipmentAdd({onBusy,onAdded}:{onBusy?:(busy:boolean)=>void;
   const [dropping,setDropping]=useState(false);
   const [adoptedRows, setAdoptedRows] = useState<WantedRows>([]);
   const [wanted, setWanted] = useState<WantedEffect[]>([]);
+  useEffect(() => {
+    onDraft?.(!!operation || !!recoveryMessage || !!item || wanted.length > 0 || manualSeed !== "0" ||
+      level !== (pc30001 ? "200" : "180") || plus !== "20" || rarity !== "4");
+    return () => onDraft?.(false);
+  }, [onDraft,operation,recoveryMessage,item,wanted,manualSeed,level,plus,rarity]);
   const [wantedReview, setWantedReview] = useState<WantedReview>(manualReview);
   const reviewRows = useMemo(() => {
     if (wantedReview.kind !== "known") return [];

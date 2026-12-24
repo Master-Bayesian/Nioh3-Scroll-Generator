@@ -1,6 +1,23 @@
 import { data } from "./model";
 import type { Receipt } from "./title-progress-model";
 
+export const loadoutMessages: Record<string,string> = {
+  LOADOUT_PACKAGE: "配装文件无效。请选择不超过 1 MiB 的原始配装 JSON。",
+  LOADOUT_STALE: "配装来源或计划已变化，请重新读取并检查。",
+  LOADOUT_UNSUPPORTED: "当前版本或来源不支持此配装操作。",
+  LOADOUT_LAYOUT: "无法核实配装数据结构，请检查游戏版本。",
+  LOADOUT_REFERENCE: "配装物品引用无效，请重新导出。",
+  LOADOUT_FIELD: "配装包含无法核实的数值，请检查物品。",
+  LOADOUT_AMBIGUOUS: "无法唯一匹配配装物品，请重新选择。",
+  LOADOUT_CAPACITY: "物品空间不足，请减少选择或清理库存。",
+};
+export function loadoutError(error: unknown) {
+  if (/SAVE_VIEW_STALE|SAVE_PLAN_EXPIRED|SAVE_PLAN_IDENTITY_MISMATCH/.test(String(error))) return loadoutMessages.LOADOUT_STALE;
+  if (/INVALID_LOADOUT_RESULT/.test(String(error))) return loadoutMessages.LOADOUT_LAYOUT;
+  const code = String(error).match(/\bLOADOUT_[A-Z_]+\b/)?.[0];
+  return code && loadoutMessages[code] || "配装操作未完成，请重新读取后再试。";
+}
+
 type TitleCode = NonNullable<Exclude<Receipt, {state:"none"}>["error"]>;
 export const titleMutationMessages: Record<TitleCode,string> = {
   TITLE_PROGRESS_UNSUPPORTED: "当前游戏版本不支持修改称号进度。",
@@ -330,6 +347,7 @@ export function publicError(
     const issue = startupProblems(message, false);
     return [issue.resource, issue.unsupported && unsupportedExecutable].filter(Boolean).join(" ");
   }
+  if (/\b(?:INVALID_)?LOADOUT_[A-Z_]+\b/.test(message)) return loadoutError(message);
   const scrollErr = parseScrollCompletionError(message);
   if (scrollErr) {
     return scrollErr.template.replace(/\{(\w+)\}/g, (_, key: string) => String(scrollErr.values[key] ?? ""));

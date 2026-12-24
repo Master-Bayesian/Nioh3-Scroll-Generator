@@ -190,6 +190,13 @@ export class SaveSession {
     return this.prepare(snapshot => this.gateway.execute({ method: 'save.prepare_character_edit', params: {
       ...draft, save_id: snapshot.save_id, source_sha256: snapshot.source_sha256 } }));
   }
+  prepareLoadoutItems(view: ViewSnapshot, request: Omit<import('../../../packages/contracts/loadout').LoadoutParams['save.prepare_loadout_items'], 'save_id' | 'source_sha256'>) {
+    if (this.state.plan) throw new Error('REVIEWED_PLAN_REQUIRED');
+    const draft = structuredClone(request);
+    return this.prepare(snapshot => this.gateway.execute({ method: 'save.prepare_loadout_items', params: {
+      ...draft, save_id: snapshot.save_id, source_sha256: snapshot.source_sha256,
+    } }), view);
+  }
   prepareEquipmentBatch(saveId: string, source: string, selection: import('../../../packages/contracts/equipment-batch').Selection) {
     const snapshot = this.snapshot();
     if (this.state.plan) throw new Error('REVIEWED_PLAN_REQUIRED');

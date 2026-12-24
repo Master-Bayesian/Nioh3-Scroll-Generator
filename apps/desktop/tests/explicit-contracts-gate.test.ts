@@ -498,6 +498,26 @@ test("title progress legacy and opt-in contracts, 4-namespace receipts, 477 3-lo
   assert.equal((inv.match(/'apps\/workshop\/verify-prestige\.mjs'/g) ?? []).length, 1);
 });
 
+test("loadout methods, worker errors, locale coverage and selection bounds stay aligned", () => {
+  const extension = JSON.parse(readSource("packages/contracts/loadout-extension.json"));
+  const jobs = readSource("apps/desktop/src/public-operation-jobs.ts");
+  assert.deepEqual(extension.job_kinds, Object.keys(extension.job_results));
+  assert.equal(extension.job_kinds.length, 6);
+  for (const method of extension.job_kinds) assert.ok(jobs.includes("'" + method + "'"), method);
+  const worker = ["loadout.rs", "save_app/loadout.rs"].map(path => readSource("crates/nioh3-protected/src/" + path)).join("\n");
+  const codes = new Set(worker.match(/LOADOUT_[A-Z_]+/g));
+  const messages = readSource("apps/workshop/public-errors.ts");
+  const locale = JSON.parse(readSource("apps/workshop/ui-locales.json")).ui;
+  const labels = new Map([...messages.matchAll(/(LOADOUT_[A-Z_]+): "([^"]+)"/g)].map(m => [m[1], m[2]]));
+  assert.deepEqual(new Set(labels.keys()), codes);
+  for (const label of labels.values()) assert.equal(locale[label]?.filter(Boolean).length, 2, label);
+  const request = extension.requests.find((r:{properties:{method:{const:string}}}) =>
+    r.properties.method.const === "save.prepare_loadout_items");
+  const max = request.properties.params.properties.selected_refs.maxItems;
+  assert.ok(readSource("apps/workshop/loadout-model.ts").includes("selectionLimit = " + max + ";"));
+  assert.doesNotMatch(readSource("apps/workshop/loadout.css"), /#[0-9a-fA-F]{3,8}\b/);
+});
+
 test("the local AGENTS.md is untracked", async () => {
   assert.equal((await trackedAgents).stdout, "", "Root AGENTS.md must stay local and gitignored");
 });

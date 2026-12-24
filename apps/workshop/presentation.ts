@@ -22,6 +22,12 @@ const subscribe = (listener: () => void) => {
     listeners.delete(listener);
   };
 };
+export function loadoutDate(seconds: string) {
+  const date = new Date(Number(seconds) * 1000);
+  return Number(seconds) > 0 && Number.isFinite(date.getTime())
+    ? new Intl.DateTimeFormat(locale, { dateStyle:"medium" }).format(date) : localize("日期未知");
+}
+
 export const currentLocale = () => locale;
 export function localizeFormat(
   message: string,
@@ -92,6 +98,8 @@ export function localize(text: string): string {
       locale,
       new RegExp(
         Object.keys(entries)
+          // Attribute and polarity glyphs translate only as whole labels.
+          .filter(key => !/^[体心刚武技智咒阳阴]$/.test(key))
           .sort((a, b) => b.length - a.length)
           .map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
           .join("|"),

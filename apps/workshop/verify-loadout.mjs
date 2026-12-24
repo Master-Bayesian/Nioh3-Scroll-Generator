@@ -1,0 +1,234 @@
+import { strict as assert } from "node:assert";
+import { resolve, join } from "node:path";
+import { mkdir, writeFile } from "node:fs/promises";
+import { parseArgs } from "node:util";
+import { build } from "esbuild";
+import { chromium } from "playwright";
+import { installLoadoutFixture } from "./loadout-fixture.mjs";
+
+const {values} = parseArgs({options:{"out-dir":{type:"string"}}});
+const out = resolve(values["out-dir"] || join(process.env.NIOH3_BUILD_ROOT,"deliverables/v0822-loadout-acceptance/wave-l2/browser"));
+await mkdir(out,{recursive:true});
+const compiled = await build({
+  stdin:{contents:"import {markUnavailable} from './apps/tauri/pc30001-data'; require('./apps/workshop/main'); markUnavailable('');",
+    resolveDir:process.cwd(),loader:"ts"},
+  bundle:true,write:false,outdir:out,platform:"browser",format:"iife",minify:true,jsx:"transform",
+  jsxFactory:"localizedElement",tsconfigRaw:{compilerOptions:{jsx:"react",jsxFactory:"localizedElement"}},
+  inject:["apps/workshop/presentation-jsx.ts"],external:["game-reference.png"],loader:{".woff2":"dataurl"},
+  define:{"process.env.NODE_ENV":'"production"'},
+});
+const asset = suffix => compiled.outputFiles.find(f=>f.path.endsWith(suffix)).text;
+const html = '<!doctype html><html><head><meta charset="UTF-8"><style>'+asset(".css")+
+  '</style></head><body><div id="root"></div><script>'+asset(".js").replaceAll("</script","<\\/script")+'</script></body></html>';
+const browser = await chromium.launch();
+const report = {boundary:"Scripted Chromium, production Workshop components, synthetic PC 3.0.2.0 bridge only",
+  cases:[],errors:[],screenshots:[],passed:false};
+let page;
+const shot = async name => {
+  const path = join(out,name+".png");
+  await page.screenshot({path,animations:"disabled"});
+  report.screenshots.push(path);
+};
+const rows = () => page.locator(".topbar").evaluate(bar => {
+  const buttons = [...bar.querySelectorAll("nav.nav > button, .toplinks button, .toplinks a")].filter(b=>b.clientWidth);
+  const centers = buttons.map(b=>{const r=b.getBoundingClientRect();return r.y+r.height/2;}).sort((a,b)=>a-b);
+  return {count:bar.querySelectorAll("nav.nav > button").length,height:bar.clientHeight,
+    rows:centers.filter((y,i)=>!i || y-centers[i-1]>5).length};
+});
+async function measure(record,view) {
+  const metrics = await page.evaluate(() => {
+    const issues = [];
+    const nodes = document.querySelectorAll(".character-sections,.character-sections *, .character-toolbar button, .save-picker button, .lo-panel, .lo-panel *, .lo-dialog, .lo-dialog *");
+    for (const node of nodes) {
+      if (!node.clientWidth || node.matches("option,optgroup,input[type=checkbox]")) continue;
+      const rect = node.getBoundingClientRect();
+      const css = getComputedStyle(node);
+      if (node.scrollWidth > node.clientWidth+1 || rect.right > innerWidth+1 || rect.left < -1 ||
+          (node.scrollHeight > node.clientHeight+1 && ["hidden","clip"].includes(css.overflowY))) {
+        issues.push([node.tagName,node.className,node.clientWidth,node.scrollWidth,rect.left,rect.right,node.textContent.slice(0,36)]);
+      }
+    }
+    if (document.documentElement.scrollWidth>innerWidth) issues.push("document overflow");
+    const modal = document.querySelector(".lo-dialog");
+    if (modal && modal.querySelector("footer").getBoundingClientRect().bottom>innerHeight) issues.push("footer");
+    for (const button of document.querySelectorAll(".character-toolbar button,.lo-panel button,.lo-dialog button")) {
+      if (button.clientWidth && button.scrollHeight > button.clientHeight+1) issues.push(["button height",button.textContent]);
+    }
+    return {issues,visibleStyles:[...document.querySelectorAll(".lo-styles>section")].filter(n=>n.clientWidth).length,
+      viewport:[innerWidth,innerHeight,devicePixelRatio],scale:document.documentElement.dataset.fontScale};
+  });
+  record.views[view] = metrics;
+  assert.deepEqual(metrics.issues,[],record.id+" "+view+" "+JSON.stringify(metrics.issues.slice(0,4)));
+  assert.deepEqual(metrics.viewport,[record.width,record.height,1]);
+  assert.equal(Number(metrics.scale),record.scale);
+  assert.deepEqual(await rows(),record.baseline);
+}
+const calls = () => page.evaluate(()=>window.fixtureCalls.map(c=>c.method));
+const writes = methods => methods.filter(m=>/commit|execute|_edit$|_apply|_write|_add$/.test(m));
+const importFile = async () => {
+  const text = await page.evaluate(()=>JSON.stringify(window.importFixture));
+  await page.locator(".lo-actions input[type=file]").setInputFiles({name:"loadout.json",mimeType:"application/json",buffer:Buffer.from(text)});
+  await page.locator(".lo-diff select").first().waitFor();
+};
+try {
+  for (const locale of ["zh-CN","en-US","ja-JP"]) {
+    for (const [width,height] of [[1280,720],[1366,768],[1920,1080]]) {
+      for (const scale of [100,80,125,150]) {
+        const id = [locale,width,height,scale].join("-");
+        const record = {id,width,height,scale,locale,views:{}};
+        report.cases.push(record);
+        page = await browser.newPage({viewport:{width,height},deviceScaleFactor:1});
+        page.setDefaultTimeout(5000);
+        page.on("pageerror",e=>report.errors.push(id+" "+e.message));
+        page.on("console",m=>{if(m.type()==="error") report.errors.push(id+" "+m.text());});
+        await page.route("**/*",route=>route.fulfill({contentType:"text/html",body:html}));
+        await page.addInitScript(installLoadoutFixture,{locale,scale});
+        await page.goto("http://workshop.test/");
+        await page.locator("nav.nav > button").nth(4).click();
+        const tabs = page.locator(".character-sections>button");
+        await tabs.nth(2).waitFor();
+        await page.waitForFunction(()=>window.fixtureCalls.some(c=>c.method==="save.character"));
+        await page.evaluate(()=>document.fonts.ready);
+        record.baseline = await rows();
+        assert.equal(record.baseline.count,7);
+        assert.equal(await tabs.first().getAttribute("aria-selected"),"true");
+        if (width===1280 && scale===100) {
+          const input = page.locator(".character-currencies input").first();
+          const value = await input.inputValue();
+          await input.fill("987");
+          await tabs.nth(2).click();
+          assert.equal(await input.inputValue(),"987");
+          assert.equal(await page.locator(".lo-panel").count(),0);
+          await input.fill(value);
+        }
+        await tabs.nth(2).click();
+        const source = page.locator(".lo-actions select").first();
+        await page.locator(".lo-stats").waitFor();
+        assert.equal(await source.locator("option").count(),3);
+        assert.equal(await page.locator(".character-currencies,.character-list,.character-side").count(),0);
+        assert.equal(await page.locator(".lo-cores .lo-row").count(),8);
+        await measure(record,"active");
+        assert.doesNotMatch(await page.locator(".character-page").innerText(),/fixture-account|0x[0-9a-f]+/i);
+        await page.locator(".lo-settings summary").click();
+        await page.locator(".lo-styles section:visible details summary").first().click();
+        await measure(record,"expanded");
+        await page.locator(".lo-styles section:visible details summary").first().click();
+        await page.locator(".lo-settings summary").click();
+        await page.locator(".lo-panel").evaluate(node=>node.scrollTop=0);
+        if (width===1280 && scale===100) await shot(locale+"-active");
+        if (record.views.active.visibleStyles===1) {
+          await page.locator(".lo-switch button").last().click();
+          assert.equal(await page.locator(".lo-styles section").last().isVisible(),true);
+          if (width===1280 && scale===150) await shot(locale+"-narrow");
+        }
+        await source.selectOption("5");
+        await page.locator(".lo-stats b").first().filter({hasText:"180"}).waitFor();
+        await measure(record,"preset");
+        if (width===1280 && scale===100) {
+          await shot(locale+"-preset");
+          const download = page.waitForEvent("download");
+          await page.locator(".lo-actions button").first().click();
+          const file = await download;
+          assert.equal(file.suggestedFilename(),"nioh3-loadout-v1.json");
+          const chunks = [];
+          for await (const chunk of await file.createReadStream()) chunks.push(chunk);
+          const text = Buffer.concat(chunks).toString();
+          assert.equal(JSON.parse(text).schema,"nioh3-loadout/v1");
+          assert.doesNotMatch(text,/fixture|Dawn|snapshot_ref|source_sha256|account_id/);
+        }
+        await importFile();
+        const dialog = page.locator(".lo-dialog");
+        const action = dialog.locator("footer button.primary");
+        assert.ok(await action.isDisabled());
+        assert.ok(!(await calls()).includes("save.prepare_loadout_items"));
+        if (width===1280 && scale===100) await shot(locale+"-import-review");
+        await measure(record,"review");
+        const status = await dialog.locator(".lo-diff>span:nth-child(3)").allInnerTexts();
+        const statusWords = {
+          "zh-CN":["缺少物品","有歧义","仓库中","不支持","等效物品"],
+          "en-US":["Missing","Ambiguous","In storage","Unsupported","Equivalent"],
+          "ja-JP":["不足","候補複数","蔵に保管中","非対応","同等品"],
+        };
+        assert.ok(statusWords[locale].every(word=>status.some(s=>s.includes(word))),JSON.stringify(status));
+        assert.match(await page.locator(".lo-cores").innerText(),locale==="en-US"?/Yang 1[\s\S]*Yin 6/:
+          locale==="ja-JP"?/陽 1[\s\S]*陰 6/:/阳 1[\s\S]*阴 6/);
+        record.localizedBindings = true;
+        await dialog.locator("footer button").last().focus();
+        await page.keyboard.press("Tab");
+        assert.ok(await dialog.evaluate(d=>d.querySelector(".lo-scroll")===document.activeElement));
+        await page.keyboard.press("Shift+Tab");
+        assert.ok(await dialog.evaluate(d=>d.querySelector("footer button:last-child")===document.activeElement));
+        await dialog.locator(".lo-diff select").selectOption({index:1});
+        await page.waitForFunction(()=>document.querySelector(".lo-dialog footer .primary:enabled"));
+        await dialog.locator(".lo-actions select").selectOption("scroll");
+        await action.click();
+        await dialog.locator("footer input").waitFor();
+        assert.ok(await action.isDisabled());
+        await measure(record,"prepared");
+        assert.deepEqual(writes(await calls()),[]);
+        await page.keyboard.press("Escape");
+        await dialog.waitFor({state:"detached"});
+        await page.waitForFunction(()=>document.activeElement===document.querySelector(".lo-actions button.primary"));
+        assert.equal((await calls()).filter(m=>m==="save.discard").length,1);
+        if (width===1280 && scale===100) {
+          await importFile();
+          await dialog.locator(".lo-diff select").selectOption({index:1});
+          await action.click();
+          await dialog.locator("footer input").check();
+          assert.deepEqual(writes(await calls()),[]);
+          await action.click();
+          await dialog.locator("[role=alert]").waitFor();
+          assert.equal(await action.count(),0);
+          await dialog.locator("footer button").first().click();
+          await dialog.locator("[role=status]").waitFor();
+          await dialog.locator("footer button").last().click();
+          assert.deepEqual(writes(await calls()),["save.commit"]);
+          assert.equal((await calls()).filter(m=>m==="save.operation").length,1);
+        }
+        await page.locator(".character-modes button").first().click();
+        await page.waitForFunction(()=>window.fixtureCalls.some(c=>c.method==="runtime.loadout_detail"));
+        await page.locator(".lo-stats").waitFor();
+        assert.ok(await page.locator(".lo-actions button.primary").isDisabled());
+        assert.equal(await page.locator(".lo-actions input").count(),0);
+        await measure(record,"live");
+        record.methods = await calls();
+        assert.ok(!record.methods.includes("runtime.menu_selection"));
+        record.preConfirmationWrites = writes(record.methods.slice(0,record.methods.indexOf("save.discard")+1)).length;
+        assert.equal(record.preConfirmationWrites,0);
+        if (width===1280 && scale===100) {
+          await tabs.first().click();
+          const follow = page.locator(".character-toolbar > button").last();
+          await page.locator(".character-currencies").waitFor();
+          assert.ok(!await follow.evaluate(b=>b.classList.contains("active")));
+          await follow.click();
+          await page.waitForFunction(()=>window.fixtureCalls.some(c=>c.method==="runtime.menu_selection"));
+          await tabs.nth(2).click();
+          await page.locator(".lo-stats").waitFor();
+          const count = (await calls()).filter(m=>m==="runtime.menu_selection").length;
+          await page.waitForTimeout(380);
+          assert.equal((await calls()).filter(m=>m==="runtime.menu_selection").length,count);
+          await tabs.first().click();
+          assert.ok(await follow.evaluate(b=>b.classList.contains("active")));
+          await page.waitForFunction(n=>window.fixtureCalls.filter(c=>c.method==="runtime.menu_selection").length>n,count);
+          record.sameOwnerFollowRestored = true;
+          record.dirtyDraftPreserved = true;
+        }
+        assert.deepEqual(report.errors,[]);
+        await page.close();
+        console.log(id,"passed");
+      }
+    }
+  }
+  assert.equal(report.screenshots.length,12);
+  report.passed = true;
+} catch (error) {
+  report.errors.push(String(error));
+  if (page && !page.isClosed()) {
+    console.error(await page.locator("body").innerText().then(t=>t.slice(-700)),await calls(),report.errors);
+    await page.screenshot({path:join(out,"diagnostic.png")});
+  }
+  throw error;
+} finally {
+  await browser.close();
+  await writeFile(join(out,"verify-loadout-report.json"),JSON.stringify(report,null,2));
+}

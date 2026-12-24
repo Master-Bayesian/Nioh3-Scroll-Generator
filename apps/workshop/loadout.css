@@ -1,0 +1,103 @@
+html .character-page .character-sections.with-loadouts {
+  grid-template-columns:repeat(3,minmax(0,1fr));
+}
+html .character-page .with-loadouts > button,
+html .lo-panel :is(button,select), html .lo-dialog :is(button,select) {
+  min-inline-size:0;
+  max-inline-size:100%;
+  inline-size:auto;
+  block-size:auto;
+  white-space:normal;
+  overflow-wrap:anywhere;
+  padding:.32rem .7rem;
+  line-height:1.35;
+}
+html .character-page .with-loadouts > button small {white-space:normal}
+html .character-page:has(.lo-panel) {overflow:auto}
+.lo-panel {
+  container-type:inline-size;
+  flex:1 0 10rem;
+  min-inline-size:0;
+  overflow:auto;
+  padding:.35rem .45rem .75rem 0;
+}
+.lo-panel,.lo-dialog {font-size:.85rem;overflow-wrap:anywhere}
+.lo-panel *, .lo-dialog * {min-inline-size:0;box-sizing:border-box}
+.lo-actions,.lo-stats,.lo-switch,.lo-dialog footer {
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:.4rem .65rem;
+}
+.lo-actions {margin:.25rem 0 .55rem}
+html .lo-panel .lo-actions select {flex:1 1 20rem;width:0}
+.lo-stats {
+  padding:.55rem .8rem;
+  border-radius:.65rem;
+  background:var(--a-fill);
+  margin:.5rem 0;
+  justify-content:space-between;
+  font-variant-numeric:tabular-nums;
+  color:var(--a-text2);
+}
+.lo-stats b {color:var(--a-text);margin-inline-start:.25rem}
+.lo-styles,.lo-cores {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 .75rem}
+.lo-card {border:1px solid var(--a-line2);border-radius:.75rem;padding:.35rem .8rem;margin:.25rem 0}
+html .lo-panel h3, html .lo-dialog h3 {margin:.2rem 0 .35rem;font-size:.94rem;color:var(--a-text)}
+.lo-panel small,.lo-dialog small,.lo-row>span:first-child,.lo-diff>span:first-child {font-size:.78rem;color:var(--a-text2);font-weight:400}
+.lo-row,.lo-diff {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) minmax(0,2.4fr) minmax(0,1.05fr);
+  align-items:baseline;
+  gap:.5rem;
+  padding:.22rem 0;
+  border-top:1px solid var(--a-line);
+}
+.lo-row>small {text-align:end}
+.lo-row summary,.lo-settings summary {cursor:pointer}
+.lo-effects {padding:.35rem;color:var(--a-text2);font-size:.8rem}
+.lo-settings {color:var(--a-text2)}
+.lo-settings ol {display:grid;grid-template-columns:repeat(auto-fit,minmax(10rem,1fr));gap:.1rem 2rem}
+.lo-switch {display:none}
+@container (max-width: 59rem) {
+  .lo-switch {display:flex}
+  .lo-styles,.lo-cores {grid-template-columns:minmax(0,1fr)}
+  .lo-styles [data-visible=false] {display:none}
+}
+html dialog.lo-dialog[open] {
+  display:flex;
+  flex-direction:column;
+  inline-size:min(64rem,94vw);
+  max-inline-size:94vw;
+  max-block-size:92dvh;
+  padding:0;
+  overflow:auto;
+}
+.lo-dialog header,.lo-dialog footer {flex:none;padding:.65rem 1rem;background:var(--a-fill)}
+html .lo-dialog h2 {font-size:1rem;margin:0 0 .25rem}
+.lo-dialog strong,.lo-dialog [role=alert] {color:var(--a-warn)}
+.lo-scroll {min-block-size:3rem;overflow:auto;padding:.5rem 1rem}
+.lo-scroll p {margin:.3rem 0}
+.lo-diff {grid-template-columns:1fr 2.5fr 1.5fr 1.35fr;align-items:center}
+.lo-dialog footer {justify-content:flex-end}
+.lo-dialog label {display:inline-flex;align-items:center;gap:.25rem}
+html .lo-dialog input[type=checkbox] {width:1rem;height:1rem;flex:none}
+.lo-badge {display:inline-block;background:var(--a-fill);padding:.1rem .35rem;border-radius:.35rem}
+@media (max-width:850px) {
+  .lo-diff {grid-template-columns:1fr 2fr}
+}
+html .character-page:has(.lo-panel) .character-toolbar button {
+  height:auto;
+  min-block-size:1.8rem;
+  padding-block:.24rem;
+  line-height:1.35;
+}
+html .lo-dialog header {
+  display:flex;
+  align-items:baseline;
+  justify-content:space-between;
+  flex-wrap:wrap;
+  gap:.25rem .8rem;
+  height:auto;
+}
+.lo-dialog .lo-diff select {display:block}

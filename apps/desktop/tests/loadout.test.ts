@@ -1,0 +1,115 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { LoadoutDetail, LoadoutReview } from "../../../packages/contracts/loadout";
+import type { SaveInventory, SavePlan } from "../../../packages/contracts/protected-responses";
+import { SaveSession } from "../src/save-session";
+import { canPrepare, exportName, portableText, reduceLoadout, reviewParams, type State } from "../../workshop/loadout-model";
+
+const review:LoadoutReview = {
+  review_ref:"a".repeat(64),expires_in_seconds:20,blocked:false,unsupported:["r03"],unchanged:["r03"],
+  eligible_families:["equipment","scroll"],counts:{matched:0,missing:2,eligible:2,ambiguous:0,storage:0},
+  rows:[
+    {ref:"r01",status:"missing",eligible:"equipment",choices:[],audit:"replayed"},
+    {ref:"r02",status:"missing",eligible:"scroll",choices:[],audit:"replayed"},
+    {ref:"r03",status:"unsupported",eligible:null,choices:[],audit:"unknown"},
+  ],
+};
+const checking:State = {phase:"checking",generation:1};
+const reviewed = reduceLoadout(checking,{type:"review",generation:1,result:review,now:0});
+
+test("a new choice invalidates review, family and references until the matching generation returns",()=>{
+  const uncertain:LoadoutReview = {...review,rows:[...review.rows,
+    {ref:"r04",status:"ambiguous",eligible:null,choices:["a","b"],audit:"unknown"}]};
+  const initial = reduceLoadout(checking,{type:"review",generation:1,result:uncertain,now:0});
+  assert.equal(canPrepare(initial,1),false);
+  const next = reduceLoadout(initial,{type:"check",generation:2});
+  assert.deepEqual(next,{phase:"checking",generation:2});
+  assert.equal(reduceLoadout(next,{type:"review",generation:1,result:review,now:1}),next);
+  assert.equal(reduceLoadout(next,{type:"failed",generation:1,message:"late"}),next);
+  assert.ok(canPrepare(reduceLoadout(next,{type:"review",generation:2,result:review,now:1}),2));
+});
+
+test("single-family selections exclude duplicates, unsupported and unrelated items",()=>{
+  for (const refs of [["r01","r02"],["r01","r01"],["r03"],["r04"]] as const)
+    assert.equal(reduceLoadout(reviewed,{type:"select",family:"equipment",refs:[...refs]}),reviewed);
+  const selected = reduceLoadout(reviewed,{type:"select",family:"scroll",refs:["r02"]});
+  assert.ok("refs" in selected && selected.family==="scroll");
+  assert.deepEqual(selected.refs,["r02"]);
+  assert.equal(canPrepare(selected,20000),false);
+  assert.equal(canPrepare(reduceLoadout(selected,{type:"select",family:"scroll",refs:[]}),1),false);
+});
+
+test("expired or unacknowledged plans cannot commit and recovery never replays",()=>{
+  const preparing = reduceLoadout(reviewed,{type:"prepare",now:10});
+  const plan = reduceLoadout(preparing,{type:"prepared",planId:"p",expires:100});
+  assert.equal(reduceLoadout(plan,{type:"commit",now:20}),plan);
+  const ready = reduceLoadout(plan,{type:"acknowledge",value:true});
+  assert.equal(reduceLoadout(ready,{type:"commit",now:100}),ready);
+  const sent = reduceLoadout(ready,{type:"commit",now:25});
+  assert.equal(sent.phase,"committing");
+  const unknown = reduceLoadout(sent,{type:"uncertain"});
+  assert.equal(unknown.phase,"uncertain");
+  assert.equal(reduceLoadout(unknown,{type:"commit",now:30}),unknown);
+  assert.equal(reduceLoadout(unknown,{type:"done",generation:1,message:"late"}),unknown);
+  const recovering = reduceLoadout(unknown,{type:"recover"});
+  assert.equal(reduceLoadout(recovering,{type:"done",generation:1,message:"ok"}).phase,"done");
+});
+
+test("safe export excludes private envelope, source name and unexpected nested keys",()=>{
+  const detail = {selection:{kind:"preset",index:5},name:"secret",snapshot_ref:"secret",
+    package:{schema:"nioh3-loadout/v1",account_id:"secret",origin:"shrine",character:{level:200,path:"secret"},
+      records:[{ref:"r01",serial:"secret",fields:{level:200,owner:"secret"}}]}} as unknown as LoadoutDetail;
+  const text = portableText(detail);
+  assert.doesNotMatch(text,/secret|serial|account_id|snapshot_ref/);
+  assert.equal(JSON.parse(text).records[0].fields.level,200);
+  assert.equal(exportName,"nioh3-loadout-v1.json");
+});
+
+const target:SaveInventory = {save_id:"target",snapshot_id:"generation",source_sha256:"c".repeat(64),account_id:"test",entries:[],empty_slots:10};
+test("Live cannot import even when a save exists, duplicate keys survive for the worker",()=>{
+  const input = '{"a":1,"a":2}';
+  assert.throws(()=>reviewParams("live",target,input,[]),/UNSUPPORTED/);
+  assert.throws(()=>reviewParams("save",null,input,[]),/UNSUPPORTED/);
+  assert.throws(()=>reviewParams("save",target,"界".repeat(350000),[]),/PACKAGE/);
+  assert.equal(reviewParams("save",target,input,[]).package,input);
+});
+
+test("SaveSession pins generation, discards without writing and recovers the original ID once",async()=>{
+  const calls:string[] = [];
+  const plan:SavePlan = {kind:"edit",plan_id:"plan",save_id:target.save_id,source_sha256:target.source_sha256,
+    expires_in_seconds:60,preview:{loadout:{family:"equipment",count:1,selected_refs:["r01"]}}};
+  const session = new SaveSession({
+    prepareInstall:async()=>{throw Error("unexpected");},
+    execute:async(command,id)=>{
+      calls.push(command.method);
+      if (command.method === "save.inventory") return target;
+      if (command.method === "save.operations") return {operations:[]};
+      if (command.method === "save.prepare_loadout_items") {
+        assert.equal(command.params.source_sha256,target.source_sha256);
+        return plan;
+      }
+      if (command.method === "save.discard") return {discarded:true};
+      if (command.method === "save.commit") {
+        assert.equal(id,plan.plan_id);
+        throw Error("lost reply");
+      }
+      if (command.method === "save.operation") {
+        assert.equal(id,plan.plan_id);
+        return {save_id:target.save_id,operation_id:plan.plan_id,commit_status:"committed",warning:null,details:{}};
+      }
+      throw Error("unexpected operation: "+command.method);
+    },
+  });
+  await session.select({save_id:target.save_id,path:"fixture",account_id:"test",save_slot:2});
+  const params = {review_ref:review.review_ref,family:"equipment" as const,selected_refs:["r01" as const]};
+  await assert.rejects(session.prepareLoadoutItems({...target,snapshot_id:"old"},params),/STALE/);
+  await session.prepareLoadoutItems(target,params);
+  await session.discard();
+  await session.prepareLoadoutItems(target,params);
+  assert.deepEqual(calls,["save.inventory","save.operations","save.prepare_loadout_items","save.discard","save.prepare_loadout_items"]);
+  await assert.rejects(session.commit(plan.plan_id),/lost reply/);
+  assert.equal(session.getSnapshot().uncertainOperationId,plan.plan_id);
+  await assert.rejects(session.commit(plan.plan_id),/UNCERTAIN_OPERATION/);
+  assert.equal((await session.recoverReceipt()).commit_status,"committed");
+  assert.deepEqual(calls.slice(-2),["save.commit","save.operation"]);
+});

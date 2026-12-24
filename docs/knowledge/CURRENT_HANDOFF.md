@@ -9,7 +9,9 @@
 - Local RC1 evidence on `0e1f2c2a` passed cold startup (773 manifest members), strict WebView2 (`92 / 92`, 22 views, zero console errors) and the three-resolution walkthrough (`72 / 72`, 56 screenshots); `23caa6e9` and `c31b13d1` modified only `apps/tauri/verify-add-layout.mjs` and `packaging/release-notes.md`.
 - PC 3.0.2.0 planner evidence covers offline transitions and scripted browser jobs plus packaged `save.scroll_completion_plan`. PC 2 retains single-step prediction. Native PC 3 scroll generation remains disabled and PC 3.0.1.0 live writes remain unaccepted.
 
-## Next target (`v0.8.22` live PC `3.0.2.0` captures)
+## Next target (unreleased, version still 0.8.21)
 
-- **Title Progress writes:** capture threshold crossing, `owner +0x5E90` acquired sync, fame/prestige non-duplication, defeat map and cold reload persistence.
-- **One-Click Loadout (`PRD v1.1`):** capture Shrine Battle Preparation preset read/write paths, eight base stats, active Guardian Spirit, two Soul Core slots, Scroll slots, Samurai/Ninja isolation and the PRD cross-client field map.
+- [PC 3.0.2.0 captures E1–E4](versions/pc-v3.00.02/runtime-and-live-evidence.md) cover the Jade gain, Bug #5 scroll, two title counter paths and preset 6 across PID 13120 → 15144. The game updated both the played slot and system data.
+- [Title Progress](../engineering/TITLE_PROGRESS_EDIT.md) has native research observations. The production writer remains unavailable. No release enablement follows from the captures.
+- [Loadouts](../engineering/LOADOUT_AND_PRESETS.md) adds a third local Equipment & Items section. Level and seven attributes, both styles and eight shared cores are visible. Live is read-only. Save creation uses a reviewed single family with backup and receipt recovery. Equipping, applying and writing presets remain deferred.
+- Scripted browser and model evidence covers source behavior only. Native WebView2, a matching outer package and in-game acceptance of the integrated workflows remain open.

@@ -1,6 +1,6 @@
 # PC v3.00.02 runtime and live evidence
 
-Scoped to **PC v3.00.02** (`FILEVERSION 3.0.2.0`, Steam build `27435997`, EXE SHA-256 `1756A19A31BAD186C96E5E2FBEFD4513AEAAA83A428CCA127B1E742ADA4C19F2`). All live evidence below comes from the packaged `0.8.18-beta.5` protected worker (`SHA-256 5b0955a245cdfd264741b21e0c4671037097f3344d062f1ba2b5f103b9e1f1ea`) against PID `31652` (creation FILETIME `134420738615162838`, module base `0x7FF72BF90000`) with compatibility consent (`nioh3-compatibility-consent/v1`) and verified save backups.
+Scoped to **PC v3.00.02** (`FILEVERSION 3.0.2.0`, Steam build `27435997`, EXE SHA-256 `1756A19A31BAD186C96E5E2FBEFD4513AEAAA83A428CCA127B1E742ADA4C19F2`). The original baseline evidence in sections 1–6 comes from the packaged `0.8.18-beta.5` protected worker (`SHA-256 5b0955a245cdfd264741b21e0c4671037097f3344d062f1ba2b5f103b9e1f1ea`) against PID `31652` (creation FILETIME `134420738615162838`, module base `0x7FF72BF90000`) with compatibility consent (`nioh3-compatibility-consent/v1`) and verified save backups.
 
 **Acceptance status: `ACCEPTED` (controlled live write + fresh-PID cold reload verified; `pc_v3_00_02_live_write_unaccepted` lifted for `3.0.2.0`).**
 
@@ -68,3 +68,30 @@ Lifting `pc_v3_00_02_live_write_unaccepted` for `3.0.2.0` retains exact executab
 1. **Terrain override gameplay hit:** Armed and stopped cleanly only; an in-game drop hit with visible terrain change and independent post-stop byte readback was not separately triggered in gameplay.
 2. **B1 `3.0.2.0` live capture and native generation:** Native scroll generation remains disabled on PC `3.x` (`data/game_versions/pc_v3_00_02.json` retains `product_enablement_allowed: false`).
 3. **PC `3.0.1.0` status:** `pc_v3_00_01_live_write_unaccepted` remains in force for `3.0.1.0`.
+
+## 7. PC 3.0.2.0 feature captures for the next release
+
+These separate research receipts follow the read-only baseline on PID
+`13120`, a normal game save and close, and a cold reload on PID `15144`.
+They predate the integrated Workshop UI. The local capture set is
+`v0822-live-captures`, receipts 01 through 06. Only redacted observations
+are recorded here.
+
+| Case | Live observation | Cold process observation |
+| --- | --- | --- |
+| E1 · Shura Blood Jade | Receipt 03 recorded +17. Both counters and statistic 330 went from 240 to 257. Held quantity was 137, paid 110 and available 147. The reported War Realm Boon screenshot is live UI evidence. Pending was still 1 immediately after the gain. | Receipt 06 retained 257, 137 held and 147 available. Notification pending cleared from 1 to 0. |
+| E2 · Bug #5 | Receipt 04 verified one R5 level 200 scroll of type `0xD523` at slot 86. Occupancy went from 92 to 93. Both level fields read 200 and `val_9c=388`. The immediate receipt did not certify persistence. | Receipt 06 found the matching scroll at slot 86, both levels 200, rarity 5, `val_9c=388` and occupancy 93. The reported in-game challenge display remained 5/5. |
+| E3 · Ordinary | Receipt 05 recorded the mode guard at `0x581910` and `0x5810E8` on key 805, 5 → 9 → 10 → 11 → 9 → 10. The first 10 awarded 59714 once. Lowering did not claw back the reward. Recrossing did not duplicate it. Category 41583 fame/rank/earned changed from 1185/23/1300 to 1215/24/1400. | Key 805 was 10. Claim 59714 remained acquired and 13368 absent. The same category totals persisted with spent 1270. |
+| E3 · Defeat | Three `0xAE78E0` increments on existing key 38347 changed 17 → 20. Claims stayed at 466 until `0xA7F834` awarded 52438. Repeating evaluation left the total at 467. Category 29207 went from 1130/22/1200 to 1154/23/1300. | Key 38347 was 20 and 52438 acquired. The category retained 1154/23/1300 with spent 1174. The title reader reported 467 of 477 acquired. |
+| E4 · Battle Preparation | Receipt 02 captured occupied Shrine preset 6 (zero-based index 5), level 639, seven attributes, two spirits and eight shared cores. | Receipt 06 compared the full `0x80D0` bytes and found **0 differing bytes**. This is one persistence observation. No Studio preset write or apply was exercised. |
+
+Disk scope matters. `SAVEDATA00` and `SAVEDATA01` stayed unchanged.
+The played slot `SAVEDATA02` changed. The game also updated
+`SYSTEMSAVEDATA00` normally during save/close. The aggregate
+`disk_saves_untouched` predicate was false. Runtime status was clean.
+
+The [title policy](../../../engineering/TITLE_PROGRESS_EDIT.md) excludes 22
+ordinary titles on eight side paths and keeps the production writer gated.
+The [loadout contract](../../../engineering/LOADOUT_AND_PRESETS.md) permits
+only reviewed single-family item creation in a selected save. Neither
+research result establishes packaged UI acceptance.
