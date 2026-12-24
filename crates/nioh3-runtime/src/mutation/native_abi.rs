@@ -804,7 +804,7 @@ pub fn build_dispatch_code_with_prefix(
     Ok(code)
 }
 
-fn save_xmm(code: &mut Vec<u8>, opcode: u8, xmm_offset: u32) {
+pub(super) fn save_xmm(code: &mut Vec<u8>, opcode: u8, xmm_offset: u32) {
     for index in 0..6u32 {
         let offset = xmm_offset + index * 16;
         let prefix = if offset < 128 { 0x44u32 } else { 0x84 };
@@ -818,7 +818,7 @@ fn save_xmm(code: &mut Vec<u8>, opcode: u8, xmm_offset: u32) {
 }
 
 /// `C7 05 <rel32> <imm32>` pointing forward at the marker cell.
-fn marker(code: &mut Vec<u8>, offset: i64, value: u32) {
+pub(super) fn marker(code: &mut Vec<u8>, offset: i64, value: u32) {
     let displacement = offset - (code.len() as i64 + 10);
     code.extend_from_slice(&[0xC7, 0x05]);
     code.extend_from_slice(&(displacement as i32).to_le_bytes());
@@ -1247,18 +1247,18 @@ pub fn build_source_record(
 
 /// The minimal label-and-fixup builder `native._MachineCodeBuilder` uses.
 #[derive(Default)]
-struct CodeBuilder {
-    code: Vec<u8>,
+pub(super) struct CodeBuilder {
+    pub(super) code: Vec<u8>,
     labels: Vec<(&'static str, usize)>,
     fixups: Vec<(usize, &'static str)>,
 }
 
 impl CodeBuilder {
-    fn emit_hex(&mut self, text: &str) {
+    pub(super) fn emit_hex(&mut self, text: &str) {
         self.code.extend(hex_decode(text).unwrap_or_default());
     }
 
-    fn emit_imm64(&mut self, prefix_a: u8, prefix_b: u8, value: u64) {
+    pub(super) fn emit_imm64(&mut self, prefix_a: u8, prefix_b: u8, value: u64) {
         self.code.extend_from_slice(&[prefix_a, prefix_b]);
         self.code.extend_from_slice(&value.to_le_bytes());
     }
@@ -1268,23 +1268,23 @@ impl CodeBuilder {
         self.code.extend_from_slice(&value.to_le_bytes());
     }
 
-    fn emit_call(&mut self, address: u64) {
+    pub(super) fn emit_call(&mut self, address: u64) {
         self.emit_imm64(0x48, 0xB8, address);
         self.code.extend_from_slice(&[0xFF, 0xD0]);
     }
 
-    fn mark(&mut self, label: &'static str) {
+    pub(super) fn mark(&mut self, label: &'static str) {
         self.labels.push((label, self.code.len()));
     }
 
-    fn jump32(&mut self, opcode: &str, label: &'static str) {
+    pub(super) fn jump32(&mut self, opcode: &str, label: &'static str) {
         self.emit_hex(opcode);
         let offset = self.code.len();
         self.code.extend_from_slice(&[0, 0, 0, 0]);
         self.fixups.push((offset, label));
     }
 
-    fn finish(mut self) -> Result<Vec<u8>, RuntimeError> {
+    pub(super) fn finish(mut self) -> Result<Vec<u8>, RuntimeError> {
         for (offset, label) in self.fixups.clone() {
             let target = self
                 .labels

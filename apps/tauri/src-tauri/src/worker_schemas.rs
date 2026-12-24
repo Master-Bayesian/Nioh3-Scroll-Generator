@@ -1517,6 +1517,29 @@ fn equipment_unlock_schema_accepts_jobs_without_changing_raw_digest() -> Result<
 }
 
 #[test]
+fn title_progress_routes_preserve_raw_digest() -> Result<(), String> {
+    let schemas = compile_schemas(
+        "runtime",
+        include_bytes!("../../../../packages/contracts/protected-request.schema.json"),
+        include_bytes!("../../../../packages/contracts/protected-response.schema.json"),
+        false,
+    )?;
+    assert_eq!(
+        schemas.digest,
+        "e72032aba64cbeb56f679a3d4d03372965f99c6dda565bc3fae45b5a1dbacef7"
+    );
+    let mut read = json!({"protocol":1,"id":"r","method":"runtime.title_progress_snapshot","params":{"edit_version":1,"prestige_snapshot_id":"a".repeat(64)}});
+    assert!(schemas.request.is_valid(&read));
+    read["params"]["edit_version"] = json!(2);
+    assert!(!schemas.request.is_valid(&read));
+    read["method"] = json!("runtime.title_progress_status");
+    read["params"] = json!({});
+    assert!(schemas.request.is_valid(&read));
+    assert!(schemas.response.is_valid(&json!({"protocol":1,"id":"r","ok":true,"result":{"title_progress_edit":{"state":"none","operation_id":null}}})));
+    Ok(())
+}
+
+#[test]
 fn shura_jade_routes_preserve_raw_digest() -> Result<(), String> {
     let request = include_bytes!("../../../../packages/contracts/protected-request.schema.json");
     let response = include_bytes!("../../../../packages/contracts/protected-response.schema.json");

@@ -5,10 +5,7 @@ export type PlayerEditorOperation =
       method: "runtime.prestige_snapshot";
       params: {};
     }
-  | {
-      method: "runtime.title_progress_snapshot";
-      params: {};
-    }
+  | TitleProgressOperation
   | {
       method: "runtime.prestige_status";
       params: {
@@ -242,7 +239,7 @@ export interface TitleProgressSnapshot {
   };
 }
 
-export type PlayerEditorResult = PrestigeSnapshot | PrestigeEdit | TitleProgressSnapshot | PlayerResources | PlayerEdit | SaveShuraJade | LiveShuraJade | ShuraJadeEdit;
+export type PlayerEditorResult = PrestigeSnapshot | PrestigeEdit | TitleProgressSnapshot | TitleProgressReview | TitleProgressEdit | PlayerResources | PlayerEdit | SaveShuraJade | LiveShuraJade | ShuraJadeEdit;
 
 export type ShuraJadeField = "quantity" | "count_a" | "count_b" | "stat";
 export type ShuraJadeChange = { field: ShuraJadeField; value: string } | { kind: "gain"; delta: string };
@@ -292,3 +289,49 @@ export interface ShuraJadeEdit {
     error: string | null;
   };
 }
+
+type TPKey = {kind:0;key:number}|{kind:2;key:number}
+type TPIdentity = {process_id:number;process_birth:string;owner_binding:string;
+  snapshot_id:string;prestige_snapshot_id:string}
+type TPSelection = TPKey & {snapshot_id:string;target:string}
+type TPQuery = Record<string,never> | {
+  edit_version:1;prestige_snapshot_id:string;review?:TPSelection
+}
+export type TitleProgressOperation =
+  | {method:"runtime.title_progress_snapshot";params:TPQuery}
+  | {method:"runtime.title_progress_edit";params:TPIdentity & TPKey & {
+      target:string;operation_id:string;review_id:string;confirmed:true}}
+  | {method:"runtime.title_progress_status";params:{operation_id?:string}}
+  | {method:"runtime.title_progress_recover";params:{operation_id:string}}
+type TPReason = "event_kind_unsupported"|"side_path_key_unsupported"
+  |"absent_defeat_entry_unverified"|"zero_defeat_entry_unverified"|"counter_unverified"
+  |"already_at_cap"|"already_acquired"|"eligibility_unverified"|"reward_unverified"
+  |"writer_unavailable"|"save_mode_readonly"
+type TPClaim = Exclude<TitleProgressAcquisition,"unknown">
+type TPRow = Omit<TitleProgressRow,"editable"> & (
+  | {editable:false;read_only_reason:TPReason;max_target:null;max_delta:null}
+  | ({editable:true;read_only_reason:null;max_target:string;count:string;
+      availability:"present";acquisition:TPClaim} &
+      ({kind:0;max_delta:string}|{kind:2;max_delta:"1"|"2"|"3"})))
+type TPBudget = {fame:number;rank:number;earned:number;spent:number;available:number}
+type TPSibling = {id:number;threshold:number;before:TPClaim;after:TPClaim;
+  nominal_fame:number;credited_fame:number}
+type TPPlan = TPKey & {review_id:string;current:string;target:string;
+  category_id:TitleProgressCategoryId;siblings:TPSibling[];before:TPBudget;
+  expected:TPBudget;fame_delta:number;earned_delta:number}
+export type TitleProgressReview = {title_progress_review:
+  Omit<TitleProgressSnapshot["title_progress"],"titles"> & TPIdentity &
+  {edit_version:1;titles:TPRow[];preview:TPPlan|null}}
+type TPError = `TITLE_PROGRESS_${"UNSUPPORTED"|"REFUSED"|"STALE"|"UNAVAILABLE"|
+  "READ_ONLY"|"NOT_INCREASING"|"TARGET_LIMIT"|"GATE_UNVERIFIED"|"REWARD_INVALID"|
+  "ID_CONFLICT"|"RECOVERY_REQUIRED"|"MODE_BLOCKED"|"IDLE_TIMEOUT"|"OWNER_PENDING"|
+  "READBACK_MISMATCH"|"RECEIPT_IO"|"DISPATCH_UNCERTAIN"|"CANCELLED"}`
+type TPReceipt = TPIdentity & {operation_id:string;plan:TPPlan} & (
+  | {state:"prepared"|"attempted";outcome:null;error:null}
+  | {state:"uncertain";outcome:null;error:TPError}
+  | {state:"verified";outcome:"applied";error:null}
+  | {state:"rejected";outcome:"not_applied";error:TPError}
+  | {state:"expired";outcome:"unknown";error:null}
+  | {state:"recovered";outcome:"applied"|"not_applied";error:null})
+export type TitleProgressEdit = {title_progress_edit:TPReceipt |
+  {state:"none";operation_id:string|null}}

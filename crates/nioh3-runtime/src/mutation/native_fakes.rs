@@ -641,6 +641,7 @@ pub struct FakeSessionScript {
 
 /// A byte-addressable debug session: no syscall, same contract.
 pub struct FakeDebugSession {
+    pub fail_free: bool,
     pub pid: u32,
     pub memory: ByteMemory,
     pub base: u64,
@@ -665,6 +666,7 @@ impl FakeDebugSession {
             events: std::collections::VecDeque::new(),
             contexts: std::collections::BTreeMap::new(),
             owner: FakeRuntimeOwner::default(),
+            fail_free: false,
             freed: Vec::new(),
             script: None,
         }
@@ -680,6 +682,7 @@ impl FakeDebugSession {
             events: std::collections::VecDeque::new(),
             contexts: std::collections::BTreeMap::new(),
             owner: FakeRuntimeOwner::default(),
+            fail_free: false,
             freed: Vec::new(),
             script: None,
         }
@@ -725,6 +728,9 @@ impl DebugSession for FakeDebugSession {
     }
 
     fn free(&mut self, address: u64) -> Result<(), RuntimeError> {
+        if self.fail_free {
+            return Err(RuntimeError::SessionNotOpen);
+        }
         self.freed.push(address);
         Ok(())
     }

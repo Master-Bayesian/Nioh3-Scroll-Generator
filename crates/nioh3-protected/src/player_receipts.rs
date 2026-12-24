@@ -24,6 +24,12 @@ pub(crate) fn assert_no_pending(root: &Path) -> Result<(), HostError> {
         "title-progress",
     ] {
         if pending(root, namespace)?.is_some() {
+            if namespace == "title-progress" {
+                return Err(HostError::coded(
+                    "TITLE_PROGRESS_RECOVERY_REQUIRED",
+                    "Check the pending title operation",
+                ));
+            }
             return Err(fail("Check the previous player edit before another write"));
         }
     }
@@ -38,6 +44,7 @@ pub(crate) fn pending(root: &Path, namespace: &str) -> Result<Option<Value>, Hos
     {
         return Ok(None);
     }
+    let mut found = None;
     for (count, file) in std::fs::read_dir(directory)
         .map_err(|error| fail(error.to_string()))?
         .enumerate()
@@ -48,12 +55,20 @@ pub(crate) fn pending(root: &Path, namespace: &str) -> Result<Option<Value>, Hos
         let path = file.map_err(|error| fail(error.to_string()))?.path();
         if path.extension().is_some_and(|ext| ext == "json") {
             let record = load(&path)?;
+            if namespace == "title-progress" {
+                crate::title_progress::validate(&path, &record)?;
+            }
             if record["state"] == "uncertain" {
-                return Ok(Some(record));
+                if namespace != "title-progress" {
+                    return Ok(Some(record));
+                }
+                if found.replace(record).is_some() {
+                    return Err(crate::title_progress::io());
+                }
             }
         }
     }
-    Ok(None)
+    Ok(found)
 }
 pub(crate) fn operation_id(params: &Value) -> Result<&str, HostError> {
     let id = params["operation_id"]
@@ -100,16 +115,40 @@ pub(crate) fn store(root: &Path, namespace: &str, value: &Value) -> Result<(), H
     let temporary = target.with_extension("tmp");
     // The exclusive admission lock covers every transition. A crash-left temp
     // is replaceable: only a synced/renamed JSON receipt admits a game write.
+    let bytes = serde_json::to_vec_pretty(value).map_err(|e| fail(e.to_string()))?;
+    if bytes.len() > 65536 {
+        return Err(fail("Oversized player edit receipt"));
+    }
+    if namespace == "title-progress" {
+        crate::title_progress::validate(&target, value)?;
+        let count = std::fs::read_dir(&directory)
+            .map_err(|_| crate::title_progress::io())?
+            .take(8193)
+            .count();
+        let fresh = !target
+            .try_exists()
+            .map_err(|_| crate::title_progress::io())?;
+        let stale = temporary
+            .try_exists()
+            .map_err(|_| crate::title_progress::io())?;
+        if count + usize::from(!stale) + usize::from(fresh) > 8192 {
+            return Err(crate::title_progress::io());
+        }
+    }
     let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create(true)
         .truncate(true)
         .open(&temporary)
         .map_err(|e| fail(e.to_string()))?;
-    file.write_all(&serde_json::to_vec_pretty(value).map_err(|e| fail(e.to_string()))?)
+    file.write_all(&bytes)
         .and_then(|_| file.sync_all())
         .map_err(|e| fail(e.to_string()))?;
-    std::fs::rename(temporary, target).map_err(|e| fail(e.to_string()))?;
+    drop(file);
+    std::fs::rename(temporary, &target).map_err(|e| fail(e.to_string()))?;
+    if namespace == "title-progress" && load(&target)? != *value {
+        return Err(crate::title_progress::io());
+    }
     Ok(())
 }
 
@@ -139,7 +178,7 @@ mod tests {
                 "request_digest": "a".repeat(64),
                 "state": "uncertain",
             });
-            store(&root, namespace, &receipt).unwrap();
+            std::fs::write(dir.join(format!("{id}.json")), receipt.to_string()).unwrap();
             let path = dir.join(format!("{id}.json"));
             assert!(
                 assert_no_pending(&root).is_err(),

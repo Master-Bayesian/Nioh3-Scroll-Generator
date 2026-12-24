@@ -62,7 +62,9 @@ test("gain refuses missing evidence and never clamps a proposed delta", () => {
 test("wire decimal bounds agree with the shared gain rules", () => {
   for (const branch of extension.requests.filter(request =>
     ["save.shura_jade_prepare", "runtime.shura_jade_edit"].includes(request.properties.method.const))) {
-    const schema = branch.properties.params.oneOf?.[1]?.properties.delta;
+    const properties = branch.properties.params.oneOf?.[1]?.properties;
+    assert.ok(properties && "delta" in properties);
+    const schema = properties.delta;
     assert.ok(schema);
     const pattern = new RegExp(schema.pattern);
     for (const value of [rules.minDelta, rules.maxDelta]) assert.match(String(value), pattern);

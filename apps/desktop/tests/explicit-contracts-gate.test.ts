@@ -397,7 +397,7 @@ test("grace seeker additive extension, allowlists, candidate injection and local
     "grace-seeker.css must stay Light-only");
 });
 
-test("title progress V4 read-only contract, 4-namespace receipts, 477 3-locale entries and Light-only CSS stay aligned", () => {
+test("title progress legacy and opt-in contracts, 4-namespace receipts, 477 3-locale entries and Light-only CSS stay aligned", () => {
   const reqRaw = readFileSync(repoFile("packages/contracts/protected-request.schema.json"));
   const resRaw = readFileSync(repoFile("packages/contracts/protected-response.schema.json"));
   const combinedSha = createHash("sha256").update(reqRaw).update(resRaw).digest("hex");
@@ -410,7 +410,10 @@ test("title progress V4 read-only contract, 4-namespace receipts, 477 3-locale e
   };
   const tpReq = ext.requests.filter((r) => r.properties.method.const === "runtime.title_progress_snapshot");
   assert.equal(tpReq.length, 1);
-  assert.deepEqual(Object.keys(tpReq[0].properties.params.properties), []);
+  const [legacy, enhanced] = (tpReq[0].properties.params as unknown as { oneOf: { properties: Record<string, unknown> }[] }).oneOf;
+  assert.deepEqual(Object.keys(legacy.properties), []);
+  assert.deepEqual(enhanced.properties.edit_version, { const: 1 });
+  assert.ok("TitleProgressReview" in ext.definitions && "TitleProgressEdit" in ext.definitions);
   assert.ok("TitleProgressSnapshot" in ext.definitions);
   const tpDef = ext.definitions.TitleProgressSnapshot.properties.title_progress!.properties;
   assert.equal(tpDef.ranks.minItems, 26);
@@ -419,19 +422,14 @@ test("title progress V4 read-only contract, 4-namespace receipts, 477 3-locale e
   assert.equal(tpDef.titles.maxItems, 477);
   assert.equal(tpDef.titles.items.properties.editable.const, false);
 
-  // Zero title mutation methods or job kinds anywhere.
-  assert.ok(!ext.job_kinds.some((k) => k.includes("title_progress")));
-  for (const forbidden of ["runtime.title_progress_edit", "runtime.title_progress_status", "runtime.title_progress_recover"]) {
-    assert.ok(!ext.requests.some((r) => r.properties.method.const === forbidden));
-    for (const file of [
-      "packages/contracts/player-editor.ts",
-      "apps/desktop/src/public-operation-jobs.ts",
-      "apps/tauri/src-tauri/src/broker.rs",
-      "crates/nioh3-protected/src/host.rs",
-      "crates/nioh3-protected/src/runtime_app.rs",
-    ]) {
-      assert.ok(!readSource(file).includes(forbidden), `${file} must not declare ${forbidden}`);
-    }
+  const jobs = ["runtime.title_progress_edit", "runtime.title_progress_recover"];
+  const methods = [...jobs, "runtime.title_progress_status", "runtime.title_progress_snapshot"].sort();
+  assert.deepEqual(ext.job_kinds.filter((k) => k.includes("title_progress")), jobs);
+  assert.deepEqual(ext.requests.map((r) => r.properties.method.const).filter((m) => m.includes("title_progress")).sort(), methods);
+  const broker = readSource("apps/tauri/src-tauri/src/broker.rs");
+  for (const method of methods) {
+    assert.ok(broker.includes('"' + method + '"'));
+    assert.equal(rustFunctionBody(broker, "require_public").includes('"' + method + '"'), jobs.includes(method));
   }
 
   // 4-namespace pending receipt union.

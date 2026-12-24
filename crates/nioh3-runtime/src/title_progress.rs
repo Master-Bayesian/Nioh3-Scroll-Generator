@@ -1,14 +1,14 @@
-//! Read-only PC 3.00.02 title progress inspection across all nine categories.
-//!
-//! All title writes, speculative reward forecasts, and native dispatch remain
-//! closed. Every scalar, table hash, signature site, ownership root, and map
-//! bucket chain is validated fail-closed with zero silent defaults.
-
+//! PC 3.0.2.0 title inspection. The legacy viewer never grants write authority.
+mod eligibility;
+mod policy;
+mod projection;
+mod sites;
 use crate::character::locate_roots;
 use crate::inventory::InventoryMemory;
 use crate::pc30001;
 use crate::player_build::PlayerBuild;
 use crate::RuntimeError;
+pub use policy::{inspect, valid_plan, Review, ReviewError, Selection, WriterCapability};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -65,7 +65,9 @@ fn read_bytes(m: &dyn InventoryMemory, at: u64, len: usize) -> Result<Vec<u8>, R
     if len == 0 {
         return Ok(Vec::new());
     }
-    checked_add(at, len as u64, "read range")?;
+    if at < 0x10000 || checked_add(at, len as u64, "read range")? > 0x8000_0000_0000 {
+        return Err(invalid("Noncanonical title read"));
+    }
     let out = m.read(at, len)?;
     if out.len() != len {
         return Err(invalid("title progress short read"));
@@ -965,6 +967,7 @@ mod tests {
         mem.write_u64(map_addr + 0x30, mask);
     }
 
+    include!("title_progress/review_tests.rs");
     fn build_valid_fixture() -> (SparseMemory, Profile30002) {
         let base = 0x1_4000_0000u64;
         let layout = PlayerBuild::Pc30002.character_layout();
@@ -990,6 +993,11 @@ mod tests {
         for (i, r) in real.ranks.iter().enumerate() {
             let off = i * 28;
             rank_rows[off + 0x08..off + 0x0C].copy_from_slice(&r.level.to_le_bytes());
+            let previous = i.checked_sub(1).and_then(|j| real.ranks.get(j));
+            rank_rows[off + 12..off + 16]
+                .copy_from_slice(&(r.fame - previous.map_or(0, |p| p.fame)).to_le_bytes());
+            rank_rows[off + 20..off + 24]
+                .copy_from_slice(&(r.points - previous.map_or(0, |p| p.points)).to_le_bytes());
             rank_rows[off + 0x10..off + 0x14].copy_from_slice(&r.fame.to_le_bytes());
             rank_rows[off + 0x18..off + 0x1C].copy_from_slice(&r.points.to_le_bytes());
         }

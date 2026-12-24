@@ -1,0 +1,751 @@
+//! Durable one-shot intent. The outer state is shared with all player writers.
+//! Only the public phase and projection leave the worker.
+use crate::{player_receipts as receipts, HostError};
+use nioh3_runtime::title_progress as tp;
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::path::Path;
+const NS: &str = "title-progress";
+type Result<T> = std::result::Result<T, HostError>;
+fn fail(code: &'static str) -> HostError {
+    HostError::coded(code, "Title progress requires a fresh, verified review")
+}
+pub(crate) fn io() -> HostError {
+    fail("TITLE_PROGRESS_RECEIPT_IO")
+}
+fn stale() -> HostError {
+    fail("TITLE_PROGRESS_STALE")
+}
+fn hash(v: &Value) -> bool {
+    v.as_str().is_some_and(|s| {
+        s.len() == 64
+            && s.bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+    })
+}
+fn decimal(v: &Value) -> Option<u64> {
+    let s = v.as_str()?;
+    let n = s.parse::<u64>().ok()?;
+    (n > 0 && n.to_string() == s).then_some(n)
+}
+fn digest(p: &Value) -> String {
+    let fields = [
+        "operation_id",
+        "process_id",
+        "process_birth",
+        "owner_binding",
+        "snapshot_id",
+        "prestige_snapshot_id",
+        "kind",
+        "key",
+        "target",
+        "review_id",
+        "confirmed",
+    ];
+    let mut h = Sha256::new();
+    h.update(b"runtime.title_progress_edit/v1");
+    for k in fields {
+        h.update(p[k].to_string());
+        h.update([0]);
+    }
+    format!("{:x}", h.finalize())
+}
+#[derive(PartialEq, Eq, Debug, Clone, Copy)]
+enum Phase {
+    Prepared,
+    Attempted,
+    Uncertain,
+    Verified,
+    Rejected,
+    Expired,
+    Applied,
+    NotApplied,
+}
+impl Phase {
+    fn fields(self) -> (&'static str, &'static str, Option<&'static str>) {
+        match self {
+            Self::Prepared => ("uncertain", "prepared", None),
+            Self::Attempted => ("uncertain", "attempted", None),
+            Self::Uncertain => ("uncertain", "uncertain", None),
+            Self::Verified => ("verified", "verified", Some("applied")),
+            Self::Rejected => ("rejected", "rejected", Some("not_applied")),
+            Self::Expired => ("expired", "expired", Some("unknown")),
+            Self::Applied => ("verified", "recovered", Some("applied")),
+            Self::NotApplied => ("not_applied", "recovered", Some("not_applied")),
+        }
+    }
+    fn apply(self, v: &mut Value, error: Option<&str>) {
+        let (outer, phase, outcome) = self.fields();
+        v["state"] = json!(outer);
+        v["phase"] = json!(phase);
+        v["outcome"] = json!(outcome);
+        v["error"] = json!(error);
+    }
+}
+fn public(v: &Value) -> Value {
+    let mut result = json!({"state":v["phase"]});
+    for key in [
+        "operation_id",
+        "process_id",
+        "process_birth",
+        "owner_binding",
+        "snapshot_id",
+        "prestige_snapshot_id",
+        "plan",
+        "outcome",
+        "error",
+    ] {
+        result[key] = v[key].clone();
+    }
+    json!({"title_progress_edit":result})
+}
+fn request(v: &Value) -> Value {
+    let mut p = json!({"confirmed":true});
+    for key in [
+        "operation_id",
+        "process_id",
+        "process_birth",
+        "owner_binding",
+        "snapshot_id",
+        "prestige_snapshot_id",
+    ] {
+        p[key] = v[key].clone()
+    }
+    for key in ["kind", "key", "target", "review_id"] {
+        p[key] = v["plan"][key].clone()
+    }
+    p
+}
+fn checksum(v: &Value) -> String {
+    let mut copy = v.clone();
+    copy["checksum"] = Value::Null;
+    format!("{:x}", Sha256::digest(copy.to_string()))
+}
+pub(crate) fn validate(path: &Path, v: &Value) -> Result<()> {
+    let id = receipts::operation_id(v).map_err(|_| io())?;
+    let keys = [
+        "namespace",
+        "revision",
+        "operation_id",
+        "request_digest",
+        "process_id",
+        "process_birth",
+        "owner_binding",
+        "snapshot_id",
+        "prestige_snapshot_id",
+        "plan",
+        "before",
+        "expected",
+        "state",
+        "phase",
+        "outcome",
+        "error",
+        "attempt",
+        "released",
+        "ack",
+        "marker",
+        "observed",
+        "primary_error",
+        "cleanup_error",
+        "checksum",
+    ];
+    let ok = path.file_stem().and_then(|s| s.to_str()) == Some(id)
+        && v["namespace"] == NS
+        && v["revision"] == 1
+        && v.as_object()
+            .is_some_and(|o| o.len() == keys.len() && keys.iter().all(|k| o.contains_key(*k)))
+        && v["checksum"] == checksum(v)
+        && v["request_digest"] == digest(&request(v))
+        && [
+            "owner_binding",
+            "snapshot_id",
+            "prestige_snapshot_id",
+            "before",
+            "expected",
+        ]
+        .iter()
+        .all(|k| hash(&v[k]))
+        && v["before"] != v["expected"]
+        && hash(&v["plan"]["review_id"])
+        && tp::valid_plan(&v["plan"])
+        && v["process_id"]
+            .as_u64()
+            .is_some_and(|n| (1..=u32::MAX as u64).contains(&n))
+        && decimal(&v["process_birth"]).is_some()
+        && (v["observed"].is_null() || hash(&v["observed"]))
+        && v["released"].is_boolean();
+    if !ok {
+        return Err(io());
+    }
+    let attempted = !v["attempt"].is_null();
+    if attempted
+        && (!v["attempt"].as_object().is_some_and(|o| o.len() == 5)
+            || !["instance", "tid", "stack", "allocation", "nonce"]
+                .iter()
+                .all(|k| v["attempt"][k].as_u64().is_some_and(|n| n > 0)))
+    {
+        return Err(io());
+    }
+    if !v["primary_error"].is_null() && !v["primary_error"].is_string()
+        || !v["cleanup_error"].is_null() && v["cleanup_error"] != "TITLE_PROGRESS_OWNER_PENDING"
+    {
+        return Err(io());
+    }
+    if !v["ack"].is_null() {
+        let block: [u8; 32] = serde_json::from_value(v["marker"].clone()).map_err(|_| io())?;
+        let mut cells = [0u32; 6];
+        for (word, b) in cells.iter_mut().zip(block.as_chunks::<4>().0) {
+            *word = u32::from_le_bytes(*b)
+        }
+        let echo = u64::from_le_bytes(block[24..].try_into().map_err(|_| io())?);
+        let delta = if v["plan"]["kind"] == 2 {
+            decimal(&v["plan"]["target"])
+                .and_then(|t| t.checked_sub(decimal(&v["plan"]["current"])?))
+                .ok_or_else(io)?
+        } else {
+            0
+        };
+        let ok = match cells {
+            [1, 1, 0, 0, 0, 0] => v["ack"] == "blocked" || v["ack"] == "mixed",
+            [1, 2, 0, 0, 1, 0] => v["ack"] == "stale" || v["ack"] == "mixed",
+            [1, 3, n, 1, 1, 0] => {
+                u64::from(n) == delta && (v["ack"] == "returned" || v["ack"] == "mixed")
+            }
+            [1, 4, n, 0, 1, 0] => u64::from(n) <= delta && v["ack"] == "mixed",
+            _ => false,
+        };
+        if !ok || v["attempt"]["nonce"] != echo {
+            return Err(io());
+        }
+    } else if !v["marker"].is_null() {
+        return Err(io());
+    }
+    let released = v["released"] == true;
+    let applied = attempted && released && v["ack"] == "returned" && v["observed"] == v["expected"];
+    let unchanged = released
+        && (!attempted
+            || matches!(v["ack"].as_str(), Some("blocked" | "stale"))
+                && v["observed"] == v["before"]);
+    let phase = [
+        Phase::Prepared,
+        Phase::Attempted,
+        Phase::Uncertain,
+        Phase::Verified,
+        Phase::Rejected,
+        Phase::Expired,
+        Phase::Applied,
+        Phase::NotApplied,
+    ]
+    .into_iter()
+    .find(|p| {
+        let (outer, name, outcome) = p.fields();
+        v["state"] == outer && v["phase"] == name && v["outcome"] == json!(outcome)
+    })
+    .ok_or_else(io)?;
+    let valid = match phase {
+        Phase::Prepared => !attempted && !released,
+        Phase::Attempted => attempted && !released && v["ack"].is_null() && v["observed"].is_null(),
+        Phase::Verified | Phase::Applied => applied,
+        Phase::Rejected => unchanged,
+        Phase::NotApplied => unchanged && v["observed"] == v["before"],
+        Phase::Expired => released,
+        Phase::Uncertain => true,
+    };
+    let error = matches!(phase, Phase::Uncertain | Phase::Rejected);
+    if !valid
+        || error != v["error"].is_string()
+        || (!error && !v["error"].is_null())
+        || (!v["ack"].is_null()
+            && (!attempted
+                || !matches!(
+                    v["ack"].as_str(),
+                    Some("returned" | "mixed" | "blocked" | "stale")
+                )))
+        || !crate::contract::valid_title_receipt(&public(v))
+    {
+        return Err(io());
+    }
+    Ok(())
+}
+fn save(root: &Path, v: &mut Value) -> Result<()> {
+    v["checksum"] = json!(checksum(v));
+    receipts::store(root, NS, v).map_err(|_| io())
+}
+fn lookup(root: &Path, p: &Value) -> Result<Option<Value>> {
+    let id = receipts::operation_id(p)?;
+    let path = root.join(NS).join(format!("{id}.json"));
+    if !path.try_exists().map_err(|_| io())? {
+        return Ok(None);
+    }
+    let v = receipts::load(&path).map_err(|_| io())?;
+    validate(&path, &v)?;
+    Ok(Some(v))
+}
+pub fn status(root: &Path, p: &Value) -> Result<Value> {
+    let v = if p.get("operation_id").is_some() {
+        lookup(root, p)?
+    } else {
+        receipts::pending(root, NS).map_err(|_| io())?
+    };
+    Ok(v.as_ref().map_or_else(
+        || json!({"title_progress_edit":{"operation_id":p["operation_id"],"state":"none"}}),
+        public,
+    ))
+}
+pub fn replay(root: &Path, p: &Value) -> Result<Option<Value>> {
+    if let Some(v) = lookup(root, p)? {
+        if v["request_digest"] != digest(p) {
+            return Err(fail("TITLE_PROGRESS_ID_CONFLICT"));
+        }
+        return Ok(Some(public(&v)));
+    }
+    Ok(None)
+}
+#[cfg(any(windows, test))]
+fn prepare(root: &Path, p: &Value, plan: &Value, before: &str, expected: &str) -> Result<Value> {
+    let mut v = json!({"revision":1,"namespace":NS,"request_digest":digest(p),"plan":plan,"before":before,"expected":expected,
+        "attempt":null,"released":false,"ack":null,"marker":null,"observed":null,"primary_error":null,"cleanup_error":null});
+    for k in [
+        "process_id",
+        "process_birth",
+        "operation_id",
+        "owner_binding",
+        "snapshot_id",
+        "prestige_snapshot_id",
+    ] {
+        v[k] = p[k].clone()
+    }
+    if request(&v) != *p {
+        return Err(stale());
+    }
+    Phase::Prepared.apply(&mut v, None);
+    save(root, &mut v)?;
+    Ok(v)
+}
+#[cfg(any(windows, test))]
+fn reconcile(
+    root: &Path,
+    p: &Value,
+    gone: impl FnOnce(u32, u64) -> Result<bool>,
+    observe: impl FnOnce(&Value) -> Result<String>,
+) -> Result<Value> {
+    let _lock = receipts::admission(root)?;
+    let Some(mut v) = lookup(root, p)? else {
+        return status(root, p);
+    };
+    if v["state"] != "uncertain" {
+        return Ok(public(&v));
+    }
+    let pid = u32::try_from(v["process_id"].as_u64().ok_or_else(io)?).map_err(|_| io())?;
+    let birth = decimal(&v["process_birth"]).ok_or_else(io)?;
+    if gone(pid, birth)? {
+        v["released"] = json!(true);
+        Phase::Expired.apply(&mut v, None);
+    } else if v["released"] == true {
+        v["observed"] = json!(observe(&v)?);
+        if v["observed"] == v["expected"] && v["ack"] == "returned" {
+            Phase::Applied.apply(&mut v, None)
+        } else if v["observed"] == v["before"]
+            && (v["attempt"].is_null() || matches!(v["ack"].as_str(), Some("blocked" | "stale")))
+        {
+            Phase::NotApplied.apply(&mut v, None)
+        } else {
+            Phase::Uncertain.apply(&mut v, Some("TITLE_PROGRESS_READBACK_MISMATCH"))
+        }
+    } else {
+        Phase::Uncertain.apply(&mut v, Some("TITLE_PROGRESS_OWNER_PENDING"))
+    }
+    save(root, &mut v)?;
+    Ok(public(&v))
+}
+
+#[cfg(windows)]
+pub(crate) use live::*;
+#[cfg(windows)]
+mod live {
+    use super::*;
+    use crate::compatibility;
+    use nioh3_runtime::mutation::{
+        native_executor::{AdmissionLock, ReceiptStore},
+        title_dispatch::{self as native, Completion},
+    };
+    use std::{path::PathBuf, sync::atomic::AtomicBool};
+
+    pub fn fence(root: &Path) -> Result<AdmissionLock> {
+        let lock = receipts::admission(root)?;
+        receipts::assert_no_pending(root).map_err(|_| fail("TITLE_PROGRESS_RECOVERY_REQUIRED"))?;
+        Ok(lock)
+    }
+    fn selection(p: &Value) -> Result<tp::Selection> {
+        let decode = || {
+            Some(tp::Selection {
+                kind: u8::try_from(p["kind"].as_u64()?).ok()?,
+                key: u32::try_from(p["key"].as_u64()?).ok()?,
+                snapshot_id: p["snapshot_id"].as_str()?.into(),
+                target: decimal(&p["target"])?,
+            })
+        };
+        decode().ok_or_else(|| fail("TITLE_PROGRESS_REFUSED"))
+    }
+    fn inspect(id: Option<&str>, selected: Option<&tp::Selection>) -> Result<tp::Review> {
+        let identity = compatibility::running_identity()?;
+        let capability = compatibility::title_writer(&identity)?;
+        let process = nioh3_runtime::ReadOnlyProcess::open(
+            identity.pid,
+            nioh3_runtime::GAME_MODULE_NAME,
+            Some(identity.creation_filetime),
+        )
+        .map_err(|_| stale())?;
+        if !process
+            .image_path()
+            .map_err(|_| stale())?
+            .eq_ignore_ascii_case(&identity.path)
+        {
+            return Err(stale());
+        }
+        let m = nioh3_runtime::inventory::ProcessInventoryMemory::new(&process);
+        let review = tp::inspect(&m, id, selected, capability).map_err(|e| {
+            fail(match e {
+                tp::ReviewError::Unavailable => "TITLE_PROGRESS_UNAVAILABLE",
+                tp::ReviewError::ReadOnly => "TITLE_PROGRESS_READ_ONLY",
+                tp::ReviewError::Stale => "TITLE_PROGRESS_STALE",
+                tp::ReviewError::TargetLimit => "TITLE_PROGRESS_TARGET_LIMIT",
+                tp::ReviewError::NotIncreasing => "TITLE_PROGRESS_NOT_INCREASING",
+                tp::ReviewError::GateUnverified => "TITLE_PROGRESS_GATE_UNVERIFIED",
+                tp::ReviewError::RewardInvalid => "TITLE_PROGRESS_REWARD_INVALID",
+            })
+        })?;
+        if compatibility::running_identity()? != identity {
+            return Err(stale());
+        }
+        Ok(review)
+    }
+    pub fn review(p: &Value) -> Result<Value> {
+        if p["edit_version"] != 1 || !hash(&p["prestige_snapshot_id"]) {
+            return Err(fail("TITLE_PROGRESS_REFUSED"));
+        }
+        let selected = p.get("review").map(selection).transpose()?;
+        Ok(inspect(p["prestige_snapshot_id"].as_str(), selected.as_ref())?.response)
+    }
+    fn observe(v: &Value) -> Result<String> {
+        let r = inspect(None, None)?;
+        let actual = &r.response["title_progress_review"];
+        if !r.sites_verified
+            || ["process_id", "process_birth", "owner_binding"]
+                .iter()
+                .any(|k| actual[k] != v[k])
+        {
+            return Err(stale());
+        }
+        Ok(r.before)
+    }
+    struct Hooks {
+        root: PathBuf,
+        record: Value,
+        review: tp::Review,
+        selection: tp::Selection,
+    }
+    impl native::Evidence for Hooks {
+        fn recheck(&self) -> bool {
+            inspect(
+                self.record["prestige_snapshot_id"].as_str(),
+                Some(&self.selection),
+            )
+            .is_ok_and(|r| r == self.review)
+        }
+        fn persist(&mut self, a: native::Attempt) -> bool {
+            if !self.record["attempt"].is_null() {
+                return false;
+            }
+            self.record["attempt"] = json!({"tid":a.tid,"instance":a.instance,"stack":a.stack,"allocation":a.allocation,"nonce":a.nonce});
+            Phase::Attempted.apply(&mut self.record, None);
+            save(&self.root, &mut self.record).is_ok()
+        }
+        fn observe(&mut self, c: Completion) -> bool {
+            let Ok(actual) = observe(&self.record) else {
+                return false;
+            };
+            match c {
+                Completion::Returned => self.record["expected"] == actual,
+                Completion::Blocked | Completion::Stale => self.record["before"] == actual,
+                Completion::Mixed
+                | Completion::Unknown
+                | Completion::IdleTimeout
+                | Completion::Refused
+                | Completion::Cancelled => false,
+            }
+        }
+    }
+    fn evidence(v: &mut Value, report: native::Report) {
+        v["released"] = json!(report.released);
+        v["marker"] = json!(report.marker);
+        if report.acknowledged {
+            v["ack"] = json!(match report.completion {
+                Completion::Returned => "returned",
+                Completion::Blocked => "blocked",
+                Completion::Stale => "stale",
+                Completion::Mixed
+                | Completion::Unknown
+                | Completion::IdleTimeout
+                | Completion::Cancelled
+                | Completion::Refused => "mixed",
+            })
+        }
+    }
+    pub struct Retained {
+        owner: native::Owner,
+        id: String,
+    }
+    pub fn retire(root: &Path, retained: &mut Option<Retained>) -> bool {
+        let Some(old) = retained.as_ref() else {
+            return true;
+        };
+        let Some(report) = old.owner.released() else {
+            return false;
+        };
+        let update = || -> Result<()> {
+            let _lock = receipts::admission(root)?;
+            let mut v = lookup(root, &json!({"operation_id":old.id}))?.ok_or_else(io)?;
+            if v["state"] == "uncertain" {
+                evidence(&mut v, report);
+                Phase::Uncertain.apply(&mut v, Some("TITLE_PROGRESS_DISPATCH_UNCERTAIN"));
+                save(root, &mut v)?
+            }
+            Ok(())
+        };
+        // The durable fence survives I/O failure independently of physical release.
+        if update().is_ok() {
+            *retained = None;
+        }
+        true
+    }
+    pub fn execute(
+        root: &Path,
+        native_dir: &Path,
+        p: &Value,
+        cancel: &AtomicBool,
+        retained: &mut Option<Retained>,
+    ) -> Result<Value> {
+        let _admit = receipts::admission(root)?;
+        if let Some(saved) = replay(root, p)? {
+            return Ok(saved);
+        }
+        receipts::assert_no_pending(root).map_err(|_| fail("TITLE_PROGRESS_RECOVERY_REQUIRED"))?;
+        let id = receipts::operation_id(p)?;
+        let pid = p["process_id"]
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok())
+            .filter(|&n| n != 0)
+            .ok_or_else(stale)?;
+        if decimal(&p["process_birth"]).is_none()
+            || p["confirmed"] != true
+            || !hash(&p["prestige_snapshot_id"])
+        {
+            return Err(stale());
+        }
+        let selected = selection(p)?;
+        let _native =
+            AdmissionLock::acquire(native_dir).map_err(|_| fail("TITLE_PROGRESS_OWNER_PENDING"))?;
+        let store = ReceiptStore {
+            directory: native_dir.to_owned(),
+        };
+        if store
+            .unresolved_owner_of(pid, p["process_birth"].as_str())
+            .map_err(|_| io())?
+            .is_some()
+        {
+            return Err(fail("TITLE_PROGRESS_OWNER_PENDING"));
+        }
+        let r = inspect(p["prestige_snapshot_id"].as_str(), Some(&selected))?;
+        let identity = &r.response["title_progress_review"];
+        if [
+            "process_id",
+            "process_birth",
+            "owner_binding",
+            "snapshot_id",
+            "prestige_snapshot_id",
+        ]
+        .iter()
+        .any(|k| identity[k] != p[k])
+        {
+            return Err(stale());
+        }
+        let v = prepare(
+            root,
+            p,
+            r.plan(),
+            &r.before,
+            r.expected.as_deref().ok_or_else(stale)?,
+        )?;
+        let hooks = Hooks {
+            root: root.to_owned(),
+            record: v,
+            review: r.clone(),
+            selection: selected,
+        };
+        let (report, owner) = native::dispatch(&r, hooks, cancel)
+            .map_err(|_| fail("TITLE_PROGRESS_DISPATCH_UNCERTAIN"))?;
+        *retained = owner.map(|owner| Retained {
+            owner,
+            id: id.into(),
+        });
+        let mut v = lookup(root, p)?.ok_or_else(io)?;
+        let c = report.completion;
+        let code = match c {
+            Completion::Returned | Completion::Mixed => "TITLE_PROGRESS_READBACK_MISMATCH",
+            Completion::Blocked => "TITLE_PROGRESS_MODE_BLOCKED",
+            Completion::Stale => "TITLE_PROGRESS_STALE",
+            Completion::Cancelled => "TITLE_PROGRESS_CANCELLED",
+            Completion::IdleTimeout => "TITLE_PROGRESS_IDLE_TIMEOUT",
+            Completion::Unknown => "TITLE_PROGRESS_DISPATCH_UNCERTAIN",
+            Completion::Refused => "TITLE_PROGRESS_REFUSED",
+        };
+        evidence(&mut v, report);
+        if c != Completion::Returned {
+            v["primary_error"] = json!(code)
+        }
+        if !report.released {
+            v["cleanup_error"] = json!("TITLE_PROGRESS_OWNER_PENDING");
+            Phase::Uncertain.apply(&mut v, Some("TITLE_PROGRESS_OWNER_PENDING"));
+        } else {
+            v["observed"] = json!(observe(&v).ok());
+            if !report.attempted && v["attempt"].is_null()
+                || v["observed"] == v["before"]
+                    && matches!(c, Completion::Blocked | Completion::Stale)
+            {
+                Phase::Rejected.apply(&mut v, Some(code))
+            } else if v["observed"] == v["expected"]
+                && c == Completion::Returned
+                && report.acknowledged
+            {
+                Phase::Verified.apply(&mut v, None)
+            } else {
+                Phase::Uncertain.apply(&mut v, Some(code))
+            }
+        }
+        save(root, &mut v)?;
+        Ok(public(&v))
+    }
+    pub fn recover(root: &Path, p: &Value) -> Result<Value> {
+        reconcile(
+            root,
+            p,
+            |pid, birth| {
+                nioh3_runtime::process_creation_filetime(pid)
+                    .map(|now| now != Some(birth))
+                    .map_err(|_| stale())
+            },
+            observe,
+        )
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    fn fixture(name: &str) -> (std::path::PathBuf, Value, Value) {
+        let root =
+            std::env::temp_dir().join(format!("title-receipts-{}-{name}", std::process::id()));
+        let p = json!({"operation_id":"12345678-1234-4321-1234-0123456789ab","kind":0,"key":805,"process_id":42,"process_birth":"77","confirmed":true,
+            "target":"10","owner_binding":"a".repeat(64),"snapshot_id":"b".repeat(64),"prestige_snapshot_id":"c".repeat(64),"review_id":"d".repeat(64)});
+        let plan = json!({"kind":0,"key":805,"review_id":p["review_id"],"category_id":41583,"current":"5","target":"10","fame_delta":30,"earned_delta":100,
+            "before":{"fame":1185,"rank":23,"earned":1300,"spent":1270,"available":30},
+            "expected":{"fame":1215,"rank":24,"earned":1400,"spent":1270,"available":130},
+            "siblings":[{"id":59714,"threshold":10,"nominal_fame":30,"credited_fame":30,"before":"absent","after":"acquired"},
+            {"id":13368,"threshold":30,"nominal_fame":35,"credited_fame":0,"before":"absent","after":"absent"}]});
+        let record = prepare(&root, &p, &plan, &"e".repeat(64), &"f".repeat(64)).unwrap();
+        (root, p, record)
+    }
+    #[test]
+    fn title_progress_replay_and_exit_are_passive() {
+        let (root, p, mut v) = fixture("replay");
+        assert_eq!(replay(&root, &p).unwrap(), Some(public(&v)));
+        assert_eq!(status(&root, &json!({})).unwrap(), public(&v));
+        assert!(receipts::assert_no_pending(&root).is_err());
+        let mut changed = p.clone();
+        changed["target"] = json!("11");
+        assert_eq!(
+            replay(&root, &changed).unwrap_err().code,
+            Some("TITLE_PROGRESS_ID_CONFLICT")
+        );
+        Phase::Attempted.apply(&mut v, None);
+        v["attempt"] = json!({"tid":1,"instance":2,"stack":3,"allocation":4,"nonce":5});
+        save(&root, &mut v).unwrap();
+        assert!(reconcile(&root, &p, |_, _| Err(stale()), |_| unreachable!()).is_err());
+        let unknown = reconcile(&root, &p, |_, _| Ok(false), |_| unreachable!()).unwrap();
+        assert_eq!(unknown["title_progress_edit"]["state"], "uncertain");
+        let expired = reconcile(
+            &root,
+            &p,
+            |pid, birth| Ok((pid, birth) == (42, 77)),
+            |_| unreachable!(),
+        )
+        .unwrap();
+        assert_eq!(expired["title_progress_edit"]["state"], "expired");
+        assert_eq!(replay(&root, &p).unwrap(), Some(expired));
+        assert!(receipts::assert_no_pending(&root).is_ok());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn title_progress_observation_needs_release_and_completion() {
+        let (root, p, mut v) = fixture("recover");
+        v["released"] = json!(true);
+        v["attempt"] = json!({"tid":1,"instance":2,"stack":3,"allocation":4,"nonce":5});
+        Phase::Uncertain.apply(&mut v, Some("TITLE_PROGRESS_DISPATCH_UNCERTAIN"));
+        save(&root, &mut v).unwrap();
+        let observe = || reconcile(&root, &p, |_, _| Ok(false), |_| Ok("f".repeat(64))).unwrap();
+        assert_eq!(observe()["title_progress_edit"]["state"], "uncertain");
+        v["ack"] = json!("returned");
+        let mut marker = [0u8; 32];
+        marker[0] = 1;
+        marker[4] = 3;
+        marker[12] = 1;
+        marker[16] = 1;
+        marker[24] = 5;
+        v["marker"] = json!(marker);
+        save(&root, &mut v).unwrap();
+        assert_eq!(observe()["title_progress_edit"]["outcome"], "applied");
+        assert!(receipts::assert_no_pending(&root).is_ok());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn title_progress_restart_fences_writes_but_never_calls_an_editor() {
+        let (root, p, v) = fixture("fence");
+        let lookup = super::status(&root, &p).unwrap();
+        assert!(lookup["title_progress_edit"].get("attempt").is_none());
+        assert!(lookup["title_progress_edit"].get("before").is_none());
+        assert_eq!(replay(&root, &p).unwrap(), Some(public(&v)));
+        assert_eq!(
+            receipts::assert_no_pending(&root).unwrap_err().code,
+            Some("TITLE_PROGRESS_RECOVERY_REQUIRED")
+        );
+        let lock = receipts::admission(&root).unwrap();
+        assert!(receipts::admission(&root).is_err());
+        drop(lock);
+        let mut second = v.clone();
+        second["operation_id"] = json!("11111111-1111-4111-8111-111111111111");
+        second["request_digest"] = json!(digest(&request(&second)));
+        save(&root, &mut second).unwrap();
+        assert!(status(&root, &json!({})).is_err());
+        assert_eq!(super::status(&root, &p).unwrap(), lookup);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn title_progress_corrupt_terminal_and_oversize_fence() {
+        let (root, p, mut v) = fixture("corrupt");
+        let path = root
+            .join(NS)
+            .join(format!("{}.json", receipts::operation_id(&p).unwrap()));
+        v["state"] = json!("verified");
+        v["checksum"] = json!(checksum(&v));
+        std::fs::write(&path, v.to_string()).unwrap();
+        assert!(receipts::assert_no_pending(&root).is_err());
+        std::fs::write(&path, vec![0; 65537]).unwrap();
+        assert!(lookup(&root, &p).is_err());
+        std::fs::rename(&path, path.with_extension("tmp")).unwrap();
+        assert!(lookup(&root, &p).unwrap().is_none());
+        assert!(receipts::assert_no_pending(&root).is_ok());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}

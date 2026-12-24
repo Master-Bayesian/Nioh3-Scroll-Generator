@@ -222,6 +222,16 @@ pub(crate) trait RuntimeOwnerSession: DebugSession {
     fn begin_cleanup_barrier(&mut self) -> Result<(), RuntimeError>;
 
     fn runtime_owner_snapshot(&self) -> RuntimeOwnerSnapshot;
+
+    fn stopped_instance(&self, tid: u32) -> Option<u64> {
+        let snapshot = self.runtime_owner_snapshot();
+        let mut matching = snapshot
+            .threads
+            .iter()
+            .filter(|t| t.tid == tid && t.run_state == "stopped" && t.cleanup_state == "armed");
+        let id = matching.next()?.instance;
+        matching.next().is_none().then_some(id)
+    }
 }
 
 /// The batch-oracle process surface (`NativeBatchOracle`).

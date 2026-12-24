@@ -489,8 +489,11 @@ impl Broker {
                     "runtime.character_snapshot",
                     "runtime.prestige_snapshot",
                     "runtime.title_progress_snapshot",
+                    "runtime.title_progress_status",
                     "runtime.prestige_status",
                     "runtime.prestige_recover",
+                    "runtime.title_progress_edit",
+                    "runtime.title_progress_recover",
                     "runtime.prestige_edit",
                     "runtime.player_resources",
                     "runtime.player_status",
@@ -532,16 +535,19 @@ impl Broker {
                 if !PUBLIC.contains(&method) {
                     return Err("PRIVATE_OR_UNKNOWN_OPERATION".into());
                 }
-                self.call(
-                    if method.starts_with("save.") || method == "catalog.import_names" {
-                        "save"
-                    } else {
-                        "runtime"
-                    },
-                    method,
-                    p["params"].clone(),
-                )
-                .await
+                let result = self
+                    .call(
+                        if method.starts_with("save.") || method == "catalog.import_names" {
+                            "save"
+                        } else {
+                            "runtime"
+                        },
+                        method,
+                        p["params"].clone(),
+                    )
+                    .await?;
+                check_title_reply(method, &p["params"], &result)?;
+                Ok(result)
             }
             "operations:prepare-count" => {
                 if p["new_count"].as_u64().is_none_or(|v| v > 7) {
@@ -939,6 +945,38 @@ fn validate_favorite(entry: &Value) -> Result<(), String> {
     }
     Ok(())
 }
+fn check_title_reply(method: &str, p: &Value, result: &Value) -> Result<(), String> {
+    let matches = match method {
+        "runtime.title_progress_snapshot" if p.get("edit_version").is_some() => {
+            let r = &result["title_progress_review"];
+            r["edit_version"] == 1
+                && r["prestige_snapshot_id"] == p["prestige_snapshot_id"]
+                && if let Some(selection) = p.get("review") {
+                    r["snapshot_id"] == selection["snapshot_id"]
+                        && ["kind", "key", "target"]
+                            .iter()
+                            .all(|k| r["preview"][k] == selection[k])
+                } else {
+                    r["preview"].is_null()
+                }
+        }
+        "runtime.title_progress_snapshot" => result["title_progress"].is_object(),
+        "runtime.title_progress_status" => {
+            result["title_progress_edit"].is_object()
+                && p.get("operation_id")
+                    .is_none_or(|id| id == &result["title_progress_edit"]["operation_id"])
+        }
+        "runtime.title_progress_edit" | "runtime.title_progress_recover" => {
+            result["kind"] == method && require_public(result).is_ok()
+        }
+        _ => true,
+    };
+    if matches {
+        Ok(())
+    } else {
+        Err("INVALID_TITLE_PROGRESS_RESULT".into())
+    }
+}
 fn require_public(job: &Value) -> Result<(), String> {
     let kind = job["kind"].as_str().unwrap_or("");
     const PUBLIC: &[&str] = &[
@@ -976,6 +1014,8 @@ fn require_public(job: &Value) -> Result<(), String> {
         "save.prepare_character_edit",
         "runtime.character_edit",
         "runtime.prestige_recover",
+        "runtime.title_progress_edit",
+        "runtime.title_progress_recover",
         "runtime.prestige_edit",
         "runtime.player_recover",
         "runtime.shura_jade_edit",
@@ -1014,6 +1054,20 @@ fn require_public(job: &Value) -> Result<(), String> {
         "runtime.live_add_recover",
         "runtime.live_add_cancel",
     ];
+    if !job["result"].is_null() {
+        let title = matches!(
+            kind,
+            "runtime.title_progress_edit" | "runtime.title_progress_recover"
+        );
+        if title != job["result"]["title_progress_edit"].is_object()
+            || job["result"].get("title_progress_review").is_some()
+            || job["result"].get("title_progress").is_some()
+            || kind == "runtime.title_progress_edit"
+                && job["result"]["title_progress_edit"]["state"] == "none"
+        {
+            return Err("INVALID_TITLE_PROGRESS_RESULT".into());
+        }
+    }
     if !PUBLIC.contains(&kind) {
         return Err("PRIVATE_OPERATION_JOB".into());
     }
@@ -1025,4 +1079,26 @@ fn public_current(job: &Value) -> Reply {
     }
     let busy = job["state"] == "running" || job["state"] == "cancel_requested";
     Ok(json!({"job":if require_public(job).is_ok() { job.clone() } else {Value::Null},"busy":busy}))
+}
+
+#[test]
+fn title_progress_broker_pairs_only_matching_results() {
+    let status = "runtime.title_progress_status";
+    let edit = "runtime.title_progress_edit";
+    let snap = "runtime.title_progress_snapshot";
+    assert!(require_public(&json!({"kind":status})).is_err());
+    assert!(require_public(&json!({"kind":edit})).is_ok());
+    assert!(require_public(&json!({"kind":"runtime.title_progress_recover"})).is_ok());
+    assert!(require_public(
+        &json!({"kind":edit,"result":{"title_progress_edit":{"state":"none"}}})
+    )
+    .is_err());
+    assert!(check_title_reply(snap, &json!({}), &json!({"title_progress_review":{}})).is_err());
+    assert!(check_title_reply(
+        snap,
+        &json!({"edit_version":1}),
+        &json!({"title_progress":{}})
+    )
+    .is_err());
+    assert!(check_title_reply(status, &json!({}), &json!({"kind":edit})).is_err());
 }

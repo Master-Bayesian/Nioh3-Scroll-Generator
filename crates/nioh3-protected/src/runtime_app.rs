@@ -119,6 +119,8 @@ pub struct RuntimeApplication {
     #[cfg(windows)]
     live_add_context: Option<String>,
     #[cfg(windows)]
+    title_owner: Option<crate::title_progress::Retained>,
+    #[cfg(windows)]
     equipment_add: Option<nioh3_runtime::mutation::equipment_add::EquipmentAddition>,
     #[cfg(windows)]
     equipment_add_process: Option<(u32, u64)>,
@@ -579,6 +581,8 @@ impl RuntimeApplication {
             character_process: None,
             #[cfg(windows)]
             live_add_context: None,
+            #[cfg(windows)]
+            title_owner: None,
             #[cfg(windows)]
             equipment_add: None,
             #[cfg(windows)]
@@ -1230,6 +1234,11 @@ mod imp {
                 .as_str()
                 .ok_or_else(HostError::invalid_request)?;
             let writes = matches!(action, "place" | "clear");
+            let _guard = if writes {
+                Some(crate::title_progress::fence(&self.state_root)?)
+            } else {
+                None
+            };
             let target = if writes {
                 let object = params["object_id"]
                     .as_u64()
@@ -2410,6 +2419,12 @@ mod imp {
                 None => self.host.status(),
             };
             let mut value = status.to_json();
+            if !crate::title_progress::retire(&self.state_root, &mut self.title_owner) {
+                value["safe_to_shutdown"] = json!(false);
+                value["pending_remote_calls"] =
+                    json!(value["pending_remote_calls"].as_u64().unwrap_or(0) + 1);
+                value["error"] = json!("Title progress native cleanup is pending");
+            }
             if let Some(application) = self.equipment_add.as_mut() {
                 if !application.safe_to_shutdown() {
                     value["safe_to_shutdown"] = Value::Bool(false);
@@ -3505,6 +3520,9 @@ mod imp {
             if method == "runtime.inventory_snapshot" {
                 return self.inventory_snapshot(params);
             }
+            if method == "runtime.title_progress_status" {
+                return crate::title_progress::status(&self.state_root, params);
+            }
             if method == "runtime.prestige_status" {
                 return crate::prestige::status(&self.state_root, params);
             }
@@ -3521,6 +3539,9 @@ mod imp {
                 return self.prestige_read().map(|snapshot| snapshot.json());
             }
             if method == "runtime.title_progress_snapshot" {
+                if params.get("edit_version").is_some() {
+                    return crate::title_progress::review(params);
+                }
                 return self.title_progress_read().map(|snapshot| snapshot.json());
             }
             if method == "runtime.player_resources" {
@@ -3581,6 +3602,28 @@ mod imp {
             params: Value,
             ctx: &JobContext,
         ) -> Result<Value, HostError> {
+            // Existing player writers take this same admission after replay.
+            let _guard = if matches!(
+                operation,
+                "character_edit"
+                    | "apply_equipment_batch"
+                    | "equipment_unlock_all"
+                    | "count_execute"
+                    | "start_override"
+                    | "live_add_prepare"
+                    | "live_add_execute"
+                    | "equipment_add_prepare"
+                    | "equipment_add_execute"
+                    | "live_batch_prepare"
+                    | "live_batch_execute"
+                    | "generate"
+                    | "search"
+                    | "capture_grace"
+            ) {
+                Some(crate::title_progress::fence(&self.state_root)?)
+            } else {
+                None
+            };
             if matches!(
                 operation,
                 "generate" | "search" | "capture_grace" | "start_override"
@@ -3598,6 +3641,30 @@ mod imp {
                 "equipment_unlock_preview" => self.equipment_unlock_preview(),
                 "equipment_unlock_all" => self.equipment_unlock_all(&params),
                 "character_edit" => self.character_edit(&params),
+                "title_progress_edit" => {
+                    if let Some(v) = crate::title_progress::replay(&self.state_root, &params)? {
+                        return Ok(v);
+                    }
+                    if !self.safe_to_shutdown()? {
+                        return Err(HostError::coded(
+                            "TITLE_PROGRESS_OWNER_PENDING",
+                            "Finish the active runtime operation",
+                        ));
+                    }
+                    crate::title_progress::execute(
+                        &self.state_root,
+                        &super::native_executor_directory(&self.state_root),
+                        &params,
+                        ctx.cancel_flag(),
+                        &mut self.title_owner,
+                    )
+                }
+                "title_progress_recover" => {
+                    if !crate::title_progress::retire(&self.state_root, &mut self.title_owner) {
+                        return crate::title_progress::status(&self.state_root, &params);
+                    }
+                    crate::title_progress::recover(&self.state_root, &params)
+                }
                 "prestige_edit" => self.prestige_edit(&params),
                 "prestige_recover" => self.prestige_recover(&params),
                 "player_edit" => self.player_resources_edit(&params),
@@ -4010,6 +4077,9 @@ mod imp {
             if method == "runtime.inventory_snapshot" {
                 return self.inventory_snapshot(params);
             }
+            if method == "runtime.title_progress_status" {
+                return crate::title_progress::status(&self.state_root, params);
+            }
             if method == "runtime.prestige_status" {
                 return crate::prestige::status(&self.state_root, params);
             }
@@ -4119,6 +4189,8 @@ mod imp {
                 | "count_status"
                 | "count_recover"
                 | "inventory_snapshot"
+                | "title_progress_edit"
+                | "title_progress_recover"
                 | "prestige_edit"
                 | "prestige_recover"
                 | "player_edit"

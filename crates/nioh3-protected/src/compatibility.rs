@@ -134,6 +134,18 @@ fn feature_flags(identity: &ExecutableIdentity) -> [(&'static str, bool); 14] {
     ]
 }
 
+/// Neither combined shim has live acceptance in 0.8.21. Compatibility
+/// consent and the existing viewer flag cannot enable a writer.
+#[cfg(windows)]
+pub(crate) fn title_writer(
+    identity: &ExecutableIdentity,
+) -> Result<nioh3_runtime::title_progress::WriterCapability, HostError> {
+    validate_feature(identity, "live_title_progress").map_err(|_| {
+        HostError::coded("TITLE_PROGRESS_UNSUPPORTED", "Verified PC 3.0.2.0 required")
+    })?;
+    Ok(nioh3_runtime::title_progress::WriterCapability::Unavailable)
+}
+
 fn operation_scoped(feature: &str) -> bool {
     matches!(feature, "live_scroll_add" | "live_equipment_add")
 }

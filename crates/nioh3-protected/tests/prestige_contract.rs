@@ -103,7 +103,7 @@ fn production_receipt_route_needs_no_game_or_generation_resources() {
 }
 
 #[test]
-fn title_progress_contract_is_strictly_read_only_and_pc30002_only() {
+fn title_progress_legacy_view_is_strictly_read_only_and_pc30002_only() {
     let contract = Contract::load(&root().join("packages/contracts")).unwrap();
     assert!(contract.request_valid(&json!({
         "protocol": 1,
@@ -113,7 +113,7 @@ fn title_progress_contract_is_strictly_read_only_and_pc30002_only() {
     })));
     for bad_method in [
         "runtime.title_progress_edit",
-        "runtime.title_progress_status",
+        "save.title_progress_status",
         "runtime.title_progress_recover",
     ] {
         assert!(!contract.request_valid(&json!({

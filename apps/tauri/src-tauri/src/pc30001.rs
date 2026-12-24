@@ -174,6 +174,15 @@ pub fn allowed(channel: &str, value: &Value) -> bool {
             ) {
                 return value["params"].is_object();
             }
+            if m.starts_with("runtime.title_progress_") || m.starts_with("save.title_progress_") {
+                return matches!(
+                    m,
+                    "runtime.title_progress_snapshot"
+                        | "runtime.title_progress_edit"
+                        | "runtime.title_progress_status"
+                        | "runtime.title_progress_recover"
+                );
+            }
             (m.starts_with("save.") && m != "save.prepare_resign")
                 || (m.starts_with("runtime.")
                     && !matches!(
@@ -201,8 +210,11 @@ mod tests {
             "save.skill_capacity",
             "runtime.character_edit",
             "runtime.prestige_snapshot",
+            "runtime.title_progress_status",
             "runtime.prestige_status",
             "runtime.prestige_recover",
+            "runtime.title_progress_edit",
+            "runtime.title_progress_recover",
             "runtime.prestige_edit",
             "runtime.player_resources",
             "runtime.player_status",
@@ -221,6 +233,8 @@ mod tests {
         }
         for method in [
             "save.prepare_resign",
+            "runtime.title_progress_bulk",
+            "save.title_progress_edit",
             "catalog.unknown",
             "runtime.generate",
             "runtime.search",

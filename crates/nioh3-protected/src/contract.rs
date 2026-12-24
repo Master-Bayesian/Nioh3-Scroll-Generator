@@ -591,6 +591,100 @@ fn extend_skill_capacity(request: &mut Value, response: &mut Value) -> Result<()
     Ok(())
 }
 
+/// Validate the nested public phase without promoting helper definitions.
+pub(crate) fn valid_title_receipt(value: &Value) -> bool {
+    static SCHEMA: std::sync::OnceLock<Option<jsonschema::Validator>> = std::sync::OnceLock::new();
+    SCHEMA
+        .get_or_init(|| {
+            let ext: Value = serde_json::from_str(include_str!(
+                "../../../packages/contracts/player-editor-extension.json"
+            ))
+            .ok()?;
+            jsonschema::validator_for(&ext["definitions"]["TitleProgressEdit"]).ok()
+        })
+        .as_ref()
+        .is_some_and(|v| v.is_valid(value))
+}
+
+/// The global response union cannot express pairing with an earlier request.
+pub(crate) fn title_reply_matches(request: &Value, reply: &Value) -> bool {
+    let params = &request["params"];
+    let method = request["method"].as_str().unwrap_or_default();
+    let job = if method == "job.current" {
+        &reply["job"]
+    } else {
+        reply
+    };
+    let kind = job["kind"].as_str().unwrap_or_default();
+    let receipt = &job["result"]["title_progress_edit"];
+    if matches!(
+        kind,
+        "runtime.title_progress_edit" | "runtime.title_progress_recover"
+    ) {
+        if !job["result"].is_null()
+            && (!receipt.is_object()
+                || kind == "runtime.title_progress_edit" && receipt["state"] == "none")
+        {
+            return false;
+        }
+    } else if receipt.is_object() {
+        return false;
+    }
+    match method {
+        "runtime.title_progress_snapshot" if params.get("edit_version").is_some() => {
+            let view = &reply["title_progress_review"];
+            let plan = &view["preview"];
+            view["edit_version"] == 1
+                && view["prestige_snapshot_id"] == params["prestige_snapshot_id"]
+                && if let Some(selection) = params.get("review") {
+                    view["snapshot_id"] == selection["snapshot_id"]
+                        && ["kind", "key", "target"]
+                            .iter()
+                            .all(|k| plan[k] == selection[k])
+                        && nioh3_runtime::title_progress::valid_plan(plan)
+                } else {
+                    plan.is_null()
+                }
+        }
+        "runtime.title_progress_snapshot" => reply["title_progress"].is_object(),
+        "runtime.title_progress_status" => {
+            reply["title_progress_edit"].is_object()
+                && params
+                    .get("operation_id")
+                    .is_none_or(|id| id == &reply["title_progress_edit"]["operation_id"])
+        }
+        "runtime.title_progress_edit" | "runtime.title_progress_recover" => kind == method,
+        _ => ![
+            "title_progress",
+            "title_progress_review",
+            "title_progress_edit",
+        ]
+        .iter()
+        .any(|k| reply.get(k).is_some()),
+    }
+}
+#[test]
+fn title_progress_rejects_swapped_reply_variants() {
+    let legacy = json!({"method":"runtime.title_progress_snapshot","params":{}});
+    let enhanced = json!({"method":"runtime.title_progress_snapshot","params":{"edit_version":1,"prestige_snapshot_id":"a".repeat(64)}});
+    assert!(!title_reply_matches(
+        &legacy,
+        &json!({"title_progress_review":{}})
+    ));
+    assert!(!title_reply_matches(
+        &enhanced,
+        &json!({"title_progress":{}})
+    ));
+    assert!(!title_reply_matches(
+        &json!({"method":"job.snapshot"}),
+        &json!({"kind":"runtime.title_progress_edit","result":{"prestige_edit":{}}})
+    ));
+    assert!(!title_reply_matches(
+        &json!({"method":"runtime.title_progress_status","params":{"operation_id":"1"}}),
+        &json!({"title_progress_edit":{"operation_id":"2"}})
+    ));
+}
+
 /// The loaded protected contract.
 pub struct Contract {
     digest: String,

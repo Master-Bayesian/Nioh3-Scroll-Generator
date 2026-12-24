@@ -34,6 +34,8 @@ pub mod native_executor;
 pub mod operations;
 pub mod oracle;
 pub mod session;
+#[cfg(windows)]
+pub mod title_dispatch;
 pub mod trampoline;
 pub mod win_session;
 

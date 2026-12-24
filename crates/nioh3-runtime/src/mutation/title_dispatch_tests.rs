@@ -1,0 +1,257 @@
+#![allow(clippy::unwrap_used)]
+use super::*;
+use crate::mutation::{live_fakes::ByteMemory, native_fakes::FakeDebugSession};
+use std::sync::atomic::AtomicBool;
+const M: u64 = 0x140000000;
+const SP: u64 = 0x112008;
+const Q: u64 = 0x220000;
+const RCX: u64 = 0x330000;
+fn input() -> Input {
+    Input {
+        base: M,
+        roots: [0x400000, 0x410000, 0x420000, 0x430000],
+        map: Some([0x510000, 1, 0x520000, 7, 0x530000]),
+        call: TitleCall::ExistingDefeat {
+            key: 38347,
+            delta: 3,
+        },
+        current: 17,
+        nonce: 0x8877665544332211,
+    }
+}
+struct Hooks {
+    valid: bool,
+    calls: usize,
+}
+impl Evidence for Hooks {
+    fn recheck(&self) -> bool {
+        self.valid
+    }
+    fn persist(&mut self, _: Attempt) -> bool {
+        self.calls += 1;
+        true
+    }
+    fn observe(&mut self, _: Completion) -> bool {
+        true
+    }
+}
+fn event(tid: u32) -> DebugEvent {
+    DebugEvent {
+        code: 1,
+        tid,
+        exception_code: Some(EXCEPTION_SINGLE_STEP),
+        ..Default::default()
+    }
+}
+fn fixture() -> (FakeDebugSession, Flight, Hooks) {
+    let mut mem = ByteMemory::default();
+    for (p, v) in [
+        (SP, M + L.dispatch_return_rva),
+        (M + L.scheduler_pointer_rva, Q),
+        (M + pc30001::V30002_DISPATCH_OWNER, RCX),
+        (RCX + 112, 0),
+        (RCX + 120, 0),
+        (SP - 8, 55),
+        (SP - 16, 66),
+    ] {
+        mem.write(p, &v.to_le_bytes());
+    }
+    mem.write(M + L.dispatch_rva, &L.dispatch_signature);
+    mem.write(Q + 0x1430, &[0; 4]);
+    mem.write(Q + 0x16f2, &[1]);
+    let mut s = FakeDebugSession::from_parts(42, mem, M, 77);
+    let mut f = Flight::new(input());
+    f.prepare(&mut s).unwrap();
+    let mut h = Hooks {
+        valid: true,
+        calls: 0,
+    };
+    for tid in [1, 2] {
+        s.contexts.insert(
+            tid,
+            ThreadContext {
+                rcx: RCX,
+                rip: M + L.dispatch_rva,
+                rsp: SP,
+                rbx: 55,
+                rdi: 66,
+                ..Default::default()
+            },
+        );
+        s.events.push_back(DebugEvent {
+            code: 2,
+            tid,
+            thread_handle: Some(100 + u64::from(tid)),
+            ..Default::default()
+        });
+        let e = s.wait(0).unwrap().unwrap();
+        f.step(&mut s, &mut h, e).unwrap();
+    }
+    (s, f, h)
+}
+fn hit(
+    s: &mut FakeDebugSession,
+    f: &mut Flight,
+    h: &mut Hooks,
+    tid: u32,
+    ack: bool,
+) -> Result<(), RuntimeError> {
+    let c = s.contexts.get_mut(&tid).unwrap();
+    c.rip = M + L.dispatch_rva + if ack { 7 } else { 0 };
+    c.rsp = if ack { SP - 72 } else { SP };
+    s.events.push_back(event(tid));
+    let e = s.wait(0)?.unwrap();
+    f.step(s, h, e)
+}
+fn result(status: u32, n: u32, e: u32, g: u32) -> Vec<u8> {
+    let mut v = [1, status, n, e, g, 0]
+        .into_iter()
+        .flat_map(u32::to_le_bytes)
+        .collect::<Vec<_>>();
+    v.extend(input().nonce.to_le_bytes());
+    v
+}
+#[test]
+fn title_dispatch_ack_requires_instance_nonce_marker_and_replay() {
+    for (block, done) in [
+        (result(1, 0, 0, 0), Completion::Blocked),
+        (result(2, 0, 0, 1), Completion::Stale),
+        (result(4, 1, 0, 1), Completion::Mixed),
+        (result(3, 3, 1, 1), Completion::Returned),
+    ] {
+        let (mut s, mut f, mut h) = fixture();
+        hit(&mut s, &mut f, &mut h, 1, false).unwrap();
+        let addr = f.allocation.unwrap() + 0x800;
+        s.memory.write(addr, &block);
+        hit(&mut s, &mut f, &mut h, 2, true).unwrap();
+        assert!(!f.acknowledged);
+        for off in [0, 24] {
+            let mut wrong = block.clone();
+            wrong[off] ^= 1;
+            s.memory.write(addr, &wrong);
+            hit(&mut s, &mut f, &mut h, 1, true).unwrap();
+            assert!(!f.acknowledged);
+        }
+        s.memory.write(addr, &block);
+        hit(&mut s, &mut f, &mut h, 1, true).unwrap();
+        assert!(f.acknowledged);
+        assert_eq!(f.completion, done);
+        f.release(&mut s).unwrap();
+        assert!(!s.attached());
+        assert_eq!(h.calls, 1);
+        assert_eq!(s.freed.len(), 1);
+        assert_eq!(s.read(M + L.dispatch_rva, 7).unwrap(), L.dispatch_signature);
+    }
+}
+#[test]
+fn title_dispatch_idle_and_late_barriers() {
+    let (mut s, mut f, mut h) = fixture();
+    s.memory.write(Q + 0x16f2, &[0]);
+    hit(&mut s, &mut f, &mut h, 1, false).unwrap();
+    hit(&mut s, &mut f, &mut h, 2, true).unwrap();
+    assert_eq!(h.calls, 0);
+    assert!(f.pump(&mut s, &mut h, &AtomicBool::new(false)).is_err());
+    assert_eq!(f.completion, Completion::IdleTimeout);
+    s.owner.faults.restore_tid = Some(1);
+    assert!(f.release(&mut s).is_err());
+    assert!(s.freed.is_empty());
+    s.owner.faults.restore_tid = None;
+    s.fail_free = true;
+    assert!(f.release(&mut s).is_err());
+    assert!(s.attached());
+    s.fail_free = false;
+    f.release(&mut s).unwrap();
+    let (mut s, mut f, mut h) = fixture();
+    hit(&mut s, &mut f, &mut h, 1, false).unwrap();
+    hit(&mut s, &mut f, &mut h, 2, false).unwrap();
+    assert!(f.pump(&mut s, &mut h, &AtomicBool::new(false)).is_err());
+    assert!(f.release(&mut s).is_err());
+    assert!(s.freed.is_empty());
+    assert_eq!(h.calls, 1);
+    s.memory
+        .write(f.allocation.unwrap() + 0x800, &result(3, 3, 1, 1));
+    hit(&mut s, &mut f, &mut h, 1, true).unwrap();
+    assert_eq!(f.completion, Completion::Returned);
+    s.owner.faults.detach = true;
+    assert!(f.release(&mut s).is_err());
+    assert_eq!(s.freed.len(), 1);
+    s.owner.faults.detach = false;
+    f.release(&mut s).unwrap();
+    assert_eq!(s.freed.len(), 1);
+    assert_eq!(h.calls, 1);
+}
+#[test]
+fn title_dispatch_stale_or_cancelled_never_latches() {
+    let (mut s, mut f, mut h) = fixture();
+    h.valid = false;
+    assert!(hit(&mut s, &mut f, &mut h, 1, false).is_err());
+    assert_eq!(h.calls, 0);
+    f.release(&mut s).unwrap();
+    let (mut s, mut f, mut h) = fixture();
+    assert!(f.pump(&mut s, &mut h, &AtomicBool::new(true)).is_err());
+    assert_eq!(f.completion, Completion::Cancelled);
+    f.release(&mut s).unwrap();
+}
+#[test]
+fn title_dispatch_offline_images() {
+    for d in 0..=3 {
+        let mut i = input();
+        if d == 0 {
+            i.call = TitleCall::Ordinary {
+                key: 805,
+                target: 30,
+            };
+            i.current = 5
+        } else {
+            i.call = TitleCall::ExistingDefeat {
+                key: 38347,
+                delta: d,
+            }
+        }
+        let bytes = image(i).unwrap();
+        assert_eq!(bytes.len(), 4096);
+        assert!(bytes[0x800..].iter().all(|&b| b == 0));
+        if let Some(dir) = std::env::var_os("NIOH3_TITLE_EVIDENCE") {
+            std::fs::write(
+                std::path::PathBuf::from(dir).join(format!("shim-{d}.bin")),
+                bytes,
+            )
+            .unwrap()
+        }
+    }
+}
+
+#[test]
+fn title_dispatch_rejects_non_idle_and_conflicting_dr_slots() {
+    for address in [
+        SP,
+        Q + 0x1430,
+        RCX + 0x78,
+        M + pc30001::V30002_DISPATCH_OWNER,
+    ] {
+        let (mut s, mut flight, mut h) = fixture();
+        s.memory.write(address, &17u64.to_le_bytes());
+        hit(&mut s, &mut flight, &mut h, 1, false).unwrap();
+        assert_eq!(h.calls, 0);
+        assert!(flight.entry.is_none());
+        flight.release(&mut s).unwrap();
+    }
+    let (mut s, mut f, mut h) = fixture();
+    s.contexts.insert(
+        7,
+        ThreadContext {
+            dr7: 1,
+            ..Default::default()
+        },
+    );
+    s.events.push_back(DebugEvent {
+        code: 2,
+        tid: 7,
+        thread_handle: Some(777),
+        ..Default::default()
+    });
+    let e = s.wait(0).unwrap().unwrap();
+    assert!(f.step(&mut s, &mut h, e).is_err());
+    assert_eq!(h.calls, 0);
+    f.release(&mut s).unwrap();
+}

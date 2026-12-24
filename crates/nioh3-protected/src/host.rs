@@ -65,12 +65,19 @@ impl ControlPlane {
         }
     }
 
-    fn mark_job_running(&self) {
+    fn mark_job_running(&self, title: bool) {
         let mut guard = match self.runtime_status.lock() {
             Ok(guard) => guard,
             Err(poisoned) => poisoned.into_inner(),
         };
         if let Some(object) = guard.as_object_mut() {
+            if title {
+                let n = object
+                    .get("pending_remote_calls")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
+                object.insert("pending_remote_calls".into(), json!(n + 1));
+            }
             object.insert("safe_to_shutdown".to_string(), Value::Bool(false));
             object.insert(
                 "error".to_string(),
@@ -374,7 +381,9 @@ fn respond(
                 "ok": true,
                 "result": result,
             });
-            if contract.response_valid(&response) {
+            if contract.response_valid(&response)
+                && crate::contract::title_reply_matches(payload, &response["result"])
+            {
                 (response, stop)
             } else {
                 // The shipped worker raises here, which the outer handler turns
@@ -504,6 +513,7 @@ fn dispatch(
                     | "runtime.character_snapshot"
                     | "runtime.prestige_snapshot"
                     | "runtime.title_progress_snapshot"
+                    | "runtime.title_progress_status"
                     | "runtime.prestige_status"
                     | "runtime.player_resources"
                     | "runtime.player_status"
@@ -565,11 +575,12 @@ fn dispatch(
                     | "runtime.search"
                     | "runtime.capture_grace"
                     | "runtime.live_batch_execute"
+                    | "runtime.title_progress_edit"
             );
             let shared = Arc::clone(application);
             let job_control = control.clone();
             if role == Role::Runtime {
-                control.mark_job_running();
+                control.mark_job_running(jobs.idle() && method == "runtime.title_progress_edit");
             }
             let job = jobs.start(method, cancellable, move |context| {
                 let mut guard = shared

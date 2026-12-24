@@ -1,0 +1,432 @@
+use super::{
+    eligibility,
+    projection::{project, Budget, Image},
+    *,
+};
+use crate::prestige;
+const SIDE_KEYS: [u32; 8] = [189, 190, 193, 38, 68, 122, 196, 132];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReviewError {
+    Unavailable,
+    Stale,
+    ReadOnly,
+    NotIncreasing,
+    TargetLimit,
+    GateUnverified,
+    RewardInvalid,
+}
+impl From<RuntimeError> for ReviewError {
+    fn from(_: RuntimeError) -> Self {
+        Self::Unavailable
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WriterCapability {
+    Unavailable,
+    Ordinary,
+    OrdinaryAndExistingDefeat,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Reason {
+    Event,
+    SidePath,
+    Absent,
+    Zero,
+    Counter,
+    Cap,
+    Acquired,
+    Eligibility,
+    Reward,
+    Writer,
+    Save,
+}
+impl Reason {
+    fn wire(self) -> &'static str {
+        match self {
+            Self::Event => "event_kind_unsupported",
+            Self::SidePath => "side_path_key_unsupported",
+            Self::Absent => "absent_defeat_entry_unverified",
+            Self::Zero => "zero_defeat_entry_unverified",
+            Self::Counter => "counter_unverified",
+            Self::Cap => "already_at_cap",
+            Self::Acquired => "already_acquired",
+            Self::Eligibility => "eligibility_unverified",
+            Self::Reward => "reward_unverified",
+            Self::Writer => "writer_unavailable",
+            Self::Save => "save_mode_readonly",
+        }
+    }
+}
+#[derive(Debug)]
+struct TitleEditPolicy<'a> {
+    rows: Vec<&'a Title>,
+    current: u64,
+    limit: u64,
+    before: Budget,
+}
+impl<'a> TitleEditPolicy<'a> {
+    fn for_group(
+        mut rows: Vec<&'a Title>,
+        order: Option<&[u32]>,
+        eligible: &BTreeSet<u32>,
+        budget: Option<Budget>,
+        writer: WriterCapability,
+        save: bool,
+    ) -> Result<Self, Reason> {
+        if save {
+            return Err(Reason::Save);
+        }
+        let first = *rows.first().ok_or(Reason::Counter)?;
+        match first.kind {
+            1 => return Err(Reason::Event),
+            0 if SIDE_KEYS.contains(&first.key) => return Err(Reason::SidePath),
+            2 if first.availability == Availability::Absent => return Err(Reason::Absent),
+            2 if first.count == Some(0) => return Err(Reason::Zero),
+            0 if first.key < 900 => (),
+            2 if first.key > 0 => (),
+            _ => return Err(Reason::Counter),
+        }
+        let current = first.count.ok_or(Reason::Counter)?;
+        let mut ids = BTreeSet::new();
+        if rows.len() > 4
+            || rows.iter().any(|s| {
+                s.count != Some(current)
+                    || s.availability != Availability::Present
+                    || s.acquisition == Acquisition::Unknown
+                    || (s.kind, s.key, s.category_id) != (first.kind, first.key, first.category_id)
+                    || !ids.insert(s.id)
+            })
+        {
+            return Err(Reason::Counter);
+        }
+        let mut limit = rows
+            .iter()
+            .map(|s| u64::from(s.threshold))
+            .max()
+            .ok_or(Reason::Counter)?;
+        if current >= limit {
+            return Err(Reason::Cap);
+        }
+        if rows.iter().all(|s| s.acquisition == Acquisition::Acquired) {
+            return Err(Reason::Acquired);
+        }
+        if first.kind == 2 {
+            limit = limit.min(999_999_999).min(current + 3)
+        }
+        let order = order.ok_or(Reason::Eligibility)?;
+        if order.len() != rows.len() || order.iter().copied().collect::<BTreeSet<_>>() != ids {
+            return Err(Reason::Eligibility);
+        }
+        rows.sort_by_key(|s| order.iter().position(|&id| id == s.id));
+        let awards = rows
+            .iter()
+            .filter(|s| s.acquisition != Acquisition::Acquired && u64::from(s.threshold) <= limit);
+        if awards.clone().any(|s| !eligible.contains(&s.id)) {
+            return Err(Reason::Eligibility);
+        }
+        let before = budget.filter(|b| b.valid()).ok_or(Reason::Reward)?;
+        for threshold in awards
+            .map(|s| u64::from(s.threshold))
+            .collect::<BTreeSet<_>>()
+        {
+            if project(&rows, current, threshold, before).is_none() {
+                limit = threshold.saturating_sub(1);
+                if limit <= current {
+                    return Err(Reason::Reward);
+                }
+                break;
+            }
+        }
+        if writer == WriterCapability::Unavailable
+            || (first.kind == 2 && writer != WriterCapability::OrdinaryAndExistingDefeat)
+        {
+            return Err(Reason::Writer);
+        }
+        Ok(Self {
+            rows,
+            current,
+            limit,
+            before,
+        })
+    }
+    fn plan(&self, target: u64) -> Result<Value, ReviewError> {
+        if target <= self.current {
+            return Err(ReviewError::NotIncreasing);
+        }
+        if target > self.limit {
+            return Err(ReviewError::TargetLimit);
+        }
+        project(&self.rows, self.current, target, self.before).ok_or(ReviewError::RewardInvalid)
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct Selection {
+    pub kind: u8,
+    pub key: u32,
+    pub target: u64,
+    pub snapshot_id: String,
+}
+#[derive(Clone, PartialEq, Eq)]
+pub struct Review {
+    pub response: Value,
+    pub before: String,
+    pub expected: Option<String>,
+    pub sites_verified: bool,
+    pub(crate) base: u64,
+    pub(crate) roots: [u64; 4],
+    pub(crate) defeat: Option<[u64; 5]>,
+}
+impl Review {
+    pub fn plan(&self) -> &Value {
+        &self.response["title_progress_review"]["preview"]
+    }
+}
+pub fn inspect(
+    m: &dyn InventoryMemory,
+    prestige_id: Option<&str>,
+    selection: Option<&Selection>,
+    writer: WriterCapability,
+) -> Result<Review, ReviewError> {
+    let profile = catalog_30002()?;
+    let a = once(m, prestige_id, selection, writer, profile)?;
+    let b = once(m, prestige_id, selection, writer, profile)?;
+    if a != b {
+        return Err(ReviewError::Stale);
+    }
+    Ok(a)
+}
+pub(super) fn once(
+    m: &dyn InventoryMemory,
+    prestige_id: Option<&str>,
+    selection: Option<&Selection>,
+    writer: WriterCapability,
+    profile: &Profile30002,
+) -> Result<Review, ReviewError> {
+    let base = checked_pointer(m.module_base())?;
+    verify_profile(m, profile)?;
+    let s = read_rows_30002(m, profile)?;
+    let ranks = read_table(
+        m,
+        base + EXPECTED_MANAGER_RVA,
+        RANK_TABLE_OFFSET,
+        RANK_COUNT,
+        28,
+        &profile.rank_table_sha256,
+    )?;
+    let (mut fame, mut points) = (0u32, 0u32);
+    for (raw, row) in ranks.as_chunks::<28>().0.iter().zip(&profile.ranks) {
+        fame = fame
+            .checked_add(read_u32(raw, 12)?)
+            .ok_or(ReviewError::RewardInvalid)?;
+        points = points
+            .checked_add(read_u32(raw, 20)?)
+            .ok_or(ReviewError::RewardInvalid)?;
+        if (fame, points) != (row.fame, row.points) {
+            return Err(ReviewError::RewardInvalid);
+        }
+    }
+    let p = prestige::snapshot(m, PlayerBuild::Pc30002)?;
+    if s.pid == 0
+        || s.birth == 0
+        || s.pid != p.pid
+        || s.birth != p.birth
+        || p.json()["prestige"]["owner_binding"] != s.owner_binding()
+        || prestige_id.is_some_and(|id| id != p.id())
+        || selection.is_some_and(|v| v.snapshot_id != s.id())
+    {
+        return Err(ReviewError::Stale);
+    }
+    let cache = ReadPageCache::new(m);
+    let image = Image::read(&cache, &s, &p)?;
+    let before = image.digest();
+    let wrapper = read_ptr(m, base + PlayerBuild::Pc30002.wrapper_rva())?;
+    if read_ptr(m, wrapper)? != s.owner {
+        return Err(ReviewError::Stale);
+    }
+    let roots = [s.owner, wrapper, s.record, s.body];
+    let mut defeat = None;
+    let sites_verified = sites::verify(m).is_ok();
+    let writer = if sites_verified {
+        writer
+    } else {
+        WriterCapability::Unavailable
+    };
+    let gates = eligibility::decode(&cache).ok();
+    let empty = BTreeSet::new();
+    let mut groups = BTreeMap::new();
+    for (i, row) in s.rows.iter().enumerate() {
+        groups
+            .entry((row.kind, row.key))
+            .or_insert_with(Vec::new)
+            .push((i, row));
+    }
+    let mut response = s.render()["title_progress"].take();
+    response["edit_version"] = json!(1);
+    response["prestige_snapshot_id"] = json!(p.id());
+    response["preview"] = Value::Null;
+    let mut expected = None;
+    for ((kind, key), members) in groups {
+        let row = members[0].1;
+        if members
+            .iter()
+            .any(|(_, s)| s.category_id != row.category_id)
+        {
+            return Err(ReviewError::Unavailable);
+        }
+        let rows = members.iter().map(|&(_, s)| s).collect::<Vec<_>>();
+        let order = (kind != 1 && gates.is_some())
+            .then(|| eligibility::order(&cache, &rows).ok())
+            .flatten();
+        let budget = p
+            .categories
+            .iter()
+            .find(|c| c.id == row.category_id && c.node.is_some())
+            .map(Budget::from);
+        let policy = TitleEditPolicy::for_group(
+            rows,
+            order.as_deref(),
+            gates.as_ref().map_or(&empty, |g| &g.allowed),
+            budget,
+            writer,
+            false,
+        );
+        for (i, _) in members {
+            let r = &mut response["titles"][i];
+            r["editable"] = json!(policy.is_ok());
+            r["read_only_reason"] = json!(policy.as_ref().err().map(|e| e.wire()));
+            r["max_target"] = json!(policy.as_ref().ok().map(|p| p.limit.to_string()));
+            r["max_delta"] = json!(policy
+                .as_ref()
+                .ok()
+                .map(|p| (p.limit - p.current).to_string()));
+        }
+        if let Some(v) = selection.filter(|v| (v.kind, v.key) == (kind, key)) {
+            let policy = policy.map_err(|e| match e {
+                Reason::Eligibility => ReviewError::GateUnverified,
+                Reason::Reward => ReviewError::RewardInvalid,
+                Reason::Event
+                | Reason::SidePath
+                | Reason::Absent
+                | Reason::Zero
+                | Reason::Counter
+                | Reason::Cap
+                | Reason::Acquired
+                | Reason::Writer
+                | Reason::Save => ReviewError::ReadOnly,
+            })?;
+            let mut plan = policy.plan(v.target)?;
+            let after = image
+                .expected(row, v.target, &plan)
+                .ok_or(ReviewError::RewardInvalid)?;
+            if kind == 2 {
+                let map = TitleMap::read(&cache, s.body + DEFEAT_MAP_OFFSET, DEFEAT_MAP_MAX)?;
+                let node = *map.index(&cache)?.get(&key).ok_or(ReviewError::Stale)?;
+                defeat = Some([map.sentinel, map.count, map.buckets, map.mask, node]);
+            }
+            let inputs = json!([
+                "nioh3/title-review/v1",
+                base,
+                roots,
+                defeat,
+                s.pid,
+                s.birth,
+                s.owner_binding(),
+                s.id(),
+                p.id(),
+                policy.limit,
+                plan,
+                gates.as_ref().ok_or(ReviewError::GateUnverified)?.evidence,
+                before,
+                after
+            ]);
+            plan["review_id"] = json!(format!("{:x}", Sha256::digest(inputs.to_string())));
+            response["preview"] = plan;
+            expected = Some(after);
+        }
+    }
+    if selection.is_some() && expected.is_none() {
+        return Err(ReviewError::ReadOnly);
+    }
+    if m.recheck_creation_filetime()? != s.birth || m.module_base() != base {
+        return Err(ReviewError::Stale);
+    }
+    Ok(Review {
+        sites_verified,
+        response: json!({"title_progress_review":response}),
+        before,
+        expected,
+        base,
+        roots,
+        defeat,
+    })
+}
+
+#[cfg(test)]
+#[path = "policy_tests.rs"]
+mod tests;
+
+/// Check every compact receipt field against this catalog, without a process.
+pub fn valid_plan(plan: &Value) -> bool {
+    fn rebuild(p: &Value) -> Option<Value> {
+        let parse = |k: &str| u32::try_from(p[k].as_u64()?).ok();
+        let key = parse("key")?;
+        let kind = u8::try_from(parse("kind")?).ok()?;
+        let current = p["current"].as_str()?.parse::<u64>().ok()?;
+        let target = p["target"].as_str()?.parse::<u64>().ok()?;
+        let read = |k: &str| u32::try_from(p["before"][k].as_u64()?).ok();
+        let b = Budget {
+            fame: read("fame")?,
+            rank: read("rank")?,
+            earned: read("earned")?,
+            spent: read("spent")?,
+        };
+        let mut rows = Vec::new();
+        let mut ids = Vec::new();
+        for def in catalog_30002()
+            .ok()?
+            .titles
+            .iter()
+            .filter(|d| d.key == key && d.kind == kind)
+        {
+            let sibling = p["siblings"]
+                .as_array()?
+                .iter()
+                .find(|s| s["id"] == def.id)?;
+            let acquisition = match sibling["before"].as_str()? {
+                "absent" => Acquisition::Absent,
+                "acquired" => Acquisition::Acquired,
+                "unacquired" => Acquisition::Unacquired,
+                _ => return None,
+            };
+            rows.push(Title {
+                id: def.id,
+                kind,
+                key,
+                threshold: def.threshold,
+                category_id: def.category_id,
+                fame: def.fame,
+                availability: Availability::Present,
+                acquisition,
+                count: Some(current),
+            });
+        }
+        for s in p["siblings"].as_array()? {
+            ids.push(u32::try_from(s["id"].as_u64()?).ok()?)
+        }
+        let policy = TitleEditPolicy::for_group(
+            rows.iter().collect(),
+            Some(&ids),
+            &ids.iter().copied().collect(),
+            Some(b),
+            WriterCapability::OrdinaryAndExistingDefeat,
+            false,
+        )
+        .ok()?;
+        let mut plan = policy.plan(target).ok()?;
+        plan["review_id"] = p["review_id"].clone();
+        Some(plan)
+    }
+    rebuild(plan).as_ref() == Some(plan)
+}

@@ -48,6 +48,7 @@ pub mod scan_bench_api;
 pub mod scroll_completion;
 pub mod scroll_route;
 mod shura_jade;
+mod title_progress;
 
 pub use app::{FinalizePlan, FinalizeStep, JobContext, Role, RoleApplication};
 pub use contract::Contract;

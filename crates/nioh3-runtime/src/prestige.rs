@@ -254,7 +254,7 @@ pub struct Category {
     pub fame: u32,
     pub earned: u32,
     pub spent: u32,
-    node: Option<u64>,
+    pub(crate) node: Option<u64>,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Snapshot {
@@ -267,7 +267,7 @@ pub struct Snapshot {
     category_map: Map,
     bonus_map: Map,
     pub categories: Vec<Category>,
-    bonuses: Vec<(u16, Option<u64>, u32, u32)>,
+    pub(crate) bonuses: Vec<(u16, Option<u64>, u32, u32)>,
 }
 pub(crate) fn owner_binding(pid: u32, birth: u64, owner: u64, record: u64, body: u64) -> String {
     format!(

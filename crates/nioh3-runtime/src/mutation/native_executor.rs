@@ -1653,7 +1653,7 @@ fn _shim_offsets() -> [u64; 7] {
 }
 
 #[cfg(windows)]
-mod windows_transport {
+pub(super) mod windows_transport {
     use super::*;
     use crate::mutation::win_session::{
         DebugEvent, DebugSession, RuntimeOwnerSession, RuntimeOwnerSnapshot, WindowsDebugSession,
@@ -1665,21 +1665,21 @@ mod windows_transport {
     /// This is real monotonic time before the redirect, matching the shipped
     /// `wait` of "15 s at a 50 ms poll" in spirit: an attach burst of thread and
     /// DLL events must not consume the observation period.
-    const DISPATCH_IDLE_DEADLINE_MS: u64 = 10_000;
+    pub(in crate::mutation) const DISPATCH_IDLE_DEADLINE_MS: u64 = 10_000;
     /// Hard safety cap on debug events for one dispatch.
     ///
     /// A runaway event stream must not keep the debugger attached forever, but
     /// this is a distinct condition with its own failure reason: an attach burst
     /// is not an idle miss.
-    const DISPATCH_EVENT_SAFETY_MAX: u64 = 10_000;
+    pub(in crate::mutation) const DISPATCH_EVENT_SAFETY_MAX: u64 = 10_000;
     /// Rounds allowed *after* the redirect, where the target already sits inside
     /// the shim. The round bound survives only here, so the unsafe window is
     /// never longer than the shipped 100-round bound it replaces.
-    const DISPATCH_POST_REDIRECT_ROUNDS: u64 = 100;
+    pub(in crate::mutation) const DISPATCH_POST_REDIRECT_ROUNDS: u64 = 100;
 
     /// The bounded window one dispatch may use before and after the redirect.
     #[derive(Debug, Clone, Copy)]
-    struct DispatchWindow {
+    pub(in crate::mutation) struct DispatchWindow {
         /// Pre-redirect acceptance deadline, measured with `Instant`.
         idle_deadline: std::time::Duration,
         /// Hard cap on loop iterations (one debug event or one wait timeout).
@@ -1691,11 +1691,54 @@ mod windows_transport {
     impl DispatchWindow {
         /// The shipped window: 10 s of idle observation before the redirect,
         /// then the unchanged 100-round post-redirect bound.
-        const PRODUCT: Self = Self {
+        pub(in crate::mutation) const PRODUCT: Self = Self {
             idle_deadline: std::time::Duration::from_millis(DISPATCH_IDLE_DEADLINE_MS),
             event_safety_max: DISPATCH_EVENT_SAFETY_MAX,
             post_redirect_rounds: DISPATCH_POST_REDIRECT_ROUNDS,
         };
+    }
+
+    /// Shared event budget. Only the idle phase uses an elapsed deadline.
+    #[derive(Default)]
+    pub(in crate::mutation) struct EventBudget {
+        rounds: u64,
+        post: u64,
+    }
+    impl EventBudget {
+        pub(in crate::mutation) fn next(
+            &mut self,
+            window: DispatchWindow,
+            elapsed: std::time::Duration,
+            redirected: bool,
+        ) -> Result<u64, (&'static str, RuntimeError)> {
+            self.rounds += 1;
+            if !redirected && elapsed >= window.idle_deadline {
+                return Err((
+                    STOP_IDLE_DEADLINE,
+                    dispatch_error("No accepted idle dispatch before timeout"),
+                ));
+            }
+            if self.rounds > window.event_safety_max {
+                return Err((
+                    STOP_EVENT_SAFETY_BOUND,
+                    dispatch_error(
+                        "Native dispatch event safety bound reached before the idle window",
+                    ),
+                ));
+            }
+            if redirected {
+                self.post += 1;
+                if self.post > window.post_redirect_rounds {
+                    return Err((
+                        STOP_POST_REDIRECT_BOUND,
+                        dispatch_error(
+                            "Native dispatch did not acknowledge before the post-redirect bound",
+                        ),
+                    ));
+                }
+            }
+            Ok(self.rounds)
+        }
     }
 
     /// Why the dispatch loop stopped.
@@ -1713,7 +1756,7 @@ mod windows_transport {
     /// never executed" from "the entry was executed and the ownership recheck
     /// rejected it": the rejected path is deliberately silent.
     #[derive(Debug, Clone, Copy, Default)]
-    struct DispatchDiagnostics {
+    pub(in crate::mutation) struct DispatchDiagnostics {
         rounds: u64,
         wait_timeouts: u64,
         create_process: u64,
@@ -1782,7 +1825,7 @@ mod windows_transport {
         Value::Object(threads)
     }
 
-    fn thread_cleanup_complete(snapshot: &RuntimeOwnerSnapshot) -> bool {
+    pub(in crate::mutation) fn thread_cleanup_complete(snapshot: &RuntimeOwnerSnapshot) -> bool {
         snapshot
             .threads
             .iter()
@@ -1792,7 +1835,7 @@ mod windows_transport {
     /// Establish one debugger-owned stop barrier for cleanup. Every event that
     /// is not the barrier is continued according to its actual ownership; a
     /// foreign exception is never swallowed as handled.
-    fn cleanup_barrier<S: RuntimeOwnerSession>(
+    pub(in crate::mutation) fn cleanup_barrier<S: RuntimeOwnerSession>(
         session: &mut S,
         diagnostics: &mut DispatchDiagnostics,
     ) -> Result<DebugEvent, RuntimeError> {
@@ -2349,6 +2392,21 @@ mod windows_transport {
             .ok_or_else(|| rejected("Native receipt has no operation identity"))
     }
 
+    /// Adopt the precise event handle before installing the two owned slots.
+    pub(in crate::mutation) fn enroll<S: RuntimeOwnerSession>(
+        session: &mut S,
+        event: &DebugEvent,
+        entry: u64,
+        target: u64,
+    ) -> Result<bool, RuntimeError> {
+        let Some(handle) = event.thread_handle else {
+            return Ok(false);
+        };
+        session.adopt_thread(event.tid, handle)?;
+        session.arm_thread(event.tid, entry, target)?;
+        Ok(true)
+    }
+
     /// The shipped `_run` loop, in the synchronous shape this crate publishes:
     /// one dispatch, one durable receipt, no replay. It returns `Ok(())` when
     /// the receipt is settled either way and `Err` when ownership is retained.
@@ -2640,37 +2698,18 @@ mod windows_transport {
             }
             let mut armed = false;
             let mut chosen = None;
-            let mut rounds: u64 = 0;
-            let mut post_redirect_rounds: u64 = 0;
+            let mut budget = EventBudget::default();
             while chosen.is_none() {
-                rounds += 1;
-                diagnostics.rounds = rounds;
-                if !redirected && started.elapsed() >= window.idle_deadline {
-                    // Real monotonic time before the redirect: an attach burst of
-                    // thread and DLL events must not consume the window.
-                    diagnostics.stop_reason = STOP_IDLE_DEADLINE;
-                    failure = Some(dispatch_error("No accepted idle dispatch before timeout"));
-                    break;
-                }
-                if rounds > window.event_safety_max {
-                    diagnostics.stop_reason = STOP_EVENT_SAFETY_BOUND;
-                    failure = Some(dispatch_error(
-                        "Native dispatch event safety bound reached before the idle window",
-                    ));
-                    break;
-                }
-                if redirected {
-                    // Every iteration after the redirect counts, exactly like the
-                    // shipped round bound, so the unsafe window is never longer.
-                    post_redirect_rounds += 1;
-                    if post_redirect_rounds > window.post_redirect_rounds {
-                        diagnostics.stop_reason = STOP_POST_REDIRECT_BOUND;
-                        failure = Some(dispatch_error(
-                            "Native dispatch did not acknowledge before the post-redirect bound",
-                        ));
+                let next = budget.next(window, started.elapsed(), redirected);
+                diagnostics.rounds = budget.rounds;
+                let rounds = match next {
+                    Ok(rounds) => rounds,
+                    Err((reason, error)) => {
+                        diagnostics.stop_reason = reason;
+                        failure = Some(error);
                         break;
                     }
-                }
+                };
                 let Some(event) = session.wait(100)? else {
                     diagnostics.wait_timeouts += 1;
                     if rounds > 20 && !redirected {
@@ -2692,9 +2731,7 @@ mod windows_transport {
                     } else {
                         diagnostics.create_thread += 1;
                     }
-                    if let Some(handle) = event.thread_handle {
-                        session.adopt_thread(event.tid, handle)?;
-                        session.arm_thread(event.tid, entry, target)?;
+                    if enroll(session, &event, entry, target)? {
                         diagnostics.threads_armed += 1;
                     }
                     session.resume(&event, true)?;
