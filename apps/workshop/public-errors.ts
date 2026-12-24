@@ -1,4 +1,37 @@
 import { data } from "./model";
+import type { Receipt } from "./title-progress-model";
+
+type TitleCode = NonNullable<Exclude<Receipt, {state:"none"}>["error"]>;
+export const titleMutationMessages: Record<TitleCode,string> = {
+  TITLE_PROGRESS_UNSUPPORTED: "当前游戏版本不支持修改称号进度。",
+  TITLE_PROGRESS_REFUSED: "称号进度修改被拒绝，请重新读取人物数据。",
+  TITLE_PROGRESS_STALE: "游戏进程或角色状态已变化，请重新读取称号进度。",
+  TITLE_PROGRESS_UNAVAILABLE: "暂时无法修改称号进度，请重新读取。",
+  TITLE_PROGRESS_READ_ONLY: "这项称号进度仅供查看，请在游戏中达成。",
+  TITLE_PROGRESS_NOT_INCREASING: "目标进度必须高于当前进度。",
+  TITLE_PROGRESS_TARGET_LIMIT: "目标进度超出本次范围，请按提示调整。",
+  TITLE_PROGRESS_GATE_UNVERIFIED: "尚未核实取得条件，仅供查看。",
+  TITLE_PROGRESS_REWARD_INVALID: "无法核实奖励，请重新读取恩惠点数。",
+  TITLE_PROGRESS_ID_CONFLICT: "修改记录不匹配，请核对上次修改。",
+  TITLE_PROGRESS_RECOVERY_REQUIRED: "结果尚未确认，请核对上次修改，勿重复写入。",
+  TITLE_PROGRESS_MODE_BLOCKED: "当前游戏状态不允许修改，未写入。",
+  TITLE_PROGRESS_IDLE_TIMEOUT: "等待游戏空闲超时，请核对上次修改。",
+  TITLE_PROGRESS_OWNER_PENDING: "游戏操作尚未结束，请稍后核对。",
+  TITLE_PROGRESS_READBACK_MISMATCH: "实际进度或奖励与预览不符，请核对上次修改。",
+  TITLE_PROGRESS_RECEIPT_IO: "无法保存或读取修改记录，请检查存储空间并核对上次修改。",
+  TITLE_PROGRESS_DISPATCH_UNCERTAIN: "无法确认游戏是否执行了修改，请勿重复写入。",
+  TITLE_PROGRESS_CANCELLED: "称号进度修改已取消，请核对游戏内进度。",
+};
+
+const titleMutationPatterns = Object.entries(titleMutationMessages).map(
+  ([code,label]): [RegExp,string] => [new RegExp("\\b" + code + "\\b"), label],
+);
+
+export function titleMutationError(error: unknown) {
+  const code = errorText(error).match(/\bTITLE_PROGRESS_[A-Z_]+\b/)?.[0];
+  return code && Object.hasOwn(titleMutationMessages,code)
+    ? titleMutationMessages[code as TitleCode] : titleMutationMessages.TITLE_PROGRESS_UNAVAILABLE;
+}
 
 export type ErrorSubject = "scroll" | "equipment";
 
@@ -323,6 +356,7 @@ export function publicError(
     [/\bTITLE_PROGRESS_REFUSED\b/, "已拒绝读取称号进度，请重新读取角色数据后重试。"],
     [/\bTITLE_PROGRESS_STALE\b/, "游戏进程或角色状态已变化，请重新读取称号进度。"],
     [/\bTITLE_PROGRESS_UNAVAILABLE\b/, "暂时无法读取称号进度。可重新读取人物数据。"],
+    ...titleMutationPatterns,
     [/\bTITLE_PROGRESS_SNAPSHOT_EXPECTED\b/, "未收到有效的称号进度快照，请重新读取。"],
     [/GAME_RUNNING_CLOSE_REQUIRED/, "安装、更新或还原护眼插件前，请关闭游戏。"],
     [/VISUAL_GAME_STATE_UNKNOWN/, "无法检测游戏是否运行。"],

@@ -1,5 +1,6 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
+import { TitleProgressPanel } from "./TitleProgressPanel";
 import { PlayerEditor } from "./PlayerEditor";
 import { setUiLocale } from "./presentation";
 import "./style.css";
@@ -18,5 +19,8 @@ document.documentElement.dataset.surface = "workshop";
 
 const root = document.getElementById("root");
 if (root) {
-  createRoot(root).render(<PlayerEditor />);
+  const save = new URLSearchParams(location.search).has("save");
+  createRoot(root).render(<React.StrictMode>
+    {save ? <TitleProgressPanel mode="save" snapshot={null} /> : <PlayerEditor />}
+  </React.StrictMode>);
 }

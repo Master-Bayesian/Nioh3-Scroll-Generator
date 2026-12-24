@@ -2708,3 +2708,63 @@ R5 初版	R5 First clear	R5 初版
 本轮搜索没有进展，已停止自动搜索。	Automatic search stopped because this pass made no progress.	今回の検索に進展がなかったため、自動検索を停止しました。
 已自动续搜 8 轮，可手动继续。	Automatic search stopped after 8 passes. You can continue manually.	自動検索を8回で停止しました。手動で続行できます。
 清单中有其他存档或旧快照的装备，请移除并重新核对。	Remove and reverify queued equipment from another save or an older snapshot.	別のセーブまたは古い読み込み時点の装備をリストから削除し、再確認してください。
+事件称号需在游戏中达成。	Complete this event in the game.	ゲーム内でイベントを達成してください。
+这项进度还会影响其他记录，仅供查看。	This counter also affects other records. View only.	他の記録にも影響するため閲覧のみです。
+尚无讨伐记录，请先在游戏中讨伐。	No defeat record yet. Defeat this enemy in the game first.	討伐記録がありません。先にゲーム内で討伐してください。
+讨伐次数为零，请先在游戏中讨伐。	The recorded count is zero. Defeat this enemy in the game first.	討伐回数がゼロです。先にゲーム内で討伐してください。
+无法核实进度，请重新读取。	Progress could not be verified. Reload it.	進捗を確認できません。再読み込みしてください。
+已达最高目标值。	Highest threshold reached.	最高達成値に到達しました。
+已取得该称号。	Title already obtained.	取得済みの称号です。
+当前版本暂未开放称号进度修改。	Title editing is disabled in this version.	このバージョンでは称号の進捗変更は無効です。
+存档模式仅供查看。	View only in save mode.	セーブデータでは閲覧のみです。
+称号进度仅支持在游戏运行时读取。	Title progress can only be read while the game is running.	称号の進捗はゲーム起動中のみ読み込めます。
+提高进度	Increase progress	進捗を増やす
+提高进度：{name}	Increase progress for {name}	「{name}」の進捗を増やす
+实时 · 仅可提高	Live · increases only	リアルタイム・増加のみ
+设为目标值 {target}	Set to threshold {target}	達成値 {target} に設定
+本次增加 {delta}	Increase by {delta}	今回 {delta} 増やす
+这些称号共用同一项进度。	These titles share one counter.	これらの称号は同じ進捗を共有します。
+取得的称号和奖励无法通过降低进度撤销。	Lowering progress cannot undo titles or rewards.	進捗を下げても取得した称号や報酬は取り消せません。
+确认提高进度	Confirm increase	進捗の増加を確定
+目标值 {target}	Threshold {target}	達成値 {target}
+此前已达标	Threshold already met	達成値に到達済み
+名声 {nominal} · 实得 +{credit}	Reputation {nominal} · credited +{credit}	名声 {nominal}・実際の加算 +{credit}
+已达名声上限	Reputation capped	名声上限に到達
+本次不会取得新称号。	No new titles this time.	今回、新たに取得する称号はありません。
+累计恩惠点数	Prestige Points earned	獲得恩恵ポイント
+已分配点数（不变）	Spent points (unchanged)	割り振り済みポイント（変更なし）
+核对称号进度	Review title progress	称号の進捗を確認
+当前 {current} · 目标值 {threshold} · 可输入 {min}–{max} · 关联 {count} 个称号	Current {current} · Threshold {threshold} · Enter {min}–{max} · Linked titles {count}	現在 {current}・達成値 {threshold}・入力範囲 {min}～{max}・関連称号 {count} 件
+目标进度	Target progress	変更後の進捗
+按此增加后还差 {gap}，不会自动继续。	This increase leaves {gap} to go. Further increases are manual.	今回の増加後も残り {gap} です。自動では続行しません。
+正在核对奖励…	Checking rewards…	報酬を確認中…
+请在范围内输入半角正整数，不含空格、符号或前导零。	Enter a positive whole number in range using digits 0–9, without spaces, signs or leading zeros.	範囲内の正の整数を半角数字で入力してください。空白、記号、先頭のゼロは使えません。
+这项统计也可能用于其他游戏记录。	Other game records may use this counter.	この統計は他のゲーム記録にも使われる可能性があります。
+我了解取得的称号和奖励无法撤销。	I understand that titles and rewards cannot be undone.	取得した称号や報酬を取り消せないことを理解しました。
+返回修改	Back to editing	編集に戻る
+原游戏进程已结束，请重新读取并核对称号进度。	The original game session ended. Reload and check progress.	元のゲームが終了しました。再読み込みして進捗を確認してください。
+称号进度已核对，请在游戏中确认并正常存档。	Progress verified. Check the game and save normally.	進捗を確認しました。ゲーム内で確認し、通常どおりセーブしてください。
+称号进度未改变，未重复写入。	Progress is unchanged. No repeat write was made.	進捗は変わっていません。再書き込みは行っていません。
+请到“修罗血玉”核对上次操作。	Check the previous operation under Shura Blood Jade.	「修羅血玉」で前回の操作を確認してください。
+请到“称号与恩惠点数”核对上次修改。	Check the previous change under Titles and Prestige Points.	「称号と恩恵ポイント」で前回の変更を確認してください。
+核对期间仅供查看，不会重复写入。	View only until checked. Checking never repeats a write.	確認が済むまで閲覧のみです。再書き込みは行いません。
+核对上次修改	Check previous change	前回の変更を確認
+正在提高称号进度…	Increasing title progress…	称号の進捗を増加中…
+正在核对上次修改…	Checking the previous change…	前回の変更を確認中…
+当前游戏版本不支持修改称号进度。	This game version does not support title changes.	このゲームバージョンでは称号の進捗を変更できません。
+称号进度修改被拒绝，请重新读取人物数据。	Title change refused. Reload player data.	称号の進捗変更が拒否されました。人物データを再読み込みしてください。
+暂时无法修改称号进度，请重新读取。	Title changes are unavailable. Reload progress.	現在、称号の進捗を変更できません。再読み込みしてください。
+这项称号进度仅供查看，请在游戏中达成。	View only. Complete this title in the game.	閲覧専用です。ゲーム内で称号を取得してください。
+目标进度必须高于当前进度。	Enter a value above current progress.	現在の進捗より大きな値を入力してください。
+目标进度超出本次范围，请按提示调整。	Set a target within the displayed range.	表示された範囲内で目標を設定してください。
+尚未核实取得条件，仅供查看。	Requirements could not be verified. View only.	取得条件を確認できないため閲覧のみです。
+无法核实奖励，请重新读取恩惠点数。	Rewards could not be verified. Reload Prestige Points.	報酬を確認できません。恩恵ポイントを再読み込みしてください。
+修改记录不匹配，请核对上次修改。	The records differ. Check the previous change.	変更記録が一致しません。前回の変更を確認してください。
+结果尚未确认，请核对上次修改，勿重复写入。	Result unknown. Check the previous change before trying again.	結果が未確認です。再度書き込まず、前回の変更を確認してください。
+当前游戏状态不允许修改，未写入。	The current game mode blocked this change. Nothing was written.	現在のゲーム状態では変更できません。書き込みは行われませんでした。
+等待游戏空闲超时，请核对上次修改。	The game stayed busy. Check the previous change.	ゲームの待機時間を超えました。前回の変更を確認してください。
+游戏操作尚未结束，请稍后核对。	A game operation is still running. Check again later.	ゲームの処理中です。しばらくしてから確認してください。
+实际进度或奖励与预览不符，请核对上次修改。	Progress or rewards differ from the preview. Check the previous change.	進捗または報酬がプレビューと異なります。前回の変更を確認してください。
+无法保存或读取修改记录，请检查存储空间并核对上次修改。	Cannot save or read the record. Check storage and the previous change.	変更記録を保存または読み込めません。空き容量と前回の変更を確認してください。
+无法确认游戏是否执行了修改，请勿重复写入。	The game may have applied the change. Do not submit again.	ゲームへの反映を確認できません。再度書き込まないでください。
+称号进度修改已取消，请核对游戏内进度。	Change cancelled. Check progress in the game.	変更をキャンセルしました。ゲーム内の進捗を確認してください。

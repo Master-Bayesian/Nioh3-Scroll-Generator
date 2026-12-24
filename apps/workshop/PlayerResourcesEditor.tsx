@@ -18,9 +18,10 @@ const rankName=(rank:number)=>catalog.ranks.find(r=>r.index===rank)?.name??"—"
 type Review={snapshot:Snapshot;field:Field;clan:number;before:string;after:string;stored?:string};
 
 /** Decimal strings stay exact from input through review, transport and receipts. */
-export function PlayerResourcesEditor({section,onBusy}:{section:ResourceSection;onBusy?:(busy:boolean)=>void}){
+export function PlayerResourcesEditor({section,onBusy,titleBlocked=false}:{titleBlocked?:boolean;section:ResourceSection;onBusy?:(busy:boolean)=>void}){
   const [snapshot,setSnapshot]=useState<Snapshot|null>(null),[message,setMessage]=useState("");
-  const [pending,setPending]=useState<string|null>(reference),[blocked,setBlocked]=useState(false);
+  const [pending,setPending]=useState<string|null>(reference),[prestigeBlocked,setBlocked]=useState(false);
+  const blocked=titleBlocked||prestigeBlocked;
   const [review,setReview]=useState<Review|null>(null),[busy,setBusy]=useState(false);
   const [draft,setDraft]=useState(""),[gloryDraft,setGloryDraft]=useState(""),[clan,setClan]=useState(0),[targetRank,setTargetRank]=useState("0");
   const mounted=useRef(false),running=useRef(false),callbacks=useRef(onBusy),heading=useRef<HTMLHeadingElement>(null);
@@ -143,7 +144,7 @@ export function PlayerResourcesEditor({section,onBusy}:{section:ResourceSection;
           ?localize(rankName(Number(review.before)))+" → "+localize(rankName(Number(review.after)))
           :review.before+" → "+review.after}</dd></div>
         {review.stored!==undefined&&<div><dt>修改后的武家贡献</dt><dd>{review.stored}</dd></div>}</dl>
-      <div className="character-actions"><button className="primary" disabled={busy} onClick={()=>void write()}>确认写入人物数据</button>
+      <div className="character-actions"><button className="primary" disabled={busy||blocked} onClick={()=>void write()}>确认写入人物数据</button>
         <button disabled={busy} onClick={()=>setReview(null)}>取消</button></div></section>}
     {snapshot&&<div className="player-resource-grid">
       <section className="player-resource-card" data-resource-field={section}>

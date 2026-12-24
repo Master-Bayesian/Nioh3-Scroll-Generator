@@ -96,6 +96,8 @@ Prestige points support ranks through 22 and fame through 1100 on PC 2.0.2.0, an
 
 On verified PC 3.0.2.0, the Player Editor also displays **read-only** progress for all 9 categories and 477 titles (`runtime.title_progress_snapshot`, `editable: false`, adapted from PR #74 with official `archive_17.bin` zh-CN/en-US/ja-JP names and conditions). Title writes remain closed pending controlled threshold, defeat, and reload verification.
 
+**Unreleased Title Progress UI (T2).** The existing category panel accepts an optional paired live snapshot. Eligible unclaimed titles open one inline increase editor. The worker supplies limits and the complete shared-counter reward preview. Review requires explicit consent for awards. Points and title drafts are exclusive. A retained operation or a pending worker record blocks competing live writes until reconciliation. Recovery checks the original operation without resubmitting it. Legacy, save and unavailable-writer views stay read-only. The production writer remains disabled. [Model tests](../../apps/desktop/tests/title-progress-model.test.ts) and the [three-locale Chromium fixture](../../apps/workshop/verify-prestige.mjs) cover the UI. Native WebView2, packaged, live and reload acceptance of this flow remain open.
+
 Implementation and offline regression coverage live in [nioh3-runtime](../../crates/nioh3-runtime/src/player_resources.rs), [prestige](../../crates/nioh3-runtime/src/prestige.rs), [title_progress](../../crates/nioh3-runtime/src/title_progress.rs), and the [protected contract tests](../../crates/nioh3-protected/tests/player_resources_contract.rs). Live write and in-game persistence acceptance are pending.
 
 ### Shura Blood Jade and Cumulative Boon

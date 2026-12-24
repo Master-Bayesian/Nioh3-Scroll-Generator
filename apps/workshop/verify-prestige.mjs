@@ -1,4 +1,4 @@
-// Scripted browser verification for unified Prestige Points editor & read-only PC 3.00.02 title progress.
+// Scripted browser verification for unified Prestige Points editor & gated PC 3.00.02 title progress.
 // Runs without an installed game, native host, or save file.
 import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -11,7 +11,8 @@ const outputDir =
   outDirArgIndex >= 0 && process.argv[outDirArgIndex + 1]
     ? process.argv[outDirArgIndex + 1]
     : process.env.NIOH3_UI_OUTPUT ||
-      "D:\\Nioh3_v080_deliverables\\deliverables\\v0820-feedback-triage\\v4-evidence\\prestige";
+      join(process.env.NIOH3_BUILD_ROOT || "D:/Nioh3_v080_deliverables",
+        "deliverables/v0822-title-progress-acceptance/wave-t2/browser");
 
 const legacyCatalog = JSON.parse(
   await readFile("crates/nioh3-runtime/src/title_progress_catalog.json", "utf8"),
@@ -109,7 +110,8 @@ const bundle = await build({
   outdir: outputDir,
   format: "esm",
   platform: "browser",
-  jsx: "automatic",
+  jsx: "transform", jsxFactory: "localizedElement", inject:["apps/workshop/presentation-jsx.ts"],
+  tsconfigRaw:{compilerOptions:{jsx:"react",jsxFactory:"localizedElement"}},
   define: { "process.env.NODE_ENV": '"production"' },
   loader: { ".woff2": "dataurl", ".png": "dataurl", ".svg": "dataurl", ".json": "json" },
 });
@@ -131,6 +133,7 @@ try {
   await page.addInitScript(
     ({ prestige, titleProgress }) => {
       window.__fixture = prestige.prestige; window.__calls = [];
+      window.__mode = "legacy";
       window.__titleFail = false;
       window.__prestigeOutcome = "verified";
       window.nioh = {};
@@ -153,13 +156,84 @@ try {
             return { prestige_edit: { operation_id: req.params.operation_id, state: window.__prestigeOutcome, category_id: req.params.category_id, before: 500, after: req.params.available, process_id: req.params.process_id, process_birth: req.params.process_birth, error: null } };
           }
           if (req.method === "runtime.prestige_snapshot") return prestige;
+          if (req.method === "runtime.title_progress_status") {
+            if (window.__mode === "legacy") throw Error("UNKNOWN_METHOD");
+            return {title_progress_edit:window.receipt ?? {state:"none",operation_id:req.params.operation_id ?? null}};
+          }
+          if (req.method === "runtime.title_progress_edit") {
+            const p = req.params;
+            if (!p.confirmed || p.operation_id !== localStorage.getItem("nioh3-title-progress-operation-v1") ||
+                p.review_id !== window.plan.review_id || p.target !== window.plan.target ||
+                p.owner_binding !== prestige.prestige.owner_binding || p.prestige_snapshot_id !== prestige.prestige.snapshot_id ||
+                p.snapshot_id !== titleProgress.title_progress.snapshot_id || p.key !== window.plan.key || p.kind !== window.plan.kind)
+              throw Error("TITLE_PROGRESS_STALE");
+            window.receipt = {operation_id:p.operation_id,plan:window.plan,process_id:p.process_id,process_birth:p.process_birth,
+              owner_binding:p.owner_binding,snapshot_id:p.snapshot_id,prestige_snapshot_id:p.prestige_snapshot_id,
+              state:"uncertain",outcome:null,error:"TITLE_PROGRESS_DISPATCH_UNCERTAIN"};
+            throw Error("Lost fixture response");
+          }
+          if (req.method === "runtime.title_progress_recover") {
+            if (req.params.operation_id !== window.receipt.operation_id) throw Error("TITLE_PROGRESS_ID_CONFLICT");
+            const result = {title_progress_edit:{...window.receipt,state:"recovered",outcome:"applied",error:null}};
+            window.receipt = null;
+            window.settled = true;
+            prestige.prestige.snapshot_id = "e".repeat(64);
+            titleProgress.title_progress.snapshot_id = "f".repeat(64);
+            Object.assign(prestige.prestige.categories.find(c => c.category_id === window.plan.category_id),window.plan.expected);
+            return {job_id:"fixture-recovery",kind:req.method,state:"completed",sequence:1,cancellable:false,
+              progress:null,result,error:null};
+          }
           if (req.method === "runtime.title_progress_snapshot") {
+            if (req.params.edit_version && window.__mode === "fallback") throw Error("TITLE_PROGRESS_UNAVAILABLE");
+            if (req.params.edit_version && window.__mode === "legacy") throw Error("INVALID_REQUEST");
             if (window.holdTitles) {
               await new Promise(resolve => { window.releaseTitles = resolve; });
               throw Error("obsolete");
             }
             if (window.__titleFail) throw new Error("TITLE_PROGRESS_UNAVAILABLE: synthetic failure");
-            return window.switched ? { title_progress: { ...titleProgress.title_progress, owner_binding: "b".repeat(64) } } : titleProgress;
+            if (window.switched) return {title_progress:{...titleProgress.title_progress,owner_binding:"b".repeat(64)}};
+            if (!req.params.edit_version) return titleProgress;
+            if (req.params.prestige_snapshot_id !== prestige.prestige.snapshot_id) throw Error("TITLE_PROGRESS_STALE");
+            const titles = titleProgress.title_progress.titles.map(t => {
+              const locked = {...t,read_only_reason:"writer_unavailable",max_target:null,max_delta:null};
+              if (window.__mode === "disabled") return locked;
+              if (t.kind === 1) return {...locked,read_only_reason:"event_kind_unsupported"};
+              if (t.id === 927) return {...locked,read_only_reason:"absent_defeat_entry_unverified"};
+              if (t.id === 11953) return {...locked,count:"0",read_only_reason:"zero_defeat_entry_unverified"};
+              if (t.id === 2829) return {...t,count:"12",acquisition:"unacquired",editable:true,
+                read_only_reason:null,max_target:"15",max_delta:"3"};
+              if (t.kind !== 0 || ![207,195].includes(t.key)) return {...locked,read_only_reason:"eligibility_unverified"};
+              if (window.settled && t.key === window.plan.key) return {...locked,count:window.plan.target,
+                acquisition:"acquired",read_only_reason:"already_at_cap"};
+              const count = t.key === 207 ? 50000 : 10, max = t.key === 207 ? 3000000 : 1000;
+              return {...t,count:String(count),editable:true,acquisition:"unacquired",read_only_reason:null,
+                max_target:String(max), max_delta:String(max-count)};
+            });
+            const enhanced = {...titleProgress.title_progress,titles,edit_version:1,
+              prestige_snapshot_id:prestige.prestige.snapshot_id,preview:null};
+            const selected = req.params.review;
+            if (selected) {
+              if (window.holdPreview) await new Promise(resolve => { window.releasePreview = resolve; });
+              const rows = titles.filter(t => t.kind === selected.kind && t.key === selected.key);
+              const category = prestige.prestige.categories.find(c => c.category_id === rows[0].category_id);
+              const {fame,rank,earned,spent,available} = category;
+              const before = {fame,rank,earned,spent,available};
+              let score = fame;
+              const siblings = rows.map(t => {
+                const gained = Number(selected.target) >= t.threshold;
+                const credit = gained ? Math.min(t.fame,1250-score) : 0;
+                score += credit;
+                return {id:t.id,threshold:t.threshold,before:t.acquisition,after:gained?"acquired":t.acquisition,
+                  nominal_fame:t.fame,credited_fame:credit};
+              });
+              const added = score >= 1250 ? 100 : 0;
+              enhanced.preview = {kind:selected.kind,key:selected.key,category_id:category.category_id,current:rows[0].count,
+                target:selected.target,review_id:"d".repeat(64),siblings,before,
+                expected:{fame:score,rank:added?25:rank,earned:earned+added,spent,available:available+added},
+                fame_delta:score-fame,earned_delta:added};
+              window.plan = enhanced.preview;
+            }
+            return {title_progress_review:enhanced};
           }
           if (req.method === "runtime.player_resources") {
             return { player_resources: { process_id: 4242, process_birth: "133700000000000000", snapshot_id: "d".repeat(64), experimental: true, ingot_owned: true, ingot: "1000", ingot_max: "9999999999999", fragments: "10", fragments_max: "999999999", glory: "5000", glory_max: "2000000000", glory_editable: true, current_clan_id: 1, clans: [] } };
@@ -432,9 +506,206 @@ try {
 
   // 6. Verify ZERO title mutation IPC calls were ever made
   const calls = await page.evaluate(() => window.__calls.map((c) => c.method));
-  const forbidden = calls.filter((m) => /title_progress_(edit|status|recover)/.test(m));
+  const forbidden = calls.filter((m) => /title_progress_(edit|recover)/.test(m));
   assert.deepEqual(forbidden, [], "Forbidden title mutation IPC calls detected");
   checks.push("zero-title-mutations");
+  // Legacy workers reject both opt-in methods. Fallback reads stay passive.
+  assert.ok(calls.includes("runtime.title_progress_status"));
+  await page.evaluate(() => {
+    window.__mode = "disabled";
+    for (const category of window.__fixture.categories) {
+      Object.assign(category, {rank:24,fame:1220,earned:1400,spent:1174,available:226});
+    }
+  });
+  await page.click(".prestige-toolbar button");
+  await page.getByText("当前版本暂未开放称号进度修改。").first().waitFor();
+  const edit = page.locator('[data-action="edit-title"]').first();
+  assert.equal(await edit.count(),0);
+  await page.evaluate(() => { window.__mode = "fallback"; });
+  await page.click(".prestige-toolbar button");
+  await page.waitForSelector("[data-title-id]");
+  assert.equal(await edit.count(),0);
+  assert.deepEqual(await page.evaluate(()=>window.__calls.slice(-2).map(c=>c.params.edit_version ?? 0)),[1,0]);
+  checks.push("legacy-fallback-and-writer-unavailable");
+  await page.evaluate(() => { window.__mode = "enhanced"; });
+  await page.click(".prestige-toolbar button");
+  await edit.waitFor();
+  const target = page.locator('.title-editor input[type="text"]');
+  const shortcut = page.locator('[data-action="title-shortcut"]');
+  const review = page.locator('[data-action="review-title"]');
+  const confirm = page.locator('[data-action="confirm-title"]');
+  const consent = page.locator(".title-consent input");
+  const points = page.locator('[data-action="edit-prestige-points"]');
+  const previews = () => page.evaluate(() => window.__calls.filter(c=>c.params.review).length);
+  const screenshot = async name => page.screenshot({path:join(outputDir,name+".png"),fullPage:true});
+  await points.click();
+  assert.ok(await edit.isDisabled());
+  await page.locator(".prestige-points-inline-editor button").last().click();
+  await edit.click();
+  assert.ok(await points.isDisabled());
+  assert.equal(await target.evaluate(el => el === document.activeElement),true);
+  for (const value of [" 50001","050001","+50001","50001.0","５０００１","50000","3000001"]) {
+    await target.fill(value);
+    assert.ok(await review.isDisabled());
+    assert.ok((await page.locator("#title-validation").innerText()).length > 0);
+  }
+  await target.dispatchEvent("compositionstart");
+  await target.fill("600000");
+  await page.waitForTimeout(350);
+  assert.equal(await previews(),0);
+  await page.evaluate(()=>{ window.holdPreview = true; });
+  await target.dispatchEvent("compositionend");
+  await page.waitForFunction(()=>!!window.releasePreview);
+  await page.evaluate(()=>{ window.holdPreview = false; });
+  await target.fill("600001");
+  await page.locator(".title-projection").waitFor();
+  await page.evaluate(()=>window.releasePreview());
+  await target.press("Enter");
+  await page.locator(".prestige-list-heading h4").click();
+  assert.ok((await page.locator(".title-projection").innerText()).includes("600001"));
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(()=>document.activeElement?.getAttribute("data-action")==="edit-title");
+  await edit.click();
+  await shortcut.click();
+  assert.equal(await target.inputValue(),"600000");
+  await page.click(".prestige-pager button:last-of-type");
+  assert.equal(await target.count(),0);
+  await page.click('[data-title-category="29207"]');
+  await edit.click();
+  await shortcut.click();
+  assert.equal(await target.inputValue(),"15");
+  await page.getByText("按此增加后还差 35，不会自动继续。").waitFor();
+  await page.getByText("本次不会取得新称号。").waitFor();
+  await review.click();
+  assert.equal(await consent.count(),0);
+  assert.ok(await confirm.isEnabled());
+  await page.keyboard.press("Escape");
+  await page.getByText("尚无讨伐记录，请先在游戏中讨伐。").waitFor();
+  await page.getByText("讨伐次数为零，请先在游戏中讨伐。").waitFor();
+  checks.push("exclusive-editing-ime-stale-preview-shortcuts-focus-zero-award");
+  await page.click('[data-title-category="1486"]');
+  await edit.click();
+  await target.fill("1000");
+  await page.locator(".title-projection").waitFor();
+  await page.click("#player-ingot-tab");
+  await page.click("#player-prestige-tab");
+  await edit.waitFor();
+  assert.equal(await target.count(),0);
+  await page.click('[data-title-category="1486"]');
+  const geometry = [];
+  async function measure(stage) {
+    for (const locale of ["zh-CN","en-US","ja-JP"]) {
+      for (const [width,height] of [[1280,720],[1366,768],[1920,1080]]) {
+        await page.setViewportSize({width,height});
+        for (const scale of [80,100,125,150]) {
+          const cell = await page.evaluate(async ({locale,scale}) => {
+            window.setLocale(locale);
+            document.documentElement.style.setProperty("--ui-font-scale",String(scale/100));
+            document.documentElement.dataset.fontScale=String(scale);
+            await new Promise(resolve => requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+            const controls = [...document.querySelectorAll(".player-editor :is(button,input)")];
+            const clipped = controls.filter(el => {
+              const box = el.getBoundingClientRect();
+              return box.width <= 0 || box.height <= 0 || box.left < -1 || box.right > innerWidth+1 ||
+                el.scrollWidth > el.clientWidth+1 || el.scrollHeight > el.clientHeight+1;
+            }).map(el=>el.outerHTML.slice(0,160));
+            const overflow = [...document.querySelectorAll("html,body,.player-editor,.prestige-editor,.prestige-unified-panel,.prestige-title-row,.title-editor,.title-projection")].
+              filter(el=>el.scrollWidth>el.clientWidth+1).map(el=>el.className || el.tagName);
+            return {width:innerWidth,height:innerHeight,dpr:devicePixelRatio,font:parseFloat(getComputedStyle(document.documentElement).fontSize),
+              controls:controls.length,clipped,overflow,inputs:document.querySelectorAll('.title-editor input[type="text"]').length};
+          },{locale,scale});
+          const label = [stage,locale,width,height,scale].join("/");
+          assert.deepEqual([cell.width,cell.height],[width,height],label);
+          assert.ok(Math.abs(cell.font - 16*scale/100) < .1,label);
+          assert.ok(cell.controls > 0);
+          assert.deepEqual(cell.overflow,[],label);
+          assert.deepEqual(cell.clipped,[],label);
+          assert.equal(cell.inputs,stage==="preview"?1:0,label);
+          geometry.push({stage,locale,scale,...cell});
+          if (width===1280 && scale===100 && (locale==="zh-CN" || stage==="review")) {
+            await screenshot("title-"+locale+"-"+stage+"-1280x720");
+          }
+        }
+      }
+    }
+    await page.setViewportSize({width:1280,height:720});
+    await page.evaluate(()=>{
+      window.setLocale("zh-CN");
+      document.documentElement.style.setProperty("--ui-font-scale","1");
+      document.documentElement.dataset.fontScale="100";
+    });
+  }
+  await measure("browse");
+  await edit.click();
+  await target.fill("1000");
+  await page.locator(".title-projection").waitFor();
+  assert.equal(await page.locator(".title-projection li").count(),4);
+  const projectionText = await page.locator(".title-projection").innerText();
+  for (const expected of ["24 → 25","1220 → 1250","1400 → 1500","226 → 326","1174","已达名声上限"])
+    assert.ok(projectionText.includes(expected),expected);
+  await measure("preview");
+  await review.click();
+  assert.ok(await confirm.isDisabled());
+  assert.equal(await consent.isChecked(),false);
+  assert.ok(await page.locator("#title-editor-heading").evaluate(el=>el===document.activeElement));
+  await consent.check();
+  await page.getByText("返回修改").click();
+  await review.click();
+  assert.ok(await confirm.isDisabled());
+  await consent.check();
+  await measure("review");
+  assert.equal(await page.evaluate(()=>window.__calls.filter(c=>/title_progress_(edit|recover)$/.test(c.method)).length),0);
+  checks.push("36-cells-browse-preview-review-four-siblings-rank-and-cap");
+  await page.evaluate(()=>{
+    const original = Storage.prototype.setItem;
+    Storage.prototype.setItem = function(key,value) {
+      if (key==="nioh3-title-progress-operation-v1") throw Error("storage full");
+      original.call(this,key,value);
+    };
+    window.restoreStorage = () => {Storage.prototype.setItem=original;};
+  });
+  await confirm.click();
+  await page.getByText(/无法保存或读取修改记录/).first().waitFor();
+  assert.equal(await page.evaluate(()=>window.__calls.filter(c=>c.method==="runtime.title_progress_edit").length),0);
+  await page.evaluate(()=>window.restoreStorage());
+  await edit.click();
+  await target.fill("1000");
+  await review.click();
+  await consent.check();
+  await confirm.evaluate(el=>{el.click();el.click();});
+  const recovery = page.locator(".title-recovery");
+  await recovery.waitFor();
+  await page.locator(".title-recovery button:enabled").waitFor();
+  assert.ok(await points.isDisabled());
+  assert.ok(await edit.isDisabled());
+  await measure("recovery");
+  const titleKey = "nioh3-title-progress-operation-v1";
+  const uuid = await page.evaluate(key=>localStorage.getItem(key),titleKey);
+  assert.ok(uuid && uuid !== pendingUuid);
+  assert.equal(await page.evaluate(()=>localStorage.getItem("nioh3-prestige-operation-v1")),null);
+  await page.click("#player-ingot-tab");
+  await page.locator(".player-resource-card input").first().waitFor();
+  assert.ok(await page.locator(".player-resource-card input").first().isDisabled());
+  await page.click("#player-prestige-tab");
+  await recovery.waitFor();
+  await recovery.locator("button").click();
+  await recovery.waitFor({state:"detached"});
+  await page.locator('[data-title-id="24085"][data-title-acquisition="acquired"]').waitFor();
+  await page.waitForFunction(()=>document.activeElement?.getAttribute("data-title-id")==="24085");
+  assert.equal(await page.evaluate(key=>localStorage.getItem(key),titleKey),null);
+  assert.equal(await page.locator('[data-testid="prestige-available"]').innerText(),"326");
+  const records = await page.evaluate(()=>window.__calls);
+  const mutations = records.filter(c=>/title_progress_(edit|recover)$/.test(c.method));
+  assert.deepEqual(mutations.map(c=>[c.method,c.params.operation_id]),[
+    ["runtime.title_progress_edit",uuid],["runtime.title_progress_recover",uuid]]);
+  assert.deepEqual(records.slice(-2).map(c=>c.method),["runtime.prestige_snapshot","runtime.title_progress_snapshot"]);
+  assert.ok(records.some(c=>c.method==="runtime.title_progress_status" && c.params.operation_id===uuid));
+  checks.push("storage-failure-lost-reply-double-click-cross-tab-retained-recovery-reload");
+  await page.goto("http://127.0.0.1:1/?save");
+  await page.addScriptTag({content:js,type:"module"});
+  await page.getByText("存档模式仅供查看。").waitFor();
+  assert.equal(await page.evaluate(()=>window.__calls.length),0);
+  checks.push("save-view-no-ipc");
 
   assert.deepEqual(errors, [], `Console/page errors: ${errors.join("; ")}`);
 
@@ -444,12 +715,17 @@ try {
     locales: ["zh-CN", "en-US", "ja-JP"],
     categories: CATEGORIES,
     checks,
-    ipcCallsCount: calls.length,
+    ipcCallsCount: records.length,
+    geometry, matrixCells:geometry.filter(cell=>cell.stage==="browse").length,
+    titleEdits:mutations.filter(c=>c.method==="runtime.title_progress_edit").length,
+    titleRecoveries:mutations.filter(c=>c.method==="runtime.title_progress_recover").length,
+    projection:projectionText,
     forbiddenCalls: forbidden.length,
     consoleErrors: errors.length,
   };
   await writeFile(join(outputDir, "result.json"), JSON.stringify(result, null, 2) + "\n", "utf8");
-  console.log(JSON.stringify(result));
+  await writeFile(join(outputDir,"verify-prestige-report.json"),JSON.stringify(result,null,2)+"\n","utf8");
+  console.log(JSON.stringify({...result,geometry:geometry.length}));
 } catch (err) {
   console.error("Verify failed. Console/page errors:", errors);
   throw err;

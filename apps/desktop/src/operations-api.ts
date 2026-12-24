@@ -3,9 +3,13 @@ import type { ProtectedParams } from './protected-client';
 import type { ProtectedResponse, ProtectedJob } from '../../../packages/contracts/protected-responses';
 import type { GraceSearch, GraceSearchJob, GraceSearchOperation } from '../../../packages/contracts/grace-seeker';
 import type { ScrollRouteJob, ScrollRouteOperation, ScrollRoutePlan } from '../../../packages/contracts/scroll-route';
-import type { PlayerEditorOperation, PlayerEditorResult } from "../../../packages/contracts/player-editor";
+import type { PlayerEditorOperation, PlayerEditorResult, TitleProgressEdit, TitleProgressOperation } from "../../../packages/contracts/player-editor";
 
-export type PublicOperationJob = AffixJob | ProtectedJob | GraceSearchJob | ScrollRouteJob;
+type TitleProgressJob = Omit<ProtectedJob, "kind" | "result"> & {
+  kind: Extract<TitleProgressOperation["method"], "runtime.title_progress_edit" | "runtime.title_progress_recover">;
+  result: TitleProgressEdit | null;
+};
+export type PublicOperationJob = TitleProgressJob | AffixJob | ProtectedJob | GraceSearchJob | ScrollRouteJob;
 import type { SkillCapacityResult, SkillMarkerCommand, SkillMarkerOutcome, SkillMarkerStatus } from './skill-capacity-api';
 
 export interface EquipmentUnlockOptions {
@@ -52,7 +56,7 @@ export type EquipmentUnlockResult =
       failure_code: EquipmentUnlockFailureCode; error: string };
 
 import type { EquipmentDefinitions, EquipmentSelection, SelectionRequest } from '../../../packages/contracts/equipment-selection';
-export type ProtectedResult = AffixJob | AffixResult | EquipmentSelection | EquipmentDefinitions | Extract<ProtectedResponse, { ok: true }>['result']
+export type ProtectedResult = TitleProgressJob | AffixJob | AffixResult | EquipmentSelection | EquipmentDefinitions | Extract<ProtectedResponse, { ok: true }>['result']
   | import('../../../packages/contracts/equipment-batch').BatchResult
   | GraceSearch
   | GraceSearchJob

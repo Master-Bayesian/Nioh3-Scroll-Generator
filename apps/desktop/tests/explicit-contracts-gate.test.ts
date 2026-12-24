@@ -432,6 +432,9 @@ test("title progress legacy and opt-in contracts, 4-namespace receipts, 477 3-lo
     assert.equal(rustFunctionBody(broker, "require_public").includes('"' + method + '"'), jobs.includes(method));
   }
 
+  const publicJobs = readSource("apps/desktop/src/public-operation-jobs.ts");
+  assert.deepEqual(publicJobs.match(/runtime\.title_progress_\w+/g),jobs);
+
   // 4-namespace pending receipt union.
   const receipts = readSource("crates/nioh3-protected/src/player_receipts.rs");
   const unionBody = rustCode(rustFunctionBody(receipts, "assert_no_pending"), true);
@@ -439,7 +442,7 @@ test("title progress legacy and opt-in contracts, 4-namespace receipts, 477 3-lo
     assert.ok(unionBody.includes(ns), `assert_no_pending missing ${ns}`);
   }
 
-  // All 5 TITLE_PROGRESS_* error codes localized.
+  // Legacy reads retain their own copy alongside the additive mutation errors.
   const errors = readSource("apps/workshop/public-errors.ts");
   const uiLocales = (JSON.parse(readSource("apps/workshop/ui-locales.json")) as { ui: Record<string, string[]> }).ui;
   const translations = new Set(readSource("apps/workshop/ui-translations.tsv").split(/\r?\n/));
@@ -455,6 +458,14 @@ test("title progress legacy and opt-in contracts, 4-namespace receipts, 477 3-lo
       label && uiLocales[label]?.length === 2 && translations.has([label, ...uiLocales[label]].join("\t")),
       `locale parity missing for ${code}`,
     );
+  }
+
+  const messages = [...errors.matchAll(/^  (TITLE_PROGRESS_\w+): "([^"]+)"/gm)];
+  const reasons = [...readSource("apps/workshop/title-progress-model.ts").matchAll(/^  ([a-z_]+): "([^"]+)",$/gm)];
+  assert.equal(messages.length,18);
+  assert.equal(reasons.length,11);
+  for (const [,code,label] of [...messages,...reasons]) {
+    assert.ok(uiLocales[label]?.length === 2 && translations.has([label,...uiLocales[label]].join("\t")),code);
   }
 
   // Complete 477-title 3-locale table with unique names and zero Han in en-US.

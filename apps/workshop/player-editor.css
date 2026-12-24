@@ -4,7 +4,7 @@
 .player-editor-heading h2 { margin: 0; font-size: 1.0625rem; font-weight: 650; }
 .player-editor-heading p { margin: 0; font-size: 0.75rem; color: var(--a-text2, #5b7180); }
 .player-editor-sections { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
-.player-editor-sections > button { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; padding: 7px 12px; font-size: 0.8438rem; }
+.player-editor-sections > button { min-inline-size: 0; block-size: auto; white-space: normal; overflow-wrap: anywhere; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; padding: 7px 12px; font-size: 0.8438rem; }
 .player-editor-sections > button small { font-size: 0.6875rem; font-weight: 400; }
 .player-editor-sections > button.active { background: var(--a-pri, #214d63); color: var(--a-prifg, #fff); border-color: var(--a-pri, #214d63); }
 .player-editor .prestige-editor { overflow: visible; padding: 0; }

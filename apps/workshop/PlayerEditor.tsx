@@ -1,4 +1,5 @@
-import React, {useState} from "react";
+import { legacyTitleStatus, retainedId, titleStatus } from "./title-progress-model";
+import React, {useEffect, useState} from "react";
 import { PrestigeEditor } from "./PrestigeEditor";
 import { ShuraJadeEditor } from "./ShuraJadeEditor";
 import {PlayerResourcesEditor,type ResourceSection} from "./PlayerResourcesEditor";
@@ -12,6 +13,24 @@ export function PlayerEditor({ onBusy, initialSection = "prestige" }: {
 }) {
   useUiLocale();
   const [section,setSection]=useState<"prestige"|"shura_jade"|ResourceSection>(initialSection),[busy,setBusy]=useState(false);
+  const [titleFence, setTitleFence] = useState<"checking" | "blocked" | "clear">("checking");
+  useEffect(() => {
+    if (section === "prestige") {
+      setTitleFence("checking");
+      return;
+    }
+    let active = true;
+    void titleStatus().then(receipt => {
+      if (active) setTitleFence(receipt.state === "none" && !retainedId(localStorage) ? "clear" : "blocked");
+    }).catch(error => {
+      if (!active) return;
+      try {
+        setTitleFence(legacyTitleStatus(error) &&
+          !retainedId(localStorage) ? "clear" : "blocked");
+      } catch { setTitleFence("blocked"); }
+    });
+    return () => { active = false; };
+  }, [section]);
   const activity=(active:boolean)=>{setBusy(active);onBusy?.(active);};
   return <main className="player-editor" aria-label="人物编辑">
     <header className="player-editor-heading">
@@ -39,11 +58,13 @@ export function PlayerEditor({ onBusy, initialSection = "prestige" }: {
         修罗血玉<small>持有数量与累计恩惠</small>
       </button>
     </div>
+    {section !== "prestige" && titleFence === "blocked" &&
+      <p role="status">{localize("请到“称号与恩惠点数”核对上次修改。")}</p>}
     {section==="prestige"?<div id="player-prestige-panel" role="tabpanel" aria-labelledby="player-prestige-tab">
       <PrestigeEditor onBusy={activity} /></div>
       :section==="shura_jade"?<div id="player-shura-jade-panel" role="tabpanel" aria-labelledby="player-shura-jade-tab">
-        <ShuraJadeEditor onBusy={activity} /></div>
+        <ShuraJadeEditor titleBlocked={titleFence !== "clear"} onBusy={activity} /></div>
       :<div id={"player-"+section+"-panel"} role="tabpanel" aria-labelledby={"player-"+section+"-tab"}>
-        <PlayerResourcesEditor section={section} onBusy={activity}/></div>}
+        <PlayerResourcesEditor titleBlocked={titleFence !== "clear"} section={section} onBusy={activity}/></div>}
   </main>;
 }

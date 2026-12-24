@@ -1,12 +1,16 @@
-import React, { useMemo, useState } from "react";
+/** @jsxFrag React.Fragment */
+/** @jsxRuntime classic */
+/** @jsx React.createElement */
+// These components resolve UI strings and official title text before rendering.
+import React, { useEffect, useMemo, useState } from "react";
 import type {
   PrestigeSnapshot,
   TitleProgressAcquisition,
-  TitleProgressRow,
-  TitleProgressSnapshot,
 } from "../../packages/contracts/player-editor";
 import titleLocalesData from "./title-progress-locales.json";
 import { localize, localizeFormat, useUiLocale, type UiLocale } from "./presentation";
+import { editing, lockReasons, type TitleView } from "./title-progress-model";
+import { TitleProgressEditor, type TitleActions } from "./TitleProgressEditor";
 import { Notice } from "./Notice";
 
 type TitleLocaleEntry = { name: string; condition: string };
@@ -66,7 +70,9 @@ function resolveTitleText(id: number, locale: UiLocale): TitleLocaleEntry {
 }
 
 export interface TitleProgressPanelProps {
-  snapshot: TitleProgressSnapshot["title_progress"] | null;
+  snapshot: TitleView | null;
+  mode?: "live" | "save";
+  actions?: TitleActions;
   ownerBinding?: string;
   categories?: PrestigeSnapshot["prestige"]["categories"];
   /** Controlled category when embedded inside the unified Prestige card. */
@@ -82,6 +88,8 @@ export interface TitleProgressPanelProps {
 
 export function TitleProgressPanel({
   snapshot: incoming,
+  mode = "live",
+  actions: provided,
   ownerBinding,
   categories,
   selectedCategory,
@@ -92,12 +100,14 @@ export function TitleProgressPanel({
   disabled = false,
   onReload,
 }: TitleProgressPanelProps) {
+  const actions = embedded && mode === "live" ? provided : undefined;
   const snapshot = ownerBinding && incoming?.owner_binding === ownerBinding ? incoming : null;
   const locale = useUiLocale();
   const [internalCategory, setInternalCategory] = useState<number>(50152);
   const category = selectedCategory ?? internalCategory;
   const scopeKey = `${snapshot?.snapshot_id ?? ""}:${category}`;
   const [pageState, setPageState] = useState<{ scope: string; page: number }>({ scope: scopeKey, page: 0 });
+  const active = actions && editing(actions.state) ? actions.state : null;
   const page = pageState.scope === scopeKey ? pageState.page : 0;
   const setPage = (next: number) => setPageState({ scope: scopeKey, page: next });
 
@@ -112,7 +122,7 @@ export function TitleProgressPanel({
   }, [snapshot]);
 
   const categoryRows = useMemo(() => {
-    if (!snapshot) return [] as TitleProgressRow[];
+    if (!snapshot) return [];
     const filtered = snapshot.titles.filter((row) => row.category_id === category);
     const featured = FEATURED_TITLES.get(category) ?? [];
     if (!featured.length) return filtered;
@@ -135,7 +145,15 @@ export function TitleProgressPanel({
   }, [snapshot]);
 
   const pages = Math.max(1, Math.ceil(categoryRows.length / TITLE_PAGE_SIZE));
-  const currentPage = Math.min(page, pages - 1);
+  const restoreIndex = categoryRows.findIndex(row => row.id === actions?.restoreId);
+  const currentPage = restoreIndex < 0 ? Math.min(page, pages - 1) : Math.floor(restoreIndex / TITLE_PAGE_SIZE);
+  useEffect(() => {
+    if (!actions?.restoreId || !snapshot) return;
+    setPage(currentPage);
+    const row = document.querySelector<HTMLElement>('[data-title-id="' + actions.restoreId + '"]');
+    (row ?? document.querySelector<HTMLElement>(".prestige-list-heading h4"))?.focus();
+    actions.restored();
+  }, [actions, snapshot, currentPage]);
   const pageStart = currentPage * TITLE_PAGE_SIZE;
   const visibleRows = categoryRows.slice(pageStart, pageStart + TITLE_PAGE_SIZE);
   const selectedStats = categoryAcquired.get(category);
@@ -154,8 +172,9 @@ export function TitleProgressPanel({
     <>
       <header className="prestige-list-heading">
         <div className="prestige-list-title-group">
-          <h4>{localize("称号进度")}</h4>
-          <span className="prestige-readonly-pill">{localize("仅查看")}</span>
+          <h4 tabIndex={-1}>{localize("称号进度")}</h4>
+          <span className="prestige-readonly-pill">{localize(mode === "save" ? lockReasons.save_mode_readonly :
+            actions && !actions.blocked && snapshot?.titles.some(t => t.editable) ? "实时 · 仅可提高" : "仅查看")}</span>
         </div>
         <div className="prestige-list-meta">
           {snapshot && categoryRows.length > 0 && (
@@ -165,7 +184,7 @@ export function TitleProgressPanel({
               )} / ${numberFormat.format(categoryRows.length)}`}
             </span>
           )}
-          {onReload && (error || !embedded) && (
+          {mode === "live" && onReload && (error || !embedded) && (
             <button
               type="button"
               data-action="reload-titles"
@@ -182,7 +201,7 @@ export function TitleProgressPanel({
         <p className="character-muted prestige-status-copy">{localize("正在检查称号进度…")}</p>
       )}
       {!loading && !snapshot && !error && (
-        <p className="character-muted prestige-status-copy">{localize("未加载称号进度。")}</p>
+        <p className="character-muted prestige-status-copy">{localize(mode === "save" ? "称号进度仅支持在游戏运行时读取。" : "未加载称号进度。")}</p>
       )}
       {snapshot && visibleRows.length > 0 && (
         <>
@@ -217,6 +236,7 @@ export function TitleProgressPanel({
               return (
                 <li
                   key={row.id}
+                  tabIndex={-1}
                   data-title-id={row.id}
                   data-title-kind={row.kind}
                   data-title-availability={row.availability}
@@ -249,6 +269,16 @@ export function TitleProgressPanel({
                       value={progressValue}
                       max={row.threshold}
                     />
+                    {actions && snapshot && "edit_version" in snapshot && row.editable && row.acquisition !== "acquired" &&
+                      <button type="button" data-action="edit-title" disabled={actions.blocked || actions.state.kind !== "Browsing"}
+                        aria-label={localizeFormat("提高进度：{name}", {name:text.name})}
+                        onClick={() => actions.dispatch({type:"open",source:snapshot,row,generation:0})}>
+                        {localize("提高进度")}
+                      </button>}
+                    {actions && row.editable && row.acquisition === "acquired" &&
+                      <small className="title-reason">{localize(lockReasons.already_acquired)}</small>}
+                    {mode === "live" && "read_only_reason" in row && row.read_only_reason &&
+                      <small className="title-reason">{localize(lockReasons[row.read_only_reason])}</small>}
                   </div>
                   <span
                     className={`prestige-acquired${
@@ -257,6 +287,8 @@ export function TitleProgressPanel({
                   >
                     {acquisitionLabel}
                   </span>
+                  {actions && active && active.row === row && <TitleProgressEditor {...actions}
+                    state={active} name={id => resolveTitleText(id, locale).name} />}
                 </li>
               );
             })}
@@ -265,8 +297,8 @@ export function TitleProgressPanel({
             <div className="prestige-pager" aria-label={localize("称号列表分页")}>
               <button
                 type="button"
-                disabled={currentPage === 0}
-                onClick={() => setPage(currentPage - 1)}
+                disabled={disabled || currentPage === 0}
+                onClick={() => { actions?.dispatch({type:"cancel"}); setPage(currentPage - 1); }}
               >
                 {localize("上一页")}
               </button>
@@ -275,8 +307,8 @@ export function TitleProgressPanel({
               </span>
               <button
                 type="button"
-                disabled={currentPage + 1 >= pages}
-                onClick={() => setPage(currentPage + 1)}
+                disabled={disabled || currentPage + 1 >= pages}
+                onClick={() => { actions?.dispatch({type:"cancel"}); setPage(currentPage + 1); }}
               >
                 {localize("下一页")}
               </button>

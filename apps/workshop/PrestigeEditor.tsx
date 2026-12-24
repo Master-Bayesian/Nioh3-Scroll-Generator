@@ -1,17 +1,20 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+/** @jsxRuntime classic */
+/** @jsx React.createElement */
+// These components resolve UI strings and official title text before rendering.
+import React, { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import type {
   PrestigeSnapshot,
   PrestigeEdit,
-  TitleProgressSnapshot,
 } from "../../packages/contracts/player-editor";
 import { runtimeObserver } from "./save-workspace";
 import { Notice } from "./Notice";
-import { errorText, publicError } from "./public-errors";
+import { canSubmit, clearMatching, editorChoice, editRequest, legacyTitleStatus, retain, retainedId, terminal as titleTerminal,
+  titleReducer, titleStatus, type Receipt, type TitleView } from "./title-progress-model";
+import { errorText, publicError, titleMutationError } from "./public-errors";
 import { localize, localizeFormat, useUiLocale } from "./presentation";
 import { TITLE_CATEGORIES, TitleProgressPanel } from "./TitleProgressPanel";
 import "./prestige-editor.css";
 
-const titleReads = new Map<string, ReturnType<typeof window.operations.execute>>();
 const storageKey = "nioh3-prestige-operation-v1";
 const labels: Record<number, string> = Object.fromEntries(TITLE_CATEGORIES);
 type Snapshot = PrestigeSnapshot["prestige"];
@@ -33,17 +36,24 @@ function pendingId() {
 }
 const terminal = (state: Result["state"]) => state !== "uncertain";
 
-/** Unified 9-category Prestige Points editor & read-only Title Progress viewer.
+/** Unified 9-category Prestige Points editor & gated Title Progress editor.
  *  One category at a time; response loss retains its UUID and never replays a write. */
 export function PrestigeEditor({ onBusy }: { onBusy?: (value: boolean) => void }) {
   const locale = useUiLocale();
   const numberFormat = useMemo(() => new Intl.NumberFormat(locale), [locale]);
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
-  const [titleSnapshot, setTitleSnapshot] = useState<TitleProgressSnapshot["title_progress"] | null>(null);
+  const [titleSnapshot, setTitleSnapshot] = useState<TitleView | null>(null);
+  const [titleState, titleDispatch] = useReducer(titleReducer, {kind:"ReadOnly"});
+  const [restoreId, setRestoreId] = useState<number | null>(null);
+  const origin = useRef<{id:string; row:number} | null>(null);
+  const restore = useRef<{owner:string; category:number; row:number} | null>(null);
+  const legacyWorker = useRef(false);
+  const titlePending = titleState.kind === "RecoveryRequired" || titleState.kind === "Submitting" || titleState.kind === "Checking";
   const [titleError, setTitleError] = useState("");
   const [titleLoading, setTitleLoading] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState<number>(50152);
   const [editingCategory, setEditingCategory] = useState<number | null>(null);
+  const choice = editorChoice(titleState,editingCategory);
   const [drafts, setDrafts] = useState<Record<number, string>>({});
   const [review, setReview] = useState<Review | null>(null);
   const [pending, setPending] = useState<string | null>(pendingId);
@@ -100,7 +110,7 @@ export function PrestigeEditor({ onBusy }: { onBusy?: (value: boolean) => void }
       callbacks.current?.(false);
     }
   }
-  async function readTitles(expected: Snapshot, refresh=false) {
+  async function readTitles(expected: Snapshot) {
     if (!mounted.current) return;
     const generation = ++titleGeneration.current;
     const current = () => {
@@ -109,28 +119,39 @@ export function PrestigeEditor({ onBusy }: { onBusy?: (value: boolean) => void }
         owner?.snapshot_id === expected.snapshot_id && owner.owner_binding === expected.owner_binding &&
         owner.process_id === expected.process_id && owner.process_birth === expected.process_birth;
     };
+    titleDispatch({type:"load",enabled:false});
     setTitleLoading(true);
     setTitleError("");
     try {
-      const key = JSON.stringify([expected.process_id,expected.process_birth,expected.owner_binding,expected.snapshot_id]);
-      const task = (refresh ? undefined : titleReads.get(key)) ?? window.operations.execute({method:"runtime.title_progress_snapshot",params:{}});
-      titleReads.set(key,task);
-      const titles = await task.finally(() => { if (titleReads.get(key) === task) titleReads.delete(key); });
+      const legacy = () => window.operations.execute({method:"runtime.title_progress_snapshot",params:{}});
+      const titles = legacyWorker.current ? await legacy() : await window.operations.execute({
+        method:"runtime.title_progress_snapshot",params:{edit_version:1,prestige_snapshot_id:expected.snapshot_id},
+      }).catch(error => {
+        if (!current()) throw error;
+        return legacy();
+      });
       if (!current()) return;
-      if (!titles || !("title_progress" in titles)) {
+      if (!titles || !("title_progress" in titles || "title_progress_review" in titles)) {
         throw Error("TITLE_PROGRESS_SNAPSHOT_EXPECTED");
       }
-      const next = titles.title_progress;
+      const next = "title_progress_review" in titles ? titles.title_progress_review : titles.title_progress;
       if (
         !expected.owner_binding || next.owner_binding !== expected.owner_binding ||
         next.process_id !== expected.process_id ||
-        next.process_birth !== expected.process_birth
+        next.process_birth !== expected.process_birth ||
+        ("edit_version" in next && next.prestige_snapshot_id !== expected.snapshot_id)
       ) {
         setTitleSnapshot(null);
         setTitleError("角色已切换，请重新读取。");
         return;
       }
       setTitleSnapshot(next);
+      if (restore.current?.owner === next.owner_binding) {
+        setSelectedCategory(restore.current.category);
+        setRestoreId(restore.current.row);
+      }
+      restore.current = null;
+      titleDispatch({type:"load",enabled:"edit_version" in next && next.titles.some(row => row.editable)});
       setTitleError("");
     } catch (error) {
       if (!current()) return;
@@ -144,7 +165,8 @@ export function PrestigeEditor({ onBusy }: { onBusy?: (value: boolean) => void }
       if (current()) setTitleLoading(false);
     }
   }
-  async function read(refresh=false) {
+  async function read() {
+    titleDispatch({type:"load",enabled:false});
     titleGeneration.current++;
     titleOwner.current = null;
     setSnapshot(null);
@@ -159,7 +181,7 @@ export function PrestigeEditor({ onBusy }: { onBusy?: (value: boolean) => void }
     setSnapshot(reply.prestige); setReview(null);
     setDrafts(Object.fromEntries(reply.prestige.categories.map(row => [row.category_id, String(row.available)])));
     // Title inspection failure must never disable valid Prestige Points or Resources editing.
-    void readTitles(reply.prestige,refresh);
+    void readTitles(reply.prestige);
   }
   function adopt(reply: unknown, id: string) {
     if (!reply || typeof reply !== "object" || !("prestige_edit" in reply)) throw Error("PRESTIGE_RESULT_EXPECTED");
@@ -197,27 +219,147 @@ export function PrestigeEditor({ onBusy }: { onBusy?: (value: boolean) => void }
       setSnapshot(null); setDrafts({}); setEditingCategory(null);
     }
   }
+  // Status is passive. Only the explicit recovery button may launch a recovery job.
+  async function reconcile(id: string | null, recover = false, reply?: Receipt) {
+    let found = id;
+    try {
+      found ??= retainedId(localStorage);
+      const global = await titleStatus();
+      legacyWorker.current = false;
+      if (!mounted.current) return;
+      if (!found && global.state === "none") {
+        titleDispatch({type:"clearCheck"});
+        return;
+      }
+      found ??= global.operation_id;
+      if (!found) throw Error("TITLE_PROGRESS_RECEIPT_IO");
+      titleDispatch({type:"check",id:found});
+      let receipt = reply?.operation_id === found && titleTerminal(reply) ? reply : await titleStatus(found);
+      if (!mounted.current || receipt.operation_id !== found) throw Error("TITLE_PROGRESS_ID_CONFLICT");
+      if (recover && !titleTerminal(receipt) && receipt.state !== "none" && global.operation_id === found) {
+        const execute = () => window.operations.execute({method:"runtime.title_progress_recover",params:{operation_id:receipt.operation_id!}});
+        const result = runtimeObserver ? await runtimeObserver.run(execute) : await execute();
+        if (!result || !("title_progress_edit" in result)) throw Error("TITLE_PROGRESS_RECOVERY_REQUIRED");
+        receipt = result.title_progress_edit;
+      }
+      if (!mounted.current) return;
+      if (receipt.operation_id !== found || !titleTerminal(receipt)) {
+        titleDispatch({type:"pending",id:found});
+        if (receipt.state === "uncertain") setMessage(titleMutationError(receipt.error));
+        return false;
+      }
+      clearMatching(localStorage, receipt);
+      ++titleGeneration.current;
+      titleOwner.current = null;
+      setTitleSnapshot(null);
+      setSnapshot(null);
+      setEditingCategory(null);
+      setReview(null);
+      setDrafts({});
+      if (receipt.state === "verified" || receipt.state === "recovered") {
+        // The wire intent identifies the group. After a remount, focus its first title.
+        const row = origin.current?.id === found ? origin.current.row : receipt.plan.siblings[0]?.id;
+        if (row) restore.current = {owner:receipt.owner_binding,category:receipt.plan.category_id,row};
+      }
+      origin.current = null;
+      titleDispatch({type:"settle",receipt});
+      setMessage(receipt.state === "expired" ? "原游戏进程已结束，请重新读取并核对称号进度。"
+        : receipt.state === "rejected" ? titleMutationError(receipt.error)
+        : receipt.outcome === "applied" ? "称号进度已核对，请在游戏中确认并正常存档。"
+        : "称号进度未改变，未重复写入。");
+      if (global.operation_id && global.operation_id !== found) {
+        titleDispatch({type:"pending",id:global.operation_id});
+      }
+      return true;
+    } catch (error) {
+      if (!mounted.current) return;
+      if (!found && !reply && legacyTitleStatus(error)) {
+        legacyWorker.current = true;
+        titleDispatch({type:"clearCheck"});
+        return;
+      }
+      titleDispatch({type:"pending",id:found});
+      setMessage(titleMutationError(error));
+    }
+  }
+
+  async function checkOtherEditors() {
+    setResourcesPending(true);
+    const resources = await window.operations.execute({method:"runtime.player_status",params:{}});
+    const jade = await window.operations.execute({method:"runtime.shura_jade_status",params:{}});
+    if (!mounted.current) return;
+    const resourcesLocked = !resources || !("player_edit" in resources) || resources.player_edit.state === "uncertain";
+    const jadeLocked = !jade || !("shura_jade_edit" in jade) || jade.shura_jade_edit.state === "uncertain";
+    setResourcesPending(resourcesLocked || jadeLocked);
+    if (resourcesLocked) setMessage("请到“灵银地金”、“武功与武家”或“常世的残思”核对上次操作。");
+    else if (jadeLocked) setMessage("请到“修罗血玉”核对上次操作。");
+  }
+
+  async function reload() {
+    titleDispatch({type:"cancel"});
+    await reconcile(null);
+    await refreshPlayer();
+  }
+  async function refreshPlayer() {
+    await checkOtherEditors();
+    if (pending) return check(pending);
+    const reply = await window.operations.execute({ method: "runtime.prestige_status", params: {} });
+    if (!reply || !("prestige_edit" in reply)) throw Error("PRESTIGE_RESULT_EXPECTED");
+    const found = reply.prestige_edit.operation_id;
+    if (found) {
+      localStorage.setItem(storageKey, found);
+      if (mounted.current) setPending(found);
+      adopt(reply, found);
+    } else await read();
+  }
   useEffect(() => {
     // StrictMode re-runs effects; the running guard keeps one initial request.
-    void run(async () => {
-      const resources = await window.operations.execute({ method: "runtime.player_status", params: {} });
-      if (resources && "player_edit" in resources && resources.player_edit.state === "uncertain") {
-        if (mounted.current) { setResourcesPending(true); setMessage("请到“灵银地金”、“武功与武家”或“常世的残思”核对上次操作。"); }
-      }
-      if (pending) return check(pending);
-      const reply = await window.operations.execute({ method: "runtime.prestige_status", params: {} });
-      if (!reply || !("prestige_edit" in reply)) throw Error("PRESTIGE_RESULT_EXPECTED");
-      const found = reply.prestige_edit.operation_id;
-      if (found) {
-        localStorage.setItem(storageKey, found);
-        if (mounted.current) setPending(found);
-        adopt(reply, found);
-      } else await read();
-    });
+    void run(reload);
   }, []);
 
+  function submitTitle() {
+    if (!canSubmit(titleState) || busy || running.current || pending || resourcesPending ||
+        choice.kind !== "title" || review || editingCategory !== null || titleState.source !== titleSnapshot ||
+        titleOwner.current !== snapshot || snapshot?.snapshot_id !== titleState.source.prestige_snapshot_id ||
+        selectedCategory !== titleState.row.category_id) return;
+    void run(async () => {
+      let id: string;
+      try {
+        id = crypto.randomUUID();
+        retain(localStorage, id);
+      } catch {
+        setMessage(titleMutationError("TITLE_PROGRESS_RECEIPT_IO"));
+        titleDispatch({type:"cancel"});
+        await reconcile(null);
+        return;
+      }
+      titleDispatch({type:"submit",id});
+      origin.current = {id,row:titleState.row.id};
+      const execute = () => window.operations.execute(editRequest(titleState, id));
+      let receipt: Receipt | undefined;
+      try {
+        const result = runtimeObserver ? await runtimeObserver.run(execute) : await execute();
+        if (result && "title_progress_edit" in result) receipt = result.title_progress_edit;
+      } catch (error) {
+        if (mounted.current) setMessage(titleMutationError(error));
+      }
+      if (!mounted.current) return;
+      titleDispatch({type:"check",id});
+      const settled = await reconcile(id,false,receipt);
+      if (!mounted.current) return;
+      if (settled) await refreshPlayer();
+      else {
+        await checkOtherEditors();
+        const other = await window.operations.execute({method:"runtime.prestige_status",params:{}});
+        if (mounted.current && other && "prestige_edit" in other && other.prestige_edit.state === "uncertain") {
+          setPending(other.prestige_edit.operation_id);
+        }
+      }
+    });
+  }
+
   async function write() {
-    if (!review || pending || resourcesPending || running.current) return;
+    if (!review || pending || resourcesPending || titlePending || choice.kind !== "points" || running.current) return;
     const selected = review;
     await run(async () => {
       const category = selected.category.category_id;
@@ -251,7 +393,7 @@ export function PrestigeEditor({ onBusy }: { onBusy?: (value: boolean) => void }
     });
   }
   function prepare(row: Snapshot["categories"][number]) {
-    if (!snapshot || pending || resourcesPending || busy) return;
+    if (!snapshot || pending || resourcesPending || titlePending || choice.kind !== "points" || busy) return;
     const text = drafts[row.category_id]?.trim() ?? "";
     if (!validAmount(text, remainingBudget(snapshot.max_budget, row.spent)) || !row.editable) return;
     const available = Number(text);
@@ -268,15 +410,26 @@ export function PrestigeEditor({ onBusy }: { onBusy?: (value: boolean) => void }
   const selectedStats = titleStats.get(selectedCategory);
   const selectedLabel = labels[selectedCategory] ?? "";
   const isEditingSelected = editingCategory === selectedCategory && !!selectedCategoryInfo;
-  const editDisabled = !!review || busy || !!pending || resourcesPending || !selectedCategoryInfo?.editable;
+  const editDisabled = titlePending || choice.kind === "title" || !!review || busy || !!pending || resourcesPending || !selectedCategoryInfo?.editable;
 
   return <section className="prestige-editor" aria-label={localize("称号与恩惠点数")}>
     <div className="character-toolbar prestige-toolbar">
       <h2>{localize("称号与恩惠点数")}</h2>
-      <button type="button" onClick={() => void run(()=>read(true))} disabled={busy || !!pending}>{localize("重新读取")}</button>
+      <button type="button" onClick={() => void run(()=>reload())} disabled={busy || !!pending || titlePending}>{localize("重新读取")}</button>
     </div>
     <p className="character-hint prestige-hint">{localize("此功能尚未完成实机验证。写入后请在游戏内核对，保存和重载效果仍待确认。")}</p>
     <Notice text={message} />
+    {titleState.kind === "RecoveryRequired" && <section className="title-recovery player-recovery" role="alert">
+      <h3>{localize("结果尚未确认，请核对上次修改，勿重复写入。")}</h3>
+      <p>{localize("核对期间仅供查看，不会重复写入。")}</p>
+      <button type="button" disabled={busy} onClick={() => void run(async () => {
+        titleDispatch({type:"check",id:titleState.id});
+        await reconcile(titleState.id,true);
+        if (mounted.current) await refreshPlayer();
+      })}>{localize("核对上次修改")}</button>
+    </section>}
+    <div role="status">{titleState.kind === "Submitting" ? localize("正在提高称号进度…")
+      : titleState.kind === "Checking" ? localize("正在核对上次修改…") : null}</div>
     {pending && <section className="character-plan prestige-recovery" aria-label={localize("恩惠操作核对")}>
       <h3>{localize("有待核对的恩惠操作")}</h3>
       <p>{localize("重新读取操作记录或核对当前游戏，只会检查结果，不会重复写入。")}</p>
@@ -316,6 +469,7 @@ export function PrestigeEditor({ onBusy }: { onBusy?: (value: boolean) => void }
                 disabled={busy || !!review}
                 aria-pressed={selectedCategory === id}
                 onClick={() => {
+                  titleDispatch({type:"cancel"});
                   setReview(null);
                   setSelectedCategory(id);
                   setEditingCategory(null);
@@ -439,6 +593,9 @@ export function PrestigeEditor({ onBusy }: { onBusy?: (value: boolean) => void }
 
           <TitleProgressPanel
             embedded
+            actions={{state:titleState,dispatch:titleDispatch,submit:submitTitle,
+              blocked:busy || titlePending || !!pending || resourcesPending || choice.kind === "points",
+              restoreId:titlePending ? null : restoreId, restored:() => setRestoreId(null)}}
             selectedCategory={selectedCategory}
             onSelectCategory={(id) => {
               setReview(null);

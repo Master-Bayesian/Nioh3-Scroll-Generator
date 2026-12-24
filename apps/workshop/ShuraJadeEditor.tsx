@@ -80,7 +80,7 @@ function ChangeList({before, after, showGainProjection}: {
   </dl>;
 }
 
-export function ShuraJadeEditor({ onBusy }: { onBusy: (busy: boolean) => void }) {
+export function ShuraJadeEditor({ onBusy, titleBlocked = false }: { titleBlocked?: boolean; onBusy: (busy: boolean) => void }) {
   const session = saveSession!;
   const save = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const [mode, setMode] = useState<Mode>("save");
@@ -210,7 +210,7 @@ export function ShuraJadeEditor({ onBusy }: { onBusy: (busy: boolean) => void })
 
   function apply() {
     void run(async isCurrent => {
-      if (displayedReview?.phase !== "confirmed") return;
+      if (displayedReview?.phase !== "confirmed" || (mode === "live" && titleBlocked)) return;
       setReview(null);
       setLoaded(null);
       if (displayedReview.mode === "save") {
@@ -251,7 +251,7 @@ export function ShuraJadeEditor({ onBusy }: { onBusy: (busy: boolean) => void })
   }
 
   const disabled = busy || save.busy || Boolean(displayedReview);
-  const writeFenced = mode === "live" ? !!pending : !!save.uncertainOperationId;
+  const writeFenced = mode === "live" ? !!pending || titleBlocked : !!save.uncertainOperationId;
   const gainAvailability = current && jadeGainAvailability(current.shura_jade);
   const gain = current && delta ? previewJadeGain(current.shura_jade, delta) : null;
   const gainIssue = gainAvailability?.kind === "blocked" ? gainAvailability : gain?.kind === "blocked" ? gain : null;
@@ -360,7 +360,7 @@ export function ShuraJadeEditor({ onBusy }: { onBusy: (busy: boolean) => void })
         {displayedReview.mode === "save" ? "我已退出游戏并核对修改。" : "我已核对实时修改。"}
       </label>
       <div className="character-actions">
-        <button disabled={displayedReview.phase !== "confirmed" || busy} onClick={apply}>
+        <button disabled={displayedReview.phase !== "confirmed" || busy || writeFenced} onClick={apply}>
           {displayedReview.mode === "save" ? "写入存档" : "写入游戏"}
         </button>
         <button disabled={busy} onClick={() => void run(async () => {

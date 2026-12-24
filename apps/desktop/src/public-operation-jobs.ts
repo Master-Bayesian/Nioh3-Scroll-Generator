@@ -4,6 +4,7 @@ import type { PublicOperationJob } from './operations-api';
 const publicKinds = new Set<string>([
   'runtime.count_prepare','runtime.scroll_edit_prepare','runtime.count_execute','runtime.count_status','runtime.count_recover',
   'save.recycle_backups', 'save.discover', 'save.register', 'save.inventory', 'save.prepare_edit', 'save.prepare_delete',
+  'runtime.title_progress_edit', 'runtime.title_progress_recover',
   'runtime.player_edit', 'runtime.player_recover', 'runtime.prestige_edit', 'runtime.prestige_recover',
   'runtime.shura_jade_edit', 'runtime.shura_jade_recover', 'save.shura_jade_snapshot', 'save.shura_jade_prepare',
   'save.equipment_affix_search', 'save.character', 'save.grace_search', 'save.scroll_completion_plan', 'runtime.scroll_completion_plan', 'save.prepare_character_edit', 'runtime.character_edit',
