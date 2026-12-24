@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {existsSync} from "node:fs";
+import {existsSync, readFileSync} from "node:fs";
 import {build} from "esbuild";
 import {chromium} from "playwright";
 import {test} from "node:test";
@@ -78,6 +78,14 @@ test("gain refusal messages resolve in English and Japanese", () => {
   }
 });
 
+test("the Jade item shortcut targets the initial Player Editor tab without replacing stack edits", () => {
+  const source = (name: string) => readFileSync(new URL("../../workshop/" + name + ".tsx", import.meta.url), "utf8");
+  const items = source("CharacterEditor");
+  assert.match(items, /SHURA_BLOOD_JADE_ITEM_ID = 0x6a7f/);
+  assert.match(items, /itemRow.item_id === SHURA_BLOOD_JADE_ITEM_ID[\s\S]*?不会增加战界恩惠[\s\S]*?onClick=\{onOpenShuraJade\}[\s\S]*?前往「修罗血玉」同步修改[\s\S]*?onClick=\{applyItems\}/);
+  assert.match(source("main"), /setPlayerStart\("shura_jade"\).*setPage\("player"\)/);
+});
+
 test("returning to a previously selected save clears Jade drafts and the preview", {
   skip: existsSync(chromium.executablePath()) ? false : "Chromium fixture browser is not installed",
   timeout: 30_000,
@@ -88,11 +96,11 @@ test("returning to a previously selected save clears Jade drafts and the preview
       contents: [
         'import React from "react";',
         'import {createRoot} from "react-dom/client";',
-        'import {ShuraJadeEditor} from "./apps/workshop/ShuraJadeEditor";',
-        'createRoot(document.getElementById("root")).render(React.createElement(ShuraJadeEditor, {onBusy() {}}));',
+        'import {PlayerEditor} from "./apps/workshop/PlayerEditor";',
+        'createRoot(document.getElementById("root")).render(React.createElement(PlayerEditor, {initialSection: "shura_jade"}));',
       ].join("\n"),
     },
-    bundle: true, write: false, format: "iife",
+    bundle: true, write: false, format: "iife", loader: {".css": "empty"},
   });
   const browser = await chromium.launch();
   try {
@@ -125,6 +133,7 @@ test("returning to a previously selected save clears Jade drafts and the preview
       });
     });
     await page.goto("http://jade.fixture/");
+    await page.locator('#player-shura-jade-tab[aria-selected="true"]').waitFor();
     const picker = page.getByLabel("自动检测的存档");
     const read = page.getByRole("button", {name: "读取修罗血玉"});
     const gain = page.getByRole("textbox", {name: "增加数量"});

@@ -6276,6 +6276,18 @@
       "Native",
       "ネイティブ値"
     ],
+    "升阶保留（R{rarity}）": [
+      "Kept from R{rarity}",
+      "R{rarity}から引き継ぎ"
+    ],
+    "在此修改修罗血玉石只会改变道具数量，不会增加战界恩惠可用额度或累计获得数量。请前往「人物编辑 → 修罗血玉」，使用「增加修罗血玉」同步更新。": [
+      "Editing Shura Blood Jade here only changes the item quantity. It does not increase your available War Realm Boon budget or cumulative acquisitions. Use “Gain Shura Blood Jade” in Player Editor → Shura Blood Jade to update them together.",
+      "ここで修羅の血玉を編集しても、アイテムの数量だけが変わり、戦界恩恵に使える血玉や累計獲得数は増えません。「人物編集 → 修羅の血玉」で「修羅の血玉を増やす」を使うと、まとめて更新できます。"
+    ],
+    "前往「修罗血玉」同步修改": [
+      "Open Shura Blood Jade Editor",
+      "「修羅の血玉」画面へ移動"
+    ],
     "非原生值": [
       "Not a native value",
       "ネイティブ値ではありません"

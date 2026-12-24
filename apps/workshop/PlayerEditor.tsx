@@ -6,9 +6,12 @@ import { localize, useUiLocale } from "./presentation";
 import "./player-editor.css";
 
 /** Player resources have a separate entry point from equipment and item records. */
-export function PlayerEditor({ onBusy }: { onBusy?: (value: boolean) => void }) {
+export function PlayerEditor({ onBusy, initialSection = "prestige" }: {
+  onBusy?: (value: boolean) => void;
+  initialSection?: "prestige" | "shura_jade" | ResourceSection;
+}) {
   useUiLocale();
-  const [section,setSection]=useState<"prestige"|"shura_jade"|ResourceSection>("prestige"),[busy,setBusy]=useState(false);
+  const [section,setSection]=useState<"prestige"|"shura_jade"|ResourceSection>(initialSection),[busy,setBusy]=useState(false);
   const activity=(active:boolean)=>{setBusy(active);onBusy?.(active);};
   return <main className="player-editor" aria-label="人物编辑">
     <header className="player-editor-heading">

@@ -6,7 +6,8 @@ import { sameSnapshot } from "../desktop/src/save-session";
 import { Notice } from "./Notice";
 import {CountEditor} from "./CountEditor";
 import {ScrollCompletion} from "./ScrollCompletion";
-import { localize, useUiLocale } from "./presentation";
+import { scrollValueClassification } from "./scroll-value-classification";
+import { localize, localizeFormat, useUiLocale } from "./presentation";
 import { useDialogBackdropDismiss } from "./use-dialog-backdrop-dismiss";
 import React, { useEffect, useState, useRef } from "react";
 import { data, ruleValueLabel, type Sample, toRecordTransferCount } from "./model";
@@ -662,6 +663,23 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
       .then(()=>{if(active)refreshValues(v=>v+1);});
     return ()=>{active=false;};
   },[visible,ids,draft.rarity,draft.level,current.saveEntry,saveState?.inventory]);
+  const rarity = Number(draft.rarity);
+  const level = Number(draft.level);
+  const fallbackIds = visible && pc30001 && rarity > 3
+    ? [...new Set(draft.slots.filter(({ id, raw }) => {
+        const values = nativeValues(id, rarity, level);
+        return values?.length && !values.includes(Number(raw));
+      }).map(slot => slot.id))].join(",")
+    : "";
+  useEffect(() => {
+    if (!fallbackIds || !current.saveEntry || !ownsCurrentRecord()) return;
+    let active = true;
+    const reads = fallbackIds.split(",").flatMap(id =>
+      [4, 3].filter(source => source < rarity).map(source =>
+        readValues(Number(id), source, level, () => active)));
+    void Promise.allSettled(reads).then(() => { if (active) refreshValues(v => v + 1); });
+    return () => { active = false; };
+  }, [fallbackIds, rarity, level, current.saveEntry, saveState?.inventory]);
   const ng=Number(draft.ng);
   const pool=pc30001 ? installedPool(ng,Number(draft.rarity),!!(Number(draft.seed)&0x20000000),current.revision) : undefined;
   const slotNative = (slot: Slot) =>
@@ -1317,8 +1335,11 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
               </thead>
               <tbody>
                 {draft.slots.map((s, i) => {
-                  const native = slotNative(s);
                   const empty = s.id === String(EMPTY_EFFECT);
+                  const native = slotNative(s);
+                  const status = empty ? undefined : scrollValueClassification(
+                    Number(s.raw), rarity, source => nativeValues(s.id, source, level),
+                  );
                   return (
                     <tr key={i} className={JSON.stringify(s) === JSON.stringify(saved.slots[i]) ? "" : "is-changed"}>
                       <td>
@@ -1375,8 +1396,11 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
                         {empty ? null : native?.length ? (
                           <>
                             {slotRange(s)}
-                            {!native.includes(Number(s.raw)) && (
-                              <small className="character-unnatural"> · {"非原生值"}</small>
+                            {status?.kind === "inherited" && (
+                              <small> · {localizeFormat("升阶保留（R{rarity}）", { rarity: status.sourceRarity })}</small>
+                            )}
+                            {status?.kind === "non_native" && (
+                              <small className="character-unnatural"> · {localize("非原生值")}</small>
                             )}
                           </>
                         ) : (

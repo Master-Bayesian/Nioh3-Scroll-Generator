@@ -150,7 +150,8 @@ const liveCharacter = {
   source: 'runtime', game_version: '2.0.2.0', process_id: 4242,
   currencies: { amrita: 0, gold: 0 }, equipment_slots: 14,
   equipment: [equipment(42), equipment(43), { ...equipment(44), item_id: 0xbd6b, type_class: 54 }, { ...equipment(45), item_id: 0xfffe, type_class: 54 }, accessory, conflictingAccessory, mixedEnvironment, restrictedSkill, dlcReward, originPending, pendingAccessory, ninjaMixed, starMaximum, storedWrongRoll],
-  items: [{ container: 'held', slot_index: 3, item_id: 8001, quantity: 5, limit: 99, record_sha256: 'c'.repeat(64) }],
+  items: [{ container: 'held', slot_index: 3, item_id: 8001, quantity: 5, limit: 99, record_sha256: 'c'.repeat(64) },
+    { container: 'held', slot_index: 4, item_id: 0x6a7f, quantity: 7, limit: 9999, record_sha256: 'd'.repeat(64) }],
 };
 const pc3 = new URLSearchParams(location.search).has('pc3');
 const fixedSet = (slot, rarity, set_bonus_plus, verdict) => ({
@@ -832,6 +833,18 @@ try {
       record(locale + ': quantity edits show the localized status', await page.locator('[data-draft-state="changed"]').innerText() === w.changed);
       await itemRevert.click();
       record(locale + ': quantity revert clears the status', await page.locator('[data-draft-state="unchanged"]').innerText() === w.unchanged);
+      const note = page.locator('.character-detail aside[role="note"]');
+      assert.equal(await note.count(), 0);
+      await page.locator('[data-row="items-27263"]').click();
+      const gain = { 'zh-CN': '增加修罗血玉', 'en-US': 'Gain Shura Blood Jade', 'ja-JP': '修羅の血玉を増やす' };
+      requireCheck(locale + ': Jade warning explains synchronized gain', (await note.innerText()).includes(gain[locale]));
+      assert.equal(await page.locator('.character-detail .character-fields input').inputValue(), '7');
+      await note.getByRole('button').click();
+      await page.locator('#player-shura-jade-tab[aria-selected="true"]').waitFor();
+      await page.locator('nav.nav > button').nth(4).click();
+      await page.locator('nav.nav > button').nth(5).click();
+      await page.locator('#player-prestige-tab[aria-selected="true"]').waitFor();
+      record(locale + ': Jade shortcut and normal Player Editor entry select distinct tabs', true);
     }
     const mutations = await page.evaluate(() => window.__seed.calls.filter(call => !call.inspection && /commit|prepare_character_edit|character_edit|add_equipment/.test(call.method)));
     record(locale + ': no unapproved mutation requested', mutations.length === 0, mutations, 'harness');

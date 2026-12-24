@@ -523,7 +523,12 @@ const InventoryRow = React.memo(function InventoryRow({render}: {
 }) { return render(); },(a,b) => a.entry === b.entry && a.selected === b.selected && a.dirty === b.dirty &&
   a.staged === b.staged && a.locale === b.locale && a.showIds === b.showIds);
 
-export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
+const SHURA_BLOOD_JADE_ITEM_ID = 0x6a7f;
+
+export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
+  showIds?: boolean;
+  onOpenShuraJade?: () => void;
+}) {
   const locale = useUiLocale();
   const [dropMask,setDropMask]=useState<DropMask>(1);
   const catalogEffects = useMemo(
@@ -3780,6 +3785,16 @@ export function CharacterEditor({ showIds = false }: { showIds?: boolean }) {
           data-draft-state={dirty ? "changed" : "unchanged"}>{dirty ? "有未应用的修改" : "尚未修改"}</span>
         <span className="character-muted">{itemGroups(itemRow.item_id, null).slice(0, SINGLE_KIND_MAJORS.has(itemGroups(itemRow.item_id, null)[0]) ? 1 : 2).filter(Boolean).join(" · ")}</span>
       </div>
+      {itemRow.item_id === SHURA_BLOOD_JADE_ITEM_ID && (
+        <aside className="equipment-notes" role="note">
+          <p>{localize("在此修改修罗血玉石只会改变道具数量，不会增加战界恩惠可用额度或累计获得数量。请前往「人物编辑 → 修罗血玉」，使用「增加修罗血玉」同步更新。")}</p>
+          {onOpenShuraJade && (
+            <button type="button" disabled={busy} onClick={onOpenShuraJade}>
+              {localize("前往「修罗血玉」同步修改")}
+            </button>
+          )}
+        </aside>
+      )}
       <div className="character-fields">
         {(["held", "storage"] as const).map(container => {
           const stack = itemRow[container];

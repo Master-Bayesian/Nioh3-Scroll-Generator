@@ -411,6 +411,7 @@ function App() {
   const explicitDestination=useRef(false);
   const [offerFollow,setOfferFollow]=useState(false);
   function manual(){owner.current={kind:"manual"};setOfferFollow(false)}
+  const [playerStart, setPlayerStart] = useState<"prestige" | "shura_jade">("prestige");
   const [playerBusy, setPlayerBusy] = useState(false);
   const locale = useUiLocale();
   useEffect(()=>{document.documentElement.lang=locale;document.title=localize('独脚踏鞴工作室');if(desktop)void window.preferences.setLocale(locale).catch(error=>window.review.log(String(error)))},[locale]);
@@ -1491,7 +1492,7 @@ function App() {
           {desktop && <button
             className={page === "player" ? "active" : ""}
             data-page="player"
-            onClick={() => setPage("player")}
+            onClick={() => { setPlayerStart("prestige"); setPage("player"); }}
             disabled={playerBusy}
             aria-label="人物编辑"
             title="人物编辑"
@@ -3201,8 +3202,9 @@ function App() {
         </main>
       )}
       {page === "backups" && <BackupManager />}
-      {page === "equipment" && <CharacterEditor showIds={showIds} />}
-      {page === "player" && desktop && <PlayerEditor onBusy={setPlayerBusy} />}
+      {page === "equipment" && <CharacterEditor showIds={showIds}
+        onOpenShuraJade={desktop ? () => { setPlayerStart("shura_jade"); setPage("player"); } : undefined} />}
+      {page === "player" && desktop && <PlayerEditor initialSection={playerStart} onBusy={setPlayerBusy} />}
       {page === "visual" && desktop && <section className="visual-page"><h2>护眼模式</h2><VisualAddonPanel /></section>}
       {page === "skill-capacity" && desktop && <SkillCapacity />}
       <div className="toast" role="status" hidden={!toast}>
