@@ -13,6 +13,7 @@ import React, { useEffect, useState, useRef } from "react";
 import { data, ruleValueLabel, type Sample, toRecordTransferCount } from "./model";
 import { desktop } from "./desktop-bridge";
 import {
+  discoverSaves,
   saveSession,
   runtimeObserver,
   entrySample,
@@ -226,6 +227,9 @@ const EditorView = React.memo(function EditorView({render}: {visible:boolean; sn
 }, (prev,next) => !next.visible && !prev.visible && prev.snapshot===next.snapshot);
 
 export function Editor({ cart, showIds = false, active: visible = true }: { cart: Sample[]; showIds?: boolean; active?: boolean }) {
+  useEffect(() => {
+    if (desktop) void discoverSaves().catch(() => {});
+  }, []);
   const [saveState, setSaveState] = useState(() => saveSession?.getSnapshot());
   const [writeMode, setWriteModeRaw] = useState<WriteMode>(storedWriteMode);
   const [livePlan, setLivePlan] = useState<{ operation_id: string; plan_digest: string } | null>(null);
@@ -1115,7 +1119,10 @@ export function Editor({ cart, showIds = false, active: visible = true }: { cart
     );
   }
   return <EditorView visible={visible} snapshot={saveState?.inventory?.snapshot_id} render={() => {
-  if (!visible) return null;
+  if (!visible) {
+    const entries = saveState?.inventory?.entries;
+    return entries?.length ? <section className="inventory-pane" inert>{inventoryList(entries.map(entrySample))}</section> : null;
+  }
   // Do not mount mutation controls with a previous selection during source transitions.
   if (desktop && (!saveState?.inventory?.entries.length || !ownsCurrentRecord()))
     return (

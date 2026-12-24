@@ -531,8 +531,11 @@ pub fn search_backend(
     if packaged {
         let manifest = staged_backend_manifest(root)?.ok_or(MISSING_MANIFEST)?;
         if crate::pc30001::installed().is_some() {
-            let (path, launch) =
-                packaged_rust_launch(&manifest, "offline_search", nioh3_pc30001::VERSION)?;
+            let (path, launch) = packaged_rust_launch(
+                &manifest,
+                "offline_search",
+                crate::pc30001::installed_version().ok_or("GAME_VERSION_UNSUPPORTED")?,
+            )?;
             verify_declared_binary(&manifest, "offline_search", &path)?;
             return Ok(launch);
         }
@@ -570,7 +573,11 @@ pub fn search_backend(
         contract_dir: path(&env.contract_dir, "packages/contracts"),
         accelerator: path(&env.accelerator, "bin/nioh3_seed_accelerator.dll"),
         game_file_version: if crate::pc30001::installed().is_some() {
-            Some(nioh3_pc30001::VERSION.to_owned())
+            Some(
+                crate::pc30001::installed_version()
+                    .ok_or("GAME_VERSION_UNSUPPORTED")?
+                    .to_owned(),
+            )
         } else {
             env.game_file_version.clone()
         },
@@ -737,8 +744,11 @@ pub fn protected_backend_for_role(
     if role == "save" && crate::pc30001::installed().is_some() {
         if packaged {
             let manifest = staged_backend_manifest(root)?.ok_or(MISSING_MANIFEST)?;
-            let (executable, launch) =
-                packaged_rust_launch(&manifest, role, nioh3_pc30001::VERSION)?;
+            let (executable, launch) = packaged_rust_launch(
+                &manifest,
+                role,
+                crate::pc30001::installed_version().ok_or("GAME_VERSION_UNSUPPORTED")?,
+            )?;
             verify_declared_binary(&manifest, role, &executable)?;
             return Ok(RustProtectedLaunch {
                 mode: launch.mode,
@@ -752,7 +762,11 @@ pub fn protected_backend_for_role(
         }
         let mut launch = protected_backend(root, false, env)?;
         launch.legacy_test_context = false;
-        launch.game_file_version = Some(nioh3_pc30001::VERSION.to_owned());
+        launch.game_file_version = Some(
+            crate::pc30001::installed_version()
+                .ok_or("GAME_VERSION_UNSUPPORTED")?
+                .to_owned(),
+        );
         return Ok(launch);
     }
     if role == "runtime" && !packaged && crate::pc30001::installed().is_some() {

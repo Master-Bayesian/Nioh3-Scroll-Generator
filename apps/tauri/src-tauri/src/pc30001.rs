@@ -9,9 +9,33 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
-static SELECTED: OnceLock<Option<PathBuf>> = OnceLock::new();
+struct Installation {
+    executable: PathBuf,
+    version: String,
+}
+
+impl Installation {
+    fn verified(
+        executable: PathBuf,
+        version: crate::game_version::GameFileVersion,
+    ) -> Option<Self> {
+        if version.tuple().0 != 3 {
+            return None;
+        }
+        nioh3_data::r4_resource_dir_for_file_version(version.tuple()).ok()?;
+        Some(Self {
+            executable,
+            version: version.dotted(),
+        })
+    }
+}
+
+static SELECTED: OnceLock<Option<Installation>> = OnceLock::new();
 pub fn installed() -> Option<&'static Path> {
-    SELECTED.get().and_then(Option::as_deref)
+    Some(&SELECTED.get()?.as_ref()?.executable)
+}
+pub fn installed_version() -> Option<&'static str> {
+    Some(&SELECTED.get()?.as_ref()?.version)
 }
 pub struct Binding {
     executable: PathBuf,
@@ -50,11 +74,11 @@ impl Binding {
                     None => discover_game_executable().ok()?,
                 };
                 let version = WindowsFileVersionReader.read(&path).ok()?;
-                (version.tuple().0 == 3).then_some(path)
+                Installation::verified(path, version)
             });
-            path.as_ref().map(|executable| {
+            path.as_ref().map(|installation| {
                 Arc::new(Self {
-                    executable: executable.clone(),
+                    executable: installation.executable.clone(),
                 })
             })
         }
@@ -211,6 +235,24 @@ pub fn allowed(channel: &str, value: &Value) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn installation_preserves_only_supported_pc3_builds() {
+        let select = |raw| {
+            super::Installation::verified(
+                "Nioh3.exe".into(),
+                crate::game_version::GameFileVersion::parse(raw).unwrap(),
+            )
+        };
+        for version in ["3.0.1.0", "3.0.2.0"] {
+            let selected = select(version).unwrap();
+            assert_eq!(selected.version, version);
+            assert_eq!(selected.executable, std::path::Path::new("Nioh3.exe"));
+        }
+        for version in ["2.0.2.0", "3.0.3.0", "3.0.2.1"] {
+            assert!(select(version).is_none());
+        }
+    }
+
     use super::*;
     #[test]
     fn adapted_channels_only() {
