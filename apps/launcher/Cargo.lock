@@ -286,7 +286,7 @@ dependencies = [
 
 [[package]]
 name = "nioh3-onefile-launcher"
-version = "0.8.21"
+version = "0.8.22"
 dependencies = [
  "embed-resource",
  "serde",

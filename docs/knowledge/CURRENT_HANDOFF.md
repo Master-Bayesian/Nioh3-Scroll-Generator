@@ -1,4 +1,4 @@
-# Current release checkpoint — 2026-12-23
+# Current release checkpoint — 2026-12-24
 
 [0.8.21](../product/releases/v0.8.21.md) is the published stable release (`release_id: 494240800`, `published_at: 2026-12-23T08:23:44Z`, `releases/latest` verified), superseding [stable 0.8.20](../product/releases/v0.8.20.md). The immutable tag `v0.8.21` points to `c31b13d13c36c971cf28b548343ce2616634d021`.
 
@@ -9,7 +9,9 @@
 - Local RC1 evidence on `0e1f2c2a` passed cold startup (773 manifest members), strict WebView2 (`92 / 92`, 22 views, zero console errors) and the three-resolution walkthrough (`72 / 72`, 56 screenshots); `23caa6e9` and `c31b13d1` modified only `apps/tauri/verify-add-layout.mjs` and `packaging/release-notes.md`.
 - PC 3.0.2.0 planner evidence covers offline transitions and scripted browser jobs plus packaged `save.scroll_completion_plan`. PC 2 retains single-step prediction. Native PC 3 scroll generation remains disabled and PC 3.0.1.0 live writes remain unaccepted.
 
-## Next target (unreleased, version still 0.8.21)
+## [0.8.22 local RC1](../product/releases/v0.8.22.md) (unpublished)
+
+Wave A3 approved the pre-bump source at `a16973af`. The candidate includes universal affix search, queued equipment reads, bounded diagnostics, fresh scroll and inherited value corrections, Grace guidance and synchronized Jade gain guidance. Keep signed CI and public download verification separate from local acceptance.
 
 - [PC 3.0.2.0 captures E1–E4](versions/pc-v3.00.02/runtime-and-live-evidence.md) cover the Jade gain, Bug #5 scroll, two title counter paths and preset 6 across PID 13120 → 15144. The game updated both the played slot and system data.
 - [Title Progress](../engineering/TITLE_PROGRESS_EDIT.md) has native research observations. The production writer remains unavailable. No release enablement follows from the captures.
