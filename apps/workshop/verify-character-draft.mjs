@@ -839,7 +839,13 @@ try {
       const gain = { 'zh-CN': '增加修罗血玉', 'en-US': 'Gain Shura Blood Jade', 'ja-JP': '修羅の血玉を増やす' };
       requireCheck(locale + ': Jade warning explains synchronized gain', (await note.innerText()).includes(gain[locale]));
       assert.equal(await page.locator('.character-detail .character-fields input').inputValue(), '7');
+      const sourceMode = await page.locator('.character-modes button').first().evaluate(b=>b.classList.contains('active')) ? 'live' : 'save';
+      await page.locator('.character-detail .character-fields input').fill('8');
+      assert.ok(await note.getByRole('button').isDisabled());
+      assert.ok((await note.locator('#jade-navigation-help').innerText()).length>10);
+      await itemRevert.click();
       await note.getByRole('button').click();
+      assert.equal(await page.locator('.jade-resources header select').inputValue(),sourceMode);
       await page.locator('#player-shura-jade-tab[aria-selected="true"]').waitFor();
       await page.locator('nav.nav > button').nth(4).click();
       await page.locator('nav.nav > button').nth(5).click();

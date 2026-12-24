@@ -3,27 +3,27 @@ import { test } from "node:test";
 import type { LoadoutDetail, LoadoutReview } from "../../../packages/contracts/loadout";
 import type { SaveInventory, SavePlan } from "../../../packages/contracts/protected-responses";
 import { SaveSession } from "../src/save-session";
-import { canPrepare, exportName, portableText, reduceLoadout, reviewParams, type State } from "../../workshop/loadout-model";
+import { canPrepare, exportName, portableText, reduceLoadout, reviewParams, reviewTotals, type State } from "../../workshop/loadout-model";
 
 const review:LoadoutReview = {
   review_ref:"a".repeat(64),expires_in_seconds:20,blocked:false,unsupported:["r03"],unchanged:["r03"],
   eligible_families:["equipment","scroll"],counts:{matched:0,missing:2,eligible:2,ambiguous:0,storage:0},
   rows:[
-    {ref:"r01",status:"missing",eligible:"equipment",choices:[],audit:"replayed"},
-    {ref:"r02",status:"missing",eligible:"scroll",choices:[],audit:"replayed"},
-    {ref:"r03",status:"unsupported",eligible:null,choices:[],audit:"unknown"},
+    {ref:"r01",status:"missing",exclusion:null,eligible:"equipment",choices:[],audit:"replayed"},
+    {ref:"r02",status:"missing",exclusion:null,eligible:"scroll",choices:[],audit:"replayed"},
+    {ref:"r03",status:"unsupported",exclusion:null,eligible:null,choices:[],audit:"unknown"},
   ],
 };
 const checking:State = {phase:"checking",generation:1};
 const reviewed = reduceLoadout(checking,{type:"review",generation:1,result:review,now:0});
 
-test("a new choice invalidates review, family and references until the matching generation returns",()=>{
+test("a new choice invalidates the token and retains intent until the matching generation returns",()=>{
   const uncertain:LoadoutReview = {...review,rows:[...review.rows,
-    {ref:"r04",status:"ambiguous",eligible:null,choices:["a","b"],audit:"unknown"}]};
+    {ref:"r04",status:"ambiguous",exclusion:null,eligible:null,choices:["a","b"],audit:"unknown"}]};
   const initial = reduceLoadout(checking,{type:"review",generation:1,result:uncertain,now:0});
   assert.equal(canPrepare(initial,1),false);
-  const next = reduceLoadout(initial,{type:"check",generation:2});
-  assert.deepEqual(next,{phase:"checking",generation:2});
+  const next = reduceLoadout(initial,{type:"check",generation:2,family:"equipment"});
+  assert.deepEqual(next,{phase:"checking",generation:2,prior:{family:"equipment",refs:["r01"]}});
   assert.equal(reduceLoadout(next,{type:"review",generation:1,result:review,now:1}),next);
   assert.equal(reduceLoadout(next,{type:"failed",generation:1,message:"late"}),next);
   assert.ok(canPrepare(reduceLoadout(next,{type:"review",generation:2,result:review,now:1}),2));
@@ -32,11 +32,42 @@ test("a new choice invalidates review, family and references until the matching 
 test("single-family selections exclude duplicates, unsupported and unrelated items",()=>{
   for (const refs of [["r01","r02"],["r01","r01"],["r03"],["r04"]] as const)
     assert.equal(reduceLoadout(reviewed,{type:"select",family:"equipment",refs:[...refs]}),reviewed);
-  const selected = reduceLoadout(reviewed,{type:"select",family:"scroll",refs:["r02"]});
+  assert.equal(reduceLoadout(reviewed,{type:"select",family:"scroll",refs:["r02"]}),reviewed);
+  const next = reduceLoadout(reviewed,{type:"check",generation:2,family:"scroll"});
+  const scoped = reduceLoadout(next,{type:"review",generation:2,result:review,now:0});
+  assert.ok("refs" in scoped && !scoped.refs.length);
+  const selected = reduceLoadout(scoped,{type:"select",family:"scroll",refs:["r02"]});
   assert.ok("refs" in selected && selected.family==="scroll");
   assert.deepEqual(selected.refs,["r02"]);
   assert.equal(canPrepare(selected,20000),false);
   assert.equal(canPrepare(reduceLoadout(selected,{type:"select",family:"scroll",refs:[]}),1),false);
+});
+
+test("re-review retains only an eligible explicit subset and never adds manual or new items",()=>{
+  const empty=reduceLoadout(reviewed,{type:"select",family:"equipment",refs:[]});
+  const changed:LoadoutReview={...review,rows:[...review.rows,{...review.rows[0],ref:"r04",audit:"modded"}]};
+  for (const initial of [empty,reviewed]) {
+    const next=reduceLoadout(initial,{type:"check",generation:2,family:"equipment"});
+    const result=reduceLoadout(next,{type:"review",generation:2,result:changed,now:0});
+    assert.ok("refs" in result && "refs" in initial);
+    assert.deepEqual(result.refs,initial.refs);
+    assert.equal(reduceLoadout(result,{type:"review",generation:1,result:review,now:1}),result);
+  }
+});
+
+test("family changes clear selection and scoped rechecks preserve scroll opt-outs",()=>{
+  const next=reduceLoadout(reviewed,{type:"check",generation:2,family:"scroll"});
+  const scoped=reduceLoadout(next,{type:"review",generation:2,result:review,now:0});
+  assert.ok("refs" in scoped);
+  assert.equal(scoped.family,"scroll");
+  const reply=reduceLoadout(reduceLoadout(scoped,{type:"check",generation:3,family:"scroll"}),
+    {type:"review",generation:3,result:review,now:5});
+  assert.ok("refs" in reply);
+  assert.equal(reply.family,"scroll");
+  assert.deepEqual(reply.refs,[]);
+  const repeated={...review,rows:[...review.rows,review.rows[1]]};
+  assert.deepEqual(reviewTotals(repeated,reply),{matched:0,storage:0,ambiguous:0,eligible:1,selected:0,unchanged:3,excluded:1});
+  assert.equal(reviewTotals(repeated,{family:"scroll",refs:["r02"]}).unchanged,2);
 });
 
 test("expired or unacknowledged plans cannot commit and recovery never replays",()=>{

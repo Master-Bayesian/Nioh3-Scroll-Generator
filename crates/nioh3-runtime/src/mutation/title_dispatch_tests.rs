@@ -21,10 +21,15 @@ fn input() -> Input {
 }
 struct Hooks {
     valid: bool,
+    cancel: std::sync::Arc<AtomicBool>,
+    cancel_in_review: bool,
     calls: usize,
 }
 impl Evidence for Hooks {
     fn recheck(&self) -> bool {
+        if self.cancel_in_review {
+            self.cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
         self.valid
     }
     fn persist(&mut self, _: Attempt) -> bool {
@@ -64,6 +69,8 @@ fn fixture() -> (FakeDebugSession, Flight, Hooks) {
     f.prepare(&mut s).unwrap();
     let mut h = Hooks {
         valid: true,
+        cancel: Default::default(),
+        cancel_in_review: false,
         calls: 0,
     };
     for tid in [1, 2] {
@@ -85,7 +92,7 @@ fn fixture() -> (FakeDebugSession, Flight, Hooks) {
             ..Default::default()
         });
         let e = s.wait(0).unwrap().unwrap();
-        f.step(&mut s, &mut h, e).unwrap();
+        f.step(&mut s, &mut h, e, &AtomicBool::new(false)).unwrap();
     }
     (s, f, h)
 }
@@ -101,7 +108,8 @@ fn hit(
     c.rsp = if ack { SP - 72 } else { SP };
     s.events.push_back(event(tid));
     let e = s.wait(0)?.unwrap();
-    f.step(s, h, e)
+    let cancel = h.cancel.clone();
+    f.step(s, h, e, &cancel)
 }
 fn result(status: u32, n: u32, e: u32, g: u32) -> Vec<u8> {
     let mut v = [1, status, n, e, g, 0]
@@ -193,6 +201,41 @@ fn title_dispatch_stale_or_cancelled_never_latches() {
     f.release(&mut s).unwrap();
 }
 #[test]
+fn title_dispatch_cancellation_during_wait_or_stopped_review_wins() {
+    for during_review in [false, true] {
+        let (mut s, mut f, mut h) = fixture();
+        h.cancel_in_review = during_review;
+        s.events.push_back(event(1));
+        let e = s.wait(100).unwrap().unwrap();
+        let cancel = h.cancel.clone();
+        // Cancel at wait return, after the pump's earlier sample.
+        cancel.store(!during_review, std::sync::atomic::Ordering::SeqCst);
+        assert!(f.step(&mut s, &mut h, e, &cancel).is_err());
+        assert_eq!(f.completion, Completion::Cancelled);
+        assert_eq!(h.calls, 0);
+        assert!(f.entry.is_none());
+        f.release(&mut s).unwrap();
+    }
+}
+#[test]
+fn title_dispatch_cancel_after_ack_preserves_original_marker() {
+    for (block, completion) in [
+        (result(3, 3, 1, 1), Completion::Returned),
+        (result(4, 1, 0, 1), Completion::Mixed),
+    ] {
+        let (mut s, mut f, mut h) = fixture();
+        hit(&mut s, &mut f, &mut h, 1, false).unwrap();
+        s.memory.write(f.allocation.unwrap() + 0x800, &block);
+        hit(&mut s, &mut f, &mut h, 1, true).unwrap();
+        h.cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+        f.release(&mut s).unwrap();
+        let report = f.report(true, &h.cancel);
+        assert!(report.cancelled && report.acknowledged && report.released);
+        assert_eq!(report.completion, completion);
+        assert_eq!(report.marker.unwrap().as_slice(), block);
+    }
+}
+#[test]
 fn title_dispatch_offline_images() {
     for d in 0..=3 {
         let mut i = input();
@@ -251,7 +294,7 @@ fn title_dispatch_rejects_non_idle_and_conflicting_dr_slots() {
         ..Default::default()
     });
     let e = s.wait(0).unwrap().unwrap();
-    assert!(f.step(&mut s, &mut h, e).is_err());
+    assert!(f.step(&mut s, &mut h, e, &AtomicBool::new(false)).is_err());
     assert_eq!(h.calls, 0);
     f.release(&mut s).unwrap();
 }

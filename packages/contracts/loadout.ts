@@ -73,7 +73,7 @@ export type LoadoutDetail = Pick<LoadoutV1, "styles" | "cores" | "coverage"> & {
 };
 export type LoadoutReview = {
   review_ref: string; expires_in_seconds: number;
-  rows: { ref: LocalId; status: Binding; eligible: Family | null; choices: string[]; audit: Audit }[];
+  rows: { ref: LocalId; status: Binding; exclusion: "reserved" | "ineligible" | "other_family" | null; eligible: Family | null; choices: string[]; audit: Audit }[];
   counts: { matched: number; missing: number; storage: number; ambiguous: number; eligible: number };
   blocked: boolean; unsupported: LocalId[]; unchanged: LocalId[]; eligible_families: Family[];
 };

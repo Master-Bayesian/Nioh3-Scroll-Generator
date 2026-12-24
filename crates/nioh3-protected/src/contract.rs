@@ -668,7 +668,8 @@ pub(crate) fn title_reply_matches(request: &Value, reply: &Value) -> bool {
     ) {
         if !job["result"].is_null()
             && (!receipt.is_object()
-                || kind == "runtime.title_progress_edit" && receipt["state"] == "none")
+                || kind == "runtime.title_progress_edit"
+                    && matches!(receipt["state"].as_str(), Some("none" | "not_admitted")))
         {
             return false;
         }

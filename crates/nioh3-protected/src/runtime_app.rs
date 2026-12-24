@@ -3687,7 +3687,7 @@ mod imp {
                         &self.state_root,
                         &super::native_executor_directory(&self.state_root),
                         &params,
-                        ctx.cancel_flag(),
+                        ctx.shared_cancel(),
                         &mut self.title_owner,
                     )
                 }

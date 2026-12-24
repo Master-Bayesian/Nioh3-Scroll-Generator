@@ -1568,6 +1568,9 @@
                       }
                     ]
                   },
+                  "exclusion": {
+                    "enum": ["reserved", "ineligible", "other_family", null]
+                  },
                   "choices": {
                     "type": "array",
                     "items": {
@@ -1593,6 +1596,7 @@
                   "ref",
                   "status",
                   "eligible",
+                  "exclusion",
                   "choices",
                   "audit"
                 ]

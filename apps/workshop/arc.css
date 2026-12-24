@@ -856,11 +856,10 @@ html .character-page .character-side,html .batch-panel{padding:var(--a-pad)}
 html .character-page .character-detail,html .batch-panel{gap:var(--a-gap)}
 html[data-style=sharp] .shell :is(button,select,.finder,.catalog-row,.selected-row,.equipment-dock){border-radius:4px}
 html[data-style=compact] .shell :is(.catalog-row,.character-table td,.character-table th){height:30px;min-height:28px;padding-block:2px}
-html[data-style=compact] .shell :is(.search-page,.character-page) :is(button,select,input):not([type=checkbox],[type=radio],[type=range],.effect-picker-list *,.result-pane>header *,.number-rail *){min-height:28px;height:30px}
+html[data-style=compact] .shell :is(.search-page,.character-page) :is(button,select,input):not([type=checkbox],[type=radio],[type=range],.effect-picker-list *,.result-pane>header *,.number-rail *,.lo-panel *,.lo-dialog *,.character-sections.with-loadouts>button,.character-page:has(.lo-panel) .character-toolbar *){min-height:28px;height:30px}
 html[data-style=compact] .shell :is(.module,.selection,.search-dock,.install-mode){padding:var(--a-pad);gap:var(--a-gap)}
 html .shell .nav button.active{color:var(--a-accent);background:var(--a-accent-soft)}
-html .topbar .toplinks .github-link,html .topbar .toplinks .github-link:hover:not(:disabled),
-html .character-page .character-sections button.active{color:var(--a-text);background:var(--a-fill);border-color:var(--a-line2)}
+html .topbar .toplinks .github-link,html .topbar .toplinks .github-link:hover:not(:disabled){color:var(--a-text);background:var(--a-fill);border-color:var(--a-line2)}
 html .shell :is(.primary,.primary-button,.install-current):disabled{opacity:1!important;background:var(--a-disabled)!important;color:var(--a-disabled-text)!important;border-color:var(--a-line)!important}
 html .settings-menu .appearance-choice>span{flex-basis:100%;font-weight:600}
 html .settings-menu .appearance-choice>button{font-size:0.75rem;padding-inline:6px}
@@ -875,7 +874,10 @@ html .character-page .equipment-dock{position:sticky;bottom:0;z-index:3;backgrou
 html .equipment-dock strong{margin-right:auto;color:var(--a-text)}
 html .equipment-batch .primary,html .batch-panel .primary{background:var(--a-accent);color:var(--a-accent-fg);border-color:var(--a-accent-border)}
 
-html .character-page .character-sections button.active small{color:var(--a-text2)}
+html .shell .character-page .character-sections>button[aria-pressed=false]{background:var(--a-card);border-color:var(--a-line2);color:var(--a-text)}
+html .shell .character-page .character-sections>button[aria-pressed=true]{background:var(--a-accent);border-color:var(--a-accent-border);color:var(--a-accent-fg)}
+html .shell .character-page .character-sections>button[aria-pressed=true] small{color:inherit}
+html .shell .character-page .character-sections>button:focus-visible{outline:2px solid var(--a-accent-ring);outline-offset:2px}
 html .settings-menu .theme-choice>button.active{background:var(--a-accent);border-color:var(--a-accent-border);color:var(--a-accent-fg)}
 html .settings-menu .appearance-choice{row-gap:6px}
 html .search-page .rule-picker button{min-width:34px;padding-inline:7px}

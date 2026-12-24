@@ -82,7 +82,19 @@ impl Phase {
         v["error"] = json!(error);
     }
 }
+// Only the serialized recovery job can seal an unadmitted UUID. Like a
+// prepared receipt, this record prevents any delayed edit from owning it.
+fn seal(id: &str) -> Value {
+    let mut record = json!({"namespace":NS,"revision":2,"operation_id":id,
+        "request_digest":digest(&json!({"operation_id":id})),
+        "state":"not_applied","phase":"not_admitted","outcome":"not_applied"});
+    record["checksum"] = json!(checksum(&record));
+    record
+}
 fn public(v: &Value) -> Value {
+    if v["phase"] == "not_admitted" {
+        return json!({"title_progress_edit":{"operation_id":v["operation_id"],"state":"not_admitted","outcome":"not_applied"}});
+    }
     let mut result = json!({"state":v["phase"]});
     for key in [
         "operation_id",
@@ -123,6 +135,16 @@ fn checksum(v: &Value) -> String {
 }
 pub(crate) fn validate(path: &Path, v: &Value) -> Result<()> {
     let id = receipts::operation_id(v).map_err(|_| io())?;
+    if v["phase"] == "not_admitted" {
+        return if path.file_stem().and_then(|s| s.to_str()) == Some(id)
+            && *v == seal(id)
+            && crate::contract::valid_title_receipt(&public(v))
+        {
+            Ok(())
+        } else {
+            Err(io())
+        };
+    }
     let keys = [
         "namespace",
         "revision",
@@ -152,8 +174,11 @@ pub(crate) fn validate(path: &Path, v: &Value) -> Result<()> {
     let ok = path.file_stem().and_then(|s| s.to_str()) == Some(id)
         && v["namespace"] == NS
         && v["revision"] == 1
-        && v.as_object()
-            .is_some_and(|o| o.len() == keys.len() && keys.iter().all(|k| o.contains_key(*k)))
+        && v.as_object().is_some_and(|o| {
+            (o.len() == keys.len()
+                || o.len() == keys.len() + 1 && v["cancel_requested"].is_boolean())
+                && keys.iter().all(|k| o.contains_key(*k))
+        })
         && v["checksum"] == checksum(v)
         && v["request_digest"] == digest(&request(v))
         && [
@@ -294,7 +319,7 @@ pub fn status(root: &Path, p: &Value) -> Result<Value> {
 }
 pub fn replay(root: &Path, p: &Value) -> Result<Option<Value>> {
     if let Some(v) = lookup(root, p)? {
-        if v["request_digest"] != digest(p) {
+        if v["phase"] == "not_admitted" || v["request_digest"] != digest(p) {
             return Err(fail("TITLE_PROGRESS_ID_CONFLICT"));
         }
         return Ok(Some(public(&v)));
@@ -331,7 +356,11 @@ fn reconcile(
 ) -> Result<Value> {
     let _lock = receipts::admission(root)?;
     let Some(mut v) = lookup(root, p)? else {
-        return status(root, p);
+        // No edit job can race this lookup: recovery owns the runtime job
+        // slot, retained ownership has retired, and admission spans the seal.
+        let mut sealed = seal(receipts::operation_id(p)?);
+        save(root, &mut sealed)?;
+        return Ok(public(&sealed));
     };
     if v["state"] != "uncertain" {
         return Ok(public(&v));
@@ -477,6 +506,7 @@ mod live {
         }
     }
     fn evidence(v: &mut Value, report: native::Report) {
+        v["cancel_requested"] = json!(report.cancelled || v["cancel_requested"] == true);
         v["released"] = json!(report.released);
         v["marker"] = json!(report.marker);
         if report.acknowledged {
@@ -523,7 +553,7 @@ mod live {
         root: &Path,
         native_dir: &Path,
         p: &Value,
-        cancel: &AtomicBool,
+        cancel: std::sync::Arc<AtomicBool>,
         retained: &mut Option<Retained>,
     ) -> Result<Value> {
         let _admit = receipts::admission(root)?;
@@ -601,7 +631,9 @@ mod live {
             Completion::Refused => "TITLE_PROGRESS_REFUSED",
         };
         evidence(&mut v, report);
-        if c != Completion::Returned {
+        if report.cancelled && report.attempted {
+            v["primary_error"] = json!("TITLE_PROGRESS_CANCELLED")
+        } else if c != Completion::Returned {
             v["primary_error"] = json!(code)
         }
         if !report.released {
@@ -609,7 +641,9 @@ mod live {
             Phase::Uncertain.apply(&mut v, Some("TITLE_PROGRESS_OWNER_PENDING"));
         } else {
             v["observed"] = json!(observe(&v).ok());
-            if !report.attempted && v["attempt"].is_null()
+            if report.cancelled && report.attempted {
+                Phase::Uncertain.apply(&mut v, Some("TITLE_PROGRESS_CANCELLED"))
+            } else if !report.attempted && v["attempt"].is_null()
                 || v["observed"] == v["before"]
                     && matches!(c, Completion::Blocked | Completion::Stale)
             {
@@ -658,6 +692,30 @@ mod tests {
         (root, p, record)
     }
     #[test]
+    fn title_progress_refusal_seals_only_after_serialized_recovery() {
+        let (root, mut p, _) = fixture("refusal");
+        let real = p.clone();
+        p["operation_id"] = json!("abcd1234-1234-4321-1234-0123456789ab");
+        assert_eq!(
+            status(&root, &p).unwrap()["title_progress_edit"]["state"],
+            "none"
+        );
+        let recover = || reconcile(&root, &p, |_, _| unreachable!(), |_| unreachable!());
+        let lock = receipts::admission(&root).unwrap();
+        assert!(recover().is_err());
+        drop(lock);
+        let proof = recover().unwrap();
+        assert_eq!(proof["title_progress_edit"]["state"], "not_admitted");
+        assert_eq!(status(&root, &p).unwrap(), proof);
+        assert_eq!(recover().unwrap(), proof);
+        assert!(replay(&root, &p).is_err());
+        assert_eq!(
+            status(&root, &real).unwrap()["title_progress_edit"]["state"],
+            "prepared"
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
     fn title_progress_replay_and_exit_are_passive() {
         let (root, p, mut v) = fixture("replay");
         assert_eq!(replay(&root, &p).unwrap(), Some(public(&v)));
@@ -696,6 +754,7 @@ mod tests {
         save(&root, &mut v).unwrap();
         let observe = || reconcile(&root, &p, |_, _| Ok(false), |_| Ok("f".repeat(64))).unwrap();
         assert_eq!(observe()["title_progress_edit"]["state"], "uncertain");
+        v["cancel_requested"] = json!(true);
         v["ack"] = json!("returned");
         let mut marker = [0u8; 32];
         marker[0] = 1;

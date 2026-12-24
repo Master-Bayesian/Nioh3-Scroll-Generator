@@ -4,6 +4,49 @@ use nioh3_domain::loadout::{preset, SourceSelection, STRIDE};
 use nioh3_save::{loadout::inspect, UserLayout};
 use std::fs;
 
+#[test]
+fn loadout_eligibility_precedes_assignment_and_revalidation() -> Result<()> {
+    use nioh3_domain::loadout::Local;
+    for (role, bank, good, bad) in [
+        (ItemRole::Equipment, Bank::Storage, 0u32, 0x400u32),
+        (ItemRole::Scroll, Bank::ScrollMain, 0x01000000, 0),
+    ] {
+        let local = |flags: u32| {
+            let mut payload = Payload([0; 0xe8]);
+            payload.0[0] = 1;
+            payload.0[24..28].copy_from_slice(&flags.to_le_bytes());
+            Local {
+                bank,
+                index: 0,
+                payload,
+                worn: None,
+            }
+        };
+        let rec = recipe(&local(good).payload, role)?;
+        let (edges, inactive) = candidates(&rec, role, &[local(bad)])?;
+        assert!(inactive && edges.is_empty());
+        assert!(resolve(&[edges], &[(0, 0)]).is_err());
+        assert_eq!(
+            candidates(&rec, role, &[local(bad), local(good)])?,
+            (vec![1], true)
+        );
+        assert_eq!(candidates(&rec, role, &[local(good)])?, (vec![0], false));
+        assert!(local(bad).payload.eligible(ItemRole::SoulCore));
+    }
+    Ok(())
+}
+
+#[test]
+fn loadout_prepare_rejects_unresolved_demand_even_with_unrelated_selection() {
+    let mut review = json!({"counts":{"ambiguous":2,"eligible":1}});
+    assert!(
+        matches!(admit_review(&review,&json!("all"),Family::Equipment),Err(e) if e.code==Some("LOADOUT_AMBIGUOUS"))
+    );
+    review["counts"]["ambiguous"] = json!(0);
+    assert!(admit_review(&review, &json!("equipment"), Family::Equipment).is_ok());
+    assert!(admit_review(&review, &json!("scroll"), Family::Equipment).is_err());
+}
+
 fn contract() -> std::result::Result<Contract, String> {
     let mut c =
         Contract::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/contracts"))?;
@@ -467,6 +510,58 @@ fn loadout_review_prepare_commit_and_reimport(
                 pc,
                 Path::new(&exe),
             )?;
+            // Two distinct references compete for the sole scroll. An unrelated
+            // missing weapon cannot be prepared until that ambiguity is resolved.
+            let mut competing = detail["loadout_detail"]["package"].clone();
+            let mut duplicate = competing["records"][1].clone();
+            duplicate["ref"] = json!("r03");
+            competing["records"][2]["ref"] = json!("r04");
+            competing["cores"][0]["ref"] = json!("r04");
+            competing["styles"][1]["positions"][10]["ref"] = json!("r03");
+            competing["records"]
+                .as_array_mut()
+                .ok_or("records")?
+                .insert(2, duplicate);
+            let mut demand = review.clone();
+            demand["package"] = json!(competing.to_string());
+            let unresolved = app.dispatch("loadout_review", demand.clone())?;
+            let rows = &unresolved["loadout_review"]["rows"];
+            assert_eq!(rows[0]["eligible"], "equipment");
+            assert_eq!(unresolved["loadout_review"]["counts"]["ambiguous"], 2);
+            assert_eq!(unresolved["loadout_review"]["blocked"], true);
+            let mut weapon = prep.clone();
+            weapon["review_ref"] = unresolved["loadout_review"]["review_ref"].clone();
+            weapon["selected_refs"] = json!(["r01"]);
+            assert_eq!(
+                app.dispatch("prepare_loadout_items", weapon.clone()),
+                Err(fail("LOADOUT_AMBIGUOUS"))
+            );
+            assert!(app.plans.is_empty());
+            demand["choices"] = json!([{"ref":"r02","choice_ref":rows[1]["choices"][0]}]);
+            demand["scope"] = json!("equipment");
+            let resolved = app.dispatch("loadout_review", demand.clone())?;
+            check(&c, "save.loadout_review", &demand, &resolved);
+            let reviewed = &resolved["loadout_review"];
+            assert_eq!(reviewed["rows"][2]["exclusion"], "reserved");
+            assert_eq!(reviewed["rows"][2]["choices"], json!([]));
+            assert_eq!(reviewed["counts"]["ambiguous"], 0);
+            assert_eq!(reviewed["blocked"], false);
+            demand["scope"] = json!("scroll");
+            let other = app.dispatch("loadout_review", demand)?;
+            assert_ne!(
+                other["loadout_review"]["review_ref"],
+                reviewed["review_ref"]
+            );
+            assert_eq!(
+                other["loadout_review"]["rows"][0]["exclusion"],
+                "other_family"
+            );
+            assert_eq!(other["loadout_review"]["rows"][0]["eligible"], Value::Null);
+            weapon["review_ref"] = other["loadout_review"]["review_ref"].clone();
+            assert_eq!(
+                app.dispatch("prepare_loadout_items", weapon),
+                Err(unsupported())
+            );
             let mut mixed_review = review.clone();
             mixed_review["package"] = json!(detail["loadout_detail"]["package"].to_string());
             let result = app.dispatch("loadout_review", mixed_review)?;
@@ -518,10 +613,26 @@ fn loadout_review_prepare_commit_and_reimport(
         assert_eq!(app.dispatch("loadout_review", review.clone()), Err(stale()));
         review["source_sha256"] = json!(sha256_file(&path)?);
         let repeat = app.dispatch("loadout_review", review)?;
-        assert_eq!(
-            repeat["loadout_review"]["counts"]["matched"],
-            selected.len()
-        );
+        let rechecked = &repeat["loadout_review"];
+        if family == "scroll" {
+            // Native post-insertion state is present but not yet eligible for binding.
+            assert_eq!(nioh3_save::codec::POST_INSERTION_FLAG_WORD & 0x0100_0000, 0);
+            assert_eq!(rechecked["counts"]["matched"], 0);
+            assert_eq!(rechecked["counts"]["storage"], 0);
+            assert_eq!(rechecked["counts"]["missing"], 0);
+            assert_eq!(rechecked["rows"][0]["status"], "unsupported");
+            assert_eq!(rechecked["rows"][0]["exclusion"], "ineligible");
+            assert_eq!(rechecked["unsupported"], json!(["r01"]));
+            assert_eq!(rechecked["unchanged"], json!(["r01"]));
+            let refused = json!({"save_id":id,"source_sha256":sha256_file(&path)?,"review_ref":rechecked["review_ref"],"selected_refs":["r01"],"family":"scroll"});
+            assert_eq!(
+                app.dispatch("prepare_loadout_items", refused),
+                Err(unsupported())
+            );
+            assert!(fs::read(&path)? == after);
+        } else {
+            assert_eq!(rechecked["counts"]["matched"], selected.len());
+        }
         assert_eq!(repeat["loadout_review"]["counts"]["eligible"], 0);
         assert_eq!(repeat["loadout_review"]["blocked"], false);
     }
@@ -600,6 +711,24 @@ fn loadout_capacity_aliases_and_storage() -> std::result::Result<(), Box<dyn std
     storage.inventory[0].worn = None;
     target.view = &storage;
     assert_eq!(target.review(&request, &package)?["counts"]["storage"], 1);
+    let mut deficit = package.clone();
+    let mut second = deficit["records"][0].clone();
+    second["ref"] = json!("r02");
+    deficit["records"]
+        .as_array_mut()
+        .ok_or("records")?
+        .push(second);
+    deficit["cores"][1]["ref"] = json!("r02");
+    request["package"] = json!(deficit.to_string());
+    let shortage = target.review(&request, &deficit)?;
+    assert_eq!(shortage["counts"]["ambiguous"], 2);
+    request["choices"] = json!([{"ref":"r01","choice_ref":shortage["rows"][0]["choices"][0]}]);
+    let reserved = target.review(&request, &deficit)?;
+    assert_eq!(reserved["rows"][1]["exclusion"], "reserved");
+    assert_eq!(reserved["rows"][1]["choices"], json!([]));
+    assert_eq!(reserved["counts"]["missing"], 0);
+    request["choices"] = json!([]);
+    request["package"] = json!(package.to_string());
     package["records"][0]["fields"]["level"] = json!(150);
     let mut partial = storage.clone();
     partial.coverage = Coverage::Partial;

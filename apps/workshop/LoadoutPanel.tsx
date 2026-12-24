@@ -84,9 +84,9 @@ function Contents({detail,effects}:{detail:LoadoutDetail;effects:Props["effects"
     </section>
     <details className="lo-card lo-settings">
       <summary>其他设置</summary>
-      <p>{"技能概览"} · {default_branch_skills ?? "不可用（无法核实）"}</p>
+      <p>{"默认分支下的技能数"} · {default_branch_skills ?? "不可用（无法核实）"}</p>
       <p>{"恩惠点数合计"} · {prestige_cost ?? "不可用（无法核实）"}</p>
-      <p>{"氏族恩惠"} · {detail.package.configuration.benefits.length
+      <p>{"已记录的氏族恩惠栏位（含空栏）"} · {detail.package.configuration.benefits.length
         ? detail.package.configuration.benefits.length : unavailable}</p>
       {detail.styles.map((s,i) => <div key={i}>{labels[i]} · {"快捷栏"}
         {s.shortcuts.every(k => k.item_id === null) ? <small> {unavailable}</small> :
@@ -192,7 +192,7 @@ export function LoadoutPanel({mode,save,effects}:Props) {
     {reading && <p role="status">正在读取配装…</p>}
     {problem && <p role="alert">{problem}</p>}
     {source && !reading && <Contents detail={source.current} effects={effects}/>}
-    {review && <LoadoutReview {...review} close={() => {
+    {review && <LoadoutReview effects={effects} {...review} close={() => {
       restoreFocus.current = true;
       setReview(null);
     }}/>}

@@ -100,4 +100,7 @@ html .lo-dialog header {
   gap:.25rem .8rem;
   height:auto;
 }
-.lo-dialog .lo-diff select {display:block}
+html .lo-dialog .lo-diff select {display:block;inline-size:100%}
+.lo-diff .lo-action {display:grid;gap:.4rem}
+.lo-diff .lo-recipe {margin-block-start:.2rem;font-size:.78rem;color:var(--a-text2)}
+.lo-diff summary {cursor:pointer}

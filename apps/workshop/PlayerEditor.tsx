@@ -7,7 +7,8 @@ import { localize, useUiLocale } from "./presentation";
 import "./player-editor.css";
 
 /** Player resources have a separate entry point from equipment and item records. */
-export function PlayerEditor({ onBusy, initialSection = "prestige" }: {
+export function PlayerEditor({ onBusy, initialSection = "prestige", jadeMode = "save" }: {
+  jadeMode?: "live" | "save";
   onBusy?: (value: boolean) => void;
   initialSection?: "prestige" | "shura_jade" | ResourceSection;
 }) {
@@ -63,7 +64,7 @@ export function PlayerEditor({ onBusy, initialSection = "prestige" }: {
     {section==="prestige"?<div id="player-prestige-panel" role="tabpanel" aria-labelledby="player-prestige-tab">
       <PrestigeEditor onBusy={activity} /></div>
       :section==="shura_jade"?<div id="player-shura-jade-panel" role="tabpanel" aria-labelledby="player-shura-jade-tab">
-        <ShuraJadeEditor titleBlocked={titleFence !== "clear"} onBusy={activity} /></div>
+        <ShuraJadeEditor initialMode={jadeMode} titleBlocked={titleFence !== "clear"} onBusy={activity} /></div>
       :<div id={"player-"+section+"-panel"} role="tabpanel" aria-labelledby={"player-"+section+"-tab"}>
         <PlayerResourcesEditor titleBlocked={titleFence !== "clear"} section={section} onBusy={activity}/></div>}
   </main>;

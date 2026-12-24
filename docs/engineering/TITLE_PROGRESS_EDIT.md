@@ -13,9 +13,23 @@ The observed native calls do not authorize enabling this path.
 | Eligible | Select one title with a verified counter, sibling order, gates and rank budget | Draft one increase. Close a points draft before editing progress. |
 | Draft | Project all siblings and capped fame, rank, earned, spent and available points | Review only within worker limit. Reject stale or invalid projections. |
 | Review | Consent to every projected award and confirm once | Bind one operation ID and the reviewed generation. No background retry. |
+| Retained UUID | Empty status or transport failure | Keep the UUID through remount. Only explicit recovery may request a no-write proof. |
+| Recovering | Exclusive job slot, owner retired, admission locked and no receipt at that UUID | Durably seal the UUID as not_admitted / not_applied. Refuse late submissions and clear only matching local retention. |
+| Prepared | Cancellation wins the final atomic decision after the stopped review | No attempt. Reject once released. |
+| Attempted | Cancellation arrives after admission | Preserve completion, marker and ownership. Require reconciliation with exact readback. |
 | Pending | Compare readback and ownership cleanup | A verified receipt permits refresh. Uncertain dispatch, timeout, cleanup or mismatch keeps recovery visible. |
 | Recovery | Status or recover by original ID | No replay. Block competing writes across player, prestige, jade and title namespaces until reconciled. |
 | Any | Unknown state, owner change or failed guard | Refuse or retain pending ownership. Never infer success from a missing reply. |
+
+The Seal action in TitleProgress corresponds to the recovery job under
+player admission. SealedBeforeAdmission prevents replacing any prior receipt.
+An ordinary status lookup never creates proof. Cancel and Attempt correspond
+to the per-job shared cancellation flag and the final sequentially consistent
+decision immediately before persisting the attempt. CancellationWins forbids
+an early cancellation followed by an attempt. Late cancellation is recorded
+separately and cannot erase an acknowledged return. ExactSettlement still
+requires release, the original acknowledgement and the full expected image.
+A partial execution remains uncertain.
 
 ## Bounds and policy
 

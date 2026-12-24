@@ -334,4 +334,5 @@ type TPReceipt = TPIdentity & {operation_id:string;plan:TPPlan} & (
   | {state:"expired";outcome:"unknown";error:null}
   | {state:"recovered";outcome:"applied"|"not_applied";error:null})
 export type TitleProgressEdit = {title_progress_edit:TPReceipt |
+  {state:"not_admitted";operation_id:string;outcome:"not_applied"} |
   {state:"none";operation_id:string|null}}

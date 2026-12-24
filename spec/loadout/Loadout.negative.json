@@ -1,4 +1,6 @@
 [
+  {"name":"ignore-choices","overrides":{"ResolveChoices":false},"expected":"Invariant ResolvedBeforePrepare is violated"},
+  {"name":"reselect","overrides":{"RespectSelection":false},"expected":"Invariant NoSilentSelection is violated"},
   {
     "name": "drop-Pin",
     "overrides": {

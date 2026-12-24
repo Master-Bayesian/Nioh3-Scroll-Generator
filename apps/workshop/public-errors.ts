@@ -18,7 +18,7 @@ export function loadoutError(error: unknown) {
   return code && loadoutMessages[code] || "配装操作未完成，请重新读取后再试。";
 }
 
-type TitleCode = NonNullable<Exclude<Receipt, {state:"none"}>["error"]>;
+type TitleCode = NonNullable<Exclude<Receipt, {state:"none"|"not_admitted"}>["error"]>;
 export const titleMutationMessages: Record<TitleCode,string> = {
   TITLE_PROGRESS_UNSUPPORTED: "当前游戏版本不支持修改称号进度。",
   TITLE_PROGRESS_REFUSED: "称号进度修改被拒绝，请重新读取人物数据。",

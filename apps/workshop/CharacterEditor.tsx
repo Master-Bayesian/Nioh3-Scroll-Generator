@@ -528,7 +528,7 @@ const SHURA_BLOOD_JADE_ITEM_ID = 0x6a7f;
 
 export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
   showIds?: boolean;
-  onOpenShuraJade?: () => void;
+  onOpenShuraJade?: (mode: Mode) => void;
 }) {
   const locale = useUiLocale();
   const [dropMask,setDropMask]=useState<DropMask>(1);
@@ -2693,11 +2693,12 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
     setDraft(structuredClone(baselineDraft));
     clearDockNotice();
   };
+  const blocksNavigation = () => !!(dirty || dirtyCurrencies || plan || queue.length || newItem || save?.plan ||
+    save?.uncertainOperationId || save?.busy || reviewLiveDraft || liveAddDraft || pendingEquipmentAddition());
   /** Keep pending edits and recovery ownership out of the loadout reader. */
   const openSection = (next: Section) => {
     if (authority.reviewRequired || next === section) return;
-    if (next === "loadout" && (dirty || dirtyCurrencies || plan || queue.length || newItem || save?.plan ||
-        save?.uncertainOperationId || save?.busy || reviewLiveDraft || liveAddDraft || pendingEquipmentAddition())) {
+    if (next === "loadout" && blocksNavigation()) {
       setMessage("请先处理未完成的修改或核对上次写入。");
       return;
     }
@@ -3810,8 +3811,12 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
       {itemRow.item_id === SHURA_BLOOD_JADE_ITEM_ID && (
         <aside className="equipment-notes" role="note">
           <p>{localize("在此修改修罗血玉石只会改变道具数量，不会增加战界恩惠可用额度或累计获得数量。请前往「人物编辑 → 修罗血玉」，使用「增加修罗血玉」同步更新。")}</p>
+          {onOpenShuraJade && (authority.reviewRequired || blocksNavigation()) &&
+            <p id="jade-navigation-help">{localize("请先应用或放弃草稿，处理清单和修改计划，并核对未完成的写入。")}</p>}
           {onOpenShuraJade && (
-            <button type="button" disabled={busy} onClick={onOpenShuraJade}>
+            <button type="button" disabled={busy || authority.reviewRequired || blocksNavigation()}
+              aria-describedby={authority.reviewRequired || blocksNavigation() ? "jade-navigation-help" : undefined}
+              onClick={() => { if (!busy && !authority.reviewRequired && !blocksNavigation()) onOpenShuraJade(mode); }}>
               {localize("前往「修罗血玉」同步修改")}
             </button>
           )}
@@ -3872,16 +3877,16 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
   ) : null;
 
   const characterControls = <>
-      <div className="character-sections with-loadouts" role="tablist" aria-label="功能">
-        <button role="tab" aria-selected={section === "edit"} className={section === "edit" ? "active" : ""}
+      <div className="character-sections with-loadouts" role="group" aria-label="功能">
+        <button type="button" aria-pressed={section === "edit"} className={section === "edit" ? "active" : ""}
           onClick={() => openSection("edit")} disabled={busy}>
           修改已有物品<small>装备的词条与数值、道具数量、精华与金钱</small>
         </button>
-        <button role="tab" aria-selected={section === "add"} className={section === "add" ? "active" : ""}
+        <button type="button" aria-pressed={section === "add"} className={section === "add" ? "active" : ""}
           onClick={() => openSection("add")} disabled={busy}>
           添加新装备<small>像游戏掉落一样生成一件新装备，或自由魔改</small>
         </button>
-        <button role="tab" aria-selected={section === "loadout"} className={section === "loadout" ? "active" : ""}
+        <button type="button" aria-pressed={section === "loadout"} className={section === "loadout" ? "active" : ""}
           onClick={() => openSection("loadout")} disabled={busy}>
           配装<small>查看、导出或补齐配装物品</small>
         </button>

@@ -1587,6 +1587,10 @@ fn title_progress_routes_preserve_raw_digest() -> Result<(), String> {
     read["method"] = json!("runtime.title_progress_status");
     read["params"] = json!({});
     assert!(schemas.request.is_valid(&read));
+    let mut sealed = json!({"protocol":1,"id":"r","ok":true,"result":{"title_progress_edit":{"state":"not_admitted","outcome":"not_applied","operation_id":"12345678-1234-4321-1234-0123456789ab"}}});
+    assert!(schemas.response.is_valid(&sealed));
+    sealed["result"]["title_progress_edit"]["extra"] = json!(1);
+    assert!(!schemas.response.is_valid(&sealed));
     assert!(schemas.response.is_valid(&json!({"protocol":1,"id":"r","ok":true,"result":{"title_progress_edit":{"state":"none","operation_id":null}}})));
     Ok(())
 }

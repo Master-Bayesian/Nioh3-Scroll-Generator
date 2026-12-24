@@ -98,7 +98,7 @@ export function SavePicker({ compact = false, refresh = true, redact = false }: 
             <>
               <b>{saveLines(state.selected, redact)[0]}</b>
               <small>{saveLines(state.selected, redact)[1]}</small>
-              {state.selected.summary_unavailable ? (
+              {!redact && state.selected.summary_unavailable ? (
                 // Which step failed, so a report shows it without guessing (UI-028).
                 <small className="save-summary-missing">
                   未读出等级和周目

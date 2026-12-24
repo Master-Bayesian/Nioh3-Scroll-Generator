@@ -55,6 +55,36 @@ struct ReadTrace {
     frame_bytes: u64,
 }
 
+fn loadout_method(method: &str) -> bool {
+    matches!(
+        method,
+        "save.loadout_index"
+            | "runtime.loadout_index"
+            | "save.loadout_detail"
+            | "runtime.loadout_detail"
+            | "save.loadout_review"
+            | "save.prepare_loadout_items"
+    )
+}
+fn loadout_summary(method: &str, value: &Value, trace: &ReadTrace, failed: bool) -> String {
+    let bytes = value["package"]
+        .as_str()
+        .map_or(trace.frame_bytes, |s| s.len() as u64);
+    let count = value["choices"]
+        .as_array()
+        .or_else(|| value["selected_refs"].as_array())
+        .map_or(0, |r| r.len().min(30));
+    let code = if failed || value["state"] == "failed" {
+        " code=LOADOUT_FAILED"
+    } else {
+        ""
+    };
+    format!(
+        "method={method} elapsed_ms={} bytes={bytes} count={count}{code}",
+        trace.started.elapsed().as_millis()
+    )
+}
+
 fn routine_read(method: &str) -> bool {
     matches!(
         method,
@@ -203,7 +233,9 @@ impl Broker {
         value: &Value,
         trace: &ReadTrace,
     ) {
-        let message = if routine_read(method) {
+        let message = if loadout_method(method) {
+            loadout_summary(method, value, trace, category == "worker-error")
+        } else if routine_read(method) {
             read_summary(role, method, value, trace)
         } else {
             format!("role={role} method={method} payload={value}")
@@ -303,8 +335,13 @@ impl Broker {
                 value,
                 &trace,
             ),
+            Err(_) if loadout_method(method) => {
+                self.trace_worker("worker-error", role, method, &Value::Null, &trace)
+            }
             Err(error) => {
-                let reason = if routine_read(method) {
+                let reason = if matches!(method, "job.snapshot" | "job.current") {
+                    "JOB_OBSERVE_FAILED"
+                } else if routine_read(method) {
                     error
                         .split(':')
                         .next()
@@ -543,6 +580,17 @@ impl Broker {
                         .as_str()
                         .is_none_or(|s| s.len() > 1 << 20)
                 {
+                    self.trace_worker(
+                        "worker-error",
+                        "save",
+                        method,
+                        &p["params"],
+                        &ReadTrace {
+                            id: uuid::Uuid::new_v4(),
+                            started: std::time::Instant::now(),
+                            frame_bytes: 0,
+                        },
+                    );
                     return Err("LOADOUT_PACKAGE".into());
                 }
                 if !PUBLIC.contains(&method) {
@@ -1087,7 +1135,10 @@ fn require_public(job: &Value) -> Result<(), String> {
             || job["result"].get("title_progress_review").is_some()
             || job["result"].get("title_progress").is_some()
             || kind == "runtime.title_progress_edit"
-                && job["result"]["title_progress_edit"]["state"] == "none"
+                && matches!(
+                    job["result"]["title_progress_edit"]["state"].as_str(),
+                    Some("none" | "not_admitted")
+                )
         {
             return Err("INVALID_TITLE_PROGRESS_RESULT".into());
         }
@@ -1125,6 +1176,58 @@ fn title_progress_broker_pairs_only_matching_results() {
     )
     .is_err());
     assert!(check_title_reply(status, &json!({}), &json!({"kind":edit})).is_err());
+}
+
+#[test]
+#[allow(clippy::unwrap_used)]
+fn loadout_private_documents_never_reach_support_copies() {
+    let data = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    let broker = Broker::new(data.clone(), data.clone(), data.clone(), false);
+    let trace = ReadTrace {
+        id: uuid::Uuid::new_v4(),
+        started: std::time::Instant::now(),
+        frame_bytes: 123,
+    };
+    let canary = "LOADOUT_PRIVATE_CANARY_710";
+    for method in [
+        "save.loadout_index",
+        "runtime.loadout_index",
+        "save.loadout_detail",
+        "runtime.loadout_detail",
+        "save.loadout_review",
+        "save.prepare_loadout_items",
+    ] {
+        for (category, repeat) in [
+            ("worker-request", false),
+            ("worker-response", false),
+            ("worker-request", true),
+            ("worker-error", true),
+        ] {
+            let raw = include_str!("../../../desktop/tests/loadout-canary.json")
+                .replace("\"styles\":", &format!("\"styles\":{}", " ".repeat(900000)));
+            let package = if category == "worker-error" {
+                raw.replacen('{', "{\"private\":true,", 1)
+            } else {
+                raw
+            };
+            let payload = json!({"package":package,"source_sha256":canary,"choices":if repeat {vec![canary]} else {vec![]},
+                "error":canary,"name":canary,"review_ref":canary});
+            broker.trace_worker(category, "save", method, &payload, &trace);
+        }
+    }
+    let log = std::fs::read_to_string(data.join("logs/desktop.log")).unwrap();
+    assert!(log.contains("LOADOUT_FAILED") && log.contains("count=1") && log.len() < 8192);
+    for text in [
+        log,
+        crate::storage::support_log_tail(&data, 128000),
+        crate::storage::support_log_tail(&data, 1000000),
+        crate::storage::first_failure(&data).unwrap_or_default(),
+    ] {
+        assert!(
+            !text.contains(canary) && !text.contains("710427163") && !text.contains("payload=")
+        );
+    }
+    std::fs::remove_dir_all(data).unwrap();
 }
 
 #[test]

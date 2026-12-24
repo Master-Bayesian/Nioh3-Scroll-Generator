@@ -120,6 +120,21 @@ test("storage must round-trip before submission and only matching terminal recei
   }
 });
 
+test("a lost refusal survives remount until the worker seals this UUID or supplies its late receipt", () => {
+  const data = new Map<string,string>();
+  const storage = {getItem:(k:string)=>data.get(k)??null,setItem:(k:string,v:string)=>data.set(k,v),
+    removeItem:(k:string)=>data.delete(k)} as unknown as Storage;
+  for (const terminalReceipt of [receipt,{state:"not_admitted",operation_id:id,outcome:"not_applied"} as const]) {
+    retain(storage,id);
+    const remount = {...storage};
+    clearMatching(remount,{state:"none",operation_id:id});
+    clearMatching(remount,{state:"not_admitted",operation_id:"other",outcome:"not_applied"});
+    assert.equal(retainedId(remount),id);
+    clearMatching(remount,terminalReceipt);
+    assert.equal(retainedId(remount),null);
+  }
+});
+
 test("only edit and recover jobs are adopted by the runtime observer", async () => {
   const job = {job_id:"job-1",state:"running",sequence:1,cancellable:false,progress:null,result:null,error:null} as const;
   for (const kind of ["runtime.title_progress_snapshot","runtime.title_progress_status"]) {

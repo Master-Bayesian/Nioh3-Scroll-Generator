@@ -3,6 +3,21 @@ use crate::UserLayout;
 use nioh3_domain::loadout::*;
 use std::collections::{BTreeMap, BTreeSet};
 type Result<T> = std::result::Result<T, Error>;
+fn allocations(rows: impl Iterator<Item = Result<(u32, u32)>>) -> Result<Vec<u32>> {
+    let mut values = vec![0; 10];
+    let mut seen = BTreeSet::new();
+    for row in rows {
+        let (key, amount) = row?;
+        if (key, amount) == (0, 0) {
+            continue;
+        }
+        if !seen.insert(key) {
+            return Err(Error::Field);
+        }
+        *values.get_mut(key as usize).ok_or(Error::Field)? = amount;
+    }
+    Ok(values)
+}
 fn u(b: &[u8], i: usize) -> u32 {
     u32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]])
 }
@@ -147,20 +162,16 @@ pub fn inspect(plain: &[u8], selection: SourceSelection) -> Result<ReadOnlySnaps
     for row in group(&t, 0x32af52f6, 4, 46)?.as_chunks::<46>().0 {
         fields(row, CLAN)?;
     }
-    config.allocations = vec![0; 10];
-    seen.clear();
-    for r in group(&t, 0x083c1325, 10, 36)?.as_chunks::<36>().0 {
-        fields(r, ALLOCATION)?;
-        // Empty cells share zero as a sentinel. A populated key must be unique.
-        let key = u(r, 8);
-        if (key != 0 || u(r, 32) != 0) && !seen.insert(key.try_into().map_err(|_| Error::Field)?) {
-            return Err(Error::Field);
-        }
-        *config
-            .allocations
-            .get_mut(u(r, 8) as usize)
-            .ok_or(Error::Field)? = u(r, 32);
-    }
+    config.allocations = allocations(
+        group(&t, 0x083c1325, 10, 36)?
+            .as_chunks::<36>()
+            .0
+            .iter()
+            .map(|r| {
+                fields(r, ALLOCATION)?;
+                Ok((u(r, 8), u(r, 32)))
+            }),
+    )?;
     for (tag, n) in [(0x33966e95, 0x1700), (0x7083601d, 6)] {
         config.bindings.extend(
             group(&t, tag, n, 2)?
@@ -223,6 +234,19 @@ pub fn inspect(plain: &[u8], selection: SourceSelection) -> Result<ReadOnlySnaps
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn loadout_populated_zero_survives_blank_cells() -> Result<()> {
+        for position in 0..10 {
+            let mut rows = [(0, 0); 10];
+            rows[position] = (0, 42);
+            assert_eq!(allocations(rows.into_iter().map(Ok))?[0], 42);
+        }
+        assert_eq!(
+            allocations([(0, 1), (0, 0), (0, 2)].into_iter().map(Ok)),
+            Err(Error::Field)
+        );
+        Ok(())
+    }
     #[test]
     fn loadout_nested_bounds() {
         let row = [0x54b78304u32, 4, 17].map(u32::to_le_bytes).concat();

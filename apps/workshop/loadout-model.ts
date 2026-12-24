@@ -37,16 +37,16 @@ export function portableText(detail: LoadoutDetail) {
 
 type Choices = LoadoutParams["save.loadout_review"]["choices"];
 export function reviewParams(mode: "live" | "save", target: {save_id:string; source_sha256:string} | null,
-  text: string, choices: Choices): LoadoutParams["save.loadout_review"] {
+  text: string, choices: Choices, scope: Family | "all" = "all"): LoadoutParams["save.loadout_review"] {
   if (mode !== "save" || !target) throw Error("LOADOUT_UNSUPPORTED");
   if (new TextEncoder().encode(text).length > byteLimit) throw Error("LOADOUT_PACKAGE");
-  return { save_id: target.save_id, source_sha256: target.source_sha256, package: text, scope: "all", choices };
+  return { save_id: target.save_id, source_sha256: target.source_sha256, package: text, scope, choices };
 }
 
 export type SelectionState = {family: Family; refs: LocalId[]};
 type Reviewed = { result: LoadoutReview; expires: number } & SelectionState;
 export type State = { generation: number } & (
-  | { phase: "checking" }
+  | { phase: "checking"; prior?: SelectionState }
   | ({ phase: "reviewed" } & Reviewed)
   | ({ phase: "preparing" } & Reviewed)
   | ({ phase: "prepared"; planId: string; acknowledged: boolean } & Reviewed)
@@ -54,7 +54,7 @@ export type State = { generation: number } & (
   | { phase: "failed" | "done"; message: string }
 );
 export type Event =
-  | { type: "check"; generation: number }
+  | { type: "check"; generation: number; family: Family }
   | { type: "review"; generation: number; result: LoadoutReview; now: number }
   | { type: "select"; family: Family; refs: LocalId[] }
   | { type: "prepare" | "commit"; now: number }
@@ -64,8 +64,17 @@ export type Event =
   | { type: "failed" | "done"; generation: number; message: string };
 
 export function eligible(review: LoadoutReview, family: Family) {
-  return review.rows.filter(row => row.status === "missing" && row.eligible === family
-    && !review.unsupported.includes(row.ref)).map(row => row.ref);
+  return [...new Set(review.rows.filter(row => row.status === "missing" && row.eligible === family
+    && !review.unsupported.includes(row.ref)).map(row => row.ref))];
+}
+export function reviewTotals(review: LoadoutReview, selection: SelectionState) {
+  const rows = new Map(review.rows.map(row=>[row.ref,row]));
+  const count = (status:Binding) => [...rows.values()].filter(row=>row.status===status).length;
+  const available = eligible(review,selection.family);
+  const selected = new Set(selection.refs.filter(ref=>available.includes(ref))).size;
+  return {matched:count("equivalent_local_recipe"),storage:count("storage_only"),ambiguous:count("ambiguous"),
+    eligible:available.length,selected,unchanged:rows.size-selected,
+    excluded:new Set(review.unsupported.filter(ref=>rows.get(ref)?.exclusion!=="other_family")).size};
 }
 export function canPrepare(state: State, now: number) {
   return state.phase === "reviewed" && !state.result.blocked && state.expires > now &&
@@ -74,17 +83,21 @@ export function canPrepare(state: State, now: number) {
 export function reduceLoadout(state: State, event: Event): State {
   const {generation} = state;
   if (event.type === "check") return event.generation > generation && state.phase === "reviewed"
-    ? {phase:"checking", generation:event.generation} : state;
+    ? {phase:"checking", generation:event.generation,prior:{family:event.family,
+      refs:event.family === state.family ? state.refs : []}} : state;
   if ("generation" in event && event.generation !== generation) return state;
   switch (event.type) {
     case "review": {
       if (state.phase !== "checking") return state;
-      const family = event.result.eligible_families[0] ?? "equipment";
+      const family = state.prior?.family ?? event.result.eligible_families[0] ?? "equipment";
+      const available = eligible(event.result,family);
+      const refs = state.prior ? state.prior.refs.filter(ref=>available.includes(ref) && !event.result.rows.some(r=>r.ref===ref && r.audit==="modded"))
+        : available.filter(ref=>!event.result.rows.some(r=>r.ref===ref && r.audit==="modded")).slice(0,selectionLimit);
       return { phase:"reviewed", generation, family, result:event.result,
-        refs:eligible(event.result,family).slice(0,selectionLimit), expires:event.now + event.result.expires_in_seconds * 1000 };
+        refs, expires:event.now + event.result.expires_in_seconds * 1000 };
     }
     case "select":
-      if (state.phase !== "reviewed" || event.refs.length > selectionLimit ||
+      if (state.phase !== "reviewed" || event.family !== state.family || event.refs.length > selectionLimit ||
           new Set(event.refs).size !== event.refs.length ||
           event.refs.some(ref => !eligible(state.result,event.family).includes(ref))) return state;
       return {...state, family:event.family, refs:event.refs};

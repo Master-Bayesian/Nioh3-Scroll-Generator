@@ -32,6 +32,10 @@ impl JobContext {
             progress: Arc::new(|_| {}),
         }
     }
+    #[cfg(windows)]
+    pub(crate) fn shared_cancel(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.cancel)
+    }
     pub(crate) fn cancel_flag(&self) -> &AtomicBool {
         &self.cancel
     }
@@ -75,6 +79,7 @@ impl JobState {
 }
 
 struct JobRecord {
+    cancel: Arc<AtomicBool>,
     job_id: String,
     kind: String,
     state: JobState,
@@ -102,7 +107,6 @@ impl JobRecord {
 
 /// The single protected owner behind `job.*`.
 pub struct ProtectedJobs {
-    cancel: Arc<AtomicBool>,
     closing: AtomicBool,
     job: Arc<Mutex<Option<JobRecord>>>,
     handle: Mutex<Option<JoinHandle<()>>>,
@@ -118,7 +122,6 @@ impl Default for ProtectedJobs {
 impl ProtectedJobs {
     pub fn new() -> Self {
         Self {
-            cancel: Arc::new(AtomicBool::new(false)),
             closing: AtomicBool::new(false),
             job: Arc::new(Mutex::new(None)),
             handle: Mutex::new(None),
@@ -195,9 +198,10 @@ impl ProtectedJobs {
             }
         }
         *handle_guard = None;
-        self.cancel.store(false, Ordering::SeqCst);
+        let cancel = Arc::new(AtomicBool::new(false));
 
         let record = JobRecord {
+            cancel: Arc::clone(&cancel),
             job_id: self.next_job_id(),
             kind: kind.to_string(),
             state: JobState::Running,
@@ -214,7 +218,6 @@ impl ProtectedJobs {
         }
 
         let shared = Arc::clone(&self.job);
-        let cancel = Arc::clone(&self.cancel);
         let progress_shared = Arc::clone(&self.job);
         let context = JobContext {
             id: initial["job_id"].as_str().unwrap_or_default().to_owned(),
@@ -328,7 +331,7 @@ impl ProtectedJobs {
                 "This operation cannot be cancelled; wait for its commit outcome",
             ));
         }
-        self.cancel.store(true, Ordering::SeqCst);
+        record.cancel.store(true, Ordering::SeqCst);
         if record.state == JobState::Running {
             record.state = JobState::CancelRequested;
             record.sequence += 1;
@@ -351,12 +354,12 @@ impl ProtectedJobs {
 
     /// Signal cancellation to whatever is running; used on shutdown and EOF.
     pub fn request_cancel(&self) {
-        self.cancel.store(true, Ordering::SeqCst);
         let mut guard = match self.job.lock() {
             Ok(guard) => guard,
             Err(poisoned) => poisoned.into_inner(),
         };
         if let Some(record) = guard.as_mut() {
+            record.cancel.store(true, Ordering::SeqCst);
             if record.state == JobState::Running {
                 record.state = JobState::CancelRequested;
                 record.sequence += 1;

@@ -411,6 +411,7 @@ function App() {
   const explicitDestination=useRef(false);
   const [offerFollow,setOfferFollow]=useState(false);
   function manual(){owner.current={kind:"manual"};setOfferFollow(false)}
+  const [jadeStartMode, setJadeStartMode] = useState<"live" | "save">("save");
   const [playerStart, setPlayerStart] = useState<"prestige" | "shura_jade">("prestige");
   const [playerBusy, setPlayerBusy] = useState(false);
   const locale = useUiLocale();
@@ -3203,8 +3204,8 @@ function App() {
       )}
       {page === "backups" && <BackupManager />}
       {page === "equipment" && <CharacterEditor showIds={showIds}
-        onOpenShuraJade={desktop ? () => { setPlayerStart("shura_jade"); setPage("player"); } : undefined} />}
-      {page === "player" && desktop && <PlayerEditor initialSection={playerStart} onBusy={setPlayerBusy} />}
+        onOpenShuraJade={desktop ? mode => { setJadeStartMode(mode); setPlayerStart("shura_jade"); setPage("player"); } : undefined} />}
+      {page === "player" && desktop && <PlayerEditor initialSection={playerStart} jadeMode={playerStart === "shura_jade" ? jadeStartMode : "save"} onBusy={setPlayerBusy} />}
       {page === "visual" && desktop && <section className="visual-page"><h2>护眼模式</h2><VisualAddonPanel /></section>}
       {page === "skill-capacity" && desktop && <SkillCapacity />}
       <div className="toast" role="status" hidden={!toast}>

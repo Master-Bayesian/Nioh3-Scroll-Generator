@@ -80,10 +80,10 @@ function ChangeList({before, after, showGainProjection}: {
   </dl>;
 }
 
-export function ShuraJadeEditor({ onBusy, titleBlocked = false }: { titleBlocked?: boolean; onBusy: (busy: boolean) => void }) {
+export function ShuraJadeEditor({ onBusy, titleBlocked = false, initialMode = "save" }: { initialMode?: Mode; titleBlocked?: boolean; onBusy: (busy: boolean) => void }) {
   const session = saveSession!;
   const save = useSyncExternalStore(session.subscribe, session.getSnapshot);
-  const [mode, setMode] = useState<Mode>("save");
+  const [mode, setMode] = useState<Mode>(initialMode);
   const [loaded, setLoaded] = useState<SaveShuraJade | LiveShuraJade | null>(null);
   const [field, setField] = useState<ShuraJadeField>("count_a");
   const [draft, setDraft] = useState("");

@@ -2810,8 +2810,8 @@ R5 初版	R5 First clear	R5 初版
 咒	Magic	呪
 其他设置	Other settings	その他の設定
 快捷栏	Shortcuts	ショートカット
-技能概览	Default branch skills	初期分岐のスキル
-氏族恩惠	Clan benefits	武家の加護
+默认分支下的技能数	Default branch skills	初期分岐のスキル
+已记录的氏族恩惠栏位（含空栏）	Saved clan benefit slots (including empty slots)	記録された武家の加護枠（空き枠を含む）
 恩惠点数合计	Prestige spent	恩恵ポイント消費合計
 不可用（此来源未提供）	Unavailable (missing source data)	利用不可（参照元にデータなし）
 不可用（缺少名称）	Unavailable (name missing)	利用不可（名称なし）
@@ -2855,5 +2855,16 @@ R5 初版	R5 First clear	R5 初版
 当前 → 请求	Current → Requested	現在 → 希望
 已选择 {n} 件	Selected items: {n}	選択数 {n}
 未选择物品	No items selected	未選択
+未选中	Not selected	未選択
 当前穿戴{suffix}	Current{suffix}	現在の装備{suffix}
 武士{suffix}	Samurai{suffix}	侍{suffix}
+请先应用或放弃草稿，处理清单和修改计划，并核对未完成的写入。	Apply or discard drafts, resolve queued items and plans, and check pending writes first.	下書きを適用または破棄し、リストと変更計画を処理して、未確認の書き込みを確認してください。
+可创建物品	Eligible items	作成可能な品
+切换至“绘卷”以选择	Switch to Scrolls to select	「絵巻」に切り替えて選択
+切换至“装备与魂核”以选择	Switch to Equipment & Soul Cores to select	「装備と魂代」に切り替えて選択
+等效物品已分配给其他栏位	Equivalent items are assigned to other slots	同等品は他の枠に割り当て済みです
+本地等效物品不可用	Local equivalent is ineligible	手持ちの同等品は使用できません
+手动构造	Manual construction	手動作成
+查看词条详情	View effect details	効果の詳細を表示
+词条数值 {value} · 浮动 {roll}%	Effect value {value} · Roll {roll}%	効果値 {value}・変動 {roll}%
+其他栏位已列出此物品	Listed in another slot	他の枠に表示済み

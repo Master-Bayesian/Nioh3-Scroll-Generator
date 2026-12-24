@@ -84,7 +84,7 @@ test("the Jade item shortcut targets the initial Player Editor tab without repla
   const source = (name: string) => readFileSync(new URL("../../workshop/" + name + ".tsx", import.meta.url), "utf8");
   const items = source("CharacterEditor");
   assert.match(items, /SHURA_BLOOD_JADE_ITEM_ID = 0x6a7f/);
-  assert.match(items, /itemRow.item_id === SHURA_BLOOD_JADE_ITEM_ID[\s\S]*?不会增加战界恩惠[\s\S]*?onClick=\{onOpenShuraJade\}[\s\S]*?前往「修罗血玉」同步修改[\s\S]*?onClick=\{applyItems\}/);
+  assert.match(items, /itemRow.item_id === SHURA_BLOOD_JADE_ITEM_ID[\s\S]*?不会增加战界恩惠[\s\S]*?blocksNavigation\(\)[\s\S]*?onOpenShuraJade\(mode\)[\s\S]*?前往「修罗血玉」同步修改[\s\S]*?onClick=\{applyItems\}/);
   assert.match(source("main"), /setPlayerStart\("shura_jade"\).*setPage\("player"\)/);
 });
 

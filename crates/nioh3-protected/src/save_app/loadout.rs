@@ -6,7 +6,7 @@ use crate::loadout::{
     references, role, selection, stale, status, unsupported,
 };
 use nioh3_domain::loadout::{
-    assign, Bank, Binding, Coverage, Payload, ReadOnlySnapshot, Role as ItemRole, BUILD,
+    resolve, Bank, Binding, Coverage, Demand, Payload, ReadOnlySnapshot, Role as ItemRole, BUILD,
 };
 use nioh3_save::transform::SaveTransformHost;
 use std::collections::BTreeSet;
@@ -47,6 +47,38 @@ struct Target<'a> {
     view: &'a ReadOnlySnapshot,
     data: &'a Path,
     installed: &'a mut pc30001::Installed,
+}
+
+fn candidates(
+    rec: &Value,
+    role: ItemRole,
+    inventory: &[nioh3_domain::loadout::Local],
+) -> Result<(Vec<usize>, bool)> {
+    let mut targets = Vec::new();
+    let mut ineligible = false;
+    for (j, local) in inventory.iter().enumerate() {
+        if (local.bank == Bank::ScrollMain) == (role == ItemRole::Scroll)
+            && rec["item_id"] == local.payload.id()
+            && equivalent(rec, &recipe(&local.payload, role)?)
+        {
+            if local.payload.eligible(role) {
+                targets.push(j)
+            } else {
+                ineligible = true;
+            }
+        }
+    }
+    Ok((targets, ineligible))
+}
+
+fn admit_review(review: &Value, scope: &Value, family: Family) -> Result<()> {
+    if review["counts"]["ambiguous"] != 0 {
+        return Err(fail("LOADOUT_AMBIGUOUS"));
+    }
+    if scope != "all" && scope != family.name() {
+        return Err(unsupported());
+    }
+    Ok(())
 }
 
 impl Target<'_> {
@@ -253,18 +285,11 @@ impl Target<'_> {
             }
         }
         let mut edges = Vec::new();
+        let mut ineligible = Vec::new();
         for rec in records {
-            let r = role(rec)?;
-            let mut targets = Vec::new();
-            for (j, local) in self.view.inventory.iter().enumerate() {
-                if (local.bank == Bank::ScrollMain) == (r == ItemRole::Scroll)
-                    && rec["item_id"] == local.payload.id()
-                    && equivalent(rec, &recipe(&local.payload, r)?)
-                {
-                    targets.push(j)
-                }
-            }
+            let (targets, inactive) = candidates(rec, role(rec)?, &self.view.inventory)?;
             edges.push(targets);
+            ineligible.push(inactive);
         }
         // Source digest pins all banks, including keys, high identity words and padding.
         let prefix = sha256_bytes(
@@ -290,9 +315,10 @@ impl Target<'_> {
                 .ok_or_else(stale)?;
             chosen.push((i, *j));
         }
-        let assigned = assign(&edges, &chosen).map_err(decode_error)?;
+        let assigned = resolve(&edges, &chosen).map_err(decode_error)?;
         // Manual additions derive their seed from the assigned serial. Simulate
         // the canonical batch in reference order and re-check the chosen subset.
+        let mut inactive = 0;
         let mut held_slots = Vec::new();
         let mut families = BTreeSet::new();
         let mut rows = Vec::new();
@@ -305,7 +331,8 @@ impl Target<'_> {
             let mut verdict = "unverified";
             let mut create = None;
             let mut choices = Vec::new();
-            let binding = if let Some(j) = assigned[i] {
+            let mut exclusion = None;
+            let binding = if let Demand::Assigned(j) = assigned[i] {
                 let local = &self.view.inventory[j];
                 verdict = audit(pc, &local.payload, r);
                 if local.bank == Bank::Storage {
@@ -315,17 +342,23 @@ impl Target<'_> {
                     matched += 1;
                     Binding::EquivalentLocalRecipe
                 }
-            } else if !edges[i].is_empty() {
+            } else if let Demand::Available(left) = &assigned[i] {
                 ambiguous += 1;
-                choices = edges[i].iter().take(30).map(|&j| choice(i, j)).collect();
+                choices = left.iter().map(|&j| choice(i, j)).collect();
                 Binding::Ambiguous
+            } else if assigned[i] == Demand::Exhausted || ineligible[i] {
+                exclusion = Some(if assigned[i] == Demand::Exhausted {
+                    "reserved"
+                } else {
+                    inactive += 1;
+                    "ineligible"
+                });
+                Binding::Unsupported
             } else if self.view.coverage != Coverage::Complete {
                 Binding::UnverifiedCoverage
             } else {
                 missing += 1;
-                if (params["scope"] == "all" || params["scope"] == family.name())
-                    && self.can_add(family, 1)
-                {
+                if self.can_add(family, 1) {
                     let result = match family {
                         Family::Equipment => {
                             let batch = self.equipment(rec, &held_slots);
@@ -350,9 +383,13 @@ impl Target<'_> {
                     };
                     if let Ok(label) = result {
                         verdict = label;
-                        create = Some(family.name());
                         families.insert(family.name());
-                        eligible += 1
+                        if params["scope"] == "all" || params["scope"] == family.name() {
+                            create = Some(family.name());
+                            eligible += 1
+                        } else {
+                            exclusion = Some("other_family");
+                        }
                     }
                 }
                 Binding::Missing
@@ -369,7 +406,7 @@ impl Target<'_> {
             }
             rows.push(json!({
                 "ref": id, "status": status(binding), "audit": verdict,
-                "eligible": create, "choices": choices
+                "exclusion": exclusion, "eligible": create, "choices": choices
             }));
         }
         Ok(json!({
@@ -378,7 +415,7 @@ impl Target<'_> {
                 "matched": matched, "missing": missing, "storage": storage,
                 "ambiguous": ambiguous, "eligible": eligible
             },
-            "blocked": eligible == 0 && matched + storage != records.len(),
+            "blocked": ambiguous > 0 || (eligible == 0 && matched + storage + inactive != records.len()),
             "unsupported": excluded, "unchanged": unchanged, "eligible_families": families
         }))
     }
@@ -460,6 +497,7 @@ impl SaveApplication {
             Some("scroll") => Family::Scroll,
             _ => return Err(invalid()),
         };
+        admit_review(&review.result, &review.params["scope"], family)?;
         let selected = params["selected_refs"]
             .as_array()
             .filter(|a| (1..=16).contains(&a.len()))

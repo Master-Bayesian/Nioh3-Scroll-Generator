@@ -12,8 +12,9 @@ actions retain their entry points. No global navigation changes.
 | Reading | save.loadout_index or runtime.loadout_index, then matching save.loadout_detail or runtime.loadout_detail | Show the selected generation only. Refuse stale source or unsupported data. |
 | Viewing | Export with capability | Download only the detail package. No source path, preset name, account, identity, binding or review metadata. |
 | Viewing | Import with a selected save and current inventory | save.loadout_review checks original UTF-8 JSON. Live has no import or preparation route. |
-| Reviewing | Choose an equivalent local candidate | Invalidate prior review and selection. Recheck with all choices. No implicit tie breaking. |
-| Reviewed | Select only eligible missing records of one family, no ambiguity | save.prepare_loadout_items consumes one review. Compare returned family, count and references. No selection means no write. |
+| Reviewing | Choose an equivalent local candidate | Replace the token, recheck all choices in the current family and keep only still eligible, selected, non-manual references. Ignore stale responses. |
+| Reviewing | Switch family | Request a new scoped review with no selection or acknowledgement. A prepared plan must be discarded first. |
+| Reviewed | Select only eligible missing records of one family, no ambiguity | save.prepare_loadout_items consumes one review. An unresolved choice anywhere returns LOADOUT_AMBIGUOUS. Compare returned family, count and references. No selection means no write. |
 | Prepared | Cancel or expire | Discard the owned plan or refuse commit. Review again before retry. |
 | Prepared | Acknowledge title screen and confirm backup and exact count | SaveSession submits save.commit once with the reviewed plan ID. |
 | Uncertain | Recover through save.operation | Never replay. Only a verified committed receipt proves success. Warnings remain visible. Refresh the recipient before another review. |
@@ -50,6 +51,30 @@ Only missing equipment and cores together, or scrolls separately, may be
 created in a backed-up save. Storage stays in place. No auto-equip, direct
 preset write, apply, lock, progress, shortcut, clan or prestige changes.
 
+## Matching and diagnostics
+
+Portable equivalence requires both an exact recipe and the same PC 3.0.2.0
+eligibility check as local binding. Equipment excludes flag 0x400 at +18,
+scrolls require 0x01000000 there, and cores use their independent rule.
+When no eligible equivalent remains, an inactive record is unsupported
+(ineligible), and a consumed target is unsupported (reserved). Neither
+authorizes replacement. In particular a fresh scroll in the canonical
+0x06800082 insertion state is present but ineligible. Immediate re-import
+leaves it unchanged. Never set a flag to force a match. Filter reserved
+targets before the 30-choice limit and revalidate choices on prepare.
+
+The review row's closed exclusion field also identifies an otherwise
+constructible item in another family (other_family). Count each reference
+once. Eligible is scoped, selected is the exact proposed subset, and unchanged
+includes everything outside that subset. Manual construction always requires
+explicit selection. Show requested effects and the construction status
+before confirmation. Empty allocation pairs (0,0) never assign a value.
+
+Both diagnostic layers select a metadata-only path for all six operations,
+including failed jobs. Only the method, elapsed time, byte length, bounded
+count and a fixed failure code may enter logs. Never format request or result
+objects for this path.
+
 ## Reproduction and limits
 
 Run `node apps/workshop/verify-loadout.mjs --out-dir <evidence-directory>` with
@@ -57,7 +82,7 @@ the project build root on the delivery volume. The fixture supplies completed
 public jobs, an ambiguous match, separate equipment and scroll subsets, and
 an unknown commit followed by a receipt lookup. It never reads player files.
 The matrix covers 1280×720, 1366×768 and 1920×1080 with 80%, 100%, 125% and
-150% text across three locales. Header comparisons use the same shell's Edit
+150% text across three locales, plus compact 820×850 at 100% and 150%. Header comparisons use the same shell's Edit
 view at each setting. Run `verify-character-draft.mjs --out <directory>` for
 the original editing and addition controls.
 

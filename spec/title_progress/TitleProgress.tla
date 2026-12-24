@@ -9,7 +9,7 @@ EXTENDS Naturals, FiniteSets
   player admission. CleanShutdown checks physical ownership independently of the
   durable fence. ExactSettlement requires full sibling and budget image evidence.
 *)
-CONSTANTS RequireGuard, RequireFence, RequireOnce, RequireClean
+CONSTANTS RequireGuard, RequireFence, RequireOnce, RequireClean, RequireCancel, RequireSeal
 Ids == {1,2}
 Pending == {"prepared","attempted","uncertain"}
 VARIABLES rec, active, owner, stopped, safe, crossedFence
@@ -17,10 +17,18 @@ v == <<rec,active,owner,stopped,safe,crossedFence>>
 Empty == [s |-> "none", confirmed |-> FALSE, fresh |-> FALSE,
           guard |-> FALSE, intent |-> FALSE, redirects |-> 0,
           writes |-> 0, image |-> "before", ack |-> FALSE,
-          result |-> "none"]
+          cancel |-> "none", result |-> "none"]
 Init == /\ rec = [i \in Ids |-> Empty]
         /\ active = 0 /\ owner = 0 /\ stopped = FALSE /\ safe = TRUE /\ crossedFence = FALSE
 Blocked == \E j \in Ids : rec[j].s \in Pending
+Seal(i) ==
+  /\ active = 0 /\ owner = 0 /\ (rec[i].s = "none" \/ ~RequireSeal)
+  /\ rec' = [rec EXCEPT ![i].s = "not_admitted", ![i].result = "not_applied"]
+  /\ UNCHANGED <<active,owner,stopped,safe,crossedFence>>
+Cancel(i) ==
+  /\ active = i /\ rec[i].cancel = "none"
+  /\ rec' = [rec EXCEPT ![i].cancel = IF rec[i].intent THEN "late" ELSE "early"]
+  /\ UNCHANGED <<active,owner,stopped,safe,crossedFence>>
 Prepare(i,c,f) ==
   /\ rec[i].s = "none" /\ active = 0 /\ owner = 0
   /\ (~RequireFence \/ ~Blocked)
@@ -30,6 +38,7 @@ Prepare(i,c,f) ==
   /\ crossedFence' = (crossedFence \/ Blocked)
 Attempt(i) ==
   /\ active = i /\ owner = i /\ rec[i].s = "prepared" /\ stopped
+  /\ (~RequireCancel \/ rec[i].cancel # "early")
   /\ rec' = [rec EXCEPT ![i].s = "attempted", ![i].intent = TRUE]
   /\ UNCHANGED <<active,owner,stopped,safe,crossedFence>>
 Redirect(i,g) ==
@@ -85,10 +94,12 @@ DirtyShutdown ==
   /\ safe' = TRUE /\ UNCHANGED <<rec,active,owner,stopped,crossedFence>>
 Next == DirtyShutdown \/ \E i \in Ids :
   \/ \E c,f \in BOOLEAN : Prepare(i,c,f)
-  \/ Attempt(i) \/ (\E g \in BOOLEAN : Redirect(i,g))
+  \/ Cancel(i) \/ Seal(i) \/ Attempt(i) \/ (\E g \in BOOLEAN : Redirect(i,g))
   \/ Write(i) \/ Evaluate(i) \/ Ack(i) \/ Lose(i)
   \/ Quiesce(i) \/ Release(i) \/ Resolve(i) \/ Expire(i)
 Spec == Init /\ [][Next]_v
+CancellationWins == \A i \in Ids : rec[i].cancel = "early" => ~rec[i].intent
+SealedBeforeAdmission == \A i \in Ids : rec[i].s = "not_admitted" => ~rec[i].confirmed
 NoDuplicate == \A i \in Ids : rec[i].redirects <= 1 /\ rec[i].writes <= 1
 WriteAuthorized == \A i \in Ids : rec[i].writes > 0 =>
   (rec[i].intent /\ rec[i].confirmed /\ rec[i].fresh /\ rec[i].guard)

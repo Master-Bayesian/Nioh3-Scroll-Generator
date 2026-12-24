@@ -236,7 +236,7 @@ export function PrestigeEditor({ onBusy }: { onBusy?: (value: boolean) => void }
       titleDispatch({type:"check",id:found});
       let receipt = reply?.operation_id === found && titleTerminal(reply) ? reply : await titleStatus(found);
       if (!mounted.current || receipt.operation_id !== found) throw Error("TITLE_PROGRESS_ID_CONFLICT");
-      if (recover && !titleTerminal(receipt) && receipt.state !== "none" && global.operation_id === found) {
+      if (recover && !titleTerminal(receipt) && (receipt.state === "none" || global.operation_id === found)) {
         const execute = () => window.operations.execute({method:"runtime.title_progress_recover",params:{operation_id:receipt.operation_id!}});
         const result = runtimeObserver ? await runtimeObserver.run(execute) : await execute();
         if (!result || !("title_progress_edit" in result)) throw Error("TITLE_PROGRESS_RECOVERY_REQUIRED");

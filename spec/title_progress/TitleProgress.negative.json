@@ -1,4 +1,6 @@
 [
+  {"name":"ignore-cancel","overrides":{"RequireCancel":false},"expected":"Invariant CancellationWins is violated"},
+  {"name":"replace-receipt","overrides":{"RequireSeal":false},"expected":"Invariant SealedBeforeAdmission is violated"},
   {"name":"skip-mode-guard","overrides":{"RequireGuard":false},"expected":"Invariant WriteAuthorized is violated"},
   {"name":"replay-same-operation","overrides":{"RequireOnce":false},"expected":"Invariant NoDuplicate is violated"},
   {"name":"ignore-uncertainty","overrides":{"RequireFence":false},"expected":"Invariant NoBypass is violated"},

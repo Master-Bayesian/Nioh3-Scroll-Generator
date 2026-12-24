@@ -193,6 +193,7 @@ pub enum Completion {
 }
 #[derive(Debug, Clone, Copy)]
 pub struct Report {
+    pub cancelled: bool,
     pub completion: Completion,
     pub released: bool,
     pub acknowledged: bool,
@@ -304,6 +305,7 @@ impl Flight {
         s: &mut impl RuntimeOwnerSession,
         h: &mut impl Evidence,
         event: DebugEvent,
+        cancel: &std::sync::atomic::AtomicBool,
     ) -> Result<(), RuntimeError> {
         let b = self.input.base;
         let entry = b + L.dispatch_rva;
@@ -353,6 +355,20 @@ impl Flight {
                     allocation,
                     nonce: self.input.nonce,
                 };
+                // Linearization point shared with job.cancel and shutdown. A later
+                // cancellation is evidence only, never a substitute for completion.
+                if cancel
+                    .compare_exchange(
+                        false,
+                        false,
+                        std::sync::atomic::Ordering::SeqCst,
+                        std::sync::atomic::Ordering::SeqCst,
+                    )
+                    .is_err()
+                {
+                    self.completion = Completion::Cancelled;
+                    return Err(error());
+                }
                 if !h.persist(a) {
                     return Err(error());
                 }
@@ -409,7 +425,7 @@ impl Flight {
                 return Err(error());
             }
             if let Some(event) = s.wait(100)? {
-                self.step(s, h, event)?;
+                self.step(s, h, event, cancel)?;
                 if self.acknowledged {
                     return Ok(());
                 }
@@ -450,8 +466,9 @@ impl Flight {
         }
         Ok(())
     }
-    fn report(&self, released: bool) -> Report {
+    fn report(&self, released: bool, cancel: &std::sync::atomic::AtomicBool) -> Report {
         Report {
+            cancelled: cancel.load(std::sync::atomic::Ordering::SeqCst),
             completion: self.completion,
             released,
             attempted: self.entry.is_some(),
@@ -479,13 +496,10 @@ impl Owner {
 pub fn dispatch(
     review: &Review,
     mut hooks: impl Evidence,
-    cancel: &std::sync::atomic::AtomicBool,
+    cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
 ) -> Result<(Report, Option<Owner>), RuntimeError> {
     use std::hash::BuildHasher;
-    use std::sync::{
-        atomic::{AtomicBool, Ordering},
-        mpsc, Arc,
-    };
+    use std::sync::{mpsc, Arc};
     let identity = &review.response["title_progress_review"];
     let pid =
         u32::try_from(identity["process_id"].as_u64().ok_or_else(error)?).map_err(|_| error())?;
@@ -497,8 +511,7 @@ pub fn dispatch(
         std::collections::hash_map::RandomState::new().hash_one((pid, birth, Instant::now()));
     let input = Input::reviewed(review, nonce).ok_or_else(error)?;
     let (tx, rx) = mpsc::channel();
-    let flag = Arc::new(AtomicBool::new(cancel.load(Ordering::Acquire)));
-    let cancelled = flag.clone();
+    let cancelled = cancel.clone();
     let clean = Arc::new(std::sync::OnceLock::new());
     let proof = clean.clone();
     let thread = std::thread::Builder::new()
@@ -506,8 +519,8 @@ pub fn dispatch(
         .spawn(move || {
             let mut flight = Flight::new(input);
             let Ok(mut s) = WindowsDebugSession::open(pid, crate::GAME_MODULE_NAME) else {
-                let _ = proof.set(flight.report(true));
-                let _ = tx.send(flight.report(true));
+                let _ = proof.set(flight.report(true, &cancelled));
+                let _ = tx.send(flight.report(true, &cancelled));
                 return;
             };
             let same = |s: &mut WindowsDebugSession| {
@@ -517,14 +530,11 @@ pub fn dispatch(
             if same(&mut s) && hooks.recheck() && flight.prepare(&mut s).is_ok() && same(&mut s) {
                 let _ = flight.pump(&mut s, &mut hooks, &cancelled);
             }
-            if cancelled.load(Ordering::Acquire) && flight.entry.is_some() {
-                flight.completion = Completion::Cancelled
-            }
             let released = flight.release(&mut s).is_ok();
             if released {
-                let _ = proof.set(flight.report(true));
+                let _ = proof.set(flight.report(true, &cancelled));
             }
-            let _ = tx.send(flight.report(released));
+            let _ = tx.send(flight.report(released, &cancelled));
             if released {
                 return;
             }
@@ -540,31 +550,25 @@ pub fn dispatch(
                 }
                 std::thread::sleep(Duration::from_millis(250));
             }
-            let _ = proof.set(flight.report(true));
+            let _ = proof.set(flight.report(true, &cancelled));
         })
         .map_err(|_| error())?;
     let owner = Owner {
         thread,
         proof: clean,
     };
-    loop {
-        match rx.recv_timeout(Duration::from_millis(20)) {
-            Ok(report) => return Ok((report, (!report.released).then_some(owner))),
-            Err(mpsc::RecvTimeoutError::Timeout) => {
-                flag.store(cancel.load(Ordering::Acquire), Ordering::Release)
-            }
-            Err(mpsc::RecvTimeoutError::Disconnected) => {
-                return Ok((
-                    Report {
-                        completion: Completion::Unknown,
-                        attempted: true,
-                        marker: None,
-                        released: false,
-                        acknowledged: false,
-                    },
-                    Some(owner),
-                ))
-            }
-        }
+    match rx.recv() {
+        Ok(report) => Ok((report, (!report.released).then_some(owner))),
+        Err(_) => Ok((
+            Report {
+                cancelled: cancel.load(std::sync::atomic::Ordering::SeqCst),
+                completion: Completion::Unknown,
+                attempted: true,
+                marker: None,
+                released: false,
+                acknowledged: false,
+            },
+            Some(owner),
+        )),
     }
 }

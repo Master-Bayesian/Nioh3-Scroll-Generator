@@ -405,6 +405,41 @@ pub fn assign(edges: &[Vec<usize>], choices: &[(usize, usize)]) -> Result<Vec<Op
     }
     Ok(result)
 }
+#[derive(Debug, PartialEq, Eq)]
+pub enum Demand {
+    Assigned(usize),
+    Available(Vec<usize>),
+    Exhausted,
+    Absent,
+}
+
+pub fn resolve(edges: &[Vec<usize>], choices: &[(usize, usize)]) -> Result<Vec<Demand>> {
+    let assigned = assign(edges, choices)?;
+    let reserved: BTreeSet<_> = assigned.iter().flatten().copied().collect();
+    Ok(edges
+        .iter()
+        .zip(assigned)
+        .map(|(row, selected)| {
+            if let Some(target) = selected {
+                return Demand::Assigned(target);
+            }
+            if row.is_empty() {
+                return Demand::Absent;
+            }
+            let available: Vec<_> = row
+                .iter()
+                .copied()
+                .filter(|j| !reserved.contains(j))
+                .take(30)
+                .collect();
+            if available.is_empty() {
+                Demand::Exhausted
+            } else {
+                Demand::Available(available)
+            }
+        })
+        .collect())
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -415,6 +450,28 @@ mod tests {
         assert_eq!(assign(&edges, &[(1, 1)]), Ok(vec![Some(2), Some(1)]));
         assert!(assign(&edges, &[(0, 1), (1, 1)]).is_err());
         assert!(PresetIndex::new(20).is_none());
+    }
+    #[test]
+    fn loadout_remaining_demand_never_reuses_or_infers_absence() {
+        use Demand::*;
+        let one = [vec![1], vec![1], vec![]];
+        assert_eq!(
+            resolve(&one, &[]),
+            Ok(vec![Available(vec![1]), Available(vec![1]), Absent])
+        );
+        assert_eq!(
+            resolve(&one, &[(0, 1)]),
+            Ok(vec![Assigned(1), Exhausted, Absent])
+        );
+        assert_eq!(
+            resolve(&[vec![1, 2], vec![1, 2]], &[(1, 1)]),
+            Ok(vec![Assigned(2), Assigned(1)])
+        );
+        let wide = vec![(0..31).collect(); 2];
+        assert_eq!(
+            resolve(&wide, &[(0, 0)]),
+            Ok(vec![Assigned(0), Available((1..31).collect())])
+        );
     }
     #[test]
     fn loadout_preset_bounds() {

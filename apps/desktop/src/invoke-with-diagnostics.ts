@@ -29,6 +29,16 @@ const TRACED_CHANNELS = new Set([
   "review:update",
 ]);
 
+const loadoutMethods = new Set(["save.loadout_index","runtime.loadout_index","save.loadout_detail",
+  "runtime.loadout_detail","save.loadout_review","save.prepare_loadout_items"]);
+function loadoutMetadata(method:string, started:number, input:unknown, failed:boolean) {
+  const params = (input as {params?:{package?:unknown;choices?:unknown;selected_refs?:unknown}} | null)?.params;
+  const refs = params?.choices ?? params?.selected_refs;
+  return "[loadout] " + JSON.stringify({method,elapsed_ms:Date.now()-started,
+    bytes:typeof params?.package === "string" ? new TextEncoder().encode(params.package).length : 0,
+    count:Array.isArray(refs) ? Math.min(30,refs.length) : 0, code:failed ? "LOADOUT_FAILED" : undefined});
+}
+
 const routine = /^(save|runtime|search)\.(equipment_affix_search|equipment_rules|equipment_selection|equipment_definitions|effect_values|character(?:_snapshot)?|inventory(?:_snapshot)?|backups|skill_capacity|catalog|equipment_(?:grace_)?seeds)$/;
 function readTrace(method: string, elapsed: number, result: unknown) {
   const job = jobFrom(result);
@@ -157,9 +167,25 @@ export function createDiagnosticInvoker(rawInvoke: Invoke, diagnosticTimeoutMs =
       typeof method === "string" && routine.test(method) ? method : null;
     const started = Date.now();
     if (typeof method === "string" && /\.(?:commit|recycle_backups|.*_execute|.*_recover|backup|restore|resign)$/.test(method)) invalidateSessionReads();
+    // Do not pass even a rejected document or a failed job to generic diagnostics.
+    if (typeof method === "string" && loadoutMethods.has(method)) {
+      try {
+        const result = await rawInvoke(channel,value);
+        await write(loadoutMetadata(method,started,value,jobFrom(result)?.state === "failed"));
+        return result;
+      } catch (error) {
+        await write(loadoutMetadata(method,started,value,true));
+        throw error;
+      }
+    }
     if (traced && !read) await write(line("start", channel, requestId, value));
     try {
       const result = await rawInvoke(channel, value);
+      const job = jobFrom(result);
+      if (typeof job?.kind === "string" && loadoutMethods.has(job.kind)) {
+        await write(loadoutMetadata(job.kind,started,null,job.state === "failed"));
+        return result;
+      }
       await recordJobTransition(channel, result);
       const failure = operationFailure(result, read);
       if (failure) await report(channel, failure);
@@ -168,7 +194,7 @@ export function createDiagnosticInvoker(rawInvoke: Invoke, diagnosticTimeoutMs =
       return result;
     } catch (error) {
       const routineFailure = read ?? (["operations:snapshot","operations:current"].includes(channel) ? "job.observe" : null);
-      const reason = routineFailure ? readCode(error) : String(error);
+      const reason = routineFailure === "job.observe" ? "JOB_OBSERVE_FAILED" : routineFailure ? readCode(error) : String(error);
       if (traced) await write(line("error", channel, requestId, { method: read, error: reason }));
       await report(channel, routineFailure ? reason + ": " + routineFailure : reason);
       throw error;

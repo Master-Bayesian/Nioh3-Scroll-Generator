@@ -2962,6 +2962,19 @@
               "type": "object",
               "additionalProperties": false,
               "properties": {
+                "state": { "const": "not_admitted" },
+                "outcome": { "const": "not_applied" },
+                "operation_id": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
+                }
+              },
+              "required": ["state", "outcome", "operation_id"]
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
                 "state": {
                   "const": "none"
                 },

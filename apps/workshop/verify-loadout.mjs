@@ -72,8 +72,8 @@ const importFile = async () => {
 };
 try {
   for (const locale of ["zh-CN","en-US","ja-JP"]) {
-    for (const [width,height] of [[1280,720],[1366,768],[1920,1080]]) {
-      for (const scale of [100,80,125,150]) {
+    for (const [width,height] of [[1280,720],[820,850],[1366,768],[1920,1080]]) {
+      for (const scale of (width===820 ? [100,150] : [100,80,125,150])) {
         const id = [locale,width,height,scale].join("-");
         const record = {id,width,height,scale,locale,views:{}};
         report.cases.push(record);
@@ -91,7 +91,39 @@ try {
         await page.evaluate(()=>document.fonts.ready);
         record.baseline = await rows();
         assert.equal(record.baseline.count,7);
-        assert.equal(await tabs.first().getAttribute("aria-selected"),"true");
+        const capture = (width===1280 || width===820) && (scale===100 || scale===150);
+        if (width===820) await page.evaluate(()=>document.documentElement.dataset.style="compact");
+        record.cards=[];
+        const card = async index=>{
+          await tabs.evaluateAll(async nodes=>{
+            await Promise.all(nodes.flatMap(n=>n.getAnimations().map(a=>a.finished)));
+          });
+          const cards=await tabs.evaluateAll(nodes=>nodes.map(b=>{
+            const css=getComputedStyle(b);
+            return {pressed:b.getAttribute("aria-pressed"),border:css.borderTopColor,bg:css.backgroundColor,
+              color:css.color,subtitle:getComputedStyle(b.querySelector("small")).color,
+              fits:b.scrollWidth<=b.clientWidth+1 && b.scrollHeight<=b.clientHeight+1};
+          }));
+          assert.equal(cards.length,3);
+          assert.equal(cards[index].pressed,"true");
+          for(const [j,c] of cards.entries()) {
+            assert.ok(c.fits,JSON.stringify(c));
+            if (j===index) continue;
+            assert.equal(c.pressed,"false");
+            assert.notEqual(c.border,cards[index].border);
+            assert.notEqual(c.bg,cards[index].bg);
+          }
+          record.cards.push(cards);
+          if(capture) await shot(id+"-"+["edit","add","loadout"][index]);
+        };
+        await card(0);
+        await tabs.first().focus();
+        await page.keyboard.press("Tab");
+        assert.ok(await tabs.nth(1).evaluate(b=>document.activeElement===b && b.matches(":focus-visible") &&
+          getComputedStyle(b).outlineStyle!=="none" && parseFloat(getComputedStyle(b).outlineWidth)>=2));
+        await tabs.nth(1).click();
+        await card(1);
+        await tabs.first().click();
         if (width===1280 && scale===100) {
           const input = page.locator(".character-currencies input").first();
           const value = await input.inputValue();
@@ -107,6 +139,7 @@ try {
         assert.equal(await source.locator("option").count(),3);
         assert.equal(await page.locator(".character-currencies,.character-list,.character-side").count(),0);
         assert.equal(await page.locator(".lo-cores .lo-row").count(),8);
+        await card(2);
         await measure(record,"active");
         assert.doesNotMatch(await page.locator(".character-page").innerText(),/fixture-account|0x[0-9a-f]+/i);
         await page.locator(".lo-settings summary").click();
@@ -143,6 +176,38 @@ try {
         assert.ok(!(await calls()).includes("save.prepare_loadout_items"));
         if (width===1280 && scale===100) await shot(locale+"-import-review");
         await measure(record,"review");
+        const checked=dialog.locator(".lo-diff input:checked");
+        const total=dialog.locator(".lo-selected");
+        const family=dialog.locator(".lo-actions select");
+        const picker=dialog.locator(".lo-diff select");
+        assert.equal(await checked.count(),2);
+        assert.equal(await total.innerText(),"2");
+        assert.equal(await dialog.locator(".lo-switch-hint").count(),1);
+        assert.equal(await picker.evaluate(s=>s.parentElement.children.length===1 &&
+          s.parentElement.textContent===s.textContent && Math.abs(s.clientWidth-s.parentElement.clientWidth)<5),true);
+        const labels=await dialog.locator(".lo-action input,.lo-action select").evaluateAll(nodes=>nodes.map(n=>
+          n.getAttribute("aria-labelledby").split(" ").map(id=>document.getElementById(id).textContent)));
+        assert.ok(labels.every(parts=>parts.length===3 && parts.every(Boolean)));
+        assert.equal(new Set(labels.map(parts=>parts.join(" "))).size,labels.length);
+        const columns=await dialog.locator(".lo-diff").first().evaluate(n=>getComputedStyle(n).gridTemplateColumns.split(" ").length);
+        assert.equal(columns,width<=850?2:4);
+        await dialog.locator(".lo-recipe summary").first().click();
+        assert.match(await dialog.locator(".lo-recipe").first().innerText(),/24/);
+        if(width===1280 && scale===100) await shot(locale+"-recipe");
+        await dialog.locator(".lo-recipe summary").first().click();
+        const manual=dialog.locator(".lo-diff").filter({hasText:{"zh-CN":"手动构造","en-US":"Manual construction","ja-JP":"手動作成"}[locale]}).last();
+        assert.ok(!(await manual.locator("input").isChecked()));
+        assert.equal(await manual.locator("label").innerText(),{"zh-CN":"未选中","en-US":"Not selected","ja-JP":"未選択"}[locale]);
+        if(width===1280 && scale===100) {
+          await manual.scrollIntoViewIfNeeded();
+          await shot(locale+"-manual");
+          await dialog.locator(".lo-switch-hint").scrollIntoViewIfNeeded();
+          await shot(locale+"-excluded-scroll");
+          await dialog.locator(".lo-scroll").evaluate(n=>n.scrollTop=0);
+        }
+        await checked.first().uncheck();
+        assert.equal(await total.innerText(),"1");
+        if(capture) await shot(id+"-deselected");
         const status = await dialog.locator(".lo-diff>span:nth-child(3)").allInnerTexts();
         const statusWords = {
           "zh-CN":["缺少物品","有歧义","仓库中","不支持","等效物品"],
@@ -160,7 +225,19 @@ try {
         assert.ok(await dialog.evaluate(d=>d.querySelector("footer button:last-child")===document.activeElement));
         await dialog.locator(".lo-diff select").selectOption({index:1});
         await page.waitForFunction(()=>document.querySelector(".lo-dialog footer .primary:enabled"));
-        await dialog.locator(".lo-actions select").selectOption("scroll");
+        assert.equal(await total.innerText(),"1");
+        assert.equal(await checked.count(),1);
+        await family.selectOption("scroll");
+        await dialog.locator(".lo-selected").filter({hasText:"0"}).waitFor();
+        assert.equal(await checked.count(),0);
+        assert.equal(await dialog.locator(".lo-switch-hint").count(),3);
+        assert.ok(await action.isDisabled());
+        await dialog.locator(".lo-diff input").check();
+        assert.equal(await total.innerText(),"1");
+        await measure(record,"scroll");
+        if(capture) await shot(id+"-scroll-family");
+        const scopes=await page.evaluate(()=>window.fixtureCalls.filter(c=>c.method==="save.loadout_review").map(c=>c.params.scope));
+        assert.deepEqual(scopes,["all","equipment","scroll"]);
         await action.click();
         await dialog.locator("footer input").waitFor();
         assert.ok(await action.isDisabled());
@@ -219,7 +296,7 @@ try {
       }
     }
   }
-  assert.equal(report.screenshots.length,12);
+  assert.equal(report.screenshots.length,81);
   report.passed = true;
 } catch (error) {
   report.errors.push(String(error));

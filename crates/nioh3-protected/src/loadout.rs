@@ -468,6 +468,18 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn loadout_diagnostic_canary_is_valid_before_unknown_field() {
+        let raw = include_str!("../../../apps/desktop/tests/loadout-canary.json")
+            .replace("\"styles\":", &format!("\"styles\":{}", " ".repeat(900000)));
+        assert!(
+            raw.len() < MAX_BYTES
+                && raw[..100].contains("710427163")
+                && raw[raw.len() - 100..].contains("710427163")
+        );
+        assert!(parse(&raw).is_ok());
+        assert!(parse(&raw.replacen('{', "{\"private\":true,", 1)).is_err());
+    }
+    #[test]
     fn loadout_strict_parse() {
         for raw in [
             "{\"a\":1,\"a\":2}",

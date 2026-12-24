@@ -3,7 +3,7 @@ export function installLoadoutFixture({locale,scale}) {
   localStorage.setItem("nioh3-ui-locale",locale);
   localStorage.setItem("nioh3-font-scale",String(scale));
   const save_id = "fixture", source_sha256 = "a".repeat(64), account_id = "fixture-account";
-  const selected = {save_id,account_id,path:"fixture-only",save_slot:2};
+  const selected = {save_id,account_id,path:"fixture-only",save_slot:2,summary_unavailable:"fixture"};
   const inventory = {save_id,source_sha256,account_id,snapshot_id:"snapshot",entries:[],empty_slots:10};
   const character = {level:200,attributes:[35,40,45,30,20,15,25]};
   const items = [171,202,12297,342,646,null,886,364,1642,2169,54563,457,2190,13901,1028,309,null,1139,217,null,null,null,2669,4639];
@@ -65,11 +65,12 @@ export function installLoadoutFixture({locale,scale}) {
           const rows = records.map(({ref,kind},i)=>{
             const eligible = kind==="scroll"?"scroll":i===0||kind==="soul_core"?"equipment":null;
             const status = eligible?"missing":i===1&&!resolved?"ambiguous":i===2?"storage_only":i===3?"unsupported":"equivalent_local_recipe";
-            return {ref,status,eligible,choices:status==="ambiguous"?["d".repeat(64),"e".repeat(64)]:[],audit:eligible?"replayed":"natural"};
+            const other = eligible && params.scope!=="all" && params.scope!==eligible;
+            return {ref,status,eligible:other?null:eligible,exclusion:other?"other_family":i===3?"ineligible":null,choices:status==="ambiguous"?["d".repeat(64),"e".repeat(64)]:[],audit:i===records.length-1?"modded":eligible?"replayed":status==="ambiguous"||status==="unsupported"?"unverified":"natural"};
           });
           return {loadout_review:{review_ref:String(++token).padStart(64,"0"),expires_in_seconds:300,rows,
-            counts:{matched:rows.filter(r=>r.status==="equivalent_local_recipe").length,storage:1,missing:4,eligible:4,ambiguous:resolved?0:1},
-            blocked:false,unsupported:[rows[3].ref],unchanged:rows.filter(r=>!r.eligible).map(r=>r.ref),eligible_families:["equipment","scroll"]}};
+            counts:{matched:rows.filter(r=>r.status==="equivalent_local_recipe").length,storage:1,missing:4,eligible:rows.filter(r=>r.eligible).length,ambiguous:resolved?0:1},
+            blocked:!resolved,unsupported:rows.filter(r=>r.exclusion).map(r=>r.ref),unchanged:rows.filter(r=>!r.eligible).map(r=>r.ref),eligible_families:["equipment","scroll"]}};
         }
         case "save.prepare_loadout_items": return {plan_id:"plan-"+token,kind:params.family==="scroll"?"install_many":"edit",
           save_id,source_sha256,expires_in_seconds:300,preview:{loadout:{family:params.family,selected_refs:params.selected_refs,count:params.selected_refs.length}}};
@@ -88,4 +89,5 @@ export function installLoadoutFixture({locale,scale}) {
   };
   window.importFixture = structuredClone(pkg);
   window.importFixture.records[0].item_id = 202;
+  window.importFixture.records[0].effects[0].value = 24;
 }

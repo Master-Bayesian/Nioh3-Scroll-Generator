@@ -173,6 +173,10 @@ try {
             throw Error("Lost fixture response");
           }
           if (req.method === "runtime.title_progress_recover") {
+            if (window.sealRefusal && !window.receipt) {
+              return {job_id:"fixture-refusal",kind:req.method,state:"completed",sequence:1,cancellable:false,
+                progress:null,error:null,result:{title_progress_edit:{state:"not_admitted",outcome:"not_applied",operation_id:req.params.operation_id}}};
+            }
             if (req.params.operation_id !== window.receipt.operation_id) throw Error("TITLE_PROGRESS_ID_CONFLICT");
             const result = {title_progress_edit:{...window.receipt,state:"recovered",outcome:"applied",error:null}};
             window.receipt = null;
@@ -701,6 +705,19 @@ try {
   assert.deepEqual(records.slice(-2).map(c=>c.method),["runtime.prestige_snapshot","runtime.title_progress_snapshot"]);
   assert.ok(records.some(c=>c.method==="runtime.title_progress_status" && c.params.operation_id===uuid));
   checks.push("storage-failure-lost-reply-double-click-cross-tab-retained-recovery-reload");
+  await page.click("#player-ingot-tab");
+  await page.evaluate(key=>{window.sealRefusal=true;localStorage.setItem(key,crypto.randomUUID());},titleKey);
+  await page.click("#player-prestige-tab");
+  await recovery.waitFor();
+  const refusedId=await page.evaluate(key=>localStorage.getItem(key),titleKey);
+  assert.ok(refusedId);
+  await recovery.locator("button").click();
+  await recovery.waitFor({state:"detached"});
+  assert.equal(await page.evaluate(key=>localStorage.getItem(key),titleKey),null);
+  assert.deepEqual(await page.evaluate(id=>window.__calls.filter(c=>c.params.operation_id===id && c.method.endsWith("_recover")).length,refusedId),1);
+  const afterSeal = await page.evaluate(()=>window.__calls);
+  assert.equal(afterSeal.filter(c=>c.method==="runtime.title_progress_edit").length,1);
+  checks.push("empty-status-after-remount-requires-serialized-no-write-proof");
   await page.goto("http://127.0.0.1:1/?save");
   await page.addScriptTag({content:js,type:"module"});
   await page.getByText("存档模式仅供查看。").waitFor();
@@ -715,10 +732,10 @@ try {
     locales: ["zh-CN", "en-US", "ja-JP"],
     categories: CATEGORIES,
     checks,
-    ipcCallsCount: records.length,
+    ipcCallsCount: afterSeal.length,
     geometry, matrixCells:geometry.filter(cell=>cell.stage==="browse").length,
     titleEdits:mutations.filter(c=>c.method==="runtime.title_progress_edit").length,
-    titleRecoveries:mutations.filter(c=>c.method==="runtime.title_progress_recover").length,
+    titleRecoveries:afterSeal.filter(c=>c.method==="runtime.title_progress_recover").length,
     projection:projectionText,
     forbiddenCalls: forbidden.length,
     consoleErrors: errors.length,

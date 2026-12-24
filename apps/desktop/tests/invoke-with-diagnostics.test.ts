@@ -1,3 +1,4 @@
+import canaryPackage from "./loadout-canary.json";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createDiagnosticInvoker } from "../src/invoke-with-diagnostics";
@@ -112,4 +113,39 @@ test("multibyte diagnostic messages respect the broker UTF-8 byte bound", async 
   });
   await invoke("operations:execute", { text: "错".repeat(20_000) });
   assert.ok(logs.every(value => Buffer.byteLength(value) <= 16_384));
+});
+
+test("all loadout calls, re-review and failed polls log only closed metadata",async()=>{
+  const canary = "LOADOUT_PRIVATE_CANARY_710";
+  const logs:string[]=[];
+  for (const method of ["save.loadout_index","runtime.loadout_index","save.loadout_detail","runtime.loadout_detail",
+    "save.loadout_review","save.prepare_loadout_items"]) {
+    let fail = false;
+    const invoke = createDiagnosticInvoker(async(channel,value)=>{
+      if (channel==="review:log") return logs.push(String(value));
+      if (fail && channel==="operations:execute") throw Error(canary);
+      return {job_id:canary,kind:method,state:fail?"failed":"completed",result:{name:canary},error:{code:canary,message:canary}};
+    });
+    const text = JSON.stringify(canaryPackage).replace('"styles":','"styles":'+" ".repeat(900000));
+    assert.ok(Buffer.byteLength(text)<1<<20);
+    const params = {package:text,source_sha256:canary,choices:[] as string[],review_ref:canary};
+    await invoke("operations:execute",{method,params});
+    params.choices.push(canary);
+    await invoke("operations:execute",{method,params});
+    params.package=text.replace("{",'{"private":true,');
+    fail=true;
+    await assert.rejects(()=>invoke("operations:execute",{method,params}));
+    await invoke("operations:snapshot",{job_id:canary});
+  }
+  assert.equal(logs.length,24);
+  const observe = createDiagnosticInvoker(async (channel, value)=>{
+    if (channel==="review:log") return logs.push(String(value));
+    throw Error(canary);
+  });
+  await assert.rejects(()=>observe("operations:snapshot",{jobId:canary}));
+  assert.match(logs.pop()!,/JOB_OBSERVE_FAILED/);
+  for (const line of logs) {
+    assert.ok(line.startsWith("[loadout] ") && line.length<180);
+    assert.doesNotMatch(line,/CANARY|710427163|source_sha|choices|review_ref/);
+  }
 });

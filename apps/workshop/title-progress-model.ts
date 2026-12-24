@@ -8,7 +8,7 @@ export type ActiveRow = Extract<Enhanced["titles"][number], { editable: true }>;
 export type LockReason = NonNullable<Enhanced["titles"][number]["read_only_reason"]>;
 export type Projection = NonNullable<Enhanced["preview"]>;
 export type Receipt = TitleProgressEdit["title_progress_edit"];
-type Terminal = Extract<Receipt, { state: "verified" | "recovered" | "expired" | "rejected" }>;
+type Terminal = Extract<Receipt, { state: "verified" | "recovered" | "expired" | "rejected" | "not_admitted" }>;
 export type EditorChoice = { kind: "none" } | { kind: "points"; category: number } | { kind: "title" };
 
 export const lockReasons: Record<LockReason, string> = {
@@ -177,6 +177,7 @@ export function retain(storage: Storage, id: string) {
 }
 export function terminal(receipt: Receipt): receipt is Terminal {
   switch (receipt.state) {
+    case "not_admitted": return receipt.outcome === "not_applied";
     case "recovered": case "verified": case "rejected": case "expired": return true;
     case "none": case "prepared": case "attempted": case "uncertain": return false;
     default: return assertNever(receipt);
