@@ -10688,9 +10688,9 @@
       "Game resources could not be loaded. Check the game folder and verify game files in Steam.",
       "ゲームリソースを読み込めませんでした。ゲームフォルダーを確認し、Steam でゲームファイルの整合性を確認してください。"
     ],
-    "符合游戏原生的地狱武器净化异常。R4 升至 R5 时可能只保留 5 条词条，其他检查均通过。": [
-      "Matches a game bug that can leave a Crucible weapon with five affixes after R4 → R5 purification. All other checks passed.",
-      "地獄武器の浄化で R4 から R5 に上がる際、特殊効果が 5 枠のままになるゲーム側の不具合に該当します。ほかの検査はすべて合格しています。"
+    "符合游戏原生的地狱武器净化异常（已知游戏 Bug）：R4 升至 R5 时仅保留 5 条词条且恩宠位于第 5 槽，其他检查均通过。": [
+      "Matches a game bug: R4 → R5 Crucible purification can retain 5 affixes with Grace in slot 5. All other checks passed.",
+      "地獄武器の浄化に関する既知の不具合に該当します。R4 から R5 への昇格時に特殊効果が 5 枠（恩寵は第 5 枠）のままになりますが、ほかの検査はすべて合格しています。"
     ],
     "最多可输入 {max}": [
       "Max {max}",
@@ -11252,8 +11252,8 @@
       "Default branch skills",
       "初期分岐のスキル"
     ],
-    "已记录的氏族恩惠栏位（含空栏）": [
-      "Saved clan benefit slots (including empty slots)",
+    "已记录的武家庇佑栏位（含空栏）": [
+      "Saved clan protection slots (including empty slots)",
       "記録された武家の加護枠（空き枠を含む）"
     ],
     "恩惠点数合计": [
@@ -11479,6 +11479,74 @@
     "其他栏位已列出此物品": [
       "Listed in another slot",
       "他の枠に表示済み"
+    ],
+    "切换至其他创建类别以选择": [
+      "Switch creation category to select",
+      "別の作成種別に切り替えて選択"
+    ],
+    "库存未完整核实，无法自动补齐": [
+      "Inventory coverage unverified; cannot auto-create",
+      "所持品の範囲が未確認のため自動作成できません"
+    ],
+    "目标存档空位已满，无法添加": [
+      "Target save has no free slots",
+      "対象セーブの空き枠が不足しています"
+    ],
+    "绘卷已被重绘或完成，无法按原生掉落复现": [
+      "Scroll was modified after drop; cannot replay as a fresh drop",
+      "絵巻がドロップ後に変更・完了済みのため、初期状態で再現できません"
+    ],
+    "绘卷掉落预览校验失败，无法补齐": [
+      "Scroll drop preview check failed",
+      "絵巻のドロップ予測検証に失敗しました"
+    ],
+    "绘卷补齐结果与原件不一致，已阻止添加": [
+      "Rebuilt scroll did not match the source record",
+      "再生成した絵巻が元データと一致しないため中止しました"
+    ],
+    "包含无法安全构造的词条或字段，已阻止添加": [
+      "Contains affixes or fields that cannot be safely rebuilt",
+      "安全に再構成できない特殊効果または項目が含まれています"
+    ],
+    "重建后的词条结构或槽位标记与原件不一致，无法补齐": [
+      "Rebuilt affix structure or slot flags do not match the source",
+      "再生成後の特殊効果構成または枠フラグが元データと一致しません"
+    ],
+    "当前版本不支持补齐此物品": [
+      "This item cannot be recreated in the current version",
+      "現在のバージョンではこのアイテムを補完できません"
+    ],
+    "持有道具列表读取失败": [
+      "Failed to read held items",
+      "所持アイテム一覧の読み取りに失敗しました"
+    ],
+    "持有道具列表结构未通过校验": [
+      "Held items layout check failed",
+      "所持アイテム一覧の構造検証に失敗しました"
+    ],
+    "持有道具列表包含未识别的标记": [
+      "Held items contain unrecognized flags",
+      "所持アイテム一覧に未対応のフラグが含まれています"
+    ],
+    "仓库道具列表读取失败": [
+      "Failed to read storehouse items",
+      "蔵のアイテム一覧の読み取りに失敗しました"
+    ],
+    "仓库道具列表结构未通过校验": [
+      "Storehouse items layout check failed",
+      "蔵のアイテム一覧の構造検証に失敗しました"
+    ],
+    "仓库道具列表包含未识别的标记": [
+      "Storehouse items contain unrecognized flags",
+      "蔵のアイテム一覧に未対応のフラグが含まれています"
+    ],
+    "道具容器未通过布局校验": [
+      "Item container layout check failed",
+      "アイテム領域の構造検証に失敗しました"
+    ],
+    "暂时无法核实是否持有灵银地金（{reason}），已禁止修改储存精华；武功、武家与常世的残思不受影响。": [
+      "Silabar Ingot ownership could not be verified ({reason}). Stored Amrita editing is disabled; Glory, Clan rank, and Soul Fragments remain available.",
+      "霊銀の地金の所持状態を確認できないため（{reason}）、貯蔵アムリタの変更は無効です。武功・武家・常世の残思は引き続き利用できます。"
     ]
   },
   "game": {

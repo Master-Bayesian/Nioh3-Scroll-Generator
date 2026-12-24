@@ -9,6 +9,8 @@ import {
   graceOnlyInTierPools,
   formatAffixSlotMismatchReason,
   formatDisabledOptionReason,
+  isHeldPurifiedGrace,
+  resolveEffectiveSlotRoles,
   type TierRuleSnapshot,
 } from "../../workshop/equipment-conflict-diagnostics";
 import { DropMode } from "../../workshop/DropMode";
@@ -190,4 +192,110 @@ test("random slots reject Grace-only effects before offering a tier switch", () 
   });
   assert.match(result.message, /仅出现在恩宠槽位/);
   assert.equal(result.tierReq, null);
+});
+
+test("FB-03: purified 5-affix R5 Crucible weapon resolves slot 5 as Grace and admits held purified_r4_grace without relaxing non-qualifying items", () => {
+  const staticR5Roles = ["hell", "random", "random", "random", "random", "grace"] as const;
+  const purifiedAudit = {
+    natural: true,
+    verdict: "natural",
+    findings: [],
+    info: [{ code: "crucible_r5_purification_five_affixes" }],
+  };
+
+  // Qualifying R5 Crucible weapon (e.g. Yamatai Sword 0xED80 / Grudge Sword & Shield 0x98D8)
+  const effective = resolveEffectiveSlotRoles({
+    adding: false,
+    rulesRoles: staticR5Roles,
+    rowRarity: 5,
+    rowHell: true,
+    draftRarity: 5,
+    draftHell: true,
+    audit: purifiedAudit,
+  });
+  assert.deepEqual(effective, ["hell", "random", "random", "random", "grace"]);
+
+  // Explicit authoritative audit.roles is honored when present
+  const fromAuditRoles = resolveEffectiveSlotRoles({
+    adding: false,
+    rulesRoles: staticR5Roles,
+    rowRarity: 5,
+    rowHell: true,
+    draftRarity: 5,
+    draftHell: true,
+    audit: { ...purifiedAudit, roles: ["hell", "random", "random", "random", "grace"] },
+  });
+  assert.deepEqual(fromAuditRoles, ["hell", "random", "random", "random", "grace"]);
+
+  // Non-qualifying controls keep static 6-slot rules.roles
+  for (const override of [
+    { adding: true },
+    { rowRarity: 4, draftRarity: 4 },
+    { draftRarity: 4 },
+    { rowHell: false, draftHell: false },
+    { draftHell: false },
+    { audit: { natural: false, verdict: "unnatural", findings: [{ code: "not_in_pool" }], info: [{ code: "crucible_r5_purification_five_affixes" }] } },
+    { audit: { natural: true, verdict: "natural", findings: [], info: [] } },
+  ]) {
+    const roles = resolveEffectiveSlotRoles({
+      adding: false,
+      rulesRoles: staticR5Roles,
+      rowRarity: 5,
+      rowHell: true,
+      draftRarity: 5,
+      draftHell: true,
+      audit: purifiedAudit,
+      ...override,
+    });
+    assert.deepEqual(roles, staticR5Roles, JSON.stringify(override));
+  }
+
+  // Held purified_r4_grace (Grace of Jurojin 0xB24F) admitted ONLY when unchanged on Grace slot of natural R5 item
+  const JUROJIN_GRACE = 0xb24f;
+  assert.equal(isHeldPurifiedGrace({
+    adding: false,
+    slotRole: "grace",
+    effectId: JUROJIN_GRACE,
+    savedEffectId: JUROJIN_GRACE,
+    rowRarity: 5,
+    rowHell: true,
+    draftRarity: 5,
+    draftHell: true,
+    audit: purifiedAudit,
+    isKnownGrace: true,
+  }), true);
+
+  for (const override of [
+    { adding: true },
+    { slotRole: "random" as const },
+    { effectId: 0x4eef },
+    { draftRarity: 4 },
+    { draftHell: false },
+    { isKnownGrace: false },
+    { audit: { natural: false, verdict: "unnatural", findings: [{ code: "not_in_pool" }] } },
+  ]) {
+    assert.equal(isHeldPurifiedGrace({
+      adding: false,
+      slotRole: "grace",
+      effectId: JUROJIN_GRACE,
+      savedEffectId: JUROJIN_GRACE,
+      rowRarity: 5,
+      rowHell: true,
+      draftRarity: 5,
+      draftHell: true,
+      audit: purifiedAudit,
+      isKnownGrace: true,
+      ...override,
+    }), false, JSON.stringify(override));
+  }
+
+  // Copy for crucible_r5_purification_five_affixes has zero "待实机核实" across all 3 locales
+  const locales = JSON.parse(
+    readFileSync(new URL("../../workshop/ui-locales.json", import.meta.url), "utf8"),
+  ) as { ui: Record<string, [string, string]> };
+  const key = "符合游戏原生的地狱武器净化异常（已知游戏 Bug）：R4 升至 R5 时仅保留 5 条词条且恩宠位于第 5 槽，其他检查均通过。";
+  assert.ok(locales.ui[key], "Missing 3-locale translation for crucible_r5_purification_five_affixes");
+  assert.doesNotMatch(key, /待实机核实/);
+  assert.doesNotMatch(locales.ui[key][0], /pending/i);
+  assert.doesNotMatch(locales.ui[key][1], /確認待ち/);
 });

@@ -86,14 +86,14 @@ function Contents({detail,effects}:{detail:LoadoutDetail;effects:Props["effects"
       <summary>其他设置</summary>
       <p>{"默认分支下的技能数"} · {default_branch_skills ?? "不可用（无法核实）"}</p>
       <p>{"恩惠点数合计"} · {prestige_cost ?? "不可用（无法核实）"}</p>
-      <p>{"已记录的氏族恩惠栏位（含空栏）"} · {detail.package.configuration.benefits.length
+      <p>{"已记录的武家庇佑栏位（含空栏）"} · {detail.package.configuration.benefits.length
         ? detail.package.configuration.benefits.length : unavailable}</p>
       {detail.styles.map((s,i) => <div key={i}>{labels[i]} · {"快捷栏"}
         {s.shortcuts.every(k => k.item_id === null) ? <small> {unavailable}</small> :
           <ol>{s.shortcuts.map((k,j) => {
             const name = k.item_id && itemCatalog[k.item_id]?.[0];
             return <li key={j}>{!k.item_id ? "—" : name ? nameLabel(name) : "不可用（缺少名称）"}
-              {!!k.item_id && (k.count === null ? <small> {unavailable}</small> : " ×" + k.count)}</li>;
+              {!!k.item_id && k.count !== null && " ×" + k.count}</li>;
           })}</ol>}
       </div>)}
     </details>

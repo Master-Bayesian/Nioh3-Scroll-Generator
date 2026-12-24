@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import type { LoadoutDetail, LoadoutReview } from "../../../packages/contracts/loadout";
+import type { LoadoutDetail, LoadoutExclusion, LoadoutReview } from "../../../packages/contracts/loadout";
 import type { SaveInventory, SavePlan } from "../../../packages/contracts/protected-responses";
 import { SaveSession } from "../src/save-session";
-import { canPrepare, exportName, portableText, reduceLoadout, reviewParams, reviewTotals, type State } from "../../workshop/loadout-model";
+import { canPrepare, coverageText, exclusionReasonText, exclusions, exportName, portableText, reduceLoadout, reviewParams, reviewTotals, type State } from "../../workshop/loadout-model";
+import { localize, setUiLocale } from "../../workshop/presentation";
 
 const review:LoadoutReview = {
   review_ref:"a".repeat(64),expires_in_seconds:20,blocked:false,unsupported:["r03"],unchanged:["r03"],
@@ -143,4 +145,69 @@ test("SaveSession pins generation, discards without writing and recovers the ori
   await assert.rejects(session.commit(plan.plan_id),/UNCERTAIN_OPERATION/);
   assert.equal((await session.recoverReceipt()).commit_status,"committed");
   assert.deepEqual(calls.slice(-2),["save.commit","save.operation"]);
+});
+
+const ALL_EXCLUSIONS: readonly LoadoutExclusion[] = [
+  "reserved",
+  "ineligible",
+  "other_family",
+  "unverified_coverage",
+  "capacity_full",
+  "scroll_modified_from_drop",
+  "scroll_preview_failed",
+  "scroll_install_mismatch",
+  "equipment_builder_rejected",
+  "equipment_equivalence_mismatch",
+  "unsupported_item",
+];
+
+test("FB-05/06: all 11 closed LoadoutExclusion codes localize cleanly across zh-CN, en-US, and ja-JP with zero raw enum keys", () => {
+  const locales = JSON.parse(
+    readFileSync(new URL("../../workshop/ui-locales.json", import.meta.url), "utf8"),
+  ) as { ui: Record<string, [string, string]> };
+  assert.equal(Object.keys(exclusions).length, 11);
+  const priorDocument = (globalThis as { document?: unknown }).document;
+  (globalThis as { document?: { documentElement: { lang: string } } }).document = { documentElement: { lang: "zh-CN" } };
+  try {
+    for (const code of ALL_EXCLUSIONS) {
+      const zh = exclusionReasonText(code);
+      assert.ok(locales.ui[zh], `Missing translation for exclusion ${code}: ${zh}`);
+      for (const locale of ["zh-CN", "en-US", "ja-JP"] as const) {
+        setUiLocale(locale);
+        const text = localize(zh);
+        assert.ok(text.length > 0, `${locale} ${code} empty`);
+        assert.notEqual(text, code, `${locale} leaked raw enum key ${code}: ${text}`);
+        assert.doesNotMatch(text, /[a-z]+_[a-z]+/, `${locale} leaked snake_case key: ${text}`);
+      }
+    }
+    // Unexpected runtime value falls back cleanly without leaking raw enum key
+    const fallback = exclusionReasonText("unexpected_future_code" as LoadoutExclusion);
+    assert.equal(fallback, exclusions.unsupported_item);
+  } finally {
+    setUiLocale("zh-CN");
+    if (priorDocument === undefined) delete (globalThis as { document?: unknown }).document;
+    else (globalThis as { document?: unknown }).document = priorDocument;
+  }
+});
+
+test("FB-07: zero 氏族 mistranslation remains, 武家庇佑 copy exists across 3 locales, and shortcut coverage copy is distinct", () => {
+  const panelSrc = readFileSync(new URL("../../workshop/LoadoutPanel.tsx", import.meta.url), "utf8");
+  const tsvSrc = readFileSync(new URL("../../workshop/ui-translations.tsv", import.meta.url), "utf8");
+  const localesRaw = readFileSync(new URL("../../workshop/ui-locales.json", import.meta.url), "utf8");
+  assert.equal(panelSrc.includes("氏族"), false, "LoadoutPanel.tsx must not contain 氏族");
+  assert.equal(tsvSrc.includes("氏族"), false, "ui-translations.tsv must not contain 氏族");
+  assert.equal(localesRaw.includes("氏族"), false, "ui-locales.json must not contain 氏族");
+  assert.ok(panelSrc.includes("已记录的武家庇佑栏位（含空栏）"));
+  // Shrine preset shortcuts with item_id != null and count === null must not append per-slot unavailable text
+  assert.doesNotMatch(panelSrc, /k\.count === null \? <small> \{unavailable\}<\/small>/);
+  assert.match(panelSrc, /k\.count !== null && " ×" \+ k\.count/);
+
+  const locales = JSON.parse(localesRaw) as { ui: Record<string, [string, string]> };
+  assert.ok(locales.ui["已记录的武家庇佑栏位（含空栏）"]);
+  const unavail = coverageText.unavailable_shortcuts;
+  const counts = coverageText.shortcut_counts_unavailable;
+  assert.notEqual(unavail, counts);
+  assert.ok(locales.ui[unavail] && locales.ui[counts]);
+  assert.notEqual(locales.ui[unavail][0], locales.ui[counts][0]);
+  assert.notEqual(locales.ui[unavail][1], locales.ui[counts][1]);
 });

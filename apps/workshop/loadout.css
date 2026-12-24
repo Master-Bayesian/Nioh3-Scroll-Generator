@@ -102,5 +102,6 @@ html .lo-dialog header {
 }
 html .lo-dialog .lo-diff select {display:block;inline-size:100%}
 .lo-diff .lo-action {display:grid;gap:.4rem}
+.lo-diff .lo-exclusion-reason {line-height:1.35}
 .lo-diff .lo-recipe {margin-block-start:.2rem;font-size:.78rem;color:var(--a-text2)}
 .lo-diff summary {cursor:pointer}

@@ -28,6 +28,8 @@ type Props = {
   target: "save" | "live";
   locked: boolean;
   difficulty?: number;
+  hasPageRefresh?: boolean;
+  refreshEpoch?: number;
   onAdopt: (a: Adoption, rows: WantedRows) => void;
   children: React.ReactNode;
 };
@@ -62,7 +64,7 @@ export function wantedLabel(ids: readonly number[], rows: WantedRows | null, eff
   return ids.map(id => (effects.some(e => e.effect_id === id) ? "✓ " : "") +
     pickerLabel({id},label,scope,exactIds).text).join(" " + localize("或者") + " ");
 }
-export function UniversalEquipmentSearch({ target, locked, difficulty, onAdopt, children }: Props) {
+export function UniversalEquipmentSearch({ target, locked, difficulty, hasPageRefresh = false, refreshEpoch = 0, onAdopt, children }: Props) {
   const locale = useUiLocale();
   const sets = useMemo(localizedAddSets, [locale]);
   const [open, setOpen] = useState(false);
@@ -111,6 +113,7 @@ export function UniversalEquipmentSearch({ target, locked, difficulty, onAdopt, 
     inventory?.source_sha256,
     inventory?.context_digest,
     target,
+    refreshEpoch,
   ]);
   const available =
     !!inventory?.context_digest &&
@@ -384,7 +387,7 @@ export function UniversalEquipmentSearch({ target, locked, difficulty, onAdopt, 
         children
       ) : (
         <section ref={panel} className="affix-search" data-phase={phase}>
-          {target === "live" && <SavePicker compact />}
+          {target === "live" && <SavePicker compact refresh={!hasPageRefresh} />}
           {!available && <p>{localize("请先选择并读取存档。")}</p>}
           <div className="affix-fields">
             <label>

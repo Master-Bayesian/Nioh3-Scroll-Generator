@@ -45,6 +45,7 @@ import type { GraceCharacterEquipment } from "../../packages/contracts/grace-see
 import { LiveCharacterAuthority } from "./live-character-authority";
 import { LoadoutPanel } from "./LoadoutPanel";
 import { LiveEquipmentAdd, pendingEquipmentAddition } from "./LiveEquipmentAdd";
+import { reconcilePendingEquipmentAddition, subscribeEquipmentAddGuard } from "./live-equipment-add-guard";
 import { EquipmentBatchBar } from "./EquipmentBatchBar";
 import { EquipmentUnlockModal } from "./EquipmentUnlockModal";
 import type { EquipmentUnlockCounts } from "../desktop/src/operations-api";
@@ -62,6 +63,9 @@ import {
   graceOnlyInTierPools,
   formatAffixSlotMismatchReason,
   formatDisabledOptionReason,
+  isHeldPurifiedGrace,
+  resolveEffectiveSlotRoles,
+  type AuditRoleContext,
   type HeaderFieldConflicts,
   type RowConflictState,
   type TierRuleSnapshot,
@@ -251,7 +255,7 @@ const FINDING_LABEL: Record<string, string> = {
   invalid_familiarity: "爱用度超出允许范围。",
   invalid_set_bonus_plus: "套装+标记只适用于神宝固定套装装备。",
   set_bonus_plus_missing: "这件神宝固定套装装备缺少套装+标记，取得或加工过程待核实。",
-  crucible_r5_purification_five_affixes: "符合游戏原生的地狱武器净化异常。R4 升至 R5 时可能只保留 5 条词条，其他检查均通过。",
+  crucible_r5_purification_five_affixes: "符合游戏原生的地狱武器净化异常（已知游戏 Bug）：R4 升至 R5 时仅保留 5 条词条且恩宠位于第 5 槽，其他检查均通过。",
   crucible_r5_five_effect_window: "没有固定词条的神宝地狱武器可能在净化升级后保留 5 条词条，待实机核实。",
   invalid_defiled_state: "该装备类别不能污染，或污染等级无效（允许 0–3）。",
   defiled_state_unverified: "装备的污染状态待核实。",
@@ -598,8 +602,23 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
   const [loadoutCode, setLoadoutCode] = useState("");
   const [section, setSection] = useState<Section>("edit");
   const [liveAddDraft,setLiveAddDraft] = useState(false);
+  const [liveAddRefreshEpoch, bumpLiveAddRefreshEpoch] = useReducer((n: number) => n + 1, 0);
+  const pendingLiveAdd = useSyncExternalStore(subscribeEquipmentAddGuard, pendingEquipmentAddition, () => false);
+  const loadoutCheckEpoch = useRef(0);
   const pausedFollow = useRef<{owner:Character; revision:number; enabled:boolean} | null>(null);
   const [loadoutEpoch, reloadLoadout] = useReducer((n: number) => n + 1, 0);
+  const queryLiveAddStatus = useCallback((operationId: string) => {
+    const submit = () => window.operations.execute({
+      method: "runtime.equipment_add_status",
+      params: { operation_id: operationId },
+    });
+    return runtimeObserver ? runtimeObserver.run(submit) : submit();
+  }, []);
+  useEffect(() => () => { loadoutCheckEpoch.current += 1; }, []);
+  useEffect(() => {
+    if (!desktop || !pendingLiveAdd || (section === "add" && mode === "live")) return;
+    void reconcilePendingEquipmentAddition(queryLiveAddStatus);
+  }, [pendingLiveAdd, section, mode, queryLiveAddStatus]);
   const [addKind, setAddKind] = useState("");
   const [addType, setAddType] = useState("");
   const [addSchool, setAddSchool] = useState("");
@@ -980,6 +999,15 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
       dropMask, mode, resourceEpoch, pc30001 && [adding,draftFamiliarity,slotRequests]])
     : null;
   const rules = ruleState.kind === "ready" && ruleState.identity === ruleIdentity ? ruleState.rules : null;
+  const effectiveRoles = useMemo(() => resolveEffectiveSlotRoles({
+    adding,
+    rulesRoles: rules?.roles,
+    rowRarity: row?.rarity,
+    rowHell: row?.hell,
+    draftRarity: rarity,
+    draftHell,
+    audit: row?.audit as AuditRoleContext | null | undefined,
+  }), [adding, rules?.roles, row?.rarity, row?.hell, rarity, draftHell, row?.audit]);
   const cap = rules?.familiarity_cap;
   const activeValueContext = useMemo(() => row && rules?.known && cap !== undefined ? {
     level: level ?? undefined, rarity: rarity ?? undefined,
@@ -1007,8 +1035,8 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
     ? ruleState.kind === "unverified" && ruleState.identity === ruleIdentity ? "unavailable" : "checking"
     : !rules.known || typeof rules.set_bonus_plus_eligible !== "boolean" ? "unavailable"
     : rarity === PC3_RARITY_CAP && rules.set_bonus_plus_eligible;
-  const matchingSet = rules?.roles?.some((role, index) =>
-    matchingSetRow(role, parseEffectId(draft?.effects[index]?.id ?? ""), rules.set_effect)) ?? false;
+  const matchingSet = effectiveRoles?.some((role, index) =>
+    matchingSetRow(role, parseEffectId(draft?.effects[index]?.id ?? ""), rules?.set_effect)) ?? false;
   const setPlusEligible = eligibility === true && matchingSet;
   const setPlusIntent = draft?.set_bonus_plus_intent ?? "inherit_stored";
   const setPlusControl = setBonusPlusControl(storedSetPlus, setPlusIntent, setPlusEligible, modded, setPlusDowngraded);
@@ -1072,6 +1100,30 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
     }
     return ids;
   }, [rules, tierSnapshots, definitions]);
+  const heldPurifiedGrace = useMemo(() => {
+    if (!row || !effectiveRoles || adding) return null;
+    const graceIndex = effectiveRoles.indexOf("grace");
+    if (graceIndex < 0) return null;
+    const savedId = row.effects[graceIndex]?.effect_id;
+    const draftId = draft ? parseEffectId(draft.effects[graceIndex]?.id ?? "") : null;
+    const graceSet = definitions?.grace ?? knownGraceIds;
+    const admitted = !rules?.graces?.includes(savedId ?? -1)
+      && !isBlacksmithOnlyGrace(savedId, rules)
+      && isHeldPurifiedGrace({
+      adding,
+      slotRole: effectiveRoles[graceIndex],
+      effectId: draftId,
+      savedEffectId: savedId,
+      rowRarity: row.rarity,
+      rowHell: row.hell,
+      draftRarity: rarity,
+      draftHell,
+      audit: row.audit as AuditRoleContext | null | undefined,
+      isKnownGrace: savedId !== undefined && savedId !== EMPTY_EFFECT
+        && (graceSet.has(savedId) || Boolean(installedEffects.get(savedId)?.grace)),
+    });
+    return admitted && savedId !== undefined ? { index: graceIndex, effectId: savedId } : null;
+  }, [row, effectiveRoles, adding, draft, rules, definitions, knownGraceIds, rarity, draftHell]);
   const valuePolicyFor = (effectId: number | null, overrideModded = modded) =>
     resolveSelectedEffectValuePolicy({
       effectId,
@@ -1420,17 +1472,21 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
     return {
       innate:build((rules?.innate ?? []).map(id => ({id}))),
       set:build(rules?.set_effect == null ? [] : [{id:rules.set_effect}]),
-      grace:build([...(rules?.graces ?? []).map(id => ({id})),...blacksmithOnlyGraces(rules).map(id => ({id,blacksmithTemper:true}))]),
+      grace:build([
+        ...(rules?.graces ?? []).map(id => ({id})),
+        ...blacksmithOnlyGraces(rules).map(id => ({id,blacksmithTemper:true})),
+        ...(heldPurifiedGrace ? [{id:heldPurifiedGrace.effectId}] : []),
+      ]),
       hell:pool(rules?.hell_pool), random:pool(rules?.random_pool), skill:pool(rules?.skill_pool), empty:build([]),
     };
-  }, [rules,candidateLabel,locale]);
+  }, [rules,candidateLabel,locale,heldPurifiedGrace]);
   const allIndex = useMemo(() => modded ? pickerScope(ALL_EFFECTS,candidateLabel,locale) : undefined, [modded,candidateLabel,locale]);
   const scopeFor = (index:number) => {
-    const role = rules?.roles?.[index];
+    const role = effectiveRoles?.[index];
     return rolePools[role === "random" && skillSlot(index) ? "skill" : role ?? "empty"];
   };
   function candidatesFor(index: number): Candidate[] {
-    if (!rules?.known || !rules.roles) return ALL_EFFECTS;
+    if (!rules?.known || !effectiveRoles) return ALL_EFFECTS;
     const {rows:list,byId} = scopeFor(index);
     if (modded) {
       const extras = ALL_EFFECTS.filter(candidate=>!byId.has(candidate.id)).map(candidate => {
@@ -1439,7 +1495,7 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
       });
       return [...list,...extras];
     }
-    const role = rules.roles[index];
+    const role = effectiveRoles[index];
     const seenIds = new Set<number>();
     const available: Candidate[] = [];
     const unavailable: Candidate[] = [];
@@ -1525,14 +1581,14 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
 
   function categoryOverflow(index: number, id: number, earlierOnly = false): { limit: number; other: number | undefined } | undefined {
     const capacity = rules?.category_limits;
-    const role = rules?.roles?.[index];
+    const role = effectiveRoles?.[index];
     if (!draft || !capacity || role !== "random") return undefined;
     const category = capacity.effects[id];
     if (category === undefined) return undefined;
     const limit = capacity.limits[category];
     if (limit === undefined) return undefined;
     const occupied = draft.effects.flatMap((effect, slot) => {
-      const otherRole = rules?.roles?.[slot];
+      const otherRole = effectiveRoles?.[slot];
       if (slot === index || !usesCapacity(otherRole) || (earlierOnly && otherRole === "random" && slot >= index)) return [];
       const otherId = parseEffectId(effect.id);
       return otherId !== null && capacity.effects[otherId] === category ? [slot] : [];
@@ -1551,7 +1607,7 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
   ), [rules]);
 
   function draftGroupConflict(index: number, id: number, earlierOnly = false) {
-    const role = rules?.roles?.[index];
+    const role = effectiveRoles?.[index];
     if (!draft || !role) return undefined;
     const keyOf = (effectId: number, placement: DraftRole): Candidate | undefined => {
       if (isDrawn(placement)) {
@@ -1564,7 +1620,7 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
     const mine = keyOf(id, role);
     if (!mine) return undefined;
     const otherSlot = draft.effects.findIndex((entry, slot) => {
-      const otherRole = rules?.roles?.[slot];
+      const otherRole = effectiveRoles?.[slot];
       const otherId = parseEffectId(entry.id);
       if (slot === index || !otherRole || otherId === null) return false;
       const other = keyOf(otherId, otherRole);
@@ -1696,7 +1752,7 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
   }
 
   /** Pre-DLC2 PC 2.0.2.0 soul cores keep their star marker when re-rolled; PC 3.0.x updates it. */
-  const keepsMarker = (index: number) => soulCoreKeepsMarker(pc30001, rules?.soul_core, rules?.roles?.[index]);
+  const keepsMarker = (index: number) => soulCoreKeepsMarker(pc30001, rules?.soul_core, effectiveRoles?.[index]);
 
   /** Slots whose shown star disagrees with the effect: the pre-DLC2 re-roll bug (PC 2.0.2.0 only). */
   const markerNotes = useMemo(() => {
@@ -1781,12 +1837,12 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
 
     const observedInnates = new Set<number>();
     const used = draft.effects.filter(effect => parseEffectId(effect.id) !== EMPTY_EFFECT).length;
-    if (rules.roles && used !== rules.roles.length) {
-      const capMsg = used > rules.roles.length
-        ? localizeFormat("词条数量与当前稀有度不符（{used}/{cap}，需提高至 R5 或删去多余词条）", { used, cap: rules.roles.length })
-        : localizeFormat("词条数量与该稀有度不符（{used}/{cap}）", { used, cap: rules.roles.length });
+    if (effectiveRoles && used !== effectiveRoles.length) {
+      const capMsg = used > effectiveRoles.length
+        ? localizeFormat("词条数量与当前稀有度不符（{used}/{cap}，需提高至 R5 或删去多余词条）", { used, cap: effectiveRoles.length })
+        : localizeFormat("词条数量与该稀有度不符（{used}/{cap}）", { used, cap: effectiveRoles.length });
       notes.push(capMsg);
-      if (used > rules.roles.length) {
+      if (used > effectiveRoles.length) {
         addHeaderReason("rarity", capMsg);
         headerNotes.push(capMsg);
       } else {
@@ -1797,14 +1853,14 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
     draft.effects.forEach((effect, index) => {
       const id = parseEffectId(effect.id);
       if (id === null || id === EMPTY_EFFECT) return;
-      const role = rules.roles?.[index];
+      const role = effectiveRoles?.[index];
       if (!scopeFor(index).byId.has(id)) {
         const diagnosis = formatAffixSlotMismatchReason({
           effectId: id,
           effectName: effectText(id),
           slotRole: role,
           usedCount: used,
-          roleCap: rules.roles?.length,
+          roleCap: effectiveRoles?.length,
           currentRarity: rarity,
           currentDropMask: dropMask,
           tierSnapshots,
@@ -1925,7 +1981,7 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
       rowConflictStates: rowStates,
       headerConflicts: header,
     };
-  }, [draft, rules, values, modded, row, rarity, dropMask, tierSnapshots, draftBounds, setPlusControl.checked]);
+  }, [draft, rules, effectiveRoles, heldPurifiedGrace, values, modded, row, rarity, dropMask, tierSnapshots, draftBounds, setPlusControl.checked]);
 
   const draftCategoryNotes = draft?.effects.flatMap((effect, index) => {
     const id = parseEffectId(effect.id);
@@ -1953,7 +2009,7 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
     if (!valuePolicyFor(id, false).isFixedValue) return effect;
     const audit = row.audit as { unlocked_slots?: number[] } | undefined;
     const result = resolveFixedWrite(before?.effect_id === id, smith,
-      rules?.roles?.[index] === "grace" && !!audit?.unlocked_slots?.includes(index), values[index]);
+      effectiveRoles?.[index] === "grace" && !!audit?.unlocked_slots?.includes(index), values[index]);
     switch (result.kind) {
       case "held": return { id: effect.id, value: String(before.value), roll: null, star: null, star_intent: "inherit" };
       case "unresolved": return null;
@@ -1990,7 +2046,7 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
   if (draft && affixContext && !rules?.soul_core) {
     let possible = 3;
     draft.effects.forEach((effect, index) => {
-      const role = rules.roles?.[index];
+      const role = effectiveRoles?.[index];
       if (role !== "random" && role !== "hell") return;
       const id = parseEffectId(effect.id);
       if (id === null) return;
@@ -2320,7 +2376,7 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
       const onlySafeMetaChanged = onlyMetadataChanged
         && ((setPlusPatch === undefined && row.audit?.verdict === "natural") || setPlusRepair);
       if (!modded && !onlySafeMetaChanged) {
-        if (!rules?.roles) throw new Error("装备规则尚未确认，无法按合法模式写入。");
+        if (!effectiveRoles) throw new Error("装备规则尚未确认，无法按合法模式写入。");
         if (draftStaticNotes.length) throw new Error("当前修改不符合自然规则。如需保留，请切换到“魔改”。");
         if (draftNeedsRoll) throw new Error("词条数值尚未确认，请从合法范围选择数值。");
       }
@@ -2693,15 +2749,10 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
     setDraft(structuredClone(baselineDraft));
     clearDockNotice();
   };
-  const blocksNavigation = () => !!(dirty || dirtyCurrencies || plan || queue.length || newItem || save?.plan ||
-    save?.uncertainOperationId || save?.busy || reviewLiveDraft || liveAddDraft || pendingEquipmentAddition());
-  /** Keep pending edits and recovery ownership out of the loadout reader. */
-  const openSection = (next: Section) => {
-    if (authority.reviewRequired || next === section) return;
-    if (next === "loadout" && blocksNavigation()) {
-      setMessage("请先处理未完成的修改或核对上次写入。");
-      return;
-    }
+  const blocksNavigationLocal = () => !!(dirty || dirtyCurrencies || plan || queue.length || newItem || save?.plan ||
+    save?.uncertainOperationId || save?.busy || reviewLiveDraft || liveAddDraft);
+  const blocksNavigation = () => blocksNavigationLocal() || pendingLiveAdd || pendingEquipmentAddition();
+  const enterSection = (next: Section) => {
     if (next === "loadout" || section === "loadout") setMessage("");
     if (plan?.gear.size) { setMessage("请先写入或放弃当前修改计划。"); return; }
     if (next === "loadout" && mode === "live") {
@@ -2720,6 +2771,41 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
     setDraft(null);
     setModded(next === "add" ? false : preferredModdedRef.current);
     clearDockNotice();
+  };
+  /** Keep pending edits and recovery ownership out of the loadout reader. */
+  const openSection = (next: Section) => {
+    if (authority.reviewRequired || next === section) return;
+    if (next === "loadout") {
+      if (blocksNavigationLocal()) {
+        setMessage("请先处理未完成的修改或核对上次写入。");
+        return;
+      }
+      if (pendingLiveAdd || pendingEquipmentAddition()) {
+        const token = ++loadoutCheckEpoch.current;
+        void reconcilePendingEquipmentAddition(queryLiveAddStatus).then(outcome => {
+          if (token !== loadoutCheckEpoch.current) return;
+          if (outcome.kind === "clear" && !authority.reviewRequired && !blocksNavigationLocal()) {
+            enterSection("loadout");
+          } else {
+            setMessage("请先处理未完成的修改或核对上次写入。");
+          }
+        });
+        return;
+      }
+    }
+    loadoutCheckEpoch.current += 1;
+    enterSection(next);
+  };
+  const refreshLiveAddSources = () => {
+    const currentSave = saveSession?.getSnapshot();
+    const canRefreshSave = !!(currentSave?.selected && !currentSave.uncertainOperationId);
+    const refreshSave = canRefreshSave
+      ? saveSession!.refresh().then(
+          () => { bumpLiveAddRefreshEpoch(); },
+          () => { /* SavePicker surfaces save.error cleanly. */ },
+        )
+      : Promise.resolve();
+    return Promise.all([load("live"), refreshSave]);
   };
   function adoptAffix({query:q,hit,progress,skills,covered}:Adoption, rows:WantedRows){
     const inv=saveSession?.getSnapshot().inventory;
@@ -3551,7 +3637,7 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
         <thead><tr><th>位置</th><th>词条</th><th>数值</th><th>合法范围</th></tr></thead>
         <tbody>
           {draft.effects.map((effect, index) => {
-            const role = rules?.roles?.[index];
+            const role = effectiveRoles?.[index];
             const slotValState = slotValueStates[index];
             const legal = slotValState?.kind === "ready" ? slotValState.entries.values : [];
             const chosen = legal.find(entry => String(entry.value) === effect.value.trim());
@@ -3896,7 +3982,7 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
           <button className={mode === "live" ? "active" : ""} onClick={() => switchMode("live")} disabled={busy}>游戏内实时修改</button>
           <button className={mode === "save" ? "active" : ""} onClick={() => switchMode("save")} disabled={busy}>修改存档文件</button>
         </div>
-        <button onClick={() => section !== "loadout" ? load() : mode === "live" ? reloadLoadout() : saveSession!.refresh().catch(e => setMessage(errorText(e)))} disabled={busy || (mode === "save" && (!save?.selected || !!save.uncertainOperationId))}>
+        <button onClick={() => section === "add" && mode === "live" ? void refreshLiveAddSources() : section !== "loadout" ? void load() : mode === "live" ? reloadLoadout() : void saveSession!.refresh().catch(e => setMessage(errorText(e)))} disabled={busy || (section === "add" && mode === "live" && !!save?.busy) || (mode === "save" && (!save?.selected || !!save.uncertainOperationId))}>
           重新读取
         </button>
         {section !== "loadout" && mode === "live" && character && (
@@ -3935,7 +4021,7 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
       {section === "loadout" ? (
         <LoadoutPanel key={JSON.stringify([mode,saveId,loadoutEpoch,resourceEpoch])} mode={mode} save={save} effects={effectNames} />
       ) : section === "add" && mode === "live" ? (
-        <LiveEquipmentAdd onBusy={setBusy} onDraft={setLiveAddDraft} />
+        <LiveEquipmentAdd hasPageRefresh refreshEpoch={liveAddRefreshEpoch} onBusy={setBusy} onDraft={setLiveAddDraft} />
       ) : character && section === "add" ? (
         <div className="character-body">
           <section className="character-list">

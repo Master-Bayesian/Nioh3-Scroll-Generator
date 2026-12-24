@@ -1,5 +1,5 @@
 import type {
-  Binding, Coverage, Family, LoadoutDetail, LoadoutParams, LoadoutReview, LocalId,
+  Binding, Coverage, Family, LoadoutDetail, LoadoutExclusion, LoadoutParams, LoadoutReview, LocalId,
 } from "../../packages/contracts/loadout";
 import schema from "../../packages/contracts/loadout-package-v1.schema.json";
 
@@ -15,6 +15,47 @@ export const coverageText: Record<Coverage,string> = {
   unavailable_shortcuts: "此来源不提供快捷栏数据。", shortcut_counts_unavailable: "此来源不提供快捷栏物品数量。",
   unverified_history: "无法核实物品历史。", reserved_data: "保留数据不参与导入。",
 };
+export const exclusions: Record<LoadoutExclusion,string> = {
+  reserved: "等效物品已分配给其他栏位",
+  ineligible: "本地等效物品不可用",
+  other_family: "切换至其他创建类别以选择",
+  unverified_coverage: "库存未完整核实，无法自动补齐",
+  capacity_full: "目标存档空位已满，无法添加",
+  scroll_modified_from_drop: "绘卷已被重绘或完成，无法按原生掉落复现",
+  scroll_preview_failed: "绘卷掉落预览校验失败，无法补齐",
+  scroll_install_mismatch: "绘卷补齐结果与原件不一致，已阻止添加",
+  equipment_builder_rejected: "包含无法安全构造的词条或字段，已阻止添加",
+  equipment_equivalence_mismatch: "重建后的词条结构或槽位标记与原件不一致，无法补齐",
+  unsupported_item: "当前版本不支持补齐此物品",
+};
+export function exclusionReasonText(exclusion: LoadoutExclusion): string {
+  switch (exclusion) {
+    case "reserved":
+      return exclusions.reserved;
+    case "ineligible":
+      return exclusions.ineligible;
+    case "other_family":
+      return exclusions.other_family;
+    case "unverified_coverage":
+      return exclusions.unverified_coverage;
+    case "capacity_full":
+      return exclusions.capacity_full;
+    case "scroll_modified_from_drop":
+      return exclusions.scroll_modified_from_drop;
+    case "scroll_preview_failed":
+      return exclusions.scroll_preview_failed;
+    case "scroll_install_mismatch":
+      return exclusions.scroll_install_mismatch;
+    case "equipment_builder_rejected":
+      return exclusions.equipment_builder_rejected;
+    case "equipment_equivalence_mismatch":
+      return exclusions.equipment_equivalence_mismatch;
+    case "unsupported_item":
+      return exclusions.unsupported_item;
+    default:
+      return exclusions.unsupported_item;
+  }
+}
 export const slotLabels = ["近战武器 1","近战武器 2","远程武器","头部","身体","手部","腿部","足部","饰品 1","饰品 2","绘卷"];
 export const coreLabel = (i: number) => i < 2 ? "阳" : "阴";
 export const exportName = "nioh3-loadout-v1.json";

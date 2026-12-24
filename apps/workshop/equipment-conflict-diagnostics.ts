@@ -320,6 +320,93 @@ export function formatDisabledOptionReason(
   }
 }
 
+export type EquipmentSlotRole = "innate" | "hell" | "random" | "set" | "grace";
+
+const VALID_SLOT_ROLES = new Set<string>(["innate", "hell", "random", "set", "grace"]);
+
+export interface AuditRoleContext {
+  verdict?: string;
+  natural?: boolean;
+  findings?: readonly { code: string }[];
+  info?: readonly { code: string }[];
+  roles?: readonly (string | null | undefined)[];
+}
+
+export function hasCrucibleR5PurificationFiveAffixes(audit: AuditRoleContext | null | undefined): boolean {
+  return Boolean(
+    audit
+    && (audit.verdict === "natural" || (audit.verdict === undefined && audit.natural === true))
+    && (audit.findings?.length ?? 0) === 0
+    && audit.info?.some(entry => entry.code === "crucible_r5_purification_five_affixes"),
+  );
+}
+
+/**
+ * Resolve effective slot roles for an equipment draft.
+ * Uses authoritative `audit.roles` (when present) or the proven 5-affix purified
+ * Crucible R5 shape (`["hell", "random", "random", "random", "grace"]`) when the
+ * existing record carries `crucible_r5_purification_five_affixes` and keeps its
+ * R5 Crucible state. Never relaxes newly added or non-qualifying items.
+ */
+export function resolveEffectiveSlotRoles(params: {
+  adding: boolean;
+  rulesRoles: readonly EquipmentSlotRole[] | null | undefined;
+  rowRarity: number | undefined;
+  rowHell: boolean | undefined;
+  draftRarity: number | null;
+  draftHell: boolean;
+  audit: AuditRoleContext | null | undefined;
+}): readonly EquipmentSlotRole[] | undefined {
+  const { adding, rulesRoles, rowRarity, rowHell, draftRarity, draftHell, audit } = params;
+  if (!adding && rowRarity === 5 && draftRarity === 5 && rowHell === true && draftHell === true
+      && hasCrucibleR5PurificationFiveAffixes(audit)) {
+    const auditRoles = audit?.roles;
+    if (Array.isArray(auditRoles)) {
+      const normalized = auditRoles.filter(
+        (role): role is EquipmentSlotRole => typeof role === "string" && VALID_SLOT_ROLES.has(role),
+      );
+      if (normalized.length === 5 && normalized[4] === "grace") {
+        return normalized;
+      }
+    }
+    return ["hell", "random", "random", "random", "grace"];
+  }
+  return rulesRoles ?? undefined;
+}
+
+/**
+ * Admit an unchanged held Grace (for example, an R4-only Grace preserved via
+ * ManualDefile -> ShuraPurify on an R5 weapon) in Legal mode only when the
+ * backend already audited this exact record as natural and the Grace stays
+ * unchanged in its Grace slot.
+ */
+export function isHeldPurifiedGrace(params: {
+  adding: boolean;
+  slotRole: EquipmentSlotRole | undefined;
+  effectId: number | null;
+  savedEffectId: number | undefined;
+  rowRarity: number | undefined;
+  rowHell: boolean | undefined;
+  draftRarity: number | null;
+  draftHell: boolean;
+  audit: AuditRoleContext | null | undefined;
+  isKnownGrace: boolean;
+}): boolean {
+  const {
+    adding, slotRole, effectId, savedEffectId,
+    rowRarity, rowHell, draftRarity, draftHell,
+    audit, isKnownGrace,
+  } = params;
+  if (adding || slotRole !== "grace" || effectId === null || effectId !== savedEffectId) return false;
+  if (rowRarity !== 5 || draftRarity !== 5 || Boolean(rowHell) !== draftHell) return false;
+  if (!isKnownGrace) return false;
+  return Boolean(
+    audit
+    && (audit.verdict === "natural" || (audit.verdict === undefined && audit.natural === true))
+    && (audit.findings?.length ?? 0) === 0,
+  );
+}
+
 export function createEmptyHeaderConflicts(): HeaderFieldConflicts {
   return {
     rarity: false,

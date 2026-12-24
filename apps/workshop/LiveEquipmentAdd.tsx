@@ -22,6 +22,14 @@ import {runtimeObserver, saveSession} from "./save-workspace";
 import {SavePicker} from "./CartActions";
 import {LiveEquipmentSeedSearch, type LiveEquipmentSearchContext} from "./LiveEquipmentSeedSearch";
 import {matchesWanted,type WantedEffect} from "./equipment-seed-options";
+import {
+  LIVE_EQUIPMENT_ADD_STORAGE,
+  LIVE_EQUIPMENT_ADD_UNIVERSAL_STORAGE,
+  isSettledEquipmentAddResult,
+  notifyEquipmentAddGuardChanged,
+  observeEquipmentAddResult,
+  pendingEquipmentAddition,
+} from "./live-equipment-add-guard";
 import "../desktop/src/operations-api";
 
 type BaseAddition = EquipmentAddition["equipment_add"];
@@ -43,8 +51,8 @@ const PENDING_LABEL: Record<Exclude<PendingAction, null>, string> = {
   seed_search: "正在按词条查找匹配种子，查找完成前下方表单已锁定",
 };
 
-const STORAGE="nioh3-live-equipment-add";
-const UNIVERSAL_STORAGE=STORAGE+"-universal-v2";
+const STORAGE=LIVE_EQUIPMENT_ADD_STORAGE;
+const UNIVERSAL_STORAGE=LIVE_EQUIPMENT_ADD_UNIVERSAL_STORAGE;
 const catalog=ADD_CATALOG;
 const effectNames = new Map(data.editorEffects.map(row=>[Number(row.id),row.name]));
 const effectName=(id:number)=>fillTemplateSlots(plainGameText(effectNames.get(id)||`0x${id.toString(16).toUpperCase()}`),"增益效果","异常状态").replaceAll("{}","（特定对象）");
@@ -95,12 +103,9 @@ function integer(value:string,min:number,max:number):number|null {
   const number=Number(value);return Number.isInteger(number)&&number>=min&&number<=max?number:null;
 }
 
-/** Durable UI ownership starts before prepare. Restoring never inserts again. */
-export function pendingEquipmentAddition() {
-  try { return !!(localStorage.getItem(STORAGE) || localStorage.getItem(UNIVERSAL_STORAGE)); } catch { return true; }
-}
+export {pendingEquipmentAddition};
 
-export function LiveEquipmentAdd({onBusy,onAdded,onDraft}:{onBusy?:(busy:boolean)=>void;onAdded?:()=>void;onDraft?:(dirty:boolean)=>void}) {
+export function LiveEquipmentAdd({onBusy,onAdded,onDraft,hasPageRefresh=false,refreshEpoch=0}:{onBusy?:(busy:boolean)=>void;onAdded?:()=>void;onDraft?:(dirty:boolean)=>void;hasPageRefresh?:boolean;refreshEpoch?:number}) {
   const [query,setQuery]=useState(""),[kind,setKind]=useState(""),[type,setType]=useState(""),[school,setSchool]=useState("");
   const [item,setItem]=useState<number|null>(null);
   const [enhancedRules, setEnhancedRules] = useState<{item: number; rarity: number; skills: EnhancedSkillEntry[]; setBonusPlusEligible?: boolean} | null>(null);
@@ -118,11 +123,14 @@ export function LiveEquipmentAdd({onBusy,onAdded,onDraft}:{onBusy?:(busy:boolean
   const [dropping,setDropping]=useState(false);
   const [adoptedRows, setAdoptedRows] = useState<WantedRows>([]);
   const [wanted, setWanted] = useState<WantedEffect[]>([]);
+  const settledOperation = !!operation && isSettledEquipmentAddResult(result);
   useEffect(() => {
-    onDraft?.(!!operation || !!recoveryMessage || !!item || wanted.length > 0 || manualSeed !== "0" ||
-      level !== (pc30001 ? "200" : "180") || plus !== "20" || rarity !== "4");
+    onDraft?.(settledOperation ? false : (
+      !!operation || !!recoveryMessage || !!item || wanted.length > 0 || manualSeed !== "0" ||
+      level !== (pc30001 ? "200" : "180") || plus !== "20" || rarity !== "4"
+    ));
     return () => onDraft?.(false);
-  }, [onDraft,operation,recoveryMessage,item,wanted,manualSeed,level,plus,rarity]);
+  }, [onDraft,settledOperation,operation,recoveryMessage,item,wanted,manualSeed,level,plus,rarity]);
   const [wantedReview, setWantedReview] = useState<WantedReview>(manualReview);
   const reviewRows = useMemo(() => {
     if (wantedReview.kind !== "known") return [];
@@ -238,6 +246,7 @@ export function LiveEquipmentAdd({onBusy,onAdded,onDraft}:{onBusy?:(busy:boolean
       if(!reply||!("equipment_add" in reply)||reply.equipment_add.operation_id!==id)throw Error("EQUIPMENT_ADDITION_RESULT_EXPECTED");
       if(!mounted.current||current.current!==id)return;
       const addition: Addition = reply.equipment_add;
+      observeEquipmentAddResult(addition);
       setResult(addition);setConfirmed(false);
       if(addition.error && !addition.enhanced_skill_unverified)setNotice(addition.error, "main");
       // A repeated read that changes nothing must still answer the click.
@@ -256,6 +265,7 @@ export function LiveEquipmentAdd({onBusy,onAdded,onDraft}:{onBusy?:(busy:boolean
             if(!checked||!("equipment_add" in checked)||checked.equipment_add.operation_id!==id)throw Error("EQUIPMENT_ADDITION_RESULT_EXPECTED");
             if(!mounted.current||current.current!==id)return;
             const addition: Addition = checked.equipment_add;
+            observeEquipmentAddResult(addition);
             setResult(addition);
             if (!addition.enhanced_skill_unverified) setNotice(addition.error||"已读取本次操作状态，未重新执行添加。", "recovery");
             if(action==="execute"&&(addition.state==="verified"||addition.enhanced_skill_unverified))callbacks.current.onAdded?.();
@@ -288,12 +298,13 @@ export function LiveEquipmentAdd({onBusy,onAdded,onDraft}:{onBusy?:(busy:boolean
     try {
       localStorage.setItem(STORAGE,JSON.stringify({operation_id:id,wanted:required,scopeIds,scopeDigest,...(expected?{version:2,expected}:{})}));
       if(expected) localStorage.setItem(UNIVERSAL_STORAGE,id);
+      notifyEquipmentAddGuardChanged();
     }
     catch(error){setNotice(error, "main");return;}
     current.current=id;setOperation(id);setWantedReview({kind: "known", groups: required,expected,scopeIds});setResult(null);setConfirmed(false);void request("prepare",id);
   }
   function clear(){
-    localStorage.removeItem(STORAGE);localStorage.removeItem(UNIVERSAL_STORAGE);current.current=null;setOperation(null);setResult(null);setWantedReview(manualReview);setConfirmed(false);clearNotices();setDropping(false);
+    localStorage.removeItem(STORAGE);localStorage.removeItem(UNIVERSAL_STORAGE);notifyEquipmentAddGuardChanged();current.current=null;setOperation(null);setResult(null);setWantedReview(manualReview);setConfirmed(false);clearNotices();setDropping(false);
   }
   function newItem(){
     if(!terminal||busy)return;
@@ -384,7 +395,7 @@ export function LiveEquipmentAdd({onBusy,onAdded,onDraft}:{onBusy?:(busy:boolean
         {operation&&<details className="equipment-notes"><summary>操作记录</summary><code>{operation}</code><p>切换页面或重启工具后可继续核对此记录，无需重新添加。</p></details>}
       </section>
     )}
-    <UniversalEquipmentSearch target="live" locked={locked} onAdopt={adoptAffix}>
+    <UniversalEquipmentSearch target="live" locked={locked} hasPageRefresh={hasPageRefresh} refreshEpoch={refreshEpoch} onAdopt={adoptAffix}>
     <div className="live-equipment-layout">
       <div className="live-equipment-picker">
         <label><span>搜索装备</span><input value={query} onChange={event=>setQuery(event.target.value)} disabled={locked}/></label>
@@ -438,7 +449,7 @@ export function LiveEquipmentAdd({onBusy,onAdded,onDraft}:{onBusy?:(busy:boolean
           />
         )}
         <div className="live-equipment-backup">
-          {saveSession&&<fieldset className="live-equipment-save" disabled={locked}><SavePicker compact/></fieldset>}
+          {saveSession&&<fieldset className="live-equipment-save" disabled={locked}><SavePicker compact refresh={!hasPageRefresh}/></fieldset>}
           <p className="equipment-notes">添加前会备份上面选中的存档。</p>
         </div>
         <LiveEquipmentSeedSearch

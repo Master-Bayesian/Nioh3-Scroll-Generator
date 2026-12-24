@@ -3,6 +3,11 @@ import type {PlayerResources,PlayerEdit} from "../../packages/contracts/player-e
 import {runtimeObserver} from "./save-workspace";
 import {Notice} from "./Notice";
 import {localize} from "./presentation";
+import {
+  canEditIngot,
+  formatIngotOwnershipUnavailableMessage,
+  resolveIngotOwnershipState,
+} from "./player-resources-model";
 import catalog from "./player-clans.json";
 
 export type ResourceSection="ingot"|"glory"|"fragments";
@@ -90,6 +95,7 @@ export function PlayerResourcesEditor({section,onBusy,titleBlocked=false}:{title
   });},[]);
   function prepare(field:Field,text:string,clanId=0){
     if(!snapshot||busy||pending||blocked)return;
+    if(field==="ingot"&&!canEditIngot(snapshot))return;
     if(field==="glory"&&!snapshot.glory_editable)return;
     if(!/^(0|[1-9][0-9]{0,19})$/.test(text)){setMessage("请输入有效的非负整数。");return;}
     const n=BigInt(text),row=snapshot.clans.find(c=>c.clan_id===clanId);
@@ -122,6 +128,8 @@ export function PlayerResourcesEditor({section,onBusy,titleBlocked=false}:{title
     });
   }
   const disabled=busy||!!pending||blocked;
+  const ingotState=snapshot?resolveIngotOwnershipState(snapshot):null;
+  const ingotEditable=snapshot?canEditIngot(snapshot):false;
   const selectedClan=snapshot?.clans.find(c=>c.clan_id===clan);
   return <section className="player-resources" data-resource-section={section}>
     <div className="character-toolbar"><h2>{section==="glory"?"武功与武家":titles[section]}</h2>
@@ -151,10 +159,11 @@ export function PlayerResourcesEditor({section,onBusy,titleBlocked=false}:{title
         <h3>{titles[section]}</h3>
         <dl><div><dt>当前数量</dt><dd>{snapshot[section]}</dd></div>
           <div><dt>游戏上限</dt><dd>{snapshot[(section+"_max") as "ingot_max"|"fragments_max"|"glory_max"]}</dd></div></dl>
-        <label>目标数量<input inputMode="numeric" aria-label="目标数量" disabled={disabled||(section==="ingot"&&!snapshot.ingot_owned)||(section==="glory"&&!snapshot.glory_editable)}
+        <label>目标数量<input inputMode="numeric" aria-label="目标数量" disabled={disabled||(section==="ingot"&&!ingotEditable)||(section==="glory"&&!snapshot.glory_editable)}
           value={section==="glory"?gloryDraft:draft} onChange={e=>{section==="glory"?setGloryDraft(e.target.value):setDraft(e.target.value);setReview(null);}}/></label>
-        <button disabled={disabled||(section==="ingot"&&!snapshot.ingot_owned)||(section==="glory"&&!snapshot.glory_editable)} onClick={()=>prepare(section,section==="glory"?gloryDraft:draft)}>核对修改</button>
-        {section==="ingot"&&!snapshot.ingot_owned&&<p className="character-hint">当前角色尚未持有灵银地金，不能修改储存精华。</p>}
+        <button disabled={disabled||(section==="ingot"&&!ingotEditable)||(section==="glory"&&!snapshot.glory_editable)} onClick={()=>prepare(section,section==="glory"?gloryDraft:draft)}>核对修改</button>
+        {section==="ingot"&&ingotState==="absent"&&<p className="character-hint" data-ingot-ownership="absent">当前角色尚未持有灵银地金，不能修改储存精华。</p>}
+        {section==="ingot"&&ingotState==="unavailable"&&<p className="character-hint" role="status" data-ingot-ownership="unavailable" data-ingot-reason={snapshot.ingot_ownership_reason ?? "unknown"}>{formatIngotOwnershipUnavailableMessage(snapshot.ingot_ownership_reason)}</p>}
         {section==="glory"&&!snapshot.glory_editable&&<p className="character-hint">账号与角色的武功同步标记不同；请在游戏内正常获取或消费武功后重新读取。</p>}
       </section>
       {section==="glory"&&<section className="player-resource-card" data-resource-field="clan_rank">

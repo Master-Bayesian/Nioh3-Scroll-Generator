@@ -5,8 +5,8 @@ import { itemCatalog, nameLabel } from "./equipment-facets";
 import { localize, localizeFormat } from "./presentation";
 import { loadoutError } from "./public-errors";
 import { saveSession, saveObserver } from "./save-workspace";
-import { audits, bindings, byteLimit, canPrepare, coreLabel, coverageText, eligible, reduceLoadout,
-  reviewParams, reviewTotals, selectionLimit, slotLabels, type State } from "./loadout-model";
+import { audits, bindings, byteLimit, canPrepare, coreLabel, coverageText, eligible, exclusionReasonText,
+  reduceLoadout, reviewParams, reviewTotals, selectionLimit, slotLabels, type State } from "./loadout-model";
 
 type Props = {effects:Map<number,string>; allowPrepare:boolean; file: File; target:ViewSnapshot; active:LoadoutDetail; slot:number; close:()=>void};
 type Choice = LoadoutParams["save.loadout_review"]["choices"][number];
@@ -167,9 +167,8 @@ export function LoadoutReview({effects,allowPrepare,file,target,active,slot,clos
           disabled={!editable} onChange={e => choose(row.ref,e.target.value)}>
           <option value="">请选择</option>
           {row.choices.map((choice,i) => <option key={choice} value={choice}>{localizeFormat("候选 {n}",{n:i+1})}</option>)}
-        </select> : row?.exclusion==="reserved" ? "等效物品已分配给其他栏位" :
-          row?.exclusion==="ineligible" ? "本地等效物品不可用" :
-          other ? <small className="lo-switch-hint">{record?.kind==="scroll" ? "切换至“绘卷”以选择" : "切换至“装备与魂核”以选择"}</small> :
+        </select> : other ? <small className="lo-switch-hint">{record?.kind==="scroll" ? "切换至“绘卷”以选择" : "切换至“装备与魂核”以选择"}</small> :
+          row?.exclusion ? <small className="lo-exclusion-reason" data-exclusion={row.exclusion}>{localize(exclusionReasonText(row.exclusion))}</small> :
           row && eligible(result,family).includes(row.ref) ? <label>
           <input type="checkbox" aria-labelledby={labels} checked={!!selected} disabled={!editable || (!selected && refs.length >= selectionLimit)}
             onChange={() => dispatch({type:"select",family,refs:selected ? refs.filter(r => r !== ref) : [...refs,row.ref]})}/>
