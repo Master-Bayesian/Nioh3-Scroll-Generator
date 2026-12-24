@@ -1,0 +1,650 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "schema": {
+      "const": "nioh3-loadout/v1"
+    },
+    "game": {
+      "const": "Nioh3"
+    },
+    "build": {
+      "const": "3.0.2.0"
+    },
+    "origin": {
+      "enum": [
+        "active",
+        "shrine"
+      ]
+    },
+    "coverage": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "partial_inventory",
+          "opaque_configuration",
+          "unavailable_shortcuts",
+          "unverified_history",
+          "reserved_data"
+        ]
+      },
+      "minItems": 0,
+      "maxItems": 5
+    },
+    "character": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "level": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "attributes": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4294967295
+          },
+          "minItems": 7,
+          "maxItems": 7
+        }
+      },
+      "required": [
+        "level",
+        "attributes"
+      ]
+    },
+    "styles": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "style": {
+            "enum": [
+              "samurai",
+              "ninja"
+            ]
+          },
+          "guardian_id": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4294967295
+          },
+          "positions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "code": {
+                  "enum": [
+                    0,
+                    1,
+                    13,
+                    4,
+                    5,
+                    6,
+                    7,
+                    8,
+                    9,
+                    10,
+                    15
+                  ]
+                },
+                "ref": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^r(0[1-9]|[12][0-9]|30)$",
+                      "maxLength": 3
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "code",
+                "ref"
+              ]
+            },
+            "minItems": 11,
+            "maxItems": 11
+          },
+          "shortcuts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "item_id": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 65535
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "count": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 65535
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "item_id",
+                "count"
+              ]
+            },
+            "minItems": 16,
+            "maxItems": 16
+          }
+        },
+        "required": [
+          "style",
+          "guardian_id",
+          "positions",
+          "shortcuts"
+        ]
+      },
+      "minItems": 2,
+      "maxItems": 2
+    },
+    "cores": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "slot": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 7
+          },
+          "polarity": {
+            "enum": [
+              "yang",
+              "yin"
+            ]
+          },
+          "ref": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^r(0[1-9]|[12][0-9]|30)$",
+                "maxLength": 3
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "slot",
+          "polarity",
+          "ref"
+        ]
+      },
+      "minItems": 8,
+      "maxItems": 8
+    },
+    "records": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "ref": {
+            "type": "string",
+            "pattern": "^r(0[1-9]|[12][0-9]|30)$",
+            "maxLength": 3
+          },
+          "kind": {
+            "enum": [
+              "equipment",
+              "soul_core",
+              "scroll"
+            ]
+          },
+          "item_id": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535
+          },
+          "fields": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "level": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 65535
+                  },
+                  "rarity": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 255
+                  },
+                  "seed": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 65535
+                  },
+                  "appearance_id": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 65535
+                  },
+                  "quantity": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 65535
+                  },
+                  "level_before_forge": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 65535
+                  },
+                  "plus": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 65535
+                  },
+                  "familiarity": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 4294967295
+                  },
+                  "hell": {
+                    "type": "boolean"
+                  },
+                  "hell_skill": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 65535
+                  },
+                  "enhanced_skill": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 65535
+                  },
+                  "set_bonus_plus": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "level",
+                  "rarity",
+                  "seed",
+                  "appearance_id",
+                  "quantity",
+                  "level_before_forge",
+                  "plus",
+                  "familiarity",
+                  "hell",
+                  "hell_skill",
+                  "enhanced_skill",
+                  "set_bonus_plus"
+                ]
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "level": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 65535
+                  },
+                  "rarity": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 255
+                  },
+                  "seed": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 4294967295
+                  },
+                  "revision": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 255
+                  },
+                  "playthrough": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 255
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "recommended_level": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 65535
+                  },
+                  "completion_salt": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 65535
+                  },
+                  "transfer_count": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 4294967295
+                  },
+                  "attempts": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 255
+                  },
+                  "finished": {
+                    "type": "boolean"
+                  },
+                  "mirror_rarity": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 255
+                  }
+                },
+                "required": [
+                  "level",
+                  "rarity",
+                  "seed",
+                  "revision",
+                  "playthrough",
+                  "recommended_level",
+                  "completion_salt",
+                  "transfer_count",
+                  "attempts",
+                  "finished",
+                  "mirror_rarity"
+                ]
+              }
+            ]
+          },
+          "effects": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "effect_id": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 4294967294
+                    },
+                    "value": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 4294967295
+                    },
+                    "group": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 65535
+                    },
+                    "roll": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 255
+                    },
+                    "category": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 63
+                    },
+                    "role": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 3
+                    },
+                    "fixed": {
+                      "type": "boolean"
+                    },
+                    "star": {
+                      "type": "boolean"
+                    },
+                    "skill": {
+                      "type": "boolean"
+                    },
+                    "familiarity": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "effect_id",
+                    "value",
+                    "group",
+                    "roll",
+                    "category",
+                    "role",
+                    "fixed",
+                    "star",
+                    "skill",
+                    "familiarity"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "minItems": 7,
+            "maxItems": 7
+          },
+          "audit": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "status": {
+                "const": "unverified"
+              },
+              "evidence_kind": {
+                "const": "snapshot"
+              },
+              "reason_codes": {
+                "type": "array",
+                "items": {
+                  "const": "local_audit_required"
+                },
+                "minItems": 1,
+                "maxItems": 1
+              }
+            },
+            "required": [
+              "status",
+              "evidence_kind",
+              "reason_codes"
+            ]
+          },
+          "coverage": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "partial_inventory",
+                "opaque_configuration",
+                "unavailable_shortcuts",
+                "unverified_history",
+                "reserved_data"
+              ]
+            },
+            "minItems": 0,
+            "maxItems": 5
+          }
+        },
+        "required": [
+          "ref",
+          "kind",
+          "item_id",
+          "fields",
+          "effects",
+          "audit",
+          "coverage"
+        ],
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "scroll"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "fields": {
+                  "required": [
+                    "revision"
+                  ]
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "fields": {
+                  "required": [
+                    "plus"
+                  ]
+                }
+              }
+            }
+          }
+        ]
+      },
+      "minItems": 0,
+      "maxItems": 30
+    },
+    "configuration": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "bindings": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 65535
+          },
+          "minItems": 0,
+          "maxItems": 5894
+        },
+        "controls": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 65535
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "minItems": 0,
+          "maxItems": 27
+        },
+        "skills": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 65535
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "minItems": 0,
+          "maxItems": 2000
+        },
+        "prestige": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 65535
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "minItems": 0,
+          "maxItems": 200
+        },
+        "allocations": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4294967295
+          },
+          "minItems": 0,
+          "maxItems": 10
+        },
+        "benefits": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "minItems": 0,
+          "maxItems": 4
+        }
+      },
+      "required": [
+        "bindings",
+        "controls",
+        "skills",
+        "prestige",
+        "allocations",
+        "benefits"
+      ]
+    }
+  },
+  "required": [
+    "schema",
+    "game",
+    "build",
+    "origin",
+    "coverage",
+    "character",
+    "styles",
+    "cores",
+    "records",
+    "configuration"
+  ]
+}

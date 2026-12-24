@@ -194,12 +194,14 @@ struct Plan {
 
 mod equipment_affix_search;
 mod grace_search;
+mod loadout;
 mod pc30001;
 pub(crate) use pc30001::pc30001_edit_scroll;
 use pc30001::SaveSource;
 
 /// The save role application.
 pub struct SaveApplication {
+    loadout_review: Option<loadout::Review>,
     affix_resume: equipment_affix_search::Cache,
     batch_review: Option<(
         String,
@@ -287,6 +289,7 @@ impl SaveApplication {
     fn with_source(state_root: PathBuf, data_root: &Path, source: SaveSource) -> Self {
         Self {
             affix_resume: Default::default(),
+            loadout_review: None,
             batch_review: None,
             fault_mode: SaveFaultMode::Disabled,
             settings_root: default_state_root(data_root),
@@ -2667,6 +2670,9 @@ impl SaveApplication {
                 self.register(&path)
             }
             "discover" => Ok(self.discover()),
+            "loadout_index" | "loadout_detail" | "loadout_review" | "prepare_loadout_items" => {
+                self.loadout(operation, &params)
+            }
             "inventory" => self.inventory(&param_str(&params, "save_id")?),
             "character" => self.character(&param_str(&params, "save_id")?),
             "equipment_collection" | "equipment_batch_review" | "prepare_equipment_batch" => {

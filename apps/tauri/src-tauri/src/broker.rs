@@ -462,6 +462,12 @@ impl Broker {
                     "save.character",
                     "save.equipment_affix_search",
                     "save.grace_search",
+                    "save.loadout_index",
+                    "runtime.loadout_index",
+                    "save.loadout_detail",
+                    "runtime.loadout_detail",
+                    "save.loadout_review",
+                    "save.prepare_loadout_items",
                     "save.equipment_collection",
                     "runtime.equipment_collection",
                     "save.equipment_batch_review",
@@ -532,6 +538,13 @@ impl Broker {
                     "runtime.live_add_recover",
                     "runtime.live_add_cancel",
                 ];
+                if method == "save.loadout_review"
+                    && p["params"]["package"]
+                        .as_str()
+                        .is_none_or(|s| s.len() > 1 << 20)
+                {
+                    return Err("LOADOUT_PACKAGE".into());
+                }
                 if !PUBLIC.contains(&method) {
                     return Err("PRIVATE_OR_UNKNOWN_OPERATION".into());
                 }
@@ -546,6 +559,11 @@ impl Broker {
                         p["params"].clone(),
                     )
                     .await?;
+                if method.contains("loadout")
+                    && (result["kind"] != method || require_public(&result).is_err())
+                {
+                    return Err("INVALID_LOADOUT_RESULT".into());
+                }
                 check_title_reply(method, &p["params"], &result)?;
                 Ok(result)
             }
@@ -1000,6 +1018,12 @@ fn require_public(job: &Value) -> Result<(), String> {
         "save.character",
         "save.equipment_affix_search",
         "save.grace_search",
+        "save.loadout_index",
+        "runtime.loadout_index",
+        "save.loadout_detail",
+        "runtime.loadout_detail",
+        "save.loadout_review",
+        "save.prepare_loadout_items",
         "save.equipment_collection",
         "runtime.equipment_collection",
         "save.equipment_batch_review",
@@ -1101,4 +1125,35 @@ fn title_progress_broker_pairs_only_matching_results() {
     )
     .is_err());
     assert!(check_title_reply(status, &json!({}), &json!({"kind":edit})).is_err());
+}
+
+#[test]
+fn loadout_broker_limits_methods_and_results() {
+    for method in [
+        "save.loadout_index",
+        "runtime.loadout_index",
+        "save.loadout_detail",
+        "runtime.loadout_detail",
+        "save.loadout_review",
+        "save.prepare_loadout_items",
+    ] {
+        assert!(require_public(&json!({"kind":method})).is_ok());
+        assert!(crate::pc30001::allowed(
+            "operations:execute",
+            &json!({"method":method,"params":{}})
+        ));
+    }
+    for method in [
+        "runtime.prepare_loadout_items",
+        "runtime.loadout_review",
+        "runtime.loadout_apply",
+        "save.loadout_register",
+        "save.loadout_detail_extra",
+    ] {
+        assert!(require_public(&json!({"kind":method})).is_err());
+        assert!(!crate::pc30001::allowed(
+            "operations:execute",
+            &json!({"method":method,"params":{}})
+        ));
+    }
 }

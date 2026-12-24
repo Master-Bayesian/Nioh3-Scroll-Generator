@@ -11,6 +11,7 @@ pub mod character;
 pub mod compatibility_probe;
 pub mod error;
 pub mod inventory;
+pub mod loadout;
 pub mod mutation;
 pub mod pc30001;
 pub mod platform;

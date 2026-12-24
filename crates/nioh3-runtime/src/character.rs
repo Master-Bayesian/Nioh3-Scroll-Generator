@@ -215,7 +215,7 @@ pub fn locate_player(memory: &dyn InventoryMemory) -> Result<u64, RuntimeError> 
 pub(crate) struct Roots {
     pub(crate) player: u64,
     manager: u64,
-    data: u64,
+    pub(crate) data: u64,
 }
 impl Roots {
     pub(crate) fn items(self, container: LiveItemContainer) -> u64 {

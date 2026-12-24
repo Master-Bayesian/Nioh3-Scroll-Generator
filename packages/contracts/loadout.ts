@@ -1,0 +1,108 @@
+/** PC 3.0.2.0 extension. Only LoadoutV1 may cross the sharing boundary. */
+import type { SavePlan } from "./protected-responses";
+
+export type Identity64 = string;
+type Digit = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
+export type LocalId = `r0${Digit}` | `r${1 | 2}${Digit | 0}` | "r30";
+export type Family = "equipment" | "scroll";
+export type Selection = { kind: "active" } | { kind: "preset"; index: number };
+export type Coverage = "partial_inventory" | "opaque_configuration" | "unavailable_shortcuts" | "unverified_history" | "reserved_data";
+export type Binding = "same_source_identity" | "equivalent_local_recipe" | "ambiguous" | "storage_only" | "missing" | "unverified_coverage" | "unsupported";
+type Audit = "modded" | "replayed" | "unverified" | "natural" | "unnatural" | "unknown";
+type Seven<T> = [T, T, T, T, T, T, T];
+type Eight<T> = [...Seven<T>, T];
+type Pair = [number, number];
+type Character = { level: number; attributes: Seven<number> };
+type Shortcut = { item_id: number | null; count: number | null };
+type Position<C extends number> = { code: C; ref: LocalId | null };
+type Style<S extends string> = {
+  style: S;
+  guardian_id: number;
+  positions: [
+    Position<0>, Position<1>, Position<13>, Position<4>, Position<5>, Position<6>,
+    Position<7>, Position<8>, Position<9>, Position<10>, Position<15>
+  ];
+  shortcuts: [...Eight<Shortcut>, ...Eight<Shortcut>];
+};
+type Core<S extends number> = { slot: S; polarity: S extends 0 | 1 ? "yang" : "yin"; ref: LocalId | null };
+type Effect = {
+  effect_id: number; value: number; group: number; roll: number;
+  category: number; role: 0 | 1 | 2 | 3;
+  fixed: boolean; star: boolean; skill: boolean; familiarity: boolean;
+};
+type Common = { level: number; rarity: number; seed: number };
+type Equipment = Common & {
+  appearance_id: number; quantity: number; level_before_forge: number;
+  plus: number; familiarity: number; hell: boolean; hell_skill: number;
+  enhanced_skill: number; set_bonus_plus: boolean;
+};
+type Scroll = Common & {
+  revision: number; playthrough: number | null; recommended_level: number;
+  completion_salt: number; transfer_count: number; attempts: number;
+  finished: boolean; mirror_rarity: number;
+};
+export type RecordV1 = {
+  ref: LocalId; item_id: number; effects: Seven<Effect | null>; coverage: Coverage[];
+  audit: { status: "unverified"; evidence_kind: "snapshot"; reason_codes: ["local_audit_required"] };
+} & ({ kind: "equipment" | "soul_core"; fields: Equipment } | { kind: "scroll"; fields: Scroll });
+
+export type LoadoutV1 = {
+  schema: "nioh3-loadout/v1"; game: "Nioh3"; build: "3.0.2.0";
+  origin: "active" | "shrine"; coverage: Coverage[]; character: Character;
+  styles: [Style<"samurai">, Style<"ninja">];
+  cores: [Core<0>, Core<1>, Core<2>, Core<3>, Core<4>, Core<5>, Core<6>, Core<7>];
+  records: RecordV1[];
+  configuration: {
+    bindings: number[]; controls: Pair[]; skills: [number, number, number][];
+    prestige: Pair[]; allocations: number[]; benefits: Pair[];
+  };
+};
+
+type Header = { index: number; occupied: boolean; level: number; name: string | null; utc_seconds: string };
+export type LoadoutIndex = {
+  snapshot_ref: string; build: "3.0.2.0"; active: Character; coverage: Coverage[];
+  presets: [...Eight<Header>, ...Eight<Header>, Header, Header, Header, Header];
+  capabilities: ("inspect" | "export" | "review" | "prepare_items")[];
+} & ({ source_kind: "save"; source_sha256: string } | { source_kind: "runtime"; source_sha256: null });
+export type LoadoutDetail = Pick<LoadoutV1, "styles" | "cores" | "coverage"> & {
+  selection: Selection;
+  summary: { character: Character; default_branch_skills: number | null; prestige_cost: number | null };
+  bindings: { ref: LocalId; status: Binding; drift: boolean }[];
+  audits: { ref: LocalId; status: Audit }[];
+  package: LoadoutV1;
+};
+export type LoadoutReview = {
+  review_ref: string; expires_in_seconds: number;
+  rows: { ref: LocalId; status: Binding; eligible: Family | null; choices: string[]; audit: Audit }[];
+  counts: { matched: number; missing: number; storage: number; ambiguous: number; eligible: number };
+  blocked: boolean; unsupported: LocalId[]; unchanged: LocalId[]; eligible_families: Family[];
+};
+type Save = { save_id: string };
+type Target = Save & { source_sha256: string };
+type Detail = { snapshot_ref: string; selection: Selection };
+export type LoadoutParams = {
+  "save.loadout_index": Save;
+  "runtime.loadout_index": Record<string, never>;
+  "save.loadout_detail": Save & Detail;
+  "runtime.loadout_detail": Detail;
+  // Keep original JSON text for duplicate-key and byte-limit checks in the worker.
+  "save.loadout_review": Target & { package: string; scope: Family | "all"; choices: { ref: LocalId; choice_ref: string }[] };
+  "save.prepare_loadout_items": Target & { review_ref: string; family: Family; selected_refs: LocalId[] };
+};
+export type LoadoutMethod = keyof LoadoutParams;
+export type LoadoutRequest = {
+  [M in LoadoutMethod]: { protocol: 1; id: string; method: M; params: LoadoutParams[M] }
+}[LoadoutMethod];
+type Preparation<K extends "edit" | "install_many", F extends Family> =
+  Omit<SavePlan, "kind" | "preview"> & {
+    kind: K;
+    preview: { loadout: { family: F; selected_refs: LocalId[]; count: number } };
+  };
+export type LoadoutResults = {
+  "save.loadout_index": { loadout_index: LoadoutIndex };
+  "runtime.loadout_index": { loadout_index: LoadoutIndex };
+  "save.loadout_detail": { loadout_detail: LoadoutDetail };
+  "runtime.loadout_detail": { loadout_detail: LoadoutDetail };
+  "save.loadout_review": { loadout_review: LoadoutReview };
+  "save.prepare_loadout_items": Preparation<"edit", "equipment"> | Preparation<"install_many", "scroll">;
+};

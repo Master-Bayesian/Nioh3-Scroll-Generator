@@ -449,6 +449,15 @@ fn merge_editor_extension(
             }
         }
     }
+    if requests
+        .iter()
+        .filter_map(|v| v["properties"]["method"]["const"].as_str())
+        .collect::<std::collections::BTreeSet<_>>()
+        .len()
+        != requests.len()
+    {
+        return Err("missing or duplicate extension method".into());
+    }
     req_variants.extend(requests.iter().cloned());
     let definitions = extension["definitions"]
         .as_object()
@@ -491,7 +500,43 @@ fn merge_editor_extension(
             return Err(format!("duplicate job kind: {kind}"));
         }
     }
+    if kinds
+        .iter()
+        .filter_map(Value::as_str)
+        .collect::<std::collections::BTreeSet<_>>()
+        .len()
+        != kinds.len()
+    {
+        return Err("missing or duplicate extension job".into());
+    }
     job_kinds.extend(kinds.iter().cloned());
+    // An additive result union alone permits swapping two completed jobs.
+    if let Some(results) = extension.get("job_results") {
+        let results = results
+            .as_object()
+            .filter(|map| map.len() == kinds.len())
+            .ok_or("incomplete job results")?;
+        let guards = response["definitions"]["ProtectedJob"]
+            .as_object_mut()
+            .ok_or("missing job")?
+            .entry("allOf")
+            .or_insert_with(|| json!([]))
+            .as_array_mut()
+            .ok_or("invalid job constraints")?;
+        for kind in kinds {
+            let name = results
+                .get(kind.as_str().ok_or("invalid job kind")?)
+                .and_then(Value::as_str)
+                .filter(|name| definitions.contains_key(*name))
+                .ok_or("missing job result")?;
+            guards.push(json!({
+                "if":{"properties":{"kind":{"const":kind}}},
+                "then":{"if":{"properties":{"state":{"const":"completed"}}},
+                        "then":{"properties":{"result":{"$ref":format!("#/definitions/{name}")}}},
+                        "else":{"properties":{"result":{"type":"null"}}}}
+            }));
+        }
+    }
     Ok(())
 }
 
@@ -786,6 +831,11 @@ impl Contract {
             &mut request,
             &mut response,
             include_str!("../../../packages/contracts/equipment-selection-extension.json"),
+        )?;
+        merge_editor_extension(
+            &mut request,
+            &mut response,
+            include_str!("../../../packages/contracts/loadout-extension.json"),
         )?;
         let req = jsonschema::validator_for(&request).map_err(|e| e.to_string())?;
         let res = jsonschema::validator_for(&response).map_err(|e| e.to_string())?;

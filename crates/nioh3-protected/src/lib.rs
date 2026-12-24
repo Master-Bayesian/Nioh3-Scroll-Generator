@@ -33,6 +33,7 @@ pub mod grace_capture;
 pub mod host;
 pub mod item_kinds;
 pub mod jobs;
+mod loadout;
 pub mod maps;
 pub mod oracle;
 mod pc30001;

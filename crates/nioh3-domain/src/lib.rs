@@ -14,6 +14,7 @@ pub mod equipment_generation;
 #[path = "grace-seeker/mod.rs"]
 pub mod grace_seeker;
 pub mod install_materialize;
+pub mod loadout;
 pub mod preview;
 pub mod r4_finalizer;
 pub mod record;

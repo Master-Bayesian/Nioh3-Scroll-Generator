@@ -1377,21 +1377,22 @@ pub fn equipment_fields(record: &[u8]) -> Result<EquipmentFields, SaveReadError>
             actual: record.len(),
         });
     }
+    let payload = equipment_payload(&record[..0xe8])?;
     Ok(EquipmentFields {
-        item_id: u16_at(record, 0x00),
-        appearance_id: u16_at(record, 0x02),
-        quantity: u16_at(record, 0x04),
-        level: u16_at(record, 0x06),
-        level_before_forge: u16_at(record, 0x08),
-        plus: u16_at(record, 0x0A),
-        familiarity: u32_at(record, 0x14),
-        inventory_key: u32_at(record, 0x1C),
-        seed: u16_at(record, 0x22),
-        rarity: record[0x30],
-        hell: record[0x1A] & 0x10 != 0,
-        hell_skill: u16_at(record, 0x10),
-        enhanced_skill: u16_at(record, 0x12),
-        set_bonus_plus: u32_at(record, 0x18) & SET_BONUS_PLUS_FLAG != 0,
+        item_id: payload.item_id,
+        appearance_id: payload.appearance_id,
+        quantity: payload.quantity,
+        level: payload.level,
+        level_before_forge: payload.level_before_forge,
+        plus: payload.plus,
+        familiarity: payload.familiarity,
+        inventory_key: u32_at(record, 0x1c),
+        seed: payload.seed,
+        rarity: payload.rarity,
+        hell: payload.hell,
+        hell_skill: payload.hell_skill,
+        enhanced_skill: payload.enhanced_skill,
+        set_bonus_plus: payload.set_bonus_plus,
         worn: equipment_is_worn(record),
         locked: u32_at(record, crate::layout::RECORD_FLAG_WORD_OFFSET)
             & crate::layout::RECORD_LOCK_FLAG
@@ -1399,6 +1400,54 @@ pub fn equipment_fields(record: &[u8]) -> Result<EquipmentFields, SaveReadError>
         favorite: u32_at(record, crate::layout::RECORD_FLAG_WORD_OFFSET)
             & crate::layout::RECORD_FAVORITE_FLAG
             != 0,
+        effects: payload.effects,
+        stars: payload.stars,
+        familiarity_slots: payload.familiarity_slots,
+        skill_slots: payload.skill_slots,
+    })
+}
+
+/// Shared payload only. A copied or stored piece has no worn words.
+pub struct EquipmentPayload {
+    pub item_id: u16,
+    pub appearance_id: u16,
+    pub quantity: u16,
+    pub level: u16,
+    pub level_before_forge: u16,
+    pub plus: u16,
+    pub familiarity: u32,
+    pub seed: u16,
+    pub rarity: u8,
+    pub hell: bool,
+    pub hell_skill: u16,
+    pub enhanced_skill: u16,
+    pub set_bonus_plus: bool,
+    pub effects: Vec<(u32, u32)>,
+    pub stars: Vec<bool>,
+    pub familiarity_slots: Vec<bool>,
+    pub skill_slots: Vec<bool>,
+}
+pub fn equipment_payload(record: &[u8]) -> Result<EquipmentPayload, SaveReadError> {
+    if record.len() != 0xe8 {
+        return Err(SaveReadError::RecordLength {
+            expected: 0xe8,
+            actual: record.len(),
+        });
+    }
+    Ok(EquipmentPayload {
+        item_id: u16_at(record, 0x00),
+        appearance_id: u16_at(record, 0x02),
+        quantity: u16_at(record, 0x04),
+        level: u16_at(record, 0x06),
+        level_before_forge: u16_at(record, 0x08),
+        plus: u16_at(record, 0x0A),
+        familiarity: u32_at(record, 0x14),
+        seed: u16_at(record, 0x22),
+        rarity: record[0x30],
+        hell: record[0x1A] & 0x10 != 0,
+        hell_skill: u16_at(record, 0x10),
+        enhanced_skill: u16_at(record, 0x12),
+        set_bonus_plus: u32_at(record, 0x18) & SET_BONUS_PLUS_FLAG != 0,
         effects: (0..EQUIPMENT_EFFECT_COUNT)
             .map(|index| {
                 let offset = effect_offset(index);

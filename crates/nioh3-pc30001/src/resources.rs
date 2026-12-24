@@ -133,6 +133,90 @@ impl EnemyDatabase {
     }
 }
 
+pub(crate) fn bonus_rows(a: &Archive) -> Result<Table<272>> {
+    let (rows, exact) = Table::read_checked(
+        a,
+        782,
+        36,
+        0,
+        "7ddf61f533393a22f74abcc2ab2239640d3f6394b033f84fbf838ec59f12d4ee",
+    )?;
+    check(exact, "prestige bonus digest")?;
+    Ok(rows)
+}
+pub struct LoadoutTables {
+    skills: BTreeMap<u16, [u8; 196]>,
+    bonuses: BTreeMap<u16, [u8; 272]>,
+}
+impl LoadoutTables {
+    pub fn load(exe: &Path) -> Result<Self> {
+        verify_executable(exe)?;
+        let a = Archive::read(exe, Source::Parameters)?;
+        let (skills, exact) = Table::<196>::read_checked(
+            &a,
+            351,
+            1191,
+            0,
+            "945eca33a27290b8ad60f937d5092f32a2779603c43dd55137e1c297b8411a10",
+        )?;
+        check(exact, "skill digest")?;
+        let bonuses = bonus_rows(&a)?;
+        skills.index(0x18)?;
+        bonuses.index(0x80)?;
+        Ok(Self {
+            skills: skills
+                .records
+                .into_iter()
+                .map(|r| (word(&r, 0x18), r))
+                .collect(),
+            bonuses: bonuses
+                .records
+                .into_iter()
+                .map(|r| (word(&r, 0x80), r))
+                .collect(),
+        })
+    }
+    /// Conditional reproduction only. Live configuration switches are unavailable.
+    pub fn default_skill_count(&self, rows: &[[u16; 3]]) -> Option<u32> {
+        rows.iter().try_fold(0, |n, r| {
+            let v = self.skills.get(&r[0])?;
+            Some(n + u32::from(v[0xb9] & 0xfd == 0 && v[0xad] == 0))
+        })
+    }
+    pub fn prestige_cost(&self, rows: &[[u16; 2]]) -> Option<u32> {
+        rows.iter().try_fold(0u32, |n, &[key, level]| {
+            let r = self.bonuses.get(&key)?;
+            if u32::from(level) > long(r, 0x8c) || level > 30 {
+                return None;
+            }
+            (0..=level).try_fold(n, |sum, i| {
+                sum.checked_add(long(r, 0x94 + 4 * usize::from(i)))
+            })
+        })
+    }
+}
+
+#[test]
+fn loadout_three_locales_and_costs() -> Result<()> {
+    let Some(exe) = crate::pc30001_test_input::game() else {
+        return Ok(());
+    };
+    let t = LoadoutTables::load(&exe)?;
+    assert_eq!(t.prestige_cost(&[[41768, u16::MAX]]), None);
+    for locale in [Locale::Chinese, Locale::English, Locale::Japanese] {
+        let c = Catalog::load(&exe, locale)?;
+        let names = c.loadout_names(&exe)?;
+        assert!(names.guardians.contains_key(&37) && names.guardians.contains_key(&380));
+        assert!(c.items[&48491].core && !c.items[&23694].name.is_empty());
+        assert!(!names.bonuses.is_empty() && !c.skills.is_empty());
+        if locale == Locale::Chinese {
+            assert_eq!(names.guardians[&37], "凰");
+            assert_eq!(names.bonuses.len(), 36);
+        }
+    }
+    Ok(())
+}
+
 pub struct Resources {
     pub item: Table<416>,
     pub authored_rewards: Vec<crate::equipment_rules::AuthoredRewardDescriptor>,

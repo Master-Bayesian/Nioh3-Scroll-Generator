@@ -446,7 +446,55 @@ pub struct Catalog {
     pub level_curve: Vec<[u16; 5]>,
 }
 
+/// Missing localized messages stay absent, even when two other IDs share a label.
+pub struct LoadoutNames {
+    pub guardians: BTreeMap<u32, String>,
+    pub bonuses: BTreeMap<u16, String>,
+}
 impl Catalog {
+    pub fn loadout_names(&self, exe: &Path) -> Result<LoadoutNames> {
+        verify_executable(exe)?;
+        let a = Archive::read(exe, Source::Parameters)?;
+        let strings = Archive::read(exe, Source::Messages)?;
+        let mut texts = BTreeMap::new();
+        for i in self.locale.bundles() {
+            decode_text(&strings.bytes(i)?, &mut texts)?;
+        }
+        let spirits = a.bytes(574)?;
+        check(
+            spirits.len() == 22183
+                && long(&spirits, 4) == 58
+                && nioh3_save::sha256_hex(&spirits)
+                    == "c90e9ee26974a47062425d7c24128cc9cbc039783f43ad8524e3eb504507d71e",
+            "guardian table",
+        )?;
+        let mut guardians = BTreeMap::new();
+        for r in spirits[8..8 + 58 * 256].as_chunks::<256>().0 {
+            if let Some(name) = texts.get(&long(r, 44)).filter(|s| !s.is_empty()) {
+                check(
+                    guardians.insert(long(r, 36), name.clone()).is_none(),
+                    "duplicate guardian",
+                )?;
+            }
+        }
+        let groups = rows(&a, 329, 1260, 112, 0)?;
+        let index = lookup(&groups, 112, 12)?;
+        let mut bonuses = BTreeMap::new();
+        for r in crate::resources::bonus_rows(&a)?.rows() {
+            if let Some(effect) = index
+                .get(&word(r, 0x88))
+                .and_then(|g| texts.get(&long(g, 44)))
+                .filter(|v| !v.is_empty())
+            {
+                check(
+                    bonuses.insert(word(r, 0x80), effect.clone()).is_none(),
+                    "duplicate bonus",
+                )?;
+            }
+        }
+        Ok(LoadoutNames { guardians, bonuses })
+    }
+
     pub fn load(exe: &Path, locale: Locale) -> Result<Self> {
         verify_executable(exe)?;
         let params = Archive::read(exe, Source::Parameters)?;

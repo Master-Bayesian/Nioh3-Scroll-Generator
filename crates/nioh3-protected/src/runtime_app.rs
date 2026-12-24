@@ -1644,6 +1644,37 @@ mod imp {
         /// `runtime.character_snapshot`: the loaded character's currencies and
         /// every owned equipment record, read twice and published only when
         /// both reads agree.
+        fn loadout(&mut self, params: &Value) -> Result<Value, HostError> {
+            use nioh3_runtime::inventory::{InventoryProcess, ProcessInventoryMemory};
+            let exe = self.admit_runtime_feature("live_character")?;
+            if exe.version != nioh3_domain::loadout::BUILD
+                || self.resource_version != Some((3, 0, 2, 0))
+            {
+                return Err(crate::loadout::unsupported());
+            }
+            let process = Self::open_supported_reader_for(&exe)?;
+            let identity = InventoryProcess {
+                pid: exe.pid,
+                creation_filetime: exe.creation_filetime,
+            };
+            let (view, snapshot) = nioh3_runtime::loadout::capture(
+                &ProcessInventoryMemory::new(&process),
+                &exe.version,
+                &exe.sha256,
+                identity,
+                crate::loadout::selection(params)?,
+            )
+            .map_err(|_| crate::loadout::stale())?;
+            crate::loadout::project(
+                &view,
+                params,
+                &snapshot,
+                None,
+                crate::pc30001::installed()?,
+                std::path::Path::new(&exe.path),
+            )
+        }
+
         fn character_snapshot(&mut self) -> Result<Value, HostError> {
             use nioh3_runtime::character::LiveItemContainer;
             use nioh3_runtime::inventory::ProcessInventoryMemory;
@@ -3634,6 +3665,7 @@ mod imp {
             match operation {
                 "status" => self.status(),
                 "scroll_completion_plan" => self.completion_plan(&params, ctx.cancel_flag()),
+                "loadout_index" | "loadout_detail" => self.loadout(&params),
                 "equipment_collection"
                 | "equipment_batch_review"
                 | "apply_equipment_batch"

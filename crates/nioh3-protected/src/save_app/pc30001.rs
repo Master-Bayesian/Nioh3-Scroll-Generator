@@ -158,7 +158,7 @@ impl Installed {
         }
     }
 
-    fn preview(&mut self, candidate: &Value) -> Result<Value, HostError> {
+    pub(super) fn preview(&mut self, candidate: &Value) -> Result<Value, HostError> {
         Ok(self.preview_result(candidate)?["transfer"].take())
     }
 
@@ -537,6 +537,10 @@ impl SaveSource {
             | "prepare_install_many"
             | "template"
             | "prepare_edit"
+            | "loadout_index"
+            | "loadout_detail"
+            | "loadout_review"
+            | "prepare_loadout_items"
             | "equipment_collection"
             | "equipment_batch_review"
             | "prepare_equipment_batch"

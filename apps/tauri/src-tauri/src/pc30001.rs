@@ -160,7 +160,13 @@ pub fn allowed(channel: &str, value: &Value) -> bool {
         "operations:execute" => value["method"].as_str().is_some_and(|m| {
             if matches!(
                 m,
-                "save.equipment_unlock_preview"
+                "save.loadout_index"
+                    | "runtime.loadout_index"
+                    | "save.loadout_detail"
+                    | "runtime.loadout_detail"
+                    | "save.loadout_review"
+                    | "save.prepare_loadout_items"
+                    | "save.equipment_unlock_preview"
                     | "save.equipment_collection"
                     | "runtime.equipment_collection"
                     | "save.equipment_batch_review"
@@ -173,6 +179,9 @@ pub fn allowed(channel: &str, value: &Value) -> bool {
                     | "runtime.equipment_unlock_all"
             ) {
                 return value["params"].is_object();
+            }
+            if m.contains("loadout") {
+                return false;
             }
             if m.starts_with("runtime.title_progress_") || m.starts_with("save.title_progress_") {
                 return matches!(

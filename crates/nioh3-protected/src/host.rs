@@ -488,6 +488,23 @@ fn dispatch(
             if !method.starts_with(role.prefix()) {
                 return Err(HostError::role_mismatch());
             }
+            if method.contains("loadout")
+                && !matches!(
+                    (role, method),
+                    (
+                        Role::Save,
+                        "save.loadout_index"
+                            | "save.loadout_detail"
+                            | "save.loadout_review"
+                            | "save.prepare_loadout_items"
+                    ) | (
+                        Role::Runtime,
+                        "runtime.loadout_index" | "runtime.loadout_detail"
+                    )
+                )
+            {
+                return Err(HostError::role_mismatch());
+            }
             if method == "runtime.status" {
                 if jobs.idle() {
                     try_refresh_runtime_status(application, control);

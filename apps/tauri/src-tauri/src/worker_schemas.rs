@@ -226,6 +226,15 @@ fn merge_editor_extension(
             }
         }
     }
+    if requests
+        .iter()
+        .filter_map(|v| v["properties"]["method"]["const"].as_str())
+        .collect::<std::collections::BTreeSet<_>>()
+        .len()
+        != requests.len()
+    {
+        return Err("missing or duplicate extension method".into());
+    }
     req_variants.extend(requests.iter().cloned());
     let definitions = extension["definitions"]
         .as_object()
@@ -268,7 +277,43 @@ fn merge_editor_extension(
             return Err(format!("duplicate job kind: {kind}"));
         }
     }
+    if kinds
+        .iter()
+        .filter_map(Value::as_str)
+        .collect::<std::collections::BTreeSet<_>>()
+        .len()
+        != kinds.len()
+    {
+        return Err("missing or duplicate extension job".into());
+    }
     job_kinds.extend(kinds.iter().cloned());
+    // An additive result union alone permits swapping two completed jobs.
+    if let Some(results) = extension.get("job_results") {
+        let results = results
+            .as_object()
+            .filter(|map| map.len() == kinds.len())
+            .ok_or("incomplete job results")?;
+        let guards = response["definitions"]["ProtectedJob"]
+            .as_object_mut()
+            .ok_or("missing job")?
+            .entry("allOf")
+            .or_insert_with(|| json!([]))
+            .as_array_mut()
+            .ok_or("invalid job constraints")?;
+        for kind in kinds {
+            let name = results
+                .get(kind.as_str().ok_or("invalid job kind")?)
+                .and_then(Value::as_str)
+                .filter(|name| definitions.contains_key(*name))
+                .ok_or("missing job result")?;
+            guards.push(json!({
+                "if":{"properties":{"kind":{"const":kind}}},
+                "then":{"if":{"properties":{"state":{"const":"completed"}}},
+                        "then":{"properties":{"result":{"$ref":format!("#/definitions/{name}")}}},
+                        "else":{"properties":{"result":{"type":"null"}}}}
+            }));
+        }
+    }
     Ok(())
 }
 
@@ -405,7 +450,14 @@ pub(super) fn compile_schemas(
     if pc30001 {
         match role {
             "offline_search" => extend_search(&mut request, &mut response)?,
-            "save" | "runtime" => extend_protected(&mut request, &mut response)?,
+            "save" | "runtime" => {
+                extend_protected(&mut request, &mut response)?;
+                merge_editor_extension(
+                    &mut request,
+                    &mut response,
+                    include_str!("../../../../packages/contracts/loadout-extension.json"),
+                )?;
+            }
             _ => return Err("INVALID_ROLE".into()),
         }
     }
@@ -2146,5 +2198,68 @@ fn affix_schema_closed_and_bound() -> Result<(), String> {
     let raw = include_str!("../../../../packages/contracts/equipment-affix-extension.json");
     merge_editor_extension(&mut req, &mut res, raw)?;
     assert!(merge_editor_extension(&mut req, &mut res, raw).is_err());
+    Ok(())
+}
+
+#[test]
+fn loadout_closed_jobs_and_frozen_digest() -> Result<(), String> {
+    let request = include_bytes!("../../../../packages/contracts/protected-request.schema.json");
+    let response = include_bytes!("../../../../packages/contracts/protected-response.schema.json");
+    let hash = "b".repeat(64);
+    let save = "c".repeat(32);
+    let mut wire =
+        json!({"protocol":1,"id":"q","method":"save.loadout_index","params":{"save_id":save}});
+    assert!(!compile_schemas("save", request, response, false)?
+        .request
+        .is_valid(&wire));
+    for role in ["save", "runtime"] {
+        let schemas = compile_schemas(role, request, response, true)?;
+        assert_eq!(
+            schemas.digest,
+            "e72032aba64cbeb56f679a3d4d03372965f99c6dda565bc3fae45b5a1dbacef7"
+        );
+        for (method, params) in [
+            ("save.loadout_index", json!({"save_id":save})),
+            ("runtime.loadout_index", json!({})),
+            (
+                "save.loadout_detail",
+                json!({"save_id":save,"snapshot_ref":hash,"selection":{"kind":"preset","index":19}}),
+            ),
+            (
+                "runtime.loadout_detail",
+                json!({"snapshot_ref":hash,"selection":{"kind":"active"}}),
+            ),
+            (
+                "save.loadout_review",
+                json!({"save_id":save,"source_sha256":hash,"scope":"all","package":"{}","choices":[]}),
+            ),
+            (
+                "save.prepare_loadout_items",
+                json!({"save_id":save,"source_sha256":hash,"family":"equipment","review_ref":hash,"selected_refs":["r01"]}),
+            ),
+        ] {
+            if !method.starts_with(role) {
+                continue;
+            }
+            wire["method"] = json!(method);
+            wire["params"] = params;
+            assert!(schemas.request.is_valid(&wire), "{method}");
+            wire["params"]["path"] = json!("forbidden");
+            assert!(!schemas.request.is_valid(&wire));
+            let job = json!({"protocol":1,"id":"q","ok":true,"result":{"kind":method,"job_id":"a".repeat(32),"sequence":1,"state":"running","progress":null,"error":null,"cancellable":false,"result":null}});
+            assert!(schemas.response.is_valid(&job), "{method}");
+        }
+        let mut reply = json!({"protocol":1,"id":"q","ok":true,"result":{"loadout_review":{"review_ref":hash,"expires_in_seconds":600,"rows":[],"counts":{"matched":0,"missing":0,"storage":0,"eligible":0,"ambiguous":0},"blocked":false,"unchanged":[],"unsupported":[],"eligible_families":[]}}});
+        assert!(schemas.response.is_valid(&reply));
+        let mut job = json!({"protocol":1,"id":"q","ok":true,"result":{
+            "job_id":"a".repeat(32),"kind":"save.loadout_review","state":"completed","sequence":2,
+            "cancellable":false,"progress":null,"result":reply["result"],"error":null
+        }});
+        assert!(schemas.response.is_valid(&job));
+        job["result"]["kind"] = json!("save.loadout_detail");
+        assert!(!schemas.response.is_valid(&job));
+        reply["result"]["loadout_review"]["account"] = json!(1);
+        assert!(!schemas.response.is_valid(&reply));
+    }
     Ok(())
 }

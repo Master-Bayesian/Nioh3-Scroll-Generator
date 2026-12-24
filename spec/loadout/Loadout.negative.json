@@ -1,0 +1,44 @@
+[
+  {
+    "name": "drop-Pin",
+    "overrides": {
+      "Pin": false
+    },
+    "expected": "Invariant SameReviewedSource is violated"
+  },
+  {
+    "name": "drop-SaveOnly",
+    "overrides": {
+      "SaveOnly": false
+    },
+    "expected": "Invariant NoRuntimeMutation is violated"
+  },
+  {
+    "name": "drop-Once",
+    "overrides": {
+      "Once": false
+    },
+    "expected": "Invariant NoDuplicateCommit is violated"
+  },
+  {
+    "name": "drop-Decoded",
+    "overrides": {
+      "Decoded": false
+    },
+    "expected": "Invariant NoOpaqueImport is violated"
+  },
+  {
+    "name": "drop-Scope",
+    "overrides": {
+      "Scope": false
+    },
+    "expected": "Invariant UnchangedUnselected is violated"
+  },
+  {
+    "name": "drop-Fence",
+    "overrides": {
+      "Fence": false
+    },
+    "expected": "Invariant RecoveryBlocksWrite is violated"
+  }
+]

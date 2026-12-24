@@ -1,0 +1,623 @@
+use super::*;
+use crate::Contract;
+use nioh3_domain::loadout::{preset, SourceSelection, STRIDE};
+use nioh3_save::{loadout::inspect, UserLayout};
+use std::fs;
+
+fn contract() -> std::result::Result<Contract, String> {
+    let mut c =
+        Contract::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/contracts"))?;
+    assert!(!c.request_valid(
+        &json!({"protocol":1,"id":"q","method":"runtime.loadout_index","params":{}})
+    ));
+    c.enable_pc30001()?;
+    assert_eq!(
+        c.digest(),
+        "e72032aba64cbeb56f679a3d4d03372965f99c6dda565bc3fae45b5a1dbacef7"
+    );
+    Ok(c)
+}
+fn check(c: &Contract, method: &str, params: &Value, result: &Value) {
+    let mut req = json!({"protocol":1,"id":"q","method":method,"params":params});
+    assert!(c.request_valid(&req), "{method} request");
+    req["params"]["plan_id"] = json!("forged");
+    assert!(!c.request_valid(&req));
+    let mut reply = json!({"protocol":1,"id":"q","ok":true,"result":result});
+    assert!(c.response_valid(&reply), "{method} direct");
+    reply["result"] = json!({"job_id":"a".repeat(32),"kind":method,"sequence":2,"state":"completed","cancellable":false,"error":null,"progress":null,"result":result});
+    assert!(c.response_valid(&reply), "{method} completed");
+    reply["result"]["kind"] = if method == "save.loadout_review" {
+        json!("save.loadout_detail")
+    } else {
+        json!("save.loadout_review")
+    };
+    assert!(!c.response_valid(&reply), "swapped {method}");
+}
+
+#[test]
+fn loadout_disposable_copy_and_shrine_projection(
+) -> std::result::Result<(), Box<dyn std::error::Error>> {
+    let (Some(path), Some(slot), Some(exe)) = (
+        std::env::var_os("LOADOUT_COPY"),
+        std::env::var_os("LOADOUT_PRESET"),
+        std::env::var_os("NIOH3_PC30001_EXECUTABLE"),
+    ) else {
+        return Ok(());
+    };
+    let bytes = fs::read(&path)?;
+    let capture = fs::read(&slot)?;
+    assert_eq!(
+        nioh3_save::sha256_hex(&bytes),
+        "2d2217d6a302389e9629b66f8e5cc2d21ffee2cbe24c066056b08e71788572a4"
+    );
+    assert_eq!(
+        nioh3_save::sha256_hex(&capture),
+        "b777ec82a799135a47d087ca7a84ea09589e6b3d9a25291134ed3d7ac0de1650"
+    );
+    let pc = crate::pc30001::installed()?;
+    let mut view = inspect(&bytes, SourceSelection::Active).map_err(decode_error)?;
+    let c = contract()?;
+    let hash = "a".repeat(64);
+    let exe = Path::new(&exe);
+    check(
+        &c,
+        "runtime.loadout_index",
+        &json!({}),
+        &project(&view, &json!({}), &hash, None, pc, exe)?,
+    );
+    let params = json!({"selection":{"kind":"active"},"snapshot_ref":hash});
+    let before = project(&view, &params, &hash, None, pc, exe)?;
+    check(&c, "runtime.loadout_detail", &params, &before);
+    let mut donor = preset(&capture).map_err(decode_error)?;
+    for (i, item) in donor.positions.iter().enumerate() {
+        if let Some(p) = item {
+            let active = view.active.positions[i].as_ref().ok_or("missing active")?;
+            assert!(
+                active.id() == p.id()
+                    && active.identity() == p.identity()
+                    && active.key() == p.key()
+            );
+            if ItemRole::at(i) == ItemRole::Scroll {
+                assert!(equivalent(
+                    &recipe(p, ItemRole::Scroll)?,
+                    &recipe(active, ItemRole::Scroll)?
+                ))
+            }
+        }
+    }
+    assert_eq!(donor.config.skills.len(), 881);
+    assert_eq!(donor.config.prestige.len(), 27);
+    view.selected = Some(donor.clone());
+    let params = json!({"save_id":"a".repeat(32),"selection":{"kind":"preset","index":5},"snapshot_ref":hash});
+    let detail = project(&view, &params, &hash, Some(&hash), pc, exe)?;
+    check(&c, "save.loadout_detail", &params, &detail);
+    let summary = &detail["loadout_detail"]["summary"];
+    assert_eq!(summary["default_branch_skills"], 552);
+    assert_eq!(summary["prestige_cost"], 11598);
+    let package = &detail["loadout_detail"]["package"];
+    assert!(parse(&package.to_string())? == *package);
+    for (pointer, value) in [
+        ("/schema", json!("nioh3-loadout/v2")),
+        ("/build", json!("3.0.1.0")),
+        ("/styles/0/positions/0/ref", json!("r30")),
+        ("/styles/1/positions/0/code", json!(15)),
+        ("/cores/0/polarity", json!("yin")),
+        ("/records/0/audit/status", json!("natural")),
+        ("/records/0/ref", json!("r02")),
+        ("/records/0/kind", json!("scroll")),
+        ("/records/0/item_id", json!(65536)),
+        ("/configuration/skills/0/0", json!(0)),
+    ] {
+        let mut bad = package.clone();
+        *bad.pointer_mut(pointer).ok_or("invalid pointer")? = value;
+        assert_eq!(parse(&bad.to_string()), Err(invalid()), "{pointer}");
+    }
+    for key in [
+        "account",
+        "serial",
+        "path",
+        "name",
+        "utc_seconds",
+        "inventory_key",
+        "raw",
+        "operation_id",
+    ] {
+        let mut bad = package.clone();
+        bad["records"][0]["audit"][key] = json!("forbidden");
+        assert_eq!(parse(&bad.to_string()), Err(invalid()));
+    }
+    let mut swapped = view.clone();
+    let d = swapped.selected.as_mut().ok_or("no detail")?;
+    d.positions.swap(0, 10);
+    assert!(project(&swapped, &params, &hash, Some(&hash), pc, exe).is_err());
+    for key in [
+        "account",
+        "serial",
+        "path",
+        "name",
+        "utc_seconds",
+        "inventory_key",
+        "record_hex",
+        "snapshot_ref",
+        "source_sha256",
+        "operation_id",
+    ] {
+        assert!(!package.to_string().contains(key))
+    }
+    for p in donor.positions.iter_mut().flatten() {
+        p.0[28..32].fill(77);
+        p.0[44..48].fill(82);
+    }
+    for index in [10, 21] {
+        let p = donor.positions[index].as_mut().ok_or("scroll")?;
+        p.0[2..6].fill(163);
+        p.0[20..24].fill(212);
+    }
+    view.headers[5].name = Some("DO_NOT_EXPORT".into());
+    view.headers[5].utc_seconds = u64::MAX;
+    view.selected = Some(donor);
+    assert!(
+        project(&view, &params, &hash, Some(&hash), pc, exe)?["loadout_detail"]["package"]
+            == *package
+    );
+    assert!(fs::read(path)? == bytes && fs::read(slot)? == capture);
+    Ok(())
+}
+
+fn u32_at(b: &mut [u8], at: usize, v: u32) {
+    b[at..at + 4].copy_from_slice(&v.to_le_bytes())
+}
+fn field(tag: u32, value: &[u8]) -> Vec<u8> {
+    [
+        tag.to_le_bytes().as_slice(),
+        &(value.len() as u32).to_le_bytes(),
+        value,
+    ]
+    .concat()
+}
+fn array(tag: u32, n: usize, rows: &[u8]) -> Vec<u8> {
+    field(tag, &[&(n as u32).to_le_bytes()[..], rows].concat())
+}
+fn rows(tag: u32, count: usize, fields: &[(u32, usize)]) -> Vec<u8> {
+    let row: Vec<u8> = fields
+        .iter()
+        .flat_map(|&(t, n)| field(t, &vec![0; n]))
+        .collect();
+    array(tag, count, &row.repeat(count))
+}
+fn synthetic() -> std::result::Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let mut b = vec![0; nioh3_save::USER_SAVE_BYTES];
+    b[..6].copy_from_slice(nioh3_save::USER_SAVE_MAGIC);
+    for (at, v) in [
+        (8, 0x3000001),
+        (0x15c, 0x3000001),
+        (0x14, 0x01100001),
+        (0x18, 0x158),
+        (0x1c, 0x900058),
+    ] {
+        u32_at(&mut b, at, v)
+    }
+    let mut at = 0x190;
+    for (start, tag, len) in [
+        (0x176f6e, 0xd73a7c7f, 400 * 232),
+        (0x18d9fa, 0xfe422a50, 4000 * 232),
+        (0x270306, 0x938a61dd, 2500 * 240),
+        (0x302ad2, 0xe255e585, 348000),
+        (0x357a3e, 0x7e3d5d38, 92800),
+        (0x36e4ca, 0, 0),
+    ] {
+        let end = start - 12;
+        if end > at {
+            u32_at(&mut b, at, start as u32);
+            u32_at(&mut b, at + 4, (end - at - 8) as u32)
+        }
+        if tag == 0 {
+            at = end;
+            break;
+        }
+        let a = array(tag, len, &vec![0; len]);
+        b[end..start + len].copy_from_slice(&a);
+        at = start + len;
+    }
+    let shortcut = |i: u32| {
+        [
+            field(0xf3ef06e4, &i.to_le_bytes()),
+            array(0x9b3f0b2c, 16, &[0; 32]),
+        ]
+        .concat()
+    };
+    for part in [
+        field(0xad8691ab, &201u32.to_le_bytes()),
+        field(0x7bf6f8b4, &9999u64.to_le_bytes()),
+        field(0xf39d4f09, &[0; 4]),
+        array(0x6b52db66, 2, &array(0x54b78304, 17, &[255; 68]).repeat(2)),
+        array(0xab0e9943, 10, &field(0x36bfe4b6, &[255; 4]).repeat(10)),
+        array(0xb9ed21b2, 2, &[shortcut(0), shortcut(1)].concat()),
+        array(0x607e11ff, 7, &[0; 28]),
+        array(0x3520992b, 2, &[0; 8]),
+        rows(
+            0x9bb231a2,
+            2000,
+            &[
+                (0xe6a3a9b0, 2),
+                (0xcc03f7b1, 1),
+                (0x5e296f9c, 1),
+                (0xc573e184, 2),
+                (0x5ea83962, 2),
+                (0x0474b37d, 8),
+            ],
+        ),
+        rows(
+            0x5b7b8239,
+            200,
+            &[
+                (0x36b39cc7, 2),
+                (0x53310fc2, 1),
+                (0xa4af439b, 4),
+                (0x27d63d4f, 4),
+            ],
+        ),
+        field(0x7e4e8121, &[0; 4]),
+        rows(
+            0x32af52f6,
+            4,
+            &[
+                (0xba6279e7, 2),
+                (0x9fbccab5, 4),
+                (0x15c9a99d, 4),
+                (0x512062d6, 4),
+            ],
+        ),
+        rows(
+            0x083c1325,
+            10,
+            &[(0xc95973d7, 4), (0x43720f86, 4), (0xf45a73bd, 4)],
+        ),
+        array(0x33966e95, 0x1700, &vec![0; 0x2e00]),
+        array(0x7083601d, 6, &[0; 12]),
+        array(0xe6de8251, 27, &array(0x601f2285, 4, &[0; 8]).repeat(27)),
+        field(0x5f81d21b, &1u32.to_le_bytes()),
+        array(0x7d6ab068, STRIDE * 20, &vec![0; STRIDE * 20]),
+    ] {
+        b[at..at + part.len()].copy_from_slice(&part);
+        at += part.len();
+    }
+    let start = UserLayout::Pc30001.scroll_start();
+    let s = &mut b[start..start + 232];
+    s[..2].copy_from_slice(&0xe604u16.to_le_bytes());
+    s[15] = 2;
+    s[27] = 1;
+    s[48] = 4;
+    u32_at(s, 20, 123);
+    u32_at(s, 28, 2);
+    u32_at(s, 40, 100);
+    nioh3_save::patch_user_checksum(&mut b)?;
+    Ok(b)
+}
+#[test]
+fn loadout_synthetic_framing() -> std::result::Result<(), Box<dyn std::error::Error>> {
+    let mut b = synthetic()?;
+    let view = inspect(&b, SourceSelection::Active).map_err(decode_error)?;
+    assert_eq!(view.coverage, Coverage::Complete);
+    b[0x18d9fa - 12] ^= 1;
+    assert_eq!(
+        inspect(&b, SourceSelection::Active)
+            .map_err(decode_error)?
+            .coverage,
+        Coverage::Partial
+    );
+    Ok(())
+}
+
+#[test]
+fn loadout_review_prepare_commit_and_reimport(
+) -> std::result::Result<(), Box<dyn std::error::Error>> {
+    use nioh3_save::transaction::ProductPlanData;
+    let Some(exe) = std::env::var_os("NIOH3_PC30001_EXECUTABLE") else {
+        return Ok(());
+    };
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let tmp = std::env::temp_dir().join(format!("loadout-{}", new_snapshot_id()));
+    let path = tmp.join("123/SAVEDATA00/SAVEDATA.BIN");
+    fs::create_dir_all(path.parent().ok_or("directory")?)?;
+    let plain = synthetic()?;
+    fs::write(&path, nioh3_save::crypto::encrypt_container(&plain)?)?;
+    let mut app = SaveApplication::from_pc30001_with_contract(
+        tmp.join("state"),
+        &root.join("data"),
+        exe.clone().into(),
+        GameFileVersion(3, 0, 2, 0),
+        &root.join("packages/contracts"),
+        None,
+    )?;
+    let id = "b".repeat(32);
+    app.saves.insert(id.clone(), path.clone());
+    let c = contract()?;
+    let pc = crate::pc30001::installed()?;
+    for (family, slot) in [("equipment", 0), ("scroll", 10)] {
+        let before = fs::read(&path)?;
+        let hash = sha256_file(&path)?;
+        let init = json!({"save_id":id});
+        let index = app.dispatch("loadout_index", init.clone())?;
+        check(&c, "save.loadout_index", &init, &index);
+        let params = json!({"save_id":id,"snapshot_ref":index["loadout_index"]["snapshot_ref"],"selection":{"kind":"active"}});
+        let detail = app.dispatch("loadout_detail", params.clone())?;
+        check(&c, "save.loadout_detail", &params, &detail);
+        let (_, inventory) = app.current_inventory(&id)?;
+        let mut view = inspect(inventory.decrypted().as_bytes(), SourceSelection::Active)
+            .map_err(decode_error)?;
+        let expected;
+        let donor = if slot != 10 {
+            let item = {
+                pc.r.item
+                    .rows()
+                    .iter()
+                    .find(|r| {
+                        r[386] == 1 && pc.rules().item(crate::pc30001::word(*r, 338)).is_some()
+                    })
+                    .map(|r| crate::pc30001::word(r, 338))
+                    .ok_or("weapon")?
+            };
+            let add = json!({"item_id":item,"level":150,"rarity":4,"plus":0,"effects":[]});
+            let core = json!({"item_id":48491,"level":150,"rarity":4,"plus":0,"effects":[]});
+            let baseline = app.prepare_character_edit(
+                &json!({"save_id":id,"source_sha256":hash,"add":[add,core]}),
+            )?;
+            let baseline_id = baseline["plan_id"].as_str().ok_or("plan")?;
+            expected = app
+                .plans
+                .remove(baseline_id)
+                .ok_or("baseline")?
+                .save_plan
+                .product
+                .ok_or("product")?;
+            let ProductPlanData::Character { edits } = &expected else {
+                return Err("wrong plan".into());
+            };
+            let CharacterEdit::AddEquipment { record: core, .. } = &edits[1] else {
+                return Err("wrong core edit".into());
+            };
+            view.active.positions[22] = Some(Payload(core[..232].try_into()?));
+            let CharacterEdit::AddEquipment { record, .. } = &edits[0] else {
+                return Err("wrong edit".into());
+            };
+            Payload(record[..232].try_into()?)
+        } else {
+            let SaveSource::Pc30001(installed) = &mut app.source else {
+                return Err("install".into());
+            };
+            let candidate=installed.preview(&json!({"record_type":0xe604,"revision":2,"playthrough":3,"level":200,"rarity":4,"calamity_extra":false,"seed":16867}))?;
+            let recommended = installed.equipment.r.scroll_math.min_level as u16;
+            let (record, _) = installed.install(&inventory, &candidate, recommended, 2)?;
+            let snap = app.inventory(&id)?;
+            let baseline = app.prepare_install_many(
+                &id,
+                snap["snapshot_id"].as_str().ok_or("snapshot")?,
+                &json!([candidate]),
+                recommended,
+                2,
+            )?;
+            expected = app
+                .plans
+                .remove(baseline["plan_id"].as_str().ok_or("plan")?)
+                .ok_or("baseline")?
+                .save_plan
+                .product
+                .ok_or("product")?;
+            Payload(nioh3_save::codec::write_post_insertion_state(&record)?)
+        };
+        view.active.positions[slot] = Some(donor);
+        let donor = project(
+            &view,
+            &params,
+            params["snapshot_ref"].as_str().ok_or("ref")?,
+            Some(&hash),
+            pc,
+            Path::new(&exe),
+        )?;
+        let package = &donor["loadout_detail"]["package"];
+        let mut review = json!({"save_id":id,"source_sha256":hash,"scope":"all","choices":[],"package":package.to_string()});
+        let mut forged = package.clone();
+        forged["records"][0]["serial"] = json!("123");
+        let mut bad = review.clone();
+        bad["package"] = json!(forged.to_string());
+        assert!(app.dispatch("loadout_review", bad).is_err());
+        let selected = if slot == 0 {
+            vec!["r01", "r02"]
+        } else {
+            vec!["r01"]
+        };
+        let first = app.dispatch("loadout_review", review.clone())?;
+        check(&c, "save.loadout_review", &review, &first);
+        let receipt = &first["loadout_review"];
+        assert_eq!(
+            receipt["counts"]["eligible"],
+            selected.len(),
+            "{family} slot {slot} {receipt}"
+        );
+        let mut prep = json!({"save_id":id,"source_sha256":hash,"review_ref":receipt["review_ref"],"selected_refs":selected,"family":if family=="equipment"{"scroll"}else{"equipment"}});
+        assert!(app.dispatch("prepare_loadout_items", prep.clone()).is_err());
+        prep["family"] = json!(family);
+        assert!(app.dispatch("prepare_loadout_items", prep.clone()).is_err());
+        prep["review_ref"] =
+            app.dispatch("loadout_review", review.clone())?["loadout_review"]["review_ref"].clone();
+        app.loadout_review.as_mut().ok_or("missing review")?.expires = Instant::now();
+        assert_eq!(
+            app.dispatch("prepare_loadout_items", prep.clone()),
+            Err(stale())
+        );
+        if slot == 0 {
+            // Include an owned scroll between the missing weapon and core.
+            // Even an explicit mixed selection must never generate two plans.
+            let mut mixed = view.clone();
+            mixed.active.positions[10] = Some(
+                mixed
+                    .inventory
+                    .iter()
+                    .find(|r| r.bank == Bank::ScrollMain)
+                    .ok_or("scroll")?
+                    .payload
+                    .clone(),
+            );
+            let detail = project(
+                &mixed,
+                &params,
+                params["snapshot_ref"].as_str().ok_or("ref")?,
+                Some(&hash),
+                pc,
+                Path::new(&exe),
+            )?;
+            let mut mixed_review = review.clone();
+            mixed_review["package"] = json!(detail["loadout_detail"]["package"].to_string());
+            let result = app.dispatch("loadout_review", mixed_review)?;
+            let mut mixed_prep = prep.clone();
+            mixed_prep["review_ref"] = result["loadout_review"]["review_ref"].clone();
+            mixed_prep["selected_refs"] = json!(["r01", "r02", "r03"]);
+            assert_eq!(
+                app.dispatch("prepare_loadout_items", mixed_prep),
+                Err(unsupported())
+            );
+            assert!(app.plans.is_empty());
+        }
+        prep["review_ref"] =
+            app.dispatch("loadout_review", review.clone())?["loadout_review"]["review_ref"].clone();
+        let plan = app.dispatch("prepare_loadout_items", prep.clone())?;
+        check(&c, "save.prepare_loadout_items", &prep, &plan);
+        assert!(app.dispatch("prepare_loadout_items", prep).is_err());
+        let plan_id = plan["plan_id"].as_str().ok_or("missing plan")?;
+        let actual = &app.plans[plan_id].save_plan;
+        assert!(actual.product.as_ref() == Some(&expected));
+
+        let host = SaveTransformHost::register(&path)?;
+        let staged = match &expected {
+            ProductPlanData::Character { edits } => host.edit_character(edits)?,
+            ProductPlanData::InstallMany { requests } => host.install_many(requests)?,
+            ProductPlanData::Edit { .. }
+            | ProductPlanData::Delete { .. }
+            | ProductPlanData::Install { .. }
+            | ProductPlanData::EquipmentBatch { .. }
+            | ProductPlanData::EquipmentUnlock { .. }
+            | ProductPlanData::ShuraJade { .. } => return Err("unexpected plan".into()),
+        };
+        assert!(fs::read(&path)? == before);
+        let receipt = app.commit(plan_id)?;
+        assert_eq!(receipt["commit_status"], "committed");
+        let backup = app
+            .host()
+            .backup_dir(
+                receipt["details"]["backup_id"]
+                    .as_str()
+                    .ok_or("missing backup")?,
+            )
+            .join("SAVEDATA.BIN");
+        assert!(fs::read(&backup)? == before);
+        let after = fs::read(&path)?;
+        assert!(DecryptedSave::from_container(&after)?.as_bytes() == staged.plaintext);
+        app.commit(plan_id)?;
+        assert!(fs::read(&path)? == after);
+        assert_eq!(app.dispatch("loadout_review", review.clone()), Err(stale()));
+        review["source_sha256"] = json!(sha256_file(&path)?);
+        let repeat = app.dispatch("loadout_review", review)?;
+        assert_eq!(
+            repeat["loadout_review"]["counts"]["matched"],
+            selected.len()
+        );
+        assert_eq!(repeat["loadout_review"]["counts"]["eligible"], 0);
+        assert_eq!(repeat["loadout_review"]["blocked"], false);
+    }
+    fs::remove_dir_all(tmp)?;
+    Ok(())
+}
+
+#[test]
+fn loadout_capacity_aliases_and_storage() -> std::result::Result<(), Box<dyn std::error::Error>> {
+    let Some(exe) = std::env::var_os("NIOH3_PC30001_EXECUTABLE") else {
+        return Ok(());
+    };
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let data = root.join("data");
+    let mut app = SaveApplication::from_pc30001_with_contract(
+        std::env::temp_dir().join(new_snapshot_id()),
+        &data,
+        exe.clone().into(),
+        GameFileVersion(3, 0, 2, 0),
+        &root.join("packages/contracts"),
+        None,
+    )?;
+    let SaveSource::Pc30001(installed) = &mut app.source else {
+        return Err("missing install".into());
+    };
+    let pc = installed.equipment;
+    let mut bytes = synthetic()?;
+    let layout = UserLayout::Pc30001;
+    for i in 0..1999 {
+        let off = layout.equipment(i).ok_or("slot")?;
+        let record = &mut bytes[off..off + 240];
+        record[..2].copy_from_slice(&48491u16.to_le_bytes());
+        u32_at(record, 40, 20000 + i as u32);
+        u32_at(record, 232, 17);
+        u32_at(record, 236, 17);
+    }
+    nioh3_save::patch_user_checksum(&mut bytes)?;
+    let mut view = inspect(&bytes, SourceSelection::Active).map_err(decode_error)?;
+    let path = std::env::temp_dir().join("123/SAVEDATA00/SAVEDATA.BIN");
+    let inventory = SaveInventory::load(&path, DecryptedSave::new(bytes.clone())?, true)?;
+    view.active.positions[22] = Some(view.inventory[0].payload.clone());
+    let mut target = Target {
+        inventory: &inventory,
+        view: &view,
+        data: &data,
+        installed,
+    };
+    assert!(target.can_add(Family::Equipment, 1));
+    assert!(!target.can_add(Family::Equipment, 2));
+    let original = view.inventory[0].clone();
+    let mut p = original.payload.clone();
+    p.0[44] = 1;
+    assert_eq!(view.bind(&p, ItemRole::SoulCore), Binding::Missing);
+    p.0[44] = 0;
+    p.0[28] = 1;
+    assert_eq!(view.bind(&p, ItemRole::SoulCore), Binding::Unsupported);
+
+    let hash = "a".repeat(64);
+    let params = json!({"selection":{"kind":"active"},"snapshot_ref":hash});
+    let mut package = project(&view, &params, &hash, Some(&hash), pc, Path::new(&exe))?
+        ["loadout_detail"]["package"]
+        .take();
+    let mut request = json!({"save_id":"fixture","source_sha256":hash,"package":package.to_string(),"scope":"all","choices":[]});
+    target.view = &view;
+    let review = target.review(&request, &package)?;
+    assert_eq!(review["counts"]["ambiguous"], 1);
+    let choice = review["rows"][0]["choices"][1].clone();
+    request["choices"] = json!([{"ref":"r01","choice_ref":choice}]);
+    assert_eq!(target.review(&request, &package)?["counts"]["matched"], 1);
+    request["choices"][0]["choice_ref"] = json!("b".repeat(64));
+    assert!(target.review(&request, &package).is_err());
+    request["choices"] = json!([]);
+    let mut storage = view.clone();
+    storage.inventory = vec![original];
+    storage.inventory[0].bank = Bank::Storage;
+    storage.inventory[0].worn = None;
+    target.view = &storage;
+    assert_eq!(target.review(&request, &package)?["counts"]["storage"], 1);
+    package["records"][0]["fields"]["level"] = json!(150);
+    let mut partial = storage.clone();
+    partial.coverage = Coverage::Partial;
+    target.view = &partial;
+    assert_eq!(
+        target.review(&request, &package)?["rows"][0]["status"],
+        "unverified_coverage"
+    );
+    let mut full = view.clone();
+    full.inventory.push(full.inventory[0].clone());
+    target.view = &full;
+    assert!(!target.can_add(Family::Equipment, 1));
+    u32_at(&mut bytes, layout.generation_serial() + 4, 1);
+    nioh3_save::patch_user_checksum(&mut bytes)?;
+    let high = SaveInventory::load(&path, DecryptedSave::new(bytes)?, true)?;
+    target.view = &view;
+    target.inventory = &high;
+    assert!(!target.can_add(Family::Equipment, 1));
+    assert!(!target.can_add(Family::Scroll, 1));
+    Ok(())
+}
