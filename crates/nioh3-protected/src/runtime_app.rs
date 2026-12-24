@@ -200,6 +200,19 @@ fn native_executor_directory(state_root: &Path) -> PathBuf {
 }
 
 #[cfg(any(windows, test))]
+fn runtime_loadout_version_supported(
+    exe_version: &str,
+    resource_version: Option<(u16, u16, u16, u16)>,
+) -> bool {
+    // Packaged `--role runtime` starts without `--game-file-version`, so
+    // `resource_version` is `None` until a scroll-generation call populates it.
+    // Accept live PC 3.0.2.0 targets when unset or matching, and fail closed
+    // whenever a conflicting resource version is already pinned.
+    exe_version == nioh3_domain::loadout::BUILD
+        && resource_version.is_none_or(|v| v == (3, 0, 2, 0))
+}
+
+#[cfg(any(windows, test))]
 fn require_same_runtime_identity(
     expected: &crate::compatibility::ExecutableIdentity,
     actual: &crate::compatibility::ExecutableIdentity,
@@ -1647,9 +1660,7 @@ mod imp {
         fn loadout(&mut self, params: &Value) -> Result<Value, HostError> {
             use nioh3_runtime::inventory::{InventoryProcess, ProcessInventoryMemory};
             let exe = self.admit_runtime_feature("live_character")?;
-            if exe.version != nioh3_domain::loadout::BUILD
-                || self.resource_version != Some((3, 0, 2, 0))
-            {
+            if !super::runtime_loadout_version_supported(&exe.version, self.resource_version) {
                 return Err(crate::loadout::unsupported());
             }
             let process = Self::open_supported_reader_for(&exe)?;
@@ -4754,5 +4765,24 @@ mod count_reply_tests {
             let frame = json!({"protocol": 1, "id": "count", "ok": true, "result": reply});
             assert!(contract.response_valid(&frame), "{frame}");
         }
+    }
+
+    #[test]
+    fn runtime_loadout_version_gate_allows_lazy_pc302_runtime() {
+        assert!(super::runtime_loadout_version_supported("3.0.2.0", None));
+        assert!(super::runtime_loadout_version_supported(
+            "3.0.2.0",
+            Some((3, 0, 2, 0))
+        ));
+        assert!(!super::runtime_loadout_version_supported(
+            "3.0.2.0",
+            Some((3, 0, 1, 0))
+        ));
+        assert!(!super::runtime_loadout_version_supported(
+            "3.0.2.0",
+            Some((2, 0, 2, 0))
+        ));
+        assert!(!super::runtime_loadout_version_supported("3.0.1.0", None));
+        assert!(!super::runtime_loadout_version_supported("2.0.2.0", None));
     }
 }

@@ -1091,6 +1091,8 @@ impl Worker {
         let input = child.stdin.take();
         let mut output = child.stdout.take().unwrap();
         let mut stderr = child.stderr.take().unwrap();
+        let exit_data = data.clone();
+        let exit_role = role.to_string();
         // Drain bounded chunks. A full stderr pipe must never block a protected host.
         let category = format!("{role}-stderr");
         tokio::spawn(async move {
@@ -1160,6 +1162,15 @@ impl Worker {
                         }
                     }
                     Err(error) => {
+                        if let Ok(Some(status)) = reader.child.lock().await.try_wait() {
+                            let detail = match status.code() {
+                                Some(code) => {
+                                    format!("role={exit_role} exit_code=0x{:08x}", code as u32)
+                                }
+                                None => format!("role={exit_role} status={status}"),
+                            };
+                            crate::storage::log(&exit_data, "worker-exit", &detail);
+                        }
                         reader.fail(&error).await;
                         break;
                     }
