@@ -14,6 +14,7 @@ pub struct Memory {
     build: PlayerBuild,
     pub edits: RefCell<BTreeMap<u64, u8>>,
     pub ingot_owned: bool,
+    pub fail_read_container: Option<LiveItemContainer>,
 }
 impl Memory {
     pub fn put(&self, at: u64, data: &[u8]) {
@@ -32,6 +33,7 @@ impl Memory {
             build,
             edits: RefCell::new(BTreeMap::new()),
             ingot_owned: true,
+            fail_read_container: None,
         };
         for (rva, bytes) in offsets.sites {
             m.put(BASE + rva, bytes);
@@ -78,6 +80,9 @@ impl InventoryMemory for Memory {
             let start = crate::prestige::test_fixture::m_data(self.build) + kind.layout().0;
             let size = container.slots() * ITEM_RECORD_BYTES;
             if at == start && n == size {
+                if self.fail_read_container == Some(container) {
+                    return Err(fail("injected container read failure"));
+                }
                 let mut data = vec![0; size];
                 if self.ingot_owned && container == LiveItemContainer::Held {
                     data[..2].copy_from_slice(&0xdf4du16.to_le_bytes());
@@ -345,4 +350,138 @@ fn pc30002_glory_requires_equal_mirrors_and_other_resources_remain_editable() {
     assert!(desynced.plan("glory", 0, 502).is_err());
     assert!(desynced.plan("ingot", 0, 42).is_ok());
     assert!(snapshot_at(&m, NOW, PlayerBuild::Pc202).is_err());
+}
+
+#[test]
+fn ingot_ownership_container_failures_do_not_block_other_resources() {
+    for build in [PlayerBuild::Pc202, PlayerBuild::Pc30002] {
+        // Happy paths: Owned and Absent.
+        let mut owned = Memory::for_build(build);
+        let snap_owned = snapshot_at(&owned, NOW, build).unwrap();
+        assert_eq!(
+            snap_owned.ingot_ownership_state(),
+            IngotOwnershipState::Owned
+        );
+        assert_eq!(snap_owned.ingot_ownership_reason(), None);
+        assert_eq!(
+            snap_owned.json()["player_resources"]["ingot_ownership_state"],
+            "owned"
+        );
+        assert!(snap_owned.json()["player_resources"]["ingot_ownership_reason"].is_null());
+
+        owned.ingot_owned = false;
+        let snap_absent = snapshot_at(&owned, NOW, build).unwrap();
+        assert_eq!(
+            snap_absent.ingot_ownership_state(),
+            IngotOwnershipState::Absent
+        );
+        assert_eq!(snap_absent.ingot_ownership_reason(), None);
+        assert_eq!(snap_absent.json()["player_resources"]["ingot_owned"], false);
+        assert_eq!(
+            snap_absent.json()["player_resources"]["ingot_ownership_state"],
+            "absent"
+        );
+        assert!(snap_absent.plan("ingot", 0, 42).is_err());
+
+        // Degraded container paths: Held and Storage (read_failed, framing_mismatch, unrecognized_item_flags).
+        for (container, mode, expected_reason) in [
+            (
+                LiveItemContainer::Held,
+                "read_failed",
+                IngotOwnershipReason::HeldReadFailed,
+            ),
+            (
+                LiveItemContainer::Held,
+                "framing",
+                IngotOwnershipReason::HeldFramingMismatch,
+            ),
+            (
+                LiveItemContainer::Held,
+                "flags",
+                IngotOwnershipReason::HeldUnrecognizedItemFlags,
+            ),
+            (
+                LiveItemContainer::Storage,
+                "read_failed",
+                IngotOwnershipReason::StorageReadFailed,
+            ),
+            (
+                LiveItemContainer::Storage,
+                "framing",
+                IngotOwnershipReason::StorageFramingMismatch,
+            ),
+            (
+                LiveItemContainer::Storage,
+                "flags",
+                IngotOwnershipReason::StorageUnrecognizedItemFlags,
+            ),
+        ] {
+            let mut m = Memory::for_build(build);
+            let kind = match container {
+                LiveItemContainer::Held => crate::pc30001::Container::Held,
+                LiveItemContainer::Storage => crate::pc30001::Container::ScrollAux,
+            };
+            let start = crate::prestige::test_fixture::m_data(build) + kind.layout().0;
+            let size = container.slots() * ITEM_RECORD_BYTES;
+            match mode {
+                "read_failed" => m.fail_read_container = Some(container),
+                "framing" => m.put(start + size as u64, &9999u64.to_le_bytes()),
+                "flags" => {
+                    let slot_addr = start + ITEM_RECORD_BYTES as u64;
+                    m.put(slot_addr, &0x1234u16.to_le_bytes());
+                    m.put(slot_addr + 0x18, &0u32.to_le_bytes());
+                }
+                _ => unreachable!(),
+            }
+            let snap = snapshot_at(&m, NOW, build).unwrap();
+            assert_eq!(
+                snap.ingot_ownership_state(),
+                IngotOwnershipState::Unavailable,
+                "{build:?} {container:?} {mode}"
+            );
+            assert_eq!(
+                snap.ingot_ownership_reason(),
+                Some(expected_reason),
+                "{build:?} {container:?} {mode}"
+            );
+            let json = snap.json();
+            assert_eq!(json["player_resources"]["ingot_owned"], false);
+            assert_eq!(
+                json["player_resources"]["ingot_ownership_state"],
+                "unavailable"
+            );
+            assert_eq!(
+                json["player_resources"]["ingot_ownership_reason"],
+                expected_reason.as_str()
+            );
+            assert_eq!(snap.glory, 12345);
+            assert_eq!(snap.fragments, 12345);
+            assert_eq!(snap.clans.len(), 3);
+            // Ingot writes remain fail-closed.
+            assert!(snap.plan("ingot", 0, 42).is_err());
+            let mut writer = Writer::new(&m);
+            assert!(matches!(
+                apply_at(&m, &mut writer, &snap, "ingot", 0, 42, NOW),
+                LiveEditOutcome::Rejected(_)
+            ));
+            assert!(writer.writes.is_empty());
+            // Glory, Soul Fragments, and Clan Rank remain cleanly editable.
+            assert_eq!(
+                apply_at(&m, &mut writer, &snap, "fragments", 0, 54321, NOW),
+                LiveEditOutcome::Verified
+            );
+            let snap2 = snapshot_at(&m, NOW, build).unwrap();
+            assert_eq!(snap2.fragments, 54321);
+            assert_eq!(
+                apply_at(&m, &mut writer, &snap2, "glory", 0, 500, NOW),
+                LiveEditOutcome::Verified
+            );
+            let snap3 = snapshot_at(&m, NOW, build).unwrap();
+            assert_eq!(snap3.glory, 500);
+            assert_eq!(
+                apply_at(&m, &mut writer, &snap3, "clan_rank", 3, 9, NOW),
+                LiveEditOutcome::Verified
+            );
+        }
+    }
 }

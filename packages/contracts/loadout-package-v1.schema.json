@@ -24,12 +24,13 @@
           "partial_inventory",
           "opaque_configuration",
           "unavailable_shortcuts",
+          "shortcut_counts_unavailable",
           "unverified_history",
           "reserved_data"
         ]
       },
       "minItems": 0,
-      "maxItems": 5
+      "maxItems": 6
     },
     "character": {
       "type": "object",
@@ -490,12 +491,13 @@
                 "partial_inventory",
                 "opaque_configuration",
                 "unavailable_shortcuts",
+                "shortcut_counts_unavailable",
                 "unverified_history",
                 "reserved_data"
               ]
             },
             "minItems": 0,
-            "maxItems": 5
+            "maxItems": 6
           }
         },
         "required": [

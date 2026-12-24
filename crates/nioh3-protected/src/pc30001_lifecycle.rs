@@ -938,7 +938,24 @@ pub(super) fn adjudicate_detailed(
             )
             .is_ok()
             && eq::blacksmith_offer_shape_with_graces(&equipment.r, record, index, &grace_catalog);
-        allowed_grace |= natural_grace || smith_catalog_match;
+        // Manual Shura defilement sets bit 30 (0x4000_0000), which suppresses
+        // R5 Grace rerolling at 0x1EE41E8 during ShuraPurify (0x1EE400C) while
+        // 0x25015B8 skips Grace slots and 0x1EE43EC clears bits 10 and 30 on exit.
+        let purified_r4_grace = is_grace
+            && !natural_grace
+            && grade.get() == 5
+            && grace_slot_count == 1
+            && word(template, 0x154) == 0
+            && matches!(state.mode(), 1..=3)
+            && !eq::secondary(template)
+            && state.flags & (FORGED | SPECIAL_RECORD_FLAGS) == 0
+            && DefilementState::read(template, state.flags, record[0x0E]) == DefilementState::Clear
+            && slot.roll() == 0
+            && !slot.marked_star()
+            && !is_fixed_entry(entry)
+            && entry[14] & ROLE_ENTRY_MASK == nioh3_save::character::SlotRole::Grace.flag_bits()
+            && equipment.grace_allows(template, slot.effect, 4, state.crucible());
+        allowed_grace |= natural_grace || smith_catalog_match || purified_r4_grace;
         temperable[index] = if is_grace {
             smith_catalog_match || eq::blacksmith_offer_shape(&equipment.r, record, index)
         } else {
@@ -948,7 +965,8 @@ pub(super) fn adjudicate_detailed(
             let finding = Finding::NotInPool { slot: index };
             if smith_catalog_match {
                 blacksmith_grace_slots.push(index);
-            } else if !shape.findings.contains(&finding) && !temperable[index] {
+            } else if !purified_r4_grace && !shape.findings.contains(&finding) && !temperable[index]
+            {
                 if open_route.admits(&finding, &state)
                     || eq::secondary(template)
                         && (0..grade.get()).any(|old| {

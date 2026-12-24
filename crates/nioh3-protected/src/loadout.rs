@@ -140,10 +140,54 @@ pub fn recipe(p: &Payload, r: Role) -> Result<Value> {
     }
     Ok(json!({"kind":kind(r),"item_id":p.id(),"fields":fields,"effects":effects}))
 }
+/// Compare two portable recipes for build-relevant equivalence.
+///
+/// For equipment and Soul Cores, playable build identity (`kind`, `item_id`,
+/// `rarity`, `level`, `plus`, `hell`, `hell_skill`, `enhanced_skill`,
+/// `set_bonus_plus`, and each occupied effect's `effect_id`, `group`,
+/// `category`, `value`, `star`, `role`) must match, while instance history
+/// (`seed`, `familiarity`, `appearance_id`, `level_before_forge`, `quantity`,
+/// hidden `roll`, `fixed`, `skill`, and `familiarity` slot flags) is ignored.
+/// Scrolls retain exact recipe equivalence.
 pub fn equivalent(a: &Value, b: &Value) -> bool {
-    ["kind", "item_id", "fields", "effects"]
-        .iter()
-        .all(|k| a[*k] == b[*k])
+    if a["kind"] != b["kind"] || a["item_id"] != b["item_id"] {
+        return false;
+    }
+    match a["kind"].as_str() {
+        Some("equipment" | "soul_core") => {
+            let (af, bf) = (&a["fields"], &b["fields"]);
+            let fields_match = [
+                "rarity",
+                "level",
+                "plus",
+                "hell",
+                "hell_skill",
+                "enhanced_skill",
+                "set_bonus_plus",
+            ]
+            .iter()
+            .all(|k| af[*k] == bf[*k]);
+            if !fields_match {
+                return false;
+            }
+            let (Some(ae), Some(be)) = (a["effects"].as_array(), b["effects"].as_array()) else {
+                return false;
+            };
+            if ae.len() != 7 || be.len() != 7 {
+                return false;
+            }
+            ae.iter().zip(be.iter()).all(|(x, y)| match (x, y) {
+                (Value::Null, Value::Null) => true,
+                (Value::Object(_), Value::Object(_)) => {
+                    ["effect_id", "group", "category", "value", "star", "role"]
+                        .iter()
+                        .all(|k| x[*k] == y[*k])
+                }
+                _ => false,
+            })
+        }
+        _ => ["fields", "effects"].iter().all(|k| a[*k] == b[*k]),
+    }
 }
 pub fn audit(pc: &'static Equipment, p: &Payload, r: Role) -> &'static str {
     if r == Role::Scroll {
@@ -157,7 +201,7 @@ pub fn audit(pc: &'static Equipment, p: &Payload, r: Role) -> &'static str {
         _ => "unverified",
     }
 }
-fn coverage(v: &ReadOnlySnapshot, d: &Detail) -> Vec<&'static str> {
+fn coverage(v: &ReadOnlySnapshot, d: &Detail, runtime_active: bool) -> Vec<&'static str> {
     let mut out = vec!["opaque_configuration"];
     if v.coverage == Coverage::Partial {
         out.push("partial_inventory")
@@ -166,7 +210,11 @@ fn coverage(v: &ReadOnlySnapshot, d: &Detail) -> Vec<&'static str> {
         out.push("reserved_data")
     }
     if d.quantities.is_none() {
-        out.push("unavailable_shortcuts")
+        out.push(if runtime_active {
+            "unavailable_shortcuts"
+        } else {
+            "shortcut_counts_unavailable"
+        })
     }
     out
 }
@@ -218,7 +266,7 @@ pub fn project(
         return Ok(json!({"loadout_index":{
             "source_kind": if save {"save"} else {"runtime"}, "snapshot_ref": snapshot,
             "source_sha256": source, "build": BUILD, "active": character(&v.active),
-            "presets": presets, "coverage": coverage(v,&v.active), "capabilities": caps
+            "presets": presets, "coverage": coverage(v,&v.active,!save), "capabilities": caps
         }}));
     }
     if params["snapshot_ref"] != snapshot {
@@ -267,7 +315,8 @@ pub fn project(
         portable.records.push(row);
         portable.positions[i] = Some(index);
     }
-    let styles = styles(&portable, d, !save && v.selected.is_none());
+    let runtime_active = !save && v.selected.is_none();
+    let styles = styles(&portable, d, runtime_active);
     let cores = (0..8)
         .map(|i| {
             json!({
@@ -276,7 +325,7 @@ pub fn project(
             })
         })
         .collect::<Vec<_>>();
-    let cov = coverage(v, d);
+    let cov = coverage(v, d, runtime_active);
     let cfg = &d.config;
     let package = json!({
         "schema": "nioh3-loadout/v1", "game": "Nioh3", "build": BUILD,
@@ -488,5 +537,108 @@ mod tests {
         ] {
             assert_eq!(parse(raw), Err(invalid()))
         }
+    }
+    #[test]
+    fn loadout_build_relevant_equivalence_and_shortcut_coverage() -> Result<()> {
+        let base = json!({
+            "kind": "equipment",
+            "item_id": 0x98d8,
+            "fields": {
+                "appearance_id": 0x98d8, "quantity": 1,
+                "level": 200, "level_before_forge": 180,
+                "plus": 50, "familiarity": 999, "seed": 12345, "rarity": 5,
+                "hell": true, "hell_skill": 0x99af, "enhanced_skill": 0,
+                "set_bonus_plus": false
+            },
+            "effects": [
+                {"effect_id": 100, "group": 10, "value": 55, "roll": 94, "category": 3, "role": 0, "fixed": true, "star": true, "skill": false, "familiarity": true},
+                {"effect_id": 200, "group": 20, "value": 0, "roll": 0, "category": 12, "role": 2, "fixed": false, "star": false, "skill": false, "familiarity": false},
+                null, null, null, null, null
+            ]
+        });
+        // Instance history differences stay equivalent for equipment and soul_core.
+        let mut history_variant = base.clone();
+        history_variant["fields"]["seed"] = json!(54321);
+        history_variant["fields"]["familiarity"] = json!(0);
+        history_variant["fields"]["appearance_id"] = json!(0x1234);
+        history_variant["fields"]["level_before_forge"] = json!(200);
+        history_variant["fields"]["quantity"] = json!(2);
+        history_variant["effects"][0]["roll"] = json!(100);
+        history_variant["effects"][0]["fixed"] = json!(false);
+        history_variant["effects"][0]["skill"] = json!(true);
+        history_variant["effects"][0]["familiarity"] = json!(false);
+        assert!(equivalent(&base, &history_variant));
+
+        let mut core_a = base.clone();
+        core_a["kind"] = json!("soul_core");
+        let mut core_b = history_variant.clone();
+        core_b["kind"] = json!("soul_core");
+        assert!(equivalent(&core_a, &core_b));
+
+        // Build-relevant changes break equivalence.
+        for (ptr, val) in [
+            ("/item_id", json!(0xED80)),
+            ("/fields/rarity", json!(4)),
+            ("/fields/level", json!(199)),
+            ("/fields/plus", json!(49)),
+            ("/fields/hell", json!(false)),
+            ("/fields/hell_skill", json!(0)),
+            ("/fields/enhanced_skill", json!(123)),
+            ("/fields/set_bonus_plus", json!(true)),
+            ("/effects/0/effect_id", json!(101)),
+            ("/effects/0/value", json!(54)),
+            ("/effects/0/star", json!(false)),
+            ("/effects/1/role", json!(0)),
+            ("/effects/1", Value::Null),
+        ] {
+            let mut changed = base.clone();
+            *changed.pointer_mut(ptr).ok_or_else(invalid)? = val;
+            assert!(!equivalent(&base, &changed), "expected mismatch for {ptr}");
+        }
+
+        // Scrolls keep exact equivalence including seed / completion_salt / attempts.
+        let scroll = json!({
+            "kind": "scroll", "item_id": 0xe604,
+            "fields": {"seed": 1, "revision": 2, "rarity": 4, "level": 200, "playthrough": 3, "recommended_level": 100, "completion_salt": 0, "transfer_count": 2, "attempts": 3, "finished": false, "mirror_rarity": 4},
+            "effects": [null, null, null, null, null, null, null]
+        });
+        let mut scroll2 = scroll.clone();
+        scroll2["fields"]["seed"] = json!(2);
+        assert!(!equivalent(&scroll, &scroll2));
+
+        // FB-07 coverage distinguishes runtime active (no shortcut items) from sources that carry item_ids without counts.
+        let detail_no_counts = Detail {
+            level: 1,
+            shortcuts: [1; 32],
+            quantities: None,
+            ..Detail::default()
+        };
+        let detail_with_counts = Detail {
+            quantities: Some([5; 32]),
+            ..detail_no_counts.clone()
+        };
+        let snap = ReadOnlySnapshot {
+            coverage: Coverage::Complete,
+            headers: Vec::new(),
+            active: detail_no_counts.clone(),
+            selected: None,
+            inventory: Vec::new(),
+            equipment: [[0; 17]; 2],
+            cores: [0; 10],
+            current_style: 0,
+        };
+        assert_eq!(
+            coverage(&snap, &detail_no_counts, true),
+            vec!["opaque_configuration", "unavailable_shortcuts"]
+        );
+        assert_eq!(
+            coverage(&snap, &detail_no_counts, false),
+            vec!["opaque_configuration", "shortcut_counts_unavailable"]
+        );
+        assert_eq!(
+            coverage(&snap, &detail_with_counts, false),
+            vec!["opaque_configuration"]
+        );
+        Ok(())
     }
 }

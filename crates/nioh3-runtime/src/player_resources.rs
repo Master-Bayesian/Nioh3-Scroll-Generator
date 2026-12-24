@@ -229,6 +229,58 @@ pub fn rank(effective: u64) -> usize {
         .rposition(|v| effective >= *v)
         .unwrap_or(0)
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IngotOwnershipState {
+    Owned,
+    Absent,
+    Unavailable,
+}
+
+impl IngotOwnershipState {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Owned => "owned",
+            Self::Absent => "absent",
+            Self::Unavailable => "unavailable",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IngotOwnershipReason {
+    HeldReadFailed,
+    HeldFramingMismatch,
+    HeldUnrecognizedItemFlags,
+    StorageReadFailed,
+    StorageFramingMismatch,
+    StorageUnrecognizedItemFlags,
+}
+
+impl IngotOwnershipReason {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::HeldReadFailed => "held_read_failed",
+            Self::HeldFramingMismatch => "held_framing_mismatch",
+            Self::HeldUnrecognizedItemFlags => "held_unrecognized_item_flags",
+            Self::StorageReadFailed => "storage_read_failed",
+            Self::StorageFramingMismatch => "storage_framing_mismatch",
+            Self::StorageUnrecognizedItemFlags => "storage_unrecognized_item_flags",
+        }
+    }
+
+    fn from_error(err: &crate::character::ItemArrayError) -> Self {
+        use crate::character::{ItemArrayErrorKind as Kind, LiveItemContainer as Container};
+        match (err.container, err.kind) {
+            (Container::Held, Kind::ReadFailed) => Self::HeldReadFailed,
+            (Container::Held, Kind::FramingMismatch) => Self::HeldFramingMismatch,
+            (Container::Held, Kind::UnrecognizedItemFlags) => Self::HeldUnrecognizedItemFlags,
+            (Container::Storage, Kind::ReadFailed) => Self::StorageReadFailed,
+            (Container::Storage, Kind::FramingMismatch) => Self::StorageFramingMismatch,
+            (Container::Storage, Kind::UnrecognizedItemFlags) => Self::StorageUnrecognizedItemFlags,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Snapshot {
     pub pid: u32,
@@ -247,6 +299,8 @@ pub struct Snapshot {
     player_glory: u64,
     pub clans: Vec<Clan>,
     ingot_owned: bool,
+    ingot_ownership_state: IngotOwnershipState,
+    ingot_ownership_reason: Option<IngotOwnershipReason>,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Patch {
@@ -261,9 +315,17 @@ impl Snapshot {
     pub fn id(&self) -> String {
         format!("{:x}", Sha256::digest(format!("{self:?}")))
     }
+    pub fn ingot_ownership_state(&self) -> IngotOwnershipState {
+        self.ingot_ownership_state
+    }
+    pub fn ingot_ownership_reason(&self) -> Option<IngotOwnershipReason> {
+        self.ingot_ownership_reason
+    }
     pub fn json(&self) -> Value {
         json!({"player_resources":{"process_id":self.pid,"process_birth":self.birth.to_string(),
         "snapshot_id":self.id(),"experimental":true,"ingot_owned":self.ingot_owned,
+        "ingot_ownership_state":self.ingot_ownership_state.as_str(),
+        "ingot_ownership_reason":self.ingot_ownership_reason.map(IngotOwnershipReason::as_str),
         "ingot":self.ingot.to_string(),"ingot_max":INGOT_MAX.to_string(),
         "fragments":self.fragments.to_string(),"fragments_max":FRAGMENTS_MAX.to_string(),
         "glory":self.glory.to_string(),"glory_max":GLORY_MAX.to_string(),
@@ -294,10 +356,18 @@ impl Snapshot {
             return Err(fail("unexpected clan selector"));
         }
         match field {
-            "ingot" if value <= INGOT_MAX && self.ingot_owned => {
-                push(self.owner + 0x30, self.ingot, value, 8);
-                next.ingot = value;
-            }
+            "ingot" if value <= INGOT_MAX => match self.ingot_ownership_state {
+                IngotOwnershipState::Owned => {
+                    push(self.owner + 0x30, self.ingot, value, 8);
+                    next.ingot = value;
+                }
+                IngotOwnershipState::Absent => {
+                    return Err(fail("Silabar Ingot is not owned by this character"));
+                }
+                IngotOwnershipState::Unavailable => {
+                    return Err(fail("Silabar Ingot ownership check is unavailable"));
+                }
+            },
             "fragments" if value <= FRAGMENTS_MAX => {
                 push(self.owner + 0x20, self.fragments, value, 4);
                 next.fragments = value;
@@ -485,16 +555,29 @@ fn once(m: &dyn InventoryMemory, now: u64, build: PlayerBuild) -> Result<Snapsho
     if current_clan != 0 && !clans.iter().any(|c| c.id == current_clan) {
         return Err(fail("current clan record missing"));
     }
-    let mut ingot_owned = false;
+    let mut ingot_owned_found = false;
+    let mut ingot_ownership_reason = None;
     for container in crate::character::LiveItemContainer::ALL {
-        let array = crate::character::read_item_array(m, roots, container)
-            .map_err(|_| fail("item ownership layout unavailable"))?;
-        ingot_owned |= array
-            .as_chunks::<{ crate::character::ITEM_RECORD_BYTES }>()
-            .0
-            .iter()
-            .any(|r| r[..2] == [0x4d, 0xdf]);
+        match crate::character::read_item_array_typed(m, roots, container) {
+            Ok(array) => {
+                ingot_owned_found |= array
+                    .as_chunks::<{ crate::character::ITEM_RECORD_BYTES }>()
+                    .0
+                    .iter()
+                    .any(|r| r[..2] == [0x4d, 0xdf]);
+            }
+            Err(error) => {
+                ingot_ownership_reason = Some(IngotOwnershipReason::from_error(&error));
+                break;
+            }
+        }
     }
+    let ingot_ownership_state = match (ingot_ownership_reason, ingot_owned_found) {
+        (Some(_), _) => IngotOwnershipState::Unavailable,
+        (None, true) => IngotOwnershipState::Owned,
+        (None, false) => IngotOwnershipState::Absent,
+    };
+    let ingot_owned = ingot_ownership_state == IngotOwnershipState::Owned;
     Ok(Snapshot {
         pid: m.process().pid,
         birth: m.process().creation_filetime,
@@ -512,6 +595,8 @@ fn once(m: &dyn InventoryMemory, now: u64, build: PlayerBuild) -> Result<Snapsho
         player_glory,
         clans,
         ingot_owned,
+        ingot_ownership_state,
+        ingot_ownership_reason,
     })
 }
 pub fn snapshot_at(

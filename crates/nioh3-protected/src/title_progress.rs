@@ -505,7 +505,7 @@ mod live {
             }
         }
     }
-    fn evidence(v: &mut Value, report: native::Report) {
+    fn evidence(v: &mut Value, report: &native::Report) {
         v["cancel_requested"] = json!(report.cancelled || v["cancel_requested"] == true);
         v["released"] = json!(report.released);
         v["marker"] = json!(report.marker);
@@ -537,7 +537,7 @@ mod live {
             let _lock = receipts::admission(root)?;
             let mut v = lookup(root, &json!({"operation_id":old.id}))?.ok_or_else(io)?;
             if v["state"] == "uncertain" {
-                evidence(&mut v, report);
+                evidence(&mut v, &report);
                 Phase::Uncertain.apply(&mut v, Some("TITLE_PROGRESS_DISPATCH_UNCERTAIN"));
                 save(root, &mut v)?
             }
@@ -630,7 +630,7 @@ mod live {
             Completion::Unknown => "TITLE_PROGRESS_DISPATCH_UNCERTAIN",
             Completion::Refused => "TITLE_PROGRESS_REFUSED",
         };
-        evidence(&mut v, report);
+        evidence(&mut v, &report);
         if report.cancelled && report.attempted {
             v["primary_error"] = json!("TITLE_PROGRESS_CANCELLED")
         } else if c != Completion::Returned {

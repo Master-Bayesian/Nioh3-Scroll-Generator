@@ -20,9 +20,12 @@ use crate::mutation::live_fakes::{
 use crate::mutation::native_abi::{hex, LiveAddLayout, DISPATCH_SOURCE_OFFSET, PC_V201_LIVE_ADD};
 use crate::mutation::native_executor::{DispatchMode, LiveAddTransport, ReceiptStore};
 use crate::mutation::win_session::{
-    DebugEvent, DebugSession, OwnerThreadSnapshot, RemoteSession, RuntimeOwnerSession,
-    RuntimeOwnerSnapshot, ThreadContext, EXCEPTION_BREAKPOINT, EXCEPTION_SINGLE_STEP,
+    verify_stack_headroom_regions, DebugEvent, DebugSession, OwnerThreadSnapshot, RemoteSession,
+    RuntimeOwnerSession, RuntimeOwnerSnapshot, StackRegionProbe, ThreadContext,
+    EXCEPTION_BREAKPOINT, EXCEPTION_SINGLE_STEP,
 };
+
+pub const FAKE_OWNED_BREAKPOINT_ADDRESS: u64 = 0x7ff9_0000_1000;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
@@ -653,6 +656,12 @@ pub struct FakeDebugSession {
     pub freed: Vec<u64>,
     /// The deferred acknowledgement script, when a test provides one.
     pub script: Option<FakeSessionScript>,
+    /// Synthetic ntdll breakpoint address recognized as debugger-owned.
+    pub owned_breakpoint_address: u64,
+    /// Last `(entry, ack)` hardware breakpoints armed by this session.
+    pub armed_breakpoints: Option<(u64, u64)>,
+    /// Optional explicit stack memory map for headroom/guard-page tests.
+    pub stack_regions: Option<Vec<StackRegionProbe>>,
 }
 
 impl FakeDebugSession {
@@ -669,6 +678,9 @@ impl FakeDebugSession {
             fail_free: false,
             freed: Vec::new(),
             script: None,
+            owned_breakpoint_address: FAKE_OWNED_BREAKPOINT_ADDRESS,
+            armed_breakpoints: None,
+            stack_regions: None,
         }
     }
 
@@ -685,6 +697,9 @@ impl FakeDebugSession {
             fail_free: false,
             freed: Vec::new(),
             script: None,
+            owned_breakpoint_address: FAKE_OWNED_BREAKPOINT_ADDRESS,
+            armed_breakpoints: None,
+            stack_regions: None,
         }
     }
 }
@@ -841,7 +856,12 @@ impl DebugSession for FakeDebugSession {
         context.dr1 = acknowledgement;
         context.dr6 = 0;
         context.dr7 = (context.dr7 & !0xFFFF_00FF) | 5;
-        self.set_context(tid, &context)
+        self.set_context(tid, &context)?;
+        if let Some(thread) = self.owner.threads.get_mut(&tid) {
+            thread.was_armed = true;
+        }
+        self.armed_breakpoints = Some((entry, acknowledgement));
+        Ok(())
     }
 
     fn restore_threads(&mut self) -> Result<(), RuntimeError> {
@@ -885,14 +905,16 @@ impl RuntimeOwnerSession for FakeDebugSession {
                     Some(EXCEPTION_SINGLE_STEP) => {
                         let mut context =
                             self.contexts.get(&event.tid).copied().unwrap_or_default();
-                        if context.dr6 & 3 != 0 {
-                            context.dr6 &= !3;
+                        let owned = self.is_owned_single_step(event.tid, &context);
+                        if owned {
+                            let which = context.dr6 & 0xe00f;
+                            context.dr6 &= !which;
                             context.eflags |= 0x10000;
                             self.set_context(event.tid, &context)?;
                         }
-                        true
+                        owned
                     }
-                    Some(EXCEPTION_BREAKPOINT) => true,
+                    Some(EXCEPTION_BREAKPOINT) => self.is_owned_breakpoint(&event),
                     _ => false,
                 }
             } else {
@@ -913,6 +935,7 @@ impl RuntimeOwnerSession for FakeDebugSession {
             pid: self.pid,
             tid,
             exception_code: Some(EXCEPTION_BREAKPOINT),
+            exception_address: Some(self.owned_breakpoint_address),
             ..DebugEvent::default()
         });
         Ok(())
@@ -930,6 +953,7 @@ impl RuntimeOwnerSession for FakeDebugSession {
                 handle_provenance: "scripted_debug_event",
                 run_state: "exited",
                 cleanup_state: "exited",
+                was_armed: thread.was_armed,
                 error: None,
             })
             .collect::<Vec<_>>();
@@ -951,6 +975,7 @@ impl RuntimeOwnerSession for FakeDebugSession {
                 } else {
                     "armed"
                 },
+                was_armed: thread.was_armed,
                 error: (self.owner.faults.restore_tid == Some(thread.tid))
                     .then(|| "injected debug-register restore failure".to_string()),
             }
@@ -959,6 +984,36 @@ impl RuntimeOwnerSession for FakeDebugSession {
             debugger_state: self.owner.debugger_state,
             threads,
         }
+    }
+
+    fn has_writable_stack_headroom(
+        &mut self,
+        rsp: u64,
+        required_below: u64,
+        required_above: u64,
+    ) -> Result<bool, RuntimeError> {
+        if let Some(regions) = &self.stack_regions {
+            Ok(verify_stack_headroom_regions(
+                rsp,
+                required_below,
+                required_above,
+                regions,
+            ))
+        } else {
+            Ok(rsp.checked_sub(required_below).is_some()
+                && rsp.checked_add(required_above).is_some())
+        }
+    }
+
+    fn is_owned_breakpoint(&self, event: &DebugEvent) -> bool {
+        event.is_exception()
+            && event.exception_code == Some(EXCEPTION_BREAKPOINT)
+            && (event.pid == 0 || event.pid == self.pid)
+            && event.exception_address == Some(self.owned_breakpoint_address)
+    }
+
+    fn armed_breakpoints(&self) -> Option<(u64, u64)> {
+        self.armed_breakpoints
     }
 }
 
@@ -978,6 +1033,7 @@ pub struct FakeOwnedThread {
     pub state: FakeThreadState,
     pub original_debug: [u64; 6],
     pub current_debug: [u64; 6],
+    pub was_armed: bool,
     pub restored: bool,
 }
 
@@ -1080,6 +1136,7 @@ impl FakeRuntimeOwner {
                 state,
                 original_debug: debug,
                 current_debug: debug,
+                was_armed: false,
                 restored: false,
             },
         );

@@ -298,3 +298,216 @@ fn title_dispatch_rejects_non_idle_and_conflicting_dr_slots() {
     assert_eq!(h.calls, 0);
     f.release(&mut s).unwrap();
 }
+
+#[test]
+fn title_dispatch_rejects_insufficient_stack_headroom_and_guard_pages() {
+    use crate::mutation::win_session::{
+        StackRegionProbe, STACK_MEM_COMMIT, STACK_PAGE_GUARD, STACK_PAGE_NOACCESS,
+        STACK_PAGE_READWRITE,
+    };
+
+    // 1. Committed writable stack with < STACK_HEADROOM_BELOW bytes below RSP is rejected.
+    for regions in [
+        // Only 0x2000 bytes committed below SP (guard page below it).
+        vec![
+            StackRegionProbe {
+                base: SP - 0x5000,
+                size: 0x3000,
+                state: STACK_MEM_COMMIT,
+                protect: STACK_PAGE_READWRITE | STACK_PAGE_GUARD,
+            },
+            StackRegionProbe {
+                base: SP - 0x2000,
+                size: 0x4000,
+                state: STACK_MEM_COMMIT,
+                protect: STACK_PAGE_READWRITE,
+            },
+        ],
+        // Read-only region covering stack.
+        vec![StackRegionProbe {
+            base: SP - 0x8000,
+            size: 0x10000,
+            state: STACK_MEM_COMMIT,
+            protect: 0x02, // PAGE_READONLY
+        }],
+        // PAGE_NOACCESS region.
+        vec![StackRegionProbe {
+            base: SP - 0x8000,
+            size: 0x10000,
+            state: STACK_MEM_COMMIT,
+            protect: STACK_PAGE_NOACCESS,
+        }],
+        // Reserved (not MEM_COMMIT) region.
+        vec![StackRegionProbe {
+            base: SP - 0x8000,
+            size: 0x10000,
+            state: 0x2000, // MEM_RESERVE
+            protect: STACK_PAGE_READWRITE,
+        }],
+    ] {
+        let (mut s, mut f, mut h) = fixture();
+        s.stack_regions = Some(regions);
+        hit(&mut s, &mut f, &mut h, 1, false).unwrap();
+        assert_eq!(
+            h.calls, 0,
+            "must never latch without committed writable stack headroom"
+        );
+        assert!(f.entry.is_none());
+        f.release(&mut s).unwrap();
+    }
+
+    // 2. Two contiguous committed writable regions covering [SP - 0x4000, SP + 8) succeed.
+    let (mut s, mut f, mut h) = fixture();
+    s.stack_regions = Some(vec![
+        StackRegionProbe {
+            base: SP - 0x5000,
+            size: 0x3000,
+            state: STACK_MEM_COMMIT,
+            protect: STACK_PAGE_READWRITE,
+        },
+        StackRegionProbe {
+            base: SP - 0x2000,
+            size: 0x3000,
+            state: STACK_MEM_COMMIT,
+            protect: STACK_PAGE_READWRITE,
+        },
+    ]);
+    hit(&mut s, &mut f, &mut h, 1, false).unwrap();
+    assert_eq!(h.calls, 1);
+    assert!(f.entry.is_some());
+    s.memory
+        .write(f.allocation.unwrap() + 0x800, &result(3, 3, 1, 1));
+    hit(&mut s, &mut f, &mut h, 1, true).unwrap();
+    f.release(&mut s).unwrap();
+}
+
+#[test]
+fn title_dispatch_and_cleanup_barrier_discriminate_foreign_exceptions() {
+    use crate::mutation::native_fakes::FAKE_OWNED_BREAKPOINT_ADDRESS;
+
+    let (mut s, mut f, mut h) = fixture();
+    // 1. Foreign breakpoint before initial_break MUST NOT consume initial_break or be handled.
+    let foreign_bp = DebugEvent {
+        code: 1,
+        pid: 42,
+        tid: 1,
+        exception_code: Some(EXCEPTION_BREAKPOINT),
+        exception_address: Some(M + 0x1234),
+        ..Default::default()
+    };
+    s.events.push_back(foreign_bp);
+    let e = s.wait(0).unwrap().unwrap();
+    f.step(&mut s, &mut h, e, &AtomicBool::new(false)).unwrap();
+    assert!(
+        !f.initial_break,
+        "foreign breakpoint must not satisfy initial_break"
+    );
+    assert_eq!(s.owner.resumes.last(), Some(&(foreign_bp, false)));
+
+    // 2. Genuine owned ntdll attach breakpoint IS accepted once.
+    let owned_bp = DebugEvent {
+        code: 1,
+        pid: 42,
+        tid: 1,
+        exception_code: Some(EXCEPTION_BREAKPOINT),
+        exception_address: Some(FAKE_OWNED_BREAKPOINT_ADDRESS),
+        ..Default::default()
+    };
+    s.events.push_back(owned_bp);
+    let e = s.wait(0).unwrap().unwrap();
+    f.step(&mut s, &mut h, e, &AtomicBool::new(false)).unwrap();
+    assert!(f.initial_break);
+    assert_eq!(s.owner.resumes.last(), Some(&(owned_bp, true)));
+
+    // 3. A second owned-address breakpoint after initial_break is NOT silently swallowed.
+    s.events.push_back(owned_bp);
+    let e = s.wait(0).unwrap().unwrap();
+    f.step(&mut s, &mut h, e, &AtomicBool::new(false)).unwrap();
+    assert_eq!(s.owner.resumes.last(), Some(&(owned_bp, false)));
+
+    // 4. Inside cleanup_barrier, foreign breakpoints and foreign single-steps are continued
+    //    unhandled (false), while only the debugger-owned barrier breakpoint ends the barrier.
+    let foreign_cleanup_bp = DebugEvent {
+        code: 1,
+        pid: 42,
+        tid: 1,
+        exception_code: Some(EXCEPTION_BREAKPOINT),
+        exception_address: Some(M + 0x5678),
+        ..Default::default()
+    };
+    // Foreign single-step: dr6 bit 0 set on a mismatched RIP (not entry/ack).
+    let foreign_ss = DebugEvent {
+        code: 1,
+        pid: 42,
+        tid: 2,
+        exception_code: Some(EXCEPTION_SINGLE_STEP),
+        exception_address: Some(M + 0x9999),
+        ..Default::default()
+    };
+    {
+        let c2 = s.contexts.get_mut(&2).unwrap();
+        c2.rip = M + 0x9999;
+        c2.dr6 = 1;
+    }
+    s.events.push_back(foreign_cleanup_bp);
+    s.events.push_back(foreign_ss);
+    let mut diag = DispatchDiagnostics::default();
+    let barrier = cleanup_barrier(&mut s, &mut diag).unwrap();
+    assert_eq!(
+        barrier.exception_address,
+        Some(FAKE_OWNED_BREAKPOINT_ADDRESS)
+    );
+    assert_eq!(diag.breakpoint_exceptions, 1);
+    assert_eq!(diag.other_exceptions, 2);
+    assert!(s.owner.resumes.contains(&(foreign_cleanup_bp, false)));
+    assert!(s.owner.resumes.contains(&(foreign_ss, false)));
+    // Restore original context and finish release cleanly.
+    f.held = Some((barrier, true));
+    f.release(&mut s).unwrap();
+}
+
+#[test]
+fn title_dispatch_tracks_per_thread_restore_exited_and_unresolved_tids() {
+    // 1. Thread 2 exits normally before cleanup; Thread 1 is restored -> complete accounting.
+    let (mut s, mut f, mut h) = fixture();
+    let exit_tid2 = DebugEvent {
+        code: 4,
+        pid: 42,
+        tid: 2,
+        exit_code: Some(0),
+        ..Default::default()
+    };
+    s.events.push_back(exit_tid2);
+    let e = s.wait(0).unwrap().unwrap();
+    f.step(&mut s, &mut h, e, &AtomicBool::new(false)).unwrap();
+
+    f.release(&mut s).unwrap();
+    let report = f.report(true, &h.cancel);
+    assert!(report.thread_accounting.is_complete());
+    assert_eq!(report.thread_accounting.armed_tids, vec![(1, 1), (2, 2)]);
+    assert_eq!(report.thread_accounting.restored_tids, vec![(1, 1)]);
+    assert_eq!(report.thread_accounting.exited_tids, vec![(2, 2)]);
+    assert!(report.thread_accounting.unresolved_tids.is_empty());
+
+    // 2. Restore failure on tid 2 keeps (2, 2) in unresolved_tids and blocks release.
+    let (mut s, mut f, h) = fixture();
+    s.owner.faults.restore_tid = Some(2);
+    assert!(f.release(&mut s).is_err());
+    let snap = s.runtime_owner_snapshot();
+    let accounting = ThreadRestoreAccounting::from_snapshot(&snap);
+    assert!(!accounting.is_complete());
+    assert_eq!(accounting.armed_tids, vec![(1, 1), (2, 2)]);
+    assert_eq!(accounting.restored_tids, vec![(1, 1)]);
+    assert!(accounting.exited_tids.is_empty());
+    assert_eq!(accounting.unresolved_tids, vec![(2, 2)]);
+    // Clear fault and confirm release completes with both restored.
+    s.owner.faults.restore_tid = None;
+    f.release(&mut s).unwrap();
+    let final_report = f.report(true, &h.cancel);
+    assert!(final_report.thread_accounting.is_complete());
+    assert_eq!(
+        final_report.thread_accounting.restored_tids,
+        vec![(1, 1), (2, 2)]
+    );
+    assert!(final_report.thread_accounting.unresolved_tids.is_empty());
+}

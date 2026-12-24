@@ -6,7 +6,19 @@ type Digit = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
 export type LocalId = `r0${Digit}` | `r${1 | 2}${Digit | 0}` | "r30";
 export type Family = "equipment" | "scroll";
 export type Selection = { kind: "active" } | { kind: "preset"; index: number };
-export type Coverage = "partial_inventory" | "opaque_configuration" | "unavailable_shortcuts" | "unverified_history" | "reserved_data";
+export type Coverage = "partial_inventory" | "opaque_configuration" | "unavailable_shortcuts" | "shortcut_counts_unavailable" | "unverified_history" | "reserved_data";
+export type LoadoutExclusion =
+  | "reserved"
+  | "ineligible"
+  | "other_family"
+  | "unverified_coverage"
+  | "capacity_full"
+  | "scroll_modified_from_drop"
+  | "scroll_preview_failed"
+  | "scroll_install_mismatch"
+  | "equipment_builder_rejected"
+  | "equipment_equivalence_mismatch"
+  | "unsupported_item";
 export type Binding = "same_source_identity" | "equivalent_local_recipe" | "ambiguous" | "storage_only" | "missing" | "unverified_coverage" | "unsupported";
 type Audit = "modded" | "replayed" | "unverified" | "natural" | "unnatural" | "unknown";
 type Seven<T> = [T, T, T, T, T, T, T];
@@ -73,7 +85,7 @@ export type LoadoutDetail = Pick<LoadoutV1, "styles" | "cores" | "coverage"> & {
 };
 export type LoadoutReview = {
   review_ref: string; expires_in_seconds: number;
-  rows: { ref: LocalId; status: Binding; exclusion: "reserved" | "ineligible" | "other_family" | null; eligible: Family | null; choices: string[]; audit: Audit }[];
+  rows: { ref: LocalId; status: Binding; exclusion: LoadoutExclusion | null; eligible: Family | null; choices: string[]; audit: Audit }[];
   counts: { matched: number; missing: number; storage: number; ambiguous: number; eligible: number };
   blocked: boolean; unsupported: LocalId[]; unchanged: LocalId[]; eligible_families: Family[];
 };

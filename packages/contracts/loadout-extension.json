@@ -483,12 +483,13 @@
                   "partial_inventory",
                   "opaque_configuration",
                   "unavailable_shortcuts",
+                  "shortcut_counts_unavailable",
                   "unverified_history",
                   "reserved_data"
                 ]
               },
               "minItems": 0,
-              "maxItems": 5
+              "maxItems": 6
             },
             "capabilities": {
               "type": "array",
@@ -777,12 +778,13 @@
                   "partial_inventory",
                   "opaque_configuration",
                   "unavailable_shortcuts",
+                  "shortcut_counts_unavailable",
                   "unverified_history",
                   "reserved_data"
                 ]
               },
               "minItems": 0,
-              "maxItems": 5
+              "maxItems": 6
             },
             "bindings": {
               "type": "array",
@@ -874,12 +876,13 @@
                       "partial_inventory",
                       "opaque_configuration",
                       "unavailable_shortcuts",
+                      "shortcut_counts_unavailable",
                       "unverified_history",
                       "reserved_data"
                     ]
                   },
                   "minItems": 0,
-                  "maxItems": 5
+                  "maxItems": 6
                 },
                 "character": {
                   "type": "object",
@@ -1340,12 +1343,13 @@
                             "partial_inventory",
                             "opaque_configuration",
                             "unavailable_shortcuts",
+                            "shortcut_counts_unavailable",
                             "unverified_history",
                             "reserved_data"
                           ]
                         },
                         "minItems": 0,
-                        "maxItems": 5
+                        "maxItems": 6
                       }
                     },
                     "required": [
@@ -1569,7 +1573,20 @@
                     ]
                   },
                   "exclusion": {
-                    "enum": ["reserved", "ineligible", "other_family", null]
+                    "enum": [
+                      "reserved",
+                      "ineligible",
+                      "other_family",
+                      "unverified_coverage",
+                      "capacity_full",
+                      "scroll_modified_from_drop",
+                      "scroll_preview_failed",
+                      "scroll_install_mismatch",
+                      "equipment_builder_rejected",
+                      "equipment_equivalence_mismatch",
+                      "unsupported_item",
+                      null
+                    ]
                   },
                   "choices": {
                     "type": "array",

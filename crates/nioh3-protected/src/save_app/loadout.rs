@@ -23,6 +23,43 @@ fn capacity() -> HostError {
     fail("LOADOUT_CAPACITY")
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CreateExclusion {
+    CapacityFull,
+    ScrollModifiedFromDrop,
+    ScrollPreviewFailed,
+    ScrollInstallMismatch,
+    EquipmentBuilderRejected,
+    EquipmentEquivalenceMismatch,
+    UnsupportedItem,
+}
+
+impl CreateExclusion {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::CapacityFull => "capacity_full",
+            Self::ScrollModifiedFromDrop => "scroll_modified_from_drop",
+            Self::ScrollPreviewFailed => "scroll_preview_failed",
+            Self::ScrollInstallMismatch => "scroll_install_mismatch",
+            Self::EquipmentBuilderRejected => "equipment_builder_rejected",
+            Self::EquipmentEquivalenceMismatch => "equipment_equivalence_mismatch",
+            Self::UnsupportedItem => "unsupported_item",
+        }
+    }
+
+    fn into_host_error(self) -> HostError {
+        match self {
+            Self::CapacityFull => capacity(),
+            Self::ScrollModifiedFromDrop
+            | Self::ScrollPreviewFailed
+            | Self::ScrollInstallMismatch
+            | Self::EquipmentBuilderRejected
+            | Self::EquipmentEquivalenceMismatch
+            | Self::UnsupportedItem => unsupported(),
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Family {
     Equipment,
@@ -82,43 +119,54 @@ fn admit_review(review: &Value, scope: &Value, family: Family) -> Result<()> {
 }
 
 impl Target<'_> {
-    fn equipment(&self, row: &Value, taken: &[usize]) -> Result<(CharacterEdit, &'static str)> {
+    fn equipment(
+        &self,
+        row: &Value,
+        taken: &[usize],
+    ) -> std::result::Result<(CharacterEdit, &'static str), CreateExclusion> {
         let pc = self.installed.equipment;
         let plain = self.inventory.decrypted().as_bytes();
-        let (key, serial) = equipment_counters(plain).map_err(|_| unsupported())?;
+        let (key, serial) =
+            equipment_counters(plain).map_err(|_| CreateExclusion::UnsupportedItem)?;
         let advance = |n: u32| {
             n.checked_add(taken.len() as u32)
                 .filter(|v| *v != 0 && *v != u32::MAX)
-                .ok_or_else(capacity)
+                .ok_or(CreateExclusion::CapacityFull)
         };
         let (key, serial) = (advance(key)?, advance(serial)?);
         if self.view.inventory.iter().any(|x| {
             x.payload.identity().0 == u64::from(serial)
                 || (x.bank != Bank::ScrollMain && x.payload.key() == key)
         }) {
-            return Err(capacity());
+            return Err(CreateExclusion::CapacityFull);
         }
-        let slot_index = next_free_equipment_slot(plain, taken).ok_or_else(capacity)?;
-        let free = equipment_record(plain, slot_index).map_err(|_| capacity())?;
+        let slot_index =
+            next_free_equipment_slot(plain, taken).ok_or(CreateExclusion::CapacityFull)?;
+        let free =
+            equipment_record(plain, slot_index).map_err(|_| CreateExclusion::CapacityFull)?;
         let f = &row["fields"];
         let mut request = json!({
             "item_id":row["item_id"], "rarity":f["rarity"], "level":f["level"], "plus":f["plus"],
             "hell":f["hell"], "hell_skill":f["hell_skill"], "enhanced_skill":f["enhanced_skill"],
-            "seed":f["seed"]
+            "set_bonus_plus":f["set_bonus_plus"], "seed":f["seed"]
         });
-        let exact = |record: &[u8]| -> Result<bool> {
-            let fields = equipment_fields(record).map_err(|_| unsupported())?;
+        let exact = |record: &[u8]| -> std::result::Result<bool, CreateExclusion> {
+            let fields = equipment_fields(record)
+                .map_err(|_| CreateExclusion::EquipmentEquivalenceMismatch)?;
             let p = Payload(
                 record[..RECORD_BYTES]
                     .try_into()
-                    .map_err(|_| unsupported())?,
+                    .map_err(|_| CreateExclusion::EquipmentEquivalenceMismatch)?,
             );
+            let target_role = role(row).map_err(|_| CreateExclusion::UnsupportedItem)?;
+            let built_recipe = recipe(&p, target_role)
+                .map_err(|_| CreateExclusion::EquipmentEquivalenceMismatch)?;
             Ok(!fields.worn
                 && !fields.locked
                 && !fields.favorite
                 && p.identity().0 == u64::from(serial)
                 && p.key() == key
-                && equivalent(row, &recipe(&p, role(row)?)?))
+                && equivalent(row, &built_recipe))
         };
         let seeded = || -> Result<Vec<u8>> {
             let state = crate::equipment_seeds::state_from_save(
@@ -148,19 +196,31 @@ impl Target<'_> {
         {
             (record, "replayed")
         } else {
-            request.as_object_mut().ok_or_else(invalid)?.remove("seed");
-            let effects = row["effects"].as_array().ok_or_else(invalid)?;
-            request["effects"] = Value::Array(effects.iter().enumerate()
-                .filter(|(_, e)| !e.is_null())
-                .map(|(i,e)|json!({
-                    "index":i, "effect_id":e["effect_id"], "value":e["value"], "star":e["star"]
-                })).collect());
+            request
+                .as_object_mut()
+                .ok_or(CreateExclusion::UnsupportedItem)?
+                .remove("seed");
+            let effects = row["effects"]
+                .as_array()
+                .ok_or(CreateExclusion::UnsupportedItem)?;
+            request["effects"] = Value::Array(
+                effects
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, e)| !e.is_null())
+                    .map(|(i, e)| {
+                        json!({
+                            "index":i, "effect_id":e["effect_id"], "value":e["value"], "star":e["star"]
+                        })
+                    })
+                    .collect(),
+            );
             let new = crate::equipment_rules::new_equipment_for(self.data, &request, Some(pc))
-                .map_err(|_| unsupported())?;
-            let record =
-                build_equipment_record(free, &new, key, serial).map_err(|_| unsupported())?;
+                .map_err(|_| CreateExclusion::EquipmentBuilderRejected)?;
+            let record = build_equipment_record(free, &new, key, serial)
+                .map_err(|_| CreateExclusion::EquipmentBuilderRejected)?;
             if !exact(&record)? {
-                return Err(unsupported());
+                return Err(CreateExclusion::EquipmentEquivalenceMismatch);
             }
             (record, "modded")
         };
@@ -176,37 +236,65 @@ impl Target<'_> {
         ))
     }
 
-    fn scroll(&mut self, row: &Value) -> Result<InstallRequest> {
+    fn scroll(&mut self, row: &Value) -> std::result::Result<InstallRequest, CreateExclusion> {
         let f = &row["fields"];
-        let seed = param_u64(f, "seed")?;
+        let seed = param_u64(f, "seed").map_err(|_| CreateExclusion::UnsupportedItem)?;
+        let modified_markers = f["finished"] == true
+            || f["completion_salt"].as_u64().is_some_and(|salt| salt != 0)
+            || f["mirror_rarity"] != f["rarity"];
         let params = json!({
             "record_type": row["item_id"], "revision": f["revision"], "rarity": f["rarity"],
             "level": f["level"], "seed": seed, "playthrough": f["playthrough"],
             "calamity_extra": f["playthrough"]==5 && seed & 0x2000_0000!=0
         });
-        let candidate = self.installed.preview(&params).map_err(|_| unsupported())?;
-        if candidate["installable"] != true {
-            return Err(unsupported());
-        }
-        let transfer_count = param_u64(f, "transfer_count")? as u32;
+        let candidate = match self.installed.preview(&params) {
+            Ok(candidate) if candidate["installable"] == true => candidate,
+            _ => {
+                return Err(if modified_markers {
+                    CreateExclusion::ScrollModifiedFromDrop
+                } else {
+                    CreateExclusion::ScrollPreviewFailed
+                });
+            }
+        };
+        let transfer_count =
+            param_u64(f, "transfer_count").map_err(|_| CreateExclusion::UnsupportedItem)? as u32;
+        let recommended_level =
+            param_u64(f, "recommended_level").map_err(|_| CreateExclusion::UnsupportedItem)? as u16;
         let (candidate_record, _) = self
             .installed
             .install(
                 self.inventory,
                 &candidate,
-                param_u64(f, "recommended_level")? as u16,
+                recommended_level,
                 transfer_count,
             )
-            .map_err(|_| unsupported())?;
+            .map_err(|_| {
+                if modified_markers {
+                    CreateExclusion::ScrollModifiedFromDrop
+                } else {
+                    CreateExclusion::ScrollInstallMismatch
+                }
+            })?;
         let p = Payload(
             nioh3_save::codec::write_post_insertion_state(&candidate_record)
-                .map_err(|_| unsupported())?,
+                .map_err(|_| CreateExclusion::ScrollInstallMismatch)?,
         );
-        if !equivalent(row, &recipe(&p, ItemRole::Scroll)?)
-            || p.0[24] & 4 != 0
-            || p.identity().0 > u64::from(u32::MAX)
-        {
-            return Err(unsupported());
+        let fresh =
+            recipe(&p, ItemRole::Scroll).map_err(|_| CreateExclusion::ScrollInstallMismatch)?;
+        if !equivalent(row, &fresh) {
+            let modified = modified_markers
+                || f["attempts"] != fresh["fields"]["attempts"]
+                || f["recommended_level"] != fresh["fields"]["recommended_level"]
+                || row["effects"] != fresh["effects"];
+            return Err(if modified {
+                CreateExclusion::ScrollModifiedFromDrop
+            } else {
+                CreateExclusion::ScrollInstallMismatch
+            });
+        }
+        if p.0[24] & 4 != 0 || p.identity().0 > u64::from(u32::MAX) {
+            return Err(CreateExclusion::ScrollInstallMismatch);
         }
         Ok(InstallRequest {
             candidate_record,
@@ -214,12 +302,18 @@ impl Target<'_> {
         })
     }
 
-    fn validate_scrolls(&self, requests: &[InstallRequest]) -> Result<()> {
-        let host = SaveTransformHost::register(&self.inventory.save_path).map_err(|_| stale())?;
+    fn validate_scrolls(
+        &self,
+        requests: &[InstallRequest],
+    ) -> std::result::Result<(), CreateExclusion> {
+        let host = SaveTransformHost::register(&self.inventory.save_path)
+            .map_err(|_| CreateExclusion::ScrollInstallMismatch)?;
         if host.plaintext() != self.inventory.decrypted().as_bytes() {
-            return Err(stale());
+            return Err(CreateExclusion::ScrollInstallMismatch);
         }
-        let staged = host.install_many(requests).map_err(|_| capacity())?;
+        let staged = host
+            .install_many(requests)
+            .map_err(|_| CreateExclusion::CapacityFull)?;
         for (request, installed) in requests.iter().zip(&staged.installed_records) {
             let p = Payload(*installed);
             if self
@@ -230,18 +324,20 @@ impl Target<'_> {
                 || p.identity().0 == 0
                 || p.identity().0 > u64::from(u32::MAX)
                 || p.0[24] & 4 != 0
-                || recipe(&p, ItemRole::Scroll)?
+                || recipe(&p, ItemRole::Scroll)
+                    .map_err(|_| CreateExclusion::ScrollInstallMismatch)?
                     != recipe(
                         &Payload(
                             nioh3_save::codec::write_post_insertion_state(
                                 &request.candidate_record,
                             )
-                            .map_err(|_| unsupported())?,
+                            .map_err(|_| CreateExclusion::ScrollInstallMismatch)?,
                         ),
                         ItemRole::Scroll,
-                    )?
+                    )
+                    .map_err(|_| CreateExclusion::ScrollInstallMismatch)?
             {
-                return Err(unsupported());
+                return Err(CreateExclusion::ScrollInstallMismatch);
             }
         }
         Ok(())
@@ -355,25 +451,31 @@ impl Target<'_> {
                 });
                 Binding::Unsupported
             } else if self.view.coverage != Coverage::Complete {
+                exclusion = Some("unverified_coverage");
                 Binding::UnverifiedCoverage
             } else {
                 missing += 1;
-                if self.can_add(family, 1) {
+                if !self.can_add(family, 1) {
+                    exclusion = Some(CreateExclusion::CapacityFull.as_str());
+                } else {
                     let result = match family {
                         Family::Equipment => {
-                            let batch = self.equipment(rec, &held_slots);
-                            match batch {
-                                Ok((CharacterEdit::AddEquipment { slot_index, .. }, label))
-                                    if held_slots.len() < 16
-                                        && self.can_add(family, held_slots.len() + 1) =>
-                                {
-                                    held_slots.push(slot_index);
-                                    Ok(label)
+                            let use_batch =
+                                held_slots.len() < 16 && self.can_add(family, held_slots.len() + 1);
+                            if use_batch {
+                                match self.equipment(rec, &held_slots) {
+                                    Ok((CharacterEdit::AddEquipment { slot_index, .. }, label)) => {
+                                        held_slots.push(slot_index);
+                                        Ok(label)
+                                    }
+                                    Ok(_) => Err(CreateExclusion::CapacityFull),
+                                    Err(_) if !held_slots.is_empty() => {
+                                        self.equipment(rec, &[]).map(|(_, label)| label)
+                                    }
+                                    Err(err) => Err(err),
                                 }
-                                _ if !held_slots.is_empty() => {
-                                    self.equipment(rec, &[]).map(|(_, label)| label)
-                                }
-                                _ => Err(unsupported()),
+                            } else {
+                                self.equipment(rec, &[]).map(|(_, label)| label)
                             }
                         }
                         Family::Scroll => self
@@ -381,14 +483,19 @@ impl Target<'_> {
                             .and_then(|req| self.validate_scrolls(&[req]))
                             .map(|()| "replayed"),
                     };
-                    if let Ok(label) = result {
-                        verdict = label;
-                        families.insert(family.name());
-                        if params["scope"] == "all" || params["scope"] == family.name() {
-                            create = Some(family.name());
-                            eligible += 1
-                        } else {
-                            exclusion = Some("other_family");
+                    match result {
+                        Ok(label) => {
+                            verdict = label;
+                            families.insert(family.name());
+                            if params["scope"] == "all" || params["scope"] == family.name() {
+                                create = Some(family.name());
+                                eligible += 1
+                            } else {
+                                exclusion = Some("other_family");
+                            }
+                        }
+                        Err(reason) => {
+                            exclusion = Some(reason.as_str());
                         }
                     }
                 }
@@ -521,7 +628,9 @@ impl SaveApplication {
                 let mut taken = Vec::new();
                 let mut edits = Vec::new();
                 for i in indices {
-                    let (edit, label) = target.equipment(&records[i], &taken)?;
+                    let (edit, label) = target
+                        .equipment(&records[i], &taken)
+                        .map_err(CreateExclusion::into_host_error)?;
                     let CharacterEdit::AddEquipment { slot_index, .. } = &edit else {
                         return Err(unsupported());
                     };
@@ -536,9 +645,15 @@ impl SaveApplication {
             Family::Scroll => {
                 let requests = indices
                     .into_iter()
-                    .map(|i| target.scroll(&records[i]))
+                    .map(|i| {
+                        target
+                            .scroll(&records[i])
+                            .map_err(CreateExclusion::into_host_error)
+                    })
                     .collect::<Result<Vec<_>>>()?;
-                target.validate_scrolls(&requests)?;
+                target
+                    .validate_scrolls(&requests)
+                    .map_err(CreateExclusion::into_host_error)?;
                 (
                     "install_many",
                     host.plan_install_many(path, &hash, requests),

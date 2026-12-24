@@ -2791,6 +2791,7 @@ R5 初版	R5 First clear	R5 初版
 库存不完整，无法判断是否缺少物品。	Incomplete inventory. Missing items cannot be determined.	所持品情報が不完全なため、不足を判定できません。
 部分设置无法解析。	Some settings could not be decoded.	一部の設定を読み取れません。
 此来源不提供快捷栏数据。	Shortcuts are unavailable from this source.	この参照元ではショートカットを取得できません。
+此来源不提供快捷栏物品数量。	Shortcut item counts are unavailable from this source.	この参照元ではショートカットの所持数を取得できません。
 无法核实物品历史。	Item history is unverified.	アイテムの履歴を確認できません。
 保留数据不参与导入。	Reserved data is excluded from import.	予約データは読み込み対象外です。
 近战武器 1	Melee 1	近接武器 1

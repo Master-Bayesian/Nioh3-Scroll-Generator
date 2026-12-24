@@ -12,8 +12,8 @@ export const audits: Record<LoadoutReview["rows"][number]["audit"],string> = {
 };
 export const coverageText: Record<Coverage,string> = {
   partial_inventory: "库存不完整，无法判断是否缺少物品。", opaque_configuration: "部分设置无法解析。",
-  unavailable_shortcuts: "此来源不提供快捷栏数据。", unverified_history: "无法核实物品历史。",
-  reserved_data: "保留数据不参与导入。",
+  unavailable_shortcuts: "此来源不提供快捷栏数据。", shortcut_counts_unavailable: "此来源不提供快捷栏物品数量。",
+  unverified_history: "无法核实物品历史。", reserved_data: "保留数据不参与导入。",
 };
 export const slotLabels = ["近战武器 1","近战武器 2","远程武器","头部","身体","手部","腿部","足部","饰品 1","饰品 2","绘卷"];
 export const coreLabel = (i: number) => i < 2 ? "阳" : "阴";

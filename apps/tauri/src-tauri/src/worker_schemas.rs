@@ -2253,8 +2253,17 @@ fn loadout_closed_jobs_and_frozen_digest() -> Result<(), String> {
             let job = json!({"protocol":1,"id":"q","ok":true,"result":{"kind":method,"job_id":"a".repeat(32),"sequence":1,"state":"running","progress":null,"error":null,"cancellable":false,"result":null}});
             assert!(schemas.response.is_valid(&job), "{method}");
         }
-        let mut reply = json!({"protocol":1,"id":"q","ok":true,"result":{"loadout_review":{"review_ref":hash,"expires_in_seconds":600,"rows":[],"counts":{"matched":0,"missing":0,"storage":0,"eligible":0,"ambiguous":0},"blocked":false,"unchanged":[],"unsupported":[],"eligible_families":[]}}});
+        let mut reply = json!({"protocol":1,"id":"q","ok":true,"result":{"loadout_review":{"review_ref":hash,"expires_in_seconds":600,"rows":[
+            {"ref":"r01","status":"missing","eligible":null,"exclusion":"scroll_modified_from_drop","choices":[],"audit":"unverified"},
+            {"ref":"r02","status":"missing","eligible":null,"exclusion":"equipment_builder_rejected","choices":[],"audit":"unverified"},
+            {"ref":"r03","status":"missing","eligible":null,"exclusion":"equipment_equivalence_mismatch","choices":[],"audit":"unverified"},
+            {"ref":"r04","status":"unverified_coverage","eligible":null,"exclusion":"unverified_coverage","choices":[],"audit":"unverified"},
+            {"ref":"r05","status":"missing","eligible":null,"exclusion":"capacity_full","choices":[],"audit":"unverified"}
+        ],"counts":{"matched":0,"missing":4,"storage":0,"eligible":0,"ambiguous":0},"blocked":true,"unchanged":["r01","r02","r03","r04","r05"],"unsupported":["r01","r02","r03","r04","r05"],"eligible_families":[]}}});
         assert!(schemas.response.is_valid(&reply));
+        let mut bad_excl = reply.clone();
+        bad_excl["result"]["loadout_review"]["rows"][0]["exclusion"] = json!("freeform_reason");
+        assert!(!schemas.response.is_valid(&bad_excl));
         let mut job = json!({"protocol":1,"id":"q","ok":true,"result":{
             "job_id":"a".repeat(32),"kind":"save.loadout_review","state":"completed","sequence":2,
             "cancellable":false,"progress":null,"result":reply["result"],"error":null
@@ -2264,6 +2273,34 @@ fn loadout_closed_jobs_and_frozen_digest() -> Result<(), String> {
         assert!(!schemas.response.is_valid(&job));
         reply["result"]["loadout_review"]["account"] = json!(1);
         assert!(!schemas.response.is_valid(&reply));
+
+        // FB-07: shortcut_counts_unavailable is accepted in closed coverage arrays.
+        let presets: Vec<_> = (0..20)
+            .map(|index| json!({"index":index,"occupied":false,"level":0,"name":null,"utc_seconds":"0"}))
+            .collect();
+        let mut idx = json!({"protocol":1,"id":"idx","ok":true,"result":{"loadout_index":{
+            "snapshot_ref":hash,"source_kind":role,
+            "source_sha256": if role == "save" { json!(hash) } else { Value::Null },
+            "build":"3.0.2.0","active":{"level":1,"attributes":[1,1,1,1,1,1,1]},
+            "presets":presets,"coverage":["opaque_configuration","shortcut_counts_unavailable"],
+            "capabilities":["inspect","export"]
+        }}});
+        assert!(schemas.response.is_valid(&idx));
+        idx["result"]["loadout_index"]["coverage"] = json!(["unknown_coverage_flag"]);
+        assert!(!schemas.response.is_valid(&idx));
+
+        // FB-04: PlayerResources closed ingot_ownership_state & ingot_ownership_reason.
+        let mut pr = json!({"protocol":1,"id":"pr","ok":true,"result":{"player_resources":{
+            "process_id":42,"process_birth":"77","snapshot_id":hash,"experimental":true,
+            "ingot_owned":false,"ingot_ownership_state":"unavailable",
+            "ingot_ownership_reason":"held_unrecognized_item_flags",
+            "ingot":"0","ingot_max":"9999999999999","fragments":"10","fragments_max":"999999999",
+            "glory":"500","glory_max":"2000000000","glory_editable":true,
+            "current_clan_id":1,"clans":[]
+        }}});
+        assert!(schemas.response.is_valid(&pr));
+        pr["result"]["player_resources"]["ingot_ownership_reason"] = json!("raw_pointer_leak");
+        assert!(!schemas.response.is_valid(&pr));
     }
     Ok(())
 }

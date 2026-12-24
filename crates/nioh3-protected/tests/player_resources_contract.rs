@@ -42,6 +42,39 @@ fn resources_have_pointer_free_decimal_contracts_and_exact_build_gates() {
     .unwrap()
     .json();
     assert!(contract.response_valid(&json!({"protocol":1,"id":"read","ok":true,"result":result})));
+
+    // Degraded item container layout still produces a schema-valid response with closed state/reason.
+    let mut degraded_mem = Memory::fixture();
+    degraded_mem.fail_read_container = Some(nioh3_runtime::character::LiveItemContainer::Held);
+    let degraded = snapshot_at(
+        &degraded_mem,
+        NOW,
+        nioh3_runtime::player_build::PlayerBuild::Pc202,
+    )
+    .unwrap()
+    .json();
+    assert_eq!(
+        degraded["player_resources"]["ingot_ownership_state"],
+        "unavailable"
+    );
+    assert_eq!(
+        degraded["player_resources"]["ingot_ownership_reason"],
+        "held_read_failed"
+    );
+    assert!(
+        contract.response_valid(&json!({"protocol":1,"id":"degraded","ok":true,"result":degraded}))
+    );
+    for (field, bad_val) in [
+        ("ingot_ownership_state", json!("unknown")),
+        ("ingot_ownership_reason", json!("raw_address_0x1234")),
+    ] {
+        let mut bad = degraded.clone();
+        bad["player_resources"][field] = bad_val.clone();
+        assert!(
+            !contract.response_valid(&json!({"protocol":1,"id":"bad","ok":true,"result":bad})),
+            "expected rejection for {field}={bad_val}"
+        );
+    }
     let mut identity = ExecutableIdentity {
         pid: 42,
         creation_filetime: 77,

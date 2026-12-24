@@ -1283,6 +1283,24 @@
             "ingot_owned": {
               "type": "boolean"
             },
+            "ingot_ownership_state": {
+              "enum": [
+                "owned",
+                "absent",
+                "unavailable"
+              ]
+            },
+            "ingot_ownership_reason": {
+              "enum": [
+                null,
+                "held_read_failed",
+                "held_framing_mismatch",
+                "held_unrecognized_item_flags",
+                "storage_read_failed",
+                "storage_framing_mismatch",
+                "storage_unrecognized_item_flags"
+              ]
+            },
             "ingot": {
               "type": "string",
               "pattern": "^(0|[1-9][0-9]{0,19})$"
@@ -1356,6 +1374,8 @@
             "snapshot_id",
             "experimental",
             "ingot_owned",
+            "ingot_ownership_state",
+            "ingot_ownership_reason",
             "ingot",
             "ingot_max",
             "fragments",

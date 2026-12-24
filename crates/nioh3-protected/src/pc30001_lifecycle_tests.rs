@@ -818,3 +818,200 @@ fn purification_requires_clean_shape_and_known_acquisition() -> Result<(), Strin
     assert_eq!(audit_case(e, &edited, "natural")["info"], clean["info"]);
     Ok(())
 }
+
+#[test]
+fn purified_crucible_r5_weapons_preserve_r4_only_grace_at_roll_zero() -> Result<(), String> {
+    use serde_json::json;
+    let Some(exe) = crate::pc30001_test_input::game() else {
+        return Ok(());
+    };
+    let e = Box::leak(Box::new(Equipment::load(&exe)?));
+
+    // Verify template innates on both reported weapons:
+    // 0xED80 (Yamatai Sword / 邪马台国之剑) and 0x98D8 (Grudge Sword & Shield / 怨嗟剑盾)
+    // both carry one innate effect (0xFDAA / 0xFB3A) that Hell conversion overwrites.
+    let yamatai = e.r.item(0xED80)?;
+    let grudge = e.r.item(0x98D8)?;
+    assert_eq!(nioh3_pc30001::equipment_rules::innate(yamatai), [0xFDAA, 0]);
+    assert_eq!(nioh3_pc30001::equipment_rules::innate(grudge), [0xFB3A, 0]);
+
+    let build_purified_weapon = |item_id: u16, grace_id: u16| -> Result<[u8; 240], String> {
+        let mut record = [0u8; 240];
+        let level = 182u16;
+        let plus = 31u16;
+        let hell_skill = *e
+            .hell_skills(item_id, level)
+            .first()
+            .ok_or_else(|| format!("missing hell skill for {item_id:#06x}"))?;
+        for (offset, value) in [
+            (0usize, item_id),
+            (6, level),
+            (8, level),
+            (10, plus),
+            (16, hell_skill),
+        ] {
+            record[offset..offset + 2].copy_from_slice(&value.to_le_bytes());
+        }
+        // Crucible flag (bit 20 = 0x10_0000), not forged, not defiled.
+        record[0x18..0x1C].copy_from_slice(&0x0010_0000u32.to_le_bytes());
+        record[0x30] = 5;
+        for entry in record[0x34..0xDC].as_chunks_mut::<24>().0 {
+            entry[4..8].fill(0xFF);
+        }
+        let item = e
+            .rules()
+            .item(item_id)
+            .ok_or_else(|| format!("missing rules item {item_id:#06x}"))?;
+        let hell_id = *e
+            .rules()
+            .hell_pool(item)
+            .first()
+            .ok_or_else(|| format!("missing hell pool for {item_id:#06x}"))?;
+        let mut chosen_groups = vec![word(e.r.effect(hell_id)?, 2)];
+        let mut random_ids = Vec::new();
+        for cand in e.rules().random_pool(item, 5) {
+            if cand.star {
+                continue;
+            }
+            let row = e.r.effect(cand.effect_id)?;
+            if row[0x20] & 8 != 0 {
+                continue;
+            }
+            let group = word(row, 2);
+            if chosen_groups.contains(&group) {
+                continue;
+            }
+            // Keep category distinct as well so no category limit can collide.
+            let cat = word(e.r.group(group)?, 36) & 63;
+            let same_cat = chosen_groups
+                .iter()
+                .any(|&g| e.r.group(g).is_ok_and(|gr| (word(gr, 36) & 63) == cat));
+            if same_cat {
+                continue;
+            }
+            chosen_groups.push(group);
+            random_ids.push(cand.effect_id);
+            if random_ids.len() == 3 {
+                break;
+            }
+        }
+        assert_eq!(random_ids.len(), 3);
+        let value_level = nioh3_pc30001::equipment_rules::Grade::new(5)?.value_level(level);
+        let place =
+            |rec: &mut [u8; 240], idx: usize, id: u16, roll: u8, flags: u8| -> Result<(), String> {
+                let at = 0x34 + idx * 24;
+                let norm = e.r.normalize_slot(id, roll, value_level, false, false)?;
+                rec[at + 4..at + 8].copy_from_slice(&u32::from(id).to_le_bytes());
+                rec[at + 14] = flags;
+                let entry = <&mut [u8; 24]>::try_from(&mut rec[at..at + 24])
+                    .map_err(|err| err.to_string())?;
+                norm.apply(entry);
+                Ok(())
+            };
+        place(&mut record, 0, hell_id, 95, 0)?;
+        for (i, id) in random_ids.into_iter().enumerate() {
+            place(&mut record, i + 1, id, 95, 0)?;
+        }
+        place(&mut record, 4, grace_id, 0, 2)?;
+        Ok(record)
+    };
+
+    // 0xB24F (Grace of Jurojin / 寿老人的恩宠) is R4-only (r5_weight == 0.0) and preserved
+    // across ManualDefile (bit 30) -> ShuraPurify at roll 0.
+    for item_id in [0xED80u16, 0x98D8] {
+        let record = build_purified_weapon(item_id, 0xB24F)?;
+        let audit = audit_case(e, &record, "natural");
+        assert_eq!(audit["findings"], json!([]));
+        assert_eq!(audit["unverified"], json!([]));
+        assert_eq!(audit["info"], json!([{"code": FIVE}]));
+        assert_eq!(
+            super::lifecycle::adjudicate(e, &record).roles.get(4),
+            Some(&Some(nioh3_domain::equipment::SlotRole::Grace))
+        );
+    }
+
+    // Negative controls on 0xED80 + 0xB24F:
+    let base = build_purified_weapon(0xED80, 0xB24F)?;
+
+    // 1. Non-zero non-temper roll on R4-only Grace must fail NotInPool.
+    let mut bad_roll = base;
+    bad_roll[0x34 + 4 * 24 + 12] = 50;
+    check_reason(
+        &audit_case(e, &bad_roll, "unnatural"),
+        "findings",
+        "not_in_pool",
+    )?;
+
+    // 2. Forged flag disables Shura-purified R4 Grace path.
+    let mut forged = base;
+    forged[0x19] |= 0x01;
+    check_reason(
+        &audit_case(e, &forged, "unnatural"),
+        "findings",
+        "not_in_pool",
+    )?;
+
+    // 3. Active defilement flag disables Shura-purified R4 Grace path.
+    let mut defiled = base;
+    defiled[0x19] |= 0x04;
+    check_reason(
+        &audit_case(e, &defiled, "unnatural"),
+        "findings",
+        "not_in_pool",
+    )?;
+
+    // 4. Unmarked Grace role byte fails role_marker_mismatch and not_in_pool.
+    let mut unmarked = base;
+    unmarked[0x34 + 4 * 24 + 14] = 0;
+    let unmarked_audit = audit_case(e, &unmarked, "unnatural");
+    check_reason(&unmarked_audit, "findings", "role_marker_mismatch")?;
+    check_reason(&unmarked_audit, "findings", "not_in_pool")?;
+
+    // 5. Star-marked Grace fails star_flag_mismatch and not_in_pool.
+    let mut starred = base;
+    starred[0x34 + 4 * 24 + 14] |= 4;
+    let starred_audit = audit_case(e, &starred, "unnatural");
+    check_reason(&starred_audit, "findings", "star_flag_mismatch")?;
+    check_reason(&starred_audit, "findings", "not_in_pool")?;
+
+    // 6. Hell-excluded Grace (0x4EEF Jizo Bosatsu) stays rejected on Crucible weapons.
+    let excluded = build_purified_weapon(0xED80, 0x4EEF)?;
+    check_reason(
+        &audit_case(e, &excluded, "unnatural"),
+        "findings",
+        "not_in_pool",
+    )?;
+
+    // 7. Non-Grace in slot 5 (0 Graces) fails missing_grace and gets no FIVE advisory.
+    let mut no_grace = base;
+    no_grace[0x34 + 4 * 24 + 4..0x34 + 4 * 24 + 8].fill(0xFF);
+    no_grace[0x34 + 4 * 24 + 14] = 0;
+    let no_grace_audit = audit_case(e, &no_grace, "unnatural");
+    check_reason(&no_grace_audit, "findings", "missing_grace")?;
+
+    // 8. Replayed acquisition stays unverified (no FIVE advisory).
+    let replay = e.audit(&base, true);
+    assert_eq!(replay["verdict"], "unverified");
+    assert!(!replay["info"]
+        .as_array()
+        .is_some_and(|a| a.iter().any(|n| n["code"] == FIVE)));
+
+    // 9. Non-Crucible 5-affix weapon and set weapon controls must fail and never receive FIVE.
+    let mut non_crucible = base;
+    non_crucible[0x1A] &= !0x10;
+    non_crucible[0x10..0x12].fill(0);
+    let non_crucible_audit = audit_case(e, &non_crucible, "unnatural");
+    check_reason(&non_crucible_audit, "findings", "effect_count")?;
+    assert!(!non_crucible_audit["info"]
+        .as_array()
+        .is_some_and(|a| a.iter().any(|n| n["code"] == FIVE)));
+
+    let mut set_weapon = base;
+    set_weapon[..2].copy_from_slice(&64913u16.to_le_bytes());
+    let set_audit = audit_case(e, &set_weapon, "unnatural");
+    assert!(!set_audit["info"]
+        .as_array()
+        .is_some_and(|a| a.iter().any(|n| n["code"] == FIVE)));
+
+    Ok(())
+}

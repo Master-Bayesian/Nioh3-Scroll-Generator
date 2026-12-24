@@ -11168,6 +11168,10 @@
       "Shortcuts are unavailable from this source.",
       "この参照元ではショートカットを取得できません。"
     ],
+    "此来源不提供快捷栏物品数量。": [
+      "Shortcut item counts are unavailable from this source.",
+      "この参照元ではショートカットの所持数を取得できません。"
+    ],
     "无法核实物品历史。": [
       "Item history is unverified.",
       "アイテムの履歴を確認できません。"

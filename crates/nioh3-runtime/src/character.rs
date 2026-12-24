@@ -340,41 +340,80 @@ impl CharacterRead {
     }
 }
 
-/// Read one item array and check it looks like item records.
-pub(crate) fn read_item_array(
+/// Failure category when validating one live item container (`Held` or `Storage`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ItemArrayErrorKind {
+    ReadFailed,
+    FramingMismatch,
+    UnrecognizedItemFlags,
+}
+
+/// Structured error returned by [`read_item_array_typed`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemArrayError {
+    pub container: LiveItemContainer,
+    pub kind: ItemArrayErrorKind,
+    pub detail: String,
+}
+
+/// Read one item array and classify layout failures by explicit category.
+pub(crate) fn read_item_array_typed(
     memory: &dyn InventoryMemory,
     roots: Roots,
     container: LiveItemContainer,
-) -> Result<Vec<u8>, String> {
+) -> Result<Vec<u8>, ItemArrayError> {
+    let err = |kind: ItemArrayErrorKind, detail: String| ItemArrayError {
+        container,
+        kind,
+        detail,
+    };
     let start = roots.items(container);
     let array = memory
         .read(start, container.bytes())
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| err(ItemArrayErrorKind::ReadFailed, error.to_string()))?;
     let word = |address: u64| {
         memory
             .read(address, 8)
-            .map_err(|error| error.to_string())
-            .and_then(|bytes| u64_at(&bytes).map_err(|error| error.to_string()))
+            .map_err(|error| err(ItemArrayErrorKind::ReadFailed, error.to_string()))
+            .and_then(|bytes| {
+                u64_at(&bytes)
+                    .map_err(|error| err(ItemArrayErrorKind::ReadFailed, error.to_string()))
+            })
     };
     let before = word(start - ARRAY_COUNT_BYTES)?;
     let after = word(start + container.bytes() as u64)?;
     if before != container.preceding_capacity() || after != container.slots() as u64 {
-        return Err(format!(
-            "the {} item array is not framed by the expected capacities ({before}, {after})",
-            container.label()
+        return Err(err(
+            ItemArrayErrorKind::FramingMismatch,
+            format!(
+                "the {} item array is not framed by the expected capacities ({before}, {after})",
+                container.label()
+            ),
         ));
     }
     for (slot, record) in array.as_chunks::<ITEM_RECORD_BYTES>().0.iter().enumerate() {
         let item_id = u16::from_le_bytes([record[0], record[1]]);
         let flags = u32::from_le_bytes([record[0x18], record[0x19], record[0x1A], record[0x1B]]);
         if item_id != 0 && flags & ITEM_RECORD_FLAGS == 0 {
-            return Err(format!(
-                "the {} item array holds a record without recognized item flags (slot={slot}, item_id=0x{item_id:04X}, flags=0x{flags:08X})",
-                container.label()
+            return Err(err(
+                ItemArrayErrorKind::UnrecognizedItemFlags,
+                format!(
+                    "the {} item array holds a record without recognized item flags (slot={slot}, item_id=0x{item_id:04X}, flags=0x{flags:08X})",
+                    container.label()
+                ),
             ));
         }
     }
     Ok(array)
+}
+
+/// Read one item array and check it looks like item records.
+pub(crate) fn read_item_array(
+    memory: &dyn InventoryMemory,
+    roots: Roots,
+    container: LiveItemContainer,
+) -> Result<Vec<u8>, String> {
+    read_item_array_typed(memory, roots, container).map_err(|error| error.detail)
 }
 
 fn read_once(memory: &dyn InventoryMemory, roots: Roots) -> Result<CharacterRead, RuntimeError> {

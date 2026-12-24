@@ -240,7 +240,7 @@ try {
             return {title_progress_review:enhanced};
           }
           if (req.method === "runtime.player_resources") {
-            return { player_resources: { process_id: 4242, process_birth: "133700000000000000", snapshot_id: "d".repeat(64), experimental: true, ingot_owned: true, ingot: "1000", ingot_max: "9999999999999", fragments: "10", fragments_max: "999999999", glory: "5000", glory_max: "2000000000", glory_editable: true, current_clan_id: 1, clans: [] } };
+            return { player_resources: { process_id: 4242, process_birth: "133700000000000000", snapshot_id: "d".repeat(64), experimental: true, ingot_owned: true, ingot_ownership_state: "owned", ingot_ownership_reason: null, ingot: "1000", ingot_max: "9999999999999", fragments: "10", fragments_max: "999999999", glory: "5000", glory_max: "2000000000", glory_editable: true, current_clan_id: 1, clans: [] } };
           }
           if (req.method === "runtime.shura_jade_status") {
             return { shura_jade_edit: { operation_id: null, state: "verified", before: null, after: null, error: null } };

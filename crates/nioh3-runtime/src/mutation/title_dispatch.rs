@@ -9,11 +9,15 @@ use super::native_executor::windows_transport::{
     EventBudget,
 };
 use super::win_session::{
-    DebugEvent, DebugSession, RuntimeOwnerSession, ThreadContext, WindowsDebugSession,
-    EXCEPTION_BREAKPOINT, EXCEPTION_SINGLE_STEP,
+    DebugEvent, DebugSession, RuntimeOwnerSession, ThreadContext, ThreadRestoreAccounting,
+    WindowsDebugSession, EXCEPTION_BREAKPOINT, EXCEPTION_SINGLE_STEP,
 };
 use crate::{pc30001, title_progress::Review, RuntimeError};
 use std::time::{Duration, Instant};
+
+/// Minimum committed, writable, non-guard stack headroom required below RSP
+/// before redirecting the dispatch thread into the private shim.
+pub(crate) const STACK_HEADROOM_BELOW: u64 = 0x4000;
 
 #[derive(Clone, Copy)]
 enum TitleCall {
@@ -191,7 +195,7 @@ pub enum Completion {
     Mixed,
     Unknown,
 }
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct Report {
     pub cancelled: bool,
     pub completion: Completion,
@@ -199,6 +203,7 @@ pub struct Report {
     pub acknowledged: bool,
     pub attempted: bool,
     pub marker: Option<[u8; 32]>,
+    pub thread_accounting: ThreadRestoreAccounting,
 }
 fn decode(bytes: &[u8], input: Input) -> Option<Completion> {
     let raw: [u8; 32] = bytes.try_into().ok()?;
@@ -239,10 +244,11 @@ fn qword(s: &mut impl DebugSession, at: u64) -> Result<u64, RuntimeError> {
 fn ptr(at: u64) -> bool {
     (0x10000..=0x7fff_ffff_fff8).contains(&at) && at.is_multiple_of(8)
 }
-fn idle(s: &mut impl DebugSession, b: u64, c: ThreadContext) -> Result<bool, RuntimeError> {
+fn idle(s: &mut impl RuntimeOwnerSession, b: u64, c: ThreadContext) -> Result<bool, RuntimeError> {
     if !ptr(c.rsp)
         || c.rsp % 16 != 8
         || !ptr(c.rcx)
+        || !s.has_writable_stack_headroom(c.rsp, STACK_HEADROOM_BELOW, 8)?
         || qword(s, c.rsp)? != b + L.dispatch_return_rva
         || qword(s, b + pc30001::V30002_DISPATCH_OWNER)? != c.rcx
     {
@@ -264,6 +270,7 @@ struct Flight {
     completion: Completion,
     initial_break: bool,
     restored: bool,
+    thread_accounting: ThreadRestoreAccounting,
 }
 impl Flight {
     fn new(input: Input) -> Self {
@@ -277,6 +284,7 @@ impl Flight {
             completion: Completion::Refused,
             initial_break: false,
             restored: false,
+            thread_accounting: ThreadRestoreAccounting::default(),
         }
     }
     fn resume(&mut self, s: &mut impl DebugSession) -> Result<(), RuntimeError> {
@@ -320,17 +328,18 @@ impl Flight {
             }
         } else if event.is_exit_process() {
             return Err(error());
-        } else if event.exception_code == Some(EXCEPTION_BREAKPOINT) && !self.initial_break {
-            self.initial_break = true;
-            self.held = Some((event, true));
+        } else if event.exception_code == Some(EXCEPTION_BREAKPOINT) {
+            if !self.initial_break && s.is_owned_breakpoint(&event) {
+                self.initial_break = true;
+                self.held = Some((event, true));
+            } else {
+                // Foreign or unexpected breakpoint: do not consume initial_break or swallow it.
+                self.held = Some((event, false));
+            }
         } else if event.exception_code == Some(EXCEPTION_SINGLE_STEP) {
             let mut c = s.context(tid)?;
             let which = c.dr6 & 0xe00f;
-            if c.dr0 != entry
-                || c.dr1 != entry + 7
-                || c.dr7 & 0xffff00ff != 5
-                || !((which == 1 && c.rip == entry) || (which == 2 && c.rip == entry + 7))
-            {
+            if !s.is_owned_single_step(tid, &c) {
                 return self.resume(s);
             }
             let Some(instance) = s.stopped_instance(tid) else {
@@ -448,7 +457,9 @@ impl Flight {
                 ))
             }
             s.restore_threads()?;
-            if !thread_cleanup_complete(&s.runtime_owner_snapshot()) {
+            let snapshot = s.runtime_owner_snapshot();
+            self.thread_accounting = ThreadRestoreAccounting::from_snapshot(&snapshot);
+            if !thread_cleanup_complete(&snapshot) || !self.thread_accounting.is_complete() {
                 return Err(error());
             }
             self.restored = true;
@@ -461,7 +472,12 @@ impl Flight {
         if s.attached() {
             s.detach()?
         }
-        if s.attached() || !thread_cleanup_complete(&s.runtime_owner_snapshot()) {
+        let snapshot = s.runtime_owner_snapshot();
+        self.thread_accounting = ThreadRestoreAccounting::from_snapshot(&snapshot);
+        if s.attached()
+            || !thread_cleanup_complete(&snapshot)
+            || !self.thread_accounting.is_complete()
+        {
             return Err(error());
         }
         Ok(())
@@ -474,6 +490,7 @@ impl Flight {
             attempted: self.entry.is_some(),
             marker: self.marker,
             acknowledged: self.acknowledged,
+            thread_accounting: self.thread_accounting.clone(),
         }
     }
 }
@@ -487,7 +504,7 @@ pub struct Owner {
 impl Owner {
     pub fn released(&self) -> Option<Report> {
         if self.thread.is_finished() {
-            self.proof.get().copied()
+            self.proof.get().cloned()
         } else {
             None
         }
@@ -558,7 +575,10 @@ pub fn dispatch(
         proof: clean,
     };
     match rx.recv() {
-        Ok(report) => Ok((report, (!report.released).then_some(owner))),
+        Ok(report) => {
+            let retained = (!report.released).then_some(owner);
+            Ok((report, retained))
+        }
         Err(_) => Ok((
             Report {
                 cancelled: cancel.load(std::sync::atomic::Ordering::SeqCst),
@@ -567,6 +587,7 @@ pub fn dispatch(
                 marker: None,
                 released: false,
                 acknowledged: false,
+                thread_accounting: ThreadRestoreAccounting::default(),
             },
             Some(owner),
         )),

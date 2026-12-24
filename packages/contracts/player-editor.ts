@@ -169,6 +169,15 @@ export interface PrestigeEdit {
     error: string | null;
   };
 }
+export type IngotOwnershipState = "owned" | "absent" | "unavailable";
+export type IngotOwnershipReason =
+  | "held_read_failed"
+  | "held_framing_mismatch"
+  | "held_unrecognized_item_flags"
+  | "storage_read_failed"
+  | "storage_framing_mismatch"
+  | "storage_unrecognized_item_flags";
+
 export interface PlayerResources {
   player_resources: {
     process_id: number;
@@ -176,6 +185,8 @@ export interface PlayerResources {
     snapshot_id: string;
     experimental: true;
     ingot_owned: boolean;
+    ingot_ownership_state: IngotOwnershipState;
+    ingot_ownership_reason: IngotOwnershipReason | null;
     ingot: string;
     ingot_max: string;
     fragments: string;

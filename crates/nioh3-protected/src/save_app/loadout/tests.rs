@@ -750,3 +750,352 @@ fn loadout_capacity_aliases_and_storage() -> std::result::Result<(), Box<dyn std
     assert!(!target.can_add(Family::Scroll, 1));
     Ok(())
 }
+
+#[test]
+fn loadout_build_relevant_matching_and_closed_exclusion_reasons(
+) -> std::result::Result<(), Box<dyn std::error::Error>> {
+    let Some(exe) = std::env::var_os("NIOH3_PC30001_EXECUTABLE") else {
+        return Ok(());
+    };
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let tmp = std::env::temp_dir().join(format!("loadout-equiv-{}", new_snapshot_id()));
+    let path = tmp.join("123/SAVEDATA00/SAVEDATA.BIN");
+    fs::create_dir_all(path.parent().ok_or("directory")?)?;
+    let plain = synthetic()?;
+    fs::write(&path, nioh3_save::crypto::encrypt_container(&plain)?)?;
+    let mut app = SaveApplication::from_pc30001_with_contract(
+        tmp.join("state"),
+        &root.join("data"),
+        exe.clone().into(),
+        GameFileVersion(3, 0, 2, 0),
+        &root.join("packages/contracts"),
+        None,
+    )?;
+    let id = "c".repeat(32);
+    app.saves.insert(id.clone(), path.clone());
+    let c = contract()?;
+    let pc = crate::pc30001::installed()?;
+    let hash = sha256_file(&path)?;
+
+    // FB-07: Save active snapshot carries shortcut item_ids and only omits counts.
+    let index = app.dispatch("loadout_index", json!({"save_id":id}))?;
+    check(&c, "save.loadout_index", &json!({"save_id":id}), &index);
+    assert!(
+        index["loadout_index"]["coverage"]
+            .as_array()
+            .is_some_and(|arr| arr.contains(&json!("shortcut_counts_unavailable"))
+                && !arr.contains(&json!("unavailable_shortcuts"))),
+        "{index}"
+    );
+    let detail_params = json!({"save_id":id,"snapshot_ref":index["loadout_index"]["snapshot_ref"],"selection":{"kind":"active"}});
+    let detail = app.dispatch("loadout_detail", detail_params.clone())?;
+    check(&c, "save.loadout_detail", &detail_params, &detail);
+    assert!(
+        detail["loadout_detail"]["coverage"]
+            .as_array()
+            .is_some_and(|arr| arr.contains(&json!("shortcut_counts_unavailable"))
+                && !arr.contains(&json!("unavailable_shortcuts"))),
+        "{detail}"
+    );
+
+    // Build an R5 weapon with custom instance history (familiarity, appearance_id, level_before_forge, seed, roll)
+    // and verify build-relevant creation succeeds as modded, and closed reasons classify scroll & equipment failures.
+    let (_, inventory) = app.current_inventory(&id)?;
+    let mut view =
+        inspect(inventory.decrypted().as_bytes(), SourceSelection::Active).map_err(decode_error)?;
+    let weapon_id =
+        pc.r.item
+            .rows()
+            .iter()
+            .find_map(|r| {
+                let wid = crate::pc30001::word(r, 338);
+                (r[386] == 1 && pc.rules().item(wid).is_some()).then_some(wid)
+            })
+            .ok_or("weapon")?;
+    let add = json!({"item_id":weapon_id,"level":180,"rarity":5,"plus":20,"effects":[]});
+    let baseline =
+        app.prepare_character_edit(&json!({"save_id":id,"source_sha256":hash,"add":[add]}))?;
+    let baseline_id = baseline["plan_id"].as_str().ok_or("plan")?;
+    let product = app
+        .plans
+        .remove(baseline_id)
+        .ok_or("baseline")?
+        .save_plan
+        .product
+        .ok_or("product")?;
+    let nioh3_save::transaction::ProductPlanData::Character { edits } = product else {
+        return Err("wrong plan".into());
+    };
+    let CharacterEdit::AddEquipment { mut record, .. } = edits[0].clone() else {
+        return Err("wrong edit".into());
+    };
+    // Perturb instance-history-only fields: appearance_id, level_before_forge, familiarity, seed.
+    record[2..4].copy_from_slice(&0x1234u16.to_le_bytes());
+    record[8..10].copy_from_slice(&150u16.to_le_bytes());
+    record[20..24].copy_from_slice(&999u32.to_le_bytes());
+    record[34..36].copy_from_slice(&55555u16.to_le_bytes());
+    view.active.positions[0] = Some(Payload(record[..232].try_into()?));
+    // Also put a completed/modified scroll in slot 10 so review classifies it as scroll_modified_from_drop.
+    let mut completed_scroll = view
+        .inventory
+        .iter()
+        .find(|r| r.bank == Bank::ScrollMain)
+        .ok_or("scroll")?
+        .payload
+        .clone();
+    completed_scroll.0[27] |= 16; // finished = true
+    u32_at(&mut completed_scroll.0, 40, 999); // completion_salt != 0
+    view.active.positions[10] = Some(completed_scroll);
+
+    let donor = project(
+        &view,
+        &detail_params,
+        detail_params["snapshot_ref"].as_str().ok_or("ref")?,
+        Some(&hash),
+        pc,
+        Path::new(&exe),
+    )?;
+    let pkg = &donor["loadout_detail"]["package"];
+    let review_params = json!({
+        "save_id": id,
+        "source_sha256": hash,
+        "scope": "all",
+        "choices": [],
+        "package": pkg.to_string(),
+    });
+    let reviewed = app.dispatch("loadout_review", review_params.clone())?;
+    check(&c, "save.loadout_review", &review_params, &reviewed);
+    let rows = reviewed["loadout_review"]["rows"]
+        .as_array()
+        .ok_or("rows")?;
+    // r01 (weapon with perturbed instance history) is eligible via build-relevant equivalence.
+    assert_eq!(rows[0]["eligible"], json!("equipment"), "{reviewed}");
+    assert_eq!(rows[0]["exclusion"], Value::Null, "{reviewed}");
+    // r02 (completed scroll) is rejected with closed reason scroll_modified_from_drop.
+    assert_eq!(rows[1]["eligible"], Value::Null, "{reviewed}");
+    assert_eq!(
+        rows[1]["exclusion"],
+        json!("scroll_modified_from_drop"),
+        "{reviewed}"
+    );
+
+    // Invalid equipment recipe (level 201 > 200 cap) yields closed reason equipment_builder_rejected.
+    let mut bad_pkg = pkg.clone();
+    bad_pkg["records"][0]["fields"]["level"] = json!(201);
+    let bad_params = json!({
+        "save_id": id,
+        "source_sha256": hash,
+        "scope": "all",
+        "choices": [],
+        "package": bad_pkg.to_string(),
+    });
+    let bad_reviewed = app.dispatch("loadout_review", bad_params.clone())?;
+    check(&c, "save.loadout_review", &bad_params, &bad_reviewed);
+    assert_eq!(
+        bad_reviewed["loadout_review"]["rows"][0]["exclusion"],
+        json!("equipment_builder_rejected"),
+        "{bad_reviewed}"
+    );
+
+    fs::remove_dir_all(tmp)?;
+    Ok(())
+}
+
+#[test]
+fn loadout_five_sample_offline_regression() -> std::result::Result<(), Box<dyn std::error::Error>> {
+    let (Some(sample_dir), Some(save_src), Some(exe)) = (
+        std::env::var_os("NIOH3_LOADOUT_5SAMPLE_DIR"),
+        std::env::var_os("NIOH3_LOADOUT_REFERENCE_SAVE"),
+        std::env::var_os("NIOH3_PC30001_EXECUTABLE"),
+    ) else {
+        return Ok(());
+    };
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let tmp = std::env::temp_dir().join(format!("loadout-5sample-{}", new_snapshot_id()));
+    let copy_path = tmp.join("123/SAVEDATA00/SAVEDATA.BIN");
+    fs::create_dir_all(copy_path.parent().ok_or("directory")?)?;
+    fs::copy(&save_src, &copy_path)?;
+    let hash = sha256_file(&copy_path)?;
+
+    let mut app = SaveApplication::from_pc30001_with_contract(
+        tmp.join("state"),
+        &root.join("data"),
+        exe.into(),
+        GameFileVersion(3, 0, 2, 0),
+        &root.join("packages/contracts"),
+        None,
+    )?;
+    let save_id = "d".repeat(32);
+    app.saves.insert(save_id.clone(), copy_path.clone());
+    let c = contract()?;
+
+    let mut entries: Vec<_> = fs::read_dir(&sample_dir)?
+        .filter_map(std::result::Result::ok)
+        .filter(|e| {
+            e.path()
+                .extension()
+                .and_then(|s| s.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+        })
+        .collect();
+    entries.sort_by_key(|e| e.file_name());
+    assert_eq!(entries.len(), 5, "expected 5 real player JSON samples");
+
+    let mut total_records = 0usize;
+    let mut total_equipment = 0usize;
+    let mut total_soul_cores = 0usize;
+    let mut total_scrolls = 0usize;
+    let mut total_matched = 0usize;
+    let mut total_storage = 0usize;
+    let mut total_ambiguous = 0usize;
+    let mut total_eligible = 0usize;
+    let mut total_unavailable = 0usize;
+    let mut sample_reports = Vec::new();
+    let mut reason_histogram: std::collections::BTreeMap<String, usize> =
+        std::collections::BTreeMap::new();
+
+    for entry in entries {
+        let name = entry.file_name().to_string_lossy().to_string();
+        let raw = fs::read_to_string(entry.path())?;
+        let parsed = parse(&raw)?;
+        let records = parsed["records"].as_array().ok_or("records")?;
+        let review_params = json!({
+            "save_id": save_id,
+            "source_sha256": hash,
+            "scope": "all",
+            "choices": [],
+            "package": raw,
+        });
+        let reviewed = app.dispatch("loadout_review", review_params.clone())?;
+        check(&c, "save.loadout_review", &review_params, &reviewed);
+        let lr = &reviewed["loadout_review"];
+        let rows = lr["rows"].as_array().ok_or("rows")?;
+        assert_eq!(rows.len(), records.len());
+
+        let mut eq_count = 0usize;
+        let mut core_count = 0usize;
+        let mut scroll_count = 0usize;
+        let mut unavailable_rows = Vec::new();
+        let mut verdict_counts: std::collections::BTreeMap<String, usize> =
+            std::collections::BTreeMap::new();
+
+        for (rec, row) in records.iter().zip(rows.iter()) {
+            let kind = rec["kind"].as_str().unwrap_or("unknown");
+            match kind {
+                "equipment" => eq_count += 1,
+                "soul_core" => core_count += 1,
+                "scroll" => scroll_count += 1,
+                _ => {}
+            }
+            if let Some(audit) = row["audit"].as_str() {
+                *verdict_counts.entry(audit.to_string()).or_default() += 1;
+            }
+            let status_str = row["status"].as_str().unwrap_or("unknown");
+            let is_eligible = !row["eligible"].is_null();
+            if !is_eligible
+                && matches!(
+                    status_str,
+                    "missing" | "unverified_coverage" | "unsupported"
+                )
+            {
+                let reason = row["exclusion"].as_str().unwrap_or("none").to_string();
+                *reason_histogram.entry(reason.clone()).or_default() += 1;
+                let mut detail = json!({
+                    "ref": row["ref"],
+                    "kind": kind,
+                    "item_id": rec["item_id"],
+                    "status": status_str,
+                    "exclusion": row["exclusion"],
+                    "audit": row["audit"],
+                });
+                if kind == "scroll" {
+                    detail["scroll_state"] = json!({
+                        "rarity": rec["fields"]["rarity"],
+                        "mirror_rarity": rec["fields"]["mirror_rarity"],
+                        "finished": rec["fields"]["finished"],
+                        "completion_salt": rec["fields"]["completion_salt"],
+                        "attempts": rec["fields"]["attempts"],
+                        "effect_count": rec["effects"].as_array().map(|a| a.iter().filter(|e| !e.is_null()).count()).unwrap_or(0),
+                    });
+                }
+                unavailable_rows.push(detail);
+            }
+        }
+        let matched = lr["counts"]["matched"].as_u64().unwrap_or(0) as usize;
+        let storage = lr["counts"]["storage"].as_u64().unwrap_or(0) as usize;
+        let ambiguous = lr["counts"]["ambiguous"].as_u64().unwrap_or(0) as usize;
+        let eligible = lr["counts"]["eligible"].as_u64().unwrap_or(0) as usize;
+        let unavailable = unavailable_rows.len();
+
+        total_records += records.len();
+        total_equipment += eq_count;
+        total_soul_cores += core_count;
+        total_scrolls += scroll_count;
+        total_matched += matched;
+        total_storage += storage;
+        total_ambiguous += ambiguous;
+        total_eligible += eligible;
+        total_unavailable += unavailable;
+
+        sample_reports.push(json!({
+            "sample": name,
+            "total": records.len(),
+            "breakdown": {
+                "equipment": eq_count,
+                "soul_core": core_count,
+                "scroll": scroll_count,
+            },
+            "counts": {
+                "matched": matched,
+                "storage": storage,
+                "ambiguous": ambiguous,
+                "eligible": eligible,
+                "unavailable": unavailable,
+            },
+            "audit_verdicts": verdict_counts,
+            "unavailable_rows": unavailable_rows,
+        }));
+    }
+
+    let report = json!({
+        "reference_save_sha256": hash,
+        "totals": {
+            "records": total_records,
+            "equipment": total_equipment,
+            "soul_core": total_soul_cores,
+            "scroll": total_scrolls,
+            "matched": total_matched,
+            "storage": total_storage,
+            "ambiguous": total_ambiguous,
+            "eligible": total_eligible,
+            "unavailable": total_unavailable,
+        },
+        "v0822_player_report_baseline": {
+            "note": "Player-reported v0.8.22 results against their own save (same 5 JSON files, 140 records total)",
+            "matched": 32,
+            "eligible": 17,
+            "unavailable": 91,
+        },
+        "unavailable_reason_histogram": reason_histogram,
+        "samples": sample_reports,
+    });
+    if let Some(out) = std::env::var_os("NIOH3_LOADOUT_REPORT_OUT") {
+        let out_path = Path::new(&out);
+        if let Some(parent) = out_path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::write(out_path, serde_json::to_string_pretty(&report)?)?;
+    }
+    // Every equipment and Soul Core across all 5 samples must either match locally or be eligible
+    // (or have an explicit closed exclusion reason — never null exclusion on an unavailable row).
+    assert_eq!(total_records, 140);
+    assert_eq!(total_equipment, 90);
+    assert_eq!(total_soul_cores, 40);
+    assert_eq!(total_scrolls, 10);
+    assert!(
+        !reason_histogram.contains_key("none"),
+        "unavailable row missing closed exclusion reason: {report}"
+    );
+    fs::remove_dir_all(tmp)?;
+    Ok(())
+}

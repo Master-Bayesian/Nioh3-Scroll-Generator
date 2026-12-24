@@ -714,6 +714,23 @@ pub(crate) fn new_equipment_for(
             category,
         });
     }
+    let set_bonus_plus_eligible = pc
+        .map(|e| e.r.item(item_id))
+        .transpose()
+        .map_err(HostError::rejected)?
+        .is_some_and(|row| nioh3_pc30001::equipment_rules::set_bonus_plus_eligible(row, rarity));
+    let set_bonus_plus = match params.get("set_bonus_plus") {
+        Some(value) => {
+            let requested = value.as_bool().ok_or_else(HostError::invalid_request)?;
+            if requested && !set_bonus_plus_eligible {
+                return Err(HostError::rejected(
+                    "Set Bonus+ is not valid for this item and rarity",
+                ));
+            }
+            requested
+        }
+        None => set_bonus_plus_eligible,
+    };
     Ok(NewEquipment {
         item_id,
         level,
@@ -722,13 +739,7 @@ pub(crate) fn new_equipment_for(
         hell,
         hell_skill,
         enhanced_skill,
-        set_bonus_plus: pc
-            .map(|e| e.r.item(item_id))
-            .transpose()
-            .map_err(HostError::rejected)?
-            .is_some_and(|row| {
-                nioh3_pc30001::equipment_rules::set_bonus_plus_eligible(row, rarity)
-            }),
+        set_bonus_plus,
         effects,
     })
 }

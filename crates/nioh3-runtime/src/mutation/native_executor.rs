@@ -1764,9 +1764,9 @@ pub(super) mod windows_transport {
         load_dll: u64,
         exit_thread: u64,
         exit_process: u64,
-        breakpoint_exceptions: u64,
+        pub(in crate::mutation) breakpoint_exceptions: u64,
         single_steps: u64,
-        other_exceptions: u64,
+        pub(in crate::mutation) other_exceptions: u64,
         other_events: u64,
         entry_hits: u64,
         entry_hits_accepted: u64,
@@ -1872,15 +1872,21 @@ pub(super) mod windows_transport {
             }
             let code = event.exception_code.unwrap_or_default();
             if code == EXCEPTION_BREAKPOINT {
-                diagnostics.breakpoint_exceptions += 1;
-                return Ok(event);
+                if session.is_owned_breakpoint(&event) {
+                    diagnostics.breakpoint_exceptions += 1;
+                    return Ok(event);
+                }
+                diagnostics.other_exceptions += 1;
+                session.resume(&event, false)?;
+                continue;
             }
             if code == EXCEPTION_SINGLE_STEP {
                 diagnostics.single_steps += 1;
                 let mut context = session.context(event.tid)?;
-                let owned = context.dr6 & 3 != 0;
+                let owned = session.is_owned_single_step(event.tid, &context);
                 if owned {
-                    context.dr6 &= !3;
+                    let which = context.dr6 & 0xe00f;
+                    context.dr6 &= !which;
                     context.eflags |= 0x10000;
                     session.set_context(event.tid, &context)?;
                 } else {
@@ -2754,14 +2760,19 @@ pub(super) mod windows_transport {
                 }
                 let code = event.exception_code.unwrap_or_default();
                 if code == EXCEPTION_BREAKPOINT {
-                    diagnostics.breakpoint_exceptions += 1;
-                    session.resume(&event, true)?;
-                    if !armed {
-                        armed = true;
-                        if let Some(object) = receipt.as_object_mut() {
-                            object.insert("phase".to_string(), json!("armed"));
+                    if session.is_owned_breakpoint(&event) {
+                        diagnostics.breakpoint_exceptions += 1;
+                        session.resume(&event, true)?;
+                        if !armed {
+                            armed = true;
+                            if let Some(object) = receipt.as_object_mut() {
+                                object.insert("phase".to_string(), json!("armed"));
+                            }
+                            store.save(receipt)?;
                         }
-                        store.save(receipt)?;
+                    } else {
+                        diagnostics.other_exceptions += 1;
+                        session.resume(&event, false)?;
                     }
                     continue;
                 }
@@ -3912,9 +3923,28 @@ pub(super) mod windows_transport {
                     handle_provenance: "create_thread_event",
                     run_state,
                     cleanup_state: self.state,
+                    was_armed: true,
                     error: None,
                 });
                 snapshot
+            }
+
+            fn has_writable_stack_headroom(
+                &mut self,
+                rsp: u64,
+                required_below: u64,
+                required_above: u64,
+            ) -> Result<bool, RuntimeError> {
+                self.inner
+                    .has_writable_stack_headroom(rsp, required_below, required_above)
+            }
+
+            fn is_owned_breakpoint(&self, event: &DebugEvent) -> bool {
+                self.inner.is_owned_breakpoint(event)
+            }
+
+            fn armed_breakpoints(&self) -> Option<(u64, u64)> {
+                self.inner.armed_breakpoints()
             }
         }
 

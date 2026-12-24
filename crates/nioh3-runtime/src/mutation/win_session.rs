@@ -23,6 +23,8 @@ pub struct DebugEvent {
     pub tid: u32,
     /// `EXCEPTION_DEBUG_EVENT`: the exception code, e.g. `0x80000003`.
     pub exception_code: Option<i32>,
+    /// `EXCEPTION_DEBUG_EVENT`: the faulting instruction address (`ExceptionAddress`).
+    pub exception_address: Option<u64>,
     /// `CREATE_THREAD_DEBUG_EVENT` / `CREATE_PROCESS_DEBUG_EVENT`.
     pub thread_handle: Option<u64>,
     /// `CREATE_PROCESS_DEBUG_EVENT`.
@@ -191,6 +193,109 @@ pub trait DebugSession {
     fn debug_break(&mut self) -> Result<(), RuntimeError>;
 }
 
+/// Win32 memory constants used for committed writable stack headroom verification.
+pub const STACK_MEM_COMMIT: u32 = 0x1000;
+pub const STACK_PAGE_READWRITE: u32 = 0x04;
+pub const STACK_PAGE_GUARD: u32 = 0x100;
+pub const STACK_PAGE_NOACCESS: u32 = 0x01;
+
+/// One virtual memory region returned by `VirtualQueryEx` (or an offline fixture)
+/// for stack headroom and guard-page validation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StackRegionProbe {
+    pub base: u64,
+    pub size: u64,
+    pub state: u32,
+    pub protect: u32,
+}
+
+pub(crate) fn stack_region_is_committed_writable(region: StackRegionProbe) -> bool {
+    region.size > 0
+        && region.state == STACK_MEM_COMMIT
+        && (region.protect & STACK_PAGE_GUARD) == 0
+        && (region.protect & STACK_PAGE_NOACCESS) == 0
+        && (region.protect & 0xFF) == STACK_PAGE_READWRITE
+}
+
+/// Verify that `[rsp - required_below, rsp + required_above)` is contiguously
+/// covered by committed, writable, non-guard memory regions.
+#[cfg(any(test, feature = "test-fake"))]
+pub(crate) fn verify_stack_headroom_regions(
+    rsp: u64,
+    required_below: u64,
+    required_above: u64,
+    regions: &[StackRegionProbe],
+) -> bool {
+    let (Some(low), Some(high)) = (
+        rsp.checked_sub(required_below),
+        rsp.checked_add(required_above),
+    ) else {
+        return false;
+    };
+    if low >= high {
+        return false;
+    }
+    let mut cursor = low;
+    for _ in 0..64 {
+        if cursor >= high {
+            return true;
+        }
+        let Some(region) = regions.iter().copied().find(|r| {
+            r.base <= cursor && r.base.checked_add(r.size).is_some_and(|end| end > cursor)
+        }) else {
+            return false;
+        };
+        if !stack_region_is_committed_writable(region) {
+            return false;
+        }
+        let Some(end) = region.base.checked_add(region.size) else {
+            return false;
+        };
+        if end <= cursor {
+            return false;
+        }
+        cursor = end.min(high);
+    }
+    cursor >= high
+}
+
+/// Per-instance cleanup accounting for every armed `(tid, instance)`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ThreadRestoreAccounting {
+    pub armed_tids: Vec<(u32, u64)>,
+    pub restored_tids: Vec<(u32, u64)>,
+    pub exited_tids: Vec<(u32, u64)>,
+    pub unresolved_tids: Vec<(u32, u64)>,
+}
+
+impl ThreadRestoreAccounting {
+    pub(crate) fn from_snapshot(snapshot: &RuntimeOwnerSnapshot) -> Self {
+        let mut out = Self::default();
+        for thread in &snapshot.threads {
+            if !thread.was_armed {
+                continue;
+            }
+            let id = (thread.tid, thread.instance);
+            out.armed_tids.push(id);
+            match thread.cleanup_state {
+                "original_restored" => out.restored_tids.push(id),
+                "exited" | "exited_before_restore" => out.exited_tids.push(id),
+                _ => out.unresolved_tids.push(id),
+            }
+        }
+        out.armed_tids.sort_unstable();
+        out.restored_tids.sort_unstable();
+        out.exited_tids.sort_unstable();
+        out.unresolved_tids.sort_unstable();
+        out
+    }
+
+    pub fn is_complete(&self) -> bool {
+        self.unresolved_tids.is_empty()
+            && self.restored_tids.len() + self.exited_tids.len() == self.armed_tids.len()
+    }
+}
+
 /// One test/report view of a debugger-owned thread instance.
 ///
 /// Crate-private so the public `DebugSession` ABI stays unchanged while the
@@ -203,6 +308,7 @@ pub(crate) struct OwnerThreadSnapshot {
     pub handle_provenance: &'static str,
     pub run_state: &'static str,
     pub cleanup_state: &'static str,
+    pub was_armed: bool,
     pub error: Option<String>,
 }
 
@@ -222,6 +328,35 @@ pub(crate) trait RuntimeOwnerSession: DebugSession {
     fn begin_cleanup_barrier(&mut self) -> Result<(), RuntimeError>;
 
     fn runtime_owner_snapshot(&self) -> RuntimeOwnerSnapshot;
+
+    /// Check that `[rsp - required_below, rsp + required_above)` lies entirely
+    /// in committed, writable, non-guard memory before redirecting execution.
+    fn has_writable_stack_headroom(
+        &mut self,
+        rsp: u64,
+        required_below: u64,
+        required_above: u64,
+    ) -> Result<bool, RuntimeError>;
+
+    /// Return true only for a breakpoint exception whose process and faulting
+    /// address belong to a debugger-owned break (e.g., `ntdll!DbgBreakPoint`).
+    fn is_owned_breakpoint(&self, event: &DebugEvent) -> bool;
+
+    /// The `(entry, acknowledgement)` hardware breakpoint pair armed by this session.
+    fn armed_breakpoints(&self) -> Option<(u64, u64)>;
+
+    /// Return true only when `event.tid` is a stopped, armed instance whose
+    /// debug registers and RIP match the session's armed entry/ack breakpoints.
+    fn is_owned_single_step(&self, tid: u32, context: &ThreadContext) -> bool {
+        let which = context.dr6 & 0xe00f;
+        self.stopped_instance(tid).is_some()
+            && self.armed_breakpoints().is_some_and(|(entry, ack)| {
+                context.dr0 == entry
+                    && context.dr1 == ack
+                    && context.dr7 & 0xffff_00ff == 5
+                    && ((which == 1 && context.rip == entry) || (which == 2 && context.rip == ack))
+            })
+    }
 
     fn stopped_instance(&self, tid: u32) -> Option<u64> {
         let snapshot = self.runtime_owner_snapshot();
@@ -423,10 +558,10 @@ pub(crate) fn resolve_adoption(records: &[RecordedInstance], tid: u32, handle: u
 #[cfg(windows)]
 mod windows_impl {
     use super::{
-        recorded_instance_state, resolve_adoption, Adoption, DebugEvent, DebugSession,
-        OwnerThreadSnapshot, RecordedHandleObservation, RecordedInstance, RecordedInstanceState,
-        RemoteSession, RuntimeOwnerSession, RuntimeOwnerSnapshot, ThreadContext, DBG_CONTINUE,
-        DBG_EXCEPTION_NOT_HANDLED, WAIT_FAILED,
+        recorded_instance_state, resolve_adoption, stack_region_is_committed_writable, Adoption,
+        DebugEvent, DebugSession, OwnerThreadSnapshot, RecordedHandleObservation, RecordedInstance,
+        RecordedInstanceState, RemoteSession, RuntimeOwnerSession, RuntimeOwnerSnapshot,
+        StackRegionProbe, ThreadContext, DBG_CONTINUE, DBG_EXCEPTION_NOT_HANDLED, WAIT_FAILED,
     };
     use crate::error::RuntimeError;
     use crate::mutation::native_abi::{
@@ -445,12 +580,41 @@ mod windows_impl {
         SetThreadContext, WaitForDebugEvent, CONTEXT, DEBUG_EVENT, EXCEPTION_DEBUG_EVENT,
     };
     use windows_sys::Win32::System::Memory::{
-        VirtualAllocEx, VirtualFreeEx, MEMORY_BASIC_INFORMATION,
+        VirtualAllocEx, VirtualFreeEx, VirtualQueryEx, MEMORY_BASIC_INFORMATION,
     };
     use windows_sys::Win32::System::Threading::{
         CreateRemoteThread, GetCurrentProcess, GetExitCodeThread, GetProcessTimes, GetThreadId,
         OpenProcess, WaitForSingleObject,
     };
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetModuleHandleA(module_name: *const std::ffi::c_char) -> *mut c_void;
+        fn GetProcAddress(module: *mut c_void, proc_name: *const std::ffi::c_char) -> *mut c_void;
+    }
+
+    fn resolve_owned_break_addresses(pid: u32) -> Vec<u64> {
+        let mut addresses = Vec::new();
+        let target_ntdll = crate::platform::module_range(pid, "ntdll.dll").ok();
+        let module = unsafe { GetModuleHandleA(c"ntdll.dll".as_ptr()) };
+        if module.is_null() {
+            return addresses;
+        }
+        for symbol in [c"DbgBreakPoint", c"DbgUserBreakPoint"] {
+            let ptr = unsafe { GetProcAddress(module, symbol.as_ptr()) };
+            if ptr.is_null() {
+                continue;
+            }
+            let addr = ptr as u64;
+            let in_target = target_ntdll.as_ref().is_none_or(|range| {
+                addr >= range.base && addr < range.base.saturating_add(range.size)
+            });
+            if in_target && !addresses.contains(&addr) {
+                addresses.push(addr);
+            }
+        }
+        addresses
+    }
 
     /// `DebugActiveProcess` is not a right, but the mask the shipped debug view
     /// opens with is the same one the oracle uses.
@@ -589,6 +753,7 @@ mod windows_impl {
         run_state: ThreadRunState,
         original_debug: Option<[u64; 6]>,
         cleanup_state: &'static str,
+        was_armed: bool,
         /// Whether the OS observation behind this record still authorizes
         /// reading or writing through its numeric handle.
         ///
@@ -647,6 +812,8 @@ mod windows_impl {
         retired_threads: Vec<OwnerThreadSnapshot>,
         debugger_state: &'static str,
         module_name: String,
+        owned_break_addresses: Vec<u64>,
+        armed_breakpoints: Option<(u64, u64)>,
     }
 
     // The handle is owned exclusively by this session and only passed to the
@@ -662,6 +829,7 @@ mod windows_impl {
                     code: last_error(),
                 });
             }
+            let owned_break_addresses = resolve_owned_break_addresses(pid);
             Ok(Self {
                 pid,
                 process,
@@ -673,6 +841,8 @@ mod windows_impl {
                 retired_threads: Vec::new(),
                 debugger_state: "not_attached",
                 module_name: module_name.to_string(),
+                owned_break_addresses,
+                armed_breakpoints: None,
             })
         }
 
@@ -741,6 +911,7 @@ mod windows_impl {
                     ThreadRunState::Stopped => "stopped",
                 },
                 cleanup_state: thread.cleanup_state,
+                was_armed: thread.was_armed,
                 error: thread.error.clone(),
             }
         }
@@ -873,16 +1044,22 @@ mod windows_impl {
                 match event.exception_code {
                     Some(code) if code == super::EXCEPTION_SINGLE_STEP => {
                         let mut context = <Self as DebugSession>::context(self, event.tid)?;
-                        if context.dr6 & 3 != 0 {
-                            context.dr6 &= !3;
+                        let owned = <Self as RuntimeOwnerSession>::is_owned_single_step(
+                            self, event.tid, &context,
+                        );
+                        if owned {
+                            let which = context.dr6 & 0xe00f;
+                            context.dr6 &= !which;
                             context.eflags |= 0x10000;
                             <Self as DebugSession>::set_context(self, event.tid, &context)?;
                         }
-                        true
+                        owned
                     }
-                    // A breakpoint the debugger owns is continued as handled;
-                    // anything else keeps the loop's not-handled continuation.
-                    Some(code) if code == super::EXCEPTION_BREAKPOINT => true,
+                    // Only a breakpoint owned by this debugger session is
+                    // continued as handled; foreign breakpoints pass through.
+                    Some(code) if code == super::EXCEPTION_BREAKPOINT => {
+                        <Self as RuntimeOwnerSession>::is_owned_breakpoint(self, &event)
+                    }
                     _ => false,
                 }
             } else {
@@ -1114,8 +1291,9 @@ mod windows_impl {
                 ..DebugEvent::default()
             };
             if event.dwDebugEventCode == EXCEPTION_DEBUG_EVENT {
-                decoded.exception_code =
-                    Some(unsafe { event.u.Exception.ExceptionRecord.ExceptionCode });
+                let record = unsafe { event.u.Exception.ExceptionRecord };
+                decoded.exception_code = Some(record.ExceptionCode);
+                decoded.exception_address = Some(record.ExceptionAddress as u64);
             } else if decoded.is_create_thread() {
                 decoded.thread_handle = Some(unsafe { event.u.CreateThread.hThread as u64 });
             } else if decoded.is_create_process() {
@@ -1347,6 +1525,7 @@ mod windows_impl {
                 run_state: ThreadRunState::Stopped,
                 original_debug: None,
                 cleanup_state: "not_armed",
+                was_armed: false,
                 handle_trusted: true,
                 error: None,
             });
@@ -1378,6 +1557,8 @@ mod windows_impl {
             let thread = self.thread_mut(tid).ok_or(RuntimeError::SessionNotOpen)?;
             thread.original_debug = Some(saved);
             thread.cleanup_state = "armed";
+            thread.was_armed = true;
+            self.armed_breakpoints = Some((entry, acknowledgement));
             context.dr0 = entry;
             context.dr1 = acknowledgement;
             context.dr6 = 0;
@@ -1582,6 +1763,72 @@ mod windows_impl {
                 debugger_state: self.debugger_state,
                 threads,
             }
+        }
+
+        fn has_writable_stack_headroom(
+            &mut self,
+            rsp: u64,
+            required_below: u64,
+            required_above: u64,
+        ) -> Result<bool, RuntimeError> {
+            self.ensure_owner_thread("VirtualQueryEx")?;
+            let (Some(low), Some(high)) = (
+                rsp.checked_sub(required_below),
+                rsp.checked_add(required_above),
+            ) else {
+                return Ok(false);
+            };
+            if low >= high {
+                return Ok(false);
+            }
+            let mut cursor = low;
+            for _ in 0..64 {
+                if cursor >= high {
+                    return Ok(true);
+                }
+                let mut mbi: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
+                let queried = unsafe {
+                    VirtualQueryEx(
+                        self.process,
+                        cursor as *const c_void,
+                        &mut mbi,
+                        std::mem::size_of::<MEMORY_BASIC_INFORMATION>(),
+                    )
+                };
+                if queried == 0 {
+                    return Ok(false);
+                }
+                let probe = StackRegionProbe {
+                    base: mbi.BaseAddress as u64,
+                    size: mbi.RegionSize as u64,
+                    state: mbi.State,
+                    protect: mbi.Protect,
+                };
+                if !stack_region_is_committed_writable(probe) || probe.base > cursor {
+                    return Ok(false);
+                }
+                let Some(end) = probe.base.checked_add(probe.size) else {
+                    return Ok(false);
+                };
+                if end <= cursor {
+                    return Ok(false);
+                }
+                cursor = end.min(high);
+            }
+            Ok(cursor >= high)
+        }
+
+        fn is_owned_breakpoint(&self, event: &DebugEvent) -> bool {
+            event.is_exception()
+                && event.exception_code == Some(super::EXCEPTION_BREAKPOINT)
+                && event.pid == self.pid
+                && event
+                    .exception_address
+                    .is_some_and(|addr| self.owned_break_addresses.contains(&addr))
+        }
+
+        fn armed_breakpoints(&self) -> Option<(u64, u64)> {
+            self.armed_breakpoints
         }
     }
 
