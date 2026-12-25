@@ -1,6 +1,6 @@
 # Loadouts and Shrine Battle Preparation
 
-PC 3.0.2.0 source candidate, unpublished. The Workshop adds a local section
+Shipped on PC 3.0.2.0 in v0.8.22 and refined in v0.8.23. The Workshop adds a local section
 to Equipment & Items. Edit stays first. Add, favorites, N3E1 codes and batch
 actions retain their entry points. No global navigation changes.
 
@@ -38,7 +38,7 @@ actions retain their entry points. No global navigation changes.
 
 | Community scenario | Visible result | Verification |
 | --- | --- | --- |
-| No community PR | Existing Edit and Add preserved. Loadouts shows both styles and eight shared cores. | Scripted Chromium in Chinese, English and Japanese. Native window, package and in-game creation acceptance remain open. |
+| No community PR | Existing Edit and Add preserved. Loadouts shows both styles and eight shared cores. | Scripted Chromium in Chinese, English, and Japanese; v0.8.22 three-locale outer-EXE walkthrough, v0.8.23 live PC 3.0.2.0 read-only inspection, and Stage 2 save-creation (`37792` slot `1957`, `seed 25390`, `natural`) plus Stage 3A/3B reload persistence are verified. Direct equip, Shrine preset writes, and RC2 packaged WebView2 walkthrough remain deferred/open. |
 
 The model's Read, Review, Prepare, Commit, Recover and Refresh correspond to
 the transitions above. Snapshot equality enforces SameReviewedSource.

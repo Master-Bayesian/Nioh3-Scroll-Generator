@@ -2,8 +2,13 @@
 
 PC 3.0.2.0 only. The released 0.8.21 viewer remains available.
 The production adapter in [compatibility.rs](../../crates/nioh3-protected/src/compatibility.rs)
-returns `WriterCapability::Unavailable` even after version validation.
-The observed native calls do not authorize enabling this path.
+returns `WriterCapability::OrdinaryAndExistingDefeat` strictly after exact
+PC 3.0.2.0 version and SHA-256 validation (`PlayerBuild::Pc30002`, `V30002_SHA256`),
+and fails closed with `TITLE_PROGRESS_UNSUPPORTED` for PC 3.0.1.0, PC 2.0.2.0,
+and any executable hash mismatch. Event rows (30), excluded side-path keys (22),
+and absent or zero-count defeat rows remain fail-closed read-only in policy;
+`WriterCapability::Unavailable` reason mappings remain intact for read-only and
+standalone views.
 
 ## State and transitions
 
@@ -56,15 +61,28 @@ sites and unverified world prerequisites fail closed.
 | Category map at owner +0x5ED0 | Observed fame, rank and earned changes for two categories across a cold restart. | No arbitrary rank, sibling or cleanup proof. |
 
 The [E3 capture summary](../knowledge/versions/pc-v3.00.02/runtime-and-live-evidence.md)
-separates native observations from policy and synthetic verification. The research
-sequence used eleven separate calls including the guard. One capture reported
-328 armed threads and 327 restored. Final enablement requires accounting for
-each exit or restoration, bounded dispatch, exact projection and readback,
-durable recovery, and independent acceptance of the integrated worker and UI.
+separates native observations from policy and synthetic verification. The initial
+research sequence used eleven separate calls including the guard, and one capture
+reported 328 armed threads and 327 restored. Subsequent v0.8.23 hardening closed
+that `NtContinue` DR7 resurrection leak with bounded post-resume verification,
+explicit `ThreadRestoreAccounting`, real Win32 `apc-waiter` resurrection proof
+(`runtime_owner_helper::apc_ntcontinue_dr7_resurrection_is_detected_and_cleared_before_detach`),
+and real Win32 handle-observation failure tests (`observation_failure_helper`).
+Controlled PC 3.0.2.0 live and reload verification confirmed:
+- Stage 1B + Stage 3A cold reload: single-sibling ordinary case `4A` (kind `0`,
+  key `809`, `12 -> 30`, title `61116` acquired, category `50326` fame `1250`,
+  rank `25`, earned `1500`).
+- Post-fix Stage 1B + Stage 3B Shrine-save/Title/Continue reload: multi-sibling
+  ordinary case `4B` (kind `0`, key `803`, `1 -> 50`, title `52888` acquired,
+  siblings `18316` and `10206` absent, category `50152` fame `1140`, rank `22`,
+  earned `1200`, available `26`) and existing-defeat non-crossing `4C` (`6 -> 9`)
+  plus crossing `4D` (`9 -> 10`, kind `2`, key `61450`, title `17017` acquired,
+  category `29207` fame `1178`, rank `23`, earned `1300`, available `126`), with
+  `DR7: 0/329` after each live write and `DR7: 0/327` after Stage 3B reload.
 
 ## Player experience parity
 
 | Scenario | Intended behavior | Evidence |
 | --- | --- | --- |
 | No community PR. Existing nine-category viewer | Keep localized titles, conditions and read-only availability. Separate points and progress. | [Model tests](../../apps/desktop/tests/title-progress-model.test.ts) and [scripted UI](../../apps/workshop/verify-prestige.mjs) |
-| Future enabled writer | One reviewed increase and explicit award consent in all three locales | Deferred pending the writer gate, matching package and live save/reload acceptance. |
+| Enabled PC 3.0.2.0 writer | One reviewed increase and explicit award consent in all three locales | Enabled strictly for verified PC 3.0.2.0 (`WriterCapability::OrdinaryAndExistingDefeat`); Stage 3A/3B worker live + reload verified (`4A`/`4B`/`4C`/`4D`), with RC2 packaged WebView2 live UI walkthrough remaining open. |

@@ -298,4 +298,11 @@ test("FB-03: purified 5-affix R5 Crucible weapon resolves slot 5 as Grace and ad
   assert.doesNotMatch(key, /待实机核实/);
   assert.doesNotMatch(locales.ui[key][0], /pending/i);
   assert.doesNotMatch(locales.ui[key][1], /確認待ち/);
+
+  // Copy for crucible_r5_five_effect_window has zero pending-verification copy across all 3 locales
+  const windowKey = "这件 5 词条神宝地狱武器未同时满足原生净化异常的全部条件，暂无法确认其来源。";
+  assert.ok(locales.ui[windowKey], "Missing 3-locale translation for crucible_r5_five_effect_window");
+  assert.doesNotMatch(windowKey, /待实机核实/);
+  assert.doesNotMatch(locales.ui[windowKey][0], /verification is pending|pending/i);
+  assert.doesNotMatch(locales.ui[windowKey][1], /実機確認待ち|確認待ち/);
 });

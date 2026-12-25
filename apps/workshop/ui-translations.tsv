@@ -1795,7 +1795,7 @@ PC 3.00.02 尚未完成实机写入验收	Live writes have yet to be verified in
 角色编辑	Character Editor	キャラクター編集
 套装+标记只适用于神宝固定套装装备。	Set Bonus+ requires a rarity 5 fixed-set item.	揃え効果+は神宝の固定揃え装備にのみ適用されます。
 这件神宝固定套装装备缺少套装+标记，取得或加工过程待核实。	This rarity 5 fixed-set item lacks the Set Bonus+ flag. Its acquisition or upgrade history needs verification.	この神宝の固定揃え装備に揃え効果+フラグがありません。入手・強化経路は確認待ちです。
-没有固定词条的神宝地狱武器可能在净化升级后保留 5 条词条，待实机核实。	A rarity 5 Crucible weapon with no fixed entries can retain five effects after purification. In-game verification is pending.	固定効果がない神宝の地獄武器は、浄化昇格後に効果が5枠のままになる場合があります。実機確認待ちです。
+这件 5 词条神宝地狱武器未同时满足原生净化异常的全部条件，暂无法确认其来源。	This five-affix rarity 5 Crucible weapon does not meet all native purification-bug criteria, so its origin cannot be confirmed.	この5枠の神宝地獄武器は既知の浄化昇格不具合の全条件を満たしていないため、入手経路を確定できません。
 该装备类别不能污染，或污染等级无效（允许 0–3）。	This equipment category cannot be defiled, or the defilement level is invalid (allowed range: 0–3).	この装備種別には穢れを適用できないか、穢れレベルが無効です（許容範囲は0–3）。
 装备的污染状态待核实。	The item's defilement state needs verification.	装備の穢れ状態は確認待ちです。
 这项强化武技为地狱武技，额外伤害加成为 +0%。	This Enhanced Martial Art is a Hell Art and adds +0% extra damage.	この強化武技は地獄武技のため、追加ダメージは+0%です。
@@ -1842,7 +1842,7 @@ PC 3.00.02 尚未完成实机写入验收	Live writes have yet to be verified in
 称号恩惠点数	Title prestige points	称号の恩恵ポイント
 重新读取点数	Reload points	ポイントを再読込
 修改正在运行的游戏中的可用恩惠点数。九个类别独立计算，每类总点数最多设为 2000，已分配点数保持不变。	Edit available prestige points in the running game. Nine categories have separate budgets of up to 2000 points each. Allocated points are preserved.	起動中のゲームの使用可能な恩恵ポイントを変更します。9カテゴリは独立し、各カテゴリの合計は最大2000ポイントです。割当済みポイントは変更しません。
-此功能尚未完成实机验证。写入后请在游戏内核对，保存和重载效果仍待确认。	In-game validation is pending. Check the result in the game; saving and reloading remain unverified.	実機検証は未完了です。書込後にゲーム内で確認してください。保存・再読込の結果は未検証です。
+写入后请在游戏内核对数值，并在神社正常存档。PC 3.0.2.0 已通过实机测试；PC 2.0.2.0 写入后仍请自行核对保存与重载效果。	Verify the updated values in the game and save normally at a Shrine. Live-tested on PC 3.0.2.0; on PC 2.0.2.0, verify saving and reloading in game.	書込後はゲーム内で数値を確認し、社で通常通りセーブしてください。PC 3.0.2.0 は実機確認済みです。PC 2.0.2.0 では保存と再読込の結果をご自身で確認してください。
 操作结果尚未确认，请先核对上次操作，不要重复写入。	The result is uncertain. Check the previous operation before another write.	結果を確認できていません。再度書き込む前に前回の操作を確認してください。
 当前角色的称号恩惠数据超出已验证范围，无法读取点数。	Prestige points could not be read because this character’s prestige data is outside the verified range.	キャラクターの称号の恩恵データが確認済みの範囲外のため、ポイントを読み込めません。
 当前游戏程序与称号恩惠编辑器不兼容。支持已验证的 PC 2.0.2.0 和 3.0.2.0。	This executable is incompatible with the prestige editor. Verified PC 2.0.2.0 and 3.0.2.0 builds are supported.	このゲーム実行ファイルは称号の恩恵エディターに対応していません。確認済みのPC 2.0.2.0と3.0.2.0に対応します。

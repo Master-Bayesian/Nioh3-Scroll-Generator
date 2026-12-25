@@ -137,7 +137,7 @@ export function PlayerResourcesEditor({section,onBusy,titleBlocked=false}:{title
     <p className="character-hint">{section==="ingot"?"修改灵银地金内储存的精华，随身精华和道具数量保持不变。"
       :section==="fragments"?"修改供养魂核获得、用于魂核和守护灵觉醒等操作的常世的残思。"
       :"武功余额和各武家的阶级分别修改。武家阶级会结合该武家的贡献与隶属时间计算。"}</p>
-    <Notice tone="warning" text="此功能尚未完成实机验证。写入后请在游戏内核对，保存和重载效果仍待确认。"/>
+    <Notice tone="info" text="写入后请在游戏内核对数值，并在神社正常存档。PC 3.0.2.0 已通过实机测试；PC 2.0.2.0 写入后仍请自行核对保存与重载效果。"/>
     {section==="glory"&&<Notice text="武功余额属于账号共用数据；联网同步后的保留情况仍待验证。"/>}
     <Notice text={message}/>
     {pending&&<section className="character-plan player-recovery"><h3>有待核对的人物操作</h3>

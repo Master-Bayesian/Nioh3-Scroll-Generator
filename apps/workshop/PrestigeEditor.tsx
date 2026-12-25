@@ -417,7 +417,7 @@ export function PrestigeEditor({ onBusy }: { onBusy?: (value: boolean) => void }
       <h2>{localize("称号与恩惠点数")}</h2>
       <button type="button" onClick={() => void run(()=>reload())} disabled={busy || !!pending || titlePending}>{localize("重新读取")}</button>
     </div>
-    <p className="character-hint prestige-hint">{localize("此功能尚未完成实机验证。写入后请在游戏内核对，保存和重载效果仍待确认。")}</p>
+    <p className="character-hint prestige-hint">{localize("写入后请在游戏内核对数值，并在神社正常存档。PC 3.0.2.0 已通过实机测试；PC 2.0.2.0 写入后仍请自行核对保存与重载效果。")}</p>
     <Notice text={message} />
     {titleState.kind === "RecoveryRequired" && <section className="title-recovery player-recovery" role="alert">
       <h3>{localize("结果尚未确认，请核对上次修改，勿重复写入。")}</h3>

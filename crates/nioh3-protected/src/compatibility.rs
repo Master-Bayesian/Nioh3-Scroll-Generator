@@ -134,8 +134,12 @@ fn feature_flags(identity: &ExecutableIdentity) -> [(&'static str, bool); 14] {
     ]
 }
 
-/// Neither combined shim has live acceptance in 0.8.21. Compatibility
-/// consent and the existing viewer flag cannot enable a writer.
+/// Title Progress live writing is enabled strictly for verified PC 3.0.2.0
+/// (`PlayerBuild::Pc30002`, exact FILEVERSION and `V30002_SHA256`), backed by
+/// NtContinue DR7 resurrection prevention and Stage 3A/3B reload verification.
+/// All other versions and hash mismatches fail closed with
+/// `TITLE_PROGRESS_UNSUPPORTED`; event rows, excluded side-path keys, and
+/// zero-count/absent defeat rows remain fail-closed read-only in policy.
 #[cfg(windows)]
 pub(crate) fn title_writer(
     identity: &ExecutableIdentity,
@@ -143,7 +147,7 @@ pub(crate) fn title_writer(
     validate_feature(identity, "live_title_progress").map_err(|_| {
         HostError::coded("TITLE_PROGRESS_UNSUPPORTED", "Verified PC 3.0.2.0 required")
     })?;
-    Ok(nioh3_runtime::title_progress::WriterCapability::Unavailable)
+    Ok(nioh3_runtime::title_progress::WriterCapability::OrdinaryAndExistingDefeat)
 }
 
 fn operation_scoped(feature: &str) -> bool {
@@ -767,4 +771,48 @@ fn skill_capacity_markers_require_the_exact_pc302_reference() {
     identity.version = "3.0.1.0".into();
     identity.sha256 = nioh3_runtime::pc30001::SHA256.to_owned();
     assert!(validate_feature(&identity, "live_skill_capacity_markers").is_err());
+}
+
+#[cfg(windows)]
+#[test]
+fn title_writer_enables_ordinary_and_existing_defeat_only_for_verified_pc30002() {
+    let pc30002 = ExecutableIdentity {
+        pid: 42,
+        creation_filetime: 1,
+        path: "Nioh3.exe".into(),
+        version: "3.0.2.0".into(),
+        sha256: nioh3_runtime::pc30001::V30002_SHA256.to_lowercase(),
+    };
+    assert_eq!(
+        title_writer(&pc30002),
+        Ok(nioh3_runtime::title_progress::WriterCapability::OrdinaryAndExistingDefeat)
+    );
+
+    for (label, version, sha256) in [
+        ("pc30001", "3.0.1.0", nioh3_runtime::pc30001::SHA256),
+        (
+            "pc202",
+            "2.0.2.0",
+            nioh3_runtime::INVENTORY_EXECUTABLE_SHA256,
+        ),
+        ("pc30002_sha_mismatch", "3.0.2.0", "bad_sha256"),
+    ] {
+        let id = ExecutableIdentity {
+            pid: 42,
+            creation_filetime: 1,
+            path: "Nioh3.exe".into(),
+            version: version.into(),
+            sha256: sha256.into(),
+        };
+        assert!(
+            matches!(
+                title_writer(&id),
+                Err(HostError {
+                    code: Some("TITLE_PROGRESS_UNSUPPORTED"),
+                    ..
+                })
+            ),
+            "{label}"
+        );
+    }
 }

@@ -1943,8 +1943,8 @@ pub(super) mod windows_transport {
                     context.eflags |= 0x10000;
                     session.set_context(event.tid, &context)?;
                     if let Some(hit) = hit {
-                        session.clear_thread_debug_registers_now(event.tid)?;
                         resurrected_hits.push(hit);
+                        session.clear_thread_debug_registers_now(event.tid)?;
                     }
                 } else {
                     diagnostics.other_exceptions += 1;
@@ -5452,6 +5452,127 @@ pub(super) mod windows_transport {
                 session.pending_owned_barrier().is_some(),
                 "verify_barrier must remain pending on final-pass failure"
             );
+        }
+
+        /// Regression for NEW-LOW-1: if `clear_thread_debug_registers_now`
+        /// returns `Err` for a resurrected single-step caught inside
+        /// `cleanup_barrier_with_resurrections()`, the resurrection hit must
+        /// still be recorded in `resurrected_hits` and propagated into
+        /// `PostResumeVerifyFailure.resurrected` / `dr_resurrections`.
+        #[test]
+        fn cleanup_barrier_preserves_resurrection_hit_when_clear_now_fails() {
+            let layout = PC_V202_LIVE_ADD_CANDIDATE;
+            let entry = FIXTURE_BASE + layout.dispatch_rva;
+            let ack = entry + 7;
+
+            let expected_hit = ResurrectedThread {
+                tid: 2,
+                instance: 1,
+                dr0: entry,
+                dr1: ack,
+                dr7: 0x405,
+            };
+
+            // 1. Direct `cleanup_barrier_with_resurrections()` call: clear failure
+            //    must still leave the hit recorded in `resurrected_hits`.
+            let inventory = InventoryFixture::new_for_layout(
+                crate::mutation::inventory::PC_V202_INVENTORY_LAYOUT_CANDIDATE,
+                &[(4, 0x1234, 0xF00D)],
+                0x3345,
+                11,
+            );
+            let mut session = FakeDebugSession::new(&inventory);
+            session.attach().expect("attach");
+            session.contexts.insert(
+                2,
+                ThreadContext {
+                    rip: entry,
+                    rsp: 0x1000_0008,
+                    eflags: 0x202,
+                    ..ThreadContext::default()
+                },
+            );
+            session.events.push_back(thread_event(1));
+            let create = session.wait(0).expect("wait create").expect("create event");
+            session
+                .adopt_thread(2, create.thread_handle.expect("handle"))
+                .expect("adopt");
+            session.arm_thread(2, entry, ack).expect("arm");
+            session.resume(&create, true).expect("resume create");
+
+            // Restore tid 2 cleanly, then resurrect its DR0/DR1/DR7 and queue
+            // its EXCEPTION_SINGLE_STEP with an injected clear_now readback error.
+            {
+                let live = session.owner.threads.get_mut(&2).expect("tid 2");
+                live.cleanup_state = "original_restored";
+                live.restored = true;
+                live.current_debug = [entry, ack, 0, 0, 0xFFFF_0FF0, 0x405];
+            }
+            {
+                let ctx = session.contexts.get_mut(&2).expect("ctx 2");
+                ctx.rip = entry;
+                ctx.dr0 = entry;
+                ctx.dr1 = ack;
+                ctx.dr6 = 0xFFFF_0FF0;
+                ctx.dr7 = 0x405;
+            }
+            session.events.push_back(step_event(2));
+            session.owner.faults.readback_mismatch_tid = Some(2);
+
+            let mut diag = DispatchDiagnostics::default();
+            let mut resurrected_hits = Vec::new();
+            let err =
+                cleanup_barrier_with_resurrections(&mut session, &mut diag, &mut resurrected_hits)
+                    .expect_err("clear_thread_debug_registers_now error must propagate");
+            assert_eq!(err.code(), "HOOK_RESTORE_UNVERIFIED");
+            assert_eq!(resurrected_hits, vec![expected_hit]);
+            assert!(session.pending_owned_single_step_cleared);
+
+            // 2. End-to-end `verify_post_resume_debug_registers()`: the failing hit
+            //    must propagate into `PostResumeVerifyFailure.resurrected` and
+            //    `diagnostics.dr_resurrections`.
+            let mut verify_session = FakeDebugSession::new(&inventory);
+            verify_session.attach().expect("attach");
+            verify_session.contexts.insert(
+                2,
+                ThreadContext {
+                    rip: entry,
+                    rsp: 0x1000_0008,
+                    eflags: 0x202,
+                    ..ThreadContext::default()
+                },
+            );
+            verify_session.events.push_back(thread_event(1));
+            let create = verify_session
+                .wait(0)
+                .expect("wait create")
+                .expect("create event");
+            verify_session
+                .adopt_thread(2, create.thread_handle.expect("handle"))
+                .expect("adopt");
+            verify_session.arm_thread(2, entry, ack).expect("arm");
+            verify_session.resume(&create, true).expect("resume create");
+
+            let mut verify_diag = DispatchDiagnostics::default();
+            let initial_barrier =
+                cleanup_barrier(&mut verify_session, &mut verify_diag).expect("initial barrier");
+            verify_session.restore_threads().expect("restore threads");
+            verify_session.owner.faults.resurrect_single_step_on_resume = Some((2, 1));
+            verify_session.owner.faults.readback_mismatch_tid = Some(2);
+
+            let failure = verify_post_resume_debug_registers(
+                &mut verify_session,
+                &mut verify_diag,
+                initial_barrier,
+            )
+            .expect_err("clear failure inside verify cleanup barrier must fail closed");
+            assert_eq!(failure.error.code(), "HOOK_RESTORE_UNVERIFIED");
+            assert_eq!(failure.verification.passes, 1);
+            assert_eq!(failure.verification.resurrected, vec![expected_hit]);
+            assert_eq!(verify_diag.dr_resurrections, 1);
+            assert!(verify_session.pending_owned_single_step_cleared);
+            assert!(verify_session.owner.attached);
+            assert_eq!(verify_session.owner.detach_attempts, 0);
         }
     }
 }
