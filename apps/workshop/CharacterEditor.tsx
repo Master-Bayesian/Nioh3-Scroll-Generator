@@ -7,6 +7,7 @@ import { resourceEpoch } from "../tauri/pc30001-data";
 import { commitWarning } from "./operation-feedback";
 import {DropMode, type DropMask} from "./DropMode";
 import { installedItemValues, installedEffects, installedSkillNames, pc30001 } from "../tauri/pc30001-data";
+import { affixQueryVersion } from "./desktop-bridge";
 import {
   canEditEnhancedSkill,
   pc3SkillText,
@@ -2499,7 +2500,7 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
         ...(seedResult.hell ? { hell_skill: draft.hell_skill } : {}),
         ...(canEnhanced && draft.enhanced_skill > 0 ? { enhanced_skill: draft.enhanced_skill } : {}),
       };
-      if (fromUniversal && !ownsAffix(fromUniversal, saveSession?.getSnapshot().inventory, pc30001 ? "3.0.2.0" : "2.0.2.0"))
+      if (fromUniversal && !ownsAffix(fromUniversal, saveSession?.getSnapshot().inventory, affixQueryVersion()))
         throw Error("SOURCE_STALE");
       setQueue([...queue, { key: ++queueKey.current, owner: fromUniversal || undefined, request, modded: false, candidate: structuredClone(selectedOutcome) }]);
       setPlan(null);
@@ -2544,7 +2545,7 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
 
   /** Turn the waiting list into one save plan. */
   const staleQueue = (session: typeof save) => queue.some(({owner}) => owner && (
-    session?.selected?.save_id !== owner.save_id || !ownsAffix(owner, session.inventory, pc30001 ? "3.0.2.0" : "2.0.2.0")));
+    session?.selected?.save_id !== owner.save_id || !ownsAffix(owner, session.inventory, affixQueryVersion())));
   function planQueue() {
     return run(async () => {
       if (!queue.length) throw new Error("待添加清单是空的。请先在左侧选一件装备，设置好后点“加入待添加清单”。");
@@ -2835,7 +2836,7 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
     const inv=saveSession?.getSnapshot().inventory;
     const played=generation?.difficulties.find(row=>row.difficulty===q.difficulty);
     if(busy||plan||!characterMatchesSave||q.target!=="save"||!ADDABLE_IDS.has(hit.item_id)||
-       !ownsAffix(q,inv,pc30001?"3.0.2.0":"2.0.2.0")||
+       !ownsAffix(q,inv,affixQueryVersion())||
        !sameFields(played?.progress,progress)||q.hell&&!skills.length)throw Error("SOURCE_STALE");
     const item:EquipmentFieldsWithEnhanced={slot_index:NEW_SLOT,item_id:hit.item_id,appearance_id:hit.item_id,
       quantity:1,level:q.level,level_before_forge:q.level,plus:q.plus,familiarity:0,inventory_key:0,

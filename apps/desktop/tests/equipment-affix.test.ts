@@ -81,6 +81,13 @@ const page = {
 test("affix decoder checks identity, closed fields, limits, overlapping OR groups and physical slots", () => {
   const frame = { equipment_affix: page };
   assert.equal(decodeAffix(frame, "owned", query).rows.length, 1);
+  const query311: AffixQuery = { ...query, version: "3.1.1.0" };
+  assert.equal(
+    decodeAffix({ equipment_affix: { ...page, query: query311 } }, "owned", query311).rows.length,
+    1,
+  );
+  assert.equal(liveAllowed(query311, hit), true);
+  assert.equal(liveAllowed({ ...query311, rarity: 5 }, { ...hit, rarity: 5 }), false);
   assert.throws(() => decodeAffix(frame, "foreign", query));
   const extra = { ...query, enhanced_skill: 42 };
   assert.equal(validAffixQuery(extra), false);
@@ -195,4 +202,8 @@ test("queued universal requests remain bound to the verified save and snapshot",
   for (const patch of [{save_id:"B"},{snapshot_id:"changed"},{source_sha256:"f".repeat(64)},{context_digest:"c".repeat(64)}])
     assert.equal(ownsAffix(owner,{...query,...patch},query.version),false);
   assert.equal(ownsAffix(owner,query,"2.0.2.0"),false);
+  assert.equal(ownsAffix(owner,query,"3.1.1.0"),false);
+  const owner311 = affixOwner({ ...query, version: "3.1.1.0" });
+  assert.ok(ownsAffix(owner311, query, "3.1.1.0"));
+  assert.equal(ownsAffix(owner311, query, "3.0.2.0"), false);
 });

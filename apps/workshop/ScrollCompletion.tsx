@@ -96,7 +96,7 @@ export function ScrollCompletion({ recordHex, identity, disabled = false }: {
     if (!pc30001 || pc30001Problem || !installedEffects.size) return;
     let valid = true;
     void window.nioh.handshake().then(({ context }) => {
-      if (valid && context.production_authority && ["3.0.1.0", "3.0.2.0"].includes(context.game_file_version)
+      if (valid && context.production_authority && ["3.0.1.0", "3.0.2.0", "3.1.1.0"].includes(context.game_file_version)
           && /^[a-f0-9]{64}$/.test(context.context_digest)) setDigest(context.context_digest);
     }).catch(() => { if (valid) setDigest(""); });
     return () => { valid = false; };

@@ -18,7 +18,7 @@ const labels: Record<ShuraJadeField, string> = {
 };
 const hints: Record<ShuraJadeField, string> = {
   quantity: "仅修改道具栏中现有堆栈的数量。",
-  count_a: "可用血玉石等于强化总额度减去已消耗数量。",
+  count_a: "可用血玉石等于强化总额度减去战界恩惠已消耗与修罗商人已消耗之和。",
   count_b: "用于计算累积恩惠档位、下一档门槛和攻防加成。",
   stat: "单独记录获取量，修改后可用余额与累积恩惠进度保持原值。",
 };
@@ -195,10 +195,11 @@ export function ShuraJadeEditor({ onBusy, titleBlocked = false, initialMode = "s
       const value = field === "stat" ? draft : Number(draft);
       const after: ShuraJadeValues = { ...before, [field]: value };
       if (field === "count_a" && before.paid != null) {
-        if (after.count_a < before.paid) {
+        const totalSpent = before.paid + (before.merchant_spent ?? 0);
+        if (after.count_a < totalSpent) {
           throw Error(localize(jadeGainMessages.JADE_BUDGET_UNDERFLOW));
         }
-        after.available = after.count_a - before.paid;
+        after.available = after.count_a - totalSpent;
       }
       if (before[field] === after[field]) {
         throw Error(localize("没有需要修改的内容。"));
@@ -266,7 +267,7 @@ export function ShuraJadeEditor({ onBusy, titleBlocked = false, initialMode = "s
           setMessage("");
         }}>
           <option value="save">存档模式</option>
-          <option value="live">实时模式（PC 3.0.2.0）</option>
+          <option value="live">实时模式（PC 3.0.2.0 / 3.1.1.0）</option>
         </select>
       </label>
       <button disabled={disabled || (mode === "save" && !save.selected)} onClick={() => void run(read)}>
@@ -289,6 +290,7 @@ export function ShuraJadeEditor({ onBusy, titleBlocked = false, initialMode = "s
         <dl>
           {fields.map(key => <div key={key}><dt>{localize(labels[key])}</dt><dd>{valueText(current.shura_jade, key)}</dd></div>)}
           <div><dt>战界恩惠已消耗</dt><dd>{projectedText(current.shura_jade.paid)}</dd></div>
+          {current.shura_jade.merchant_spent != null && <div><dt>修罗商人已消耗</dt><dd>{projectedText(current.shura_jade.merchant_spent)}</dd></div>}
           <div><dt>战界恩惠可用血玉石</dt><dd>{projectedText(current.shura_jade.available)}</dd></div>
           <div><dt>累积恩惠进度</dt><dd>{current.shura_jade.cumulative_tier === undefined
             ? unavailable : `${current.shura_jade.cumulative_tier}/100`}</dd></div>

@@ -21,7 +21,7 @@ export const jadeGainMessages = {
 type GainError = keyof typeof jadeGainMessages;
 type GainBlocked = { kind: "blocked"; code: GainError; maximum: number };
 type GainSource = {
-  kind: "ready"; maximum: number; quantity: bigint; paid: bigint; stat: bigint;
+  kind: "ready"; maximum: number; quantity: bigint; totalSpent: bigint; stat: bigint;
 };
 const blocked = (code: GainError, maximum = 0): GainBlocked => ({kind: "blocked", code, maximum});
 
@@ -36,21 +36,21 @@ export function jadeProgress(count: number) {
 }
 
 function gainSource(before: ShuraJadeValues): GainBlocked | GainSource {
-  const { quantity, paid, count_a, count_b, stat, notification_pending } = before;
+  const { quantity, paid, merchant_spent = 0, count_a, count_b, stat, notification_pending } = before;
   if (quantity === null) return blocked("JADE_STACK_ABSENT");
   if (paid == null) return blocked("JADE_LEDGER_UNAVAILABLE");
-  if (count_a < paid) return blocked("JADE_BUDGET_UNDERFLOW");
+  const totalSpent = BigInt(paid) + BigInt(merchant_spent);
+  if (BigInt(count_a) < totalSpent) return blocked("JADE_BUDGET_UNDERFLOW");
   if (stat === null) return blocked("JADE_STAT_UNAVAILABLE");
   if (notification_pending == null) return blocked("JADE_NOTIFICATION_UNAVAILABLE");
   const held = BigInt(quantity);
-  const spent = BigInt(paid);
   const acquired = BigInt(stat);
   const heldSpace = BigInt(rules.heldCap) - held;
   const maxStorage = [u32Max - BigInt(count_a), u32Max - BigInt(count_b), u64Max - acquired];
-  const maxBudget = BigInt(rules.availableCap) - (BigInt(count_a) - spent);
+  const maxBudget = BigInt(rules.availableCap) - (BigInt(count_a) - totalSpent);
   const maximum = [BigInt(rules.maxDelta), heldSpace, maxBudget, ...maxStorage]
     .reduce((cap, space) => space < cap ? space : cap);
-  return {kind: "ready", maximum: Math.max(0, Number(maximum)), quantity: held, paid: spent, stat: acquired};
+  return {kind: "ready", maximum: Math.max(0, Number(maximum)), quantity: held, totalSpent, stat: acquired};
 }
 
 export function jadeGainAvailability(before: ShuraJadeValues): GainBlocked | {kind: "ready"; maximum: number} {
@@ -80,7 +80,7 @@ export function previewJadeGain(before: ShuraJadeValues, text: string):
     after: {
       ...before, quantity: Number(quantity), count_a, count_b,
       stat: (source.stat + delta).toString(),
-      available: Number(BigInt(count_a) - source.paid), notification_pending: true, unlocked: true,
+      available: Number(BigInt(count_a) - source.totalSpent), notification_pending: true, unlocked: true,
       ...jadeProgress(count_b),
     },
   };

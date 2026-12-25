@@ -45,6 +45,7 @@ test("gain refuses missing evidence and never clamps a proposed delta", () => {
     [{quantity: 9998}, "JADE_HELD_CAPACITY"],
     [{paid: null}, "JADE_LEDGER_UNAVAILABLE"],
     [{count_a: 149}, "JADE_BUDGET_UNDERFLOW"],
+    [{merchant_spent: 75}, "JADE_BUDGET_UNDERFLOW"],
     [{stat: null}, "JADE_STAT_UNAVAILABLE"],
     [{notification_pending: null}, "JADE_NOTIFICATION_UNAVAILABLE"],
     [{count_a: rules.availableCap + 150}, "JADE_OVERFLOW"],
@@ -57,6 +58,28 @@ test("gain refuses missing evidence and never clamps a proposed delta", () => {
   assert.deepEqual(jadeGainAvailability({...before, quantity: 9998}), {kind: "ready", maximum: 1});
   assert.deepEqual(previewJadeGain({...before, quantity: 9998}, "5"),
     {kind: "blocked", code: "JADE_HELD_CAPACITY", maximum: 1});
+});
+
+test("PC 3.1.1.0 merchant_spent subtracts from projected available balance and guards underflow", () => {
+  const withMerchant: ShuraJadeValues = { ...before, merchant_spent: 24, available: 50 };
+  const preview = previewJadeGain(withMerchant, "7");
+  assert.equal(preview.kind, "preview");
+  if (preview.kind !== "preview") return;
+  assert.equal(preview.after.count_a, 231);
+  assert.equal(preview.after.merchant_spent, 24);
+  assert.equal(preview.after.available, 57);
+  // count_a = 173 < paid (150) + merchant_spent (24) = 174 -> underflow
+  assert.deepEqual(jadeGainAvailability({ ...withMerchant, count_a: 173 }), {
+    kind: "blocked", code: "JADE_BUDGET_UNDERFLOW", maximum: 0,
+  });
+  // count_a = 174 == paid + merchant_spent -> ready with available = 0
+  const exactZero = previewJadeGain({ ...withMerchant, count_a: 174, available: 0 }, "5");
+  assert.equal(exactZero.kind, "preview");
+  if (exactZero.kind === "preview") assert.equal(exactZero.after.available, 5);
+  const copy = localeData.ui as Record<string, string[]>;
+  assert.equal(copy["修罗商人已消耗"]?.length, 2);
+  assert.equal(copy["可用血玉石等于强化总额度减去战界恩惠已消耗与修罗商人已消耗之和。"]?.length, 2);
+  assert.equal(copy["实时模式（PC 3.0.2.0 / 3.1.1.0）"]?.length, 2);
 });
 
 test("wire decimal bounds agree with the shared gain rules", () => {
@@ -157,6 +180,66 @@ test("returning to a previously selected save clears Jade drafts and the preview
     await page.getByText("高级：单项微调").click();
     assert.equal(await advanced.inputValue(), "224");
     assert.equal(await preview.count(), 0);
+  } finally {
+    await browser.close();
+  }
+});
+
+test("ShuraJadeEditor displays merchant_spent and blocks count_a underflow below paid + merchant_spent", {
+  skip: existsSync(chromium.executablePath()) ? false : "Chromium fixture browser is not installed",
+  timeout: 30_000,
+}, async () => {
+  const jade311: ShuraJadeValues = { ...before, merchant_spent: 24, available: 50 };
+  const bundle = await build({
+    stdin: {
+      resolveDir: process.cwd(),
+      contents: [
+        'import React from "react";',
+        'import {createRoot} from "react-dom/client";',
+        'import {PlayerEditor} from "./apps/workshop/PlayerEditor";',
+        'createRoot(document.getElementById("root")).render(React.createElement(PlayerEditor, {initialSection: "shura_jade"}));',
+      ].join("\n"),
+    },
+    bundle: true, write: false, format: "iife", loader: {".css": "empty"},
+  });
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({locale: "zh-CN"});
+    await page.addInitScript(jade => {
+      const saves = [{save_id: "A", save_slot: 0, account_id: "fixture", path: "D:/fixture/save.bin"}];
+      Object.assign(window, {
+        nioh: {}, review: {},
+        operations: {
+          async execute({method, params}: {method: string; params: {save_id?: string}}) {
+            const source = {save_id: params.save_id, source_sha256: "a".repeat(64), snapshot_id: "snap-1"};
+            if (method === "save.discover") return {saves};
+            if (method === "save.inventory") return {...source, account_id: "fixture", entries: [], empty_slots: 0};
+            if (method === "save.operations") return {operations: []};
+            if (method === "save.shura_jade_snapshot") return {...source, shura_jade: jade};
+            throw Error("Unexpected fixture operation " + method);
+          },
+        },
+      });
+    }, jade311);
+    await page.route("http://jade311.fixture/**", route => {
+      if (route.request().url().endsWith("/jade.js")) {
+        return route.fulfill({contentType: "application/javascript", body: bundle.outputFiles[0].text});
+      }
+      return route.fulfill({
+        contentType: "text/html",
+        body: '<meta charset="utf-8"><div id="root"></div><script src="/jade.js"></script>',
+      });
+    });
+    await page.goto("http://jade311.fixture/");
+    await page.getByLabel("自动检测的存档").selectOption("A");
+    await page.getByRole("button", {name: "读取修罗血玉"}).click();
+    await page.getByText("修罗商人已消耗", { exact: true }).waitFor();
+    const merchantValue = await page.locator("dt", {hasText: "修罗商人已消耗"}).locator("+ dd").textContent();
+    assert.equal(merchantValue, "24");
+    await page.getByText("高级：单项微调").click();
+    await page.getByRole("textbox", {name: "新数值"}).fill("170");
+    await page.getByRole("button", {name: "核对修改"}).click();
+    await page.getByText(jadeGainMessages.JADE_BUDGET_UNDERFLOW).waitFor();
   } finally {
     await browser.close();
   }

@@ -140,7 +140,7 @@ test("DropMode renders red-frame conflict markers when a Grace requires a higher
   assert.doesNotMatch(compactHtml, /field-conflict-note/);
 });
 
-test("PC 3.0.2.0 Grace mode words constrain each R5 switch on eligible equipment", () => {
+test("PC 3.0.2.0 / 3.1.1.0 Grace mode words constrain each R5 switch on eligible equipment", () => {
   // check_catalog Chinese effect rows, mode_word & 7. R5-only snapshots isolate the mask gate.
   const rows = [
     [10671, "藏王权现的恩宠", 1],

@@ -582,6 +582,19 @@ function installWave2Fixture({ locale, scale = 100, initialLiveAddStorage = null
               unsupported: rows.filter(r => r.exclusion !== null).map(r => r.ref),
               unchanged: rows.filter(r => !r.eligible).map(r => r.ref),
               eligible_families: ["equipment", "scroll"],
+              write_readiness: {
+                empty_preset_slots: [0, 1, 2, 3, 4],
+                occupied_positions_count: records.length,
+                resolved_held_count: rows.filter(r => r.status === "equivalent_local_recipe").length,
+                resolved_storage_count: 0,
+                resolved_scroll_count: 0,
+                already_locked_count: 0,
+                to_lock_count: 0,
+                preset_ready: false,
+                preset_blockers: ["ambiguous_matches", "missing_items", "ineligible_items"],
+                equip_ready: false,
+                equip_blockers: ["unsupported_feature"],
+              },
             },
           });
         }

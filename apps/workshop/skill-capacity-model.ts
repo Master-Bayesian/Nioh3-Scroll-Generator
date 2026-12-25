@@ -33,7 +33,7 @@ export type EraIndex = {
 
 export const isEraEligible = (era: Era, dlc2: boolean) => era.folder !== "shimabara" || dlc2;
 
-// PC 3.0.2.0 mission placements have stage names but no exploration score.
+// PC 3.0.2.0/3.1.1.0 mission placements have stage names but no exploration score.
 const stages = new Map<number, {era: Era["folder"]; name: string}>([
   [332257, {era: "heian", name: "鞍马山"}],
   [358378, {era: "heian", name: "八坂神社"}],

@@ -139,7 +139,7 @@ test("M2: seed lookup shows the top status card without a premature terminal res
   assert.ok(locales.ui["正在按词条查找匹配种子，查找完成前下方表单已锁定"]?.length === 2);
 });
 
-test("PC 3.0.2.0 Grace hints respect Normal, Depths and Hell restrictions", () => {
+test("PC 3.0.2.0 / 3.1.1.0 Grace hints respect Normal, Depths and Hell restrictions", () => {
   const normal = [{ id: 10671, name: "藏王权现的恩宠" }, { id: 60894, name: "爱宕权现的恩宠" }];
   const depths = [{ id: 20207, name: "地藏菩萨的恩宠" }, { id: 20120, name: "牛头天王的恩宠" }];
   const catalog = [...normal, ...depths];

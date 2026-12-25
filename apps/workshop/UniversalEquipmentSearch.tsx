@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { pc30001 } from "../tauri/pc30001-data";
+import { affixQueryVersion } from "./desktop-bridge";
 import { currentLocale, localize, localizeFormat, useUiLocale } from "./presentation";
 import { ADD_CATALOG, localizedAddSets, nameLabel } from "./equipment-facets";
 import { EffectPicker, EMPTY_EFFECT, pickerScope, pickerLabel } from "./EffectPicker";
@@ -221,7 +222,7 @@ export function UniversalEquipmentSearch({ target, locked, difficulty, hasPageRe
       snapshot_id: inventory.snapshot_id,
       source_sha256: inventory.source_sha256,
       context_digest: inventory.context_digest,
-      version: pc30001 ? "3.0.2.0" : "2.0.2.0",
+      version: affixQueryVersion(),
       target,
       action,
       revision: cursor || pick ? result!.query.revision : owner.epoch,

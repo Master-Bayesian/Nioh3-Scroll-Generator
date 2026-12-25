@@ -3,7 +3,7 @@ import type {Report, Era, EraIndex, sudamaScope} from "./skill-capacity-model";
 import {itemName, shopPlaythroughLabel, Reward} from "./skill-capacity-labels";
 import {currentLocale, localize, localizeFormat} from "./presentation";
 
-// PC 3.0.2.0 placement IDs joined to the official enemy and location messages.
+// PC 3.0.2.0/3.1.1.0 placement IDs joined to the official enemy and location messages.
 const enemyNames = new Map([
   [9077457, {name: "下针金作", location: "原城 · 恐惧城塞"}],
   [9082692, {name: "夜枭", location: "比冥海更深的地狱 · 岛原湾遗迹"}],

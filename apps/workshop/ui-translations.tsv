@@ -1728,6 +1728,7 @@ PC 3.00.01 部分功能正在适配。写入前请关闭游戏，原存档会自
 实时写入验收状态	Live write verification	リアルタイム書き込みの検証状況
 PC 3.00.01 尚未完成实机写入验收	Live writes have yet to be verified in game on PC 3.00.01	PC 3.00.01 ではゲーム内書き込みの実機検証が完了していません
 PC 3.00.02 尚未完成实机写入验收	Live writes have yet to be verified in game on PC 3.00.02	PC 3.00.02 ではゲーム内書き込みの実機検証が完了していません
+PC 3.01.01 尚未完成实机写入验收	Live writes have yet to be verified in game on PC 3.01.01	PC 3.01.01 ではゲーム内書き込みの実機検証が完了していません
 实时写入前须验证备份并确认风险。	Verify the backup and acknowledge the risk before writing to the running game.	リアルタイム書き込みにはバックアップの検証とリスクの確認が必要です。
 无法在当前 PC 3.00.01 游戏资源下预测这张绘卷，请核对版本和绘卷数据。	This scroll cannot be predicted with the current PC 3.00.01 resources. Check the version and scroll data.	現在の PC 3.00.01 のゲームデータではこの絵巻を予測できません。バージョンと絵巻データを確認してください。
 地形	Terrain	地形
@@ -1844,10 +1845,10 @@ PC 3.00.02 尚未完成实机写入验收	Live writes have yet to be verified in
 称号恩惠点数	Title prestige points	称号の恩恵ポイント
 重新读取点数	Reload points	ポイントを再読込
 修改正在运行的游戏中的可用恩惠点数。九个类别独立计算，每类总点数最多设为 2000，已分配点数保持不变。	Edit available prestige points in the running game. Nine categories have separate budgets of up to 2000 points each. Allocated points are preserved.	起動中のゲームの使用可能な恩恵ポイントを変更します。9カテゴリは独立し、各カテゴリの合計は最大2000ポイントです。割当済みポイントは変更しません。
-写入后请在游戏内核对数值，并在神社正常存档。PC 3.0.2.0 已通过实机测试；PC 2.0.2.0 写入后仍请自行核对保存与重载效果。	Verify the updated values in the game and save normally at a Shrine. Live-tested on PC 3.0.2.0; on PC 2.0.2.0, verify saving and reloading in game.	書込後はゲーム内で数値を確認し、社で通常通りセーブしてください。PC 3.0.2.0 は実機確認済みです。PC 2.0.2.0 では保存と再読込の結果をご自身で確認してください。
+写入后请在游戏内核对数值，并在神社正常存档。PC 3.0.2.0 已通过实机测试；PC 3.1.1.0 与 PC 2.0.2.0 写入后请自行核对保存与重载效果。	Verify the updated values in the game and save normally at a Shrine. Live-tested on PC 3.0.2.0; on PC 3.1.1.0 and PC 2.0.2.0, verify saving and reloading in game.	書込後はゲーム内で数値を確認し、社で通常通りセーブしてください。PC 3.0.2.0 は実機確認済みです。PC 3.1.1.0 と PC 2.0.2.0 では保存と再読込の結果をご自身で確認してください。
 操作结果尚未确认，请先核对上次操作，不要重复写入。	The result is uncertain. Check the previous operation before another write.	結果を確認できていません。再度書き込む前に前回の操作を確認してください。
 当前角色的称号恩惠数据超出已验证范围，无法读取点数。	Prestige points could not be read because this character’s prestige data is outside the verified range.	キャラクターの称号の恩恵データが確認済みの範囲外のため、ポイントを読み込めません。
-当前游戏程序与称号恩惠编辑器不兼容。支持已验证的 PC 2.0.2.0 和 3.0.2.0。	This executable is incompatible with the prestige editor. Verified PC 2.0.2.0 and 3.0.2.0 builds are supported.	このゲーム実行ファイルは称号の恩恵エディターに対応していません。確認済みのPC 2.0.2.0と3.0.2.0に対応します。
+当前游戏程序与称号恩惠编辑器不兼容。支持已验证的 PC 2.0.2.0、3.0.2.0 和 3.1.1.0。	This executable is incompatible with the prestige editor. Verified PC 2.0.2.0, 3.0.2.0, and 3.1.1.0 builds are supported.	このゲーム実行ファイルは称号の恩恵エディターに対応していません。確認済みのPC 2.0.2.0、3.0.2.0、3.1.1.0に対応します。
 恩惠点数已写入并核对。请在游戏中确认效果，并正常存档。	Prestige points were written and read back. Check the result in the game and save normally.	恩恵ポイントを書き込み、読戻しを確認しました。ゲーム内で結果を確認して通常どおり保存してください。
 原游戏进程已结束。请重新读取当前角色并核对点数。	The original game process ended. Reload the current character and check the points.	元のゲームプロセスは終了しました。現在のキャラクターを再読込してポイントを確認してください。
 当前仍为修改前的点数，未重新执行写入。	The points currently match their previous values. No write was replayed.	現在のポイントは変更前の値です。書込は再実行していません。
@@ -1891,7 +1892,7 @@ PC 3.00.02 尚未完成实机写入验收	Live writes have yet to be verified in
 持有武功	Glory balance	所持武功
 武家阶级	Clan rank	武家の役職
 未隶属武家	No clan joined	所属なし
-未能读取或修改人物数据。请确认已进入支持的 PC 2.0.2.0 / 3.0.2.0 游戏后重新读取。	Could not read or edit player data. Load a character in the supported PC 2.0.2.0 / 3.0.2.0 build, then reload.	人物データの読込・変更ができません。対応するPC 2.0.2.0 / 3.0.2.0でキャラクターを読み込んでから再読込してください。
+未能读取或修改人物数据。请确认已进入支持的 PC 2.0.2.0 / 3.0.2.0 / 3.1.1.0 游戏后重新读取。	Could not read or edit player data. Load a character in the supported PC 2.0.2.0 / 3.0.2.0 / 3.1.1.0 build, then reload.	人物データの読込・変更ができません。対応するPC 2.0.2.0 / 3.0.2.0 / 3.1.1.0でキャラクターを読み込んでから再読込してください。
 人物数据已写入并回读核对。请在游戏内确认效果，并正常存档。	Player data was written and read back. Check the result in the game and save normally.	人物データを書き込み、読戻しを確認しました。ゲーム内で結果を確認して通常どおり保存してください。
 当前仍为修改前的数据，未重新执行写入。	The current data matches the previous values. No write was replayed.	現在のデータは変更前の値です。書込は再実行していません。
 本次未执行新的写入，请重新读取数据后核对。	No new write was performed. Reload the data and review it.	新たな書込は行っていません。データを再読込して確認してください。
@@ -1990,13 +1991,14 @@ PC 3.00.02 尚未完成实机写入验收	Live writes have yet to be verified in
 道具栏修罗血玉	Shura Blood Jade in Inventory	道具欄の修羅の血玉
 战界恩惠强化总额度	War Realm Boon Budget	戦界恩恵の強化総枠
 战界恩惠已消耗	Spent on War Realm Boons	戦界恩恵の消費数
+修罗商人已消耗	Spent at Shura Merchant	修羅商人での消費数
 战界恩惠可用血玉石	Blood Jade Available for War Realm Boons	戦界恩恵に使える血玉
 血玉石累计获得数量	Cumulative Blood Jade Acquired	血玉の累計獲得数
 累积恩惠进度	Cumulative Boon Progress	累計恩恵の進行度
 修罗血玉获取统计	Blood Jade Acquisition Statistic	修羅の血玉の獲得統計
 战界恩惠待查看标记	War Realm Boon Notification Pending	戦界恩恵の未確認フラグ
 仅修改道具栏中现有堆栈的数量。	Changes the quantity in the existing inventory stack.	道具欄にある既存のスタック数を変更します。
-可用血玉石等于强化总额度减去已消耗数量。	Available Blood Jade equals the upgrade budget minus the amount spent.	使える血玉の数は、強化総枠から消費数を引いた値です。
+可用血玉石等于强化总额度减去战界恩惠已消耗与修罗商人已消耗之和。	Available Blood Jade equals the upgrade budget minus War Realm Boon and Shura Merchant spending.	使える血玉の数は、強化総枠から戦界恩恵と修羅商人の消費数の合計を引いた値です。
 用于计算累积恩惠档位、下一档门槛和攻防加成。	Determines Cumulative Boon progress, the next threshold and the Attack and Defense bonuses.	累計恩恵の段階、次の到達条件、攻撃力と防御力の加算値を決めます。
 单独记录获取量，修改后可用余额与累积恩惠进度保持原值。	Tracks acquisitions separately. Editing it leaves the available balance and Cumulative Boon progress unchanged.	獲得数を別に記録します。この値を変えても、残数と累計恩恵の進行度は変わりません。
 下一档门槛	Next Threshold	次の到達条件
@@ -2017,7 +2019,7 @@ PC 3.00.02 尚未完成实机写入验收	Live writes have yet to be verified in
 请查看存档操作记录。	Check the save operation receipt.	セーブ操作の記録を確認してください。
 编辑模式	Edit mode	編集モード
 存档模式	Save mode	セーブモード
-实时模式（PC 3.0.2.0）	Live mode (PC 3.0.2.0)	リアルタイムモード（PC 3.0.2.0）
+实时模式（PC 3.0.2.0 / 3.1.1.0）	Live mode (PC 3.0.2.0 / 3.1.1.0)	リアルタイムモード（PC 3.0.2.0 / 3.1.1.0）
 读取修罗血玉	Read Shura Blood Jade	修羅の血玉を読み込む
 上次实时写入尚待核对。	The last live write still needs to be checked.	前回のリアルタイム書き込みは確認待ちです。
 实时修改已通过回读验证。	Live changes were verified by readback.	読み戻しでリアルタイムの変更を確認しました。
@@ -2144,7 +2146,7 @@ ReShade 官网 · BSD-3-Clause	ReShade official website · BSD-3-Clause	ReShade 
 游戏地图已变化，请重新读取实时记号。	The game map changed. Read live markers again.	ゲーム内の地図が変わりました。目印を再読み込みしてください。
 记号写入未能确认，请在游戏中检查地图。	The marker change could not be verified. Check the game map.	目印の変更を確認できませんでした。ゲーム内の地図を確認してください。
 该时代的记号栏已满。	This era has no free marker slots.	この時代には目印の空きがありません。
-实时记号需要运行经过验证的 PC 3.0.2.0 游戏。	Live markers require the verified PC 3.0.2.0 game to be running.	目印を操作するには、検証済みの PC 3.0.2.0 が起動している必要があります。
+实时记号需要运行经过验证的 PC 3.0.2.0 / 3.1.1.0 游戏。	Live markers require a verified PC 3.0.2.0 / 3.1.1.0 game to be running.	目印を操作するには、検証済みの PC 3.0.2.0 / 3.1.1.0 が起動している必要があります。
 无法读取或更新游戏记号。	Could not read or update game markers.	ゲーム内の目印を読み込み、または更新できませんでした。
 已在游戏地图放置记号。	Marker placed on the game map.	ゲーム内の地図に目印を置きました。
 已清除本次连接放置的记号。	Marker placed by this session was cleared.	この接続で置いた目印を消去しました。
@@ -2556,7 +2558,7 @@ R5 初版	R5 First clear	R5 初版
 搜索已取消。	Search cancelled.	検索を中止しました。
 存档已更新，请关闭窗口并重新读取装备。	The save changed. Close this window and reload your equipment.	セーブデータが更新されました。画面を閉じて装備を再読込してください。
 只支持难度字段为 4 的存档。	Only saves with difficulty field 4 are supported.	難易度フィールドが 4 のセーブデータのみ対応しています。
-恩宠搜索仅支持 PC 3.00.02。	Grace Seeker requires PC 3.00.02.	恩寵検索は PC 3.00.02 のみ対応しています。
+恩宠搜索仅支持 PC 3.00.02 / 3.01.01。	Grace Seeker requires PC 3.00.02 / 3.01.01.	恩寵検索は PC 3.00.02 / 3.01.01 のみ対応しています。
 未识别到可预测的恩宠，请选择带有恩宠的武器或防具。	No supported grace found. Select a weapon or armor with a grace.	対応する恩寵がありません。恩寵付きの武器か防具を選んでください。
 读取失败，请重新读取存档后再试。	Could not read equipment. Reload the save and try again.	装備を読み取れませんでした。セーブデータを再読込してください。
 仅显示模型内的最短路径。候选不符时请停止并重读存档。	Shortest path within the model only. Stop and reload the save if offers differ.	モデル内の最短手順のみを表示します。候補が異なる場合は中止し、セーブデータを再読込してください。
@@ -2569,7 +2571,7 @@ R5 初版	R5 First clear	R5 初版
 称号进度	Title progress	称号の進捗
 称号进度仅供查看，暂不支持修改。	Title progress is read-only. Editing is unavailable.	称号の進捗は閲覧専用です。変更はできません。
 暂时无法读取称号进度。可重新读取人物数据。	Title progress is unavailable. Reload character data to try again.	称号の進捗を取得できませんでした。キャラクターデータを再読み込みしてください。
-当前游戏版本不支持称号进度查看。称号进度仅支持已验证的 PC 3.0.2.0。	Title progress inspection requires verified PC 3.0.2.0.	称号進捗の確認は検証済みの PC 3.0.2.0 のみ対応しています。
+当前游戏版本不支持称号进度查看。称号进度仅支持已验证的 PC 3.0.2.0 / 3.1.1.0。	Title progress inspection requires verified PC 3.0.2.0 / 3.1.1.0.	称号進捗の確認は検証済みの PC 3.0.2.0 / 3.1.1.0 のみ対応しています。
 已拒绝读取称号进度，请重新读取角色数据后重试。	Title progress read was refused. Reload character data and try again.	称号進捗の読み取りが拒否されました。キャラクターデータを再読込して再試行してください。
 游戏进程或角色状态已变化，请重新读取称号进度。	The game process or character changed. Refresh title progress.	ゲームプロセスまたはキャラクターが変わりました。称号進捗を再読込してください。
 未收到有效的称号进度快照，请重新读取。	Did not receive a valid title progress snapshot. Please reload.	有効な称号進捗スナップショットを受け取れませんでした。再読込してください。

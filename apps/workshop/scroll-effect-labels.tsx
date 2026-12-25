@@ -47,7 +47,7 @@ export function scrollEffectMetadata(
   return metadata;
 }
 
-// PC 3.0.1.0/3.0.2.0 effect rows select these six rarity tiers at +0x24.
+// PC 3.0.1.0/3.0.2.0/3.1.1.0 effect rows select these six rarity tiers at +0x24.
 // Read only installed, identified effect rows and leave unrecognized values unmarked.
 export function scrollEffectRarity(id: EffectName["id"]) {
   const tier = installedEffects.get(Number(id))?.raw_rarity_tier;

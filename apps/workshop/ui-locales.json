@@ -6916,6 +6916,10 @@
       "Live writes have yet to be verified in game on PC 3.00.02",
       "PC 3.00.02 ではゲーム内書き込みの実機検証が完了していません"
     ],
+    "PC 3.01.01 尚未完成实机写入验收": [
+      "Live writes have yet to be verified in game on PC 3.01.01",
+      "PC 3.01.01 ではゲーム内書き込みの実機検証が完了していません"
+    ],
     "实时写入前须验证备份并确认风险。": [
       "Verify the backup and acknowledge the risk before writing to the running game.",
       "リアルタイム書き込みにはバックアップの検証とリスクの確認が必要です。"
@@ -7380,9 +7384,9 @@
       "Edit available prestige points in the running game. Nine categories have separate budgets of up to 2000 points each. Allocated points are preserved.",
       "起動中のゲームの使用可能な恩恵ポイントを変更します。9カテゴリは独立し、各カテゴリの合計は最大2000ポイントです。割当済みポイントは変更しません。"
     ],
-    "写入后请在游戏内核对数值，并在神社正常存档。PC 3.0.2.0 已通过实机测试；PC 2.0.2.0 写入后仍请自行核对保存与重载效果。": [
-      "Verify the updated values in the game and save normally at a Shrine. Live-tested on PC 3.0.2.0; on PC 2.0.2.0, verify saving and reloading in game.",
-      "書込後はゲーム内で数値を確認し、社で通常通りセーブしてください。PC 3.0.2.0 は実機確認済みです。PC 2.0.2.0 では保存と再読込の結果をご自身で確認してください。"
+    "写入后请在游戏内核对数值，并在神社正常存档。PC 3.0.2.0 已通过实机测试；PC 3.1.1.0 与 PC 2.0.2.0 写入后请自行核对保存与重载效果。": [
+      "Verify the updated values in the game and save normally at a Shrine. Live-tested on PC 3.0.2.0; on PC 3.1.1.0 and PC 2.0.2.0, verify saving and reloading in game.",
+      "書込後はゲーム内で数値を確認し、社で通常通りセーブしてください。PC 3.0.2.0 は実機確認済みです。PC 3.1.1.0 と PC 2.0.2.0 では保存と再読込の結果をご自身で確認してください。"
     ],
     "操作结果尚未确认，请先核对上次操作，不要重复写入。": [
       "The result is uncertain. Check the previous operation before another write.",
@@ -7392,9 +7396,9 @@
       "Prestige points could not be read because this character’s prestige data is outside the verified range.",
       "キャラクターの称号の恩恵データが確認済みの範囲外のため、ポイントを読み込めません。"
     ],
-    "当前游戏程序与称号恩惠编辑器不兼容。支持已验证的 PC 2.0.2.0 和 3.0.2.0。": [
-      "This executable is incompatible with the prestige editor. Verified PC 2.0.2.0 and 3.0.2.0 builds are supported.",
-      "このゲーム実行ファイルは称号の恩恵エディターに対応していません。確認済みのPC 2.0.2.0と3.0.2.0に対応します。"
+    "当前游戏程序与称号恩惠编辑器不兼容。支持已验证的 PC 2.0.2.0、3.0.2.0 和 3.1.1.0。": [
+      "This executable is incompatible with the prestige editor. Verified PC 2.0.2.0, 3.0.2.0, and 3.1.1.0 builds are supported.",
+      "このゲーム実行ファイルは称号の恩恵エディターに対応していません。確認済みのPC 2.0.2.0、3.0.2.0、3.1.1.0に対応します。"
     ],
     "恩惠点数已写入并核对。请在游戏中确认效果，并正常存档。": [
       "Prestige points were written and read back. Check the result in the game and save normally.",
@@ -7568,9 +7572,9 @@
       "No clan joined",
       "所属なし"
     ],
-    "未能读取或修改人物数据。请确认已进入支持的 PC 2.0.2.0 / 3.0.2.0 游戏后重新读取。": [
-      "Could not read or edit player data. Load a character in the supported PC 2.0.2.0 / 3.0.2.0 build, then reload.",
-      "人物データの読込・変更ができません。対応するPC 2.0.2.0 / 3.0.2.0でキャラクターを読み込んでから再読込してください。"
+    "未能读取或修改人物数据。请确认已进入支持的 PC 2.0.2.0 / 3.0.2.0 / 3.1.1.0 游戏后重新读取。": [
+      "Could not read or edit player data. Load a character in the supported PC 2.0.2.0 / 3.0.2.0 / 3.1.1.0 build, then reload.",
+      "人物データの読込・変更ができません。対応するPC 2.0.2.0 / 3.0.2.0 / 3.1.1.0でキャラクターを読み込んでから再読込してください。"
     ],
     "人物数据已写入并回读核对。请在游戏内确认效果，并正常存档。": [
       "Player data was written and read back. Check the result in the game and save normally.",
@@ -7964,6 +7968,10 @@
       "Spent on War Realm Boons",
       "戦界恩恵の消費数"
     ],
+    "修罗商人已消耗": [
+      "Spent at Shura Merchant",
+      "修羅商人での消費数"
+    ],
     "战界恩惠可用血玉石": [
       "Blood Jade Available for War Realm Boons",
       "戦界恩恵に使える血玉"
@@ -7988,9 +7996,9 @@
       "Changes the quantity in the existing inventory stack.",
       "道具欄にある既存のスタック数を変更します。"
     ],
-    "可用血玉石等于强化总额度减去已消耗数量。": [
-      "Available Blood Jade equals the upgrade budget minus the amount spent.",
-      "使える血玉の数は、強化総枠から消費数を引いた値です。"
+    "可用血玉石等于强化总额度减去战界恩惠已消耗与修罗商人已消耗之和。": [
+      "Available Blood Jade equals the upgrade budget minus War Realm Boon and Shura Merchant spending.",
+      "使える血玉の数は、強化総枠から戦界恩恵と修羅商人の消費数の合計を引いた値です。"
     ],
     "用于计算累积恩惠档位、下一档门槛和攻防加成。": [
       "Determines Cumulative Boon progress, the next threshold and the Attack and Defense bonuses.",
@@ -8072,9 +8080,9 @@
       "Save mode",
       "セーブモード"
     ],
-    "实时模式（PC 3.0.2.0）": [
-      "Live mode (PC 3.0.2.0)",
-      "リアルタイムモード（PC 3.0.2.0）"
+    "实时模式（PC 3.0.2.0 / 3.1.1.0）": [
+      "Live mode (PC 3.0.2.0 / 3.1.1.0)",
+      "リアルタイムモード（PC 3.0.2.0 / 3.1.1.0）"
     ],
     "读取修罗血玉": [
       "Read Shura Blood Jade",
@@ -8580,9 +8588,9 @@
       "This era has no free marker slots.",
       "この時代には目印の空きがありません。"
     ],
-    "实时记号需要运行经过验证的 PC 3.0.2.0 游戏。": [
-      "Live markers require the verified PC 3.0.2.0 game to be running.",
-      "目印を操作するには、検証済みの PC 3.0.2.0 が起動している必要があります。"
+    "实时记号需要运行经过验证的 PC 3.0.2.0 / 3.1.1.0 游戏。": [
+      "Live markers require a verified PC 3.0.2.0 / 3.1.1.0 game to be running.",
+      "目印を操作するには、検証済みの PC 3.0.2.0 / 3.1.1.0 が起動している必要があります。"
     ],
     "无法读取或更新游戏记号。": [
       "Could not read or update game markers.",
@@ -10228,9 +10236,9 @@
       "Only saves with difficulty field 4 are supported.",
       "難易度フィールドが 4 のセーブデータのみ対応しています。"
     ],
-    "恩宠搜索仅支持 PC 3.00.02。": [
-      "Grace Seeker requires PC 3.00.02.",
-      "恩寵検索は PC 3.00.02 のみ対応しています。"
+    "恩宠搜索仅支持 PC 3.00.02 / 3.01.01。": [
+      "Grace Seeker requires PC 3.00.02 / 3.01.01.",
+      "恩寵検索は PC 3.00.02 / 3.01.01 のみ対応しています。"
     ],
     "未识别到可预测的恩宠，请选择带有恩宠的武器或防具。": [
       "No supported grace found. Select a weapon or armor with a grace.",
@@ -10280,9 +10288,9 @@
       "Title progress is unavailable. Reload character data to try again.",
       "称号の進捗を取得できませんでした。キャラクターデータを再読み込みしてください。"
     ],
-    "当前游戏版本不支持称号进度查看。称号进度仅支持已验证的 PC 3.0.2.0。": [
-      "Title progress inspection requires verified PC 3.0.2.0.",
-      "称号進捗の確認は検証済みの PC 3.0.2.0 のみ対応しています。"
+    "当前游戏版本不支持称号进度查看。称号进度仅支持已验证的 PC 3.0.2.0 / 3.1.1.0。": [
+      "Title progress inspection requires verified PC 3.0.2.0 / 3.1.1.0.",
+      "称号進捗の確認は検証済みの PC 3.0.2.0 / 3.1.1.0 のみ対応しています。"
     ],
     "已拒绝读取称号进度，请重新读取角色数据后重试。": [
       "Title progress read was refused. Reload character data and try again.",

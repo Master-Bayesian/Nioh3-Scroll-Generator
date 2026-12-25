@@ -22,7 +22,7 @@ function markerError(error: unknown, writing: boolean) {
   if (message.includes("SKILL_MARKER_RUNTIME_BUSY")) return "游戏实时操作正在进行，请稍后读取记号。";
   if (message.includes("SKILL_MARKER_SLOT_UNAVAILABLE")) return "该时代的记号栏已满。";
   if (/SKILL_MARKER_UNSUPPORTED|COMPATIBILITY_FEATURE_UNSUPPORTED|no running process|not found/i.test(message))
-    return "实时记号需要运行经过验证的 PC 3.0.2.0 游戏。";
+    return "实时记号需要运行经过验证的 PC 3.0.2.0 / 3.1.1.0 游戏。";
   return writing ? uncertain : "无法读取或更新游戏记号。";
 }
 

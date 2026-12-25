@@ -3,6 +3,7 @@ import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
 import {UniversalEquipmentSearch,wantedLabel,type WantedRows} from "./UniversalEquipmentSearch";
 import {groups,ownsAffix,liveAllowed,validHit,matchesPreview,type Adoption,type AffixHit,type Comparison} from "../../packages/contracts/equipment-affix";
 import {pc30001} from "../tauri/pc30001-data";
+import {affixQueryVersion} from "./desktop-bridge";
 import {DropMode, type DropMask} from "./DropMode";
 import {canEditEnhancedSkill, enhancedBonusShortTag, pc3SkillText,
   type EnhancedRulesFields, type EnhancedSkillBonusKind, type EnhancedSkillEntry, type EnhancedSkillFields} from "./enhanced-skill";
@@ -162,7 +163,7 @@ export function LiveEquipmentAdd({onBusy,onAdded,onDraft,hasPageRefresh=false,re
   function adoptAffix({query:q,hit}:Adoption, rows:WantedRows){
     const inv=saveSession?.getSnapshot().inventory;
     if(locked||!liveAllowed(q,hit)||q.target!=="live"||!catalog.some(i=>i.id===hit.item_id)||
-        !ownsAffix(q,inv,pc30001?"3.0.2.0":"2.0.2.0"))throw Error("SOURCE_STALE");
+        !ownsAffix(q,inv,affixQueryVersion()))throw Error("SOURCE_STALE");
     setAdoptedRows(rows);
     const want=groups(q).map((ids,i)=>({key:"affix-"+i,ids:[...ids],original:Object.freeze([...ids])}));
     const intent:WeaponIntent={kind:"seeded_auto"};

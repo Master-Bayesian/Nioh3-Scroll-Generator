@@ -53,8 +53,8 @@ export function GameInstallation({compact=false}:{compact?:boolean}){
    <section className="game-install-compatibility" data-status={status} aria-label="版本兼容范围">
     <dl className="game-install-profile">
      <dt>实际文件版本</dt><dd><strong data-field="installed-file-version">{install.file_version||"无法读取"}</strong></dd>
-     {status==="mismatch"&&<><dt>已适配版本</dt><dd>{pathText(install.compatibility.expected_version||"3.0.2.0")}</dd></>}
-     {status==="unknown"&&<><dt>已登记版本</dt><dd>{pathText("2.0.0.2 / 2.0.1.0 / 2.0.2.0 / 3.0.1.0 / 3.0.2.0")}</dd></>}
+     {status==="mismatch"&&<><dt>已适配版本</dt><dd>{pathText(install.compatibility.expected_version||"3.1.1.0")}</dd></>}
+     {status==="unknown"&&<><dt>已登记版本</dt><dd>{pathText("2.0.0.2 / 2.0.1.0 / 2.0.2.0 / 3.0.1.0 / 3.0.2.0 / 3.1.1.0")}</dd></>}
      <dt>数据版本</dt><dd>{install.compatibility.data_version||"无匹配配置"}</dd>
      <dt>资源目录</dt><dd>{install.compatibility.resource_directory?pathText(install.compatibility.resource_directory):"无匹配配置"}</dd>
      <dt>运行时配置</dt><dd>{install.compatibility.runtime_profile?pathText(install.compatibility.runtime_profile):"无匹配配置"}</dd>
