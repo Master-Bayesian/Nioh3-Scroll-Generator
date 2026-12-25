@@ -3823,9 +3823,10 @@ mod imp {
                 "status" => self.status(),
                 "scroll_completion_plan" => self.completion_plan(&params, ctx.cancel_flag()),
                 "loadout_index" | "loadout_detail" => self.loadout(&params),
-                "loadout_review" | "prepare_loadout_items" | "prepare_loadout_preset" => {
-                    Err(crate::loadout::unsupported())
-                }
+                "loadout_review"
+                | "prepare_loadout_items"
+                | "prepare_loadout_preset"
+                | "prepare_loadout_equip" => Err(crate::loadout::unsupported()),
                 "equipment_collection"
                 | "equipment_batch_review"
                 | "apply_equipment_batch"

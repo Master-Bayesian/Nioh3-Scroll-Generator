@@ -498,6 +498,7 @@ fn dispatch(
                             | "save.loadout_review"
                             | "save.prepare_loadout_items"
                             | "save.prepare_loadout_preset"
+                            | "save.prepare_loadout_equip"
                     ) | (
                         Role::Runtime,
                         "runtime.loadout_index" | "runtime.loadout_detail"

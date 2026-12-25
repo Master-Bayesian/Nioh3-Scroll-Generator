@@ -2265,6 +2265,10 @@ fn loadout_closed_jobs_and_frozen_digest() -> Result<(), String> {
                 "save.prepare_loadout_preset",
                 json!({"save_id":save,"source_sha256":hash,"review_ref":hash,"preset_index":0,"preset_name":"Preset 1","lock_referenced_items":true}),
             ),
+            (
+                "save.prepare_loadout_equip",
+                json!({"save_id":save,"source_sha256":hash,"review_ref":hash}),
+            ),
         ] {
             if !method.starts_with(role) {
                 continue;
@@ -2303,7 +2307,7 @@ fn loadout_closed_jobs_and_frozen_digest() -> Result<(), String> {
         reply["result"]["loadout_review"]["account"] = json!(1);
         assert!(!schemas.response.is_valid(&reply));
 
-        // Module A preset prepare request/response bounds and Module B strict deferral.
+        // Module A preset prepare and Module B Scope 1 equip prepare bounds.
         let mut preset_req = json!({"protocol":1,"id":"p","method":"save.prepare_loadout_preset","params":{
             "save_id":save,"source_sha256":hash,"review_ref":hash,"preset_index":3,
             "preset_name":"Preset 4","lock_referenced_items":true
@@ -2317,13 +2321,21 @@ fn loadout_closed_jobs_and_frozen_digest() -> Result<(), String> {
         preset_req["params"]["preset_index"] = json!(0);
         preset_req["params"]["preset_name"] = json!("a".repeat(33));
         assert!(!schemas.request.is_valid(&preset_req));
-        assert!(!schemas.request.is_valid(
+        assert!(schemas.request.is_valid(
             &json!({"protocol":1,"id":"b","method":"save.prepare_loadout_equip","params":{
+                "save_id":save,"source_sha256":hash,"review_ref":hash
+            }})
+        ));
+        assert!(!schemas.request.is_valid(
+            &json!({"protocol":1,"id":"b2","method":"save.prepare_loadout_equip","params":{
                 "save_id":save,"source_sha256":hash,"review_ref":hash,"lock_equipped_items":true
             }})
         ));
         assert!(!schemas.request.is_valid(
             &json!({"protocol":1,"id":"r","method":"runtime.prepare_loadout_preset","params":{}})
+        ));
+        assert!(!schemas.request.is_valid(
+            &json!({"protocol":1,"id":"r2","method":"runtime.prepare_loadout_equip","params":{}})
         ));
         let preset_plan = json!({"plan_id":"plan-1","save_id":save,"kind":"edit","source_sha256":hash,"expires_in_seconds":600,
         "preview":{"loadout_preset":{
@@ -2340,6 +2352,20 @@ fn loadout_closed_jobs_and_frozen_digest() -> Result<(), String> {
         swapped_preset["result"]["kind"] = json!("save.prepare_loadout_items");
         assert!(!schemas.response.is_valid(&swapped_preset));
 
+        let equip_plan = json!({"plan_id":"plan-2","save_id":save,"kind":"edit","source_sha256":hash,"expires_in_seconds":600,
+        "preview":{"loadout_equip":{
+            "positions_written":12,"equipment_changed":4,"scrolls_changed":1,
+            "hell_bindings_updated":2,"active_melee_clamped":true,"soul_cores_untouched":true
+        }}});
+        let equip_job = json!({"protocol":1,"id":"e","ok":true,"result":{
+            "job_id":"a".repeat(32),"kind":"save.prepare_loadout_equip","state":"completed","sequence":2,
+            "cancellable":false,"progress":null,"result":equip_plan,"error":null
+        }});
+        assert!(schemas.response.is_valid(&equip_job));
+        let mut swapped_equip = equip_job.clone();
+        swapped_equip["result"]["kind"] = json!("save.prepare_loadout_preset");
+        assert!(!schemas.response.is_valid(&swapped_equip));
+
         // FB-07: shortcut_counts_unavailable is accepted in closed coverage arrays.
         let presets: Vec<_> = (0..20)
             .map(|index| json!({"index":index,"occupied":false,"level":0,"name":null,"utc_seconds":"0"}))
@@ -2350,7 +2376,7 @@ fn loadout_closed_jobs_and_frozen_digest() -> Result<(), String> {
             "build":"3.0.2.0","active":{"level":1,"attributes":[1,1,1,1,1,1,1]},
             "presets":presets,"coverage":["opaque_configuration","shortcut_counts_unavailable"],
             "capabilities": if role == "save" {
-                json!(["inspect","export","review","prepare_items","prepare_preset"])
+                json!(["inspect","export","review","prepare_items","prepare_preset","prepare_equip"])
             } else {
                 json!(["inspect","export"])
             }
@@ -2358,7 +2384,7 @@ fn loadout_closed_jobs_and_frozen_digest() -> Result<(), String> {
         assert!(schemas.response.is_valid(&idx));
         let mut bad_cap = idx.clone();
         bad_cap["result"]["loadout_index"]["capabilities"] =
-            json!(["inspect", "export", "prepare_equip"]);
+            json!(["inspect", "export", "unknown_capability"]);
         assert!(!schemas.response.is_valid(&bad_cap));
         idx["result"]["loadout_index"]["coverage"] = json!(["unknown_coverage_flag"]);
         assert!(!schemas.response.is_valid(&idx));

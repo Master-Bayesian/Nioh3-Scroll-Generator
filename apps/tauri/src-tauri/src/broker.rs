@@ -65,6 +65,7 @@ fn loadout_method(method: &str) -> bool {
             | "save.loadout_review"
             | "save.prepare_loadout_items"
             | "save.prepare_loadout_preset"
+            | "save.prepare_loadout_equip"
     )
 }
 fn loadout_summary(method: &str, value: &Value, trace: &ReadTrace, failed: bool) -> String {
@@ -80,6 +81,10 @@ fn loadout_summary(method: &str, value: &Value, trace: &ReadTrace, failed: bool)
                     .as_u64()
                     .or_else(|| {
                         value["result"]["preview"]["loadout_preset"]["positions_written"].as_u64()
+                    })
+                    .or_else(|| value["preview"]["loadout_equip"]["positions_written"].as_u64())
+                    .or_else(|| {
+                        value["result"]["preview"]["loadout_equip"]["positions_written"].as_u64()
                     })
                     .map_or(0, |n| (n as usize).min(30))
             },
@@ -886,6 +891,7 @@ impl Broker {
                     "save.loadout_review",
                     "save.prepare_loadout_items",
                     "save.prepare_loadout_preset",
+                    "save.prepare_loadout_equip",
                     "save.equipment_collection",
                     "runtime.equipment_collection",
                     "save.equipment_batch_review",
@@ -1454,6 +1460,7 @@ fn require_public(job: &Value) -> Result<(), String> {
         "save.loadout_review",
         "save.prepare_loadout_items",
         "save.prepare_loadout_preset",
+        "save.prepare_loadout_equip",
         "save.equipment_collection",
         "runtime.equipment_collection",
         "save.equipment_batch_review",
@@ -1579,6 +1586,7 @@ fn loadout_private_documents_never_reach_support_copies() {
         "save.loadout_review",
         "save.prepare_loadout_items",
         "save.prepare_loadout_preset",
+        "save.prepare_loadout_equip",
     ] {
         for (category, repeat) in [
             ("worker-request", false),
@@ -1634,6 +1642,7 @@ fn loadout_broker_limits_methods_and_results() {
         "save.loadout_review",
         "save.prepare_loadout_items",
         "save.prepare_loadout_preset",
+        "save.prepare_loadout_equip",
     ] {
         assert!(require_public(&json!({"kind":method})).is_ok());
         assert!(crate::pc30001::allowed(
@@ -1644,7 +1653,6 @@ fn loadout_broker_limits_methods_and_results() {
     for method in [
         "runtime.prepare_loadout_items",
         "runtime.prepare_loadout_preset",
-        "save.prepare_loadout_equip",
         "runtime.prepare_loadout_equip",
         "runtime.loadout_review",
         "runtime.loadout_apply",

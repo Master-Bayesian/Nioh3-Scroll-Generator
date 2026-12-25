@@ -1,4 +1,6 @@
 //! Studio-owned ReShade add-on files and the opt-in native SDR control bridge.
+mod hdr;
+mod install_source;
 mod live;
 mod settings;
 mod transaction;
@@ -22,6 +24,15 @@ const ADDON: &str = "renodx-nioh3-sdr.addon64";
 const FILE_LIMIT: u64 = 128 * 1024 * 1024;
 const RUNNING: &str = "GAME_RUNNING_CLOSE_REQUIRED";
 
+const RESHADE_LIMITED_MARKERS: [&[u8]; 2] = [
+    b"Skipped loading add-on from '%s' because this build of ReShade has only limited add-on functionality.",
+    b"Failed to register an event because only limited add-on functionality is available!",
+];
+const RESHADE_FULL_ADDON_MARKERS: [&[u8]; 2] = [
+    b"Loading add-on from '%s' ...",
+    b"No add-on was registered by '%s'. Unloading again ...",
+];
+
 fn invalid(code: &str) -> String {
     code.into()
 }
@@ -30,6 +41,30 @@ fn io(error: impl std::fmt::Display) -> String {
 }
 fn digest(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
+}
+
+fn contains_subslice(haystack: &[u8], needle: &[u8]) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    let Some(&first) = needle.first() else {
+        return true;
+    };
+    let Some(last_start) = haystack.len().checked_sub(needle.len()) else {
+        return false;
+    };
+    let mut pos = 0;
+    while pos <= last_start {
+        let Some(rel) = haystack[pos..=last_start].iter().position(|&b| b == first) else {
+            return false;
+        };
+        let idx = pos + rel;
+        if &haystack[idx..idx + needle.len()] == needle {
+            return true;
+        }
+        pos = idx + 1;
+    }
+    false
 }
 
 fn read_file(path: &Path, limit: u64) -> Result<Option<Vec<u8>>, String> {
@@ -117,44 +152,46 @@ fn durable_rename(old: &Path, new: &Path) -> std::io::Result<()> {
     fs::rename(old, new)
 }
 
+fn u16_le(bytes: &[u8], at: usize) -> Option<u16> {
+    Some(u16::from_le_bytes(bytes.get(at..at + 2)?.try_into().ok()?))
+}
+
+fn u32_le(bytes: &[u8], at: usize) -> Option<u32> {
+    Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?))
+}
+
 fn pe_export(bytes: &[u8], expected: &[u8], text: Option<&[u8]>) -> bool {
-    fn u16_at(bytes: &[u8], at: usize) -> Option<u16> {
-        Some(u16::from_le_bytes(bytes.get(at..at + 2)?.try_into().ok()?))
-    }
-    fn u32_at(bytes: &[u8], at: usize) -> Option<usize> {
-        Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?) as usize)
-    }
+    let u32_at = |at: usize| u32_le(bytes, at).map(|v| v as usize);
     let read = || {
         (bytes.get(..2)? == b"MZ").then_some(())?;
-        let pe = u32_at(bytes, 0x3c)?;
+        let pe = u32_at(0x3c)?;
         (bytes.get(pe..pe + 4)? == b"PE\0\0").then_some(())?;
-        (u16_at(bytes, pe + 4)? == 0x8664).then_some(())?;
-        (u16_at(bytes, pe + 22)? & 0x2000 != 0).then_some(())?;
-        let count = u16_at(bytes, pe + 6)? as usize;
+        (u16_le(bytes, pe + 4)? == 0x8664).then_some(())?;
+        (u16_le(bytes, pe + 22)? & 0x2000 != 0).then_some(())?;
+        let count = u16_le(bytes, pe + 6)? as usize;
         let optional = pe + 24;
-        let optional_size = u16_at(bytes, pe + 20)? as usize;
-        (optional_size >= 120 && u16_at(bytes, optional)? == 0x20b).then_some(())?;
+        let optional_size = u16_le(bytes, pe + 20)? as usize;
+        (optional_size >= 120 && u16_le(bytes, optional)? == 0x20b).then_some(())?;
         let sections = optional + optional_size;
         let offset = |rva: usize| {
             (0..count).find_map(|index| {
                 let section = sections + index * 40;
-                let start = u32_at(bytes, section + 12)?;
+                let start = u32_at(section + 12)?;
                 let delta = rva.checked_sub(start)?;
-                (delta < u32_at(bytes, section + 16)?)
-                    .then_some(u32_at(bytes, section + 20)? + delta)
+                (delta < u32_at(section + 16)?).then_some(u32_at(section + 20)? + delta)
             })
         };
         let matches_string = |at: usize, expected: &[u8]| {
             bytes.get(at..at + expected.len()) == Some(expected)
                 && bytes.get(at + expected.len()) == Some(&0)
         };
-        let export_rva = u32_at(bytes, optional + 112)?;
+        let export_rva = u32_at(optional + 112)?;
         let exports = offset(export_rva)?;
-        let names = u32_at(bytes, exports + 32)?;
-        let names_count = u32_at(bytes, exports + 24)?.min(bytes.len() / 4);
+        let names = u32_at(exports + 32)?;
+        let names_count = u32_at(exports + 24)?.min(bytes.len() / 4);
         let index = (0..names_count).find(|index| {
             offset(names + index * 4)
-                .and_then(|entry| u32_at(bytes, entry))
+                .and_then(u32_at)
                 .and_then(offset)
                 .is_some_and(|name| matches_string(name, expected))
         })?;
@@ -162,12 +199,12 @@ fn pe_export(bytes: &[u8], expected: &[u8], text: Option<&[u8]>) -> bool {
 
         // These data exports hold pointers. The on-disk pointers are preferred-base
         // virtual addresses, so resolve them through the file's section table.
-        let ordinals = u32_at(bytes, exports + 36)?;
-        let ordinal = usize::from(u16_at(bytes, offset(ordinals + index * 2)?)?);
-        (ordinal < u32_at(bytes, exports + 20)?).then_some(())?;
-        let functions = u32_at(bytes, exports + 28)?;
-        let pointer_rva = u32_at(bytes, offset(functions + ordinal * 4)?)?;
-        let export_size = u32_at(bytes, optional + 116)?;
+        let ordinals = u32_at(exports + 36)?;
+        let ordinal = usize::from(u16_le(bytes, offset(ordinals + index * 2)?)?);
+        (ordinal < u32_at(exports + 20)?).then_some(())?;
+        let functions = u32_at(exports + 28)?;
+        let pointer_rva = u32_at(offset(functions + ordinal * 4)?)?;
+        let export_size = u32_at(optional + 116)?;
         (pointer_rva != 0 && !((export_rva..export_rva + export_size).contains(&pointer_rva)))
             .then_some(())?;
         let u64_at = |at: usize| Some(u64::from_le_bytes(bytes.get(at..at + 8)?.try_into().ok()?));
@@ -177,6 +214,55 @@ fn pe_export(bytes: &[u8], expected: &[u8], text: Option<&[u8]>) -> bool {
         Some(matches_string(offset(text_rva as usize)?, text))
     };
     read().unwrap_or(false)
+}
+
+/// Extract the `VS_FIXEDFILEINFO` `FileVersion` (`"a.b.c.d"`) strictly from the
+/// PE `.rsrc` section without loading the DLL or scanning executable code.
+fn pe_file_version(bytes: &[u8]) -> Option<String> {
+    (bytes.get(..2)? == b"MZ").then_some(())?;
+    let pe = u32_le(bytes, 0x3c)? as usize;
+    (bytes.get(pe..pe + 4)? == b"PE\0\0").then_some(())?;
+    (u16_le(bytes, pe + 4)? == 0x8664).then_some(())?;
+    let count = u16_le(bytes, pe + 6)? as usize;
+    let optional = pe + 24;
+    let optional_size = u16_le(bytes, pe + 20)? as usize;
+    (optional_size >= 120 && u16_le(bytes, optional)? == 0x20b).then_some(())?;
+    let sections = optional + optional_size;
+    let rsrc = (0..count).find_map(|index| {
+        let section = sections.checked_add(index.checked_mul(40)?)?;
+        let name = bytes.get(section..section + 8)?;
+        if name != b".rsrc\0\0\0" {
+            return None;
+        }
+        let raw_size = u32_le(bytes, section + 16)? as usize;
+        let raw_ptr = u32_le(bytes, section + 20)? as usize;
+        bytes.get(raw_ptr..raw_ptr.checked_add(raw_size)?)
+    })?;
+    const FIXED_INFO_MAGIC: [u8; 4] = 0xFEEF_04BD_u32.to_le_bytes();
+    const FIXED_INFO_STRUC_VERSION: u32 = 0x0001_0000;
+    let mut pos = 0usize;
+    while pos + 52 <= rsrc.len() {
+        let Some(rel) = rsrc[pos..rsrc.len() - 51]
+            .windows(4)
+            .position(|window| window == FIXED_INFO_MAGIC)
+        else {
+            break;
+        };
+        let at = pos + rel;
+        if u32_le(rsrc, at + 4) == Some(FIXED_INFO_STRUC_VERSION) {
+            let ms = u32_le(rsrc, at + 8)?;
+            let ls = u32_le(rsrc, at + 12)?;
+            return Some(format!(
+                "{}.{}.{}.{}",
+                ms >> 16,
+                ms & 0xffff,
+                ls >> 16,
+                ls & 0xffff
+            ));
+        }
+        pos = at + 4;
+    }
+    None
 }
 
 fn reshade(bytes: &[u8]) -> bool {
@@ -191,24 +277,50 @@ fn addon(bytes: &[u8]) -> bool {
         )
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "status")]
 enum DxgiStatus {
     Missing,
-    Reshade { sha256: String },
-    UnknownNonReshade { sha256: String },
+    ReshadeAddon {
+        sha256: String,
+        version: Option<String>,
+    },
+    ReshadeStandard {
+        sha256: String,
+        version: Option<String>,
+    },
+    ReshadeUnknownFlavor {
+        sha256: String,
+        version: Option<String>,
+    },
+    UnknownNonReshade {
+        sha256: String,
+    },
 }
 impl DxgiStatus {
     fn new(current: Option<&[u8]>) -> Self {
-        match current {
-            None => Self::Missing,
-            Some(bytes) if reshade(bytes) => Self::Reshade {
-                sha256: digest(bytes),
-            },
-            Some(bytes) => Self::UnknownNonReshade {
-                sha256: digest(bytes),
-            },
+        let Some(bytes) = current else {
+            return Self::Missing;
+        };
+        let sha256 = digest(bytes);
+        if !reshade(bytes) {
+            return Self::UnknownNonReshade { sha256 };
         }
+        let version = pe_file_version(bytes);
+        if RESHADE_LIMITED_MARKERS
+            .iter()
+            .any(|marker| contains_subslice(bytes, marker))
+        {
+            return Self::ReshadeStandard { sha256, version };
+        }
+        if RESHADE_FULL_ADDON_MARKERS
+            .iter()
+            .any(|marker| contains_subslice(bytes, marker))
+            || sha256.eq_ignore_ascii_case(install_source::RESHADE_MANIFEST.dll_sha256)
+        {
+            return Self::ReshadeAddon { sha256, version };
+        }
+        Self::ReshadeUnknownFlavor { sha256, version }
     }
 }
 
@@ -235,7 +347,7 @@ impl AddonStatus {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct OtherAddon {
     name: String,
     sha256: String,
@@ -282,13 +394,13 @@ fn stopped() -> Result<(), String> {
     require_stopped(&pids()?)
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 struct Download {
     url: String,
     sha256: String,
 }
 
-#[derive(Deserialize, Default)]
+#[derive(Clone, Deserialize, Default)]
 struct InstallOptions {
     #[serde(default)]
     import_reshade: bool,
@@ -301,11 +413,138 @@ struct InstallOptions {
     move_other_addons: Vec<OtherAddon>,
 }
 
+#[derive(Clone, Deserialize, Default)]
+struct QuickInstallOptions {
+    #[serde(default)]
+    force_update_reshade: bool,
+    #[serde(default)]
+    force_update_addon: bool,
+    confirm_replace_unknown_dxgi: Option<String>,
+    confirm_replace_unknown_addon: Option<String>,
+    #[serde(default)]
+    move_other_addons: Vec<OtherAddon>,
+}
+
+impl QuickInstallOptions {
+    fn as_install_options(&self) -> InstallOptions {
+        InstallOptions {
+            import_reshade: false,
+            import_addon: false,
+            download: None,
+            confirm_replace_unknown_dxgi: self.confirm_replace_unknown_dxgi.clone(),
+            confirm_replace_unknown_addon: self.confirm_replace_unknown_addon.clone(),
+            move_other_addons: self.move_other_addons.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct QuickInstallPreflight {
+    need_reshade: bool,
+    need_addon: bool,
+    addon_was_missing: bool,
+}
+
+fn verify_other_addons_consent(
+    others: &[OtherAddon],
+    consented: &[OtherAddon],
+) -> Result<(), String> {
+    if others.len() != consented.len()
+        || others.iter().any(|other| {
+            !consented
+                .iter()
+                .any(|consent| consent.name == other.name && consent.sha256 == other.sha256)
+        })
+    {
+        return Err(invalid("VISUAL_OTHER_ADDONS_CONSENT"));
+    }
+    Ok(())
+}
+
+fn preflight_quick_install(
+    game: &Path,
+    options: &QuickInstallOptions,
+    reshade_manifest: &install_source::ReshadeManifest,
+    renodx_manifest: &install_source::RenodxManifest,
+) -> Result<QuickInstallPreflight, String> {
+    let current_dxgi = read_file(&game.join(DXGI), FILE_LIMIT)?;
+    let dxgi_status = DxgiStatus::new(current_dxgi.as_deref());
+    if let DxgiStatus::UnknownNonReshade { sha256 } = &dxgi_status {
+        if options.confirm_replace_unknown_dxgi.as_ref() != Some(sha256) {
+            return Err(invalid("VISUAL_CONFIRM_DXGI"));
+        }
+    }
+
+    let current_addon = read_file(&game.join(ADDON), FILE_LIMIT)?;
+    let addon_status = AddonStatus::new(current_addon.as_deref(), None);
+    if let AddonStatus::Unrecognized { sha256 } = &addon_status {
+        if options.confirm_replace_unknown_addon.as_ref() != Some(sha256) {
+            return Err(invalid("VISUAL_CONFIRM_ADDON"));
+        }
+    }
+
+    let others = other_addons(game)?;
+    verify_other_addons_consent(&others, &options.move_other_addons)?;
+
+    let need_reshade = match &dxgi_status {
+        DxgiStatus::ReshadeAddon { sha256, .. } => {
+            options.force_update_reshade
+                && !sha256.eq_ignore_ascii_case(reshade_manifest.dll_sha256)
+        }
+        DxgiStatus::Missing
+        | DxgiStatus::ReshadeStandard { .. }
+        | DxgiStatus::ReshadeUnknownFlavor { .. }
+        | DxgiStatus::UnknownNonReshade { .. } => true,
+    };
+
+    let need_addon = match &addon_status {
+        AddonStatus::Installed { sha256, .. } => {
+            options.force_update_addon
+                || (install_source::is_valid_sha256_hex(renodx_manifest.sha256)
+                    && !sha256.eq_ignore_ascii_case(renodx_manifest.sha256))
+        }
+        AddonStatus::Missing | AddonStatus::Unrecognized { .. } => true,
+    };
+
+    Ok(QuickInstallPreflight {
+        need_reshade,
+        need_addon,
+        addon_was_missing: matches!(addon_status, AddonStatus::Missing),
+    })
+}
+
+fn apply_quick_install_commit(
+    store: &Store,
+    options: &QuickInstallOptions,
+    dxgi: Option<Vec<u8>>,
+    sdr: Option<Vec<u8>>,
+    addon_was_missing: bool,
+    check_stopped: &impl Fn() -> Result<(), String>,
+) -> Result<(), String> {
+    check_stopped()?;
+    store.recover(check_stopped)?;
+    let install_options = options.as_install_options();
+    let plans = plan_install(&store.game, &install_options, dxgi, sdr)?;
+    store.apply(plans, false, check_stopped)?;
+    let loaded = settings::load(&store.game);
+    let should_apply_preset_one =
+        addon_was_missing || loaded.is_err() || matches!(loaded, Ok(None));
+    if should_apply_preset_one {
+        let preset_one = settings::Settings::preset(settings::Preset::One);
+        settings::save(&store.game, &preset_one)?;
+    }
+    Ok(())
+}
+
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 enum Request {
     Inspect,
     LiveStatus,
+    QuickInstall {
+        #[serde(flatten)]
+        options: QuickInstallOptions,
+    },
     Install {
         #[serde(flatten)]
         options: InstallOptions,
@@ -332,10 +571,59 @@ pub(crate) async fn request(
 ) -> Result<Value, String> {
     let request: Request =
         serde_json::from_value(value).map_err(|_| invalid("VISUAL_REQUEST_INVALID"))?;
-    let source = request_options(&request);
     let mut dxgi = None;
     let mut sdr = None;
-    if let Some(options) = source {
+    let mut quick_addon_was_missing = false;
+
+    if let Request::QuickInstall { options } = &request {
+        let profile_check = profile.to_owned();
+        let options_check = options.clone();
+        let preflight = tokio::task::spawn_blocking(move || {
+            stopped()?;
+            let install = crate::game_install::inspect(&profile_check)?;
+            let executable = install["executable"]
+                .as_str()
+                .map(PathBuf::from)
+                .ok_or_else(|| invalid("VISUAL_GAME_DIR_REQUIRED"))?;
+            let executable = fs::canonicalize(executable).map_err(io)?;
+            let game = executable
+                .parent()
+                .ok_or_else(|| invalid("VISUAL_GAME_DIR_REQUIRED"))?;
+            preflight_quick_install(
+                game,
+                &options_check,
+                &install_source::RESHADE_MANIFEST,
+                &install_source::RENODX_MANIFEST,
+            )
+        })
+        .await
+        .map_err(io)??;
+
+        quick_addon_was_missing = preflight.addon_was_missing;
+        match (preflight.need_reshade, preflight.need_addon) {
+            (true, true) => {
+                let (reshade_bytes, addon_bytes) = tokio::try_join!(
+                    install_source::download_reshade_addon(&install_source::RESHADE_MANIFEST),
+                    install_source::download_pinned_renodx(&install_source::RENODX_MANIFEST),
+                )?;
+                dxgi = Some(reshade_bytes);
+                sdr = Some(addon_bytes);
+            }
+            (true, false) => {
+                dxgi = Some(
+                    install_source::download_reshade_addon(&install_source::RESHADE_MANIFEST)
+                        .await?,
+                );
+            }
+            (false, true) => {
+                sdr = Some(
+                    install_source::download_pinned_renodx(&install_source::RENODX_MANIFEST)
+                        .await?,
+                );
+            }
+            (false, false) => {}
+        }
+    } else if let Some(options) = request_options(&request) {
         stopped()?;
         if options.import_addon && options.download.is_some() {
             return Err(invalid("VISUAL_REQUEST_INVALID"));
@@ -344,8 +632,16 @@ pub(crate) async fn request(
             let Some(bytes) = pick(app, "ReShade64.dll / dxgi.dll", "dll")? else {
                 return Ok(Value::Null);
             };
-            if !reshade(&bytes) {
-                return Err(invalid("VISUAL_RESHADE_INVALID"));
+            match DxgiStatus::new(Some(&bytes)) {
+                DxgiStatus::ReshadeAddon { .. } => {}
+                DxgiStatus::ReshadeStandard { .. } => {
+                    return Err(invalid("VISUAL_RESHADE_STANDARD_UNSUPPORTED"));
+                }
+                DxgiStatus::Missing
+                | DxgiStatus::ReshadeUnknownFlavor { .. }
+                | DxgiStatus::UnknownNonReshade { .. } => {
+                    return Err(invalid("VISUAL_RESHADE_INVALID"));
+                }
             }
             dxgi = Some(bytes);
         }
@@ -363,9 +659,11 @@ pub(crate) async fn request(
     }
     let profile = profile.to_owned();
     let root = root.to_owned();
-    tokio::task::spawn_blocking(move || run(&profile, &root, request, dxgi, sdr))
-        .await
-        .map_err(io)?
+    tokio::task::spawn_blocking(move || {
+        run(&profile, &root, request, dxgi, sdr, quick_addon_was_missing)
+    })
+    .await
+    .map_err(io)?
 }
 
 fn request_options(request: &Request) -> Option<&InstallOptions> {
@@ -434,23 +732,28 @@ fn asset_redirect(location: &str) -> Option<reqwest::Url> {
 async fn download_asset(source: &Download) -> Result<Vec<u8>, String> {
     let url = https_without_credentials_or_port(&source.url)
         .ok_or_else(|| invalid("VISUAL_DOWNLOAD_INVALID"))?;
-    if !release_url(&url)
-        || source.sha256.len() != 64
-        || !source.sha256.bytes().all(|byte| byte.is_ascii_hexdigit())
-    {
+    if !release_url(&url) || !install_source::is_valid_sha256_hex(&source.sha256) {
         return Err(invalid("VISUAL_DOWNLOAD_INVALID"));
     }
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(90))
+        .user_agent("Nioh3Studio")
         .redirect(reqwest::redirect::Policy::none())
         .build()
-        .map_err(io)?;
+        .map_err(|_| invalid("VISUAL_NETWORK_FAILED"))?;
     let mut url = url;
     let mut redirects = 0;
     let mut response = loop {
-        let response = client.get(url).send().await.map_err(io)?;
+        let response = client
+            .get(url)
+            .send()
+            .await
+            .map_err(|_| invalid("VISUAL_NETWORK_FAILED"))?;
         if !response.status().is_redirection() {
-            break response.error_for_status().map_err(io)?;
+            if !response.status().is_success() {
+                return Err(invalid("VISUAL_ADDON_RELEASE_UNAVAILABLE"));
+            }
+            break response;
         }
         if redirects == 2 || !matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
             return Err(invalid("VISUAL_DOWNLOAD_INVALID"));
@@ -463,15 +766,18 @@ async fn download_asset(source: &Download) -> Result<Vec<u8>, String> {
             .ok_or_else(|| invalid("VISUAL_DOWNLOAD_INVALID"))?;
         redirects += 1;
     };
-    if !response.status().is_success()
-        || response
-            .content_length()
-            .is_some_and(|size| size > FILE_LIMIT)
+    if response
+        .content_length()
+        .is_some_and(|size| size > FILE_LIMIT)
     {
         return Err(invalid("VISUAL_DOWNLOAD_INVALID"));
     }
     let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(io)? {
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| invalid("VISUAL_NETWORK_FAILED"))?
+    {
         if (bytes.len() + chunk.len()) as u64 > FILE_LIMIT {
             return Err(invalid("VISUAL_FILE_INVALID"));
         }
@@ -503,7 +809,7 @@ fn plan_install(
             expected: current.as_deref().map(digest),
             bytes: Some(bytes),
         });
-    } else if !matches!(dxgi_status, DxgiStatus::Reshade { .. }) {
+    } else if !matches!(dxgi_status, DxgiStatus::ReshadeAddon { .. }) {
         return Err(invalid("VISUAL_RESHADE_REQUIRED"));
     }
     let current = read_file(&game.join(ADDON), FILE_LIMIT)?;
@@ -523,16 +829,7 @@ fn plan_install(
         return Err(invalid("VISUAL_ADDON_REQUIRED"));
     }
     let others = other_addons(game)?;
-    if others.len() != options.move_other_addons.len()
-        || others.iter().any(|other| {
-            !options
-                .move_other_addons
-                .iter()
-                .any(|consent| consent.name == other.name && consent.sha256 == other.sha256)
-        })
-    {
-        return Err(invalid("VISUAL_OTHER_ADDONS_CONSENT"));
-    }
+    verify_other_addons_consent(&others, &options.move_other_addons)?;
     plans.extend(others.into_iter().map(|file| Plan {
         name: file.name,
         expected: Some(file.sha256),
@@ -547,14 +844,19 @@ fn run(
     request: Request,
     dxgi: Option<Vec<u8>>,
     sdr: Option<Vec<u8>>,
+    quick_addon_was_missing: bool,
 ) -> Result<Value, String> {
     let install = crate::game_install::inspect(profile)?;
     let executable = install["executable"].as_str().map(PathBuf::from);
     let Some(executable) = executable else {
         if matches!(request, Request::Inspect | Request::LiveStatus) {
-            return Ok(
-                json!({ "game_dir": null, "game_running": !pids()?.is_empty(), "settings": settings::Settings::preset(settings::Preset::One) }),
-            );
+            return Ok(json!({
+                "game_dir": null,
+                "game_running": !pids()?.is_empty(),
+                "settings": settings::Settings::preset(settings::Preset::One),
+                "hdr": hdr::detect(),
+                "manifests": install_source::manifests_json(),
+            }));
         }
         return Err(invalid("VISUAL_GAME_DIR_REQUIRED"));
     };
@@ -572,6 +874,16 @@ fn run(
     let store = Store::open(game.to_owned(), root)?;
     match request {
         Request::Inspect | Request::LiveStatus => {}
+        Request::QuickInstall { options } => {
+            apply_quick_install_commit(
+                &store,
+                &options,
+                dxgi,
+                sdr,
+                quick_addon_was_missing,
+                &stopped,
+            )?;
+        }
         Request::Install { options } | Request::Update { options } => {
             stopped()?;
             store.recover(&stopped)?;
@@ -654,6 +966,8 @@ fn inspect(
         "settings_invalid": loaded.is_err(),
         "settings": loaded.ok().flatten().unwrap_or_else(|| settings::Settings::preset(settings::Preset::One)),
         "live_sync": latest.status(|expected| live::acknowledged(executable, &pids, expected)),
+        "hdr": hdr::detect(),
+        "manifests": install_source::manifests_json(),
     }))
 }
 

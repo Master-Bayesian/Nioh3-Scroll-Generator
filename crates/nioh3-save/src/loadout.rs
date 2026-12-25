@@ -973,6 +973,397 @@ pub fn prepare_loadout_preset(
     Ok((plan, outcome.preview))
 }
 
+pub const EQUIP_POSITIONS_COUNT: usize = 22;
+const EQUIPMENT_NOT_WORN: u32 = 0x11;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LoadoutEquipWritePlan {
+    pub expected_plaintext_sha256: String,
+    pub equipment_positions: [Option<ResolvedLocalRef>; EQUIP_POSITIONS_COUNT],
+    /// Pre-verified `0xBAD30588` binding index map (`hell_skill -> indices in 0..5888`)
+    /// derived from `ord 351` + `ord 1329` for unmastered Hell weapons equipped by this plan.
+    #[serde(default)]
+    pub hell_skill_bindings: BTreeMap<u16, Vec<u16>>,
+    pub expected_output_plaintext_sha256: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EquipWriteOutcome {
+    pub plaintext: Vec<u8>,
+    pub plaintext_sha256: String,
+    pub checksum: (u32, u32),
+    pub preview: EquipWritePreview,
+}
+
+fn unmastered_hell_skill(
+    plain: &[u8],
+    held_range: &Range<usize>,
+    slot_idx: u32,
+    learned_skills: &BTreeSet<u16>,
+) -> WriteResult<Option<u16>> {
+    if slot_idx == EMPTY {
+        return Ok(None);
+    }
+    let idx = slot_idx as usize;
+    if idx >= 2500 {
+        return Err(WriteError::Layout);
+    }
+    let start = held_range.start + idx * 240;
+    let payload = Payload(
+        plain[start..start + 0xe8]
+            .try_into()
+            .map_err(|_| WriteError::Layout)?,
+    );
+    if !payload.is_hell() {
+        return Ok(None);
+    }
+    let skill = payload.hell_skill();
+    if skill == 0 || learned_skills.contains(&skill) {
+        return Ok(None);
+    }
+    Ok(Some(skill))
+}
+
+/// Apply one Module B Scope 1 direct active equip across the 22 Samurai + Ninja
+/// equipment and scroll slots (`0x6B52DB66`), maintaining exact bidirectional
+/// `Held +0xE8/+0xEC` worn-slot sync, clamping active melee slots (`0xDE252889` /
+/// `0x74A03954`) if the active melee slot becomes empty while the other melee slot
+/// is occupied, and deterministically unbinding/binding unmastered Hell weapon
+/// skills in `0xBAD30588`. Soul Cores (`0xAB0E9943`) and Prepared Onmyo (`0xBBFB81A6`)
+/// remain 0-byte diff.
+pub fn apply_loadout_equip(
+    plain: &[u8],
+    plan: &LoadoutEquipWritePlan,
+) -> WriteResult<EquipWriteOutcome> {
+    if plain.len() != USER_SAVE_BYTES {
+        return Err(WriteError::Layout);
+    }
+    let layout = UserLayout::detect(plain).map_err(|_| WriteError::Layout)?;
+    if layout != UserLayout::Pc30001 {
+        return Err(WriteError::Layout);
+    }
+    verify_user_checksum(plain).map_err(|_| WriteError::Layout)?;
+    if !crate::sha256_hex(plain).eq_ignore_ascii_case(&plan.expected_plaintext_sha256) {
+        return Err(WriteError::Stale);
+    }
+
+    let before = inspect(plain, SourceSelection::Active)?;
+    if before.coverage != Coverage::Complete {
+        return Err(WriteError::CoverageIncomplete);
+    }
+
+    let ranges = tag_ranges(plain)?;
+    let equip_tag_range = group_range(&ranges, plain, 0x6b52db66, 2, 80)?;
+    for style in 0..2 {
+        let row_start = equip_tag_range.start + style * 80;
+        let row_slice = &plain[row_start..row_start + 80];
+        if u(row_slice, 0) != 0x54b7_8304 || u(row_slice, 4) != 72 || u(row_slice, 8) != 17 {
+            return Err(WriteError::Layout);
+        }
+    }
+    let held_range = group_range(&ranges, plain, 0x938a61dd, 2500 * 240, 1)?;
+    let scroll_range = group_range(&ranges, plain, 0xd73a7c7f, 400 * 232, 1)?;
+    let hell_bind_range = group_range(&ranges, plain, 0xbad30588, 0x1700, 2)?;
+    let samurai_melee_range = ranges
+        .get(&0xde252889)
+        .filter(|r| r.len() == 4)
+        .cloned()
+        .ok_or(WriteError::Layout)?;
+    let ninja_melee_range = ranges
+        .get(&0x74a03954)
+        .filter(|r| r.len() == 4)
+        .cloned()
+        .ok_or(WriteError::Layout)?;
+    let learned_range = group_range(&ranges, plain, 0x9bb231a2, 2000, 64)?;
+    let mut learned_skills: BTreeSet<u16> = BTreeSet::new();
+    for row in plain[learned_range].as_chunks::<64>().0 {
+        fields(row, SKILL)?;
+        let key = s(row, 8);
+        if key != 0 && row[18] != 0 {
+            learned_skills.insert(key);
+        }
+    }
+
+    let mut positions_written = 0usize;
+    let mut new_equipment = before.equipment;
+    let mut style_held_pos: [BTreeMap<usize, usize>; 2] = [BTreeMap::new(), BTreeMap::new()];
+
+    for (pos, entry) in plan.equipment_positions.iter().enumerate() {
+        let style = pos / 11;
+        let local_j = pos % 11;
+        let code = CODES[local_j] as usize;
+        let role = Role::at(pos);
+        let Some(r) = entry else {
+            new_equipment[style][code] = EMPTY;
+            continue;
+        };
+        positions_written += 1;
+        match (role, r.bank) {
+            (Role::Equipment, LocalBank::Held) | (Role::Scroll, LocalBank::ScrollMain) => {}
+            (_, LocalBank::Storage) => return Err(WriteError::ItemsInStorage),
+            _ => return Err(WriteError::EquipIncompatible),
+        }
+
+        let rec_range = match r.bank {
+            LocalBank::Held => {
+                if r.slot_index >= 2500 {
+                    return Err(WriteError::Reference);
+                }
+                if style_held_pos[style]
+                    .insert(r.slot_index, local_j)
+                    .is_some()
+                {
+                    return Err(WriteError::EquipIncompatible);
+                }
+                if style == 1 {
+                    if let Some(&s0_j) = style_held_pos[0].get(&r.slot_index) {
+                        if !(local_j == s0_j
+                            || matches!((local_j, s0_j), (0 | 1, 0 | 1) | (8 | 9, 8 | 9)))
+                        {
+                            return Err(WriteError::EquipIncompatible);
+                        }
+                    }
+                }
+                let start = held_range.start + r.slot_index * 240;
+                start..start + 240
+            }
+            LocalBank::ScrollMain => {
+                if r.slot_index >= 400 {
+                    return Err(WriteError::Reference);
+                }
+                let start = scroll_range.start + r.slot_index * 232;
+                start..start + 232
+            }
+            LocalBank::Storage => return Err(WriteError::ItemsInStorage),
+        };
+        let raw = &plain[rec_range];
+        if !crate::sha256_hex(raw).eq_ignore_ascii_case(&r.expected_record_sha256) {
+            return Err(WriteError::Stale);
+        }
+        let payload = Payload(raw[..0xe8].try_into().map_err(|_| WriteError::Layout)?);
+        if r.item_id == 0
+            || r.inventory_key == 0
+            || r.identity64 == 0
+            || payload.id() != r.item_id
+            || payload.key() != r.inventory_key
+            || payload.identity().0 != r.identity64
+        {
+            return Err(WriteError::Stale);
+        }
+        if !payload.preset_eligible(role) {
+            return Err(WriteError::MissingItems);
+        }
+        new_equipment[style][code] = r.slot_index as u32;
+    }
+
+    let mut equipment_changed = 0usize;
+    let mut scrolls_changed = 0usize;
+    for (old_row, new_row) in before.equipment.iter().zip(new_equipment.iter()) {
+        for (local_j, &slot_code) in CODES.iter().enumerate() {
+            let code = slot_code as usize;
+            if new_row[code] != old_row[code] {
+                if local_j == 10 {
+                    scrolls_changed += 1;
+                } else {
+                    equipment_changed += 1;
+                }
+            }
+        }
+    }
+    if equipment_changed == 0 && scrolls_changed == 0 {
+        return Err(WriteError::Unsupported);
+    }
+
+    let mut edited = plain.to_vec();
+    let mut allowed_slot_offsets: BTreeSet<usize> = BTreeSet::new();
+    let mut allowed_worn_offsets: BTreeSet<usize> = BTreeSet::new();
+    let mut allowed_melee_clamp_offsets: BTreeSet<usize> = BTreeSet::new();
+    let mut allowed_hell_offsets: BTreeSet<usize> = BTreeSet::new();
+
+    // 1. Update Held +0xE8 / +0xEC worn-slot words for affected equipment slots.
+    for (style, (old_row, new_row)) in before
+        .equipment
+        .iter()
+        .zip(new_equipment.iter())
+        .enumerate()
+    {
+        for &slot_code in &CODES[..10] {
+            let code = slot_code as usize;
+            let old_idx = old_row[code];
+            if old_idx != EMPTY {
+                let off = held_range.start + (old_idx as usize) * 240 + 0xe8 + style * 4;
+                edited[off..off + 4].copy_from_slice(&EQUIPMENT_NOT_WORN.to_le_bytes());
+                allowed_worn_offsets.extend(off..off + 4);
+            }
+        }
+        for &slot_code in &CODES[..10] {
+            let code = slot_code as usize;
+            let new_idx = new_row[code];
+            if new_idx != EMPTY {
+                let off = held_range.start + (new_idx as usize) * 240 + 0xe8 + style * 4;
+                edited[off..off + 4].copy_from_slice(&(code as u32).to_le_bytes());
+                allowed_worn_offsets.extend(off..off + 4);
+            }
+        }
+    }
+
+    // 2. Write the 22 active slot dwords inside 0x6B52DB66 (leaving reserved codes untouched).
+    for (style, new_row) in new_equipment.iter().enumerate() {
+        for &slot_code in &CODES {
+            let code = slot_code as usize;
+            let off = equip_tag_range.start + style * 80 + 12 + code * 4;
+            edited[off..off + 4].copy_from_slice(&new_row[code].to_le_bytes());
+            allowed_slot_offsets.extend(off..off + 4);
+        }
+    }
+
+    // 3. Auto-clamp active melee slot tags (0xDE252889 Samurai, 0x74A03954 Ninja).
+    let mut active_melee_clamped = false;
+    for (style, melee_range) in [(0usize, samurai_melee_range), (1usize, ninja_melee_range)] {
+        let current_active = u(&edited, melee_range.start);
+        if current_active > 1 {
+            return Err(WriteError::Layout);
+        }
+        let m0 = new_equipment[style][0] != EMPTY;
+        let m1 = new_equipment[style][1] != EMPTY;
+        let clamped = match current_active {
+            0 if !m0 && m1 => Some(1u32),
+            1 if !m1 && m0 => Some(0u32),
+            _ => None,
+        };
+        if let Some(target_slot) = clamped {
+            edited[melee_range.clone()].copy_from_slice(&target_slot.to_le_bytes());
+            allowed_melee_clamp_offsets.extend(melee_range);
+            active_melee_clamped = true;
+        }
+    }
+
+    // 4. Deterministic unmastered Hell weapon 0xBAD30588 unbind/bind sync.
+    let mut unbound_skills: BTreeSet<u16> = BTreeSet::new();
+    for (old_row, new_row) in before.equipment.iter().zip(new_equipment.iter()) {
+        for code in [0usize, 1usize] {
+            let old_idx = old_row[code];
+            if old_idx != new_row[code] {
+                if let Some(old_sk) =
+                    unmastered_hell_skill(plain, &held_range, old_idx, &learned_skills)?
+                {
+                    for i in 0..0x1700usize {
+                        let off = hell_bind_range.start + i * 2;
+                        if s(&edited, off) == old_sk {
+                            edited[off..off + 2].copy_from_slice(&0u16.to_le_bytes());
+                            allowed_hell_offsets.extend(off..off + 2);
+                        }
+                    }
+                    unbound_skills.insert(old_sk);
+                }
+            }
+        }
+    }
+    for (old_row, new_row) in before.equipment.iter().zip(new_equipment.iter()) {
+        for code in [0usize, 1usize] {
+            let new_idx = new_row[code];
+            if let Some(new_sk) =
+                unmastered_hell_skill(plain, &held_range, new_idx, &learned_skills)?
+            {
+                if new_idx != old_row[code] || unbound_skills.contains(&new_sk) {
+                    let indices = plan
+                        .hell_skill_bindings
+                        .get(&new_sk)
+                        .ok_or(WriteError::EquipIncompatible)?;
+                    for &idx in indices {
+                        let slot = usize::from(idx);
+                        if slot >= 0x1700 {
+                            return Err(WriteError::Layout);
+                        }
+                        let off = hell_bind_range.start + slot * 2;
+                        edited[off..off + 2].copy_from_slice(&new_sk.to_le_bytes());
+                        allowed_hell_offsets.extend(off..off + 2);
+                    }
+                }
+            }
+        }
+    }
+    let hell_bindings_updated = (0..0x1700usize)
+        .filter(|&i| {
+            let off = hell_bind_range.start + i * 2;
+            s(plain, off) != s(&edited, off)
+        })
+        .count();
+
+    let checksum = patch_user_checksum(&mut edited).map_err(|_| WriteError::Layout)?;
+    verify_user_checksum(&edited).map_err(|_| WriteError::Layout)?;
+
+    // 5. Strict byte-diff containment across the entire 9,437,616-byte plaintext save.
+    let checksum_range = USER_CHECKSUM_VALUE_OFFSET..USER_CHECKSUM_VALUE_OFFSET + 4;
+    for (offset, (&old_b, &new_b)) in plain.iter().zip(edited.iter()).enumerate() {
+        if old_b == new_b {
+            continue;
+        }
+        if allowed_slot_offsets.contains(&offset)
+            || allowed_worn_offsets.contains(&offset)
+            || allowed_melee_clamp_offsets.contains(&offset)
+            || allowed_hell_offsets.contains(&offset)
+            || checksum_range.contains(&offset)
+        {
+            continue;
+        }
+        return Err(WriteError::Layout);
+    }
+
+    let plaintext_sha256 = crate::sha256_hex(&edited);
+    if !plan.expected_output_plaintext_sha256.is_empty()
+        && !plaintext_sha256.eq_ignore_ascii_case(&plan.expected_output_plaintext_sha256)
+    {
+        return Err(WriteError::Stale);
+    }
+
+    // 6. Post-write inspect() round-trip verification.
+    let after = inspect(&edited, SourceSelection::Active)?;
+    if after.coverage != Coverage::Complete || after.cores != before.cores {
+        return Err(WriteError::Layout);
+    }
+    for (pos, expected_ref) in plan.equipment_positions.iter().enumerate() {
+        match (expected_ref, &after.active.positions[pos]) {
+            (None, None) => {}
+            (Some(r), Some(p)) => {
+                if p.id() != r.item_id
+                    || p.key() != r.inventory_key
+                    || p.identity().0 != r.identity64
+                {
+                    return Err(WriteError::Layout);
+                }
+            }
+            (Some(_), None) | (None, Some(_)) => return Err(WriteError::Layout),
+        }
+    }
+
+    Ok(EquipWriteOutcome {
+        plaintext: edited,
+        plaintext_sha256,
+        checksum,
+        preview: EquipWritePreview {
+            positions_written,
+            equipment_changed,
+            scrolls_changed,
+            hell_bindings_updated,
+            active_melee_clamped,
+            soul_cores_untouched: true,
+        },
+    })
+}
+
+/// Pure in-memory dry-run of [`apply_loadout_equip`] that freezes
+/// `expected_output_plaintext_sha256` for atomic commit replay.
+pub fn prepare_loadout_equip(
+    plain: &[u8],
+    mut plan: LoadoutEquipWritePlan,
+) -> WriteResult<(LoadoutEquipWritePlan, EquipWritePreview)> {
+    plan.expected_output_plaintext_sha256.clear();
+    let outcome = apply_loadout_equip(plain, &plan)?;
+    plan.expected_output_plaintext_sha256 = outcome.plaintext_sha256;
+    Ok((plan, outcome.preview))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1176,6 +1567,9 @@ mod tests {
             clan_rows,
             alloc_rows,
             tlv_array(0x33966e95, 0x1700, &vec![0; 0x2e00]),
+            tlv_array(0xbad30588, 0x1700, &vec![0; 0x2e00]),
+            tlv_field(0xde252889, &0u32.to_le_bytes()),
+            tlv_field(0x74a03954, &0u32.to_le_bytes()),
             tlv_array(0x7083601d, 6, &[0; 12]),
             tlv_array(
                 0xe6de8251,
@@ -1633,6 +2027,342 @@ mod tests {
                 .copied()
                 .collect::<BTreeSet<_>>()
         );
+        Ok(())
+    }
+
+    #[test]
+    fn loadout_equip_direct_save_hell_sync_melee_clamp_and_byte_containment(
+    ) -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let mut base = synthetic_save_with_fb0387e4()?;
+        // Held[2]: unmastered Hell weapon (skill 0x99af, NOT in 0x9BB231A2).
+        let h2 = 0x270306usize + 2 * 240;
+        base[h2..h2 + 2].copy_from_slice(&0x3334u16.to_le_bytes());
+        base[h2 + 0x10..h2 + 0x12].copy_from_slice(&0x99afu16.to_le_bytes());
+        u32_at(&mut base, h2 + 0x18, HELL_WEAPON_FLAG | 0x80);
+        u32_at(&mut base, h2 + 0x1c, 22);
+        u32_at(&mut base, h2 + 0x28, 2002);
+        u32_at(&mut base, h2 + 0xe8, 17);
+        u32_at(&mut base, h2 + 0xec, 17);
+
+        // Held[3]: mastered Hell weapon (skill 200, already learned in 0x9BB231A2!).
+        let h3 = 0x270306usize + 3 * 240;
+        base[h3..h3 + 2].copy_from_slice(&0x3335u16.to_le_bytes());
+        base[h3 + 0x10..h3 + 0x12].copy_from_slice(&200u16.to_le_bytes());
+        u32_at(&mut base, h3 + 0x18, HELL_WEAPON_FLAG | 0x80);
+        u32_at(&mut base, h3 + 0x1c, 23);
+        u32_at(&mut base, h3 + 0x28, 2003);
+        u32_at(&mut base, h3 + 0xe8, 17);
+        u32_at(&mut base, h3 + 0xec, 17);
+
+        // Held[4]: second normal weapon for melee clamp testing.
+        let h4 = 0x270306usize + 4 * 240;
+        base[h4..h4 + 2].copy_from_slice(&0x3336u16.to_le_bytes());
+        u32_at(&mut base, h4 + 0x18, 0x80);
+        u32_at(&mut base, h4 + 0x1c, 24);
+        u32_at(&mut base, h4 + 0x28, 2004);
+        u32_at(&mut base, h4 + 0xe8, 17);
+        u32_at(&mut base, h4 + 0xec, 17);
+
+        patch_user_checksum(&mut base)?;
+        let ranges = tag_ranges(&base)?;
+        let hell_range = group_range(&ranges, &base, 0xbad30588, 0x1700, 2)?;
+        let sam_melee = ranges.get(&0xde252889).ok_or("de252889")?.clone();
+        let cores_before = base[ranges.get(&0xab0e9943).ok_or("cores")?.clone()].to_vec();
+        let onmyo_before = base[ranges.get(&0xbbfb81a6).ok_or("onmyo")?.clone()].to_vec();
+        let storage_before = base[ranges.get(&0xfe422a50).ok_or("storage")?.clone()].to_vec();
+        let scroll_before = base[ranges.get(&0xd73a7c7f).ok_or("scroll")?.clone()].to_vec();
+        let preset_before = base[ranges.get(&0x7d6ab068).ok_or("preset")?.clone()].to_vec();
+        let fb_before = base[ranges.get(&0xfb0387e4).ok_or("fb")?.clone()].to_vec();
+        let serial_before = base[ranges.get(&0x7bf6f8b4).ok_or("serial")?.clone()].to_vec();
+
+        // 1. Equip unmastered Hell weapon into Samurai Melee2 (leaving Melee1 empty -> clamps 0xDE252889 0 -> 1!)
+        //    plus ScrollMain[2] into Samurai Scroll (pos 10).
+        let mut positions: [Option<ResolvedLocalRef>; EQUIP_POSITIONS_COUNT] = Default::default();
+        positions[1] = Some(make_ref(&base, LocalBank::Held, 2)?);
+        positions[10] = Some(make_ref(&base, LocalBank::ScrollMain, 2)?);
+        let mut hell_map = BTreeMap::new();
+        hell_map.insert(0x99afu16, vec![12u16, 13u16]);
+        let (frozen, preview) = prepare_loadout_equip(
+            &base,
+            LoadoutEquipWritePlan {
+                expected_plaintext_sha256: crate::sha256_hex(&base),
+                equipment_positions: positions,
+                hell_skill_bindings: hell_map,
+                expected_output_plaintext_sha256: String::new(),
+            },
+        )?;
+        assert_eq!(preview.positions_written, 2);
+        assert_eq!(preview.equipment_changed, 1);
+        assert_eq!(preview.scrolls_changed, 1);
+        assert_eq!(preview.hell_bindings_updated, 2);
+        assert!(preview.active_melee_clamped);
+        assert!(preview.soul_cores_untouched);
+
+        let step1 = apply_loadout_equip(&base, &frozen)?;
+        assert_eq!(u(&step1.plaintext, sam_melee.start), 1);
+        assert_eq!(s(&step1.plaintext, hell_range.start + 12 * 2), 0x99af);
+        assert_eq!(s(&step1.plaintext, hell_range.start + 13 * 2), 0x99af);
+        assert_eq!(u(&step1.plaintext, h2 + 0xe8), 1); // worn in Samurai Melee2
+        assert_eq!(u(&step1.plaintext, h2 + 0xec), EQUIPMENT_NOT_WORN);
+        // Zero lock-flag or payload drift on Held[2] [0..0xe8).
+        assert_eq!(&step1.plaintext[h2..h2 + 0xe8], &base[h2..h2 + 0xe8]);
+        // All unrelated tags are 0-byte diff.
+        assert_eq!(
+            &step1.plaintext[ranges[&0xab0e9943].clone()],
+            cores_before.as_slice()
+        );
+        assert_eq!(
+            &step1.plaintext[ranges[&0xbbfb81a6].clone()],
+            onmyo_before.as_slice()
+        );
+        assert_eq!(
+            &step1.plaintext[ranges[&0xfe422a50].clone()],
+            storage_before.as_slice()
+        );
+        assert_eq!(
+            &step1.plaintext[ranges[&0xd73a7c7f].clone()],
+            scroll_before.as_slice()
+        );
+        assert_eq!(
+            &step1.plaintext[ranges[&0x7d6ab068].clone()],
+            preset_before.as_slice()
+        );
+        assert_eq!(
+            &step1.plaintext[ranges[&0xfb0387e4].clone()],
+            fb_before.as_slice()
+        );
+        assert_eq!(
+            &step1.plaintext[ranges[&0x7bf6f8b4].clone()],
+            serial_before.as_slice()
+        );
+
+        // 2. Replace unmastered Hell weapon in Melee2 with mastered Hell weapon in Melee1
+        //    -> unbinds 0x99af from 0xBAD30588, clamps 0xDE252889 back 1 -> 0, does NOT bind mastered skill 200!
+        let mut pos2: [Option<ResolvedLocalRef>; EQUIP_POSITIONS_COUNT] = Default::default();
+        pos2[0] = Some(make_ref(&step1.plaintext, LocalBank::Held, 3)?);
+        pos2[10] = Some(make_ref(&step1.plaintext, LocalBank::ScrollMain, 2)?);
+        let (frozen2, prev2) = prepare_loadout_equip(
+            &step1.plaintext,
+            LoadoutEquipWritePlan {
+                expected_plaintext_sha256: step1.plaintext_sha256.clone(),
+                equipment_positions: pos2,
+                hell_skill_bindings: BTreeMap::new(),
+                expected_output_plaintext_sha256: String::new(),
+            },
+        )?;
+        assert_eq!(prev2.equipment_changed, 2);
+        assert_eq!(prev2.scrolls_changed, 0);
+        assert_eq!(prev2.hell_bindings_updated, 2); // 2 unbound entries zeroed
+        assert!(prev2.active_melee_clamped);
+        let step2 = apply_loadout_equip(&step1.plaintext, &frozen2)?;
+        assert_eq!(u(&step2.plaintext, sam_melee.start), 0);
+        assert!(step2.plaintext[hell_range.clone()].iter().all(|&x| x == 0));
+        assert_eq!(u(&step2.plaintext, h2 + 0xe8), EQUIPMENT_NOT_WORN);
+        assert_eq!(u(&step2.plaintext, h3 + 0xe8), 0);
+
+        // 3. Swapping mastered Hell weapon -> normal weapon leaves 0xBAD30588 0-byte diff.
+        let mut pos3: [Option<ResolvedLocalRef>; EQUIP_POSITIONS_COUNT] = Default::default();
+        pos3[0] = Some(make_ref(&step2.plaintext, LocalBank::Held, 4)?);
+        pos3[10] = Some(make_ref(&step2.plaintext, LocalBank::ScrollMain, 2)?);
+        let (_, prev3) = prepare_loadout_equip(
+            &step2.plaintext,
+            LoadoutEquipWritePlan {
+                expected_plaintext_sha256: step2.plaintext_sha256.clone(),
+                equipment_positions: pos3,
+                hell_skill_bindings: BTreeMap::new(),
+                expected_output_plaintext_sha256: String::new(),
+            },
+        )?;
+        assert_eq!(prev3.hell_bindings_updated, 0);
+        assert!(!prev3.active_melee_clamped);
+        Ok(())
+    }
+
+    #[test]
+    fn loadout_equip_refuses_storage_duplicate_ineligible_noop_and_stale(
+    ) -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let mut base = synthetic_save_with_fb0387e4()?;
+        let h2 = 0x270306usize + 2 * 240;
+        base[h2..h2 + 2].copy_from_slice(&0x3334u16.to_le_bytes());
+        base[h2 + 0x10..h2 + 0x12].copy_from_slice(&0x99afu16.to_le_bytes());
+        u32_at(&mut base, h2 + 0x18, HELL_WEAPON_FLAG | 0x80);
+        u32_at(&mut base, h2 + 0x1c, 22);
+        u32_at(&mut base, h2 + 0x28, 2002);
+        u32_at(&mut base, h2 + 0xe8, 17);
+        u32_at(&mut base, h2 + 0xec, 17);
+        patch_user_checksum(&mut base)?;
+
+        let mk_plan = |buf: &[u8], pos: [Option<ResolvedLocalRef>; EQUIP_POSITIONS_COUNT]| {
+            LoadoutEquipWritePlan {
+                expected_plaintext_sha256: crate::sha256_hex(buf),
+                equipment_positions: pos,
+                hell_skill_bindings: BTreeMap::new(),
+                expected_output_plaintext_sha256: String::new(),
+            }
+        };
+
+        // 1. Storehouse item refused with ItemsInStorage.
+        let mut st_pos: [Option<ResolvedLocalRef>; EQUIP_POSITIONS_COUNT] = Default::default();
+        st_pos[3] = Some(make_ref(&base, LocalBank::Storage, 5)?);
+        assert_eq!(
+            prepare_loadout_equip(&base, mk_plan(&base, st_pos)),
+            Err(WriteError::ItemsInStorage)
+        );
+
+        // 2. Duplicate Held index within same style refused with EquipIncompatible.
+        let mut dup_pos: [Option<ResolvedLocalRef>; EQUIP_POSITIONS_COUNT] = Default::default();
+        let w = make_ref(&base, LocalBank::Held, 0)?;
+        dup_pos[0] = Some(w.clone());
+        dup_pos[1] = Some(w);
+        assert_eq!(
+            prepare_loadout_equip(&base, mk_plan(&base, dup_pos)),
+            Err(WriteError::EquipIncompatible)
+        );
+
+        // 3. Missing Hell binding map for unmastered Hell weapon fails closed.
+        let mut hell_pos: [Option<ResolvedLocalRef>; EQUIP_POSITIONS_COUNT] = Default::default();
+        hell_pos[0] = Some(make_ref(&base, LocalBank::Held, 2)?);
+        assert_eq!(
+            prepare_loadout_equip(&base, mk_plan(&base, hell_pos)),
+            Err(WriteError::EquipIncompatible)
+        );
+
+        // 4. No-op (identical to current active empty slots) refused cleanly.
+        let empty_pos: [Option<ResolvedLocalRef>; EQUIP_POSITIONS_COUNT] = Default::default();
+        assert_eq!(
+            prepare_loadout_equip(&base, mk_plan(&base, empty_pos)),
+            Err(WriteError::Unsupported)
+        );
+
+        // 5. Unrevealed scroll refused with MissingItems.
+        let mut unrev = base.clone();
+        u32_at(&mut unrev, 0x176f6e + 2 * 232 + 0x18, 0x0680_0082);
+        patch_user_checksum(&mut unrev)?;
+        let mut sc_pos: [Option<ResolvedLocalRef>; EQUIP_POSITIONS_COUNT] = Default::default();
+        sc_pos[10] = Some(make_ref(&unrev, LocalBank::ScrollMain, 2)?);
+        assert_eq!(
+            prepare_loadout_equip(&unrev, mk_plan(&unrev, sc_pos)),
+            Err(WriteError::MissingItems)
+        );
+
+        // 6. Tampered output digest refused with Stale on commit replay.
+        let mut ok_pos: [Option<ResolvedLocalRef>; EQUIP_POSITIONS_COUNT] = Default::default();
+        ok_pos[0] = Some(make_ref(&base, LocalBank::Held, 0)?);
+        let (mut frozen, _) = prepare_loadout_equip(&base, mk_plan(&base, ok_pos))?;
+        frozen.expected_output_plaintext_sha256 = "0".repeat(64);
+        assert_eq!(apply_loadout_equip(&base, &frozen), Err(WriteError::Stale));
+        Ok(())
+    }
+
+    #[test]
+    fn loadout_equip_commits_atomically_via_save_transaction_host(
+    ) -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let plain = synthetic_save_with_fb0387e4()?;
+        let mut positions: [Option<ResolvedLocalRef>; EQUIP_POSITIONS_COUNT] = Default::default();
+        positions[0] = Some(make_ref(&plain, LocalBank::Held, 0)?);
+        positions[10] = Some(make_ref(&plain, LocalBank::ScrollMain, 2)?);
+        let (plan_data, preview) = prepare_loadout_equip(
+            &plain,
+            LoadoutEquipWritePlan {
+                expected_plaintext_sha256: crate::sha256_hex(&plain),
+                equipment_positions: positions,
+                hell_skill_bindings: BTreeMap::new(),
+                expected_output_plaintext_sha256: String::new(),
+            },
+        )?;
+        assert_eq!(preview.equipment_changed, 1);
+        assert_eq!(preview.scrolls_changed, 1);
+        let expected_out = plan_data.expected_output_plaintext_sha256.clone();
+
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("nioh3-loadout-equip-tx-{unique}"));
+        let save_path = root.join("123456/SAVEDATA00/SAVEDATA.BIN");
+        std::fs::create_dir_all(save_path.parent().ok_or("parent")?)?;
+        let before_enc = crate::crypto::encrypt_container(&plain)?;
+        std::fs::write(&save_path, &before_enc)?;
+        let source_sha = crate::sha256_hex(&before_enc);
+
+        let host = crate::SaveTransactionHost::with_faults(
+            &root.join("state"),
+            crate::transaction::TransactionFaults::default(),
+        );
+        let plan = host.plan_loadout_equip(&save_path, &source_sha, plan_data)?;
+        assert_eq!(plan.kind, crate::PlanKind::Edit);
+        assert_eq!(std::fs::read(&save_path)?, before_enc);
+        let receipt = host.commit(&plan)?;
+        assert_eq!(
+            receipt.outcome,
+            crate::transaction::ReceiptOutcome::Committed
+        );
+        let after_enc = std::fs::read(&save_path)?;
+        let after_dec = crate::DecryptedSave::from_container(&after_enc)?;
+        assert_eq!(crate::sha256_hex(after_dec.as_bytes()), expected_out);
+        let view =
+            inspect(after_dec.as_bytes(), SourceSelection::Active).map_err(WriteError::from)?;
+        assert_eq!(view.coverage, Coverage::Complete);
+        assert_eq!(view.equipment[0][0], 0);
+        assert_eq!(view.equipment[0][15], 2);
+        std::fs::remove_dir_all(&root)?;
+        Ok(())
+    }
+
+    #[test]
+    fn loadout_equip_real_tester_saves_roundtrip_when_present(
+    ) -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let dir =
+            std::path::Path::new(r"D:\Nioh3_v080_deliverables\tmp\v0820-tester-saves\decrypted");
+        for name in ["set1_SAVEDATA.dec", "set2_SAVEDATA.dec"] {
+            let path = dir.join(name);
+            if !path.is_file() {
+                continue;
+            }
+            let plain = std::fs::read(&path)?;
+            let before = inspect(&plain, SourceSelection::Active).map_err(WriteError::from)?;
+            assert_eq!(before.coverage, Coverage::Complete);
+            // Build current active 22 positions, then unequip Samurai Scroll (pos 10)
+            // and verify strict byte-diff containment, checksum, and round-trip inspect().
+            let mut positions: [Option<ResolvedLocalRef>; EQUIP_POSITIONS_COUNT] =
+                Default::default();
+            for pos in 0..EQUIP_POSITIONS_COUNT {
+                let code = CODES[pos % 11] as usize;
+                let idx = before.equipment[pos / 11][code];
+                if idx == EMPTY {
+                    continue;
+                }
+                let bank = if Role::at(pos) == Role::Scroll {
+                    LocalBank::ScrollMain
+                } else {
+                    LocalBank::Held
+                };
+                positions[pos] = Some(make_ref(&plain, bank, idx as usize)?);
+            }
+            // Clear Samurai scroll (pos 10) if occupied, else Ninja scroll (pos 21).
+            if positions[10].is_some() {
+                positions[10] = None;
+            } else {
+                positions[21] = None;
+            }
+            let (frozen, preview) = prepare_loadout_equip(
+                &plain,
+                LoadoutEquipWritePlan {
+                    expected_plaintext_sha256: crate::sha256_hex(&plain),
+                    equipment_positions: positions,
+                    hell_skill_bindings: BTreeMap::new(),
+                    expected_output_plaintext_sha256: String::new(),
+                },
+            )?;
+            assert_eq!(preview.scrolls_changed, 1);
+            assert_eq!(preview.equipment_changed, 0);
+            assert_eq!(preview.hell_bindings_updated, 0);
+            assert!(preview.soul_cores_untouched);
+            let applied = apply_loadout_equip(&plain, &frozen)?;
+            let after =
+                inspect(&applied.plaintext, SourceSelection::Active).map_err(WriteError::from)?;
+            assert_eq!(after.coverage, Coverage::Complete);
+            assert_eq!(after.cores, before.cores);
+        }
         Ok(())
     }
 }

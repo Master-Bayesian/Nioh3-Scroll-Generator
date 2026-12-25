@@ -278,6 +278,7 @@ pub struct Resources {
     pub hell_skills: Table<32>,
     pub hell_context_630: Table<200>,
     pub stone_table_130: Table<196>,
+    pub skill_commands: Table<20>,
     pub tree_directory: Table<36>,
     pub tree_0113: Table<24>,
     pub tree_23a1: Table<24>,
@@ -581,6 +582,14 @@ impl Resources {
             1191,
             0,
             "945eca33a27290b8ad60f937d5092f32a2779603c43dd55137e1c297b8411a10",
+            &mut exact_tables_match,
+        )?;
+        let skill_commands = Table::<20>::read(
+            a,
+            1329,
+            78,
+            0,
+            "4f4fcede424f01cd67eb3667fa22da2f78df2ec4fc11d2a2e6bca895085bddaa",
             &mut exact_tables_match,
         )?;
         let tree_directory = Table::<36>::read(
@@ -893,6 +902,7 @@ impl Resources {
             exact_tables_match,
             parameter_digest: a.digest.clone(),
             stone_table_130,
+            skill_commands,
             tree_directory,
             tree_0113,
             tree_23a1,
@@ -968,6 +978,45 @@ impl Resources {
             .iter()
             .map(|r| word(r, 0x18))
             .collect()
+    }
+    /// Exact mirror of PC 3.0.2.0 / 3.1.1.0 `0x2415E50 -> 0x31AAF8`: computes the
+    /// deterministic `0xBAD30588` (`5888 x u16`) slot indices bound for each skill
+    /// in `ord 351` (`[P+0x130]`) using `ord 1329` (`[P+0x5A0]`).
+    pub fn hell_skill_binding_map(&self) -> BTreeMap<u16, Vec<u16>> {
+        let mut cmd_all_stances: BTreeMap<u16, bool> = BTreeMap::new();
+        for row in self.skill_commands.rows() {
+            let cmd_id = long(row, 0x10);
+            if let Ok(key) = u16::try_from(cmd_id) {
+                cmd_all_stances.insert(key, row[0x0c] & 1 != 0);
+            }
+        }
+        let mut out: BTreeMap<u16, Vec<u16>> = BTreeMap::new();
+        for row in self.stone_table_130.rows() {
+            let skill_id = word(row, 0x18);
+            let cmd_id = word(row, 0x2c);
+            let weapon_type = row[0xac] as i8;
+            if skill_id == 0 || cmd_id == 0 || cmd_id >= 0x40 || !(0..=0x16).contains(&weapon_type)
+            {
+                continue;
+            }
+            let Some(&all_stances) = cmd_all_stances.get(&cmd_id) else {
+                continue;
+            };
+            let stances: Vec<u16> = (0..4u16)
+                .filter(|&s| row[0xba + usize::from(s)] != 0)
+                .collect();
+            if stances.is_empty() {
+                continue;
+            }
+            let base = (((weapon_type as u16) << 6) + cmd_id) * 4;
+            let indices: Vec<u16> = if all_stances {
+                (0..4u16).map(|s| base + s).collect()
+            } else {
+                stances.into_iter().map(|s| base + s).collect()
+            };
+            out.insert(skill_id, indices);
+        }
+        out
     }
     /// Pinned `archive_03.bin` ord `782` (`[P+0x7E0]`) traversal order for prestige bonuses.
     pub fn prestige_key_order(&self) -> Vec<u16> {

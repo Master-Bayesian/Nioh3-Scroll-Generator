@@ -316,6 +316,17 @@ impl SaveTransformHost {
         ))
     }
 
+    /// Apply a reviewed Module B Scope 1 direct active equip across the 22 Samurai +
+    /// Ninja equipment and scroll slots in one atomic transform.
+    pub fn apply_loadout_equip(
+        &self,
+        plan: &crate::loadout::LoadoutEquipWritePlan,
+    ) -> Result<PlannedWrite, SaveReadError> {
+        let outcome = crate::loadout::apply_loadout_equip(&self.plaintext, plan)
+            .map_err(SaveReadError::LoadoutWrite)?;
+        Ok(self.finish(outcome.plaintext, Vec::new(), outcome.checksum))
+    }
+
     /// Clear occupied records in place without compacting the array.
     ///
     /// Mirrors `prepare_delete` / `delete_many`.

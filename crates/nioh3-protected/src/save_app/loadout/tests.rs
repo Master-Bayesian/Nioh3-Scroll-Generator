@@ -336,6 +336,9 @@ fn synthetic() -> std::result::Result<Vec<u8>, Box<dyn std::error::Error>> {
             &[(0xc95973d7, 4), (0x43720f86, 4), (0xf45a73bd, 4)],
         ),
         array(0x33966e95, 0x1700, &vec![0; 0x2e00]),
+        array(0xbad30588, 0x1700, &vec![0; 0x2e00]),
+        field(0xde252889, &0u32.to_le_bytes()),
+        field(0x74a03954, &0u32.to_le_bytes()),
         array(0x7083601d, 6, &[0; 12]),
         array(0xe6de8251, 27, &array(0x601f2285, 4, &[0; 8]).repeat(27)),
         field(0x5f81d21b, &1u32.to_le_bytes()),
@@ -613,7 +616,8 @@ fn loadout_review_prepare_commit_and_reimport(
             | ProductPlanData::EquipmentBatch { .. }
             | ProductPlanData::EquipmentUnlock { .. }
             | ProductPlanData::ShuraJade { .. }
-            | ProductPlanData::LoadoutPresetWrite { .. } => return Err("unexpected plan".into()),
+            | ProductPlanData::LoadoutPresetWrite { .. }
+            | ProductPlanData::LoadoutActiveEquip { .. } => return Err("unexpected plan".into()),
         };
         assert!(fs::read(&path)? == before);
         let receipt = app.commit(plan_id)?;
@@ -1398,7 +1402,7 @@ fn loadout_prepare_preset_end_to_end_and_guards(
     app.saves.insert(id.clone(), path.clone());
     let c = contract()?;
 
-    // Verify capabilities emit prepare_preset and strictly omit prepare_equip.
+    // Verify capabilities emit prepare_preset and prepare_equip in save mode.
     let index = app.dispatch("loadout_index", json!({"save_id": id}))?;
     check(&c, "save.loadout_index", &json!({"save_id": id}), &index);
     assert_eq!(
@@ -1408,7 +1412,8 @@ fn loadout_prepare_preset_end_to_end_and_guards(
             "export",
             "review",
             "prepare_items",
-            "prepare_preset"
+            "prepare_preset",
+            "prepare_equip"
         ])
     );
     // Runtime stays strictly inspect + export.
@@ -1466,7 +1471,7 @@ fn loadout_prepare_preset_end_to_end_and_guards(
     assert_eq!(wr["preset_ready"], json!(true));
     assert_eq!(wr["preset_blockers"], json!([]));
     assert_eq!(wr["equip_ready"], json!(false));
-    assert_eq!(wr["equip_blockers"], json!(["unsupported_feature"]));
+    assert_eq!(wr["equip_blockers"], json!(["items_in_storage"]));
     assert_eq!(wr["empty_preset_slots"].as_array().map(Vec::len), Some(20));
     assert_eq!(wr["occupied_positions_count"], json!(5));
     assert_eq!(wr["resolved_held_count"], json!(3));
@@ -1629,7 +1634,7 @@ fn loadout_prepare_preset_end_to_end_and_guards(
         Err(fail("LOADOUT_MISSING_ITEMS"))
     );
 
-    // Contract strictly rejects Module B and runtime write methods and lock_referenced_items: false.
+    // Contract accepts save.prepare_loadout_equip (Scope 1) and strictly rejects runtime write methods and extra fields.
     assert!(!c.request_valid(&json!({
         "protocol": 1, "id": "q", "method": "save.prepare_loadout_preset",
         "params": {
@@ -1637,8 +1642,14 @@ fn loadout_prepare_preset_end_to_end_and_guards(
             "preset_index": 0, "preset_name": "ok", "lock_referenced_items": false
         }
     })));
-    assert!(!c.request_valid(&json!({
+    assert!(c.request_valid(&json!({
         "protocol": 1, "id": "q", "method": "save.prepare_loadout_equip",
+        "params": {
+            "save_id": id, "source_sha256": after_hash, "review_ref": "a".repeat(64)
+        }
+    })));
+    assert!(!c.request_valid(&json!({
+        "protocol": 1, "id": "q2", "method": "save.prepare_loadout_equip",
         "params": {
             "save_id": id, "source_sha256": after_hash, "review_ref": "a".repeat(64),
             "lock_equipped_items": true
@@ -1646,6 +1657,10 @@ fn loadout_prepare_preset_end_to_end_and_guards(
     })));
     assert!(!c.request_valid(&json!({
         "protocol": 1, "id": "q", "method": "runtime.prepare_loadout_preset",
+        "params": {}
+    })));
+    assert!(!c.request_valid(&json!({
+        "protocol": 1, "id": "q3", "method": "runtime.prepare_loadout_equip",
         "params": {}
     })));
 
@@ -2622,6 +2637,227 @@ fn loadout_dirty_marker_accessory_clean_rebuild_and_preset_chain(
         rev_scroll["loadout_review"]["rows"][0]["markers_repaired"],
         json!(false)
     );
+
+    fs::remove_dir_all(tmp)?;
+    Ok(())
+}
+
+#[test]
+fn loadout_module_b_direct_equip_end_to_end_via_save_application(
+) -> std::result::Result<(), Box<dyn std::error::Error>> {
+    let Some(exe) = std::env::var_os("NIOH3_PC30001_EXECUTABLE") else {
+        return Ok(());
+    };
+    let pc = crate::pc30001::installed()?;
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let unique = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+    let tmp = std::env::temp_dir().join(format!("nioh3-loadout-modb-{unique}"));
+    let path = tmp.join("save/123456/SAVEDATA00/SAVEDATA.BIN");
+    fs::create_dir_all(path.parent().ok_or("parent")?)?;
+
+    let samurai_weapon =
+        pc.r.item
+            .rows()
+            .iter()
+            .find(|r| {
+                r[0x182] == 1
+                    && crate::pc30001::long(*r, 0x58) != 0
+                    && crate::pc30001::long(*r, 0xb0) & 0x1800 == 0x800
+            })
+            .map(|r| crate::pc30001::word(r, 338))
+            .ok_or("samurai weapon")?;
+    let ninja_weapon =
+        pc.r.item
+            .rows()
+            .iter()
+            .find(|r| {
+                r[0x182] == 1
+                    && crate::pc30001::long(*r, 0x58) != 0
+                    && crate::pc30001::long(*r, 0xb0) & 0x1800 == 0x1000
+            })
+            .map(|r| crate::pc30001::word(r, 338))
+            .ok_or("ninja weapon")?;
+    let samurai_head =
+        pc.r.item
+            .rows()
+            .iter()
+            .find(|r| {
+                r[0x182] == 3
+                    && crate::pc30001::long(*r, 0x60) == 0xdf9
+                    && crate::pc30001::long(*r, 0xb0) & 0x800 != 0
+            })
+            .map(|r| crate::pc30001::word(r, 338))
+            .ok_or("samurai head")?;
+
+    let mut plain = synthetic()?;
+    let layout = UserLayout::Pc30001;
+    let h0 = layout.equipment(0).ok_or("h0")?;
+    plain[h0..h0 + 2].copy_from_slice(&samurai_weapon.to_le_bytes());
+    u32_at(&mut plain, h0 + 0x18, 0x0000_0080);
+    u32_at(&mut plain, h0 + 0x1c, 31);
+    u32_at(&mut plain, h0 + 0x28, 6001);
+    u32_at(&mut plain, h0 + 0xe8, 17);
+    u32_at(&mut plain, h0 + 0xec, 17);
+
+    let h1 = layout.equipment(1).ok_or("h1")?;
+    plain[h1..h1 + 2].copy_from_slice(&ninja_weapon.to_le_bytes());
+    u32_at(&mut plain, h1 + 0x18, 0x0000_0080);
+    u32_at(&mut plain, h1 + 0x1c, 32);
+    u32_at(&mut plain, h1 + 0x28, 6002);
+    u32_at(&mut plain, h1 + 0xe8, 17);
+    u32_at(&mut plain, h1 + 0xec, 17);
+
+    let st_base = layout.storehouse_equipment(&plain).ok_or("storage")?.start;
+    let st3 = st_base + 3 * 232;
+    plain[st3..st3 + 2].copy_from_slice(&samurai_head.to_le_bytes());
+    u32_at(&mut plain, st3 + 0x18, 0x0000_0080);
+    u32_at(&mut plain, st3 + 0x1c, 33);
+    u32_at(&mut plain, st3 + 0x28, 6003);
+
+    nioh3_save::patch_user_checksum(&mut plain)?;
+    fs::write(&path, nioh3_save::crypto::encrypt_container(&plain)?)?;
+
+    let mut app = SaveApplication::from_pc30001_with_contract(
+        tmp.join("state"),
+        &root.join("data"),
+        exe.clone().into(),
+        installed_version(&exe),
+        &root.join("packages/contracts"),
+        None,
+    )?;
+    let id = "f".repeat(32);
+    app.saves.insert(id.clone(), path.clone());
+    let c = contract()?;
+
+    let index = app.dispatch("loadout_index", json!({"save_id": id}))?;
+    let snap = index["loadout_index"]["snapshot_ref"]
+        .as_str()
+        .ok_or("snap")?;
+    let hash = sha256_file(&path)?;
+    let (_, inventory) = app.current_inventory(&id)?;
+    let base_view =
+        inspect(inventory.decrypted().as_bytes(), SourceSelection::Active).map_err(decode_error)?;
+    let find =
+        |bank: Bank, idx: usize| -> std::result::Result<Payload, Box<dyn std::error::Error>> {
+            Ok(base_view
+                .inventory
+                .iter()
+                .find(|r| r.bank == bank && r.index == idx)
+                .ok_or("item")?
+                .payload
+                .clone())
+        };
+
+    // 1. Storehouse item blocks direct equip with items_in_storage -> LOADOUT_ITEM_IN_STORAGE.
+    let mut storage_view = base_view.clone();
+    storage_view.active.positions[3] = Some(find(Bank::Storage, 3)?);
+    let storage_pkg = project(
+        &storage_view,
+        &json!({"save_id": id, "snapshot_ref": snap, "selection": {"kind": "active"}}),
+        snap,
+        Some(&hash),
+        pc,
+        Path::new(&exe),
+    )?["loadout_detail"]["package"]
+        .take();
+    let rev_st = app.dispatch(
+        "loadout_review",
+        json!({
+            "save_id": id, "source_sha256": hash, "scope": "all",
+            "choices": [], "package": storage_pkg.to_string(),
+        }),
+    )?;
+    assert_eq!(
+        rev_st["loadout_review"]["write_readiness"]["equip_ready"],
+        json!(false)
+    );
+    assert_eq!(
+        rev_st["loadout_review"]["write_readiness"]["equip_blockers"],
+        json!(["items_in_storage"])
+    );
+    assert_eq!(
+        app.dispatch(
+            "prepare_loadout_equip",
+            json!({
+                "save_id": id, "source_sha256": hash,
+                "review_ref": rev_st["loadout_review"]["review_ref"],
+            }),
+        ),
+        Err(fail("LOADOUT_ITEM_IN_STORAGE"))
+    );
+
+    // 2. Held-only gear (Samurai Melee2 -> triggers active melee clamp 0->1, Ninja Melee1)
+    //    + ScrollMain[0] -> equip_ready: true, prepares & commits atomically.
+    let mut held_view = base_view.clone();
+    held_view.active.positions[1] = Some(find(Bank::Held, 0)?);
+    held_view.active.positions[10] = Some(find(Bank::ScrollMain, 0)?);
+    held_view.active.positions[11] = Some(find(Bank::Held, 1)?);
+    let held_pkg = project(
+        &held_view,
+        &json!({"save_id": id, "snapshot_ref": snap, "selection": {"kind": "active"}}),
+        snap,
+        Some(&hash),
+        pc,
+        Path::new(&exe),
+    )?["loadout_detail"]["package"]
+        .take();
+    let rev_ok = app.dispatch(
+        "loadout_review",
+        json!({
+            "save_id": id, "source_sha256": hash, "scope": "all",
+            "choices": [], "package": held_pkg.to_string(),
+        }),
+    )?;
+    assert_eq!(
+        rev_ok["loadout_review"]["write_readiness"]["equip_ready"],
+        json!(true)
+    );
+    assert_eq!(
+        rev_ok["loadout_review"]["write_readiness"]["equip_blockers"],
+        json!([])
+    );
+
+    let prep_req = json!({
+        "save_id": id,
+        "source_sha256": hash,
+        "review_ref": rev_ok["loadout_review"]["review_ref"],
+    });
+    let plan = app.dispatch("prepare_loadout_equip", prep_req.clone())?;
+    check(&c, "save.prepare_loadout_equip", &prep_req, &plan);
+    assert_eq!(plan["kind"], json!("edit"));
+    assert_eq!(
+        plan["preview"]["loadout_equip"],
+        json!({
+            "positions_written": 3,
+            "equipment_changed": 2,
+            "scrolls_changed": 1,
+            "hell_bindings_updated": 0,
+            "active_melee_clamped": true,
+            "soul_cores_untouched": true,
+        })
+    );
+    // Single-use review_ref refused on replay.
+    assert_eq!(
+        app.dispatch("prepare_loadout_equip", prep_req),
+        Err(stale())
+    );
+
+    let plan_id = plan["plan_id"].as_str().ok_or("plan_id")?;
+    let committed = app.dispatch("commit", json!({"plan_id": plan_id}))?;
+    assert_eq!(committed["commit_status"], json!("committed"));
+
+    let after_bytes = fs::read(&path)?;
+    let after_dec = DecryptedSave::from_container(&after_bytes)?;
+    let after_view =
+        inspect(after_dec.as_bytes(), SourceSelection::Active).map_err(decode_error)?;
+    assert_eq!(after_view.coverage, Coverage::Complete);
+    assert_eq!(after_view.equipment[0][1], 0);
+    assert_eq!(after_view.equipment[0][15], 0);
+    assert_eq!(after_view.equipment[1][0], 1);
+    let after_ranges = tag_ranges(after_dec.as_bytes()).map_err(write_error)?;
+    let sam_melee =
+        u32::from_le_bytes(after_dec.as_bytes()[after_ranges[&0xde252889].clone()].try_into()?);
+    assert_eq!(sam_melee, 1);
 
     fs::remove_dir_all(tmp)?;
     Ok(())

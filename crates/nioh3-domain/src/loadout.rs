@@ -29,6 +29,7 @@ pub const MAX_DEPTH: usize = 16;
 pub const MAX_RECORDS: usize = 30;
 pub const RECORD_LOCK_BIT: u32 = 0x0000_0004;
 pub const UNPURIFIED_FLAG: u32 = 0x0000_0400;
+pub const HELL_WEAPON_FLAG: u32 = 0x0010_0000;
 pub const SCROLL_EQUIPPABLE_FLAG: u32 = 0x0100_0000;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
@@ -138,6 +139,12 @@ impl Payload {
     pub fn is_locked(&self) -> bool {
         word(&self.0, 24) & RECORD_LOCK_BIT != 0
     }
+    pub fn is_hell(&self) -> bool {
+        word(&self.0, 24) & HELL_WEAPON_FLAG != 0
+    }
+    pub fn hell_skill(&self) -> u16 {
+        short(&self.0, 0x10)
+    }
 }
 #[derive(Clone, PartialEq, Eq)]
 pub struct Local {
@@ -210,6 +217,8 @@ pub enum WriteError {
     PresetFull,
     MissingItems,
     CoverageIncomplete,
+    ItemsInStorage,
+    EquipIncompatible,
 }
 impl WriteError {
     pub const fn code(self) -> &'static str {
@@ -226,6 +235,8 @@ impl WriteError {
             Self::PresetFull => "LOADOUT_PRESET_FULL",
             Self::MissingItems => "LOADOUT_MISSING_ITEMS",
             Self::CoverageIncomplete => "LOADOUT_COVERAGE_INCOMPLETE",
+            Self::ItemsInStorage => "LOADOUT_ITEM_IN_STORAGE",
+            Self::EquipIncompatible => "LOADOUT_EQUIP_INCOMPATIBLE",
         }
     }
 }
@@ -330,6 +341,16 @@ pub struct PresetWritePreview {
     pub items_newly_locked: usize,
     pub items_already_locked: usize,
     pub profile_source: &'static str,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EquipWritePreview {
+    pub positions_written: usize,
+    pub equipment_changed: usize,
+    pub scrolls_changed: usize,
+    pub hell_bindings_updated: usize,
+    pub active_melee_clamped: bool,
+    pub soul_cores_untouched: bool,
 }
 
 /// Canonical `0x34885C` empty `0xE8` equipment/scroll/core snapshot with zeroed

@@ -2,9 +2,9 @@
 //! target and reconstruct every selected addition before admitting one plan.
 use super::*;
 use crate::loadout::{
-    audit, decode_error, equivalent, equivalent_build, fail, fits, invalid, ordinal, parse,
-    preset_preview_json, project_for_build, recipe, record_markers_clean, references, role,
-    selection, stale, status, unsupported, write_error, write_readiness_json,
+    audit, decode_error, equip_preview_json, equivalent, equivalent_build, fail, fits, invalid,
+    ordinal, parse, preset_preview_json, project_for_build, recipe, record_markers_clean,
+    references, role, selection, stale, status, unsupported, write_error, write_readiness_json,
 };
 use nioh3_domain::loadout::{
     encode_preset_name_utf16, resolve, Bank, Binding, Coverage, Demand, EquipBlocker, Payload,
@@ -12,8 +12,9 @@ use nioh3_domain::loadout::{
     BUILD, BUILD_30101, MAX_RECORDS,
 };
 use nioh3_save::loadout::{
-    empty_preset_slots, prepare_loadout_preset, tag_ranges, LoadoutPresetWritePlan, LocalBank,
-    ResolvedLocalRef,
+    empty_preset_slots, prepare_loadout_equip, prepare_loadout_preset, tag_ranges,
+    LoadoutEquipWritePlan, LoadoutPresetWritePlan, LocalBank, ResolvedLocalRef,
+    EQUIP_POSITIONS_COUNT,
 };
 use nioh3_save::transform::SaveTransformHost;
 use std::collections::{BTreeMap, BTreeSet};
@@ -677,19 +678,32 @@ impl Target<'_> {
         let scroll_start = bank_start(0xd73a7c7f, 400 * 232);
 
         let mut blockers: BTreeSet<PresetBlocker> = BTreeSet::new();
+        let mut equip_blockers: BTreeSet<EquipBlocker> = BTreeSet::new();
         if self.view.coverage != Coverage::Complete {
             blockers.insert(PresetBlocker::CoverageIncomplete);
+            equip_blockers.insert(EquipBlocker::CoverageIncomplete);
         }
         if empty_slots.is_empty() {
             blockers.insert(PresetBlocker::NoEmptyPresetSlot);
         }
 
         let mut occupied_positions_count = 0usize;
+        let mut equip_occupied_count = 0usize;
         let mut distinct_resolved: BTreeMap<(LocalBank, usize), bool> = BTreeMap::new();
         let mut seen_core_ids: BTreeSet<u64> = BTreeSet::new();
         let mut seen_id_owners: BTreeMap<u64, (LocalBank, usize)> = BTreeMap::new();
+        let mut equip_style_held: [BTreeSet<usize>; 2] = [BTreeSet::new(), BTreeSet::new()];
         let mut resolved_positions: [Option<ResolvedLocalRef>; MAX_RECORDS] = Default::default();
         let magic = self.view.active.attributes[6];
+        let learned_skills: BTreeSet<u16> = self
+            .view
+            .active
+            .config
+            .skills
+            .iter()
+            .map(|row| row[0])
+            .collect();
+        let hell_bindings = pc.r.hell_skill_binding_map();
 
         for (pos, resolved_slot) in resolved_positions.iter_mut().enumerate() {
             let id = references(package, pos);
@@ -697,24 +711,46 @@ impl Target<'_> {
                 continue;
             }
             occupied_positions_count += 1;
+            let is_equip_pos = pos < EQUIP_POSITIONS_COUNT;
+            if is_equip_pos {
+                equip_occupied_count += 1;
+            }
             let Some(rec_idx) = records.iter().position(|r| r["ref"] == *id) else {
                 blockers.insert(PresetBlocker::MissingItems);
+                if is_equip_pos {
+                    equip_blockers.insert(EquipBlocker::MissingItems);
+                }
                 continue;
             };
             match &assigned[rec_idx] {
                 Demand::Available(_) => {
                     blockers.insert(PresetBlocker::AmbiguousMatches);
+                    if is_equip_pos {
+                        equip_blockers.insert(EquipBlocker::AmbiguousMatches);
+                    }
                 }
                 Demand::Exhausted => {
                     blockers.insert(PresetBlocker::MissingItems);
+                    if is_equip_pos {
+                        equip_blockers.insert(EquipBlocker::MissingItems);
+                    }
                 }
                 Demand::Absent => {
                     if ineligible[rec_idx] {
                         blockers.insert(PresetBlocker::IneligibleItems);
+                        if is_equip_pos {
+                            equip_blockers.insert(EquipBlocker::IneligibleItems);
+                        }
                     } else if self.view.coverage == Coverage::Complete {
                         blockers.insert(PresetBlocker::MissingItems);
+                        if is_equip_pos {
+                            equip_blockers.insert(EquipBlocker::MissingItems);
+                        }
                     } else {
                         blockers.insert(PresetBlocker::CoverageIncomplete);
+                        if is_equip_pos {
+                            equip_blockers.insert(EquipBlocker::CoverageIncomplete);
+                        }
                     }
                 }
                 Demand::Assigned(local_idx) => {
@@ -754,6 +790,31 @@ impl Target<'_> {
                         true
                     };
 
+                    if is_equip_pos {
+                        if local.bank == Bank::Storage {
+                            equip_blockers.insert(EquipBlocker::ItemsInStorage);
+                        } else if !bank_ok || !slot_style_ok {
+                            equip_blockers.insert(EquipBlocker::EquipIncompatible);
+                        }
+                        if !flag_ok || !id_owner_ok {
+                            equip_blockers.insert(EquipBlocker::IneligibleItems);
+                        }
+                        if item_role == ItemRole::Equipment && local.bank == Bank::Held {
+                            if !equip_style_held[pos / 11].insert(local.index) {
+                                equip_blockers.insert(EquipBlocker::EquipIncompatible);
+                            }
+                            if pos % 11 < 2 && local.payload.is_hell() {
+                                let hell_sk = local.payload.hell_skill();
+                                if hell_sk != 0
+                                    && !learned_skills.contains(&hell_sk)
+                                    && !hell_bindings.contains_key(&hell_sk)
+                                {
+                                    equip_blockers.insert(EquipBlocker::EquipIncompatible);
+                                }
+                            }
+                        }
+                    }
+
                     if !bank_ok
                         || !flag_ok
                         || !slot_style_ok
@@ -781,6 +842,9 @@ impl Target<'_> {
                     };
                     let Some(raw) = raw_slice.filter(|raw| raw[..0xe8] == local.payload.0) else {
                         blockers.insert(PresetBlocker::CoverageIncomplete);
+                        if is_equip_pos {
+                            equip_blockers.insert(EquipBlocker::CoverageIncomplete);
+                        }
                         continue;
                     };
 
@@ -799,6 +863,14 @@ impl Target<'_> {
 
         if occupied_positions_count == 0 {
             blockers.insert(PresetBlocker::EmptyLoadout);
+        }
+        if equip_occupied_count == 0
+            && (0..EQUIP_POSITIONS_COUNT).all(|pos| {
+                let code = nioh3_domain::loadout::CODES[pos % 11] as usize;
+                self.view.equipment[pos / 11][code] == nioh3_domain::loadout::EMPTY
+            })
+        {
+            equip_blockers.insert(EquipBlocker::MissingItems);
         }
 
         let resolved_held_count = distinct_resolved
@@ -828,6 +900,8 @@ impl Target<'_> {
 
         let preset_blockers: Vec<PresetBlocker> = blockers.into_iter().collect();
         let preset_ready = preset_blockers.is_empty();
+        let equip_blockers: Vec<EquipBlocker> = equip_blockers.into_iter().collect();
+        let equip_ready = equip_blockers.is_empty();
         Ok((
             WriteReadiness {
                 empty_preset_slots: empty_slots,
@@ -839,8 +913,8 @@ impl Target<'_> {
                 to_lock_count,
                 preset_ready,
                 preset_blockers,
-                equip_ready: false,
-                equip_blockers: vec![EquipBlocker::UnsupportedFeature],
+                equip_ready,
+                equip_blockers,
             },
             resolved_positions,
         ))
@@ -1021,6 +1095,97 @@ impl SaveApplication {
                 "edit",
                 save_plan,
                 preset_preview_json(&preview),
+            ));
+        }
+        if op == "prepare_loadout_equip" {
+            let (fresh_review, readiness, resolved_positions) =
+                target.review_with_readiness(&review.params, &review.package)?;
+            if fresh_review != review.result {
+                return Err(stale());
+            }
+            if readiness
+                .equip_blockers
+                .contains(&EquipBlocker::CoverageIncomplete)
+            {
+                return Err(write_error(WriteError::CoverageIncomplete));
+            }
+            if readiness
+                .equip_blockers
+                .contains(&EquipBlocker::AmbiguousMatches)
+            {
+                return Err(write_error(WriteError::Ambiguous));
+            }
+            if readiness
+                .equip_blockers
+                .contains(&EquipBlocker::ItemsInStorage)
+            {
+                return Err(write_error(WriteError::ItemsInStorage));
+            }
+            if readiness
+                .equip_blockers
+                .contains(&EquipBlocker::EquipIncompatible)
+            {
+                return Err(write_error(WriteError::EquipIncompatible));
+            }
+            if readiness
+                .equip_blockers
+                .contains(&EquipBlocker::MissingItems)
+                || readiness
+                    .equip_blockers
+                    .contains(&EquipBlocker::IneligibleItems)
+            {
+                return Err(write_error(WriteError::MissingItems));
+            }
+            if !readiness.equip_ready {
+                return Err(write_error(WriteError::Unsupported));
+            }
+
+            let plain = inventory.decrypted().as_bytes();
+            let equipment_positions: [Option<ResolvedLocalRef>; EQUIP_POSITIONS_COUNT] =
+                std::array::from_fn(|i| resolved_positions[i].clone());
+            let all_hell_bindings = pc.r.hell_skill_binding_map();
+            let mut hell_skill_bindings = BTreeMap::new();
+            for pos in [0usize, 1, 11, 12] {
+                if let Some(r) = &equipment_positions[pos] {
+                    if let Some(local) = view
+                        .inventory
+                        .iter()
+                        .find(|l| l.bank == Bank::Held && l.index == r.slot_index)
+                    {
+                        if local.payload.is_hell() {
+                            let sk = local.payload.hell_skill();
+                            if sk != 0 {
+                                if let Some(indices) = all_hell_bindings.get(&sk) {
+                                    hell_skill_bindings.insert(sk, indices.clone());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            let raw_plan = LoadoutEquipWritePlan {
+                expected_plaintext_sha256: nioh3_save::sha256_hex(plain),
+                equipment_positions,
+                hell_skill_bindings,
+                expected_output_plaintext_sha256: String::new(),
+            };
+            let (frozen_plan, preview) =
+                prepare_loadout_equip(plain, raw_plan).map_err(write_error)?;
+            let save_plan = host
+                .plan_loadout_equip(path, &hash, frozen_plan)
+                .map_err(|err| {
+                    if let nioh3_save::SaveReadError::LoadoutWrite(we) = err {
+                        write_error(we)
+                    } else {
+                        stale()
+                    }
+                })?;
+            return Ok(self.plan_payload(
+                &id,
+                &hash,
+                "edit",
+                save_plan,
+                equip_preview_json(&preview),
             ));
         }
         if op != "prepare_loadout_items" {

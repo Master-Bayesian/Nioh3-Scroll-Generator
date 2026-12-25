@@ -324,6 +324,10 @@ pub enum ProductPlanData {
     LoadoutPresetWrite {
         plan: crate::loadout::LoadoutPresetWritePlan,
     },
+    /// Module B Scope 1 atomic direct active equip (22 equipment & scroll slots).
+    LoadoutActiveEquip {
+        plan: crate::loadout::LoadoutEquipWritePlan,
+    },
 }
 
 /// The product operation a plan represents.
@@ -1667,6 +1671,21 @@ impl SaveTransactionHost {
         )
     }
 
+    /// Prepare an atomic Module B Scope 1 direct active equip (`PlanKind::Edit`).
+    pub fn plan_loadout_equip(
+        &self,
+        save_path: &Path,
+        expected_source_sha256: &str,
+        plan: crate::loadout::LoadoutEquipWritePlan,
+    ) -> Result<SavePlan, SaveReadError> {
+        self.plan_product(
+            PlanKind::Edit,
+            save_path,
+            expected_source_sha256,
+            ProductPlanData::LoadoutActiveEquip { plan },
+        )
+    }
+
     /// Prepare an in-place delete of occupied slots.
     pub fn plan_delete(
         &self,
@@ -2598,6 +2617,9 @@ impl SaveTransactionHost {
                     ProductPlanData::ShuraJade { edit } => host.edit_shura_jade(*edit)?,
                     ProductPlanData::LoadoutPresetWrite { plan } => {
                         host.write_loadout_preset(plan)?
+                    }
+                    ProductPlanData::LoadoutActiveEquip { plan } => {
+                        host.apply_loadout_equip(plan)?
                     }
                 };
                 let container = crate::crypto::encrypt_container(&planned.plaintext)?;

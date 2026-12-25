@@ -2681,7 +2681,8 @@ impl SaveApplication {
             | "loadout_detail"
             | "loadout_review"
             | "prepare_loadout_items"
-            | "prepare_loadout_preset" => self.loadout(operation, &params),
+            | "prepare_loadout_preset"
+            | "prepare_loadout_equip" => self.loadout(operation, &params),
             "inventory" => self.inventory(&param_str(&params, "save_id")?),
             "character" => self.character(&param_str(&params, "save_id")?),
             "equipment_collection" | "equipment_batch_review" | "prepare_equipment_batch" => {

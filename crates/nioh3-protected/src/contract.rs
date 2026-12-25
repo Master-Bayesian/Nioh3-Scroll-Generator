@@ -1336,12 +1336,19 @@ fn loadout_preset_module_a_schema_closed_and_module_b_deferred() -> Result<(), S
     req["params"]["preset_index"] = json!(0);
     req["params"]["preset_name"] = json!("x".repeat(33));
     assert!(!c.request_valid(&req));
-    assert!(!c.request_valid(&json!({
+    assert!(c.request_valid(&json!({
         "protocol": 1, "id": "b", "method": "save.prepare_loadout_equip",
+        "params": {"save_id": save, "source_sha256": hash, "review_ref": hash}
+    })));
+    assert!(!c.request_valid(&json!({
+        "protocol": 1, "id": "b-extra", "method": "save.prepare_loadout_equip",
         "params": {"save_id": save, "source_sha256": hash, "review_ref": hash, "lock_equipped_items": true}
     })));
     assert!(!c.request_valid(&json!({
         "protocol": 1, "id": "rt", "method": "runtime.prepare_loadout_preset", "params": {}
+    })));
+    assert!(!c.request_valid(&json!({
+        "protocol": 1, "id": "rt2", "method": "runtime.prepare_loadout_equip", "params": {}
     })));
     Ok(())
 }

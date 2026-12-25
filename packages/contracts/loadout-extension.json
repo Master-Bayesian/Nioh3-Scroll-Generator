@@ -431,6 +431,55 @@
         "method",
         "params"
       ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "protocol": {
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "method": {
+          "const": "save.prepare_loadout_equip"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "save_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "source_sha256": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{64}$",
+              "maxLength": 64
+            },
+            "review_ref": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{64}$",
+              "maxLength": 64
+            }
+          },
+          "required": [
+            "save_id",
+            "source_sha256",
+            "review_ref"
+          ]
+        }
+      },
+      "required": [
+        "protocol",
+        "id",
+        "method",
+        "params"
+      ]
     }
   ],
   "definitions": {
@@ -567,11 +616,12 @@
                   "export",
                   "review",
                   "prepare_items",
-                  "prepare_preset"
+                  "prepare_preset",
+                  "prepare_equip"
                 ]
               },
               "minItems": 1,
-              "maxItems": 5
+              "maxItems": 6
             }
           },
           "required": [
@@ -2154,6 +2204,92 @@
         "expires_in_seconds",
         "preview"
       ]
+    },
+    "LoadoutEquipPlan": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "plan_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "save_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "kind": {
+          "const": "edit"
+        },
+        "source_sha256": {
+          "type": "string",
+          "pattern": "^[a-fA-F0-9]{64}$",
+          "maxLength": 64
+        },
+        "expires_in_seconds": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 600
+        },
+        "preview": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "loadout_equip": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "positions_written": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 22
+                },
+                "equipment_changed": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 20
+                },
+                "scrolls_changed": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 2
+                },
+                "hell_bindings_updated": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 5888
+                },
+                "active_melee_clamped": {
+                  "type": "boolean"
+                },
+                "soul_cores_untouched": {
+                  "const": true
+                }
+              },
+              "required": [
+                "positions_written",
+                "equipment_changed",
+                "scrolls_changed",
+                "hell_bindings_updated",
+                "active_melee_clamped",
+                "soul_cores_untouched"
+              ]
+            }
+          },
+          "required": [
+            "loadout_equip"
+          ]
+        }
+      },
+      "required": [
+        "plan_id",
+        "save_id",
+        "kind",
+        "source_sha256",
+        "expires_in_seconds",
+        "preview"
+      ]
     }
   },
   "job_kinds": [
@@ -2163,7 +2299,8 @@
     "runtime.loadout_detail",
     "save.loadout_review",
     "save.prepare_loadout_items",
-    "save.prepare_loadout_preset"
+    "save.prepare_loadout_preset",
+    "save.prepare_loadout_equip"
   ],
   "job_results": {
     "save.loadout_index": "LoadoutIndex",
@@ -2172,6 +2309,7 @@
     "runtime.loadout_detail": "LoadoutDetail",
     "save.loadout_review": "LoadoutReview",
     "save.prepare_loadout_items": "LoadoutPlan",
-    "save.prepare_loadout_preset": "LoadoutPresetPlan"
+    "save.prepare_loadout_preset": "LoadoutPresetPlan",
+    "save.prepare_loadout_equip": "LoadoutEquipPlan"
   }
 }

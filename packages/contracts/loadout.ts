@@ -72,7 +72,13 @@ export type LoadoutV1 = {
   };
 };
 
-export type LoadoutCapability = "inspect" | "export" | "review" | "prepare_items" | "prepare_preset";
+export type LoadoutCapability =
+  | "inspect"
+  | "export"
+  | "review"
+  | "prepare_items"
+  | "prepare_preset"
+  | "prepare_equip";
 export type LoadoutPresetBlocker =
   | "coverage_incomplete"
   | "ambiguous_matches"
@@ -119,6 +125,18 @@ export type LoadoutPresetPlan = Omit<SavePlan, "kind" | "preview"> & {
   kind: "edit";
   preview: { loadout_preset: LoadoutPresetPreview };
 };
+export type LoadoutEquipPreview = {
+  positions_written: number;
+  equipment_changed: number;
+  scrolls_changed: number;
+  hell_bindings_updated: number;
+  active_melee_clamped: boolean;
+  soul_cores_untouched: true;
+};
+export type LoadoutEquipPlan = Omit<SavePlan, "kind" | "preview"> & {
+  kind: "edit";
+  preview: { loadout_equip: LoadoutEquipPreview };
+};
 
 type Header = { index: number; occupied: boolean; level: number; name: string | null; utc_seconds: string };
 export type LoadoutIndex = {
@@ -157,6 +175,9 @@ export type LoadoutParams = {
     preset_name: string;
     lock_referenced_items: true;
   };
+  "save.prepare_loadout_equip": Target & {
+    review_ref: string;
+  };
 };
 export type LoadoutMethod = keyof LoadoutParams;
 export type LoadoutRequest = {
@@ -175,4 +196,5 @@ export type LoadoutResults = {
   "save.loadout_review": { loadout_review: LoadoutReview };
   "save.prepare_loadout_items": Preparation<"edit", "equipment"> | Preparation<"install_many", "scroll">;
   "save.prepare_loadout_preset": LoadoutPresetPlan;
+  "save.prepare_loadout_equip": LoadoutEquipPlan;
 };

@@ -44,6 +44,8 @@ pub fn write_error(e: WriteError) -> HostError {
         WriteError::PresetFull => "LOADOUT_PRESET_FULL",
         WriteError::MissingItems => "LOADOUT_MISSING_ITEMS",
         WriteError::CoverageIncomplete => "LOADOUT_COVERAGE_INCOMPLETE",
+        WriteError::ItemsInStorage => "LOADOUT_ITEM_IN_STORAGE",
+        WriteError::EquipIncompatible => "LOADOUT_EQUIP_INCOMPATIBLE",
     })
 }
 pub fn write_readiness_json(r: &WriteReadiness) -> Value {
@@ -74,6 +76,18 @@ pub fn preset_preview_json(p: &PresetWritePreview) -> Value {
             "items_newly_locked": p.items_newly_locked,
             "items_already_locked": p.items_already_locked,
             "profile_source": p.profile_source,
+        }
+    })
+}
+pub fn equip_preview_json(p: &EquipWritePreview) -> Value {
+    json!({
+        "loadout_equip": {
+            "positions_written": p.positions_written,
+            "equipment_changed": p.equipment_changed,
+            "scrolls_changed": p.scrolls_changed,
+            "hell_bindings_updated": p.hell_bindings_updated,
+            "active_melee_clamped": p.active_melee_clamped,
+            "soul_cores_untouched": p.soul_cores_untouched,
         }
     })
 }
@@ -392,7 +406,7 @@ pub fn project_for_build(
             .collect::<Vec<_>>();
         let mut caps = vec!["inspect", "export"];
         if save {
-            caps.extend(["review", "prepare_items", "prepare_preset"])
+            caps.extend(["review", "prepare_items", "prepare_preset", "prepare_equip"])
         }
         return Ok(json!({"loadout_index":{
             "source_kind": if save {"save"} else {"runtime"}, "snapshot_ref": snapshot,
