@@ -149,3 +149,184 @@ test("all loadout calls, re-review and failed polls log only closed metadata",as
     assert.doesNotMatch(line,/CANARY|710427163|source_sha|choices|review_ref/);
   }
 });
+
+test("player-editor routine snapshots log bounded metadata and bounded errors only", async () => {
+  const secret = "PLAYER_EDITOR_PRIVATE_SECRET_999";
+  const titles = Array.from({ length: 477 }, (_, index) => ({
+    id: 10000 + index,
+    category_id: 50152,
+    kind: 0,
+    key: 800 + (index % 50),
+    count: "50",
+    threshold: 250,
+    acquisition: "unacquired",
+    availability: "present",
+    editable: true,
+    fame: 25,
+    detail: secret.repeat(8),
+  }));
+  const titleReviewPayload = {
+    title_progress_review: {
+      edit_version: 1,
+      snapshot_id: `${secret}-snap`,
+      titles,
+    },
+  };
+  assert.ok(Buffer.byteLength(JSON.stringify(titleReviewPayload)) > 100 * 1024);
+
+  const cases: Array<{
+    method: string;
+    params: Record<string, unknown>;
+    response: unknown;
+    expectedRows: number | undefined;
+  }> = [
+    {
+      method: "runtime.title_progress_snapshot",
+      params: { edit_version: 1, prestige_snapshot_id: secret },
+      response: titleReviewPayload,
+      expectedRows: 477,
+    },
+    {
+      method: "runtime.title_progress_snapshot",
+      params: { legacy_token: secret },
+      response: {
+        title_progress: {
+          snapshot_id: `${secret}-legacy`,
+          titles: [{ id: 1, detail: secret }, { id: 2, detail: secret }],
+        },
+      },
+      expectedRows: 2,
+    },
+    {
+      method: "runtime.prestige_snapshot",
+      params: { token: secret },
+      response: {
+        prestige: {
+          snapshot_id: `${secret}-prestige`,
+          categories: Array.from({ length: 9 }, (_, index) => ({
+            category_id: 50000 + index,
+            note: secret,
+          })),
+        },
+      },
+      expectedRows: 9,
+    },
+    {
+      method: "runtime.player_resources",
+      params: { token: secret },
+      response: {
+        player_resources: {
+          snapshot_id: `${secret}-resources`,
+          clans: Array.from({ length: 5 }, (_, index) => ({
+            clan_id: index + 1,
+            label: secret,
+          })),
+        },
+      },
+      expectedRows: 5,
+    },
+    {
+      method: "runtime.shura_jade_snapshot",
+      params: { token: secret },
+      response: {
+        shura_jade: {
+          snapshot_id: `${secret}-runtime-jade`,
+          owner_path: secret,
+        },
+      },
+      expectedRows: undefined,
+    },
+    {
+      method: "save.shura_jade_snapshot",
+      params: { save_id: secret },
+      response: {
+        job_id: "jade-job-1",
+        kind: "save.shura_jade_snapshot",
+        state: "completed",
+        sequence: 1,
+        result: {
+          shura_jade: {
+            snapshot_id: `${secret}-save-jade`,
+            owner_path: secret,
+          },
+        },
+      },
+      expectedRows: undefined,
+    },
+  ];
+
+  for (const item of cases) {
+    const logs: string[] = [];
+    const invoke = createDiagnosticInvoker(async (channel, value) => {
+      if (channel === "review:log") {
+        logs.push(String(value));
+        return null;
+      }
+      return item.response;
+    });
+    await invoke("operations:execute", { method: item.method, params: item.params });
+    await new Promise(resolve => setImmediate(resolve));
+
+    const accepted = logs.filter(entry => entry.startsWith("[operation] accepted "));
+    assert.equal(accepted.length, 1, `expected one accepted line for ${item.method}`);
+    assert.equal(logs.some(entry => entry.startsWith("[operation] start ")), false);
+    for (const entry of logs) {
+      assert.ok(Buffer.byteLength(entry) < 300, `line exceeded 300 bytes for ${item.method}: ${entry}`);
+      assert.doesNotMatch(entry, new RegExp(secret));
+      assert.ok(!entry.includes("[trace truncated]"));
+    }
+    const summary = JSON.parse(accepted[0].slice(accepted[0].indexOf("{")));
+    assert.equal(summary.method, item.method);
+    assert.equal(summary.rows, item.expectedRows);
+  }
+
+  // Error paths on routine player-editor reads log bounded error codes only.
+  for (const [method, err, expectedCode] of [
+    ["runtime.title_progress_snapshot", new Error(`TITLE_PROGRESS_UNSUPPORTED: ${secret}`), "TITLE_PROGRESS_UNSUPPORTED"],
+    ["runtime.prestige_snapshot", new Error(`raw private message ${secret}`), "READ_FAILED"],
+    ["runtime.player_resources", new Error(`PLAYER_UNAVAILABLE: ${secret}`), "PLAYER_UNAVAILABLE"],
+    ["runtime.shura_jade_snapshot", new Error(`JADE_READ_DENIED: ${secret}`), "JADE_READ_DENIED"],
+    ["save.shura_jade_snapshot", new Error(`SAVE_LOCKED: ${secret}`), "SAVE_LOCKED"],
+  ] as const) {
+    const logs: string[] = [];
+    const invoke = createDiagnosticInvoker(async (channel, value) => {
+      if (channel === "review:log") {
+        logs.push(String(value));
+        return null;
+      }
+      throw err;
+    });
+    await assert.rejects(() => invoke("operations:execute", { method, params: { private: secret } }), error => error === err);
+    assert.equal(logs.length, 2, `expected error + automatic-failure lines for ${method}`);
+    for (const entry of logs) {
+      assert.ok(Buffer.byteLength(entry) < 300, `error line exceeded 300 bytes for ${method}: ${entry}`);
+      assert.doesNotMatch(entry, new RegExp(secret));
+      assert.ok(!entry.includes("[trace truncated]"));
+      assert.ok(entry.includes(expectedCode), `expected ${expectedCode} in ${entry}`);
+    }
+  }
+
+  // Failed worker job for routine snapshot also stays bounded.
+  const failedLogs: string[] = [];
+  const invokeFailedJob = createDiagnosticInvoker(async (channel, value) => {
+    if (channel === "review:log") {
+      failedLogs.push(String(value));
+      return null;
+    }
+    return {
+      job_id: "jade-job-fail",
+      kind: "save.shura_jade_snapshot",
+      state: "failed",
+      sequence: 2,
+      error: { code: "SAVE_UNREADABLE", message: secret },
+    };
+  });
+  await invokeFailedJob("operations:execute", { method: "save.shura_jade_snapshot", params: { save_id: secret } });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(failedLogs.some(entry => entry.startsWith("[automatic-failure] ") && entry.includes("SAVE_UNREADABLE")));
+  for (const entry of failedLogs) {
+    assert.ok(Buffer.byteLength(entry) < 300);
+    assert.doesNotMatch(entry, new RegExp(secret));
+    assert.ok(!entry.includes("[trace truncated]"));
+  }
+});

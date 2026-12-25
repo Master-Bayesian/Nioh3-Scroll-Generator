@@ -110,6 +110,10 @@ fn routine_read(method: &str) -> bool {
                 | "catalog"
                 | "equipment_seeds"
                 | "equipment_grace_seeds"
+                | "title_progress_snapshot"
+                | "prestige_snapshot"
+                | "player_resources"
+                | "shura_jade_snapshot"
         )
     )
 }
@@ -132,6 +136,14 @@ fn read_summary(role: &str, method: &str, value: &Value, trace: &ReadTrace) -> S
     .iter()
     .find_map(|key| data[*key].as_array().map(Vec::len))
     .or_else(|| data["candidate"]["effects"].as_array().map(Vec::len))
+    .or_else(|| {
+        data["title_progress_review"]["titles"]
+            .as_array()
+            .map(Vec::len)
+    })
+    .or_else(|| data["title_progress"]["titles"].as_array().map(Vec::len))
+    .or_else(|| data["prestige"]["categories"].as_array().map(Vec::len))
+    .or_else(|| data["player_resources"]["clans"].as_array().map(Vec::len))
     .unwrap_or_default();
     let item = data["item_id"]
         .as_u64()
@@ -173,6 +185,156 @@ fn routine_read_trace_is_bounded() {
     }
     assert!(routine_read("recommended_level.resolve"));
     assert!(routine_read("job.cancel"));
+
+    // Player-editor routine snapshots remain bounded with zero payload leaks or chunk splits.
+    assert!(routine_read("runtime.title_progress_snapshot"));
+    let title_secret = "raw_title_secret_payload_";
+    let titles: Vec<Value> = (0..477)
+        .map(|index| {
+            json!({
+                "id": 10000 + index,
+                "category_id": 50152,
+                "kind": 0,
+                "key": 800 + (index % 50),
+                "count": "50",
+                "threshold": 250,
+                "acquisition": "unacquired",
+                "availability": "present",
+                "editable": true,
+                "fame": 25,
+                "detail": title_secret.repeat(8),
+            })
+        })
+        .collect();
+    let title_review_payload = json!({
+        "title_progress_review": {
+            "edit_version": 1,
+            "snapshot_id": "snap-secret",
+            "titles": titles,
+        }
+    });
+    let title_review_bytes = title_review_payload.to_string().len();
+    assert!(title_review_bytes > 100 * 1024);
+    let title_trace = ReadTrace {
+        id: uuid::Uuid::nil(),
+        started: std::time::Instant::now(),
+        frame_bytes: title_review_bytes as u64,
+    };
+    let title_line = read_summary(
+        "runtime",
+        "runtime.title_progress_snapshot",
+        &title_review_payload,
+        &title_trace,
+    );
+    assert!(
+        title_line.len() < 300 && title_line.contains("rows=477"),
+        "unexpected title_progress_review summary: {title_line}"
+    );
+    assert!(!title_line.contains(title_secret) && !title_line.contains("snap-secret"));
+
+    let legacy_title_payload = json!({
+        "title_progress": {
+            "snapshot_id": "legacy-secret",
+            "titles": vec![json!({"id": 1, "detail": title_secret}); 3],
+        }
+    });
+    let legacy_title_line = read_summary(
+        "runtime",
+        "runtime.title_progress_snapshot",
+        &legacy_title_payload,
+        &trace,
+    );
+    assert!(legacy_title_line.len() < 300 && legacy_title_line.contains("rows=3"));
+    assert!(
+        !legacy_title_line.contains(title_secret) && !legacy_title_line.contains("legacy-secret")
+    );
+
+    let log_root =
+        std::env::temp_dir().join(format!("nioh3-broker-trace-{}", uuid::Uuid::new_v4()));
+    let trace_broker = Broker::new(log_root.clone(), log_root.clone(), log_root.clone(), false);
+    trace_broker.trace_worker(
+        "worker-request",
+        "runtime",
+        "runtime.title_progress_snapshot",
+        &json!({"prestige_snapshot_id": "snap-secret", "detail": title_secret}),
+        &title_trace,
+    );
+    trace_broker.trace_worker(
+        "worker-response",
+        "runtime",
+        "runtime.title_progress_snapshot",
+        &title_review_payload,
+        &title_trace,
+    );
+    let traced_log = std::fs::read_to_string(log_root.join("logs/desktop.log")).unwrap();
+    assert!(!traced_log.contains("part="));
+    assert!(!traced_log.contains("payload="));
+    assert!(!traced_log.contains(title_secret) && !traced_log.contains("snap-secret"));
+    assert!(traced_log.contains("rows=477"));
+    assert!(traced_log.lines().all(|entry| entry.len() < 300));
+    std::fs::remove_dir_all(&log_root).unwrap();
+
+    assert!(routine_read("runtime.prestige_snapshot"));
+    let prestige_payload = json!({
+        "prestige": {
+            "snapshot_id": "prestige-secret",
+            "categories": vec![json!({"category_id": 50152, "note": "prestige_raw_secret"}); 9],
+        }
+    });
+    let prestige_line = read_summary(
+        "runtime",
+        "runtime.prestige_snapshot",
+        &prestige_payload,
+        &trace,
+    );
+    assert!(prestige_line.len() < 300 && prestige_line.contains("rows=9"));
+    assert!(
+        !prestige_line.contains("prestige-secret")
+            && !prestige_line.contains("prestige_raw_secret")
+    );
+
+    assert!(routine_read("runtime.player_resources"));
+    let resources_payload = json!({
+        "player_resources": {
+            "snapshot_id": "resources-secret",
+            "clans": vec![json!({"clan_id": 37, "name": "clan_raw_secret"}); 5],
+        }
+    });
+    let resources_line = read_summary(
+        "runtime",
+        "runtime.player_resources",
+        &resources_payload,
+        &trace,
+    );
+    assert!(resources_line.len() < 300 && resources_line.contains("rows=5"));
+    assert!(
+        !resources_line.contains("resources-secret") && !resources_line.contains("clan_raw_secret")
+    );
+
+    for (role, method) in [
+        ("runtime", "runtime.shura_jade_snapshot"),
+        ("save", "save.shura_jade_snapshot"),
+    ] {
+        assert!(routine_read(method));
+        let jade_payload = json!({
+            "state": "completed",
+            "result": {
+                "shura_jade": {
+                    "snapshot_id": "jade-secret",
+                    "owner_path": "private_jade_path",
+                }
+            }
+        });
+        let jade_line = read_summary(role, method, &jade_payload, &trace);
+        assert!(jade_line.len() < 300);
+        assert!(!jade_line.contains("jade-secret") && !jade_line.contains("private_jade_path"));
+    }
+
+    assert!(!routine_read("runtime.title_progress_edit"));
+    assert!(!routine_read("runtime.prestige_edit"));
+    assert!(!routine_read("runtime.player_edit"));
+    assert!(!routine_read("runtime.shura_jade_edit"));
+    assert!(!routine_read("save.shura_jade_prepare"));
     assert!(!routine_read("save.commit"));
     if let Some(dir) = std::env::var_os("NIOH3_SELECTION_FIXTURE_DIR") {
         let dir = PathBuf::from(dir);

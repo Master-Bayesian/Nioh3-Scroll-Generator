@@ -39,12 +39,23 @@ function loadoutMetadata(method:string, started:number, input:unknown, failed:bo
     count:Array.isArray(refs) ? Math.min(30,refs.length) : 0, code:failed ? "LOADOUT_FAILED" : undefined});
 }
 
-const routine = /^(save|runtime|search)\.(equipment_affix_search|equipment_rules|equipment_selection|equipment_definitions|effect_values|character(?:_snapshot)?|inventory(?:_snapshot)?|backups|skill_capacity|catalog|equipment_(?:grace_)?seeds)$/;
+const routine = /^(save|runtime|search)\.(equipment_affix_search|equipment_rules|equipment_selection|equipment_definitions|effect_values|character(?:_snapshot)?|inventory(?:_snapshot)?|backups|skill_capacity|catalog|equipment_(?:grace_)?seeds|title_progress_snapshot|prestige_snapshot|player_resources|shura_jade_snapshot)$/;
 function readTrace(method: string, elapsed: number, result: unknown) {
   const job = jobFrom(result);
   const data = (job?.result ?? result) as Record<string, unknown> | null;
-  const rows = ["slots", "values", "items", "equipment", "backups", "rows", "outcomes", "random_pool"]
-    .map(key => data?.[key]).find(Array.isArray);
+  const nested = (section: string, field: string) => {
+    const value = data?.[section];
+    return value && typeof value === "object"
+      ? (value as Record<string, unknown>)[field]
+      : undefined;
+  };
+  const rows = [
+    ...["slots", "values", "items", "equipment", "backups", "rows", "outcomes", "random_pool"].map(key => data?.[key]),
+    nested("title_progress_review", "titles"),
+    nested("title_progress", "titles"),
+    nested("prestige", "categories"),
+    nested("player_resources", "clans"),
+  ].find(Array.isArray);
   return { method, role: method.split(".")[0], elapsed_ms: elapsed, cache: "bridge",
     rows: rows?.length, item: typeof data?.item_id === "number" ? data.item_id : undefined };
 }

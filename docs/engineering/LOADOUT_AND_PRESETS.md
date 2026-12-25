@@ -38,7 +38,7 @@ actions retain their entry points. No global navigation changes.
 
 | Community scenario | Visible result | Verification |
 | --- | --- | --- |
-| No community PR | Existing Edit and Add preserved. Loadouts shows both styles and eight shared cores. | Scripted Chromium in Chinese, English, and Japanese; v0.8.22 three-locale outer-EXE walkthrough, v0.8.23 live PC 3.0.2.0 read-only inspection, and Stage 2 save-creation (`37792` slot `1957`, `seed 25390`, `natural`) plus Stage 3A/3B reload persistence are verified. Direct equip, Shrine preset writes, and RC2 packaged WebView2 walkthrough remain deferred/open. |
+| No community PR | Existing Edit and Add preserved. Loadouts shows both styles and eight shared cores. | Scripted Chromium in Chinese, English, and Japanese; v0.8.22 three-locale outer-EXE walkthrough, v0.8.23 packaged outer-EXE live WebView2 walkthrough (33 screenshots across zh-CN/en-US/ja-JP, native maximize/restore, constrained 820x850 @ 150%, live Loadout, Shrine preset 武家/shortcut checks, 3-locale export/import review with H1 privacy canary, 0 overflow, 0 console/page errors, 0 save drift), v0.8.23 live PC 3.0.2.0 read-only inspection, and Stage 2 save-creation (`37792` slot `1957`, `seed 25390`, `natural`) plus Stage 3A/3B reload persistence are verified. Direct equip and Shrine preset writes remain deferred. |
 
 The model's Read, Review, Prepare, Commit, Recover and Refresh correspond to
 the transitions above. Snapshot equality enforces SameReviewedSource.

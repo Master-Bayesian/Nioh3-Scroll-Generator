@@ -80,9 +80,20 @@ Controlled PC 3.0.2.0 live and reload verification confirmed:
   category `29207` fame `1178`, rank `23`, earned `1300`, available `126`), with
   `DR7: 0/329` after each live write and `DR7: 0/327` after Stage 3B reload.
 
+- Packaged outer-EXE live WebView2 walkthrough & worker smoke on PC 3.0.2.0:
+  33 screenshots across `zh-CN`, `en-US`, and `ja-JP` (native maximize/restore,
+  constrained `820x850 @ 150%`, live enabled Title Progress UI and inline editor
+  open/cancel, `0` horizontal overflow, `0` console/page errors, `0` save drift),
+  plus final packaged worker live `title_progress_edit` smoke (`DR7: 0/N`).
+  Routine player-editor snapshot reads (`title_progress_snapshot`,
+  `prestige_snapshot`, `player_resources`, `shura_jade_snapshot`) emit bounded
+  single-line diagnostic summaries on both host (`apps/tauri/src-tauri/src/broker.rs`)
+  and client (`apps/desktop/src/invoke-with-diagnostics.ts`), keeping `desktop.log`
+  strictly within line-length bounds with zero `part=` chunk splits.
+
 ## Player experience parity
 
 | Scenario | Intended behavior | Evidence |
 | --- | --- | --- |
 | No community PR. Existing nine-category viewer | Keep localized titles, conditions and read-only availability. Separate points and progress. | [Model tests](../../apps/desktop/tests/title-progress-model.test.ts) and [scripted UI](../../apps/workshop/verify-prestige.mjs) |
-| Enabled PC 3.0.2.0 writer | One reviewed increase and explicit award consent in all three locales | Enabled strictly for verified PC 3.0.2.0 (`WriterCapability::OrdinaryAndExistingDefeat`); Stage 3A/3B worker live + reload verified (`4A`/`4B`/`4C`/`4D`), with RC2 packaged WebView2 live UI walkthrough remaining open. |
+| Enabled PC 3.0.2.0 writer | One reviewed increase and explicit award consent in all three locales | Enabled strictly for verified PC 3.0.2.0 (`WriterCapability::OrdinaryAndExistingDefeat`); Stage 3A/3B worker live + reload (`4A`/`4B`/`4C`/`4D`), packaged outer-EXE live WebView2 walkthrough (33 screenshots across 3 locales, live enabled Title Progress UI & inline editor, 0 overflow, 0 errors, 0 save drift), packaged worker live `title_progress_edit` smoke (`DR7: 0/N`), and bounded host/client snapshot diagnostic traces verified on PC 3.0.2.0. |
