@@ -554,3 +554,28 @@ test("Issue #76: executable hash mismatch maps to actionable 3-locale guidance",
   }
   setUiLocale("zh-CN");
 });
+
+test("missing-process regex preserves all UI copy keys including renodx-nioh3 guidance", () => {
+  const step3 = "3. 或直接使用下方按钮导入本地 ReShade64.dll 与 renodx-nioh3-sdr.addon64，完成后点击「重新检测」。";
+  assert.equal(publicError(step3), step3);
+
+  const lines = readFileSync(new URL("../../workshop/ui-translations.tsv", import.meta.url), "utf8").split(/\r?\n/);
+  let checked = 0;
+  for (const line of lines) {
+    if (!line || line.startsWith("#")) continue;
+    const [zh] = line.split("\t");
+    if (!zh) continue;
+    assert.equal(publicError(zh), zh, `publicError() altered UI key: ${zh}`);
+    checked += 1;
+  }
+  assert.ok(checked > 3000, `Expected >3000 UI translation keys, checked ${checked}`);
+
+  for (const raw of [
+    "No running Nioh3 process",
+    "No Nioh3.exe process",
+    "Game is not running",
+    "process not found",
+  ]) {
+    assert.equal(publicError(raw), "请先启动游戏并进入角色存档。", `Expected missing-process guidance for: ${raw}`);
+  }
+});

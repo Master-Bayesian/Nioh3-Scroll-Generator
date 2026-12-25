@@ -711,7 +711,7 @@ export function publicError(
       "候选已失效，请按原 ID 重新搜索后添加。",
     ],
     [
-      /No.*Nioh3|not.*running|process.*not found/i,
+      /\bno\b.*\bNioh3(?:\.exe)?\b|\bnot\s+running\b|\bprocess\s+not\s+found\b/i,
       "请先启动游戏并进入角色存档。",
     ],
     [
