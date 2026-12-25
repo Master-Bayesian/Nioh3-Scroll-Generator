@@ -1171,7 +1171,7 @@ pub fn apply_loadout_equip(
         }
     }
     if equipment_changed == 0 && scrolls_changed == 0 {
-        return Err(WriteError::Unsupported);
+        return Err(WriteError::NoChanges);
     }
 
     let mut edited = plain.to_vec();
@@ -2231,7 +2231,7 @@ mod tests {
         let empty_pos: [Option<ResolvedLocalRef>; EQUIP_POSITIONS_COUNT] = Default::default();
         assert_eq!(
             prepare_loadout_equip(&base, mk_plan(&base, empty_pos)),
-            Err(WriteError::Unsupported)
+            Err(WriteError::NoChanges)
         );
 
         // 5. Unrevealed scroll refused with MissingItems.
@@ -2311,8 +2311,11 @@ mod tests {
     #[test]
     fn loadout_equip_real_tester_saves_roundtrip_when_present(
     ) -> std::result::Result<(), Box<dyn std::error::Error>> {
-        let dir =
-            std::path::Path::new(r"D:\Nioh3_v080_deliverables\tmp\v0820-tester-saves\decrypted");
+        let Some(dir) =
+            std::env::var_os("NIOH3_TEST_DECRYPTED_SAVES_DIR").map(std::path::PathBuf::from)
+        else {
+            return Ok(());
+        };
         for name in ["set1_SAVEDATA.dec", "set2_SAVEDATA.dec"] {
             let path = dir.join(name);
             if !path.is_file() {

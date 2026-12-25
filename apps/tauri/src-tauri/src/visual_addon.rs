@@ -242,7 +242,7 @@ fn pe_file_version(bytes: &[u8]) -> Option<String> {
     const FIXED_INFO_STRUC_VERSION: u32 = 0x0001_0000;
     let mut pos = 0usize;
     while pos + 52 <= rsrc.len() {
-        let Some(rel) = rsrc[pos..rsrc.len() - 51]
+        let Some(rel) = rsrc[pos..rsrc.len() - 48]
             .windows(4)
             .position(|window| window == FIXED_INFO_MAGIC)
         else {
@@ -577,6 +577,7 @@ pub(crate) async fn request(
 
     if let Request::QuickInstall { options } = &request {
         let profile_check = profile.to_owned();
+        let root_check = root.to_owned();
         let options_check = options.clone();
         let preflight = tokio::task::spawn_blocking(move || {
             stopped()?;
@@ -589,6 +590,8 @@ pub(crate) async fn request(
             let game = executable
                 .parent()
                 .ok_or_else(|| invalid("VISUAL_GAME_DIR_REQUIRED"))?;
+            let store = Store::open(game.to_owned(), &root_check)?;
+            store.recover(&stopped)?;
             preflight_quick_install(
                 game,
                 &options_check,

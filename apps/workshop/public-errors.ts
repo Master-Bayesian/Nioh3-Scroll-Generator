@@ -17,6 +17,7 @@ export const loadoutMessages: Record<string,string> = {
   LOADOUT_COVERAGE_INCOMPLETE: "当前存档库存未完整核实，为确保安全已阻止写入配装。",
   LOADOUT_ITEM_IN_STORAGE: "部分配装物品位于仓库中，无法直接应用到当前穿戴。请先移至背包或改用“写入空神社预设”。",
   LOADOUT_EQUIP_INCOMPATIBLE: "部分物品与目标栏位或形态不兼容，无法直接应用到当前穿戴。",
+  LOADOUT_EQUIP_NO_CHANGES: "当前穿戴的装备与绘卷已与该配装一致，无需再次直接应用。",
 };
 export function loadoutError(error: unknown) {
   const text = String(error);
@@ -363,14 +364,15 @@ const workerProcessFailure = "后台搜索进程未能启动或意外退出（�
 const unknownResource = "无法加载游戏资源。请检查游戏目录，并在 Steam 验证游戏文件完整性。";
 
 const unsupportedVersionSignal = /\b(?:GAME_VERSION_UNSUPPORTED|GAME_EXECUTABLE_UNSUPPORTED|UNSUPPORTED_GAME_VERSION|UNSUPPORTED_EXECUTABLE_VERSION|GAME_VERSION_MISMATCH|unsupported (?:Nioh 3 |game )?(?:executable )?version)\b/i;
-const workerProcessSignal = /\b(?:unexpected end of file|WORKER_START_FAILED|WORKER_PIPE_CLOSED|WORKER_UNAVAILABLE|READ_FAILED)\b/i;
+const explicitDataFailure = /\b(?:PC30001_INVALID_DATA|RESOURCE_MISMATCH)\b/i;
+const workerProcessSignal = /\b(?:unexpected end of file|early eof|WORKER_START_FAILED|WORKER_PIPE_CLOSED|WORKER_UNAVAILABLE|WORKER_TIMEOUT|OFFLINE_WORKER_CLOSED|RUST_(?:PROTECTED_)?WORKER_MISSING|READ_FAILED)\b/i;
 
 export function startupProblems(problem: string, mismatch: boolean,
   format = (message: string, values: Record<string, string>) => message.replace("{member}", values.member ?? "")) {
   const member = /PC30001_INVALID_DATA:\s*archive 03 member (\d+)\b/i.exec(problem)?.[1];
   const explicit = unsupportedVersionSignal.test(problem);
   const resource = member ? format(archiveFailure, { member })
-    : workerProcessSignal.test(problem) ? format(workerProcessFailure, {})
+    : !explicitDataFailure.test(problem) && workerProcessSignal.test(problem) ? format(workerProcessFailure, {})
     : problem && !explicit ? format(unknownResource, {}) : "";
   return { resource, unsupported: mismatch || explicit };
 }

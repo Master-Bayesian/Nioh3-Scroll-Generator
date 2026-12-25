@@ -219,6 +219,7 @@ pub enum WriteError {
     CoverageIncomplete,
     ItemsInStorage,
     EquipIncompatible,
+    NoChanges,
 }
 impl WriteError {
     pub const fn code(self) -> &'static str {
@@ -237,6 +238,7 @@ impl WriteError {
             Self::CoverageIncomplete => "LOADOUT_COVERAGE_INCOMPLETE",
             Self::ItemsInStorage => "LOADOUT_ITEM_IN_STORAGE",
             Self::EquipIncompatible => "LOADOUT_EQUIP_INCOMPATIBLE",
+            Self::NoChanges => "LOADOUT_EQUIP_NO_CHANGES",
         }
     }
 }
@@ -291,6 +293,7 @@ pub enum EquipBlocker {
     IneligibleItems,
     ItemsInStorage,
     EquipIncompatible,
+    NoChanges,
     UnsupportedFeature,
 }
 impl EquipBlocker {
@@ -302,6 +305,7 @@ impl EquipBlocker {
             Self::IneligibleItems => "ineligible_items",
             Self::ItemsInStorage => "items_in_storage",
             Self::EquipIncompatible => "equip_incompatible",
+            Self::NoChanges => "no_changes",
             Self::UnsupportedFeature => "unsupported_feature",
         }
     }

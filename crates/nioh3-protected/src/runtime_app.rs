@@ -1687,7 +1687,15 @@ mod imp {
                     })();
                     let (process, mut writer) = match opened {
                         Ok(p) => p,
-                        Err(e) => return LiveEditOutcome::Rejected(e.message),
+                        Err(e) => {
+                            let code = e.inline_code();
+                            let detail = if code.starts_with("PLAYER_RESOURCE_") {
+                                format!("{code}: {}", e.message)
+                            } else {
+                                e.message
+                            };
+                            return LiveEditOutcome::Rejected(detail);
+                        }
                     };
                     let memory = nioh3_runtime::inventory::ProcessInventoryMemory::new(&process);
                     let result = nioh3_runtime::player_resources::apply_module(

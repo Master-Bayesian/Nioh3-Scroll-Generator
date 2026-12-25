@@ -925,13 +925,20 @@ fn bounds_noops_tenure_steps_and_partial_glory_write_checks() {
         panic!("expected clans snapshot");
     }
 
-    // PID birth reuse rejects without writing; partial Glory write is Uncertain.
+    // PID birth reuse rejects without writing (and preserves PLAYER_RESOURCE_* code); partial Glory write is Uncertain.
     let mut w = Writer::new(&m);
     w.birth = 78;
-    assert!(matches!(
-        apply_module_at(&m, &mut w, &glory, "glory", 0, 99, NOW),
-        LiveEditOutcome::Rejected(_)
-    ));
+    match apply_module_at(&m, &mut w, &glory, "glory", 0, 99, NOW) {
+        LiveEditOutcome::Rejected(msg) => {
+            assert!(
+                msg.contains("PLAYER_RESOURCE_SNAPSHOT_STALE"),
+                "expected PLAYER_RESOURCE_SNAPSHOT_STALE prefix, got: {msg}"
+            );
+        }
+        other @ (LiveEditOutcome::Verified | LiveEditOutcome::Uncertain(_)) => {
+            panic!("expected Rejected, got {other:?}")
+        }
+    }
     assert!(w.writes.is_empty());
     w.birth = 77;
     w.fail_at = Some(2);

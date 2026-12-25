@@ -9,10 +9,10 @@ import { loadoutError } from "./public-errors";
 import { saveSession, saveObserver } from "./save-workspace";
 import {
   audits, bindings, byteLimit, canPrepare, canPrepareEquip, canPreparePreset, coreLabel,
-  coverageText, eligible, equipBlockerText, equipPrepareParams, exclusionReasonText,
-  markerRepairedText, presetBlockerText, presetNameIssueText, presetNameLimit,
-  presetPrepareParams, reduceLoadout, reviewParams, reviewTotals, selectionLimit, slotLabels,
-  validatePresetName, type State, type WriteMode,
+  coverageText, directEquipCounts, eligible, equipBlockerText, equipPrepareParams,
+  exclusionReasonText, markerRepairedText, presetBlockerText, presetNameIssueText,
+  presetNameLimit, presetPrepareParams, reduceLoadout, reviewParams, reviewTotals,
+  selectionLimit, slotLabels, validatePresetName, type State, type WriteMode,
 } from "./loadout-model";
 
 type Props = {
@@ -530,6 +530,7 @@ export function LoadoutReview({
 
   const result = reviewed?.result;
   const readiness = result?.write_readiness;
+  const equipCounts = pkg && result ? directEquipCounts(pkg, result.rows) : null;
   const totals = reviewed && reviewTotals(reviewed.result, reviewed);
   const nameCheck = reviewed ? validatePresetName(reviewed.preset.presetName) : null;
   const isPresetView = reviewed?.mode === "preset" && reviewed.allowPreset;
@@ -798,10 +799,10 @@ export function LoadoutReview({
 
             <div className="lo-write-card">
               <div className="lo-stats lo-write-stats">
-                <span>写入栏位 <b>{readiness.occupied_positions_count}</b></span>
-                <span>背包 <b>{readiness.resolved_held_count}</b></span>
-                <span>{localizeFormat("仓库{suffix}", { suffix: "" })} <b>{readiness.resolved_storage_count}</b></span>
-                <span>绘卷 <b>{readiness.resolved_scroll_count}</b></span>
+                <span>写入栏位 <b>{equipCounts?.positions ?? 0}</b></span>
+                <span>背包 <b>{equipCounts?.held ?? 0}</b></span>
+                <span>{localizeFormat("仓库{suffix}", { suffix: "" })} <b>{equipCounts?.storage ?? 0}</b></span>
+                <span>绘卷 <b>{equipCounts?.scroll ?? 0}</b></span>
               </div>
               <p>
                 仅直接更新武士与忍者的当前装备、绘卷及地狱武技绑定，不移动仓库物品，也不修改锁定状态。
@@ -883,8 +884,8 @@ export function LoadoutReview({
             {!readiness.equip_ready
               ? "满足上方条件后即可直接应用。"
               : localizeFormat("将直接应用当前存档已匹配的装备与绘卷（背包 {held}、绘卷 {scroll}），魂核保持不变。", {
-                  held: readiness.resolved_held_count,
-                  scroll: readiness.resolved_scroll_count,
+                  held: equipCounts?.held ?? 0,
+                  scroll: equipCounts?.scroll ?? 0,
                 })}
           </span>
           <button className="primary" disabled={!canPrepareEquip(state, now)} onClick={() => void prepareEquip()}>

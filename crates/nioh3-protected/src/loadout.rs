@@ -46,6 +46,7 @@ pub fn write_error(e: WriteError) -> HostError {
         WriteError::CoverageIncomplete => "LOADOUT_COVERAGE_INCOMPLETE",
         WriteError::ItemsInStorage => "LOADOUT_ITEM_IN_STORAGE",
         WriteError::EquipIncompatible => "LOADOUT_EQUIP_INCOMPATIBLE",
+        WriteError::NoChanges => "LOADOUT_EQUIP_NO_CHANGES",
     })
 }
 pub fn write_readiness_json(r: &WriteReadiness) -> Value {

@@ -6,15 +6,11 @@ struct Fixture {
 }
 impl Fixture {
     fn new() -> Self {
-        let root = PathBuf::from(std::env::var_os("NIOH3_BUILD_ROOT").unwrap_or_else(|| {
-            if cfg!(windows) && Path::new(r"D:\Nioh3_v080_deliverables").is_dir() {
-                r"D:\Nioh3_v080_deliverables".into()
-            } else {
-                std::env::temp_dir().into_os_string()
-            }
-        }))
-        .join("tmp")
-        .join(format!("visual-addon-{}", uuid::Uuid::new_v4()));
+        let root = std::env::var_os("NIOH3_BUILD_ROOT")
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir)
+            .join("tmp")
+            .join(format!("visual-addon-{}", uuid::Uuid::new_v4()));
         let game = root.join("game");
         fs::create_dir_all(&game).unwrap();
         let store = Store::open(game, &root).unwrap();
@@ -205,11 +201,9 @@ fn addon_requires_package_strings_and_explicit_replacement_consent() {
 
 #[test]
 fn verifies_external_addon_when_requested() {
-    let path = std::env::var_os("NIOH3_TEST_RENODX_ADDON")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(r"D:\Nioh3_v080_deliverables\temp\renodx-1.3.0\renodx-nioh3-sdr.addon64")
-        });
+    let Some(path) = std::env::var_os("NIOH3_TEST_RENODX_ADDON").map(PathBuf::from) else {
+        return;
+    };
     if path.is_file() {
         let bytes = fs::read(path).unwrap();
         assert_eq!(digest(&bytes), install_source::RENODX_MANIFEST.sha256);
@@ -254,59 +248,51 @@ fn dxgi_classifies_full_addon_standard_unknown_flavor_and_non_reshade() {
 
 #[test]
 fn real_reshade_sfx_probe_when_present() {
-    let addon_path = std::env::var_os("NIOH3_TEST_RESHADE_ADDON_EXE")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(
-                r"D:\Nioh3_v080_deliverables\temp\reshade-probe\ReShade_Setup_6.9.1_Addon.exe",
+    if let Some(addon_path) = std::env::var_os("NIOH3_TEST_RESHADE_ADDON_EXE").map(PathBuf::from) {
+        if addon_path.is_file() {
+            let setup_bytes = fs::read(&addon_path).unwrap();
+            assert_eq!(
+                digest(&setup_bytes),
+                install_source::RESHADE_MANIFEST.setup_sha256
+            );
+            let dll = install_source::extract_reshade64_from_sfx(
+                &setup_bytes,
+                install_source::RESHADE_MANIFEST.dll_entry,
+                install_source::RESHADE_MANIFEST.dll_sha256,
             )
-        });
-    if addon_path.is_file() {
-        let setup_bytes = fs::read(&addon_path).unwrap();
-        assert_eq!(
-            digest(&setup_bytes),
-            install_source::RESHADE_MANIFEST.setup_sha256
-        );
-        let dll = install_source::extract_reshade64_from_sfx(
-            &setup_bytes,
-            install_source::RESHADE_MANIFEST.dll_entry,
-            install_source::RESHADE_MANIFEST.dll_sha256,
-        )
-        .unwrap();
-        assert_eq!(digest(&dll), install_source::RESHADE_MANIFEST.dll_sha256);
-        assert!(matches!(
-            DxgiStatus::new(Some(&dll)),
-            DxgiStatus::ReshadeAddon { ref version, .. } if version.as_deref() == Some("6.9.1.2251")
-        ));
+            .unwrap();
+            assert_eq!(digest(&dll), install_source::RESHADE_MANIFEST.dll_sha256);
+            assert!(matches!(
+                DxgiStatus::new(Some(&dll)),
+                DxgiStatus::ReshadeAddon { ref version, .. } if version.as_deref() == Some("6.9.1.2251")
+            ));
+        }
     }
 
-    let std_path = std::env::var_os("NIOH3_TEST_RESHADE_STD_EXE")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(r"D:\Nioh3_v080_deliverables\temp\reshade-probe\ReShade_Setup_6.9.1.exe")
-        });
-    if std_path.is_file() {
-        let setup_bytes = fs::read(&std_path).unwrap();
-        let mut archive = zip::ZipArchive::new(std::io::Cursor::new(&setup_bytes)).unwrap();
-        let mut dll = Vec::new();
-        archive
-            .by_name("ReShade64.dll")
-            .unwrap()
-            .read_to_end(&mut dll)
-            .unwrap();
-        assert!(matches!(
-            DxgiStatus::new(Some(&dll)),
-            DxgiStatus::ReshadeStandard { ref version, .. } if version.as_deref() == Some("6.9.1.2253")
-        ));
-        assert_eq!(
-            install_source::extract_reshade64_from_sfx(
-                &setup_bytes,
-                "ReShade64.dll",
-                &digest(&dll)
-            )
-            .unwrap_err(),
-            "VISUAL_RESHADE_ARCHIVE_INVALID"
-        );
+    if let Some(std_path) = std::env::var_os("NIOH3_TEST_RESHADE_STD_EXE").map(PathBuf::from) {
+        if std_path.is_file() {
+            let setup_bytes = fs::read(&std_path).unwrap();
+            let mut archive = zip::ZipArchive::new(std::io::Cursor::new(&setup_bytes)).unwrap();
+            let mut dll = Vec::new();
+            archive
+                .by_name("ReShade64.dll")
+                .unwrap()
+                .read_to_end(&mut dll)
+                .unwrap();
+            assert!(matches!(
+                DxgiStatus::new(Some(&dll)),
+                DxgiStatus::ReshadeStandard { ref version, .. } if version.as_deref() == Some("6.9.1.2253")
+            ));
+            assert_eq!(
+                install_source::extract_reshade64_from_sfx(
+                    &setup_bytes,
+                    "ReShade64.dll",
+                    &digest(&dll)
+                )
+                .unwrap_err(),
+                "VISUAL_RESHADE_ARCHIVE_INVALID"
+            );
+        }
     }
 }
 
@@ -777,6 +763,80 @@ fn quick_install_clean_standard_upgrade_conflicts_and_preset_one() {
         .unwrap_err(),
         RUNNING
     );
+
+    // 6. Pending half-applied ReshadeAddon recovers BEFORE preflight so need_reshade is true.
+    let recovering = Fixture::new();
+    let reshade_addon_bytes = pe_reshade_addon();
+    let half_applied_hash = digest(&reshade_addon_bytes);
+    recovering.put(DXGI, &reshade_addon_bytes);
+    let game_id = digest(
+        recovering
+            .store
+            .game
+            .to_string_lossy()
+            .to_lowercase()
+            .as_bytes(),
+    );
+    let state_path = recovering
+        ._cleanup
+        .0
+        .join("visual-addon")
+        .join("games")
+        .join(format!("{game_id}.json"));
+    let pending_json = serde_json::json!({
+        "active_backup": null,
+        "pending": {
+            "id": "0".repeat(51),
+            "changes": [{
+                "name": DXGI,
+                "before": null,
+                "after": {
+                    "backup": "0".repeat(51),
+                    "sha256": half_applied_hash,
+                }
+            }]
+        }
+    });
+    fs::write(state_path, serde_json::to_vec(&pending_json).unwrap()).unwrap();
+    assert!(recovering.store.pending().unwrap());
+    // Without recovery, preflight sees the half-applied ReshadeAddon and skips download.
+    let stale_pre = preflight_quick_install(
+        &recovering.store.game,
+        &QuickInstallOptions::default(),
+        &install_source::RESHADE_MANIFEST,
+        &install_source::RENODX_MANIFEST,
+    )
+    .unwrap();
+    assert!(!stale_pre.need_reshade);
+    // Running recover before preflight rolls back dxgi.dll so preflight requests Reshade.
+    recovering.store.recover(&allow).unwrap();
+    assert!(recovering.get(DXGI).is_none());
+    let recovered_pre = preflight_quick_install(
+        &recovering.store.game,
+        &QuickInstallOptions::default(),
+        &install_source::RESHADE_MANIFEST,
+        &install_source::RENODX_MANIFEST,
+    )
+    .unwrap();
+    assert!(recovered_pre.need_reshade && recovered_pre.need_addon);
+}
+
+#[test]
+fn pe_file_version_reads_fixed_info_at_exact_end_of_rsrc() {
+    let mut data = pe_with_export(b"ReShadeRegisterAddon");
+    data[0x46..0x48].copy_from_slice(&2_u16.to_le_bytes());
+    let sec2 = 0xd0 + 40;
+    data[sec2..sec2 + 8].copy_from_slice(b".rsrc\0\0\0");
+    data[sec2 + 12..sec2 + 16].copy_from_slice(&0x2000_u32.to_le_bytes());
+    data[sec2 + 16..sec2 + 20].copy_from_slice(&52_u32.to_le_bytes());
+    data[sec2 + 20..sec2 + 24].copy_from_slice(&0x400_u32.to_le_bytes());
+    data.resize(0x400 + 52, 0);
+    let at = 0x400;
+    data[at..at + 4].copy_from_slice(&0xFEEF_04BD_u32.to_le_bytes());
+    data[at + 4..at + 8].copy_from_slice(&0x0001_0000_u32.to_le_bytes());
+    data[at + 8..at + 12].copy_from_slice(&((6u32 << 16) | 9u32).to_le_bytes());
+    data[at + 12..at + 16].copy_from_slice(&((1u32 << 16) | 2251u32).to_le_bytes());
+    assert_eq!(pe_file_version(&data).as_deref(), Some("6.9.1.2251"));
 }
 
 #[test]

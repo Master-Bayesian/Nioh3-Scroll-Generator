@@ -18,7 +18,7 @@ impl Table {
         let end = read_ptr(m, desc + 16)?;
         let size = end
             .checked_sub(start)
-            .filter(|n| (8..=65536 * 8).contains(n))
+            .filter(|n| (8..=65536 * 8).contains(n) && n % 8 == 0)
             .ok_or_else(|| invalid("Invalid lookup size"))?;
         let mut keys = BTreeSet::new();
         let mut slots = Vec::new();
@@ -289,5 +289,37 @@ mod tests {
         };
         assert_eq!(table.index(9).ok(), Some(2));
         assert!(table.index(10).is_err());
+
+        // Unaligned lookup table byte size must fail closed instead of dropping trailing bytes.
+        struct UnalignedMemory;
+        impl InventoryMemory for UnalignedMemory {
+            fn module_base(&self) -> u64 {
+                0
+            }
+            fn process(&self) -> crate::inventory::InventoryProcess {
+                crate::inventory::InventoryProcess {
+                    pid: 1,
+                    creation_filetime: 1,
+                }
+            }
+            fn recheck_creation_filetime(&self) -> Result<u64> {
+                Ok(1)
+            }
+            fn read(&self, addr: u64, len: usize) -> Result<Vec<u8>> {
+                let mut buf = vec![0u8; len];
+                match (addr, len) {
+                    (0x100, 8) => buf.copy_from_slice(&0x200u64.to_le_bytes()),
+                    (0x200, 8) => buf.copy_from_slice(&0x300u64.to_le_bytes()),
+                    (0x304, 4) => buf.copy_from_slice(&1u32.to_le_bytes()),
+                    (0x220, 8) => buf.copy_from_slice(&0x400u64.to_le_bytes()),
+                    (0x404, 4) => buf.copy_from_slice(&0u32.to_le_bytes()),
+                    (0x408, 8) => buf.copy_from_slice(&0x500u64.to_le_bytes()),
+                    (0x410, 8) => buf.copy_from_slice(&0x509u64.to_le_bytes()),
+                    _ => return Err(invalid("unexpected read")),
+                }
+                Ok(buf)
+            }
+        }
+        assert!(Table::read(&UnalignedMemory, 0x100).is_err());
     }
 }

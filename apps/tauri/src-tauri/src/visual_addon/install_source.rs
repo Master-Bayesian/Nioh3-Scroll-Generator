@@ -125,7 +125,11 @@ pub(super) fn extract_reshade64_from_sfx(
     let entry = archive
         .by_index(index)
         .map_err(|_| invalid("VISUAL_RESHADE_ARCHIVE_INVALID"))?;
-    if entry.is_dir() || entry.size() == 0 || entry.size() > RESHADE_DOWNLOAD_LIMIT {
+    if entry.is_dir()
+        || entry.is_symlink()
+        || entry.size() == 0
+        || entry.size() > RESHADE_DOWNLOAD_LIMIT
+    {
         return Err(invalid("VISUAL_RESHADE_ARCHIVE_INVALID"));
     }
     let mut dll_bytes = Vec::with_capacity(entry.size().min(RESHADE_DOWNLOAD_LIMIT) as usize);

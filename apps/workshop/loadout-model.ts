@@ -1,7 +1,7 @@
 import type {
   Binding, Coverage, Family, LoadoutDetail, LoadoutEquipBlocker, LoadoutEquipPreview,
   LoadoutExclusion, LoadoutParams, LoadoutPresetBlocker, LoadoutPresetPreview, LoadoutReview,
-  LocalId,
+  LoadoutV1, LocalId,
 } from "../../packages/contracts/loadout";
 import schema from "../../packages/contracts/loadout-package-v1.schema.json";
 
@@ -123,6 +123,7 @@ export const equipBlockers: Record<LoadoutEquipBlocker, string> = {
   ineligible_items: "部分匹配物品当前不可装备（例如未揭秘绘卷或未净化装备），请先在游戏内处理。",
   items_in_storage: "部分配装物品位于仓库中，无法直接应用到当前穿戴。请先在游戏内将物品移至背包，或改用“写入空神社预设”。",
   equip_incompatible: "部分物品与目标栏位或武士/忍者形态不兼容，无法直接应用。",
+  no_changes: "当前穿戴的装备与绘卷已与该配装一致，无需再次直接应用。",
   unsupported_feature: "当前版本或来源不支持此配装操作。",
 };
 
@@ -140,6 +141,8 @@ export function equipBlockerText(blocker: LoadoutEquipBlocker): string {
       return equipBlockers.items_in_storage;
     case "equip_incompatible":
       return equipBlockers.equip_incompatible;
+    case "no_changes":
+      return equipBlockers.no_changes;
     case "unsupported_feature":
       return equipBlockers.unsupported_feature;
     default:
@@ -260,6 +263,36 @@ export function presetPrepareParams(
     preset_name: checked.normalized,
     lock_referenced_items: true,
   };
+}
+
+/** Count distinct refs across only the 22 Samurai/Ninja gear & scroll slots (excluding Soul Cores). */
+export function directEquipCounts(pkg: LoadoutV1, rows: LoadoutReview["rows"]) {
+  const rowByRef = new Map(rows.map(row => [row.ref, row]));
+  const kindByRef = new Map(pkg.records.map(record => [record.ref, record.kind]));
+  const distinct = new Set<LocalId>();
+  let positions = 0;
+  for (const style of pkg.styles) {
+    for (const slot of style.positions) {
+      if (slot.ref) {
+        positions += 1;
+        distinct.add(slot.ref);
+      }
+    }
+  }
+  let held = 0;
+  let storage = 0;
+  let scroll = 0;
+  for (const ref of distinct) {
+    const row = rowByRef.get(ref);
+    if (!row) continue;
+    if (row.status === "storage_only") {
+      storage += 1;
+    } else if (row.status === "same_source_identity" || row.status === "equivalent_local_recipe") {
+      if (kindByRef.get(ref) === "scroll") scroll += 1;
+      else held += 1;
+    }
+  }
+  return { positions, held, storage, scroll };
 }
 
 /** Build Module B Scope 1 direct-equip prepare params. */

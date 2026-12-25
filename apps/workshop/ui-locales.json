@@ -12399,6 +12399,10 @@
     "后台搜索进程未能启动或意外退出（可能被安全软件拦截或缓存损坏）。请将其加入安全软件白名单，或删除 %LOCALAPPDATA%\\Nioh3Studio\\onefile 缓存后重试（也可改用便携版 ZIP）。": [
       "The background search process failed to start or exited unexpectedly (security software may have blocked it, or the extracted cache may be damaged). Add it to your security software allowlist, or delete %LOCALAPPDATA%\\Nioh3Studio\\onefile and try again (or use the portable ZIP).",
       "バックグラウンド検索プロセスが起動できなかったか予期せず終了しました（セキュリティソフトによるブロックやキャッシュ破損の可能性があります）。除外設定に追加するか、%LOCALAPPDATA%\\Nioh3Studio\\onefile キャッシュを削除して再試行してください（ポータブル版 ZIP も利用できます）。"
+    ],
+    "当前穿戴的装备与绘卷已与该配装一致，无需再次直接应用。": [
+      "Active gear and scrolls already match this loadout; no changes to apply.",
+      "現在の装備品と絵巻はこの装備構成と既に一致しているため、直接装備の変更はありません。"
     ]
   },
   "game": {

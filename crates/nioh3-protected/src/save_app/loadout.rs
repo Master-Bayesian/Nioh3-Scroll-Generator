@@ -872,6 +872,18 @@ impl Target<'_> {
         {
             equip_blockers.insert(EquipBlocker::MissingItems);
         }
+        if equip_blockers.is_empty()
+            && (0..EQUIP_POSITIONS_COUNT).all(|pos| {
+                let code = nioh3_domain::loadout::CODES[pos % 11] as usize;
+                let target = resolved_positions[pos]
+                    .as_ref()
+                    .map(|r| r.slot_index as u32)
+                    .unwrap_or(nioh3_domain::loadout::EMPTY);
+                target == self.view.equipment[pos / 11][code]
+            })
+        {
+            equip_blockers.insert(EquipBlocker::NoChanges);
+        }
 
         let resolved_held_count = distinct_resolved
             .keys()
@@ -1135,6 +1147,9 @@ impl SaveApplication {
                     .contains(&EquipBlocker::IneligibleItems)
             {
                 return Err(write_error(WriteError::MissingItems));
+            }
+            if readiness.equip_blockers.contains(&EquipBlocker::NoChanges) {
+                return Err(write_error(WriteError::NoChanges));
             }
             if !readiness.equip_ready {
                 return Err(write_error(WriteError::Unsupported));

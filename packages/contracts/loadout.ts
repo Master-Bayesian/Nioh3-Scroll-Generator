@@ -95,6 +95,7 @@ export type LoadoutEquipBlocker =
   | "ineligible_items"
   | "items_in_storage"
   | "equip_incompatible"
+  | "no_changes"
   | "unsupported_feature";
 export type LoadoutWriteReadiness = {
   empty_preset_slots: number[];

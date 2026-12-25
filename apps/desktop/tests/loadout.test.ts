@@ -3,14 +3,14 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import type {
   LoadoutDetail, LoadoutEquipBlocker, LoadoutEquipPreview, LoadoutExclusion,
-  LoadoutPresetBlocker, LoadoutPresetPreview, LoadoutReview,
+  LoadoutPresetBlocker, LoadoutPresetPreview, LoadoutReview, LocalId,
 } from "../../../packages/contracts/loadout";
 import type { SaveInventory, SavePlan } from "../../../packages/contracts/protected-responses";
 import { SaveSession } from "../src/save-session";
 import {
   canPrepare, canPrepareEquip, canPreparePreset, coverageText, defaultWriteMode,
-  equipBlockerText, equipBlockers, equipPrepareParams, exclusionReasonText, exclusions,
-  exportName, markerRepairedText, portableText, presetBlockerText, presetBlockers,
+  directEquipCounts, equipBlockerText, equipBlockers, equipPrepareParams, exclusionReasonText,
+  exclusions, exportName, markerRepairedText, portableText, presetBlockerText, presetBlockers,
   presetNameIssueText, presetNameLimit, presetNameUtf16Length, presetPrepareParams, reduceLoadout,
   reviewParams, reviewTotals, suggestedExportName, validatePresetName, type State,
 } from "../../workshop/loadout-model";
@@ -636,6 +636,7 @@ test("Module B Scope 1: canPrepareEquip, equipBlockerText (3 locales), reduceLoa
     "ineligible_items",
     "items_in_storage",
     "equip_incompatible",
+    "no_changes",
     "unsupported_feature",
   ];
   const priorDocument = (globalThis as { document?: unknown }).document;
@@ -662,6 +663,34 @@ test("Module B Scope 1: canPrepareEquip, equipBlockerText (3 locales), reduceLoa
   assert.equal(defaultWriteMode(equipReadyReview, false, true), "equip");
   assert.equal(defaultWriteMode(equipReadyReview, true, true), "equip");
   assert.deepEqual(equipPrepareParams("a".repeat(64)), { review_ref: "a".repeat(64) });
+
+  // Direct equip counts strictly exclude Soul Core positions (22..30) and Storage Soul Cores.
+  const coreRef = "r23" as LocalId;
+  const scrollRef = "r11" as LocalId;
+  const heldRef = "r01" as LocalId;
+  const samplePkg = {
+    styles: [
+      { positions: [{ ref: heldRef }, { ref: scrollRef }] },
+      { positions: [{ ref: heldRef }, { ref: null }] },
+    ],
+    cores: [{ ref: coreRef }],
+    records: [
+      { ref: heldRef, kind: "equipment" },
+      { ref: scrollRef, kind: "scroll" },
+      { ref: coreRef, kind: "soul_core" },
+    ],
+  } as unknown as Parameters<typeof directEquipCounts>[0];
+  const sampleRows = [
+    { ref: heldRef, status: "same_source_identity" },
+    { ref: scrollRef, status: "same_source_identity" },
+    { ref: coreRef, status: "storage_only" },
+  ] as unknown as LoadoutReview["rows"];
+  assert.deepEqual(directEquipCounts(samplePkg, sampleRows), {
+    positions: 3,
+    held: 1,
+    storage: 0,
+    scroll: 1,
+  });
 
   // Reducer lifecycle: review -> equip mode -> prepare -> tab switch invalidates -> re-prepare -> commit -> uncertain -> recover -> done
   const initial = reduceLoadout(

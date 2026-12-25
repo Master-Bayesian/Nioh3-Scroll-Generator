@@ -38,15 +38,32 @@ for (const [locale, index] of [
     for (const error of [
       "unexpected end of file",
       "core:catalog: unexpected end of file",
+      "early eof",
       "WORKER_START_FAILED: access denied",
       "WORKER_PIPE_CLOSED",
       "WORKER_UNAVAILABLE",
+      "WORKER_TIMEOUT",
+      "OFFLINE_WORKER_CLOSED",
+      "RUST_WORKER_MISSING",
+      "RUST_PROTECTED_WORKER_MISSING",
       "READ_FAILED",
     ]) {
       const issue = startupProblems(error, false, format);
       assert.equal(issue.resource, expectedWorkerMsg);
       assert.equal(issue.unsupported, false);
       assert.doesNotMatch(issue.resource, /Steam/i);
+    }
+    const expectedResourceMsg = format(
+      "无法加载游戏资源。请检查游戏目录，并在 Steam 验证游戏文件完整性。",
+      {},
+    );
+    for (const error of [
+      "PC30001_INVALID_DATA: unexpected end of file",
+      "RESOURCE_MISMATCH: READ_FAILED",
+    ]) {
+      const issue = startupProblems(error, false, format);
+      assert.equal(issue.resource, expectedResourceMsg);
+      assert.equal(issue.unsupported, false);
     }
     assert.deepEqual(startupProblems("", false, format), { resource: "", unsupported: false });
   });

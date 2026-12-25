@@ -1897,11 +1897,12 @@
                       "ineligible_items",
                       "items_in_storage",
                       "equip_incompatible",
+                      "no_changes",
                       "unsupported_feature"
                     ]
                   },
                   "minItems": 0,
-                  "maxItems": 7,
+                  "maxItems": 8,
                   "uniqueItems": true
                 }
               },

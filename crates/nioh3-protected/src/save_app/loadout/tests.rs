@@ -2859,6 +2859,35 @@ fn loadout_module_b_direct_equip_end_to_end_via_save_application(
         u32::from_le_bytes(after_dec.as_bytes()[after_ranges[&0xde252889].clone()].try_into()?);
     assert_eq!(sam_melee, 1);
 
+    // Re-reviewing the exact same active 22-slot loadout reports equip_ready=false, no_changes.
+    let hash_after = nioh3_save::sha256_hex(&after_bytes);
+    let rev_noop = app.dispatch(
+        "loadout_review",
+        json!({
+            "save_id": id, "source_sha256": hash_after, "scope": "all",
+            "choices": [], "package": held_pkg.to_string(),
+        }),
+    )?;
+    assert_eq!(
+        rev_noop["loadout_review"]["write_readiness"]["equip_ready"],
+        json!(false)
+    );
+    assert_eq!(
+        rev_noop["loadout_review"]["write_readiness"]["equip_blockers"],
+        json!(["no_changes"])
+    );
+    assert_eq!(
+        app.dispatch(
+            "prepare_loadout_equip",
+            json!({
+                "save_id": id,
+                "source_sha256": hash_after,
+                "review_ref": rev_noop["loadout_review"]["review_ref"],
+            }),
+        ),
+        Err(write_error(WriteError::NoChanges))
+    );
+
     fs::remove_dir_all(tmp)?;
     Ok(())
 }

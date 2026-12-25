@@ -1825,6 +1825,9 @@ fn apply_module_read(
     })();
     let (next, patches) = match prepared {
         Ok(p) => p,
+        Err(RuntimeError::PlayerResource(pr)) => {
+            return LiveEditOutcome::Rejected(format!("{}: {}", pr.code(), pr));
+        }
         Err(e) => return LiveEditOutcome::Rejected(e.to_string()),
     };
     for patch in patches {

@@ -95,7 +95,9 @@ function playerResourceModulesSummary(data: Record<string, unknown> | null): str
       parts.push(`${name}:invalid`);
     }
   }
-  return parts.length > 0 ? parts.join(",") : undefined;
+  if (parts.length === 0) return undefined;
+  const joined = parts.join(",");
+  return joined.length > 120 ? joined.slice(0, 118) + ".." : joined;
 }
 
 function playerResourceUnavailableFailure(data: Record<string, unknown> | null): string | null {

@@ -507,4 +507,32 @@ test("runtime.player_resources logs closed modules summary, emits bounded partia
       assert.doesNotMatch(entry, new RegExp(`${secret}|0x7ff700001234`));
     }
   }
+
+  // Worst-case 4-module all-unavailable response with long reasons stays strictly < 300 B.
+  const worstLogs: string[] = [];
+  const invokeWorst = createDiagnosticInvoker(async (channel, value) => {
+    if (channel === "review:log") {
+      worstLogs.push(String(value));
+      return null;
+    }
+    return {
+      player_resources: {
+        modules: {
+          ingot: { status: "unavailable", reason_code: "state_changed_while_reading" },
+          fragments: { status: "unavailable", reason_code: "state_changed_while_reading" },
+          glory: { status: "unavailable", reason_code: "current_clan_mirror_mismatch" },
+          clans: { status: "unavailable", reason_code: "current_clan_mirror_mismatch" },
+        },
+      },
+    };
+  });
+  await invokeWorst("operations:execute", { method: "runtime.player_resources", params: {} });
+  await new Promise(resolve => setImmediate(resolve));
+  const worstAccepted = worstLogs.find(line => line.startsWith("[operation] accepted "));
+  assert.ok(worstAccepted);
+  assert.ok(
+    Buffer.byteLength(worstAccepted) < 300,
+    `accepted line too long (${Buffer.byteLength(worstAccepted)} B): ${worstAccepted}`,
+  );
+  assert.ok(JSON.parse(worstAccepted.slice(worstAccepted.indexOf("{"))).modules.endsWith(".."));
 });

@@ -80,9 +80,14 @@ export function PlayerResourcesEditor({
   const initialized = useRef(false);
   const running = useRef(false);
   const readGeneration = useRef(0);
+  const sectionRef = useRef<ResourceSection>(section);
+  const pendingRef = useRef<string | null>(pending);
+  const pendingReadSection = useRef<ResourceSection | null>(null);
   const callbacks = useRef(onBusy);
   const heading = useRef<HTMLHeadingElement>(null);
   const clanSelection = useRef(0);
+  sectionRef.current = section;
+  pendingRef.current = pending;
   callbacks.current = onBusy;
 
   useEffect(() => {
@@ -102,6 +107,12 @@ export function PlayerResourcesEditor({
     return () => document.removeEventListener("keydown", close);
   }, [review]);
 
+  function updatePending(next: string | null) {
+    pendingRef.current = next;
+    if (next) pendingReadSection.current = null;
+    setPending(next);
+  }
+
   async function run(task: () => Promise<void>) {
     if (running.current) return;
     running.current = true;
@@ -115,8 +126,14 @@ export function PlayerResourcesEditor({
       }
     } finally {
       running.current = false;
-      if (mounted.current) setBusy(false);
-      callbacks.current?.(false);
+      if (mounted.current && initialized.current && !pendingRef.current && pendingReadSection.current) {
+        const next = pendingReadSection.current;
+        pendingReadSection.current = null;
+        void run(() => read(next));
+      } else {
+        if (mounted.current) setBusy(false);
+        callbacks.current?.(false);
+      }
     }
   }
 
@@ -174,7 +191,7 @@ export function PlayerResourcesEditor({
     }
     if (!mounted.current) return result;
     setReview(null);
-    setPending(settled(result) ? null : id);
+    updatePending(settled(result) ? null : id);
     if (result.state === "verified") {
       setMessage("人物数据已写入并回读核对。请在游戏内确认效果，并正常存档。");
     } else if (result.state === "uncertain") {
@@ -215,7 +232,7 @@ export function PlayerResourcesEditor({
       const found = reply.player_edit.operation_id;
       if (found && reply.player_edit.state === "uncertain") {
         // Set memory ownership before attempting the convenience browser reference.
-        if (mounted.current) setPending(found);
+        if (mounted.current) updatePending(found);
         try {
           localStorage.setItem(key, found);
         } catch {
@@ -234,15 +251,21 @@ export function PlayerResourcesEditor({
         }
       }
       initialized.current = true;
-      await read(section);
+      await read(sectionRef.current);
     });
   }, []);
 
   useEffect(() => {
     setReview(null);
     setMessage("");
+    readGeneration.current += 1;
     if (!initialized.current || pending) return;
     setSnapshot(null);
+    if (running.current) {
+      pendingReadSection.current = section;
+      return;
+    }
+    pendingReadSection.current = null;
     void run(() => read(section));
   }, [section]);
 
@@ -364,7 +387,7 @@ export function PlayerResourcesEditor({
     await run(async () => {
       const id = crypto.randomUUID();
       localStorage.setItem(key, id);
-      setPending(id);
+      updatePending(id);
       setReview(null);
       const invoke = () =>
         window.operations.execute({
