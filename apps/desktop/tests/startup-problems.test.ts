@@ -31,6 +31,23 @@ for (const [locale, index] of [
       assert.ok(issue.resource && !issue.unsupported);
       assert.doesNotMatch(issue.resource, /version|版本|バージョン/i);
     }
+    const expectedWorkerMsg = format(
+      "后台搜索进程未能启动或意外退出（可能被安全软件拦截或缓存损坏）。请将其加入安全软件白名单，或删除 %LOCALAPPDATA%\\Nioh3Studio\\onefile 缓存后重试（也可改用便携版 ZIP）。",
+      {},
+    );
+    for (const error of [
+      "unexpected end of file",
+      "core:catalog: unexpected end of file",
+      "WORKER_START_FAILED: access denied",
+      "WORKER_PIPE_CLOSED",
+      "WORKER_UNAVAILABLE",
+      "READ_FAILED",
+    ]) {
+      const issue = startupProblems(error, false, format);
+      assert.equal(issue.resource, expectedWorkerMsg);
+      assert.equal(issue.unsupported, false);
+      assert.doesNotMatch(issue.resource, /Steam/i);
+    }
     assert.deepEqual(startupProblems("", false, format), { resource: "", unsupported: false });
   });
 }

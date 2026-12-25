@@ -359,15 +359,18 @@ export function parseScrollCompletionError(message: string): {
 
 export const unsupportedExecutable = "当前游戏程序版本不受支持。请检查游戏版本和工具支持范围。";
 const archiveFailure = "游戏数据表校验失败（archive 03，成员 {member}）。文件可能被修改或损坏。请检查模组和游戏目录，并在 Steam 验证游戏文件完整性。";
+const workerProcessFailure = "后台搜索进程未能启动或意外退出（可能被安全软件拦截或缓存损坏）。请将其加入安全软件白名单，或删除 %LOCALAPPDATA%\\Nioh3Studio\\onefile 缓存后重试（也可改用便携版 ZIP）。";
 const unknownResource = "无法加载游戏资源。请检查游戏目录，并在 Steam 验证游戏文件完整性。";
 
 const unsupportedVersionSignal = /\b(?:GAME_VERSION_UNSUPPORTED|GAME_EXECUTABLE_UNSUPPORTED|UNSUPPORTED_GAME_VERSION|UNSUPPORTED_EXECUTABLE_VERSION|GAME_VERSION_MISMATCH|unsupported (?:Nioh 3 |game )?(?:executable )?version)\b/i;
+const workerProcessSignal = /\b(?:unexpected end of file|WORKER_START_FAILED|WORKER_PIPE_CLOSED|WORKER_UNAVAILABLE|READ_FAILED)\b/i;
 
 export function startupProblems(problem: string, mismatch: boolean,
   format = (message: string, values: Record<string, string>) => message.replace("{member}", values.member ?? "")) {
   const member = /PC30001_INVALID_DATA:\s*archive 03 member (\d+)\b/i.exec(problem)?.[1];
   const explicit = unsupportedVersionSignal.test(problem);
   const resource = member ? format(archiveFailure, { member })
+    : workerProcessSignal.test(problem) ? format(workerProcessFailure, {})
     : problem && !explicit ? format(unknownResource, {}) : "";
   return { resource, unsupported: mismatch || explicit };
 }

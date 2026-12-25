@@ -817,6 +817,59 @@ pub(crate) fn isolate_packaged_worker_environment(command: &mut Command, package
     }
 }
 
+async fn record_early_exit(
+    child: &Mutex<Child>,
+    stderr_task: &mut tokio::task::JoinHandle<()>,
+    exit_data: &Path,
+    exit_role: &str,
+) {
+    let status = {
+        let mut child_guard = child.lock().await;
+        match child_guard.try_wait() {
+            Ok(Some(status)) => Some(status),
+            Ok(None) => tokio::time::timeout(Duration::from_millis(250), child_guard.wait())
+                .await
+                .ok()
+                .and_then(Result::ok),
+            Err(_) => None,
+        }
+    };
+    let _ = tokio::time::timeout(Duration::from_millis(250), stderr_task).await;
+    if let Some(status) = status {
+        let detail = match status.code() {
+            Some(code) => format!("role={exit_role} exit_code=0x{:08x}", code as u32),
+            None => format!("role={exit_role} status={status}"),
+        };
+        crate::storage::log(exit_data, "worker-exit", &detail);
+    }
+}
+
+fn spawn_stderr_drain(
+    mut stderr: tokio::process::ChildStderr,
+    data: std::path::PathBuf,
+    role: &str,
+) -> tokio::task::JoinHandle<()> {
+    // Drain bounded chunks. A full stderr pipe must never block a protected host.
+    let category = format!("{role}-stderr");
+    tokio::spawn(async move {
+        let mut b = [0; 8192];
+        let mut decoder = crate::storage::Utf8LogDecoder::default();
+        while let Ok(n) = stderr.read(&mut b).await {
+            if n == 0 {
+                break;
+            }
+            let text = decoder.push(&b[..n]);
+            if !text.is_empty() {
+                crate::storage::log(&data, &category, &text);
+            }
+        }
+        let last = decoder.finish();
+        if !last.is_empty() {
+            crate::storage::log(&data, &category, &last);
+        }
+    })
+}
+
 pub struct Worker {
     role: String,
     /// Which backend graph this launch resolved to.
@@ -1090,28 +1143,10 @@ impl Worker {
             .map_err(|e| format!("WORKER_START_FAILED: {e}"))?;
         let input = child.stdin.take();
         let mut output = child.stdout.take().unwrap();
-        let mut stderr = child.stderr.take().unwrap();
+        let stderr = child.stderr.take().unwrap();
         let exit_data = data.clone();
         let exit_role = role.to_string();
-        // Drain bounded chunks. A full stderr pipe must never block a protected host.
-        let category = format!("{role}-stderr");
-        tokio::spawn(async move {
-            let mut b = [0; 8192];
-            let mut decoder = crate::storage::Utf8LogDecoder::default();
-            while let Ok(n) = stderr.read(&mut b).await {
-                if n == 0 {
-                    break;
-                }
-                let text = decoder.push(&b[..n]);
-                if !text.is_empty() {
-                    crate::storage::log(&data, &category, &text);
-                }
-            }
-            let last = decoder.finish();
-            if !last.is_empty() {
-                crate::storage::log(&data, &category, &last);
-            }
-        });
+        let mut stderr_task = spawn_stderr_drain(stderr, data, role);
         let worker = Arc::new(Self {
             role: role.into(),
             backend: backend_identifier(launch).to_string(),
@@ -1162,15 +1197,8 @@ impl Worker {
                         }
                     }
                     Err(error) => {
-                        if let Ok(Some(status)) = reader.child.lock().await.try_wait() {
-                            let detail = match status.code() {
-                                Some(code) => {
-                                    format!("role={exit_role} exit_code=0x{:08x}", code as u32)
-                                }
-                                None => format!("role={exit_role} status={status}"),
-                            };
-                            crate::storage::log(&exit_data, "worker-exit", &detail);
-                        }
+                        record_early_exit(&reader.child, &mut stderr_task, &exit_data, &exit_role)
+                            .await;
                         reader.fail(&error).await;
                         break;
                     }
@@ -1337,6 +1365,46 @@ impl Worker {
 #[cfg(test)]
 mod installed_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn early_exit_preserves_stderr_and_exit_code() {
+        let log_root = std::env::temp_dir().join(format!(
+            "nioh3-worker-early-exit-{}-{}",
+            std::process::id(),
+            Uuid::new_v4()
+        ));
+        let mut command = if cfg!(windows) {
+            let mut cmd = Command::new("cmd");
+            cmd.args(["/C", "echo worker_boom 1>&2 && exit /B 42"]);
+            cmd
+        } else {
+            let mut cmd = Command::new("sh");
+            cmd.args(["-c", "echo worker_boom 1>&2; exit 42"]);
+            cmd
+        };
+        command
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+        let mut child = command.spawn().expect("spawn test child");
+        let stderr = child.stderr.take().expect("stderr pipe");
+        let mut stderr_task = spawn_stderr_drain(stderr, log_root.clone(), "offline_search");
+        let child = Mutex::new(child);
+        record_early_exit(&child, &mut stderr_task, &log_root, "offline_search").await;
+        let log = crate::storage::support_log_tail(&log_root, 16_000);
+        let _ = std::fs::remove_dir_all(&log_root);
+        let stderr_pos = log.find("[offline_search-stderr]");
+        let exit_pos = log.find("[worker-exit] role=offline_search exit_code=0x0000002a");
+        assert!(
+            stderr_pos.is_some() && log.contains("worker_boom"),
+            "missing stderr entry in log: {log}"
+        );
+        assert!(exit_pos.is_some(), "missing exit code entry in log: {log}");
+        assert!(
+            stderr_pos.unwrap() < exit_pos.unwrap(),
+            "stderr must be drained before worker-exit is logged: {log}"
+        );
+    }
     fn schemas(role: &str, enabled: bool) -> worker_schemas::Schemas {
         let prefix = if role == "offline_search" {
             ""

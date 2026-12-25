@@ -55,7 +55,26 @@ fn bind_save_settings(application: SaveApplication) -> SaveApplication {
     }
 }
 
+#[cfg(windows)]
+fn suppress_critical_error_dialogs() {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn SetErrorMode(mode: u32) -> u32;
+    }
+    const SEM_FAILCRITICALERRORS: u32 = 0x0001;
+    const SEM_NOOPENFILEERRORBOX: u32 = 0x8000;
+    let flags = SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX;
+    // SAFETY: process-wide Win32 error-mode configuration on the main thread
+    // before spawning worker threads or probing optional accelerator DLLs.
+    unsafe {
+        let previous = SetErrorMode(flags);
+        SetErrorMode(previous | flags);
+    }
+}
+
 fn main() -> ExitCode {
+    #[cfg(windows)]
+    suppress_critical_error_dialogs();
     let args: Vec<String> = env::args().skip(1).collect();
     match parse_options(&args, development_selected()) {
         Ok(Some(options)) => run(&options),
