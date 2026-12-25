@@ -1,6 +1,6 @@
 # Product feature catalog
 
-## [v0.8.23 local RC3](releases/v0.8.23.md) (unpublished)
+## [v0.8.23](releases/v0.8.23.md) (published stable)
 
 - `LIVE-EQUIPMENT-ADD` (`FB-01`) automatically clears settled pending live-add locks (`verified` without `enhanced_skill_unverified`, `cancelled`, `rejected_before_dispatch`, `rejected_before_insertion`) and reconciles via read-only `runtime.equipment_add_status`, unblocking Loadout and Shura Blood Jade navigation while keeping active, uncertain, or unreadable locks fail-closed. On PC 3.x, omitting `enhanced_skill` on an ordinary rarity 5 melee weapon pins the native preview's non-zero `+0x12` Enhanced Martial Art into the reviewed plan (`EnhancedSkillPlan::PinnedFromPreview`) so insertion enforces the previewed skill via Option A post-insert CAS instead of failing pre-insert equality when the builder rerolls `+0x12`; live-verified and Stage 3B reload-verified on PC 3.0.2.0 (`61230` slot `1176`, preview `2769` pinned and restored after native rolled `47474`, `seed 33333`, `natural`, `DR7: 0/329`, `record_sha256: f131aa4b431aaa299df9b3e5522a205683fa4f41fb24bc4d0c62d6e264ef2dbb`).
 - `LEGAL-EQUIPMENT-GENERATION` (`FB-02`) refreshes both live character and save sources from the unified top Refresh control in `CharacterEditor` and omits the duplicate inner `SavePicker` reload button during live Universal Equipment Search (verified in the packaged outer-EXE WebView2 walkthrough).
