@@ -1384,11 +1384,11 @@ mod tests {
         );
         assert_eq!(
             v2_00_02.context_digest,
-            "fa08b0a043cff086491dce07320aaacf5764d785c420a9b5d334e7692b72b9f3"
+            "3afd5f92956b88bbad0ac84e2f61dadc1bed3178b29af80b5c98e9978e56564b"
         );
         assert_eq!(
             v2_02.context_digest,
-            "0c65d462866a6bd08bee6414f5969c21fa4ed66a7bbcc6efee2f2a03c206c1bf"
+            "03800e59bd1c7f20a1df9cfdc3a4b028eee8529f8009d9c760f7621843cb03ac"
         );
         // The pre-version proof field is shared; only the primary digest differs,
         // which is exactly why the legacy digest cannot authorize reuse.

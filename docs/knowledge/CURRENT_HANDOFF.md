@@ -1,6 +1,6 @@
 # Current release checkpoint — 2026-12-25
 
-[0.8.23](../product/releases/v0.8.23.md) is the published stable release, superseding [0.8.22](../product/releases/v0.8.22.md).
+[0.8.23](../product/releases/v0.8.23.md) is the published stable release, superseding [0.8.22](../product/releases/v0.8.22.md). Local release candidate [0.8.24 RC1](../product/releases/v0.8.24.md) is prepared on `codex/dlc2-pc30001` with full PC `3.1.1.0` (`Steam buildid 27649325`, save `0x0301_0001`) support, Shura Blood Jade `merchant_spent` accounting, save-mode Shrine Battle Preparation preset writes, Loadout clean rebuild and native Save-As export, Soul Core two-star reroll-counter parity, and PC 3.x cross-role `context_digest` parity (strictly local; not pushed, tagged, signed, or published).
 
 ## Published release evidence
 
