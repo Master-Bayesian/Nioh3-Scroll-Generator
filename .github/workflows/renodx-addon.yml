@@ -41,11 +41,68 @@ jobs:
             "dev-$($env:GITHUB_SHA.Substring(0, 12))"
           }
           packages/renodx-nioh3-sdr/scripts/build.ps1 -UpstreamRoot renodx-upstream -BuildRoot "$env:RUNNER_TEMP/renodx-sdr" -PythonExe $env:MANAGED_PYTHON -Version $version
+          Copy-Item -LiteralPath 'packages/renodx-nioh3-sdr/LICENSE' -Destination "$env:RUNNER_TEMP/renodx-sdr/artifact/LICENSE" -Force
+          Copy-Item -LiteralPath 'packages/renodx-nioh3-sdr/THIRD_PARTY_NOTICES.md' -Destination "$env:RUNNER_TEMP/renodx-sdr/artifact/THIRD_PARTY_NOTICES.md" -Force
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: renodx-nioh3-sdr-win-x64
-          path: |
-            ${{ runner.temp }}/renodx-sdr/artifact
-            packages/renodx-nioh3-sdr/LICENSE
-            packages/renodx-nioh3-sdr/THIRD_PARTY_NOTICES.md
+          path: ${{ runner.temp }}/renodx-sdr/artifact
           if-no-files-found: error
+
+  publish:
+    needs: addon
+    if: >-
+      github.repository == 'Master-Bayesian/Nioh3-Scroll-Generator' &&
+      github.ref_type == 'tag' &&
+      startsWith(github.ref_name, 'renodx-')
+    runs-on: windows-2025
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      RELEASE_TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: renodx-nioh3-sdr-win-x64
+          path: dist
+      - name: Verify staged release files
+        shell: pwsh
+        run: |
+          if ($env:RELEASE_TAG -cnotmatch '^renodx-[a-zA-Z0-9._-]+$') {
+            throw 'Invalid RenoDX release tag.'
+          }
+          $required = @(
+            'dist/renodx-nioh3-sdr.addon64',
+            'dist/renodx-nioh3-sdr.addon64.sha256',
+            'dist/renodx-addon-manifest.json',
+            'dist/LICENSE',
+            'dist/THIRD_PARTY_NOTICES.md'
+          )
+          foreach ($file in $required) {
+            if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing $file" }
+          }
+          $expected = ((Get-Content -LiteralPath 'dist/renodx-nioh3-sdr.addon64.sha256' -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
+          $actual = (Get-FileHash -LiteralPath 'dist/renodx-nioh3-sdr.addon64' -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne $expected) { throw "SHA-256 mismatch: $actual != $expected" }
+      - name: Publish standalone RenoDX SDR release (non-latest)
+        shell: pwsh
+        run: |
+          $notes = @(
+            "Standalone RenoDX native SDR add-on for Nioh 3 Studio (tag ``$env:RELEASE_TAG``).",
+            "",
+            "- Requires **ReShade with full add-on support** (no effect/shader packs required).",
+            "- Built reproducibly from ``packages/renodx-nioh3-sdr`` + pinned upstream RenoDX commit.",
+            "- Licensed under GPL-3.0 (includes Lilium RCAS) and MIT (RenoDX). See attached ``LICENSE`` and ``THIRD_PARTY_NOTICES.md``."
+          ) -join "`n"
+          gh release create $env:RELEASE_TAG `
+            --repo $env:GITHUB_REPOSITORY `
+            --title "RenoDX SDR Add-on ($env:RELEASE_TAG)" `
+            --notes $notes `
+            --latest=false `
+            --verify-tag `
+            'dist/renodx-nioh3-sdr.addon64' `
+            'dist/renodx-nioh3-sdr.addon64.sha256' `
+            'dist/renodx-addon-manifest.json' `
+            'dist/LICENSE' `
+            'dist/THIRD_PARTY_NOTICES.md'
