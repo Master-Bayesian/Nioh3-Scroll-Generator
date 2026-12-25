@@ -588,10 +588,19 @@ fn extend_skill_capacity(request: &mut Value, response: &mut Value) -> Result<()
         json!({"id":uint,"name":string,"era":string,"score":uint,"level":uint,
         "tier_claimed":uint,"rewards":rows(object(json!({"tier":uint,"reward":reward,"claimed":flag})),16)}),
     );
-    let shop = object(
-        json!({"id":string,"group":uint,"category":category,"item_type":kind,
-        "price":uint,"bought":uint,"remaining":{"type":["integer","null"],"minimum":0}}),
-    );
+    let shop = object(json!({
+        "id": string,
+        "shop_key": uint,
+        "group": uint,
+        "category": category,
+        "item_type": kind,
+        "price": uint,
+        "bought": uint,
+        "remaining": {"type": ["integer", "null"], "minimum": 0},
+        "era": {"type": ["string", "null"]},
+        "region": {"type": ["string", "null"]},
+        "unpurchasable_bug": flag
+    }));
     let point = object(
         json!({"object_id":uint,"era":string,"kind":string,"category":category,
         "item_type":kind,"count":uint,"x":numeric,"z":numeric,"opened":flag,"strict_confirmed":flag,

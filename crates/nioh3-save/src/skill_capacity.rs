@@ -80,6 +80,12 @@ struct Shop {
     item_type: ItemKind,
     price: u32,
     limit_candidate: Option<u32>,
+    #[serde(default)]
+    era: Option<String>,
+    #[serde(default)]
+    region: Option<String>,
+    #[serde(default)]
+    unpurchasable_bug: bool,
 }
 
 #[derive(Deserialize)]
@@ -440,11 +446,19 @@ fn read_skills(
             .transpose()?
             .unwrap_or_default();
         summary[shop.category as usize].credit(shop.item_type, bought);
-        shops.push(
-            json!({"id":shop.source_id,"group":shop.group,"category":shop.category,
-            "item_type":shop.item_type,"price":shop.price,"bought":bought,
-            "remaining":shop.limit_candidate.map(|limit| limit.saturating_sub(bought))}),
-        );
+        shops.push(json!({
+            "id": shop.source_id,
+            "shop_key": shop.shop_key,
+            "group": shop.group,
+            "category": shop.category,
+            "item_type": shop.item_type,
+            "price": shop.price,
+            "bought": bought,
+            "remaining": shop.limit_candidate.map(|limit| limit.saturating_sub(bought)),
+            "era": shop.era,
+            "region": shop.region,
+            "unpurchasable_bug": shop.unpurchasable_bug,
+        }));
     }
 
     let mut seen = BTreeSet::new();
@@ -644,6 +658,10 @@ mod tests {
         assert_eq!(base["regions"].as_array().map(Vec::len), Some(1));
         assert_eq!(dlc["regions"].as_array().map(Vec::len), Some(2));
         assert_eq!(base["shops"][0]["remaining"], 1);
+        assert_eq!(base["shops"][0]["shop_key"], 43);
+        assert!(base["shops"][0]["era"].is_null());
+        assert!(base["shops"][0]["region"].is_null());
+        assert_eq!(base["shops"][0]["unpurchasable_bug"], false);
         assert_eq!(base["missions"][0]["slots"][0]["cleared"], true);
         assert_eq!(base["map_points"][0]["strict_confirmed"], true);
         assert_eq!(base["markers"][0]["icon_id"], 21655);
@@ -706,6 +724,85 @@ mod tests {
         catalog["map_points"][0]["min_version"] = json!("2.0.2.0");
         catalog["enemies"][0]["min_version"] = json!("2.0.2.0");
         assert!(Catalog::load(&catalog.to_string()).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn emits_shop_metadata_and_filters_dlc2_shops_by_version(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let (bytes, catalog) = sample();
+        let mut data: Value = serde_json::from_str(&catalog)?;
+        data["shops"] = json!([
+            {
+                "source_id": "shop:legacy",
+                "shop_key": 43,
+                "group": 0,
+                "category": "common",
+                "item_type": "note",
+                "price": 1,
+                "limit_candidate": 4,
+                "expansion": "base",
+                "min_version": "2.0.2.0"
+            },
+            {
+                "source_id": "shop:26154:8",
+                "shop_key": 26154,
+                "group": 1,
+                "category": "ninja",
+                "item_type": "note",
+                "price": 3,
+                "limit_candidate": 1,
+                "era": "江户",
+                "region": "本乡汤岛",
+                "unpurchasable_bug": true,
+                "expansion": "base",
+                "min_version": "2.0.2.0"
+            },
+            {
+                "source_id": "shop:61233:8",
+                "shop_key": 61233,
+                "group": 2,
+                "category": "common",
+                "item_type": "note",
+                "price": 3,
+                "limit_candidate": 1,
+                "era": "岛原 (DLC2)",
+                "region": "岛原城下",
+                "expansion": "dlc2",
+                "min_version": "3.0.1.0"
+            }
+        ]);
+        let raw = data.to_string();
+
+        let pc202 = read_skills(
+            &bytes,
+            Catalog::load(&raw)?,
+            CatalogVersion::from_revision(0x0202_0000),
+        )?;
+        let shops_202 = pc202["shops"].as_array().ok_or("missing shops array")?;
+        assert_eq!(shops_202.len(), 2);
+        assert_eq!(shops_202[0]["shop_key"], 43);
+        assert!(shops_202[0]["era"].is_null());
+        assert!(shops_202[0]["region"].is_null());
+        assert_eq!(shops_202[0]["unpurchasable_bug"], false);
+        assert_eq!(shops_202[1]["shop_key"], 26154);
+        assert_eq!(shops_202[1]["era"], "江户");
+        assert_eq!(shops_202[1]["region"], "本乡汤岛");
+        assert_eq!(shops_202[1]["unpurchasable_bug"], true);
+
+        for revision in [PC30001_REVISION, PC30101_REVISION] {
+            let report = read_skills(
+                &bytes,
+                Catalog::load(&raw)?,
+                CatalogVersion::from_revision(revision),
+            )?;
+            let shops = report["shops"].as_array().ok_or("missing shops array")?;
+            assert_eq!(shops.len(), 3);
+            assert_eq!(shops[2]["shop_key"], 61233);
+            assert_eq!(shops[2]["era"], "岛原 (DLC2)");
+            assert_eq!(shops[2]["region"], "岛原城下");
+            assert_eq!(shops[2]["unpurchasable_bug"], false);
+        }
         Ok(())
     }
 

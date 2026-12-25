@@ -157,6 +157,14 @@ fn skill_capacity_reads_a_registered_save_through_the_real_rust_worker() {
             .map(Vec::len),
         Some(34)
     );
+    let shops = result["result"]["skill_capacity"]["shops"]
+        .as_array()
+        .unwrap();
+    assert_eq!(shops.len(), 33);
+    let bug_shop = shops.iter().find(|shop| shop["shop_key"] == 26154).unwrap();
+    assert_eq!(bug_shop["era"], "江户");
+    assert_eq!(bug_shop["region"], "本乡汤岛");
+    assert_eq!(bug_shop["unpurchasable_bug"], true);
     assert_eq!(
         result["result"]["map_calibration"]["regions"]
             .as_array()
@@ -171,4 +179,93 @@ fn skill_capacity_reads_a_registered_save_through_the_real_rust_worker() {
     );
     assert!(!state.join("backups").exists());
     assert!(!state.join("v2-operations").exists());
+}
+
+#[test]
+fn real_catalog_gates_shimabara_shops_to_3x_and_annotates_sudama_regions() {
+    let catalog = include_str!("../data/skill_capacity_catalog_v302.json");
+    let build_save = |revision: u32| {
+        let mut plain = vec![0; USER_SAVE_BYTES];
+        plain[..USER_SAVE_MAGIC.len()].copy_from_slice(USER_SAVE_MAGIC);
+        plain[8..12].copy_from_slice(&revision.to_le_bytes());
+        plain[0x15c..0x160].copy_from_slice(&revision.to_le_bytes());
+        let mut position = 0x190;
+        let mut tlv = |tag: u32, payload: &[u8]| {
+            plain[position..position + 4].copy_from_slice(&tag.to_le_bytes());
+            plain[position + 4..position + 8]
+                .copy_from_slice(&(payload.len() as u32).to_le_bytes());
+            plain[position + 8..position + 8 + payload.len()].copy_from_slice(payload);
+            position += 8 + payload.len();
+        };
+        let mut capacity = 3_u32.to_le_bytes().to_vec();
+        for _ in 0..3 {
+            for word in [0x4404_FE9A_u32, 4, 10, 0x68BA_C844, 4, 0] {
+                capacity.extend(word.to_le_bytes());
+            }
+        }
+        tlv(0x6EEA_1A44, &capacity);
+        for tag in [
+            0xE255_E585,
+            0x42FF_28A9,
+            0xFAC3_C42A,
+            0x1A71_30B5,
+            0x5E2C_51C8,
+            0xE5C7_0128,
+        ] {
+            tlv(tag, &[0; 4]);
+        }
+        if revision != 0x0202_0000 {
+            let put = |buf: &mut [u8], at: usize, value: u32| {
+                buf[at..at + 4].copy_from_slice(&value.to_le_bytes());
+            };
+            for (offset, value) in [
+                (0x14, 0x0110_0001),
+                (0x18, 0x158),
+                (0x1c, 0x90_0058),
+                (0x36e4be, 0xad86_91ab),
+                (0x36e4c2, 4),
+                (0x36e4c6, 201),
+                (0x36e4ca, 0x7bf6_f8b4),
+                (0x36e4ce, 8),
+                (0x36e4d2, 9999),
+            ] {
+                put(&mut plain, offset, value);
+            }
+            for (off, tag, len) in [
+                (0x176f6e, 0xd73a_7c7f, 92800),
+                (0x270306, 0x938a_61dd, 600000),
+                (0x302ad2, 0xe255_e585, 348000),
+                (0x357a3e, 0x7e3d_5d38, 92800),
+            ] {
+                put(&mut plain, off - 12, tag);
+                put(&mut plain, off - 8, len + 4);
+                put(&mut plain, off - 4, len);
+            }
+            nioh3_save::patch_user_checksum(&mut plain).unwrap();
+        }
+        nioh3_save::DecryptedSave::new(plain).unwrap()
+    };
+
+    let pc202 = nioh3_save::skill_capacity::analyze(&build_save(0x0202_0000), catalog).unwrap();
+    assert_eq!(pc202["shops"].as_array().map(Vec::len), Some(33));
+    assert!(pc202["shops"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|shop| shop["group"] != 2));
+
+    for revision in [0x0300_0001_u32, 0x0301_0001_u32] {
+        let report = nioh3_save::skill_capacity::analyze(&build_save(revision), catalog).unwrap();
+        let shops = report["shops"].as_array().unwrap();
+        assert_eq!(shops.len(), 45);
+        assert_eq!(shops.iter().filter(|shop| shop["group"] == 2).count(), 12);
+        let bug = shops.iter().find(|shop| shop["shop_key"] == 26154).unwrap();
+        assert_eq!(bug["era"], "江户");
+        assert_eq!(bug["region"], "本乡汤岛");
+        assert_eq!(bug["unpurchasable_bug"], true);
+        let shimabara = shops.iter().find(|shop| shop["shop_key"] == 8945).unwrap();
+        assert_eq!(shimabara["era"], "岛原 (DLC2)");
+        assert_eq!(shimabara["region"], "德川军营 / 冲田缀");
+        assert_eq!(shimabara["unpurchasable_bug"], false);
+    }
 }

@@ -8,7 +8,7 @@
       "category": "common",
       "item_type": "scroll",
       "name": "武人传书",
-      "points_per_unit": 1.0
+      "points_per_unit": 1
     },
     {
       "item_id": 31696,
@@ -16,7 +16,7 @@
       "category": "samurai",
       "item_type": "scroll",
       "name": "武士传书",
-      "points_per_unit": 1.0
+      "points_per_unit": 1
     },
     {
       "item_id": 55549,
@@ -24,7 +24,7 @@
       "category": "ninja",
       "item_type": "scroll",
       "name": "忍者传书",
-      "points_per_unit": 1.0
+      "points_per_unit": 1
     },
     {
       "item_id": 27752,
@@ -1506,6 +1506,8 @@
       "price": 2,
       "limit_candidate": 4,
       "mask": 4,
+      "era": "久远之隙",
+      "region": "久远之隙",
       "expansion": "base",
       "min_version": "2.0.2.0"
     },
@@ -1519,6 +1521,8 @@
       "price": 4,
       "limit_candidate": 4,
       "mask": 4,
+      "era": "久远之隙",
+      "region": "久远之隙",
       "expansion": "base",
       "min_version": "2.0.2.0"
     },
@@ -1532,6 +1536,8 @@
       "price": 1,
       "limit_candidate": 4,
       "mask": 4,
+      "era": "久远之隙",
+      "region": "久远之隙",
       "expansion": "base",
       "min_version": "2.0.2.0"
     },
@@ -1545,6 +1551,8 @@
       "price": 2,
       "limit_candidate": 4,
       "mask": 4,
+      "era": "久远之隙",
+      "region": "久远之隙",
       "expansion": "base",
       "min_version": "2.0.2.0"
     },
@@ -1558,6 +1566,8 @@
       "price": 4,
       "limit_candidate": 4,
       "mask": 4,
+      "era": "久远之隙",
+      "region": "久远之隙",
       "expansion": "base",
       "min_version": "2.0.2.0"
     },
@@ -1571,6 +1581,8 @@
       "price": 1,
       "limit_candidate": 4,
       "mask": 4,
+      "era": "久远之隙",
+      "region": "久远之隙",
       "expansion": "base",
       "min_version": "2.0.2.0"
     },
@@ -1584,6 +1596,8 @@
       "price": 4,
       "limit_candidate": 4,
       "mask": 4,
+      "era": "久远之隙",
+      "region": "久远之隙",
       "expansion": "base",
       "min_version": "2.0.2.0"
     },
@@ -1597,6 +1611,8 @@
       "price": 2,
       "limit_candidate": 4,
       "mask": 4,
+      "era": "久远之隙",
+      "region": "久远之隙",
       "expansion": "base",
       "min_version": "2.0.2.0"
     },
@@ -1610,6 +1626,8 @@
       "price": 1,
       "limit_candidate": 4,
       "mask": 4,
+      "era": "久远之隙",
+      "region": "久远之隙",
       "expansion": "base",
       "min_version": "2.0.2.0"
     },
@@ -1740,6 +1758,8 @@
       "price": 3,
       "limit_candidate": 1,
       "mask": 131072,
+      "era": "江户",
+      "region": "小石川",
       "expansion": "base",
       "min_version": "2.0.2.0"
     },
@@ -1753,6 +1773,8 @@
       "price": 3,
       "limit_candidate": 1,
       "mask": 65536,
+      "era": "江户",
+      "region": "本乡汤岛",
       "expansion": "base",
       "min_version": "2.0.2.0"
     },
@@ -1766,6 +1788,8 @@
       "price": 3,
       "limit_candidate": 1,
       "mask": 262144,
+      "era": "江户",
+      "region": "上野",
       "expansion": "base",
       "min_version": "2.0.2.0"
     },
@@ -1779,6 +1803,8 @@
       "price": 3,
       "limit_candidate": 1,
       "mask": 524288,
+      "era": "江户",
+      "region": "神田",
       "expansion": "base",
       "min_version": "2.0.2.0"
     },
@@ -1792,6 +1818,8 @@
       "price": 3,
       "limit_candidate": 1,
       "mask": 131072,
+      "era": "江户",
+      "region": "小石川",
       "expansion": "base",
       "min_version": "2.0.2.0"
     },
@@ -1805,6 +1833,9 @@
       "price": 3,
       "limit_candidate": 1,
       "mask": 0,
+      "era": "江户",
+      "region": "本乡汤岛",
+      "unpurchasable_bug": true,
       "expansion": "base",
       "min_version": "2.0.2.0"
     },
@@ -1818,6 +1849,8 @@
       "price": 3,
       "limit_candidate": 1,
       "mask": 262144,
+      "era": "江户",
+      "region": "上野",
       "expansion": "base",
       "min_version": "2.0.2.0"
     },
@@ -1831,6 +1864,8 @@
       "price": 3,
       "limit_candidate": 1,
       "mask": 524288,
+      "era": "江户",
+      "region": "神田",
       "expansion": "base",
       "min_version": "2.0.2.0"
     },
@@ -1844,6 +1879,8 @@
       "price": 3,
       "limit_candidate": 1,
       "mask": 524288,
+      "era": "江户",
+      "region": "神田",
       "expansion": "base",
       "min_version": "2.0.2.0"
     },
@@ -1857,6 +1894,8 @@
       "price": 3,
       "limit_candidate": 1,
       "mask": 131072,
+      "era": "江户",
+      "region": "小石川",
       "expansion": "base",
       "min_version": "2.0.2.0"
     },
@@ -1870,6 +1909,8 @@
       "price": 3,
       "limit_candidate": 1,
       "mask": 65536,
+      "era": "江户",
+      "region": "本乡汤岛",
       "expansion": "base",
       "min_version": "2.0.2.0"
     },
@@ -1883,6 +1924,8 @@
       "price": 3,
       "limit_candidate": 1,
       "mask": 262144,
+      "era": "江户",
+      "region": "上野",
       "expansion": "base",
       "min_version": "2.0.2.0"
     },
@@ -1896,6 +1939,8 @@
       "price": 5,
       "limit_candidate": 1,
       "mask": 131072,
+      "era": "江户",
+      "region": "小石川",
       "expansion": "base",
       "min_version": "2.0.2.0"
     },
@@ -1909,6 +1954,8 @@
       "price": 5,
       "limit_candidate": 1,
       "mask": 524288,
+      "era": "江户",
+      "region": "神田",
       "expansion": "base",
       "min_version": "2.0.2.0"
     },
@@ -1922,6 +1969,8 @@
       "price": 5,
       "limit_candidate": 1,
       "mask": 262144,
+      "era": "江户",
+      "region": "上野",
       "expansion": "base",
       "min_version": "2.0.2.0"
     },
@@ -1935,8 +1984,10 @@
       "price": 3,
       "limit_candidate": 1,
       "mask": 16777216,
-      "expansion": "base",
-      "min_version": "2.0.2.0"
+      "era": "岛原 (DLC2)",
+      "region": "德川军营 / 冲田缀",
+      "expansion": "dlc2",
+      "min_version": "3.0.1.0"
     },
     {
       "source_id": "shop:10391:8",
@@ -1948,8 +1999,10 @@
       "price": 3,
       "limit_candidate": 1,
       "mask": 4194304,
-      "expansion": "base",
-      "min_version": "2.0.2.0"
+      "era": "岛原 (DLC2)",
+      "region": "冲田缀",
+      "expansion": "dlc2",
+      "min_version": "3.0.1.0"
     },
     {
       "source_id": "shop:41012:8",
@@ -1961,8 +2014,10 @@
       "price": 3,
       "limit_candidate": 1,
       "mask": 2097152,
-      "expansion": "base",
-      "min_version": "2.0.2.0"
+      "era": "岛原 (DLC2)",
+      "region": "原城",
+      "expansion": "dlc2",
+      "min_version": "3.0.1.0"
     },
     {
       "source_id": "shop:61233:8",
@@ -1974,8 +2029,10 @@
       "price": 3,
       "limit_candidate": 1,
       "mask": 1048576,
-      "expansion": "base",
-      "min_version": "2.0.2.0"
+      "era": "岛原 (DLC2)",
+      "region": "岛原城下",
+      "expansion": "dlc2",
+      "min_version": "3.0.1.0"
     },
     {
       "source_id": "shop:10158:8",
@@ -1987,8 +2044,10 @@
       "price": 3,
       "limit_candidate": 1,
       "mask": 4194304,
-      "expansion": "base",
-      "min_version": "2.0.2.0"
+      "era": "岛原 (DLC2)",
+      "region": "冲田缀",
+      "expansion": "dlc2",
+      "min_version": "3.0.1.0"
     },
     {
       "source_id": "shop:25695:8",
@@ -2000,8 +2059,10 @@
       "price": 3,
       "limit_candidate": 1,
       "mask": 2097152,
-      "expansion": "base",
-      "min_version": "2.0.2.0"
+      "era": "岛原 (DLC2)",
+      "region": "原城",
+      "expansion": "dlc2",
+      "min_version": "3.0.1.0"
     },
     {
       "source_id": "shop:37781:8",
@@ -2013,8 +2074,10 @@
       "price": 3,
       "limit_candidate": 1,
       "mask": 16777216,
-      "expansion": "base",
-      "min_version": "2.0.2.0"
+      "era": "岛原 (DLC2)",
+      "region": "德川军营 / 冲田缀",
+      "expansion": "dlc2",
+      "min_version": "3.0.1.0"
     },
     {
       "source_id": "shop:38876:8",
@@ -2026,8 +2089,10 @@
       "price": 3,
       "limit_candidate": 1,
       "mask": 1048576,
-      "expansion": "base",
-      "min_version": "2.0.2.0"
+      "era": "岛原 (DLC2)",
+      "region": "岛原城下",
+      "expansion": "dlc2",
+      "min_version": "3.0.1.0"
     },
     {
       "source_id": "shop:3984:8",
@@ -2039,8 +2104,10 @@
       "price": 3,
       "limit_candidate": 1,
       "mask": 2097152,
-      "expansion": "base",
-      "min_version": "2.0.2.0"
+      "era": "岛原 (DLC2)",
+      "region": "原城",
+      "expansion": "dlc2",
+      "min_version": "3.0.1.0"
     },
     {
       "source_id": "shop:30838:8",
@@ -2052,8 +2119,10 @@
       "price": 3,
       "limit_candidate": 1,
       "mask": 1048576,
-      "expansion": "base",
-      "min_version": "2.0.2.0"
+      "era": "岛原 (DLC2)",
+      "region": "岛原城下",
+      "expansion": "dlc2",
+      "min_version": "3.0.1.0"
     },
     {
       "source_id": "shop:48495:8",
@@ -2065,8 +2134,10 @@
       "price": 3,
       "limit_candidate": 1,
       "mask": 4194304,
-      "expansion": "base",
-      "min_version": "2.0.2.0"
+      "era": "岛原 (DLC2)",
+      "region": "冲田缀",
+      "expansion": "dlc2",
+      "min_version": "3.0.1.0"
     },
     {
       "source_id": "shop:51894:8",
@@ -2078,8 +2149,10 @@
       "price": 3,
       "limit_candidate": 1,
       "mask": 16777216,
-      "expansion": "base",
-      "min_version": "2.0.2.0"
+      "era": "岛原 (DLC2)",
+      "region": "德川军营 / 冲田缀",
+      "expansion": "dlc2",
+      "min_version": "3.0.1.0"
     }
   ],
   "map_points": [
@@ -2117,7 +2190,7 @@
       "item_id": "0x7bd0",
       "item_name": "武士传书",
       "count": 1,
-      "x": 272088.0,
+      "x": 272088,
       "y": 14037.01,
       "z": 187094.59,
       "kind": "大地图拾取",
@@ -2138,9 +2211,9 @@
       "item_id": "0x834d",
       "item_name": "武人传书",
       "count": 1,
-      "x": 246271.0,
-      "y": 15522.0,
-      "z": 171002.0,
+      "x": 246271,
+      "y": 15522,
+      "z": 171002,
       "kind": "大地图拾取",
       "mask_bit": 256,
       "expansion": "base",
@@ -2159,9 +2232,9 @@
       "item_id": "0x7bd0",
       "item_name": "武士传书",
       "count": 1,
-      "x": 179359.0,
-      "y": 9821.0,
-      "z": 279729.0,
+      "x": 179359,
+      "y": 9821,
+      "z": 279729,
       "kind": "大地图拾取",
       "mask_bit": 256,
       "expansion": "base",
@@ -2181,7 +2254,7 @@
       "item_name": "武士传书",
       "count": 1,
       "x": 299151.66,
-      "y": 11570.0,
+      "y": 11570,
       "z": 286415.59,
       "kind": "大地图拾取",
       "mask_bit": 256,
@@ -2412,7 +2485,7 @@
       "item_name": "武人传书",
       "count": 1,
       "x": 195683.97,
-      "y": 20580.0,
+      "y": 20580,
       "z": 110913.88,
       "kind": "宝箱",
       "mask_bit": 256,
@@ -2495,9 +2568,9 @@
       "item_id": "0xd8fd",
       "item_name": "忍者传书",
       "count": 1,
-      "x": 193517.0,
-      "y": 6280.0,
-      "z": 244335.0,
+      "x": 193517,
+      "y": 6280,
+      "z": 244335,
       "kind": "大地图拾取",
       "mask_bit": 256,
       "expansion": "base",
@@ -2559,7 +2632,7 @@
       "item_name": "忍者传书",
       "count": 1,
       "x": 149645.92,
-      "y": 11264.0,
+      "y": 11264,
       "z": 250565.3,
       "kind": "主线/关卡点位",
       "mask_bit": 256,
@@ -2580,7 +2653,7 @@
       "item_name": "武人传书",
       "count": 1,
       "x": 155220.5,
-      "y": 10964.0,
+      "y": 10964,
       "z": 256889.45,
       "kind": "主线/关卡点位",
       "mask_bit": 256,
@@ -2601,7 +2674,7 @@
       "item_name": "武士传书",
       "count": 1,
       "x": 258545.28,
-      "y": 11504.0,
+      "y": 11504,
       "z": 239251.75,
       "kind": "主线/关卡点位",
       "mask_bit": 256,
@@ -2622,7 +2695,7 @@
       "item_name": "忍者传书",
       "count": 1,
       "x": 266962.88,
-      "y": 16567.0,
+      "y": 16567,
       "z": 240235.08,
       "kind": "主线/关卡点位",
       "mask_bit": 256,
@@ -2727,7 +2800,7 @@
       "item_name": "武人传书",
       "count": 1,
       "x": 190262.28,
-      "y": 20755.0,
+      "y": 20755,
       "z": 216009.81,
       "kind": "宝箱",
       "mask_bit": 256,
@@ -2769,7 +2842,7 @@
       "item_name": "武士传书",
       "count": 1,
       "x": 234723.92,
-      "y": 26821.0,
+      "y": 26821,
       "z": 235430.3,
       "kind": "大地图拾取",
       "mask_bit": 256,
@@ -2789,8 +2862,8 @@
       "item_id": "0xd8fd",
       "item_name": "忍者传书",
       "count": 1,
-      "x": 125510.0,
-      "y": 20841.0,
+      "x": 125510,
+      "y": 20841,
       "z": 246536.47,
       "kind": "主线/关卡点位",
       "mask_bit": 256,
@@ -2874,7 +2947,7 @@
       "item_name": "武人传书",
       "count": 1,
       "x": 173153.33,
-      "y": 27382.0,
+      "y": 27382,
       "z": 147576.89,
       "kind": "主线/关卡点位",
       "mask_bit": 256,
@@ -3000,7 +3073,7 @@
       "item_name": "武人传书",
       "count": 1,
       "x": 214109.59,
-      "y": 8180.0,
+      "y": 8180,
       "z": 190207.84,
       "kind": "地图对象",
       "mask_bit": 256,
@@ -3020,9 +3093,9 @@
       "item_id": "0xd8fd",
       "item_name": "忍者传书",
       "count": 1,
-      "x": 179035.0,
-      "y": 8040.0,
-      "z": 202500.0,
+      "x": 179035,
+      "y": 8040,
+      "z": 202500,
       "kind": "地图对象",
       "mask_bit": 256,
       "expansion": "base",
@@ -3230,9 +3303,9 @@
       "item_id": "0x6c68",
       "item_name": "武人手记",
       "count": 1,
-      "x": 51870.0,
-      "y": 11980.0,
-      "z": 71390.0,
+      "x": 51870,
+      "y": 11980,
+      "z": 71390,
       "kind": "主线/关卡点位",
       "mask_bit": 256,
       "expansion": "dlc2",
