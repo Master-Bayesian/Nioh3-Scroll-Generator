@@ -19,11 +19,15 @@ WebView2 Runtime, normally already present on Windows.
 [Download the latest release](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/latest)
 · [Read the current release notes](packaging/release-notes.md)
 
-## 0.8.24 local preview
+## 0.8.25 local preview
 
-[0.8.23](docs/product/releases/v0.8.23.md) remains the public stable release. The [local candidate](docs/product/releases/v0.8.24.md) adds full Nioh 3 PC `3.1.1.0` (`Steam buildid 27649325`, save revision `0x0301_0001`) offline, save, GPU-accelerated scroll search, and live memory support—including Title Progress live editing on verified PC `3.1.1.0`—while keeping PC `3.0.2.0` compatibility. It also adds Shura Blood Jade `merchant_spent` tracking and authoritative available balance display across save and live modes; atomic backed-up save-mode writes into empty Shrine Battle Preparation preset slots (`0x7D6AB068`) with mandatory item locking; clean rebuild notices for dirty-marker loadout imports plus native Windows Save-As export with Explorer highlight; Soul Core reroll-counter (`+0x0C`) and star-renormalization fixes in Legal Edit and Crafting with clear zero-reroll 2-star audit reasons; and PC 3.x cross-role `context_digest` parity and exact version labels in executable hash mismatch diagnostics.
+[0.8.24](docs/product/releases/v0.8.24.md) remains the public stable release. The [local candidate](docs/product/releases/v0.8.25.md) integrates PR #78 and Issue #77 from community contributor `RUAAVICTOR` (`Saber_Li`): a redesigned three-column Loadout workspace with native Soul Core Onmyo mapping (84/84 verified against PC `3.1.1.0` archives, Yang 2 + Yin 6 talisman grid, style-switched equipment cards, attribute scratchpad, `-1 Set Bonus Requirements` calculation, and searchable pinned key-affix summary modal) while preserving empty-slot Shrine preset writes, native Save-As export with Explorer reveal, dirty-marker clean rebuilds, and full Chinese / English / Japanese localization; Skill Capacity Helper Sudama Shop Era/Region headers with a global `limit = 1` note, a clear game-bug badge and actionable-missing exclusion for the broken Hongo Yushima Ninja Note (`shop_key = 26154`, `mask = 0` in PC `3.0.2.0` / `3.1.1.0`, while preserving `claimed` status on legacy `2.0.0.2` saves), and PC 3.x gating for the 12 Shimabara DLC2 shops; plus clearer three-locale executable hash mismatch guidance and clean CI script classification.
 
 Direct equipped-gear overwrite remains deferred.
+
+## 0.8.24 highlights
+
+Adds full Nioh 3 PC `3.1.1.0` (`Steam buildid 27649325`, save revision `0x0301_0001`) offline, save, GPU-accelerated scroll search, and live memory support—including Title Progress live editing on verified PC `3.1.1.0`—while keeping PC `3.0.2.0` compatibility. Also adds Shura Blood Jade `merchant_spent` tracking and authoritative available balance display across save and live modes; atomic backed-up save-mode writes into empty Shrine Battle Preparation preset slots (`0x7D6AB068`) with mandatory item locking; clean rebuild notices for dirty-marker loadout imports plus native Windows Save-As export with Explorer highlight; Soul Core reroll-counter (`+0x0C`) and star-renormalization fixes in Legal Edit and Crafting with clear zero-reroll 2-star audit reasons; and PC 3.x cross-role `context_digest` parity and exact version labels in executable hash mismatch diagnostics.
 
 ## 0.8.23 highlights
 

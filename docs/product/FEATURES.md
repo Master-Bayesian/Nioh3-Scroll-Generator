@@ -1,5 +1,11 @@
 # Product feature catalog
 
+## [v0.8.25](releases/v0.8.25.md) (local release candidate)
+
+- **`LOADOUT-PRESETS` (PR #78, `RUAAVICTOR` / `Saber_Li`):** Rebuilds the Loadout workspace with a three-column layout, native Soul Core Onmyo talisman mapping (84/84 verified against PC `3.1.1.0` archives, Yang 2 + Yin 6 talisman grid), style-switched equipment cards, an attribute scratchpad, `-1 Set Bonus Requirements` calculation, and a searchable pinned key-affix summary modal, while preserving empty-slot Shrine Battle Preparation preset writes, native Windows Save-As export with Explorer reveal, dirty-marker clean rebuilds, and full `zh-CN`/`en-US`/`ja-JP` localization.
+- **`SKILL-CAPACITY` (Issue #77, `RUAAVICTOR` / `Saber_Li`):** Annotates Edo and Shimabara (DLC2) regional Sudama merchants with Era and Region headers and a global `limit = 1` note, marks the broken Hongo Yushima Ninja Note (`shop_key = 26154`, `mask = 0` in PC `3.0.2.0` / `3.1.1.0`) with an explicit game-bug badge and excludes it from actionable missing counts (while preserving `claimed` status on legacy `2.0.0.2` saves), and gates the 12 Shimabara DLC2 shops to PC 3.x saves.
+- **`SUPPORT-DIAGNOSTICS` & CI hygiene:** Clarifies executable hash mismatch guidance across `zh-CN`/`en-US`/`ja-JP` (prompting players to update Nioh 3 Studio or verify game files in Steam) and classifies CI verification scripts cleanly.
+
 ## [v0.8.24](releases/v0.8.24.md) (published stable)
 
 - **PC `3.1.1.0` full support (`Steam buildid 27649325`, save `0x0301_0001`):** Adds `pc_v3_01_01.json`, save revision `0x0301_0001` support (preserving all 6 new TLV tags and unchanged fixed inventory offsets), shifted PC `3.1.1.0` `Player` (`O`) runtime offsets, GPU-accelerated scroll search, and PC `3.1.1.0` Title Progress read/writer enablement (`WriterCapability::OrdinaryAndExistingDefeat`; live write verified on PC `3.0.2.0` while the PC `3.1.1.0` `selector=8915` hub scene remained fail-closed), while keeping PC `3.0.2.0` compatibility. Fixes cross-role PC 3.x `context_digest` parity (unblocking live scroll add and completion planning) and reports exact PC 3.x version labels in executable hash mismatch diagnostics.

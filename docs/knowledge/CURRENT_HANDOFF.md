@@ -1,6 +1,6 @@
 # Current release checkpoint — 2026-12-25
 
-[0.8.24](../product/releases/v0.8.24.md) is the published stable release, superseding [0.8.23](../product/releases/v0.8.23.md).
+[0.8.24](../product/releases/v0.8.24.md) is the published stable release, superseding [0.8.23](../product/releases/v0.8.23.md). Local release candidate [0.8.25 RC1](../product/releases/v0.8.25.md) is prepared on `codex/dlc2-pc30001` with the redesigned three-column Loadout workspace and native Soul Core Onmyo mapping (PR #78), Skill Capacity Helper Sudama Shop Era/Region annotations and `shop_key = 26154` game-bug warning (Issue #77), clearer three-locale executable hash mismatch guidance, and CI verification script classification (strictly local; not pushed, tagged, signed, or published).
 
 ## Published release evidence
 
