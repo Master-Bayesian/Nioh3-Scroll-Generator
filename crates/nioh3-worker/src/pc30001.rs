@@ -150,18 +150,15 @@ impl Installed {
     }
     fn has_fused_resources(&self) -> bool {
         use sha2::{Digest, Sha256};
-        // PC 3.0.2.0 executable and the parameter bytes actually loaded for this worker.
-        const QUALIFIED_EXECUTABLE: &str =
-            "1756a19a31bad186c96e5e2fbefd4513aeaaa83a428cca127b1e742ada4c19f2";
-        const QUALIFIED_PARAMETERS: &str =
-            "b9d673c9fe3539c3e8ec70bd9e6cdf26e50aa32cf6f0cfbae9df9938653223d6";
         *self.fused_resources.get_or_init(|| {
-            self.r.parameter_digest() == QUALIFIED_PARAMETERS
-                && std::fs::File::open(&self.path).is_ok_and(|mut executable| {
-                    let mut digest = Sha256::new();
-                    std::io::copy(&mut executable, &mut digest).is_ok()
-                        && format!("{:x}", digest.finalize()) == QUALIFIED_EXECUTABLE
-                })
+            std::fs::File::open(&self.path).is_ok_and(|mut executable| {
+                let mut digest = Sha256::new();
+                std::io::copy(&mut executable, &mut digest).is_ok()
+                    && is_qualified_fused_pair(
+                        &format!("{:x}", digest.finalize()),
+                        self.r.parameter_digest(),
+                    )
+            })
         })
     }
     fn map(&self, p: Profile) -> Option<&GraceMap> {
@@ -591,9 +588,44 @@ pub(crate) fn cache_matches(m: &GraceOutputMap, q: &SearchQuery) -> bool {
             )
 }
 
+/// Qualified `(executable_sha256, parameter_digest)` pairs approved for PC 3.x fused GPU search.
+const QUALIFIED_FUSED_PAIRS: [(&str, &str); 2] = [
+    // PC 3.0.2.0
+    (
+        "1756a19a31bad186c96e5e2fbefd4513aeaaa83a428cca127b1e742ada4c19f2",
+        "b9d673c9fe3539c3e8ec70bd9e6cdf26e50aa32cf6f0cfbae9df9938653223d6",
+    ),
+    // PC 3.1.1.0
+    (
+        "0c72e515813d2da37f52497d124803a3172e9d3b2829075795505c81c40a5f06",
+        "e389a513d15e5034f71f4ec6b85e3b4f9100e9f082af77fae2ca83dd21a50b83",
+    ),
+];
+
+pub(crate) fn is_qualified_fused_pair(executable_sha256: &str, parameter_digest: &str) -> bool {
+    QUALIFIED_FUSED_PAIRS
+        .iter()
+        .any(|&(exe, params)| executable_sha256 == exe && parameter_digest == params)
+}
+
 #[cfg(test)]
 mod enemy_name_tests {
     use super::*;
+
+    #[test]
+    fn fused_resource_qualification_accepts_302_and_311_pairs_and_rejects_mismatches() {
+        let (exe_302, params_302) = QUALIFIED_FUSED_PAIRS[0];
+        let (exe_311, params_311) = QUALIFIED_FUSED_PAIRS[1];
+        assert!(is_qualified_fused_pair(exe_302, params_302));
+        assert!(is_qualified_fused_pair(exe_311, params_311));
+        assert!(!is_qualified_fused_pair(exe_302, params_311));
+        assert!(!is_qualified_fused_pair(exe_311, params_302));
+        assert!(!is_qualified_fused_pair(
+            "0".repeat(64).as_str(),
+            params_311
+        ));
+        assert!(!is_qualified_fused_pair(exe_311, "0".repeat(64).as_str()));
+    }
 
     #[test]
     fn resolve_enemy_name_covers_original_only_keys_without_hex() {

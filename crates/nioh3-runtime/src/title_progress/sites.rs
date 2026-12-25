@@ -1,4 +1,4 @@
-//! PC 3.0.2.0 writer-only pins, independent of the legacy viewer.
+//! PC 3.0.2.0 and PC 3.1.1.0 writer-only pins, independent of the legacy viewer.
 use super::*;
 const WINDOWS: &[(u64, &str)] = &[
     (0x1390b80, "4053574883EC380F29742420488BF90F"),
@@ -11,6 +11,18 @@ const WINDOWS: &[(u64, &str)] = &[
     (0x3ef8a8, "C64114014883C4305BC3CCCC4883EC28"),
     (0x3f0ac0, "488BC448895808488968104889701848"),
     (0x3c95900, "BD0000000E000000BE0000000F000000C100000011000000260000001700000044000000180000007A00000019000000C4000000220000008400000024000000"),
+];
+const PC30101_WINDOWS: &[(u64, &str)] = &[
+    (0x1394e40, "4053574883EC380F29742420488BF90F"),
+    (0x26004f, "488B0D1A21C6040F28CEE8E24D1301"),
+    (0x5819a0, "4883EC28E86300000084C07510E81200"),
+    (0x581178, "48895C2408488974241048897C241841"),
+    (0x5814bc, "48895C2408574883EC20E89903000048"),
+    (0xae79e0, "4883EC28E863A8A9FF8B0883F9FF7304FFC189084883C428C3"),
+    (0xa7fcd4, "85D2742A48895C2408574883EC20E845"),
+    (0x3ef938, "C64114014883C4305BC3CCCC4883EC28"),
+    (0x3f0b50, "488BC448895808488968104889701848"),
+    (0x3c9a900, "BD0000000E000000BE0000000F000000C100000011000000260000001700000044000000180000007A00000019000000C4000000220000008400000024000000"),
 ];
 const HELPERS: &[(u32, u32)] = &[
     (0x2618a4, 184),
@@ -58,9 +70,79 @@ const HELPERS: &[(u32, u32)] = &[
     (0x3eff40, 64),
 ];
 const DIGEST: &str = "C58891B2170708C1A9B67BAEBF1C58F39993B7CA74973911F6111FC628499054";
-fn verify_windows(m: &dyn InventoryMemory) -> Result<(), RuntimeError> {
+const PC30101_HELPERS: &[(u32, u32)] = &[
+    (0x261908, 184),
+    (0x261eb0, 183),
+    (0x261fc8, 152),
+    (0xe9d49c, 31),
+    (0x58132c, 65),
+    (0x581370, 52),
+    (0x5813c0, 144),
+    (0x581450, 31),
+    (0x581484, 51),
+    (0x5815e8, 48),
+    (0x581638, 136),
+    (0x5816c0, 31),
+    (0x581864, 42),
+    (0x5818d4, 55),
+    (0x581924, 76),
+    (0x5819c4, 64),
+    (0x581a0c, 33),
+    (0x1ba7e92, 121),
+    (0x5878b8, 64),
+    (0x5fcb0, 17),
+    (0x5fcd8, 27),
+    (0x5fcf4, 44),
+    (0x5fd20, 17),
+    (0xa3074, 17),
+    (0xa7fd2c, 43),
+    (0xa7fd98, 67),
+    (0x864b90, 156),
+    (0x1af8e38, 120),
+    (0x2378c14, 74),
+    (0x2379ba4, 28),
+    (0x23d63e0, 64),
+    (0x3ef898, 172),
+    (0x3efa7c, 136),
+    (0x3efb04, 50),
+    (0x3efc20, 96),
+    (0x3efc80, 31),
+    (0x1b7a9ee, 49),
+    (0x3efe14, 153),
+    (0x3efeb0, 200),
+    (0x3f0b50, 273),
+    (0x1b7ab1e, 24),
+    (0x3f0d44, 64),
+    (0x3effd0, 64),
+];
+const PC30101_DIGEST: &str = "ECF38E8C8E18730B0DAE60202ABF8C41023879047CB7C264346794E23406C36B";
+
+struct SitePins {
+    windows: &'static [(u64, &'static str)],
+    helpers: &'static [(u32, u32)],
+    digest: &'static str,
+}
+
+fn pins_for(build: PlayerBuild) -> Result<SitePins, RuntimeError> {
+    match build {
+        PlayerBuild::Pc30002 => Ok(SitePins {
+            windows: WINDOWS,
+            helpers: HELPERS,
+            digest: DIGEST,
+        }),
+        PlayerBuild::Pc30101 => Ok(SitePins {
+            windows: PC30101_WINDOWS,
+            helpers: PC30101_HELPERS,
+            digest: PC30101_DIGEST,
+        }),
+        PlayerBuild::Pc202 => Err(invalid("Title writer requires PC 3.0.2.0 or 3.1.1.0")),
+    }
+}
+
+fn verify_windows(m: &dyn InventoryMemory, build: PlayerBuild) -> Result<(), RuntimeError> {
+    let pins = pins_for(build)?;
     let base = checked_pointer(m.module_base())?;
-    for &(rva, hex) in WINDOWS {
+    for &(rva, hex) in pins.windows {
         let bytes = read_bytes(m, base + rva, hex.len() / 2)?;
         if !crate::mutation::native_abi::hex(&bytes).eq_ignore_ascii_case(hex) {
             return Err(invalid("Title writer signature mismatch"));
@@ -68,16 +150,17 @@ fn verify_windows(m: &dyn InventoryMemory) -> Result<(), RuntimeError> {
     }
     Ok(())
 }
-pub(super) fn verify(m: &dyn InventoryMemory) -> Result<(), RuntimeError> {
-    verify_windows(m)?;
+pub(super) fn verify(m: &dyn InventoryMemory, build: PlayerBuild) -> Result<(), RuntimeError> {
+    let pins = pins_for(build)?;
+    verify_windows(m, build)?;
     let base = checked_pointer(m.module_base())?;
     let mut hash = Sha256::new();
-    for &(rva, len) in HELPERS {
+    for &(rva, len) in pins.helpers {
         hash.update(rva.to_le_bytes());
         hash.update(len.to_le_bytes());
         hash.update(read_bytes(m, base + u64::from(rva), len as usize)?);
     }
-    if format!("{:X}", hash.finalize()) != DIGEST {
+    if format!("{:X}", hash.finalize()) != pins.digest {
         return Err(invalid("Title helper signature mismatch"));
     }
     Ok(())
@@ -141,42 +224,117 @@ mod tests {
             .collect::<Vec<_>>();
         if let Some(dir) = std::env::var_os("NIOH3_TITLE_SECTIONS") {
             let path = std::path::PathBuf::from(dir);
-            let text = std::fs::read(path.join("Nioh3_v3.0.2.0.text.bin")).unwrap();
-            let data = std::fs::read(path.join("Nioh3_v3.0.2.0.rdata.bin")).unwrap();
-            for &(rv, len) in HELPERS {
-                ranges.push((u64::from(rv), len as usize))
-            }
-            for site in &catalog_30002().unwrap().sites {
-                ranges.push((site.rva, site.length))
-            }
-            for &(rv, n) in &ranges {
-                let (bytes, start) = if rv >= 0x3bf0000 {
-                    (&data, 0x3bf0000)
-                } else {
-                    (&text, 4096)
-                };
-                let i = (rv - start) as usize;
-                let entry = fixture.blocks.entry(rv).or_default();
-                if entry.len() < n {
-                    *entry = bytes[i..i + n].to_vec()
+            let text_path = path.join("Nioh3_v3.0.2.0.text.bin");
+            let data_path = path.join("Nioh3_v3.0.2.0.rdata.bin");
+            if text_path.is_file() && data_path.is_file() {
+                let text = std::fs::read(text_path).unwrap();
+                let data = std::fs::read(data_path).unwrap();
+                for &(rv, len) in HELPERS {
+                    ranges.push((u64::from(rv), len as usize))
                 }
-                assert_eq!(&entry[..n], &bytes[i..i + n]);
+                for site in &catalog_30002().unwrap().sites {
+                    ranges.push((site.rva, site.length))
+                }
+                for &(rv, n) in &ranges {
+                    let (bytes, start) = if rv >= 0x3bf0000 {
+                        (&data, 0x3bf0000)
+                    } else {
+                        (&text, 4096)
+                    };
+                    let i = (rv - start) as usize;
+                    let entry = fixture.blocks.entry(rv).or_default();
+                    if entry.len() < n {
+                        *entry = bytes[i..i + n].to_vec()
+                    }
+                    assert_eq!(&entry[..n], &bytes[i..i + n]);
+                }
+                verify(&fixture, PlayerBuild::Pc30002).unwrap();
+                verify_profile(&fixture, catalog_30002().unwrap()).unwrap();
+            } else {
+                verify_windows(&fixture, PlayerBuild::Pc30002).unwrap();
             }
-            verify(&fixture).unwrap();
-            verify_profile(&fixture, catalog_30002().unwrap()).unwrap();
         } else {
             // Without private sections still exercise each exact byte comparison.
-            verify_windows(&fixture).unwrap();
+            verify_windows(&fixture, PlayerBuild::Pc30002).unwrap();
         }
         for (rv, n) in ranges {
             for i in 0..n {
                 fixture.flip = Some(rv + i as u64);
                 let result = if WINDOWS.iter().any(|(at, s)| *at == rv && i < s.len() / 2) {
-                    verify_windows(&fixture)
+                    verify_windows(&fixture, PlayerBuild::Pc30002)
                 } else if HELPERS.iter().any(|(at, _)| u64::from(*at) == rv) {
-                    verify(&fixture)
+                    verify(&fixture, PlayerBuild::Pc30002)
                 } else {
                     verify_profile(&fixture, catalog_30002().unwrap())
+                };
+                assert!(result.is_err(), "{rv:x}+{i}");
+            }
+        }
+    }
+
+    #[test]
+    fn title_dispatch_writer_sites_30101_reject_every_byte_flip() {
+        let mut fixture = Fixture {
+            blocks: BTreeMap::new(),
+            flip: None,
+        };
+        for &(rva, text) in PC30101_WINDOWS {
+            fixture
+                .blocks
+                .insert(rva, crate::mutation::native_abi::hex_decode(text).unwrap());
+        }
+        assert_eq!(PC30101_WINDOWS.len(), 10);
+        assert_eq!(PC30101_HELPERS.len(), 43);
+        let mut ranges = PC30101_WINDOWS
+            .iter()
+            .map(|&(rv, s)| (rv, s.len() / 2))
+            .collect::<Vec<_>>();
+        if let Some(dir) = std::env::var_os("NIOH3_TITLE_SECTIONS") {
+            let path = std::path::PathBuf::from(dir);
+            let text_path = path.join("Nioh3_v3.1.1.0.text.bin");
+            let data_path = path.join("Nioh3_v3.1.1.0.rdata.bin");
+            if text_path.is_file() && data_path.is_file() {
+                let text = std::fs::read(text_path).unwrap();
+                let data = std::fs::read(data_path).unwrap();
+                for &(rv, len) in PC30101_HELPERS {
+                    ranges.push((u64::from(rv), len as usize))
+                }
+                for site in &catalog_30101().unwrap().sites {
+                    ranges.push((site.rva, site.length))
+                }
+                for &(rv, n) in &ranges {
+                    let (bytes, start) = if rv >= 0x3bf5000 {
+                        (&data, 0x3bf5000)
+                    } else {
+                        (&text, 4096)
+                    };
+                    let i = (rv - start) as usize;
+                    let entry = fixture.blocks.entry(rv).or_default();
+                    if entry.len() < n {
+                        *entry = bytes[i..i + n].to_vec()
+                    }
+                    assert_eq!(&entry[..n], &bytes[i..i + n]);
+                }
+                verify(&fixture, PlayerBuild::Pc30101).unwrap();
+                verify_profile(&fixture, catalog_30101().unwrap()).unwrap();
+            } else {
+                verify_windows(&fixture, PlayerBuild::Pc30101).unwrap();
+            }
+        } else {
+            verify_windows(&fixture, PlayerBuild::Pc30101).unwrap();
+        }
+        for (rv, n) in ranges {
+            for i in 0..n {
+                fixture.flip = Some(rv + i as u64);
+                let result = if PC30101_WINDOWS
+                    .iter()
+                    .any(|(at, s)| *at == rv && i < s.len() / 2)
+                {
+                    verify_windows(&fixture, PlayerBuild::Pc30101)
+                } else if PC30101_HELPERS.iter().any(|(at, _)| u64::from(*at) == rv) {
+                    verify(&fixture, PlayerBuild::Pc30101)
+                } else {
+                    verify_profile(&fixture, catalog_30101().unwrap())
                 };
                 assert!(result.is_err(), "{rv:x}+{i}");
             }

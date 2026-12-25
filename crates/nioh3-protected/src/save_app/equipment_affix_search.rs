@@ -97,9 +97,9 @@ impl SaveApplication {
         };
         if !matches!(
             version,
-            GameFileVersion(2, 0, 2, 0) | GameFileVersion(3, 0, 2, 0)
+            GameFileVersion(2, 0, 2, 0) | GameFileVersion(3, 0, 2, 0) | GameFileVersion(3, 1, 1, 0)
         ) || p["version"] != version.dotted()
-            || installed.is_some() != (p["version"] == "3.0.2.0")
+            || installed.is_some() != matches!(p["version"].as_str(), Some("3.0.2.0" | "3.1.1.0"))
         {
             return Err(err("UNSUPPORTED_ROUTE"));
         }
@@ -978,7 +978,16 @@ mod tests {
             exe: exe.clone(),
             cache: cache.clone(),
         };
-        let mut p = json!({"version":if pc.is_some(){"3.0.2.0"}else{"2.0.2.0"},"context_digest":"b".repeat(64),
+        let version = match (&pc, &exe) {
+            (Some(_), Some(file)) => {
+                let (a, b, c, d) = nioh3_runtime::file_version(file.to_str().unwrap())
+                    .map_err(HostError::from_runtime)?
+                    .tuple();
+                GameFileVersion(a, b, c, d).dotted()
+            }
+            _ => "2.0.2.0".to_owned(),
+        };
+        let mut p = json!({"version":version,"context_digest":"b".repeat(64),
             "source_sha256":sha256_file(&path)?,"snapshot_id":"test","save_id":"test","target":"save","revision":1,"major":"weapon","subtype":1,
             "action":"catalog","level":170,"plus":0,"difficulty":4,"rarity":4,"hell":false,"set_plus":"any","want":[],
             "policy":{"seeds":256,"millis":15000,"items":2,"evaluations":65536,"alternatives":1}});

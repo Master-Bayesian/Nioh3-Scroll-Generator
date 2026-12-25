@@ -101,13 +101,13 @@ fn pc3_hotfix_version_mismatch_stays_blocked_for_live_operations() {
         .iter()
         .find(|value| value["code"] == "game_version")
         .unwrap();
-    assert_eq!(version_diff["expected"], "3.0.2.0");
+    assert_eq!(version_diff["expected"], "3.1.1.0");
     assert_eq!(version_diff["actual"], "3.0.3.0");
     let hash_diff = differences
         .iter()
         .find(|value| value["code"] == "executable_sha256")
         .unwrap();
-    assert_eq!(hash_diff["expected"], nioh3_runtime::pc30001::V30002_SHA256);
+    assert_eq!(hash_diff["expected"], nioh3_runtime::pc30001::V30101_SHA256);
     assert!(session.accept(&identity, "", true, true).is_err());
     assert!(session
         .require_feature(&identity, "live_equipment_add")

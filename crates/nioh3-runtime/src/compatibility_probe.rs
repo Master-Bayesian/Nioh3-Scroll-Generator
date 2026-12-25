@@ -8,12 +8,13 @@ use crate::inventory::InventoryMemory;
 use crate::platform::ModuleRange;
 use serde_json::{json, Value};
 
-const CANDIDATES: [&str; 5] = [
+const CANDIDATES: [&str; 6] = [
     "2.0.0.2",
     "2.0.1.0",
     "2.0.2.0",
     crate::pc30001::VERSION,
     crate::pc30001::V30002_VERSION,
+    crate::pc30001::V30101_VERSION,
 ];
 const NOTE: &str = "Character structure checks only; a match does not verify field semantics, native code, resources, or permission to write.";
 

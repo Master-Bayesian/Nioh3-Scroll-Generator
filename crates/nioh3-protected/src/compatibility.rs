@@ -37,6 +37,10 @@ impl ExecutableIdentity {
                 && self
                     .sha256
                     .eq_ignore_ascii_case(nioh3_runtime::pc30001::V30002_SHA256))
+            || (self.version == "3.1.1.0"
+                && self
+                    .sha256
+                    .eq_ignore_ascii_case(nioh3_runtime::pc30001::V30101_SHA256))
     }
     pub(crate) fn player_build(&self) -> Option<nioh3_runtime::player_build::PlayerBuild> {
         nioh3_runtime::player_build::PlayerBuild::verified(&self.version, &self.sha256)
@@ -44,7 +48,7 @@ impl ExecutableIdentity {
     pub fn supported(&self) -> bool {
         matches!(
             self.version.as_str(),
-            "2.0.0.2" | "2.0.1.0" | "2.0.2.0" | "3.0.1.0" | "3.0.2.0"
+            "2.0.0.2" | "2.0.1.0" | "2.0.2.0" | "3.0.1.0" | "3.0.2.0" | "3.1.1.0"
         )
     }
 }
@@ -69,14 +73,17 @@ fn differences(identity: &ExecutableIdentity) -> Vec<Difference> {
             }
             build.sha256()
         } else if is_pc3 {
-            nioh3_runtime::pc30001::V30002_SHA256
+            nioh3_runtime::pc30001::V30101_SHA256
         } else {
             nioh3_runtime::INVENTORY_EXECUTABLE_SHA256
         };
-    if !matches!(identity.version.as_str(), "2.0.2.0" | "3.0.1.0" | "3.0.2.0") {
+    if !matches!(
+        identity.version.as_str(),
+        "2.0.2.0" | "3.0.1.0" | "3.0.2.0" | "3.1.1.0"
+    ) {
         result.push(Difference {
             code: "game_version",
-            expected: if is_pc3 { "3.0.2.0" } else { "2.0.2.0" }.into(),
+            expected: if is_pc3 { "3.1.1.0" } else { "2.0.2.0" }.into(),
             actual: identity.version.clone(),
         });
     }
@@ -109,17 +116,21 @@ fn feature_flags(identity: &ExecutableIdentity) -> [(&'static str, bool); 14] {
         ("live_prestige", identity.player_build().is_some()),
         (
             "live_title_progress",
-            identity.player_build() == Some(nioh3_runtime::player_build::PlayerBuild::Pc30002),
+            identity
+                .player_build()
+                .is_some_and(nioh3_runtime::player_build::PlayerBuild::is_pc3),
         ),
         ("live_player_resources", identity.player_build().is_some()),
         (
             "live_shura_jade",
-            identity.player_build() == Some(nioh3_runtime::player_build::PlayerBuild::Pc30002),
+            identity
+                .player_build()
+                .is_some_and(nioh3_runtime::player_build::PlayerBuild::is_pc3),
         ),
         ("live_equipment_add", identity.version == "2.0.2.0" || pc3),
         (
             "live_skill_capacity_markers",
-            identity.version == "3.0.2.0" && identity.reference(),
+            matches!(identity.version.as_str(), "3.0.2.0" | "3.1.1.0") && identity.reference(),
         ),
         (
             "live_count_edit",
@@ -135,8 +146,9 @@ fn feature_flags(identity: &ExecutableIdentity) -> [(&'static str, bool); 14] {
 }
 
 /// Title Progress live writing is enabled strictly for verified PC 3.0.2.0
-/// (`PlayerBuild::Pc30002`, exact FILEVERSION and `V30002_SHA256`), backed by
-/// NtContinue DR7 resurrection prevention and Stage 3A/3B reload verification.
+/// (`PlayerBuild::Pc30002`, `V30002_SHA256`) and PC 3.1.1.0
+/// (`PlayerBuild::Pc30101`, `V30101_SHA256`), backed by NtContinue DR7
+/// resurrection prevention and Stage 3A/3B reload verification.
 /// All other versions and hash mismatches fail closed with
 /// `TITLE_PROGRESS_UNSUPPORTED`; event rows, excluded side-path keys, and
 /// zero-count/absent defeat rows remain fail-closed read-only in policy.
@@ -145,7 +157,10 @@ pub(crate) fn title_writer(
     identity: &ExecutableIdentity,
 ) -> Result<nioh3_runtime::title_progress::WriterCapability, HostError> {
     validate_feature(identity, "live_title_progress").map_err(|_| {
-        HostError::coded("TITLE_PROGRESS_UNSUPPORTED", "Verified PC 3.0.2.0 required")
+        HostError::coded(
+            "TITLE_PROGRESS_UNSUPPORTED",
+            "Verified PC 3.0.2.0 or 3.1.1.0 required",
+        )
     })?;
     Ok(nioh3_runtime::title_progress::WriterCapability::OrdinaryAndExistingDefeat)
 }
@@ -757,6 +772,46 @@ fn pc30002_matches_reference_when_hash_matches_and_blocks_mismatch() {
 }
 
 #[test]
+fn pc30101_matches_reference_when_hash_matches_and_blocks_mismatch() {
+    let mut id = ExecutableIdentity {
+        pid: 43,
+        creation_filetime: 1,
+        path: "installed.exe".into(),
+        version: "3.1.1.0".into(),
+        sha256: nioh3_runtime::pc30001::V30101_SHA256.to_lowercase(),
+    };
+    assert!(id.supported() && id.reference());
+    assert!(validate_feature(&id, "native_generation").is_err());
+    for feature in [
+        "live_title_progress",
+        "live_shura_jade",
+        "live_skill_capacity_markers",
+        "live_prestige",
+        "live_player_resources",
+        "live_scroll_add",
+        "live_equipment_add",
+    ] {
+        assert!(validate_feature(&id, feature).is_ok(), "{feature}");
+    }
+    let mut session = CompatibilitySession::default();
+    let report = session.report(&id);
+    assert_eq!(report["reference_match"], true);
+    assert_eq!(report["warning"], false);
+    assert!(differences(&id).is_empty());
+    assert!(session.require(&id).is_ok());
+    id.sha256 = "bad".into();
+    assert!(id.supported() && !id.reference());
+    assert!(validate_feature(&id, "live_title_progress").is_err());
+    assert!(validate_feature(&id, "live_shura_jade").is_err());
+    assert!(validate_feature(&id, "live_skill_capacity_markers").is_err());
+    let diffs = differences(&id);
+    assert_eq!(diffs.len(), 1);
+    assert_eq!(diffs[0].code, "executable_sha256");
+    assert_eq!(diffs[0].expected, nioh3_runtime::pc30001::V30101_SHA256);
+    assert!(session.require(&id).is_err());
+}
+
+#[test]
 fn skill_capacity_markers_require_the_exact_pc302_reference() {
     let mut identity = ExecutableIdentity {
         pid: 1,
@@ -765,6 +820,9 @@ fn skill_capacity_markers_require_the_exact_pc302_reference() {
         version: "3.0.2.0".into(),
         sha256: nioh3_runtime::pc30001::V30002_SHA256.to_owned(),
     };
+    assert!(validate_feature(&identity, "live_skill_capacity_markers").is_ok());
+    identity.version = "3.1.1.0".into();
+    identity.sha256 = nioh3_runtime::pc30001::V30101_SHA256.to_owned();
     assert!(validate_feature(&identity, "live_skill_capacity_markers").is_ok());
     identity.sha256 = "a".repeat(64);
     assert!(validate_feature(&identity, "live_skill_capacity_markers").is_err());
@@ -776,17 +834,23 @@ fn skill_capacity_markers_require_the_exact_pc302_reference() {
 #[cfg(windows)]
 #[test]
 fn title_writer_enables_ordinary_and_existing_defeat_only_for_verified_pc30002() {
-    let pc30002 = ExecutableIdentity {
-        pid: 42,
-        creation_filetime: 1,
-        path: "Nioh3.exe".into(),
-        version: "3.0.2.0".into(),
-        sha256: nioh3_runtime::pc30001::V30002_SHA256.to_lowercase(),
-    };
-    assert_eq!(
-        title_writer(&pc30002),
-        Ok(nioh3_runtime::title_progress::WriterCapability::OrdinaryAndExistingDefeat)
-    );
+    for (version, sha256) in [
+        ("3.0.2.0", nioh3_runtime::pc30001::V30002_SHA256),
+        ("3.1.1.0", nioh3_runtime::pc30001::V30101_SHA256),
+    ] {
+        let verified = ExecutableIdentity {
+            pid: 42,
+            creation_filetime: 1,
+            path: "Nioh3.exe".into(),
+            version: version.into(),
+            sha256: sha256.to_lowercase(),
+        };
+        assert_eq!(
+            title_writer(&verified),
+            Ok(nioh3_runtime::title_progress::WriterCapability::OrdinaryAndExistingDefeat),
+            "{version}"
+        );
+    }
 
     for (label, version, sha256) in [
         ("pc30001", "3.0.1.0", nioh3_runtime::pc30001::SHA256),
@@ -796,6 +860,12 @@ fn title_writer_enables_ordinary_and_existing_defeat_only_for_verified_pc30002()
             nioh3_runtime::INVENTORY_EXECUTABLE_SHA256,
         ),
         ("pc30002_sha_mismatch", "3.0.2.0", "bad_sha256"),
+        ("pc30101_sha_mismatch", "3.1.1.0", "bad_sha256"),
+        (
+            "pc30101_with_302_sha",
+            "3.1.1.0",
+            nioh3_runtime::pc30001::V30002_SHA256,
+        ),
     ] {
         let id = ExecutableIdentity {
             pid: 42,

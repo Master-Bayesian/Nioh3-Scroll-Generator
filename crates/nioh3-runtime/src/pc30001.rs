@@ -1,4 +1,4 @@
-//! PC 3.00.01 (Steam 27377563) and PC 3.00.02 (Steam 27435997) runtime constants.
+//! PC 3.00.01 (Steam 27377563), PC 3.00.02 (Steam 27435997), and PC 3.01.01 (Steam 27649325) runtime constants.
 pub const DISPLAY: &str = "PC v3.00.01";
 pub const VERSION: &str = "3.0.1.0";
 pub const SHA256: &str = "C1FF753823564C55EFF9C5615737488EC62873B7BEEA64414E8E4A89508E2890";
@@ -33,11 +33,26 @@ pub const V30002_MENU_METHODS: [u64; 8] = [
     0x1F15698, 0x1F364DC, 0xB23EF0, 0x1F30CDC, 0x1F6B804, 0x982C10, 0x7C6AD0, 0x1F29658,
 ];
 
+pub const V30101_DISPLAY: &str = "PC v3.01.01";
+pub const V30101_VERSION: &str = "3.1.1.0";
+pub const V30101_SHA256: &str = "0C72E515813D2DA37F52497D124803A3172E9D3B2829075795505C81C40A5F06";
+pub const V30101_MANAGER: u64 = 0x4EB9DB0;
+pub const V30101_PLAYER: u64 = 0x4EBA0D0;
+pub const V30101_PLAYER_VTABLE: u64 = 0x435CFD8;
+pub const V30101_DISPATCH_OWNER: u64 = 0x4EC2170;
+pub const V30101_ENTITLEMENT: u64 = 0x4EC2980;
+pub const V30101_EQUIPMENT_MODE: u64 = 0x4A41B90;
+pub const V30101_CAPACITY_GETTER: u64 = 0x23735D8;
+pub const V30101_MENU_METHODS: [u64; 8] = [
+    0x1F19A18, 0x1F3A85C, 0xB240D0, 0x1F3505C, 0x1F6FB84, 0x9842E0, 0x7C88A0, 0x1F2D9D8,
+];
+
 /// Pinned PC 3.x executable build selected by version, tuple, or display string.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pc3Build {
     V30001,
     V30002,
+    V30101,
 }
 
 impl Pc3Build {
@@ -45,6 +60,7 @@ impl Pc3Build {
         match version {
             VERSION => Some(Self::V30001),
             V30002_VERSION => Some(Self::V30002),
+            V30101_VERSION => Some(Self::V30101),
             _ => None,
         }
     }
@@ -53,6 +69,7 @@ impl Pc3Build {
         match version {
             (3, 0, 1, 0) => Some(Self::V30001),
             (3, 0, 2, 0) => Some(Self::V30002),
+            (3, 1, 1, 0) => Some(Self::V30101),
             _ => None,
         }
     }
@@ -61,6 +78,7 @@ impl Pc3Build {
         match display {
             DISPLAY => Some(Self::V30001),
             V30002_DISPLAY => Some(Self::V30002),
+            V30101_DISPLAY => Some(Self::V30101),
             _ => None,
         }
     }
@@ -69,6 +87,7 @@ impl Pc3Build {
         match self {
             Self::V30001 => VERSION,
             Self::V30002 => V30002_VERSION,
+            Self::V30101 => V30101_VERSION,
         }
     }
 
@@ -76,6 +95,7 @@ impl Pc3Build {
         match self {
             Self::V30001 => DISPLAY,
             Self::V30002 => V30002_DISPLAY,
+            Self::V30101 => V30101_DISPLAY,
         }
     }
 
@@ -83,6 +103,7 @@ impl Pc3Build {
         match self {
             Self::V30001 => "pc_v3_00_01",
             Self::V30002 => "pc_v3_00_02",
+            Self::V30101 => "pc_v3_01_01",
         }
     }
 
@@ -90,6 +111,7 @@ impl Pc3Build {
         match self {
             Self::V30001 => SHA256,
             Self::V30002 => V30002_SHA256,
+            Self::V30101 => V30101_SHA256,
         }
     }
 
@@ -97,6 +119,7 @@ impl Pc3Build {
         match self {
             Self::V30001 => MANAGER,
             Self::V30002 => V30002_MANAGER,
+            Self::V30101 => V30101_MANAGER,
         }
     }
 
@@ -104,6 +127,7 @@ impl Pc3Build {
         match self {
             Self::V30001 => PLAYER,
             Self::V30002 => V30002_PLAYER,
+            Self::V30101 => V30101_PLAYER,
         }
     }
 
@@ -111,6 +135,7 @@ impl Pc3Build {
         match self {
             Self::V30001 => PLAYER_VTABLE,
             Self::V30002 => V30002_PLAYER_VTABLE,
+            Self::V30101 => V30101_PLAYER_VTABLE,
         }
     }
 
@@ -118,6 +143,7 @@ impl Pc3Build {
         match self {
             Self::V30001 => DISPATCH_OWNER,
             Self::V30002 => V30002_DISPATCH_OWNER,
+            Self::V30101 => V30101_DISPATCH_OWNER,
         }
     }
 
@@ -125,6 +151,7 @@ impl Pc3Build {
         match self {
             Self::V30001 => ENTITLEMENT,
             Self::V30002 => V30002_ENTITLEMENT,
+            Self::V30101 => V30101_ENTITLEMENT,
         }
     }
 
@@ -132,6 +159,7 @@ impl Pc3Build {
         match self {
             Self::V30001 => EQUIPMENT_MODE,
             Self::V30002 => V30002_EQUIPMENT_MODE,
+            Self::V30101 => V30101_EQUIPMENT_MODE,
         }
     }
 
@@ -139,6 +167,7 @@ impl Pc3Build {
         match self {
             Self::V30001 => CAPACITY_GETTER,
             Self::V30002 => V30002_CAPACITY_GETTER,
+            Self::V30101 => V30101_CAPACITY_GETTER,
         }
     }
 
@@ -146,6 +175,7 @@ impl Pc3Build {
         match self {
             Self::V30001 => MENU_METHODS,
             Self::V30002 => V30002_MENU_METHODS,
+            Self::V30101 => V30101_MENU_METHODS,
         }
     }
 
@@ -153,6 +183,7 @@ impl Pc3Build {
         match self {
             Self::V30001 => 0x2525DC7,
             Self::V30002 => 0x25272F3,
+            Self::V30101 => 0x252AFE7,
         }
     }
 
@@ -160,6 +191,7 @@ impl Pc3Build {
         match self {
             Self::V30001 => 0x48F9F90,
             Self::V30002 => 0x48FAFA0,
+            Self::V30101 => 0x48FFFC0,
         }
     }
 
@@ -167,6 +199,7 @@ impl Pc3Build {
         match self {
             Self::V30001 => 0x48FAC90,
             Self::V30002 => 0x48FBC90,
+            Self::V30101 => 0x4900CB0,
         }
     }
 
@@ -174,6 +207,7 @@ impl Pc3Build {
         match self {
             Self::V30001 => 0x48FAC80,
             Self::V30002 => 0x48FBC80,
+            Self::V30101 => 0x4900CA0,
         }
     }
 
@@ -181,6 +215,7 @@ impl Pc3Build {
         match self {
             Self::V30001 => 0x435F978,
             Self::V30002 => 0x43609A8,
+            Self::V30101 => 0x43659A0,
         }
     }
 
@@ -188,6 +223,7 @@ impl Pc3Build {
         match self {
             Self::V30001 => 0x4336230,
             Self::V30002 => 0x4336B80,
+            Self::V30101 => 0x433C268,
         }
     }
 
@@ -195,17 +231,22 @@ impl Pc3Build {
         match self {
             Self::V30001 => 0x434ABF8,
             Self::V30002 => 0x434BFB8,
+            Self::V30101 => 0x4350FA8,
         }
     }
 
     pub const fn menu_parent_vt_128(self) -> u64 {
-        0x325140
+        match self {
+            Self::V30001 | Self::V30002 => 0x325140,
+            Self::V30101 => 0x3251E0,
+        }
     }
 
     pub const fn menu_parent_vt_b0(self) -> u64 {
         match self {
             Self::V30001 => 0x21C50D4,
             Self::V30002 => 0x21C6600,
+            Self::V30101 => 0x21CA1DC,
         }
     }
 }

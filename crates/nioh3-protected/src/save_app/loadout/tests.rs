@@ -1,8 +1,17 @@
 use super::*;
+use crate::loadout::project;
 use crate::Contract;
 use nioh3_domain::loadout::{preset, SourceSelection, STRIDE};
 use nioh3_save::{loadout::inspect, UserLayout};
 use std::fs;
+
+#[allow(clippy::unwrap_used)]
+fn installed_version(exe: &std::ffi::OsStr) -> GameFileVersion {
+    let (a, b, c, d) = nioh3_runtime::file_version(exe.to_str().unwrap())
+        .unwrap()
+        .tuple();
+    GameFileVersion(a, b, c, d)
+}
 
 #[test]
 fn loadout_eligibility_precedes_assignment_and_revalidation() -> Result<()> {
@@ -380,7 +389,7 @@ fn loadout_review_prepare_commit_and_reimport(
         tmp.join("state"),
         &root.join("data"),
         exe.clone().into(),
-        GameFileVersion(3, 0, 2, 0),
+        installed_version(&exe),
         &root.join("packages/contracts"),
         None,
     )?;
@@ -663,7 +672,7 @@ fn loadout_capacity_aliases_and_storage() -> std::result::Result<(), Box<dyn std
         std::env::temp_dir().join(new_snapshot_id()),
         &data,
         exe.clone().into(),
-        GameFileVersion(3, 0, 2, 0),
+        installed_version(&exe),
         &root.join("packages/contracts"),
         None,
     )?;
@@ -779,7 +788,7 @@ fn loadout_build_relevant_matching_and_closed_exclusion_reasons(
         tmp.join("state"),
         &root.join("data"),
         exe.clone().into(),
-        GameFileVersion(3, 0, 2, 0),
+        installed_version(&exe),
         &root.join("packages/contracts"),
         None,
     )?;
@@ -932,8 +941,8 @@ fn loadout_five_sample_offline_regression() -> std::result::Result<(), Box<dyn s
     let mut app = SaveApplication::from_pc30001_with_contract(
         tmp.join("state"),
         &root.join("data"),
-        exe.into(),
-        GameFileVersion(3, 0, 2, 0),
+        exe.clone().into(),
+        installed_version(&exe),
         &root.join("packages/contracts"),
         None,
     )?;
@@ -1380,7 +1389,7 @@ fn loadout_prepare_preset_end_to_end_and_guards(
         tmp.join("state"),
         &root.join("data"),
         exe.clone().into(),
-        GameFileVersion(3, 0, 2, 0),
+        installed_version(&exe),
         &root.join("packages/contracts"),
         None,
     )?;
@@ -1719,7 +1728,7 @@ fn loadout_readonly_index_and_detail_preserve_pending_review_token(
         tmp.join("state"),
         &root.join("data"),
         exe.clone().into(),
-        GameFileVersion(3, 0, 2, 0),
+        installed_version(&exe),
         &root.join("packages/contracts"),
         None,
     )?;
@@ -1854,7 +1863,7 @@ fn loadout_review_unpurified_soul_core_matches_preset_eligibility(
         tmp.join("state"),
         &root.join("data"),
         exe.clone().into(),
-        GameFileVersion(3, 0, 2, 0),
+        installed_version(&exe),
         &root.join("packages/contracts"),
         None,
     )?;
@@ -2069,7 +2078,7 @@ fn loadout_create_missing_two_star_soul_core_sets_reroll_count_and_audits_natura
         tmp.join("state"),
         &root.join("data"),
         exe.clone().into(),
-        GameFileVersion(3, 0, 2, 0),
+        installed_version(&exe),
         &root.join("packages/contracts"),
         None,
     )?;
@@ -2336,7 +2345,7 @@ fn loadout_dirty_marker_accessory_clean_rebuild_and_preset_chain(
         tmp.join("state"),
         &root.join("data"),
         exe.clone().into(),
-        GameFileVersion(3, 0, 2, 0),
+        installed_version(&exe),
         &root.join("packages/contracts"),
         None,
     )?;

@@ -5,7 +5,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::{user_layout::PC30001_REVISION, DecryptedSave, SaveReadError};
+use crate::{
+    user_layout::{PC30001_REVISION, PC30101_REVISION},
+    DecryptedSave, SaveReadError,
+};
 
 const CAPACITY: u32 = 0x6EEA_1A44;
 const BAG: u32 = 0xE255_E585;
@@ -126,7 +129,7 @@ impl CatalogVersion {
     fn from_revision(revision: u32) -> Option<Self> {
         match revision {
             0x0202_0000 => Some(Self::Pc202),
-            PC30001_REVISION => Some(Self::Pc301),
+            PC30001_REVISION | PC30101_REVISION => Some(Self::Pc301),
             _ => None,
         }
     }
@@ -674,9 +677,12 @@ mod tests {
     #[test]
     fn filters_by_save_revision_even_with_the_same_legacy_layout() -> Result<(), SaveReadError> {
         let (bytes, catalog) = sample();
-        for (revision, expected_regions) in
-            [(0x0201_0000, 0), (0x0202_0000, 1), (PC30001_REVISION, 2)]
-        {
+        for (revision, expected_regions) in [
+            (0x0201_0000, 0),
+            (0x0202_0000, 1),
+            (PC30001_REVISION, 2),
+            (PC30101_REVISION, 2),
+        ] {
             let report = read_skills(
                 &bytes,
                 Catalog::load(&catalog)?,

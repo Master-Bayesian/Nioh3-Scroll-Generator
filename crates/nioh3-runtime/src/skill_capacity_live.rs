@@ -6,12 +6,22 @@ use crate::{ModuleRange, ProcessIdentity, RuntimeError};
 
 const MARKER_ROOT: u64 = 0x4EB4D30;
 const WORLD_WRAPPER: u64 = 0x4EB50B8;
+const V30101_MARKER_ROOT: u64 = 0x4EB9D40;
+const V30101_WORLD_WRAPPER: u64 = 0x4EBA0C8;
 const LIST_HEAD: u64 = 0x23B8;
 const SLOT_OFFSET: u64 = 0x14;
 const SLOT_BYTES: usize = 12;
 // Live nodes store a fixed array, unlike the counted save TLV groups.
 const SLOT_COUNT: usize = 50;
 const EMPTY: [u8; SLOT_BYTES] = [0; SLOT_BYTES];
+
+pub const fn marker_globals_for(build: crate::pc30001::Pc3Build) -> Option<(u64, u64)> {
+    match build {
+        crate::pc30001::Pc3Build::V30001 => None,
+        crate::pc30001::Pc3Build::V30002 => Some((MARKER_ROOT, WORLD_WRAPPER)),
+        crate::pc30001::Pc3Build::V30101 => Some((V30101_MARKER_ROOT, V30101_WORLD_WRAPPER)),
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Owner {
@@ -24,6 +34,9 @@ struct Owner {
 pub trait MarkerMemory {
     fn identity(&self) -> ProcessIdentity;
     fn module(&self) -> ModuleRange;
+    fn marker_globals(&self) -> (u64, u64) {
+        (MARKER_ROOT, WORLD_WRAPPER)
+    }
     fn read(&self, address: u64, size: usize) -> Result<Vec<u8>, RuntimeError>;
     fn write_slot(&self, address: u64, bytes: &[u8; SLOT_BYTES]) -> Result<(), RuntimeError>;
 }
@@ -57,7 +70,9 @@ impl std::fmt::Display for MarkerError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Memory(error) => write!(f, "{error}"),
-            Self::UnsupportedExecutable => f.write_str("Map markers require the verified PC 3.0.2.0 executable."),
+            Self::UnsupportedExecutable => {
+                f.write_str("Map markers require a verified PC 3.0.2.0 or 3.1.1.0 executable.")
+            }
             Self::InvalidList => f.write_str("The game's marker list failed structural validation."),
             Self::EraNotInitialized => f.write_str("Place a marker in this era in the game to initialize its marker list."),
             Self::SlotUnavailable => f.write_str("The era has no empty marker slot for this point."),
@@ -170,6 +185,7 @@ fn pointer(memory: &impl MarkerMemory, address: u64) -> Result<u64, MarkerError>
 
 fn owner(memory: &impl MarkerMemory) -> Result<Owner, MarkerError> {
     let module = memory.module();
+    let (marker_root_rva, world_wrapper_rva) = memory.marker_globals();
     let address = |rva| {
         if !module.contains_offset(rva, 8) {
             return Err(MarkerError::InvalidList);
@@ -179,8 +195,8 @@ fn owner(memory: &impl MarkerMemory) -> Result<Owner, MarkerError> {
     Ok(Owner {
         process: memory.identity(),
         module_base: module.base,
-        world_wrapper: pointer(memory, address(WORLD_WRAPPER)?)?,
-        marker_root: pointer(memory, address(MARKER_ROOT)?)?,
+        world_wrapper: pointer(memory, address(world_wrapper_rva)?)?,
+        marker_root: pointer(memory, address(marker_root_rva)?)?,
     })
 }
 
@@ -359,6 +375,7 @@ impl MarkerSession {
 pub struct GameMarkerMemory {
     reader: crate::ReadOnlyProcess,
     writes: bool,
+    globals: (u64, u64),
 }
 
 #[cfg(windows)]
@@ -366,12 +383,27 @@ impl GameMarkerMemory {
     pub fn open(pid: u32, creation: u64, writes: bool) -> Result<Self, MarkerError> {
         let reader = crate::ReadOnlyProcess::open(pid, crate::GAME_MODULE_NAME, Some(creation))?;
         let path = reader.image_path()?;
-        if crate::file_version(&path)?.display() != "3.0.2.0"
-            || !crate::file_sha256(&path)?.eq_ignore_ascii_case(crate::pc30001::V30002_SHA256)
-        {
-            return Err(MarkerError::UnsupportedExecutable);
-        }
-        Ok(Self { reader, writes })
+        let version = crate::file_version(&path)?.display();
+        let sha = crate::file_sha256(&path)?;
+        let build = match version.as_str() {
+            crate::pc30001::V30002_VERSION
+                if sha.eq_ignore_ascii_case(crate::pc30001::V30002_SHA256) =>
+            {
+                crate::pc30001::Pc3Build::V30002
+            }
+            crate::pc30001::V30101_VERSION
+                if sha.eq_ignore_ascii_case(crate::pc30001::V30101_SHA256) =>
+            {
+                crate::pc30001::Pc3Build::V30101
+            }
+            _ => return Err(MarkerError::UnsupportedExecutable),
+        };
+        let globals = marker_globals_for(build).ok_or(MarkerError::UnsupportedExecutable)?;
+        Ok(Self {
+            reader,
+            writes,
+            globals,
+        })
     }
 }
 
@@ -382,6 +414,9 @@ impl MarkerMemory for GameMarkerMemory {
     }
     fn module(&self) -> ModuleRange {
         self.reader.module_range()
+    }
+    fn marker_globals(&self) -> (u64, u64) {
+        self.globals
     }
     fn read(&self, address: u64, size: usize) -> Result<Vec<u8>, RuntimeError> {
         self.reader.read_bounded(address, size)
@@ -576,5 +611,18 @@ mod tests {
         });
         assert!(!session.inspect(&memory)?.uncertain);
         Ok(())
+    }
+
+    #[test]
+    fn marker_globals_resolve_relocated_v30101_pointers() {
+        assert_eq!(marker_globals_for(crate::pc30001::Pc3Build::V30001), None);
+        assert_eq!(
+            marker_globals_for(crate::pc30001::Pc3Build::V30002),
+            Some((0x4EB4D30, 0x4EB50B8))
+        );
+        assert_eq!(
+            marker_globals_for(crate::pc30001::Pc3Build::V30101),
+            Some((0x4EB9D40, 0x4EBA0C8))
+        );
     }
 }

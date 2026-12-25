@@ -86,11 +86,14 @@ pub(crate) const fn eye_target_grade(old_grade: u8, revision: u8) -> u8 {
 }
 
 fn save_version_matches(selected: GameFileVersion, installed: GameFileVersion) -> bool {
-    // The original selector remains valid for both builds with this save layout.
+    // The original selector remains valid across reviewed builds with this save layout.
     matches!(
         (selected, installed),
-        (GameFileVersion(3, 0, 1, 0), GameFileVersion(3, 0, 1 | 2, 0))
-            | (GameFileVersion(3, 0, 2, 0), GameFileVersion(3, 0, 2, 0))
+        (
+            GameFileVersion(3, 0, 1, 0),
+            GameFileVersion(3, 0, 1 | 2, 0) | GameFileVersion(3, 1, 1, 0)
+        ) | (GameFileVersion(3, 0, 2, 0), GameFileVersion(3, 0, 2, 0))
+            | (GameFileVersion(3, 1, 1, 0), GameFileVersion(3, 1, 1, 0))
     )
 }
 
@@ -725,15 +728,26 @@ impl SaveApplication {
 mod tests {
     use super::*;
 
+    fn installed_version(exe: &std::ffi::OsStr) -> Result<GameFileVersion, String> {
+        let path = exe
+            .to_str()
+            .ok_or_else(|| "non-UTF-8 executable path".to_owned())?;
+        let (a, b, c, d) = nioh3_runtime::file_version(path)
+            .map_err(|e| e.to_string())?
+            .tuple();
+        Ok(GameFileVersion(a, b, c, d))
+    }
+
     #[test]
     fn clear_keeps_high_bits_through_both_hosts() -> Result<(), String> {
         let Some(exe) = std::env::var_os("NIOH3_PC30001_EXECUTABLE") else {
             return Ok(());
         };
+        let version = installed_version(&exe)?;
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let install = Installed::open(
             exe.into(),
-            GameFileVersion(3, 0, 2, 0),
+            version,
             &root.join("data"),
             &root.join("packages/contracts"),
             None,
@@ -777,10 +791,11 @@ mod tests {
         let Some(exe) = std::env::var_os("NIOH3_PC30001_EXECUTABLE") else {
             return Ok(());
         };
+        let version = installed_version(&exe)?;
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let pc = Installed::open(
             exe.into(),
-            GameFileVersion(3, 0, 2, 0),
+            version,
             &root.join("data"),
             &root.join("packages/contracts"),
             None,
@@ -881,11 +896,20 @@ mod tests {
     fn save_selector_admits_only_reviewed_installed_builds() {
         let v1 = GameFileVersion(3, 0, 1, 0);
         let v2 = GameFileVersion(3, 0, 2, 0);
+        let v3 = GameFileVersion(3, 1, 1, 0);
         let unsupported = GameFileVersion(3, 0, 3, 0);
-        for (selected, installed) in [(v1, v1), (v1, v2), (v2, v2)] {
+        for (selected, installed) in [(v1, v1), (v1, v2), (v1, v3), (v2, v2), (v3, v3)] {
             assert!(save_version_matches(selected, installed));
         }
-        for (selected, installed) in [(v1, unsupported), (v2, unsupported), (v2, v1)] {
+        for (selected, installed) in [
+            (v1, unsupported),
+            (v2, unsupported),
+            (v3, unsupported),
+            (v2, v1),
+            (v2, v3),
+            (v3, v1),
+            (v3, v2),
+        ] {
             assert!(!save_version_matches(selected, installed));
         }
     }

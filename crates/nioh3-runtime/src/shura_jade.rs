@@ -1,4 +1,4 @@
-//! PC 3.0.2.0 Blood Jade and cumulative boon reads and guarded field edits.
+//! PC 3.0.2.0 and PC 3.1.1.0 Blood Jade and cumulative boon reads and guarded field edits.
 use crate::character::{
     locate_roots, read_item_array, LiveEditOutcome, LiveItemContainer, ITEM_RECORD_BYTES,
 };
@@ -11,11 +11,13 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 
 const STAT_GLOBAL: u64 = 0x4eb50e8;
+const PC30101_STAT_GLOBAL: u64 = 0x4eba0f8;
 const STAT_COUNT: usize = 0x384;
 const STAT_INDEX: usize = 0x330;
 const MAX_CUMULATIVE: u32 = 9999;
 const SPEND_MAP_OFFSET: u64 = 0x5e30;
 const SPEND_LOOP_RVA: u64 = 0x1149199;
+const PC30101_SPEND_LOOP_RVA: u64 = 0x114af1d;
 const SPEND_LOOP: [u8; 23] = [
     0x48, 0x8b, 0x88, 0x38, 0x5e, 0, 0, 0x48, 0x8b, 0x01, 0x48, 0x3b, 0xc1, 0x74, 0x08, 0x03, 0x50,
     0x18, 0x48, 0x8b, 0x00, 0xeb, 0xf3,
@@ -60,6 +62,81 @@ const SITES: [(u64, [u8; 16]); 5] = [
         ],
     ),
 ];
+const PC30101_SITES: [(u64, [u8; 16]); 5] = [
+    (
+        0x23e6eec,
+        [
+            0x85, 0xd2, 0x74, 0x13, 0x48, 0x8b, 0x01, 0x01, 0x90, 0x70, 0x5e, 0, 0, 0x48, 0x8b,
+            0x01,
+        ],
+    ),
+    (
+        0x23e6f04,
+        [
+            0x85, 0xd2, 0x74, 0x09, 0x48, 0x8b, 0x01, 0x01, 0x90, 0x78, 0x5e, 0, 0, 0xc3, 0xcc,
+            0xcc,
+        ],
+    ),
+    (
+        0x58256c,
+        [
+            0xb9, 0x7f, 0x6a, 0, 0, 0x66, 0x3b, 0xc1, 0x75, 0x1f, 0x48, 0x8b, 0xcf, 0xe8, 0x36,
+            0x41,
+        ],
+    ),
+    (
+        0x58257e,
+        [
+            0x48, 0x8b, 0x0d, 0x73, 0x7b, 0x93, 0x04, 0xba, 0x30, 0x03, 0, 0, 0x44, 0x8b, 0xc0,
+            0xe8,
+        ],
+    ),
+    (
+        0x58114e,
+        [
+            0x48, 0x8b, 0x01, 0x44, 0x0f, 0xb7, 0xca, 0x4e, 0x8b, 0x54, 0xc8, 0x10, 0x49, 0x8b,
+            0xc2, 0x48,
+        ],
+    ),
+];
+const PC30101_MERCHANT_SPENT_SITE: (u64, [u8; 16]) = (
+    0x11495a0,
+    [
+        0x85, 0xd2, 0x74, 0x09, 0x48, 0x8b, 0x01, 0x01, 0x90, 0x7c, 0x5e, 0x00, 0x00, 0xc3, 0xcc,
+        0xcc,
+    ],
+);
+
+#[derive(Clone, Copy)]
+struct ShuraOffsets {
+    stat_global: u64,
+    spend_loop_rva: u64,
+    sites: &'static [(u64, [u8; 16])],
+    merchant_spent_site: Option<(u64, [u8; 16])>,
+    merchant_spent_offset: Option<u64>,
+}
+
+impl ShuraOffsets {
+    fn for_build(build: PlayerBuild) -> Result<Self, RuntimeError> {
+        match build {
+            PlayerBuild::Pc30002 => Ok(Self {
+                stat_global: STAT_GLOBAL,
+                spend_loop_rva: SPEND_LOOP_RVA,
+                sites: &SITES,
+                merchant_spent_site: None,
+                merchant_spent_offset: build.merchant_spent_offset(),
+            }),
+            PlayerBuild::Pc30101 => Ok(Self {
+                stat_global: PC30101_STAT_GLOBAL,
+                spend_loop_rva: PC30101_SPEND_LOOP_RVA,
+                sites: &PC30101_SITES,
+                merchant_spent_site: Some(PC30101_MERCHANT_SPENT_SITE),
+                merchant_spent_offset: build.merchant_spent_offset(),
+            }),
+            PlayerBuild::Pc202 => Err(fail("verified PC 3.0.2.0 or 3.1.1.0 is required")),
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Edit {
@@ -109,8 +186,10 @@ pub enum WriteProgress {
 pub struct Snapshot {
     pub pid: u32,
     pub birth: u64,
+    build: PlayerBuild,
     pub quantity: Option<u32>,
     pub count_a: u32,
+    pub merchant_spent: u32,
     pub notification_pending: Option<bool>,
     pub count_b: u32,
     pub stat: u64,
@@ -158,8 +237,11 @@ impl StatTarget {
     }
 }
 
-fn resolve_stat(memory: &dyn InventoryMemory) -> Result<(StatTarget, u64), RuntimeError> {
-    let manager = pointer(memory, memory.module_base() + STAT_GLOBAL)?;
+fn resolve_stat(
+    memory: &dyn InventoryMemory,
+    offsets: ShuraOffsets,
+) -> Result<(StatTarget, u64), RuntimeError> {
+    let manager = pointer(memory, memory.module_base() + offsets.stat_global)?;
     let table = pointer(memory, manager)?;
     let byte_len = STAT_COUNT * 8;
     let start = table + 0x10;
@@ -188,11 +270,12 @@ struct SpendLedger {
 fn read_spend_ledger(
     memory: &dyn InventoryMemory,
     owner: u64,
+    offsets: ShuraOffsets,
 ) -> Result<SpendLedger, RuntimeError> {
-    if word(memory, memory.module_base() + SPEND_LOOP_RVA)? != SPEND_LOOP {
+    if word(memory, memory.module_base() + offsets.spend_loop_rva)? != SPEND_LOOP {
         return Err(RuntimeError::SignatureMismatch {
             site: "shura_jade_spend_loop".into(),
-            rva: SPEND_LOOP_RVA,
+            rva: offsets.spend_loop_rva,
         });
     }
     let map = owner + SPEND_MAP_OFFSET;
@@ -233,13 +316,21 @@ fn read_spend_ledger(
     })
 }
 
-fn read_once(memory: &dyn InventoryMemory) -> Result<Snapshot, RuntimeError> {
-    let build = PlayerBuild::Pc30002;
+fn read_once(memory: &dyn InventoryMemory, build: PlayerBuild) -> Result<Snapshot, RuntimeError> {
+    let offsets = ShuraOffsets::for_build(build)?;
     let base = memory.module_base();
-    for (rva, signature) in SITES {
+    for &(rva, signature) in offsets.sites {
         if word::<16>(memory, base + rva)? != signature {
             return Err(RuntimeError::SignatureMismatch {
                 site: "shura_jade".into(),
+                rva,
+            });
+        }
+    }
+    if let Some((rva, signature)) = offsets.merchant_spent_site {
+        if word::<16>(memory, base + rva)? != signature {
+            return Err(RuntimeError::SignatureMismatch {
+                site: "shura_jade_merchant_spent".into(),
                 rva,
             });
         }
@@ -250,7 +341,7 @@ fn read_once(memory: &dyn InventoryMemory) -> Result<Snapshot, RuntimeError> {
     if pointer(memory, wrapper)? != owner {
         return Err(fail("player roots disagree"));
     }
-    let (stat_target, stat) = resolve_stat(memory)?;
+    let (stat_target, stat) = resolve_stat(memory, offsets)?;
 
     let held = LiveItemContainer::Held;
     let items = read_item_array(memory, roots, held).map_err(|detail| fail(&detail))?;
@@ -277,13 +368,19 @@ fn read_once(memory: &dyn InventoryMemory) -> Result<Snapshot, RuntimeError> {
             [1] => Some(true),
             _ => None,
         });
-    let spend_ledger = read_spend_ledger(memory, owner).ok();
+    let merchant_spent = match offsets.merchant_spent_offset {
+        Some(offset) => u32::from_le_bytes(word(memory, owner + offset)?),
+        None => 0,
+    };
+    let spend_ledger = read_spend_ledger(memory, owner, offsets).ok();
     let process = memory.process();
     Ok(Snapshot {
         pid: process.pid,
         birth: process.creation_filetime,
+        build,
         quantity: stack.map(|(quantity, _, _)| quantity),
         count_a: u32::from_le_bytes(word(memory, owner + 0x5e70)?),
+        merchant_spent,
         notification_pending,
         count_b: u32::from_le_bytes(word(memory, owner + 0x5e78)?),
         stat,
@@ -300,17 +397,19 @@ pub fn snapshot(
     memory: &dyn InventoryMemory,
     build: PlayerBuild,
 ) -> Result<Snapshot, RuntimeError> {
-    if build != PlayerBuild::Pc30002 {
-        return Err(fail("verified PC 3.0.2.0 is required"));
-    }
-    let first = read_once(memory)?;
-    if first != read_once(memory)? || memory.recheck_creation_filetime()? != first.birth {
+    ShuraOffsets::for_build(build)?;
+    let first = read_once(memory, build)?;
+    if first != read_once(memory, build)? || memory.recheck_creation_filetime()? != first.birth {
         return Err(fail("process or Blood Jade fields changed during read"));
     }
     Ok(first)
 }
 
 impl Snapshot {
+    pub fn build(&self) -> PlayerBuild {
+        self.build
+    }
+
     pub fn paid(&self) -> Option<u64> {
         self.spend_ledger.as_ref().map(|ledger| ledger.paid)
     }
@@ -357,7 +456,10 @@ impl Snapshot {
                 let paid = self
                     .paid()
                     .ok_or_else(|| fail("War Realm Boon spend ledger unavailable"))?;
-                if u64::from(n) < paid {
+                let total_spent = paid
+                    .checked_add(u64::from(self.merchant_spent))
+                    .ok_or_else(|| fail("War Realm Boon spend subtotal exceeds bounds"))?;
+                if u64::from(n) < total_spent {
                     return Err(fail("War Realm Boon budget is below the amount spent"));
                 }
                 next.count_a = n;
@@ -392,6 +494,7 @@ impl Snapshot {
                     quantity: self.quantity,
                     count_a: self.count_a,
                     paid: self.paid(),
+                    merchant_spent: self.merchant_spent,
                     count_b: self.count_b,
                     stat: Some(self.stat),
                     notification_pending: self.notification_pending,
@@ -454,21 +557,30 @@ fn target_still_matches(
     remaining: &[Patch],
     edit: Edit,
 ) -> Result<bool, RuntimeError> {
-    let build = PlayerBuild::Pc30002;
+    let build = reviewed.build;
+    let offsets = ShuraOffsets::for_build(build)?;
+    let Some(pc3) = build.pc3_build() else {
+        return Ok(false);
+    };
     let base = memory.module_base();
     if memory.recheck_creation_filetime()? != reviewed.birth
         || pointer(memory, base + build.wrapper_rva())? != reviewed.wrapper
         || pointer(memory, reviewed.wrapper)? != reviewed.owner
-        || pointer(memory, base + crate::pc30001::V30002_PLAYER)? != reviewed.owner
+        || pointer(memory, base + pc3.player())? != reviewed.owner
     {
         return Ok(false);
     }
     let roots = locate_roots(memory, build.character_layout())?;
-    if roots.player != reviewed.owner || resolve_stat(memory)?.0 != reviewed.stat_target {
+    if roots.player != reviewed.owner || resolve_stat(memory, offsets)?.0 != reviewed.stat_target {
         return Ok(false);
     }
-    if read_spend_ledger(memory, reviewed.owner).ok() != reviewed.spend_ledger {
+    if read_spend_ledger(memory, reviewed.owner, offsets).ok() != reviewed.spend_ledger {
         return Ok(false);
+    }
+    if let Some(offset) = offsets.merchant_spent_offset {
+        if u32::from_le_bytes(word(memory, reviewed.owner + offset)?) != reviewed.merchant_spent {
+            return Ok(false);
+        }
     }
     if let Some(address) = reviewed.stack_address {
         let held = LiveItemContainer::Held;
@@ -532,7 +644,7 @@ pub fn apply_with_progress(
         if writer.pid() != reviewed.pid
             || writer.creation_filetime()? != Some(reviewed.birth)
             || writer.exited()?
-            || snapshot(memory, PlayerBuild::Pc30002)? != *reviewed
+            || snapshot(memory, reviewed.build)? != *reviewed
         {
             return Err(fail("reviewed process or Blood Jade values changed"));
         }
@@ -577,7 +689,7 @@ pub fn apply_with_progress(
             return LiveEditOutcome::Uncertain(error);
         }
     }
-    match snapshot(memory, PlayerBuild::Pc30002) {
+    match snapshot(memory, reviewed.build) {
         Ok(actual) if actual == next => LiveEditOutcome::Verified,
         _ => LiveEditOutcome::Uncertain(
             "Blood Jade readback differs from the reviewed change".into(),

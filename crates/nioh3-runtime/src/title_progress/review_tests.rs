@@ -131,7 +131,10 @@ fn title_progress_enhanced_pair_and_native_order() {
     m.write_u64(head + 256 + 48, head + 520);
     m.write_u32(head + 512, 13368);
     m.write_u32(head + 516, 59714);
-    assert!(eligibility::decode(&m).unwrap().allowed.contains(&59714));
+    assert!(eligibility::decode(&m, PlayerBuild::Pc30002)
+        .unwrap()
+        .allowed
+        .contains(&59714));
     let mut pair = Paired {
         titles: m,
         points: crate::prestige::test_fixture::Memory::for_build(PlayerBuild::Pc30002),
@@ -140,11 +143,23 @@ fn title_progress_enhanced_pair_and_native_order() {
     };
     if let Some(dir) = std::env::var_os("NIOH3_TITLE_SECTIONS") {
         let path = std::path::PathBuf::from(dir);
-        pair.text = std::fs::read(path.join("Nioh3_v3.0.2.0.text.bin")).unwrap();
-        pair.data = std::fs::read(path.join("Nioh3_v3.0.2.0.rdata.bin")).unwrap();
-        profile.sites = catalog_30002().unwrap().sites.clone();
+        let text_path = path.join("Nioh3_v3.0.2.0.text.bin");
+        let data_path = path.join("Nioh3_v3.0.2.0.rdata.bin");
+        if text_path.is_file() && data_path.is_file() {
+            pair.text = std::fs::read(text_path).unwrap();
+            pair.data = std::fs::read(data_path).unwrap();
+            profile.sites = catalog_30002().unwrap().sites.clone();
+        }
     }
-    let locked = policy::once(&pair, None, None, WriterCapability::Unavailable, &profile).unwrap();
+    let locked = policy::once(
+        &pair,
+        PlayerBuild::Pc30002,
+        None,
+        None,
+        WriterCapability::Unavailable,
+        &profile,
+    )
+    .unwrap();
     let response = &locked.response["title_progress_review"];
     assert_eq!(
         response["titles"][428]["read_only_reason"],
@@ -161,6 +176,7 @@ fn title_progress_enhanced_pair_and_native_order() {
         let read = || {
             policy::once(
                 &pair,
+                PlayerBuild::Pc30002,
                 response["prestige_snapshot_id"].as_str(),
                 Some(&select),
                 WriterCapability::Ordinary,

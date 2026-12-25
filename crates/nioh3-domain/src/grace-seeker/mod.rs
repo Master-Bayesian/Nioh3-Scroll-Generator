@@ -134,7 +134,7 @@ pub fn blacksmith_transition_roundtrip(
     slot: usize,
     predecessor: Grace,
 ) -> Result<Option<PredecessorWitness>, Error> {
-    if ctx.version != (3, 0, 2) {
+    if !matches!(ctx.version, (3, 0, 2) | (3, 1, 1)) {
         return Err(Error::UnsupportedVersion);
     }
     if ctx.difficulty != 4 {
@@ -485,7 +485,7 @@ pub fn predict(bytes: &[u8], ctx: Context) -> Result<Sequence, Error> {
 
 /// Bound the number of rows while retaining the last visible candidate.
 pub fn predict_limited(bytes: &[u8], ctx: Context, limit: usize) -> Result<Sequence, Error> {
-    if ctx.version != (3, 0, 2) {
+    if !matches!(ctx.version, (3, 0, 2) | (3, 1, 1)) {
         return Err(Error::UnsupportedVersion);
     }
     if ctx.difficulty != 4 {

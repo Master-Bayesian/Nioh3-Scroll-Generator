@@ -62,7 +62,7 @@ pub use count::{
     canonical_json, count_layout_for_game_version, stable_identity, CountEditor, CountLayout,
     CountMemory, CountPlan, CountProcesses, CountState, CountStatus, TargetCapture,
     WindowsCountMemory, PC_V201_COUNT_LAYOUT, PC_V202_COUNT_LAYOUT, PC_V30001_COUNT_LAYOUT,
-    PC_V30002_COUNT_LAYOUT,
+    PC_V30002_COUNT_LAYOUT, PC_V30101_COUNT_LAYOUT,
 };
 pub use descriptor::{
     assembly_descriptor, assembly_record_in_context, new_assembly_record,
@@ -80,6 +80,7 @@ pub use inventory::{
     InventoryLayout, InventoryPointers, InventoryProcess, NativeIndex, INSERTION_SIGNATURE,
     INVENTORY_GLOBAL_MODE_DIRECT_DATA, INVENTORY_GLOBAL_MODE_MANAGER_OBJECT,
     PC_V201_INVENTORY_LAYOUT, PC_V30001_INVENTORY_LAYOUT, PC_V30002_INVENTORY_LAYOUT,
+    PC_V30101_INVENTORY_LAYOUT,
 };
 pub use live_add::{
     disk_persistence_baseline, saved_scroll_records, CandidateEffect, CandidateStage,

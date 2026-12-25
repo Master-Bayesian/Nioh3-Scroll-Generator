@@ -116,6 +116,13 @@ fn compatibility(version: Option<GameFileVersion>) -> Value {
                 "pc_v3_00_02",
                 "Verified local PC 3.00.02 archives and relocated runtime bindings support offline scroll generation, equipment rules, save editing and read-only live checks. Live writes remain experimental and require reviewed backup consent pending live-game write acceptance.",
             )),
+            (3, 1, 1, 0) => Some((
+                "3.1.1.0",
+                "PC v3.01.01",
+                "PC v3.01.01",
+                "pc_v3_01_01",
+                "Verified local PC 3.01.01 archives and relocated runtime bindings support offline scroll generation, equipment rules, save editing and read-only live checks. Live writes remain experimental and require reviewed backup consent pending live-game write acceptance.",
+            )),
             _ => None,
         }
     {
@@ -140,9 +147,9 @@ fn compatibility(version: Option<GameFileVersion>) -> Value {
         return json!({
             "status":"mismatch",
             "version_mismatch":true,
-            "expected_version":"3.0.2.0",
+            "expected_version":"3.1.1.0",
             "display_version":format!("PC v{}.{}.{}", tuple.0, tuple.1, tuple.2),
-            "data_version":"PC v3.00.02",
+            "data_version":"PC v3.01.01",
             "resource_directory":nioh3_data::PC30001_DIRECTORY,
             "runtime_profile":Value::Null,
             "features":{
@@ -151,7 +158,7 @@ fn compatibility(version: Option<GameFileVersion>) -> Value {
                 "native_scroll_add":"unsupported",
                 "native_equipment_add":"unsupported",
             },
-            "reason":"Detected game FILEVERSION does not match the adapted PC 3.00.02 (3.0.2.0) build. Offline scroll search and save editing run in version-mismatch compatibility mode while installed archives validate, and may have bugs; back up your save before making changes. Live memory features remain disabled until updated native addresses are verified.",
+            "reason":"Detected game FILEVERSION does not match the adapted PC 3.01.01 (3.1.1.0) build. Offline scroll search and save editing run in version-mismatch compatibility mode while installed archives validate, and may have bugs; back up your save before making changes. Live memory features remain disabled until updated native addresses are verified.",
         });
     }
     let Ok(resource_directory) = nioh3_data::r4_resource_dir_for_file_version(tuple) else {
@@ -205,7 +212,7 @@ fn unavailable_compatibility(status: &str, feature: &str, reason: &str) -> Value
     json!({
         "status":status,
         "version_mismatch":mismatch,
-        "expected_version":if mismatch { json!("3.0.2.0") } else { Value::Null },
+        "expected_version":if mismatch { json!("3.1.1.0") } else { Value::Null },
         "display_version":Value::Null,
         "data_version":Value::Null,
         "resource_directory":Value::Null,
@@ -327,14 +334,36 @@ mod tests {
     }
 
     #[test]
+    fn pc30101_profile_distinguishes_offline_and_experimental_features() {
+        let version = GameFileVersion::parse("3.1.1.0").unwrap();
+        let info = compatibility(Some(version));
+        assert_eq!(info["status"], "known");
+        assert_eq!(info["version_mismatch"], false);
+        assert_eq!(info["expected_version"], "3.1.1.0");
+        assert_eq!(info["display_version"], "PC v3.01.01");
+        assert_eq!(info["data_version"], "PC v3.01.01");
+        assert_eq!(info["resource_directory"], "pc30001-installed-archive");
+        assert_eq!(info["runtime_profile"], "pc_v3_01_01");
+        assert_eq!(info["features"]["offline_scroll_generation"], "supported");
+        for key in [
+            "character_read_edit",
+            "native_scroll_add",
+            "native_equipment_add",
+        ] {
+            assert_eq!(info["features"][key], "experimental");
+        }
+        assert!(version.ensure_supported().is_ok());
+    }
+
+    #[test]
     fn pc3_mismatched_version_reports_mismatch_and_disables_live_features() {
         let version = GameFileVersion::parse("3.0.3.0").unwrap();
         let info = compatibility(Some(version));
         assert_eq!(info["status"], "mismatch");
         assert_eq!(info["version_mismatch"], true);
-        assert_eq!(info["expected_version"], "3.0.2.0");
+        assert_eq!(info["expected_version"], "3.1.1.0");
         assert_eq!(info["display_version"], "PC v3.0.3");
-        assert_eq!(info["data_version"], "PC v3.00.02");
+        assert_eq!(info["data_version"], "PC v3.01.01");
         assert_eq!(info["resource_directory"], nioh3_data::PC30001_DIRECTORY);
         assert!(info["runtime_profile"].is_null());
         assert_eq!(

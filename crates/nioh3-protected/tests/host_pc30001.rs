@@ -31,7 +31,7 @@ fn worker(role: &str, version: &str) -> Command {
 
 #[test]
 fn missing_and_mismatched_images_never_negotiate() {
-    for version in ["3.0.1.0", "3.0.2.0"] {
+    for version in ["3.0.1.0", "3.0.2.0", "3.1.1.0"] {
         let output = worker("save", version).output().unwrap();
         assert!(!output.status.success());
         assert!(String::from_utf8_lossy(&output.stderr).contains("PC30001_SOURCE_MISSING"));
@@ -57,6 +57,8 @@ fn installed_roles_validate_handshake_and_queries() {
     let installed = nioh3_runtime::file_version(path.to_str().unwrap()).unwrap();
     if installed.tuple() == (3, 0, 2, 0) {
         selections.push(("save", "3.0.2.0"));
+    } else if installed.tuple() == (3, 1, 1, 0) {
+        selections.push(("save", "3.1.1.0"));
     }
     for (role, version) in selections {
         let mut command = worker(role, version);

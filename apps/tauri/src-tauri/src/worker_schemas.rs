@@ -512,7 +512,7 @@ fn extend(value: &mut Value) {
                 if p.contains_key("seed_accelerator_abi") && p.contains_key("context_digest") {
                     p.insert(
                         "game_file_version".into(),
-                        json!({"enum":["3.0.1.0","3.0.2.0"]}),
+                        json!({"enum":["3.0.1.0","3.0.2.0","3.1.1.0"]}),
                     );
                 }
                 if p.contains_key("effect_id")
@@ -694,7 +694,7 @@ fn extend_protected(request: &mut Value, response: &mut Value) -> Result<(), Str
     phase["history_dependent"] = json!({"type":"boolean"});
     phase["context_note"] = json!({"type":"string","minLength":1,"maxLength":128});
     response["definitions"]["InventorySnapshot"]["properties"]["game_version"] =
-        json!({"enum":["2.0.2.0","3.0.1.0","3.0.2.0"]});
+        json!({"enum":["2.0.2.0","3.0.1.0","3.0.2.0","3.1.1.0"]});
     let variants = request["oneOf"]
         .as_array_mut()
         .ok_or("missing request variants")?;
@@ -777,7 +777,7 @@ fn pc3_protected_schemas_preserve_base_digest() -> Result<(), String> {
     });
     assert!(legacy.response.is_valid(&inventory));
     assert!(installed.response.is_valid(&inventory));
-    for version in ["3.0.1.0", "3.0.2.0"] {
+    for version in ["3.0.1.0", "3.0.2.0", "3.1.1.0"] {
         inventory["result"]["game_version"] = json!(version);
         assert!(installed.response.is_valid(&inventory), "{version}");
         assert!(!legacy.response.is_valid(&inventory), "{version}");
@@ -1649,12 +1649,17 @@ fn shura_jade_routes_preserve_raw_digest() -> Result<(), String> {
         values.extend([
             ("notification_pending".into(), json!(false)),
             ("paid".into(), json!(110)),
-            ("available".into(), json!(130)),
+            ("merchant_spent".into(), json!(30)),
+            ("available".into(), json!(100)),
             ("cumulative_tier".into(), json!(22)),
             ("next_threshold".into(), json!(257)),
             ("attack_bonus".into(), json!(33)),
             ("defense_bonus".into(), json!(33)),
         ]);
+        assert!(schemas.response.is_valid(&snapshot));
+        snapshot["result"]["shura_jade"]["merchant_spent"] = json!(-1);
+        assert!(!schemas.response.is_valid(&snapshot));
+        snapshot["result"]["shura_jade"]["merchant_spent"] = json!(30);
         assert!(schemas.response.is_valid(&snapshot));
         snapshot["result"]["shura_jade"]["paid"] = Value::Null;
         snapshot["result"]["shura_jade"]["available"] = Value::Null;

@@ -1,9 +1,11 @@
-//! PC 3.0.2.0 only. A review selects one fixed native path. There is no
+//! PC 3.0.2.0 and PC 3.1.1.0 only. A review selects one fixed native path. There is no
 //! address, machine code, receiver or function argument in the wire request.
 #[cfg(test)]
 #[path = "title_dispatch_tests.rs"]
 mod tests;
-use super::native_abi::{marker, save_xmm, CodeBuilder, PC_V30002_LIVE_ADD as L};
+use super::native_abi::{
+    marker, save_xmm, CodeBuilder, LiveAddLayout, PC_V30002_LIVE_ADD, PC_V30101_LIVE_ADD,
+};
 use super::native_executor::windows_transport::{
     cleanup_barrier, enroll, thread_cleanup_complete, verify_post_resume_debug_registers,
     DispatchDiagnostics, DispatchWindow, EventBudget,
@@ -12,12 +14,65 @@ use super::win_session::{
     DebugEvent, DebugSession, RuntimeOwnerSession, ThreadContext, ThreadRestoreAccounting,
     WindowsDebugSession, EXCEPTION_BREAKPOINT, EXCEPTION_SINGLE_STEP,
 };
-use crate::{pc30001, title_progress::Review, RuntimeError};
+use crate::{pc30001, player_build::PlayerBuild, title_progress::Review, RuntimeError};
 use std::time::{Duration, Instant};
 
 /// Minimum committed, writable, non-guard stack headroom required below RSP
 /// before redirecting the dispatch thread into the private shim.
 pub(crate) const STACK_HEADROOM_BELOW: u64 = 0x4000;
+
+#[derive(Clone, Copy)]
+struct TitleDispatchTargets {
+    layout: LiveAddLayout,
+    player_rva: u64,
+    dispatch_owner_rva: u64,
+    wrapper_rva: u64,
+    stat_global_rva: u64,
+    eval_owner_ptr_rva: u64,
+    expected_eval_owner_rva: u64,
+    manager_ptr_rva: u64,
+    expected_manager_rva: u64,
+    gate_fn_rva: u64,
+    ordinary_fn_rva: u64,
+    defeat_fn_rva: u64,
+    eval_fn_rva: u64,
+}
+
+fn targets_for(build: PlayerBuild) -> Result<TitleDispatchTargets, RuntimeError> {
+    match build {
+        PlayerBuild::Pc30002 => Ok(TitleDispatchTargets {
+            layout: PC_V30002_LIVE_ADD,
+            player_rva: pc30001::V30002_PLAYER,
+            dispatch_owner_rva: pc30001::V30002_DISPATCH_OWNER,
+            wrapper_rva: 0x4EB50D0,
+            stat_global_rva: 0x4EB50E8,
+            eval_owner_ptr_rva: 0x48FAF88,
+            expected_eval_owner_rva: 0x4F1C5E0,
+            manager_ptr_rva: 0x48EC640,
+            expected_manager_rva: 0x4F12150,
+            gate_fn_rva: 0x581910,
+            ordinary_fn_rva: 0x5810E8,
+            defeat_fn_rva: 0xAE78E0,
+            eval_fn_rva: 0xA7F834,
+        }),
+        PlayerBuild::Pc30101 => Ok(TitleDispatchTargets {
+            layout: PC_V30101_LIVE_ADD,
+            player_rva: pc30001::V30101_PLAYER,
+            dispatch_owner_rva: pc30001::V30101_DISPATCH_OWNER,
+            wrapper_rva: 0x4EBA0E0,
+            stat_global_rva: 0x4EBA0F8,
+            eval_owner_ptr_rva: 0x48FFFA8,
+            expected_eval_owner_rva: 0x4F21610,
+            manager_ptr_rva: 0x48F1630,
+            expected_manager_rva: 0x4F17160,
+            gate_fn_rva: 0x5819A0,
+            ordinary_fn_rva: 0x581178,
+            defeat_fn_rva: 0xAE79E0,
+            eval_fn_rva: 0xA7FCD4,
+        }),
+        PlayerBuild::Pc202 => Err(error()),
+    }
+}
 
 #[derive(Clone, Copy)]
 enum TitleCall {
@@ -26,6 +81,7 @@ enum TitleCall {
 }
 #[derive(Clone, Copy)]
 struct Input {
+    build: PlayerBuild,
     base: u64,
     roots: [u64; 4],
     map: Option<[u64; 5]>,
@@ -66,7 +122,11 @@ impl Input {
             }
             _ => return None,
         };
+        if targets_for(r.build).is_err() {
+            return None;
+        }
         Some(Self {
+            build: r.build,
             base: r.base,
             roots: r.roots,
             map: r.defeat,
@@ -100,25 +160,26 @@ fn receiver(c: &mut CodeBuilder, r: u64, key: u32) {
     c.code.extend(key.to_le_bytes());
 }
 fn image(input: Input) -> Result<Vec<u8>, RuntimeError> {
+    let t = targets_for(input.build)?;
     let [o, w, r, b] = input.roots;
     let m = input.base;
-    let e = m + crate::title_progress::EXPECTED_EVAL_OWNER_RVA;
+    let e = m + t.expected_eval_owner_rva;
     let mut c = CodeBuilder::default();
     c.emit_hex("9C 50 51 52 41 50 41 51 41 52 41 53 48 81 EC 88 00 00 00");
     save_xmm(&mut c.code, 0x7f, 32);
     c.emit_hex("0F AE 9C 24 80 00 00 00");
-    c.emit_call(m + 0x581910);
+    c.emit_call(m + t.gate_fn_rva);
     c.emit_hex("84 C0");
     c.jump32("0F 84", "blocked");
     marker(&mut c.code, 0x810, 1);
     for (p, v) in [
-        (m + pc30001::V30002_PLAYER, o),
-        (m + 0x4eb50d0, w),
+        (m + t.player_rva, o),
+        (m + t.wrapper_rva, w),
         (w, o),
-        (m + 0x4eb50e8, r),
+        (m + t.stat_global_rva, r),
         (r, b),
-        (m + 0x48faf88, e),
-        (m + 0x48ec640, m + 0x4f12150),
+        (m + t.eval_owner_ptr_rva, e),
+        (m + t.manager_ptr_rva, m + t.expected_manager_rva),
     ] {
         check64(&mut c, p, v, "stale");
     }
@@ -128,7 +189,7 @@ fn image(input: Input) -> Result<Vec<u8>, RuntimeError> {
             check64(&mut c, cell, input.current, "stale");
             receiver(&mut c, r, key);
             c.emit_imm64(0x49, 0xb8, target);
-            c.emit_call(m + 0x5810e8);
+            c.emit_call(m + t.ordinary_fn_rva);
             check64(&mut c, cell, target, "mixed");
         }
         TitleCall::ExistingDefeat { key, delta } => {
@@ -147,13 +208,13 @@ fn image(input: Input) -> Result<Vec<u8>, RuntimeError> {
                 check32(&mut c, node + 16, key, failure);
                 check32(&mut c, node + 24, count + i, failure);
                 receiver(&mut c, r, key);
-                c.emit_call(m + 0xae78e0);
+                c.emit_call(m + t.defeat_fn_rva);
                 check32(&mut c, node + 24, count + i + 1, "mixed");
                 marker(&mut c.code, 0x808, i + 1);
             }
-            check64(&mut c, m + 0x48faf88, e, "mixed");
+            check64(&mut c, m + t.eval_owner_ptr_rva, e, "mixed");
             receiver(&mut c, e, key);
-            c.emit_call(m + 0xa7f834);
+            c.emit_call(m + t.eval_fn_rva);
         }
     }
     marker(&mut c.code, 0x80c, 1);
@@ -173,9 +234,9 @@ fn image(input: Input) -> Result<Vec<u8>, RuntimeError> {
     c.emit_hex("0F AE 94 24 80 00 00 00");
     save_xmm(&mut c.code, 0x6f, 32);
     c.emit_hex("48 81 C4 88 00 00 00 41 5B 41 5A 41 59 41 58 5A 59 58 9D");
-    c.code.extend(L.dispatch_signature);
+    c.code.extend(t.layout.dispatch_signature);
     c.emit_hex("FF 25 00 00 00 00");
-    c.code.extend((m + L.dispatch_rva + 7).to_le_bytes());
+    c.code.extend((m + t.layout.dispatch_rva + 7).to_le_bytes());
     let mut bytes = c.finish()?;
     if bytes.len() >= 0x800 {
         return Err(error());
@@ -272,21 +333,27 @@ fn qword(s: &mut impl DebugSession, at: u64) -> Result<u64, RuntimeError> {
 fn ptr(at: u64) -> bool {
     (0x10000..=0x7fff_ffff_fff8).contains(&at) && at.is_multiple_of(8)
 }
-fn idle(s: &mut impl RuntimeOwnerSession, b: u64, c: ThreadContext) -> Result<bool, RuntimeError> {
+fn idle(
+    s: &mut impl RuntimeOwnerSession,
+    b: u64,
+    c: ThreadContext,
+    t: TitleDispatchTargets,
+) -> Result<bool, RuntimeError> {
     if !ptr(c.rsp)
         || c.rsp % 16 != 8
         || !ptr(c.rcx)
         || !s.has_writable_stack_headroom(c.rsp, STACK_HEADROOM_BELOW, 8)?
-        || qword(s, c.rsp)? != b + L.dispatch_return_rva
-        || qword(s, b + pc30001::V30002_DISPATCH_OWNER)? != c.rcx
+        || qword(s, c.rsp)? != b + t.layout.dispatch_return_rva
+        || qword(s, b + t.dispatch_owner_rva)? != c.rcx
     {
         return Ok(false);
     }
-    let q = qword(s, b + L.scheduler_pointer_rva)?;
+    let q = qword(s, b + t.layout.scheduler_pointer_rva)?;
     Ok(ptr(q)
-        && qword(s, c.rcx + L.queue_begin_offset)? == qword(s, c.rcx + L.queue_end_offset)?
-        && s.read(q + L.scheduler_pending_offset, 4)? == [0; 4]
-        && s.read(q + L.scheduler_ready_offset, 1)? == [1])
+        && qword(s, c.rcx + t.layout.queue_begin_offset)?
+            == qword(s, c.rcx + t.layout.queue_end_offset)?
+        && s.read(q + t.layout.scheduler_pending_offset, 4)? == [0; 4]
+        && s.read(q + t.layout.scheduler_ready_offset, 1)? == [1])
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum HeldEvent {
@@ -386,8 +453,9 @@ impl Flight {
         event: DebugEvent,
         cancel: &std::sync::atomic::AtomicBool,
     ) -> Result<(), RuntimeError> {
+        let t = targets_for(self.input.build)?;
         let b = self.input.base;
-        let entry = b + L.dispatch_rva;
+        let entry = b + t.layout.dispatch_rva;
         let tid = event.tid;
         self.held = Some(HeldEvent::LoopEvent(event, !event.is_exception()));
         if event.pid != 0 && event.pid != s.pid() {
@@ -435,7 +503,7 @@ impl Flight {
             self.held = Some(HeldEvent::LoopEvent(event, true));
             c.dr6 &= !which;
             c.eflags |= 0x10000;
-            if which == 1 && self.entry.is_none() && idle(s, b, c)? {
+            if which == 1 && self.entry.is_none() && idle(s, b, c, t)? {
                 let allocation = self.allocation.ok_or_else(error)?;
                 // Disarm every non-dispatch thread BEFORE `hooks.recheck()` (~1 s
                 // freeze) and `ContinueDebugEvent(DR0)` so alertable-wait threads
@@ -480,10 +548,10 @@ impl Flight {
                     if a.tid == tid
                         && a.instance == instance
                         && c.rsp == a.stack - 0x48
-                        && qword(s, a.stack)? == b + L.dispatch_return_rva
+                        && qword(s, a.stack)? == b + t.layout.dispatch_return_rva
                         && qword(s, a.stack - 8)? == original.rbx
                         && qword(s, a.stack - 16)? == original.rdi
-                        && s.read(entry, 7)? == L.dispatch_signature
+                        && s.read(entry, 7)? == t.layout.dispatch_signature
                     {
                         let marker = s.read(a.allocation + 0x800, 32)?;
                         if let Some(done) = decode(&marker, self.input) {

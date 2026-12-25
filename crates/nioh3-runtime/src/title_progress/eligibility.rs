@@ -95,18 +95,19 @@ pub(super) struct Gates {
     pub allowed: BTreeSet<u32>,
     pub evidence: Value,
 }
-pub(super) fn decode(m: &dyn InventoryMemory) -> Result<Gates> {
+pub(super) fn decode(m: &dyn InventoryMemory, build: PlayerBuild) -> Result<Gates> {
+    let layout = build_layout(build)?;
     let base = checked_pointer(m.module_base())?;
-    let p = base + EXPECTED_MANAGER_RVA;
+    let p = base + layout.expected_manager_rva;
     let titles = Table::read(m, p + TITLE_TABLE_OFFSET)?;
     let conditions = Table::read(m, p + CONDITION_TABLE_OFFSET)?;
     let categories = Table::read(m, p + 0x7f0)?;
     let flags = Table::read(m, p + 0x18)?;
-    let g = read_ptr(m, base + 0x4eb4d40)?;
+    let g = read_ptr(m, base + layout.playthrough_selector_rva)?;
     let s = read_ptr(m, g + 8)?;
     let selector = read_word(m, s + 0x28)?;
     // Nonzero selectors require a separate, unaccepted mode-table branch.
-    let scene = read_ptr(m, read_ptr(m, base + 0x4eb5100)?)?;
+    let scene = read_ptr(m, read_ptr(m, base + layout.scene_ptr_rva)?)?;
     if selector != 0
         || byte(m, scene + 0x101af4)? != 0
         || read_u16(&read_bytes(m, scene + 16, 2)?, 0)? == 1
@@ -134,16 +135,16 @@ pub(super) fn decode(m: &dyn InventoryMemory) -> Result<Gates> {
     };
     let a = flag(m, &flags, s, bank, 0x83)?;
     let b = flag(m, &flags, s, bank, 0x124)?;
-    let system = read_ptr(m, base + 0x4ebd120)?;
+    let system = read_ptr(m, base + layout.mode_ptr_rva)?;
     let switches = read_bytes(m, system + 0x3c, 5)?;
-    let special = read_word(m, read_ptr(m, base + 0x4ebd948)? + 8)?;
+    let special = read_word(m, read_ptr(m, base + layout.special_ptr_rva)? + 8)?;
     let excluded = switches[1..].iter().any(|&x| x != 0) || special == 1;
-    let bits = read_qword(m, read_ptr(m, base + 0x4ebd970)? + 8)?;
+    let bits = read_qword(m, read_ptr(m, base + layout.entitlement_rva)? + 8)?;
     let features = if switches[0] == 0 { bits } else { 0 };
     let mut allowed = BTreeSet::new();
     let mut verified = Vec::new();
     let mut category_keys = BTreeMap::new();
-    for (idx, def) in catalog_30002()?.titles.iter().enumerate() {
+    for (idx, def) in catalog_for_build(build)?.titles.iter().enumerate() {
         if titles.index(def.id)? as usize != idx {
             return Err(invalid("Title lookup changed"));
         }
@@ -189,10 +190,15 @@ pub(super) fn decode(m: &dyn InventoryMemory) -> Result<Gates> {
     Ok(Gates { allowed, evidence })
 }
 
-pub(super) fn order(m: &dyn InventoryMemory, rows: &[&Title]) -> Result<Vec<u32>> {
+pub(super) fn order(
+    m: &dyn InventoryMemory,
+    rows: &[&Title],
+    build: PlayerBuild,
+) -> Result<Vec<u32>> {
+    let layout = build_layout(build)?;
     let first = rows.first().ok_or_else(|| invalid("Missing group"))?;
     let slot = checked_pointer(m.module_base())?
-        + EXPECTED_EVAL_OWNER_RVA
+        + layout.expected_eval_owner_rva
         + if first.kind == 0 { 0 } else { 0x20 };
     let head = read_ptr(m, slot)?;
     if byte(m, head + 0x19)? != 1 {

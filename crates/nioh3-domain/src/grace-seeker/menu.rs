@@ -162,7 +162,7 @@ pub struct Menu {
 
 impl Menu {
     pub fn prepare(t: &Tables<'_>, r: &Record, ctx: Context) -> Result<Self, MenuError> {
-        if ctx.version != (3, 0, 2)
+        if !matches!(ctx.version, (3, 0, 2) | (3, 1, 1))
             || ctx.difficulty != 4
             || !matches!(r[48], 4 | 5)
             || word(r, 12) != 0
@@ -299,7 +299,7 @@ impl Menu {
             || self.level != word(r, 6)
             || self.rarity != r[48]
             || self.kind != ctx.item_type
-            || ctx.version != (3, 0, 2)
+            || !matches!(ctx.version, (3, 0, 2) | (3, 1, 1))
             || ctx.difficulty != 4
             || word(r, 12) != 0
         {

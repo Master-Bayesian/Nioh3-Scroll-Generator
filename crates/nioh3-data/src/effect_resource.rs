@@ -76,10 +76,11 @@ pub fn load_effect_resource_for_file_version(
 
 pub const PC30001_VERSION: (u16, u16, u16, u16) = (3, 0, 1, 0);
 pub const PC30002_VERSION: (u16, u16, u16, u16) = (3, 0, 2, 0);
+pub const PC30101_VERSION: (u16, u16, u16, u16) = (3, 1, 1, 0);
 pub const PC30001_DIRECTORY: &str = "pc30001-installed-archive";
 
 pub const fn is_pc3_supported_version(version: (u16, u16, u16, u16)) -> bool {
-    matches!(version, PC30001_VERSION | PC30002_VERSION)
+    matches!(version, PC30001_VERSION | PC30002_VERSION | PC30101_VERSION)
 }
 
 pub fn installed_pc30001() -> Result<(std::path::PathBuf, nioh3_pc30001::Resources), String> {

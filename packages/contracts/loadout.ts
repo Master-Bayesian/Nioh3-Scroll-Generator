@@ -1,4 +1,4 @@
-/** PC 3.0.2.0 extension. Only LoadoutV1 may cross the sharing boundary. */
+/** PC 3.0.2.0 / 3.1.1.0 extension. Only LoadoutV1 may cross the sharing boundary. */
 import type { SavePlan } from "./protected-responses";
 
 export type Identity64 = string;
@@ -58,8 +58,10 @@ export type RecordV1 = {
   audit: { status: "unverified"; evidence_kind: "snapshot"; reason_codes: ["local_audit_required"] };
 } & ({ kind: "equipment" | "soul_core"; fields: Equipment } | { kind: "scroll"; fields: Scroll });
 
+export type LoadoutBuild = "3.0.2.0" | "3.1.1.0";
+
 export type LoadoutV1 = {
-  schema: "nioh3-loadout/v1"; game: "Nioh3"; build: "3.0.2.0";
+  schema: "nioh3-loadout/v1"; game: "Nioh3"; build: LoadoutBuild;
   origin: "active" | "shrine"; coverage: Coverage[]; character: Character;
   styles: [Style<"samurai">, Style<"ninja">];
   cores: [Core<0>, Core<1>, Core<2>, Core<3>, Core<4>, Core<5>, Core<6>, Core<7>];
@@ -120,7 +122,7 @@ export type LoadoutPresetPlan = Omit<SavePlan, "kind" | "preview"> & {
 
 type Header = { index: number; occupied: boolean; level: number; name: string | null; utc_seconds: string };
 export type LoadoutIndex = {
-  snapshot_ref: string; build: "3.0.2.0"; active: Character; coverage: Coverage[];
+  snapshot_ref: string; build: LoadoutBuild; active: Character; coverage: Coverage[];
   presets: [...Eight<Header>, ...Eight<Header>, Header, Header, Header, Header];
   capabilities: LoadoutCapability[];
 } & ({ source_kind: "save"; source_sha256: string } | { source_kind: "runtime"; source_sha256: null });

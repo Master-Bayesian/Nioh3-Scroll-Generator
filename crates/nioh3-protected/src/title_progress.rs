@@ -486,6 +486,10 @@ mod live {
     fn inspect(id: Option<&str>, selected: Option<&tp::Selection>) -> Result<tp::Review> {
         let identity = compatibility::running_identity()?;
         let capability = compatibility::title_writer(&identity)?;
+        let build = identity
+            .player_build()
+            .filter(|build| build.is_pc3())
+            .ok_or_else(|| fail("TITLE_PROGRESS_UNSUPPORTED"))?;
         let process = nioh3_runtime::ReadOnlyProcess::open(
             identity.pid,
             nioh3_runtime::GAME_MODULE_NAME,
@@ -500,7 +504,7 @@ mod live {
             return Err(stale());
         }
         let m = nioh3_runtime::inventory::ProcessInventoryMemory::new(&process);
-        let review = tp::inspect(&m, id, selected, capability).map_err(|e| {
+        let review = tp::inspect_for_build(&m, build, id, selected, capability).map_err(|e| {
             fail(match e {
                 tp::ReviewError::Unavailable => "TITLE_PROGRESS_UNAVAILABLE",
                 tp::ReviewError::ReadOnly => "TITLE_PROGRESS_READ_ONLY",

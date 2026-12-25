@@ -360,6 +360,7 @@ pub fn capture_resolved_context_from_bundle(
     let game_profile = match file_version {
         GameFileVersion(3, 0, 1, 0) => "pc-v3.00.01-installed",
         GameFileVersion(3, 0, 2, 0) => "pc-v3.00.02-installed",
+        GameFileVersion(3, 1, 1, 0) => "pc-v3.01.01-installed",
         _ => game_profile,
     };
     let (major, minor, patch, build) = bundle.file_version;
@@ -569,7 +570,9 @@ fn resource_digest(data_root: &Path, pc2: bool) -> Result<String, ContextError> 
         if pc2
             && matches!(
                 relative.as_str(),
-                "game_versions/pc_v3_00_01.json" | "game_versions/pc_v3_00_02.json"
+                "game_versions/pc_v3_00_01.json"
+                    | "game_versions/pc_v3_00_02.json"
+                    | "game_versions/pc_v3_01_01.json"
             )
         {
             continue;

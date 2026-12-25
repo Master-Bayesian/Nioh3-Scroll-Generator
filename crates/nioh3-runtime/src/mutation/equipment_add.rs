@@ -470,7 +470,7 @@ pub(super) enum EnhancedSkillPlan {
     /// Caller omitted `enhanced_skill` on PC 3.x and the native preview rolled a non-zero
     /// `+0x12` on an ordinary rarity 5 weapon. Pin that previewed skill into the plan so
     /// insertion delivers the reviewed skill via Option A post-insert CAS when the second
-    /// native builder call (`0x34762C` -> `0x2504408`/`0x2505934`) rolls a different ID.
+    /// native builder call (`0x34762C`/`0x3476C8` -> `0x2504408`/`0x2505934`/`0x2509628`) rolls a different ID.
     PinnedFromPreview(u16),
 }
 
@@ -739,6 +739,7 @@ impl EquipmentAddition {
             EquipmentAbi::Pc202 => PC_V202_CANDIDATE_EXECUTABLE_SHA256,
             EquipmentAbi::Pc30001 => crate::pc30001::SHA256,
             EquipmentAbi::Pc30002 => crate::pc30001::V30002_SHA256,
+            EquipmentAbi::Pc30101 => crate::pc30001::V30101_SHA256,
         };
         if (!self.compatible_executable || self.abi.pc3_build().is_some())
             && !self
@@ -861,6 +862,20 @@ impl EquipmentAddition {
                         (0x582204, 0xF63, "40555356574154415541564157488dac"),
                         (0x25FFFD, 7, "488b0db450c504"),
                         (0x348800, 0x10, "8bc2483b81806a0100720333c0c34869"),
+                    ],
+                    crate::pc30001::Pc3Build::V30101 => &[
+                        (0x3489A8, 0x20, "4883ec2833c06689014889410488410c"),
+                        (0x348B10, 0x48, "40534883ec20488bd966891144884102"),
+                        (0x202288, 0xEC6, "488bc448895820555657415441554156"),
+                        (0x3485E0, 0x128, "0fb7026689010fb74202668941020fb7"),
+                        (0x721B90, 0x41, "4883ec284533d24c8bda4584c00f84e7"),
+                        (0x347678, 0x27, "4883ec28f74118000020007515b8c800"),
+                        (0xA519DC, 0x29A, "488bc455535657415441554156415748"),
+                        (0x2043B8, 0xA4, "4883ec48488b056d8b5e044833c44889"),
+                        (0x3476C8, 0x264, "48895c240848896c2410488974241857"),
+                        (0x582294, 0xF63, "40555356574154415541564157488dac"),
+                        (0x26005E, 7, "488b0d63a0c504"),
+                        (0x348890, 0x10, "8bc2483b81806a0100720333c0c34869"),
                     ],
                 };
                 for &(rva, size, signature) in sites {

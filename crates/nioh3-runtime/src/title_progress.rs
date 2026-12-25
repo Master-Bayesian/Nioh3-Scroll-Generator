@@ -1,4 +1,4 @@
-//! PC 3.0.2.0 title inspection. The legacy viewer never grants write authority.
+//! PC 3.0.2.0 and PC 3.1.1.0 title inspection. The legacy viewer never grants write authority.
 mod eligibility;
 mod policy;
 mod projection;
@@ -8,7 +8,9 @@ use crate::inventory::InventoryMemory;
 use crate::pc30001;
 use crate::player_build::PlayerBuild;
 use crate::RuntimeError;
-pub use policy::{inspect, valid_plan, Review, ReviewError, Selection, WriterCapability};
+pub use policy::{
+    inspect, inspect_for_build, valid_plan, Review, ReviewError, Selection, WriterCapability,
+};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -28,6 +30,11 @@ pub const EXPECTED_MANAGER_RVA: u64 = 0x4F12150;
 pub const EVAL_OWNER_PTR_RVA: u64 = 0x48FAF88;
 pub const EXPECTED_EVAL_OWNER_RVA: u64 = 0x4F1C5E0;
 
+pub const V30101_MANAGER_PTR_RVA: u64 = 0x48F1630;
+pub const V30101_EXPECTED_MANAGER_RVA: u64 = 0x4F17160;
+pub const V30101_EVAL_OWNER_PTR_RVA: u64 = 0x48FFFA8;
+pub const V30101_EXPECTED_EVAL_OWNER_RVA: u64 = 0x4F21610;
+
 pub const RANK_TABLE_OFFSET: u64 = 0x7E8;
 pub const TITLE_TABLE_OFFSET: u64 = 0x7F8;
 pub const CONDITION_TABLE_OFFSET: u64 = 0x9D0;
@@ -36,6 +43,56 @@ pub const ORDINARY_BASE_OFFSET: u64 = 0x10;
 pub const EVENT_BASE_OFFSET: u64 = 0x1C30;
 pub const DEFEAT_MAP_OFFSET: u64 = 0x1E30;
 pub const CLAIM_MAP_OFFSET: u64 = 0x5E90;
+pub const V30101_CLAIM_MAP_OFFSET: u64 = 0x5E98;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TitleBuildLayout {
+    pub manager_ptr_rva: u64,
+    pub expected_manager_rva: u64,
+    pub eval_owner_ptr_rva: u64,
+    pub expected_eval_owner_rva: u64,
+    pub claim_map_offset: u64,
+    pub player_rva: u64,
+    pub playthrough_selector_rva: u64,
+    pub scene_ptr_rva: u64,
+    pub mode_ptr_rva: u64,
+    pub special_ptr_rva: u64,
+    pub entitlement_rva: u64,
+}
+
+pub(crate) fn build_layout(build: PlayerBuild) -> Result<TitleBuildLayout, RuntimeError> {
+    match build {
+        PlayerBuild::Pc30002 => Ok(TitleBuildLayout {
+            manager_ptr_rva: MANAGER_PTR_RVA,
+            expected_manager_rva: EXPECTED_MANAGER_RVA,
+            eval_owner_ptr_rva: EVAL_OWNER_PTR_RVA,
+            expected_eval_owner_rva: EXPECTED_EVAL_OWNER_RVA,
+            claim_map_offset: CLAIM_MAP_OFFSET,
+            player_rva: pc30001::V30002_PLAYER,
+            playthrough_selector_rva: 0x4EB4D40,
+            scene_ptr_rva: 0x4EB5100,
+            mode_ptr_rva: 0x4EBD120,
+            special_ptr_rva: 0x4EBD948,
+            entitlement_rva: 0x4EBD970,
+        }),
+        PlayerBuild::Pc30101 => Ok(TitleBuildLayout {
+            manager_ptr_rva: V30101_MANAGER_PTR_RVA,
+            expected_manager_rva: V30101_EXPECTED_MANAGER_RVA,
+            eval_owner_ptr_rva: V30101_EVAL_OWNER_PTR_RVA,
+            expected_eval_owner_rva: V30101_EXPECTED_EVAL_OWNER_RVA,
+            claim_map_offset: V30101_CLAIM_MAP_OFFSET,
+            player_rva: pc30001::V30101_PLAYER,
+            playthrough_selector_rva: 0x4EB9D50,
+            scene_ptr_rva: 0x4EBA110,
+            mode_ptr_rva: 0x4EC2130,
+            special_ptr_rva: 0x4EC2958,
+            entitlement_rva: 0x4EC2980,
+        }),
+        PlayerBuild::Pc202 => Err(invalid(
+            "Title progress requires verified PC 3.0.2.0 or 3.1.1.0",
+        )),
+    }
+}
 
 pub const CATEGORIES: [u32; 9] = [50152, 19338, 41583, 29207, 60307, 1486, 18917, 50326, 41813];
 
@@ -307,6 +364,7 @@ pub struct Title {
 pub struct Snapshot {
     pub pid: u32,
     pub birth: u64,
+    pub(crate) build: PlayerBuild,
     owner: u64,
     record: u64,
     body: u64,
@@ -557,6 +615,28 @@ fn catalog_30002() -> Result<&'static Profile30002, RuntimeError> {
     cached.as_ref().map_err(|e| invalid(e.clone()))
 }
 
+fn catalog_30101() -> Result<&'static Profile30002, RuntimeError> {
+    static PROFILE: OnceLock<Result<Profile30002, String>> = OnceLock::new();
+    let cached = PROFILE.get_or_init(|| {
+        parse_profile(
+            include_str!("title_progress_catalog.json"),
+            include_str!("title_progress_30101.json"),
+        )
+        .map_err(|e| e.to_string())
+    });
+    cached.as_ref().map_err(|e| invalid(e.clone()))
+}
+
+fn catalog_for_build(build: PlayerBuild) -> Result<&'static Profile30002, RuntimeError> {
+    match build {
+        PlayerBuild::Pc30002 => catalog_30002(),
+        PlayerBuild::Pc30101 => catalog_30101(),
+        PlayerBuild::Pc202 => Err(invalid(
+            "Title progress requires verified PC 3.0.2.0 or 3.1.1.0",
+        )),
+    }
+}
+
 pub(crate) struct RankInterval {
     pub rank: u32,
     pub minimum: u32,
@@ -625,15 +705,17 @@ fn read_table(
     Ok(rows)
 }
 
-fn read_rows_30002(
+fn read_rows(
     m: &dyn InventoryMemory,
+    build: PlayerBuild,
     profile: &Profile30002,
 ) -> Result<Snapshot, RuntimeError> {
+    let layout = build_layout(build)?;
     let module = m.module_base();
     let process = m.process();
-    let owner = locate_roots(m, PlayerBuild::Pc30002.character_layout())?.player;
+    let owner = locate_roots(m, build.character_layout())?.player;
 
-    let player_root = checked_add(module, pc30001::V30002_PLAYER, "player root")?;
+    let player_root = checked_add(module, layout.player_rva, "player root")?;
     if read_ptr(
         m,
         read_ptr(m, checked_add(player_root, 0x10, "owner slot")?)?,
@@ -644,13 +726,20 @@ fn read_rows_30002(
     let record = read_ptr(m, checked_add(player_root, 0x28, "record slot")?)?;
     let body = read_ptr(m, record)?;
 
-    let manager = read_ptr(m, checked_add(module, MANAGER_PTR_RVA, "manager slot")?)?;
-    let expected_manager = checked_add(module, EXPECTED_MANAGER_RVA, "expected manager")?;
+    let manager = read_ptr(
+        m,
+        checked_add(module, layout.manager_ptr_rva, "manager slot")?,
+    )?;
+    let expected_manager = checked_add(module, layout.expected_manager_rva, "expected manager")?;
     let eval_owner = read_ptr(
         m,
-        checked_add(module, EVAL_OWNER_PTR_RVA, "eval owner slot")?,
+        checked_add(module, layout.eval_owner_ptr_rva, "eval owner slot")?,
     )?;
-    let expected_eval_owner = checked_add(module, EXPECTED_EVAL_OWNER_RVA, "expected eval owner")?;
+    let expected_eval_owner = checked_add(
+        module,
+        layout.expected_eval_owner_rva,
+        "expected eval owner",
+    )?;
     if manager != expected_manager || eval_owner != expected_eval_owner {
         return Err(invalid("Unexpected title parameter or evaluation owner"));
     }
@@ -710,7 +799,7 @@ fn read_rows_30002(
     .index(cached)?;
     let claimed = TitleMap::read(
         cached,
-        checked_add(owner, CLAIM_MAP_OFFSET, "claim map")?,
+        checked_add(owner, layout.claim_map_offset, "claim map")?,
         CLAIM_MAP_MAX,
     )?
     .index(cached)?;
@@ -814,6 +903,7 @@ fn read_rows_30002(
     Ok(Snapshot {
         pid: process.pid,
         birth: process.creation_filetime,
+        build,
         owner,
         record,
         body,
@@ -824,24 +914,31 @@ fn read_rows_30002(
 
 fn snapshot_with_profile(
     m: &dyn InventoryMemory,
+    build: PlayerBuild,
     profile: &Profile30002,
 ) -> Result<Snapshot, RuntimeError> {
     verify_profile(m, profile)?;
-    let first = read_rows_30002(m, profile)?;
+    let first = read_rows(m, build, profile)?;
     if m.recheck_creation_filetime()? != first.birth {
         return Err(invalid("Title progress process changed during inspection"));
     }
-    let second = read_rows_30002(m, profile)?;
+    let second = read_rows(m, build, profile)?;
     if first != second || m.recheck_creation_filetime()? != first.birth {
         return Err(invalid("Title progress changed during inspection"));
     }
     Ok(first)
 }
 
+/// Capture a verified, read-only PC 3.x title progress snapshot.
+/// Two independent passes must agree and process birth time must not change.
+pub fn snapshot(m: &dyn InventoryMemory, build: PlayerBuild) -> Result<Snapshot, RuntimeError> {
+    snapshot_with_profile(m, build, catalog_for_build(build)?)
+}
+
 /// Capture a verified, read-only PC 3.00.02 title progress snapshot.
 /// Two independent passes must agree and process birth time must not change.
 pub fn snapshot_30002(m: &dyn InventoryMemory) -> Result<Snapshot, RuntimeError> {
-    snapshot_with_profile(m, catalog_30002()?)
+    snapshot(m, PlayerBuild::Pc30002)
 }
 
 #[cfg(test)]
@@ -1160,6 +1257,34 @@ mod tests {
         (mem, profile)
     }
 
+    fn read_rows_30002(
+        m: &dyn InventoryMemory,
+        profile: &Profile30002,
+    ) -> Result<Snapshot, RuntimeError> {
+        read_rows(m, PlayerBuild::Pc30002, profile)
+    }
+
+    #[test]
+    fn real_catalog_30101_has_477_titles_26_ranks_and_13_relocated_sites() {
+        let p = catalog_30101().unwrap();
+        let p302 = catalog_30002().unwrap();
+        assert_eq!(p.titles.len(), 477);
+        assert_eq!(p.ranks.len(), 26);
+        assert_eq!(p.sites.len(), 13);
+        assert_eq!(p.title_table_sha256, p302.title_table_sha256);
+        assert_eq!(p.condition_table_sha256, p302.condition_table_sha256);
+        assert_eq!(p.rank_table_sha256, p302.rank_table_sha256);
+        assert!(p.sites.iter().any(|s| s.rva == 0x581178 && s.length == 219));
+        assert!(p.sites.iter().any(|s| s.rva == 0x26004f && s.length == 15));
+        assert!(p.sites.iter().any(|s| s.rva == 0x1394e40 && s.length == 7));
+        let layout = build_layout(PlayerBuild::Pc30101).unwrap();
+        assert_eq!(layout.manager_ptr_rva, 0x48F1630);
+        assert_eq!(layout.expected_manager_rva, 0x4F17160);
+        assert_eq!(layout.eval_owner_ptr_rva, 0x48FFFA8);
+        assert_eq!(layout.expected_eval_owner_rva, 0x4F21610);
+        assert_eq!(layout.claim_map_offset, 0x5E98);
+    }
+
     #[test]
     fn rank_catalog_rejects_bad_origin_order_and_endpoint() {
         let legacy = include_str!("title_progress_catalog.json");
@@ -1370,7 +1495,7 @@ mod tests {
         // Process birth switch during inspection fails closed.
         let (mut mem, profile) = build_valid_fixture();
         mem.switch_owner_at_pass = Some(999_999);
-        assert!(snapshot_with_profile(&mem, &profile)
+        assert!(snapshot_with_profile(&mem, PlayerBuild::Pc30002, &profile)
             .unwrap_err()
             .to_string()
             .contains("changed during inspection"));

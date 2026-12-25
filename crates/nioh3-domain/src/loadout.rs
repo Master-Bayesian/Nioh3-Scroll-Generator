@@ -3,6 +3,12 @@
 use std::collections::BTreeSet;
 use std::fmt;
 pub const BUILD: &str = "3.0.2.0";
+pub const BUILD_30101: &str = "3.1.1.0";
+pub const SUPPORTED_BUILDS: [&str; 2] = [BUILD, BUILD_30101];
+
+pub fn is_supported_build(build: &str) -> bool {
+    SUPPORTED_BUILDS.contains(&build)
+}
 pub const STRIDE: usize = 0x80d0;
 pub const PRESET_COUNT: usize = 20;
 pub const PRESET_NAME_MAX_UTF16: usize = 32;

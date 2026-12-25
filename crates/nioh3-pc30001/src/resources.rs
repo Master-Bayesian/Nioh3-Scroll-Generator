@@ -31,6 +31,15 @@ impl<const W: usize> Table<W> {
     ) -> Result<(Self, bool)> {
         Self::parse_checked(&a.bytes(ordinal)?, ordinal, count, tail, sha)
     }
+    fn read_checked_versioned(
+        a: &Archive,
+        ordinal: usize,
+        count: usize,
+        tail: usize,
+        shas: &[&str],
+    ) -> Result<(Self, Option<usize>)> {
+        Self::parse_checked_versioned(&a.bytes(ordinal)?, ordinal, count, tail, shas)
+    }
     fn parse_checked(
         data: &[u8],
         ordinal: usize,
@@ -38,11 +47,22 @@ impl<const W: usize> Table<W> {
         tail: usize,
         sha: &str,
     ) -> Result<(Self, bool)> {
+        let (table, matched) = Self::parse_checked_versioned(data, ordinal, count, tail, &[sha])?;
+        Ok((table, matched.is_some()))
+    }
+    fn parse_checked_versioned(
+        data: &[u8],
+        ordinal: usize,
+        count: usize,
+        tail: usize,
+        shas: &[&str],
+    ) -> Result<(Self, Option<usize>)> {
         const MAGIC: [u8; 4] = [0, 34, 4, 32];
         let end = 8 + count * W;
         let expected = end + tail;
         let observed = read_count(data);
         let digest = sha256_hex(data);
+        let sha = shas.first().copied().unwrap_or("");
         let reasons = [
             (data.len() != expected, "length"),
             (!data.starts_with(&MAGIC), "magic"),
@@ -65,13 +85,13 @@ impl<const W: usize> Table<W> {
                 |n: Option<usize>| n.map_or_else(|| "unavailable".to_owned(), |v| v.to_string());
             return Err(format!("PC30001_INVALID_DATA: archive 03 member {ordinal} reasons={} expected_length={expected} observed_length={} header_bytes={} header_hex={header} expected_magic=00220420 observed_count={} expected_rows={count} stride={W} tail={tail} implied_stride={} expected_sha256={sha:.12} actual_sha256={digest:.12}",reasons.join(","),data.len(),data.len().min(8),show(observed),show(implied)));
         }
-        let exact = digest == sha;
+        let matched = shas.iter().position(|candidate| *candidate == digest);
         Ok((
             Self {
                 records: data[8..end].as_chunks::<W>().0.to_vec(),
                 suffix: data[end..].to_vec(),
             },
-            exact,
+            matched,
         ))
     }
     fn read(
@@ -380,13 +400,18 @@ impl Resources {
     }
     fn materialize(a: &Archive) -> Result<Self> {
         let mut exact_tables_match = true;
-        let item = Table::<416>::read(
+        // Archive 03 members 282, 901, and 1241 changed data rows (with identical schema)
+        // between PC 3.0.1.0/3.0.2.0 (index 0) and PC 3.1.1.0 (index 1).
+        // Require all three to match a single pinned release digest set.
+        let (item, item_set) = Table::<416>::read_checked_versioned(
             a,
             282,
             3785,
             0,
-            "b2ec71979b9df3bc4914a58d323b29d8b4a4ac0cecf04e5cf54111c3e940d6db",
-            &mut exact_tables_match,
+            &[
+                "b2ec71979b9df3bc4914a58d323b29d8b4a4ac0cecf04e5cf54111c3e940d6db",
+                "fe0769e66fe9d669a926b3d74d786dacfd4db8fe63610eeec4b46069bdc14be2",
+            ],
         )?;
         let authored_rewards = Table::<92>::read(
             a,
@@ -400,13 +425,15 @@ impl Resources {
         .iter()
         .map(crate::equipment_rules::AuthoredRewardDescriptor::parse)
         .collect();
-        let effect = Table::<216>::read(
+        let (effect, effect_set) = Table::<216>::read_checked_versioned(
             a,
             901,
             3997,
             0,
-            "cabf8044667c82aceecb9a6517b2450e1a92077ba97461c592561b518b61661d",
-            &mut exact_tables_match,
+            &[
+                "cabf8044667c82aceecb9a6517b2450e1a92077ba97461c592561b518b61661d",
+                "544765f51adf92dc2dca0bda2fed4bc6070571301f1cb79e6762c5f1ca9f74ae",
+            ],
         )?;
         let effect_group = Table::<112>::read(
             a,
@@ -584,14 +611,17 @@ impl Resources {
             "b7ebf538956bfd7cc95e09ee178eea17a24905d352469e22eb470290a9506ed4",
             &mut exact_tables_match,
         )?;
-        let forge_recipes = Table::<96>::read(
+        let (forge_recipes, forge_set) = Table::<96>::read_checked_versioned(
             a,
             1241,
             1063,
             0,
-            "a8b870c5be014fe1db1486dcdd8e333ad40f781d597bce88fe156898ae13d518",
-            &mut exact_tables_match,
+            &[
+                "a8b870c5be014fe1db1486dcdd8e333ad40f781d597bce88fe156898ae13d518",
+                "87e1ffbdde3337be7ac38612faf60c8f7dde777953849fb183bb0b62295dd5f7",
+            ],
         )?;
+        exact_tables_match &= matches!((item_set, effect_set, forge_set), (Some(a), Some(b), Some(c)) if a == b && b == c);
         let campaign_bonuses = Table::<216>::read(
             a,
             720,

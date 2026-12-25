@@ -721,7 +721,9 @@ mod tests {
         assert_eq!(normalize_game_version("2.0.2.0"), "2.0.2.0");
         assert_eq!(normalize_game_version("3.0.1.0"), "3.0.1.0");
         assert_eq!(normalize_game_version("3.0.2.0"), "3.0.2.0");
+        assert_eq!(normalize_game_version("3.1.1.0"), "3.1.1.0");
         assert_eq!(normalize_game_version("3.00.01"), "3.00.01");
+        assert_eq!(normalize_game_version("3.01.01"), "3.01.01");
         assert_eq!(normalize_game_version("3.0"), "3.0");
 
         assert_eq!(normalize_game_version(" 3.0.2.0 "), "unknown");

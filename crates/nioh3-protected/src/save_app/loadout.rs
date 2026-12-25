@@ -3,13 +3,13 @@
 use super::*;
 use crate::loadout::{
     audit, decode_error, equivalent, equivalent_build, fail, fits, invalid, ordinal, parse,
-    preset_preview_json, project, recipe, record_markers_clean, references, role, selection, stale,
-    status, unsupported, write_error, write_readiness_json,
+    preset_preview_json, project_for_build, recipe, record_markers_clean, references, role,
+    selection, stale, status, unsupported, write_error, write_readiness_json,
 };
 use nioh3_domain::loadout::{
     encode_preset_name_utf16, resolve, Bank, Binding, Coverage, Demand, EquipBlocker, Payload,
     PresetBlocker, PresetIndex, ReadOnlySnapshot, Role as ItemRole, WriteError, WriteReadiness,
-    BUILD, MAX_RECORDS,
+    BUILD, BUILD_30101, MAX_RECORDS,
 };
 use nioh3_save::loadout::{
     empty_preset_slots, prepare_loadout_preset, tag_ranges, LoadoutPresetWritePlan, LocalBank,
@@ -852,18 +852,27 @@ impl SaveApplication {
         let installed = self
             .source
             .installed()
-            .filter(|s| s.file_version == GameFileVersion(3, 0, 2, 0)
+            .filter(|s| matches!(s.file_version, GameFileVersion(3, 0, 2, 0) | GameFileVersion(3, 1, 1, 0))
                 && matches!(s.engine.context(), EngineContext::Production(p) if p.game_file_version == s.file_version))
             .ok_or_else(unsupported)?;
         let pc = installed.equipment;
         let exe = installed.executable.clone();
         let (hash, inventory) = self.current_inventory(&id)?;
         let decrypted = inventory.decrypted();
+        let save_revision = decrypted
+            .as_bytes()
+            .get(8..12)
+            .and_then(|bytes| bytes.try_into().ok())
+            .map(u32::from_le_bytes);
+        let build = match save_revision {
+            Some(nioh3_save::user_layout::PC30101_REVISION) => BUILD_30101,
+            _ => BUILD,
+        };
         let view = nioh3_save::loadout::inspect(decrypted.as_bytes(), selection(params)?)
             .map_err(decode_error)?;
         if matches!(op, "loadout_index" | "loadout_detail") {
-            let snapshot = sha256_bytes(format!("{BUILD}/{id}/{hash}").as_bytes());
-            return project(&view, params, &snapshot, Some(&hash), pc, &exe);
+            let snapshot = sha256_bytes(format!("{build}/{id}/{hash}").as_bytes());
+            return project_for_build(&view, params, &snapshot, Some(&hash), pc, &exe, build);
         }
         let previous = self.loadout_review.take();
         if params["source_sha256"] != hash {

@@ -10,6 +10,7 @@ pub struct Balances {
     pub count_b: u32,
     pub stat: Option<u64>,
     pub paid: Option<u64>,
+    pub merchant_spent: u32,
     pub notification_pending: Option<bool>,
 }
 
@@ -83,7 +84,10 @@ impl Balances {
         }
         let quantity = self.quantity.ok_or(GainError::StackAbsent)?;
         let paid = self.paid.ok_or(GainError::LedgerUnavailable)?;
-        if u64::from(self.count_a) < paid {
+        let total_spent = paid
+            .checked_add(u64::from(self.merchant_spent))
+            .ok_or(GainError::Overflow)?;
+        if u64::from(self.count_a) < total_spent {
             return Err(GainError::BudgetUnderflow);
         }
         let stat = self.stat.ok_or(GainError::StatUnavailable)?;
@@ -101,7 +105,7 @@ impl Balances {
         let count_a = self
             .count_a
             .checked_add(delta)
-            .filter(|&after| u64::from(after) - paid <= u64::from(AVAILABLE_CAP))
+            .filter(|&after| u64::from(after) - total_spent <= u64::from(AVAILABLE_CAP))
             .ok_or(GainError::Overflow)?;
         Ok(Gain {
             quantity: quantity_after,
@@ -112,5 +116,41 @@ impl Balances {
                 .ok_or(GainError::Overflow)?,
             previous_notification,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn merchant_spent_enforces_underflow_and_available_cap() {
+        let base = Balances {
+            quantity: Some(10),
+            count_a: 100,
+            count_b: 100,
+            stat: Some(100),
+            paid: Some(60),
+            merchant_spent: 40,
+            notification_pending: Some(false),
+        };
+        let gain = base.gain(5).expect("count_a == paid + merchant_spent");
+        assert_eq!(
+            (gain.quantity, gain.count_a, gain.count_b, gain.stat),
+            (15, 105, 105, 105)
+        );
+        let underflow = Balances {
+            merchant_spent: 41,
+            ..base
+        };
+        assert_eq!(underflow.gain(5), Err(GainError::BudgetUnderflow));
+        let at_cap = Balances {
+            count_a: AVAILABLE_CAP + 95,
+            paid: Some(60),
+            merchant_spent: 40,
+            ..base
+        };
+        assert_eq!(at_cap.gain(5).map(|g| g.count_a), Ok(AVAILABLE_CAP + 100));
+        assert_eq!(at_cap.gain(6), Err(GainError::Overflow));
     }
 }

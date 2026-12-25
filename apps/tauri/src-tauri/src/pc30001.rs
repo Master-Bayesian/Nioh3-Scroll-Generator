@@ -246,7 +246,7 @@ mod tests {
                 crate::game_version::GameFileVersion::parse(raw).unwrap(),
             )
         };
-        for version in ["3.0.1.0", "3.0.2.0"] {
+        for version in ["3.0.1.0", "3.0.2.0", "3.1.1.0"] {
             let selected = select(version).unwrap();
             assert_eq!(selected.version, version);
             assert_eq!(selected.executable, std::path::Path::new("Nioh3.exe"));

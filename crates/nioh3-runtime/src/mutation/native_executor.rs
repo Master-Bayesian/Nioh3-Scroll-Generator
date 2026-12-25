@@ -223,9 +223,9 @@ pub struct LiveAddBinding {
     pub executable_sha256: Option<&'static str>,
 }
 
-/// Exact version and layout pairs. PC 3.00.01 always requires the pinned
+/// Exact version and layout pairs. PC 3.00.01+ always requires the pinned
 /// executable hash, even when an older compatibility exception was requested.
-pub const ACCEPTED_LIVE_ADD_BINDINGS: [LiveAddBinding; 4] = [
+pub const ACCEPTED_LIVE_ADD_BINDINGS: [LiveAddBinding; 5] = [
     LiveAddBinding {
         layout: &PC_V201_LIVE_ADD,
         display_version: PRODUCT_DISPLAY_VERSION,
@@ -245,6 +245,11 @@ pub const ACCEPTED_LIVE_ADD_BINDINGS: [LiveAddBinding; 4] = [
         layout: &crate::mutation::native_abi::PC_V30002_LIVE_ADD,
         display_version: crate::pc30001::V30002_DISPLAY,
         executable_sha256: Some(crate::pc30001::V30002_SHA256),
+    },
+    LiveAddBinding {
+        layout: &crate::mutation::native_abi::PC_V30101_LIVE_ADD,
+        display_version: crate::pc30001::V30101_DISPLAY,
+        executable_sha256: Some(crate::pc30001::V30101_SHA256),
     },
 ];
 
@@ -445,6 +450,7 @@ impl<T: LiveAddTransport> NativeLiveAddExecutor<T> {
     fn require_accepted_binding(&mut self) -> Result<&'static str, RuntimeError> {
         let pc30001 = self.layout == crate::mutation::native_abi::PC_V30001_LIVE_ADD
             || self.layout == crate::mutation::native_abi::PC_V30002_LIVE_ADD
+            || self.layout == crate::mutation::native_abi::PC_V30101_LIVE_ADD
             || crate::pc30001::is_pc3_display(&self.display_version);
         let candidate_run = self.layout == PC_V202_LIVE_ADD_CANDIDATE
             || self.display_version == CANDIDATE_DISPLAY_VERSION;
@@ -2817,13 +2823,17 @@ pub(super) mod windows_transport {
         params: &Value,
         receipt: &mut Value,
     ) -> Result<(), RuntimeError> {
-        use crate::mutation::native_abi::{EquipmentAbi, PC_V30001_LIVE_ADD, PC_V30002_LIVE_ADD};
+        use crate::mutation::native_abi::{
+            EquipmentAbi, PC_V30001_LIVE_ADD, PC_V30002_LIVE_ADD, PC_V30101_LIVE_ADD,
+        };
         let equipment_abi = EquipmentAbi::for_layout(layout);
         let equipment = equipment_abi.is_some();
         let pc3_build = if *layout == PC_V30001_LIVE_ADD {
             Some(crate::pc30001::Pc3Build::V30001)
         } else if *layout == PC_V30002_LIVE_ADD {
             Some(crate::pc30001::Pc3Build::V30002)
+        } else if *layout == PC_V30101_LIVE_ADD {
+            Some(crate::pc30001::Pc3Build::V30101)
         } else {
             equipment_abi.and_then(EquipmentAbi::pc3_build)
         };

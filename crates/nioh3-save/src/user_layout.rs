@@ -18,6 +18,7 @@ pub enum UserLayout {
 }
 
 pub const PC30001_REVISION: u32 = 0x0300_0001;
+pub const PC30101_REVISION: u32 = 0x0301_0001;
 
 fn invalid(message: &str) -> SaveReadError {
     SaveReadError::InvalidTransform {
@@ -50,7 +51,7 @@ impl UserLayout {
         }
         let layout = match header {
             0 | 0x0200_0002 | 0x0201_0000 | 0x0202_0000 => Self::Legacy,
-            PC30001_REVISION => Self::Pc30001,
+            PC30001_REVISION | PC30101_REVISION => Self::Pc30001,
             _ => return Err(invalid("unknown user save revision")),
         };
         if layout == Self::Legacy {

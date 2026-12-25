@@ -209,6 +209,30 @@ pub const PC_V30002_LIVE_ADD: LiveAddLayout = LiveAddLayout {
     descriptor_size: DESCRIPTOR_SIZE,
     capacity: 400,
 };
+pub const PC_V30101_LIVE_ADD: LiveAddLayout = LiveAddLayout {
+    profile_id: "pc-v3.01.01-live-add-r1",
+    dispatch_rva: 0x1394E40,
+    dispatch_return_rva: 0x26005E,
+    dispatch_signature: [0x40, 0x53, 0x57, 0x48, 0x83, 0xEC, 0x38],
+    builder_rva: 0x2502B48,
+    builder_size: 0x2A2,
+    insertion_rva: 0x582294,
+    insertion_size: 0xF63,
+    slot_lookup_rva: 0x348890,
+    manager_pointer_rva: crate::pc30001::V30101_MANAGER,
+    scheduler_pointer_rva: 0x4EADBC8,
+    container_offset: 0x224A60,
+    capacity_offset: 0x16A80,
+    serial_counter_offset: 8,
+    serial_index_offset: 0x23B5E8,
+    scheduler_pending_offset: 0x1430,
+    scheduler_ready_offset: 0x16F2,
+    queue_begin_offset: 0x70,
+    queue_end_offset: 0x78,
+    record_size: SCROLL_RECORD_SIZE,
+    descriptor_size: DESCRIPTOR_SIZE,
+    capacity: 400,
+};
 pub const PC_V30001_EQUIPMENT_ADD: LiveAddLayout = LiveAddLayout {
     profile_id: "pc-v3.00.01-equipment-add-r1",
     builder_rva: 0x34762C,
@@ -231,11 +255,23 @@ pub const PC_V30002_EQUIPMENT_ADD: LiveAddLayout = LiveAddLayout {
     capacity: 2500,
     ..PC_V30002_LIVE_ADD
 };
+pub const PC_V30101_EQUIPMENT_ADD: LiveAddLayout = LiveAddLayout {
+    profile_id: "pc-v3.01.01-equipment-add-r1",
+    builder_rva: 0x3476C8,
+    builder_size: 0x264,
+    container_offset: 0x10,
+    capacity_offset: 0x927C0,
+    serial_index_offset: crate::pc30001::EQUIPMENT_INDEX,
+    record_size: 0xF0,
+    capacity: 2500,
+    ..PC_V30101_LIVE_ADD
+};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EquipmentAbi {
     Pc202,
     Pc30001,
     Pc30002,
+    Pc30101,
 }
 impl EquipmentAbi {
     pub const fn for_game_version(version: (u16, u16, u16, u16)) -> Option<Self> {
@@ -243,6 +279,7 @@ impl EquipmentAbi {
             (2, 0, 2, 0) => Some(Self::Pc202),
             (3, 0, 1, 0) => Some(Self::Pc30001),
             (3, 0, 2, 0) => Some(Self::Pc30002),
+            (3, 1, 1, 0) => Some(Self::Pc30101),
             _ => None,
         }
     }
@@ -251,6 +288,7 @@ impl EquipmentAbi {
             Self::Pc202 => PC_V202_EQUIPMENT_ADD,
             Self::Pc30001 => PC_V30001_EQUIPMENT_ADD,
             Self::Pc30002 => PC_V30002_EQUIPMENT_ADD,
+            Self::Pc30101 => PC_V30101_EQUIPMENT_ADD,
         }
     }
     pub const fn player(self) -> (u64, u64) {
@@ -264,6 +302,10 @@ impl EquipmentAbi {
                 crate::pc30001::V30002_PLAYER,
                 crate::pc30001::V30002_PLAYER_VTABLE,
             ),
+            Self::Pc30101 => (
+                crate::pc30001::V30101_PLAYER,
+                crate::pc30001::V30101_PLAYER_VTABLE,
+            ),
         }
     }
     pub const fn pc3_build(self) -> Option<crate::pc30001::Pc3Build> {
@@ -271,10 +313,11 @@ impl EquipmentAbi {
             Self::Pc202 => None,
             Self::Pc30001 => Some(crate::pc30001::Pc3Build::V30001),
             Self::Pc30002 => Some(crate::pc30001::Pc3Build::V30002),
+            Self::Pc30101 => Some(crate::pc30001::Pc3Build::V30101),
         }
     }
     pub fn for_layout(layout: &LiveAddLayout) -> Option<Self> {
-        [Self::Pc202, Self::Pc30001, Self::Pc30002]
+        [Self::Pc202, Self::Pc30001, Self::Pc30002, Self::Pc30101]
             .into_iter()
             .find(|a| a.layout() == *layout)
     }
@@ -312,6 +355,7 @@ pub fn equipment_generation_prefix_for(
     let (init_effect, init_context, generate) = match abi {
         EquipmentAbi::Pc202 => (0x551314, 0x5513C8, 0x557F34),
         EquipmentAbi::Pc30001 | EquipmentAbi::Pc30002 => (0x348918, 0x348A80, 0x202288),
+        EquipmentAbi::Pc30101 => (0x3489A8, 0x348B10, 0x202288),
     };
     let descriptor = memory + DISPATCH_DESCRIPTOR_OFFSET;
     let context = memory + 0xA00;
@@ -350,7 +394,7 @@ pub fn equipment_generation_prefix_for(
             );
         }
         // Ordinary grants must leave the Hell conversion flag clear and preserve +0x24..+0x3F.
-        EquipmentAbi::Pc30001 | EquipmentAbi::Pc30002 => emit_hex(
+        EquipmentAbi::Pc30001 | EquipmentAbi::Pc30002 | EquipmentAbi::Pc30101 => emit_hex(
             &mut code,
             "49 C7 42 08 00 00 00 00 41 C7 42 10 00 00 00 00 41 C7 42 14 00 00 00 00 41 C7 42 18 00 00 00 00",
         ),
@@ -398,6 +442,37 @@ pub struct BuilderIdentityLayout {
     /// `(rva, bytes)` of every reviewed function on the chain.
     pub code: &'static [(u64, &'static str)],
 }
+
+/// PC 3.01.01 identity chain, relocated from PC 3.00.02 and verified read-only.
+pub const PC_V30101_BUILDER_IDENTITY: BuilderIdentityLayout = BuilderIdentityLayout {
+    session_pointer_rva: 0x4F44600,
+    session_state_offset: 0xD8,
+    online_gate_rva: 0x48F1A80,
+    identity_ready_rva: 0x48FFF40,
+    identity_rva: 0x4ECDD28,
+    code: &[
+        (
+            0x338CA4,
+            "488b0d55b9c00433c04885c9740d8a81d80000002c02a8fd0f94c0c3",
+        ),
+        (
+            0x568D9C,
+            "4883ec28803dd98c3804007411e84ec4ddff488bc84883c428e90a00000033c04883c428c3",
+        ),
+        (
+            0x568DC4,
+            "8164240cffff0fffba00ff00000fb7411083642408006623c2c644240f00ba000100008164240c0000f0ff663bc20f84f4c3ddff488b442408c3",
+        ),
+        (
+            0x3451EC,
+            "8a4112fec83c017704488b01c333c0c3",
+        ),
+        (
+            0x3451FC,
+            "4883ec28803d39ad5b04000f84ff647a01488d05148bb8044883c428c3",
+        ),
+    ],
+};
 
 /// PC 3.00.02 identity chain, matched from PC 3.00.01 and verified read-only.
 pub const PC_V30002_BUILDER_IDENTITY: BuilderIdentityLayout = BuilderIdentityLayout {
@@ -530,6 +605,8 @@ pub fn builder_identity_for(layout: &LiveAddLayout) -> Option<&'static BuilderId
         Some(&PC_V30001_BUILDER_IDENTITY)
     } else if *layout == PC_V30002_LIVE_ADD {
         Some(&PC_V30002_BUILDER_IDENTITY)
+    } else if *layout == PC_V30101_LIVE_ADD {
+        Some(&PC_V30101_BUILDER_IDENTITY)
     } else if layout.profile_id == PC_V202_LIVE_ADD_CANDIDATE.profile_id {
         Some(&PC_V202_BUILDER_IDENTITY)
     } else if layout.profile_id == PC_V201_LIVE_ADD.profile_id {
@@ -573,6 +650,7 @@ pub fn live_add_binding_for_game_version(
         (2, 0, 2, 0) => Some((&PC_V202_LIVE_ADD_CANDIDATE, CANDIDATE_DISPLAY_VERSION)),
         (3, 0, 1, 0) => Some((&PC_V30001_LIVE_ADD, crate::pc30001::DISPLAY)),
         (3, 0, 2, 0) => Some((&PC_V30002_LIVE_ADD, crate::pc30001::V30002_DISPLAY)),
+        (3, 1, 1, 0) => Some((&PC_V30101_LIVE_ADD, crate::pc30001::V30101_DISPLAY)),
         _ => None,
     }
 }
@@ -1119,6 +1197,17 @@ pub fn build_explicit_playthrough_seed_range_wrapper(
             assemble_scroll: PC_V30002_LIVE_ADD.builder_rva,
             playthrough_vector: 0x2043C8,
             playthrough_manager_pointer: 0x4EB4D40,
+        },
+        PlaythroughChainRvas {
+            init_compact: 0x1D83B54,
+            reset_compact: 0x1DD4B0C,
+            effective_level: 0x7161B4,
+            init_generation_context: 0x348B10,
+            incomplete_record: 0x250937C,
+            generate_effects: 0x202288,
+            assemble_scroll: PC_V30101_LIVE_ADD.builder_rva,
+            playthrough_vector: 0x2043B8,
+            playthrough_manager_pointer: 0x4EB9D50,
         },
     ];
     let pc30001 = targets.contains(chain);

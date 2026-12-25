@@ -94,11 +94,15 @@ fn installed_fresh_r5_review_materialization_and_stale_guard() {
     nioh3_save::patch_user_checksum(&mut plain).unwrap();
     let original = nioh3_save::encrypt_container(&plain).unwrap();
     std::fs::write(&save, &original).unwrap();
+    let exe = PathBuf::from(exe);
+    let (a, b, c, d) = nioh3_runtime::file_version(exe.to_str().unwrap())
+        .unwrap()
+        .tuple();
     let mut app = SaveApplication::from_pc30001_with_contract(
         root.join("state"),
         &repo.join("data"),
-        exe.into(),
-        GameFileVersion(3, 0, 2, 0),
+        exe,
+        GameFileVersion(a, b, c, d),
         &repo.join("packages/contracts"),
         None,
     )
@@ -1183,11 +1187,15 @@ fn equipment_batch_review_commit_reload() {
     let save = root.join("76561198000000123/SAVEDATA00/SAVEDATA.BIN");
     std::fs::create_dir_all(save.parent().unwrap()).unwrap();
     std::fs::write(&save, nioh3_save::encrypt_container(&plain).unwrap()).unwrap();
+    let exe = crate::pc30001_test_input::game().unwrap();
+    let (a, b, c, d) = nioh3_runtime::file_version(exe.to_str().unwrap())
+        .unwrap()
+        .tuple();
     let mut app = SaveApplication::from_pc30001_with_contract(
         root.join("state"),
         &repo.join("data"),
-        crate::pc30001_test_input::game().unwrap(),
-        GameFileVersion(3, 0, 2, 0),
+        exe,
+        GameFileVersion(a, b, c, d),
         &repo.join("packages/contracts"),
         None,
     )
@@ -1322,8 +1330,14 @@ fn installed_affix_snapshot_projection_and_job() {
         .unwrap()
         .remove("highest_played");
     assert!(contract.response_valid(&response(&inventory_job)));
+    let installed_version = app
+        .source
+        .installed()
+        .expect("installed PC 3 source")
+        .file_version
+        .dotted();
     let mut request = json!({"save_id":id,"snapshot_id":inv["snapshot_id"],"source_sha256":inv["source_sha256"],
-        "version":"3.0.2.0","context_digest":inv["context_digest"],"revision":1,"target":"live",
+        "version":installed_version,"context_digest":inv["context_digest"],"revision":1,"target":"live",
         "action":"catalog","major":"armor","subtype":20,"school":2048,"difficulty":4,"rarity":4,
         "level":190,"plus":0,"mode_mask":1,"hell":false,"set_plus":"any","want":[]});
     let method = "save.equipment_affix_search";

@@ -354,6 +354,7 @@ fn styles(v: &LoadoutV1<Value>, d: &Detail, runtime_active: bool) -> Value {
     };
     json!([style(0), style(1)])
 }
+#[cfg(test)]
 pub fn project(
     v: &ReadOnlySnapshot,
     params: &Value,
@@ -362,6 +363,20 @@ pub fn project(
     pc: &'static Equipment,
     exe: &Path,
 ) -> Result<Value> {
+    project_for_build(v, params, snapshot, source, pc, exe, BUILD)
+}
+pub fn project_for_build(
+    v: &ReadOnlySnapshot,
+    params: &Value,
+    snapshot: &str,
+    source: Option<&str>,
+    pc: &'static Equipment,
+    exe: &Path,
+    build: &str,
+) -> Result<Value> {
+    if !is_supported_build(build) {
+        return Err(unsupported());
+    }
     let save = source.is_some();
     if params.get("selection").is_none() {
         let presets = v
@@ -381,7 +396,7 @@ pub fn project(
         }
         return Ok(json!({"loadout_index":{
             "source_kind": if save {"save"} else {"runtime"}, "snapshot_ref": snapshot,
-            "source_sha256": source, "build": BUILD, "active": character(&v.active),
+            "source_sha256": source, "build": build, "active": character(&v.active),
             "presets": presets, "coverage": coverage(v,&v.active,!save), "capabilities": caps
         }}));
     }
@@ -444,7 +459,7 @@ pub fn project(
     let cov = coverage(v, d, runtime_active);
     let cfg = &d.config;
     let package = json!({
-        "schema": "nioh3-loadout/v1", "game": "Nioh3", "build": BUILD,
+        "schema": "nioh3-loadout/v1", "game": "Nioh3", "build": build,
         "origin": if v.selected.is_some() {"shrine"} else {"active"},
         "coverage": cov, "character": character(d), "styles": styles,
         "cores": cores, "records": portable.records,
@@ -642,6 +657,8 @@ mod tests {
                 && raw[raw.len() - 100..].contains("710427163")
         );
         assert!(parse(&raw).is_ok());
+        assert!(parse(&raw.replacen("\"3.0.2.0\"", "\"3.1.1.0\"", 1)).is_ok());
+        assert!(parse(&raw.replacen("\"3.0.2.0\"", "\"3.0.1.0\"", 1)).is_err());
         assert!(parse(&raw.replacen('{', "{\"private\":true,", 1)).is_err());
     }
     #[test]

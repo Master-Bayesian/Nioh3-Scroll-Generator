@@ -36,19 +36,21 @@ fn word(b: &[u8], i: usize) -> u32 {
 }
 fn observe(
     m: &dyn InventoryMemory,
+    build: PlayerBuild,
     process: InventoryProcess,
     selection: SourceSelection,
 ) -> Result<(ReadOnlySnapshot, String, Option<Vec<u8>>)> {
     let base = m.module_base();
-    if base.checked_add(0x4eb50d8).is_none()
+    let shrine_slot_rva = build.shrine_slot_rva().ok_or_else(stale)?;
+    let level_offset = build.player_level_offset().ok_or_else(stale)?;
+    if base.checked_add(build.wrapper_rva() + 8).is_none()
         || m.process() != process
         || m.recheck_creation_filetime()? != process.creation_filetime
     {
         return Err(stale());
     }
-    let build = PlayerBuild::Pc30002;
     let roots = locate_roots(m, build.character_layout())?;
-    let l_slot = ptr(m, base, 0x4eb4d20)?;
+    let l_slot = ptr(m, base, shrine_slot_rva)?;
     let shrine = ptr(m, l_slot, 0)?;
     let owner_slot = ptr(m, base, build.wrapper_rva())?;
     if ptr(m, owner_slot, 0)? != roots.player || shrine == 0 {
@@ -88,7 +90,7 @@ fn observe(
         inventory.extend(bank(&b, location).map_err(|_| stale())?);
     }
     let indices = read(m, roots.data, 0x23b62c, 4 + 136 + 40)?;
-    let level = read(m, roots.player, 0x6a50, 4)?;
+    let level = read(m, roots.player, level_offset, 4)?;
     let attrs = read(m, roots.player, 0x94, 28)?;
     let spirits = read(m, roots.player, 0x100, 8)?;
     for v in [&indices, &level, &attrs, &spirits] {
@@ -138,7 +140,7 @@ fn observe(
     };
     view.resolve_active().map_err(|_| stale())?;
     if locate_roots(m, build.character_layout())? != roots
-        || ptr(m, base, 0x4eb4d20)? != l_slot
+        || ptr(m, base, shrine_slot_rva)? != l_slot
         || ptr(m, l_slot, 0)? != shrine
         || ptr(m, base, build.wrapper_rva())? != owner_slot
         || ptr(m, owner_slot, 0)? != roots.player
@@ -156,14 +158,14 @@ pub fn capture(
     process: InventoryProcess,
     selection: SourceSelection,
 ) -> Result<(ReadOnlySnapshot, String)> {
-    if PlayerBuild::verified(version, hash) != Some(PlayerBuild::Pc30002)
-        || process.pid == 0
-        || process.creation_filetime == 0
-    {
+    let Some(build) = PlayerBuild::verified(version, hash).filter(|b| b.is_pc3()) else {
+        return Err(stale());
+    };
+    if process.pid == 0 || process.creation_filetime == 0 {
         return Err(stale());
     }
-    let a = observe(m, process, selection)?;
-    if observe(m, process, selection)? != a {
+    let a = observe(m, build, process, selection)?;
+    if observe(m, build, process, selection)? != a {
         return Err(stale());
     }
     Ok((a.0, a.1))

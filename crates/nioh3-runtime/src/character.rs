@@ -47,11 +47,18 @@ pub const PC_V30002_CHARACTER_LAYOUT: CharacterLayout = CharacterLayout {
     inventory_pointer_rva: crate::pc30001::V30002_MANAGER,
     player_vtable_rva: Some(crate::pc30001::V30002_PLAYER_VTABLE),
 };
+pub const PC_V30101_CHARACTER_LAYOUT: CharacterLayout = CharacterLayout {
+    player_pointer_rva: crate::pc30001::V30101_PLAYER,
+    inventory_pointer_rva: crate::pc30001::V30101_MANAGER,
+    player_vtable_rva: Some(crate::pc30001::V30101_PLAYER_VTABLE),
+};
 fn pc3_build_for_layout(layout: CharacterLayout) -> Option<crate::pc30001::Pc3Build> {
     if layout == PC_V30001_CHARACTER_LAYOUT {
         Some(crate::pc30001::Pc3Build::V30001)
     } else if layout == PC_V30002_CHARACTER_LAYOUT {
         Some(crate::pc30001::Pc3Build::V30002)
+    } else if layout == PC_V30101_CHARACTER_LAYOUT {
+        Some(crate::pc30001::Pc3Build::V30101)
     } else {
         None
     }
@@ -61,6 +68,7 @@ pub fn character_layout(version: &str) -> Option<CharacterLayout> {
         "2.0.2.0" => Some(CURRENT_CHARACTER_LAYOUT),
         crate::pc30001::VERSION => Some(PC_V30001_CHARACTER_LAYOUT),
         crate::pc30001::V30002_VERSION => Some(PC_V30002_CHARACTER_LAYOUT),
+        crate::pc30001::V30101_VERSION => Some(PC_V30101_CHARACTER_LAYOUT),
         "2.0.0.2" => Some(CharacterLayout {
             player_pointer_rva: 0x4749820,
             inventory_pointer_rva: 0x4749500,
@@ -837,6 +845,7 @@ fn registry_selection(
     let version = match build {
         crate::pc30001::Pc3Build::V30001 => PC_V30001_CHARACTER_LAYOUT,
         crate::pc30001::Pc3Build::V30002 => PC_V30002_CHARACTER_LAYOUT,
+        crate::pc30001::Pc3Build::V30101 => PC_V30101_CHARACTER_LAYOUT,
     };
     let roots = locate_roots(memory, version)?;
     let registry = word(base + build.menu_owner_slot())?;

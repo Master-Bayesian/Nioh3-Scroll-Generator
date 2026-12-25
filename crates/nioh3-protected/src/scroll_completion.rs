@@ -37,7 +37,12 @@ pub(crate) fn context_supports_pc3(context: &EngineContext) -> bool {
     matches!(
         context,
         EngineContext::Production(c)
-            if matches!(c.game_file_version, GameFileVersion(3, 0, 1, 0) | GameFileVersion(3, 0, 2, 0))
+            if matches!(
+                c.game_file_version,
+                GameFileVersion(3, 0, 1, 0)
+                    | GameFileVersion(3, 0, 2, 0)
+                    | GameFileVersion(3, 1, 1, 0)
+            )
     )
 }
 

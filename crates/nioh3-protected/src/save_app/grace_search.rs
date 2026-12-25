@@ -17,13 +17,14 @@ pub(super) fn context(
     resources: &nioh3_pc30001::Resources,
     record: &[u8],
     difficulty: u8,
+    version: GameFileVersion,
 ) -> Option<Context> {
     if equipment_slot_is_empty(record) {
         return None;
     }
     let item = resources.item(word(record, 0)).ok()?;
     nioh3_domain::grace_seeker::supported_family(item[386], long(item, 96)).then_some(Context {
-        version: (3, 0, 2),
+        version: (version.0 as u8, version.1 as u8, version.2 as u8),
         difficulty,
         item_type: item[386],
     })
@@ -38,7 +39,12 @@ impl SaveApplication {
         let source = self
             .source
             .installed()
-            .filter(|s| s.file_version == GameFileVersion(3, 0, 2, 0))
+            .filter(|s| {
+                matches!(
+                    s.file_version,
+                    GameFileVersion(3, 0, 2, 0) | GameFileVersion(3, 1, 1, 0)
+                )
+            })
             .ok_or_else(|| grace_error("GRACE_VERSION"))?;
         let save_id = param_str(params, "save_id")?;
         let path = self.save_path(&save_id)?;
@@ -68,8 +74,8 @@ impl SaveApplication {
             .try_into()
             .map_err(|_| HostError::invalid_request())?;
         let resources = &source.equipment.r;
-        let ctx =
-            context(resources, record, difficulty).ok_or_else(|| grace_error("GRACE_ITEM"))?;
+        let ctx = context(resources, record, difficulty, source.file_version)
+            .ok_or_else(|| grace_error("GRACE_ITEM"))?;
         let tables = Tables {
             items: resources.item.rows(),
             effects: resources.effect.rows(),
@@ -291,11 +297,6 @@ mod tests {
         slot[4..6].copy_from_slice(&CATALOG[14].effect.to_le_bytes());
         slot[14] = 2;
         let before = record;
-        let ctx = Context {
-            version: (3, 0, 2),
-            difficulty: 4,
-            item_type: 1,
-        };
         // No game tables are needed when all ordinary entries are protected.
         let tables = Tables {
             items: &[],
@@ -327,17 +328,24 @@ mod tests {
         }
         request["params"]["replace_mask"] = json!(128);
         assert!(!contract.request_valid(&request));
-        let result = evaluate(&record, ctx, &tables, target, 0, &AtomicBool::new(false))
-            .map_err(|e| format!("{e:?}"))?;
-        assert_eq!(result["status"], "found");
-        assert_eq!(result["moves"][0]["effect"], target);
-        assert_eq!(record, before);
-        assert!(
-            contract.response_valid(&json!({"protocol":1,"id":"g","ok":true,"result":{
-                "job_id":"a".repeat(32),"kind":"save.grace_search","state":"completed",
-                "sequence":1,"cancellable":false,"progress":null,"result":result,"error":null
-            }}))
-        );
+        for version in [(3, 0, 2), (3, 1, 1)] {
+            let ctx = Context {
+                version,
+                difficulty: 4,
+                item_type: 1,
+            };
+            let result = evaluate(&record, ctx, &tables, target, 0, &AtomicBool::new(false))
+                .map_err(|e| format!("{e:?}"))?;
+            assert_eq!(result["status"], "found");
+            assert_eq!(result["moves"][0]["effect"], target);
+            assert_eq!(record, before);
+            assert!(
+                contract.response_valid(&json!({"protocol":1,"id":"g","ok":true,"result":{
+                    "job_id":"a".repeat(32),"kind":"save.grace_search","state":"completed",
+                    "sequence":1,"cancellable":false,"progress":null,"result":result,"error":null
+                }}))
+            );
+        }
         Ok(())
     }
 

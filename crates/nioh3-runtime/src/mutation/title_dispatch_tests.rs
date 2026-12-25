@@ -1,5 +1,6 @@
 #![allow(clippy::unwrap_used)]
 use super::*;
+use crate::mutation::native_abi::PC_V30002_LIVE_ADD as L;
 use crate::mutation::{live_fakes::ByteMemory, native_fakes::FakeDebugSession};
 use std::sync::atomic::AtomicBool;
 const M: u64 = 0x140000000;
@@ -8,6 +9,7 @@ const Q: u64 = 0x220000;
 const RCX: u64 = 0x330000;
 fn input() -> Input {
     Input {
+        build: PlayerBuild::Pc30002,
         base: M,
         roots: [0x400000, 0x410000, 0x420000, 0x430000],
         map: Some([0x510000, 1, 0x520000, 7, 0x530000]),
@@ -123,6 +125,90 @@ fn result(status: u32, n: u32, e: u32, g: u32) -> Vec<u8> {
     v.extend(input().nonce.to_le_bytes());
     v
 }
+#[test]
+fn title_dispatch_pc30101_uses_relocated_targets_and_return_rva() {
+    let t = targets_for(PlayerBuild::Pc30101).unwrap();
+    assert_eq!(t.layout.dispatch_rva, 0x1394E40);
+    assert_eq!(t.layout.dispatch_return_rva, 0x26005E);
+    assert_eq!(t.gate_fn_rva, 0x5819A0);
+    assert_eq!(t.ordinary_fn_rva, 0x581178);
+    assert_eq!(t.defeat_fn_rva, 0xAE79E0);
+    assert_eq!(t.eval_fn_rva, 0xA7FCD4);
+    let mut i = input();
+    i.build = PlayerBuild::Pc30101;
+    let bytes = image(i).unwrap();
+    assert_eq!(bytes.len(), 4096);
+    assert!(bytes[0x800..].iter().all(|&b| b == 0));
+    let hex_code = crate::mutation::native_abi::hex(&bytes[..0x800]);
+    for expected in [M + 0x5819A0, M + 0xAE79E0, M + 0xA7FCD4, M + 0x1394E40 + 7] {
+        assert!(
+            hex_code.contains(&crate::mutation::native_abi::hex(&expected.to_le_bytes())),
+            "missing relocated target {expected:#x}"
+        );
+    }
+    let mut mem = ByteMemory::default();
+    for (p, v) in [
+        (SP, M + t.layout.dispatch_return_rva),
+        (M + t.layout.scheduler_pointer_rva, Q),
+        (M + t.dispatch_owner_rva, RCX),
+        (RCX + 112, 0),
+        (RCX + 120, 0),
+        (SP - 8, 55),
+        (SP - 16, 66),
+    ] {
+        mem.write(p, &v.to_le_bytes());
+    }
+    mem.write(M + t.layout.dispatch_rva, &t.layout.dispatch_signature);
+    mem.write(Q + 0x1430, &[0; 4]);
+    mem.write(Q + 0x16f2, &[1]);
+    let mut s = FakeDebugSession::from_parts(42, mem, M, 77);
+    let mut f = Flight::new(i);
+    f.prepare(&mut s).unwrap();
+    let mut h = Hooks {
+        valid: true,
+        cancel: Default::default(),
+        cancel_in_review: false,
+        calls: 0,
+        recheck_calls: std::sync::atomic::AtomicUsize::new(0),
+    };
+    s.contexts.insert(
+        1,
+        ThreadContext {
+            rcx: RCX,
+            rip: M + t.layout.dispatch_rva,
+            rsp: SP,
+            rbx: 55,
+            rdi: 66,
+            ..Default::default()
+        },
+    );
+    s.events.push_back(DebugEvent {
+        code: 2,
+        tid: 1,
+        thread_handle: Some(101),
+        ..Default::default()
+    });
+    let e = s.wait(0).unwrap().unwrap();
+    f.step(&mut s, &mut h, e, &AtomicBool::new(false)).unwrap();
+    s.events.push_back(event(1));
+    let e = s.wait(0).unwrap().unwrap();
+    f.step(&mut s, &mut h, e, &AtomicBool::new(false)).unwrap();
+    assert!(f.entry.is_some());
+    assert_eq!(h.calls, 1);
+    let c = s.contexts.get_mut(&1).unwrap();
+    c.rip = M + t.layout.dispatch_rva + 7;
+    c.rsp = SP - 72;
+    s.memory
+        .write(f.allocation.unwrap() + 0x800, &result(3, 3, 1, 1));
+    s.events.push_back(event(1));
+    let e = s.wait(0).unwrap().unwrap();
+    f.step(&mut s, &mut h, e, &AtomicBool::new(false)).unwrap();
+    assert!(f.acknowledged);
+    assert_eq!(f.completion, Completion::Returned);
+    f.release(&mut s).unwrap();
+    assert!(!s.attached());
+}
+
 #[test]
 fn title_dispatch_ack_requires_instance_nonce_marker_and_replay() {
     for (block, done) in [

@@ -4,6 +4,7 @@ use crate::codec::{
     patch_user_checksum, verify_user_checksum, USER_CHECKSUM_BODY_END, USER_CHECKSUM_BODY_START,
     USER_CHECKSUM_VALUE_OFFSET,
 };
+use crate::user_layout::PC30101_REVISION;
 use crate::{SaveReadError, UserLayout};
 use nioh3_domain::shura_jade::{Balances, HELD_CAP as MAX_QUANTITY};
 use serde::{Deserialize, Serialize};
@@ -18,7 +19,14 @@ const SPEND_ENTRY_LIMIT: usize = 10;
 const BOON_KEYS: [u32; 6] = [0x67f9, 0x5f35, 0x0360, 0xfd37, 0x3b1e, 0x59e5];
 const STAT_COUNT: usize = 0x384;
 const STAT_INDEX: usize = 0x330;
-const TAGS: [u32; 4] = [0xd0b555fa, 0x85c4fdb4, 0x62918096, 0x36f6c11e];
+const MERCHANT_SPENT_TAG: u32 = 0x23f0_34b1;
+const TAGS: [u32; 5] = [
+    0xd0b555fa,
+    0x85c4fdb4,
+    0x62918096,
+    0x36f6c11e,
+    MERCHANT_SPENT_TAG,
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Edit {
@@ -35,6 +43,7 @@ pub struct Snapshot {
     pub count_a: u32,
     pub notification_pending: Option<bool>,
     pub paid: Option<u64>,
+    pub merchant_spent: u32,
     pub count_b: u32,
     pub stat: Option<u64>,
 }
@@ -45,6 +54,7 @@ struct Fields {
     flag: Option<usize>,
     paid: Option<u64>,
     ledger_range: Option<(usize, usize)>,
+    merchant_spent: Option<usize>,
     count_b: usize,
     stat: Option<usize>,
 }
@@ -103,9 +113,11 @@ fn read_spend_ledger(body: &[u8], at: usize, budget_tag: usize) -> Result<u64, S
 }
 
 fn locate(plain: &[u8]) -> Result<Fields, SaveReadError> {
-    if UserLayout::detect(plain)? != UserLayout::Pc30001 {
+    let layout = UserLayout::detect(plain)?;
+    if layout != UserLayout::Pc30001 {
         return Err(invalid("a PC 3-series user save is required"));
     }
+    let revision = u32::from_le_bytes(word(plain, 8)?);
     verify_user_checksum(plain)?;
     let body = &plain[USER_CHECKSUM_BODY_START..USER_CHECKSUM_BODY_END];
     let mut tags = [None; TAGS.len()];
@@ -116,6 +128,7 @@ fn locate(plain: &[u8]) -> Result<Fields, SaveReadError> {
             0x85c4fdb4 => 1,
             0x62918096 => 2,
             0x36f6c11e => 3,
+            MERCHANT_SPENT_TAG => 4,
             _ => continue,
         };
         if tags[index].replace(position).is_some() {
@@ -134,6 +147,11 @@ fn locate(plain: &[u8]) -> Result<Fields, SaveReadError> {
     let count_a = scalar(0, 4)?;
     let flag = scalar(1, 1).ok();
     let count_b = scalar(2, 4)?;
+    let merchant_spent = if revision == PC30101_REVISION || tags[4].is_some() {
+        Some(scalar(4, 4)?)
+    } else {
+        None
+    };
     let budget_tag = count_a - 8;
     let ledger_tag = budget_tag
         .checked_sub(12 + SPEND_ENTRY_LIMIT * SPEND_ENTRY_BYTES)
@@ -142,6 +160,9 @@ fn locate(plain: &[u8]) -> Result<Fields, SaveReadError> {
     let mut scalar_ranges = vec![(count_a - 8, count_a + 4), (count_b - 8, count_b + 4)];
     if let Some(flag) = flag {
         scalar_ranges.push((flag - 8, flag + 1));
+    }
+    if let Some(merchant_spent) = merchant_spent {
+        scalar_ranges.push((merchant_spent - 8, merchant_spent + 4));
     }
     for (index, &(start, end)) in scalar_ranges.iter().enumerate() {
         if scalar_ranges[..index]
@@ -183,7 +204,7 @@ fn locate(plain: &[u8]) -> Result<Fields, SaveReadError> {
         if flags & 0x20_0000 == 0 || item_quantity(record).is_none() {
             return Err(invalid("unrecognized Blood Jade stack record"));
         }
-        let at = UserLayout::Pc30001.item_start(held) + slot * ITEM_RECORD_BYTES + 4;
+        let at = layout.item_start(held) + slot * ITEM_RECORD_BYTES + 4;
         if quantity.replace(at).is_some() {
             return Err(invalid("multiple held Blood Jade stacks"));
         }
@@ -199,6 +220,7 @@ fn locate(plain: &[u8]) -> Result<Fields, SaveReadError> {
                 USER_CHECKSUM_BODY_START + budget_tag,
             )
         }),
+        merchant_spent: merchant_spent.map(|at| USER_CHECKSUM_BODY_START + at),
         count_b: USER_CHECKSUM_BODY_START + count_b,
         stat,
     })
@@ -223,7 +245,7 @@ impl Fields {
             (flag, flag + 1),
             (USER_CHECKSUM_VALUE_OFFSET, USER_CHECKSUM_VALUE_OFFSET + 4),
         ];
-        // The ledger and an already-set notification are read-only.
+        // The ledger, merchant spend counter, and an already-set notification are read-only.
         // Check their separation from targets before allowing any byte changes.
         if self.ledger_range.is_some_and(|(ledger_start, ledger_end)| {
             ranges
@@ -231,6 +253,16 @@ impl Fields {
                 .any(|&(start, end)| start < ledger_end && ledger_start < end)
         }) {
             return Err(invalid("gain target overlaps the read-only spend ledger"));
+        }
+        if self.merchant_spent.is_some_and(|at| {
+            let (ms_start, ms_end) = (at - 8, at + 4);
+            ranges
+                .iter()
+                .any(|&(start, end)| start < ms_end && ms_start < end)
+        }) {
+            return Err(invalid(
+                "gain target overlaps the read-only merchant spend field",
+            ));
         }
         ranges.sort_unstable();
         if ranges.windows(2).any(|pair| pair[0].1 > pair[1].0) {
@@ -255,11 +287,17 @@ impl Fields {
         if quantity.is_some_and(|n| n > MAX_QUANTITY) {
             return Err(invalid("stack quantity outside its verified range"));
         }
+        let merchant_spent = self
+            .merchant_spent
+            .map(|at| word(plain, at).map(u32::from_le_bytes))
+            .transpose()?
+            .unwrap_or(0);
         Ok(Snapshot {
             quantity,
             count_a: u32::from_le_bytes(word(plain, self.count_a)?),
             notification_pending,
             paid: self.paid,
+            merchant_spent,
             count_b: u32::from_le_bytes(word(plain, self.count_b)?),
             stat: self
                 .stat
@@ -289,7 +327,10 @@ impl Snapshot {
                 let paid = self
                     .paid
                     .ok_or_else(|| invalid("War Realm Boon spend ledger unavailable"))?;
-                if u64::from(n) < paid {
+                let total_spent = paid
+                    .checked_add(u64::from(self.merchant_spent))
+                    .ok_or_else(|| invalid("War Realm Boon spend subtotal exceeds bounds"))?;
+                if u64::from(n) < total_spent {
                     return Err(invalid("War Realm Boon budget is below the amount spent"));
                 }
                 next.count_a = n;
@@ -303,6 +344,7 @@ impl Snapshot {
                     quantity: self.quantity,
                     count_a: self.count_a,
                     paid: self.paid,
+                    merchant_spent: self.merchant_spent,
                     count_b: self.count_b,
                     stat: self.stat,
                     notification_pending: self.notification_pending,
@@ -419,6 +461,7 @@ fn gain_targets_cannot_intersect_the_read_only_ledger() {
         flag: Some(targets[4].0),
         paid: Some(0),
         ledger_range: None,
+        merchant_spent: None,
     };
     for (start, width) in targets {
         let end = start + width;

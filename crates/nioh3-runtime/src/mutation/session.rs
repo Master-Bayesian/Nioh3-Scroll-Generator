@@ -46,6 +46,7 @@ pub fn challenge_capacity_rva(display_version: &str) -> Option<u64> {
         "PC v2.02" => Some(PC_V202_CAPACITY_RVA),
         crate::pc30001::DISPLAY => Some(crate::pc30001::CAPACITY_GETTER),
         crate::pc30001::V30002_DISPLAY => Some(crate::pc30001::V30002_CAPACITY_GETTER),
+        crate::pc30001::V30101_DISPLAY => Some(crate::pc30001::V30101_CAPACITY_GETTER),
         _ => None,
     }
 }

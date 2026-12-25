@@ -174,6 +174,7 @@ pub struct Review {
     pub before: String,
     pub expected: Option<String>,
     pub sites_verified: bool,
+    pub(crate) build: PlayerBuild,
     pub(crate) base: u64,
     pub(crate) roots: [u64; 4],
     pub(crate) defeat: Option<[u64; 5]>,
@@ -189,9 +190,18 @@ pub fn inspect(
     selection: Option<&Selection>,
     writer: WriterCapability,
 ) -> Result<Review, ReviewError> {
-    let profile = catalog_30002()?;
-    let a = once(m, prestige_id, selection, writer, profile)?;
-    let b = once(m, prestige_id, selection, writer, profile)?;
+    inspect_for_build(m, PlayerBuild::Pc30002, prestige_id, selection, writer)
+}
+pub fn inspect_for_build(
+    m: &dyn InventoryMemory,
+    build: PlayerBuild,
+    prestige_id: Option<&str>,
+    selection: Option<&Selection>,
+    writer: WriterCapability,
+) -> Result<Review, ReviewError> {
+    let profile = catalog_for_build(build)?;
+    let a = once(m, build, prestige_id, selection, writer, profile)?;
+    let b = once(m, build, prestige_id, selection, writer, profile)?;
     if a != b {
         return Err(ReviewError::Stale);
     }
@@ -199,17 +209,19 @@ pub fn inspect(
 }
 pub(super) fn once(
     m: &dyn InventoryMemory,
+    build: PlayerBuild,
     prestige_id: Option<&str>,
     selection: Option<&Selection>,
     writer: WriterCapability,
     profile: &Profile30002,
 ) -> Result<Review, ReviewError> {
+    let layout = build_layout(build)?;
     let base = checked_pointer(m.module_base())?;
     verify_profile(m, profile)?;
-    let s = read_rows_30002(m, profile)?;
+    let s = read_rows(m, build, profile)?;
     let ranks = read_table(
         m,
-        base + EXPECTED_MANAGER_RVA,
+        base + layout.expected_manager_rva,
         RANK_TABLE_OFFSET,
         RANK_COUNT,
         28,
@@ -227,7 +239,7 @@ pub(super) fn once(
             return Err(ReviewError::RewardInvalid);
         }
     }
-    let p = prestige::snapshot(m, PlayerBuild::Pc30002)?;
+    let p = prestige::snapshot(m, build)?;
     if s.pid == 0
         || s.birth == 0
         || s.pid != p.pid
@@ -241,19 +253,19 @@ pub(super) fn once(
     let cache = ReadPageCache::new(m);
     let image = Image::read(&cache, &s, &p)?;
     let before = image.digest();
-    let wrapper = read_ptr(m, base + PlayerBuild::Pc30002.wrapper_rva())?;
+    let wrapper = read_ptr(m, base + build.wrapper_rva())?;
     if read_ptr(m, wrapper)? != s.owner {
         return Err(ReviewError::Stale);
     }
     let roots = [s.owner, wrapper, s.record, s.body];
     let mut defeat = None;
-    let sites_verified = sites::verify(m).is_ok();
+    let sites_verified = sites::verify(m, build).is_ok();
     let writer = if sites_verified {
         writer
     } else {
         WriterCapability::Unavailable
     };
-    let gates = eligibility::decode(&cache).ok();
+    let gates = eligibility::decode(&cache, build).ok();
     let empty = BTreeSet::new();
     let mut groups = BTreeMap::new();
     for (i, row) in s.rows.iter().enumerate() {
@@ -277,7 +289,7 @@ pub(super) fn once(
         }
         let rows = members.iter().map(|&(_, s)| s).collect::<Vec<_>>();
         let order = (kind != 1 && gates.is_some())
-            .then(|| eligibility::order(&cache, &rows).ok())
+            .then(|| eligibility::order(&cache, &rows, build).ok())
             .flatten();
         let budget = p
             .categories
@@ -357,6 +369,7 @@ pub(super) fn once(
         response: json!({"title_progress_review":response}),
         before,
         expected,
+        build,
         base,
         roots,
         defeat,

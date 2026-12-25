@@ -201,7 +201,10 @@ impl GraceMap {
                 field: "game_version",
             });
         }
-        if matches!(self.game_version.as_str(), "3.0.1.0" | "3.0.2.0") {
+        if matches!(
+            self.game_version.as_str(),
+            "3.0.1.0" | "3.0.2.0" | "3.1.1.0"
+        ) {
             let valid = matches!(
                 (self.record_type, self.capture_state.as_str()),
                 (0x1e82 | 0x516d | 0xe604 | 0xdd82, "installed-mode-1")

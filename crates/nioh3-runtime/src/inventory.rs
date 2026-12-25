@@ -352,6 +352,23 @@ pub fn snapshot_for_version(
                 ),
             ],
         ),
+        crate::pc30001::V30101_VERSION => (
+            crate::pc30001::V30101_MANAGER,
+            [
+                site("inventory_ref1", 0x266CD64, "4c 8b 0d 45 d0 84 02"),
+                site("inventory_ref2", 0x57DE35, "48 8b 0d 74 bf 93 04"),
+                site(
+                    "container_leaf",
+                    0x30298C,
+                    "4c 8b 01 49 83 c0 10 8b c2 49 3b 80 c0 27 09 00",
+                ),
+                site(
+                    "standalone_getter",
+                    0x3029AC,
+                    "8b c2 48 3b 81 c0 27 09 00 73 0b 48 69 c0 f0 00 00 00",
+                ),
+            ],
+        ),
         _ => return Err(chain("Unverified inventory version")),
     };
     verify_sites(memory, base, sites)?;
@@ -453,7 +470,9 @@ fn read_container(
         .checked_add(COUNT_DISPLACEMENT)
         .ok_or_else(|| chain("the count address overflowed"))?;
     let count = u64_at(&memory.read(count_address, 8)?);
-    if (global == crate::pc30001::MANAGER || global == crate::pc30001::V30002_MANAGER)
+    if (global == crate::pc30001::MANAGER
+        || global == crate::pc30001::V30002_MANAGER
+        || global == crate::pc30001::V30101_MANAGER)
         && count != SLOT_SAFETY_CEILING
     {
         return Err(chain("Unexpected equipment capacity"));

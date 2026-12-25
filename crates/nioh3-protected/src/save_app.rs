@@ -620,12 +620,19 @@ impl SaveApplication {
             }
             if let Some(source) = self.source.installed() {
                 row["audit"] = source.equipment.audit(record, false);
-                if source.file_version == GameFileVersion(3, 0, 2, 0)
-                    && matches!(fields.rarity, 4 | 5)
+                if matches!(
+                    source.file_version,
+                    GameFileVersion(3, 0, 2, 0) | GameFileVersion(3, 1, 1, 0)
+                ) && matches!(fields.rarity, 4 | 5)
                     && progress
                         .as_ref()
                         .and_then(|p| {
-                            grace_search::context(&source.equipment.r, record, p.difficulty)
+                            grace_search::context(
+                                &source.equipment.r,
+                                record,
+                                p.difficulty,
+                                source.file_version,
+                            )
                         })
                         .is_some_and(|ctx| {
                             nioh3_domain::grace_seeker::predict_limited(record, ctx, 1).is_ok()
@@ -2982,6 +2989,7 @@ fn audit_context_reason(context: &EngineContext) -> Option<&'static str> {
                 GameFileVersion(2, 0, 2, 0)
                     | GameFileVersion(3, 0, 1, 0)
                     | GameFileVersion(3, 0, 2, 0)
+                    | GameFileVersion(3, 1, 1, 0)
             ) =>
         {
             None

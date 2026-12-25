@@ -50,7 +50,7 @@ fn extend(value: &mut Value) {
                 if p.contains_key("seed_accelerator_abi") && p.contains_key("context_digest") {
                     p.insert(
                         "game_file_version".into(),
-                        json!({"enum":["3.0.1.0","3.0.2.0"]}),
+                        json!({"enum":["3.0.1.0","3.0.2.0","3.1.1.0"]}),
                     );
                 }
                 if p.contains_key("effect_id")
@@ -790,7 +790,7 @@ impl Contract {
         phase["history_dependent"] = json!({"type":"boolean"});
         phase["context_note"] = json!({"type":"string","minLength":1,"maxLength":128});
         response["definitions"]["InventorySnapshot"]["properties"]["game_version"] =
-            json!({"enum":["2.0.2.0","3.0.1.0","3.0.2.0"]});
+            json!({"enum":["2.0.2.0","3.0.1.0","3.0.2.0","3.1.1.0"]});
         let variants = request["oneOf"]
             .as_array_mut()
             .ok_or("missing request variants")?;
@@ -916,7 +916,7 @@ fn pc3_contract_extensions_preserve_base_digest() -> Result<(), String> {
     });
     assert!(base_contract.response_valid(&inventory));
     assert!(c.response_valid(&inventory));
-    for version in ["3.0.1.0", "3.0.2.0"] {
+    for version in ["3.0.1.0", "3.0.2.0", "3.1.1.0"] {
         inventory["result"]["game_version"] = json!(version);
         assert!(c.response_valid(&inventory), "{version}");
         assert!(!base_contract.response_valid(&inventory), "{version}");

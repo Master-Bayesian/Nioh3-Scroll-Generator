@@ -206,10 +206,10 @@ fn runtime_loadout_version_supported(
 ) -> bool {
     // Packaged `--role runtime` starts without `--game-file-version`, so
     // `resource_version` is `None` until a scroll-generation call populates it.
-    // Accept live PC 3.0.2.0 targets when unset or matching, and fail closed
-    // whenever a conflicting resource version is already pinned.
-    exe_version == nioh3_domain::loadout::BUILD
-        && resource_version.is_none_or(|v| v == (3, 0, 2, 0))
+    // Accept live PC 3.0.2.0 and PC 3.1.1.0 targets when unset or matching, and
+    // fail closed whenever a conflicting resource version is already pinned.
+    nioh3_domain::loadout::is_supported_build(exe_version)
+        && resource_version.is_none_or(|(a, b, c, d)| format!("{a}.{b}.{c}.{d}") == exe_version)
 }
 
 #[cfg(any(windows, test))]
@@ -1390,7 +1390,7 @@ mod imp {
             let build = identity.player_build().ok_or_else(|| {
                 HostError::coded(
                     "PRESTIGE_UNSUPPORTED",
-                    "Prestige points require verified PC 2.0.2.0 or PC 3.0.2.0",
+                    "Prestige points require verified PC 2.0.2.0, PC 3.0.2.0, or PC 3.1.1.0",
                 )
             })?;
             let process = Self::open_identity_reader(&identity)?;
@@ -1413,23 +1413,26 @@ mod imp {
             &self,
         ) -> Result<nioh3_runtime::title_progress::Snapshot, HostError> {
             let identity = crate::compatibility::running_identity()?;
-            if identity.player_build() != Some(nioh3_runtime::player_build::PlayerBuild::Pc30002) {
-                return Err(HostError::coded(
-                    "TITLE_PROGRESS_UNSUPPORTED",
-                    "Title progress inspection requires verified PC 3.0.2.0",
-                ));
-            }
+            let build = identity
+                .player_build()
+                .filter(|build| build.is_pc3())
+                .ok_or_else(|| {
+                    HostError::coded(
+                        "TITLE_PROGRESS_UNSUPPORTED",
+                        "Title progress inspection requires verified PC 3.0.2.0 or 3.1.1.0",
+                    )
+                })?;
             crate::compatibility::validate_feature(&identity, "live_title_progress").map_err(
                 |_| {
                     HostError::coded(
                         "TITLE_PROGRESS_UNSUPPORTED",
-                        "Title progress inspection requires verified PC 3.0.2.0",
+                        "Title progress inspection requires verified PC 3.0.2.0 or 3.1.1.0",
                     )
                 },
             )?;
             let process = Self::open_identity_reader(&identity)?;
             let memory = nioh3_runtime::inventory::ProcessInventoryMemory::new(&process);
-            nioh3_runtime::title_progress::snapshot_30002(&memory).map_err(|error| {
+            nioh3_runtime::title_progress::snapshot(&memory, build).map_err(|error| {
                 use nioh3_runtime::RuntimeError;
                 if let RuntimeError::ProcessGone { .. }
                 | RuntimeError::ProcessInstanceChanged { .. } = error
@@ -1514,7 +1517,7 @@ mod imp {
             let build = identity.player_build().ok_or_else(|| {
                 HostError::coded(
                     "PLAYER_RESOURCE_UNSUPPORTED",
-                    "Player resources require verified PC 2.0.2.0 or PC 3.0.2.0",
+                    "Player resources require verified PC 2.0.2.0, PC 3.0.2.0, or PC 3.1.1.0",
                 )
             })?;
             let process = Self::open_identity_reader(&identity)?;
@@ -1584,13 +1587,17 @@ mod imp {
         }
 
         fn shura_jade_read(&self) -> Result<nioh3_runtime::shura_jade::Snapshot, HostError> {
-            use nioh3_runtime::player_build::PlayerBuild;
             let identity = crate::compatibility::running_identity()?;
             crate::compatibility::validate_feature(&identity, "live_shura_jade")?;
+            let build = identity
+                .player_build()
+                .filter(|build| build.is_pc3())
+                .ok_or_else(|| {
+                    HostError::rejected("Blood Jade requires verified PC 3.0.2.0 or 3.1.1.0")
+                })?;
             let process = Self::open_identity_reader(&identity)?;
             let memory = nioh3_runtime::ProcessInventoryMemory::new(&process);
-            nioh3_runtime::shura_jade::snapshot(&memory, PlayerBuild::Pc30002)
-                .map_err(HostError::from_runtime)
+            nioh3_runtime::shura_jade::snapshot(&memory, build).map_err(HostError::from_runtime)
         }
 
         fn shura_jade_edit(&mut self, params: &Value) -> Result<Value, HostError> {
@@ -1613,8 +1620,9 @@ mod imp {
                     let opened = (|| {
                         let identity = crate::compatibility::running_identity()?;
                         crate::compatibility::validate_feature(&identity, "live_shura_jade")?;
-                        if (identity.pid, identity.creation_filetime)
-                            != (reviewed.pid, reviewed.birth)
+                        if identity.player_build() != Some(reviewed.build())
+                            || (identity.pid, identity.creation_filetime)
+                                != (reviewed.pid, reviewed.birth)
                         {
                             return Err(HostError::rejected("The reviewed process changed"));
                         }
@@ -1676,13 +1684,14 @@ mod imp {
                 crate::loadout::selection(params)?,
             )
             .map_err(|_| crate::loadout::stale())?;
-            crate::loadout::project(
+            crate::loadout::project_for_build(
                 &view,
                 params,
                 &snapshot,
                 None,
                 crate::pc30001::installed()?,
                 std::path::Path::new(&exe.path),
+                &exe.version,
             )
         }
 
@@ -2818,6 +2827,7 @@ mod imp {
             match version {
                 "3.0.1.0" => Ok(EquipmentAbi::Pc30001),
                 "3.0.2.0" => Ok(EquipmentAbi::Pc30002),
+                "3.1.1.0" => Ok(EquipmentAbi::Pc30101),
                 "2.0.2.0" => Ok(EquipmentAbi::Pc202),
                 _ => Err(HostError::rejected("Unsupported equipment ABI")),
             }
@@ -2880,10 +2890,12 @@ mod imp {
                 } else {
                     // Receipt-only operations remain accessible after process exit.
                     // Every new prepare/execute still requires a reviewed live identity.
-                    Self::equipment_abi(if self.uses_pc30001() {
-                        nioh3_runtime::pc30001::V30002_VERSION
-                    } else {
-                        "2.0.2.0"
+                    Self::equipment_abi(match self.resource_version {
+                        Some((3, 0, 1, 0)) => nioh3_runtime::pc30001::VERSION,
+                        Some((3, 0, 2, 0)) => nioh3_runtime::pc30001::V30002_VERSION,
+                        Some((3, 1, 1, 0)) => nioh3_runtime::pc30001::V30101_VERSION,
+                        _ if self.uses_pc30001() => nioh3_runtime::pc30001::V30101_VERSION,
+                        _ => "2.0.2.0",
                     })?
                 };
                 let application = EquipmentAddition::new_for_abi(pid, &self.state_root, abi)
@@ -4389,7 +4401,7 @@ mod live_add_selection_tests {
     #[test]
     fn the_host_selects_one_live_add_binding_per_exact_version() {
         use nioh3_runtime::mutation::native_abi::{
-            EquipmentAbi, PC_V30001_LIVE_ADD, PC_V30002_LIVE_ADD,
+            EquipmentAbi, PC_V30001_LIVE_ADD, PC_V30002_LIVE_ADD, PC_V30101_LIVE_ADD,
         };
         let (pc, display) = select(FileVersion::new(3, 0, 1, 0));
         assert_eq!(*pc, PC_V30001_LIVE_ADD);
@@ -4397,6 +4409,9 @@ mod live_add_selection_tests {
         let (pc2, display2) = select(FileVersion::new(3, 0, 2, 0));
         assert_eq!(*pc2, PC_V30002_LIVE_ADD);
         assert_eq!(display2, nioh3_runtime::pc30001::V30002_DISPLAY);
+        let (pc3, display3) = select(FileVersion::new(3, 1, 1, 0));
+        assert_eq!(*pc3, PC_V30101_LIVE_ADD);
+        assert_eq!(display3, nioh3_runtime::pc30001::V30101_DISPLAY);
         assert_eq!(
             RuntimeApplication::equipment_abi("3.0.1.0").unwrap(),
             EquipmentAbi::Pc30001
@@ -4404,6 +4419,10 @@ mod live_add_selection_tests {
         assert_eq!(
             RuntimeApplication::equipment_abi("3.0.2.0").unwrap(),
             EquipmentAbi::Pc30002
+        );
+        assert_eq!(
+            RuntimeApplication::equipment_abi("3.1.1.0").unwrap(),
+            EquipmentAbi::Pc30101
         );
         assert_eq!(
             RuntimeApplication::capacity_selector(&serde_json::json!({})).unwrap(),
@@ -4419,6 +4438,7 @@ mod live_add_selection_tests {
         );
         assert!(profile_root.join("pc_v3_00_01.json").is_file());
         assert!(profile_root.join("pc_v3_00_02.json").is_file());
+        assert!(profile_root.join("pc_v3_01_01.json").is_file());
         let (layout, display) = select(FileVersion::new(2, 0, 1, 0));
         assert_eq!(layout.profile_id, "pc-v2.01-live-add-r1");
         assert_eq!(display, "PC v2.01");
@@ -4776,6 +4796,19 @@ mod count_reply_tests {
         assert!(super::runtime_loadout_version_supported(
             "3.0.2.0",
             Some((3, 0, 2, 0))
+        ));
+        assert!(super::runtime_loadout_version_supported("3.1.1.0", None));
+        assert!(super::runtime_loadout_version_supported(
+            "3.1.1.0",
+            Some((3, 1, 1, 0))
+        ));
+        assert!(!super::runtime_loadout_version_supported(
+            "3.1.1.0",
+            Some((3, 0, 2, 0))
+        ));
+        assert!(!super::runtime_loadout_version_supported(
+            "3.0.2.0",
+            Some((3, 1, 1, 0))
         ));
         assert!(!super::runtime_loadout_version_supported(
             "3.0.2.0",

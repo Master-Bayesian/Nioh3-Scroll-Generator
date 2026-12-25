@@ -38,7 +38,7 @@ pub mod state_settings;
 
 pub use effect_resource::{
     installed_pc30001, is_pc3_supported_version, pc30001_grace_map, PC30001_DIRECTORY,
-    PC30001_VERSION, PC30002_VERSION,
+    PC30001_VERSION, PC30002_VERSION, PC30101_VERSION,
 };
 pub use effect_resource::{
     load_effect_resource, load_effect_resource_for_file_version, GRACE_MAP_FORMAT,
@@ -1620,6 +1620,10 @@ mod tests {
         );
         assert_eq!(
             r4_resource_dir_for_file_version((3, 0, 2, 0)).expect("v3.00.02"),
+            PC30001_DIRECTORY
+        );
+        assert_eq!(
+            r4_resource_dir_for_file_version((3, 1, 1, 0)).expect("v3.01.01"),
             PC30001_DIRECTORY
         );
         assert!(r4_resource_dir_for_file_version((3, 0, 3, 0)).is_err());

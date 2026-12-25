@@ -3,7 +3,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 use nioh3_save::character::{self, ItemContainer, ItemQuantityBounds, ITEM_RECORD_BYTES};
 use nioh3_save::layout::{SCROLL_RECORD_BYTES, SCROLL_SLOT_COUNT};
-use nioh3_save::user_layout::PC30001_REVISION;
+use nioh3_save::user_layout::{PC30001_REVISION, PC30101_REVISION};
 use nioh3_save::{
     patch_user_checksum, CharacterEdit, DecryptedSave, SaveInventory, UserLayout,
     EQUIPMENT_GROUP_OFFSET, SCROLL_GROUP_OFFSET, USER_SAVE_BYTES, USER_SAVE_MAGIC,
@@ -644,4 +644,123 @@ fn shura_jade_gain_rejects_unknown_fields_and_overflow_without_clamping() {
         (gain.quantity, gain.count_b, gain.notification_pending),
         (Some(5), 10003, Some(true))
     );
+}
+
+#[test]
+fn pc30101_revision_layout_and_shura_jade_merchant_spent_rules() {
+    use nioh3_save::shura_jade::{snapshot, Edit};
+    use nioh3_save::SaveReadError;
+
+    let mut data = jade_fixture(3, 0x12_be75);
+    put(&mut data, 8, PC30101_REVISION);
+    put(&mut data, 0x15c, PC30101_REVISION);
+    patch_user_checksum(&mut data).unwrap();
+    // UserLayout accepts 0x0301_0001 with identical inventory offsets.
+    assert_eq!(UserLayout::detect(&data).unwrap(), UserLayout::Pc30001);
+    // Missing 0x23F0_34B1 on 0x0301_0001 fails closed.
+    assert!(snapshot(&data).is_err());
+
+    // Place 0x23F0_34B1 right after count_b (0x6291_8096, len 4 -> +33 bytes from counter).
+    let counter = 0x43_a689;
+    put(&mut data, counter + 33, 0x23f0_34b1);
+    put(&mut data, counter + 37, 4);
+    put(&mut data, counter + 41, 25); // merchant_spent = 25 (paid = 30 -> total_spent = 55)
+    patch_user_checksum(&mut data).unwrap();
+
+    let snap = snapshot(&data).unwrap();
+    assert_eq!(snap.merchant_spent, 25);
+    assert_eq!(snap.paid, Some(30));
+    assert_eq!(snap.count_a, 80);
+
+    // CountA cannot go below paid (30) + merchant_spent (25) = 55.
+    assert!(snap.replacement(Edit::CountA(54)).is_err());
+    assert_eq!(snap.replacement(Edit::CountA(55)).unwrap().count_a, 55);
+
+    // Gain fails with BudgetUnderflow if count_a < paid + merchant_spent.
+    let underflow = nioh3_save::shura_jade::Snapshot {
+        count_a: 54,
+        ..snap
+    };
+    assert!(matches!(
+        underflow.replacement(Edit::Gain(5)),
+        Err(SaveReadError::ShuraJadeGain(
+            nioh3_domain::shura_jade::GainError::BudgetUnderflow
+        ))
+    ));
+
+    // Normal gain leaves merchant_spent unchanged and checks AVAILABLE_CAP against total_spent.
+    let gained = snap.replacement(Edit::Gain(5)).unwrap();
+    assert_eq!(gained.merchant_spent, 25);
+    assert_eq!(gained.count_a, 85);
+    assert_eq!(gained.quantity, Some(24));
+
+    // At AVAILABLE_CAP boundary with merchant_spent = 25, paid = 30:
+    let near_cap = nioh3_save::shura_jade::Snapshot {
+        count_a: i32::MAX as u32 + 55,
+        ..snap
+    };
+    assert!(matches!(
+        near_cap.replacement(Edit::Gain(1)),
+        Err(SaveReadError::ShuraJadeGain(
+            nioh3_domain::shura_jade::GainError::Overflow
+        ))
+    ));
+}
+
+#[test]
+#[ignore = "requires a local decrypted PC 3.1.1.0 save via NIOH3_PC3110_PLAINTEXT"]
+fn real_pc3110_plaintext_save_parses_all_subsystems_read_only() {
+    let path = std::env::var("NIOH3_PC3110_PLAINTEXT")
+        .expect("set NIOH3_PC3110_PLAINTEXT to a local decrypted 0x0301_0001 save");
+    let plain = std::fs::read(&path).expect("read decrypted save");
+    let revision = u32::from_le_bytes(plain[8..12].try_into().unwrap());
+    assert_eq!(revision, PC30101_REVISION);
+    assert_eq!(UserLayout::detect(&plain).unwrap(), UserLayout::Pc30001);
+
+    let jade = nioh3_save::shura_jade::snapshot(&plain).expect("shura_jade::snapshot");
+    let available = jade
+        .paid
+        .and_then(|p| p.checked_add(u64::from(jade.merchant_spent)))
+        .and_then(|spent| u64::from(jade.count_a).checked_sub(spent));
+
+    let loadout =
+        nioh3_save::loadout::inspect(&plain, nioh3_domain::loadout::SourceSelection::Active)
+            .expect("loadout::inspect");
+    let occupied_presets = loadout.headers.iter().filter(|p| p.occupied).count();
+
+    let catalog_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../nioh3-protected/data/skill_capacity_catalog_v302.json");
+    let catalog = std::fs::read_to_string(&catalog_path).expect("read skill capacity catalog");
+    let decrypted = DecryptedSave::from_container(
+        &nioh3_save::encrypt_container(&plain).expect("encrypt container"),
+    )
+    .expect("decrypt container");
+    let skill_cap =
+        nioh3_save::skill_capacity::analyze(&decrypted, &catalog).expect("skill_capacity::analyze");
+    let summary_len = skill_cap["summary"].as_array().map_or(0, Vec::len);
+
+    println!(
+        "PC3110_PARSE_OK revision=0x{revision:08x} layout=Pc30001 \
+         jade.count_a={} jade.paid={:?} jade.merchant_spent={} jade.available={:?} \
+         jade.quantity={:?} jade.count_b={} jade.stat={:?} \
+         loadout.level={} loadout.occupied_presets={} loadout.inventory_len={} \
+         skill_capacity.summary_len={}",
+        jade.count_a,
+        jade.paid,
+        jade.merchant_spent,
+        available,
+        jade.quantity,
+        jade.count_b,
+        jade.stat,
+        loadout.active.level,
+        occupied_presets,
+        loadout.inventory.len(),
+        summary_len,
+    );
+    assert!(available.is_some(), "expected non-underflowing jade budget");
+    if let Ok(expected) = std::env::var("NIOH3_PC3110_EXPECT_MERCHANT_SPENT") {
+        let expected: u32 = expected.parse().expect("valid u32 expected merchant_spent");
+        assert_eq!(jade.merchant_spent, expected);
+    }
+    assert!(summary_len > 0);
 }

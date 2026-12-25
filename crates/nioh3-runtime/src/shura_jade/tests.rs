@@ -10,12 +10,20 @@ const SENTINEL: u64 = 0x320020000;
 const NODE: u64 = 0x320020100;
 const SLOT: usize = 173;
 pub fn fixture() -> Memory {
-    let m = Memory::for_build(PlayerBuild::Pc30002);
-    for (rva, bytes) in SITES {
+    fixture_for(PlayerBuild::Pc30002)
+}
+
+pub fn fixture_for(build: PlayerBuild) -> Memory {
+    let offsets = ShuraOffsets::for_build(build).unwrap();
+    let m = Memory::for_build(build);
+    for &(rva, bytes) in offsets.sites {
         m.put(BASE + rva, &bytes);
     }
-    m.put(BASE + SPEND_LOOP_RVA, &SPEND_LOOP);
-    m.put(BASE + STAT_GLOBAL, &MANAGER.to_le_bytes());
+    if let Some((rva, bytes)) = offsets.merchant_spent_site {
+        m.put(BASE + rva, &bytes);
+    }
+    m.put(BASE + offsets.spend_loop_rva, &SPEND_LOOP);
+    m.put(BASE + offsets.stat_global, &MANAGER.to_le_bytes());
     m.put(MANAGER, &TABLE.to_le_bytes());
     m.put(MANAGER + 0x1990, &0u64.to_le_bytes());
     m.put(TABLE + 0x10, &vec![0; STAT_COUNT * 8]);
@@ -31,10 +39,12 @@ pub fn fixture() -> Memory {
     m.put(OWNER + 0x5e70, &260u32.to_le_bytes());
     m.put(OWNER + 0x5e74, &[0]);
     m.put(OWNER + 0x5e78, &231u32.to_le_bytes());
+    if let Some(offset) = offsets.merchant_spent_offset {
+        m.put(OWNER + offset, &30u32.to_le_bytes());
+    }
     let (offset, stride, _) = crate::pc30001::Container::Held.layout();
-    let record_address = crate::prestige::test_fixture::m_data(PlayerBuild::Pc30002)
-        + offset
-        + (SLOT * stride) as u64;
+    let record_address =
+        crate::prestige::test_fixture::m_data(build) + offset + (SLOT * stride) as u64;
     let mut record = [0; ITEM_RECORD_BYTES];
     record[..2].copy_from_slice(&ITEM_ID);
     record[4..8].copy_from_slice(&25u32.to_le_bytes());
@@ -337,4 +347,39 @@ fn gain_fences_interference_between_the_final_compare_and_write() {
     let actual = snapshot(&memory, PlayerBuild::Pc30002).unwrap();
     assert_eq!(actual.count_a, 268);
     assert_eq!(actual.notification_pending, Some(true));
+}
+
+#[test]
+fn pc30101_merchant_spent_enforces_underflow_cap_and_target_match() {
+    let build = PlayerBuild::Pc30101;
+    let memory = fixture_for(build);
+    let reviewed = snapshot(&memory, build).unwrap();
+    assert_eq!(reviewed.build(), build);
+    assert_eq!(reviewed.paid(), Some(210));
+    assert_eq!(reviewed.merchant_spent, 30);
+    // Total spent = 210 + 30 = 240: CountA(239) fails, CountA(240) succeeds.
+    assert!(reviewed.plan(Edit::CountA(239)).is_err());
+    assert!(reviewed.plan(Edit::CountA(240)).is_ok());
+
+    // Mutating merchant_spent invalidates snapshot ID and target_still_matches.
+    let edit = Edit::CountA(240);
+    let (next, patches) = reviewed.plan(edit).unwrap();
+    memory.put(OWNER + 0x5e7c, &31u32.to_le_bytes());
+    let changed = snapshot(&memory, build).unwrap();
+    assert_ne!(changed.id(), reviewed.id());
+    assert!(!target_still_matches(&memory, &reviewed, &next, &[], &patches, edit).unwrap());
+    memory.put(OWNER + 0x5e7c, &30u32.to_le_bytes());
+
+    let mut writer = Writer::new(&memory);
+    assert_eq!(
+        apply(&memory, &mut writer, &reviewed, Edit::Gain(5)),
+        LiveEditOutcome::Verified
+    );
+    let after = snapshot(&memory, build).unwrap();
+    assert_eq!(after.count_a, 265);
+    assert_eq!(after.merchant_spent, 30);
+
+    // Merchant-spent adder signature mismatch fails closed.
+    memory.put(BASE + PC30101_MERCHANT_SPENT_SITE.0, &[0]);
+    assert!(snapshot(&memory, build).is_err());
 }

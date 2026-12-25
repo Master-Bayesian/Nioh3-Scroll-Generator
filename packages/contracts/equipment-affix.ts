@@ -6,7 +6,7 @@ export type AffixQuery = {
   snapshot_id: string;
   source_sha256: string;
   context_digest: string;
-  version: "2.0.2.0" | "3.0.2.0";
+  version: "2.0.2.0" | "3.0.2.0" | "3.1.1.0";
   revision: number;
   target: "live" | "save";
   major: "weapon" | "armor" | "accessory" | "core";
@@ -234,16 +234,19 @@ export type Adoption = {
   skills: number[];
   covered: number;
 };
+export function isPc3(version: AffixQuery["version"]): boolean {
+  return version === "3.0.2.0" || version === "3.1.1.0";
+}
 export function liveAllowed(q: AffixQuery, h: AffixHit) {
   return (
     (q.mode_mask ?? 1) === 1 &&
     !q.hell &&
     q.major !== "core" &&
-    !(q.version === "3.0.2.0" && q.major === "weapon" && q.rarity === 5) &&
+    !(isPc3(q.version) && q.major === "weapon" && q.rarity === 5) &&
     !q.hell_skill &&
     h.level === q.level &&
     h.plus === q.plus &&
-    h.level <= (q.version === "3.0.2.0" ? 200 : 180) &&
+    h.level <= (isPc3(q.version) ? 200 : 180) &&
     h.plus <= 120
   );
 }

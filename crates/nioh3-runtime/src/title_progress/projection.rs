@@ -72,7 +72,11 @@ impl Image {
         for (k, n) in TitleMap::read(m, s.body + DEFEAT_MAP_OFFSET, DEFEAT_MAP_MAX)?.index(m)? {
             kills.insert(k, read_bytes(m, n + 0x18, 24)?);
         }
-        for (k, n) in TitleMap::read(m, s.owner + CLAIM_MAP_OFFSET, CLAIM_MAP_MAX)?.index(m)? {
+        let claim_map_offset = s
+            .build
+            .claim_map_offset()
+            .ok_or_else(|| invalid("Unsupported title claim map build"))?;
+        for (k, n) in TitleMap::read(m, s.owner + claim_map_offset, CLAIM_MAP_MAX)?.index(m)? {
             if !s.rows.iter().any(|r| r.id == k) {
                 return Err(invalid("Unknown claim key"));
             }

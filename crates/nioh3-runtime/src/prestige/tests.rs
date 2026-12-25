@@ -10,7 +10,7 @@ const OWNER: u64 = 0x200000000;
 pub(crate) fn m_data(build: PlayerBuild) -> u64 {
     match build {
         PlayerBuild::Pc202 => OWNER + EQUIPMENT_OFFSET - CONTAINER_BIAS,
-        PlayerBuild::Pc30002 => 0x310000000,
+        PlayerBuild::Pc30002 | PlayerBuild::Pc30101 => 0x310000000,
     }
 }
 
@@ -26,7 +26,7 @@ impl Memory {
     fn map(&self, offset: u64, rows: Vec<Vec<u8>>) {
         let map = OWNER + offset;
         let arena = OWNER
-            + if matches!(offset, 0x5e68 | 0x5ed0) {
+            + if matches!(offset, 0x5e68 | 0x5ed0 | 0x5ed8) {
                 0x100000
             } else {
                 0x200000
@@ -78,11 +78,8 @@ impl Memory {
             &0x300000000u64.to_le_bytes(),
         );
         m.put(0x300000000, &data.to_le_bytes());
-        if build == PlayerBuild::Pc30002 {
-            m.put(
-                BASE + crate::pc30001::V30002_PLAYER + 0x28,
-                &0x200200000u64.to_le_bytes(),
-            );
+        if let Some(pc3) = build.pc3_build() {
+            m.put(BASE + pc3.player() + 0x28, &0x200200000u64.to_le_bytes());
             m.put(0x200200000, &0x200300000u64.to_le_bytes());
             for kind in [Container::Equipment, Container::ScrollMain] {
                 let (offset, stride, count) = kind.layout();
@@ -105,12 +102,7 @@ impl Memory {
                     [
                         key.to_le_bytes(),
                         10u32.to_le_bytes(),
-                        (if build == PlayerBuild::Pc30002 {
-                            305u32
-                        } else {
-                            505
-                        })
-                        .to_le_bytes(),
+                        (if build.is_pc3() { 305u32 } else { 505 }).to_le_bytes(),
                         500u32.to_le_bytes(),
                     ]
                     .concat()
@@ -417,6 +409,30 @@ fn pc30002_prestige_checks_shifted_maps_and_native_sites() {
         .iter()
         .all(|r| r.node.is_none() && (r.rank, r.fame, r.earned) == (0, 0, 0)));
     m.put(BASE + PC30002_SITES[0].0, &[0]);
+    assert!(snapshot(&m, build).is_err());
+}
+
+#[test]
+fn pc30101_prestige_checks_shifted_maps_and_native_sites() {
+    let build = PlayerBuild::Pc30101;
+    let m = Memory::for_build(build);
+    let reviewed = snapshot(&m, build).unwrap();
+    assert_eq!(reviewed.categories[0].earned, 500);
+    assert!(snapshot(&m, PlayerBuild::Pc30002).is_err());
+    let mut writer = writer(&m);
+    assert!(matches!(
+        apply(&m, &mut writer, &reviewed, CATEGORIES[0], 460),
+        LiveEditOutcome::Verified
+    ));
+    let empty = Memory::for_build(build);
+    empty.map(0x5ed8, vec![]);
+    empty.map(0x5f18, vec![]);
+    assert!(snapshot(&empty, build)
+        .unwrap()
+        .categories
+        .iter()
+        .all(|r| r.node.is_none() && (r.rank, r.fame, r.earned) == (0, 0, 0)));
+    m.put(BASE + PC30101_SITES[0].0, &[0]);
     assert!(snapshot(&m, build).is_err());
 }
 

@@ -353,8 +353,43 @@ fn pc30002_glory_requires_equal_mirrors_and_other_resources_remain_editable() {
 }
 
 #[test]
+fn pc30101_glory_and_shifted_player_offsets_and_signatures() {
+    let build = PlayerBuild::Pc30101;
+    let m = Memory::for_build(build);
+    let reviewed = snapshot_at(&m, NOW, build).unwrap();
+    let mut writer = Writer::new(&m);
+    assert!(matches!(
+        apply_at(&m, &mut writer, &reviewed, "glory", 0, 777, NOW),
+        LiveEditOutcome::Verified
+    ));
+    assert_eq!(writer.writes[1].0, OWNER + 0x634c);
+    m.put(OWNER + 0x634c, &778u32.to_le_bytes());
+    let desynced = snapshot_at(&m, NOW, build).unwrap();
+    assert_eq!(desynced.json()["player_resources"]["glory_editable"], false);
+    assert!(desynced.plan("glory", 0, 779).is_err());
+    assert!(desynced.plan("ingot", 0, 42).is_ok());
+    assert!(snapshot_at(&m, NOW, PlayerBuild::Pc30002).is_err());
+    for rva in [0x248E42A, 0x2B830BD, 0x248E43C, 0x2B83021] {
+        let m = Memory::for_build(build);
+        snapshot_at(&m, NOW, build).unwrap();
+        let trailing_byte = BASE + rva + 15;
+        let original = m.read(trailing_byte, 1).unwrap()[0];
+        m.put(trailing_byte, &[original ^ 1]);
+        assert_eq!(
+            snapshot_at(&m, NOW, build).unwrap_err().to_string(),
+            fail("native signature changed").to_string(),
+            "RVA {rva:#x}",
+        );
+    }
+}
+
+#[test]
 fn ingot_ownership_container_failures_do_not_block_other_resources() {
-    for build in [PlayerBuild::Pc202, PlayerBuild::Pc30002] {
+    for build in [
+        PlayerBuild::Pc202,
+        PlayerBuild::Pc30002,
+        PlayerBuild::Pc30101,
+    ] {
         // Happy paths: Owned and Absent.
         let mut owned = Memory::for_build(build);
         let snap_owned = snapshot_at(&owned, NOW, build).unwrap();

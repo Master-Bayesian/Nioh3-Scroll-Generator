@@ -279,6 +279,7 @@ export interface ShuraJadeValues {
   unlocked: boolean;
   notification_pending?: boolean | null;
   paid?: number | null;
+  merchant_spent?: number;
   available?: number | null;
   cumulative_tier?: number;
   next_threshold?: number | null;

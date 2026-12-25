@@ -92,6 +92,37 @@ const PC30002_SITES: &[(u64, &[u8])] = &[
     ),
 ];
 
+const PC30101_SITES: &[(u64, &[u8])] = &[
+    (
+        0x3EFE28,
+        &[
+            0x48, 0x81, 0xc1, 0xd8, 0x5e, 0x00, 0x00, 0x4c, 0x8d, 0x44, 0x24, 0x48, 0xe8, 0x2b,
+            0x0e, 0x00,
+        ],
+    ),
+    (
+        0x3EFE90,
+        &[
+            0x48, 0x81, 0xc1, 0xd8, 0x5e, 0x00, 0x00, 0x4c, 0x8d, 0x44, 0x24, 0x48, 0xe8, 0xc3,
+            0x0d, 0x00,
+        ],
+    ),
+    (
+        0x3EFEA1,
+        &[
+            0x48, 0x8b, 0x08, 0x01, 0x59, 0x1c, 0x48, 0x83, 0xc4, 0x30, 0x5b, 0xc3, 0xcc, 0xcc,
+            0xcc, 0x48,
+        ],
+    ),
+    (
+        0x11210A9,
+        &[
+            0x48, 0x81, 0xc2, 0x18, 0x5f, 0x00, 0x00, 0x49, 0x8b, 0xcc, 0x66, 0x0f, 0x7f, 0x45,
+            0xf7, 0xe8,
+        ],
+    ),
+];
+
 struct PrestigeOffsets {
     maps: (u64, u64),
     sites: &'static [(u64, &'static [u8])],
@@ -101,12 +132,16 @@ impl PrestigeOffsets {
     fn for_build(build: PlayerBuild) -> Self {
         match build {
             PlayerBuild::Pc202 => Self {
-                maps: (0x5e68, 0x5ea8),
+                maps: build.prestige_maps(),
                 sites: SITES,
             },
             PlayerBuild::Pc30002 => Self {
-                maps: (0x5ed0, 0x5f10),
+                maps: build.prestige_maps(),
                 sites: PC30002_SITES,
+            },
+            PlayerBuild::Pc30101 => Self {
+                maps: build.prestige_maps(),
+                sites: PC30101_SITES,
             },
         }
     }
@@ -120,7 +155,7 @@ fn validate_rank(build: PlayerBuild, id: u32, rank: u32, fame: u32) -> Result<()
             }
             "0..=22 interval=0..=1100".to_owned()
         }
-        PlayerBuild::Pc30002 => {
+        PlayerBuild::Pc30002 | PlayerBuild::Pc30101 => {
             let interval = crate::title_progress::rank_interval(fame)?;
             if rank <= interval.last.level && fame <= interval.last.fame && rank == interval.rank {
                 return Ok(());
@@ -423,11 +458,11 @@ fn once(m: &dyn InventoryMemory, build: PlayerBuild) -> Result<Snapshot, Runtime
         birth: process.creation_filetime,
         build,
         owner,
-        record_identity: match build {
-            PlayerBuild::Pc202 => None,
-            PlayerBuild::Pc30002 => {
+        record_identity: match build.pc3_build() {
+            None => None,
+            Some(pc3) => {
                 let slot = base
-                    .checked_add(crate::pc30001::V30002_PLAYER + 0x28)
+                    .checked_add(pc3.player() + 0x28)
                     .ok_or_else(|| invalid("record slot overflow"))?;
                 let record = ptr_or_unloaded(m, slot)?;
                 Some((record, ptr_or_unloaded(m, record)?))

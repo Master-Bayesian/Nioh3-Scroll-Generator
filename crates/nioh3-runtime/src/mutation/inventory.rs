@@ -113,8 +113,22 @@ pub const PC_V30002_INVENTORY_LAYOUT: InventoryLayout = InventoryLayout {
     inventory_global_mode: Some(INVENTORY_GLOBAL_MODE_MANAGER_OBJECT),
 };
 
+pub const PC_V30101_INVENTORY_LAYOUT: InventoryLayout = InventoryLayout {
+    insertion_rva: crate::mutation::native_abi::PC_V30101_LIVE_ADD.insertion_rva,
+    manager_pointer_rva: crate::mutation::native_abi::PC_V30101_LIVE_ADD.manager_pointer_rva,
+    container_offset: crate::mutation::native_abi::PC_V30101_LIVE_ADD.container_offset,
+    capacity_offset: crate::mutation::native_abi::PC_V30101_LIVE_ADD.capacity_offset,
+    serial_index_offset: crate::mutation::native_abi::PC_V30101_LIVE_ADD.serial_index_offset,
+    capacity: crate::mutation::native_abi::PC_V30101_LIVE_ADD.capacity,
+    record_size: crate::mutation::native_abi::PC_V30101_LIVE_ADD.record_size,
+    serial_counter_offset: crate::mutation::native_abi::PC_V30101_LIVE_ADD.serial_counter_offset,
+    inventory_global_mode: Some(INVENTORY_GLOBAL_MODE_MANAGER_OBJECT),
+};
+
 fn is_pc3_inventory_layout(layout: &InventoryLayout) -> bool {
-    *layout == PC_V30001_INVENTORY_LAYOUT || *layout == PC_V30002_INVENTORY_LAYOUT
+    *layout == PC_V30001_INVENTORY_LAYOUT
+        || *layout == PC_V30002_INVENTORY_LAYOUT
+        || *layout == PC_V30101_INVENTORY_LAYOUT
 }
 
 /// The accepted `(inventory layout, display version)` pairs.
@@ -124,7 +138,7 @@ fn is_pc3_inventory_layout(layout: &InventoryLayout) -> bool {
 /// product pair; `PC v2.02` is the opt-in research candidate, whose layout is
 /// only reachable through an executor whose own gate already proved the pinned
 /// executable identity.
-const ACCEPTED_INVENTORY_PAIRS: [(&InventoryLayout, &str, &str); 4] = [
+const ACCEPTED_INVENTORY_PAIRS: [(&InventoryLayout, &str, &str); 5] = [
     (
         &PC_V30001_INVENTORY_LAYOUT,
         crate::pc30001::DISPLAY,
@@ -134,6 +148,11 @@ const ACCEPTED_INVENTORY_PAIRS: [(&InventoryLayout, &str, &str); 4] = [
         &PC_V30002_INVENTORY_LAYOUT,
         crate::pc30001::V30002_DISPLAY,
         crate::mutation::native_abi::PC_V30002_LIVE_ADD.profile_id,
+    ),
+    (
+        &PC_V30101_INVENTORY_LAYOUT,
+        crate::pc30001::V30101_DISPLAY,
+        crate::mutation::native_abi::PC_V30101_LIVE_ADD.profile_id,
     ),
     (
         &PC_V201_INVENTORY_LAYOUT,

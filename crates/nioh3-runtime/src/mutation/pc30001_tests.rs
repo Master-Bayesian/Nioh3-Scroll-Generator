@@ -540,6 +540,7 @@ fn assembly_versions_enforce_scroll_kind_and_mode_bits() -> Result<(), RuntimeEr
 }
 
 const V30002_DOCUMENT: &str = include_str!("../../../../data/game_versions/pc_v3_00_02.json");
+const V30101_DOCUMENT: &str = include_str!("../../../../data/game_versions/pc_v3_01_01.json");
 
 #[test]
 fn v30002_profile_bindings_and_layouts_resolve_cleanly() -> Result<(), Box<dyn std::error::Error>> {
@@ -610,6 +611,87 @@ fn v30002_profile_bindings_and_layouts_resolve_cleanly() -> Result<(), Box<dyn s
 }
 
 #[test]
+fn v30101_profile_bindings_and_layouts_resolve_cleanly() -> Result<(), Box<dyn std::error::Error>> {
+    let v = FileVersion::new(3, 1, 1, 0);
+    assert_eq!(supported_display_version(v), Some("3.01.01"));
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/game_versions");
+    assert!(profile_for_game_version(v, &dir).is_err());
+    for purpose in [
+        ProfilePurpose::LiveAdd,
+        ProfilePurpose::TemporaryOverride,
+        ProfilePurpose::NativeOracle,
+    ] {
+        let p = profile_for_game_version_for(v, &dir, purpose)?;
+        assert_eq!(p.canonicalize.rva, 0x2373484);
+        assert_eq!(
+            p.descriptor_complete.signature,
+            [0x48, 0x8B, 0x54, 0x24, 0x60]
+        );
+        assert_eq!(p.playthrough_selector_pointer_rva, 0x4EB9D50);
+    }
+    let doc: serde_json::Value = serde_json::from_str(V30101_DOCUMENT)?;
+    assert_eq!(doc["text_sites"]["generate_effects"]["range_size"], 0xEC6);
+    assert_eq!(doc["rdata_sites"]["forty_six"]["rva"], json!(null));
+    let mut bad_doc = doc.clone();
+    *bad_doc
+        .pointer_mut("/text_sites/lcg/rva")
+        .ok_or("pointer")? = json!("0x1");
+    assert!(NativeRuntimeProfile::from_research_profile_json(&bad_doc.to_string()).is_err());
+
+    assert_eq!(pc::Pc3Build::V30001.menu_parent_vt_128(), 0x325140);
+    assert_eq!(pc::Pc3Build::V30002.menu_parent_vt_128(), 0x325140);
+    assert_eq!(pc::Pc3Build::V30101.menu_parent_vt_128(), 0x3251E0);
+
+    assert_eq!(
+        live_add_binding_for_game_version((3, 1, 1, 0)),
+        Some((&PC_V30101_LIVE_ADD, pc::V30101_DISPLAY))
+    );
+    assert_eq!(
+        EquipmentAbi::for_game_version((3, 1, 1, 0)),
+        Some(EquipmentAbi::Pc30101)
+    );
+    assert_eq!(
+        count_layout_for_game_version((3, 1, 1, 0)),
+        Some(PC_V30101_COUNT_LAYOUT)
+    );
+    assert_eq!(
+        super::session::challenge_capacity_rva(pc::V30101_DISPLAY),
+        Some(pc::V30101_CAPACITY_GETTER)
+    );
+    assert!(builder_identity_for(&PC_V30101_LIVE_ADD).is_some());
+
+    let prefix = equipment_generation_prefix_for(EquipmentAbi::Pc30101, 0x1000, 0, 7, 4, 16);
+    let prefix_hex = hex(&prefix);
+    assert_eq!(prefix_hex.matches("48b8a889340000000000ffd0").count(), 7);
+    assert!(prefix_hex.contains("48b8108b340000000000ffd0"));
+    assert!(prefix_hex.ends_with("4533c948b88822200000000000ffd0"));
+
+    let fixture =
+        InventoryFixture::new_for_layout(PC_V30101_INVENTORY_LAYOUT, &[(9, 0x1234, 11)], 0x1235, 7);
+    let mut adapter = WindowsCountMemory::new(
+        FIXTURE_PID,
+        fixture.base,
+        PC_V30101_COUNT_LAYOUT,
+        FixtureProcesses::new(&fixture),
+    )
+    .with_expected_creation(FIXTURE_CREATION);
+    let before = adapter.capture(0x1234)?;
+    assert_eq!(before.address, fixture.data()? + 0x224A60 + 9 * 0xE8);
+    assert_eq!(adapter.write(&before, 5)?[0x33], 5);
+
+    let mut row = [0u8; 0x20];
+    row[4] = 8;
+    row[0x15] = 3;
+    assert_eq!(EnemyGroup::from_source(&row, pc::V30101_DISPLAY)?.role, 3);
+
+    let parsed = NativeRuntimeProfile::from_research_profile_json(V30101_DOCUMENT)?;
+    let chain = PlaythroughChainRvas::from_profile(&parsed)?;
+    let wrapper = build_explicit_playthrough_seed_range_wrapper(1, 2, 0, 7, 1, 1, 3, 0, &chain)?;
+    assert!(hex(&wrapper).contains("88842483000000"));
+    Ok(())
+}
+
+#[test]
 fn pc3_assembly_clears_template_residue_and_rejects_single_faults() -> Result<(), RuntimeError> {
     use super::descriptor::{
         assembly_descriptor_for, assembly_record_in_context_for_display,
@@ -667,7 +749,7 @@ fn pc3_assembly_clears_template_residue_and_rejects_single_faults() -> Result<()
     clean[0x0B] = 0;
     clean[0x0E] = 0;
 
-    for display in [pc::DISPLAY, pc::V30002_DISPLAY] {
+    for display in [pc::DISPLAY, pc::V30002_DISPLAY, pc::V30101_DISPLAY] {
         let expected_desc = assembly_descriptor_for(&clean, false, display)?;
         let expected_fixed = new_assembly_record_for_display(&clean, display)?;
         assert_eq!(&expected_fixed[0x0A..0x0C], &[0, 0]);

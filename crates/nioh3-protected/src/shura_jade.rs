@@ -113,17 +113,22 @@ fn values(
     count_a: u32,
     notification_pending: Option<bool>,
     paid: Option<u64>,
+    merchant_spent: u32,
     count_b: u32,
     stat: Option<u64>,
 ) -> Value {
     let tier = THRESHOLDS.partition_point(|&threshold| threshold <= count_b);
+    let available = paid
+        .and_then(|amount| amount.checked_add(u64::from(merchant_spent)))
+        .and_then(|spent| u64::from(count_a).checked_sub(spent));
     json!({
         "owned": quantity.is_some(), "quantity": quantity, "count_a": count_a,
         // Carry the historical key for persisted receipt compatibility.
         "unlocked": notification_pending.unwrap_or(false),
         "notification_pending": notification_pending, "count_b": count_b,
         "stat": stat.map(|n| n.to_string()), "paid": paid,
-        "available": paid.and_then(|amount| u64::from(count_a).checked_sub(amount)),
+        "merchant_spent": merchant_spent,
+        "available": available,
         "cumulative_tier": tier, "next_threshold": THRESHOLDS.get(tier),
         "attack_bonus": BONUS_PER_TIER as usize * tier.div_ceil(2), "defense_bonus": BONUS_PER_TIER as usize * (tier / 2),
     })
@@ -135,6 +140,7 @@ pub(crate) fn save_values(snapshot: nioh3_save::shura_jade::Snapshot) -> Value {
         snapshot.count_a,
         snapshot.notification_pending,
         snapshot.paid,
+        snapshot.merchant_spent,
         snapshot.count_b,
         snapshot.stat,
     )
@@ -195,6 +201,7 @@ mod live {
             snapshot.count_a,
             snapshot.notification_pending,
             snapshot.paid(),
+            snapshot.merchant_spent,
             snapshot.count_b,
             Some(snapshot.stat),
         )
@@ -374,7 +381,7 @@ mod tests {
             (9999, 100, None, 150, 150),
             (10000, 100, None, 150, 150),
         ] {
-            let observed = values(Some(0), 210, Some(false), Some(210), count, Some(257));
+            let observed = values(Some(0), 210, Some(false), Some(210), 0, count, Some(257));
             assert_eq!(observed["cumulative_tier"], tier);
             assert_eq!(observed["next_threshold"], json!(next));
             assert_eq!(observed["attack_bonus"], attack);
@@ -407,12 +414,20 @@ mod tests {
 
     #[test]
     fn missing_spend_and_budget_underflow_remain_distinct() {
-        let missing = values(None, 209, None, None, 231, None);
+        let missing = values(None, 209, None, None, 0, 231, None);
         assert!(missing["paid"].is_null());
+        assert_eq!(missing["merchant_spent"], 0);
         assert!(missing["available"].is_null());
-        let underflow = values(None, 209, None, Some(210), 231, None);
+        let underflow = values(None, 209, None, Some(210), 0, 231, None);
         assert_eq!(underflow["paid"], 210);
         assert!(underflow["available"].is_null());
+        let with_merchant = values(Some(50), 260, Some(false), Some(210), 30, 231, Some(257));
+        assert_eq!(with_merchant["paid"], 210);
+        assert_eq!(with_merchant["merchant_spent"], 30);
+        assert_eq!(with_merchant["available"], 20);
+        let merchant_underflow = values(Some(50), 239, Some(false), Some(210), 30, 231, Some(257));
+        assert_eq!(merchant_underflow["merchant_spent"], 30);
+        assert!(merchant_underflow["available"].is_null());
     }
 
     #[test]
