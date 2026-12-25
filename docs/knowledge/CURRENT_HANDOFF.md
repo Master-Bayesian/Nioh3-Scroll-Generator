@@ -1,6 +1,6 @@
 # Current release checkpoint — 2026-12-25
 
-[0.8.25](../product/releases/v0.8.25.md) is the published stable release, superseding [0.8.24](../product/releases/v0.8.24.md).
+[0.8.25](../product/releases/v0.8.25.md) is the published stable release, superseding [0.8.24](../product/releases/v0.8.24.md). Local release candidate [0.8.26 RC1](../product/releases/v0.8.26.md) is prepared on `codex/dlc2-pc30001` with One-Click Eye Comfort Mode (`FB-20261226-001`), decoupled Player Resources (`FB-20261225-001`), expanded PC `3.0.2.0`/`3.1.1.0` Title Progress live writes, save-mode Loadout direct equip (Module B Scope 1), and worker crash/diagnostic hardening (strictly local; not pushed, tagged, signed, or published).
 
 ## Published release evidence
 

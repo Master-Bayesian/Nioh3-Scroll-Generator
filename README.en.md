@@ -19,11 +19,15 @@ WebView2 Runtime, normally already present on Windows.
 [Download the latest release](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/latest)
 · [Read the current release notes](packaging/release-notes.md)
 
-## 0.8.25 local preview
+## 0.8.26 local preview
 
-[0.8.24](docs/product/releases/v0.8.24.md) remains the public stable release. The [local candidate](docs/product/releases/v0.8.25.md) integrates PR #78 and Issue #77 from community contributor `RUAAVICTOR` (`Saber_Li`): a redesigned three-column Loadout workspace with native Soul Core Onmyo mapping (84/84 verified against PC `3.1.1.0` archives, Yang 2 + Yin 6 talisman grid, style-switched equipment cards, attribute scratchpad, `-1 Set Bonus Requirements` calculation, and searchable pinned key-affix summary modal) while preserving empty-slot Shrine preset writes, native Save-As export with Explorer reveal, dirty-marker clean rebuilds, and full Chinese / English / Japanese localization; Skill Capacity Helper Sudama Shop Era/Region headers with a global `limit = 1` note, a clear game-bug badge and actionable-missing exclusion for the broken Hongo Yushima Ninja Note (`shop_key = 26154`, `mask = 0` in PC `3.0.2.0` / `3.1.1.0`, while preserving `claimed` status on legacy `2.0.0.2` saves), and PC 3.x gating for the 12 Shimabara DLC2 shops; plus clearer three-locale executable hash mismatch guidance and clean CI script classification.
+[0.8.25](docs/product/releases/v0.8.25.md) remains the public stable release. The [local candidate](docs/product/releases/v0.8.26.md) adds One-Click Eye Comfort Mode (`FB-20261226-001`: pinned standalone `renodx-1.3.0` and official ReShade `6.9.1` Full Add-on extracting only `ReShade64.dll` with **zero effect packs**, Windows Display HDR v2/v1 + `config.xml` `<HDR>` detection, conflict-only consent, and standard-ReShade auto-backup upgrade), decoupled Player Resources (`FB-20261225-001`: isolating Ingot, Fragments, Glory, and Clans reads/writes, fixing Rank `0` new-clan reads, and bounding diagnostics under `300 B`), expanded PC `3.0.2.0`/`3.1.1.0` Title Progress live writes (non-zero `selector` including `8915`, zero-count existing defeat rows, and all `30` event rows; `8` Steam trophy side-path keys and absent defeat rows stay read-only), save-mode Loadout direct equip (Module B Scope 1 for `22` Samurai/Ninja gear & scroll slots with `no_changes` detection and exact `22`-slot counts; Soul Cores remain untouched), and worker crash/stderr diagnostic hardening.
 
-Direct equipped-gear overwrite remains deferred.
+Live PC `3.1.1.0` acceptance and outer-EXE WebView2 visual verification are pending once the game is launched.
+
+## 0.8.25 highlights
+
+Integrates PR #78 and Issue #77 from community contributor `RUAAVICTOR` (`Saber_Li`): a redesigned three-column Loadout workspace with native Soul Core Onmyo mapping (84/84 verified against PC `3.1.1.0` archives, Yang 2 + Yin 6 talisman grid, style-switched equipment cards, attribute scratchpad, `-1 Set Bonus Requirements` calculation, and searchable pinned key-affix summary modal) while preserving empty-slot Shrine preset writes, native Save-As export with Explorer reveal, dirty-marker clean rebuilds, and full Chinese / English / Japanese localization; Skill Capacity Helper Sudama Shop Era/Region headers with a global `limit = 1` note, a clear game-bug badge and actionable-missing exclusion for the broken Hongo Yushima Ninja Note (`shop_key = 26154`, `mask = 0` in PC `3.0.2.0` / `3.1.1.0`, while preserving `claimed` status on legacy `2.0.0.2` saves), and PC 3.x gating for the 12 Shimabara DLC2 shops; plus clearer three-locale executable hash mismatch guidance and clean CI script classification.
 
 ## 0.8.24 highlights
 
