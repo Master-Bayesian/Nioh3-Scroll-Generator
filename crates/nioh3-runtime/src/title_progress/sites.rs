@@ -11,6 +11,7 @@ const WINDOWS: &[(u64, &str)] = &[
     (0x3ef8a8, "C64114014883C4305BC3CCCC4883EC28"),
     (0x3f0ac0, "488BC448895808488968104889701848"),
     (0x3c95900, "BD0000000E000000BE0000000F000000C100000011000000260000001700000044000000180000007A00000019000000C4000000220000008400000024000000"),
+    (0x735afc, "4883EC28B800020000663BD0731B488B01488B0D74541C04440FB7CA45888401301C0000E8070000004883C428C3"),
 ];
 const PC30101_WINDOWS: &[(u64, &str)] = &[
     (0x1394e40, "4053574883EC380F29742420488BF90F"),
@@ -23,6 +24,7 @@ const PC30101_WINDOWS: &[(u64, &str)] = &[
     (0x3ef938, "C64114014883C4305BC3CCCC4883EC28"),
     (0x3f0b50, "488BC448895808488968104889701848"),
     (0x3c9a900, "BD0000000E000000BE0000000F000000C100000011000000260000001700000044000000180000007A00000019000000C4000000220000008400000024000000"),
+    (0x73659c, "4883EC28B800020000663BD0731B488B01488B0DF4991C04440FB7CA45888401301C0000E8070000004883C428C3"),
 ];
 const HELPERS: &[(u32, u32)] = &[
     (0x2618a4, 184),
@@ -68,8 +70,16 @@ const HELPERS: &[(u32, u32)] = &[
     (0x1b7680c, 24),
     (0x3f0cb4, 64),
     (0x3eff40, 64),
+    (0x58787c, 129),
+    (0x587900, 31),
+    (0x735b2c, 42),
+    (0x735b58, 46),
+    (0x735bcc, 53),
+    (0x735c1c, 76),
+    (0xafd804, 34),
+    (0x1be5980, 23),
 ];
-const DIGEST: &str = "C58891B2170708C1A9B67BAEBF1C58F39993B7CA74973911F6111FC628499054";
+const DIGEST: &str = "BFC36436170ADBA9DFCFAD5D3EC8CD9FDD9D1A9D6714283619B6FA076C528112";
 const PC30101_HELPERS: &[(u32, u32)] = &[
     (0x261908, 184),
     (0x261eb0, 183),
@@ -114,8 +124,16 @@ const PC30101_HELPERS: &[(u32, u32)] = &[
     (0x1b7ab1e, 24),
     (0x3f0d44, 64),
     (0x3effd0, 64),
+    (0x58790c, 129),
+    (0x587990, 31),
+    (0x7365cc, 42),
+    (0x7365f8, 46),
+    (0x73666c, 53),
+    (0x7366bc, 76),
+    (0xafd9e4, 34),
+    (0x1be9caa, 23),
 ];
-const PC30101_DIGEST: &str = "ECF38E8C8E18730B0DAE60202ABF8C41023879047CB7C264346794E23406C36B";
+const PC30101_DIGEST: &str = "1925A2812C9D244B087B99ED02001A201AF9439A8CB7B036E005C8A14EF3C50A";
 
 struct SitePins {
     windows: &'static [(u64, &'static str)],
@@ -216,8 +234,8 @@ mod tests {
                 .blocks
                 .insert(rva, crate::mutation::native_abi::hex_decode(text).unwrap());
         }
-        assert_eq!(WINDOWS.len(), 10);
-        assert_eq!(HELPERS.len(), 43);
+        assert_eq!(WINDOWS.len(), 11);
+        assert_eq!(HELPERS.len(), 51);
         let mut ranges = WINDOWS
             .iter()
             .map(|&(rv, s)| (rv, s.len() / 2))
@@ -283,8 +301,8 @@ mod tests {
                 .blocks
                 .insert(rva, crate::mutation::native_abi::hex_decode(text).unwrap());
         }
-        assert_eq!(PC30101_WINDOWS.len(), 10);
-        assert_eq!(PC30101_HELPERS.len(), 43);
+        assert_eq!(PC30101_WINDOWS.len(), 11);
+        assert_eq!(PC30101_HELPERS.len(), 51);
         let mut ranges = PC30101_WINDOWS
             .iter()
             .map(|&(rv, s)| (rv, s.len() / 2))

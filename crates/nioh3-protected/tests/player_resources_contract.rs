@@ -64,6 +64,55 @@ fn resources_have_pointer_free_decimal_contracts_and_exact_build_gates() {
     assert!(
         contract.response_valid(&json!({"protocol":1,"id":"degraded","ok":true,"result":degraded}))
     );
+
+    // Scoped runtime.player_resources requests and partial-module responses.
+    assert!(contract.request_valid(&json!({
+        "protocol": 1,
+        "id": "pr-all",
+        "method": "runtime.player_resources",
+        "params": {}
+    })));
+    assert!(contract.request_valid(&json!({
+        "protocol": 1,
+        "id": "pr-scoped",
+        "method": "runtime.player_resources",
+        "params": { "modules": ["glory", "clans"] }
+    })));
+    for bad_modules in [
+        json!([]),
+        json!(["ingot", "ingot"]),
+        json!(["unknown"]),
+        json!(["ingot", "fragments", "glory", "clans", "extra"]),
+    ] {
+        assert!(
+            !contract.request_valid(&json!({
+                "protocol": 1,
+                "id": "pr-bad",
+                "method": "runtime.player_resources",
+                "params": { "modules": bad_modules }
+            })),
+            "expected invalid modules: {bad_modules}"
+        );
+    }
+    // Helper definition PlayerResourceModuleReason must NOT be accepted as a top-level result.
+    assert!(!contract.response_valid(&json!({
+        "protocol": 1,
+        "id": "bad-top-level-reason",
+        "ok": true,
+        "result": "signature_mismatch"
+    })));
+    // Closed module reason rejection.
+    let mut bad_mod_reason = result.clone();
+    bad_mod_reason["player_resources"]["modules"]["clans"] = json!({
+        "status": "unavailable",
+        "reason_code": "unclosed_free_text"
+    });
+    assert!(!contract.response_valid(&json!({
+        "protocol": 1,
+        "id": "bad-mod-reason",
+        "ok": true,
+        "result": bad_mod_reason
+    })));
     for (field, bad_val) in [
         ("ingot_ownership_state", json!("unknown")),
         ("ingot_ownership_reason", json!("raw_address_0x1234")),

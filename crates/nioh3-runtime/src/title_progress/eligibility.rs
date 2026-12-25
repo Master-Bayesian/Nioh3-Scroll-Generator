@@ -37,7 +37,7 @@ impl Table {
             slots,
         })
     }
-    fn index(&self, k: u32) -> Result<u32> {
+    fn index_opt(&self, k: u32) -> Option<u32> {
         let x = k.wrapping_mul(9) & 0x7fffffff;
         let y = x ^ (x >> 11);
         let h = (y << 15).wrapping_add(y).wrapping_add(k >> 16) & 0x7fffffff;
@@ -47,10 +47,14 @@ impl Table {
                 break;
             }
             if id == k && i < self.count {
-                return Ok(i);
+                return Some(i);
             }
         }
-        Err(invalid("Unresolved lookup"))
+        None
+    }
+    fn index(&self, k: u32) -> Result<u32> {
+        self.index_opt(k)
+            .ok_or_else(|| invalid("Unresolved lookup"))
     }
 }
 
@@ -106,13 +110,27 @@ pub(super) fn decode(m: &dyn InventoryMemory, build: PlayerBuild) -> Result<Gate
     let g = read_ptr(m, base + layout.playthrough_selector_rva)?;
     let s = read_ptr(m, g + 8)?;
     let selector = read_word(m, s + 0x28)?;
-    // Nonzero selectors require a separate, unaccepted mode-table branch.
+    // Exact native selector_gate (0x581a0c -> 0x1ba7ee6 -> 0x5878b8):
+    // selector == 0 -> allowed; selector != 0 looks up [manager + 0x00] (stride 0x198);
+    // NULL -> allowed; Some(idx) -> blocked iff (u32[row + 0x40] >> 2) & 1 != 0.
+    let mode_evidence: Value = if selector == 0 {
+        json!(null)
+    } else {
+        let modes = Table::read(m, p)?;
+        match modes.index_opt(selector) {
+            None => json!([modes.store, null, null]),
+            Some(idx) => {
+                let flags = read_word(m, modes.store + 8 + u64::from(idx) * 0x198 + 0x40)?;
+                if (flags >> 2) & 1 != 0 {
+                    return Err(invalid("Mode table blocks title acquisition"));
+                }
+                json!([modes.store, idx, flags])
+            }
+        }
+    };
     let scene = read_ptr(m, read_ptr(m, base + layout.scene_ptr_rva)?)?;
-    if selector != 0
-        || byte(m, scene + 0x101af4)? != 0
-        || read_u16(&read_bytes(m, scene + 16, 2)?, 0)? == 1
-    {
-        return Err(invalid("Mode not verified"));
+    if byte(m, scene + 0x101af4)? != 0 || read_u16(&read_bytes(m, scene + 16, 2)?, 0)? == 1 {
+        return Err(invalid("Scene blocks title acquisition"));
     }
     let source = byte(m, g)?;
     let kind = if source == 6 {
@@ -169,6 +187,8 @@ pub(super) fn decode(m: &dyn InventoryMemory, build: PlayerBuild) -> Result<Gate
     let evidence = json!([
         g,
         s,
+        selector,
+        mode_evidence,
         scene,
         system,
         titles.store,
@@ -197,9 +217,13 @@ pub(super) fn order(
 ) -> Result<Vec<u32>> {
     let layout = build_layout(build)?;
     let first = rows.first().ok_or_else(|| invalid("Missing group"))?;
-    let slot = checked_pointer(m.module_base())?
-        + layout.expected_eval_owner_rva
-        + if first.kind == 0 { 0 } else { 0x20 };
+    let tree_offset = match first.kind {
+        0 => 0,
+        1 => 0x10,
+        2 => 0x20,
+        _ => return Err(invalid("Unknown counter")),
+    };
+    let slot = checked_pointer(m.module_base())? + layout.expected_eval_owner_rva + tree_offset;
     let head = read_ptr(m, slot)?;
     if byte(m, head + 0x19)? != 1 {
         return Err(invalid("Missing index sentinel"));
@@ -212,10 +236,10 @@ pub(super) fn order(
         if byte(m, at + 0x19)? != 0 {
             break;
         }
-        let value = if first.kind == 0 {
-            i64::from(read_u16(&read_bytes(m, at + 32, 2)?, 0)?)
-        } else {
-            i64::from(read_word(m, at + 32)? as i32)
+        let value = match first.kind {
+            0 | 1 => i64::from(read_u16(&read_bytes(m, at + 32, 2)?, 0)?),
+            2 => i64::from(read_word(m, at + 32)? as i32),
+            _ => return Err(invalid("Unknown counter")),
         };
         if value <= low || value >= high {
             break;

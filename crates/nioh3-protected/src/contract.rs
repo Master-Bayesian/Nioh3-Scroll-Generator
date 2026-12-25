@@ -470,9 +470,15 @@ fn merge_editor_extension(
             return Err(format!("duplicate response definition: {name}"));
         }
     }
+    let helpers = extension
+        .get("helper_definitions")
+        .and_then(Value::as_array);
     for (name, definition) in definitions {
         let reference = json!({"$ref": format!("#/definitions/{name}")});
         response["definitions"][name] = definition.clone();
+        if helpers.is_some_and(|names| names.iter().any(|entry| entry == name)) {
+            continue;
+        }
         let direct = extension.get("direct_results").and_then(Value::as_array);
         if direct.is_some_and(|names| !names.iter().any(|entry| entry == name)) {
             continue;

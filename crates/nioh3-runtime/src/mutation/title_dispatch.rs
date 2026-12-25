@@ -34,6 +34,7 @@ struct TitleDispatchTargets {
     expected_manager_rva: u64,
     gate_fn_rva: u64,
     ordinary_fn_rva: u64,
+    event_fn_rva: u64,
     defeat_fn_rva: u64,
     eval_fn_rva: u64,
 }
@@ -52,6 +53,7 @@ fn targets_for(build: PlayerBuild) -> Result<TitleDispatchTargets, RuntimeError>
             expected_manager_rva: 0x4F12150,
             gate_fn_rva: 0x581910,
             ordinary_fn_rva: 0x5810E8,
+            event_fn_rva: 0x735AFC,
             defeat_fn_rva: 0xAE78E0,
             eval_fn_rva: 0xA7F834,
         }),
@@ -67,6 +69,7 @@ fn targets_for(build: PlayerBuild) -> Result<TitleDispatchTargets, RuntimeError>
             expected_manager_rva: 0x4F17160,
             gate_fn_rva: 0x5819A0,
             ordinary_fn_rva: 0x581178,
+            event_fn_rva: 0x73659C,
             defeat_fn_rva: 0xAE79E0,
             eval_fn_rva: 0xA7FCD4,
         }),
@@ -77,6 +80,7 @@ fn targets_for(build: PlayerBuild) -> Result<TitleDispatchTargets, RuntimeError>
 #[derive(Clone, Copy)]
 enum TitleCall {
     Ordinary { key: u32, target: u64 },
+    Event { key: u16 },
     ExistingDefeat { key: u32, delta: u32 },
 }
 #[derive(Clone, Copy)]
@@ -110,7 +114,8 @@ impl Input {
         }
         let call = match p["kind"].as_u64()? {
             0 if key < 900 && target <= 50_000_000 => TitleCall::Ordinary { key, target },
-            2 if current > 0
+            1 if key < 0x200 && current == 0 && target == 1 => TitleCall::Event { key: key as u16 },
+            2 if current <= 999_999_998
                 && target <= 999_999_999
                 && target - current <= 3
                 && r.defeat.is_some() =>
@@ -137,7 +142,7 @@ impl Input {
     }
     fn increments(self) -> u32 {
         match self.call {
-            TitleCall::Ordinary { .. } => 0,
+            TitleCall::Ordinary { .. } | TitleCall::Event { .. } => 0,
             TitleCall::ExistingDefeat { delta, .. } => delta,
         }
     }
@@ -152,6 +157,12 @@ fn check32(c: &mut CodeBuilder, p: u64, v: u32, label: &'static str) {
     c.emit_imm64(0x49, 0xba, p);
     c.emit_hex("41 81 3A");
     c.code.extend(v.to_le_bytes());
+    c.jump32("0F 85", label);
+}
+fn check8(c: &mut CodeBuilder, p: u64, v: u8, label: &'static str) {
+    c.emit_imm64(0x49, 0xba, p);
+    c.emit_hex("41 80 3A");
+    c.code.push(v);
     c.jump32("0F 85", label);
 }
 fn receiver(c: &mut CodeBuilder, r: u64, key: u32) {
@@ -191,6 +202,14 @@ fn image(input: Input) -> Result<Vec<u8>, RuntimeError> {
             c.emit_imm64(0x49, 0xb8, target);
             c.emit_call(m + t.ordinary_fn_rva);
             check64(&mut c, cell, target, "mixed");
+        }
+        TitleCall::Event { key } => {
+            let cell = b + 0x1c30 + u64::from(key);
+            check8(&mut c, cell, 0, "stale");
+            receiver(&mut c, r, u32::from(key));
+            c.emit_hex("41 B0 01");
+            c.emit_call(m + t.event_fn_rva);
+            check8(&mut c, cell, 1, "mixed");
         }
         TitleCall::ExistingDefeat { key, delta } => {
             let [head, len, buckets, mask, node] = input.map.ok_or_else(error)?;

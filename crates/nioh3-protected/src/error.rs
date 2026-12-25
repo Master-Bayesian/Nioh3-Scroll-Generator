@@ -84,10 +84,14 @@ impl HostError {
 
     /// A refused runtime adapter error, reported with its own message.
     ///
-    /// Promote typed Jade gain rejections; other runtime failures keep the legacy code.
+    /// Promote typed Jade gain and Player Resource rejections; other runtime
+    /// failures keep the legacy code.
     pub fn from_runtime(error: nioh3_runtime::RuntimeError) -> Self {
         if let nioh3_runtime::RuntimeError::ShuraJadeGain(gain) = error {
             return Self::coded(gain.code(), gain.to_string());
+        }
+        if let nioh3_runtime::RuntimeError::PlayerResource(resource) = error {
+            return Self::coded(resource.code(), resource.to_string());
         }
         Self::rejected(error.to_string())
     }

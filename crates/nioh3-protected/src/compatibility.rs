@@ -150,8 +150,8 @@ fn feature_flags(identity: &ExecutableIdentity) -> [(&'static str, bool); 14] {
 /// (`PlayerBuild::Pc30101`, `V30101_SHA256`), backed by NtContinue DR7
 /// resurrection prevention and Stage 3A/3B reload verification.
 /// All other versions and hash mismatches fail closed with
-/// `TITLE_PROGRESS_UNSUPPORTED`; event rows, excluded side-path keys, and
-/// zero-count/absent defeat rows remain fail-closed read-only in policy.
+/// `TITLE_PROGRESS_UNSUPPORTED`; excluded side-path keys and absent defeat
+/// rows remain fail-closed read-only in policy.
 #[cfg(windows)]
 pub(crate) fn title_writer(
     identity: &ExecutableIdentity,
@@ -162,7 +162,7 @@ pub(crate) fn title_writer(
             "Verified PC 3.0.2.0 or 3.1.1.0 required",
         )
     })?;
-    Ok(nioh3_runtime::title_progress::WriterCapability::OrdinaryAndExistingDefeat)
+    Ok(nioh3_runtime::title_progress::WriterCapability::OrdinaryExistingDefeatAndEvent)
 }
 
 fn operation_scoped(feature: &str) -> bool {
@@ -659,22 +659,17 @@ pub fn automatic_sources() -> Result<Vec<PathBuf>, HostError> {
     discover_sources(&root.join("KoeiTecmo/NIOH3/Savedata"))
 }
 #[cfg(windows)]
-pub fn running_identity() -> Result<ExecutableIdentity, HostError> {
+pub(crate) fn running_identity_raw() -> Result<ExecutableIdentity, nioh3_runtime::RuntimeError> {
     use nioh3_runtime::RuntimeError;
-    let pid = nioh3_runtime::single_process_id(nioh3_runtime::GAME_IMAGE_NAME)
-        .map_err(HostError::from_runtime)?;
-    let creation = nioh3_runtime::process_creation_filetime(pid)
-        .map_err(HostError::from_runtime)?
-        .ok_or_else(|| HostError::from_runtime(RuntimeError::ProcessGone { pid }))?;
+    let pid = nioh3_runtime::single_process_id(nioh3_runtime::GAME_IMAGE_NAME)?;
+    let creation =
+        nioh3_runtime::process_creation_filetime(pid)?.ok_or(RuntimeError::ProcessGone { pid })?;
     let process =
-        nioh3_runtime::ReadOnlyProcess::open(pid, nioh3_runtime::GAME_MODULE_NAME, Some(creation))
-            .map_err(HostError::from_runtime)?;
-    let path = process.image_path().map_err(HostError::from_runtime)?;
+        nioh3_runtime::ReadOnlyProcess::open(pid, nioh3_runtime::GAME_MODULE_NAME, Some(creation))?;
+    let path = process.image_path()?;
     // An unknown readable FILEVERSION belongs in diagnostics, never a fallback binding.
-    let version = nioh3_runtime::file_version(&path)
-        .map_err(HostError::from_runtime)?
-        .display();
-    let sha256 = nioh3_runtime::file_sha256(&path).map_err(HostError::from_runtime)?;
+    let version = nioh3_runtime::file_version(&path)?.display();
+    let sha256 = nioh3_runtime::file_sha256(&path)?;
     Ok(ExecutableIdentity {
         pid,
         creation_filetime: creation,
@@ -682,6 +677,10 @@ pub fn running_identity() -> Result<ExecutableIdentity, HostError> {
         version,
         sha256,
     })
+}
+#[cfg(windows)]
+pub fn running_identity() -> Result<ExecutableIdentity, HostError> {
+    running_identity_raw().map_err(HostError::from_runtime)
 }
 
 #[cfg(test)]
@@ -847,7 +846,7 @@ fn title_writer_enables_ordinary_and_existing_defeat_only_for_verified_pc30002()
         };
         assert_eq!(
             title_writer(&verified),
-            Ok(nioh3_runtime::title_progress::WriterCapability::OrdinaryAndExistingDefeat),
+            Ok(nioh3_runtime::title_progress::WriterCapability::OrdinaryExistingDefeatAndEvent),
             "{version}"
         );
     }

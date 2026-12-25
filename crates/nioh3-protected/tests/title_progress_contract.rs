@@ -34,20 +34,45 @@ fn title_progress_opt_in_only() {
         let active = reply.pointer_mut(field).unwrap();
         active["read_only_reason"] = Value::Null;
         active["kind"] = json!(2);
-        active["count"] = json!("1");
+        active["count"] = json!("0");
         active["max_delta"] = json!("4");
         assert!(!c.response_valid(&reply));
         reply.pointer_mut(field).unwrap()["max_delta"] = json!("3");
         assert!(c.response_valid(&reply));
-        reply.pointer_mut(field).unwrap()["kind"] = json!(1);
+        // Editable kind == 1 event row requires count "0", max_target "1", max_delta "1", key 0..=511.
+        let ev = reply.pointer_mut(field).unwrap();
+        ev["kind"] = json!(1);
+        ev["key"] = json!(42);
+        ev["count"] = json!("0");
+        ev["max_target"] = json!("1");
+        ev["max_delta"] = json!("1");
+        assert!(c.response_valid(&reply));
+        reply.pointer_mut(field).unwrap()["max_delta"] = json!("2");
         assert!(!c.response_valid(&reply));
     }
+    // kind == 1 event review requires key <= 511 and target == "1".
     query["review"]["kind"] = json!(1);
+    query["review"]["key"] = json!(42);
+    query["review"]["target"] = json!("1");
+    assert!(valid(snap, &query));
+    query["review"]["target"] = json!("2");
+    assert!(!valid(snap, &query));
+    query["review"]["target"] = json!("1");
+    query["review"]["key"] = json!(512);
     assert!(!valid(snap, &query));
     let edit = "runtime.title_progress_edit";
     let mut p = json!({"kind":2,"key":38347,"operation_id":ID,"process_id":42,"process_birth":"77","owner_binding":hash,
         "snapshot_id":hash,"prestige_snapshot_id":hash,"review_id":hash,"target":"20","confirmed":true});
     assert!(valid(edit, &p));
+    let ev_edit = json!({"kind":1,"key":42,"operation_id":ID,"process_id":42,"process_birth":"77","owner_binding":hash,
+        "snapshot_id":hash,"prestige_snapshot_id":hash,"review_id":hash,"target":"1","confirmed":true});
+    assert!(valid(edit, &ev_edit));
+    let mut bad_ev_edit = ev_edit.clone();
+    bad_ev_edit["target"] = json!("2");
+    assert!(!valid(edit, &bad_ev_edit));
+    let mut bad_ev_key = ev_edit;
+    bad_ev_key["key"] = json!(512);
+    assert!(!valid(edit, &bad_ev_key));
     assert!(!valid("save.title_progress_edit", &p));
     for (k, v) in [
         ("confirmed", json!(false)),
@@ -55,7 +80,7 @@ fn title_progress_opt_in_only() {
         ("target", json!("0")),
         ("target", json!("1.0")),
         ("target", json!("100000000")),
-        ("kind", json!(1)),
+        ("kind", json!(3)),
         ("operation_id", json!(ID.to_uppercase())),
         ("key", json!(4294967296u64)),
         ("process_id", json!(0)),

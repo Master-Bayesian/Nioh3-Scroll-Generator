@@ -151,6 +151,12 @@ impl Image {
                     .get_mut(i..i + 8)?
                     .copy_from_slice(&target.to_le_bytes())
             }
+            1 => {
+                if target != 1 {
+                    return None;
+                }
+                *next.events.get_mut(row.key as usize)? = 1;
+            }
             2 => next
                 .kills
                 .get_mut(&row.key)?

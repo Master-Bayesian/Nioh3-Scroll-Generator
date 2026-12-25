@@ -12,11 +12,127 @@ use std::fmt;
 /// `runtime_application.running_game_identity`). The one Chinese string in
 /// `native.find_nioh3_pid` is reported as English and its machine code, not its
 /// text, is the stable identifier.
+/// Typed, closed wire error codes for player resources operations.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PlayerResourceError {
+    Unsupported,
+    ProcessAbsent,
+    AmbiguousProcess,
+    OpenDenied,
+    CharacterUnloaded,
+    LayoutUnavailable {
+        detail: String,
+    },
+    ModuleUnavailable {
+        module: &'static str,
+        reason: &'static str,
+    },
+    IngotAbsent,
+    IngotUnavailable,
+    GloryDesync,
+    ClanRecordMissing,
+    ClanMirrorMismatch,
+    ClanClockUnavailable,
+    ClanTenureBlocksRank,
+    ValueOutOfRange,
+    NoChange,
+    SnapshotStale,
+    Refused {
+        detail: String,
+    },
+}
+
+impl PlayerResourceError {
+    pub const fn code(&self) -> &'static str {
+        match self {
+            Self::Unsupported => "PLAYER_RESOURCE_UNSUPPORTED",
+            Self::ProcessAbsent => "PLAYER_RESOURCE_PROCESS_ABSENT",
+            Self::AmbiguousProcess => "PLAYER_RESOURCE_AMBIGUOUS_PROCESS",
+            Self::OpenDenied => "PLAYER_RESOURCE_OPEN_DENIED",
+            Self::CharacterUnloaded => "PLAYER_RESOURCE_CHARACTER_UNLOADED",
+            Self::LayoutUnavailable { .. } => "PLAYER_RESOURCE_LAYOUT_UNAVAILABLE",
+            Self::ModuleUnavailable { .. } => "PLAYER_RESOURCE_MODULE_UNAVAILABLE",
+            Self::IngotAbsent => "PLAYER_RESOURCE_INGOT_ABSENT",
+            Self::IngotUnavailable => "PLAYER_RESOURCE_INGOT_UNAVAILABLE",
+            Self::GloryDesync => "PLAYER_RESOURCE_GLORY_DESYNC",
+            Self::ClanRecordMissing => "PLAYER_RESOURCE_CLAN_RECORD_MISSING",
+            Self::ClanMirrorMismatch => "PLAYER_RESOURCE_CLAN_MIRROR_MISMATCH",
+            Self::ClanClockUnavailable => "PLAYER_RESOURCE_CLAN_CLOCK_UNAVAILABLE",
+            Self::ClanTenureBlocksRank => "PLAYER_RESOURCE_CLAN_TENURE_BLOCKS_RANK",
+            Self::ValueOutOfRange => "PLAYER_RESOURCE_VALUE_OUT_OF_RANGE",
+            Self::NoChange => "PLAYER_RESOURCE_NO_CHANGE",
+            Self::SnapshotStale => "PLAYER_RESOURCE_SNAPSHOT_STALE",
+            Self::Refused { .. } => "PLAYER_RESOURCE_REFUSED",
+        }
+    }
+}
+
+impl fmt::Display for PlayerResourceError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unsupported => formatter.write_str(
+                "Player resources require verified PC 2.0.2.0, PC 3.0.2.0, or PC 3.1.1.0",
+            ),
+            Self::ProcessAbsent => formatter.write_str("No running Nioh 3 game process was found"),
+            Self::AmbiguousProcess => {
+                formatter.write_str("Multiple running Nioh 3 game processes were found")
+            }
+            Self::OpenDenied => {
+                formatter.write_str("Process handle or module inspection was denied")
+            }
+            Self::CharacterUnloaded => {
+                formatter.write_str("No character is loaded for player resources")
+            }
+            Self::LayoutUnavailable { detail } => {
+                write!(formatter, "Player resources layout unavailable: {detail}")
+            }
+            Self::ModuleUnavailable { module, reason } => {
+                write!(
+                    formatter,
+                    "Player resource module {module} is unavailable ({reason})"
+                )
+            }
+            Self::IngotAbsent => {
+                formatter.write_str("Silabar Ingot is not owned by this character")
+            }
+            Self::IngotUnavailable => {
+                formatter.write_str("Silabar Ingot ownership check is unavailable")
+            }
+            Self::GloryDesync => formatter.write_str(
+                "Glory balances or synchronization markers differ; use a normal game gain or purchase and reload",
+            ),
+            Self::ClanRecordMissing => {
+                formatter.write_str("Clan has no existing contribution record")
+            }
+            Self::ClanMirrorMismatch => {
+                formatter.write_str("Account and character clan affiliations differ")
+            }
+            Self::ClanClockUnavailable => formatter.write_str(
+                "Native game clock is unavailable; current clan rank cannot be edited",
+            ),
+            Self::ClanTenureBlocksRank => {
+                formatter.write_str("Accumulated tenure credit prevents selecting this rank")
+            }
+            Self::ValueOutOfRange => formatter.write_str(
+                "Unsupported field, invalid clan selector, or value outside native range",
+            ),
+            Self::NoChange => formatter.write_str("Requested value already matches current state"),
+            Self::SnapshotStale => {
+                formatter.write_str("Reviewed process or resource snapshot changed")
+            }
+            Self::Refused { detail } => formatter.write_str(detail),
+        }
+    }
+}
+
+impl std::error::Error for PlayerResourceError {}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RuntimeError {
     /// The crate was built for a non-Windows target.
     UnsupportedPlatform,
     ShuraJadeGain(nioh3_domain::shura_jade::GainError),
+    PlayerResource(PlayerResourceError),
     /// No running process matched the image name. Not a failure.
     ProcessAbsent {
         image: String,
@@ -303,6 +419,7 @@ impl RuntimeError {
     pub fn code(&self) -> &'static str {
         match self {
             Self::ShuraJadeGain(error) => error.code(),
+            Self::PlayerResource(error) => error.code(),
             Self::UnsupportedPlatform => "UNSUPPORTED_PLATFORM",
             Self::ProcessAbsent { .. } => "PROCESS_ABSENT",
             Self::AmbiguousProcess { .. } => "AMBIGUOUS_PROCESS",
@@ -370,6 +487,7 @@ impl RuntimeError {
     pub fn message(&self) -> String {
         match self {
             Self::ShuraJadeGain(error) => error.to_string(),
+            Self::PlayerResource(error) => error.to_string(),
             Self::UnsupportedPlatform => "the runtime adapter requires Windows".to_string(),
             Self::ProcessAbsent { image } => {
                 format!("no running process matches {image}")

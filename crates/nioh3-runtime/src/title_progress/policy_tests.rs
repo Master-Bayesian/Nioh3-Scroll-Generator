@@ -27,7 +27,7 @@ fn policy(rows: &[Title], b: Budget) -> Result<TitleEditPolicy<'_>, Reason> {
         Some(&ids),
         &ids.iter().copied().collect(),
         Some(b),
-        WriterCapability::OrdinaryAndExistingDefeat,
+        WriterCapability::OrdinaryExistingDefeatAndEvent,
         false,
     )
 }
@@ -52,18 +52,67 @@ fn catalog_groups_and_priority() {
     assert_eq!(
         counts,
         BTreeMap::from([
-            ("eligible", 375),
-            ("event_kind_unsupported", 30),
+            ("eligible", 405),
             ("side_path_key_unsupported", 22),
             ("already_at_cap", 50)
         ])
     );
-    assert_eq!(groups.len(), 193);
+    assert_eq!(groups.len(), 223);
+    // Zero-count existing defeat row is unlocked (0 -> 1..=3).
     let mut rows = group(2, 38347, 0);
-    assert_eq!(policy(&rows, B).unwrap_err(), Reason::Zero);
+    let zero_policy = policy(&rows, B).unwrap();
+    assert_eq!(zero_policy.limit, 3);
+    let mut zero_plan = zero_policy.plan(1).unwrap();
+    zero_plan["review_id"] = json!("a".repeat(64));
+    assert_eq!(zero_plan["current"], "0");
+    assert_eq!(zero_plan["target"], "1");
+    assert!(valid_plan(&zero_plan));
+    // Absent defeat row remains strictly fail-closed.
     rows[0].availability = Availability::Absent;
     rows[0].count = None;
     assert_eq!(policy(&rows, B).unwrap_err(), Reason::Absent);
+    // Event row (kind == 1, 0 -> 1) is unlocked and valid; target > 1 refused.
+    let event_def = catalog_30002()
+        .unwrap()
+        .titles
+        .iter()
+        .find(|t| t.kind == 1)
+        .unwrap();
+    let event_rows = group(1, event_def.key, 0);
+    let event_policy = policy(&event_rows, B).unwrap();
+    assert_eq!(event_policy.limit, 1);
+    let mut event_plan = event_policy.plan(1).unwrap();
+    event_plan["review_id"] = json!("b".repeat(64));
+    assert_eq!(event_plan["kind"], 1);
+    assert_eq!(event_plan["current"], "0");
+    assert_eq!(event_plan["target"], "1");
+    assert!(valid_plan(&event_plan));
+    assert_eq!(event_policy.plan(2), Err(ReviewError::TargetLimit));
+    // Legacy OrdinaryAndExistingDefeat capability refuses event rows with Reason::Writer.
+    let event_ids: Vec<u32> = event_rows.iter().map(|r| r.id).collect();
+    assert_eq!(
+        TitleEditPolicy::for_group(
+            PlayerBuild::Pc30002,
+            event_rows.iter().collect(),
+            Some(&event_ids),
+            &event_ids.iter().copied().collect(),
+            Some(B),
+            WriterCapability::OrdinaryAndExistingDefeat,
+            false,
+        )
+        .unwrap_err(),
+        Reason::Writer
+    );
+    // All 8 Steam trophy side-path keys remain strictly fail-closed.
+    for side_key in SIDE_KEYS {
+        let side_rows = group(0, side_key, 0);
+        assert!(!side_rows.is_empty(), "missing side key {side_key}");
+        assert_eq!(
+            policy(&side_rows, B).unwrap_err(),
+            Reason::SidePath,
+            "side key {side_key} must stay fail-closed"
+        );
+    }
     assert_eq!(
         policy(&group(0, 805, u64::MAX), B).unwrap_err(),
         Reason::Cap

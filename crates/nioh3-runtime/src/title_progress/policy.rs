@@ -26,12 +26,15 @@ pub enum WriterCapability {
     Unavailable,
     Ordinary,
     OrdinaryAndExistingDefeat,
+    OrdinaryExistingDefeatAndEvent,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Reason {
+    #[allow(dead_code)]
     Event,
     SidePath,
     Absent,
+    #[allow(dead_code)]
     Zero,
     Counter,
     Cap,
@@ -81,10 +84,9 @@ impl<'a> TitleEditPolicy<'a> {
         }
         let first = *rows.first().ok_or(Reason::Counter)?;
         match first.kind {
-            1 => return Err(Reason::Event),
+            1 if first.key < EVENT_FLAG_COUNT as u32 => (),
             0 if SIDE_KEYS.contains(&first.key) => return Err(Reason::SidePath),
             2 if first.availability == Availability::Absent => return Err(Reason::Absent),
-            2 if first.count == Some(0) => return Err(Reason::Zero),
             0 if first.key < 900 => (),
             2 if first.key > 0 => (),
             _ => return Err(Reason::Counter),
@@ -113,6 +115,9 @@ impl<'a> TitleEditPolicy<'a> {
         if rows.iter().all(|s| s.acquisition == Acquisition::Acquired) {
             return Err(Reason::Acquired);
         }
+        if first.kind == 1 {
+            limit = limit.min(1);
+        }
         if first.kind == 2 {
             limit = limit.min(999_999_999).min(current + 3)
         }
@@ -140,9 +145,22 @@ impl<'a> TitleEditPolicy<'a> {
                 break;
             }
         }
-        if writer == WriterCapability::Unavailable
-            || (first.kind == 2 && writer != WriterCapability::OrdinaryAndExistingDefeat)
-        {
+        let writer_allowed = match first.kind {
+            0 => matches!(
+                writer,
+                WriterCapability::Ordinary
+                    | WriterCapability::OrdinaryAndExistingDefeat
+                    | WriterCapability::OrdinaryExistingDefeatAndEvent
+            ),
+            1 => matches!(writer, WriterCapability::OrdinaryExistingDefeatAndEvent),
+            2 => matches!(
+                writer,
+                WriterCapability::OrdinaryAndExistingDefeat
+                    | WriterCapability::OrdinaryExistingDefeatAndEvent
+            ),
+            _ => false,
+        };
+        if !writer_allowed {
             return Err(Reason::Writer);
         }
         Ok(Self {
@@ -292,7 +310,8 @@ pub(super) fn once(
             return Err(ReviewError::Unavailable);
         }
         let rows = members.iter().map(|&(_, s)| s).collect::<Vec<_>>();
-        let order = (kind != 1 && gates.is_some())
+        let order = gates
+            .is_some()
             .then(|| eligibility::order(&cache, &rows, build).ok())
             .flatten();
         let budget = p
@@ -439,7 +458,7 @@ pub fn valid_plan_for_build(build: PlayerBuild, plan: &Value) -> bool {
             Some(&ids),
             &ids.iter().copied().collect(),
             Some(b),
-            WriterCapability::OrdinaryAndExistingDefeat,
+            WriterCapability::OrdinaryExistingDefeatAndEvent,
             false,
         )
         .ok()?;

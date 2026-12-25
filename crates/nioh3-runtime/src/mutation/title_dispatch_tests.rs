@@ -132,6 +132,7 @@ fn title_dispatch_pc30101_uses_relocated_targets_and_return_rva() {
     assert_eq!(t.layout.dispatch_return_rva, 0x26005E);
     assert_eq!(t.gate_fn_rva, 0x5819A0);
     assert_eq!(t.ordinary_fn_rva, 0x581178);
+    assert_eq!(t.event_fn_rva, 0x73659C);
     assert_eq!(t.defeat_fn_rva, 0xAE79E0);
     assert_eq!(t.eval_fn_rva, 0xA7FCD4);
     let mut i = input();
@@ -352,6 +353,137 @@ fn title_dispatch_offline_images() {
             .unwrap()
         }
     }
+}
+
+#[test]
+fn title_dispatch_event_and_zero_count_defeat_trampolines_and_reviewed_input() {
+    for (build, expected_event_rva, expected_defeat_rva) in [
+        (PlayerBuild::Pc30002, 0x735AFCu64, 0xAE78E0u64),
+        (PlayerBuild::Pc30101, 0x73659Cu64, 0xAE79E0u64),
+    ] {
+        // 1. Event row (kind == 1) trampoline image + marker decoding (increments == 0).
+        let mut ev = input();
+        ev.build = build;
+        ev.map = None;
+        ev.current = 0;
+        ev.call = TitleCall::Event { key: 42 };
+        assert_eq!(ev.increments(), 0);
+        let bytes = image(ev).unwrap();
+        assert_eq!(bytes.len(), 4096);
+        assert!(bytes[0x800..].iter().all(|&b| b == 0));
+        let hex_code = crate::mutation::native_abi::hex(&bytes[..0x800]);
+        let cell = ev.roots[3] + 0x1c30 + 42;
+        assert!(hex_code.contains(&crate::mutation::native_abi::hex(&cell.to_le_bytes())));
+        assert!(hex_code.contains("41803a00")); // cmp byte ptr [r10], 0
+        assert!(hex_code.contains("41b001")); // mov r8b, 1
+        assert!(hex_code.contains(&crate::mutation::native_abi::hex(
+            &(M + expected_event_rva).to_le_bytes()
+        )));
+        assert!(hex_code.contains("41803a01")); // cmp byte ptr [r10], 1
+        assert_eq!(decode(&result(3, 0, 1, 1), ev), Some(Completion::Returned));
+        assert_eq!(decode(&result(3, 1, 1, 1), ev), None);
+
+        // 2. Zero-count existing defeat (kind == 2, current == 0 -> target == 1).
+        let mut zd = input();
+        zd.build = build;
+        zd.current = 0;
+        zd.call = TitleCall::ExistingDefeat {
+            key: 38347,
+            delta: 1,
+        };
+        assert_eq!(zd.increments(), 1);
+        let zd_bytes = image(zd).unwrap();
+        let zd_hex = crate::mutation::native_abi::hex(&zd_bytes[..0x800]);
+        assert!(zd_hex.contains(&crate::mutation::native_abi::hex(
+            &(M + expected_defeat_rva).to_le_bytes()
+        )));
+        assert_eq!(decode(&result(3, 1, 1, 1), zd), Some(Completion::Returned));
+    }
+
+    // 3. Input::reviewed accepts kind == 1 (0 -> 1) and kind == 2 (0 -> 1 with present defeat).
+    // Catalog event title: id=27265, category_id=60307, kind=1, key=101, threshold=1, fame=20.
+    let event_review = Review {
+        response: serde_json::json!({
+            "title_progress_review": {
+                "preview": {
+                    "kind": 1,
+                    "key": 101,
+                    "review_id": "a".repeat(64),
+                    "category_id": 60307,
+                    "current": "0",
+                    "target": "1",
+                    "fame_delta": 20,
+                    "earned_delta": 50,
+                    "before": {"fame": 0, "rank": 0, "earned": 0, "spent": 0, "available": 0},
+                    "expected": {"fame": 20, "rank": 1, "earned": 50, "spent": 0, "available": 50},
+                    "siblings": [{
+                        "id": 27265,
+                        "threshold": 1,
+                        "before": "absent",
+                        "after": "acquired",
+                        "nominal_fame": 20,
+                        "credited_fame": 20
+                    }]
+                }
+            }
+        }),
+        before: "b".repeat(64),
+        expected: Some("c".repeat(64)),
+        sites_verified: true,
+        build: PlayerBuild::Pc30002,
+        base: M,
+        roots: [0x400000, 0x410000, 0x420000, 0x430000],
+        defeat: None,
+    };
+    let ev_input = Input::reviewed(&event_review, 99).unwrap();
+    assert!(matches!(ev_input.call, TitleCall::Event { key: 101 }));
+
+    // Catalog defeat title: id=52438, category_id=29207, kind=2, key=38347, threshold=20, fame=24.
+    let zero_defeat_review = Review {
+        response: serde_json::json!({
+            "title_progress_review": {
+                "preview": {
+                    "kind": 2,
+                    "key": 38347,
+                    "review_id": "a".repeat(64),
+                    "category_id": 29207,
+                    "current": "0",
+                    "target": "1",
+                    "fame_delta": 0,
+                    "earned_delta": 0,
+                    "before": {"fame": 0, "rank": 0, "earned": 0, "spent": 0, "available": 0},
+                    "expected": {"fame": 0, "rank": 0, "earned": 0, "spent": 0, "available": 0},
+                    "siblings": [{
+                        "id": 52438,
+                        "threshold": 20,
+                        "before": "absent",
+                        "after": "absent",
+                        "nominal_fame": 24,
+                        "credited_fame": 0
+                    }]
+                }
+            }
+        }),
+        before: "b".repeat(64),
+        expected: Some("c".repeat(64)),
+        sites_verified: true,
+        build: PlayerBuild::Pc30002,
+        base: M,
+        roots: [0x400000, 0x410000, 0x420000, 0x430000],
+        defeat: Some([0x510000, 1, 0x520000, 7, 0x530000]),
+    };
+    let zd_input = Input::reviewed(&zero_defeat_review, 99).unwrap();
+    assert!(matches!(
+        zd_input.call,
+        TitleCall::ExistingDefeat {
+            key: 38347,
+            delta: 1
+        }
+    ));
+    // Absent defeat (defeat == None) is still strictly refused by Input::reviewed.
+    let mut absent_defeat_review = zero_defeat_review;
+    absent_defeat_review.defeat = None;
+    assert!(Input::reviewed(&absent_defeat_review, 99).is_none());
 }
 
 #[test]

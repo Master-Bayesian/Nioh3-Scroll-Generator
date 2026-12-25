@@ -247,9 +247,15 @@ fn merge_editor_extension(
             return Err(format!("duplicate response definition: {name}"));
         }
     }
+    let helpers = extension
+        .get("helper_definitions")
+        .and_then(Value::as_array);
     for (name, definition) in definitions {
         let reference = json!({"$ref": format!("#/definitions/{name}")});
         response["definitions"][name] = definition.clone();
+        if helpers.is_some_and(|names| names.iter().any(|entry| entry == name)) {
+            continue;
+        }
         let direct = extension.get("direct_results").and_then(Value::as_array);
         if direct.is_some_and(|names| !names.iter().any(|entry| entry == name)) {
             continue;
@@ -2369,6 +2375,67 @@ fn loadout_closed_jobs_and_frozen_digest() -> Result<(), String> {
         assert!(schemas.response.is_valid(&pr));
         pr["result"]["player_resources"]["ingot_ownership_reason"] = json!("raw_pointer_leak");
         assert!(!schemas.response.is_valid(&pr));
+
+        // B1: Scoped runtime.player_resources requests and per-module partial responses.
+        assert!(schemas.request.is_valid(&json!({
+            "protocol":1,"id":"pr-req-all","method":"runtime.player_resources","params":{}
+        })));
+        assert!(schemas.request.is_valid(&json!({
+            "protocol":1,"id":"pr-req-scoped","method":"runtime.player_resources",
+            "params":{"modules":["glory","clans"]}
+        })));
+        for bad_mods in [json!([]), json!(["ingot", "ingot"]), json!(["unknown"])] {
+            assert!(!schemas.request.is_valid(&json!({
+                "protocol":1,"id":"pr-req-bad","method":"runtime.player_resources",
+                "params":{"modules":bad_mods}
+            })));
+        }
+        let modules_obj = json!({
+            "ingot":{"status":"not_requested"},
+            "fragments":{"status":"unavailable","reason_code":"value_out_of_range"},
+            "glory":{"status":"available","snapshot_id":hash,"value":"500","max":"2000000000","editable":true,"edit_block_reason":null},
+            "clans":{"status":"available","snapshot_id":hash,"current_clan_id":12,"current_clan_state":"record_missing","clock_reason":null,"clans":[
+                {"clan_id":3,"rank":5,"stored":"15000","tenure":"0","editable":true,"read_only_reason":null},
+                {"clan_id":7,"rank":null,"stored":"15000","tenure":null,"editable":false,"read_only_reason":"tenure_clock_unavailable"}
+            ]}
+        });
+        let mut pr_modules = json!({"protocol":1,"id":"pr-v2","ok":true,"result":{"player_resources":{
+            "process_id":42,"process_birth":"77","snapshot_id":hash,"experimental":true,
+            "ingot_owned":false,"ingot_ownership_state":"unavailable","ingot_ownership_reason":null,
+            "ingot":"0","ingot_max":"9999999999999","fragments":"0","fragments_max":"999999999",
+            "glory":"500","glory_max":"2000000000","glory_editable":true,
+            "current_clan_id":12,"clans":[],
+            "modules":modules_obj
+        }}});
+        assert!(schemas.response.is_valid(&pr_modules));
+        pr_modules["result"]["player_resources"]["modules"]["fragments"]["reason_code"] =
+            json!("unclosed_free_text");
+        assert!(!schemas.response.is_valid(&pr_modules));
+        assert!(!schemas.response.is_valid(&json!({
+            "protocol":1,"id":"bad-helper-result","ok":true,"result":"signature_mismatch"
+        })));
+
+        // Boundary 1: title_progress_snapshot review & title_progress_edit accept kind: 1 (key 0..511, target "1").
+        assert!(schemas.request.is_valid(&json!({
+            "protocol":1,"id":"tp-ev-rev","method":"runtime.title_progress_snapshot",
+            "params":{"edit_version":1,"prestige_snapshot_id":hash,"review":{"kind":1,"key":42,"snapshot_id":hash,"target":"1"}}
+        })));
+        assert!(!schemas.request.is_valid(&json!({
+            "protocol":1,"id":"tp-ev-rev-bad","method":"runtime.title_progress_snapshot",
+            "params":{"edit_version":1,"prestige_snapshot_id":hash,"review":{"kind":1,"key":512,"snapshot_id":hash,"target":"1"}}
+        })));
+        assert!(schemas.request.is_valid(&json!({
+            "protocol":1,"id":"tp-ev-edit","method":"runtime.title_progress_edit",
+            "params":{"kind":1,"key":42,"operation_id":"11111111-1111-4111-8111-111111111111",
+                "process_id":42,"process_birth":"77","owner_binding":hash,"snapshot_id":hash,
+                "prestige_snapshot_id":hash,"review_id":hash,"target":"1","confirmed":true}
+        })));
+        assert!(!schemas.request.is_valid(&json!({
+            "protocol":1,"id":"tp-ev-edit-bad","method":"runtime.title_progress_edit",
+            "params":{"kind":1,"key":42,"operation_id":"11111111-1111-4111-8111-111111111111",
+                "process_id":42,"process_birth":"77","owner_binding":hash,"snapshot_id":hash,
+                "prestige_snapshot_id":hash,"review_id":hash,"target":"2","confirmed":true}
+        })));
     }
     Ok(())
 }

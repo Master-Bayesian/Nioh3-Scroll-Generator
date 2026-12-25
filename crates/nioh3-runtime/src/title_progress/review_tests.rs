@@ -199,3 +199,123 @@ fn title_progress_enhanced_pair_and_native_order() {
         }
     }
 }
+
+#[test]
+fn selector_mode_table_allows_shura_8915_and_absent_entries_and_blocks_bit2() {
+    let (mut m, profile) = build_valid_fixture();
+    let p = m.base + EXPECTED_MANAGER_RVA;
+    let g = 0x600000000;
+    let state = g + 0x10000;
+    m.write_u64(m.base + 0x4eb4d40, g);
+    m.write_u64(g + 8, state);
+    m.write(g, &[6]);
+    m.write_u32(g + 4, 0);
+    m.write(state + 16, &[1]);
+    m.write_u32(state + 0x24, 2);
+    m.write(state + 0x2f1, &[1, 255]);
+    m.write_u64(m.base + 0x4eb5100, g + 0x20000);
+    m.write_u64(g + 0x20000, g + 0x30000);
+    m.write(g + 0x30010, &[0; 2]);
+    m.write(g + 0x30000 + 0x101af4, &[0]);
+    m.write_u64(m.base + 0x4ebd120, g + 0x40000);
+    m.write(g + 0x4003c, &[0; 5]);
+    m.write_u64(m.base + 0x4ebd948, g + 0x50000);
+    m.write_u32(g + 0x50008, 0);
+    m.write_u64(m.base + 0x4ebd970, g + 0x60000);
+    m.write_u64(g + 0x60008, 768);
+    m.write_u64(p + 0x18, g + 0x70000);
+    m.write_u64(g + 0x70000, g + 0x71000);
+    m.write_u32(g + 0x71004, 3);
+    m.write(g + 0x71000 + 8 + 80 + 12, &[1]);
+    m.write_u64(p + 0x7f0, g + 0x80000);
+    m.write_u64(g + 0x80000, g + 0x81000);
+    m.write_u32(g + 0x81004, 9);
+    hash_rows(
+        &mut m,
+        g + 0x70000,
+        g + 0x90000,
+        vec![(0x83, 1), (0x124, 2)],
+    );
+    hash_rows(
+        &mut m,
+        g + 0x80000,
+        g + 0xa0000,
+        CATEGORIES
+            .iter()
+            .enumerate()
+            .map(|(i, &k)| (k, i as u32))
+            .collect(),
+    );
+    hash_rows(
+        &mut m,
+        0x200410000,
+        g + 0xb0000,
+        profile
+            .titles
+            .iter()
+            .enumerate()
+            .map(|(i, r)| (r.id, i as u32))
+            .collect(),
+    );
+    hash_rows(
+        &mut m,
+        0x200420000,
+        g + 0xc0000,
+        (0..196).map(|i| (1000 + i, i)).collect(),
+    );
+    // Mode table at [manager + 0x00], stride 0x198.
+    let mode_handle = g + 0xe0000;
+    let mode_store = g + 0xe1000;
+    m.write_u64(p, mode_handle);
+    m.write_u64(mode_handle, mode_store);
+    m.write_u32(mode_store + 4, 2);
+    // Row 0: selector 8915 (Shura Battlefield), flags = 0x04c31002 (bit 2 == 0 -> ALLOWED)
+    m.write_u32(mode_store + 8 + 0x40, 0x04c31002);
+    // Row 1: selector 7655 (tutorial/training), flags = 0x00882005 (bit 2 == 1 -> BLOCKED)
+    m.write_u32(mode_store + 8 + 0x198 + 0x40, 0x00882005);
+    hash_rows(&mut m, mode_handle, g + 0xf0000, vec![(8915, 0), (7655, 1)]);
+
+    // 1. Shura Battlefield selector = 8915 -> ALLOWED, evidence binds selector + flags.
+    m.write_u32(state + 0x28, 8915);
+    let shura = eligibility::decode(&m, PlayerBuild::Pc30002).unwrap();
+    assert!(shura.allowed.contains(&59714));
+    assert_eq!(shura.evidence[2], 8915);
+    assert_eq!(shura.evidence[3], json!([mode_store, 0, 0x04c31002u32]));
+
+    // 2. Absent mode-table entry (selector = 99999) -> ALLOWED (native NULL branch).
+    m.write_u32(state + 0x28, 99999);
+    let absent = eligibility::decode(&m, PlayerBuild::Pc30002).unwrap();
+    assert!(absent.allowed.contains(&59714));
+    assert_eq!(absent.evidence[2], 99999);
+    assert_eq!(absent.evidence[3], json!([mode_store, null, null]));
+
+    // 3. Blocked mode-table entry (selector = 7655, bit 2 = 1) -> BLOCKED.
+    m.write_u32(state + 0x28, 7655);
+    assert!(eligibility::decode(&m, PlayerBuild::Pc30002).is_err());
+
+    // 4. Event row (kind == 1) RB-tree order lookup at eval_owner + 0x10 (u16 key).
+    let eval = m.base + EXPECTED_EVAL_OWNER_RVA;
+    let event_def = profile.titles.iter().find(|t| t.kind == 1).unwrap();
+    let event_head = g + 0xd8000;
+    m.write_u64(eval + 0x10, event_head);
+    m.write(event_head + 25, &[1]);
+    m.write_u64(event_head + 8, event_head + 256);
+    m.write(event_head + 256 + 25, &[0]);
+    m.write(event_head + 256 + 32, &(event_def.key as u16).to_le_bytes());
+    m.write_u64(event_head + 256 + 40, event_head + 512);
+    m.write_u64(event_head + 256 + 48, event_head + 516);
+    m.write_u32(event_head + 512, event_def.id);
+    let event_row = Title {
+        id: event_def.id,
+        category_id: event_def.category_id,
+        kind: 1,
+        key: event_def.key,
+        count: Some(0),
+        availability: Availability::Present,
+        threshold: event_def.threshold,
+        fame: event_def.fame,
+        acquisition: Acquisition::Absent,
+    };
+    let ordered = eligibility::order(&m, &[&event_row], PlayerBuild::Pc30002).unwrap();
+    assert_eq!(ordered, vec![event_def.id]);
+}

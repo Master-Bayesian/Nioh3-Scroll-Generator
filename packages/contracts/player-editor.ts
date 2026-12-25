@@ -32,7 +32,9 @@ export type PlayerEditorOperation =
     }
   | {
       method: "runtime.player_resources";
-      params: {};
+      params: {
+        modules?: PlayerResourceModule[];
+      };
     }
   | {
       method: "runtime.player_status";
@@ -169,6 +171,34 @@ export interface PrestigeEdit {
     error: string | null;
   };
 }
+export type PlayerResourceModule = "ingot" | "fragments" | "glory" | "clans";
+export type PlayerResourceModuleReason =
+  | "signature_mismatch"
+  | "thresholds_mismatch"
+  | "wrapper_mismatch"
+  | "account_pointer_invalid"
+  | "memory_read_failed"
+  | "value_out_of_range"
+  | "mirror_out_of_range"
+  | "glory_mirror_mismatch"
+  | "unknown_current_clan"
+  | "current_clan_mirror_mismatch"
+  | "corrupted_clan_table"
+  | "contribution_overflow"
+  | "state_changed_while_reading";
+export type GloryEditBlockReason = "sequence_mismatch" | "mirror_mismatch";
+export type CurrentClanState =
+  | "unaffiliated"
+  | "synced"
+  | "record_missing"
+  | "tenure_clock_unavailable";
+export type ClanRowReadOnlyReason = "tenure_clock_unavailable";
+export type ClockUnavailableReason =
+  | "clock_pointer_invalid"
+  | "clock_changed_while_reading"
+  | "clock_frequency_invalid"
+  | "clock_arithmetic_out_of_bounds"
+  | "clock_platform_unsupported";
 export type IngotOwnershipState = "owned" | "absent" | "unavailable";
 export type IngotOwnershipReason =
   | "held_read_failed"
@@ -177,6 +207,49 @@ export type IngotOwnershipReason =
   | "storage_read_failed"
   | "storage_framing_mismatch"
   | "storage_unrecognized_item_flags";
+
+export type PlayerResourceModuleSlice<T> =
+  | { status: "not_requested" }
+  | { status: "unavailable"; reason_code: PlayerResourceModuleReason }
+  | ({ status: "available"; snapshot_id: string } & T);
+
+export interface PlayerResourceClanRow {
+  clan_id: number;
+  rank: number | null;
+  stored: string;
+  tenure: string | null;
+  editable: boolean;
+  read_only_reason: ClanRowReadOnlyReason | null;
+}
+
+export interface PlayerResourceModules {
+  ingot: PlayerResourceModuleSlice<{
+    value: string;
+    max: string;
+    ingot_owned: boolean;
+    ingot_ownership_state: IngotOwnershipState;
+    ingot_ownership_reason: IngotOwnershipReason | null;
+  }>;
+  fragments: PlayerResourceModuleSlice<{
+    value: string;
+    max: string;
+  }>;
+  glory: PlayerResourceModuleSlice<{
+    value: string;
+    max: string;
+    editable: boolean;
+    edit_block_reason: GloryEditBlockReason | null;
+  }>;
+  clans: PlayerResourceModuleSlice<{
+    current_clan_id: number;
+    current_clan_state: CurrentClanState;
+    clock_reason: ClockUnavailableReason | null;
+    /**
+     * @maxItems 50
+     */
+    clans: PlayerResourceClanRow[];
+  }>;
+}
 
 export interface PlayerResources {
   player_resources: {
@@ -204,6 +277,7 @@ export interface PlayerResources {
       stored: string;
       tenure: string;
     }[];
+    modules?: PlayerResourceModules;
   };
 }
 export interface PlayerEdit {
@@ -302,7 +376,7 @@ export interface ShuraJadeEdit {
   };
 }
 
-type TPKey = {kind:0;key:number}|{kind:2;key:number}
+type TPKey = {kind:0;key:number}|{kind:1;key:number}|{kind:2;key:number}
 type TPIdentity = {process_id:number;process_birth:string;owner_binding:string;
   snapshot_id:string;prestige_snapshot_id:string}
 type TPSelection = TPKey & {snapshot_id:string;target:string}
@@ -324,7 +398,7 @@ type TPRow = Omit<TitleProgressRow,"editable"> & (
   | {editable:false;read_only_reason:TPReason;max_target:null;max_delta:null}
   | ({editable:true;read_only_reason:null;max_target:string;count:string;
       availability:"present";acquisition:TPClaim} &
-      ({kind:0;max_delta:string}|{kind:2;max_delta:"1"|"2"|"3"})))
+      ({kind:0;max_delta:string}|{kind:1;max_delta:"1"}|{kind:2;max_delta:"1"|"2"|"3"})))
 type TPBudget = {fame:number;rank:number;earned:number;spent:number;available:number}
 type TPSibling = {id:number;threshold:number;before:TPClaim;after:TPClaim;
   nominal_fame:number;credited_fame:number}

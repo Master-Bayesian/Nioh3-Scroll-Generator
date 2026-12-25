@@ -129,6 +129,144 @@ fn routine_read(method: &str) -> bool {
     )
 }
 
+fn safe_token(s: &str) -> Option<&str> {
+    (!s.is_empty()
+        && s.len() <= 40
+        && s.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_'))
+    .then_some(s)
+}
+
+fn player_resources_modules_summary(data: &Value) -> Option<String> {
+    let modules = data["player_resources"]["modules"].as_object()?;
+    let mut parts = Vec::new();
+    for name in ["ingot", "fragments", "glory", "clans"] {
+        let Some(entry) = modules.get(name).and_then(Value::as_object) else {
+            continue;
+        };
+        let Some(status) = entry.get("status").and_then(Value::as_str) else {
+            continue;
+        };
+        match status {
+            "not_requested" => {}
+            "unavailable" => {
+                let reason = entry
+                    .get("reason_code")
+                    .and_then(Value::as_str)
+                    .and_then(safe_token)
+                    .unwrap_or("unknown");
+                parts.push(format!("{name}:unavailable({reason})"));
+            }
+            "available" => {
+                let part = match name {
+                    "ingot" => match entry.get("ingot_ownership_state").and_then(Value::as_str) {
+                        Some("unavailable") => {
+                            let reason = entry
+                                .get("ingot_ownership_reason")
+                                .and_then(Value::as_str)
+                                .and_then(safe_token)
+                                .unwrap_or("unknown");
+                            format!("ingot:ok({reason})")
+                        }
+                        Some("absent") => "ingot:ok(absent)".to_string(),
+                        _ => "ingot:ok".to_string(),
+                    },
+                    "glory" => {
+                        if entry.get("editable") == Some(&Value::Bool(false)) {
+                            let reason = entry
+                                .get("edit_block_reason")
+                                .and_then(Value::as_str)
+                                .and_then(safe_token)
+                                .unwrap_or("blocked");
+                            format!("glory:ok({reason})")
+                        } else {
+                            "glory:ok".to_string()
+                        }
+                    }
+                    "clans" => match entry.get("current_clan_state").and_then(Value::as_str) {
+                        Some("record_missing") => "clans:ok(record_missing)".to_string(),
+                        Some("tenure_clock_unavailable") => {
+                            let reason = entry
+                                .get("clock_reason")
+                                .and_then(Value::as_str)
+                                .and_then(safe_token)
+                                .unwrap_or("unknown");
+                            format!("clans:ok(clock:{reason})")
+                        }
+                        _ => "clans:ok".to_string(),
+                    },
+                    _ => format!("{name}:ok"),
+                };
+                parts.push(part);
+            }
+            _ => {}
+        }
+    }
+    (!parts.is_empty()).then(|| parts.join(","))
+}
+
+fn requested_player_resource_modules(params: &Value) -> String {
+    let Some(list) = params.get("modules").and_then(Value::as_array) else {
+        return "all".to_string();
+    };
+    let mut names = Vec::new();
+    for entry in list {
+        if let Some(name) = entry
+            .as_str()
+            .filter(|s| matches!(*s, "ingot" | "fragments" | "glory" | "clans"))
+        {
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+    }
+    if names.is_empty() {
+        "all".to_string()
+    } else {
+        names.join(",")
+    }
+}
+
+fn worker_error_summary(
+    role: &str,
+    method: &str,
+    requested_modules: Option<&str>,
+    error: &str,
+    trace: &ReadTrace,
+) -> String {
+    let reason = if matches!(method, "job.snapshot" | "job.current") {
+        "JOB_OBSERVE_FAILED"
+    } else if routine_read(method) {
+        error
+            .split(':')
+            .next()
+            .filter(|s| {
+                !s.is_empty()
+                    && s.len() <= 64
+                    && s.bytes()
+                        .all(|b| b.is_ascii_uppercase() || b == b'_' || b.is_ascii_digit())
+            })
+            .unwrap_or("READ_FAILED")
+    } else {
+        error
+    };
+    if let Some(modules) = requested_modules {
+        format!(
+            "role={role} method={method} modules={modules} request={} elapsed_ms={} frame_bytes={} error={reason}",
+            trace.id,
+            trace.started.elapsed().as_millis(),
+            trace.frame_bytes
+        )
+    } else {
+        format!(
+            "role={role} method={method} request={} elapsed_ms={} frame_bytes={} error={reason}",
+            trace.id,
+            trace.started.elapsed().as_millis(),
+            trace.frame_bytes
+        )
+    }
+}
+
 fn read_summary(role: &str, method: &str, value: &Value, trace: &ReadTrace) -> String {
     let data = value.get("result").unwrap_or(value);
     let rows = [
@@ -160,7 +298,28 @@ fn read_summary(role: &str, method: &str, value: &Value, trace: &ReadTrace) -> S
         .as_u64()
         .or_else(|| data["rules"]["item_id"].as_u64());
     let state = value["state"].as_str().unwrap_or("direct");
-    format!("role={role} method={method} request={} elapsed_ms={} frame_bytes={} item={item:?} rows={rows} state={state} cache=worker",trace.id,trace.started.elapsed().as_millis(),trace.frame_bytes)
+    let mut line = format!(
+        "role={role} method={method} request={} elapsed_ms={} frame_bytes={} item={item:?} rows={rows} state={state} cache=worker",
+        trace.id,
+        trace.started.elapsed().as_millis(),
+        trace.frame_bytes
+    );
+    if method == "runtime.player_resources" {
+        if let Some(modules) = player_resources_modules_summary(data) {
+            let prefix = " modules=";
+            let max_len = 299usize;
+            if line.len() + prefix.len() + modules.len() <= max_len {
+                line.push_str(prefix);
+                line.push_str(&modules);
+            } else if line.len() + prefix.len() + 2 <= max_len {
+                let budget = max_len - line.len() - prefix.len() - 2;
+                line.push_str(prefix);
+                line.push_str(&modules[..budget]);
+                line.push_str("..");
+            }
+        }
+    }
+    line
 }
 
 #[test]
@@ -308,7 +467,15 @@ fn routine_read_trace_is_bounded() {
     let resources_payload = json!({
         "player_resources": {
             "snapshot_id": "resources-secret",
+            "ingot": "987654321",
+            "glory": "555555",
             "clans": vec![json!({"clan_id": 37, "name": "clan_raw_secret"}); 5],
+            "modules": {
+                "ingot": { "status": "not_requested" },
+                "fragments": { "status": "not_requested" },
+                "glory": { "status": "available", "snapshot_id": "glory-secret", "value": "555555", "max": "2000000000", "editable": true, "edit_block_reason": null },
+                "clans": { "status": "unavailable", "reason_code": "current_clan_mirror_mismatch" }
+            }
         }
     });
     let resources_line = read_summary(
@@ -317,9 +484,61 @@ fn routine_read_trace_is_bounded() {
         &resources_payload,
         &trace,
     );
-    assert!(resources_line.len() < 300 && resources_line.contains("rows=5"));
     assert!(
-        !resources_line.contains("resources-secret") && !resources_line.contains("clan_raw_secret")
+        resources_line.len() < 300
+            && resources_line.contains("rows=5")
+            && resources_line
+                .contains("modules=glory:ok,clans:unavailable(current_clan_mirror_mismatch)"),
+        "unexpected player_resources summary: {resources_line}"
+    );
+    assert!(
+        !resources_line.contains("resources-secret")
+            && !resources_line.contains("glory-secret")
+            && !resources_line.contains("clan_raw_secret")
+            && !resources_line.contains("987654321")
+            && !resources_line.contains("555555")
+            && !resources_line.contains("not_requested")
+    );
+    // Sanitized error summary preserves closed PLAYER_RESOURCE_* code and requested modules (<300B, zero leaks).
+    let requested =
+        requested_player_resource_modules(&json!({"modules": ["glory", "clans", "C:\\secret"]}));
+    assert_eq!(requested, "glory,clans");
+    let err_line = worker_error_summary(
+        "runtime",
+        "runtime.player_resources",
+        Some(&requested),
+        "PLAYER_RESOURCE_CHARACTER_UNLOADED: C:\\Users\\secret\\path 0x7ff1234",
+        &trace,
+    );
+    assert!(
+        err_line.len() < 300
+            && err_line.contains("modules=glory,clans")
+            && err_line.contains("error=PLAYER_RESOURCE_CHARACTER_UNLOADED"),
+        "unexpected player_resources error summary: {err_line}"
+    );
+    assert!(!err_line.contains("secret") && !err_line.contains("0x7ff1234"));
+    // Worst-case all-4 unavailable summary stays strictly < 300 bytes.
+    let worst_payload = json!({
+        "player_resources": {
+            "clans": [],
+            "modules": {
+                "ingot": { "status": "unavailable", "reason_code": "state_changed_while_reading" },
+                "fragments": { "status": "unavailable", "reason_code": "state_changed_while_reading" },
+                "glory": { "status": "unavailable", "reason_code": "state_changed_while_reading" },
+                "clans": { "status": "unavailable", "reason_code": "current_clan_mirror_mismatch" }
+            }
+        }
+    });
+    let worst_line = read_summary(
+        "runtime",
+        "runtime.player_resources",
+        &worst_payload,
+        &trace,
+    );
+    assert!(
+        worst_line.len() < 300,
+        "worst_line len={}",
+        worst_line.len()
     );
 
     for (role, method) in [
@@ -486,6 +705,8 @@ impl Broker {
                 &trace,
             );
         }
+        let requested_modules = (method == "runtime.player_resources")
+            .then(|| requested_player_resource_modules(&params));
         let (result, bytes) = worker::measured(async {
             let worker = self.host(role).await?;
             if run {
@@ -512,23 +733,9 @@ impl Broker {
                 self.trace_worker("worker-error", role, method, &Value::Null, &trace)
             }
             Err(error) => {
-                let reason = if matches!(method, "job.snapshot" | "job.current") {
-                    "JOB_OBSERVE_FAILED"
-                } else if routine_read(method) {
-                    error
-                        .split(':')
-                        .next()
-                        .filter(|s| {
-                            s.len() <= 64
-                                && s.bytes().all(|b| {
-                                    b.is_ascii_uppercase() || b == b'_' || b.is_ascii_digit()
-                                })
-                        })
-                        .unwrap_or("READ_FAILED")
-                } else {
-                    error
-                };
-                crate::storage::log(&self.data,"worker-error",&format!("role={role} method={method} request={} elapsed_ms={} frame_bytes={bytes} error={reason}",trace.id,trace.started.elapsed().as_millis()));
+                let message =
+                    worker_error_summary(role, method, requested_modules.as_deref(), error, &trace);
+                crate::storage::log(&self.data, "worker-error", &message);
             }
             _ => {}
         }

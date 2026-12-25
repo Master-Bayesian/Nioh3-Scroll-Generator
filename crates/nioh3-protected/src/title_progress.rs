@@ -28,6 +28,11 @@ fn decimal(v: &Value) -> Option<u64> {
     let n = s.parse::<u64>().ok()?;
     (n > 0 && n.to_string() == s).then_some(n)
 }
+fn decimal_or_zero(v: &Value) -> Option<u64> {
+    let s = v.as_str()?;
+    let n = s.parse::<u64>().ok()?;
+    (n.to_string() == s).then_some(n)
+}
 fn digest(p: &Value) -> String {
     let fields = [
         "operation_id",
@@ -292,7 +297,7 @@ pub(crate) fn validate(path: &Path, v: &Value) -> Result<()> {
         let echo = u64::from_le_bytes(block[24..].try_into().map_err(|_| io())?);
         let delta = if v["plan"]["kind"] == 2 {
             decimal(&v["plan"]["target"])
-                .and_then(|t| t.checked_sub(decimal(&v["plan"]["current"])?))
+                .and_then(|t| t.checked_sub(decimal_or_zero(&v["plan"]["current"])?))
                 .ok_or_else(io)?
         } else {
             0
@@ -1111,5 +1116,119 @@ mod tests {
 
         std::fs::remove_dir_all(root).unwrap();
         std::fs::remove_dir_all(root_ok).unwrap();
+    }
+
+    #[test]
+    fn title_progress_validates_event_and_zero_count_defeat_receipts() {
+        let root =
+            std::env::temp_dir().join(format!("title-receipts-event-zero-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        // 1. Event receipt (kind == 1, current "0" -> target "1", increments == 0).
+        // Catalog event title: id=27265, category_id=60307, kind=1, key=101, threshold=1, fame=20.
+        let p_ev = json!({
+            "operation_id": "12345678-1234-4321-1234-0123456789cd",
+            "kind": 1,
+            "key": 101,
+            "process_id": 42,
+            "process_birth": "77",
+            "confirmed": true,
+            "target": "1",
+            "owner_binding": "a".repeat(64),
+            "snapshot_id": "b".repeat(64),
+            "prestige_snapshot_id": "c".repeat(64),
+            "review_id": "d".repeat(64)
+        });
+        let plan_ev = json!({
+            "kind": 1,
+            "key": 101,
+            "review_id": p_ev["review_id"],
+            "category_id": 60307,
+            "current": "0",
+            "target": "1",
+            "fame_delta": 20,
+            "earned_delta": 50,
+            "before": {"fame": 0, "rank": 0, "earned": 0, "spent": 0, "available": 0},
+            "expected": {"fame": 20, "rank": 1, "earned": 50, "spent": 0, "available": 50},
+            "siblings": [{
+                "id": 27265,
+                "threshold": 1,
+                "nominal_fame": 20,
+                "credited_fame": 20,
+                "before": "absent",
+                "after": "acquired"
+            }]
+        });
+        let mut v_ev = prepare(&root, &p_ev, &plan_ev, &"e".repeat(64), &"f".repeat(64)).unwrap();
+        v_ev["released"] = json!(true);
+        v_ev["attempt"] = json!({"tid": 1, "instance": 2, "stack": 3, "allocation": 4, "nonce": 5});
+        v_ev["ack"] = json!("returned");
+        let mut marker_ev = [0u8; 32];
+        marker_ev[0] = 1;
+        marker_ev[4] = 3;
+        marker_ev[8] = 0; // increments == 0 for event
+        marker_ev[12] = 1;
+        marker_ev[16] = 1;
+        marker_ev[24] = 5;
+        v_ev["marker"] = json!(marker_ev);
+        v_ev["observed"] = json!("f".repeat(64));
+        Phase::Verified.apply(&mut v_ev, None);
+        save(&root, &mut v_ev).unwrap();
+        let loaded_ev = lookup(&root, &p_ev).unwrap().unwrap();
+        assert_eq!(loaded_ev["state"], "verified");
+
+        // 2. Zero-count existing defeat receipt (kind == 2, current "0" -> target "1", delta == 1).
+        // Catalog defeat title: id=52438, category_id=29207, kind=2, key=38347, threshold=20, fame=24.
+        let p_zd = json!({
+            "operation_id": "22345678-1234-4321-1234-0123456789cd",
+            "kind": 2,
+            "key": 38347,
+            "process_id": 42,
+            "process_birth": "77",
+            "confirmed": true,
+            "target": "1",
+            "owner_binding": "a".repeat(64),
+            "snapshot_id": "b".repeat(64),
+            "prestige_snapshot_id": "c".repeat(64),
+            "review_id": "d".repeat(64)
+        });
+        let plan_zd = json!({
+            "kind": 2,
+            "key": 38347,
+            "review_id": p_zd["review_id"],
+            "category_id": 29207,
+            "current": "0",
+            "target": "1",
+            "fame_delta": 0,
+            "earned_delta": 0,
+            "before": {"fame": 0, "rank": 0, "earned": 0, "spent": 0, "available": 0},
+            "expected": {"fame": 0, "rank": 0, "earned": 0, "spent": 0, "available": 0},
+            "siblings": [{
+                "id": 52438,
+                "threshold": 20,
+                "nominal_fame": 24,
+                "credited_fame": 0,
+                "before": "absent",
+                "after": "absent"
+            }]
+        });
+        let mut v_zd = prepare(&root, &p_zd, &plan_zd, &"e".repeat(64), &"f".repeat(64)).unwrap();
+        v_zd["released"] = json!(true);
+        v_zd["attempt"] = json!({"tid": 1, "instance": 2, "stack": 3, "allocation": 4, "nonce": 5});
+        v_zd["ack"] = json!("returned");
+        let mut marker_zd = [0u8; 32];
+        marker_zd[0] = 1;
+        marker_zd[4] = 3;
+        marker_zd[8] = 1; // delta == 1 - 0 == 1
+        marker_zd[12] = 1;
+        marker_zd[16] = 1;
+        marker_zd[24] = 5;
+        v_zd["marker"] = json!(marker_zd);
+        v_zd["observed"] = json!("f".repeat(64));
+        Phase::Verified.apply(&mut v_zd, None);
+        save(&root, &mut v_zd).unwrap();
+        let loaded_zd = lookup(&root, &p_zd).unwrap().unwrap();
+        assert_eq!(loaded_zd["state"], "verified");
+
+        let _ = std::fs::remove_dir_all(root);
     }
 }

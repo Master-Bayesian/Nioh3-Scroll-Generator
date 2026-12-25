@@ -98,6 +98,33 @@
                       "additionalProperties": false,
                       "properties": {
                         "kind": {
+                          "const": 1
+                        },
+                        "key": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 511
+                        },
+                        "snapshot_id": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{64}$"
+                        },
+                        "target": {
+                          "const": "1"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "key",
+                        "snapshot_id",
+                        "target"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "kind": {
                           "const": 2
                         },
                         "key": {
@@ -304,7 +331,22 @@
         "params": {
           "type": "object",
           "additionalProperties": false,
-          "properties": {},
+          "properties": {
+            "modules": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 4,
+              "uniqueItems": true,
+              "items": {
+                "enum": [
+                  "ingot",
+                  "fragments",
+                  "glory",
+                  "clans"
+                ]
+              }
+            }
+          },
           "required": []
         }
       },
@@ -883,6 +925,68 @@
               "additionalProperties": false,
               "properties": {
                 "kind": {
+                  "const": 1
+                },
+                "key": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 511
+                },
+                "operation_id": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
+                },
+                "process_id": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 4294967295
+                },
+                "process_birth": {
+                  "type": "string",
+                  "pattern": "^[1-9][0-9]{0,19}$"
+                },
+                "owner_binding": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                "snapshot_id": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                "prestige_snapshot_id": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                "review_id": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                "target": {
+                  "const": "1"
+                },
+                "confirmed": {
+                  "const": true
+                }
+              },
+              "required": [
+                "kind",
+                "key",
+                "operation_id",
+                "process_id",
+                "process_birth",
+                "owner_binding",
+                "snapshot_id",
+                "prestige_snapshot_id",
+                "review_id",
+                "target",
+                "confirmed"
+              ]
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
                   "const": 2
                 },
                 "key": {
@@ -1365,6 +1469,362 @@
                   "stored",
                   "tenure"
                 ]
+              }
+            },
+            "modules": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "ingot",
+                "fragments",
+                "glory",
+                "clans"
+              ],
+              "properties": {
+                "ingot": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "status"
+                      ],
+                      "properties": {
+                        "status": {
+                          "const": "not_requested"
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "status",
+                        "reason_code"
+                      ],
+                      "properties": {
+                        "status": {
+                          "const": "unavailable"
+                        },
+                        "reason_code": {
+                          "$ref": "#/definitions/PlayerResourceModuleReason"
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "status",
+                        "snapshot_id",
+                        "value",
+                        "max",
+                        "ingot_owned",
+                        "ingot_ownership_state",
+                        "ingot_ownership_reason"
+                      ],
+                      "properties": {
+                        "status": {
+                          "const": "available"
+                        },
+                        "snapshot_id": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{64}$"
+                        },
+                        "value": {
+                          "type": "string",
+                          "pattern": "^(0|[1-9][0-9]{0,19})$"
+                        },
+                        "max": {
+                          "type": "string",
+                          "pattern": "^(0|[1-9][0-9]{0,19})$"
+                        },
+                        "ingot_owned": {
+                          "type": "boolean"
+                        },
+                        "ingot_ownership_state": {
+                          "enum": [
+                            "owned",
+                            "absent",
+                            "unavailable"
+                          ]
+                        },
+                        "ingot_ownership_reason": {
+                          "enum": [
+                            null,
+                            "held_read_failed",
+                            "held_framing_mismatch",
+                            "held_unrecognized_item_flags",
+                            "storage_read_failed",
+                            "storage_framing_mismatch",
+                            "storage_unrecognized_item_flags"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                },
+                "fragments": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "status"
+                      ],
+                      "properties": {
+                        "status": {
+                          "const": "not_requested"
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "status",
+                        "reason_code"
+                      ],
+                      "properties": {
+                        "status": {
+                          "const": "unavailable"
+                        },
+                        "reason_code": {
+                          "$ref": "#/definitions/PlayerResourceModuleReason"
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "status",
+                        "snapshot_id",
+                        "value",
+                        "max"
+                      ],
+                      "properties": {
+                        "status": {
+                          "const": "available"
+                        },
+                        "snapshot_id": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{64}$"
+                        },
+                        "value": {
+                          "type": "string",
+                          "pattern": "^(0|[1-9][0-9]{0,19})$"
+                        },
+                        "max": {
+                          "type": "string",
+                          "pattern": "^(0|[1-9][0-9]{0,19})$"
+                        }
+                      }
+                    }
+                  ]
+                },
+                "glory": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "status"
+                      ],
+                      "properties": {
+                        "status": {
+                          "const": "not_requested"
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "status",
+                        "reason_code"
+                      ],
+                      "properties": {
+                        "status": {
+                          "const": "unavailable"
+                        },
+                        "reason_code": {
+                          "$ref": "#/definitions/PlayerResourceModuleReason"
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "status",
+                        "snapshot_id",
+                        "value",
+                        "max",
+                        "editable",
+                        "edit_block_reason"
+                      ],
+                      "properties": {
+                        "status": {
+                          "const": "available"
+                        },
+                        "snapshot_id": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{64}$"
+                        },
+                        "value": {
+                          "type": "string",
+                          "pattern": "^(0|[1-9][0-9]{0,19})$"
+                        },
+                        "max": {
+                          "type": "string",
+                          "pattern": "^(0|[1-9][0-9]{0,19})$"
+                        },
+                        "editable": {
+                          "type": "boolean"
+                        },
+                        "edit_block_reason": {
+                          "enum": [
+                            null,
+                            "sequence_mismatch",
+                            "mirror_mismatch"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                },
+                "clans": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "status"
+                      ],
+                      "properties": {
+                        "status": {
+                          "const": "not_requested"
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "status",
+                        "reason_code"
+                      ],
+                      "properties": {
+                        "status": {
+                          "const": "unavailable"
+                        },
+                        "reason_code": {
+                          "$ref": "#/definitions/PlayerResourceModuleReason"
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "status",
+                        "snapshot_id",
+                        "current_clan_id",
+                        "current_clan_state",
+                        "clock_reason",
+                        "clans"
+                      ],
+                      "properties": {
+                        "status": {
+                          "const": "available"
+                        },
+                        "snapshot_id": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{64}$"
+                        },
+                        "current_clan_id": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 50
+                        },
+                        "current_clan_state": {
+                          "enum": [
+                            "unaffiliated",
+                            "synced",
+                            "record_missing",
+                            "tenure_clock_unavailable"
+                          ]
+                        },
+                        "clock_reason": {
+                          "enum": [
+                            null,
+                            "clock_pointer_invalid",
+                            "clock_changed_while_reading",
+                            "clock_frequency_invalid",
+                            "clock_arithmetic_out_of_bounds",
+                            "clock_platform_unsupported"
+                          ]
+                        },
+                        "clans": {
+                          "type": "array",
+                          "maxItems": 50,
+                          "items": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [
+                              "clan_id",
+                              "rank",
+                              "stored",
+                              "tenure",
+                              "editable",
+                              "read_only_reason"
+                            ],
+                            "properties": {
+                              "clan_id": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 50
+                              },
+                              "rank": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0,
+                                "maximum": 9
+                              },
+                              "stored": {
+                                "type": "string",
+                                "pattern": "^(0|[1-9][0-9]{0,19})$"
+                              },
+                              "tenure": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "pattern": "^(0|[1-9][0-9]{0,19})$"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "editable": {
+                                "type": "boolean"
+                              },
+                              "read_only_reason": {
+                                "enum": [
+                                  null,
+                                  "tenure_clock_unavailable"
+                                ]
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
               }
             }
           },
@@ -2502,6 +2962,89 @@
                         ]
                       },
                       "kind": {
+                        "const": 1
+                      },
+                      "key": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 511
+                      },
+                      "count": {
+                        "const": "0"
+                      },
+                      "availability": {
+                        "const": "present"
+                      },
+                      "threshold": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 4294967295
+                      },
+                      "fame": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 4294967295
+                      },
+                      "acquisition": {
+                        "enum": [
+                          "acquired",
+                          "unacquired",
+                          "absent"
+                        ]
+                      },
+                      "editable": {
+                        "const": true
+                      },
+                      "read_only_reason": {
+                        "const": null
+                      },
+                      "max_target": {
+                        "const": "1"
+                      },
+                      "max_delta": {
+                        "const": "1"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "category_id",
+                      "kind",
+                      "key",
+                      "count",
+                      "availability",
+                      "threshold",
+                      "fame",
+                      "acquisition",
+                      "editable",
+                      "read_only_reason",
+                      "max_target",
+                      "max_delta"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "id": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 4294967295
+                      },
+                      "category_id": {
+                        "type": "integer",
+                        "enum": [
+                          50152,
+                          19338,
+                          41583,
+                          29207,
+                          60307,
+                          1486,
+                          18917,
+                          50326,
+                          41813
+                        ]
+                      },
+                      "kind": {
                         "const": 2
                       },
                       "key": {
@@ -2511,7 +3054,7 @@
                       },
                       "count": {
                         "type": "string",
-                        "pattern": "^[1-9][0-9]{0,7}$"
+                        "pattern": "^(0|[1-9][0-9]{0,7})$"
                       },
                       "availability": {
                         "const": "present"
@@ -2606,6 +3149,196 @@
                         "target": {
                           "type": "string",
                           "pattern": "^[1-9][0-9]{0,7}$"
+                        },
+                        "category_id": {
+                          "type": "integer",
+                          "enum": [
+                            50152,
+                            19338,
+                            41583,
+                            29207,
+                            60307,
+                            1486,
+                            18917,
+                            50326,
+                            41813
+                          ]
+                        },
+                        "siblings": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                              "id": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 4294967295
+                              },
+                              "threshold": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 4294967295
+                              },
+                              "before": {
+                                "enum": [
+                                  "acquired",
+                                  "unacquired",
+                                  "absent"
+                                ]
+                              },
+                              "after": {
+                                "enum": [
+                                  "acquired",
+                                  "unacquired",
+                                  "absent"
+                                ]
+                              },
+                              "nominal_fame": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 4294967295
+                              },
+                              "credited_fame": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 1250
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "threshold",
+                              "before",
+                              "after",
+                              "nominal_fame",
+                              "credited_fame"
+                            ]
+                          },
+                          "minItems": 1,
+                          "maxItems": 4
+                        },
+                        "before": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "properties": {
+                            "fame": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 1250
+                            },
+                            "rank": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 25
+                            },
+                            "earned": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 2000
+                            },
+                            "spent": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 2000
+                            },
+                            "available": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 2000
+                            }
+                          },
+                          "required": [
+                            "fame",
+                            "rank",
+                            "earned",
+                            "spent",
+                            "available"
+                          ]
+                        },
+                        "expected": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "properties": {
+                            "fame": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 1250
+                            },
+                            "rank": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 25
+                            },
+                            "earned": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 2000
+                            },
+                            "spent": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 2000
+                            },
+                            "available": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 2000
+                            }
+                          },
+                          "required": [
+                            "fame",
+                            "rank",
+                            "earned",
+                            "spent",
+                            "available"
+                          ]
+                        },
+                        "fame_delta": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 1250
+                        },
+                        "earned_delta": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 1500
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "key",
+                        "review_id",
+                        "current",
+                        "target",
+                        "category_id",
+                        "siblings",
+                        "before",
+                        "expected",
+                        "fame_delta",
+                        "earned_delta"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "kind": {
+                          "const": 1
+                        },
+                        "key": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 511
+                        },
+                        "review_id": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{64}$"
+                        },
+                        "current": {
+                          "const": "0"
+                        },
+                        "target": {
+                          "const": "1"
                         },
                         "category_id": {
                           "type": "integer",
@@ -3002,14 +3735,22 @@
               "type": "object",
               "additionalProperties": false,
               "properties": {
-                "state": { "const": "not_admitted" },
-                "outcome": { "const": "not_applied" },
+                "state": {
+                  "const": "not_admitted"
+                },
+                "outcome": {
+                  "const": "not_applied"
+                },
                 "operation_id": {
                   "type": "string",
                   "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
                 }
               },
-              "required": ["state", "outcome", "operation_id"]
+              "required": [
+                "state",
+                "outcome",
+                "operation_id"
+              ]
             },
             {
               "type": "object",
@@ -3089,6 +3830,196 @@
                         "target": {
                           "type": "string",
                           "pattern": "^[1-9][0-9]{0,7}$"
+                        },
+                        "category_id": {
+                          "type": "integer",
+                          "enum": [
+                            50152,
+                            19338,
+                            41583,
+                            29207,
+                            60307,
+                            1486,
+                            18917,
+                            50326,
+                            41813
+                          ]
+                        },
+                        "siblings": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                              "id": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 4294967295
+                              },
+                              "threshold": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 4294967295
+                              },
+                              "before": {
+                                "enum": [
+                                  "acquired",
+                                  "unacquired",
+                                  "absent"
+                                ]
+                              },
+                              "after": {
+                                "enum": [
+                                  "acquired",
+                                  "unacquired",
+                                  "absent"
+                                ]
+                              },
+                              "nominal_fame": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 4294967295
+                              },
+                              "credited_fame": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 1250
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "threshold",
+                              "before",
+                              "after",
+                              "nominal_fame",
+                              "credited_fame"
+                            ]
+                          },
+                          "minItems": 1,
+                          "maxItems": 4
+                        },
+                        "before": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "properties": {
+                            "fame": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 1250
+                            },
+                            "rank": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 25
+                            },
+                            "earned": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 2000
+                            },
+                            "spent": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 2000
+                            },
+                            "available": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 2000
+                            }
+                          },
+                          "required": [
+                            "fame",
+                            "rank",
+                            "earned",
+                            "spent",
+                            "available"
+                          ]
+                        },
+                        "expected": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "properties": {
+                            "fame": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 1250
+                            },
+                            "rank": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 25
+                            },
+                            "earned": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 2000
+                            },
+                            "spent": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 2000
+                            },
+                            "available": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 2000
+                            }
+                          },
+                          "required": [
+                            "fame",
+                            "rank",
+                            "earned",
+                            "spent",
+                            "available"
+                          ]
+                        },
+                        "fame_delta": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 1250
+                        },
+                        "earned_delta": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 1500
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "key",
+                        "review_id",
+                        "current",
+                        "target",
+                        "category_id",
+                        "siblings",
+                        "before",
+                        "expected",
+                        "fame_delta",
+                        "earned_delta"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "kind": {
+                          "const": 1
+                        },
+                        "key": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 511
+                        },
+                        "review_id": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{64}$"
+                        },
+                        "current": {
+                          "const": "0"
+                        },
+                        "target": {
+                          "const": "1"
                         },
                         "category_id": {
                           "type": "integer",
@@ -3532,6 +4463,196 @@
                         "target": {
                           "type": "string",
                           "pattern": "^[1-9][0-9]{0,7}$"
+                        },
+                        "category_id": {
+                          "type": "integer",
+                          "enum": [
+                            50152,
+                            19338,
+                            41583,
+                            29207,
+                            60307,
+                            1486,
+                            18917,
+                            50326,
+                            41813
+                          ]
+                        },
+                        "siblings": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                              "id": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 4294967295
+                              },
+                              "threshold": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 4294967295
+                              },
+                              "before": {
+                                "enum": [
+                                  "acquired",
+                                  "unacquired",
+                                  "absent"
+                                ]
+                              },
+                              "after": {
+                                "enum": [
+                                  "acquired",
+                                  "unacquired",
+                                  "absent"
+                                ]
+                              },
+                              "nominal_fame": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 4294967295
+                              },
+                              "credited_fame": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 1250
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "threshold",
+                              "before",
+                              "after",
+                              "nominal_fame",
+                              "credited_fame"
+                            ]
+                          },
+                          "minItems": 1,
+                          "maxItems": 4
+                        },
+                        "before": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "properties": {
+                            "fame": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 1250
+                            },
+                            "rank": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 25
+                            },
+                            "earned": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 2000
+                            },
+                            "spent": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 2000
+                            },
+                            "available": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 2000
+                            }
+                          },
+                          "required": [
+                            "fame",
+                            "rank",
+                            "earned",
+                            "spent",
+                            "available"
+                          ]
+                        },
+                        "expected": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "properties": {
+                            "fame": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 1250
+                            },
+                            "rank": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 25
+                            },
+                            "earned": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 2000
+                            },
+                            "spent": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 2000
+                            },
+                            "available": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 2000
+                            }
+                          },
+                          "required": [
+                            "fame",
+                            "rank",
+                            "earned",
+                            "spent",
+                            "available"
+                          ]
+                        },
+                        "fame_delta": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 1250
+                        },
+                        "earned_delta": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 1500
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "key",
+                        "review_id",
+                        "current",
+                        "target",
+                        "category_id",
+                        "siblings",
+                        "before",
+                        "expected",
+                        "fame_delta",
+                        "earned_delta"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "kind": {
+                          "const": 1
+                        },
+                        "key": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 511
+                        },
+                        "review_id": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{64}$"
+                        },
+                        "current": {
+                          "const": "0"
+                        },
+                        "target": {
+                          "const": "1"
                         },
                         "category_id": {
                           "type": "integer",
@@ -4165,6 +5286,196 @@
                       "additionalProperties": false,
                       "properties": {
                         "kind": {
+                          "const": 1
+                        },
+                        "key": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 511
+                        },
+                        "review_id": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{64}$"
+                        },
+                        "current": {
+                          "const": "0"
+                        },
+                        "target": {
+                          "const": "1"
+                        },
+                        "category_id": {
+                          "type": "integer",
+                          "enum": [
+                            50152,
+                            19338,
+                            41583,
+                            29207,
+                            60307,
+                            1486,
+                            18917,
+                            50326,
+                            41813
+                          ]
+                        },
+                        "siblings": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                              "id": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 4294967295
+                              },
+                              "threshold": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 4294967295
+                              },
+                              "before": {
+                                "enum": [
+                                  "acquired",
+                                  "unacquired",
+                                  "absent"
+                                ]
+                              },
+                              "after": {
+                                "enum": [
+                                  "acquired",
+                                  "unacquired",
+                                  "absent"
+                                ]
+                              },
+                              "nominal_fame": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 4294967295
+                              },
+                              "credited_fame": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 1250
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "threshold",
+                              "before",
+                              "after",
+                              "nominal_fame",
+                              "credited_fame"
+                            ]
+                          },
+                          "minItems": 1,
+                          "maxItems": 4
+                        },
+                        "before": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "properties": {
+                            "fame": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 1250
+                            },
+                            "rank": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 25
+                            },
+                            "earned": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 2000
+                            },
+                            "spent": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 2000
+                            },
+                            "available": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 2000
+                            }
+                          },
+                          "required": [
+                            "fame",
+                            "rank",
+                            "earned",
+                            "spent",
+                            "available"
+                          ]
+                        },
+                        "expected": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "properties": {
+                            "fame": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 1250
+                            },
+                            "rank": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 25
+                            },
+                            "earned": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 2000
+                            },
+                            "spent": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 2000
+                            },
+                            "available": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 2000
+                            }
+                          },
+                          "required": [
+                            "fame",
+                            "rank",
+                            "earned",
+                            "spent",
+                            "available"
+                          ]
+                        },
+                        "fame_delta": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 1250
+                        },
+                        "earned_delta": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 1500
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "key",
+                        "review_id",
+                        "current",
+                        "target",
+                        "category_id",
+                        "siblings",
+                        "before",
+                        "expected",
+                        "fame_delta",
+                        "earned_delta"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "kind": {
                           "const": 2
                         },
                         "key": {
@@ -4431,6 +5742,196 @@
                         "target": {
                           "type": "string",
                           "pattern": "^[1-9][0-9]{0,7}$"
+                        },
+                        "category_id": {
+                          "type": "integer",
+                          "enum": [
+                            50152,
+                            19338,
+                            41583,
+                            29207,
+                            60307,
+                            1486,
+                            18917,
+                            50326,
+                            41813
+                          ]
+                        },
+                        "siblings": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                              "id": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 4294967295
+                              },
+                              "threshold": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 4294967295
+                              },
+                              "before": {
+                                "enum": [
+                                  "acquired",
+                                  "unacquired",
+                                  "absent"
+                                ]
+                              },
+                              "after": {
+                                "enum": [
+                                  "acquired",
+                                  "unacquired",
+                                  "absent"
+                                ]
+                              },
+                              "nominal_fame": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 4294967295
+                              },
+                              "credited_fame": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 1250
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "threshold",
+                              "before",
+                              "after",
+                              "nominal_fame",
+                              "credited_fame"
+                            ]
+                          },
+                          "minItems": 1,
+                          "maxItems": 4
+                        },
+                        "before": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "properties": {
+                            "fame": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 1250
+                            },
+                            "rank": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 25
+                            },
+                            "earned": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 2000
+                            },
+                            "spent": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 2000
+                            },
+                            "available": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 2000
+                            }
+                          },
+                          "required": [
+                            "fame",
+                            "rank",
+                            "earned",
+                            "spent",
+                            "available"
+                          ]
+                        },
+                        "expected": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "properties": {
+                            "fame": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 1250
+                            },
+                            "rank": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 25
+                            },
+                            "earned": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 2000
+                            },
+                            "spent": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 2000
+                            },
+                            "available": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 2000
+                            }
+                          },
+                          "required": [
+                            "fame",
+                            "rank",
+                            "earned",
+                            "spent",
+                            "available"
+                          ]
+                        },
+                        "fame_delta": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 1250
+                        },
+                        "earned_delta": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 1500
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "key",
+                        "review_id",
+                        "current",
+                        "target",
+                        "category_id",
+                        "siblings",
+                        "before",
+                        "expected",
+                        "fame_delta",
+                        "earned_delta"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "kind": {
+                          "const": 1
+                        },
+                        "key": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 511
+                        },
+                        "review_id": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{64}$"
+                        },
+                        "current": {
+                          "const": "0"
+                        },
+                        "target": {
+                          "const": "1"
                         },
                         "category_id": {
                           "type": "integer",
@@ -5064,6 +6565,196 @@
                       "additionalProperties": false,
                       "properties": {
                         "kind": {
+                          "const": 1
+                        },
+                        "key": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 511
+                        },
+                        "review_id": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{64}$"
+                        },
+                        "current": {
+                          "const": "0"
+                        },
+                        "target": {
+                          "const": "1"
+                        },
+                        "category_id": {
+                          "type": "integer",
+                          "enum": [
+                            50152,
+                            19338,
+                            41583,
+                            29207,
+                            60307,
+                            1486,
+                            18917,
+                            50326,
+                            41813
+                          ]
+                        },
+                        "siblings": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                              "id": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 4294967295
+                              },
+                              "threshold": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 4294967295
+                              },
+                              "before": {
+                                "enum": [
+                                  "acquired",
+                                  "unacquired",
+                                  "absent"
+                                ]
+                              },
+                              "after": {
+                                "enum": [
+                                  "acquired",
+                                  "unacquired",
+                                  "absent"
+                                ]
+                              },
+                              "nominal_fame": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 4294967295
+                              },
+                              "credited_fame": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 1250
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "threshold",
+                              "before",
+                              "after",
+                              "nominal_fame",
+                              "credited_fame"
+                            ]
+                          },
+                          "minItems": 1,
+                          "maxItems": 4
+                        },
+                        "before": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "properties": {
+                            "fame": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 1250
+                            },
+                            "rank": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 25
+                            },
+                            "earned": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 2000
+                            },
+                            "spent": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 2000
+                            },
+                            "available": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 2000
+                            }
+                          },
+                          "required": [
+                            "fame",
+                            "rank",
+                            "earned",
+                            "spent",
+                            "available"
+                          ]
+                        },
+                        "expected": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "properties": {
+                            "fame": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 1250
+                            },
+                            "rank": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 25
+                            },
+                            "earned": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 2000
+                            },
+                            "spent": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 2000
+                            },
+                            "available": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 2000
+                            }
+                          },
+                          "required": [
+                            "fame",
+                            "rank",
+                            "earned",
+                            "spent",
+                            "available"
+                          ]
+                        },
+                        "fame_delta": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 1250
+                        },
+                        "earned_delta": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 1500
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "key",
+                        "review_id",
+                        "current",
+                        "target",
+                        "category_id",
+                        "siblings",
+                        "before",
+                        "expected",
+                        "fame_delta",
+                        "earned_delta"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "kind": {
                           "const": 2
                         },
                         "key": {
@@ -5504,6 +7195,196 @@
                       "additionalProperties": false,
                       "properties": {
                         "kind": {
+                          "const": 1
+                        },
+                        "key": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 511
+                        },
+                        "review_id": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{64}$"
+                        },
+                        "current": {
+                          "const": "0"
+                        },
+                        "target": {
+                          "const": "1"
+                        },
+                        "category_id": {
+                          "type": "integer",
+                          "enum": [
+                            50152,
+                            19338,
+                            41583,
+                            29207,
+                            60307,
+                            1486,
+                            18917,
+                            50326,
+                            41813
+                          ]
+                        },
+                        "siblings": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                              "id": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 4294967295
+                              },
+                              "threshold": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 4294967295
+                              },
+                              "before": {
+                                "enum": [
+                                  "acquired",
+                                  "unacquired",
+                                  "absent"
+                                ]
+                              },
+                              "after": {
+                                "enum": [
+                                  "acquired",
+                                  "unacquired",
+                                  "absent"
+                                ]
+                              },
+                              "nominal_fame": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 4294967295
+                              },
+                              "credited_fame": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 1250
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "threshold",
+                              "before",
+                              "after",
+                              "nominal_fame",
+                              "credited_fame"
+                            ]
+                          },
+                          "minItems": 1,
+                          "maxItems": 4
+                        },
+                        "before": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "properties": {
+                            "fame": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 1250
+                            },
+                            "rank": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 25
+                            },
+                            "earned": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 2000
+                            },
+                            "spent": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 2000
+                            },
+                            "available": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 2000
+                            }
+                          },
+                          "required": [
+                            "fame",
+                            "rank",
+                            "earned",
+                            "spent",
+                            "available"
+                          ]
+                        },
+                        "expected": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "properties": {
+                            "fame": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 1250
+                            },
+                            "rank": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 25
+                            },
+                            "earned": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 2000
+                            },
+                            "spent": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 2000
+                            },
+                            "available": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 2000
+                            }
+                          },
+                          "required": [
+                            "fame",
+                            "rank",
+                            "earned",
+                            "spent",
+                            "available"
+                          ]
+                        },
+                        "fame_delta": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 1250
+                        },
+                        "earned_delta": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 1500
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "key",
+                        "review_id",
+                        "current",
+                        "target",
+                        "category_id",
+                        "siblings",
+                        "before",
+                        "expected",
+                        "fame_delta",
+                        "earned_delta"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "kind": {
                           "const": 2
                         },
                         "key": {
@@ -5725,6 +7606,23 @@
       "required": [
         "title_progress_edit"
       ]
+    },
+    "PlayerResourceModuleReason": {
+      "enum": [
+        "signature_mismatch",
+        "thresholds_mismatch",
+        "wrapper_mismatch",
+        "account_pointer_invalid",
+        "memory_read_failed",
+        "value_out_of_range",
+        "mirror_out_of_range",
+        "glory_mirror_mismatch",
+        "unknown_current_clan",
+        "current_clan_mirror_mismatch",
+        "corrupted_clan_table",
+        "contribution_overflow",
+        "state_changed_while_reading"
+      ]
     }
   },
   "job_kinds": [
@@ -5738,5 +7636,8 @@
     "save.shura_jade_prepare",
     "runtime.title_progress_edit",
     "runtime.title_progress_recover"
+  ],
+  "helper_definitions": [
+    "PlayerResourceModuleReason"
   ]
 }

@@ -5,23 +5,28 @@ use crate::inventory::InventoryProcess;
 use crate::prestige::test_fixture::Memory as InnerMemory;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+
 pub const BASE: u64 = 0x140000000;
 pub const OWNER: u64 = 0x200000000;
 pub const ACCOUNT: u64 = 0x400000000;
 pub const NOW: u64 = 1_800_000_000;
+
 pub struct Memory {
     inner: InnerMemory,
     build: PlayerBuild,
     pub edits: RefCell<BTreeMap<u64, u8>>,
     pub ingot_owned: bool,
     pub fail_read_container: Option<LiveItemContainer>,
+    pub reads: RefCell<Vec<(u64, usize)>>,
 }
+
 impl Memory {
     pub fn put(&self, at: u64, data: &[u8]) {
         self.edits
             .borrow_mut()
             .extend(data.iter().enumerate().map(|(i, v)| (at + i as u64, *v)));
     }
+
     pub fn fixture() -> Self {
         Self::for_build(PlayerBuild::Pc202)
     }
@@ -34,14 +39,16 @@ impl Memory {
             edits: RefCell::new(BTreeMap::new()),
             ingot_owned: true,
             fail_read_container: None,
+            reads: RefCell::new(Vec::new()),
         };
-        for (rva, bytes) in offsets.sites {
+        for &(rva, bytes) in offsets.all_sites() {
             m.put(BASE + rva, bytes);
         }
         for (i, v) in THRESHOLDS.iter().enumerate() {
             m.put(BASE + offsets.thresholds + i as u64 * 8, &v.to_le_bytes());
         }
         m.put(BASE + offsets.account, &ACCOUNT.to_le_bytes());
+        m.put(BASE + offsets.clock_root, &0u64.to_le_bytes());
         m.put(OWNER + 0x30, &1234567890123u64.to_le_bytes());
         m.put(OWNER + 0x20, &12345u32.to_le_bytes());
         m.put(OWNER + offsets.glory, &12345u32.to_le_bytes());
@@ -60,6 +67,13 @@ impl Memory {
         m
     }
 }
+
+fn injected_error(detail: &str) -> RuntimeError {
+    RuntimeError::InventoryChain {
+        detail: detail.to_string(),
+    }
+}
+
 impl InventoryMemory for Memory {
     fn module_base(&self) -> u64 {
         BASE
@@ -71,6 +85,7 @@ impl InventoryMemory for Memory {
         Ok(77)
     }
     fn read(&self, at: u64, n: usize) -> Result<Vec<u8>, RuntimeError> {
+        self.reads.borrow_mut().push((at, n));
         let mut original = None;
         for container in LiveItemContainer::ALL {
             let kind = match container {
@@ -81,7 +96,7 @@ impl InventoryMemory for Memory {
             let size = container.slots() * ITEM_RECORD_BYTES;
             if at == start && n == size {
                 if self.fail_read_container == Some(container) {
-                    return Err(fail("injected container read failure"));
+                    return Err(injected_error("injected container read failure"));
                 }
                 let mut data = vec![0; size];
                 if self.ingot_owned && container == LiveItemContainer::Held {
@@ -119,6 +134,7 @@ impl InventoryMemory for Memory {
         Ok(data)
     }
 }
+
 pub struct Writer<'a> {
     pub m: &'a Memory,
     pub writes: Vec<(u64, Vec<u8>)>,
@@ -126,6 +142,7 @@ pub struct Writer<'a> {
     pub fail_at: Option<usize>,
     pub drop_write: bool,
 }
+
 impl<'a> Writer<'a> {
     pub fn new(m: &'a Memory) -> Self {
         Self {
@@ -137,6 +154,7 @@ impl<'a> Writer<'a> {
         }
     }
 }
+
 impl TargetProcess for Writer<'_> {
     fn pid(&self) -> u32 {
         42
@@ -148,7 +166,7 @@ impl TargetProcess for Writer<'_> {
         self.writes.push((a, d.to_vec()));
         if self.fail_at == Some(self.writes.len()) {
             self.m.put(a, &d[..1]);
-            return Err(fail("injected partial write"));
+            return Err(injected_error("injected partial write"));
         }
         if !self.drop_write {
             self.m.put(a, d);
@@ -172,253 +190,365 @@ impl TargetProcess for Writer<'_> {
     }
     fn close(&mut self) {}
 }
+
+#[cfg(test)]
+const ALL_BUILDS: [PlayerBuild; 3] = [
+    PlayerBuild::Pc202,
+    PlayerBuild::Pc30002,
+    PlayerBuild::Pc30101,
+];
+
+// R1: Normal healthy character across all 3 builds.
 #[test]
-fn each_resource_changes_only_its_exact_fields_and_preserves_neighbors() {
-    for (field, clan, value, widths) in [
-        ("ingot", 0, INGOT_MAX, vec![8]),
-        ("fragments", 0, 0, vec![4]),
-        ("glory", 0, GLORY_MAX, vec![4, 4]),
-        ("clan_rank", 3, 9, vec![8]),
-        ("clan_rank", 7, 0, vec![8]),
-    ] {
-        let m = Memory::fixture();
-        let before = snapshot_at(&m, NOW, PlayerBuild::Pc202).unwrap();
-        let original = m.edits.borrow().clone();
-        let (next, patches) = before.plan(field, clan, value).unwrap();
+fn r1_normal_healthy_character_modules_and_scoped_writes() {
+    for build in ALL_BUILDS {
+        let m = Memory::for_build(build);
+        let partial = snapshot_at(&m, NOW, build).unwrap();
+        let ids = [
+            partial.ingot.as_available().unwrap().id(),
+            partial.fragments.as_available().unwrap().id(),
+            partial.glory.as_available().unwrap().id(),
+            partial.clans.as_available().unwrap().id(),
+        ];
+        assert_eq!(
+            ids.iter().collect::<std::collections::BTreeSet<_>>().len(),
+            4
+        );
+        assert_ne!(partial.id(), ids[0]);
+        assert_eq!(
+            partial.clans.as_available().unwrap().current_clan_state,
+            CurrentClanState::Synced
+        );
+        for (field, clan, value, widths) in [
+            ("ingot", 0, INGOT_MAX, vec![8]),
+            ("fragments", 0, 0, vec![4]),
+            ("glory", 0, GLORY_MAX, vec![4, 4]),
+            ("clan_rank", 3, 9, vec![8]),
+            ("clan_rank", 7, 0, vec![8]),
+        ] {
+            let m = Memory::for_build(build);
+            let module = ResourceModule::for_field(field).unwrap();
+            let before = read_module_at(&m, NOW, build, module).unwrap();
+            let original = m.edits.borrow().clone();
+            let (next, patches) = before.plan(field, clan, value).unwrap();
+            let mut w = Writer::new(&m);
+            assert_eq!(
+                apply_module_at(&m, &mut w, &before, field, clan, value, NOW),
+                LiveEditOutcome::Verified,
+                "{build:?} {field}"
+            );
+            assert_eq!(
+                w.writes.iter().map(|(_, b)| b.len()).collect::<Vec<_>>(),
+                widths
+            );
+            assert_eq!(read_module_at(&m, NOW, build, module).unwrap(), next);
+            let mut edited = m.edits.borrow().clone();
+            for patch in patches {
+                for i in 0..patch.before.len() {
+                    edited.insert(
+                        patch.address + i as u64,
+                        original[&(patch.address + i as u64)],
+                    );
+                }
+            }
+            assert_eq!(edited, original);
+        }
+    }
+}
+
+// R2 & R3: Missing current_clan record (with other clans and with empty 0x21380).
+#[test]
+fn r2_r3_missing_current_clan_record_is_valid_and_does_not_call_clock() {
+    for build in ALL_BUILDS {
+        let offsets = PlayerOffsets::for_build(build);
+        // R2: current_clan = 12 missing, clans [3, 7, 50] present.
+        let m = Memory::for_build(build);
+        m.put(ACCOUNT + 0x21220, &12u32.to_le_bytes());
+        m.put(OWNER + offsets.clan, &12u32.to_le_bytes());
+        // Even with a failing clock (Live with null clock_root), reading MUST succeed
+        // because native 0x2B83073 returns early without calling clock()!
+        let partial = snapshot_modules(&m, build, &ResourceModule::ALL).unwrap();
+        assert!(partial.ingot.as_available().is_some());
+        assert!(partial.fragments.as_available().is_some());
+        assert!(partial.glory.as_available().is_some());
+        let clans = partial.clans.as_available().unwrap();
+        assert_eq!(clans.current_clan_id, 12);
+        assert_eq!(clans.current_clan_state, CurrentClanState::RecordMissing);
+        assert_eq!(clans.clock_reason, None);
+        assert_eq!(clans.clans.len(), 3);
+        let json = partial.json();
+        assert_eq!(
+            json["player_resources"]["modules"]["clans"]["current_clan_state"],
+            "record_missing"
+        );
+        assert_eq!(json["player_resources"]["current_clan_id"], 12);
+
+        // Editing ingot, fragments, glory, and existing clans 3/7/50 all verify via Live clock!
+        for (field, clan, value) in [
+            ("ingot", 0, 42),
+            ("fragments", 0, 99),
+            ("glory", 0, 500),
+            ("clan_rank", 3, 9),
+            ("clan_rank", 7, 8),
+            ("clan_rank", 50, 7),
+        ] {
+            let module = ResourceModule::for_field(field).unwrap();
+            let before = read_module(&m, build, module).unwrap();
+            let mut w = Writer::new(&m);
+            assert_eq!(
+                apply_module(&m, &mut w, &before, field, clan, value),
+                LiveEditOutcome::Verified,
+                "{build:?} {field} clan={clan}"
+            );
+        }
+        // Editing clan 12 (missing record) fails with PLAYER_RESOURCE_CLAN_RECORD_MISSING.
+        let before_clans = read_module(&m, build, ResourceModule::Clans).unwrap();
+        let err = before_clans.plan("clan_rank", 12, 5).unwrap_err();
+        assert_eq!(err.code(), "PLAYER_RESOURCE_CLAN_RECORD_MISSING");
+
+        // R3: current_clan = 12 with completely empty 0x21380 table.
+        let m_empty = Memory::for_build(build);
+        m_empty.put(ACCOUNT + 0x21220, &12u32.to_le_bytes());
+        m_empty.put(OWNER + offsets.clan, &12u32.to_le_bytes());
+        m_empty.put(ACCOUNT + 0x21380, &vec![0; 60 * 32]);
+        let partial_empty = snapshot_modules(&m_empty, build, &ResourceModule::ALL).unwrap();
+        let clans_empty = partial_empty.clans.as_available().unwrap();
+        assert_eq!(clans_empty.current_clan_id, 12);
+        assert_eq!(
+            clans_empty.current_clan_state,
+            CurrentClanState::RecordMissing
+        );
+        assert!(clans_empty.clans.is_empty());
+        assert!(partial_empty.ingot.as_available().is_some());
+        assert!(partial_empty.fragments.as_available().is_some());
+        assert!(partial_empty.glory.as_available().is_some());
+    }
+}
+
+// R4: Account/player clan mirror mismatch isolates strictly to clans.
+#[test]
+fn r4_account_player_clan_mirror_mismatch_isolates_to_clans() {
+    for build in ALL_BUILDS {
+        let offsets = PlayerOffsets::for_build(build);
+        let m = Memory::for_build(build);
+        m.put(ACCOUNT + 0x21220, &7u32.to_le_bytes());
+        m.put(OWNER + offsets.clan, &3u32.to_le_bytes());
+
+        let partial = snapshot_at(&m, NOW, build).unwrap();
+        assert_eq!(
+            partial.clans.unavailable_reason(),
+            Some(PlayerResourceModuleReason::CurrentClanMirrorMismatch)
+        );
+        assert!(partial.ingot.as_available().is_some());
+        assert!(partial.fragments.as_available().is_some());
+        assert!(partial.glory.as_available().is_some());
+        let json = partial.json();
+        assert_eq!(
+            json["player_resources"]["modules"]["clans"]["status"],
+            "unavailable"
+        );
+        assert_eq!(
+            json["player_resources"]["modules"]["clans"]["reason_code"],
+            "current_clan_mirror_mismatch"
+        );
+        assert_eq!(json["player_resources"]["current_clan_id"], 0);
+        assert_eq!(json["player_resources"]["clans"], json!([]));
+
+        // Reading clans directly returns PLAYER_RESOURCE_CLAN_MIRROR_MISMATCH.
+        let clan_err = read_module_at(&m, NOW, build, ResourceModule::Clans).unwrap_err();
+        assert_eq!(clan_err.code(), "PLAYER_RESOURCE_CLAN_MIRROR_MISMATCH");
+
+        // Ingot, fragments, and glory remain editable and Verified.
+        for (field, value) in [("ingot", 42), ("fragments", 77), ("glory", 888)] {
+            let module = ResourceModule::for_field(field).unwrap();
+            let before = read_module_at(&m, NOW, build, module).unwrap();
+            let mut w = Writer::new(&m);
+            assert_eq!(
+                apply_module_at(&m, &mut w, &before, field, 0, value, NOW),
+                LiveEditOutcome::Verified,
+                "{build:?} {field}"
+            );
+        }
+    }
+}
+
+// R5: Clock failure degrades ONLY current_clan row; non-current clans & other modules remain editable.
+#[test]
+fn r5_clock_failure_isolates_to_current_clan_row_only() {
+    for build in ALL_BUILDS {
+        let m = Memory::for_build(build);
+        // Test via live clock path (null clock_root in fixture) on Windows and via injected reason.
+        let partial = snapshot_modules_with_clock_error(
+            &m,
+            ClockUnavailableReason::ClockPointerInvalid,
+            build,
+            &ResourceModule::ALL,
+        )
+        .unwrap();
+        assert!(partial.ingot.as_available().is_some());
+        assert!(partial.fragments.as_available().is_some());
+        assert!(partial.glory.as_available().is_some());
+        let clans = partial.clans.as_available().unwrap();
+        assert_eq!(
+            clans.current_clan_state,
+            CurrentClanState::TenureClockUnavailable
+        );
+        assert_eq!(
+            clans.clock_reason,
+            Some(ClockUnavailableReason::ClockPointerInvalid)
+        );
+        let row7 = clans.clans.iter().find(|c| c.id == 7).unwrap();
+        assert!(!row7.editable);
+        assert_eq!(row7.tenure, None);
+        assert_eq!(row7.rank(), None);
+        assert_eq!(
+            row7.read_only_reason,
+            Some(ClanRowReadOnlyReason::TenureClockUnavailable)
+        );
+        // Non-current clans 3 and 50 stay editable.
+        let row3 = clans.clans.iter().find(|c| c.id == 3).unwrap();
+        assert!(row3.editable);
+        assert_eq!(row3.tenure, Some(0));
+        // Legacy flat clans array omits non-editable row 7.
+        let json = partial.json();
+        let legacy_ids: Vec<u64> = json["player_resources"]["clans"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["clan_id"].as_u64().unwrap())
+            .collect();
+        assert_eq!(legacy_ids, vec![3, 50]);
+
+        // Writing current_clan 7 is rejected with PLAYER_RESOURCE_CLAN_CLOCK_UNAVAILABLE.
+        let before_clans = ModuleSnapshot::Clans(clans.clone());
+        assert_eq!(
+            before_clans.plan("clan_rank", 7, 9).unwrap_err().code(),
+            "PLAYER_RESOURCE_CLAN_CLOCK_UNAVAILABLE"
+        );
+        // Writing non-current clan 3 succeeds even with broken clock.
         let mut w = Writer::new(&m);
         assert_eq!(
-            apply_at(&m, &mut w, &before, field, clan, value, NOW),
+            apply_module_with_clock_error(
+                &m,
+                &mut w,
+                &before_clans,
+                "clan_rank",
+                3,
+                9,
+                ClockUnavailableReason::ClockPointerInvalid,
+            ),
             LiveEditOutcome::Verified
         );
-        assert_eq!(
-            w.writes.iter().map(|(_, b)| b.len()).collect::<Vec<_>>(),
-            widths
-        );
-        assert_eq!(snapshot_at(&m, NOW, PlayerBuild::Pc202).unwrap(), next);
-        let mut edited = m.edits.borrow().clone();
-        for patch in patches {
-            for i in 0..patch.before.len() {
-                edited.insert(
-                    patch.address + i as u64,
-                    original[&(patch.address + i as u64)],
-                );
-            }
+
+        // On Windows, also exercise real live clock_result with null clock_root.
+        #[cfg(windows)]
+        {
+            let live_partial = snapshot_modules(&m, build, &ResourceModule::ALL).unwrap();
+            let live_clans = live_partial.clans.as_available().unwrap();
+            assert_eq!(
+                live_clans.current_clan_state,
+                CurrentClanState::TenureClockUnavailable
+            );
+            assert_eq!(
+                live_clans.clock_reason,
+                Some(ClockUnavailableReason::ClockPointerInvalid)
+            );
         }
-        assert_eq!(edited, original);
-    }
-}
-#[test]
-fn bounds_missing_ownership_and_noops_never_write() {
-    let mut m = Memory::fixture();
-    let s = snapshot_at(&m, NOW, PlayerBuild::Pc202).unwrap();
-    for (f, c, v) in [
-        ("ingot", 0, INGOT_MAX + 1),
-        ("fragments", 0, FRAGMENTS_MAX + 1),
-        ("glory", 0, GLORY_MAX + 1),
-        ("ingot", 0, u64::MAX),
-        ("clan_rank", 3, 10),
-        ("clan_rank", 49, 9),
-        ("glory", 3, 1),
-        ("unknown", 0, 1),
-        ("glory", 0, 12345),
-    ] {
-        assert!(s.plan(f, c, v).is_err());
-    }
-    m.ingot_owned = false;
-    assert!(snapshot_at(&m, NOW, PlayerBuild::Pc202)
-        .unwrap()
-        .plan("ingot", 0, 1)
-        .is_err());
-}
-#[test]
-fn pid_reuse_stale_values_and_partial_glory_writes_are_distinguished() {
-    let m = Memory::fixture();
-    let s = snapshot_at(&m, NOW, PlayerBuild::Pc202).unwrap();
-    let mut w = Writer::new(&m);
-    w.birth = 78;
-    assert!(matches!(
-        apply_at(&m, &mut w, &s, "glory", 0, 99, NOW),
-        LiveEditOutcome::Rejected(_)
-    ));
-    assert!(w.writes.is_empty());
-    w.birth = 77;
-    w.fail_at = Some(2);
-    assert!(matches!(
-        apply_at(&m, &mut w, &s, "glory", 0, 99, NOW),
-        LiveEditOutcome::Uncertain(_)
-    ));
-    assert_eq!(w.writes.len(), 2);
-    assert!(snapshot_at(&m, NOW, PlayerBuild::Pc202).is_err());
-    let m = Memory::fixture();
-    let s = snapshot_at(&m, NOW, PlayerBuild::Pc202).unwrap();
-    m.put(OWNER + 0x20, &99u32.to_le_bytes());
-    let mut w = Writer::new(&m);
-    assert!(matches!(
-        apply_at(&m, &mut w, &s, "fragments", 0, 8, NOW),
-        LiveEditOutcome::Rejected(_)
-    ));
-    assert!(w.writes.is_empty());
-}
-#[test]
-fn native_boundaries_tenure_steps_and_each_rank_are_exact() {
-    for (i, t) in THRESHOLDS.iter().enumerate() {
-        assert_eq!(rank(*t), i);
-        if i > 0 {
-            assert_eq!(rank(t - 1), i - 1);
-        }
-    }
-    assert_eq!(tenure_credit(86_400_000_000, 0).unwrap(), 200);
-    assert_eq!(tenure_credit(86_400_000_000 - 1, 0).unwrap(), 0);
-    assert_eq!(tenure_credit(1, 2).unwrap(), 0);
-    let m = Memory::fixture();
-    let mut s = snapshot_at(&m, NOW, PlayerBuild::Pc202).unwrap();
-    s.clans[0].tenure = 3200;
-    assert!(s.plan("clan_rank", 3, 1).is_err());
-    assert_eq!(s.plan("clan_rank", 3, 9).unwrap().0.clans[0].stored, 56800);
-}
-#[test]
-fn corrupted_maps_mirrors_thresholds_and_signatures_fail_closed() {
-    for kind in 0..5 {
-        let m = Memory::fixture();
-        match kind {
-            0 => m.put(OWNER + 0x62dc, &4u32.to_le_bytes()),
-            1 => m.put(ACCOUNT + 0x21380 + 32, &3u32.to_le_bytes()),
-            2 => m.put(BASE + SITES[0].0, &[0]),
-            3 => m.put(BASE + 0x3bdcb30, &1u64.to_le_bytes()),
-            _ => m.put(OWNER + 0x20, &u32::MAX.to_le_bytes()),
-        }
-        assert!(snapshot_at(&m, NOW, PlayerBuild::Pc202).is_err());
     }
 }
 
+// R6: Non-10MHz QPC clock arithmetic parity with 0x346238 + 0x1B62CBA.
 #[test]
-fn differing_glory_markers_block_glory_but_preserve_unrelated_resource_edits() {
-    let m = Memory::fixture();
-    m.put(OWNER + 0x62d0, &100u64.to_le_bytes());
-    let before = snapshot_at(&m, NOW, PlayerBuild::Pc202).unwrap();
-    assert_eq!(before.json()["player_resources"]["glory_editable"], false);
-    assert!(before.plan("glory", 0, 99).is_err());
-    let mut writer = Writer::new(&m);
+fn r6_non_10mhz_qpc_clock_parity() {
+    // 10 MHz fast path: counter = 250_000_000 (25 s), anchor = 5_000_000_000 (5 s), base = 1000 -> 1020
     assert_eq!(
-        apply_at(&m, &mut writer, &before, "fragments", 0, 99, NOW),
-        LiveEditOutcome::Verified
+        compute_clock_seconds(250_000_000, 10_000_000, 5_000_000_000, 1000),
+        Ok(1020)
     );
-    assert_eq!(writer.writes.len(), 1);
-    let after = snapshot_at(&m, NOW, PlayerBuild::Pc202).unwrap();
-    assert_eq!(after.sequence, 88);
-    assert_eq!(after.player_sequence, 100);
-    assert_eq!(after.glory, before.glory);
-    m.put(OWNER + 0x62d0, &88u64.to_le_bytes());
+    // 3.579545 MHz (ACPI PM timer): 100 seconds -> qpc_ns = 100_000_000_000
     assert_eq!(
-        snapshot_at(&m, NOW, PlayerBuild::Pc202).unwrap().json()["player_resources"]
-            ["glory_editable"],
-        true
+        compute_clock_seconds(357_954_500, 3_579_545, 0, 500),
+        Ok(600)
+    );
+    // 24 MHz (modern Intel/AMD invariant TSC): 123.5 seconds -> qpc_ns = 123_500_000_000
+    assert_eq!(
+        compute_clock_seconds(24_000_000 * 123 + 12_000_000, 24_000_000, 500_000_000, 100),
+        Ok(223)
+    );
+    // Large counter (> 30 days uptime at 24 MHz) without i64 overflow in q*1e9 + r*1e9/freq
+    let freq = 24_000_000i64;
+    let secs = 3_000_000i64;
+    let anchor = 1_000_000i64 * 1_000_000_000;
+    assert_eq!(
+        compute_clock_seconds(secs * freq, freq, anchor, 1_700_000_000),
+        Ok(1_702_000_000)
+    );
+    assert_eq!(
+        compute_clock_seconds(100, 0, 0, 0),
+        Err(ClockUnavailableReason::ClockFrequencyInvalid)
+    );
+    assert_eq!(
+        compute_clock_seconds(-1, 10_000_000, 0, 0),
+        Err(ClockUnavailableReason::ClockArithmeticOutOfBounds)
     );
 }
 
+// R7: account pointer invalid isolates to glory & clans; ingot & fragments stay editable.
 #[test]
-fn pc30002_rejects_changed_resource_signature_trailing_bytes() {
-    let build = PlayerBuild::Pc30002;
-    for rva in [0x248A7DE, 0x2B7EF21, 0x248A7F0, 0x2B7EE85] {
+fn r7_account_pointer_invalid_preserves_ingot_and_fragments() {
+    for build in ALL_BUILDS {
+        let offsets = PlayerOffsets::for_build(build);
         let m = Memory::for_build(build);
-        snapshot_at(&m, NOW, build).unwrap();
-        let trailing_byte = BASE + rva + 15;
-        let original = m.read(trailing_byte, 1).unwrap()[0];
-        m.put(trailing_byte, &[original ^ 1]);
+        m.put(BASE + offsets.account, &0u64.to_le_bytes());
+
+        let partial = snapshot_modules(&m, build, &ResourceModule::ALL).unwrap();
+        assert!(partial.ingot.as_available().is_some());
+        assert!(partial.fragments.as_available().is_some());
         assert_eq!(
-            snapshot_at(&m, NOW, build).unwrap_err().to_string(),
-            fail("native signature changed").to_string(),
-            "RVA {rva:#x}",
+            partial.glory.unavailable_reason(),
+            Some(PlayerResourceModuleReason::AccountPointerInvalid)
         );
+        assert_eq!(
+            partial.clans.unavailable_reason(),
+            Some(PlayerResourceModuleReason::AccountPointerInvalid)
+        );
+        for (field, value) in [("ingot", 999), ("fragments", 555)] {
+            let module = ResourceModule::for_field(field).unwrap();
+            let before = read_module(&m, build, module).unwrap();
+            let mut w = Writer::new(&m);
+            assert_eq!(
+                apply_module(&m, &mut w, &before, field, 0, value),
+                LiveEditOutcome::Verified
+            );
+        }
     }
 }
 
+// R8: Ingot absent and all 6 container unavailable states preserve other modules.
 #[test]
-fn pc30002_glory_requires_equal_mirrors_and_other_resources_remain_editable() {
-    let build = PlayerBuild::Pc30002;
-    let m = Memory::for_build(build);
-    let reviewed = snapshot_at(&m, NOW, build).unwrap();
-    let mut writer = Writer::new(&m);
-    assert!(matches!(
-        apply_at(&m, &mut writer, &reviewed, "glory", 0, 500, NOW),
-        LiveEditOutcome::Verified
-    ));
-    assert_eq!(writer.writes[1].0, OWNER + 0x6344);
-    m.put(OWNER + 0x6344, &501u32.to_le_bytes());
-    let desynced = snapshot_at(&m, NOW, build).unwrap();
-    assert_eq!(desynced.json()["player_resources"]["glory_editable"], false);
-    assert!(desynced.plan("glory", 0, 502).is_err());
-    assert!(desynced.plan("ingot", 0, 42).is_ok());
-    assert!(snapshot_at(&m, NOW, PlayerBuild::Pc202).is_err());
-}
-
-#[test]
-fn pc30101_glory_and_shifted_player_offsets_and_signatures() {
-    let build = PlayerBuild::Pc30101;
-    let m = Memory::for_build(build);
-    let reviewed = snapshot_at(&m, NOW, build).unwrap();
-    let mut writer = Writer::new(&m);
-    assert!(matches!(
-        apply_at(&m, &mut writer, &reviewed, "glory", 0, 777, NOW),
-        LiveEditOutcome::Verified
-    ));
-    assert_eq!(writer.writes[1].0, OWNER + 0x634c);
-    m.put(OWNER + 0x634c, &778u32.to_le_bytes());
-    let desynced = snapshot_at(&m, NOW, build).unwrap();
-    assert_eq!(desynced.json()["player_resources"]["glory_editable"], false);
-    assert!(desynced.plan("glory", 0, 779).is_err());
-    assert!(desynced.plan("ingot", 0, 42).is_ok());
-    assert!(snapshot_at(&m, NOW, PlayerBuild::Pc30002).is_err());
-    for rva in [0x248E42A, 0x2B830BD, 0x248E43C, 0x2B83021] {
-        let m = Memory::for_build(build);
-        snapshot_at(&m, NOW, build).unwrap();
-        let trailing_byte = BASE + rva + 15;
-        let original = m.read(trailing_byte, 1).unwrap()[0];
-        m.put(trailing_byte, &[original ^ 1]);
-        assert_eq!(
-            snapshot_at(&m, NOW, build).unwrap_err().to_string(),
-            fail("native signature changed").to_string(),
-            "RVA {rva:#x}",
-        );
-    }
-}
-
-#[test]
-fn ingot_ownership_container_failures_do_not_block_other_resources() {
-    for build in [
-        PlayerBuild::Pc202,
-        PlayerBuild::Pc30002,
-        PlayerBuild::Pc30101,
-    ] {
-        // Happy paths: Owned and Absent.
+fn r8_ingot_ownership_states_and_container_failures_do_not_block_other_resources() {
+    for build in ALL_BUILDS {
         let mut owned = Memory::for_build(build);
         let snap_owned = snapshot_at(&owned, NOW, build).unwrap();
-        assert_eq!(
-            snap_owned.ingot_ownership_state(),
-            IngotOwnershipState::Owned
-        );
-        assert_eq!(snap_owned.ingot_ownership_reason(), None);
-        assert_eq!(
-            snap_owned.json()["player_resources"]["ingot_ownership_state"],
-            "owned"
-        );
-        assert!(snap_owned.json()["player_resources"]["ingot_ownership_reason"].is_null());
+        let ing_owned = snap_owned.ingot.as_available().unwrap();
+        assert_eq!(ing_owned.ingot_ownership_state, IngotOwnershipState::Owned);
+        assert_eq!(ing_owned.ingot_ownership_reason, None);
 
         owned.ingot_owned = false;
         let snap_absent = snapshot_at(&owned, NOW, build).unwrap();
+        let ing_absent = snap_absent.ingot.as_available().unwrap();
         assert_eq!(
-            snap_absent.ingot_ownership_state(),
+            ing_absent.ingot_ownership_state,
             IngotOwnershipState::Absent
         );
-        assert_eq!(snap_absent.ingot_ownership_reason(), None);
-        assert_eq!(snap_absent.json()["player_resources"]["ingot_owned"], false);
         assert_eq!(
-            snap_absent.json()["player_resources"]["ingot_ownership_state"],
-            "absent"
+            ModuleSnapshot::Ingot(ing_absent.clone())
+                .plan("ingot", 0, 42)
+                .unwrap_err()
+                .code(),
+            "PLAYER_RESOURCE_INGOT_ABSENT"
         );
-        assert!(snap_absent.plan("ingot", 0, 42).is_err());
 
-        // Degraded container paths: Held and Storage (read_failed, framing_mismatch, unrecognized_item_flags).
         for (container, mode, expected_reason) in [
             (
                 LiveItemContainer::Held,
@@ -468,55 +598,381 @@ fn ingot_ownership_container_failures_do_not_block_other_resources() {
                 }
                 _ => unreachable!(),
             }
-            let snap = snapshot_at(&m, NOW, build).unwrap();
+            let partial = snapshot_at(&m, NOW, build).unwrap();
+            let ingot = partial.ingot.as_available().unwrap();
             assert_eq!(
-                snap.ingot_ownership_state(),
-                IngotOwnershipState::Unavailable,
-                "{build:?} {container:?} {mode}"
+                ingot.ingot_ownership_state,
+                IngotOwnershipState::Unavailable
             );
+            assert_eq!(ingot.ingot_ownership_reason, Some(expected_reason));
             assert_eq!(
-                snap.ingot_ownership_reason(),
-                Some(expected_reason),
-                "{build:?} {container:?} {mode}"
+                ModuleSnapshot::Ingot(ingot.clone())
+                    .plan("ingot", 0, 42)
+                    .unwrap_err()
+                    .code(),
+                "PLAYER_RESOURCE_INGOT_UNAVAILABLE"
             );
-            let json = snap.json();
-            assert_eq!(json["player_resources"]["ingot_owned"], false);
+            let mut w = Writer::new(&m);
             assert_eq!(
-                json["player_resources"]["ingot_ownership_state"],
-                "unavailable"
-            );
-            assert_eq!(
-                json["player_resources"]["ingot_ownership_reason"],
-                expected_reason.as_str()
-            );
-            assert_eq!(snap.glory, 12345);
-            assert_eq!(snap.fragments, 12345);
-            assert_eq!(snap.clans.len(), 3);
-            // Ingot writes remain fail-closed.
-            assert!(snap.plan("ingot", 0, 42).is_err());
-            let mut writer = Writer::new(&m);
-            assert!(matches!(
-                apply_at(&m, &mut writer, &snap, "ingot", 0, 42, NOW),
-                LiveEditOutcome::Rejected(_)
-            ));
-            assert!(writer.writes.is_empty());
-            // Glory, Soul Fragments, and Clan Rank remain cleanly editable.
-            assert_eq!(
-                apply_at(&m, &mut writer, &snap, "fragments", 0, 54321, NOW),
+                apply_module_at(
+                    &m,
+                    &mut w,
+                    &partial.module_snapshot(ResourceModule::Fragments).unwrap(),
+                    "fragments",
+                    0,
+                    54321,
+                    NOW,
+                ),
                 LiveEditOutcome::Verified
             );
-            let snap2 = snapshot_at(&m, NOW, build).unwrap();
-            assert_eq!(snap2.fragments, 54321);
             assert_eq!(
-                apply_at(&m, &mut writer, &snap2, "glory", 0, 500, NOW),
+                apply_module_at(
+                    &m,
+                    &mut w,
+                    &partial.module_snapshot(ResourceModule::Glory).unwrap(),
+                    "glory",
+                    0,
+                    500,
+                    NOW,
+                ),
                 LiveEditOutcome::Verified
             );
-            let snap3 = snapshot_at(&m, NOW, build).unwrap();
-            assert_eq!(snap3.glory, 500);
             assert_eq!(
-                apply_at(&m, &mut writer, &snap3, "clan_rank", 3, 9, NOW),
+                apply_module_at(
+                    &m,
+                    &mut w,
+                    &partial.module_snapshot(ResourceModule::Clans).unwrap(),
+                    "clan_rank",
+                    3,
+                    9,
+                    NOW,
+                ),
                 LiveEditOutcome::Verified
             );
         }
     }
+}
+
+// R9: Glory desync (sequence & mirror) isolates to glory across all 3 builds.
+#[test]
+fn r9_glory_desync_isolates_strictly_to_glory() {
+    for build in ALL_BUILDS {
+        let offsets = PlayerOffsets::for_build(build);
+        // Sequence mismatch: all builds keep glory Available with editable=false + sequence_mismatch.
+        let m = Memory::for_build(build);
+        m.put(OWNER + offsets.sequence, &100u64.to_le_bytes());
+        let partial = snapshot_at(&m, NOW, build).unwrap();
+        let glory = partial.glory.as_available().unwrap();
+        assert!(!glory.editable());
+        assert_eq!(
+            glory.edit_block_reason,
+            Some(GloryEditBlockReason::SequenceMismatch)
+        );
+        assert_eq!(
+            ModuleSnapshot::Glory(glory.clone())
+                .plan("glory", 0, 99)
+                .unwrap_err()
+                .code(),
+            "PLAYER_RESOURCE_GLORY_DESYNC"
+        );
+        // Other 3 modules remain editable.
+        let mut w = Writer::new(&m);
+        assert_eq!(
+            apply_module_at(
+                &m,
+                &mut w,
+                &partial.module_snapshot(ResourceModule::Fragments).unwrap(),
+                "fragments",
+                0,
+                99,
+                NOW,
+            ),
+            LiveEditOutcome::Verified
+        );
+
+        // Mirror mismatch: Pc202 yields Unavailable(GloryMirrorMismatch); Pc30002/Pc30101 yield Available editable=false + mirror_mismatch.
+        let m2 = Memory::for_build(build);
+        m2.put(OWNER + offsets.glory, &999u32.to_le_bytes());
+        let partial2 = snapshot_at(&m2, NOW, build).unwrap();
+        if build == PlayerBuild::Pc202 {
+            assert_eq!(
+                partial2.glory.unavailable_reason(),
+                Some(PlayerResourceModuleReason::GloryMirrorMismatch)
+            );
+            assert_eq!(
+                read_module_at(&m2, NOW, build, ResourceModule::Glory)
+                    .unwrap_err()
+                    .code(),
+                "PLAYER_RESOURCE_GLORY_DESYNC"
+            );
+        } else {
+            let g2 = partial2.glory.as_available().unwrap();
+            assert!(!g2.editable());
+            assert_eq!(
+                g2.edit_block_reason,
+                Some(GloryEditBlockReason::MirrorMismatch)
+            );
+        }
+        assert!(partial2.ingot.as_available().is_some());
+        assert!(partial2.fragments.as_available().is_some());
+        assert!(partial2.clans.as_available().is_some());
+    }
+}
+
+// R10: Per-module signature / threshold / range corruption isolates to ONLY that module.
+#[test]
+fn r10_per_module_corruption_isolates_to_target_module() {
+    for build in ALL_BUILDS {
+        let offsets = PlayerOffsets::for_build(build);
+        // 1. Corrupt ingot_sites
+        let m = Memory::for_build(build);
+        let addr = BASE + offsets.ingot_sites[0].0;
+        let orig = m.read(addr, 1).unwrap()[0];
+        m.put(addr, &[orig ^ 1]);
+        let p = snapshot_at(&m, NOW, build).unwrap();
+        assert_eq!(
+            p.ingot.unavailable_reason(),
+            Some(PlayerResourceModuleReason::SignatureMismatch)
+        );
+        assert!(p.fragments.as_available().is_some());
+        assert!(p.glory.as_available().is_some());
+        assert!(p.clans.as_available().is_some());
+
+        // 2. Corrupt fragments_sites
+        let m = Memory::for_build(build);
+        let addr = BASE + offsets.fragments_sites[0].0;
+        let orig = m.read(addr, 1).unwrap()[0];
+        m.put(addr, &[orig ^ 1]);
+        let p = snapshot_at(&m, NOW, build).unwrap();
+        assert_eq!(
+            p.fragments.unavailable_reason(),
+            Some(PlayerResourceModuleReason::SignatureMismatch)
+        );
+        assert!(p.ingot.as_available().is_some());
+        assert!(p.glory.as_available().is_some());
+        assert!(p.clans.as_available().is_some());
+
+        // 3. Corrupt glory_sites (trailing byte)
+        let m = Memory::for_build(build);
+        let site = offsets.glory_sites[offsets.glory_sites.len() - 1];
+        let addr = BASE + site.0 + site.1.len() as u64 - 1;
+        let orig = m.read(addr, 1).unwrap()[0];
+        m.put(addr, &[orig ^ 1]);
+        let p = snapshot_at(&m, NOW, build).unwrap();
+        assert_eq!(
+            p.glory.unavailable_reason(),
+            Some(PlayerResourceModuleReason::SignatureMismatch)
+        );
+        assert!(p.ingot.as_available().is_some());
+        assert!(p.fragments.as_available().is_some());
+        assert!(p.clans.as_available().is_some());
+
+        // 4. Corrupt clans_sites
+        let m = Memory::for_build(build);
+        let site = offsets.clans_sites[offsets.clans_sites.len() - 1];
+        let addr = BASE + site.0 + site.1.len() as u64 - 1;
+        let orig = m.read(addr, 1).unwrap()[0];
+        m.put(addr, &[orig ^ 1]);
+        let p = snapshot_at(&m, NOW, build).unwrap();
+        assert_eq!(
+            p.clans.unavailable_reason(),
+            Some(PlayerResourceModuleReason::SignatureMismatch)
+        );
+        assert!(p.ingot.as_available().is_some());
+        assert!(p.fragments.as_available().is_some());
+        assert!(p.glory.as_available().is_some());
+
+        // 5. Corrupt THRESHOLDS -> only clans fails
+        let m = Memory::for_build(build);
+        m.put(BASE + offsets.thresholds, &1u64.to_le_bytes());
+        let p = snapshot_at(&m, NOW, build).unwrap();
+        assert_eq!(
+            p.clans.unavailable_reason(),
+            Some(PlayerResourceModuleReason::ThresholdsMismatch)
+        );
+        assert!(p.ingot.as_available().is_some());
+        assert!(p.fragments.as_available().is_some());
+        assert!(p.glory.as_available().is_some());
+
+        // 6. Corrupt fragments range -> only fragments fails
+        let m = Memory::for_build(build);
+        m.put(OWNER + 0x20, &u32::MAX.to_le_bytes());
+        let p = snapshot_at(&m, NOW, build).unwrap();
+        assert_eq!(
+            p.fragments.unavailable_reason(),
+            Some(PlayerResourceModuleReason::ValueOutOfRange)
+        );
+        assert!(p.ingot.as_available().is_some());
+        assert!(p.glory.as_available().is_some());
+        assert!(p.clans.as_available().is_some());
+
+        // 7. Duplicate clan ID -> only clans fails
+        let m = Memory::for_build(build);
+        m.put(ACCOUNT + 0x21380 + 32, &3u32.to_le_bytes());
+        let p = snapshot_at(&m, NOW, build).unwrap();
+        assert_eq!(
+            p.clans.unavailable_reason(),
+            Some(PlayerResourceModuleReason::CorruptedClanTable)
+        );
+        assert!(p.ingot.as_available().is_some());
+        assert!(p.fragments.as_available().is_some());
+        assert!(p.glory.as_available().is_some());
+    }
+}
+
+// R11: Write-time isolation proves ingot & fragments never read account, clock, or clan table.
+#[test]
+fn r11_write_time_isolation_ingot_and_fragments_never_touch_account_or_clock() {
+    for build in ALL_BUILDS {
+        let offsets = PlayerOffsets::for_build(build);
+        let m = Memory::for_build(build);
+        // Break account pointer, clan mirror, clock, and glory sequence simultaneously!
+        m.put(BASE + offsets.account, &0u64.to_le_bytes());
+        m.put(BASE + offsets.clock_root, &0u64.to_le_bytes());
+        m.put(OWNER + offsets.clan, &99u32.to_le_bytes());
+        m.put(OWNER + offsets.sequence, &999u64.to_le_bytes());
+
+        for (field, value) in [("fragments", 4242), ("ingot", 88888)] {
+            let module = ResourceModule::for_field(field).unwrap();
+            m.reads.borrow_mut().clear();
+            let before = read_module(&m, build, module).unwrap();
+            let mut w = Writer::new(&m);
+            assert_eq!(
+                apply_module(&m, &mut w, &before, field, 0, value),
+                LiveEditOutcome::Verified,
+                "{build:?} {field}"
+            );
+            // Assert zero reads touched account_rva, clock_root, ACCOUNT range, or thresholds.
+            let reads = m.reads.borrow();
+            assert!(
+                !reads.iter().any(|&(at, _)| at == BASE + offsets.account
+                    || at == BASE + offsets.clock_root
+                    || at == BASE + offsets.thresholds
+                    || (ACCOUNT..ACCOUNT + 0x30000).contains(&at)),
+                "{build:?} {field} unexpectedly touched account/clock/clans"
+            );
+        }
+    }
+}
+
+#[test]
+fn bounds_noops_tenure_steps_and_partial_glory_write_checks() {
+    for (i, t) in THRESHOLDS.iter().enumerate() {
+        assert_eq!(rank(*t), i);
+        if i > 0 {
+            assert_eq!(rank(t - 1), i - 1);
+        }
+    }
+    assert_eq!(tenure_credit(86_400_000_000, 0).unwrap(), 200);
+    assert_eq!(tenure_credit(86_400_000_000 - 1, 0).unwrap(), 0);
+    assert_eq!(tenure_credit(1, 2).unwrap(), 0);
+
+    let m = Memory::fixture();
+    let partial = snapshot_at(&m, NOW, PlayerBuild::Pc202).unwrap();
+    let ingot = partial.module_snapshot(ResourceModule::Ingot).unwrap();
+    let frags = partial.module_snapshot(ResourceModule::Fragments).unwrap();
+    let glory = partial.module_snapshot(ResourceModule::Glory).unwrap();
+    let clans = partial.module_snapshot(ResourceModule::Clans).unwrap();
+
+    assert_eq!(
+        ingot.plan("ingot", 0, INGOT_MAX + 1).unwrap_err().code(),
+        "PLAYER_RESOURCE_VALUE_OUT_OF_RANGE"
+    );
+    assert_eq!(
+        frags
+            .plan("fragments", 0, FRAGMENTS_MAX + 1)
+            .unwrap_err()
+            .code(),
+        "PLAYER_RESOURCE_VALUE_OUT_OF_RANGE"
+    );
+    assert_eq!(
+        glory.plan("glory", 0, GLORY_MAX + 1).unwrap_err().code(),
+        "PLAYER_RESOURCE_VALUE_OUT_OF_RANGE"
+    );
+    assert_eq!(
+        glory.plan("glory", 0, 12345).unwrap_err().code(),
+        "PLAYER_RESOURCE_NO_CHANGE"
+    );
+    assert_eq!(
+        glory.plan("glory", 3, 1).unwrap_err().code(),
+        "PLAYER_RESOURCE_VALUE_OUT_OF_RANGE"
+    );
+    assert_eq!(
+        clans.plan("clan_rank", 3, 10).unwrap_err().code(),
+        "PLAYER_RESOURCE_VALUE_OUT_OF_RANGE"
+    );
+    assert_eq!(
+        clans.plan("clan_rank", 49, 9).unwrap_err().code(),
+        "PLAYER_RESOURCE_CLAN_RECORD_MISSING"
+    );
+
+    // Tenure blocks lower rank.
+    let mut clans_with_tenure = partial.clans.as_available().unwrap().clone();
+    clans_with_tenure.clans[0].tenure = Some(3200);
+    assert_eq!(
+        ModuleSnapshot::Clans(clans_with_tenure.clone())
+            .plan("clan_rank", 3, 1)
+            .unwrap_err()
+            .code(),
+        "PLAYER_RESOURCE_CLAN_TENURE_BLOCKS_RANK"
+    );
+    let (next_clans, _) = ModuleSnapshot::Clans(clans_with_tenure)
+        .plan("clan_rank", 3, 9)
+        .unwrap();
+    if let ModuleSnapshot::Clans(c) = next_clans {
+        assert_eq!(c.clans[0].stored, 56800);
+    } else {
+        panic!("expected clans snapshot");
+    }
+
+    // PID birth reuse rejects without writing; partial Glory write is Uncertain.
+    let mut w = Writer::new(&m);
+    w.birth = 78;
+    assert!(matches!(
+        apply_module_at(&m, &mut w, &glory, "glory", 0, 99, NOW),
+        LiveEditOutcome::Rejected(_)
+    ));
+    assert!(w.writes.is_empty());
+    w.birth = 77;
+    w.fail_at = Some(2);
+    assert!(matches!(
+        apply_module_at(&m, &mut w, &glory, "glory", 0, 99, NOW),
+        LiveEditOutcome::Uncertain(_)
+    ));
+    assert_eq!(w.writes.len(), 2);
+}
+
+#[test]
+fn partial_request_only_populates_requested_modules_and_marks_others_not_requested() {
+    let m = Memory::for_build(PlayerBuild::Pc30101);
+    let partial =
+        snapshot_modules_at(&m, NOW, PlayerBuild::Pc30101, &[ResourceModule::Ingot]).unwrap();
+    let json = partial.json();
+    assert_eq!(
+        json["player_resources"]["modules"]["ingot"]["status"],
+        "available"
+    );
+    assert_eq!(
+        json["player_resources"]["modules"]["fragments"]["status"],
+        "not_requested"
+    );
+    assert_eq!(
+        json["player_resources"]["modules"]["glory"]["status"],
+        "not_requested"
+    );
+    assert_eq!(
+        json["player_resources"]["modules"]["clans"]["status"],
+        "not_requested"
+    );
+    // Single-module request: top-level snapshot_id equals that module's snapshot_id.
+    assert_eq!(
+        json["player_resources"]["snapshot_id"],
+        json["player_resources"]["modules"]["ingot"]["snapshot_id"]
+    );
+    // Fail-closed placeholders for non-requested modules.
+    assert_eq!(json["player_resources"]["fragments"], "0");
+    assert_eq!(json["player_resources"]["glory"], "0");
+    assert_eq!(json["player_resources"]["glory_editable"], false);
+    assert_eq!(json["player_resources"]["current_clan_id"], 0);
+    assert_eq!(json["player_resources"]["clans"], json!([]));
 }
