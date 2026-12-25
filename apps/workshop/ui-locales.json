@@ -11571,6 +11571,158 @@
     "净化 5 词条": [
       "Purified 5-affix",
       "浄化5枠"
+    ],
+    "当前存档库存未完整核实，无法写入预设。": [
+      "Inventory coverage is incomplete for this save; cannot write preset.",
+      "このセーブの所持品範囲を完全に確認できないため、プリセットに書き込めません。"
+    ],
+    "存在有歧义的本地匹配，请先在下方为每个栏位选择候选物品。": [
+      "Ambiguous local matches remain; choose a specific candidate for each slot below first.",
+      "一致候補が複数ある枠が残っています。下の各枠で候補を選択してください。"
+    ],
+    "仍有缺失的配装物品，请先补齐缺失物品后再写入预设。": [
+      "Required loadout items are still missing; add missing items before writing a preset.",
+      "不足している装備構成アイテムがあります。先に不足アイテムを追加してから書き込んでください。"
+    ],
+    "部分匹配物品当前不可写入预设（例如未揭秘绘卷、未净化装备或魂核咒力不足），请先在游戏内处理。": [
+      "Some matched items cannot be written to a preset yet (such as unrevealed scrolls, unpurified gear, or insufficient Magic for Soul Cores). Resolve them in game first.",
+      "一部のアイテムはプリセットに書き込めません（未解読の絵巻、未浄化装備、魂代の呪不足など）。先にゲーム内で対処してください。"
+    ],
+    "背包空位不足，在神社切换预设时无法取出所有引用的仓库物品，请先清理背包。": [
+      "Not enough free Bag space to withdraw all referenced Storehouse items at a Shrine. Free up Bag space first.",
+      "社で適用する際に参照する蔵アイテムを取り出す所持品の空きが不足しています。先に所持品を整理してください。"
+    ],
+    "此配装不含任何可写入的装备、魂核或绘卷。": [
+      "This loadout contains no equipment, Soul Cores, or scrolls to write.",
+      "この装備構成には書き込める装備・魂代・絵巻が含まれていません。"
+    ],
+    "预设名称不能超过 32 个字符。": [
+      "Preset name cannot exceed 32 characters.",
+      "プリセット名は32文字以内で入力してください。"
+    ],
+    "预设名称不能包含控制符、双向格式符或扩展表情字符。": [
+      "Preset name cannot contain control, bidi formatting, or extended emoji characters.",
+      "プリセット名には制御文字・双方向書式文字・絵文字などの拡張文字を使用できません。"
+    ],
+    "实时模式仅供查看和导出。请切换到存档模式并选择存档后再添加物品或写入预设。": [
+      "Live mode is for viewing and export only. Switch to Save and select a save to add items or write presets.",
+      "リアルタイムでは確認と出力のみ可能です。追加やプリセット書き込みはセーブモードでデータを選択してください。"
+    ],
+    "已写入神社战斗准备 {slot}。请进入游戏在神社应用此预设。": [
+      "Written to Shrine preset {slot}. Apply this preset at a Shrine in game.",
+      "社の戦闘準備 {slot} に書き込みました。ゲーム内の社で適用してください。"
+    ],
+    "空栏位": [
+      "Empty slot",
+      "空き枠"
+    ],
+    "已匹配": [
+      "Matched",
+      "一致済み"
+    ],
+    "仅写入空的神社战斗准备栏位，不覆盖已有预设。": [
+      "Writes only to an empty Shrine preset slot; existing presets are never overwritten.",
+      "空の社の戦闘準備枠のみに書き込み、既存のプリセットは上書きしません。"
+    ],
+    "配装写入方式": [
+      "Loadout write mode",
+      "書き込み方法"
+    ],
+    "补齐缺失物品": [
+      "Add missing items",
+      "不足アイテムを追加"
+    ],
+    "写入空神社预设": [
+      "Write to empty Shrine preset",
+      "空き社の戦闘準備へ書き込む"
+    ],
+    "当前尚无法写入神社战斗准备预设：": [
+      "Cannot write to a Shrine preset yet:",
+      "まだ社の戦闘準備へ書き込めません："
+    ],
+    "前往“补齐缺失物品”": [
+      "Go to \"Add missing items\"",
+      "「不足アイテムを追加」へ進む"
+    ],
+    "目标空预设栏位": [
+      "Target empty preset slot",
+      "書き込み先の空き枠"
+    ],
+    "可用空栏位：{empty} / 20": [
+      "Empty slots available: {empty} / 20",
+      "空き枠：{empty} / 20"
+    ],
+    "无可用空栏位": [
+      "No empty slots",
+      "空き枠なし"
+    ],
+    "神社战斗准备 {n}（空）": [
+      "Shrine preset {n} (Empty)",
+      "社の戦闘準備 {n}（空き）"
+    ],
+    "预设名称（可选，最多 32 字）": [
+      "Preset name (optional, up to 32 chars)",
+      "プリセット名（任意・最大32文字）"
+    ],
+    "{len} / 32 字": [
+      "{len} / 32 chars",
+      "{len} / 32 文字"
+    ],
+    "留空则使用未命名": [
+      "Leave blank for Unnamed",
+      "空欄の場合は名前なし"
+    ],
+    "写入栏位": [
+      "Slots to write",
+      "書き込み枠"
+    ],
+    "将新锁定": [
+      "To lock",
+      "新規ロック"
+    ],
+    "已锁定": [
+      "Locked",
+      "ロック済み"
+    ],
+    "仅写入当前存档已匹配的本地物品（背包 {held}、仓库 {storage}、绘卷 {scroll}），并自动保护锁定 {toLock} 件未锁定物品。": [
+      "Writes only local matched items from this save (Bag {held}, Storehouse {storage}, Scrolls {scroll}) and automatically locks {toLock} unlocked items.",
+      "このセーブ内で一致したアイテムのみを書き込み（所持品 {held}・蔵 {storage}・絵巻 {scroll}）、未ロックの {toLock} 件を自動で保護ロックします。"
+    ],
+    "角色等级、属性、技能、恩惠、武家庇佑与按键配置保持当前存档不变，不导入他人角色进度。": [
+      "Character level, attributes, skills, prestige, clan protection, and bindings stay unchanged from this save; foreign progress is never imported.",
+      "レベル・能力値・スキル・恩恵・武家の加護・操作設定はこのセーブのまま維持され、他人の進行データは読み込みません。"
+    ],
+    "预设写入计划已就绪：神社战斗准备 {slot}（{name}）": [
+      "Preset write plan ready: Shrine preset {slot} ({name})",
+      "書き込み計画の準備完了：社の戦闘準備 {slot}（{name}）"
+    ],
+    "将写入 {positions} 个栏位（背包 {held}、仓库 {storage}、绘卷 {scroll}），新锁定 {locked} 件，原已锁定 {alreadyLocked} 件。": [
+      "Will write {positions} slots (Bag {held}, Storehouse {storage}, Scrolls {scroll}), newly lock {locked} items, and keep {alreadyLocked} already locked.",
+      "{positions} 枠を書き込み（所持品 {held}・蔵 {storage}・絵巻 {scroll}）、新規ロック {locked} 件・ロック済み {alreadyLocked} 件です。"
+    ],
+    "备份并写入预设 {slot}": [
+      "Back up & write preset {slot}",
+      "バックアップして枠 {slot} に書き込む"
+    ],
+    "请先修正预设名称。": [
+      "Fix the preset name first.",
+      "先にプリセット名を修正してください。"
+    ],
+    "满足上方条件后即可写入预设。": [
+      "Resolve the blockers above to write a preset.",
+      "上の条件を満たすとプリセットへ書き込めます。"
+    ],
+    "将写入神社战斗准备 {slot}（{positions} 个栏位），新锁定 {locked} 件。": [
+      "Will write Shrine preset {slot} ({positions} slots) and lock {locked} additional items.",
+      "社の戦闘準備 {slot}（{positions} 枠）に書き込み、新たに {locked} 件をロックします。"
+    ],
+    "检查预设写入计划": [
+      "Review preset write plan",
+      "プリセット書き込み計画を確認"
+    ],
+    "刷新并继续写入预设": [
+      "Refresh & continue to preset write",
+      "更新してプリセット書き込みへ進む"
     ]
   },
   "game": {

@@ -1,5 +1,6 @@
 import type {
-  Binding, Coverage, Family, LoadoutDetail, LoadoutExclusion, LoadoutParams, LoadoutReview, LocalId,
+  Binding, Coverage, Family, LoadoutDetail, LoadoutExclusion, LoadoutParams,
+  LoadoutPresetBlocker, LoadoutPresetPreview, LoadoutReview, LocalId,
 } from "../../packages/contracts/loadout";
 import schema from "../../packages/contracts/loadout-package-v1.schema.json";
 
@@ -61,6 +62,148 @@ export const coreLabel = (i: number) => i < 2 ? "阳" : "阴";
 export const exportName = "nioh3-loadout-v1.json";
 export const byteLimit = 1 << 20;
 export const selectionLimit = 16;
+export const presetNameLimit = 32;
+export const presetSlotCount = 20;
+
+export const presetBlockers: Record<LoadoutPresetBlocker, string> = {
+  coverage_incomplete: "当前存档库存未完整核实，无法写入预设。",
+  ambiguous_matches: "存在有歧义的本地匹配，请先在下方为每个栏位选择候选物品。",
+  missing_items: "仍有缺失的配装物品，请先补齐缺失物品后再写入预设。",
+  ineligible_items: "部分匹配物品当前不可写入预设（例如未揭秘绘卷、未净化装备或魂核咒力不足），请先在游戏内处理。",
+  storehouse_capacity: "背包空位不足，在神社切换预设时无法取出所有引用的仓库物品，请先清理背包。",
+  no_empty_preset_slot: "神社战斗准备的 20 个栏位已满，请先在游戏内删除一个空出位置。",
+  empty_loadout: "此配装不含任何可写入的装备、魂核或绘卷。",
+  unsupported_feature: "当前版本或来源不支持此配装操作。",
+};
+
+export function presetBlockerText(blocker: LoadoutPresetBlocker): string {
+  switch (blocker) {
+    case "coverage_incomplete":
+      return presetBlockers.coverage_incomplete;
+    case "ambiguous_matches":
+      return presetBlockers.ambiguous_matches;
+    case "missing_items":
+      return presetBlockers.missing_items;
+    case "ineligible_items":
+      return presetBlockers.ineligible_items;
+    case "storehouse_capacity":
+      return presetBlockers.storehouse_capacity;
+    case "no_empty_preset_slot":
+      return presetBlockers.no_empty_preset_slot;
+    case "empty_loadout":
+      return presetBlockers.empty_loadout;
+    case "unsupported_feature":
+      return presetBlockers.unsupported_feature;
+    default:
+      return presetBlockers.unsupported_feature;
+  }
+}
+
+export type PresetNameIssue = "too_long" | "forbidden_char";
+export type PresetNameValidation =
+  | { ok: true; normalized: string; utf16Length: number }
+  | { ok: false; issue: PresetNameIssue; utf16Length: number };
+
+function isAllowedPresetNameCodePoint(cp: number): boolean {
+  if (
+    cp === 0 ||
+    cp <= 0x1f ||
+    (cp >= 0x7f && cp <= 0x9f) ||
+    cp === 0x061c ||
+    cp === 0x200e ||
+    cp === 0x200f ||
+    cp === 0x2028 ||
+    cp === 0x2029 ||
+    (cp >= 0x202a && cp <= 0x202e) ||
+    (cp >= 0x2066 && cp <= 0x2069) ||
+    cp === 0xfeff ||
+    (cp >= 0xd800 && cp <= 0xdfff) ||
+    cp > 0xffff
+  ) {
+    return false;
+  }
+  return true;
+}
+
+/** Trim only ASCII space (U+0020) to match Rust `encode_preset_name_utf16`. */
+export function trimPresetNameSpaces(raw: string): string {
+  return raw.replace(/^ +| +$/g, "");
+}
+
+export function presetNameUtf16Length(raw: string): number {
+  return trimPresetNameSpaces(raw).length;
+}
+
+/** Client-side pre-validation matching Rust `encode_preset_name_utf16` (backend stays authoritative). */
+export function validatePresetName(raw: string): PresetNameValidation {
+  const trimmed = trimPresetNameSpaces(raw);
+  const utf16Length = trimmed.length;
+  let units = 0;
+  for (let i = 0; i < trimmed.length; ) {
+    const cp = trimmed.codePointAt(i)!;
+    const step = cp > 0xffff ? 2 : 1;
+    if (!isAllowedPresetNameCodePoint(cp)) {
+      return { ok: false, issue: "forbidden_char", utf16Length };
+    }
+    units += step;
+    if (units > presetNameLimit) {
+      return { ok: false, issue: "too_long", utf16Length };
+    }
+    i += step;
+  }
+  return { ok: true, normalized: trimmed, utf16Length };
+}
+
+export function presetNameIssueText(issue: PresetNameIssue): string {
+  switch (issue) {
+    case "too_long":
+      return "预设名称不能超过 32 个字符。";
+    case "forbidden_char":
+      return "预设名称不能包含控制符、双向格式符或扩展表情字符。";
+  }
+}
+
+export type WriteMode = "items" | "preset";
+export type PresetDraft = { presetIndex: number | null; presetName: string };
+
+export function defaultWriteMode(review: LoadoutReview, allowPreset: boolean): WriteMode {
+  if (!allowPreset) return "items";
+  if (review.write_readiness.preset_ready && review.counts.eligible === 0) return "preset";
+  if (review.counts.eligible > 0 || review.counts.missing > 0) return "items";
+  return "preset";
+}
+
+export function initialPresetDraft(review: LoadoutReview, prior?: PresetDraft): PresetDraft {
+  const empty = review.write_readiness.empty_preset_slots;
+  const presetIndex =
+    prior && prior.presetIndex !== null && empty.includes(prior.presetIndex)
+      ? prior.presetIndex
+      : (empty[0] ?? null);
+  return { presetIndex, presetName: prior?.presetName ?? "" };
+}
+
+/** Build Module A prepare params enforcing mandatory `lock_referenced_items: true`. */
+export function presetPrepareParams(
+  reviewRef: string,
+  draft: PresetDraft,
+): Omit<LoadoutParams["save.prepare_loadout_preset"], "save_id" | "source_sha256"> {
+  if (
+    draft.presetIndex === null ||
+    !Number.isInteger(draft.presetIndex) ||
+    draft.presetIndex < 0 ||
+    draft.presetIndex >= presetSlotCount
+  ) {
+    throw Error("LOADOUT_REFERENCE");
+  }
+  const checked = validatePresetName(draft.presetName);
+  if (!checked.ok) throw Error("LOADOUT_PRESET_NAME_INVALID");
+  return {
+    review_ref: reviewRef,
+    preset_index: draft.presetIndex,
+    preset_name: checked.normalized,
+    lock_referenced_items: true,
+  };
+}
 
 // Derive the serialized key allowlist from the closed portable schema, never the detail envelope.
 function keys(node: unknown): string[] {
@@ -85,24 +228,42 @@ export function reviewParams(mode: "live" | "save", target: {save_id:string; sou
 }
 
 export type SelectionState = {family: Family; refs: LocalId[]};
-type Reviewed = { result: LoadoutReview; expires: number } & SelectionState;
+export type PreparedTarget =
+  | { kind: "items"; family: Family; refs: LocalId[] }
+  | { kind: "preset"; preview: LoadoutPresetPreview };
+
+type Reviewed = {
+  result: LoadoutReview;
+  expires: number;
+  mode: WriteMode;
+  allowPreset: boolean;
+  preset: PresetDraft;
+  reviewConsumed?: boolean;
+} & SelectionState;
+
 export type State = { generation: number } & (
-  | { phase: "checking"; prior?: SelectionState }
+  | { phase: "checking"; prior?: SelectionState; priorMode?: WriteMode; priorPreset?: PresetDraft; allowPreset?: boolean }
   | ({ phase: "reviewed" } & Reviewed)
-  | ({ phase: "preparing" } & Reviewed)
-  | ({ phase: "prepared"; planId: string; acknowledged: boolean } & Reviewed)
-  | { phase: "committing" | "uncertain" | "recovering" }
-  | { phase: "failed" | "done"; message: string }
+  | ({ phase: "preparing"; targetKind: WriteMode } & Reviewed)
+  | ({ phase: "prepared"; planId: string; acknowledged: boolean; prepared: PreparedTarget } & Reviewed)
+  | { phase: "committing" | "uncertain" | "recovering"; commitKind?: WriteMode; allowPreset?: boolean; priorPreset?: PresetDraft }
+  | { phase: "failed"; message: string }
+  | { phase: "done"; message: string; commitKind?: WriteMode; canChainPreset?: boolean; allowPreset?: boolean; priorPreset?: PresetDraft }
 );
 export type Event =
   | { type: "check"; generation: number; family: Family }
-  | { type: "review"; generation: number; result: LoadoutReview; now: number }
+  | { type: "chain"; generation: number; allowPreset: boolean }
+  | { type: "review"; generation: number; result: LoadoutReview; now: number; allowPreset?: boolean }
+  | { type: "mode"; mode: WriteMode }
   | { type: "select"; family: Family; refs: LocalId[] }
-  | { type: "prepare" | "commit"; now: number }
-  | { type: "prepared"; planId: string; expires: number }
+  | { type: "preset"; presetIndex?: number | null; presetName?: string }
+  | { type: "prepare"; now: number; kind?: WriteMode }
+  | { type: "prepared"; planId: string; expires: number; prepared?: PreparedTarget }
   | { type: "acknowledge"; value: boolean }
+  | { type: "commit"; now: number }
   | { type: "uncertain" | "recover" }
-  | { type: "failed" | "done"; generation: number; message: string };
+  | { type: "failed"; generation: number; message: string }
+  | { type: "done"; generation: number; message: string; canChainPreset?: boolean };
 
 export function eligible(review: LoadoutReview, family: Family) {
   return [...new Set(review.rows.filter(row => row.status === "missing" && row.eligible === family
@@ -121,43 +282,167 @@ export function canPrepare(state: State, now: number) {
   return state.phase === "reviewed" && !state.result.blocked && state.expires > now &&
     !state.result.rows.some(row => row.status === "ambiguous") && state.refs.length > 0;
 }
+export function canPreparePreset(state: State, now: number) {
+  if (state.phase !== "reviewed" || !state.allowPreset || state.expires <= now) return false;
+  const readiness = state.result.write_readiness;
+  if (!readiness.preset_ready) return false;
+  if (state.preset.presetIndex === null || !readiness.empty_preset_slots.includes(state.preset.presetIndex)) {
+    return false;
+  }
+  return validatePresetName(state.preset.presetName).ok;
+}
+function reviewedSlice(state: Reviewed): Reviewed {
+  return {
+    result: state.result,
+    expires: state.expires,
+    mode: state.mode,
+    allowPreset: state.allowPreset,
+    preset: state.preset,
+    family: state.family,
+    refs: state.refs,
+    ...(state.reviewConsumed ? { reviewConsumed: true } : {}),
+  };
+}
 export function reduceLoadout(state: State, event: Event): State {
   const {generation} = state;
-  if (event.type === "check") return event.generation > generation && state.phase === "reviewed"
-    ? {phase:"checking", generation:event.generation,prior:{family:event.family,
-      refs:event.family === state.family ? state.refs : []}} : state;
+  if (event.type === "check") {
+    if (event.generation <= generation || state.phase !== "reviewed") return state;
+    const prior: SelectionState = {
+      family: event.family,
+      refs: event.family === state.family ? state.refs : [],
+    };
+    return state.allowPreset
+      ? { phase: "checking", generation: event.generation, prior, priorMode: state.mode, priorPreset: state.preset, allowPreset: true }
+      : { phase: "checking", generation: event.generation, prior };
+  }
+  if (event.type === "chain") {
+    return event.generation > generation && state.phase === "done" && state.canChainPreset
+      ? {
+          phase: "checking",
+          generation: event.generation,
+          allowPreset: event.allowPreset,
+          ...(state.priorPreset ? { priorPreset: state.priorPreset } : {}),
+        }
+      : state;
+  }
   if ("generation" in event && event.generation !== generation) return state;
   switch (event.type) {
     case "review": {
       if (state.phase !== "checking") return state;
+      const allowPreset = event.allowPreset ?? state.allowPreset ?? false;
       const family = state.prior?.family ?? event.result.eligible_families[0] ?? "equipment";
       const available = eligible(event.result,family);
       const refs = state.prior ? state.prior.refs.filter(ref=>available.includes(ref) && !event.result.rows.some(r=>r.ref===ref && r.audit==="modded"))
         : available.filter(ref=>!event.result.rows.some(r=>r.ref===ref && r.audit==="modded")).slice(0,selectionLimit);
-      return { phase:"reviewed", generation, family, result:event.result,
-        refs, expires:event.now + event.result.expires_in_seconds * 1000 };
+      const mode: WriteMode = state.priorMode
+        ? (state.priorMode === "preset" && !allowPreset ? "items" : state.priorMode)
+        : defaultWriteMode(event.result, allowPreset);
+      const preset = initialPresetDraft(event.result, state.priorPreset);
+      return {
+        phase: "reviewed",
+        generation,
+        family,
+        result: event.result,
+        refs,
+        mode,
+        allowPreset,
+        preset,
+        expires: event.now + event.result.expires_in_seconds * 1000,
+      };
+    }
+    case "mode": {
+      if (state.phase !== "reviewed" && state.phase !== "prepared") return state;
+      if (event.mode === "preset" && !state.allowPreset) return state;
+      if (event.mode === state.mode) return state;
+      if (state.phase === "prepared") {
+        return { ...reviewedSlice(state), phase: "reviewed", generation, mode: event.mode, reviewConsumed: true };
+      }
+      return { ...state, mode: event.mode };
+    }
+    case "preset": {
+      if (state.phase !== "reviewed" && state.phase !== "prepared") return state;
+      const empty = state.result.write_readiness.empty_preset_slots;
+      const nextIndex = event.presetIndex === undefined ? state.preset.presetIndex : event.presetIndex;
+      if (nextIndex !== null && !empty.includes(nextIndex)) return state;
+      const nextName = event.presetName === undefined ? state.preset.presetName : event.presetName;
+      if (nextIndex === state.preset.presetIndex && nextName === state.preset.presetName) return state;
+      const preset: PresetDraft = { presetIndex: nextIndex, presetName: nextName };
+      if (state.phase === "prepared") {
+        return { ...reviewedSlice(state), phase: "reviewed", generation, preset, reviewConsumed: true };
+      }
+      return { ...state, preset };
     }
     case "select":
       if (state.phase !== "reviewed" || event.family !== state.family || event.refs.length > selectionLimit ||
           new Set(event.refs).size !== event.refs.length ||
           event.refs.some(ref => !eligible(state.result,event.family).includes(ref))) return state;
       return {...state, family:event.family, refs:event.refs};
-    case "prepare":
-      return state.phase === "reviewed" && canPrepare(state,event.now) ? {...state,phase:"preparing"} : state;
-    case "prepared":
-      return state.phase === "preparing" ? {...state, phase:"prepared", planId:event.planId,
-        acknowledged:false, expires:event.expires} : state;
+    case "prepare": {
+      if (state.phase !== "reviewed") return state;
+      const targetKind: WriteMode = event.kind ?? state.mode;
+      const ready = targetKind === "preset" ? canPreparePreset(state, event.now) : canPrepare(state, event.now);
+      return ready ? { ...state, phase: "preparing", targetKind } : state;
+    }
+    case "prepared": {
+      if (state.phase !== "preparing") return state;
+      const prepared: PreparedTarget | null = state.targetKind === "preset"
+        ? (event.prepared?.kind === "preset" ? event.prepared : null)
+        : (event.prepared?.kind === "items" ? event.prepared : { kind: "items", family: state.family, refs: state.refs });
+      if (!prepared) return state;
+      return {
+        ...reviewedSlice(state),
+        phase: "prepared",
+        generation,
+        planId: event.planId,
+        acknowledged: false,
+        prepared,
+        expires: event.expires,
+      };
+    }
     case "acknowledge":
       return state.phase === "prepared" ? {...state, acknowledged:event.value} : state;
     case "commit":
       return state.phase === "prepared" && state.acknowledged && state.expires > event.now
-        ? {phase:"committing",generation} : state;
+        ? {
+            phase: "committing",
+            generation,
+            commitKind: state.prepared.kind,
+            allowPreset: state.allowPreset,
+            priorPreset: state.preset,
+          }
+        : state;
     case "recover":
-      return state.phase === "uncertain" ? {phase:"recovering",generation} : state;
+      return state.phase === "uncertain"
+        ? {
+            phase: "recovering",
+            generation,
+            commitKind: state.commitKind,
+            allowPreset: state.allowPreset,
+            priorPreset: state.priorPreset,
+          }
+        : state;
     case "uncertain":
-      return state.phase === "committing" || state.phase === "recovering" ? {phase:"uncertain",generation} : state;
+      return state.phase === "committing" || state.phase === "recovering"
+        ? {
+            phase: "uncertain",
+            generation,
+            commitKind: state.commitKind,
+            allowPreset: state.allowPreset,
+            priorPreset: state.priorPreset,
+          }
+        : state;
     case "done":
-      return state.phase === "committing" || state.phase === "recovering" ? {phase:"done",generation,message:event.message} : state;
+      return state.phase === "committing" || state.phase === "recovering"
+        ? {
+            phase: "done",
+            generation,
+            message: event.message,
+            commitKind: state.commitKind,
+            canChainPreset: Boolean(event.canChainPreset && state.commitKind === "items" && state.allowPreset),
+            allowPreset: state.allowPreset,
+            priorPreset: state.priorPreset,
+          }
+        : state;
     case "failed":
       return ["uncertain","done","failed"].includes(state.phase) ? state : {phase:"failed",generation,message:event.message};
   }

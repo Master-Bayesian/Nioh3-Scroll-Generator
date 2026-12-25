@@ -1,10 +1,15 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import type { LoadoutDetail, LoadoutExclusion, LoadoutReview } from "../../../packages/contracts/loadout";
+import type { LoadoutDetail, LoadoutExclusion, LoadoutPresetBlocker, LoadoutPresetPreview, LoadoutReview } from "../../../packages/contracts/loadout";
 import type { SaveInventory, SavePlan } from "../../../packages/contracts/protected-responses";
 import { SaveSession } from "../src/save-session";
-import { canPrepare, coverageText, exclusionReasonText, exclusions, exportName, portableText, reduceLoadout, reviewParams, reviewTotals, type State } from "../../workshop/loadout-model";
+import {
+  canPrepare, canPreparePreset, coverageText, defaultWriteMode, exclusionReasonText, exclusions,
+  exportName, portableText, presetBlockerText, presetBlockers, presetNameIssueText,
+  presetNameLimit, presetNameUtf16Length, presetPrepareParams, reduceLoadout, reviewParams,
+  reviewTotals, validatePresetName, type State,
+} from "../../workshop/loadout-model";
 import { localize, setUiLocale } from "../../workshop/presentation";
 
 const review:LoadoutReview = {
@@ -249,4 +254,300 @@ test("FB-07: zero 氏族 mistranslation remains, 武家庇佑 copy exists across
   assert.ok(locales.ui[unavail] && locales.ui[counts]);
   assert.notEqual(locales.ui[unavail][0], locales.ui[counts][0]);
   assert.notEqual(locales.ui[unavail][1], locales.ui[counts][1]);
+});
+
+const ALL_PRESET_BLOCKERS: readonly LoadoutPresetBlocker[] = [
+  "coverage_incomplete",
+  "ambiguous_matches",
+  "missing_items",
+  "ineligible_items",
+  "storehouse_capacity",
+  "no_empty_preset_slot",
+  "empty_loadout",
+  "unsupported_feature",
+];
+
+const presetReadyReview: LoadoutReview = {
+  ...review,
+  blocked: false,
+  unsupported: [],
+  unchanged: ["r01", "r02"],
+  eligible_families: [],
+  counts: { matched: 1, missing: 0, storage: 1, ambiguous: 0, eligible: 0 },
+  rows: [
+    { ref: "r01", status: "equivalent_local_recipe", exclusion: null, eligible: null, choices: [], audit: "natural" },
+    { ref: "r02", status: "storage_only", exclusion: null, eligible: null, choices: [], audit: "natural" },
+  ],
+  write_readiness: {
+    empty_preset_slots: [3, 7, 19],
+    occupied_positions_count: 2,
+    resolved_held_count: 1,
+    resolved_storage_count: 1,
+    resolved_scroll_count: 0,
+    already_locked_count: 1,
+    to_lock_count: 1,
+    preset_ready: true,
+    preset_blockers: [],
+    equip_ready: false,
+    equip_blockers: ["unsupported_feature"],
+  },
+};
+
+const presetPreviewFixture: LoadoutPresetPreview = {
+  preset_index: 3,
+  preset_name: "Shrine Build",
+  positions_written: 2,
+  distinct_items: 2,
+  held_items: 1,
+  storage_items: 1,
+  scroll_items: 0,
+  items_newly_locked: 1,
+  items_already_locked: 1,
+  profile_source: "target_save",
+};
+
+test("Module A preset name validation enforces <=32 UTF-16 units and rejects control, bidi, and surrogate chars", () => {
+  assert.deepEqual(validatePresetName(""), { ok: true, normalized: "", utf16Length: 0 });
+  assert.deepEqual(validatePresetName("   "), { ok: true, normalized: "", utf16Length: 0 });
+  assert.deepEqual(validatePresetName("  稻荷神 1  "), { ok: true, normalized: "稻荷神 1", utf16Length: 5 });
+  assert.equal(presetNameUtf16Length("  Build  "), 5);
+  assert.deepEqual(validatePresetName("配".repeat(presetNameLimit)), {
+    ok: true,
+    normalized: "配".repeat(32),
+    utf16Length: 32,
+  });
+  assert.deepEqual(validatePresetName("配".repeat(33)), {
+    ok: false,
+    issue: "too_long",
+    utf16Length: 33,
+  });
+  for (const bad of [
+    "a\0b",
+    "a\tb",
+    "a\nb",
+    "a\rb",
+    "a\x1fb",
+    "a\x7fb",
+    "a\u0085b",
+    "a\u009fb",
+    "a\u061cb",
+    "a\u200eb",
+    "a\u200fb",
+    "a\u2028b",
+    "a\u2029b",
+    "a\u202eb",
+    "a\u2066b",
+    "a\u2069b",
+    "\ufeffBuild",
+    "Fire🔥",
+    "Lone\uD800High",
+    "Lone\uDC00Low",
+  ]) {
+    assert.equal(validatePresetName(bad).ok, false, `expected rejection for ${JSON.stringify(bad)}`);
+    const res = validatePresetName(bad);
+    assert.equal(res.ok ? null : res.issue, "forbidden_char", `expected forbidden_char for ${JSON.stringify(bad)}`);
+  }
+
+  assert.deepEqual(
+    presetPrepareParams(review.review_ref, { presetIndex: 3, presetName: "  Shrine Build  " }),
+    {
+      review_ref: review.review_ref,
+      preset_index: 3,
+      preset_name: "Shrine Build",
+      lock_referenced_items: true,
+    },
+  );
+  assert.throws(() => presetPrepareParams(review.review_ref, { presetIndex: null, presetName: "ok" }), /LOADOUT_REFERENCE/);
+  assert.throws(() => presetPrepareParams(review.review_ref, { presetIndex: 20, presetName: "ok" }), /LOADOUT_REFERENCE/);
+  assert.throws(() => presetPrepareParams(review.review_ref, { presetIndex: -1, presetName: "ok" }), /LOADOUT_REFERENCE/);
+  assert.throws(() => presetPrepareParams(review.review_ref, { presetIndex: 3, presetName: "Bad🔥" }), /LOADOUT_PRESET_NAME_INVALID/);
+});
+
+test("Module A default mode selection and all 8 preset_blockers localize across zh-CN, en-US, and ja-JP", () => {
+  assert.equal(defaultWriteMode(presetReadyReview, true), "preset");
+  assert.equal(defaultWriteMode(presetReadyReview, false), "items");
+  assert.equal(defaultWriteMode(review, true), "items");
+  const fullSlotsReview: LoadoutReview = {
+    ...presetReadyReview,
+    write_readiness: {
+      ...presetReadyReview.write_readiness,
+      empty_preset_slots: [],
+      preset_ready: false,
+      preset_blockers: ["no_empty_preset_slot"],
+    },
+  };
+  assert.equal(defaultWriteMode(fullSlotsReview, true), "preset");
+
+  const locales = JSON.parse(
+    readFileSync(new URL("../../workshop/ui-locales.json", import.meta.url), "utf8"),
+  ) as { ui: Record<string, [string, string]> };
+  assert.equal(Object.keys(presetBlockers).length, 8);
+  const priorDocument = (globalThis as { document?: unknown }).document;
+  (globalThis as { document?: { documentElement: { lang: string } } }).document = { documentElement: { lang: "zh-CN" } };
+  try {
+    for (const blocker of ALL_PRESET_BLOCKERS) {
+      const zh = presetBlockerText(blocker);
+      assert.ok(locales.ui[zh], `Missing translation for preset blocker ${blocker}: ${zh}`);
+      for (const locale of ["zh-CN", "en-US", "ja-JP"] as const) {
+        setUiLocale(locale);
+        const text = localize(zh);
+        assert.ok(text.length > 0);
+        assert.notEqual(text, blocker);
+        assert.doesNotMatch(text, /[a-z]+_[a-z]+/);
+        assert.equal(text.includes("氏族"), false);
+      }
+      const blockedReview: LoadoutReview = {
+        ...presetReadyReview,
+        write_readiness: {
+          ...presetReadyReview.write_readiness,
+          empty_preset_slots: blocker === "no_empty_preset_slot" ? [] : [3],
+          preset_ready: false,
+          preset_blockers: [blocker],
+        },
+      };
+      const blockedState = reduceLoadout(
+        { phase: "checking", generation: 1, allowPreset: true },
+        { type: "review", generation: 1, result: blockedReview, now: 0, allowPreset: true },
+      );
+      assert.equal(canPreparePreset(blockedState, 10), false, `blocker ${blocker} must prevent preset prepare`);
+    }
+    for (const issue of ["too_long", "forbidden_char"] as const) {
+      const zh = presetNameIssueText(issue);
+      assert.ok(locales.ui[zh], `Missing translation for name issue ${issue}: ${zh}`);
+      for (const locale of ["zh-CN", "en-US", "ja-JP"] as const) {
+        setUiLocale(locale);
+        const text = localize(zh);
+        assert.ok(text.length > 0 && text !== issue);
+      }
+    }
+  } finally {
+    setUiLocale("zh-CN");
+    if (priorDocument === undefined) delete (globalThis as { document?: unknown }).document;
+    else (globalThis as { document?: unknown }).document = priorDocument;
+  }
+});
+
+test("Module A preset prepare -> edit/tab invalidates plan -> commit -> recovery lifecycle", () => {
+  const initial = reduceLoadout(
+    { phase: "checking", generation: 1, allowPreset: true },
+    { type: "review", generation: 1, result: presetReadyReview, now: 0, allowPreset: true },
+  );
+  assert.equal(initial.phase, "reviewed");
+  assert.equal(initial.mode, "preset");
+  assert.equal(initial.preset.presetIndex, 3);
+  assert.equal(canPreparePreset(initial, 10), true);
+
+  // Invalid slot or invalid name blocks prepare
+  assert.equal(reduceLoadout(initial, { type: "preset", presetIndex: 5 }), initial);
+  const badName = reduceLoadout(initial, { type: "preset", presetName: "Bad🔥" });
+  assert.equal(canPreparePreset(badName, 10), false);
+  const named = reduceLoadout(badName, { type: "preset", presetName: "Shrine Build" });
+  assert.equal(canPreparePreset(named, 10), true);
+
+  // Prepare -> Prepared
+  const preparing = reduceLoadout(named, { type: "prepare", now: 10, kind: "preset" });
+  assert.equal(preparing.phase, "preparing");
+  const prepared = reduceLoadout(preparing, {
+    type: "prepared",
+    planId: "preset-plan-1",
+    expires: 1000,
+    prepared: { kind: "preset", preview: presetPreviewFixture },
+  });
+  assert.equal(prepared.phase, "prepared");
+  assert.equal(prepared.acknowledged, false);
+  assert.equal(reduceLoadout(prepared, { type: "commit", now: 20 }), prepared);
+
+  // Editing name, slot, or switching tab invalidates the prepared plan immediately
+  const afterNameEdit = reduceLoadout(prepared, { type: "preset", presetName: "Edited" });
+  assert.equal(afterNameEdit.phase, "reviewed");
+  assert.equal(afterNameEdit.reviewConsumed, true);
+  assert.equal(afterNameEdit.preset.presetName, "Edited");
+
+  const afterSlotEdit = reduceLoadout(prepared, { type: "preset", presetIndex: 7 });
+  assert.equal(afterSlotEdit.phase, "reviewed");
+  assert.equal(afterSlotEdit.reviewConsumed, true);
+  assert.equal(afterSlotEdit.preset.presetIndex, 7);
+
+  const afterTabSwitch = reduceLoadout(prepared, { type: "mode", mode: "items" });
+  assert.equal(afterTabSwitch.phase, "reviewed");
+  assert.equal(afterTabSwitch.reviewConsumed, true);
+  assert.equal(afterTabSwitch.mode, "items");
+
+  // Acknowledge -> Commit -> Uncertain -> Recover -> Done (no chaining after preset write)
+  const acked = reduceLoadout(prepared, { type: "acknowledge", value: true });
+  assert.equal(reduceLoadout(acked, { type: "commit", now: 1000 }), acked);
+  const committing = reduceLoadout(acked, { type: "commit", now: 50 });
+  assert.equal(committing.phase, "committing");
+  assert.equal(committing.commitKind, "preset");
+  const uncertain = reduceLoadout(committing, { type: "uncertain" });
+  assert.equal(uncertain.phase, "uncertain");
+  assert.equal(uncertain.commitKind, "preset");
+  const recovering = reduceLoadout(uncertain, { type: "recover" });
+  assert.equal(recovering.phase, "recovering");
+  const done = reduceLoadout(recovering, { type: "done", generation: 1, message: "written", canChainPreset: true });
+  assert.equal(done.phase, "done");
+  assert.equal(done.commitKind, "preset");
+  assert.equal(done.canChainPreset, false);
+});
+
+test("Module A items commit -> Refresh & continue to preset write -> preset chaining", () => {
+  const start = reduceLoadout(
+    { phase: "checking", generation: 1, allowPreset: true },
+    { type: "review", generation: 1, result: review, now: 0, allowPreset: true },
+  );
+  assert.equal(start.phase, "reviewed");
+  assert.equal(start.mode, "items");
+  const preparing = reduceLoadout(start, { type: "prepare", now: 10, kind: "items" });
+  const prepared = reduceLoadout(preparing, {
+    type: "prepared",
+    planId: "items-plan-1",
+    expires: 1000,
+    prepared: { kind: "items", family: "equipment", refs: ["r01"] },
+  });
+  const committed = reduceLoadout(
+    reduceLoadout(reduceLoadout(prepared, { type: "acknowledge", value: true }), { type: "commit", now: 20 }),
+    { type: "done", generation: 1, message: "added", canChainPreset: true },
+  );
+  assert.equal(committed.phase, "done");
+  assert.equal(committed.commitKind, "items");
+  assert.equal(committed.canChainPreset, true);
+
+  const chained = reduceLoadout(committed, { type: "chain", generation: 2, allowPreset: true });
+  assert.equal(chained.phase, "checking");
+  assert.equal(chained.generation, 2);
+  const landed = reduceLoadout(chained, { type: "review", generation: 2, result: presetReadyReview, now: 30, allowPreset: true });
+  assert.equal(landed.phase, "reviewed");
+  assert.equal(landed.mode, "preset");
+  assert.equal(landed.preset.presetIndex, 3);
+  assert.equal(canPreparePreset(landed, 35), true);
+
+  // Warning/non-chainable done state refuses chain
+  const warningDone = reduceLoadout(
+    reduceLoadout(reduceLoadout(prepared, { type: "acknowledge", value: true }), { type: "commit", now: 20 }),
+    { type: "done", generation: 1, message: "warning", canChainPreset: false },
+  );
+  assert.equal(reduceLoadout(warningDone, { type: "chain", generation: 2, allowPreset: true }), warningDone);
+});
+
+test("Module B remains deferred in Workshop UI, zero 氏族 remains, and export allowlist stays closed", () => {
+  for (const rel of ["../../workshop/LoadoutReview.tsx", "../../workshop/LoadoutPanel.tsx", "../../workshop/loadout-model.ts"]) {
+    const src = readFileSync(new URL(rel, import.meta.url), "utf8");
+    assert.doesNotMatch(src, /prepare_loadout_equip|prepare_equip|prepareLoadoutEquip/, `${rel} must not expose Module B`);
+    assert.equal(src.includes("氏族"), false, `${rel} must not contain 氏族`);
+  }
+  const detail = {
+    selection: { kind: "preset", index: 3 },
+    write_readiness: presetReadyReview.write_readiness,
+    preset_name: "SECRET_PRESET_NAME",
+    package: {
+      schema: "nioh3-loadout/v1",
+      preset_name: "SECRET_PRESET_NAME",
+      write_readiness: { empty_preset_slots: [0] },
+      origin: "shrine",
+      character: { level: 200 },
+      records: [{ ref: "r01", fields: { level: 200 } }],
+    },
+  } as unknown as LoadoutDetail;
+  const text = portableText(detail);
+  assert.doesNotMatch(text, /SECRET_PRESET_NAME|write_readiness|empty_preset_slots/);
 });

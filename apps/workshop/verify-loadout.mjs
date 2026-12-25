@@ -7,7 +7,7 @@ import { chromium } from "playwright";
 import { installLoadoutFixture } from "./loadout-fixture.mjs";
 
 const {values} = parseArgs({options:{"out-dir":{type:"string"}}});
-const out = resolve(values["out-dir"] || join(process.env.NIOH3_BUILD_ROOT,"deliverables/v0822-loadout-acceptance/wave-l2/browser"));
+const out = resolve(values["out-dir"] || join(process.env.NIOH3_BUILD_ROOT,"deliverables/v0824-planning/wave2-browser"));
 await mkdir(out,{recursive:true});
 const compiled = await build({
   stdin:{contents:"import {markUnavailable} from './apps/tauri/pc30001-data'; require('./apps/workshop/main'); markUnavailable('');",
@@ -21,7 +21,7 @@ const asset = suffix => compiled.outputFiles.find(f=>f.path.endsWith(suffix)).te
 const html = '<!doctype html><html><head><meta charset="UTF-8"><style>'+asset(".css")+
   '</style></head><body><div id="root"></div><script>'+asset(".js").replaceAll("</script","<\\/script")+'</script></body></html>';
 const browser = await chromium.launch();
-const report = {boundary:"Scripted Chromium, production Workshop components, synthetic PC 3.0.2.0 bridge only",
+const report = {boundary:"Scripted Chromium, production Workshop components, synthetic PC 3.0.2.0 bridge only (Module A UI, Module B deferred)",
   cases:[],errors:[],screenshots:[],passed:false};
 let page;
 const shot = async name => {
@@ -65,11 +65,17 @@ async function measure(record,view) {
 }
 const calls = () => page.evaluate(()=>window.fixtureCalls.map(c=>c.method));
 const writes = methods => methods.filter(m=>/commit|execute|_edit$|_apply|_write|_add$/.test(m));
-const importFile = async () => {
+const importFile = async (waitSelector = ".lo-diff select") => {
   const text = await page.evaluate(()=>JSON.stringify(window.importFixture));
   await page.locator(".lo-actions input[type=file]").setInputFiles({name:"loadout.json",mimeType:"application/json",buffer:Buffer.from(text)});
-  await page.locator(".lo-diff select").first().waitFor();
+  await page.locator(waitSelector).first().waitFor();
 };
+const samplePresetName = {
+  "zh-CN": "稻荷神配装 3",
+  "en-US": "Inari Shrine 3",
+  "ja-JP": "稲荷ビルド 3",
+};
+
 try {
   for (const locale of ["zh-CN","en-US","ja-JP"]) {
     for (const [width,height] of [[1280,720],[820,850],[1366,768],[1920,1080]]) {
@@ -92,6 +98,7 @@ try {
         record.baseline = await rows();
         assert.equal(record.baseline.count,7);
         const capture = (width===1280 || width===820) && (scale===100 || scale===150);
+        const runModuleAFlow = (width===1280 && scale===100) || (width===820 && scale===150);
         if (width===820) await page.evaluate(()=>document.documentElement.dataset.style="compact");
         record.cards=[];
         const card = async index=>{
@@ -167,11 +174,16 @@ try {
           for await (const chunk of await file.createReadStream()) chunks.push(chunk);
           const text = Buffer.concat(chunks).toString();
           assert.equal(JSON.parse(text).schema,"nioh3-loadout/v1");
-          assert.doesNotMatch(text,/fixture|Dawn|snapshot_ref|source_sha256|account_id/);
+          assert.doesNotMatch(text,/fixture|Dawn|snapshot_ref|source_sha256|account_id|write_readiness/);
         }
         await importFile();
         const dialog = page.locator(".lo-dialog");
         const action = dialog.locator("footer button.primary");
+        // Verify Module A mode strip exposes ONLY 2 tabs (items + preset) and ZERO Module B equip tab
+        const modeTabs = dialog.locator(".lo-mode-tabs [role=tab]");
+        assert.equal(await modeTabs.count(),2);
+        assert.equal(await dialog.locator("#lo-tab-items").getAttribute("aria-selected"),"true");
+        assert.equal(await dialog.locator("#lo-tab-preset").getAttribute("aria-selected"),"false");
         assert.ok(await action.isDisabled());
         assert.ok(!(await calls()).includes("save.prepare_loadout_items"));
         if (width===1280 && scale===100) await shot(locale+"-import-review");
@@ -247,8 +259,22 @@ try {
         await dialog.waitFor({state:"detached"});
         await page.waitForFunction(()=>document.activeElement===document.querySelector(".lo-actions button.primary"));
         assert.equal((await calls()).filter(m=>m==="save.discard").length,1);
-        if (width===1280 && scale===100) {
+
+        if (runModuleAFlow) {
+          // 1) Blocked preset tab while missing items exist
           await importFile();
+          await dialog.locator("#lo-tab-preset").click();
+          await dialog.locator(".lo-preset-blockers").waitFor();
+          assert.equal(await dialog.locator("#lo-tab-preset").getAttribute("aria-selected"),"true");
+          assert.ok(await dialog.locator(".lo-preset-blockers [data-blocker='missing_items']").isVisible());
+          assert.ok(await dialog.locator("footer button.primary").isDisabled());
+          assert.doesNotMatch(await dialog.innerText(),/氏族/);
+          const formCols = await dialog.locator(".lo-preset-form").evaluate(n=>getComputedStyle(n).gridTemplateColumns.split(" ").length);
+          assert.equal(formCols, width<=850 ? 1 : 2);
+          await measure(record,"preset_blocked_missing");
+          await shot(id+"-preset-blocked-missing");
+          // Jump back to items via blocker shortcut, commit items, recover, then chain to preset write
+          await dialog.locator(".lo-preset-blockers button").click();
           await dialog.locator(".lo-diff select").selectOption({index:1});
           await action.click();
           await dialog.locator("footer input").check();
@@ -257,11 +283,81 @@ try {
           await dialog.locator("[role=alert]").waitFor();
           assert.equal(await action.count(),0);
           await dialog.locator("footer button").first().click();
-          await dialog.locator("[role=status]").waitFor();
-          await dialog.locator("footer button").last().click();
-          assert.deepEqual(writes(await calls()),["save.commit"]);
+          await dialog.locator("footer button.primary").waitFor();
           assert.equal((await calls()).filter(m=>m==="save.operation").length,1);
+
+          // 2) Seamless refresh chaining: Refresh & continue to preset write -> lands on preset-ready
+          await dialog.locator("footer button.primary").click();
+          await dialog.locator("#lo-preset-slot").waitFor();
+          assert.equal(await dialog.locator("#lo-tab-preset").getAttribute("aria-selected"),"true");
+          assert.equal(await dialog.locator("#lo-preset-slot option").count(),18);
+          assert.equal(await dialog.locator(".lo-preset-blockers").count(),0);
+          assert.ok(await dialog.locator("footer button.primary").isEnabled());
+          await measure(record,"preset_ready");
+          await shot(id+"-preset-ready");
+
+          // 3) Invalid preset name validation (non-BMP emoji rejected inline)
+          await dialog.locator("#lo-preset-name").fill("Bad🔥");
+          await dialog.locator("#lo-preset-name-error").waitFor();
+          assert.equal(await dialog.locator("#lo-preset-name").getAttribute("aria-invalid"),"true");
+          assert.ok(await dialog.locator("footer button.primary").isDisabled());
+          await measure(record,"preset_invalid_name");
+          await shot(id+"-preset-invalid-name");
+
+          // 4) Prepare -> edit slot invalidates & discards plan -> re-prepare -> preview + title-screen confirmation
+          await dialog.locator("#lo-preset-name").fill(samplePresetName[locale]);
+          await dialog.locator("footer button.primary").click();
+          await dialog.locator(".lo-preview-card").waitFor();
+          assert.ok(await dialog.locator("footer button.primary").isDisabled());
+          const discardsBeforeEdit = (await calls()).filter(m=>m==="save.discard").length;
+          await dialog.locator("#lo-preset-slot").selectOption("2");
+          await dialog.locator(".lo-preview-card").waitFor({state:"detached"});
+          await page.waitForFunction(n=>window.fixtureCalls.filter(c=>c.method==="save.discard").length>n,discardsBeforeEdit);
+          // Re-prepare on slot 2 (display slot 3)
+          await dialog.locator("footer button.primary").click();
+          await dialog.locator(".lo-preview-card").waitFor();
+          await dialog.locator("footer input[type=checkbox]").check();
+          assert.ok(await dialog.locator("footer button.primary").isEnabled());
+          const presetPrepCall = await page.evaluate(()=>window.fixtureCalls.filter(c=>c.method==="save.prepare_loadout_preset").at(-1));
+          assert.equal(presetPrepCall.params.lock_referenced_items,true);
+          assert.equal(presetPrepCall.params.preset_index,2);
+          assert.equal(presetPrepCall.params.preset_name,samplePresetName[locale]);
+          await measure(record,"preset_prepared");
+          await shot(id+"-preset-prepared");
+
+          // 5) Commit preset -> completion summary -> close -> verify dropdown auto-refreshed with new preset
+          await dialog.locator("footer button.primary").click();
+          await dialog.locator("[role=status]").filter({hasText:/3/}).waitFor();
+          await measure(record,"preset_committed");
+          await shot(id+"-preset-committed");
+          await dialog.locator("footer button").last().click();
+          await dialog.waitFor({state:"detached"});
+          await page.waitForFunction(()=>document.querySelectorAll(".lo-actions select option").length===4);
+          await page.waitForFunction(()=>document.activeElement===document.querySelector(".lo-actions button.primary"));
+          const optionTexts = await source.locator("option").allInnerTexts();
+          assert.ok(optionTexts.some(t=>t.includes(samplePresetName[locale])),JSON.stringify(optionTexts));
+          await source.selectOption("2");
+          await page.locator(".lo-stats b").first().filter({hasText:"200"}).waitFor();
+          await measure(record,"preset_dropdown_refreshed");
+          await shot(id+"-preset-dropdown");
+
+          // 6) Blocked — Full 20/20 Shrine preset slots
+          await page.evaluate(()=>{ window.__loadoutScenario = "preset_full"; });
+          await importFile(".lo-preset-blockers");
+          assert.equal(await dialog.locator("#lo-tab-preset").getAttribute("aria-selected"),"true");
+          assert.ok(await dialog.locator("#lo-preset-slot").isDisabled());
+          assert.ok(await dialog.locator(".lo-preset-blockers [data-blocker='no_empty_preset_slot']").isVisible());
+          assert.ok(await dialog.locator("footer button.primary").isDisabled());
+          await measure(record,"preset_blocked_full");
+          await shot(id+"-preset-blocked-full");
+          await page.keyboard.press("Escape");
+          await dialog.waitFor({state:"detached"});
+          await page.waitForFunction(()=>document.activeElement===document.querySelector(".lo-actions button.primary"));
+
+          record.moduleAFlowPassed = true;
+          assert.equal((await calls()).filter(m=>m==="save.commit").length,2);
         }
+
         await page.locator(".character-modes button").first().click();
         await page.waitForFunction(()=>window.fixtureCalls.some(c=>c.method==="runtime.loadout_detail"));
         await page.locator(".lo-stats").waitFor();
@@ -270,6 +366,7 @@ try {
         await measure(record,"live");
         record.methods = await calls();
         assert.ok(!record.methods.includes("runtime.menu_selection"));
+        assert.ok(!record.methods.some(m=>m.includes("prepare_loadout_equip") || m.startsWith("runtime.prepare_")));
         record.preConfirmationWrites = writes(record.methods.slice(0,record.methods.indexOf("save.discard")+1)).length;
         assert.equal(record.preConfirmationWrites,0);
         if (width===1280 && scale===100) {
@@ -296,7 +393,7 @@ try {
       }
     }
   }
-  assert.equal(report.screenshots.length,81);
+  assert.equal(report.screenshots.length,81 + 6 * 7);
   report.passed = true;
 } catch (error) {
   report.errors.push(String(error));

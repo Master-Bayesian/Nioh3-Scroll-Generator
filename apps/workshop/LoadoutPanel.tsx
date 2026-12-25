@@ -12,7 +12,7 @@ import "./loadout.css";
 
 type Props = { mode:"live" | "save"; save: SaveSessionState | null; effects: Map<number,string> };
 type Source = { index:LoadoutIndex; active:LoadoutDetail; current:LoadoutDetail };
-type Import = {allowPrepare:boolean; file:File; target:ViewSnapshot; active:LoadoutDetail; slot:number};
+type Import = {allowPrepare:boolean; allowPreparePreset:boolean; file:File; target:ViewSnapshot; active:LoadoutDetail; slot:number};
 const attributes = ["体","心","刚","武","技","智","咒"];
 const unavailable = "不可用（此来源未提供）";
 
@@ -185,10 +185,11 @@ export function LoadoutPanel({mode,save,effects}:Props) {
         e.target.value = "";
         if (canImport && chosen && target && source && save?.selected && saveSession?.getSnapshot().inventory === target)
           setReview({file:chosen,target,active:source.active,slot:save.selected.save_slot+1,
-            allowPrepare:source.index.capabilities.includes("prepare_items")});
+            allowPrepare:source.index.capabilities.includes("prepare_items"),
+            allowPreparePreset:source.index.capabilities.includes("prepare_preset")});
       }}/>}
     </div>
-    {live && <small>实时模式仅供查看和导出。请切换到存档模式并选择存档后再添加物品。</small>}
+    {live && <small>实时模式仅供查看和导出。请切换到存档模式并选择存档后再添加物品或写入预设。</small>}
     {reading && <p role="status">正在读取配装…</p>}
     {problem && <p role="alert">{problem}</p>}
     {source && !reading && <Contents detail={source.current} effects={effects}/>}

@@ -526,6 +526,10 @@ test("loadout methods, worker errors, locale coverage and selection bounds stay 
     r.properties.method.const === "save.prepare_loadout_items");
   const max = request.properties.params.properties.selected_refs.maxItems;
   assert.ok(readSource("apps/workshop/loadout-model.ts").includes("selectionLimit = " + max + ";"));
+  assert.ok(readSource("apps/workshop/loadout-model.ts").includes("presetNameLimit = " + presetReq.properties.params.properties.preset_name.maxLength + ";"));
+  const blockerEnum = extension.definitions.LoadoutReview.properties.loadout_review.properties.write_readiness.properties.preset_blockers.items.enum as string[];
+  const modelSrc = readSource("apps/workshop/loadout-model.ts");
+  for (const blocker of blockerEnum) assert.ok(modelSrc.includes(blocker + ":"), "missing preset blocker copy: " + blocker);
   assert.doesNotMatch(readSource("apps/workshop/loadout.css"), /#[0-9a-fA-F]{3,8}\b/);
 });
 
