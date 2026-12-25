@@ -1,27 +1,28 @@
 # Current release checkpoint — 2026-12-25
 
-[0.8.23](../product/releases/v0.8.23.md) is the published stable release, superseding [0.8.22](../product/releases/v0.8.22.md). Local release candidate [0.8.24 RC1](../product/releases/v0.8.24.md) is prepared on `codex/dlc2-pc30001` with full PC `3.1.1.0` (`Steam buildid 27649325`, save `0x0301_0001`) support, Shura Blood Jade `merchant_spent` accounting, save-mode Shrine Battle Preparation preset writes, Loadout clean rebuild and native Save-As export, Soul Core two-star reroll-counter parity, and PC 3.x cross-role `context_digest` parity (strictly local; not pushed, tagged, signed, or published).
+[0.8.24](../product/releases/v0.8.24.md) is the published stable release, superseding [0.8.23](../product/releases/v0.8.23.md).
 
 ## Published release evidence
 
-- [GitHub Release](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/tag/v0.8.23) · [Outer single-file EXE](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/download/v0.8.23/Nioh3Studio-0.8.23-win-x64.exe) · [Stable update feed](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/latest/download/tauri-update.json)
-- Published at `2026-12-25T02:29:49Z` with release ID `496844964`, `draft=false` and `prerelease=false`. The immutable tag `v0.8.23` and ZIP source both resolve to `a4c3bb5f21ea6b74dc56cd0ffc9af7fe77f25b45` with `dirty=false`.
-- [Signed build 51707146451](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/actions/runs/51707146451) succeeded on `main` (`38/38` steps, `extended_search=false`, including stock offline `verify-onefile-standalone.mjs`). The read-only plan passed `37/37` checks. Public verification passed `53/53` checks, including the production Ed25519 signature, ZIP CRC (`776` members, `775` declared), byte identity for all six downloads, and agreement between `releases/latest` and the stable feed for `v0.8.23`.
+- [GitHub Release](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/tag/v0.8.24) · [Outer single-file EXE](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/download/v0.8.24/Nioh3Studio-0.8.24-win-x64.exe) · [Stable update feed](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/latest/download/tauri-update.json)
+- Published at `2026-12-25T11:43:47Z` with release ID `497266238`, `draft=false` and `prerelease=false`. The immutable tag `v0.8.24` and ZIP source both resolve to `239cfbf515c1c83ffe9fd7d2e28fb2e90f4be334` with `dirty=false`.
+- [Signed build 51777809772](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/actions/runs/51777809772) succeeded on `main` (`38/38` steps, `extended_search=false`, including stock offline `verify-onefile-standalone.mjs`). The read-only plan passed `37/37` checks. Public verification passed `53/53` checks, including the production Ed25519 signature, ZIP CRC (`777` members, `776` declared), byte identity for all six downloads, and agreement between `releases/latest` and the stable feed for `v0.8.24`.
 
 | Asset | Bytes | SHA-256 |
 | --- | ---: | --- |
-| `Nioh3Studio-0.8.23-win-x64.exe` | `16060878` | `738a420076fad80803cc2a17b9a6d9c45b3a75140af6c5a4c36bed9e84a8de7f` |
-| `Nioh3Studio-0.8.23-win-x64.exe.sha256` | `98` | `a21b04ab3234dd16c81f06ea19bb142de5cd432aeb43a10cb44fea0570eafd36` |
-| `Nioh3Studio-0.8.23-win-x64.sha256` | `98` | `2b68f229edaf8aa1a926dd66c7ec43ce888578aaf144a8875c1f56e00974711d` |
-| `Nioh3Studio-0.8.23-win-x64.zip` | `15415702` | `c3145a4bcf1487a909cb8a97694b627cf9c693f6f4d5528e0bd591cdb137d1f6` |
-| `tauri-update.json` | `3535` | `ca03a4fb69c7ef82d492dc5df06d376d9fb0fb66a407bf07f32dc3b310fabacf` |
-| `test-inventory.json` | `2938` | `972856ad8b59e3ff3e3ee8922440f7cb7403e0b1a6c606c92706d090031c4d29` |
+| `Nioh3Studio-0.8.24-win-x64.exe` | `16150010` | `44dd58c31f21a161d30127683677f6beba3f2ab0dd9aab60c2c47cf5abe06387` |
+| `Nioh3Studio-0.8.24-win-x64.exe.sha256` | `98` | `43e688cbc8e5c33d48eae3d08659e4a29ed473e46e602a1d2e55b87132d3944d` |
+| `Nioh3Studio-0.8.24-win-x64.sha256` | `98` | `35c626d360d3f47e8a61b3b5bf9da27134bfa6a5f4629e96987e19907d4e8b53` |
+| `Nioh3Studio-0.8.24-win-x64.zip` | `15504834` | `590aa677c0ab83da3ca2250cfb58b586c21a54aecd06ab4abb3799d2c066234d` |
+| `tauri-update.json` | `2751` | `fac0c88968d65015b1242e84309ff5c34a4ff1b13c20645d91e31ae6e3f46a1f` |
+| `test-inventory.json` | `2938` | `2b4205575f8ed1e2948b0f7e78a2baeb5763cb8f51e3f9dace1472dbd74d89f3` |
 
 ## Acceptance boundaries
 
-Local RC3 at `8545cd85` (only `packaging/release-notes.md` changed between RC3 and the signed commit `a4c3bb5f`) passed all source/Rust/Clippy/browser gates, serialized packaged acceptance, a 33-screenshot three-locale outer-EXE live WebView2 walkthrough (`desktop.log`: `0` `part=` chunks, max line `1,005` B), and the packaged worker live `title_progress_edit` smoke test (live `NtContinue` DR7 resurrection on `TID 19944:288` detected, cleared, and verified `DR7: 0/327`).
+Local RC1 at `239cfbf515c1c83ffe9fd7d2e28fb2e90f4be334` passed all source/Rust/Clippy/browser/quality/doc gates, serialized packaged acceptance (`verify-host-package`, `verify-worker-identity` `3/3`, `verify-onefile`, `standalone-live-host` `3/3` on live PC `3.1.1.0` with `0` game writes and cross-role `contextDigest=187a2eae20aa1f4cc561a3d1d2792db89ebadbb7a30e689da7da50ebc2a007bf`), and a 17-screenshot three-locale (`zh-CN`/`en-US`/`ja-JP`) outer-EXE live WebView2 walkthrough against PC `3.1.1.0` (`desktop.log`: `308` lines, `0` `part=` chunks, max line `1,005` B, `0` overflow, `0` console/page errors, `0` Steam save drift).
 
-- [Title Progress](../engineering/TITLE_PROGRESS_EDIT.md) live editing is enabled strictly for verified PC `3.0.2.0` (`WriterCapability::OrdinaryAndExistingDefeat`); event rows, side-path keys, zero-count/absent defeat rows, and non-PC-`3.0.2.0` builds remain fail-closed read-only.
-- [Loadout](../engineering/LOADOUT_AND_PRESETS.md) live inspection, 3-locale export/review, and Stage 2 save-creation (`37792`) reload persistence are verified on PC `3.0.2.0`; direct equip and Shrine preset writes remain deferred.
-- `FB-08` two-star Soul Core reroll-0 remains fail-closed (`unverified`) pending live capture; Glory online-sync persistence remains unverified (warning preserved); PC `2.0.2.0` live resources/prestige writes remain outside live acceptance.
+- [Loadout & Shrine presets](../engineering/LOADOUT_AND_PRESETS.md): save-mode Shrine Battle Preparation preset writes into empty slots (`0x7D6AB068`, mandatory item locking, atomic backed-up transaction), Loadout clean rebuild with dirty-marker notice, and native Windows Save-As export with Explorer reveal are verified on PC `3.0.2.0`/`3.1.1.0` and real `0x0301_0001` saves; **direct equipped-gear overwrite remains deferred**.
+- [Title Progress](../engineering/TITLE_PROGRESS_EDIT.md): live write verification was completed on PC `3.0.2.0` (`WriterCapability::OrdinaryAndExistingDefeat`), while on PC `3.1.1.0` all 477 titles read cleanly and the `selector=8915` hub scene remained fail-closed (`eligibility_unverified`); event rows, side-path keys, and zero-count/absent defeat rows remain fail-closed read-only.
+- **Next-release backlog:** PR #78 / Issue #77 are slated for `v0.8.25`.
+- Glory online-sync persistence remains unverified (warning preserved); PC `2.0.2.0` live resources/prestige writes remain outside live acceptance.
 - All 7 frozen anchors and the base raw schema SHA-256 (`e72032aba64cbeb56f679a3d4d03372965f99c6dda565bc3fae45b5a1dbacef7`) remain unchanged.
