@@ -1,0 +1,343 @@
+{
+  "schema": "nioh3-soul-core-onmyo/v1",
+  "game_version": "3.0.2.0",
+  "provenance": "Read-only live Nioh3.exe table 0x1fce4ca60 (stride 0x54, key +0x0C, yang +0x18, yin +0x1C) joined with item.bin (+0x180 -> +0x152)",
+  "cores": {
+    "2669": {
+      "yin_item_id": 30189,
+      "yang_item_id": 42923
+    },
+    "4639": {
+      "yin_item_id": 13155,
+      "yang_item_id": 16792
+    },
+    "5397": {
+      "yin_item_id": 35242,
+      "yang_item_id": 38979
+    },
+    "5659": {
+      "yin_item_id": 36479,
+      "yang_item_id": 58941
+    },
+    "5769": {
+      "yin_item_id": 23694,
+      "yang_item_id": 43407
+    },
+    "9040": {
+      "yin_item_id": 31359,
+      "yang_item_id": 46765
+    },
+    "11074": {
+      "yin_item_id": 23694,
+      "yang_item_id": 60071
+    },
+    "11220": {
+      "yin_item_id": 36044,
+      "yang_item_id": 41414
+    },
+    "11776": {
+      "yin_item_id": 3999,
+      "yang_item_id": 47381
+    },
+    "12196": {
+      "yin_item_id": 12305,
+      "yang_item_id": 35247
+    },
+    "13110": {
+      "yin_item_id": 13473,
+      "yang_item_id": 23810
+    },
+    "15109": {
+      "yin_item_id": 28170,
+      "yang_item_id": 18790
+    },
+    "15217": {
+      "yin_item_id": 19007,
+      "yang_item_id": 43763
+    },
+    "15600": {
+      "yin_item_id": 48107,
+      "yang_item_id": 3951
+    },
+    "15782": {
+      "yin_item_id": 16502,
+      "yang_item_id": 44573
+    },
+    "17919": {
+      "yin_item_id": 51477,
+      "yang_item_id": 50801
+    },
+    "18077": {
+      "yin_item_id": 1800,
+      "yang_item_id": 19038
+    },
+    "20413": {
+      "yin_item_id": 2773,
+      "yang_item_id": 34590
+    },
+    "21470": {
+      "yin_item_id": 61465,
+      "yang_item_id": 6036
+    },
+    "22035": {
+      "yin_item_id": 29341,
+      "yang_item_id": 25494
+    },
+    "22697": {
+      "yin_item_id": 30150,
+      "yang_item_id": 38870
+    },
+    "22961": {
+      "yin_item_id": 2618,
+      "yang_item_id": 30522
+    },
+    "24284": {
+      "yin_item_id": 28419,
+      "yang_item_id": 65392
+    },
+    "24567": {
+      "yin_item_id": 11665,
+      "yang_item_id": 55920
+    },
+    "24625": {
+      "yin_item_id": 45053,
+      "yang_item_id": 42899
+    },
+    "25284": {
+      "yin_item_id": 53831,
+      "yang_item_id": 1101
+    },
+    "25807": {
+      "yin_item_id": 0,
+      "yang_item_id": 0
+    },
+    "27034": {
+      "yin_item_id": 60675,
+      "yang_item_id": 62647
+    },
+    "27271": {
+      "yin_item_id": 30255,
+      "yang_item_id": 25736
+    },
+    "27958": {
+      "yin_item_id": 4318,
+      "yang_item_id": 48092
+    },
+    "28243": {
+      "yin_item_id": 2007,
+      "yang_item_id": 27509
+    },
+    "28426": {
+      "yin_item_id": 61049,
+      "yang_item_id": 40956
+    },
+    "28790": {
+      "yin_item_id": 14523,
+      "yang_item_id": 33806
+    },
+    "30568": {
+      "yin_item_id": 5071,
+      "yang_item_id": 5737
+    },
+    "30821": {
+      "yin_item_id": 2121,
+      "yang_item_id": 13196
+    },
+    "31544": {
+      "yin_item_id": 35184,
+      "yang_item_id": 30305
+    },
+    "31705": {
+      "yin_item_id": 27046,
+      "yang_item_id": 50308
+    },
+    "31726": {
+      "yin_item_id": 13155,
+      "yang_item_id": 4887
+    },
+    "33358": {
+      "yin_item_id": 50069,
+      "yang_item_id": 39903
+    },
+    "33859": {
+      "yin_item_id": 36044,
+      "yang_item_id": 6850
+    },
+    "34872": {
+      "yin_item_id": 42414,
+      "yang_item_id": 44035
+    },
+    "36404": {
+      "yin_item_id": 26224,
+      "yang_item_id": 54642
+    },
+    "36913": {
+      "yin_item_id": 62544,
+      "yang_item_id": 15088
+    },
+    "36989": {
+      "yin_item_id": 30809,
+      "yang_item_id": 19128
+    },
+    "37158": {
+      "yin_item_id": 11402,
+      "yang_item_id": 45574
+    },
+    "37203": {
+      "yin_item_id": 53560,
+      "yang_item_id": 51190
+    },
+    "37955": {
+      "yin_item_id": 36754,
+      "yang_item_id": 6345
+    },
+    "38242": {
+      "yin_item_id": 55312,
+      "yang_item_id": 1061
+    },
+    "38661": {
+      "yin_item_id": 25928,
+      "yang_item_id": 4081
+    },
+    "39083": {
+      "yin_item_id": 5184,
+      "yang_item_id": 7877
+    },
+    "40713": {
+      "yin_item_id": 60675,
+      "yang_item_id": 43422
+    },
+    "41820": {
+      "yin_item_id": 12334,
+      "yang_item_id": 21907
+    },
+    "41863": {
+      "yin_item_id": 40618,
+      "yang_item_id": 12974
+    },
+    "41960": {
+      "yin_item_id": 24882,
+      "yang_item_id": 9716
+    },
+    "42052": {
+      "yin_item_id": 36754,
+      "yang_item_id": 2174
+    },
+    "42632": {
+      "yin_item_id": 3999,
+      "yang_item_id": 711
+    },
+    "43183": {
+      "yin_item_id": 45053,
+      "yang_item_id": 25791
+    },
+    "45916": {
+      "yin_item_id": 6183,
+      "yang_item_id": 62462
+    },
+    "46000": {
+      "yin_item_id": 2096,
+      "yang_item_id": 15116
+    },
+    "47985": {
+      "yin_item_id": 42491,
+      "yang_item_id": 41401
+    },
+    "48436": {
+      "yin_item_id": 52163,
+      "yang_item_id": 64671
+    },
+    "48453": {
+      "yin_item_id": 12768,
+      "yang_item_id": 9757
+    },
+    "48491": {
+      "yin_item_id": 36816,
+      "yang_item_id": 14906
+    },
+    "48665": {
+      "yin_item_id": 53043,
+      "yang_item_id": 63792
+    },
+    "49046": {
+      "yin_item_id": 10593,
+      "yang_item_id": 792
+    },
+    "49342": {
+      "yin_item_id": 2773,
+      "yang_item_id": 5086
+    },
+    "49798": {
+      "yin_item_id": 48107,
+      "yang_item_id": 11743
+    },
+    "50190": {
+      "yin_item_id": 49082,
+      "yang_item_id": 32180
+    },
+    "50350": {
+      "yin_item_id": 49058,
+      "yang_item_id": 44952
+    },
+    "51193": {
+      "yin_item_id": 16362,
+      "yang_item_id": 61990
+    },
+    "52763": {
+      "yin_item_id": 29193,
+      "yang_item_id": 12189
+    },
+    "53310": {
+      "yin_item_id": 58811,
+      "yang_item_id": 43676
+    },
+    "53492": {
+      "yin_item_id": 8088,
+      "yang_item_id": 17316
+    },
+    "53754": {
+      "yin_item_id": 46056,
+      "yang_item_id": 43077
+    },
+    "54609": {
+      "yin_item_id": 11106,
+      "yang_item_id": 28387
+    },
+    "54892": {
+      "yin_item_id": 62314,
+      "yang_item_id": 47836
+    },
+    "55206": {
+      "yin_item_id": 60129,
+      "yang_item_id": 51434
+    },
+    "56028": {
+      "yin_item_id": 19296,
+      "yang_item_id": 18086
+    },
+    "57339": {
+      "yin_item_id": 596,
+      "yang_item_id": 49309
+    },
+    "58929": {
+      "yin_item_id": 9609,
+      "yang_item_id": 61810
+    },
+    "60256": {
+      "yin_item_id": 4318,
+      "yang_item_id": 39940
+    },
+    "61171": {
+      "yin_item_id": 15522,
+      "yang_item_id": 13650
+    },
+    "62712": {
+      "yin_item_id": 27046,
+      "yang_item_id": 49780
+    },
+    "62845": {
+      "yin_item_id": 29341,
+      "yang_item_id": 13485
+    }
+  }
+}
