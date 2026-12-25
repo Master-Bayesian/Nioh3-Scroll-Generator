@@ -18,9 +18,9 @@ export const searchController = desktop
   : null;
 export function affixQueryVersion(): "2.0.2.0" | "3.0.2.0" | "3.1.1.0" {
   if (!pc30001) return "2.0.2.0";
-  return searchController?.getSnapshot().handshake?.context.game_file_version === "3.1.1.0"
-    ? "3.1.1.0"
-    : "3.0.2.0";
+  return searchController?.getSnapshot().handshake?.context.game_file_version === "3.0.2.0"
+    ? "3.0.2.0"
+    : "3.1.1.0";
 }
 const catalogs = new Map<string, SearchCatalog & InstalledFields>();
 let catalogEpoch = 0;

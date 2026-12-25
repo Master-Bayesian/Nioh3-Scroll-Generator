@@ -111,10 +111,34 @@ export const project = (surface: Surface, x: number, z: number) => ({
 
 type ShopOffer = Report["shops"][number];
 export type ShopPlaythrough = 1 | 2 | 3 | 4;
+export type ShopScope = "shared" | "regional";
 export type ShopItem = Pick<ShopOffer, "category" | "item_type" | "bought"> & {
+  key: string;
+  scope: ShopScope;
+  group: number;
   playthrough: ShopPlaythrough;
   limit: number | null;
+  shop_key?: number;
+  era: string | null;
+  region: string | null;
+  unpurchasable_bug: boolean;
 };
+
+const regionalOrder = new Map<string, number>([
+  ["本乡汤岛", 0],
+  ["小石川", 1],
+  ["上野", 2],
+  ["神田", 3],
+  ["岛原城下", 4],
+  ["原城", 5],
+  ["冲田缀", 6],
+  ["德川军营 / 冲田缀", 7],
+]);
+const categoryOrder: Record<ShopOffer["category"], number> = {common: 0, samurai: 1, ninja: 2};
+const itemTypeOrder: Record<ShopOffer["item_type"], number> = {scroll: 0, note: 1};
+
+export const isUnpurchasableBug = (shop: Pick<ShopItem, "unpurchasable_bug" | "bought">) =>
+  Boolean(shop.unpurchasable_bug) && shop.bought === 0;
 
 export function shopPlaythrough({group, price}: Pick<ShopOffer, "group" | "price">): ShopPlaythrough {
   if (group === 2) return 4;
@@ -124,23 +148,77 @@ export function shopPlaythrough({group, price}: Pick<ShopOffer, "group" | "price
 }
 
 export function shopItems(offers: Report["shops"]): ShopItem[] {
-  const items = new Map<string, ShopItem>();
-  for (const {group, price, category, item_type, bought, remaining} of offers) {
+  const shared = new Map<string, ShopItem>();
+  const regional: ShopItem[] = [];
+  for (const offer of offers) {
+    const {id, shop_key, group, price, category, item_type, bought, remaining, era, region, unpurchasable_bug} = offer;
     if (!(group === 1 || ((group === 0 || group === 2) && item_type === "note") || bought > 0)) continue;
     const playthrough = shopPlaythrough({group, price});
-    const key = `${playthrough}:${category}:${item_type}`;
-    const item = items.get(key) ?? {playthrough, category, item_type, bought: 0, limit: 0};
+    if (group === 1 || group === 2) {
+      const resolvedEra = era ?? (group === 1 ? "江户" : "岛原 (DLC2)");
+      const resolvedRegion = region ?? null;
+      const key = shop_key !== undefined
+        ? `regional:${shop_key}`
+        : `regional:${group}:${resolvedEra}:${resolvedRegion ?? id}:${category}:${item_type}`;
+      regional.push({
+        key,
+        scope: "regional",
+        group,
+        playthrough,
+        category,
+        item_type,
+        bought,
+        limit: remaining === null ? null : bought + remaining,
+        ...(shop_key !== undefined ? {shop_key} : {}),
+        era: resolvedEra,
+        region: resolvedRegion,
+        unpurchasable_bug: Boolean(unpurchasable_bug),
+      });
+      continue;
+    }
+    const key = `shared:${playthrough}:${category}:${item_type}`;
+    const item = shared.get(key) ?? {
+      key,
+      scope: "shared" as const,
+      group: 0,
+      playthrough,
+      category,
+      item_type,
+      bought: 0,
+      limit: 0,
+      era: era ?? (item_type === "note" ? "久远之隙" : null),
+      region: region ?? (item_type === "note" ? "久远之隙" : null),
+      unpurchasable_bug: false,
+    };
     item.bought += bought;
     // The save report exposes the native stock remainder rather than the catalog limit.
     item.limit = remaining === null || item.limit === null ? null : item.limit + bought + remaining;
-    items.set(key, item);
+    shared.set(key, item);
   }
-  return [...items.values()].sort((a, b) => a.playthrough - b.playthrough);
+  const sharedSorted = [...shared.values()].sort((a, b) =>
+    a.playthrough - b.playthrough
+    || itemTypeOrder[a.item_type] - itemTypeOrder[b.item_type]
+    || categoryOrder[a.category] - categoryOrder[b.category],
+  );
+  const regionalSorted = regional.sort((a, b) => {
+    const ra = a.region ? (regionalOrder.get(a.region) ?? 99) : 100;
+    const rb = b.region ? (regionalOrder.get(b.region) ?? 99) : 100;
+    return a.group - b.group
+      || ra - rb
+      || (a.region ?? "").localeCompare(b.region ?? "")
+      || itemTypeOrder[a.item_type] - itemTypeOrder[b.item_type]
+      || categoryOrder[a.category] - categoryOrder[b.category];
+  });
+  return [...sharedSorted, ...regionalSorted];
 }
 
 export function sudamaScope(shops: ShopItem[], playthrough: string, missingOnly: boolean) {
   const scoped = shops.filter(shop => !playthrough || String(shop.playthrough) === playthrough);
-  const missing = scoped.filter(shop => shop.limit !== null && shop.bought < shop.limit).length;
-  const visible = missingOnly ? scoped.filter(shop => shop.limit === null || shop.bought < shop.limit) : scoped;
+  const missing = scoped.filter(
+    shop => !isUnpurchasableBug(shop) && shop.limit !== null && shop.bought < shop.limit,
+  ).length;
+  const visible = missingOnly
+    ? scoped.filter(shop => isUnpurchasableBug(shop) || shop.limit === null || shop.bought < shop.limit)
+    : scoped;
   return {missing, total: scoped.length, visible};
 }

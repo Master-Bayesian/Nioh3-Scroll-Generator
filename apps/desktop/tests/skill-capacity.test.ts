@@ -11,7 +11,8 @@ import {join} from "node:path";
 import {build} from "esbuild";
 import {chromium, type Browser, type Page} from "playwright";
 import type {SkillCapacityResult} from "../src/skill-capacity-api";
-import {capacityIndex, eras, firstMissingEra, shopItems, shopPlaythrough, sudamaScope} from "../../workshop/skill-capacity-model";
+import {capacityIndex, eras, firstMissingEra, isUnpurchasableBug, shopItems, shopPlaythrough, sudamaScope} from "../../workshop/skill-capacity-model";
+import {shopRegionLabel, shopSharedHeading} from "../../workshop/skill-capacity-labels";
 import catalog from "../../../crates/nioh3-protected/data/skill_capacity_catalog_v302.json";
 import calibration from "../../../crates/nioh3-protected/data/skill_capacity_map_calibration.json";
 import localeData from "../../workshop/ui-locales.json";
@@ -59,8 +60,9 @@ function fixture(dlc2: boolean): SkillCapacityResult {
       regions: [{id: 1001, name: "天龙川", era: eras[0].name, score: 200, level: 2, tier_claimed: 1,
         rewards: [{reward, tier: 1, claimed: true}, {reward: {...reward, count: 3}, tier: 2, claimed: false}]}],
       shops: [
-        {id: "unknown", ...reward, group: 0, price: 4, bought: 2, remaining: null},
-        {id: "exhausted", ...reward, group: 1, price: 2, bought: 4, remaining: 0},
+        {id: "unknown", shop_key: 53094, ...reward, item_type: "note", group: 0, price: 4, bought: 2, remaining: null, era: "久远之隙", region: "久远之隙", unpurchasable_bug: false},
+        {id: "exhausted", shop_key: 26049, ...reward, item_type: "note", group: 1, price: 3, bought: 1, remaining: 0, era: "江户", region: "本乡汤岛", unpurchasable_bug: false},
+        {id: "bug-26154", shop_key: 26154, category: "ninja", item_type: "note", group: 1, price: 3, bought: 0, remaining: 1, era: "江户", region: "本乡汤岛", unpurchasable_bug: true},
       ],
       missions: [
         {id: 2, name: "一言坂撤退战", era: eras[0].name, slots: [
@@ -158,9 +160,9 @@ test("all 66 catalog points use named stages or same-era calibrated regions", ()
 test("Sudama counts completion within the selected playthrough and keeps unknown stock visible", () => {
   const offer = {id: "fixture", ...reward, item_type: "note", bought: 0} as const;
   const shops = shopItems([
-    {...offer, group: 1, price: 1, remaining: 1},
-    {...offer, group: 0, price: 2, bought: 4, remaining: 0},
-    {...offer, group: 0, price: 4, remaining: null},
+    {...offer, shop_key: 26049, group: 1, price: 3, remaining: 1, era: "江户", region: "本乡汤岛"},
+    {...offer, shop_key: 29894, group: 0, price: 2, bought: 4, remaining: 0, era: "久远之隙", region: "久远之隙"},
+    {...offer, shop_key: 53094, group: 0, price: 4, remaining: null, era: "久远之隙", region: "久远之隙"},
   ]);
   assert.deepEqual(sudamaScope(shops, "2", true), {missing: 0, total: 1, visible: []});
   assert.equal(sudamaScope(shops, "2", false).visible.length, 1);
@@ -168,22 +170,80 @@ test("Sudama counts completion within the selected playthrough and keeps unknown
   assert.equal(sudamaScope(shops, "", true).missing, 1);
 });
 
-test("Sudama aggregates included offers by playthrough, category and item kind", () => {
+test("Sudama keeps group 0 aggregated while preserving per-region Edo/Shimabara offers and 26154 bug semantics", () => {
   const offer = {id: "fixture", ...reward, item_type: "note", bought: 0, remaining: 1} as const;
   const input: SkillCapacityResult["skill_capacity"]["shops"] = [
-    {...offer, group: 0, price: 1, bought: 1, remaining: 3},
-    {...offer, group: 1, price: 3, bought: 1, remaining: 0},
-    {...offer, group: 0, price: 2},
-    {...offer, group: 0, price: 4},
-    {...offer, group: 2, price: 3},
+    {...offer, shop_key: 58275, group: 0, price: 1, bought: 1, remaining: 3, era: "久远之隙", region: "久远之隙"},
+    {...offer, shop_key: 26049, group: 1, price: 3, bought: 1, remaining: 0, era: "江户", region: "本乡汤岛"},
+    {...offer, shop_key: 22456, group: 1, price: 3, bought: 0, remaining: 1, era: "江户", region: "小石川"},
+    {...offer, shop_key: 26154, category: "ninja", group: 1, price: 3, bought: 0, remaining: 1, era: "江户", region: "本乡汤岛", unpurchasable_bug: true},
+    {...offer, shop_key: 29894, group: 0, price: 2, era: "久远之隙", region: "久远之隙"},
+    {...offer, shop_key: 53094, group: 0, price: 4, era: "久远之隙", region: "久远之隙"},
+    {...offer, shop_key: 61233, group: 2, price: 3, era: "岛原 (DLC2)", region: "岛原城下"},
+    {...offer, shop_key: 8945, group: 2, price: 3, era: "岛原 (DLC2)", region: "德川军营 / 冲田缀"},
     {...offer, group: 0, price: 1000, item_type: "scroll"},
     {...offer, group: 2, price: 3, item_type: "scroll"},
     {...offer, group: 0, price: 1000, item_type: "scroll", bought: 1, remaining: null},
   ];
-  assert.deepEqual(input.map(shopPlaythrough), [1, 1, 2, 3, 4, 1, 4, 1]);
-  assert.deepEqual(shopItems(input).map(row => [row.playthrough, row.item_type, row.bought, row.limit]), [
-    [1, "note", 2, 5], [1, "scroll", 1, null], [2, "note", 0, 1], [3, "note", 0, 1], [4, "note", 0, 1],
+  assert.deepEqual(input.map(shopPlaythrough), [1, 1, 1, 1, 2, 3, 4, 4, 1, 4, 1]);
+  const rows = shopItems(input);
+  assert.deepEqual(
+    rows.map(row => [row.scope, row.playthrough, row.region, row.item_type, row.bought, row.limit, row.unpurchasable_bug]),
+    [
+      ["shared", 1, null, "scroll", 1, null, false],
+      ["shared", 1, "久远之隙", "note", 1, 4, false],
+      ["shared", 2, "久远之隙", "note", 0, 1, false],
+      ["shared", 3, "久远之隙", "note", 0, 1, false],
+      ["regional", 1, "本乡汤岛", "note", 1, 1, false],
+      ["regional", 1, "本乡汤岛", "note", 0, 1, true],
+      ["regional", 1, "小石川", "note", 0, 1, false],
+      ["regional", 4, "岛原城下", "note", 0, 1, false],
+      ["regional", 4, "德川军营 / 冲田缀", "note", 0, 1, false],
+    ],
+  );
+  // 26154 with bought=0 is flagged as unpurchasable bug: excluded from actionable missing count, kept visible.
+  const bugRow = rows.find(row => row.shop_key === 26154)!;
+  assert.equal(isUnpurchasableBug(bugRow), true);
+  const ng1Scope = sudamaScope(rows, "1", true);
+  assert.equal(ng1Scope.missing, 2); // shared NG1 note + 小石川 note (NOT 26154!)
+  assert.ok(ng1Scope.visible.some(row => row.shop_key === 26154));
+
+  // Legacy 2.0.0.2 save with 26154 already bought (bought=1, remaining=0) is treated as claimed, not bug.
+  const legacyBought = shopItems([
+    {...offer, shop_key: 26154, category: "ninja", group: 1, price: 3, bought: 1, remaining: 0, era: "江户", region: "本乡汤岛", unpurchasable_bug: true},
   ]);
+  assert.equal(isUnpurchasableBug(legacyBought[0]), false);
+  assert.deepEqual(sudamaScope(legacyBought, "1", true), {missing: 0, total: 1, visible: []});
+  assert.equal(sudamaScope(legacyBought, "1", false).visible.length, 1);
+
+  // PC 2.0.2.0 (33 base shops, no group 2) vs PC 3.x (45 shops including 12 DLC2 Shimabara shops).
+  const baseCatalogShops = catalog.shops.filter(s => s.min_version === "2.0.2.0");
+  assert.equal(baseCatalogShops.length, 33);
+  assert.equal(catalog.shops.length, 45);
+  const toReportShop = (s: typeof catalog.shops[number]) => ({
+    id: s.source_id,
+    shop_key: s.shop_key,
+    group: s.group,
+    price: s.price,
+    category: s.category as SkillPoint["category"],
+    item_type: s.item_type as SkillPoint["item_type"],
+    bought: 0,
+    remaining: s.limit_candidate,
+    era: "era" in s ? s.era : null,
+    region: "region" in s ? s.region : null,
+    unpurchasable_bug: Boolean("unpurchasable_bug" in s && s.unpurchasable_bug),
+  });
+  const pc202Items = shopItems(baseCatalogShops.map(toReportShop));
+  const pc3Items = shopItems(catalog.shops.map(toReportShop));
+  assert.equal(pc202Items.filter(s => s.group === 2).length, 0);
+  assert.equal(pc3Items.filter(s => s.group === 2).length, 12);
+  assert.equal(sudamaScope(pc202Items, "", true).missing, pc202Items.length - 1); // excludes 26154
+  assert.equal(sudamaScope(pc3Items, "", true).missing, pc3Items.length - 1); // excludes 26154
+
+  // Region & shared headings format cleanly in default locale.
+  assert.equal(shopSharedHeading(1), "久远之隙 · 一周目");
+  assert.equal(shopRegionLabel("江户", "本乡汤岛"), "江户 · 本乡汤岛");
+  assert.equal(shopRegionLabel("岛原 (DLC2)", "德川军营 / 冲田缀"), "岛原 (DLC2) · 德川军营 / 冲田缀");
 });
 
 const locales = ["zh-CN", "en-US", "ja-JP"] as const;
@@ -195,6 +255,9 @@ test("capacity status and parameterized labels cover the three UI locales", () =
   const keys = [
     "仅显示未完成", "周目", "全部周目", ...stageNames, ...encounterNames, ...encounterLocations, "切换实景地图", "切换示意图",
     "剩余数量未知", "已领取选中的奖励，已从未完成列表移除。",
+    "久远之隙", "久远之隙 · {playthrough}", "{era} · {region}", "德川军营 / 冲田缀",
+    "江户与岛原区域魑魅的技能容量道具全周目共享限购 1 次",
+    "游戏数据缺陷（3.0.2.0 / 3.1.1.0 mask=0，当前版本商店不刷新）",
     "{done}/{total} 已完成", "探索等级 {level}/4 · 第 {tier} 阶",
     "{region}，{source}，{reward} ×{count}，{status}，坐标 {x}, {z}",
   ];
@@ -477,7 +540,21 @@ test("Workshop capacity flow exercises the desktop bridge, embedded maps and loc
         await panel("sudama").click();
         assert.equal(await pageRoot.locator(".capacity-era-tabs").isVisible(), false, "Map era progress cards must be hidden on sudama tab");
         await textVisible(page, t("剩余数量未知"));
+        await textVisible(page, t("江户与岛原区域魑魅的技能容量道具全周目共享限购 1 次"));
+        const bug26154 = page.locator('#capacity-panel-sudama [data-shop-key="26154"] .capacity-bug-badge[data-status="bug"]');
+        assert.equal(await bug26154.count(), 1);
         assert.equal(await page.locator("#capacity-panel-sudama .capacity-empty").count(), 0);
+        // Legacy 2.0.0.2 save with 26154 already bought (bought=1, remaining=0) shows as claimed, not bug.
+        await state.update("window.getCapacityFixture().report.skill_capacity.shops[2].bought = 1; window.getCapacityFixture().report.skill_capacity.shops[2].remaining = 0;");
+        await refresh.click();
+        await page.locator('#capacity-panel-sudama [data-shop-key="26154"]').waitFor({state: "detached"});
+        const missingToggle = page.locator("#capacity-panel-sudama input[type=checkbox]");
+        await missingToggle.uncheck();
+        const claimed26154 = page.locator('#capacity-panel-sudama [data-shop-key="26154"] [data-status="claimed"]');
+        assert.equal(await claimed26154.count(), 1);
+        await missingToggle.check();
+        await state.update("window.getCapacityFixture().report.skill_capacity.shops[2].bought = 0; window.getCapacityFixture().report.skill_capacity.shops[2].remaining = 1;");
+        await refresh.click();
         assert.ok(await clear.isEnabled());
         await clear.click();
         await clear.waitFor({state: "detached"});
@@ -553,10 +630,13 @@ async function captureWaveF4(browser: Browser, url: string, output: string) {
     })),
   }));
   report.skill_capacity.shops = catalog.shops.map((offer, index) => ({
-    id: offer.source_id, group: offer.group, price: offer.price,
+    id: offer.source_id, shop_key: offer.shop_key, group: offer.group, price: offer.price,
     category: offer.category as SkillPoint["category"], item_type: offer.item_type as SkillPoint["item_type"],
-    bought: index === 0 ? 1 : index % 7 === 0 ? offer.limit_candidate : 0,
-    remaining: index === 0 ? offer.limit_candidate - 1 : index % 7 === 0 ? 0 : offer.limit_candidate,
+    bought: offer.shop_key === 26154 ? 0 : index === 0 ? 1 : index % 7 === 0 ? offer.limit_candidate : 0,
+    remaining: offer.shop_key === 26154 ? offer.limit_candidate : index === 0 ? offer.limit_candidate - 1 : index % 7 === 0 ? 0 : offer.limit_candidate,
+    era: "era" in offer ? offer.era : null,
+    region: "region" in offer ? offer.region : null,
+    unpurchasable_bug: Boolean("unpurchasable_bug" in offer && offer.unpurchasable_bug),
   }));
   const scenarios = [
     {name: "light", theme: "light", viewport: {width: 1280, height: 900}},
@@ -659,12 +739,22 @@ async function captureWaveF4(browser: Browser, url: string, output: string) {
       if (name === "narrow") continue;
       await page.locator("#capacity-module-sudama").click();
       const sudama = page.locator("#capacity-panel-sudama");
-      const headings = ["一周目", "二周目", "三周目", "四周目"];
+      await sudama.getByText("江户与岛原区域魑魅的技能容量道具全周目共享限购 1 次", {exact: true}).waitFor();
+      const headings = [
+        "久远之隙 · 一周目", "久远之隙 · 二周目", "久远之隙 · 三周目",
+        "江户 · 本乡汤岛", "江户 · 小石川", "江户 · 上野", "江户 · 神田",
+        "岛原 (DLC2) · 岛原城下", "岛原 (DLC2) · 原城", "岛原 (DLC2) · 冲田缀", "岛原 (DLC2) · 德川军营 / 冲田缀",
+      ];
       assert.deepEqual(await sudama.locator("h3").allTextContents(), headings);
+      const bugBadge = sudama.locator('[data-shop-key="26154"] .capacity-bug-badge[data-status="bug"]');
+      assert.equal(await bugBadge.count(), 1);
+      assert.ok((await bugBadge.innerText()).includes("游戏数据缺陷（3.0.2.0 / 3.1.1.0 mask=0，当前版本商店不刷新）"));
       assert.doesNotMatch(await root.innerText(), excludedLabels);
       const playthrough = sudama.getByLabel("周目", {exact: true});
       await playthrough.selectOption("4");
-      assert.deepEqual(await sudama.locator("h3").allTextContents(), ["四周目"]);
+      assert.deepEqual(await sudama.locator("h3").allTextContents(), [
+        "岛原 (DLC2) · 岛原城下", "岛原 (DLC2) · 原城", "岛原 (DLC2) · 冲田缀", "岛原 (DLC2) · 德川军营 / 冲田缀",
+      ]);
       await playthrough.selectOption("");
       await page.setViewportSize({width: viewport.width, height: 1180});
       await root.screenshot({path: join(output, "sudama-" + name + ".png")});

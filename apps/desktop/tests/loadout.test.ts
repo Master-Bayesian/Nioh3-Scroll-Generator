@@ -247,15 +247,15 @@ test("FB-05/06: all 11 closed LoadoutExclusion codes localize cleanly across zh-
 
 test("FB-07: zero 氏族 mistranslation remains, 武家庇佑 copy exists across 3 locales, and shortcut coverage copy is distinct", () => {
   const panelSrc = readFileSync(new URL("../../workshop/LoadoutPanel.tsx", import.meta.url), "utf8");
+  const reviewSrc = readFileSync(new URL("../../workshop/LoadoutReview.tsx", import.meta.url), "utf8");
   const tsvSrc = readFileSync(new URL("../../workshop/ui-translations.tsv", import.meta.url), "utf8");
   const localesRaw = readFileSync(new URL("../../workshop/ui-locales.json", import.meta.url), "utf8");
   assert.equal(panelSrc.includes("氏族"), false, "LoadoutPanel.tsx must not contain 氏族");
+  assert.equal(reviewSrc.includes("氏族"), false, "LoadoutReview.tsx must not contain 氏族");
   assert.equal(tsvSrc.includes("氏族"), false, "ui-translations.tsv must not contain 氏族");
   assert.equal(localesRaw.includes("氏族"), false, "ui-locales.json must not contain 氏族");
-  assert.ok(panelSrc.includes("已记录的武家庇佑栏位（含空栏）"));
-  // Shrine preset shortcuts with item_id != null and count === null must not append per-slot unavailable text
-  assert.doesNotMatch(panelSrc, /k\.count === null \? <small> \{unavailable\}<\/small>/);
-  assert.match(panelSrc, /k\.count !== null && " ×" \+ k\.count/);
+  assert.ok(reviewSrc.includes("武家庇佑"));
+  assert.ok(panelSrc.includes("coverageText[code]"));
 
   const locales = JSON.parse(localesRaw) as { ui: Record<string, [string, string]> };
   assert.ok(locales.ui["已记录的武家庇佑栏位（含空栏）"]);
@@ -265,6 +265,25 @@ test("FB-07: zero 氏族 mistranslation remains, 武家庇佑 copy exists across
   assert.ok(locales.ui[unavail] && locales.ui[counts]);
   assert.notEqual(locales.ui[unavail][0], locales.ui[counts][0]);
   assert.notEqual(locales.ui[unavail][1], locales.ui[counts][1]);
+});
+
+test("PR #78: 84/84 soul-core-onmyo.json matches PC 3.1.1.0 metadata and LoadoutPanel enforces explicit modal & no raw ID fallbacks", () => {
+  const onmyo = JSON.parse(
+    readFileSync(new URL("../../workshop/soul-core-onmyo.json", import.meta.url), "utf8"),
+  ) as { schema: string; game_version: string; provenance: string; cores: Record<string, { yin_item_id: number; yang_item_id: number }> };
+  assert.equal(onmyo.schema, "nioh3-soul-core-onmyo/v1");
+  assert.equal(onmyo.game_version, "3.1.1.0");
+  assert.match(onmyo.provenance, /PC 3\.1\.1\.0 archive_03\.bin ord 216/);
+  assert.equal(Object.keys(onmyo.cores).length, 84);
+  assert.deepEqual(onmyo.cores["25807"], { yin_item_id: 0, yang_item_id: 0 });
+  assert.deepEqual(onmyo.cores["5397"], { yin_item_id: 35242, yang_item_id: 38979 });
+
+  const panelSrc = readFileSync(new URL("../../workshop/LoadoutPanel.tsx", import.meta.url), "utf8");
+  assert.match(panelSrc, /type PanelModal = \{ kind: "none" \} \| \{ kind: "effects" \} \| \{ kind: "import" \}/);
+  assert.ok(panelSrc.includes("allowPreparePreset:"));
+  assert.ok(!panelSrc.includes("待映射阴阳符"), "LoadoutPanel.tsx must not show 待映射阴阳符");
+  assert.doesNotMatch(panelSrc, /`#\$\{(?:fixedSetId|ef\.effect_id|record\.item_id|rec\.item_id)\}`/);
+  assert.doesNotMatch(panelSrc, /localeCompare\([^)]*"zh-CN"\)/);
 });
 
 const ALL_PRESET_BLOCKERS: readonly LoadoutPresetBlocker[] = [

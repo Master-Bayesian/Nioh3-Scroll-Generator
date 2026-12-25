@@ -529,3 +529,28 @@ test("all 7 structured scroll_completion_predict errors localize cleanly in all 
   }
   setUiLocale("zh-CN");
 });
+
+test("Issue #76: executable hash mismatch maps to actionable 3-locale guidance", async () => {
+  const { localize, setUiLocale } = await import("../../workshop/presentation");
+  for (const raw of [
+    "OPERATION_FAILED: PC 3.00.01 executable hash mismatch",
+    "OPERATION_FAILED: PC 3.1.1.0 executable hash mismatch",
+    "Error: executable hash mismatch",
+  ]) {
+    const zh = publicError(raw);
+    assert.match(zh, /Nioh 3 Studio.*Steam/);
+    assert.doesNotMatch(zh, /OPERATION_FAILED|错误代码/);
+    assert.ok(isFailureText(raw));
+
+    setUiLocale("zh-CN");
+    assert.equal(localize(zh), zh);
+    setUiLocale("en-US");
+    const en = localize(zh);
+    assert.match(en, /Update Nioh 3 Studio.*verify game files in Steam/i);
+    assert.doesNotMatch(en, /[\u4e00-\u9fff]/);
+    setUiLocale("ja-JP");
+    const ja = localize(zh);
+    assert.match(ja, /Nioh 3 Studio.*Steam/);
+  }
+  setUiLocale("zh-CN");
+});

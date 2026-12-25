@@ -11783,6 +11783,266 @@
     "未找到最近导出的配装文件（可能已被移动或删除）。": [
       "The last exported loadout file could not be found (it may have been moved or deleted).",
       "直前に出力した装備構成ファイルが見つかりません（移動または削除された可能性があります）。"
+    ],
+    "新建配装 {n}": [
+      "New Loadout {n}",
+      "新規構成 {n}"
+    ],
+    "导入配装 {n}": [
+      "Imported Loadout {n}",
+      "読み込み構成 {n}"
+    ],
+    "配装列表": [
+      "Loadout list",
+      "装備構成一覧"
+    ],
+    "+ 新建配装": [
+      "+ New Loadout",
+      "+ 新規構成"
+    ],
+    "当前存档": [
+      "Current Save",
+      "現在のセーブ"
+    ],
+    "本地缓存配装": [
+      "Cached Loadouts",
+      "ローカル保存構成"
+    ],
+    "暂无缓存，点击上方新建": [
+      "No cached loadouts yet. Click above to create one.",
+      "保存済みの構成はありません。上から新規作成してください。"
+    ],
+    "重命名": [
+      "Rename",
+      "名前を変更"
+    ],
+    "删除": [
+      "Delete",
+      "削除"
+    ],
+    "空白草稿": [
+      "Empty draft",
+      "空の下書き"
+    ],
+    "本地缓存": [
+      "Local cache",
+      "ローカル保存"
+    ],
+    "角色形态": [
+      "Combat style",
+      "スタイル"
+    ],
+    "导入 JSON": [
+      "Import JSON",
+      "JSON を読み込む"
+    ],
+    "检查并补齐缺失物品": [
+      "Review & supply missing items",
+      "不足アイテムを確認・補充"
+    ],
+    "空白配装草稿 · {name}": [
+      "Empty loadout draft · {name}",
+      "空の装備構成下書き・{name}"
+    ],
+    "已保存在工具本地缓存中，不受游戏神社 20 个战斗准备槽位限制。你可以选择或拖入配装 JSON 文件，或直接粘贴 JSON 内容导入。": [
+      "Saved in local app cache beyond the game's 20 Shrine preset slots. Pick or drop a loadout JSON file, or paste JSON text to import.",
+      "ツールのローカルキャッシュに保存され、社の戦闘準備20枠の制限を受けません。装備構成 JSON ファイルを選択・ドロップするか、JSON 内容を貼り付けて読み込めます。"
+    ],
+    "选择 JSON 文件导入": [
+      "Import from JSON file",
+      "JSON ファイルから読み込む"
+    ],
+    "粘贴 JSON 导入": [
+      "Paste JSON to import",
+      "JSON を貼り付けて読み込む"
+    ],
+    "{style}装备": [
+      "{style} Equipment",
+      "{style}装備"
+    ],
+    "仅装备与守护灵按形态独立 · 点击任意栏位展开全部词条": [
+      "Equipment & Guardian Spirit are style-specific · Click any slot to inspect all effects",
+      "装備と守護霊のみスタイル別・各枠をクリックして特殊効果を展開"
+    ],
+    "共用 · 阳魂核（生效词条）": [
+      "Shared · Yang Soul Cores (Active Effects)",
+      "共用・陽の魂代（有効効果）"
+    ],
+    "阳 ×2 · 武士与忍者共用": [
+      "Yang ×2 · Shared across Samurai & Ninja",
+      "陽 ×2・サムライとニンジャ共用"
+    ],
+    "共用 · 阴魂核 / 阴阳术预览": [
+      "Shared · Yin Soul Cores / Onmyo Preview",
+      "共用・陰の魂代 / 陰陽術プレビュー"
+    ],
+    "阴 ×6 · 仅显示对应阴阳符与来源魂核": [
+      "Yin ×6 · Shows mapped Onmyo talismans & source Soul Cores",
+      "陰 ×6・対応する陰陽符と元の魂代のみ表示"
+    ],
+    "阴阳术": [
+      "Onmyo",
+      "陰陽術"
+    ],
+    "属性与配装汇总": [
+      "Stats & loadout summary",
+      "能力値と構成サマリー"
+    ],
+    "将等级与属性归 0": [
+      "Reset level and attributes to 0",
+      "レベルと能力値を 0 に戻す"
+    ],
+    "重置回该配装初始加点": [
+      "Reset to this loadout's initial attributes",
+      "この構成の初期ステータスに戻す"
+    ],
+    "↺ 重置": [
+      "↺ Reset",
+      "↺ リセット"
+    ],
+    "{style} · 套装与恩宠": [
+      "{style} · Sets & Graces",
+      "{style}・揃えと恩寵"
+    ],
+    "{count} 项": [
+      "{count} active",
+      "{count} 件"
+    ],
+    "暂无": [
+      "None",
+      "なし"
+    ],
+    "{count}件": [
+      "{count} pc",
+      "{count} 揃え"
+    ],
+    "当前形态暂无套装或恩宠": [
+      "No Sets or Graces active for this style",
+      "このスタイルで発動中の揃え・恩寵はありません"
+    ],
+    "{style} · 关键词条": [
+      "{style} · Key Effects",
+      "{style}・注目効果"
+    ],
+    "选择 / 全部 ({count})": [
+      "Select / All ({count})",
+      "選択 / すべて ({count})"
+    ],
+    "导入或选择配装后，可自选关键词条。": [
+      "Import or select a loadout to pin key effects.",
+      "構成を読み込むか選択すると、注目効果を選べます。"
+    ],
+    "{count}件叠加": [
+      "{count} stacked",
+      "{count} 件重複"
+    ],
+    "生效": [
+      "Active",
+      "有効"
+    ],
+    "移出关键词条": [
+      "Remove from key effects",
+      "注目効果から外す"
+    ],
+    "尚未挑选关键词条，可从当前 {count} 条汇总词条中自由勾选。": [
+      "No key effects pinned yet. Pick from {count} aggregated effects.",
+      "注目効果が未選択です。集計された {count} 件の効果から選択できます。"
+    ],
+    "挑选词条": [
+      "Pick effects",
+      "効果を選ぶ"
+    ],
+    "应用常用词条": [
+      "Apply saved favorites",
+      "定番効果を適用"
+    ],
+    "全部词条汇总": [
+      "All Aggregated Effects",
+      "全特殊効果の集計"
+    ],
+    "全部词条汇总 · {style}": [
+      "All Aggregated Effects · {style}",
+      "全特殊効果の集計・{style}"
+    ],
+    "共 {total} 项（已选 {selected} 项 · 含阳魂核）": [
+      "{total} total ({selected} pinned · incl. Yang cores)",
+      "計 {total} 件（選択中 {selected} 件・陽の魂代含む）"
+    ],
+    "搜索词条名称…": [
+      "Search effect name…",
+      "特殊効果名で検索…"
+    ],
+    "数值叠加": [
+      "Numeric totals",
+      "数値合算"
+    ],
+    "没有符合筛选条件的词条": [
+      "No effects match the current filter",
+      "条件に一致する特殊効果はありません"
+    ],
+    "{count}件 · {summary}": [
+      "{count} pcs · {summary}",
+      "{count} 件・{summary}"
+    ],
+    "应用常用词条 ({count})": [
+      "Apply favorites ({count})",
+      "定番効果を適用 ({count})"
+    ],
+    "存为常用": [
+      "Save as favorites",
+      "定番として保存"
+    ],
+    "清空已选": [
+      "Clear pinned",
+      "選択を解除"
+    ],
+    "完成": [
+      "Done",
+      "完了"
+    ],
+    "导入配装 JSON": [
+      "Import Loadout JSON",
+      "装備構成 JSON を読み込む"
+    ],
+    "选择本地 .json 文件": [
+      "Choose local .json file",
+      "ローカルの .json ファイルを選択"
+    ],
+    "或直接粘贴 nioh3-loadout-v1.json 内容到此处…": [
+      "Or paste nioh3-loadout-v1.json content here…",
+      "または nioh3-loadout-v1.json の内容をここに貼り付け…"
+    ],
+    "解析并导入": [
+      "Parse & Import",
+      "解析して読み込む"
+    ],
+    "当前游戏程序版本或校验值与支持的版本不匹配。请更新 Nioh 3 Studio 到最新版本，或在 Steam 中验证游戏文件完整性。": [
+      "The game executable version or hash does not match the supported build. Update Nioh 3 Studio to the latest release or verify game files in Steam.",
+      "ゲームの実行ファイルのバージョンまたはハッシュ値が対応ビルドと一致しません。Nioh 3 Studio を最新版に更新するか、Steam でゲームファイルの整合性を確認してください。"
+    ],
+    "久远之隙 · {playthrough}": [
+      "Eternal Rift · {playthrough}",
+      "久遠の狭間・{playthrough}"
+    ],
+    "久远之隙": [
+      "Eternal Rift",
+      "久遠の狭間"
+    ],
+    "{era} · {region}": [
+      "{era} · {region}",
+      "{era}・{region}"
+    ],
+    "德川军营 / 冲田缀": [
+      "Tokugawa Camp / Okita's Trail",
+      "徳川軍陣営 / 沖田綴"
+    ],
+    "游戏数据缺陷（3.0.2.0 / 3.1.1.0 mask=0，当前版本商店不刷新）": [
+      "Game data bug (mask=0 in 3.0.2.0 / 3.1.1.0; not stocked in current build)",
+      "ゲームデータ不具合（3.0.2.0 / 3.1.1.0 で mask=0 のため現行版では陳列されません）"
+    ],
+    "江户与岛原区域魑魅的技能容量道具全周目共享限购 1 次": [
+      "Skill capacity items from regional Sudama in Edo and Shimabara are limited to 1 purchase globally across all playthroughs.",
+      "江戸・島原の各地域にいるすだまのスキル容量アイテムは、全周回共通で1回限りの交換です。"
     ]
   },
   "game": {

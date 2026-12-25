@@ -1,5 +1,8 @@
 // Installed PC3 resources and user files are never opened by this bridge.
 export function installLoadoutFixture({locale,scale}) {
+  localStorage.removeItem("nioh3-workshop-cached-loadouts-v1");
+  localStorage.removeItem("nioh3-workshop-pinned-effects-v1");
+  localStorage.removeItem("nioh3-workshop-common-effects-v1");
   localStorage.setItem("nioh3-ui-locale",locale);
   localStorage.setItem("nioh3-font-scale",String(scale));
   const save_id = "fixture", account_id = "fixture-account";
@@ -15,7 +18,7 @@ export function installLoadoutFixture({locale,scale}) {
     empty_slots: 10,
   });
   const character = {level:200,attributes:[35,40,45,30,20,15,25]};
-  const items = [171,202,12297,342,646,null,886,364,1642,2169,54563,457,2190,13901,1028,309,null,1139,217,null,null,null,2669,4639];
+  const items = [171,202,12297,342,646,null,886,364,1642,2169,54563,457,2190,13901,1028,309,null,1139,217,null,null,null,2669,4639,5397,25807];
   const position = i => items[i] ? "r"+String(items.slice(0,i+1).filter(Boolean).length).padStart(2,"0") : null;
   const styles = ["samurai","ninja"].map((style,i)=>({style,guardian_id:i ? 380 : 37,
     positions:[0,1,13,4,5,6,7,8,9,10,15].map((code,j)=>({code,ref:position(i*11+j)})),
@@ -25,8 +28,12 @@ export function installLoadoutFixture({locale,scale}) {
     ref:position(i),item_id,kind:i===10?"scroll":i>=22?"soul_core":"equipment",
     fields:{level:200,rarity:5,seed:1,...(i===10
       ? {revision:1,playthrough:3,recommended_level:200,completion_salt:0,transfer_count:0,attempts:5,finished:true,mirror_rarity:5}
-      : {plus:10,appearance_id:item_id,quantity:1,level_before_forge:200,familiarity:0,hell:false,hell_skill:0,enhanced_skill:0,set_bonus_plus:false})},
-    effects:[{effect_id:15,value:12,group:0,roll:1,category:0,role:0,fixed:true,star:false,skill:false,familiarity:false},null,null,null,null,null,null],
+      : {plus:10,appearance_id:item_id,quantity:1,level_before_forge:200,familiarity:0,hell:false,hell_skill:0,enhanced_skill:0,set_bonus_plus:i===6})},
+    effects:[
+      {effect_id:15,value:12,group:0,roll:1,category:0,role:0,fixed:true,star:i===0,skill:false,familiarity:false},
+      i===8 ? {effect_id:21460,value:-1,group:0,roll:1,category:0,role:0,fixed:false,star:false,skill:false,familiarity:false} : null,
+      null,null,null,null,null,
+    ],
     coverage:[],audit:{status:"unverified",evidence_kind:"snapshot",reason_codes:["local_audit_required"]},
   }]:[]);
   const pkg = {schema:"nioh3-loadout/v1",game:"Nioh3",build:"3.0.2.0",origin:"active",
@@ -147,7 +154,7 @@ export function installLoadoutFixture({locale,scale}) {
           }
           const resolved = params.choices.length===1;
           const rows = records.map(({ref,kind},i)=>{
-            const eligible = kind==="scroll"?"scroll":i===0||kind==="soul_core"?"equipment":null;
+            const eligible = kind==="scroll"?"scroll":(i===0||i===records.length-2||i===records.length-1)?"equipment":null;
             const status = eligible?"missing":i===1&&!resolved?"ambiguous":i===2?"storage_only":i===3?"unsupported":"equivalent_local_recipe";
             const other = eligible && params.scope!=="all" && params.scope!==eligible;
             return {ref,status,eligible:other?null:eligible,exclusion:other?"other_family":i===3?"ineligible":null,choices:status==="ambiguous"?["d".repeat(64),"e".repeat(64)]:[],audit:i===records.length-1?"modded":eligible?"replayed":status==="ambiguous"||status==="unsupported"?"unverified":"natural",markers_repaired:i===records.length-1};

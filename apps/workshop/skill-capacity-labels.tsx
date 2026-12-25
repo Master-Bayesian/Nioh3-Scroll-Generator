@@ -32,3 +32,14 @@ export function targetLabel(target: Target, region: string) {
 const playthroughLabels = ["一周目", "二周目", "三周目", "四周目"] as const;
 export const shopPlaythroughLabel = (count: ShopPlaythrough) => currentLocale() === "zh-CN"
   ? playthroughLabels[count - 1] : localizeFormat(`${count}周目`, {});
+
+export function shopSharedHeading(count: ShopPlaythrough) {
+  return localizeFormat("久远之隙 · {playthrough}", {playthrough: shopPlaythroughLabel(count)});
+}
+
+export function shopRegionLabel(era: string | null, region: string | null) {
+  if (era && region && era !== region) {
+    return localizeFormat("{era} · {region}", {era: localize(era), region: localize(region)});
+  }
+  return localize(region ?? era ?? "久远之隙");
+}

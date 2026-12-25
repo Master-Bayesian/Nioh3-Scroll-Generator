@@ -196,7 +196,7 @@ function CapacityReport({report}: {report: SkillCapacityResult}) {
   const sources = [...new Set(index.flatMap(entry => entry.targets.map(target => target.source)))];
   const playthroughs = [...new Set(progress.missions.flatMap(mission => mission.slots.map(slot => slot.playthrough)))].sort((a,b) => a-b);
   const shops = useMemo(() => shopItems(progress.shops), [progress.shops]);
-  const shopPlaythroughs = [...new Set(shops.map(shop => shop.playthrough))];
+  const shopPlaythroughs = [...new Set(shops.map(shop => shop.playthrough))].sort((a, b) => a - b);
   function empty(missing: number, visible: number, total?: number) {
     if (visible > 0) return null;
     if (missingOnly && missing === 0 && total !== 0) return <div className="capacity-empty">

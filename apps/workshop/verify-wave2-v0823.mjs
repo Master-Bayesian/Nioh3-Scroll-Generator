@@ -704,32 +704,15 @@ try {
     await tabs.nth(2).waitFor();
     await page.waitForFunction(() => window.__wave2.calls.some(c => c.method === "save.character"));
     await tabs.nth(2).click();
-    await page.locator(".lo-stats").waitFor();
+    await page.locator(".lo-level-banner").waitFor();
 
     // Select Shrine Preset 6 (Dawn)
-    await page.locator(".lo-actions select").first().selectOption("5");
-    await page.locator(".lo-settings summary").click();
+    await page.locator('[data-loadout-source="preset:5"]').click();
+    await page.locator(".lo-coverage").waitFor();
 
-    const settingsText = await page.locator(".lo-settings").innerText();
+    assert.equal(await page.locator(".lo-settings").count(), 0, `${locale} unfinished settings block must stay hidden`);
     const panelText = await page.locator(".lo-panel").innerText();
     assert.equal(panelText.includes("氏族"), false, `${locale} must not contain 氏族`);
-    const expectedClanLabel = {
-      "zh-CN": "已记录的武家庇佑栏位（含空栏）",
-      "en-US": "Saved clan protection slots (including empty slots)",
-      "ja-JP": "記録された武家の加護枠（空き枠を含む）",
-    }[locale];
-    assert.ok(settingsText.includes(expectedClanLabel), `${locale} missing clan label: ${settingsText}`);
-
-    const shortcutLists = page.locator(".lo-settings ol");
-    assert.equal(await shortcutLists.count(), 2, `${locale} expected 2 shortcut lists`);
-    const firstListText = await shortcutLists.first().innerText();
-    const unavailPhrase = {
-      "zh-CN": "不可用（此来源未提供）",
-      "en-US": "Unavailable (missing source data)",
-      "ja-JP": "利用不可（参照元にデータなし）",
-    }[locale];
-    assert.equal(firstListText.includes(unavailPhrase), false, `${locale} preset shortcut list must NOT spam unavailable: ${firstListText}`);
-    assert.ok(firstListText.includes("—"), `${locale} empty shortcut slots should show —`);
     const countsNote = {
       "zh-CN": "此来源不提供快捷栏物品数量。",
       "en-US": "Shortcut item counts are unavailable from this source.",
@@ -739,11 +722,11 @@ try {
     await page.locator(".lo-panel").evaluate(el => { el.scrollTop = el.scrollHeight; });
     await page.waitForTimeout(40);
     await shot(page, `fb07-settings-shortcuts-${locale}`);
-    record(`FB-07-${locale}: 武家庇佑 label + clean Shrine preset shortcuts + single coverage note`);
+    record(`FB-07-${locale}: zero 氏族 + clean 3-column Shrine preset view + single coverage note`);
 
     // Import loadout JSON & verify all 11 closed exclusion reasons
     const importText = await page.evaluate(() => JSON.stringify(window.__wave2.importFixture));
-    await page.locator(".lo-actions input[type=file]").setInputFiles({
+    await page.locator("[data-loadout-review-file]").setInputFiles({
       name: "wave2-loadout.json",
       mimeType: "application/json",
       buffer: Buffer.from(importText),
@@ -845,7 +828,7 @@ try {
 
     // Enter 配装 cleanly
     await page.locator(".character-sections > button").nth(2).click();
-    await page.locator(".lo-stats").waitFor();
+    await page.locator(".lo-level-banner").waitFor();
     await shot(page, "fb01-verified-unblocked-loadout");
     record("FB-01-positive-legacy: legacy verified localStorage reconciled read-only, cleared, unblocked 配装 & Jade shortcut");
 
@@ -861,7 +844,7 @@ try {
     await page.locator('[data-state="verified"]').waitFor();
     assert.equal(await page.evaluate(() => localStorage.getItem("nioh3-live-equipment-add")), null);
     await page.locator(".character-sections > button").nth(2).click();
-    await page.locator(".lo-stats").waitFor();
+    await page.locator(".lo-level-banner").waitFor();
     record("FB-01-positive-immediate: entering 配装 works immediately after verified live add without clicking 准备另一件装备");
     await page.close();
   }

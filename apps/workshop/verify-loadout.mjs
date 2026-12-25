@@ -7,7 +7,7 @@ import { chromium } from "playwright";
 import { installLoadoutFixture } from "./loadout-fixture.mjs";
 
 const {values} = parseArgs({options:{"out-dir":{type:"string"}}});
-const out = resolve(values["out-dir"] || join(process.env.NIOH3_BUILD_ROOT,"deliverables/v0824-planning/wave2-browser"));
+const out = resolve(values["out-dir"] || join(process.env.NIOH3_BUILD_ROOT,"deliverables/v0825-planning/wave2-browser"));
 await mkdir(out,{recursive:true});
 const compiled = await build({
   stdin:{contents:"import {markUnavailable} from './apps/tauri/pc30001-data'; require('./apps/workshop/main'); markUnavailable('');",
@@ -21,7 +21,7 @@ const asset = suffix => compiled.outputFiles.find(f=>f.path.endsWith(suffix)).te
 const html = '<!doctype html><html><head><meta charset="UTF-8"><style>'+asset(".css")+
   '</style></head><body><div id="root"></div><script>'+asset(".js").replaceAll("</script","<\\/script")+'</script></body></html>';
 const browser = await chromium.launch();
-const report = {boundary:"Scripted Chromium, production Workshop components, synthetic PC 3.0.2.0 bridge only (Module A UI, Module B deferred)",
+const report = {boundary:"Scripted Chromium, production Workshop components, synthetic PC 3.0.2.0/3.1.1.0 bridge only (PR #78 3-column UI + Module A UI, Module B deferred)",
   cases:[],errors:[],screenshots:[],passed:false};
 let page;
 const shot = async name => {
@@ -38,9 +38,9 @@ const rows = () => page.locator(".topbar").evaluate(bar => {
 async function measure(record,view) {
   const metrics = await page.evaluate(() => {
     const issues = [];
-    const nodes = document.querySelectorAll(".character-sections,.character-sections *, .character-toolbar button, .save-picker button, .lo-panel, .lo-panel *, .lo-dialog, .lo-dialog *");
+    const nodes = document.querySelectorAll(".character-sections,.character-sections *, .character-toolbar button, .save-picker button, .lo-panel, .lo-panel *, .lo-dialog[open], .lo-dialog[open] *");
     for (const node of nodes) {
-      if (!node.clientWidth || node.matches("option,optgroup,input[type=checkbox]")) continue;
+      if (!node.clientWidth || node.matches("option,optgroup,input[type=checkbox],input[type=number]")) continue;
       const rect = node.getBoundingClientRect();
       const css = getComputedStyle(node);
       if (node.scrollWidth > node.clientWidth+1 || rect.right > innerWidth+1 || rect.left < -1 ||
@@ -49,12 +49,14 @@ async function measure(record,view) {
       }
     }
     if (document.documentElement.scrollWidth>innerWidth) issues.push("document overflow");
-    const modal = document.querySelector(".lo-dialog");
+    const modal = document.querySelector(".lo-dialog[open]");
     if (modal && modal.querySelector("footer").getBoundingClientRect().bottom>innerHeight) issues.push("footer");
-    for (const button of document.querySelectorAll(".character-toolbar button,.lo-panel button,.lo-dialog button")) {
+    for (const button of document.querySelectorAll(".character-toolbar button,.lo-panel button,.lo-dialog[open] button")) {
       if (button.clientWidth && button.scrollHeight > button.clientHeight+1) issues.push(["button height",button.textContent]);
     }
-    return {issues,visibleStyles:[...document.querySelectorAll(".lo-styles>section")].filter(n=>n.clientWidth).length,
+    const workspace = document.querySelector(".lo-workspace");
+    const columns = workspace ? getComputedStyle(workspace).gridTemplateColumns.split(" ").filter(Boolean).length : 0;
+    return {issues,columns,
       viewport:[innerWidth,innerHeight,devicePixelRatio],scale:document.documentElement.dataset.fontScale};
   });
   record.views[view] = metrics;
@@ -67,7 +69,7 @@ const calls = () => page.evaluate(()=>window.fixtureCalls.map(c=>c.method));
 const writes = methods => methods.filter(m=>/commit|execute|_edit$|_apply|_write|_add$/.test(m));
 const importFile = async (waitSelector = ".lo-diff select") => {
   const text = await page.evaluate(()=>JSON.stringify(window.importFixture));
-  await page.locator(".lo-actions input[type=file]").setInputFiles({name:"loadout.json",mimeType:"application/json",buffer:Buffer.from(text)});
+  await page.locator("[data-loadout-review-file]").setInputFiles({name:"loadout.json",mimeType:"application/json",buffer:Buffer.from(text)});
   await page.locator(waitSelector).first().waitFor();
 };
 const samplePresetName = {
@@ -103,6 +105,16 @@ const exportNoticeCopy = {
     "en-US": "The last exported loadout file could not be found (it may have been moved or deleted).",
     "ja-JP": "直前に出力した装備構成ファイルが見つかりません（移動または削除された可能性があります）。",
   },
+};
+const yinTalisman5397 = {
+  "zh-CN": "夺灵符",
+  "en-US": "Extraction Talisman",
+  "ja-JP": "奪霊符",
+};
+const setTwoPieceCopy = {
+  "zh-CN": "2件",
+  "en-US": "2 pc",
+  "ja-JP": "2 揃え",
 };
 
 try {
@@ -170,28 +182,65 @@ try {
           await input.fill(value);
         }
         await tabs.nth(2).click();
-        const source = page.locator(".lo-actions select").first();
-        await page.locator(".lo-stats").waitFor();
-        assert.equal(await source.locator("option").count(),3);
+        await page.locator(".lo-level-banner").waitFor();
+        // Verify PR #78 3-column workspace DOM structure
+        assert.equal(await page.locator(".lo-sidebar").count(),1);
+        assert.equal(await page.locator(".lo-main").count(),1);
+        assert.equal(await page.locator(".lo-right").count(),1);
+        assert.equal(await page.locator("[data-loadout-presets] .lo-nav-item").count(),2);
         assert.equal(await page.locator(".character-currencies,.character-list,.character-side").count(),0);
-        assert.equal(await page.locator(".lo-cores .lo-row").count(),8);
+        assert.equal(await page.locator(".lo-equip-grid .lo-item-card").count(),11);
+        // Verify Yang 2 + Yin 6 Onmyo talismans and 25807 clean "—" fallback
+        assert.equal(await page.locator(".lo-yang-grid .lo-item-card").count(),2);
+        assert.equal(await page.locator(".lo-yin-grid .lo-onmyo-card").count(),6);
+        assert.equal(await page.locator(".lo-yin-grid .lo-onmyo-card .lo-onmyo-name").nth(0).innerText(), yinTalisman5397[locale]);
+        assert.equal(await page.locator(".lo-yin-grid .lo-onmyo-card .lo-onmyo-name").nth(1).innerText(), "—");
+        assert.equal((await page.locator(".lo-yin-grid").innerText()).includes("待映射阴阳符"), false);
+        // Verify -1 Set Bonus Requirements raises 1-piece sets to displayCount 2
+        const setCounts = await page.locator(".lo-set-list .lo-set-count").allInnerTexts();
+        assert.equal(setCounts.length, 2);
+        assert.ok(setCounts.every(c => c === setTwoPieceCopy[locale]), JSON.stringify(setCounts));
+        // Verify localized Yang/Yin labels
+        const yangText = await page.locator(".lo-yang-grid").innerText();
+        const yinText = await page.locator(".lo-yin-grid").innerText();
+        assert.match(yangText, locale==="en-US" ? /Yang 1[\s\S]*Yang 2/ : locale==="ja-JP" ? /陽 1[\s\S]*陽 2/ : /阳 1[\s\S]*阳 2/);
+        assert.match(yinText, locale==="en-US" ? /Yin 1[\s\S]*Yin 6/ : locale==="ja-JP" ? /陰 1[\s\S]*陰 6/ : /阴 1[\s\S]*阴 6/);
+        assert.equal(await page.locator(".lo-settings").count(), 0);
         await card(2);
         await measure(record,"active");
+        if (width>=1280 && scale<=100) assert.equal(record.views.active.columns, 3);
         assert.doesNotMatch(await page.locator(".character-page").innerText(),/fixture-account|0x[0-9a-f]+/i);
-        await page.locator(".lo-settings summary").click();
-        await page.locator(".lo-styles section:visible details summary").first().click();
+        // Expand an equipment card to verify effects list
+        await page.locator(".lo-equip-grid details.lo-item-card summary").first().click();
         await measure(record,"expanded");
-        await page.locator(".lo-styles section:visible details summary").first().click();
-        await page.locator(".lo-settings summary").click();
+        await page.locator(".lo-equip-grid details.lo-item-card summary").first().click();
+        // Verify style toggle (Samurai <-> Ninja)
+        const styleButtons = page.locator(".lo-segmented button");
+        assert.equal(await styleButtons.count(), 2);
+        await styleButtons.nth(1).click();
+        assert.equal(await styleButtons.nth(1).getAttribute("aria-pressed"), "true");
+        await styleButtons.nth(0).click();
+        assert.equal(await styleButtons.nth(0).getAttribute("aria-pressed"), "true");
+        // Verify pinned key affixes modal (open, pin, verify right-sidebar row, close, unpin)
+        await page.locator(".lo-kw-manage-btn").click();
+        const effectsDlg = page.locator(".lo-effects-dialog[open]");
+        await effectsDlg.waitFor();
+        await measure(record,"effects_modal");
+        if (width===1280 && scale===100) await shot(locale+"-effects-modal");
+        await effectsDlg.locator(".lo-dlg-row input[type=checkbox]").first().check();
+        await effectsDlg.locator("footer button.primary").click();
+        await effectsDlg.waitFor({state:"detached"});
+        assert.equal(await page.locator(".lo-kw-list .lo-kw-row").count(), 1);
+        await page.locator(".lo-kw-list .lo-kw-remove").first().click();
+        assert.equal(await page.locator(".lo-kw-list").count(), 0);
+
         await page.locator(".lo-panel").evaluate(node=>node.scrollTop=0);
         if (width===1280 && scale===100) await shot(locale+"-active");
-        if (record.views.active.visibleStyles===1) {
-          await page.locator(".lo-switch button").last().click();
-          assert.equal(await page.locator(".lo-styles section").last().isVisible(),true);
-          if (width===1280 && scale===150) await shot(locale+"-narrow");
-        }
-        await source.selectOption("5");
-        await page.locator(".lo-stats b").first().filter({hasText:"180"}).waitFor();
+        if (width===1280 && scale===150) await shot(locale+"-narrow");
+
+        // Switch to Shrine preset 6 (index 5)
+        await page.locator('[data-loadout-source="preset:5"]').click();
+        await page.locator(".lo-level-banner strong").filter({hasText:"180"}).waitFor();
         await measure(record,"preset");
         if (width===1280 && scale===100) {
           await shot(locale+"-preset");
@@ -199,14 +248,14 @@ try {
         if (runModuleAFlow) {
           // 0a) Native Save-As cancelled -> zero false notice, zero alert
           await page.evaluate(()=>{ window.__exportLoadoutMode = "cancel"; });
-          await page.locator(".lo-actions button").first().click();
+          await page.locator("[data-loadout-export]").click();
           await page.waitForFunction(()=>window.exportCalls.length === 1);
           assert.equal(await page.locator(".lo-export-notice").count(),0);
           assert.equal(await page.locator(".lo-panel > [role=alert]").count(),0);
 
           // 0b) Native Save-As confirmed -> long Windows path banner + one-click Explorer reveal
           await page.evaluate(()=>{ window.__exportLoadoutMode = "native"; });
-          await page.locator(".lo-actions button").first().click();
+          await page.locator("[data-loadout-export]").click();
           const notice = page.locator(".lo-export-notice[role=status]");
           await notice.waitFor();
           const exportCall = await page.evaluate(()=>window.exportCalls.at(-1));
@@ -245,7 +294,7 @@ try {
               delete window.review.revealExportedLoadout;
             });
             const download = page.waitForEvent("download");
-            await page.locator(".lo-actions button").first().click();
+            await page.locator("[data-loadout-export]").click();
             const file = await download;
             assert.equal(file.suggestedFilename(),"nioh3-loadout-preset-6.json");
             const chunks = [];
@@ -264,7 +313,7 @@ try {
           }
         }
         await importFile();
-        const dialog = page.locator(".lo-dialog");
+        const dialog = page.locator(".lo-dialog[open]");
         const action = dialog.locator("footer button.primary");
         // Verify Module A mode strip exposes ONLY 2 tabs (items + preset) and ZERO Module B equip tab
         const modeTabs = dialog.locator(".lo-mode-tabs [role=tab]");
@@ -321,8 +370,6 @@ try {
           "ja-JP":["不足","候補複数","蔵に保管中","非対応","同等品"],
         };
         assert.ok(statusWords[locale].every(word=>status.some(s=>s.includes(word))),JSON.stringify(status));
-        assert.match(await page.locator(".lo-cores").innerText(),locale==="en-US"?/Yang 1[\s\S]*Yin 6/:
-          locale==="ja-JP"?/陽 1[\s\S]*陰 6/:/阳 1[\s\S]*阴 6/);
         record.localizedBindings = true;
         await dialog.locator("footer button").last().focus();
         await page.keyboard.press("Tab");
@@ -330,7 +377,7 @@ try {
         await page.keyboard.press("Shift+Tab");
         assert.ok(await dialog.evaluate(d=>d.querySelector("footer button:last-child")===document.activeElement));
         await dialog.locator(".lo-diff select").selectOption({index:1});
-        await page.waitForFunction(()=>document.querySelector(".lo-dialog footer .primary:enabled"));
+        await page.waitForFunction(()=>document.querySelector(".lo-dialog[open] footer .primary:enabled"));
         assert.equal(await total.innerText(),"1");
         assert.equal(await checked.count(),1);
         await family.selectOption("scroll");
@@ -351,7 +398,7 @@ try {
         assert.deepEqual(writes(await calls()),[]);
         await page.keyboard.press("Escape");
         await dialog.waitFor({state:"detached"});
-        await page.waitForFunction(()=>document.activeElement===document.querySelector(".lo-actions button.primary"));
+        await page.waitForFunction(()=>document.activeElement===document.querySelector("[data-loadout-review-trigger]"));
         assert.equal((await calls()).filter(m=>m==="save.discard").length,1);
 
         if (runModuleAFlow) {
@@ -451,19 +498,19 @@ try {
           await measure(record,"preset_prepared");
           await shot(id+"-preset-prepared");
 
-          // 5) Commit preset -> completion summary -> close -> verify dropdown auto-refreshed with new preset
+          // 5) Commit preset -> completion summary -> close -> verify sidebar presets auto-refreshed with new preset
           await dialog.locator("footer button.primary").click();
           await dialog.locator("[role=status]").filter({hasText:/3/}).waitFor();
           await measure(record,"preset_committed");
           await shot(id+"-preset-committed");
           await dialog.locator("footer button").last().click();
           await dialog.waitFor({state:"detached"});
-          await page.waitForFunction(()=>document.querySelectorAll(".lo-actions select option").length===4);
-          await page.waitForFunction(()=>document.activeElement===document.querySelector(".lo-actions button.primary"));
-          const optionTexts = await source.locator("option").allInnerTexts();
-          assert.ok(optionTexts.some(t=>t.includes(samplePresetName[locale])),JSON.stringify(optionTexts));
-          await source.selectOption("2");
-          await page.locator(".lo-stats b").first().filter({hasText:"200"}).waitFor();
+          await page.waitForFunction(()=>document.querySelectorAll("[data-loadout-presets] .lo-nav-item").length===3);
+          await page.waitForFunction(()=>document.activeElement===document.querySelector("[data-loadout-review-trigger]"));
+          const presetTexts = await page.locator("[data-loadout-presets] .lo-nav-item").allInnerTexts();
+          assert.ok(presetTexts.some(t=>t.includes(samplePresetName[locale])),JSON.stringify(presetTexts));
+          await page.locator('[data-loadout-source="preset:2"]').click();
+          await page.locator(".lo-level-banner strong").filter({hasText:"200"}).waitFor();
           await measure(record,"preset_dropdown_refreshed");
           await shot(id+"-preset-dropdown");
 
@@ -478,7 +525,7 @@ try {
           await shot(id+"-preset-blocked-full");
           await page.keyboard.press("Escape");
           await dialog.waitFor({state:"detached"});
-          await page.waitForFunction(()=>document.activeElement===document.querySelector(".lo-actions button.primary"));
+          await page.waitForFunction(()=>document.activeElement===document.querySelector("[data-loadout-review-trigger]"));
 
           record.moduleAFlowPassed = true;
           assert.equal((await calls()).filter(m=>m==="save.commit").length,2);
@@ -486,9 +533,9 @@ try {
 
         await page.locator(".character-modes button").first().click();
         await page.waitForFunction(()=>window.fixtureCalls.some(c=>c.method==="runtime.loadout_detail"));
-        await page.locator(".lo-stats").waitFor();
-        assert.ok(await page.locator(".lo-actions button.primary").isDisabled());
-        assert.equal(await page.locator(".lo-actions input").count(),0);
+        await page.locator(".lo-level-banner").waitFor();
+        assert.ok(await page.locator("[data-loadout-review-trigger]").isDisabled());
+        assert.equal(await page.locator("[data-loadout-review-file]").count(),0);
         await measure(record,"live");
         record.methods = await calls();
         assert.ok(!record.methods.includes("runtime.menu_selection"));
@@ -503,7 +550,7 @@ try {
           await follow.click();
           await page.waitForFunction(()=>window.fixtureCalls.some(c=>c.method==="runtime.menu_selection"));
           await tabs.nth(2).click();
-          await page.locator(".lo-stats").waitFor();
+          await page.locator(".lo-level-banner").waitFor();
           const count = (await calls()).filter(m=>m==="runtime.menu_selection").length;
           await page.waitForTimeout(380);
           assert.equal((await calls()).filter(m=>m==="runtime.menu_selection").length,count);
@@ -519,7 +566,7 @@ try {
       }
     }
   }
-  assert.equal(report.screenshots.length,81 + 6 * 10);
+  assert.equal(report.screenshots.length,144);
   report.passed = true;
 } catch (error) {
   report.errors.push(String(error));

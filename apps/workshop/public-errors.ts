@@ -576,6 +576,7 @@ export function publicError(
     [/COMPATIBILITY_RESOURCE_CONTEXT_CHANGED/,"当前游戏版本与工作室已加载的数据不一致。请在下方选择当前运行的 Nioh3.exe，再重新打开工作室并准备计划。游戏无需关闭。"],
     [/COMPATIBILITY_FEATURE_UNSUPPORTED/,"当前游戏版本号不支持这项操作，继续使用可能出现 bug，操作前请先备份存档。请查看兼容提示中的功能范围，改用存档模式或等待工具更新。"],
     [/not the digest this surface pins|EXECUTABLE_DIGEST_MISMATCH/,"这份游戏程序与已验证版本不同。请查看兼容提示，核对存档备份后再继续实时操作。"],
+    [/executable hash mismatch/i,"当前游戏程序版本或校验值与支持的版本不匹配。请更新 Nioh 3 Studio 到最新版本，或在 Steam 中验证游戏文件完整性。"],
     [
       /no contiguous run of \d+ free scroll slots|All 400 scroll slots/i,
       "存档里没有足够的空绘卷栏位（最多 400 张），本次没有写入。请先在游戏里处理掉一些绘卷再添加。",

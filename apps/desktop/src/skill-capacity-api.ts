@@ -22,7 +22,8 @@ export interface SkillCapacityResult {
     regions: {id: number; name: string; era: string; score: number; level: number; tier_claimed: number;
       rewards: {tier: number; reward: SkillReward; claimed: boolean}[]}[];
     shops: (Omit<SkillReward, 'count'> & {
-      id: string; group: number; price: number; bought: number; remaining: number | null;
+      id: string; shop_key?: number; group: number; price: number; bought: number; remaining: number | null;
+      era?: string | null; region?: string | null; unpurchasable_bug?: boolean;
     })[];
     map_points: SkillPoint[];
     missions: {id: number; name: string; era: string;

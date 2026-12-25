@@ -1,6 +1,6 @@
 import React from "react";
-import type {Report, Era, EraIndex, sudamaScope} from "./skill-capacity-model";
-import {itemName, shopPlaythroughLabel, Reward} from "./skill-capacity-labels";
+import {isUnpurchasableBug, type Report, type Era, type EraIndex, type ShopItem, type sudamaScope} from "./skill-capacity-model";
+import {itemName, shopRegionLabel, shopSharedHeading, Reward} from "./skill-capacity-labels";
 import {currentLocale, localize, localizeFormat} from "./presentation";
 
 // PC 3.0.2.0/3.1.1.0 placement IDs joined to the official enemy and location messages.
@@ -14,6 +14,7 @@ const rewardStatuses = {
   claimed: {glyph: "✓", label: "已领取"},
   unclaimed: {glyph: "◆", label: "未领取"},
   unknown: {glyph: "?", label: "领取状态未知"},
+  bug: {glyph: "!", label: "游戏数据缺陷（3.0.2.0 / 3.1.1.0 mask=0，当前版本商店不刷新）"},
 };
 type RewardStatus = keyof typeof rewardStatuses;
 const claimStatus = (claimed: boolean | null): RewardStatus =>
@@ -21,7 +22,10 @@ const claimStatus = (claimed: boolean | null): RewardStatus =>
 
 function Status({status, label}: {status: RewardStatus; label?: string}) {
   const copy = rewardStatuses[status];
-  return <span className="capacity-reward-status" data-status={status}>
+  return <span
+    className={status === "bug" ? "capacity-reward-status capacity-bug-badge" : "capacity-reward-status"}
+    data-status={status}
+  >
     <span aria-hidden="true">{copy.glyph}</span><span>{label ?? copy.label}</span>
   </span>;
 }
@@ -85,31 +89,52 @@ export function MissionRewards({index, report, era, allEras, playthrough, search
   </div>;
 }
 
+function ShopRow({shop}: {shop: ShopItem}) {
+  const remaining = shop.limit === null ? null : shop.limit - shop.bought;
+  const bug = isUnpurchasableBug(shop);
+  return <div className="capacity-reward-row capacity-shop-row" data-shop-key={shop.shop_key}>
+    <strong className="capacity-reward-label">{itemName(shop)}</strong>
+    <span className="capacity-reward-items">{shop.limit === null
+      ? localizeFormat("已兑换 {count}", {count: shop.bought})
+      : localizeFormat("已兑换 {bought}/{limit}", {bought: shop.bought, limit: shop.limit})}</span>
+    {bug
+      ? <Status status="bug" />
+      : <Status status={claimStatus(remaining === null ? null : remaining === 0)}
+        label={remaining === null ? "剩余数量未知" : remaining === 0 ? "已兑完" : localizeFormat("剩余 {count}", {count: remaining})} />}
+  </div>;
+}
+
 export function SudamaRewards({scope, empty}: {
   scope: ReturnType<typeof sudamaScope>;
   empty: (missing: number, visible: number, total: number) => React.ReactNode;
 }) {
   const {missing, total, visible} = scope;
-  const playthroughs = [...new Set(visible.map(shop => shop.playthrough))];
+  const shared = visible.filter(shop => shop.scope === "shared");
+  const regional = visible.filter(shop => shop.scope === "regional");
+  const sharedPlaythroughs = [...new Set(shared.map(shop => shop.playthrough))];
+  const regionalGroups = new Map<string, {era: string | null; region: string | null; rows: ShopItem[]}>();
+  for (const shop of regional) {
+    const key = `${shop.group}:${shop.era ?? ""}:${shop.region ?? ""}`;
+    const bucket = regionalGroups.get(key) ?? {era: shop.era, region: shop.region, rows: []};
+    bucket.rows.push(shop);
+    regionalGroups.set(key, bucket);
+  }
   return <div className="capacity-reward-list">
+    <p className="capacity-sudama-note">江户与岛原区域魑魅的技能容量道具全周目共享限购 1 次</p>
     {empty(missing, visible.length, total)}
-    {playthroughs.map(count => {
-      const rows = visible.filter(shop => shop.playthrough === count);
+    {sharedPlaythroughs.map(count => {
+      const rows = shared.filter(shop => shop.playthrough === count);
       if (!rows.length) return null;
-      return <section key={count} className="capacity-reward-group">
-        <h3>{shopPlaythroughLabel(count)}</h3>
-        {rows.map(shop => {
-          const remaining = shop.limit === null ? null : shop.limit - shop.bought;
-          return <div className="capacity-reward-row capacity-shop-row" key={shop.category + ":" + shop.item_type}>
-            <strong className="capacity-reward-label">{itemName(shop)}</strong>
-            <span className="capacity-reward-items">{shop.limit === null
-              ? localizeFormat("已兑换 {count}", {count: shop.bought})
-              : localizeFormat("已兑换 {bought}/{limit}", {bought: shop.bought, limit: shop.limit})}</span>
-            <Status status={claimStatus(remaining === null ? null : remaining === 0)}
-              label={remaining === null ? "剩余数量未知" : remaining === 0 ? "已兑完" : localizeFormat("剩余 {count}", {count: remaining})} />
-          </div>;
-        })}
+      return <section key={`shared:${count}`} className="capacity-reward-group">
+        {React.createElement("h3", null, shopSharedHeading(count))}
+        {rows.map(shop => <ShopRow key={shop.key} shop={shop} />)}
       </section>;
     })}
+    {[...regionalGroups.entries()].map(([key, group]) => (
+      <section key={key} className="capacity-reward-group" data-sudama-region={group.region ?? group.era ?? ""}>
+        {React.createElement("h3", null, shopRegionLabel(group.era, group.region))}
+        {group.rows.map(shop => <ShopRow key={shop.key} shop={shop} />)}
+      </section>
+    ))}
   </div>;
 }
