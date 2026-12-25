@@ -15,11 +15,11 @@
 [下载最新版本](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/latest)
 · [查看当前发布说明](packaging/release-notes.md)
 
-## 0.8.26 本地预览
+## 0.8.26 更新内容
 
-公开稳定版仍为 [0.8.25](docs/product/releases/v0.8.25.md)。[本地候选版](docs/product/releases/v0.8.26.md)带来一键护眼模式（`FB-20261226-001`：固定 SHA-256 的独立 `renodx-1.3.0` 与官方 ReShade `6.9.1` 完整 Add-on 版，仅提取 `ReShade64.dll`，**零特效包**，含 Windows HDR v2/v1 与游戏 `config.xml` `<HDR>` 检测、标准版自动备份升级与冲突才弹窗确认）、人物资源按模块解耦（`FB-20261225-001`：修复新加入武家缺少贡献记录时的误报、隔离灵银地金/残思/武功/武家读写并收敛 `< 300 B` 日志）、PC `3.0.2.0`/`3.1.1.0` 称号进度解锁（非零 `selector` 如修罗战场 `8915`、零计数已有讨伐行及全部 30 条事件行；8 个 Steam 奖杯旁路键与缺失讨伐行保持只读）、存档模式配装「直接应用到当前穿戴」（Module B Scope 1：22 个武士/忍者装备与绘卷槽位原子更新、`no_changes` 检测与精确 22 槽统计；魂核保持不变），以及后台 worker 弹窗抑制、`stderr`/退出码采集与启动报错分类加固。
+已正式发布 [0.8.26 稳定版](docs/product/releases/v0.8.26.md)（[直链下载 EXE](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/download/v0.8.26/Nioh3Studio-0.8.26-win-x64.exe)）：带来一键护眼模式（`FB-20261226-001`：固定 SHA-256 的独立 `renodx-1.3.0` 与官方 ReShade `6.9.1` 完整 Add-on 版，仅提取 `ReShade64.dll`，**零特效包**，含 Windows HDR v2/v1 与游戏 `config.xml` `<HDR>` 检测、标准版自动备份升级与冲突才弹窗确认，并修复手动步骤 3 `renodx-nioh3-sdr.addon64` 被误替换的正则碰撞）、人物资源按模块解耦（`FB-20261225-001`：修复新加入武家缺少贡献记录时的误报、隔离灵银地金/残思/武功/武家读写并收敛 `< 300 B` 日志，实机 PC `3.1.1.0` 已通过残思往返验证）、PC `3.0.2.0`/`3.1.1.0` 称号进度解锁（非零 `selector` 如修罗战场 `8915`、零计数已有讨伐行及全部 30 条事件行；8 个 Steam 奖杯旁路键与缺失讨伐行保持只读）、存档模式配装「直接应用到当前穿戴」（Module B Scope 1：22 个武士/忍者装备与绘卷槽位原子更新、`no_changes` 检测与精确统计，实机 `SAVEDATA02` 已通过提交/回读/还原验证；魂核保持不变），以及后台 worker 弹窗抑制、`stderr`/退出码采集与启动报错分类加固。
 
-实机 PC `3.1.1.0` 验收与外层 EXE WebView2 目检将在启动游戏后补齐。
+通过全部离线/契约/三语外层 EXE WebView2 目检（`15/15` 截图）、PC `3.1.1.0` 实机验收及只读 Tier-2 探针校验（魂核直装 Scope 2、缺失讨伐行、武功联机同步持久性及 PC `2.0.2.0` 实机资源写入仍保持边界说明）。
 
 ## 0.8.25 更新回顾
 
