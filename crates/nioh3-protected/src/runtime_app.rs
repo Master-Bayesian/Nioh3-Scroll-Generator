@@ -403,22 +403,62 @@ impl RuntimeApplication {
             "Generation resources are not loaded for this operation; prepare it again after selecting a supported game"))
     }
 
+    #[cfg(windows)]
+    fn pc3_executable_selection(
+        path: &str,
+    ) -> Result<nioh3_worker::engine::ContextSelection, HostError> {
+        let version = nioh3_runtime::file_version(path).map_err(HostError::from_runtime)?;
+        let actual = version.tuple();
+        if !nioh3_data::is_pc3_supported_version(actual) {
+            return Err(HostError::rejected(format!(
+                "Unsupported PC 3.x game executable version {}.{}.{}.{}",
+                actual.0, actual.1, actual.2, actual.3
+            )));
+        }
+        Ok(nioh3_worker::engine::ContextSelection::Production(
+            nioh3_worker::GameFileVersion(actual.0, actual.1, actual.2, actual.3),
+        ))
+    }
+
+    fn deferred_completion_selection(
+        &self,
+        loader: &DeferredContext,
+    ) -> Result<nioh3_worker::engine::ContextSelection, HostError> {
+        if let Some(selection) = loader.selection {
+            return Ok(selection);
+        }
+        if !self.uses_pc30001() {
+            return Ok(nioh3_worker::engine::ContextSelection::Production(
+                nioh3_worker::GameFileVersion(2, 0, 2, 0),
+            ));
+        }
+        #[cfg(windows)]
+        {
+            let path = std::env::var_os("NIOH3_PC30001_EXECUTABLE")
+                .and_then(|value| value.into_string().ok())
+                .filter(|value| !value.is_empty())
+                .ok_or_else(|| {
+                    HostError::rejected(
+                        "PC 3.x completion requires a valid NIOH3_PC30001_EXECUTABLE path",
+                    )
+                })?;
+            Self::pc3_executable_selection(&path)
+        }
+        #[cfg(not(windows))]
+        {
+            Err(HostError::from_runtime(
+                nioh3_runtime::RuntimeError::UnsupportedPlatform,
+            ))
+        }
+    }
+
     fn completion_plan(
         &self,
         params: &Value,
         cancel: &std::sync::atomic::AtomicBool,
     ) -> Result<Value, HostError> {
         if let Some(loader) = &self.context_loader {
-            let selection =
-                loader
-                    .selection
-                    .unwrap_or(nioh3_worker::engine::ContextSelection::Production(
-                        if self.uses_pc30001() {
-                            nioh3_worker::GameFileVersion(3, 0, 1, 0)
-                        } else {
-                            nioh3_worker::GameFileVersion(2, 0, 2, 0)
-                        },
-                    ));
+            let selection = self.deferred_completion_selection(loader)?;
             let engine = nioh3_worker::engine::Engine::load(
                 &self.data_root,
                 &loader.contract_dir,
@@ -443,16 +483,7 @@ impl RuntimeApplication {
     /// work with the game closed and must not replace a live target's context.
     fn completion_prediction(&self, params: &Value) -> Result<Value, HostError> {
         if let Some(loader) = &self.context_loader {
-            let selection =
-                loader
-                    .selection
-                    .unwrap_or(nioh3_worker::engine::ContextSelection::Production(
-                        if self.uses_pc30001() {
-                            nioh3_worker::GameFileVersion(3, 0, 1, 0)
-                        } else {
-                            nioh3_worker::GameFileVersion(2, 0, 2, 0)
-                        },
-                    ));
+            let selection = self.deferred_completion_selection(loader)?;
             let engine = nioh3_worker::engine::Engine::load(
                 &self.data_root,
                 &loader.contract_dir,
@@ -498,14 +529,9 @@ impl RuntimeApplication {
                     let version = nioh3_runtime::file_version(&identity.path)
                         .map_err(HostError::from_runtime)?;
                     let actual = version.tuple();
-                    let (a, b, c, d) = if nioh3_data::is_pc3_supported_version(actual) {
-                        (3, 0, 1, 0)
-                    } else {
-                        actual
-                    };
                     (
                         nioh3_worker::engine::ContextSelection::Production(
-                            nioh3_worker::GameFileVersion(a, b, c, d),
+                            nioh3_worker::GameFileVersion(actual.0, actual.1, actual.2, actual.3),
                         ),
                         Some(actual),
                     )
@@ -4820,5 +4846,77 @@ mod count_reply_tests {
         ));
         assert!(!super::runtime_loadout_version_supported("3.0.1.0", None));
         assert!(!super::runtime_loadout_version_supported("2.0.2.0", None));
+    }
+
+    #[test]
+    fn deferred_completion_selection_preserves_exact_pc3_versions() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let data_root = root.join("data");
+        let contract_dir = root.join("packages/contracts");
+        let state_root =
+            std::env::temp_dir().join(format!("nioh3-deferred-selection-{}", std::process::id()));
+
+        for version in [
+            nioh3_worker::GameFileVersion(3, 0, 1, 0),
+            nioh3_worker::GameFileVersion(3, 0, 2, 0),
+            nioh3_worker::GameFileVersion(3, 1, 1, 0),
+        ] {
+            let expected = nioh3_worker::engine::ContextSelection::Production(version);
+            let app = super::RuntimeApplication::deferred(
+                state_root.clone(),
+                &data_root,
+                &contract_dir,
+                None,
+                Some(expected),
+            )
+            .unwrap();
+            let loader = app.context_loader.as_ref().unwrap();
+            assert_eq!(app.deferred_completion_selection(loader).unwrap(), expected);
+        }
+
+        #[cfg(windows)]
+        {
+            assert!(super::RuntimeApplication::pc3_executable_selection(
+                "Z:\\nonexistent\\Nioh3.exe"
+            )
+            .is_err());
+            if let Ok(path) = std::env::var("NIOH3_PC30001_EXECUTABLE") {
+                if !path.is_empty() {
+                    let version = nioh3_runtime::file_version(&path).unwrap().tuple();
+                    let expected = nioh3_worker::engine::ContextSelection::Production(
+                        nioh3_worker::GameFileVersion(version.0, version.1, version.2, version.3),
+                    );
+                    assert_eq!(
+                        super::RuntimeApplication::pc3_executable_selection(&path).unwrap(),
+                        expected
+                    );
+                    let app = super::RuntimeApplication::deferred(
+                        state_root.clone(),
+                        &data_root,
+                        &contract_dir,
+                        None,
+                        None,
+                    )
+                    .unwrap();
+                    let loader = app.context_loader.as_ref().unwrap();
+                    assert_eq!(app.deferred_completion_selection(loader).unwrap(), expected);
+                    let resolved = nioh3_worker::engine::Engine::load(
+                        &data_root,
+                        &contract_dir,
+                        None,
+                        app.deferred_completion_selection(loader).unwrap(),
+                    )
+                    .unwrap();
+                    let direct = nioh3_worker::engine::Engine::load(
+                        &data_root,
+                        &contract_dir,
+                        None,
+                        expected,
+                    )
+                    .unwrap();
+                    assert_eq!(resolved.context().digest(), direct.context().digest());
+                }
+            }
+        }
     }
 }

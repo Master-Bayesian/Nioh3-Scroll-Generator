@@ -9,21 +9,27 @@ pub(super) struct Budget {
     pub spent: u32,
 }
 impl Budget {
-    pub fn valid(self) -> bool {
+    pub fn valid(self, build: PlayerBuild) -> bool {
         self.spent <= self.earned
             && self.earned <= prestige::MAX_BUDGET
             && self.fame <= 1250
-            && rank_interval(self.fame).is_ok_and(|r| r.rank == self.rank)
+            && rank_interval(build, self.fame).is_ok_and(|r| r.rank == self.rank)
     }
     pub fn json(self) -> Value {
         json!({"fame":self.fame,"rank":self.rank,"earned":self.earned,"spent":self.spent,"available":self.earned-self.spent})
     }
 }
-pub(super) fn project(rows: &[&Title], current: u64, target: u64, before: Budget) -> Option<Value> {
-    if !before.valid() {
+pub(super) fn project(
+    build: PlayerBuild,
+    rows: &[&Title],
+    current: u64,
+    target: u64,
+    before: Budget,
+) -> Option<Value> {
+    if !before.valid(build) {
         return None;
     }
-    let ranks = &catalog_30002().ok()?.ranks;
+    let ranks = &catalog_for_build(build).ok()?.ranks;
     let row = rows.first()?;
     let mut after = before;
     let mut siblings = Vec::new();
@@ -34,14 +40,14 @@ pub(super) fn project(rows: &[&Title], current: u64, target: u64, before: Budget
             claim = Acquisition::Acquired;
             credit = s.fame.min(1250 - after.fame);
             after.fame += credit;
-            let rank = rank_interval(after.fame).ok()?.rank;
+            let rank = rank_interval(build, after.fame).ok()?.rank;
             let points = ranks
                 .get(rank as usize)?
                 .points
                 .checked_sub(ranks.get(after.rank as usize)?.points)?;
             after.earned = after.earned.checked_add(points)?;
             after.rank = rank;
-            if !after.valid() {
+            if !after.valid(build) {
                 return None;
             }
         }

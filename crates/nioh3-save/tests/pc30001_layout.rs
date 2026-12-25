@@ -708,6 +708,50 @@ fn pc30101_revision_layout_and_shura_jade_merchant_spent_rules() {
 }
 
 #[test]
+fn shura_jade_ignores_stray_merchant_spent_tag_on_pc30001_and_requires_adjacent_on_pc30101() {
+    use nioh3_save::shura_jade::snapshot;
+
+    // 0x0300_0001 save with malformed stray 0x23f0_34b1 bytes in an unrelated body region.
+    let mut malformed = jade_fixture(3, 0x12_be75);
+    put(&mut malformed, 0x50_0000, 0x23f0_34b1);
+    put(&mut malformed, 0x50_0004, 0xdead_beef);
+    patch_user_checksum(&mut malformed).unwrap();
+    let snap = snapshot(&malformed).unwrap();
+    assert_eq!(snap.merchant_spent, 0);
+    assert_eq!(snap.count_a, 80);
+
+    // 0x0300_0001 save with a valid-looking 0x23f0_34b1 TLV (width=4, value=99) AND a duplicate
+    // stray 0x23f0_34b1 in unrelated payload regions must still ignore it and report 0.
+    let mut framed = jade_fixture(3, 0x12_be75);
+    put(&mut framed, 0x50_0000, 0x23f0_34b1);
+    put(&mut framed, 0x50_0004, 4);
+    put(&mut framed, 0x50_0008, 99);
+    put(&mut framed, 0x50_1000, 0x23f0_34b1);
+    patch_user_checksum(&mut framed).unwrap();
+    let snap = snapshot(&framed).unwrap();
+    assert_eq!(snap.merchant_spent, 0);
+    assert_eq!(snap.count_a, 80);
+
+    // 0x0301_0001 save missing 0x23f0_34b1 at count_b + 4 must still fail closed,
+    // even if a stray 0x23f0_34b1 TLV exists elsewhere in the body.
+    let mut missing = framed.clone();
+    put(&mut missing, 8, PC30101_REVISION);
+    put(&mut missing, 0x15c, PC30101_REVISION);
+    patch_user_checksum(&mut missing).unwrap();
+    assert!(snapshot(&missing).is_err());
+
+    // 0x0301_0001 save with 0x23f0_34b1 at count_b + 4 succeeds even if stray 0x23f0_34b1
+    // bytes also occur elsewhere in the save body.
+    let counter = 0x43_a689;
+    put(&mut missing, counter + 33, 0x23f0_34b1);
+    put(&mut missing, counter + 37, 4);
+    put(&mut missing, counter + 41, 25);
+    patch_user_checksum(&mut missing).unwrap();
+    let snap = snapshot(&missing).unwrap();
+    assert_eq!(snap.merchant_spent, 25);
+}
+
+#[test]
 #[ignore = "requires a local decrypted PC 3.1.1.0 save via NIOH3_PC3110_PLAINTEXT"]
 fn real_pc3110_plaintext_save_parses_all_subsystems_read_only() {
     let path = std::env::var("NIOH3_PC3110_PLAINTEXT")

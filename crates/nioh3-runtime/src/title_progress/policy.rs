@@ -60,6 +60,7 @@ impl Reason {
 }
 #[derive(Debug)]
 struct TitleEditPolicy<'a> {
+    build: PlayerBuild,
     rows: Vec<&'a Title>,
     current: u64,
     limit: u64,
@@ -67,6 +68,7 @@ struct TitleEditPolicy<'a> {
 }
 impl<'a> TitleEditPolicy<'a> {
     fn for_group(
+        build: PlayerBuild,
         mut rows: Vec<&'a Title>,
         order: Option<&[u32]>,
         eligible: &BTreeSet<u32>,
@@ -125,12 +127,12 @@ impl<'a> TitleEditPolicy<'a> {
         if awards.clone().any(|s| !eligible.contains(&s.id)) {
             return Err(Reason::Eligibility);
         }
-        let before = budget.filter(|b| b.valid()).ok_or(Reason::Reward)?;
+        let before = budget.filter(|b| b.valid(build)).ok_or(Reason::Reward)?;
         for threshold in awards
             .map(|s| u64::from(s.threshold))
             .collect::<BTreeSet<_>>()
         {
-            if project(&rows, current, threshold, before).is_none() {
+            if project(build, &rows, current, threshold, before).is_none() {
                 limit = threshold.saturating_sub(1);
                 if limit <= current {
                     return Err(Reason::Reward);
@@ -144,6 +146,7 @@ impl<'a> TitleEditPolicy<'a> {
             return Err(Reason::Writer);
         }
         Ok(Self {
+            build,
             rows,
             current,
             limit,
@@ -157,7 +160,8 @@ impl<'a> TitleEditPolicy<'a> {
         if target > self.limit {
             return Err(ReviewError::TargetLimit);
         }
-        project(&self.rows, self.current, target, self.before).ok_or(ReviewError::RewardInvalid)
+        project(self.build, &self.rows, self.current, target, self.before)
+            .ok_or(ReviewError::RewardInvalid)
     }
 }
 
@@ -297,6 +301,7 @@ pub(super) fn once(
             .find(|c| c.id == row.category_id && c.node.is_some())
             .map(Budget::from);
         let policy = TitleEditPolicy::for_group(
+            build,
             rows,
             order.as_deref(),
             gates.as_ref().map_or(&empty, |g| &g.allowed),
@@ -380,9 +385,9 @@ pub(super) fn once(
 #[path = "policy_tests.rs"]
 mod tests;
 
-/// Check every compact receipt field against this catalog, without a process.
-pub fn valid_plan(plan: &Value) -> bool {
-    fn rebuild(p: &Value) -> Option<Value> {
+/// Check every compact receipt field against one build's catalog, without a process.
+pub fn valid_plan_for_build(build: PlayerBuild, plan: &Value) -> bool {
+    fn rebuild(build: PlayerBuild, p: &Value) -> Option<Value> {
         let parse = |k: &str| u32::try_from(p[k].as_u64()?).ok();
         let key = parse("key")?;
         let kind = u8::try_from(parse("kind")?).ok()?;
@@ -397,7 +402,7 @@ pub fn valid_plan(plan: &Value) -> bool {
         };
         let mut rows = Vec::new();
         let mut ids = Vec::new();
-        for def in catalog_30002()
+        for def in catalog_for_build(build)
             .ok()?
             .titles
             .iter()
@@ -429,6 +434,7 @@ pub fn valid_plan(plan: &Value) -> bool {
             ids.push(u32::try_from(s["id"].as_u64()?).ok()?)
         }
         let policy = TitleEditPolicy::for_group(
+            build,
             rows.iter().collect(),
             Some(&ids),
             &ids.iter().copied().collect(),
@@ -441,5 +447,12 @@ pub fn valid_plan(plan: &Value) -> bool {
         plan["review_id"] = p["review_id"].clone();
         Some(plan)
     }
-    rebuild(plan).as_ref() == Some(plan)
+    rebuild(build, plan).as_ref() == Some(plan)
+}
+
+/// Check every compact receipt field against any supported PC 3.x catalog, without a process.
+pub fn valid_plan(plan: &Value) -> bool {
+    [PlayerBuild::Pc30002, PlayerBuild::Pc30101]
+        .into_iter()
+        .any(|build| valid_plan_for_build(build, plan))
 }

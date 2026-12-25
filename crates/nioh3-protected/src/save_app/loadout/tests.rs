@@ -700,6 +700,7 @@ fn loadout_capacity_aliases_and_storage() -> std::result::Result<(), Box<dyn std
         view: &view,
         data: &data,
         installed,
+        build: BUILD,
     };
     assert!(target.can_add(Family::Equipment, 1));
     assert!(!target.can_add(Family::Equipment, 2));

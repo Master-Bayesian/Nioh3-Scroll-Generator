@@ -22,6 +22,7 @@ fn group(kind: u8, key: u32, count: u64) -> Vec<Title> {
 fn policy(rows: &[Title], b: Budget) -> Result<TitleEditPolicy<'_>, Reason> {
     let ids = rows.iter().map(|s| s.id).collect::<Vec<_>>();
     TitleEditPolicy::for_group(
+        PlayerBuild::Pc30002,
         rows.iter().collect(),
         Some(&ids),
         &ids.iter().copied().collect(),

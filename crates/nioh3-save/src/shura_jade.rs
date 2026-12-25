@@ -20,13 +20,7 @@ const BOON_KEYS: [u32; 6] = [0x67f9, 0x5f35, 0x0360, 0xfd37, 0x3b1e, 0x59e5];
 const STAT_COUNT: usize = 0x384;
 const STAT_INDEX: usize = 0x330;
 const MERCHANT_SPENT_TAG: u32 = 0x23f0_34b1;
-const TAGS: [u32; 5] = [
-    0xd0b555fa,
-    0x85c4fdb4,
-    0x62918096,
-    0x36f6c11e,
-    MERCHANT_SPENT_TAG,
-];
+const TAGS: [u32; 4] = [0xd0b555fa, 0x85c4fdb4, 0x62918096, 0x36f6c11e];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Edit {
@@ -128,7 +122,6 @@ fn locate(plain: &[u8]) -> Result<Fields, SaveReadError> {
             0x85c4fdb4 => 1,
             0x62918096 => 2,
             0x36f6c11e => 3,
-            MERCHANT_SPENT_TAG => 4,
             _ => continue,
         };
         if tags[index].replace(position).is_some() {
@@ -147,8 +140,15 @@ fn locate(plain: &[u8]) -> Result<Fields, SaveReadError> {
     let count_a = scalar(0, 4)?;
     let flag = scalar(1, 1).ok();
     let count_b = scalar(2, 4)?;
-    let merchant_spent = if revision == PC30101_REVISION || tags[4].is_some() {
-        Some(scalar(4, 4)?)
+    let merchant_spent = if revision == PC30101_REVISION {
+        let tag = count_b + 4;
+        if u32::from_le_bytes(word(body, tag)?) != MERCHANT_SPENT_TAG {
+            return Err(invalid("missing cumulative boon field"));
+        }
+        if u32::from_le_bytes(word(body, tag + 4)?) as usize != 4 || tag + 12 > body.len() {
+            return Err(invalid("malformed cumulative boon field"));
+        }
+        Some(tag + 8)
     } else {
         None
     };

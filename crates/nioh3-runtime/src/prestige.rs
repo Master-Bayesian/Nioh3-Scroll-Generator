@@ -156,7 +156,7 @@ fn validate_rank(build: PlayerBuild, id: u32, rank: u32, fame: u32) -> Result<()
             "0..=22 interval=0..=1100".to_owned()
         }
         PlayerBuild::Pc30002 | PlayerBuild::Pc30101 => {
-            let interval = crate::title_progress::rank_interval(fame)?;
+            let interval = crate::title_progress::rank_interval(build, fame)?;
             if rank <= interval.last.level && fame <= interval.last.fame && rank == interval.rank {
                 return Ok(());
             }

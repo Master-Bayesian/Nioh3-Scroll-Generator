@@ -62,7 +62,11 @@ impl<const W: usize> Table<W> {
         let expected = end + tail;
         let observed = read_count(data);
         let digest = sha256_hex(data);
-        let sha = shas.first().copied().unwrap_or("");
+        let expected_sha256 = shas
+            .iter()
+            .map(|candidate| &candidate[..candidate.len().min(12)])
+            .collect::<Vec<_>>()
+            .join("|");
         let reasons = [
             (data.len() != expected, "length"),
             (!data.starts_with(&MAGIC), "magic"),
@@ -83,7 +87,7 @@ impl<const W: usize> Table<W> {
             });
             let show =
                 |n: Option<usize>| n.map_or_else(|| "unavailable".to_owned(), |v| v.to_string());
-            return Err(format!("PC30001_INVALID_DATA: archive 03 member {ordinal} reasons={} expected_length={expected} observed_length={} header_bytes={} header_hex={header} expected_magic=00220420 observed_count={} expected_rows={count} stride={W} tail={tail} implied_stride={} expected_sha256={sha:.12} actual_sha256={digest:.12}",reasons.join(","),data.len(),data.len().min(8),show(observed),show(implied)));
+            return Err(format!("PC30001_INVALID_DATA: archive 03 member {ordinal} reasons={} expected_length={expected} observed_length={} header_bytes={} header_hex={header} expected_magic=00220420 observed_count={} expected_rows={count} stride={W} tail={tail} implied_stride={} expected_sha256={expected_sha256} actual_sha256={digest:.12}",reasons.join(","),data.len(),data.len().min(8),show(observed),show(implied)));
         }
         let matched = shas.iter().position(|candidate| *candidate == digest);
         Ok((
@@ -1217,6 +1221,19 @@ mod tests {
             bad[0] = 1;
             failure(&bad[..12], "length,magic,count")?;
         }
+        let alt_sha = "1111111111112222222222223333333333334444444444445555555555556666";
+        let multi_err =
+            Table::<2>::parse_checked_versioned(&reference[..12], 282, 2, 1, &[&sha, alt_sha])
+                .err()
+                .ok_or("expected multi-version structural rejection")?;
+        assert!(
+            multi_err.contains(&format!(
+                "expected_sha256={}|{} ",
+                &sha[..12],
+                &alt_sha[..12]
+            )),
+            "{multi_err}"
+        );
         Ok(())
     }
 

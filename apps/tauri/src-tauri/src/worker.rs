@@ -1418,6 +1418,7 @@ mod installed_tests {
 
     #[test]
     fn installed_worker_frames() {
+        use crate::game_version::{FileVersionReader, WindowsFileVersionReader};
         use crate::pc30001_test_input::{game, input};
         use std::io::{Read, Write};
         let (Some(game), Some(search), Some(protected)) = (
@@ -1427,7 +1428,9 @@ mod installed_tests {
         ) else {
             return;
         };
+        let installed_version = WindowsFileVersionReader.read(&game).unwrap().dotted();
         let mut completed = Vec::new();
+        let mut offline_context_digest = Value::Null;
         let mut prediction = Value::Null;
         let mut saved = Value::Null;
         for (role, executable) in [
@@ -1446,7 +1449,7 @@ mod installed_tests {
                     .arg(std::env::temp_dir().join(format!("w2c-{role}-{}", std::process::id())));
             }
             if role != "runtime" {
-                command.args(["--game-file-version", "3.0.1.0"]);
+                command.args(["--game-file-version", &installed_version]);
             }
             let mut child = command
                 .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.."))
@@ -1483,6 +1486,8 @@ mod installed_tests {
             let handshake = send("handshake", json!({}));
             assert_eq!(handshake["contract_digest"], schemas.digest);
             if role == "offline_search" {
+                offline_context_digest = handshake["context"]["context_digest"].clone();
+                assert!(offline_context_digest.is_string());
                 let query = json!({"playthrough":5,"calamity_extra":true,"revision":2,"rarity":5,"level":200,
                     "primary_effect_ids":[],"required_secondary_ids":[],"required_secondary_id_groups":[],
                     "grace_effect_id":null,"minimum_roll_percent_by_effect_id":[],"auxiliary":{
@@ -1590,6 +1595,10 @@ mod installed_tests {
                 assert_eq!(detail["attempts"], 3);
                 assert!(detail["branches"].as_array().unwrap().len() > 1);
                 if role == "save" {
+                    assert_eq!(
+                        handshake["context"]["context_digest"],
+                        offline_context_digest
+                    );
                     saved = result;
                 } else {
                     assert_eq!(result, saved);

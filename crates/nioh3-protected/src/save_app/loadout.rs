@@ -136,6 +136,7 @@ struct Target<'a> {
     view: &'a ReadOnlySnapshot,
     data: &'a Path,
     installed: &'a mut pc30001::Installed,
+    build: &'static str,
 }
 
 fn candidates(
@@ -491,7 +492,7 @@ impl Target<'_> {
         // Source digest pins all banks, including keys, high identity words and padding.
         let prefix = sha256_bytes(
             json!([
-                BUILD,
+                self.build,
                 params["save_id"],
                 params["source_sha256"],
                 params["package"]
@@ -897,12 +898,13 @@ impl SaveApplication {
             view: &view,
             data: &self.data_root,
             installed,
+            build,
         };
         if op == "loadout_review" {
             let package = parse(params["package"].as_str().ok_or_else(invalid)?)?;
             let mut result = target.review(params, &package)?;
             let token =
-                sha256_bytes(format!("{BUILD}/{}/{params}/{result}", new_snapshot_id()).as_bytes());
+                sha256_bytes(format!("{build}/{}/{params}/{result}", new_snapshot_id()).as_bytes());
             self.loadout_review = Some(Review {
                 token: token.clone(),
                 expires: Instant::now() + PLAN_TTL,

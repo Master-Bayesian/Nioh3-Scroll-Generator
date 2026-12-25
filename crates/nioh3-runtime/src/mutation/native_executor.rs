@@ -455,9 +455,25 @@ impl<T: LiveAddTransport> NativeLiveAddExecutor<T> {
         let candidate_run = self.layout == PC_V202_LIVE_ADD_CANDIDATE
             || self.display_version == CANDIDATE_DISPLAY_VERSION;
         let refusal = |detail: &'static str| dispatch_error(detail);
+        let pc3_label = |display: &str| -> String {
+            if display == crate::pc30001::DISPLAY {
+                "PC 3.00.01".to_owned()
+            } else if crate::pc30001::is_pc3_display(display) {
+                display.to_owned()
+            } else if self.layout == crate::mutation::native_abi::PC_V30002_LIVE_ADD {
+                crate::pc30001::V30002_DISPLAY.to_owned()
+            } else if self.layout == crate::mutation::native_abi::PC_V30101_LIVE_ADD {
+                crate::pc30001::V30101_DISPLAY.to_owned()
+            } else {
+                "PC 3.00.01".to_owned()
+            }
+        };
         let Some(binding) = accepted_live_add_binding(&self.layout, &self.display_version) else {
             return Err(if pc30001 {
-                refusal("PC 3.00.01 live addition requires the pinned ABI and transport")
+                dispatch_error(format!(
+                    "{} live addition requires the pinned ABI and transport",
+                    pc3_label(&self.display_version)
+                ))
             } else if candidate_run {
                 refusal("Candidate live addition requires the pinned PC v2.02 layout and version")
             } else {
@@ -466,7 +482,10 @@ impl<T: LiveAddTransport> NativeLiveAddExecutor<T> {
         };
         if self.transport.profile_id() != binding.layout.profile_id {
             return Err(if pc30001 {
-                refusal("PC 3.00.01 live addition requires the pinned ABI and transport")
+                dispatch_error(format!(
+                    "{} live addition requires the pinned ABI and transport",
+                    pc3_label(binding.display_version)
+                ))
             } else if candidate_run {
                 refusal("Candidate live addition requires the pinned PC v2.02 executable")
             } else {
@@ -487,7 +506,10 @@ impl<T: LiveAddTransport> NativeLiveAddExecutor<T> {
                 .is_some_and(|actual| actual.eq_ignore_ascii_case(expected));
             if !matches {
                 if crate::pc30001::is_pc3_display(binding.display_version) {
-                    return Err(refusal("PC 3.00.01 executable hash mismatch"));
+                    return Err(dispatch_error(format!(
+                        "{} executable hash mismatch",
+                        pc3_label(binding.display_version)
+                    )));
                 }
                 return Err(refusal(
                     "Candidate live addition requires the pinned PC v2.02 executable",
@@ -5612,4 +5634,101 @@ pub fn verify_post_resume_for_helper(
     )
     .map_err(|failure| failure.error)?;
     Ok((barrier, verification.passes, verification.resurrected))
+}
+
+#[cfg(test)]
+mod pc3_binding_error_tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+    use crate::mutation::native_abi::{PC_V30001_LIVE_ADD, PC_V30002_LIVE_ADD, PC_V30101_LIVE_ADD};
+    use crate::pc30001::{DISPLAY, V30002_DISPLAY, V30101_DISPLAY};
+
+    struct StubTransport {
+        profile: &'static str,
+        sha256: Option<String>,
+    }
+
+    impl LiveAddTransport for StubTransport {
+        fn pid(&self) -> u32 {
+            1
+        }
+        fn profile_id(&self) -> &'static str {
+            self.profile
+        }
+        fn module_base(&mut self) -> Result<u64, RuntimeError> {
+            Ok(0x0001_4000_0000)
+        }
+        fn creation_time(&mut self) -> Result<String, RuntimeError> {
+            Ok("1".into())
+        }
+        fn read(&mut self, _address: u64, _size: usize) -> Result<Vec<u8>, RuntimeError> {
+            Ok(Vec::new())
+        }
+        fn ping(&mut self) -> Result<Value, RuntimeError> {
+            Ok(json!({}))
+        }
+        fn dispatch(
+            &mut self,
+            _mode: DispatchMode,
+            _params: &Value,
+        ) -> Result<Value, RuntimeError> {
+            Ok(json!({}))
+        }
+        fn status(&mut self, _operation_id: &str) -> Result<Value, RuntimeError> {
+            Ok(json!({}))
+        }
+        fn release(&mut self, _operation_id: &str) -> Result<Value, RuntimeError> {
+            Ok(json!({}))
+        }
+        fn operation_known(&mut self, _operation_id: &str) -> bool {
+            false
+        }
+        fn safe_to_shutdown(&mut self) -> bool {
+            true
+        }
+        fn owner_retained(&mut self) -> bool {
+            false
+        }
+        fn executable_sha256(&mut self) -> Result<Option<String>, RuntimeError> {
+            Ok(self.sha256.clone())
+        }
+    }
+
+    #[test]
+    fn pc3_binding_refusal_messages_report_exact_version() {
+        for (layout, display, expected_label) in [
+            (PC_V30001_LIVE_ADD, DISPLAY, "PC 3.00.01"),
+            (PC_V30002_LIVE_ADD, V30002_DISPLAY, V30002_DISPLAY),
+            (PC_V30101_LIVE_ADD, V30101_DISPLAY, V30101_DISPLAY),
+        ] {
+            let mut hash_exec = NativeLiveAddExecutor::new(
+                StubTransport {
+                    profile: layout.profile_id,
+                    sha256: Some("0".repeat(64)),
+                },
+                layout,
+                display,
+            );
+            let err = hash_exec.require_accepted_binding().unwrap_err();
+            assert_eq!(
+                err.to_string(),
+                format!("{expected_label} executable hash mismatch")
+            );
+
+            let mut profile_exec = NativeLiveAddExecutor::new(
+                StubTransport {
+                    profile: "wrong-profile",
+                    sha256: Some("0".repeat(64)),
+                },
+                layout,
+                display,
+            );
+            let err = profile_exec.require_accepted_binding().unwrap_err();
+            assert_eq!(
+                err.to_string(),
+                format!("{expected_label} live addition requires the pinned ABI and transport")
+            );
+        }
+    }
 }

@@ -501,8 +501,12 @@ fn every_category_uses_the_shared_inclusive_thresholds() {
             }
         }
     }
-    assert_eq!(
-        crate::title_progress::rank_interval(u32::MAX).unwrap().rank,
-        25
-    );
+    for build in [PlayerBuild::Pc30002, PlayerBuild::Pc30101] {
+        assert_eq!(
+            crate::title_progress::rank_interval(build, u32::MAX)
+                .unwrap()
+                .rank,
+            25
+        );
+    }
 }

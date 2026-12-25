@@ -9,7 +9,8 @@ use crate::pc30001;
 use crate::player_build::PlayerBuild;
 use crate::RuntimeError;
 pub use policy::{
-    inspect, inspect_for_build, valid_plan, Review, ReviewError, Selection, WriterCapability,
+    inspect, inspect_for_build, valid_plan, valid_plan_for_build, Review, ReviewError, Selection,
+    WriterCapability,
 };
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -644,8 +645,8 @@ pub(crate) struct RankInterval {
     pub last: &'static Rank,
 }
 
-pub(crate) fn rank_interval(fame: u32) -> Result<RankInterval, RuntimeError> {
-    let ranks = &catalog_30002()?.ranks;
+pub(crate) fn rank_interval(build: PlayerBuild, fame: u32) -> Result<RankInterval, RuntimeError> {
+    let ranks = &catalog_for_build(build)?.ranks;
     let last = ranks.last().ok_or_else(|| invalid("empty rank catalog"))?;
     let index = ranks
         .partition_point(|r| r.fame <= fame)

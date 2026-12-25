@@ -101,7 +101,7 @@ impl Input {
         let current = p["current"].as_str()?.parse::<u64>().ok()?;
         let target = p["target"].as_str()?.parse::<u64>().ok()?;
         if !r.sites_verified
-            || !crate::title_progress::valid_plan(p)
+            || !crate::title_progress::valid_plan_for_build(r.build, p)
             || current >= target
             || nonce == 0
             || r.expected.is_none()
