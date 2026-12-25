@@ -261,14 +261,26 @@ try {
         assert.equal((await calls()).filter(m=>m==="save.discard").length,1);
 
         if (runModuleAFlow) {
-          // 1) Blocked preset tab while missing items exist
+          // 1) Blocked preset tab while missing items exist (+ WAI-ARIA ArrowRight/ArrowLeft tab switching)
           await importFile();
+          await dialog.locator("#lo-tab-items").focus();
+          await page.keyboard.press("ArrowRight");
+          await dialog.locator(".lo-preset-blockers").waitFor();
+          assert.equal(await dialog.locator("#lo-tab-preset").getAttribute("aria-selected"),"true");
+          assert.ok(await dialog.locator("#lo-tab-preset").evaluate(el=>document.activeElement===el));
+          await page.keyboard.press("ArrowLeft");
+          assert.equal(await dialog.locator("#lo-tab-items").getAttribute("aria-selected"),"true");
+          assert.ok(await dialog.locator("#lo-tab-items").evaluate(el=>document.activeElement===el));
           await dialog.locator("#lo-tab-preset").click();
           await dialog.locator(".lo-preset-blockers").waitFor();
           assert.equal(await dialog.locator("#lo-tab-preset").getAttribute("aria-selected"),"true");
           assert.ok(await dialog.locator(".lo-preset-blockers [data-blocker='missing_items']").isVisible());
           assert.ok(await dialog.locator("footer button.primary").isDisabled());
           assert.doesNotMatch(await dialog.innerText(),/氏族/);
+          if (locale === "ja-JP") {
+            const statsText = await dialog.locator(".lo-write-stats").innerText();
+            assert.ok(statsText.includes("蔵") && !statsText.includes("倉庫"), statsText);
+          }
           const formCols = await dialog.locator(".lo-preset-form").evaluate(n=>getComputedStyle(n).gridTemplateColumns.split(" ").length);
           assert.equal(formCols, width<=850 ? 1 : 2);
           await measure(record,"preset_blocked_missing");
@@ -276,6 +288,7 @@ try {
           // Jump back to items via blocker shortcut, commit items, recover, then chain to preset write
           await dialog.locator(".lo-preset-blockers button").click();
           await dialog.locator(".lo-diff select").selectOption({index:1});
+          const callsBeforeItemsFlow = (await calls()).length;
           await action.click();
           await dialog.locator("footer input").check();
           assert.deepEqual(writes(await calls()),[]);
@@ -285,10 +298,22 @@ try {
           await dialog.locator("footer button").first().click();
           await dialog.locator("footer button.primary").waitFor();
           assert.equal((await calls()).filter(m=>m==="save.operation").length,1);
+          // H1 regression: LoadoutPanel must NOT fire background loadout_index/loadout_detail while modal is open.
+          const duringItemsModal = (await calls()).slice(callsBeforeItemsFlow);
+          assert.equal(
+            duringItemsModal.filter(m=>m==="save.loadout_index" || m==="save.loadout_detail").length,
+            0,
+            "LoadoutPanel fired background reload while modal was open: " + JSON.stringify(duringItemsModal),
+          );
 
           // 2) Seamless refresh chaining: Refresh & continue to preset write -> lands on preset-ready
+          const callsBeforeChain = (await calls()).length;
           await dialog.locator("footer button.primary").click();
           await dialog.locator("#lo-preset-slot").waitFor();
+          const chainCalls = (await calls()).slice(callsBeforeChain);
+          assert.equal(chainCalls.filter(m=>m==="save.loadout_index").length,1,JSON.stringify(chainCalls));
+          assert.equal(chainCalls.filter(m=>m==="save.loadout_detail").length,1,JSON.stringify(chainCalls));
+          assert.equal(chainCalls.filter(m=>m==="save.loadout_review").length,1,JSON.stringify(chainCalls));
           assert.equal(await dialog.locator("#lo-tab-preset").getAttribute("aria-selected"),"true");
           assert.equal(await dialog.locator("#lo-preset-slot option").count(),18);
           assert.equal(await dialog.locator(".lo-preset-blockers").count(),0);

@@ -11723,6 +11723,22 @@
     "刷新并继续写入预设": [
       "Refresh & continue to preset write",
       "更新してプリセット書き込みへ進む"
+    ],
+    "未确认预设写入成功，请重新读取存档。": [
+      "Preset write was not confirmed. Reload the save.",
+      "プリセット書き込みを確認できませんでした。セーブを再読み込みしてください。"
+    ],
+    "已提交预设写入但未收到回执；切勿重复写入预设，请先检查或重新读取存档。": [
+      "Preset write submitted without a receipt; do not write the preset again. Check the receipt or reload the save.",
+      "プリセット書き込みの応答を確認できませんでした。再書き込みせず、記録の確認またはセーブの再読み込みを行ってください。"
+    ],
+    "仓库{suffix}": [
+      "Storehouse{suffix}",
+      "蔵{suffix}"
+    ],
+    "该稀有度的魂核不能带有星号标记": [
+      "Soul cores of this rarity cannot carry star markers",
+      "この希少度の魂代には星マークを付けられません"
     ]
   },
   "game": {

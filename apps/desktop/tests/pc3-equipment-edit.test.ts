@@ -146,10 +146,19 @@ test("PC 3.0.x soul cores update star markers on pick and allow up to 2 stars", 
   assert.equal(soulCoreKeepsMarker(true, false, "random"), false);
 
   assert.equal(maxStarMarkers(true, true), 2);
-  assert.equal(maxStarMarkers(true, false), 1);
-  assert.equal(maxStarMarkers(false, true), 1);
+  assert.equal(maxStarMarkers(true, true, 0), 0);
+  assert.equal(maxStarMarkers(true, true, 1), 0);
+  assert.equal(maxStarMarkers(true, true, 2), 1);
+  assert.equal(maxStarMarkers(true, true, 3), 2);
+  assert.equal(maxStarMarkers(true, true, 4), 2);
+  assert.equal(maxStarMarkers(true, true, 5), 2);
+  assert.equal(maxStarMarkers(true, false, 0), 1);
+  assert.equal(maxStarMarkers(true, false, 5), 1);
+  assert.equal(maxStarMarkers(false, true, 0), 1);
+  assert.equal(maxStarMarkers(false, true, 5), 1);
   assert.ok(locales.ui[starMarkerLimitMessage(2)]?.every(Boolean));
   assert.ok(locales.ui[starMarkerLimitMessage(1)]?.every(Boolean));
+  assert.ok(locales.ui[starMarkerLimitMessage(0)]?.every(Boolean));
 
   // PC 3.0.x replacement updates to the newly picked effect's true star marker.
   assert.equal(resolveSlotStarMarker({

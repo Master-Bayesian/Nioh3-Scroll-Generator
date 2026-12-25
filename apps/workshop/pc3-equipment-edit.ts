@@ -556,13 +556,25 @@ export function soulCoreKeepsMarker(isPc30001: boolean, soulCore: boolean | unde
   return !isPc30001 && !!soulCore && role === "random";
 }
 
-/** PC 3.0.x soul cores allow up to 2 valid star shrine-offer effects (matching pc30001_lifecycle.rs). */
-export function maxStarMarkers(isPc30001: boolean, soulCore: boolean | undefined): number {
-  return isPc30001 && !!soulCore ? 2 : 1;
+/** PC 3.0.x soul cores allow rarity-bounded star markers: R0/R1=0, R2=1, R3+=2 (matching pc30001_lifecycle.rs). */
+export function maxStarMarkers(
+  isPc30001: boolean,
+  soulCore: boolean | undefined,
+  rarity?: number | null,
+): number {
+  if (!isPc30001 || !soulCore) return 1;
+  if (rarity === undefined || rarity === null) return 2;
+  if (rarity <= 1) return 0;
+  if (rarity === 2) return 1;
+  return 2;
 }
 
 export const starMarkerLimitMessage = (maxStars: number) =>
-  maxStars === 2 ? "魂核星号标记超过两个，游戏不会生成这样的魂核" : "星号标记超过一个，游戏不会生成这样的装备";
+  maxStars <= 0
+    ? "该稀有度的魂核不能带有星号标记"
+    : maxStars === 2
+      ? "魂核星号标记超过两个，游戏不会生成这样的魂核"
+      : "星号标记超过一个，游戏不会生成这样的装备";
 
 /** Effective star marker for a slot: unchanged slots keep saved state; PC 3.0.x soul core replacements update to the new effect's marker. */
 export function resolveSlotStarMarker(params: {

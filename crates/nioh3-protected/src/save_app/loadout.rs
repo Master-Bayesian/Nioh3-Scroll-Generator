@@ -150,7 +150,7 @@ fn candidates(
             && rec["item_id"] == local.payload.id()
             && equivalent(rec, &recipe(&local.payload, role)?)
         {
-            if local.payload.eligible(role) {
+            if local.payload.preset_eligible(role) {
                 targets.push(j)
             } else {
                 ineligible = true;
@@ -805,7 +805,6 @@ impl SaveApplication {
             .ok_or_else(unsupported)?;
         let pc = installed.equipment;
         let exe = installed.executable.clone();
-        let previous = self.loadout_review.take();
         let (hash, inventory) = self.current_inventory(&id)?;
         let decrypted = inventory.decrypted();
         let view = nioh3_save::loadout::inspect(decrypted.as_bytes(), selection(params)?)
@@ -814,6 +813,7 @@ impl SaveApplication {
             let snapshot = sha256_bytes(format!("{BUILD}/{id}/{hash}").as_bytes());
             return project(&view, params, &snapshot, Some(&hash), pc, &exe);
         }
+        let previous = self.loadout_review.take();
         if params["source_sha256"] != hash {
             return Err(stale());
         }

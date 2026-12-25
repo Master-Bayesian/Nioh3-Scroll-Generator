@@ -1639,3 +1639,307 @@ fn loadout_prepare_preset_end_to_end_and_guards(
     fs::remove_dir_all(tmp)?;
     Ok(())
 }
+
+#[test]
+fn loadout_candidates_unify_soul_core_and_scroll_preset_eligibility() -> Result<()> {
+    use nioh3_domain::loadout::Local;
+    for (role, bank, good, bad) in [
+        (ItemRole::SoulCore, Bank::Held, 0x80u32, 0x480u32),
+        (
+            ItemRole::Scroll,
+            Bank::ScrollMain,
+            0x0100_0000u32,
+            0x0100_0400u32,
+        ),
+    ] {
+        let mk = |index: usize, flags: u32, key: u32, id64: u32| {
+            let mut payload = Payload([0; 0xe8]);
+            payload.0[0..2].copy_from_slice(&48491u16.to_le_bytes());
+            payload.0[24..28].copy_from_slice(&flags.to_le_bytes());
+            payload.0[28..32].copy_from_slice(&key.to_le_bytes());
+            payload.0[40..44].copy_from_slice(&id64.to_le_bytes());
+            Local {
+                bank,
+                index,
+                payload,
+                worn: None,
+            }
+        };
+        let purified = mk(0, good, 10, 1001);
+        let unpurified = mk(1, bad, 11, 1002);
+        let rec = recipe(&purified.payload, role)?;
+
+        // Unpurified + purified duplicate resolves unambiguously to the purified copy.
+        let (edges, inactive) = candidates(&rec, role, &[unpurified.clone(), purified.clone()])?;
+        assert_eq!(edges, vec![1]);
+        assert!(inactive);
+        let assigned = resolve(&[edges], &[]).map_err(decode_error)?;
+        assert_eq!(assigned, vec![Demand::Assigned(1)]);
+
+        // Unpurified alone is classified ineligible (never equivalent_local_recipe).
+        let (only_bad_edges, only_bad_inactive) = candidates(&rec, role, &[unpurified])?;
+        assert!(only_bad_edges.is_empty());
+        assert!(only_bad_inactive);
+    }
+    Ok(())
+}
+
+#[test]
+fn loadout_readonly_index_and_detail_preserve_pending_review_token(
+) -> std::result::Result<(), Box<dyn std::error::Error>> {
+    let Some(exe) = std::env::var_os("NIOH3_PC30001_EXECUTABLE") else {
+        return Ok(());
+    };
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let tmp = std::env::temp_dir().join(format!("loadout-h1-token-{}", new_snapshot_id()));
+    let path = tmp.join("123/SAVEDATA00/SAVEDATA.BIN");
+    fs::create_dir_all(path.parent().ok_or("directory")?)?;
+    let pc = crate::pc30001::installed()?;
+
+    let mut plain = synthetic()?;
+    let layout = UserLayout::Pc30001;
+    let h0 = layout.equipment(0).ok_or("h0")?;
+    plain[h0..h0 + 2].copy_from_slice(&48491u16.to_le_bytes());
+    u32_at(&mut plain, h0 + 0x18, 0x0000_0080);
+    u32_at(&mut plain, h0 + 0x1c, 31);
+    u32_at(&mut plain, h0 + 0x28, 6001);
+    u32_at(&mut plain, h0 + 0xe8, 17);
+    u32_at(&mut plain, h0 + 0xec, 17);
+    nioh3_save::patch_user_checksum(&mut plain)?;
+    fs::write(&path, nioh3_save::crypto::encrypt_container(&plain)?)?;
+
+    let mut app = SaveApplication::from_pc30001_with_contract(
+        tmp.join("state"),
+        &root.join("data"),
+        exe.clone().into(),
+        GameFileVersion(3, 0, 2, 0),
+        &root.join("packages/contracts"),
+        None,
+    )?;
+    let id = "f".repeat(32);
+    app.saves.insert(id.clone(), path.clone());
+    let hash = sha256_file(&path)?;
+    let index = app.dispatch("loadout_index", json!({"save_id": id}))?;
+    let (_, inventory) = app.current_inventory(&id)?;
+    let mut view =
+        inspect(inventory.decrypted().as_bytes(), SourceSelection::Active).map_err(decode_error)?;
+    view.active.positions = Default::default();
+    view.active.positions[22] = Some(
+        view.inventory
+            .iter()
+            .find(|r| r.bank == Bank::Held && r.index == 0)
+            .ok_or("core")?
+            .payload
+            .clone(),
+    );
+    let snap_ref = index["loadout_index"]["snapshot_ref"]
+        .as_str()
+        .ok_or("snapshot_ref")?;
+    let pkg = project(
+        &view,
+        &json!({"save_id": id, "snapshot_ref": snap_ref, "selection": {"kind": "active"}}),
+        snap_ref,
+        Some(&hash),
+        pc,
+        Path::new(&exe),
+    )?["loadout_detail"]["package"]
+        .take();
+
+    // H1 regression: loadout_review -> loadout_index -> loadout_detail -> prepare_loadout_preset must succeed.
+    let reviewed = app.dispatch(
+        "loadout_review",
+        json!({
+            "save_id": id,
+            "source_sha256": hash,
+            "scope": "all",
+            "choices": [],
+            "package": pkg.to_string(),
+        }),
+    )?;
+    let review_ref = reviewed["loadout_review"]["review_ref"]
+        .as_str()
+        .ok_or("review_ref")?
+        .to_string();
+    let idx2 = app.dispatch("loadout_index", json!({"save_id": id}))?;
+    let snap2 = idx2["loadout_index"]["snapshot_ref"]
+        .as_str()
+        .ok_or("snap2")?;
+    let _detail2 = app.dispatch(
+        "loadout_detail",
+        json!({
+            "save_id": id,
+            "snapshot_ref": snap2,
+            "selection": {"kind": "active"},
+        }),
+    )?;
+
+    let prep_req = json!({
+        "save_id": id,
+        "source_sha256": hash,
+        "review_ref": review_ref,
+        "preset_index": 0,
+        "preset_name": "H1 Keep Token",
+        "lock_referenced_items": true,
+    });
+    let plan = app.dispatch("prepare_loadout_preset", prep_req.clone())?;
+    assert_eq!(plan["kind"], json!("edit"));
+    assert_eq!(
+        plan["preview"]["loadout_preset"]["preset_name"],
+        json!("H1 Keep Token")
+    );
+
+    // Single-use consumption still enforced: 2nd prepare with the same review_ref returns LOADOUT_STALE.
+    assert_eq!(
+        app.dispatch("prepare_loadout_preset", prep_req),
+        Err(stale())
+    );
+
+    fs::remove_dir_all(tmp)?;
+    Ok(())
+}
+
+#[test]
+fn loadout_review_unpurified_soul_core_matches_preset_eligibility(
+) -> std::result::Result<(), Box<dyn std::error::Error>> {
+    let Some(exe) = std::env::var_os("NIOH3_PC30001_EXECUTABLE") else {
+        return Ok(());
+    };
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let tmp = std::env::temp_dir().join(format!("loadout-m1-core-{}", new_snapshot_id()));
+    let path_both = tmp.join("123/SAVEDATA00/SAVEDATA.BIN");
+    let path_only_unpurified = tmp.join("123/SAVEDATA01/SAVEDATA.BIN");
+    fs::create_dir_all(path_both.parent().ok_or("dir")?)?;
+    fs::create_dir_all(path_only_unpurified.parent().ok_or("dir")?)?;
+    let pc = crate::pc30001::installed()?;
+    let layout = UserLayout::Pc30001;
+
+    // Build a template Soul Core record (48491) in Held[0] (unpurified) and Held[1] (purified).
+    let mut plain_both = synthetic()?;
+    let h0 = layout.equipment(0).ok_or("h0")?;
+    let h1 = layout.equipment(1).ok_or("h1")?;
+    for (off, flags, key, id64) in [
+        (h0, 0x0000_0480u32, 41u32, 7001u32),
+        (h1, 0x0000_0080, 42, 7002),
+    ] {
+        plain_both[off..off + 2].copy_from_slice(&48491u16.to_le_bytes());
+        u32_at(&mut plain_both, off + 0x18, flags);
+        u32_at(&mut plain_both, off + 0x1c, key);
+        u32_at(&mut plain_both, off + 0x28, id64);
+        u32_at(&mut plain_both, off + 0xe8, 17);
+        u32_at(&mut plain_both, off + 0xec, 17);
+    }
+    nioh3_save::patch_user_checksum(&mut plain_both)?;
+    fs::write(
+        &path_both,
+        nioh3_save::crypto::encrypt_container(&plain_both)?,
+    )?;
+
+    // Build a second save containing ONLY the unpurified Soul Core in Held[0].
+    let mut plain_only = plain_both.clone();
+    plain_only[h1..h1 + 240].fill(0);
+    nioh3_save::patch_user_checksum(&mut plain_only)?;
+    fs::write(
+        &path_only_unpurified,
+        nioh3_save::crypto::encrypt_container(&plain_only)?,
+    )?;
+
+    let mut app = SaveApplication::from_pc30001_with_contract(
+        tmp.join("state"),
+        &root.join("data"),
+        exe.clone().into(),
+        GameFileVersion(3, 0, 2, 0),
+        &root.join("packages/contracts"),
+        None,
+    )?;
+    let id_both = "1".repeat(32);
+    let id_only = "2".repeat(32);
+    app.saves.insert(id_both.clone(), path_both.clone());
+    app.saves
+        .insert(id_only.clone(), path_only_unpurified.clone());
+
+    let hash_both = sha256_file(&path_both)?;
+    let idx = app.dispatch("loadout_index", json!({"save_id": id_both}))?;
+    let snap = idx["loadout_index"]["snapshot_ref"]
+        .as_str()
+        .ok_or("snap")?;
+    let (_, inv_both) = app.current_inventory(&id_both)?;
+    let mut view =
+        inspect(inv_both.decrypted().as_bytes(), SourceSelection::Active).map_err(decode_error)?;
+    view.active.positions = Default::default();
+    view.active.positions[22] = Some(
+        view.inventory
+            .iter()
+            .find(|r| r.bank == Bank::Held && r.index == 1)
+            .ok_or("purified core")?
+            .payload
+            .clone(),
+    );
+    let pkg = project(
+        &view,
+        &json!({"save_id": id_both, "snapshot_ref": snap, "selection": {"kind": "active"}}),
+        snap,
+        Some(&hash_both),
+        pc,
+        Path::new(&exe),
+    )?["loadout_detail"]["package"]
+        .take();
+
+    // Case 1: 1 unpurified + 1 purified equivalent Soul Core -> auto-selects purified, zero ambiguity, preset_ready.
+    let rev_both = app.dispatch(
+        "loadout_review",
+        json!({
+            "save_id": id_both,
+            "source_sha256": hash_both,
+            "scope": "all",
+            "choices": [],
+            "package": pkg.to_string(),
+        }),
+    )?;
+    assert_eq!(rev_both["loadout_review"]["counts"]["ambiguous"], json!(0));
+    assert_eq!(rev_both["loadout_review"]["counts"]["matched"], json!(1));
+    assert_eq!(
+        rev_both["loadout_review"]["rows"][0]["status"],
+        json!("equivalent_local_recipe")
+    );
+    assert_eq!(
+        rev_both["loadout_review"]["write_readiness"]["preset_ready"],
+        json!(true)
+    );
+    assert_eq!(
+        rev_both["loadout_review"]["write_readiness"]["preset_blockers"],
+        json!([])
+    );
+
+    // Case 2: Only unpurified Soul Core -> ineligible (NOT equivalent_local_recipe), blocks preset with ineligible_items.
+    let hash_only = sha256_file(&path_only_unpurified)?;
+    let rev_only = app.dispatch(
+        "loadout_review",
+        json!({
+            "save_id": id_only,
+            "source_sha256": hash_only,
+            "scope": "all",
+            "choices": [],
+            "package": pkg.to_string(),
+        }),
+    )?;
+    assert_eq!(rev_only["loadout_review"]["counts"]["matched"], json!(0));
+    assert_eq!(
+        rev_only["loadout_review"]["rows"][0]["status"],
+        json!("unsupported")
+    );
+    assert_eq!(
+        rev_only["loadout_review"]["rows"][0]["exclusion"],
+        json!("ineligible")
+    );
+    assert_eq!(
+        rev_only["loadout_review"]["write_readiness"]["preset_ready"],
+        json!(false)
+    );
+    assert_eq!(
+        rev_only["loadout_review"]["write_readiness"]["preset_blockers"],
+        json!(["ineligible_items"])
+    );
+
+    fs::remove_dir_all(tmp)?;
+    Ok(())
+}

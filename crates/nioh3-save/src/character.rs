@@ -1560,6 +1560,10 @@ pub struct EquipmentPatch {
     /// The game's 喜好项目 (favourite) mark.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub favorite: Option<bool>,
+    /// Record `+0x0C` (u16): Soul Core / Scroll reroll counter (`word(record, 0x0C)`).
+    /// Internal host-computed field; never exposed on frozen wire schemas.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reroll_count: Option<u16>,
 }
 
 /// Apply `patch` to a copy of `record`.
@@ -1577,6 +1581,7 @@ pub fn patch_equipment(record: &[u8], patch: &EquipmentPatch) -> Result<Vec<u8>,
     put16(0x06, patch.level);
     put16(0x08, patch.level_before_forge);
     put16(0x0A, patch.plus);
+    put16(0x0C, patch.reroll_count);
     if let Some(familiarity) = patch.familiarity {
         patched[0x14..0x18].copy_from_slice(&familiarity.to_le_bytes());
     }
@@ -2320,6 +2325,34 @@ mod tests {
         assert_eq!(starred[0x4C + 0xE] & !0x04, record[0x4C + 0xE] & !0x04);
         let plain = patch_equipment(&starred, &with(false)).unwrap();
         assert_eq!(plain[0x4C + 0xE] & 0x04, 0);
+    }
+
+    #[test]
+    fn equipment_patch_writes_and_preserves_reroll_count_at_0x0c() {
+        let record = forged_record();
+        assert_eq!(u16::from_le_bytes([record[0x0C], record[0x0D]]), 0);
+        let unchanged = patch_equipment(&record, &EquipmentPatch::default()).unwrap();
+        assert_eq!(u16::from_le_bytes([unchanged[0x0C], unchanged[0x0D]]), 0);
+
+        let bumped = patch_equipment(
+            &record,
+            &EquipmentPatch {
+                reroll_count: Some(7),
+                ..EquipmentPatch::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(u16::from_le_bytes([bumped[0x0C], bumped[0x0D]]), 7);
+
+        let preserved = patch_equipment(
+            &bumped,
+            &EquipmentPatch {
+                locked: Some(true),
+                ..EquipmentPatch::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(u16::from_le_bytes([preserved[0x0C], preserved[0x0D]]), 7);
     }
 
     #[test]

@@ -1015,3 +1015,155 @@ fn purified_crucible_r5_weapons_preserve_r4_only_grace_at_roll_zero() -> Result<
 
     Ok(())
 }
+
+#[test]
+fn soul_core_r0_r1_r2_star_legality_parity() -> Result<(), String> {
+    let Some(exe) = crate::pc30001_test_input::game() else {
+        return Ok(());
+    };
+    let e = Box::leak(Box::new(Equipment::load(&exe)?));
+    const CORE_ID: u16 = 0xD7A6;
+    const LEVEL: u16 = 100;
+    let tpl = e.r.item(CORE_ID)?;
+    let innates = nioh3_pc30001::equipment_rules::innate(tpl);
+    let item = e.rules().item(CORE_ID).ok_or("core rules item")?;
+    let mut used_groups = vec![
+        word(e.r.effect(innates[0])?, 2),
+        word(e.r.effect(innates[1])?, 2),
+    ];
+    let mut used_cats: Vec<u16> = used_groups
+        .iter()
+        .map(|&g| e.r.group(g).map(|r| word(r, 36) & 63))
+        .collect::<Result<_, _>>()?;
+    let mut pick_r2_star = || -> Result<u16, String> {
+        for cand in e.rules().random_pool(item, 2) {
+            let row = e.r.effect(cand.effect_id)?;
+            if row[0x20] & 8 == 0 || long(row, 0x1C) & 0x200 != 0 {
+                continue;
+            }
+            let g = word(row, 2);
+            let c = word(e.r.group(g)?, 36) & 63;
+            if used_groups.contains(&g) || used_cats.contains(&c) {
+                continue;
+            }
+            used_groups.push(g);
+            used_cats.push(c);
+            return Ok(cand.effect_id);
+        }
+        Err("missing R2 star effect".into())
+    };
+    let r2_star_a = pick_r2_star()?;
+    let r2_star_b = pick_r2_star()?;
+
+    let build_core = |rarity: u8,
+                      reroll_count: u16,
+                      slots: &[(u16, u8, bool, bool)]|
+     -> Result<[u8; 240], String> {
+        let mut rec = [0u8; 240];
+        rec[..2].copy_from_slice(&CORE_ID.to_le_bytes());
+        rec[6..8].copy_from_slice(&LEVEL.to_le_bytes());
+        rec[8..10].copy_from_slice(&LEVEL.to_le_bytes());
+        rec[0x0C..0x0E].copy_from_slice(&reroll_count.to_le_bytes());
+        rec[0x18..0x1C].copy_from_slice(&0x0000_0080u32.to_le_bytes());
+        rec[0x30] = rarity;
+        for entry in rec[0x34..0xDC].as_chunks_mut::<24>().0 {
+            entry[4..8].fill(0xFF);
+        }
+        let grade = nioh3_pc30001::equipment_rules::Grade::new(rarity)?;
+        for (idx, &(eff_id, roll, fixed, star)) in slots.iter().enumerate() {
+            let slot = &mut rec[0x34 + 24 * idx..][..24];
+            let norm =
+                e.r.normalize_slot(eff_id, roll, grade.value_level(LEVEL), false, false)?;
+            slot[..2].copy_from_slice(&norm.group.to_le_bytes());
+            slot[4..8].copy_from_slice(&u32::from(eff_id).to_le_bytes());
+            slot[8..12].copy_from_slice(&(norm.value as u32).to_le_bytes());
+            slot[12] = roll;
+            slot[13] = (norm.category & 0x3F) | if fixed { 0x40 } else { 0 };
+            slot[14] = if star { 4 } else { 0 };
+        }
+        Ok(rec)
+    };
+
+    // 1. R0 and R1 reject any star even with reroll_count > 0.
+    let r0_star = build_core(0, 1, &[(innates[0], 15, true, true)])?;
+    check_reason(
+        &audit_case(e, &r0_star, "unnatural"),
+        "findings",
+        "star_below_rarity",
+    )?;
+    let r1_star = build_core(
+        1,
+        1,
+        &[(innates[0], 40, true, false), (innates[1], 40, true, true)],
+    )?;
+    check_reason(
+        &audit_case(e, &r1_star, "unnatural"),
+        "findings",
+        "star_below_rarity",
+    )?;
+
+    // 2. R2 1-star with word(record, 0x0C) == 0 is rejected (StarBelowRarity).
+    let r2_fresh_star = build_core(
+        2,
+        0,
+        &[
+            (innates[0], 65, true, false),
+            (innates[1], 65, true, false),
+            (r2_star_a, 65, false, true),
+        ],
+    )?;
+    check_reason(
+        &audit_case(e, &r2_fresh_star, "unnatural"),
+        "findings",
+        "star_below_rarity",
+    )?;
+
+    // 3. R2 1-star with word(record, 0x0C) > 0 + valid shrine_offer(2) is accepted (ShrineCoreReroll -> natural).
+    let r2_tempered_star = build_core(
+        2,
+        1,
+        &[
+            (innates[0], 65, true, false),
+            (innates[1], 65, true, false),
+            (r2_star_a, 65, false, true),
+        ],
+    )?;
+    let r2_ok = audit_case(e, &r2_tempered_star, "natural");
+    assert_eq!(r2_ok["findings"], serde_json::json!([]));
+    assert_eq!(r2_ok["unverified"], serde_json::json!([]));
+
+    // 4. R2 2-star with word(record, 0x0C) > 0 is rejected (MultipleStars; only slot[2] is temperable).
+    let r2_two_stars = build_core(
+        2,
+        5,
+        &[
+            (innates[0], 65, true, false),
+            (innates[1], 65, true, false),
+            (r2_star_a, 65, false, true),
+            (r2_star_b, 65, false, true),
+        ],
+    )?;
+    check_reason(
+        &audit_case(e, &r2_two_stars, "unnatural"),
+        "findings",
+        "multiple_stars",
+    )?;
+
+    // 5. R3 2-star with word(record, 0x0C) == 0 stays UnverifiedCounter (unverified), preserving policy boundary.
+    let r3_two_stars_zero_rc = build_core(
+        3,
+        0,
+        &[
+            (innates[0], 80, true, false),
+            (innates[1], 80, true, false),
+            (r2_star_a, 80, false, true),
+            (r2_star_b, 80, false, true),
+        ],
+    )?;
+    check_reason(
+        &audit_case(e, &r3_two_stars_zero_rc, "unverified"),
+        "unverified",
+        "multiple_stars",
+    )?;
+    Ok(())
+}

@@ -208,7 +208,14 @@ export class SaveSession {
       params: { ...draft, save_id: snapshot.save_id, source_sha256: snapshot.source_sha256 },
     }), view);
     const preview = (plan.preview as { loadout_preset?: import('../../../packages/contracts/loadout').LoadoutPresetPreview }).loadout_preset;
-    if (plan.kind !== 'edit' || !preview || preview.preset_index !== draft.preset_index || preview.profile_source !== 'target_save') {
+    const expectedName = draft.preset_name.replace(/^ +| +$/g, '');
+    if (
+      plan.kind !== 'edit' ||
+      !preview ||
+      preview.preset_index !== draft.preset_index ||
+      preview.preset_name !== expectedName ||
+      preview.profile_source !== 'target_save'
+    ) {
       await this.discard();
       throw new Error('SAVE_PLAN_IDENTITY_MISMATCH');
     }

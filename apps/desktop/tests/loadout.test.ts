@@ -181,14 +181,24 @@ test("SaveSession.prepareLoadoutPreset pins generation, enforces edit kind and v
     },
   });
   await session.select({save_id:target.save_id,path:"fixture",account_id:"test",save_slot:2});
-  const params = {review_ref:review.review_ref,preset_index:4,preset_name:"Build 5",lock_referenced_items:true as const};
+  const params = {review_ref:review.review_ref,preset_index:4,preset_name:"  Build 5  ",lock_referenced_items:true as const};
   await assert.rejects(session.prepareLoadoutPreset({...target,snapshot_id:"old"},params),/STALE/);
   const prepared = await session.prepareLoadoutPreset(target,params);
   assert.equal(prepared.kind,"edit");
   assert.equal(prepared.preview.loadout_preset.preset_index,4);
+  assert.equal(prepared.preview.loadout_preset.preset_name,"Build 5");
   await assert.rejects(session.prepareLoadoutPreset(target,params),/REVIEWED_PLAN_REQUIRED/);
   await session.discard();
-  assert.deepEqual(calls,["save.inventory","save.operations","save.prepare_loadout_preset","save.discard"]);
+  // L3 defense-in-depth: mismatched preset_name echo must be rejected and discarded.
+  await assert.rejects(
+    session.prepareLoadoutPreset(target,{...params,preset_name:"Different Name"}),
+    /SAVE_PLAN_IDENTITY_MISMATCH/,
+  );
+  assert.equal(session.getSnapshot().plan,null);
+  assert.deepEqual(calls,[
+    "save.inventory","save.operations","save.prepare_loadout_preset","save.discard",
+    "save.prepare_loadout_preset","save.discard",
+  ]);
 });
 
 const ALL_EXCLUSIONS: readonly LoadoutExclusion[] = [
@@ -550,4 +560,18 @@ test("Module B remains deferred in Workshop UI, zero 氏族 remains, and export 
   } as unknown as LoadoutDetail;
   const text = portableText(detail);
   assert.doesNotMatch(text, /SECRET_PRESET_NAME|write_readiness|empty_preset_slots/);
+
+  // L4: preset-specific recovery/unconfirmed copy and ja-JP Storehouse label (蔵) exist in locales.
+  const locales = JSON.parse(
+    readFileSync(new URL("../../workshop/ui-locales.json", import.meta.url), "utf8"),
+  ) as { ui: Record<string, [string, string]> };
+  for (const key of [
+    "未确认预设写入成功，请重新读取存档。",
+    "已提交预设写入但未收到回执；切勿重复写入预设，请先检查或重新读取存档。",
+    "仓库{suffix}",
+  ]) {
+    assert.ok(locales.ui[key]?.length === 2 && locales.ui[key].every(Boolean), `missing locale key: ${key}`);
+  }
+  assert.equal(locales.ui["仓库{suffix}"][1], "蔵{suffix}");
+  assert.equal(locales.ui["仓库"][1], "倉庫");
 });

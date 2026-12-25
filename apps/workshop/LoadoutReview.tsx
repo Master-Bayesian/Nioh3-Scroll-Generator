@@ -176,6 +176,24 @@ export function LoadoutReview({
     dispatch({ type: "mode", mode });
   }
 
+  function onModeTabKeyDown(e: React.KeyboardEvent<HTMLDivElement>) {
+    if (!reviewed || !reviewed.allowPreset || busy || expired) return;
+    let next: WriteMode | null = null;
+    if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+      next = reviewed.mode === "items" ? "preset" : "items";
+    } else if (e.key === "Home") {
+      next = "items";
+    } else if (e.key === "End") {
+      next = "preset";
+    }
+    if (!next) return;
+    e.preventDefault();
+    switchMode(next);
+    dialog.current?.querySelector<HTMLButtonElement>(
+      next === "items" ? "#lo-tab-items" : "#lo-tab-preset",
+    )?.focus();
+  }
+
   function editPreset(update: { presetIndex?: number | null; presetName?: string }) {
     if (busy || expired || (state.phase !== "reviewed" && state.phase !== "prepared")) return;
     if (state.phase === "prepared") discardInBackground();
@@ -314,7 +332,9 @@ export function LoadoutReview({
           ? isPresetCommit
             ? localizeFormat("已写入神社战斗准备 {slot}。请进入游戏在神社应用此预设。", { slot: presetSlot })
             : "已添加物品。请在游戏内装备。"
-          : "未确认添加成功，请重新读取存档。";
+          : isPresetCommit
+            ? "未确认预设写入成功，请重新读取存档。"
+            : "未确认添加成功，请重新读取存档。";
       const canChainPreset =
         !isPresetCommit &&
         canPresetCap &&
@@ -466,13 +486,19 @@ export function LoadoutReview({
     </header>
     <div className="lo-scroll" tabIndex={0} role="region" aria-label="导入并检查">
       {busy && <p role="status">正在核对配装…</p>}
-      {state.phase === "uncertain" && <p role="alert">无法确认写入结果。请核对记录，切勿重复添加。</p>}
-      {"message" in state && <p role="status">{state.message}</p>}
+      {state.phase === "uncertain" && (
+        <p role="alert">
+          {state.commitKind === "preset"
+            ? "已提交预设写入但未收到回执；切勿重复写入预设，请先检查或重新读取存档。"
+            : "无法确认写入结果。请核对记录，切勿重复添加。"}
+        </p>
+      )}
+      {"message" in state && <p role={state.phase === "failed" ? "alert" : "status"}>{state.message}</p>}
       {problem && <p role="alert">{problem}</p>}
       {!allowAnyPrepare && <p role="alert">当前版本或来源不支持此配装操作。</p>}
       {pkg && reviewed && result && readiness && totals && <>
         {reviewed.allowPreset && (
-          <div className="lo-mode-tabs" role="tablist" aria-label="配装写入方式">
+          <div className="lo-mode-tabs" role="tablist" aria-label="配装写入方式" onKeyDown={onModeTabKeyDown}>
             <button
               type="button"
               role="tab"
@@ -598,7 +624,7 @@ export function LoadoutReview({
               <div className="lo-stats lo-write-stats">
                 <span>写入栏位 <b>{readiness.occupied_positions_count}</b></span>
                 <span>背包 <b>{readiness.resolved_held_count}</b></span>
-                <span>仓库 <b>{readiness.resolved_storage_count}</b></span>
+                <span>{localizeFormat("仓库{suffix}", { suffix: "" })} <b>{readiness.resolved_storage_count}</b></span>
                 <span>绘卷 <b>{readiness.resolved_scroll_count}</b></span>
                 <span>将新锁定 <b>{readiness.to_lock_count}</b></span>
                 <span>已锁定 <b>{readiness.already_locked_count}</b></span>

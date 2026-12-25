@@ -762,12 +762,21 @@ impl Equipment {
             .into_iter()
             .filter(|&id| id != 0)
             .zip(&roles);
+        let mut soul_core_random_substantive_edit = false;
         for e in &mut patch.effects {
             let entry_offset = 0x34 + 24 * e.index;
             let existing_id = long(record, entry_offset + 4);
             let existing_value = long(record, entry_offset + 8);
             let existing_roll = record[entry_offset + 12];
             let same_id = existing_id == e.effect_id;
+            if row[386] == 9
+                && e.index >= 2
+                && (!same_id
+                    || e.value != existing_value
+                    || e.roll.is_some_and(|r| r != existing_roll))
+            {
+                soul_core_random_substantive_edit = true;
+            }
             e.fixed_marker = if same_id {
                 FixedMarker::Preserve
             } else {
@@ -856,6 +865,72 @@ impl Equipment {
                     && (!ordinary.iter().any(|x| x.effect_id == key)
                         || fields.skill_slots[e.index]),
             );
+        }
+        // PC 3.0.2.0 Shrine Soul Core tempering (0xFE1AE4) unconditionally bumps
+        // word(record, 0x0C) at 0x0FE22D8 after renormalizing all occupied slots
+        // (0x0FE222C..0x0FE22D6) to grade.value_level(level), and Shrine level
+        // enhancement (0x2353B9C -> 0x3475DC -> 0x347604) renormalizes all slots
+        // without touching +0x0C.
+        if row[386] == 9 && soul_core_random_substantive_edit && patch.reroll_count.is_none() {
+            patch.reroll_count = Some(word(record, 0x0C).saturating_add(1));
+        }
+        if row[386] == 9
+            && (soul_core_random_substantive_edit
+                || patch.level.is_some()
+                || patch.rarity.is_some())
+        {
+            let value_level = grade.value_level(level.min(eq::STORED_LEVEL_CAP));
+            let secondary = eq::secondary(row);
+            for (index, &already_patched) in seen.iter().enumerate() {
+                if already_patched {
+                    continue;
+                }
+                let entry_offset = 0x34 + 24 * index;
+                let existing_id = long(record, entry_offset + 4);
+                if existing_id == u32::MAX {
+                    continue;
+                }
+                let Ok(key) = u16::try_from(existing_id) else {
+                    continue;
+                };
+                if key == 0 || self.r.effect(key).is_err() {
+                    continue;
+                }
+                let existing_roll = record[entry_offset + 12];
+                if existing_roll > 100 {
+                    continue;
+                }
+                let Ok(v) =
+                    self.r
+                        .normalize_slot(key, existing_roll, value_level, familiar, secondary)
+                else {
+                    continue;
+                };
+                if !self.r.group(v.group).is_ok_and(|g| word(g, 36) < 64) {
+                    continue;
+                }
+                let normalized_value = v.value as u32;
+                let existing_value = long(record, entry_offset + 8);
+                let existing_familiarity = record[entry_offset + 14] & 0x10 != 0;
+                if existing_value == normalized_value && existing_familiarity == v.familiarity {
+                    continue;
+                }
+                patch
+                    .effects
+                    .push(nioh3_save::character::EquipmentEffectPatch {
+                        index,
+                        effect_id: existing_id,
+                        value: normalized_value,
+                        roll: None,
+                        star: None,
+                        role: None,
+                        fixed_marker: FixedMarker::Preserve,
+                        group: None,
+                        category: None,
+                        familiarity_applied: Some(v.familiarity),
+                        skill_slot: None,
+                    });
+            }
         }
         Ok(())
     }
@@ -1937,6 +2012,191 @@ mod tests {
                 .any(|f| f["code"] == "value_not_natural"),
             "invalid value must NOT be suppressed by blacksmith Grace exemption"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn soul_core_legal_edit_bumps_reroll_count_and_renormalizes_whole_record() -> Result<(), String>
+    {
+        use nioh3_save::character::{patch_equipment, EquipmentPatch};
+
+        let Some(exe) = crate::pc30001_test_input::game() else {
+            return Ok(());
+        };
+        let e = Box::leak(Box::new(Equipment::load(&exe)?));
+        std::env::set_var("NIOH3_PC30001_EXECUTABLE", &exe);
+
+        // Demon of Pride Soul Core (0xD7A6) has innate 0x89CB whose value differs
+        // between CoreBirth (level 189 -> 20) and WholeRecordRenormalization (199 -> 21).
+        const CORE_ID: u16 = 0xD7A6;
+        const LEVEL: u16 = 189;
+        let tpl = e.r.item(CORE_ID)?;
+        assert_eq!(tpl[386], 9);
+        let innates = eq::innate(tpl);
+        assert_eq!(innates[0], 0x89CB);
+        assert_ne!(innates[1], 0);
+        let birth_val = e.r.normalize_slot(0x89CB, 100, LEVEL, false, false)?.value;
+        let renorm_val =
+            e.r.normalize_slot(0x89CB, 100, LEVEL + 10, false, false)?
+                .value;
+        assert_ne!(
+            birth_val, renorm_val,
+            "expected CoreBirth ({birth_val}) != WholeRecordRenormalization ({renorm_val})"
+        );
+
+        let item = e.rules().item(CORE_ID).ok_or("core rules item")?;
+        let mut used_groups = vec![
+            word(e.r.effect(innates[0])?, 2),
+            word(e.r.effect(innates[1])?, 2),
+        ];
+        let mut used_cats: Vec<u16> = used_groups
+            .iter()
+            .map(|&g| e.r.group(g).map(|r| word(r, 36) & 63))
+            .collect::<Result<_, _>>()?;
+        let mut pick_effect = |want_star: bool| -> Result<u16, String> {
+            for cand in e.rules().random_pool(item, 5) {
+                let row = e.r.effect(cand.effect_id)?;
+                let is_star = row[0x20] & 8 != 0;
+                if is_star != want_star || long(row, 0x1C) & 0x200 != 0 {
+                    continue;
+                }
+                let g = word(row, 2);
+                let c = word(e.r.group(g)?, 36) & 63;
+                if used_groups.contains(&g) || used_cats.contains(&c) {
+                    continue;
+                }
+                used_groups.push(g);
+                used_cats.push(c);
+                return Ok(cand.effect_id);
+            }
+            Err(format!("missing soul core pool effect star={want_star}"))
+        };
+
+        let star1 = pick_effect(true)?;
+        let star2 = pick_effect(true)?;
+        let plain1 = pick_effect(false)?;
+        let plain2 = pick_effect(false)?;
+        let plain3 = pick_effect(false)?;
+
+        // Build a fresh R5 CoreBirth Soul Core (word(record, 0x0C) == 0, 1 star in slot[2]).
+        let mut fresh = [0u8; 240];
+        fresh[..2].copy_from_slice(&CORE_ID.to_le_bytes());
+        fresh[6..8].copy_from_slice(&LEVEL.to_le_bytes());
+        fresh[8..10].copy_from_slice(&LEVEL.to_le_bytes());
+        fresh[0x18..0x1C].copy_from_slice(&0x0000_0080u32.to_le_bytes());
+        fresh[0x30] = 5;
+        for entry in fresh[0x34..0xDC].as_chunks_mut::<24>().0 {
+            entry[4..8].fill(0xFF);
+        }
+        for (idx, (eff_id, roll, fixed, star)) in [
+            (innates[0], 100u8, true, false),
+            (innates[1], 100u8, true, false),
+            (star1, 95u8, false, true),
+            (plain1, 96u8, false, false),
+            (plain2, 97u8, false, false),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let slot = &mut fresh[0x34 + 24 * idx..][..24];
+            let norm = e.r.normalize_slot(eff_id, roll, LEVEL, false, false)?;
+            slot[..2].copy_from_slice(&norm.group.to_le_bytes());
+            slot[4..8].copy_from_slice(&u32::from(eff_id).to_le_bytes());
+            slot[8..12].copy_from_slice(&(norm.value as u32).to_le_bytes());
+            slot[12] = roll;
+            slot[13] = (norm.category & 0x3F) | if fixed { 0x40 } else { 0 };
+            slot[14] = if star { 4 } else { 0 };
+        }
+        assert_eq!(word(&fresh, 0x0C), 0);
+        assert_eq!(long(&fresh, 0x34 + 8), birth_val as u32);
+        let fresh_audit = e.audit(&fresh, false);
+        assert_eq!(fresh_audit["verdict"], "natural", "{fresh_audit}");
+
+        // 1) Edit slot[3] to add a 2nd valid star affix -> both Save and Live paths bump +0x0C to 1,
+        //    renormalize untouched innate slot[0] to val(199), and audit as natural (0 findings, 0 unverified).
+        let star2_val =
+            e.r.normalize_slot(star2, 94, LEVEL + 10, false, false)?
+                .value as u32;
+        let mk_star_patch = || -> Result<EquipmentPatch, String> {
+            serde_json::from_value(json!({
+                "effects": [{
+                    "index": 3,
+                    "effect_id": star2,
+                    "value": star2_val,
+                    "roll": 94,
+                    "star": true
+                }]
+            }))
+            .map_err(|err| err.to_string())
+        };
+        let mut save_patch = mk_star_patch()?;
+        e.patch(&fresh, &mut save_patch)
+            .map_err(|err| err.to_string())?;
+        let save_edited = patch_equipment(&fresh, &save_patch).map_err(|err| err.to_string())?;
+        let live_edited = crate::runtime_app::pc3_live_equipment_patch(&fresh, mk_star_patch()?)
+            .map_err(|err| err.to_string())?;
+        assert_eq!(save_edited, live_edited);
+        assert_eq!(word(&save_edited, 0x0C), 1);
+        assert_eq!(long(&save_edited, 0x34 + 8), renorm_val as u32);
+        assert_eq!(save_edited[0x34 + 13] & 0x40, 0x40);
+        let two_star_audit = e.audit(&save_edited, false);
+        assert_eq!(two_star_audit["verdict"], "natural", "{two_star_audit}");
+        assert_eq!(two_star_audit["findings"], json!([]));
+        assert_eq!(two_star_audit["unverified"], json!([]));
+
+        // 2) Edit slot[4] to a non-star effect -> whole record renormalizes, +0x0C becomes 1, audit natural.
+        let plain3_val =
+            e.r.normalize_slot(plain3, 95, LEVEL + 10, false, false)?
+                .value as u32;
+        let mut non_star_patch: EquipmentPatch = serde_json::from_value(json!({
+            "effects": [{
+                "index": 4,
+                "effect_id": plain3,
+                "value": plain3_val,
+                "roll": 95,
+                "star": false
+            }]
+        }))
+        .map_err(|err| err.to_string())?;
+        e.patch(&fresh, &mut non_star_patch)
+            .map_err(|err| err.to_string())?;
+        let non_star_edited =
+            patch_equipment(&fresh, &non_star_patch).map_err(|err| err.to_string())?;
+        assert_eq!(word(&non_star_edited, 0x0C), 1);
+        assert_eq!(long(&non_star_edited, 0x34 + 8), renorm_val as u32);
+        let non_star_audit = e.audit(&non_star_edited, false);
+        assert_eq!(non_star_audit["verdict"], "natural", "{non_star_audit}");
+        assert_eq!(non_star_audit["findings"], json!([]));
+        assert_eq!(non_star_audit["unverified"], json!([]));
+
+        // 3) Lock/favorite metadata-only edit does NOT bump +0x0C or alter CoreBirth values.
+        let mut meta_patch = EquipmentPatch {
+            locked: Some(true),
+            favorite: Some(true),
+            ..Default::default()
+        };
+        e.patch(&fresh, &mut meta_patch)
+            .map_err(|err| err.to_string())?;
+        assert_eq!(meta_patch.reroll_count, None);
+        assert!(meta_patch.effects.is_empty());
+        let meta_edited = patch_equipment(&fresh, &meta_patch).map_err(|err| err.to_string())?;
+        assert_eq!(word(&meta_edited, 0x0C), 0);
+        assert_eq!(long(&meta_edited, 0x34 + 8), birth_val as u32);
+        assert_eq!(e.audit(&meta_edited, false)["verdict"], "natural");
+
+        // 4) Modded untouched slot with roll > 100 is skipped safely without failing the patch.
+        let mut modded = fresh;
+        modded[0x34 + 4 * 24 + 12] = 200;
+        let modded_val_before = long(&modded, 0x34 + 4 * 24 + 8);
+        let mut modded_patch = mk_star_patch()?;
+        e.patch(&modded, &mut modded_patch)
+            .map_err(|err| err.to_string())?;
+        let modded_edited =
+            patch_equipment(&modded, &modded_patch).map_err(|err| err.to_string())?;
+        assert_eq!(word(&modded_edited, 0x0C), 1);
+        assert_eq!(long(&modded_edited, 0x34 + 8), renorm_val as u32);
+        assert_eq!(modded_edited[0x34 + 4 * 24 + 12], 200);
+        assert_eq!(long(&modded_edited, 0x34 + 4 * 24 + 8), modded_val_before);
         Ok(())
     }
 }

@@ -467,8 +467,10 @@ impl<'a> EquipmentState<'a> {
         let mut valid = true;
         let mut all_offers = true;
         let innates = eq::innate(self.template);
+        let mut star_slots = Vec::new();
         for (index, slot) in self.occupied().filter(|(_, slot)| slot.marked_star()) {
             count += 1;
+            star_slots.push(index);
             all_offers &= !innates.contains(&slot.id) && slot.shrine_offer(grade.get());
             if !slot.star_row() {
                 audit
@@ -476,12 +478,39 @@ impl<'a> EquipmentState<'a> {
                     .push(Finding::StarFlagMismatch { slot: index });
                 valid = false;
             }
-            if grade.get() < 3 {
+            if grade.get() < 2 {
                 audit
                     .findings
                     .push(Finding::StarBelowRarity { slot: index });
                 valid = false;
             }
+        }
+        if grade.get() < 2 {
+            return if count == 0 {
+                SoulCoreStarTransition::BirthOrReroll
+            } else {
+                SoulCoreStarTransition::Invalid
+            };
+        }
+        if grade.get() == 2 {
+            return match count {
+                0 => SoulCoreStarTransition::BirthOrReroll,
+                1 if valid && all_offers && word(self.record, 0x0C) > 0 => {
+                    SoulCoreStarTransition::ShrineCoreReroll
+                }
+                1 => {
+                    if word(self.record, 0x0C) == 0 {
+                        for &slot in &star_slots {
+                            audit.findings.push(Finding::StarBelowRarity { slot });
+                        }
+                    }
+                    SoulCoreStarTransition::Invalid
+                }
+                _ => {
+                    audit.findings.push(Finding::MultipleStars);
+                    SoulCoreStarTransition::Invalid
+                }
+            };
         }
         match count {
             0..=1 if valid => SoulCoreStarTransition::BirthOrReroll,

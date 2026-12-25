@@ -52,7 +52,7 @@ explicitly **Deferred**.
 | --- | --- | --- |
 | No community PR | Existing Edit and Add preserved (`7` topbar buttons, `3` Equipment & Items section cards). Loadouts shows both styles and eight shared cores. Save-mode import modal adds Module A `Write to empty Shrine preset` tab alongside `Add missing items` (zero Module B tab), with item-to-preset refresh chaining, empty-slot selector (`1–20`), UTF-16LE name validator (`<= 32`), lock/target-profile disclosure, server preview echo, and automatic `LoadoutPanel` dropdown refresh. | Scripted Chromium matrix (`verify-loadout.mjs`) across `zh-CN`, `en-US`, and `ja-JP` at desktop (`1280×720`, `1366×768`, `1920×1080`) and compact high-DPI (`820×850 @ 150%`), covering items workflow, Module A ready/prepared/committed/dropdown-refresh/chaining, blocked states (missing items, 20/20 full slots, invalid name), and live-mode read-only enforcement; `verify-character-draft.mjs` regression; v0.8.23 packaged outer-EXE live WebView2 walkthrough (`33` screenshots) and Stage 2/3A/3B item-creation persistence. **Packaged WebView2 & live in-game Shrine preset activation acceptance for Module A remain pending; Module B Direct Active Equip remains deferred.** |
 
-The TLA+ model's Read, Review, Prepare, PreparePreset, Commit, Recover, and
+The TLA+ model's Read, Review, Prepare, PreparePreset, Discard, Commit, Recover, and
 Refresh actions correspond to the transitions above. Snapshot equality enforces
 `SameReviewedSource`. Save-only admission and the decoded package enforce
 `NoRuntimeMutation` and `NoOpaqueImport`. Selected references enforce
@@ -74,11 +74,17 @@ prestige import.
 ## Matching and diagnostics
 
 Portable equivalence requires both an exact recipe and the same PC 3.0.2.0
-eligibility check as local binding. Equipment excludes flag `0x400` at `+0x18`,
+preset eligibility check (`preset_eligible`) across all roles. Equipment,
+Soul Cores, and scrolls exclude unpurified flag `0x400` at `+0x18`,
 scrolls require `0x01000000` there, and Module A preset readiness additionally
 enforces slot/style legality, Soul Core Magic attribute thresholds, Soul Core
-identity distinctness, and Held bag headroom for Storehouse withdrawals
-(`storehouse_capacity`). When no eligible equivalent remains, an inactive record
+identity distinctness, and Held bag headroom for distinct Storehouse withdrawals
+(`storehouse_capacity`). Note one native Shrine preview quirk at exact capacity
+(`occupied_held == 1999`, `max_free == 1`): during PC `3.0.2.0` `0x2402AE0` dry-run
+(`r12b == 0`), a single Storehouse item shared across Samurai and Ninja styles is
+counted twice (`2 > 1`) and raises the dry-run bag-full warning, whereas actual
+apply (`r12b == 1`) withdraws the item once via `0x2405600` (so the second style
+resolves it in `Held`) and succeeds. When no eligible equivalent remains, an inactive record
 is unsupported (`ineligible`), and a consumed target is unsupported (`reserved`).
 Neither authorizes replacement. In particular a fresh scroll in the canonical
 `0x06800082` insertion state is present but ineligible; immediate re-import

@@ -42,6 +42,8 @@ export function installLoadoutFixture({locale,scale}) {
   const calls = window.fixtureCalls = [];
   window.__loadoutScenario = "items_missing";
   let token = 0;
+  let activeReviewRef = null;
+  let activeReviewSha = null;
   const plans = new Map();
   const canned = async () => ({});
   const methods = new Proxy({}, {get:()=>canned});
@@ -101,8 +103,11 @@ export function installLoadoutFixture({locale,scale}) {
               audit:"natural",
             }));
             const ready = emptySlots.length > 0;
+            const reviewRef = String(++token).padStart(64,"0");
+            activeReviewRef = reviewRef;
+            activeReviewSha = sha;
             return {loadout_review:{
-              review_ref:String(++token).padStart(64,"0"),
+              review_ref:reviewRef,
               expires_in_seconds:300,
               rows,
               counts:{matched:rows.length-1,storage:1,missing:0,eligible:0,ambiguous:0},
@@ -133,7 +138,10 @@ export function installLoadoutFixture({locale,scale}) {
             return {ref,status,eligible:other?null:eligible,exclusion:other?"other_family":i===3?"ineligible":null,choices:status==="ambiguous"?["d".repeat(64),"e".repeat(64)]:[],audit:i===records.length-1?"modded":eligible?"replayed":status==="ambiguous"||status==="unsupported"?"unverified":"natural"};
           });
           const matchedCount = rows.filter(r=>r.status==="equivalent_local_recipe").length;
-          return {loadout_review:{review_ref:String(++token).padStart(64,"0"),expires_in_seconds:300,rows,
+          const reviewRef = String(++token).padStart(64,"0");
+          activeReviewRef = reviewRef;
+          activeReviewSha = sha;
+          return {loadout_review:{review_ref:reviewRef,expires_in_seconds:300,rows,
             counts:{matched:matchedCount,storage:1,missing:4,eligible:rows.filter(r=>r.eligible).length,ambiguous:resolved?0:1},
             blocked:!resolved,unsupported:rows.filter(r=>r.exclusion).map(r=>r.ref),unchanged:rows.filter(r=>!r.eligible).map(r=>r.ref),eligible_families:["equipment","scroll"],
             write_readiness:{
@@ -151,6 +159,11 @@ export function installLoadoutFixture({locale,scale}) {
             }}};
         }
         case "save.prepare_loadout_items": {
+          if (params.review_ref !== activeReviewRef || params.source_sha256 !== activeReviewSha) {
+            throw Error("LOADOUT_STALE");
+          }
+          activeReviewRef = null;
+          activeReviewSha = null;
           const planId = "plan-items-"+(++token);
           plans.set(planId,{kind:"items",params});
           return {plan_id:planId,kind:params.family==="scroll"?"install_many":"edit",
@@ -158,7 +171,11 @@ export function installLoadoutFixture({locale,scale}) {
         }
         case "save.prepare_loadout_preset": {
           if (params.lock_referenced_items !== true) throw Error("LOADOUT_UNSUPPORTED");
-          if (params.source_sha256 !== sha) throw Error("LOADOUT_STALE");
+          if (params.source_sha256 !== sha || params.review_ref !== activeReviewRef || activeReviewSha !== sha) {
+            throw Error("LOADOUT_STALE");
+          }
+          activeReviewRef = null;
+          activeReviewSha = null;
           const planId = "plan-preset-"+(++token);
           plans.set(planId,{kind:"preset",params});
           return {

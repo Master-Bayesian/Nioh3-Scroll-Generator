@@ -1945,7 +1945,7 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
       }
     }
     if (row) {
-      const maxStars = maxStarMarkers(pc30001, rules?.soul_core);
+      const maxStars = maxStarMarkers(pc30001, rules?.soul_core, rarity ?? row.rarity);
       const markedSlots = draft.effects
         .map((_, index) => (markerOf(row, draft, index, keepsMarker(index), values[index]?.star) ? index : -1))
         .filter(index => index >= 0);

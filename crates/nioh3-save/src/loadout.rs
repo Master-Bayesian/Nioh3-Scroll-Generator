@@ -818,8 +818,13 @@ pub fn apply_loadout_preset(
         return Err(WriteError::Capacity);
     }
 
-    // Mutate only a cloned buffer: lock referenced backing records first so the
-    // embedded 0xE8 snapshots match native post-lock flags.
+    // Mutate only a cloned buffer: lock referenced backing records before
+    // copying their 0xE8 payloads. Native 0x240BB74 copies 0xE8 snapshots
+    // before locking on first registration (and post-lock on subsequent
+    // registrations), while 0x2402AE0 ignores embedded +0x18 flags (reading
+    // only item_id and id64 on the embedded copy and checking flags strictly
+    // on the resolved backing record), so post-lock snapshots stay safe and
+    // match native re-registration parity.
     let mut edited = plain.to_vec();
     let mut items_newly_locked = 0usize;
     let mut items_already_locked = 0usize;

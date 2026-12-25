@@ -107,6 +107,17 @@ PreparePreset ==
                    slotOccupied, allLocalOwned,
                    wroteOccupied, wroteUnowned, leakedForeignProfile, splitTx>>
 
+\* Explicit plan discard (save.discard on tab/slot/name edit or modal cancel):
+\* clears prepared state so a fresh review is required before preparing again.
+Discard ==
+    /\ phase = "prepared"
+    /\ phase' = "view"
+    /\ writeKind' = "none"
+    /\ UNCHANGED <<source, reviewed, live, opaque, commits, touched, bypass,
+                   ambiguous, optedOut, selected,
+                   slotOccupied, allLocalOwned,
+                   wroteOccupied, wroteUnowned, leakedForeignProfile, splitTx>>
+
 \* Existing atomic SavePlan commit (save.commit), including the lost-response case.
 Commit ==
     /\ (phase = "prepared" \/ (phase = "unknown" /\ ~Once))
@@ -143,7 +154,7 @@ Refresh ==
 
 Next ==
     Read \/ Review \/ Deselect \/ Recheck
-    \/ Prepare \/ PreparePreset
+    \/ Prepare \/ PreparePreset \/ Discard
     \/ Commit \/ Recover \/ Refresh
 
 Spec == Init /\ [][Next]_vars

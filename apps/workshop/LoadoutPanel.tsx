@@ -113,12 +113,22 @@ export function LoadoutPanel({mode,save,effects}:Props) {
   const target = mode === "save" ? save?.inventory : null;
   const live = mode === "live";
   const blocked = !live && !!save?.uncertainOperationId;
+  const modalOpen = review !== null;
+  const loaded = useRef<{ live: boolean; target: ViewSnapshot | null | undefined; blocked: boolean } | null>(null);
+  const synced = !!loaded.current && loaded.current.live === live && loaded.current.target === target && loaded.current.blocked === blocked;
   useEffect(() => {
+    if (modalOpen) return;
+    if (loaded.current && loaded.current.live === live && loaded.current.target === target && loaded.current.blocked === blocked) return;
+    loaded.current = { live, target, blocked };
     const id = ++generation.current;
+    let settled = false;
     setSource(null);
     setReading(false);
     setProblem("");
-    if ((!live && !target) || blocked) return;
+    if ((!live && !target) || blocked) {
+      settled = true;
+      return;
+    }
     const read = async () => {
       const result = live
         ? await runtimeObserver!.run(() => window.operations.execute({method:"runtime.loadout_index",params:{}}))
@@ -134,9 +144,15 @@ export function LoadoutPanel({mode,save,effects}:Props) {
     };
     setReading(true);
     void read().catch(e => { if (generation.current === id) setProblem(loadoutError(e)); })
-      .finally(() => { if (generation.current === id) setReading(false); });
-    return () => { generation.current++; };
-  },[live,target,blocked]);
+      .finally(() => {
+        settled = true;
+        if (generation.current === id) setReading(false);
+      });
+    return () => {
+      generation.current++;
+      if (!settled) loaded.current = null;
+    };
+  },[live,target,blocked,modalOpen]);
 
   async function select(value:string) {
     if (!source || reading) return;
@@ -152,7 +168,7 @@ export function LoadoutPanel({mode,save,effects}:Props) {
     } finally { if (id === generation.current) setReading(false); }
   }
   useEffect(() => {
-    if (!review && restoreFocus.current && !reading) {
+    if (!review && restoreFocus.current && !reading && synced) {
       const button = trigger.current;
       if (button && !button.disabled) {
         button.focus();
@@ -162,7 +178,7 @@ export function LoadoutPanel({mode,save,effects}:Props) {
         restoreFocus.current = false;
       }
     }
-  },[review,reading,blocked,problem,source,save?.plan]);
+  },[review,reading,synced,blocked,problem,source,save?.plan]);
   const selection = source?.current.selection;
   const canImport = !live && target && !save?.plan && !blocked && source?.index.capabilities.includes("review");
   return <section className="lo-panel" aria-label="配装">
