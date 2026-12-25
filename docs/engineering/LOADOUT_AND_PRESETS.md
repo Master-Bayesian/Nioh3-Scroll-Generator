@@ -13,7 +13,7 @@ explicitly **Deferred**.
 | --- | --- | --- |
 | Edit or Add | Enter with no dirty draft, queue, plan, recovery or pending edit | Suspend cursor polling. Leaving resumes the same owner's preference. Mode changes follow the existing owner reset. |
 | Reading | `save.loadout_index` or `runtime.loadout_index`, then matching `save.loadout_detail` or `runtime.loadout_detail` | Show the selected generation only. Refuse stale source or unsupported data. Save index advertises `prepare_preset`; runtime advertises `inspect` and `export` only. |
-| Viewing | Export with capability | Download only the detail package (`LoadoutV1`). No source path, preset name, account, identity, binding, write readiness, or review metadata. |
+| Viewing | Export with capability | In Tauri desktop, opens a native Save-As dialog (`review:export-loadout`, validated `<= 1 MiB` `nioh3-loadout/v1` JSON, sanitized `.json` filename), writes only the detail package (`LoadoutV1`), shows an inline saved-path confirmation banner, and offers one-click Explorer reveal (`review:reveal-exported-loadout` using host-stored `last_exported_loadout` via `reveal_item_in_dir`, never accepting a caller-supplied path). Browser/demo fallback downloads via `<a download>` and shows the Downloads-folder notice. No source path, preset name, account, identity, binding, write readiness, or review metadata crosses the package boundary. |
 | Viewing | Import with a selected save and current inventory | `save.loadout_review` checks original UTF-8 JSON and returns closed `write_readiness` (empty slots, local bank counts, lock counts, `preset_ready`, `preset_blockers`). Live has no import or preparation route. |
 | Reviewing | Choose an equivalent local candidate | Replace the opaque choice token, recheck all choices and keep only still eligible, selected, non-manual references plus preset draft. Ignore stale responses. |
 | Reviewing | Switch family (Add missing items tab) | Request a new scoped review with no selection or acknowledgement. |
@@ -74,8 +74,34 @@ prestige import.
 ## Matching and diagnostics
 
 Portable equivalence requires both an exact recipe and the same PC 3.0.2.0
-preset eligibility check (`preset_eligible`) across all roles. Equipment,
-Soul Cores, and scrolls exclude unpurified flag `0x400` at `+0x18`,
+preset eligibility check (`preset_eligible`) across all roles. For equipment and
+Soul Cores whose exported source carried dirty/corrupted table-derived internal
+slot markers (`group`, `category`, or `role`, such as an unmarked Grace `role=0`,
+stray `role=1`, or stale `group` from `ReplacedEffect`), `save.loadout_review`
+preserves strict matching first and falls back only when no strict match exists:
+
+- **Clean local match (`markers_repaired: true`)**: matches a local inventory
+  item via `equivalent_build` (exact `kind`, `item_id`, header fields, 7-slot
+  shape, and each slot's `effect_id`, `value`, `star`) **only** when the local
+  item passes `record_markers_clean` (all occupied slots carry canonical
+  table-derived `(group, category, role)` markers). Never matches another dirty
+  local item.
+- **Clean manual rebuild (`audit: "modded"`, `markers_repaired: true`)**: seeded
+  native replay (`replayed`) still requires strict `equivalent`. Manual rebuild
+  (`new_equipment_for` → `build_equipment_record`, which always writes canonical
+  table-derived markers) admits a dirty-marker source when `equivalent_build`
+  and `record_markers_clean` both hold, writing only clean markers to the target
+  save so re-reviewing the same dirty package matches the newly created clean
+  item and unlocks Module A Shrine preset write chaining.
+- **Scrolls remain 100% strict**: `equivalent_build` is identical to exact
+  `equivalent` for scrolls, `record_markers_clean` returns `false`, and modified
+  scrolls continue failing closed with `scroll_modified_from_drop`.
+- **UI disclosure**: any review row with `markers_repaired: true` displays a
+  warning note (`var(--a-warn)`) telling the player that source markers were
+  dirty and will either be rebuilt cleanly (`missing`) or were matched to a
+  clean local item.
+
+Equipment, Soul Cores, and scrolls exclude unpurified flag `0x400` at `+0x18`,
 scrolls require `0x01000000` there, and Module A preset readiness additionally
 enforces slot/style legality, Soul Core Magic attribute thresholds, Soul Core
 identity distinctness, and Held bag headroom for distinct Storehouse withdrawals
@@ -101,9 +127,11 @@ before confirmation. Empty allocation pairs `(0,0)` never assign a value.
 
 Both diagnostic layers (`broker.rs` and `invoke-with-diagnostics.ts`) select a
 metadata-only path for all seven public loadout operations (including
-`save.prepare_loadout_preset` and failed jobs). Only the method, elapsed time,
-byte length, bounded count, and a fixed failure code may enter logs (`<= 190`
-UTF-8 bytes/line, zero `part=` chunks, zero `preset_name`/account/path/package
+`save.prepare_loadout_preset` and failed jobs) as well as the desktop export
+channels (`review:export-loadout` and `review:reveal-exported-loadout`). Only
+the method/channel, elapsed time, byte length, bounded count or `saved`/
+`revealed` flag, and a fixed failure code may enter logs (`<= 190` UTF-8
+bytes/line, zero `part=` chunks, zero `preset_name`/account/path/package
 leakage). Never format request or result objects for this path.
 
 ## Reproduction and limits

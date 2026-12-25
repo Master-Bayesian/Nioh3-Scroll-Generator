@@ -2,9 +2,9 @@
 //! target and reconstruct every selected addition before admitting one plan.
 use super::*;
 use crate::loadout::{
-    audit, decode_error, equivalent, fail, fits, invalid, ordinal, parse, preset_preview_json,
-    project, recipe, references, role, selection, stale, status, unsupported, write_error,
-    write_readiness_json,
+    audit, decode_error, equivalent, equivalent_build, fail, fits, invalid, ordinal, parse,
+    preset_preview_json, project, recipe, record_markers_clean, references, role, selection, stale,
+    status, unsupported, write_error, write_readiness_json,
 };
 use nioh3_domain::loadout::{
     encode_preset_name_utf16, resolve, Bank, Binding, Coverage, Demand, EquipBlocker, Payload,
@@ -142,7 +142,8 @@ fn candidates(
     rec: &Value,
     role: ItemRole,
     inventory: &[nioh3_domain::loadout::Local],
-) -> Result<(Vec<usize>, bool)> {
+    pc: Option<&crate::pc30001::Equipment>,
+) -> Result<(Vec<usize>, bool, bool)> {
     let mut targets = Vec::new();
     let mut ineligible = false;
     for (j, local) in inventory.iter().enumerate() {
@@ -157,7 +158,32 @@ fn candidates(
             }
         }
     }
-    Ok((targets, ineligible))
+    if !targets.is_empty() {
+        return Ok((targets, ineligible, false));
+    }
+    if role != ItemRole::Scroll {
+        if let Some(pc) = pc.filter(|pc| !record_markers_clean(pc, rec)) {
+            let mut clean_targets = Vec::new();
+            for (j, local) in inventory.iter().enumerate() {
+                if local.bank != Bank::ScrollMain && rec["item_id"] == local.payload.id() {
+                    let local_recipe = recipe(&local.payload, role)?;
+                    if equivalent_build(rec, &local_recipe)
+                        && record_markers_clean(pc, &local_recipe)
+                    {
+                        if local.payload.preset_eligible(role) {
+                            clean_targets.push(j);
+                        } else {
+                            ineligible = true;
+                        }
+                    }
+                }
+            }
+            if !clean_targets.is_empty() {
+                return Ok((clean_targets, ineligible, true));
+            }
+        }
+    }
+    Ok((targets, ineligible, false))
 }
 
 fn admit_review(review: &Value, scope: &Value, family: Family) -> Result<()> {
@@ -175,7 +201,7 @@ impl Target<'_> {
         &self,
         row: &Value,
         taken: &[usize],
-    ) -> std::result::Result<(CharacterEdit, &'static str), CreateExclusion> {
+    ) -> std::result::Result<(CharacterEdit, &'static str, bool), CreateExclusion> {
         let pc = self.installed.equipment;
         let plain = self.inventory.decrypted().as_bytes();
         let (key, serial) =
@@ -202,7 +228,7 @@ impl Target<'_> {
             "hell":f["hell"], "hell_skill":f["hell_skill"], "enhanced_skill":f["enhanced_skill"],
             "set_bonus_plus":f["set_bonus_plus"], "seed":f["seed"]
         });
-        let exact = |record: &[u8]| -> std::result::Result<bool, CreateExclusion> {
+        let evaluate = |record: &[u8]| -> std::result::Result<(bool, bool), CreateExclusion> {
             let fields = equipment_fields(record)
                 .map_err(|_| CreateExclusion::EquipmentEquivalenceMismatch)?;
             let p = Payload(
@@ -213,12 +239,21 @@ impl Target<'_> {
             let target_role = role(row).map_err(|_| CreateExclusion::UnsupportedItem)?;
             let built_recipe = recipe(&p, target_role)
                 .map_err(|_| CreateExclusion::EquipmentEquivalenceMismatch)?;
-            Ok(!fields.worn
+            let base_ok = !fields.worn
                 && !fields.locked
                 && !fields.favorite
                 && p.identity().0 == u64::from(serial)
-                && p.key() == key
-                && equivalent(row, &built_recipe))
+                && p.key() == key;
+            if !base_ok {
+                return Ok((false, false));
+            }
+            if equivalent(row, &built_recipe) {
+                return Ok((true, false));
+            }
+            if equivalent_build(row, &built_recipe) && record_markers_clean(pc, &built_recipe) {
+                return Ok((true, true));
+            }
+            Ok((false, false))
         };
         let seeded = || -> Result<Vec<u8>> {
             let state = crate::equipment_seeds::state_from_save(
@@ -244,9 +279,10 @@ impl Target<'_> {
             )?;
             Ok(record)
         };
-        let (record, verdict) = if let Some(record) = seeded().ok().filter(|r| exact(r) == Ok(true))
+        let (record, verdict, markers_repaired) = if let Some(record) =
+            seeded().ok().filter(|r| evaluate(r) == Ok((true, false)))
         {
-            (record, "replayed")
+            (record, "replayed", false)
         } else {
             request
                 .as_object_mut()
@@ -256,25 +292,26 @@ impl Target<'_> {
                 .as_array()
                 .ok_or(CreateExclusion::UnsupportedItem)?;
             request["effects"] = Value::Array(
-                effects
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, e)| !e.is_null())
-                    .map(|(i, e)| {
-                        json!({
-                            "index":i, "effect_id":e["effect_id"], "value":e["value"], "star":e["star"]
+                    effects
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, e)| !e.is_null())
+                        .map(|(i, e)| {
+                            json!({
+                                "index":i, "effect_id":e["effect_id"], "value":e["value"], "star":e["star"]
+                            })
                         })
-                    })
-                    .collect(),
-            );
+                        .collect(),
+                );
             let new = crate::equipment_rules::new_equipment_for(self.data, &request, Some(pc))
                 .map_err(|_| CreateExclusion::EquipmentBuilderRejected)?;
             let record = build_equipment_record(free, &new, key, serial)
                 .map_err(|_| CreateExclusion::EquipmentBuilderRejected)?;
-            if !exact(&record)? {
+            let (ok, repaired) = evaluate(&record)?;
+            if !ok {
                 return Err(CreateExclusion::EquipmentEquivalenceMismatch);
             }
-            (record, "modded")
+            (record, "modded", repaired)
         };
         Ok((
             CharacterEdit::AddEquipment {
@@ -285,6 +322,7 @@ impl Target<'_> {
                 serial,
             },
             verdict,
+            markers_repaired,
         ))
     }
 
@@ -442,10 +480,13 @@ impl Target<'_> {
         }
         let mut edges = Vec::new();
         let mut ineligible = Vec::new();
+        let mut candidate_repaired = Vec::new();
         for rec in records {
-            let (targets, inactive) = candidates(rec, role(rec)?, &self.view.inventory)?;
+            let (targets, inactive, repaired) =
+                candidates(rec, role(rec)?, &self.view.inventory, Some(pc))?;
             edges.push(targets);
             ineligible.push(inactive);
+            candidate_repaired.push(repaired);
         }
         // Source digest pins all banks, including keys, high identity words and padding.
         let prefix = sha256_bytes(
@@ -488,9 +529,11 @@ impl Target<'_> {
             let mut create = None;
             let mut choices = Vec::new();
             let mut exclusion = None;
+            let mut markers_repaired = false;
             let binding = if let Demand::Assigned(j) = assigned[i] {
                 let local = &self.view.inventory[j];
                 verdict = audit(pc, &local.payload, r);
+                markers_repaired = candidate_repaired[i];
                 if local.bank == Bank::Storage {
                     storage += 1;
                     Binding::StorageOnly
@@ -500,6 +543,7 @@ impl Target<'_> {
                 }
             } else if let Demand::Available(left) = &assigned[i] {
                 ambiguous += 1;
+                markers_repaired = candidate_repaired[i];
                 choices = left.iter().map(|&j| choice(i, j)).collect();
                 Binding::Ambiguous
             } else if assigned[i] == Demand::Exhausted || ineligible[i] {
@@ -524,30 +568,37 @@ impl Target<'_> {
                                 held_slots.len() < 16 && self.can_add(family, held_slots.len() + 1);
                             if use_batch {
                                 match self.equipment(rec, &held_slots) {
-                                    Ok((CharacterEdit::AddEquipment { slot_index, .. }, label)) => {
+                                    Ok((
+                                        CharacterEdit::AddEquipment { slot_index, .. },
+                                        label,
+                                        repaired,
+                                    )) => {
                                         held_slots.push(slot_index);
-                                        Ok(label)
+                                        Ok((label, repaired))
                                     }
                                     Ok(_) => Err(CreateExclusion::CapacityFull),
                                     Err(CreateExclusion::CapacityFull)
                                         if !held_slots.is_empty() =>
                                     {
-                                        self.equipment(rec, &[]).map(|(_, label)| label)
+                                        self.equipment(rec, &[])
+                                            .map(|(_, label, repaired)| (label, repaired))
                                     }
                                     Err(err) => Err(err),
                                 }
                             } else {
-                                self.equipment(rec, &[]).map(|(_, label)| label)
+                                self.equipment(rec, &[])
+                                    .map(|(_, label, repaired)| (label, repaired))
                             }
                         }
                         Family::Scroll => self
                             .scroll(rec)
                             .and_then(|req| self.validate_scrolls(&[req]))
-                            .map(|()| "replayed"),
+                            .map(|()| ("replayed", false)),
                     };
                     match result {
-                        Ok(label) => {
+                        Ok((label, repaired)) => {
                             verdict = label;
+                            markers_repaired = repaired;
                             families.insert(family.name());
                             if params["scope"] == "all" || params["scope"] == family.name() {
                                 create = Some(family.name());
@@ -575,7 +626,8 @@ impl Target<'_> {
             }
             rows.push(json!({
                 "ref": id, "status": status(binding), "audit": verdict,
-                "exclusion": exclusion, "eligible": create, "choices": choices
+                "exclusion": exclusion, "eligible": create, "choices": choices,
+                "markers_repaired": markers_repaired
             }));
         }
 
@@ -995,13 +1047,15 @@ impl SaveApplication {
                 let mut taken = Vec::new();
                 let mut edits = Vec::new();
                 for i in indices {
-                    let (edit, label) = target
+                    let (edit, label, repaired) = target
                         .equipment(&records[i], &taken)
                         .map_err(CreateExclusion::into_host_error)?;
                     let CharacterEdit::AddEquipment { slot_index, .. } = &edit else {
                         return Err(unsupported());
                     };
-                    if review.result["rows"][i]["audit"] != label {
+                    if review.result["rows"][i]["audit"] != label
+                        || review.result["rows"][i]["markers_repaired"] != repaired
+                    {
                         return Err(stale());
                     }
                     taken.push(*slot_index);

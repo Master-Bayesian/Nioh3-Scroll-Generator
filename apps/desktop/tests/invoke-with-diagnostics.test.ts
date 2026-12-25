@@ -150,6 +150,64 @@ test("all loadout calls, re-review and failed polls log only closed metadata",as
   }
 });
 
+test("review:export-loadout and review:reveal-exported-loadout never leak JSON body, paths, or canary tokens", async () => {
+  const canary = "EXPORT_PRIVATE_CANARY_824";
+  const secretPath = `C:\\Users\\${canary}\\Documents\\Builds\\secret-loadout.json`;
+  const logs: string[] = [];
+  const padded = JSON.stringify(canaryPackage).replace('"styles":', '"styles":' + " ".repeat(850_000));
+  assert.ok(Buffer.byteLength(padded) < 1 << 20);
+
+  let mode: "saved" | "cancelled" | "export_err" | "reveal_ok" | "reveal_err" = "saved";
+  const invoke = createDiagnosticInvoker(async (channel, value) => {
+    if (channel === "review:log") {
+      logs.push(String(value));
+      return null;
+    }
+    if (channel === "review:export-loadout") {
+      if (mode === "export_err") throw new Error(`IO failed at ${secretPath} (${canary})`);
+      return mode === "saved" ? { saved: true, path: secretPath } : { saved: false };
+    }
+    if (channel === "review:reveal-exported-loadout") {
+      if (mode === "reveal_err") throw new Error(`EXPORTED_LOADOUT_NOT_FOUND: ${secretPath} (${canary})`);
+      return { revealed: true };
+    }
+    return null;
+  });
+
+  const savedRes = await invoke("review:export-loadout", { content: padded, filename: `${canary}.json` });
+  assert.deepEqual(savedRes, { saved: true, path: secretPath });
+
+  mode = "cancelled";
+  const cancelRes = await invoke("review:export-loadout", { content: padded, filename: `${canary}.json` });
+  assert.deepEqual(cancelRes, { saved: false });
+
+  mode = "export_err";
+  await assert.rejects(
+    () => invoke("review:export-loadout", { content: padded, filename: `${canary}.json` }),
+    /EXPORT_PRIVATE_CANARY_824/,
+  );
+
+  mode = "reveal_ok";
+  assert.deepEqual(await invoke("review:reveal-exported-loadout"), { revealed: true });
+
+  mode = "reveal_err";
+  await assert.rejects(
+    () => invoke("review:reveal-exported-loadout"),
+    /EXPORTED_LOADOUT_NOT_FOUND/,
+  );
+
+  assert.equal(logs.length, 5);
+  for (const entry of logs) {
+    assert.ok(entry.startsWith("[loadout] ") && Buffer.byteLength(entry) <= 190, `line too long: ${entry}`);
+    assert.doesNotMatch(entry, /EXPORT_PRIVATE_CANARY_824|710427163|secret-loadout|Documents|nioh3-loadout|styles|part=/);
+  }
+  assert.match(logs[0], /"saved":true/);
+  assert.match(logs[1], /"saved":false/);
+  assert.match(logs[2], /"code":"LOADOUT_EXPORT_FAILED"/);
+  assert.match(logs[3], /"revealed":true/);
+  assert.match(logs[4], /"code":"LOADOUT_REVEAL_FAILED"/);
+});
+
 test("player-editor routine snapshots log bounded metadata and bounded errors only", async () => {
   const secret = "PLAYER_EDITOR_PRIVATE_SECRET_999";
   const titles = Array.from({ length: 477 }, (_, index) => ({

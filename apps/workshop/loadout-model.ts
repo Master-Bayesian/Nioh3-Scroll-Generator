@@ -60,6 +60,22 @@ export function exclusionReasonText(exclusion: LoadoutExclusion): string {
 export const slotLabels = ["近战武器 1","近战武器 2","远程武器","头部","身体","手部","腿部","足部","饰品 1","饰品 2","绘卷"];
 export const coreLabel = (i: number) => i < 2 ? "阳" : "阴";
 export const exportName = "nioh3-loadout-v1.json";
+export function suggestedExportName(selection: LoadoutDetail["selection"]): string {
+  if (
+    selection.kind === "preset" &&
+    Number.isInteger(selection.index) &&
+    selection.index >= 0 &&
+    selection.index < presetSlotCount
+  ) {
+    return `nioh3-loadout-preset-${selection.index + 1}.json`;
+  }
+  return exportName;
+}
+export function markerRepairedText(status: Binding): string {
+  return status === "missing"
+    ? "原件底层标记异常，将按干净标记重建"
+    : "原件底层标记异常，已匹配本地干净物品";
+}
 export const byteLimit = 1 << 20;
 export const selectionLimit = 16;
 export const presetNameLimit = 32;

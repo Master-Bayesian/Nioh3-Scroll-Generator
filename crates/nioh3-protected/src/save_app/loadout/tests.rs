@@ -23,14 +23,17 @@ fn loadout_eligibility_precedes_assignment_and_revalidation() -> Result<()> {
             }
         };
         let rec = recipe(&local(good).payload, role)?;
-        let (edges, inactive) = candidates(&rec, role, &[local(bad)])?;
-        assert!(inactive && edges.is_empty());
+        let (edges, inactive, repaired) = candidates(&rec, role, &[local(bad)], None)?;
+        assert!(inactive && edges.is_empty() && !repaired);
         assert!(resolve(&[edges], &[(0, 0)]).is_err());
         assert_eq!(
-            candidates(&rec, role, &[local(bad), local(good)])?,
-            (vec![1], true)
+            candidates(&rec, role, &[local(bad), local(good)], None)?,
+            (vec![1], true, false)
         );
-        assert_eq!(candidates(&rec, role, &[local(good)])?, (vec![0], false));
+        assert_eq!(
+            candidates(&rec, role, &[local(good)], None)?,
+            (vec![0], false, false)
+        );
         assert!(local(bad).payload.eligible(ItemRole::SoulCore));
     }
     Ok(())
@@ -1670,16 +1673,20 @@ fn loadout_candidates_unify_soul_core_and_scroll_preset_eligibility() -> Result<
         let rec = recipe(&purified.payload, role)?;
 
         // Unpurified + purified duplicate resolves unambiguously to the purified copy.
-        let (edges, inactive) = candidates(&rec, role, &[unpurified.clone(), purified.clone()])?;
+        let (edges, inactive, repaired) =
+            candidates(&rec, role, &[unpurified.clone(), purified.clone()], None)?;
         assert_eq!(edges, vec![1]);
         assert!(inactive);
+        assert!(!repaired);
         let assigned = resolve(&[edges], &[]).map_err(decode_error)?;
         assert_eq!(assigned, vec![Demand::Assigned(1)]);
 
         // Unpurified alone is classified ineligible (never equivalent_local_recipe).
-        let (only_bad_edges, only_bad_inactive) = candidates(&rec, role, &[unpurified])?;
+        let (only_bad_edges, only_bad_inactive, only_bad_repaired) =
+            candidates(&rec, role, &[unpurified], None)?;
         assert!(only_bad_edges.is_empty());
         assert!(only_bad_inactive);
+        assert!(!only_bad_repaired);
     }
     Ok(())
 }
@@ -2173,6 +2180,437 @@ fn loadout_create_missing_two_star_soul_core_sets_reroll_count_and_audits_natura
     assert_eq!(
         rechecked["loadout_review"]["write_readiness"]["preset_ready"],
         json!(true)
+    );
+    assert_eq!(
+        rechecked["loadout_review"]["rows"][0]["markers_repaired"],
+        json!(false)
+    );
+
+    fs::remove_dir_all(tmp)?;
+    Ok(())
+}
+
+#[test]
+fn loadout_dirty_marker_accessory_clean_rebuild_and_preset_chain(
+) -> std::result::Result<(), Box<dyn std::error::Error>> {
+    let Some(exe) = std::env::var_os("NIOH3_PC30001_EXECUTABLE") else {
+        return Ok(());
+    };
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let tmp = std::env::temp_dir().join(format!("loadout-dirty-marker-{}", new_snapshot_id()));
+    let path = tmp.join("123/SAVEDATA00/SAVEDATA.BIN");
+    fs::create_dir_all(path.parent().ok_or("dir")?)?;
+
+    let pc = crate::pc30001::installed()?;
+    let layout = UserLayout::Pc30001;
+    let c = contract()?;
+
+    // Pick a real non-set R5 accessory, a real Grace effect, and two ordinary effects with distinct groups/categories.
+    let accessory_id =
+        pc.r.item
+            .rows()
+            .iter()
+            .find_map(|row| {
+                let id = crate::pc30001::word(row, 338);
+                (row[0x182] == 3
+                    && crate::pc30001::long(row, 96) == 0x2d32
+                    && crate::pc30001::word(row, 0x154) == 0
+                    && pc.rules().item(id).is_some())
+                .then_some(id)
+            })
+            .ok_or("accessory")?;
+    let template = pc.r.item(accessory_id).map_err(HostError::rejected)?;
+    let grace_id =
+        pc.r.effect
+            .rows()
+            .iter()
+            .find_map(|row| {
+                let id = crate::pc30001::word(row, 0);
+                (id != 0
+                    && crate::pc30001::long(row, 0x1C) & 2 != 0
+                    && pc
+                        .classify_effect_role(template, id)
+                        .is_ok_and(|(r, _)| r == nioh3_save::character::SlotRole::Grace))
+                .then_some(id)
+            })
+            .ok_or("grace")?;
+    let mut used_groups = vec![crate::pc30001::word(
+        pc.r.effect(grace_id).map_err(HostError::rejected)?,
+        2,
+    )];
+    let mut ordinary = Vec::new();
+    for row in pc.r.effect.rows() {
+        let id = crate::pc30001::word(row, 0);
+        if id == 0 {
+            continue;
+        }
+        let Ok((nioh3_save::character::SlotRole::Ordinary, false)) =
+            pc.classify_effect_role(template, id)
+        else {
+            continue;
+        };
+        let g = crate::pc30001::word(row, 2);
+        if pc.r.group(g).is_err() || used_groups.contains(&g) {
+            continue;
+        }
+        let Ok(vals) = pc.values(id, Some(accessory_id), 5, 190, false) else {
+            continue;
+        };
+        let Some(legal) = vals.first() else {
+            continue;
+        };
+        used_groups.push(g);
+        ordinary.push((id, legal.value as u32));
+        if ordinary.len() == 2 {
+            break;
+        }
+    }
+    assert_eq!(ordinary.len(), 2, "need two ordinary effects");
+    let (ord1_id, ord1_val) = ordinary[0];
+    let (ord2_id, ord2_val) = ordinary[1];
+
+    // Also include a dirty-marker Soul Core in slot 22 (Yang 1) to cover both equipment and Soul Core paths.
+    let core_id: u16 = 0xD7A6;
+    let core_tpl = pc.r.item(core_id).map_err(HostError::rejected)?;
+    let core_innates = nioh3_pc30001::equipment_rules::innate(core_tpl);
+    let core_innate_val = pc
+        .values(core_innates[0], Some(core_id), 5, 190, false)?
+        .first()
+        .ok_or("core innate value")?
+        .value as u32;
+
+    let mut plain = synthetic()?;
+    // Place a DIFFERENT dirty copy of the accessory in Held[1] (stale group 0xBEEF) to verify
+    // Pass 2 NEVER matches another dirty item in local inventory.
+    let clean_req = json!({
+        "item_id": accessory_id, "rarity": 5, "level": 190, "plus": 30,
+        "hell": false, "hell_skill": 0, "enhanced_skill": 0, "set_bonus_plus": false,
+        "effects": [
+            {"index": 0, "effect_id": ord1_id, "value": ord1_val, "star": false},
+            {"index": 1, "effect_id": ord2_id, "value": ord2_val, "star": false},
+            {"index": 2, "effect_id": grace_id, "value": 0, "star": false},
+        ]
+    });
+    let clean_new =
+        crate::equipment_rules::new_equipment_for(&root.join("data"), &clean_req, Some(pc))?;
+    let free0 = equipment_record(&plain, 0)
+        .map_err(HostError::from_save)?
+        .to_vec();
+    let clean_acc_bytes =
+        build_equipment_record(&free0, &clean_new, 50, 7001).map_err(HostError::from_save)?;
+    let clean_acc_recipe = recipe(
+        &Payload(clean_acc_bytes[..RECORD_BYTES].try_into()?),
+        ItemRole::Equipment,
+    )?;
+    assert!(record_markers_clean(pc, &clean_acc_recipe));
+
+    // Corrupt a local copy with a DIFFERENT wrong group (0xBEEF) and store it at Held[1].
+    let mut dirty_local = clean_acc_bytes.clone();
+    dirty_local[0x34..0x36].copy_from_slice(&0xBEEFu16.to_le_bytes());
+    u32_at(&mut dirty_local, 0x1C, 51);
+    u32_at(&mut dirty_local, 0x28, 7002);
+    let dirty_local_recipe = recipe(
+        &Payload(dirty_local[..RECORD_BYTES].try_into()?),
+        ItemRole::Equipment,
+    )?;
+    assert!(!record_markers_clean(pc, &dirty_local_recipe));
+    let h0 = layout.equipment(0).ok_or("h0")?;
+    plain[h0..h0 + 240].copy_from_slice(&dirty_local);
+    nioh3_save::patch_user_checksum(&mut plain)?;
+    fs::write(&path, nioh3_save::crypto::encrypt_container(&plain)?)?;
+
+    // Build donor clean Soul Core too.
+    let core_req = json!({
+        "item_id": core_id, "rarity": 5, "level": 190, "plus": 0,
+        "hell": false, "hell_skill": 0, "enhanced_skill": 0, "set_bonus_plus": false,
+        "effects": [
+            {"index": 0, "effect_id": core_innates[0], "value": core_innate_val, "star": false},
+        ]
+    });
+    let core_new =
+        crate::equipment_rules::new_equipment_for(&root.join("data"), &core_req, Some(pc))?;
+    let clean_core_bytes =
+        build_equipment_record(&free0, &core_new, 52, 7003).map_err(HostError::from_save)?;
+
+    let mut app = SaveApplication::from_pc30001_with_contract(
+        tmp.join("state"),
+        &root.join("data"),
+        exe.clone().into(),
+        GameFileVersion(3, 0, 2, 0),
+        &root.join("packages/contracts"),
+        None,
+    )?;
+    let id = "9".repeat(32);
+    app.saves.insert(id.clone(), path.clone());
+    let hash = sha256_file(&path)?;
+
+    let idx = app.dispatch("loadout_index", json!({"save_id": id}))?;
+    let snap = idx["loadout_index"]["snapshot_ref"]
+        .as_str()
+        .ok_or("snap")?;
+    let (_, inv) = app.current_inventory(&id)?;
+    let mut donor_view =
+        inspect(inv.decrypted().as_bytes(), SourceSelection::Active).map_err(decode_error)?;
+    donor_view.active.positions = Default::default();
+    donor_view.active.positions[8] = Some(Payload(clean_acc_bytes[..RECORD_BYTES].try_into()?));
+    donor_view.active.positions[22] = Some(Payload(clean_core_bytes[..RECORD_BYTES].try_into()?));
+
+    let mut pkg = project(
+        &donor_view,
+        &json!({"save_id": id, "snapshot_ref": snap, "selection": {"kind": "active"}}),
+        snap,
+        Some(&hash),
+        pc,
+        Path::new(&exe),
+    )?["loadout_detail"]["package"]
+        .take();
+
+    // Corrupt exported package markers:
+    // - Accessory slot 0 (ord1): stray role=1
+    // - Accessory slot 1 (ord2): stale group=0xDEAD
+    // - Accessory slot 2 (grace): unmarked Grace role=0 + bogus category=63
+    // - Soul Core slot 0: stale group=0xCAFE + stray role=2
+    pkg["records"][0]["effects"][0]["role"] = json!(1);
+    pkg["records"][0]["effects"][1]["group"] = json!(0xDEAD);
+    pkg["records"][0]["effects"][2]["role"] = json!(0);
+    pkg["records"][0]["effects"][2]["category"] = json!(63);
+    pkg["records"][1]["effects"][0]["group"] = json!(0xCAFE);
+    pkg["records"][1]["effects"][0]["role"] = json!(2);
+    assert!(!record_markers_clean(pc, &pkg["records"][0]));
+    assert!(!record_markers_clean(pc, &pkg["records"][1]));
+    assert!(!equivalent(&pkg["records"][0], &clean_acc_recipe));
+    assert!(equivalent_build(&pkg["records"][0], &clean_acc_recipe));
+
+    // 1. Initial review: dirty local copy at Held[1] is NOT matched; both r01 & r02 are missing + eligible + markers_repaired=true.
+    let review_params = json!({
+        "save_id": id,
+        "source_sha256": hash,
+        "scope": "all",
+        "choices": [],
+        "package": pkg.to_string(),
+    });
+    let first = app.dispatch("loadout_review", review_params.clone())?;
+    check(&c, "save.loadout_review", &review_params, &first);
+    let lr = &first["loadout_review"];
+    assert_eq!(lr["counts"]["matched"], json!(0), "{lr}");
+    assert_eq!(lr["counts"]["missing"], json!(2), "{lr}");
+    assert_eq!(lr["counts"]["eligible"], json!(2), "{lr}");
+    for idx_row in [0, 1] {
+        assert_eq!(lr["rows"][idx_row]["status"], json!("missing"), "{lr}");
+        assert_eq!(lr["rows"][idx_row]["eligible"], json!("equipment"), "{lr}");
+        assert_eq!(lr["rows"][idx_row]["audit"], json!("modded"), "{lr}");
+        assert_eq!(lr["rows"][idx_row]["markers_repaired"], json!(true), "{lr}");
+        assert_eq!(lr["rows"][idx_row]["exclusion"], Value::Null, "{lr}");
+    }
+
+    // 2. Prepare & commit clean rebuild for both r01 (accessory) and r02 (Soul Core).
+    let plan = app.dispatch(
+        "prepare_loadout_items",
+        json!({
+            "save_id": id,
+            "source_sha256": hash,
+            "review_ref": lr["review_ref"],
+            "selected_refs": ["r01", "r02"],
+            "family": "equipment",
+        }),
+    )?;
+    let plan_id = plan["plan_id"].as_str().ok_or("plan_id")?;
+    let receipt = app.commit(plan_id)?;
+    assert_eq!(receipt["commit_status"], "committed");
+
+    // Verify written clean accessory & Soul Core carry clean canonical markers (slot 0 still holds dirty copy).
+    let after_items = DecryptedSave::from_container(&fs::read(&path)?)?;
+    let find_written_slot = |expected_id: u16| -> Result<usize> {
+        (1..16)
+            .find(|&slot| {
+                equipment_record(after_items.as_bytes(), slot)
+                    .ok()
+                    .is_some_and(|rec| crate::pc30001::word(rec, 0) == expected_id)
+            })
+            .ok_or_else(invalid)
+    };
+    let acc_slot = find_written_slot(accessory_id)?;
+    let core_slot = find_written_slot(core_id)?;
+    let written_acc =
+        equipment_record(after_items.as_bytes(), acc_slot).map_err(HostError::from_save)?;
+    let written_acc_recipe = recipe(
+        &Payload(written_acc[..RECORD_BYTES].try_into()?),
+        ItemRole::Equipment,
+    )?;
+    assert!(
+        record_markers_clean(pc, &written_acc_recipe),
+        "written accessory must have clean markers: {written_acc_recipe}"
+    );
+    assert_eq!(written_acc_recipe["effects"][0]["role"], json!(0));
+    assert_eq!(
+        written_acc_recipe["effects"][1]["group"],
+        clean_acc_recipe["effects"][1]["group"]
+    );
+    assert_eq!(written_acc_recipe["effects"][2]["role"], json!(2));
+    assert_eq!(
+        written_acc_recipe["effects"][2]["category"],
+        clean_acc_recipe["effects"][2]["category"]
+    );
+
+    let written_core =
+        equipment_record(after_items.as_bytes(), core_slot).map_err(HostError::from_save)?;
+    let written_core_recipe = recipe(
+        &Payload(written_core[..RECORD_BYTES].try_into()?),
+        ItemRole::SoulCore,
+    )?;
+    assert!(
+        record_markers_clean(pc, &written_core_recipe),
+        "written Soul Core must have clean markers: {written_core_recipe}"
+    );
+
+    // 3. Re-review the SAME dirty package -> matches clean newly created items with markers_repaired=true & preset_ready=true!
+    let hash_after_items = sha256_file(&path)?;
+    let re_params = json!({
+        "save_id": id,
+        "source_sha256": hash_after_items,
+        "scope": "all",
+        "choices": [],
+        "package": pkg.to_string(),
+    });
+    let rechecked = app.dispatch("loadout_review", re_params.clone())?;
+    check(&c, "save.loadout_review", &re_params, &rechecked);
+    let r2 = &rechecked["loadout_review"];
+    assert_eq!(r2["counts"]["matched"], json!(2), "{r2}");
+    assert_eq!(r2["counts"]["missing"], json!(0), "{r2}");
+    assert_eq!(r2["counts"]["ambiguous"], json!(0), "{r2}");
+    for idx_row in [0, 1] {
+        assert_eq!(
+            r2["rows"][idx_row]["status"],
+            json!("equivalent_local_recipe"),
+            "{r2}"
+        );
+        assert_eq!(r2["rows"][idx_row]["markers_repaired"], json!(true), "{r2}");
+    }
+    assert_eq!(r2["write_readiness"]["preset_ready"], json!(true), "{r2}");
+    assert_eq!(r2["write_readiness"]["preset_blockers"], json!([]), "{r2}");
+
+    // 4. Chain into Module A Shrine preset write -> prepare_loadout_preset + commit succeeds!
+    let preset_plan = app.dispatch(
+        "prepare_loadout_preset",
+        json!({
+            "save_id": id,
+            "source_sha256": hash_after_items,
+            "review_ref": r2["review_ref"],
+            "preset_index": 3,
+            "preset_name": "Clean Rebuild",
+            "lock_referenced_items": true,
+        }),
+    )?;
+    let preset_plan_id = preset_plan["plan_id"].as_str().ok_or("preset_plan_id")?;
+    let preset_receipt = app.commit(preset_plan_id)?;
+    assert_eq!(preset_receipt["commit_status"], "committed");
+    let after_preset = DecryptedSave::from_container(&fs::read(&path)?)?;
+    // Both clean rebuilt items are now locked, while dirty Held[0] stays unlocked.
+    assert!(
+        !equipment_fields(
+            equipment_record(after_preset.as_bytes(), 0).map_err(HostError::from_save)?
+        )?
+        .locked
+    );
+    assert!(
+        equipment_fields(
+            equipment_record(after_preset.as_bytes(), acc_slot).map_err(HostError::from_save)?
+        )?
+        .locked
+    );
+    assert!(
+        equipment_fields(
+            equipment_record(after_preset.as_bytes(), core_slot).map_err(HostError::from_save)?
+        )?
+        .locked
+    );
+
+    // 5. Negative fail-closed checks:
+    // (a) Mismatched effect_id / value / star against clean local item does NOT match.
+    let hash_final = sha256_file(&path)?;
+    for (ptr, bad_val) in [
+        ("/records/0/effects/0/value", json!(ord1_val + 77)),
+        ("/records/0/effects/0/star", json!(true)),
+    ] {
+        let mut altered = pkg.clone();
+        *altered.pointer_mut(ptr).ok_or("ptr")? = bad_val;
+        let rev = app.dispatch(
+            "loadout_review",
+            json!({
+                "save_id": id,
+                "source_sha256": hash_final,
+                "scope": "all",
+                "choices": [],
+                "package": altered.to_string(),
+            }),
+        )?;
+        assert_eq!(
+            rev["loadout_review"]["rows"][0]["status"],
+            json!("missing"),
+            "altered {ptr} must not match existing clean item"
+        );
+    }
+    // (b) Unknown effect_id fails closed with equipment_builder_rejected & markers_repaired=false.
+    let mut bad_eff = pkg.clone();
+    bad_eff["records"][0]["effects"][0]["effect_id"] = json!(0xFFFE);
+    let rev_bad_eff = app.dispatch(
+        "loadout_review",
+        json!({
+            "save_id": id,
+            "source_sha256": hash_final,
+            "scope": "all",
+            "choices": [],
+            "package": bad_eff.to_string(),
+        }),
+    )?;
+    assert_eq!(
+        rev_bad_eff["loadout_review"]["rows"][0]["exclusion"],
+        json!("equipment_builder_rejected")
+    );
+    assert_eq!(
+        rev_bad_eff["loadout_review"]["rows"][0]["markers_repaired"],
+        json!(false)
+    );
+    // (c) Modified scroll still fails closed with scroll_modified_from_drop & markers_repaired=false.
+    let mut scroll_view =
+        inspect(after_preset.as_bytes(), SourceSelection::Active).map_err(decode_error)?;
+    let mut mod_scroll = scroll_view
+        .inventory
+        .iter()
+        .find(|r| r.bank == Bank::ScrollMain)
+        .ok_or("scroll")?
+        .payload
+        .clone();
+    mod_scroll.0[27] |= 16;
+    u32_at(&mut mod_scroll.0, 40, 999);
+    scroll_view.active.positions = Default::default();
+    scroll_view.active.positions[10] = Some(mod_scroll);
+    let scroll_pkg = project(
+        &scroll_view,
+        &json!({"save_id": id, "snapshot_ref": snap, "selection": {"kind": "active"}}),
+        snap,
+        Some(&hash_final),
+        pc,
+        Path::new(&exe),
+    )?["loadout_detail"]["package"]
+        .take();
+    let rev_scroll = app.dispatch(
+        "loadout_review",
+        json!({
+            "save_id": id,
+            "source_sha256": hash_final,
+            "scope": "all",
+            "choices": [],
+            "package": scroll_pkg.to_string(),
+        }),
+    )?;
+    assert_eq!(
+        rev_scroll["loadout_review"]["rows"][0]["exclusion"],
+        json!("scroll_modified_from_drop")
+    );
+    assert_eq!(
+        rev_scroll["loadout_review"]["rows"][0]["markers_repaired"],
+        json!(false)
     );
 
     fs::remove_dir_all(tmp)?;

@@ -21,6 +21,7 @@ window.review = {
   openSaveFolder: p => call('review:save-folder', p), log: p => call('review:log', p), copyLog: () => call('review:copy-log'), exportFeedback: () => call('review:feedback'),windowAction: p => call('review:window', p),
   retain: p => call('review:retain', p), release: p => call('review:release', p), preview: p => call('review:preview', p), prepareCart: p => call('review:prepare-cart', p),
   openBackupFolder: () => call('review:backup-folder'), openLink: p => call('review:link', p), copyText: p => call('review:copy', p),
+  exportLoadout: p => call('review:export-loadout', p), revealExportedLoadout: () => call('review:reveal-exported-loadout'),
   telemetry: {
     status: () => call('telemetry:status'),
     setEnabled: enabled => call('telemetry:set-enabled', { enabled }),

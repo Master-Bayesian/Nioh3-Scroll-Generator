@@ -6,10 +6,11 @@ import type { SaveInventory, SavePlan } from "../../../packages/contracts/protec
 import { SaveSession } from "../src/save-session";
 import {
   canPrepare, canPreparePreset, coverageText, defaultWriteMode, exclusionReasonText, exclusions,
-  exportName, portableText, presetBlockerText, presetBlockers, presetNameIssueText,
-  presetNameLimit, presetNameUtf16Length, presetPrepareParams, reduceLoadout, reviewParams,
-  reviewTotals, validatePresetName, type State,
+  exportName, markerRepairedText, portableText, presetBlockerText, presetBlockers,
+  presetNameIssueText, presetNameLimit, presetNameUtf16Length, presetPrepareParams, reduceLoadout,
+  reviewParams, reviewTotals, suggestedExportName, validatePresetName, type State,
 } from "../../workshop/loadout-model";
+import { loadoutError, publicError } from "../../workshop/public-errors";
 import { localize, setUiLocale } from "../../workshop/presentation";
 
 const review:LoadoutReview = {
@@ -574,4 +575,57 @@ test("Module B remains deferred in Workshop UI, zero 氏族 remains, and export 
   }
   assert.equal(locales.ui["仓库{suffix}"][1], "蔵{suffix}");
   assert.equal(locales.ui["仓库"][1], "倉庫");
+});
+
+test("Wave 3D: markers_repaired notices, export filename helper, export error mapping, 3-locale parity, and zero CSS #hex", () => {
+  assert.equal(suggestedExportName({ kind: "active" }), "nioh3-loadout-v1.json");
+  assert.equal(suggestedExportName({ kind: "preset", index: 0 }), "nioh3-loadout-preset-1.json");
+  assert.equal(suggestedExportName({ kind: "preset", index: 5 }), "nioh3-loadout-preset-6.json");
+  assert.equal(suggestedExportName({ kind: "preset", index: 19 }), "nioh3-loadout-preset-20.json");
+  assert.equal(suggestedExportName({ kind: "preset", index: 20 }), "nioh3-loadout-v1.json");
+  assert.equal(suggestedExportName({ kind: "preset", index: -1 }), "nioh3-loadout-v1.json");
+
+  const missingNote = markerRepairedText("missing");
+  const matchedNote = markerRepairedText("equivalent_local_recipe");
+  assert.equal(missingNote, "原件底层标记异常，将按干净标记重建");
+  assert.equal(matchedNote, "原件底层标记异常，已匹配本地干净物品");
+  assert.equal(markerRepairedText("storage_only"), matchedNote);
+  assert.equal(markerRepairedText("ambiguous"), matchedNote);
+
+  assert.equal(loadoutError("INVALID_LOADOUT_EXPORT"), "配装导出数据无效，请重新读取后再试。");
+  assert.equal(loadoutError("EXPORTED_LOADOUT_NOT_FOUND"), "未找到最近导出的配装文件（可能已被移动或删除）。");
+  assert.equal(publicError("INVALID_LOADOUT_EXPORT"), "配装导出数据无效，请重新读取后再试。");
+  assert.equal(publicError("EXPORTED_LOADOUT_NOT_FOUND"), "未找到最近导出的配装文件（可能已被移动或删除）。");
+
+  const locales = JSON.parse(
+    readFileSync(new URL("../../workshop/ui-locales.json", import.meta.url), "utf8"),
+  ) as { ui: Record<string, [string, string]> };
+  const priorDocument = (globalThis as { document?: unknown }).document;
+  (globalThis as { document?: { documentElement: { lang: string } } }).document = { documentElement: { lang: "zh-CN" } };
+  try {
+    for (const key of [
+      "原件底层标记异常，将按干净标记重建",
+      "原件底层标记异常，已匹配本地干净物品",
+      "已导出配装文件：",
+      "已导出配装文件：{filename}（浏览器下载文件夹）",
+      "打开所在文件夹",
+      "配装导出数据无效，请重新读取后再试。",
+      "未找到最近导出的配装文件（可能已被移动或删除）。",
+    ]) {
+      assert.ok(locales.ui[key]?.length === 2, `Missing locale entry: ${key}`);
+      for (const locale of ["zh-CN", "en-US", "ja-JP"] as const) {
+        setUiLocale(locale);
+        const text = localize(key);
+        assert.ok(text.length > 0, `${locale} empty for ${key}`);
+        assert.equal(text.includes("氏族"), false, `${locale} must not contain 氏族`);
+      }
+    }
+  } finally {
+    setUiLocale("zh-CN");
+    if (priorDocument === undefined) delete (globalThis as { document?: unknown }).document;
+    else (globalThis as { document?: unknown }).document = priorDocument;
+  }
+
+  const css = readFileSync(new URL("../../workshop/loadout.css", import.meta.url), "utf8");
+  assert.doesNotMatch(css, /#[0-9a-fA-F]{3,8}\b/, "loadout.css must not contain hex color literals");
 });

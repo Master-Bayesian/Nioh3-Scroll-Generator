@@ -179,6 +179,27 @@ export function createDiagnosticInvoker(rawInvoke: Invoke, diagnosticTimeoutMs =
     const started = Date.now();
     if (typeof method === "string" && /\.(?:commit|recycle_backups|.*_execute|.*_recover|backup|restore|resign)$/.test(method)) invalidateSessionReads();
     // Do not pass even a rejected document or a failed job to generic diagnostics.
+    if (channel === "review:export-loadout" || channel === "review:reveal-exported-loadout") {
+      const content = (value as { content?: unknown } | null)?.content;
+      const bytes = typeof content === "string" ? new TextEncoder().encode(content).length : 0;
+      const logExport = (extra: Record<string, unknown>) =>
+        write("[loadout] " + JSON.stringify({ channel, elapsed_ms: Date.now() - started, bytes, ...extra }));
+      try {
+        const result = await rawInvoke(channel, value);
+        const res = result as { saved?: unknown; revealed?: unknown } | null;
+        await logExport(
+          channel === "review:export-loadout"
+            ? { saved: res?.saved === true }
+            : { revealed: res?.revealed === true },
+        );
+        return result;
+      } catch (error) {
+        await logExport({
+          code: channel === "review:export-loadout" ? "LOADOUT_EXPORT_FAILED" : "LOADOUT_REVEAL_FAILED",
+        });
+        throw error;
+      }
+    }
     if (typeof method === "string" && loadoutMethods.has(method)) {
       try {
         const result = await rawInvoke(channel,value);

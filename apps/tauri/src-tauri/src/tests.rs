@@ -1941,3 +1941,122 @@ fn feedback_carries_the_expected_and_built_records_of_recent_live_additions() {
     assert!(digest.get("native-executor").is_none());
     let _ = std::fs::remove_dir_all(data);
 }
+
+#[test]
+fn loadout_export_filename_sanitization_and_payload_validation() {
+    assert_eq!(
+        crate::sanitize_loadout_export_filename(None),
+        "nioh3-loadout-v1.json"
+    );
+    for fallback in [
+        "",
+        "   ",
+        "...",
+        ".json",
+        "../../",
+        "CON",
+        "nul.json",
+        "COM1.json",
+        "lpt9.txt",
+        "\\/:*?\"<>|",
+    ] {
+        assert_eq!(
+            crate::sanitize_loadout_export_filename(Some(fallback)),
+            "nioh3-loadout-v1.json",
+            "expected fallback for {fallback:?}"
+        );
+    }
+    assert_eq!(
+        crate::sanitize_loadout_export_filename(Some("nioh3-loadout-preset-6.json")),
+        "nioh3-loadout-preset-6.json"
+    );
+    assert_eq!(
+        crate::sanitize_loadout_export_filename(Some("my-build")),
+        "my-build.json"
+    );
+    assert_eq!(
+        crate::sanitize_loadout_export_filename(Some("..\\..\\evil:name\x00\r\n.JSON")),
+        "evilname.json"
+    );
+    assert_eq!(
+        crate::sanitize_loadout_export_filename(Some("配装")),
+        "配装.json"
+    );
+    let long_ascii = format!("{}.json", "a".repeat(120));
+    let sanitized_ascii = crate::sanitize_loadout_export_filename(Some(&long_ascii));
+    assert_eq!(sanitized_ascii.chars().count(), 80);
+    assert!(sanitized_ascii.ends_with(".json"));
+    let long_cjk = "配".repeat(120);
+    let sanitized_cjk = crate::sanitize_loadout_export_filename(Some(&long_cjk));
+    assert_eq!(sanitized_cjk.chars().count(), 80);
+    assert!(sanitized_cjk.ends_with(".json"));
+
+    let valid = include_str!("../../../desktop/tests/loadout-canary.json");
+    assert_eq!(
+        crate::validate_loadout_export_content(&json!({ "content": valid })),
+        Ok(valid)
+    );
+    let oversized = format!(
+        "{{\"schema\":\"nioh3-loadout/v1\",\"pad\":\"{}\"}}",
+        "x".repeat(1_048_576)
+    );
+    for invalid in [
+        json!({}),
+        json!({ "content": 123 }),
+        json!({ "content": "" }),
+        json!({ "content": "not json" }),
+        json!({ "content": "[]" }),
+        json!({ "content": "{\"schema\":\"nioh3-loadout/v2\"}" }),
+        json!({ "content": "{\"schema\":\"nioh3.loadout.v1\"}" }),
+        json!({ "content": "{}" }),
+        json!({ "content": oversized }),
+    ] {
+        assert_eq!(
+            crate::validate_loadout_export_content(&invalid),
+            Err("INVALID_LOADOUT_EXPORT"),
+            "expected rejection for {invalid:?}"
+        );
+    }
+}
+
+#[test]
+fn loadout_export_file_write_and_reveal_confinement() {
+    let slot = std::sync::Mutex::new(None);
+    assert_eq!(
+        crate::resolved_exported_loadout_path(&slot),
+        Err("EXPORTED_LOADOUT_NOT_FOUND".to_owned())
+    );
+    let root = std::env::temp_dir().join(format!("nioh3-loadout-export-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&root).unwrap();
+    // Directory path is rejected (must be a regular file).
+    *slot.lock().unwrap() = Some(root.clone());
+    assert_eq!(
+        crate::resolved_exported_loadout_path(&slot),
+        Err("EXPORTED_LOADOUT_NOT_FOUND".to_owned())
+    );
+    // Missing file is rejected.
+    let target = root.join("nioh3-loadout-preset-3.json");
+    *slot.lock().unwrap() = Some(target.clone());
+    assert_eq!(
+        crate::resolved_exported_loadout_path(&slot),
+        Err("EXPORTED_LOADOUT_NOT_FOUND".to_owned())
+    );
+    // Writing creates the file atomically and overwrite replaces it cleanly.
+    let body_v1 = r#"{"schema":"nioh3-loadout/v1","v":1}"#;
+    crate::write_loadout_export_file(&target, body_v1).unwrap();
+    assert_eq!(
+        crate::resolved_exported_loadout_path(&slot),
+        Ok(target.clone())
+    );
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), body_v1);
+    let body_v2 = r#"{"schema":"nioh3-loadout/v1","v":2}"#;
+    crate::write_loadout_export_file(&target, body_v2).unwrap();
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), body_v2);
+    // After user deletes the exported file, reveal rejects cleanly.
+    std::fs::remove_file(&target).unwrap();
+    assert_eq!(
+        crate::resolved_exported_loadout_path(&slot),
+        Err("EXPORTED_LOADOUT_NOT_FOUND".to_owned())
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}

@@ -5,7 +5,7 @@ import { runtimeObserver, saveObserver, saveSession } from "./save-workspace";
 import { localizeFormat, loadoutDate, localize, useUiLocale } from "./presentation";
 import { loadoutError } from "./public-errors";
 import { itemCatalog, nameLabel } from "./equipment-facets";
-import { audits, bindings, coreLabel, coverageText, exportName, portableText, slotLabels } from "./loadout-model";
+import { audits, bindings, coreLabel, coverageText, portableText, slotLabels, suggestedExportName } from "./loadout-model";
 import { LoadoutReview } from "./LoadoutReview";
 import guardians from "./loadout-guardians.json";
 import "./loadout.css";
@@ -28,10 +28,12 @@ async function readDetail(index:LoadoutIndex, selection:Selection, save_id?:stri
   return detail;
 }
 
-function download(detail:LoadoutDetail) {
+type ExportNotice = { kind: "native"; path: string } | { kind: "browser"; filename: string };
+
+function download(content:string, filename:string) {
   const link = document.createElement("a");
-  link.href = URL.createObjectURL(new Blob([portableText(detail)], {type:"application/json"}));
-  link.download = exportName;
+  link.href = URL.createObjectURL(new Blob([content], {type:"application/json"}));
+  link.download = filename;
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 }
@@ -105,6 +107,9 @@ export function LoadoutPanel({mode,save,effects}:Props) {
   const [source,setSource] = useState<Source | null>(null);
   const [problem,setProblem] = useState("");
   const [reading,setReading] = useState(false);
+  const [exporting,setExporting] = useState(false);
+  const [revealing,setRevealing] = useState(false);
+  const [exportNotice,setExportNotice] = useState<ExportNotice | null>(null);
   const [review,setReview] = useState<Import | null>(null);
   const generation = useRef(0);
   const file = useRef<HTMLInputElement>(null);
@@ -125,6 +130,7 @@ export function LoadoutPanel({mode,save,effects}:Props) {
     setSource(null);
     setReading(false);
     setProblem("");
+    setExportNotice(null);
     if ((!live && !target) || blocked) {
       settled = true;
       return;
@@ -179,6 +185,42 @@ export function LoadoutPanel({mode,save,effects}:Props) {
       }
     }
   },[review,reading,synced,blocked,problem,source,save?.plan]);
+  async function exportLoadout() {
+    if (!source || exporting || reading) return;
+    setExporting(true);
+    setProblem("");
+    try {
+      const content = portableText(source.current);
+      const filename = suggestedExportName(source.current.selection);
+      if (window.review?.exportLoadout) {
+        const result = await window.review.exportLoadout({ content, filename });
+        if (result?.saved && typeof result.path === "string" && result.path.length > 0) {
+          setExportNotice({ kind: "native", path: result.path });
+        }
+      } else {
+        download(content, filename);
+        setExportNotice({ kind: "browser", filename });
+      }
+    } catch (error) {
+      setProblem(loadoutError(error));
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  async function revealExported() {
+    if (revealing || !window.review?.revealExportedLoadout) return;
+    setRevealing(true);
+    setProblem("");
+    try {
+      await window.review.revealExportedLoadout();
+    } catch (error) {
+      setProblem(loadoutError(error));
+    } finally {
+      setRevealing(false);
+    }
+  }
+
   const selection = source?.current.selection;
   const canImport = !live && target && !save?.plan && !blocked && source?.index.capabilities.includes("review");
   return <section className="lo-panel" aria-label="配装">
@@ -192,9 +234,7 @@ export function LoadoutPanel({mode,save,effects}:Props) {
           </option>)}
         </optgroup>
       </select>
-      <button disabled={reading || !source?.index.capabilities.includes("export")} onClick={() => {
-        try { if (source) download(source.current); } catch (error) { setProblem(loadoutError(error)); }
-      }}>导出 JSON</button>
+      <button disabled={reading || exporting || !source?.index.capabilities.includes("export")} onClick={() => void exportLoadout()}>导出 JSON</button>
       <button ref={trigger} className="primary" disabled={reading || !canImport} onClick={() => file.current?.click()}>导入并检查</button>
       {!live && <input ref={file} type="file" accept=".json,application/json" hidden onChange={e => {
         const chosen = e.target.files?.[0];
@@ -205,6 +245,30 @@ export function LoadoutPanel({mode,save,effects}:Props) {
             allowPreparePreset:source.index.capabilities.includes("prepare_preset")});
       }}/>}
     </div>
+    {exportNotice && (
+      <div className="lo-export-notice" role="status">
+        <span className="lo-export-summary">
+          {exportNotice.kind === "native" ? (
+            <>
+              <span>已导出配装文件：</span>
+              {React.createElement("code", { className: "lo-export-path" }, exportNotice.path)}
+            </>
+          ) : (
+            React.createElement(
+              "span",
+              null,
+              localizeFormat("已导出配装文件：{filename}（浏览器下载文件夹）", { filename: exportNotice.filename }),
+            )
+          )}
+        </span>
+        <span className="lo-export-actions">
+          {exportNotice.kind === "native" && window.review?.revealExportedLoadout && (
+            <button type="button" disabled={revealing} onClick={() => void revealExported()}>打开所在文件夹</button>
+          )}
+          <button type="button" onClick={() => setExportNotice(null)}>关闭</button>
+        </span>
+      </div>
+    )}
     {live && <small>实时模式仅供查看和导出。请切换到存档模式并选择存档后再添加物品或写入预设。</small>}
     {reading && <p role="status">正在读取配装…</p>}
     {problem && <p role="alert">{problem}</p>}

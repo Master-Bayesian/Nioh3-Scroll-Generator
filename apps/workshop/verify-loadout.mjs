@@ -75,6 +75,35 @@ const samplePresetName = {
   "en-US": "Inari Shrine 3",
   "ja-JP": "稲荷ビルド 3",
 };
+const dirtyMarkerCopy = {
+  missing: {
+    "zh-CN": "原件底层标记异常，将按干净标记重建",
+    "en-US": "Source markers were dirty; will rebuild cleanly",
+    "ja-JP": "元の内部マーカー異常（正常化して再構築）",
+  },
+  matched: {
+    "zh-CN": "原件底层标记异常，已匹配本地干净物品",
+    "en-US": "Source markers were dirty; matched clean local item",
+    "ja-JP": "元の内部マーカー異常（正常な手持ち品に一致）",
+  },
+};
+const exportNoticeCopy = {
+  prefix: {
+    "zh-CN": "已导出配装文件：",
+    "en-US": "Loadout exported:",
+    "ja-JP": "装備構成を出力しました：",
+  },
+  reveal: {
+    "zh-CN": "打开所在文件夹",
+    "en-US": "Open containing folder",
+    "ja-JP": "保存先フォルダを開く",
+  },
+  revealMissing: {
+    "zh-CN": "未找到最近导出的配装文件（可能已被移动或删除）。",
+    "en-US": "The last exported loadout file could not be found (it may have been moved or deleted).",
+    "ja-JP": "直前に出力した装備構成ファイルが見つかりません（移動または削除された可能性があります）。",
+  },
+};
 
 try {
   for (const locale of ["zh-CN","en-US","ja-JP"]) {
@@ -166,15 +195,73 @@ try {
         await measure(record,"preset");
         if (width===1280 && scale===100) {
           await shot(locale+"-preset");
-          const download = page.waitForEvent("download");
+        }
+        if (runModuleAFlow) {
+          // 0a) Native Save-As cancelled -> zero false notice, zero alert
+          await page.evaluate(()=>{ window.__exportLoadoutMode = "cancel"; });
           await page.locator(".lo-actions button").first().click();
-          const file = await download;
-          assert.equal(file.suggestedFilename(),"nioh3-loadout-v1.json");
-          const chunks = [];
-          for await (const chunk of await file.createReadStream()) chunks.push(chunk);
-          const text = Buffer.concat(chunks).toString();
-          assert.equal(JSON.parse(text).schema,"nioh3-loadout/v1");
-          assert.doesNotMatch(text,/fixture|Dawn|snapshot_ref|source_sha256|account_id|write_readiness/);
+          await page.waitForFunction(()=>window.exportCalls.length === 1);
+          assert.equal(await page.locator(".lo-export-notice").count(),0);
+          assert.equal(await page.locator(".lo-panel > [role=alert]").count(),0);
+
+          // 0b) Native Save-As confirmed -> long Windows path banner + one-click Explorer reveal
+          await page.evaluate(()=>{ window.__exportLoadoutMode = "native"; });
+          await page.locator(".lo-actions button").first().click();
+          const notice = page.locator(".lo-export-notice[role=status]");
+          await notice.waitFor();
+          const exportCall = await page.evaluate(()=>window.exportCalls.at(-1));
+          assert.equal(exportCall.filename,"nioh3-loadout-preset-6.json");
+          assert.equal(JSON.parse(exportCall.content).schema,"nioh3-loadout/v1");
+          assert.doesNotMatch(exportCall.content,/fixture|Dawn|snapshot_ref|source_sha256|account_id|write_readiness/);
+          const noticeText = await notice.innerText();
+          assert.ok(noticeText.includes(exportNoticeCopy.prefix[locale]),noticeText);
+          assert.ok(noticeText.includes("VeryLongLoadoutExportFolderNameForWrappingCheck"),noticeText);
+          assert.ok(noticeText.includes(exportNoticeCopy.reveal[locale]),noticeText);
+          await notice.scrollIntoViewIfNeeded();
+          await measure(record,"export_notice");
+          await shot(id+"-export-notice");
+
+          // One-click Explorer reveal succeeds
+          const revealBtn = notice.locator(".lo-export-actions button").first();
+          await revealBtn.click();
+          await page.waitForFunction(()=>window.revealCalls === 1);
+          // Reveal missing-file error surfaces cleanly in alert
+          await page.evaluate(()=>{ window.__exportLoadoutMode = "reveal_error"; });
+          await revealBtn.click();
+          await page.locator(".lo-panel > [role=alert]").filter({hasText:exportNoticeCopy.revealMissing[locale]}).waitFor();
+          await page.evaluate(()=>{ window.__exportLoadoutMode = "native"; });
+          // Dismiss banner
+          await notice.locator(".lo-export-actions button").last().click();
+          await notice.waitFor({state:"detached"});
+
+          // 0c) Browser/demo fallback when window.review.exportLoadout is absent
+          if (width===1280 && scale===100) {
+            await page.evaluate(()=>{
+              window.__savedExportHandlers = {
+                exportLoadout: window.review.exportLoadout,
+                revealExportedLoadout: window.review.revealExportedLoadout,
+              };
+              delete window.review.exportLoadout;
+              delete window.review.revealExportedLoadout;
+            });
+            const download = page.waitForEvent("download");
+            await page.locator(".lo-actions button").first().click();
+            const file = await download;
+            assert.equal(file.suggestedFilename(),"nioh3-loadout-preset-6.json");
+            const chunks = [];
+            for await (const chunk of await file.createReadStream()) chunks.push(chunk);
+            const text = Buffer.concat(chunks).toString();
+            assert.equal(JSON.parse(text).schema,"nioh3-loadout/v1");
+            assert.doesNotMatch(text,/fixture|Dawn|snapshot_ref|source_sha256|account_id|write_readiness/);
+            await notice.waitFor();
+            assert.equal(await notice.locator(".lo-export-actions button").count(),1);
+            await notice.locator(".lo-export-actions button").click();
+            await notice.waitFor({state:"detached"});
+            await page.evaluate(()=>{
+              window.review.exportLoadout = window.__savedExportHandlers.exportLoadout;
+              window.review.revealExportedLoadout = window.__savedExportHandlers.revealExportedLoadout;
+            });
+          }
         }
         await importFile();
         const dialog = page.locator(".lo-dialog");
@@ -210,11 +297,18 @@ try {
         const manual=dialog.locator(".lo-diff").filter({hasText:{"zh-CN":"手动构造","en-US":"Manual construction","ja-JP":"手動作成"}[locale]}).last();
         assert.ok(!(await manual.locator("input").isChecked()));
         assert.equal(await manual.locator("label").innerText(),{"zh-CN":"未选中","en-US":"Not selected","ja-JP":"未選択"}[locale]);
-        if(width===1280 && scale===100) {
+        const dirtyMissingWarn = manual.locator(".lo-marker-warn[data-markers-repaired='true']");
+        assert.equal(await dirtyMissingWarn.count(),1);
+        assert.equal(await dirtyMissingWarn.innerText(),dirtyMarkerCopy.missing[locale]);
+        if (runModuleAFlow) {
           await manual.scrollIntoViewIfNeeded();
-          await shot(locale+"-manual");
-          await dialog.locator(".lo-switch-hint").scrollIntoViewIfNeeded();
-          await shot(locale+"-excluded-scroll");
+          await measure(record,"dirty_missing");
+          await shot(id+"-dirty-missing");
+          if (width===1280 && scale===100) {
+            await shot(locale+"-manual");
+            await dialog.locator(".lo-switch-hint").scrollIntoViewIfNeeded();
+            await shot(locale+"-excluded-scroll");
+          }
           await dialog.locator(".lo-scroll").evaluate(n=>n.scrollTop=0);
         }
         await checked.first().uncheck();
@@ -320,6 +414,13 @@ try {
           assert.ok(await dialog.locator("footer button.primary").isEnabled());
           await measure(record,"preset_ready");
           await shot(id+"-preset-ready");
+          const dirtyMatchedWarn = dialog.locator(".lo-marker-warn[data-markers-repaired='true']");
+          assert.equal(await dirtyMatchedWarn.count(),1);
+          assert.equal(await dirtyMatchedWarn.innerText(),dirtyMarkerCopy.matched[locale]);
+          await dirtyMatchedWarn.scrollIntoViewIfNeeded();
+          await measure(record,"dirty_matched");
+          await shot(id+"-dirty-matched");
+          await dialog.locator(".lo-scroll").evaluate(n=>n.scrollTop=0);
 
           // 3) Invalid preset name validation (non-BMP emoji rejected inline)
           await dialog.locator("#lo-preset-name").fill("Bad🔥");
@@ -418,7 +519,7 @@ try {
       }
     }
   }
-  assert.equal(report.screenshots.length,81 + 6 * 7);
+  assert.equal(report.screenshots.length,81 + 6 * 10);
   report.passed = true;
 } catch (error) {
   report.errors.push(String(error));

@@ -2936,3 +2936,10 @@ R5 初版	R5 First clear	R5 初版
 已提交预设写入但未收到回执；切勿重复写入预设，请先检查或重新读取存档。	Preset write submitted without a receipt; do not write the preset again. Check the receipt or reload the save.	プリセット書き込みの応答を確認できませんでした。再書き込みせず、記録の確認またはセーブの再読み込みを行ってください。
 仓库{suffix}	Storehouse{suffix}	蔵{suffix}
 该稀有度的魂核不能带有星号标记	Soul cores of this rarity cannot carry star markers	この希少度の魂代には星マークを付けられません
+原件底层标记异常，将按干净标记重建	Source markers were dirty; will rebuild cleanly	元の内部マーカー異常（正常化して再構築）
+原件底层标记异常，已匹配本地干净物品	Source markers were dirty; matched clean local item	元の内部マーカー異常（正常な手持ち品に一致）
+已导出配装文件：	Loadout exported:	装備構成を出力しました：
+已导出配装文件：{filename}（浏览器下载文件夹）	Loadout exported: {filename} (browser Downloads folder)	装備構成を出力しました：{filename}（ブラウザーのダウンロードフォルダ）
+打开所在文件夹	Open containing folder	保存先フォルダを開く
+配装导出数据无效，请重新读取后再试。	Loadout export data is invalid. Reload and try again.	装備構成の出力データが無効です。再読み込みしてからやり直してください。
+未找到最近导出的配装文件（可能已被移动或删除）。	The last exported loadout file could not be found (it may have been moved or deleted).	直前に出力した装備構成ファイルが見つかりません（移動または削除された可能性があります）。

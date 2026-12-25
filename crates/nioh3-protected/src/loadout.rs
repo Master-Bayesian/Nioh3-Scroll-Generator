@@ -197,6 +197,21 @@ pub fn recipe(p: &Payload, r: Role) -> Result<Value> {
 /// hidden `roll`, `fixed`, `skill`, and `familiarity` slot flags) is ignored.
 /// Scrolls retain exact recipe equivalence.
 pub fn equivalent(a: &Value, b: &Value) -> bool {
+    equivalent_inner(a, b, true)
+}
+
+/// Compare two portable recipes ignoring only table-derived internal slot
+/// markers (`group`, `category`, `role`) on equipment and Soul Cores.
+///
+/// Used alongside `record_markers_clean` so dirty-marker equipment/Soul Cores
+/// (for example unmarked Grace `role=0` or stale `group` from `ReplacedEffect`)
+/// can be cleanly rebuilt or matched to a clean local item without relaxing
+/// `effect_id`, `value`, `star`, header fields, slot layout, or scroll exactness.
+pub fn equivalent_build(a: &Value, b: &Value) -> bool {
+    equivalent_inner(a, b, false)
+}
+
+fn equivalent_inner(a: &Value, b: &Value, check_markers: bool) -> bool {
     if a["kind"] != b["kind"] || a["item_id"] != b["item_id"] {
         return false;
     }
@@ -226,15 +241,69 @@ pub fn equivalent(a: &Value, b: &Value) -> bool {
             ae.iter().zip(be.iter()).all(|(x, y)| match (x, y) {
                 (Value::Null, Value::Null) => true,
                 (Value::Object(_), Value::Object(_)) => {
-                    ["effect_id", "group", "category", "value", "star", "role"]
+                    let core_ok = ["effect_id", "value", "star"]
                         .iter()
-                        .all(|k| x[*k] == y[*k])
+                        .all(|k| x[*k] == y[*k]);
+                    core_ok
+                        && (!check_markers
+                            || ["group", "category", "role"].iter().all(|k| x[*k] == y[*k]))
                 }
                 _ => false,
             })
         }
         _ => ["fields", "effects"].iter().all(|k| a[*k] == b[*k]),
     }
+}
+
+/// Verify that an equipment or Soul Core portable recipe carries clean,
+/// table-derived internal `(group, category, role)` markers for every occupied
+/// effect slot. Scrolls return `false` (strict exact matching only).
+pub fn record_markers_clean(pc: &Equipment, row: &Value) -> bool {
+    if !matches!(row["kind"].as_str(), Some("equipment" | "soul_core")) {
+        return false;
+    }
+    let Some(item_id) = row["item_id"].as_u64().and_then(|n| u16::try_from(n).ok()) else {
+        return false;
+    };
+    let Ok(template) = pc.r.item(item_id) else {
+        return false;
+    };
+    let Some(effects) = row["effects"].as_array().filter(|a| a.len() == 7) else {
+        return false;
+    };
+    for slot in effects {
+        if slot.is_null() {
+            continue;
+        }
+        if !slot.is_object() {
+            return false;
+        }
+        let Some(key) = slot["effect_id"]
+            .as_u64()
+            .and_then(|n| u16::try_from(n).ok())
+            .filter(|&k| k != 0)
+        else {
+            return false;
+        };
+        let Ok(effect_row) = pc.r.effect(key) else {
+            return false;
+        };
+        let expected_group = crate::pc30001::word(effect_row, 2);
+        let Ok(group_row) = pc.r.group(expected_group) else {
+            return false;
+        };
+        let expected_category = crate::pc30001::word(group_row, 36) & 63;
+        let Ok((expected_role, _)) = pc.classify_effect_role(template, key) else {
+            return false;
+        };
+        if slot["group"].as_u64() != Some(u64::from(expected_group))
+            || slot["category"].as_u64() != Some(u64::from(expected_category))
+            || slot["role"].as_u64() != Some(u64::from(expected_role.flag_bits()))
+        {
+            return false;
+        }
+    }
+    true
 }
 pub fn audit(pc: &'static Equipment, p: &Payload, r: Role) -> &'static str {
     if r == Role::Scroll {
@@ -641,17 +710,52 @@ mod tests {
             let mut changed = base.clone();
             *changed.pointer_mut(ptr).ok_or_else(invalid)? = val;
             assert!(!equivalent(&base, &changed), "expected mismatch for {ptr}");
+            if ptr != "/effects/1/role" {
+                assert!(
+                    !equivalent_build(&base, &changed),
+                    "expected equivalent_build mismatch for {ptr}"
+                );
+            }
         }
 
-        // Scrolls keep exact equivalence including seed / completion_salt / attempts.
+        // Table-derived internal markers (group, category, role) break strict equivalent()
+        // but stay allowed by equivalent_build() on equipment and soul_core only.
+        for (ptr, val) in [
+            ("/effects/0/group", json!(0xDEAD)),
+            ("/effects/0/category", json!(63)),
+            ("/effects/1/role", json!(0)),
+            ("/effects/0/role", json!(1)),
+        ] {
+            let mut dirty = base.clone();
+            *dirty.pointer_mut(ptr).ok_or_else(invalid)? = val.clone();
+            assert!(!equivalent(&base, &dirty), "strict mismatch for {ptr}");
+            assert!(
+                equivalent_build(&base, &dirty),
+                "equivalent_build should allow dirty marker {ptr}"
+            );
+            let mut dirty_core = core_a.clone();
+            *dirty_core.pointer_mut(ptr).ok_or_else(invalid)? = val;
+            assert!(!equivalent(&core_a, &dirty_core));
+            assert!(equivalent_build(&core_a, &dirty_core));
+        }
+
+        // Scrolls keep exact equivalence including seed / completion_salt / attempts / markers.
         let scroll = json!({
             "kind": "scroll", "item_id": 0xe604,
             "fields": {"seed": 1, "revision": 2, "rarity": 4, "level": 200, "playthrough": 3, "recommended_level": 100, "completion_salt": 0, "transfer_count": 2, "attempts": 3, "finished": false, "mirror_rarity": 4},
-            "effects": [null, null, null, null, null, null, null]
+            "effects": [
+                {"effect_id": 100, "group": 10, "value": 55, "roll": 94, "category": 3, "role": 0, "fixed": true, "star": false, "skill": false, "familiarity": false},
+                null, null, null, null, null, null
+            ]
         });
         let mut scroll2 = scroll.clone();
         scroll2["fields"]["seed"] = json!(2);
         assert!(!equivalent(&scroll, &scroll2));
+        assert!(!equivalent_build(&scroll, &scroll2));
+        let mut scroll_dirty_marker = scroll.clone();
+        scroll_dirty_marker["effects"][0]["group"] = json!(99);
+        assert!(!equivalent(&scroll, &scroll_dirty_marker));
+        assert!(!equivalent_build(&scroll, &scroll_dirty_marker));
 
         // FB-07 coverage distinguishes runtime active (no shortcut items) from sources that carry item_ids without counts.
         let detail_no_counts = Detail {

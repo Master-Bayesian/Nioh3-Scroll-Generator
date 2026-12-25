@@ -54,6 +54,8 @@ export interface ReviewApi {
  openBackupFolder():Promise<void>;
  openLink(name:'github'|'qq'|'updates'|'reshade'|'renodx'|'lilium'|'ruaavictor'):Promise<void>;
  copyText(text:string):Promise<void>;
+ exportLoadout?(params:{content:string;filename?:string}):Promise<{saved:boolean;path?:string}>;
+ revealExportedLoadout?():Promise<{revealed:boolean}>;
  telemetry?:TelemetryApi;
 }
 declare global {interface Window {review:ReviewApi}}

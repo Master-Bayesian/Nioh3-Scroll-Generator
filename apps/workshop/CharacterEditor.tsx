@@ -2694,8 +2694,7 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
     }
     if (finding.code === "replaced_effect" && finding.original != null)
       return slot + "词条被替换过（槽位里还留着原词条「" + effectText(finding.original) + "」的标记），游戏自己生成不会这样";
-    const label = FINDING_LABEL[finding.code];
-    return slot + (label ? localize(label) : finding.code);
+    return slot + (FINDING_LABEL[finding.code] ?? finding.code);
   }
   function verdictCell(entry: CharacterEquipment, showDraft = false, compact = false) {
     if (showDraft && dirty && (rules?.category_limits || rules?.affix_context)) {

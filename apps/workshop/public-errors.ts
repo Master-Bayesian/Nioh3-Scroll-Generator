@@ -17,9 +17,12 @@ export const loadoutMessages: Record<string,string> = {
   LOADOUT_COVERAGE_INCOMPLETE: "当前存档库存未完整核实，为确保安全已阻止写入配装。",
 };
 export function loadoutError(error: unknown) {
-  if (/SAVE_VIEW_STALE|SAVE_PLAN_EXPIRED|SAVE_PLAN_IDENTITY_MISMATCH/.test(String(error))) return loadoutMessages.LOADOUT_STALE;
-  if (/INVALID_LOADOUT_RESULT/.test(String(error))) return loadoutMessages.LOADOUT_LAYOUT;
-  const code = String(error).match(/\bLOADOUT_[A-Z_]+\b/)?.[0];
+  const text = String(error);
+  if (/SAVE_VIEW_STALE|SAVE_PLAN_EXPIRED|SAVE_PLAN_IDENTITY_MISMATCH/.test(text)) return loadoutMessages.LOADOUT_STALE;
+  if (/INVALID_LOADOUT_RESULT/.test(text)) return loadoutMessages.LOADOUT_LAYOUT;
+  if (/\bINVALID_LOADOUT_EXPORT\b/.test(text)) return "配装导出数据无效，请重新读取后再试。";
+  if (/\bEXPORTED_LOADOUT_NOT_FOUND\b/.test(text)) return "未找到最近导出的配装文件（可能已被移动或删除）。";
+  const code = text.match(/\bLOADOUT_[A-Z_]+\b/)?.[0];
   return code && loadoutMessages[code] || "配装操作未完成，请重新读取后再试。";
 }
 
@@ -352,7 +355,7 @@ export function publicError(
     const issue = startupProblems(message, false);
     return [issue.resource, issue.unsupported && unsupportedExecutable].filter(Boolean).join(" ");
   }
-  if (/\b(?:INVALID_)?LOADOUT_[A-Z_]+\b/.test(message)) return loadoutError(message);
+  if (/\b(?:INVALID_|EXPORTED_)?LOADOUT_[A-Z_]+\b/.test(message)) return loadoutError(message);
   const scrollErr = parseScrollCompletionError(message);
   if (scrollErr) {
     return scrollErr.template.replace(/\{(\w+)\}/g, (_, key: string) => String(scrollErr.values[key] ?? ""));

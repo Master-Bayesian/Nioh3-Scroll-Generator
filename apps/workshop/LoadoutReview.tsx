@@ -9,9 +9,9 @@ import { loadoutError } from "./public-errors";
 import { saveSession, saveObserver } from "./save-workspace";
 import {
   audits, bindings, byteLimit, canPrepare, canPreparePreset, coreLabel, coverageText, eligible,
-  exclusionReasonText, presetBlockerText, presetNameIssueText, presetNameLimit, presetPrepareParams,
-  reduceLoadout, reviewParams, reviewTotals, selectionLimit, slotLabels, validatePresetName,
-  type State, type WriteMode,
+  exclusionReasonText, markerRepairedText, presetBlockerText, presetNameIssueText, presetNameLimit,
+  presetPrepareParams, reduceLoadout, reviewParams, reviewTotals, selectionLimit, slotLabels,
+  validatePresetName, type State, type WriteMode,
 } from "./loadout-model";
 
 type Props = {
@@ -433,7 +433,14 @@ export function LoadoutReview({
           })}
         </details>}
       </span>
-      <span>{row && bindings[row.status]} {row && <small className="lo-badge">{manual ? "手动构造" : audits[row.audit]}</small>}</span>
+      <span>
+        {row && bindings[row.status]} {row && <small className="lo-badge">{manual ? "手动构造" : audits[row.audit]}</small>}
+        {row?.markers_repaired && (
+          <small className="lo-marker-warn" data-markers-repaired="true">
+            {markerRepairedText(row.status)}
+          </small>
+        )}
+      </span>
       <span className="lo-action">
         {row && !first ? "其他栏位已列出此物品" :
           row?.status === "ambiguous" ? <select aria-labelledby={labels} value=""

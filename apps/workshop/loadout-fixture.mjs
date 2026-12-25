@@ -40,6 +40,10 @@ export function installLoadoutFixture({locale,scale}) {
     utc_seconds:"1728400000",
   }));
   const calls = window.fixtureCalls = [];
+  window.exportCalls = [];
+  window.revealCalls = 0;
+  window.__exportLoadoutMode = "native";
+  window.__exportMockPath = "C:\\Users\\PlayerOne\\Documents\\Nioh3\\Builds\\VeryLongLoadoutExportFolderNameForWrappingCheck\\2026-DLC2-Endgame\\nioh3-loadout-preset-6.json";
   window.__loadoutScenario = "items_missing";
   let token = 0;
   let activeReviewRef = null;
@@ -50,7 +54,17 @@ export function installLoadoutFixture({locale,scale}) {
   window.nioh = methods;
   window.review = {update:async()=>({phase:"current",canApply:true}),windowAction:canned,favorites:async()=>[],log:canned,
     copyLog:canned,openLink:canned,copyText:canned,release:canned,retain:canned,preview:canned,auxiliary:canned,
-    dataDirectory:canned,gameInstallation:async()=>null,exportFeedback:canned};
+    dataDirectory:canned,gameInstallation:async()=>null,exportFeedback:canned,
+    exportLoadout:async params=>{
+      window.exportCalls.push(params);
+      if (window.__exportLoadoutMode === "cancel") return {saved:false};
+      return {saved:true,path:window.__exportMockPath};
+    },
+    revealExportedLoadout:async ()=>{
+      window.revealCalls += 1;
+      if (window.__exportLoadoutMode === "reveal_error") throw Error("EXPORTED_LOADOUT_NOT_FOUND");
+      return {revealed:true};
+    }};
   window.preferences = {getLocale:async()=>locale,setLocale:canned};
   window.support = {diagnostics:async()=>({version:"0.8.23"}),exportDiagnostics:canned};
   window.operations = {current:async()=>({job:null,busy:false}),snapshot:canned,cancel:canned,
@@ -101,6 +115,7 @@ export function installLoadoutFixture({locale,scale}) {
               exclusion:null,
               choices:[],
               audit:"natural",
+              markers_repaired:i===records.length-1,
             }));
             const ready = emptySlots.length > 0;
             const reviewRef = String(++token).padStart(64,"0");
@@ -135,7 +150,7 @@ export function installLoadoutFixture({locale,scale}) {
             const eligible = kind==="scroll"?"scroll":i===0||kind==="soul_core"?"equipment":null;
             const status = eligible?"missing":i===1&&!resolved?"ambiguous":i===2?"storage_only":i===3?"unsupported":"equivalent_local_recipe";
             const other = eligible && params.scope!=="all" && params.scope!==eligible;
-            return {ref,status,eligible:other?null:eligible,exclusion:other?"other_family":i===3?"ineligible":null,choices:status==="ambiguous"?["d".repeat(64),"e".repeat(64)]:[],audit:i===records.length-1?"modded":eligible?"replayed":status==="ambiguous"||status==="unsupported"?"unverified":"natural"};
+            return {ref,status,eligible:other?null:eligible,exclusion:other?"other_family":i===3?"ineligible":null,choices:status==="ambiguous"?["d".repeat(64),"e".repeat(64)]:[],audit:i===records.length-1?"modded":eligible?"replayed":status==="ambiguous"||status==="unsupported"?"unverified":"natural",markers_repaired:i===records.length-1};
           });
           const matchedCount = rows.filter(r=>r.status==="equivalent_local_recipe").length;
           const reviewRef = String(++token).padStart(64,"0");

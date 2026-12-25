@@ -26,6 +26,120 @@ use tauri_plugin_opener::OpenerExt;
 
 const QQ_INVITE_URL: &str = "https://qm.qq.com/cgi-bin/qm/qr?k=0qS7eJtELBBcN8_ne4B7qG-c63Ze6pIo&jump_from=webapi&authKey=OMNXRYe8Ns3exbv9xiDr6HOQca3C/F+f5dVguJS7d2NFCf5URf308buzPfPXaf2G";
 const QQ_PROFILE_URL: &str = "tencent://ntqq-open?subCmd=profile&action=openMiniBuddyProfile&actionParams=%7B%22uin%22%3A%221106302479%22%2C%22sourceType%22%3A%22QrCodeShareBuddyLink%22%7D";
+const MAX_LOADOUT_EXPORT_BYTES: usize = 1_048_576;
+const DEFAULT_LOADOUT_EXPORT_FILENAME: &str = "nioh3-loadout-v1.json";
+const LOADOUT_EXPORT_SCHEMA: &str = "nioh3-loadout/v1";
+
+fn is_windows_reserved_name(stem: &str) -> bool {
+    let base = stem.split('.').next().unwrap_or(stem);
+    matches!(
+        base.to_ascii_uppercase().as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    )
+}
+
+pub(crate) fn sanitize_loadout_export_filename(raw: Option<&str>) -> String {
+    let Some(input) = raw else {
+        return DEFAULT_LOADOUT_EXPORT_FILENAME.to_owned();
+    };
+    let mut cleaned: String = input
+        .chars()
+        .filter(|c| {
+            !c.is_control() && !matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|')
+        })
+        .collect();
+    while cleaned.contains("..") {
+        cleaned = cleaned.replace("..", "");
+    }
+    let trimmed = cleaned.trim();
+    let stem = if trimmed.len() >= 5
+        && trimmed.as_bytes()[trimmed.len() - 5..].eq_ignore_ascii_case(b".json")
+    {
+        &trimmed[..trimmed.len() - 5]
+    } else {
+        trimmed
+    };
+    let stem = stem.trim_matches(|c: char| c.is_whitespace() || c == '.');
+    let stem: String = stem.chars().take(75).collect();
+    let stem = stem.trim_matches(|c: char| c.is_whitespace() || c == '.');
+    if stem.is_empty() || is_windows_reserved_name(stem) {
+        return DEFAULT_LOADOUT_EXPORT_FILENAME.to_owned();
+    }
+    format!("{stem}.json")
+}
+
+pub(crate) fn validate_loadout_export_content(value: &Value) -> Result<&str, &'static str> {
+    let content = value
+        .get("content")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty() && s.len() <= MAX_LOADOUT_EXPORT_BYTES)
+        .ok_or("INVALID_LOADOUT_EXPORT")?;
+    let parsed: Value = serde_json::from_str(content).map_err(|_| "INVALID_LOADOUT_EXPORT")?;
+    let Some(obj) = parsed.as_object() else {
+        return Err("INVALID_LOADOUT_EXPORT");
+    };
+    if obj.get("schema").and_then(Value::as_str) != Some(LOADOUT_EXPORT_SCHEMA) {
+        return Err("INVALID_LOADOUT_EXPORT");
+    }
+    Ok(content)
+}
+
+pub(crate) fn write_loadout_export_file(
+    path: &std::path::Path,
+    content: &str,
+) -> Result<(), String> {
+    use std::io::Write;
+    let parent = path
+        .parent()
+        .ok_or_else(|| "INVALID_EXPORT_PATH".to_owned())?;
+    let temp = parent.join(format!(".nioh3-loadout-{}.tmp", uuid::Uuid::new_v4()));
+    let write_result = (|| -> std::io::Result<()> {
+        let mut file = std::fs::File::create(&temp)?;
+        file.write_all(content.as_bytes())?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&temp, path)
+    })();
+    if let Err(err) = write_result {
+        let _ = std::fs::remove_file(&temp);
+        return Err(err.to_string());
+    }
+    Ok(())
+}
+
+pub(crate) fn resolved_exported_loadout_path(
+    slot: &std::sync::Mutex<Option<std::path::PathBuf>>,
+) -> Result<std::path::PathBuf, String> {
+    let guard = slot
+        .lock()
+        .map_err(|_| "EXPORTED_LOADOUT_NOT_FOUND".to_owned())?;
+    guard
+        .as_ref()
+        .filter(|p| p.is_file())
+        .cloned()
+        .ok_or_else(|| "EXPORTED_LOADOUT_NOT_FOUND".to_owned())
+}
 
 fn qq_protocol_from_html(html: &str) -> Option<String> {
     let encoded = html.split_once("var qsig = \"")?.1.split_once("\";")?.0;
@@ -69,6 +183,7 @@ struct State {
     broker: Arc<Broker>,
     updater: Arc<update::Updater>,
     telemetry: Arc<telemetry::Telemetry>,
+    last_exported_loadout: std::sync::Mutex<Option<std::path::PathBuf>>,
     packaged: bool,
     update_ready: AtomicBool,
     apply_update: AtomicBool,
@@ -204,6 +319,37 @@ async fn desktop_request(
                 .write_text(text)
                 .map_err(|e| e.to_string())?;
             Ok(Value::Null)
+        }
+        "review:export-loadout" => {
+            let content = validate_loadout_export_content(&value)
+                .map_err(str::to_owned)?
+                .to_owned();
+            let filename =
+                sanitize_loadout_export_filename(value.get("filename").and_then(Value::as_str));
+            match app
+                .dialog()
+                .file()
+                .add_filter("JSON", &["json"])
+                .set_file_name(&filename)
+                .blocking_save_file()
+            {
+                None => Ok(json!({ "saved": false })),
+                Some(file_path) => {
+                    let path = file_path.into_path().map_err(|e| e.to_string())?;
+                    write_loadout_export_file(&path, &content)?;
+                    if let Ok(mut slot) = state.last_exported_loadout.lock() {
+                        *slot = Some(path.clone());
+                    }
+                    Ok(json!({ "saved": true, "path": path.to_string_lossy() }))
+                }
+            }
+        }
+        "review:reveal-exported-loadout" => {
+            let path = resolved_exported_loadout_path(&state.last_exported_loadout)?;
+            app.opener()
+                .reveal_item_in_dir(&path)
+                .map_err(|e| e.to_string())?;
+            Ok(json!({ "revealed": true }))
         }
         "preferences:locale" => {
             let _guard = broker.storage.lock().await;
@@ -615,6 +761,7 @@ fn main() {
                 broker: Arc::new(Broker::new(root.clone(), profile_root, data, packaged)),
                 updater,
                 telemetry,
+                last_exported_loadout: std::sync::Mutex::new(None),
                 packaged,
                 update_ready: AtomicBool::new(!packaged),
                 apply_update: AtomicBool::new(false),

@@ -146,6 +146,8 @@ pub fn allowed(channel: &str, value: &Value) -> bool {
         | "preferences:set-locale"
         | "review:window"
         | "review:copy"
+        | "review:export-loadout"
+        | "review:reveal-exported-loadout"
         | "review:game-installation"
         | "review:visual-addon"
         | "review:backup-folder"
@@ -302,6 +304,8 @@ mod tests {
             "core:start",
             "review:preview",
             "review:visual-addon",
+            "review:export-loadout",
+            "review:reveal-exported-loadout",
             "operations:install",
             "operations:live-add",
             "operations:resign",

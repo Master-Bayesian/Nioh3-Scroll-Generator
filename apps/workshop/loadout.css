@@ -187,3 +187,49 @@ html .lo-preset-form input[aria-invalid=true] {border-color:var(--a-danger)}
 @media (max-width:850px) {
   .lo-preset-form {grid-template-columns:minmax(0,1fr)}
 }
+.lo-dialog small.lo-marker-warn {
+  display:block;
+  margin-block-start:.2rem;
+  color:var(--a-warn);
+  line-height:1.35;
+}
+.lo-export-notice {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  flex-wrap:wrap;
+  gap:.35rem .65rem;
+  padding:.4rem .65rem;
+  margin:.3rem 0 .45rem;
+  border:1px solid var(--a-pri);
+  border-radius:.65rem;
+  background:var(--a-fill);
+  color:var(--a-text);
+  min-inline-size:0;
+}
+.lo-export-summary {
+  display:block;
+  flex:1 1 18rem;
+  min-inline-size:0;
+  max-inline-size:100%;
+  line-height:1.35;
+}
+.lo-export-path {
+  font-family:var(--a-mono,ui-monospace,Consolas,monospace);
+  font-size:.76rem;
+  color:var(--a-text2);
+  margin-inline-start:.2rem;
+  overflow-wrap:anywhere;
+  word-break:break-word;
+  min-inline-size:0;
+  max-inline-size:100%;
+}
+.lo-export-actions {
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:.4rem;
+  flex:0 1 auto;
+  min-inline-size:0;
+  max-inline-size:100%;
+}
