@@ -23,6 +23,7 @@ const browser = [
   ['scroll-completion', 'apps/workshop/verify-scroll-completion.mjs', 'completion-ui-e2e.json'],
   ['beta-startup-notice', 'apps/workshop/verify-beta-startup-notice.mjs', 'beta-startup-notice-receipt.json'],
   ['pc30001-scroll-filters', 'apps/workshop/verify-pc30001-scroll-filters.mjs', 'pc30001-scroll-filters-receipt.json'],
+  ['visual-addon', 'apps/workshop/verify-visual-addon.mjs', 'visual-addon-receipt.json'],
 ];
 
 export const locales = ['zh-CN', 'en-US', 'ja-JP'];
@@ -37,6 +38,7 @@ const nonNormalScripts = {
   'apps/workshop/verify-universal-equipment.mjs':'Imported by verify-character-draft.mjs (--affix); not a standalone CI entry point.',
   'apps/workshop/verify-w2-perf.mjs':'Offline selection/performance acceptance requiring pre-generated selection.json and selection-host.log fixtures via NIOH3_SELECTION_FIXTURE_DIR.',
   'apps/workshop/verify-wave2-v0823.mjs':'Retained v0.8.23 Wave 2 offline browser acceptance suite; outside the baseline normal CI profile.',
+  'apps/workshop/verify-v0826-player-resources.mjs':'Wave-scoped v0.8.26 offline Player Resources decoupling acceptance suite; outside the baseline normal CI profile.',
   'apps/workshop/verify-groups.mjs':'Retained manual UI audit outside the baseline normal profile.',
   'apps/workshop/verify-hover.mjs':'Retained manual UI audit outside the baseline normal profile.',
   'apps/workshop/verify-section-help.mjs':'Retained manual UI audit outside the baseline normal profile.',

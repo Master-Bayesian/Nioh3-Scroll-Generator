@@ -1,6 +1,7 @@
 import type {
-  Binding, Coverage, Family, LoadoutDetail, LoadoutExclusion, LoadoutParams,
-  LoadoutPresetBlocker, LoadoutPresetPreview, LoadoutReview, LocalId,
+  Binding, Coverage, Family, LoadoutDetail, LoadoutEquipBlocker, LoadoutEquipPreview,
+  LoadoutExclusion, LoadoutParams, LoadoutPresetBlocker, LoadoutPresetPreview, LoadoutReview,
+  LocalId,
 } from "../../packages/contracts/loadout";
 import schema from "../../packages/contracts/loadout-package-v1.schema.json";
 
@@ -115,6 +116,37 @@ export function presetBlockerText(blocker: LoadoutPresetBlocker): string {
   }
 }
 
+export const equipBlockers: Record<LoadoutEquipBlocker, string> = {
+  coverage_incomplete: "当前存档库存未完整核实，无法直接应用装备。",
+  ambiguous_matches: "存在有歧义的本地匹配，请先在下方为每个栏位选择候选物品。",
+  missing_items: "仍有缺失的配装物品，请先补齐缺失物品后再直接应用装备。",
+  ineligible_items: "部分匹配物品当前不可装备（例如未揭秘绘卷或未净化装备），请先在游戏内处理。",
+  items_in_storage: "部分配装物品位于仓库中，无法直接应用到当前穿戴。请先在游戏内将物品移至背包，或改用“写入空神社预设”。",
+  equip_incompatible: "部分物品与目标栏位或武士/忍者形态不兼容，无法直接应用。",
+  unsupported_feature: "当前版本或来源不支持此配装操作。",
+};
+
+export function equipBlockerText(blocker: LoadoutEquipBlocker): string {
+  switch (blocker) {
+    case "coverage_incomplete":
+      return equipBlockers.coverage_incomplete;
+    case "ambiguous_matches":
+      return equipBlockers.ambiguous_matches;
+    case "missing_items":
+      return equipBlockers.missing_items;
+    case "ineligible_items":
+      return equipBlockers.ineligible_items;
+    case "items_in_storage":
+      return equipBlockers.items_in_storage;
+    case "equip_incompatible":
+      return equipBlockers.equip_incompatible;
+    case "unsupported_feature":
+      return equipBlockers.unsupported_feature;
+    default:
+      return equipBlockers.unsupported_feature;
+  }
+}
+
 export type PresetNameIssue = "too_long" | "forbidden_char";
 export type PresetNameValidation =
   | { ok: true; normalized: string; utf16Length: number }
@@ -179,14 +211,23 @@ export function presetNameIssueText(issue: PresetNameIssue): string {
   }
 }
 
-export type WriteMode = "items" | "preset";
+export type WriteMode = "items" | "preset" | "equip";
 export type PresetDraft = { presetIndex: number | null; presetName: string };
 
-export function defaultWriteMode(review: LoadoutReview, allowPreset: boolean): WriteMode {
-  if (!allowPreset) return "items";
-  if (review.write_readiness.preset_ready && review.counts.eligible === 0) return "preset";
+export function defaultWriteMode(
+  review: LoadoutReview,
+  allowPreset: boolean,
+  allowEquip = false,
+): WriteMode {
+  if (!allowPreset && !allowEquip) return "items";
+  if (review.counts.eligible === 0) {
+    if (allowPreset && review.write_readiness.preset_ready) return "preset";
+    if (allowEquip && review.write_readiness.equip_ready) return "equip";
+  }
   if (review.counts.eligible > 0 || review.counts.missing > 0) return "items";
-  return "preset";
+  if (allowPreset) return "preset";
+  if (allowEquip) return "equip";
+  return "items";
 }
 
 export function initialPresetDraft(review: LoadoutReview, prior?: PresetDraft): PresetDraft {
@@ -221,6 +262,13 @@ export function presetPrepareParams(
   };
 }
 
+/** Build Module B Scope 1 direct-equip prepare params. */
+export function equipPrepareParams(
+  reviewRef: string,
+): Omit<LoadoutParams["save.prepare_loadout_equip"], "save_id" | "source_sha256"> {
+  return { review_ref: reviewRef };
+}
+
 // Derive the serialized key allowlist from the closed portable schema, never the detail envelope.
 function keys(node: unknown): string[] {
   if (!node || typeof node !== "object") return [];
@@ -246,30 +294,32 @@ export function reviewParams(mode: "live" | "save", target: {save_id:string; sou
 export type SelectionState = {family: Family; refs: LocalId[]};
 export type PreparedTarget =
   | { kind: "items"; family: Family; refs: LocalId[] }
-  | { kind: "preset"; preview: LoadoutPresetPreview };
+  | { kind: "preset"; preview: LoadoutPresetPreview }
+  | { kind: "equip"; preview: LoadoutEquipPreview };
 
 type Reviewed = {
   result: LoadoutReview;
   expires: number;
   mode: WriteMode;
   allowPreset: boolean;
+  allowEquip: boolean;
   preset: PresetDraft;
   reviewConsumed?: boolean;
 } & SelectionState;
 
 export type State = { generation: number } & (
-  | { phase: "checking"; prior?: SelectionState; priorMode?: WriteMode; priorPreset?: PresetDraft; allowPreset?: boolean }
+  | { phase: "checking"; prior?: SelectionState; priorMode?: WriteMode; priorPreset?: PresetDraft; allowPreset?: boolean; allowEquip?: boolean }
   | ({ phase: "reviewed" } & Reviewed)
   | ({ phase: "preparing"; targetKind: WriteMode } & Reviewed)
   | ({ phase: "prepared"; planId: string; acknowledged: boolean; prepared: PreparedTarget } & Reviewed)
-  | { phase: "committing" | "uncertain" | "recovering"; commitKind?: WriteMode; allowPreset?: boolean; priorPreset?: PresetDraft }
+  | { phase: "committing" | "uncertain" | "recovering"; commitKind?: WriteMode; allowPreset?: boolean; allowEquip?: boolean; priorPreset?: PresetDraft }
   | { phase: "failed"; message: string }
-  | { phase: "done"; message: string; commitKind?: WriteMode; canChainPreset?: boolean; allowPreset?: boolean; priorPreset?: PresetDraft }
+  | { phase: "done"; message: string; commitKind?: WriteMode; canChainPreset?: boolean; canChainEquip?: boolean; allowPreset?: boolean; allowEquip?: boolean; priorPreset?: PresetDraft }
 );
 export type Event =
   | { type: "check"; generation: number; family: Family }
-  | { type: "chain"; generation: number; allowPreset: boolean }
-  | { type: "review"; generation: number; result: LoadoutReview; now: number; allowPreset?: boolean }
+  | { type: "chain"; generation: number; allowPreset: boolean; allowEquip?: boolean }
+  | { type: "review"; generation: number; result: LoadoutReview; now: number; allowPreset?: boolean; allowEquip?: boolean }
   | { type: "mode"; mode: WriteMode }
   | { type: "select"; family: Family; refs: LocalId[] }
   | { type: "preset"; presetIndex?: number | null; presetName?: string }
@@ -279,7 +329,7 @@ export type Event =
   | { type: "commit"; now: number }
   | { type: "uncertain" | "recover" }
   | { type: "failed"; generation: number; message: string }
-  | { type: "done"; generation: number; message: string; canChainPreset?: boolean };
+  | { type: "done"; generation: number; message: string; canChainPreset?: boolean; canChainEquip?: boolean };
 
 export function eligible(review: LoadoutReview, family: Family) {
   return [...new Set(review.rows.filter(row => row.status === "missing" && row.eligible === family
@@ -307,12 +357,17 @@ export function canPreparePreset(state: State, now: number) {
   }
   return validatePresetName(state.preset.presetName).ok;
 }
+export function canPrepareEquip(state: State, now: number) {
+  if (state.phase !== "reviewed" || !state.allowEquip || state.expires <= now) return false;
+  return state.result.write_readiness.equip_ready;
+}
 function reviewedSlice(state: Reviewed): Reviewed {
   return {
     result: state.result,
     expires: state.expires,
     mode: state.mode,
     allowPreset: state.allowPreset,
+    allowEquip: state.allowEquip,
     preset: state.preset,
     family: state.family,
     refs: state.refs,
@@ -327,16 +382,25 @@ export function reduceLoadout(state: State, event: Event): State {
       family: event.family,
       refs: event.family === state.family ? state.refs : [],
     };
-    return state.allowPreset
-      ? { phase: "checking", generation: event.generation, prior, priorMode: state.mode, priorPreset: state.preset, allowPreset: true }
+    return state.allowPreset || state.allowEquip
+      ? {
+          phase: "checking",
+          generation: event.generation,
+          prior,
+          priorMode: state.mode,
+          priorPreset: state.preset,
+          allowPreset: state.allowPreset,
+          allowEquip: state.allowEquip,
+        }
       : { phase: "checking", generation: event.generation, prior };
   }
   if (event.type === "chain") {
-    return event.generation > generation && state.phase === "done" && state.canChainPreset
+    return event.generation > generation && state.phase === "done" && (state.canChainPreset || state.canChainEquip)
       ? {
           phase: "checking",
           generation: event.generation,
           allowPreset: event.allowPreset,
+          allowEquip: event.allowEquip ?? state.allowEquip ?? false,
           ...(state.priorPreset ? { priorPreset: state.priorPreset } : {}),
         }
       : state;
@@ -346,13 +410,16 @@ export function reduceLoadout(state: State, event: Event): State {
     case "review": {
       if (state.phase !== "checking") return state;
       const allowPreset = event.allowPreset ?? state.allowPreset ?? false;
+      const allowEquip = event.allowEquip ?? state.allowEquip ?? false;
       const family = state.prior?.family ?? event.result.eligible_families[0] ?? "equipment";
       const available = eligible(event.result,family);
       const refs = state.prior ? state.prior.refs.filter(ref=>available.includes(ref) && !event.result.rows.some(r=>r.ref===ref && r.audit==="modded"))
         : available.filter(ref=>!event.result.rows.some(r=>r.ref===ref && r.audit==="modded")).slice(0,selectionLimit);
       const mode: WriteMode = state.priorMode
-        ? (state.priorMode === "preset" && !allowPreset ? "items" : state.priorMode)
-        : defaultWriteMode(event.result, allowPreset);
+        ? ((state.priorMode === "preset" && !allowPreset) || (state.priorMode === "equip" && !allowEquip)
+          ? defaultWriteMode(event.result, allowPreset, allowEquip)
+          : state.priorMode)
+        : defaultWriteMode(event.result, allowPreset, allowEquip);
       const preset = initialPresetDraft(event.result, state.priorPreset);
       return {
         phase: "reviewed",
@@ -362,6 +429,7 @@ export function reduceLoadout(state: State, event: Event): State {
         refs,
         mode,
         allowPreset,
+        allowEquip,
         preset,
         expires: event.now + event.result.expires_in_seconds * 1000,
       };
@@ -369,6 +437,7 @@ export function reduceLoadout(state: State, event: Event): State {
     case "mode": {
       if (state.phase !== "reviewed" && state.phase !== "prepared") return state;
       if (event.mode === "preset" && !state.allowPreset) return state;
+      if (event.mode === "equip" && !state.allowEquip) return state;
       if (event.mode === state.mode) return state;
       if (state.phase === "prepared") {
         return { ...reviewedSlice(state), phase: "reviewed", generation, mode: event.mode, reviewConsumed: true };
@@ -396,14 +465,20 @@ export function reduceLoadout(state: State, event: Event): State {
     case "prepare": {
       if (state.phase !== "reviewed") return state;
       const targetKind: WriteMode = event.kind ?? state.mode;
-      const ready = targetKind === "preset" ? canPreparePreset(state, event.now) : canPrepare(state, event.now);
+      const ready = targetKind === "preset"
+        ? canPreparePreset(state, event.now)
+        : targetKind === "equip"
+          ? canPrepareEquip(state, event.now)
+          : canPrepare(state, event.now);
       return ready ? { ...state, phase: "preparing", targetKind } : state;
     }
     case "prepared": {
       if (state.phase !== "preparing") return state;
       const prepared: PreparedTarget | null = state.targetKind === "preset"
         ? (event.prepared?.kind === "preset" ? event.prepared : null)
-        : (event.prepared?.kind === "items" ? event.prepared : { kind: "items", family: state.family, refs: state.refs });
+        : state.targetKind === "equip"
+          ? (event.prepared?.kind === "equip" ? event.prepared : null)
+          : (event.prepared?.kind === "items" ? event.prepared : { kind: "items", family: state.family, refs: state.refs });
       if (!prepared) return state;
       return {
         ...reviewedSlice(state),
@@ -424,6 +499,7 @@ export function reduceLoadout(state: State, event: Event): State {
             generation,
             commitKind: state.prepared.kind,
             allowPreset: state.allowPreset,
+            allowEquip: state.allowEquip,
             priorPreset: state.preset,
           }
         : state;
@@ -434,6 +510,7 @@ export function reduceLoadout(state: State, event: Event): State {
             generation,
             commitKind: state.commitKind,
             allowPreset: state.allowPreset,
+            allowEquip: state.allowEquip,
             priorPreset: state.priorPreset,
           }
         : state;
@@ -444,6 +521,7 @@ export function reduceLoadout(state: State, event: Event): State {
             generation,
             commitKind: state.commitKind,
             allowPreset: state.allowPreset,
+            allowEquip: state.allowEquip,
             priorPreset: state.priorPreset,
           }
         : state;
@@ -455,7 +533,9 @@ export function reduceLoadout(state: State, event: Event): State {
             message: event.message,
             commitKind: state.commitKind,
             canChainPreset: Boolean(event.canChainPreset && state.commitKind === "items" && state.allowPreset),
+            canChainEquip: Boolean(event.canChainEquip && state.commitKind === "items" && state.allowEquip),
             allowPreset: state.allowPreset,
+            allowEquip: state.allowEquip,
             priorPreset: state.priorPreset,
           }
         : state;

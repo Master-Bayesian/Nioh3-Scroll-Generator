@@ -15,6 +15,8 @@ export const loadoutMessages: Record<string,string> = {
   LOADOUT_PRESET_FULL: "神社战斗准备的 20 个栏位已满，请先在游戏内删除一个空出位置。",
   LOADOUT_MISSING_ITEMS: "仍有缺失或不可用的配装物品，请先补齐并在游戏内揭秘绘卷后再写入。",
   LOADOUT_COVERAGE_INCOMPLETE: "当前存档库存未完整核实，为确保安全已阻止写入配装。",
+  LOADOUT_ITEM_IN_STORAGE: "部分配装物品位于仓库中，无法直接应用到当前穿戴。请先移至背包或改用“写入空神社预设”。",
+  LOADOUT_EQUIP_INCOMPATIBLE: "部分物品与目标栏位或形态不兼容，无法直接应用到当前穿戴。",
 };
 export function loadoutError(error: unknown) {
   const text = String(error);
@@ -50,6 +52,31 @@ export const titleMutationMessages: Record<TitleCode,string> = {
 
 const titleMutationPatterns = Object.entries(titleMutationMessages).map(
   ([code,label]): [RegExp,string] => [new RegExp("\\b" + code + "\\b"), label],
+);
+
+export const playerResourceMessages = {
+  PLAYER_RESOURCE_UNSUPPORTED: "未能读取或修改人物数据。请确认已进入支持的 PC 2.0.2.0 / 3.0.2.0 / 3.1.1.0 游戏后重新读取。",
+  PLAYER_RESOURCE_PROCESS_ABSENT: "未检测到正在运行的《仁王 3》游戏进程，请先启动游戏后重新读取。",
+  PLAYER_RESOURCE_AMBIGUOUS_PROCESS: "检测到同时运行了多个《仁王3》，请只保留一个再试。",
+  PLAYER_RESOURCE_OPEN_DENIED: "系统拒绝访问游戏进程，可能是游戏与工具的权限级别不同。如果游戏以管理员身份运行，请以管理员身份重新启动本工具；也可以关闭游戏的“以管理员身份运行”设置，再重新启动游戏和本工具，然后重试读取。",
+  PLAYER_RESOURCE_CHARACTER_UNLOADED: "当前尚未进入已载入角色的游戏世界，请载入存档进入游戏后重新读取。",
+  PLAYER_RESOURCE_LAYOUT_UNAVAILABLE: "人物数据布局未能通过校验，请确认游戏版本并重新读取。",
+  PLAYER_RESOURCE_MODULE_UNAVAILABLE: "当前人物资源模块暂不可用，请重新读取后重试。",
+  PLAYER_RESOURCE_INGOT_ABSENT: "当前角色尚未持有灵银地金，不能修改储存精华。",
+  PLAYER_RESOURCE_INGOT_UNAVAILABLE: "暂时无法核实是否持有灵银地金，已禁止修改储存精华。",
+  PLAYER_RESOURCE_GLORY_DESYNC: "账号与角色的武功同步标记不同；请在游戏内正常获取或消费武功后重新读取。",
+  PLAYER_RESOURCE_CLAN_RECORD_MISSING: "该武家尚无可修改的贡献记录。",
+  PLAYER_RESOURCE_CLAN_MIRROR_MISMATCH: "账号与当前角色的隶属武家尚未同步，请先在游戏内进入茶室或切换场景完成同步后重新读取；武功、灵银地金与常世的残思不受影响。",
+  PLAYER_RESOURCE_CLAN_CLOCK_UNAVAILABLE: "无法读取游戏时钟，当前隶属武家的阶级暂不可修改；其余武家不受影响。",
+  PLAYER_RESOURCE_CLAN_TENURE_BLOCKS_RANK: "隶属时间贡献使该目标阶级不可用。",
+  PLAYER_RESOURCE_VALUE_OUT_OF_RANGE: "目标数值超过游戏支持的上限。",
+  PLAYER_RESOURCE_NO_CHANGE: "没有需要修改的内容。",
+  PLAYER_RESOURCE_SNAPSHOT_STALE: "游戏进程或角色状态已变化，请重新读取人物数据。",
+  PLAYER_RESOURCE_REFUSED: "本次未执行新的写入，请重新读取数据后核对。",
+} as const;
+
+const playerResourcePatterns = Object.entries(playerResourceMessages).map(
+  ([code, label]): [RegExp, string] => [new RegExp("\\b" + code + "\\b"), label],
 );
 
 export function titleMutationError(error: unknown) {
@@ -383,10 +410,16 @@ export function publicError(
     [/\bTITLE_PROGRESS_STALE\b/, "游戏进程或角色状态已变化，请重新读取称号进度。"],
     [/\bTITLE_PROGRESS_UNAVAILABLE\b/, "暂时无法读取称号进度。可重新读取人物数据。"],
     ...titleMutationPatterns,
+    ...playerResourcePatterns,
     [/\bTITLE_PROGRESS_SNAPSHOT_EXPECTED\b/, "未收到有效的称号进度快照，请重新读取。"],
     [/GAME_RUNNING_CLOSE_REQUIRED/, "安装、更新或还原护眼插件前，请关闭游戏。"],
     [/VISUAL_GAME_STATE_UNKNOWN/, "无法检测游戏是否运行。"],
     [/VISUAL_GAME_DIR_REQUIRED/, "请先选择游戏程序。"],
+    [/VISUAL_RESHADE_STANDARD_UNSUPPORTED/, "检测到标准版 ReShade（仅限有限插件功能），无法加载护眼插件。请使用一键启用，或下载 ReShade 完整插件版。"],
+    [/VISUAL_NETWORK_FAILED/, "下载官方组件失败，请检查网络连接后重试，或展开下方手动安装指引。"],
+    [/VISUAL_RESHADE_DOWNLOAD_UNAVAILABLE/, "无法从 ReShade 官网获取固定版本的完整插件安装包，请稍后重试或使用下方手动安装。"],
+    [/VISUAL_RESHADE_ARCHIVE_INVALID/, "ReShade 安装包校验失败或缺少 ReShade64.dll，未改动游戏目录。"],
+    [/VISUAL_ADDON_RELEASE_UNAVAILABLE/, "无法从项目 GitHub 发布页获取 RenoDX SDR 插件，请检查网络或使用下方本地导入。"],
     [/VISUAL_RESHADE_(INVALID|REQUIRED)/, "请导入支持完整插件功能的 ReShade DLL。"],
     [/VISUAL_ADDON_(INVALID|REQUIRED)/, "请选择有效的 64 位 RenoDX SDR 插件。"],
     [/VISUAL_CONFIRM_DXGI/, "请确认是否备份并替换现有 DXGI 插件。"],

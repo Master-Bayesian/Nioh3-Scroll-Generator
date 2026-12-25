@@ -388,3 +388,123 @@ test("player-editor routine snapshots log bounded metadata and bounded errors on
     assert.ok(!entry.includes("[trace truncated]"));
   }
 });
+
+test("runtime.player_resources logs closed modules summary, emits bounded partial-unavailability failure, and preserves typed PLAYER_RESOURCE_* codes", async () => {
+  const secret = "PLAYER_RES_SECRET_CANARY_826";
+  const snapId = "f".repeat(64);
+  const partialLogs: string[] = [];
+  const invokePartial = createDiagnosticInvoker(async (channel, value) => {
+    if (channel === "review:log") {
+      partialLogs.push(String(value));
+      return null;
+    }
+    return {
+      player_resources: {
+        process_id: 9999,
+        process_birth: "133800000000000000",
+        snapshot_id: snapId,
+        experimental: true,
+        ingot: "123456789",
+        ingot_max: "9999999999999",
+        ingot_owned: false,
+        ingot_ownership_state: "unavailable",
+        ingot_ownership_reason: "held_framing_mismatch",
+        fragments: "987654",
+        fragments_max: "999999999",
+        glory: "55555",
+        glory_max: "2000000000",
+        glory_editable: true,
+        current_clan_id: 0,
+        clans: [],
+        modules: {
+          ingot: { status: "not_requested" },
+          fragments: { status: "not_requested" },
+          glory: {
+            status: "available",
+            snapshot_id: snapId,
+            value: "55555",
+            max: "2000000000",
+            editable: true,
+            edit_block_reason: null,
+          },
+          clans: {
+            status: "unavailable",
+            reason_code: "current_clan_mirror_mismatch",
+          },
+        },
+      },
+    };
+  });
+
+  await invokePartial("operations:execute", {
+    method: "runtime.player_resources",
+    params: { modules: ["glory", "clans"], note: secret },
+  });
+  await new Promise(resolve => setImmediate(resolve));
+
+  const autoFail = partialLogs.filter(line => line.startsWith("[automatic-failure] "));
+  const accepted = partialLogs.filter(line => line.startsWith("[operation] accepted "));
+  assert.equal(autoFail.length, 1);
+  assert.equal(accepted.length, 1);
+  assert.match(autoFail[0], /PLAYER_RESOURCE_MODULE_UNAVAILABLE: runtime\.player_resources clans=current_clan_mirror_mismatch/);
+  const summary = JSON.parse(accepted[0].slice(accepted[0].indexOf("{")));
+  assert.equal(summary.modules, "glory:ok,clans:unavailable(current_clan_mirror_mismatch)");
+  for (const entry of partialLogs) {
+    assert.ok(Buffer.byteLength(entry) < 300, `line too long: ${entry}`);
+    assert.doesNotMatch(entry, new RegExp(`${secret}|${snapId}|55555|123456789|987654`));
+  }
+
+  // Healthy degraded sub-states (record_missing, clock unavailable, ingot unavailable, glory blocked) do NOT emit [automatic-failure].
+  const degradedLogs: string[] = [];
+  const invokeDegraded = createDiagnosticInvoker(async (channel, value) => {
+    if (channel === "review:log") {
+      degradedLogs.push(String(value));
+      return null;
+    }
+    return {
+      player_resources: {
+        snapshot_id: snapId,
+        clans: [{ clan_id: 3 }],
+        modules: {
+          ingot: { status: "available", snapshot_id: snapId, ingot_ownership_state: "unavailable", ingot_ownership_reason: "held_framing_mismatch" },
+          fragments: { status: "available", snapshot_id: snapId },
+          glory: { status: "available", snapshot_id: snapId, editable: false, edit_block_reason: "mirror_mismatch" },
+          clans: { status: "available", snapshot_id: snapId, current_clan_state: "tenure_clock_unavailable", clock_reason: "clock_pointer_invalid" },
+        },
+      },
+    };
+  });
+  await invokeDegraded("operations:execute", { method: "runtime.player_resources", params: {} });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(degradedLogs.filter(line => line.startsWith("[automatic-failure] ")).length, 0);
+  const degradedAccepted = degradedLogs.find(line => line.startsWith("[operation] accepted "));
+  assert.ok(degradedAccepted);
+  assert.ok(Buffer.byteLength(degradedAccepted) < 300);
+  assert.equal(
+    JSON.parse(degradedAccepted.slice(degradedAccepted.indexOf("{"))).modules,
+    "ingot:ok(held_framing_mismatch),fragments:ok,glory:ok(mirror_mismatch),clans:ok(clock:clock_pointer_invalid)",
+  );
+
+  // Typed PLAYER_RESOURCE_* RPC errors preserve exact closed code without secret leaks.
+  for (const code of [
+    "PLAYER_RESOURCE_CHARACTER_UNLOADED",
+    "PLAYER_RESOURCE_PROCESS_ABSENT",
+    "PLAYER_RESOURCE_OPEN_DENIED",
+  ]) {
+    const errLogs: string[] = [];
+    const invokeErr = createDiagnosticInvoker(async (channel, value) => {
+      if (channel === "review:log") {
+        errLogs.push(String(value));
+        return null;
+      }
+      throw new Error(`${code}: secret ${secret} at 0x7ff700001234`);
+    });
+    await assert.rejects(() => invokeErr("operations:execute", { method: "runtime.player_resources", params: { modules: ["ingot"] } }));
+    assert.equal(errLogs.length, 2);
+    for (const entry of errLogs) {
+      assert.ok(Buffer.byteLength(entry) < 300);
+      assert.ok(entry.includes(code), `missing ${code} in ${entry}`);
+      assert.doesNotMatch(entry, new RegExp(`${secret}|0x7ff700001234`));
+    }
+  }
+});

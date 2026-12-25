@@ -157,3 +157,121 @@ test("only edit and recover jobs are adopted by the runtime observer", async () 
     assert.equal(submits,1);
   }
 });
+
+test("Boundary 1: kind=1 event rows and kind=2 zero-count existing defeat rows flow through validTarget, shortcut, preview, and editRequest", () => {
+  const eventRow: ActiveRow = {
+    id: 101,
+    kind: 1,
+    key: 42,
+    category_id: 50152,
+    count: "0",
+    availability: "present",
+    threshold: 1,
+    fame: 40,
+    acquisition: "unacquired",
+    editable: true,
+    read_only_reason: null,
+    max_target: "1",
+    max_delta: "1",
+  };
+  const zeroDefeatRow: ActiveRow = {
+    id: 202,
+    kind: 2,
+    key: 901,
+    category_id: 19338,
+    count: "0",
+    availability: "present",
+    threshold: 10,
+    fame: 30,
+    acquisition: "unacquired",
+    editable: true,
+    read_only_reason: null,
+    max_target: "3",
+    max_delta: "3",
+  };
+  const enhanced: Enhanced = {
+    ...source,
+    titles: [eventRow, zeroDefeatRow],
+  };
+
+  // kind=1 event row bounds & shortcut
+  assert.equal(validTarget("0", eventRow), false);
+  assert.equal(validTarget("1", eventRow), true);
+  assert.equal(validTarget("2", eventRow), false);
+  assert.deepEqual(shortcut(eventRow, [eventRow]), { target: "1", gap: "0" });
+
+  const eventPlan: Projection = {
+    kind: 1,
+    key: 42,
+    review_id: "e".repeat(64),
+    category_id: 50152,
+    current: "0",
+    target: "1",
+    before: { fame: 100, rank: 2, earned: 100, spent: 50, available: 50 },
+    expected: { fame: 140, rank: 3, earned: 150, spent: 50, available: 100 },
+    fame_delta: 40,
+    earned_delta: 50,
+    siblings: [{ id: 101, threshold: 1, before: "unacquired", after: "acquired", nominal_fame: 40, credited_fame: 40 }],
+  };
+  const eventDraft = titleReducer(
+    titleReducer({ kind: "Browsing" }, { type: "open", source: enhanced, row: eventRow, generation: 1 }),
+    { type: "input", target: "1", composing: false },
+  );
+  assert.equal(eventDraft.kind, "Draft");
+  if (eventDraft.kind !== "Draft") throw Error("expected event draft");
+  assert.equal(matchesPreview(eventDraft, { ...enhanced, preview: eventPlan }), true);
+  const eventPreview = titleReducer(eventDraft, { type: "preview", selection: eventDraft });
+  const eventReviewed = titleReducer(
+    titleReducer(eventPreview, { type: "reply", selection: eventDraft, response: { ...enhanced, preview: eventPlan } }),
+    { type: "review" },
+  );
+  const eventConsented = titleReducer(eventReviewed, { type: "consent", checked: true });
+  assert.equal(canSubmit(eventConsented), true);
+  if (!canSubmit(eventConsented)) throw Error("expected submittable event");
+  const eventReq = editRequest(eventConsented, id);
+  assert.equal(eventReq.method, "runtime.title_progress_edit");
+  assert.equal(eventReq.params.kind, 1);
+  assert.equal(eventReq.params.key, 42);
+  assert.equal(eventReq.params.target, "1");
+
+  // kind=2 zero-count existing defeat row bounds & shortcut
+  assert.equal(validTarget("0", zeroDefeatRow), false);
+  assert.equal(validTarget("1", zeroDefeatRow), true);
+  assert.equal(validTarget("3", zeroDefeatRow), true);
+  assert.equal(validTarget("4", zeroDefeatRow), false);
+  assert.deepEqual(shortcut(zeroDefeatRow, [zeroDefeatRow]), { target: "3", gap: "7" });
+
+  const defeatPlan: Projection = {
+    kind: 2,
+    key: 901,
+    review_id: "f".repeat(64),
+    category_id: 19338,
+    current: "0",
+    target: "3",
+    before: { fame: 100, rank: 2, earned: 100, spent: 50, available: 50 },
+    expected: { fame: 100, rank: 2, earned: 100, spent: 50, available: 50 },
+    fame_delta: 0,
+    earned_delta: 0,
+    siblings: [{ id: 202, threshold: 10, before: "unacquired", after: "unacquired", nominal_fame: 30, credited_fame: 0 }],
+  };
+  const defeatDraft = titleReducer(
+    titleReducer({ kind: "Browsing" }, { type: "open", source: enhanced, row: zeroDefeatRow, generation: 2 }),
+    { type: "input", target: "3", composing: false },
+  );
+  assert.equal(defeatDraft.kind, "Draft");
+  if (defeatDraft.kind !== "Draft") throw Error("expected defeat draft");
+  assert.equal(matchesPreview(defeatDraft, { ...enhanced, preview: defeatPlan }), true);
+  const defeatPreview = titleReducer(defeatDraft, { type: "preview", selection: defeatDraft });
+  const defeatReviewed = titleReducer(
+    titleReducer(defeatPreview, { type: "reply", selection: defeatDraft, response: { ...enhanced, preview: defeatPlan } }),
+    { type: "review" },
+  );
+  // No predicted award -> submittable immediately without consent checkbox!
+  assert.equal(canSubmit(defeatReviewed), true);
+  if (!canSubmit(defeatReviewed)) throw Error("expected submittable defeat");
+  const defeatReq = editRequest(defeatReviewed, id);
+  assert.equal(defeatReq.method, "runtime.title_progress_edit");
+  assert.equal(defeatReq.params.kind, 2);
+  assert.equal(defeatReq.params.key, 901);
+  assert.equal(defeatReq.params.target, "3");
+});

@@ -7,7 +7,7 @@ import { chromium } from "playwright";
 import { installLoadoutFixture } from "./loadout-fixture.mjs";
 
 const {values} = parseArgs({options:{"out-dir":{type:"string"}}});
-const out = resolve(values["out-dir"] || join(process.env.NIOH3_BUILD_ROOT,"deliverables/v0825-planning/wave2-browser"));
+const out = resolve(values["out-dir"] || join(process.env.NIOH3_BUILD_ROOT,"deliverables/v0826-loadout-equip-ui"));
 await mkdir(out,{recursive:true});
 const compiled = await build({
   stdin:{contents:"import {markUnavailable} from './apps/tauri/pc30001-data'; require('./apps/workshop/main'); markUnavailable('');",
@@ -21,7 +21,7 @@ const asset = suffix => compiled.outputFiles.find(f=>f.path.endsWith(suffix)).te
 const html = '<!doctype html><html><head><meta charset="UTF-8"><style>'+asset(".css")+
   '</style></head><body><div id="root"></div><script>'+asset(".js").replaceAll("</script","<\\/script")+'</script></body></html>';
 const browser = await chromium.launch();
-const report = {boundary:"Scripted Chromium, production Workshop components, synthetic PC 3.0.2.0/3.1.1.0 bridge only (PR #78 3-column UI + Module A UI, Module B deferred)",
+const report = {boundary:"Scripted Chromium, production Workshop components, synthetic PC 3.0.2.0/3.1.1.0 bridge only (PR #78 3-column UI + Module A + Module B Scope 1 Direct Equip UI)",
   cases:[],errors:[],screenshots:[],passed:false};
 let page;
 const shot = async name => {
@@ -315,11 +315,12 @@ try {
         await importFile();
         const dialog = page.locator(".lo-dialog[open]");
         const action = dialog.locator("footer button.primary");
-        // Verify Module A mode strip exposes ONLY 2 tabs (items + preset) and ZERO Module B equip tab
+        // Verify Module A + Module B Scope 1 mode strip exposes 3 tabs (items + preset + equip)
         const modeTabs = dialog.locator(".lo-mode-tabs [role=tab]");
-        assert.equal(await modeTabs.count(),2);
+        assert.equal(await modeTabs.count(),3);
         assert.equal(await dialog.locator("#lo-tab-items").getAttribute("aria-selected"),"true");
         assert.equal(await dialog.locator("#lo-tab-preset").getAttribute("aria-selected"),"false");
+        assert.equal(await dialog.locator("#lo-tab-equip").getAttribute("aria-selected"),"false");
         assert.ok(await action.isDisabled());
         assert.ok(!(await calls()).includes("save.prepare_loadout_items"));
         if (width===1280 && scale===100) await shot(locale+"-import-review");
@@ -402,17 +403,24 @@ try {
         assert.equal((await calls()).filter(m=>m==="save.discard").length,1);
 
         if (runModuleAFlow) {
-          // 1) Blocked preset tab while missing items exist (+ WAI-ARIA ArrowRight/ArrowLeft tab switching)
+          // 1) Blocked preset & equip tabs while missing items exist (+ WAI-ARIA ArrowRight/ArrowLeft/Home/End across 3 tabs)
           await importFile();
           await dialog.locator("#lo-tab-items").focus();
           await page.keyboard.press("ArrowRight");
           await dialog.locator(".lo-preset-blockers").waitFor();
           assert.equal(await dialog.locator("#lo-tab-preset").getAttribute("aria-selected"),"true");
           assert.ok(await dialog.locator("#lo-tab-preset").evaluate(el=>document.activeElement===el));
-          await page.keyboard.press("ArrowLeft");
+          await page.keyboard.press("ArrowRight");
+          await dialog.locator("#lo-panel-equip").waitFor();
+          assert.equal(await dialog.locator("#lo-tab-equip").getAttribute("aria-selected"),"true");
+          assert.ok(await dialog.locator("#lo-tab-equip").evaluate(el=>document.activeElement===el));
+          await page.keyboard.press("Home");
           assert.equal(await dialog.locator("#lo-tab-items").getAttribute("aria-selected"),"true");
           assert.ok(await dialog.locator("#lo-tab-items").evaluate(el=>document.activeElement===el));
-          await dialog.locator("#lo-tab-preset").click();
+          await page.keyboard.press("End");
+          assert.equal(await dialog.locator("#lo-tab-equip").getAttribute("aria-selected"),"true");
+          await page.keyboard.press("ArrowLeft");
+          assert.equal(await dialog.locator("#lo-tab-preset").getAttribute("aria-selected"),"true");
           await dialog.locator(".lo-preset-blockers").waitFor();
           assert.equal(await dialog.locator("#lo-tab-preset").getAttribute("aria-selected"),"true");
           assert.ok(await dialog.locator(".lo-preset-blockers [data-blocker='missing_items']").isVisible());
@@ -514,7 +522,7 @@ try {
           await measure(record,"preset_dropdown_refreshed");
           await shot(id+"-preset-dropdown");
 
-          // 6) Blocked — Full 20/20 Shrine preset slots
+          // 6) Blocked — Full 20/20 Shrine preset slots + Module B items_in_storage blocker
           await page.evaluate(()=>{ window.__loadoutScenario = "preset_full"; });
           await importFile(".lo-preset-blockers");
           assert.equal(await dialog.locator("#lo-tab-preset").getAttribute("aria-selected"),"true");
@@ -523,12 +531,53 @@ try {
           assert.ok(await dialog.locator("footer button.primary").isDisabled());
           await measure(record,"preset_blocked_full");
           await shot(id+"-preset-blocked-full");
+          // Switch to Direct Equip tab -> items_in_storage blocker visible
+          await dialog.locator("#lo-tab-equip").click();
+          await dialog.locator("#lo-panel-equip .lo-preset-blockers [data-blocker='items_in_storage']").waitFor();
+          assert.ok(await dialog.locator("footer button.primary").isDisabled());
+          if (locale === "en-US") {
+            assert.doesNotMatch(await dialog.innerText(), /[\u4e00-\u9fff]/);
+          }
+          await measure(record,"equip_blocked_storage");
+          await shot(id+"-equip-blocked-storage");
           await page.keyboard.press("Escape");
           await dialog.waitFor({state:"detached"});
           await page.waitForFunction(()=>document.activeElement===document.querySelector("[data-loadout-review-trigger]"));
 
+          // 7) Module B Scope 1 Direct Equip — ready -> prepare -> preview -> commit -> confirmation
+          await page.evaluate(()=>{ window.__loadoutScenario = "equip_ready"; });
+          await importFile("#lo-tab-equip");
+          await dialog.locator("#lo-tab-equip").click();
+          await dialog.locator("#lo-panel-equip").waitFor();
+          assert.equal(await dialog.locator("#lo-panel-equip .lo-preset-blockers").count(),0);
+          assert.ok(await dialog.locator("footer button.primary").isEnabled());
+          await dialog.locator("footer button.primary").click();
+          await dialog.locator(".lo-preview-card").waitFor();
+          assert.ok(await dialog.locator("footer button.primary").isDisabled());
+          if (locale === "en-US") {
+            assert.doesNotMatch(await dialog.innerText(), /[\u4e00-\u9fff]/);
+          }
+          await measure(record,"equip_prepared");
+          await shot(id+"-equip-prepared");
+          await dialog.locator("footer input[type=checkbox]").check();
+          assert.ok(await dialog.locator("footer button.primary").isEnabled());
+          await dialog.locator("footer button.primary").click();
+          const equipCommitCopy = {
+            "zh-CN": "已直接应用装备与绘卷到当前穿戴。请重新载入存档确认效果。",
+            "en-US": "Directly applied gear and scrolls to active equipment. Reload the save in game to confirm.",
+            "ja-JP": "装備品と絵巻を現在の装備へ直接適用しました。ゲーム内でセーブデータを再読込して確認してください。",
+          };
+          await dialog.locator("[role=status]").filter({hasText:equipCommitCopy[locale]}).waitFor();
+          await measure(record,"equip_committed");
+          await shot(id+"-equip-committed");
+          await dialog.locator("footer button").last().click();
+          await dialog.waitFor({state:"detached"});
+          await page.waitForFunction(()=>document.activeElement===document.querySelector("[data-loadout-review-trigger]"));
+
           record.moduleAFlowPassed = true;
-          assert.equal((await calls()).filter(m=>m==="save.commit").length,2);
+          record.moduleBFlowPassed = true;
+          assert.equal((await calls()).filter(m=>m==="save.commit").length,3);
+          assert.equal((await calls()).filter(m=>m==="save.prepare_loadout_equip").length,1);
         }
 
         await page.locator(".character-modes button").first().click();
@@ -539,7 +588,7 @@ try {
         await measure(record,"live");
         record.methods = await calls();
         assert.ok(!record.methods.includes("runtime.menu_selection"));
-        assert.ok(!record.methods.some(m=>m.includes("prepare_loadout_equip") || m.startsWith("runtime.prepare_")));
+        assert.ok(!record.methods.some(m=>m.startsWith("runtime.prepare_")));
         record.preConfirmationWrites = writes(record.methods.slice(0,record.methods.indexOf("save.discard")+1)).length;
         assert.equal(record.preConfirmationWrites,0);
         if (width===1280 && scale===100) {
@@ -566,7 +615,7 @@ try {
       }
     }
   }
-  assert.equal(report.screenshots.length,144);
+  assert.equal(report.screenshots.length,162);
   report.passed = true;
 } catch (error) {
   report.errors.push(String(error));

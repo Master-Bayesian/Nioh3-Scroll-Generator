@@ -1,14 +1,28 @@
 # Title Progress editing contract
 
-PC 3.0.2.0 only. The released 0.8.21 viewer remains available.
+PC 3.0.2.0 and PC 3.1.1.0 (`v0.8.26`). The released 0.8.21 viewer remains available.
 The production adapter in [compatibility.rs](../../crates/nioh3-protected/src/compatibility.rs)
-returns `WriterCapability::OrdinaryAndExistingDefeat` strictly after exact
-PC 3.0.2.0 version and SHA-256 validation (`PlayerBuild::Pc30002`, `V30002_SHA256`),
-and fails closed with `TITLE_PROGRESS_UNSUPPORTED` for PC 3.0.1.0, PC 2.0.2.0,
-and any executable hash mismatch. Event rows (30), excluded side-path keys (22),
-and absent or zero-count defeat rows remain fail-closed read-only in policy;
-`WriterCapability::Unavailable` reason mappings remain intact for read-only and
-standalone views.
+returns `WriterCapability::OrdinaryExistingDefeatAndEvent` strictly after exact
+PC 3.0.2.0 (`V30002_SHA256`) or PC 3.1.1.0 (`V30101_SHA256`) version and SHA-256
+validation, and fails closed with `TITLE_PROGRESS_UNSUPPORTED` for PC 3.0.1.0,
+PC 2.0.2.0, and any executable hash mismatch. In `v0.8.26`:
+- Non-zero scene `selector` (`s + 0x28`, including Shura Battlefield `8915`) is
+  evaluated against the native mode table `[manager + 0x00]` (`archive_03.bin`
+  `ord 478`, stride `0x198`, `flags@+0x40` bit 2), opening `155/161` scenes
+  while preserving the native block on the `6` `bit 2 = 1` scenes.
+- Zero-count existing defeat rows (`kind == 2, count == 0`) are enabled (zero
+  heap allocation, zero rehash).
+- Event rows (`kind == 1`, all `30` titles, `threshold == 1`) are enabled via
+  native `event_write_fn` (`3.0.2.0`: `0x735AFC`; `3.1.1.0`: `0x73659C`, writing
+  `byte[body + 0x1c30 + key] = 1` and evaluating `eval_owner + 0x10` RB-tree).
+- Absent defeat rows (`kind == 2, availability == Absent`) and the `8`
+  Steam-trophy side-path ordinary keys (`22` titles) remain fail-closed
+  read-only in policy; `WriterCapability::Unavailable` reason mappings remain
+  intact for read-only and standalone views.
+- Player resources (`runtime.player_resources`, `FB-20261225-001`) are decoupled
+  into independent module slices (`ingot`, `fragments`, `glory`, `clans`) so a
+  single unavailable module (e.g., clan mirror mismatch or missing clock) never
+  blocks unrelated resources or title progress reads.
 
 ## State and transitions
 
@@ -41,16 +55,19 @@ A partial execution remains uncertain.
 | Field | Intended range | Safe modded range | Storage ceiling and authority | Error |
 | --- | --- | --- | --- | --- |
 | Ordinary | Existing catalog key below 900, increase up to highest sibling threshold | No widening | u64 cell, [policy](../../crates/nioh3-runtime/src/title_progress/policy.rs) | TITLE_PROGRESS_NOT_INCREASING or TITLE_PROGRESS_TARGET_LIMIT |
-| Defeat | Existing positive count, at most three increments, capped by highest threshold and 999999999 | No insertion or widening | u32 count, same policy | TITLE_PROGRESS_READ_ONLY |
-| Eligibility | All awards through the target must have verified gates | No override | At most four ordered siblings in one category | TITLE_PROGRESS_GATE_UNVERIFIED |
+| Defeat | Existing defeat entry (`count >= 0`, `availability == Present`), at most three increments, capped by highest threshold and 999999999 | No insertion or widening | u32 count, same policy | TITLE_PROGRESS_READ_ONLY |
+| Event | Existing event key below `0x200` (`kind == 1`, `current == 0 -> target == 1`, 30 titles) | No widening | Inline `0x200`-byte array at `body + 0x1c30`, `event_write_fn` (`0x735AFC` / `0x73659C`) | TITLE_PROGRESS_READ_ONLY |
+| Eligibility | All awards through the target must have verified gates (including `ord 478` mode-table `flags@+0x40` bit 2 check for non-zero `selector`) | No override | At most four ordered siblings in one category | TITLE_PROGRESS_GATE_UNVERIFIED |
 | Rewards | Fame through 1250, rank through 25, spent at most earned | No direct reward edits | u32 projections, [budget](../../crates/nioh3-runtime/src/title_progress/projection.rs) | TITLE_PROGRESS_REWARD_INVALID |
-| Event and side paths | Read only | None | 30 event rows and 22 ordinary rows under eight excluded keys | TITLE_PROGRESS_READ_ONLY |
+| Absent defeat and side paths | Read only | None | Absent defeat rows and 22 ordinary rows under eight Steam-trophy excluded keys | TITLE_PROGRESS_READ_ONLY |
 
-The excluded keys are 189, 190, 193, 38, 68, 122, 196 and 132.
-Of 477 catalog rows, at most 311 ordinary and 64 defeat rows could qualify
-under an enabled writer. The actual candidate count depends on the snapshot.
-Unknown acquisition, absent or zero defeat counts, invalid ranks, unsupported
-sites and unverified world prerequisites fail closed.
+The excluded keys are 189, 190, 193, 38, 68, 122, 196 and 132 (mapped to Steam
+Trophy/Achievement IDs in `.rdata` `0x3c95900` / `0x3c9a900`).
+Of 477 catalog rows, at most 311 ordinary, 30 event, and up to 114 existing
+defeat rows can qualify under an enabled writer. The actual candidate count
+depends on the snapshot. Unknown acquisition, absent defeat entries, invalid
+ranks, unsupported sites, and mode-table-blocked (`bit 2 = 1`) or unverified
+world prerequisites fail closed.
 
 ## Versioned evidence
 

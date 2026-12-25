@@ -1,29 +1,32 @@
 # Loadouts and Shrine Battle Preparation
 
-Shipped on PC 3.0.2.0 in v0.8.22, refined in v0.8.23, and extended in v0.8.24 (Module A)
-with save-mode Shrine Battle Preparation preset writes (`save.prepare_loadout_preset`).
+Shipped on PC 3.0.2.0 in v0.8.22, refined in v0.8.23, extended in v0.8.24 (Module A)
+with save-mode Shrine Battle Preparation preset writes (`save.prepare_loadout_preset`),
+and extended in v0.8.26 (Module B Scope 1) with save-mode Direct Active Equip for
+equipment and scrolls (`save.prepare_loadout_equip`) on PC 3.0.2.0 and PC 3.1.1.0.
 The Workshop keeps Loadouts inside the Equipment & Items section (`3` section cards:
 Edit stays first, Add second, Loadouts third) with `7` global topbar buttons and zero new
-navigation items. Module B (Direct Active Equip, `save.prepare_loadout_equip`) remains
-explicitly **Deferred**.
+navigation items. Module B Scope 2 (Direct Soul Core overwrite, `0xAB0E9943` + `0xBBFB81A6`
+Prepared Onmyo) remains explicitly **Deferred** pending bounded live-probe verification.
 
 ## State and transitions
 
 | State | Event and guard | Outcome |
 | --- | --- | --- |
 | Edit or Add | Enter with no dirty draft, queue, plan, recovery or pending edit | Suspend cursor polling. Leaving resumes the same owner's preference. Mode changes follow the existing owner reset. |
-| Reading | `save.loadout_index` or `runtime.loadout_index`, then matching `save.loadout_detail` or `runtime.loadout_detail` | Show the selected generation only. Refuse stale source or unsupported data. Save index advertises `prepare_preset`; runtime advertises `inspect` and `export` only. |
+| Reading | `save.loadout_index` or `runtime.loadout_index`, then matching `save.loadout_detail` or `runtime.loadout_detail` | Show the selected generation only. Refuse stale source or unsupported data. Save index advertises `prepare_preset` and `prepare_equip`; runtime advertises `inspect` and `export` only. |
 | Viewing | Export with capability | In Tauri desktop, opens a native Save-As dialog (`review:export-loadout`, validated `<= 1 MiB` `nioh3-loadout/v1` JSON, sanitized `.json` filename), writes only the detail package (`LoadoutV1`), shows an inline saved-path confirmation banner, and offers one-click Explorer reveal (`review:reveal-exported-loadout` using host-stored `last_exported_loadout` via `reveal_item_in_dir`, never accepting a caller-supplied path). Browser/demo fallback downloads via `<a download>` and shows the Downloads-folder notice. No source path, preset name, account, identity, binding, write readiness, or review metadata crosses the package boundary. |
-| Viewing | Import with a selected save and current inventory | `save.loadout_review` checks original UTF-8 JSON and returns closed `write_readiness` (empty slots, local bank counts, lock counts, `preset_ready`, `preset_blockers`). Live has no import or preparation route. |
+| Viewing | Import with a selected save and current inventory | `save.loadout_review` checks original UTF-8 JSON and returns closed `write_readiness` (empty slots, local bank counts, lock counts, `preset_ready`, `preset_blockers`, `equip_ready`, `equip_blockers`). Live has no import or preparation route. |
 | Reviewing | Choose an equivalent local candidate | Replace the opaque choice token, recheck all choices and keep only still eligible, selected, non-manual references plus preset draft. Ignore stale responses. |
 | Reviewing | Switch family (Add missing items tab) | Request a new scoped review with no selection or acknowledgement. |
-| Reviewing | Switch write mode (`items` / `preset`) or edit preset slot/name | Stay within the review (`items` vs Module A `preset`; never Module B). Defaults to `preset` when `preset_ready` and `counts.eligible === 0`, and to `items` when missing items exist. |
+| Reviewing | Switch write mode (`items` / `preset` / `equip`) or edit preset slot/name | Stay within the review (`items`, Module A `preset`, or Module B Scope 1 `equip`). Defaults to `preset` when `preset_ready` and `counts.eligible === 0`, `equip` when `equip_ready` and `counts.eligible === 0` (when `preset` is not ready), and `items` when missing items exist. |
 | Reviewed (Items) | Select 1–16 eligible missing records of one family, no ambiguity | `save.prepare_loadout_items` consumes one review. Unresolved choices return `LOADOUT_AMBIGUOUS`. Compare returned family, count, and references. |
 | Reviewed (Preset, Module A) | `write_readiness.preset_ready`, empty slot in `empty_preset_slots`, valid UTF-16LE name `<= 32` units, `lock_referenced_items: true` | `save.prepare_loadout_preset` consumes one review and prepares one `PlanKind::Edit` (`kind: "edit"`) plan with server-echoed `preview.loadout_preset`. Refuses occupied slots, full 20/20 slots, missing/ineligible items, partial coverage, or Storehouse-capacity violations fail-closed. |
+| Reviewed (Direct Equip, Module B Scope 1) | `write_readiness.equip_ready`, all equipment in `Held` (`0x938A61DD`) and scrolls in `ScrollMain` (`0xD73A7C7F`) | `save.prepare_loadout_equip` consumes one review and prepares one `PlanKind::Edit` (`kind: "edit"`) plan with server-echoed `preview.loadout_equip` (`positions_written`, `equipment_changed`, `scrolls_changed`, `hell_bindings_updated`, `active_melee_clamped`, `soul_cores_untouched: true`). Refuses Storehouse items (`LOADOUT_ITEM_IN_STORAGE`), style/slot mismatches (`LOADOUT_EQUIP_INCOMPATIBLE`), missing/ineligible items, or partial coverage fail-closed. |
 | Prepared | Switch write mode, edit preset slot/name, cancel (`Escape` / Cancel), or expire | Immediately discard the owned `SavePlan` (`save.discard`) or refuse commit. Re-review before preparing again so consumed `review_ref` is never reused. |
-| Prepared | Acknowledge title screen and confirm backup + exact preview | `SaveSession` submits `save.commit` once with the reviewed plan ID. Preset write writes `0x7D6AB068[i]` (`0x80D0`), locks referenced local records (`RECORD_LOCK_FLAG`), and folds one user checksum atomically in one backup/replace transaction without touching `0xFB0387E4` or other preset slots. |
-| Done (Items) | `commit_status === "committed"`, refreshed `source_sha256`, no unresolved fence | Offers one-click `Refresh & continue to preset write`, re-running `save.loadout_index` + `save.loadout_detail(active)` + `save.loadout_review` on the retained in-memory JSON (no file re-picker) and landing on `Write to empty Shrine preset` when ready. |
-| Done (Preset) | `commit_status === "committed"`, refreshed `source_sha256` | Directs the player to apply the preset at a Shrine in game. `LoadoutPanel` automatically reloads `save.loadout_index` so the newly written `Shrine preset N` appears immediately in the source dropdown. |
+| Prepared | Acknowledge title screen and confirm backup + exact preview | `SaveSession` submits `save.commit` once with the reviewed plan ID. Preset write writes `0x7D6AB068[i]` (`0x80D0`), locks referenced local records (`RECORD_LOCK_FLAG`), and folds one user checksum atomically. Direct equip writes `0x6B52DB66` (22 active slots), bidirectional `Held +0xE8/+0xEC` worn-slot words, `0xDE252889`/`0x74A03954` active melee clamp when needed, `0xBAD30588` unmastered Hell weapon skill bindings, and one user checksum atomically while leaving `0xAB0E9943`, `0xBBFB81A6`, `0x938A61DD[0..0xE8)`, `0xFE422A50`, `0xD73A7C7F`, `0x7D6AB068`, `0xFB0387E4`, and `0x7BF6F8B4` 0-byte diff. |
+| Done (Items) | `commit_status === "committed"`, refreshed `source_sha256`, no unresolved fence | Offers one-click `Refresh & continue` chaining (to Shrine preset or direct equip), re-running `save.loadout_index` + `save.loadout_detail(active)` + `save.loadout_review` on the retained in-memory JSON (no file re-picker). |
+| Done (Preset / Equip) | `commit_status === "committed"`, refreshed `source_sha256` | Preset write directs the player to apply the preset at a Shrine in game; direct equip directs the player to reload the save to confirm equipped gear and scrolls (Soul Cores untouched). `LoadoutPanel` automatically reloads `save.loadout_index`. |
 | Uncertain | Recover through `save.operation` | Never replay `save.commit`. Only a verified committed receipt proves success. Warnings remain visible and suppress auto-chaining. Refresh before another review. |
 | Any | Other event, expired review, or stale generation | Ignore stale responses, reject invalid transitions, or require a fresh read. |
 
@@ -38,7 +41,7 @@ explicitly **Deferred**.
 | Package | Closed v1, no modded override | 1 MiB, 30 local references | `loadout-package-v1.schema.json` and domain loadout `MAX_BYTES`, `LOADOUT_PACKAGE` |
 | Item creation selection | One family of eligible rows | 1–16 distinct references | `save_app/loadout.rs`, `loadout-model.ts` (`selectionLimit = 16`), `LOADOUT_CAPACITY` or `LOADOUT_UNSUPPORTED` |
 | Item fields | Worker replay and target audit only | No UI binary encoder | `LOADOUT_FIELD`, `LOADOUT_AMBIGUOUS`, `LOADOUT_MISSING_ITEMS`, `LOADOUT_COVERAGE_INCOMPLETE`, or `LOADOUT_STALE` |
-| Direct Active Equip (Module B) | **Deferred** (`save.prepare_loadout_equip` not exposed, `"prepare_equip"` omitted from `capabilities`, `equip_ready: false`, `equip_blockers: ["unsupported_feature"]`) | N/A | Fail-closed `LOADOUT_UNSUPPORTED` |
+| Direct Active Equip (Module B Scope 1) | Save-only active gear & scrolls (`22` Samurai/Ninja positions in `0x6B52DB66`); all items in `Held` (`0x938A61DD`) or `ScrollMain` (`0xD73A7C7F`); Soul Cores (`0xAB0E9943`) & Prepared Onmyo (`0xBBFB81A6`) untouched (`soul_cores_untouched: true`) | `0x6B52DB66` (22 dwords), `Held +0xE8/+0xEC`, `0xDE252889`/`0x74A03954`, `0xBAD30588` (unmastered Hell skills via `ord 351`/`ord 1329`), checksum | `loadout-extension.json`, `crates/nioh3-save/src/loadout.rs`, `LOADOUT_ITEM_IN_STORAGE`, `LOADOUT_EQUIP_INCOMPATIBLE`, `LOADOUT_COVERAGE_INCOMPLETE` |
 
 ## Evidence and exclusions
 
@@ -46,7 +49,7 @@ explicitly **Deferred**.
 | --- | --- | --- |
 | PC 3.0.2.0 full preset (`0x7D6AB068`, `20 × 0x80D0`) vs small martial-arts preset (`0xFB0387E4`, `20 × 0x2FB8`) | `01-loadout-write-static-re-proof.md` (PC `3.0.2.0` static RE proof), `save_app::loadout::tests::loadout_golden_preset5_exact_32948_of_32976_parity`, [E4](../knowledge/versions/pc-v3.00.02/runtime-and-live-evidence.md) | `0x240B958` writes strictly `0x7D6AB068` and never touches `0xFB0387E4`. Offline golden synthesis matches `32,948 / 32,976` bytes against live `preset5-full-80D0.bin` (remaining `28` bytes fully accounted for: `16` uninitialized empty-slot stack pad bytes, `8` scroll Steam32 account-ID bytes, `4` live clan-benefit delta bytes). **In-game Shrine activation / live load acceptance of a synthesized preset remains pending.** |
 | Public index, detail, review, item creation, and Module A preset write | [Protocol model](../../spec/loadout/README.md) (`13/13` TLC runs: positive + `12` deliberate fault controls), `explicit-contracts-gate.test.ts`, `loadout.test.ts`, `invoke-with-diagnostics.test.ts` | Closed wire schema and metadata-only logging (`<= 190` UTF-8 bytes/line, zero `part=` chunks, zero `preset_name`/account/path leakage). Incomplete inventory (`Coverage::Partial`) cannot establish absence and blocks preset writes (`LOADOUT_COVERAGE_INCOMPLETE`). |
-| Module B (Direct Active Equip) | Deferred pending live activation & secondary-table proof | `save.prepare_loadout_equip` and Direct Active Equip UI tab are intentionally excluded; capability negotiation omits `"prepare_equip"`. |
+| Module B Scope 1 (Direct Active Equip: Equipment + Scrolls) | `03-boundary-elimination-re-spec.md` §2.1–2.3 (PC `3.0.2.0` & `3.1.1.0` `norm_eq = True` static RE proof for `equip_item`, `scroll_equip`, `hell_skill_bind`/`unbind`, `ord 1329`, active melee clamp), `nioh3-save` + `nioh3-protected` unit & real-save tests, `verify-loadout.mjs` | Ships in v0.8.26 with strict byte-diff containment (`0x6B52DB66`, `Held +0xE8/+0xEC`, `0xDE252889`/`0x74A03954`, `0xBAD30588`, checksum only). Storehouse items fail closed (`items_in_storage` / `LOADOUT_ITEM_IN_STORAGE`) and guide the player to Held or Shrine Preset. **Module B Scope 2 (Soul Cores `0xAB0E9943` + `0xBBFB81A6`) remains deferred pending 1 bounded live probe.** |
 
 | Community scenario | Visible result | Verification |
 | --- | --- | --- |
@@ -126,9 +129,10 @@ explicit selection. Show requested effects and the construction status
 before confirmation. Empty allocation pairs `(0,0)` never assign a value.
 
 Both diagnostic layers (`broker.rs` and `invoke-with-diagnostics.ts`) select a
-metadata-only path for all seven public loadout operations (including
-`save.prepare_loadout_preset` and failed jobs) as well as the desktop export
-channels (`review:export-loadout` and `review:reveal-exported-loadout`). Only
+metadata-only path for all eight public loadout operations (including
+`save.prepare_loadout_preset`, `save.prepare_loadout_equip`, and failed jobs) as
+well as the desktop export channels (`review:export-loadout` and
+`review:reveal-exported-loadout`). Only
 the method/channel, elapsed time, byte length, bounded count or `saved`/
 `revealed` flag, and a fixed failure code may enter logs (`<= 190` UTF-8
 bytes/line, zero `part=` chunks, zero `preset_name`/account/path/package

@@ -502,18 +502,21 @@ test("loadout methods, worker errors, locale coverage and selection bounds stay 
   const extension = JSON.parse(readSource("packages/contracts/loadout-extension.json"));
   const jobs = readSource("apps/desktop/src/public-operation-jobs.ts");
   assert.deepEqual(extension.job_kinds, Object.keys(extension.job_results));
-  assert.equal(extension.job_kinds.length, 7);
+  assert.equal(extension.job_kinds.length, 8);
   assert.ok(extension.job_kinds.includes("save.prepare_loadout_preset"));
-  assert.ok(!extension.job_kinds.includes("save.prepare_loadout_equip"));
+  assert.ok(extension.job_kinds.includes("save.prepare_loadout_equip"));
   for (const method of extension.job_kinds) assert.ok(jobs.includes("'" + method + "'"), method);
   const caps = extension.definitions.LoadoutIndex.properties.loadout_index.properties.capabilities;
-  assert.equal(caps.maxItems, 5);
+  assert.equal(caps.maxItems, 6);
   assert.ok(caps.items.enum.includes("prepare_preset"));
-  assert.ok(!caps.items.enum.includes("prepare_equip"));
+  assert.ok(caps.items.enum.includes("prepare_equip"));
   const presetReq = extension.requests.find((r:{properties:{method:{const:string}}}) =>
     r.properties.method.const === "save.prepare_loadout_preset");
   assert.deepEqual(presetReq.properties.params.properties.lock_referenced_items, { const: true });
   assert.equal(presetReq.properties.params.properties.preset_name.maxLength, 32);
+  const equipReq = extension.requests.find((r:{properties:{method:{const:string}}}) =>
+    r.properties.method.const === "save.prepare_loadout_equip");
+  assert.ok(equipReq, "missing save.prepare_loadout_equip request schema");
   const worker = ["loadout.rs", "save_app/loadout.rs"].map(path => readSource("crates/nioh3-protected/src/" + path)).join("\n");
   assert.doesNotMatch(rustCode(worker), /\bHostError\s*::\s*(?:r#)?invalid_request\b/, "loadout business rules must never call HostError::invalid_request");
   const codes = new Set(worker.match(/LOADOUT_[A-Z_]+/g));
@@ -528,11 +531,81 @@ test("loadout methods, worker errors, locale coverage and selection bounds stay 
   assert.ok(readSource("apps/workshop/loadout-model.ts").includes("selectionLimit = " + max + ";"));
   assert.ok(readSource("apps/workshop/loadout-model.ts").includes("presetNameLimit = " + presetReq.properties.params.properties.preset_name.maxLength + ";"));
   const blockerEnum = extension.definitions.LoadoutReview.properties.loadout_review.properties.write_readiness.properties.preset_blockers.items.enum as string[];
+  const equipBlockerEnum = extension.definitions.LoadoutReview.properties.loadout_review.properties.write_readiness.properties.equip_blockers.items.enum as string[];
   const modelSrc = readSource("apps/workshop/loadout-model.ts");
   for (const blocker of blockerEnum) assert.ok(modelSrc.includes(blocker + ":"), "missing preset blocker copy: " + blocker);
+  for (const blocker of equipBlockerEnum) assert.ok(modelSrc.includes(blocker + ":"), "missing equip blocker copy: " + blocker);
   assert.doesNotMatch(readSource("apps/workshop/loadout.css"), /#[0-9a-fA-F]{3,8}\b/);
 });
 
 test("the local AGENTS.md is untracked", async () => {
   assert.equal((await trackedAgents).stdout, "", "Root AGENTS.md must stay local and gitignored");
+});
+
+test("FB-20261225-001: player resource module reasons, error codes, extension schema, TS contracts and 3-locale entries stay aligned", () => {
+  const runtimeErrorSrc = readSource("crates/nioh3-runtime/src/error.rs");
+  const rustCodes = [...new Set([...runtimeErrorSrc.matchAll(/"(PLAYER_RESOURCE_[A-Z0-9_]+)"/g)].map(m => m[1]))].sort();
+  assert.equal(rustCodes.length, 18, "Expected 18 closed PLAYER_RESOURCE_* codes in runtime error.rs");
+
+  const publicErrorsSrc = readSource("apps/workshop/public-errors.ts");
+  const messageBlock = capture(publicErrorsSrc, /\bconst\s+playerResourceMessages\s*=\s*\{([\s\S]*?)\}\s*as const/g, "playerResourceMessages");
+  const tsMessages = [...messageBlock.matchAll(/^\s*(PLAYER_RESOURCE_[A-Z0-9_]+)\s*:\s*"([^"]+)",/gm)];
+  assert.deepEqual(tsMessages.map(m => m[1]).sort(), rustCodes, "Workshop playerResourceMessages drifted from Rust PlayerResourceError::code()");
+
+  const ext = JSON.parse(readSource("packages/contracts/player-editor-extension.json")) as {
+    definitions: {
+      PlayerResourceModuleReason: { enum: string[] };
+      PlayerResources: {
+        properties: {
+          player_resources: {
+            properties: {
+              modules: {
+                properties: {
+                  glory: { oneOf: { properties?: { edit_block_reason?: { enum: (string | null)[] } } }[] };
+                  clans: {
+                    oneOf: {
+                      properties?: {
+                        current_clan_state?: { enum: string[] };
+                        clock_reason?: { enum: (string | null)[] };
+                      };
+                    }[];
+                  };
+                };
+              };
+            };
+          };
+        };
+      };
+    };
+  };
+
+  const schemaModuleReasons = [...ext.definitions.PlayerResourceModuleReason.enum].sort();
+  const gloryAvail = ext.definitions.PlayerResources.properties.player_resources.properties.modules.properties.glory.oneOf.find(
+    branch => branch.properties?.edit_block_reason,
+  );
+  const clansAvail = ext.definitions.PlayerResources.properties.player_resources.properties.modules.properties.clans.oneOf.find(
+    branch => branch.properties?.current_clan_state,
+  );
+  assert.ok(gloryAvail && clansAvail);
+  const schemaGloryReasons = gloryAvail.properties!.edit_block_reason!.enum.filter((v): v is string => typeof v === "string").sort();
+  const schemaClanStates = [...clansAvail.properties!.current_clan_state!.enum].sort();
+  const schemaClockReasons = clansAvail.properties!.clock_reason!.enum.filter((v): v is string => typeof v === "string").sort();
+
+  const modelSrc = readSource("apps/workshop/player-resources-model.ts");
+  const tsContractSrc = readSource("packages/contracts/player-editor.ts");
+  for (const reason of [...schemaModuleReasons, ...schemaGloryReasons, ...schemaClanStates, ...schemaClockReasons]) {
+    assert.ok(tsContractSrc.includes(`"${reason}"`), `packages/contracts/player-editor.ts missing ${reason}`);
+    assert.ok(modelSrc.includes(`"${reason}"`), `apps/workshop/player-resources-model.ts missing ${reason}`);
+  }
+
+  const tsvRows = readSource("apps/workshop/ui-translations.tsv").split(/\r?\n/).map(row => row.split("\t"));
+  const generated = (JSON.parse(readSource("apps/workshop/ui-locales.json")) as { ui: Record<string, string[]> }).ui;
+  for (const [, code, zhText] of tsMessages) {
+    const matches = tsvRows.filter(row => row[0] === zhText);
+    assert.equal(matches.length, 1, `${code} must have exactly one zh-CN entry in ui-translations.tsv`);
+    const [, en, ja] = matches[0];
+    assert.equal(matches[0].length, 3, `${code} must have 3 columns in ui-translations.tsv`);
+    assert.ok(en.trim() && ja.trim() && en !== zhText && ja !== zhText, `${code} must have non-empty en-US and ja-JP translations`);
+    assert.deepEqual(generated[zhText], [en, ja], `${code} has stale generated ui-locales.json entry`);
+  }
 });

@@ -12043,6 +12043,358 @@
     "江户与岛原区域魑魅的技能容量道具全周目共享限购 1 次": [
       "Skill capacity items from regional Sudama in Edo and Shimabara are limited to 1 purchase globally across all playthroughs.",
       "江戸・島原の各地域にいるすだまのスキル容量アイテムは、全周回共通で1回限りの交換です。"
+    ],
+    "检测到标准版 ReShade（仅限有限插件功能），无法加载护眼插件。请使用一键启用，或下载 ReShade 完整插件版。": [
+      "Detected standard ReShade (limited add-on support), which cannot load the eye comfort add-on. Use one-click enable or download ReShade with full add-on support.",
+      "標準版 ReShade（アドオン機能制限版）が検出されたため、目に優しいアドオンを読み込めません。ワンクリック有効化を使うか、完全アドオン対応版 ReShade をダウンロードしてください。"
+    ],
+    "下载官方组件失败，请检查网络连接后重试，或展开下方手动安装指引。": [
+      "Failed to download official components. Check your network connection and retry, or expand the manual installation guide below.",
+      "公式コンポーネントのダウンロードに失敗しました。ネットワーク接続を確認して再試行するか、下のマニュアル導入手順を開いてください。"
+    ],
+    "无法从 ReShade 官网获取固定版本的完整插件安装包，请稍后重试或使用下方手动安装。": [
+      "Could not fetch the pinned ReShade full add-on installer from reshade.me. Retry later or use the manual installation below.",
+      "reshade.me から固定バージョンの完全アドオン対応版 ReShade を取得できませんでした。後で再試行するか、下のマニュアル導入をご利用ください。"
+    ],
+    "ReShade 安装包校验失败或缺少 ReShade64.dll，未改动游戏目录。": [
+      "The ReShade installer archive failed validation or is missing ReShade64.dll. The game directory was not modified.",
+      "ReShade インストーラーの検証に失敗したか ReShade64.dll が見つかりません。ゲームフォルダは変更されていません。"
+    ],
+    "无法从项目 GitHub 发布页获取 RenoDX SDR 插件，请检查网络或使用下方本地导入。": [
+      "Could not fetch the RenoDX SDR add-on from the project GitHub Releases page. Check your network or import locally below.",
+      "プロジェクトの GitHub Releases から RenoDX SDR アドオンを取得できませんでした。ネットワークを確認するか、下からローカルインポートしてください。"
+    ],
+    "一键启用与状态": [
+      "One-click setup & status",
+      "ワンクリック導入と状態"
+    ],
+    "一键启用护眼模式": [
+      "Enable Eye Comfort Mode",
+      "ワンクリックで目に優しいモードを有効化"
+    ],
+    "一键修复并启用护眼模式": [
+      "Repair & enable Eye Comfort Mode",
+      "修復して目に優しいモードを有効化"
+    ],
+    "更新护眼模式组件": [
+      "Update Eye Comfort components",
+      "コンポーネントを更新"
+    ],
+    "护眼模式已启用": [
+      "Eye Comfort Mode enabled",
+      "目に優しいモード有効済み"
+    ],
+    "自动从官方来源下载 ReShade 完整插件版（仅提取核心 DLL，不安装任何特效包）与本项目 RenoDX SDR 插件，校验 SHA-256 并应用预设 1。": [
+      "Automatically fetches official ReShade with full add-on support (extracting only the core DLL with no effect packs) and this project's RenoDX SDR add-on, verifies SHA-256, and applies Preset 1.",
+      "公式の完全アドオン対応版 ReShade（コア DLL のみ抽出、エフェクトパック不要）と本プロジェクトの RenoDX SDR アドオンを自動取得し、SHA-256 検証後にプリセット 1 を適用します。"
+    ],
+    "正在下载并校验官方组件（仅核心插件，不含特效包）…": [
+      "Downloading and verifying official components (core runtime only, no effect packs)…",
+      "公式コンポーネントをダウンロード・検証中（コアのみ、エフェクトパックなし）…"
+    ],
+    "已安装（完整插件版）": [
+      "Installed (Full Add-on)",
+      "導入済み（完全アドオン対応版）"
+    ],
+    "检测到标准版 ReShade（不支持插件），启用时将自动备份并升级为完整插件版": [
+      "Standard ReShade detected (add-ons disabled); enabling will back it up and upgrade to Full Add-on support",
+      "標準版 ReShade（アドオン非対応）を検出しました。有効化時に自動バックアップして完全アドオン対応版へ更新します"
+    ],
+    "检测到未知版本 ReShade，启用时将自动备份并升级为完整插件版": [
+      "Unknown ReShade build detected; enabling will back it up and upgrade to Full Add-on support",
+      "不明なビルドの ReShade を検出しました。有効化時に自動バックアップして完全アドオン対応版へ更新します"
+    ],
+    "可更新": [
+      "Update available",
+      "更新可能"
+    ],
+    "游戏内 HDR": [
+      "In-game HDR",
+      "ゲーム内 HDR"
+    ],
+    "已开启（请关闭）": [
+      "Enabled (turn off)",
+      "オン（オフにしてください）"
+    ],
+    "未能自动检测": [
+      "Could not detect",
+      "自動検出できませんでした"
+    ],
+    "检测到 HDR 已开启：护眼模式为原生 SDR 方案，启动游戏前请关闭 Windows HDR 与游戏内 HDR。": [
+      "HDR is enabled: Eye Comfort Mode is a native SDR pipeline. Turn off Windows HDR and in-game HDR before launching the game.",
+      "HDR がオンになっています：目に優しいモードはネイティブ SDR 向けです。ゲーム起動前に Windows HDR とゲーム内 HDR をオフにしてください。"
+    ],
+    "HDR 检测正常：Windows HDR 与游戏内 HDR 均已关闭。": [
+      "HDR check passed: both Windows HDR and in-game HDR are off.",
+      "HDR 検出正常：Windows HDR とゲーム内 HDR はどちらもオフです。"
+    ],
+    "请确认 Windows HDR 与游戏内 HDR 已关闭（部分设置未能自动读取）。": [
+      "Please verify that Windows HDR and in-game HDR are off (some settings could not be read automatically).",
+      "Windows HDR とゲーム内 HDR がオフになっているかご確認ください（一部の設定を自動取得できませんでした）。"
+    ],
+    "高级选项与手动安装（离线或网络受限时）": [
+      "Advanced options & manual installation (offline / network fallback)",
+      "詳細オプションと手動インストール（オフライン・通信制限時）"
+    ],
+    "手动安装说明：": [
+      "Manual installation steps:",
+      "手動インストール手順："
+    ],
+    "1. 前往 ReShade 官网下载带完整插件支持的版本（ReShade with full add-on support，不要下载标准版）。": [
+      "1. Download the build with full add-on support from reshade.me (ReShade with full add-on support — do not use the standard build).",
+      "1. reshade.me から完全アドオン対応版（ReShade with full add-on support）をダウンロードしてください（標準版は不可）。"
+    ],
+    "2. 若手动运行 ReShade 安装程序：选择 Nioh3.exe → 选择 DirectX 10/11/12 → 在效果包列表界面「全部不勾选」（护眼模式不需要任何特效包）。": [
+      "2. If running ReShade Setup manually: select Nioh3.exe → choose DirectX 10/11/12 → uncheck ALL effect/shader packages (Eye Comfort Mode requires zero effect packs).",
+      "2. ReShade Setup を手動実行する場合：Nioh3.exe を選択 → DirectX 10/11/12 を選択 → エフェクトパック一覧は「すべてチェックを外す」（エフェクトパックは不要です）。"
+    ],
+    "3. 或直接使用下方按钮导入本地 ReShade64.dll 与 renodx-nioh3-sdr.addon64，完成后点击「重新检测」。": [
+      "3. Alternatively, import local ReShade64.dll and renodx-nioh3-sdr.addon64 below, then click Re-detect.",
+      "3. または下のボタンからローカルの ReShade64.dll と renodx-nioh3-sdr.addon64 をインポートし、「再検出」を押してください。"
+    ],
+    "导入本地 ReShade 与插件": [
+      "Import local ReShade & add-on",
+      "ローカルの ReShade とアドオンをインポート"
+    ],
+    "仅导入 ReShade DLL": [
+      "Import ReShade DLL only",
+      "ReShade DLL のみインポート"
+    ],
+    "手动输入下载链接与 SHA-256": [
+      "Verify custom URL & SHA-256",
+      "カスタム URL と SHA-256 で検証"
+    ],
+    "RUAAVICTOR · 原生 SDR 贡献": [
+      "RUAAVICTOR · Native SDR contribution",
+      "RUAAVICTOR · ネイティブ SDR 貢献"
+    ],
+    "当前隶属武家": [
+      "Current clan",
+      "現在の所属武家"
+    ],
+    "该模块暂不可用（{reason}），其余正常资源模块不受影响。": [
+      "This section is currently unavailable ({reason}); other healthy resource sections remain usable.",
+      "この項目は現在利用できません（{reason}）。他の正常な項目は引き続き利用できます。"
+    ],
+    "当前隶属武家（{clan}）尚未生成贡献记录（当前阶级 0），请先在游戏内获得武功或献纳后再修改该武家；其余已有记录的武家仍可正常修改。": [
+      "Your current clan ({clan}) does not have a contribution record yet (Rank 0). Earn Glory or donate in game before editing it; other clans with existing records remain editable.",
+      "現在所属している武家（{clan}）にはまだ貢献記録がありません（階級 0）。ゲーム内で武功を獲得または献上してから変更してください。記録のある他の武家は引き続き変更できます。"
+    ],
+    "当前隶属武家（{clan}）尚未生成贡献记录（当前阶级 0），且暂无其他可修改的武家记录；请先在游戏内获得武功或献纳后重新读取。": [
+      "Your current clan ({clan}) does not have a contribution record yet (Rank 0), and no other clan records exist yet. Earn Glory or donate in game, then reload.",
+      "現在所属している武家（{clan}）にはまだ貢献記録がなく（階級 0）、他の武家記録もありません。ゲーム内で武功を獲得または献上してから再読込してください。"
+    ],
+    "账号与当前角色的隶属武家尚未同步，请先在游戏内进入茶室或切换场景完成同步后重新读取；武功、灵银地金与常世的残思不受影响。": [
+      "Account and character clan affiliations are not synced yet. Visit the Hidden Teahouse or change areas in game, then reload; Glory, Silabar Ingot, and Soul Fragments remain usable.",
+      "アカウントと人物の所属武家がまだ同期されていません。ゲーム内で茶室に入るか場面を切り替えて同期してから再読込してください。武功・霊銀の地金・常世の残思は引き続き利用できます。"
+    ],
+    "无法读取游戏时钟（{reason}），当前隶属武家的隶属时间贡献暂不可核实并已禁止修改；其余武家不受影响。": [
+      "Game clock could not be read ({reason}). Tenure credit for your current clan cannot be verified and editing it is disabled; other clans remain editable.",
+      "ゲーム内時計を読み取れないため（{reason}）、現在所属武家の所属期間貢献を確認できず変更は無効です。他の武家は引き続き変更できます。"
+    ],
+    "账号与角色的武功余额不同；请在游戏内正常获取或消费武功后重新读取。": [
+      "Account and character Glory balances differ; earn or spend Glory normally in game, then reload.",
+      "アカウントと人物の武功残高が異なります。ゲーム内で通常どおり武功を獲得または消費してから再読込してください。"
+    ],
+    "当前模块的游戏代码特征未通过校验": [
+      "Native code signature check failed for this module",
+      "この項目のゲームコード署名検証に失敗しました"
+    ],
+    "武家阶级门槛表未通过校验": [
+      "Clan rank threshold table verification failed",
+      "武家階級しきい値テーブルの検証に失敗しました"
+    ],
+    "角色包装指针归属不一致": [
+      "Character wrapper ownership check failed",
+      "キャラクター参照ポインタの整合性検証に失敗しました"
+    ],
+    "账号数据指针不可用（请先进入游戏世界）": [
+      "Account data pointer is unavailable (load into the game world first)",
+      "アカウントデータ参照が利用できません（ゲーム本編を読み込んでください）"
+    ],
+    "游戏内存读取失败": [
+      "Failed to read game memory",
+      "ゲームメモリの読み取りに失敗しました"
+    ],
+    "数值超出游戏支持范围": [
+      "Value is outside the native game range",
+      "値がゲームの対応範囲外です"
+    ],
+    "角色镜像数值超出游戏支持范围": [
+      "Character mirror value is outside the native game range",
+      "人物側ミラー値がゲームの対応範囲外です"
+    ],
+    "账号与角色的武功镜像不一致": [
+      "Account and character Glory mirrors differ",
+      "アカウントと人物の武功ミラー値が一致しません"
+    ],
+    "当前隶属武家编号超出范围": [
+      "Current clan ID is outside the supported range",
+      "所属武家 ID が対応範囲外です"
+    ],
+    "账号与角色的隶属武家不一致": [
+      "Account and character clan affiliations differ",
+      "アカウントと人物の所属武家が一致しません"
+    ],
+    "武家贡献表包含重复或异常条目": [
+      "Clan contribution table contains duplicate or invalid entries",
+      "武家貢献テーブルに重複または不正な項目があります"
+    ],
+    "武家贡献计算超出范围": [
+      "Clan contribution calculation overflowed",
+      "武家貢献の計算が範囲を超えました"
+    ],
+    "读取期间游戏状态发生变化，请重试": [
+      "Game state changed while reading; please retry",
+      "読み取り中にゲーム状態が変化しました。再試行してください"
+    ],
+    "游戏时钟指针不可用": [
+      "Game clock pointer is unavailable",
+      "ゲーム時計ポインタが利用できません"
+    ],
+    "读取期间游戏时钟发生变化": [
+      "Game clock changed while reading",
+      "読み取り中にゲーム時計が変化しました"
+    ],
+    "系统计时器频率不可用": [
+      "System performance counter frequency is unavailable",
+      "システムタイマー周波数が利用できません"
+    ],
+    "游戏时钟计算超出范围": [
+      "Game clock calculation is out of bounds",
+      "ゲーム時計の計算が範囲外です"
+    ],
+    "当前平台不支持游戏时钟读取": [
+      "Game clock reading is unsupported on this platform",
+      "このプラットフォームではゲーム時計の読み取りに対応していません"
+    ],
+    "未检测到正在运行的《仁王 3》游戏进程，请先启动游戏后重新读取。": [
+      "No running Nioh 3 game process was found. Start the game and reload.",
+      "実行中の『仁王3』プロセスが見つかりません。ゲームを起動してから再読込してください。"
+    ],
+    "当前尚未进入已载入角色的游戏世界，请载入存档进入游戏后重新读取。": [
+      "No character is loaded yet. Load a save into the game world, then reload.",
+      "まだキャラクターが読み込まれていません。セーブデータをロードして本編に入ってから再読込してください。"
+    ],
+    "人物数据布局未能通过校验，请确认游戏版本并重新读取。": [
+      "Character data layout verification failed. Verify the game version and reload.",
+      "人物データ構造の検証に失敗しました。ゲームバージョンを確認して再読込してください。"
+    ],
+    "当前人物资源模块暂不可用，请重新读取后重试。": [
+      "This player resource section is currently unavailable. Reload and try again.",
+      "この人物リソース項目は現在利用できません。再読込してからもう一度お試しください。"
+    ],
+    "暂时无法核实是否持有灵银地金，已禁止修改储存精华。": [
+      "Silabar Ingot ownership could not be verified, so editing stored Amrita is disabled.",
+      "霊銀の地金の所持状態を確認できないため、貯蔵アムリタの変更は無効です。"
+    ],
+    "无法读取游戏时钟，当前隶属武家的阶级暂不可修改；其余武家不受影响。": [
+      "Game clock could not be read, so editing your current clan rank is disabled; other clans remain editable.",
+      "ゲーム内時計を読み取れないため、現在所属武家の階級変更は無効です。他の武家は引き続き変更できます。"
+    ],
+    "游戏进程或角色状态已变化，请重新读取人物数据。": [
+      "The game process or character state changed. Reload player resources.",
+      "ゲームプロセスまたはキャラクター状態が変化しました。人物データを再読込してください。"
+    ],
+    "当前存档库存未完整核实，无法直接应用装备。": [
+      "Save inventory coverage is incomplete; direct equip is blocked.",
+      "セーブデータの所持品構成を完全に検証できないため、直接装備できません。"
+    ],
+    "仍有缺失的配装物品，请先补齐缺失物品后再直接应用装备。": [
+      "Some loadout items are still missing. Add missing items first before direct equip.",
+      "不足している装備構成アイテムがあります。先に不足アイテムを補完してから直接装備してください。"
+    ],
+    "部分匹配物品当前不可装备（例如未揭秘绘卷或未净化装备），请先在游戏内处理。": [
+      "Some matched items are currently not equippable (e.g., unrevealed scrolls or unpurified gear). Handle them in game first.",
+      "一致した一部のアイテムは現在装備できません（未鑑定の絵巻や未浄化装備など）。先にゲーム内で処理してください。"
+    ],
+    "部分配装物品位于仓库中，无法直接应用到当前穿戴。请先在游戏内将物品移至背包，或改用“写入空神社预设”。": [
+      "Some loadout items are in the Storehouse and cannot be equipped directly. Move them to Held in game, or use \"Write to empty Shrine preset\" instead.",
+      "一部のアイテムが蔵にあるため直接装備できません。ゲーム内で所持品に移すか、「空の社の装備セットへ書き込み」を使用してください。"
+    ],
+    "部分物品与目标栏位或武士/忍者形态不兼容，无法直接应用。": [
+      "Some items are incompatible with the target slot or Samurai/Ninja style and cannot be equipped directly.",
+      "一部のアイテムは対象スロットまたは侍／忍者スタイルと互換性がないため、直接装備できません。"
+    ],
+    "仅直接应用装备与绘卷到当前穿戴，魂核保持不变。": [
+      "Directly equips gear and scrolls only; Soul Cores remain unchanged.",
+      "装備品と絵巻のみを現在の装備へ直接適用します。魂代は変更されません。"
+    ],
+    "已提交直接应用但未收到回执；切勿重复写入，请先检查或重新读取存档。": [
+      "Direct equip was submitted without a receipt; do not repeat the write. Check recovery or reload the save first.",
+      "直接装備は送信されましたが受領結果を確認できません。重複書き込みはせず、先に結果を確認するかセーブを再読込してください。"
+    ],
+    "直接应用到当前穿戴": [
+      "Direct equip to active gear",
+      "現在の装備へ直接適用"
+    ],
+    "当前尚无法直接应用到当前穿戴：": [
+      "Cannot directly equip to active gear yet:",
+      "まだ現在の装備へ直接適用できません："
+    ],
+    "改用“写入空神社预设”": [
+      "Use \"Write to empty Shrine preset\"",
+      "「空の社の装備セットへ書き込み」を使う"
+    ],
+    "直接应用计划已就绪": [
+      "Direct equip plan is ready",
+      "直接装備プランの準備完了"
+    ],
+    "将写入 {positions} 个栏位（装备变更 {equip}、绘卷变更 {scrolls}、地狱武技绑定更新 {hell}）。": [
+      "Will write {positions} positions ({equip} gear changes, {scrolls} scroll changes, {hell} Crucible skill binding updates).",
+      "{positions} 個のスロットを更新します（装備変更 {equip}、絵巻変更 {scrolls}、地獄武技バインド更新 {hell}）。"
+    ],
+    "已自动切换当前近战武器栏位以避免空手。": [
+      "Active melee weapon slot was automatically switched to avoid an empty hand.",
+      "素手状態を避けるため、現在の近接武器スロットを自動で切り替えました。"
+    ],
+    "本次仅直接应用装备与绘卷；魂核保持不变，如需同步魂核请改用“写入空神社预设”。": [
+      "Applies equipped gear and scrolls only; Soul Cores remain unchanged. To sync Soul Cores as well, use \"Write to empty Shrine preset\".",
+      "装備品と絵巻のみを直接適用します。魂代は変更されません。魂代も反映する場合は「空の社の装備セットへ書き込み」を使用してください。"
+    ],
+    "仅直接更新武士与忍者的当前装备、绘卷及地狱武技绑定，不移动仓库物品，也不修改锁定状态。": [
+      "Updates active Samurai & Ninja gear, scrolls, and Crucible skill bindings only; does not move Storehouse items or alter lock flags.",
+      "侍・忍者の現在装備、絵巻、地獄武技バインドのみを直接更新します。蔵のアイテム移動やロック状態の変更は行いません。"
+    ],
+    "魂核与阴阳术配装保持不变；如需应用完整魂核配置，请使用“写入空神社预设”并在神社切换。": [
+      "Soul Cores and Prepared Onmyo remain unchanged; to apply a full Soul Core setup, use \"Write to empty Shrine preset\" and switch at a Shrine.",
+      "魂代と陰陽術の支度は変更されません。魂代を含めて適用するには「空の社の装備セットへ書き込み」を使い、社で切り替えてください。"
+    ],
+    "备份并直接应用装备": [
+      "Backup and direct equip",
+      "バックアップして直接装備"
+    ],
+    "满足上方条件后即可直接应用。": [
+      "Resolve the requirements above to enable direct equip.",
+      "上記の条件を満たすと直接装備できます。"
+    ],
+    "将直接应用当前存档已匹配的装备与绘卷（背包 {held}、绘卷 {scroll}），魂核保持不变。": [
+      "Will directly equip matched gear and scrolls from this save ({held} Held, {scroll} Scroll); Soul Cores stay unchanged.",
+      "このセーブで一致した装備と絵巻を直接装備します（所持品 {held}、絵巻 {scroll}）。魂代は変更されません。"
+    ],
+    "检查直接应用计划": [
+      "Review direct equip plan",
+      "直接装備プランを確認"
+    ],
+    "刷新并继续直接应用": [
+      "Refresh & continue to direct equip",
+      "再読込して直接装備を続行"
+    ],
+    "已直接应用装备与绘卷到当前穿戴。请重新载入存档确认效果。": [
+      "Directly applied gear and scrolls to active equipment. Reload the save in game to confirm.",
+      "装備品と絵巻を現在の装備へ直接適用しました。ゲーム内でセーブデータを再読込して確認してください。"
+    ],
+    "未确认直接应用成功，请重新读取存档。": [
+      "Direct equip could not be confirmed; reload the save.",
+      "直接装備の完了を確認できませんでした。セーブデータを再読込してください。"
+    ],
+    "部分配装物品位于仓库中，无法直接应用到当前穿戴。请先移至背包或改用“写入空神社预设”。": [
+      "Some loadout items are in the Storehouse and cannot be directly equipped. Move them to Held or use \"Write to empty Shrine preset\".",
+      "一部のアイテムが蔵にあるため直接装備できません。所持品へ移すか「空の社の装備セットへ書き込み」を使用してください。"
+    ],
+    "部分物品与目标栏位或形态不兼容，无法直接应用到当前穿戴。": [
+      "Some items are incompatible with the target slot or style and cannot be directly equipped.",
+      "一部のアイテムは対象スロットまたはスタイルと互換性がないため直接装備できません。"
     ]
   },
   "game": {

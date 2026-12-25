@@ -1,11 +1,15 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import type { LoadoutDetail, LoadoutExclusion, LoadoutPresetBlocker, LoadoutPresetPreview, LoadoutReview } from "../../../packages/contracts/loadout";
+import type {
+  LoadoutDetail, LoadoutEquipBlocker, LoadoutEquipPreview, LoadoutExclusion,
+  LoadoutPresetBlocker, LoadoutPresetPreview, LoadoutReview,
+} from "../../../packages/contracts/loadout";
 import type { SaveInventory, SavePlan } from "../../../packages/contracts/protected-responses";
 import { SaveSession } from "../src/save-session";
 import {
-  canPrepare, canPreparePreset, coverageText, defaultWriteMode, exclusionReasonText, exclusions,
+  canPrepare, canPrepareEquip, canPreparePreset, coverageText, defaultWriteMode,
+  equipBlockerText, equipBlockers, equipPrepareParams, exclusionReasonText, exclusions,
   exportName, markerRepairedText, portableText, presetBlockerText, presetBlockers,
   presetNameIssueText, presetNameLimit, presetNameUtf16Length, presetPrepareParams, reduceLoadout,
   reviewParams, reviewTotals, suggestedExportName, validatePresetName, type State,
@@ -559,11 +563,15 @@ test("Module A items commit -> Refresh & continue to preset write -> preset chai
   assert.equal(reduceLoadout(warningDone, { type: "chain", generation: 2, allowPreset: true }), warningDone);
 });
 
-test("Module B remains deferred in Workshop UI, zero 氏族 remains, and export allowlist stays closed", () => {
-  for (const rel of ["../../workshop/LoadoutReview.tsx", "../../workshop/LoadoutPanel.tsx", "../../workshop/loadout-model.ts"]) {
-    const src = readFileSync(new URL(rel, import.meta.url), "utf8");
-    assert.doesNotMatch(src, /prepare_loadout_equip|prepare_equip|prepareLoadoutEquip/, `${rel} must not expose Module B`);
-    assert.equal(src.includes("氏族"), false, `${rel} must not contain 氏族`);
+test("Module B Scope 1 is wired in Workshop UI, zero 氏族 remains, and export allowlist stays closed", () => {
+  const reviewSrc = readFileSync(new URL("../../workshop/LoadoutReview.tsx", import.meta.url), "utf8");
+  const panelSrc = readFileSync(new URL("../../workshop/LoadoutPanel.tsx", import.meta.url), "utf8");
+  const modelSrc = readFileSync(new URL("../../workshop/loadout-model.ts", import.meta.url), "utf8");
+  assert.match(panelSrc, /prepare_equip/);
+  assert.match(reviewSrc, /prepareLoadoutEquip/);
+  assert.match(modelSrc, /save\.prepare_loadout_equip/);
+  for (const src of [reviewSrc, panelSrc, modelSrc]) {
+    assert.equal(src.includes("氏族"), false, "loadout sources must not contain 氏族");
   }
   const detail = {
     selection: { kind: "preset", index: 3 },
@@ -581,19 +589,197 @@ test("Module B remains deferred in Workshop UI, zero 氏族 remains, and export 
   const text = portableText(detail);
   assert.doesNotMatch(text, /SECRET_PRESET_NAME|write_readiness|empty_preset_slots/);
 
-  // L4: preset-specific recovery/unconfirmed copy and ja-JP Storehouse label (蔵) exist in locales.
+  // L4: preset & direct-equip recovery/commit copy and ja-JP Storehouse label (蔵) exist in locales.
   const locales = JSON.parse(
     readFileSync(new URL("../../workshop/ui-locales.json", import.meta.url), "utf8"),
   ) as { ui: Record<string, [string, string]> };
   for (const key of [
     "未确认预设写入成功，请重新读取存档。",
     "已提交预设写入但未收到回执；切勿重复写入预设，请先检查或重新读取存档。",
+    "已直接应用装备与绘卷到当前穿戴。请重新载入存档确认效果。",
+    "未确认直接应用成功，请重新读取存档。",
+    "已提交直接应用但未收到回执；切勿重复写入，请先检查或重新读取存档。",
     "仓库{suffix}",
   ]) {
     assert.ok(locales.ui[key]?.length === 2 && locales.ui[key].every(Boolean), `missing locale key: ${key}`);
   }
   assert.equal(locales.ui["仓库{suffix}"][1], "蔵{suffix}");
   assert.equal(locales.ui["仓库"][1], "倉庫");
+});
+
+test("Module B Scope 1: canPrepareEquip, equipBlockerText (3 locales), reduceLoadout equip lifecycle, and SaveSession.prepareLoadoutEquip", async () => {
+  const equipPreviewFixture: LoadoutEquipPreview = {
+    positions_written: 22,
+    equipment_changed: 4,
+    scrolls_changed: 1,
+    hell_bindings_updated: 1,
+    active_melee_clamped: true,
+    soul_cores_untouched: true,
+  };
+  const equipReadyReview: LoadoutReview = {
+    ...presetReadyReview,
+    write_readiness: {
+      ...presetReadyReview.write_readiness,
+      resolved_storage_count: 0,
+      preset_ready: false,
+      preset_blockers: ["no_empty_preset_slot"],
+      equip_ready: true,
+      equip_blockers: [],
+    },
+  };
+
+  // All 7 closed equip blockers have non-empty 3-locale copy and zero Han in en-US
+  const allEquipBlockers: LoadoutEquipBlocker[] = [
+    "coverage_incomplete",
+    "ambiguous_matches",
+    "missing_items",
+    "ineligible_items",
+    "items_in_storage",
+    "equip_incompatible",
+    "unsupported_feature",
+  ];
+  const priorDocument = (globalThis as { document?: unknown }).document;
+  (globalThis as { document?: { documentElement: { lang: string } } }).document = { documentElement: { lang: "zh-CN" } };
+  try {
+    for (const blocker of allEquipBlockers) {
+      assert.equal(equipBlockerText(blocker), equipBlockers[blocker]);
+      for (const locale of ["zh-CN", "en-US", "ja-JP"] as const) {
+        setUiLocale(locale);
+        const localized = localize(equipBlockerText(blocker));
+        assert.ok(localized.length > 0 && localized !== blocker, `${locale} ${blocker}`);
+        if (locale === "en-US") {
+          assert.doesNotMatch(localized, /[\u4e00-\u9fff]/, `Han bleed in en-US for ${blocker}: ${localized}`);
+        }
+        assert.equal(localized.includes("氏族"), false);
+      }
+    }
+  } finally {
+    setUiLocale("zh-CN");
+    if (priorDocument === undefined) delete (globalThis as { document?: unknown }).document;
+    else (globalThis as { document?: unknown }).document = priorDocument;
+  }
+
+  assert.equal(defaultWriteMode(equipReadyReview, false, true), "equip");
+  assert.equal(defaultWriteMode(equipReadyReview, true, true), "equip");
+  assert.deepEqual(equipPrepareParams("a".repeat(64)), { review_ref: "a".repeat(64) });
+
+  // Reducer lifecycle: review -> equip mode -> prepare -> tab switch invalidates -> re-prepare -> commit -> uncertain -> recover -> done
+  const initial = reduceLoadout(
+    { phase: "checking", generation: 1, allowPreset: true, allowEquip: true },
+    { type: "review", generation: 1, result: equipReadyReview, now: 0, allowPreset: true, allowEquip: true },
+  );
+  assert.equal(initial.phase, "reviewed");
+  assert.equal(initial.mode, "equip");
+  assert.equal(canPrepareEquip(initial, 10), true);
+  assert.equal(canPrepareEquip(initial, 300_000), false);
+
+  // Disabled allowEquip blocks mode switch & prepare
+  const noEquipCap = reduceLoadout(
+    { phase: "checking", generation: 1, allowPreset: true, allowEquip: false },
+    { type: "review", generation: 1, result: equipReadyReview, now: 0, allowPreset: true, allowEquip: false },
+  );
+  assert.equal(canPrepareEquip(noEquipCap, 10), false);
+  assert.equal(reduceLoadout(noEquipCap, { type: "mode", mode: "equip" }), noEquipCap);
+
+  const preparing = reduceLoadout(initial, { type: "prepare", now: 10, kind: "equip" });
+  assert.equal(preparing.phase, "preparing");
+  const prepared = reduceLoadout(preparing, {
+    type: "prepared",
+    planId: "equip-plan-1",
+    expires: 1000,
+    prepared: { kind: "equip", preview: equipPreviewFixture },
+  });
+  assert.equal(prepared.phase, "prepared");
+  assert.equal(prepared.acknowledged, false);
+  assert.equal(reduceLoadout(prepared, { type: "commit", now: 20 }), prepared);
+
+  // Tab switch from prepared invalidates plan & marks reviewConsumed
+  const switched = reduceLoadout(prepared, { type: "mode", mode: "items" });
+  assert.equal(switched.phase, "reviewed");
+  assert.equal(switched.reviewConsumed, true);
+  assert.equal(switched.mode, "items");
+
+  const acked = reduceLoadout(prepared, { type: "acknowledge", value: true });
+  const committing = reduceLoadout(acked, { type: "commit", now: 50 });
+  assert.equal(committing.phase, "committing");
+  assert.equal(committing.commitKind, "equip");
+  const uncertain = reduceLoadout(committing, { type: "uncertain" });
+  assert.equal(uncertain.phase, "uncertain");
+  assert.equal(uncertain.commitKind, "equip");
+  const recovering = reduceLoadout(uncertain, { type: "recover" });
+  const done = reduceLoadout(recovering, { type: "done", generation: 1, message: "equipped", canChainPreset: true, canChainEquip: true });
+  assert.equal(done.phase, "done");
+  assert.equal(done.commitKind, "equip");
+  assert.equal(done.canChainPreset, false);
+  assert.equal(done.canChainEquip, false);
+
+  // Items commit -> canChainEquip when allowEquip is true (even without allowPreset)
+  const itemsStart = reduceLoadout(
+    { phase: "checking", generation: 1, allowPreset: false, allowEquip: true },
+    { type: "review", generation: 1, result: review, now: 0, allowPreset: false, allowEquip: true },
+  );
+  const itemsDone = reduceLoadout(
+    reduceLoadout(
+      reduceLoadout(
+        reduceLoadout(
+          reduceLoadout(itemsStart, { type: "prepare", now: 10, kind: "items" }),
+          { type: "prepared", planId: "items-1", expires: 1000, prepared: { kind: "items", family: "equipment", refs: ["r01"] } },
+        ),
+        { type: "acknowledge", value: true },
+      ),
+      { type: "commit", now: 20 },
+    ),
+    { type: "done", generation: 1, message: "added", canChainPreset: false, canChainEquip: true },
+  );
+  assert.equal(itemsDone.phase, "done");
+  assert.equal(itemsDone.canChainEquip, true);
+  const chainedEquip = reduceLoadout(itemsDone, { type: "chain", generation: 2, allowPreset: false, allowEquip: true });
+  assert.equal(chainedEquip.phase, "checking");
+  const landedEquip = reduceLoadout(chainedEquip, { type: "review", generation: 2, result: equipReadyReview, now: 30, allowPreset: false, allowEquip: true });
+  assert.equal(landedEquip.phase, "reviewed");
+  assert.equal(landedEquip.mode, "equip");
+
+  // SaveSession.prepareLoadoutEquip: accepts valid preview, discards and throws on malformed preview
+  let mode: "ok" | "bad_cores" = "ok";
+  let discards = 0;
+  const session = new SaveSession({
+    prepareInstall: async () => { throw Error("unexpected"); },
+    execute: async (command) => {
+      if (command.method === "save.inventory") return target;
+      if (command.method === "save.operations") return { operations: [] };
+      if (command.method === "save.discard") { discards += 1; return { discarded: true }; }
+      if (command.method === "save.prepare_loadout_equip") {
+        assert.equal(command.params.save_id, target.save_id);
+        assert.equal(command.params.source_sha256, target.source_sha256);
+        return {
+          plan_id: "equip-plan-" + mode,
+          kind: "edit",
+          save_id: target.save_id,
+          source_sha256: target.source_sha256,
+          expires_in_seconds: 300,
+          preview: {
+            loadout_equip: mode === "ok"
+              ? equipPreviewFixture
+              : { ...equipPreviewFixture, soul_cores_untouched: false },
+          },
+        } as unknown as SavePlan;
+      }
+      throw Error("unexpected method: " + command.method);
+    },
+  });
+  await session.select({ save_id: target.save_id, account_id: target.account_id, path: "p", save_slot: 0 });
+  const goodPlan = await session.prepareLoadoutEquip(target, { review_ref: "a".repeat(64) });
+  assert.equal(goodPlan.plan_id, "equip-plan-ok");
+  assert.equal(goodPlan.preview.loadout_equip.soul_cores_untouched, true);
+  await session.discard();
+  mode = "bad_cores";
+  const discardsBefore = discards;
+  await assert.rejects(
+    () => session.prepareLoadoutEquip(target, { review_ref: "a".repeat(64) }),
+    /SAVE_PLAN_IDENTITY_MISMATCH/,
+  );
+  assert.equal(discards, discardsBefore + 1);
+  assert.equal(session.getSnapshot().plan, null);
 });
 
 test("Wave 3D: markers_repaired notices, export filename helper, export error mapping, 3-locale parity, and zero CSS #hex", () => {

@@ -2,7 +2,16 @@ import type { CatalogOptions, InstalledFields } from './worker-client';
 import type {JobSnapshot} from '../../../packages/contracts/responses';
 import type {ProtectedResult} from './operations-api';
 import type { VisualAddonInspection, VisualAddonRequest } from './visual-addon-api';
-export type { VisualAddonInspection, VisualAddonRequest, VisualAddonSettings } from './visual-addon-api';
+export type {
+  DxgiStatus,
+  HdrState,
+  OtherAddon,
+  VisualAddonHdrStatus,
+  VisualAddonInspection,
+  VisualAddonManifests,
+  VisualAddonRequest,
+  VisualAddonSettings,
+} from './visual-addon-api';
 export type CandidateView=JobSnapshot['candidates'][number] & InstalledFields;
 export type GameFeatureSupport='supported'|'experimental'|'unsupported'|'unavailable';
 export interface TelemetryStatus {

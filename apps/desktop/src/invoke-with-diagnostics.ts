@@ -30,7 +30,7 @@ const TRACED_CHANNELS = new Set([
 ]);
 
 const loadoutMethods = new Set(["save.loadout_index","runtime.loadout_index","save.loadout_detail",
-  "runtime.loadout_detail","save.loadout_review","save.prepare_loadout_items","save.prepare_loadout_preset"]);
+  "runtime.loadout_detail","save.loadout_review","save.prepare_loadout_items","save.prepare_loadout_preset","save.prepare_loadout_equip"]);
 function loadoutMetadata(method:string, started:number, input:unknown, failed:boolean) {
   const params = (input as {params?:{package?:unknown;choices?:unknown;selected_refs?:unknown}} | null)?.params;
   const refs = params?.choices ?? params?.selected_refs;
@@ -40,6 +40,81 @@ function loadoutMetadata(method:string, started:number, input:unknown, failed:bo
 }
 
 const routine = /^(save|runtime|search)\.(equipment_affix_search|equipment_rules|equipment_selection|equipment_definitions|effect_values|character(?:_snapshot)?|inventory(?:_snapshot)?|backups|skill_capacity|catalog|equipment_(?:grace_)?seeds|title_progress_snapshot|prestige_snapshot|player_resources|shura_jade_snapshot)$/;
+const CLOSED_TOKEN = /^[a-z0-9_]{1,40}$/;
+const PLAYER_RESOURCE_MODULES = ["ingot", "fragments", "glory", "clans"] as const;
+
+function safeToken(value: unknown): string | null {
+  return typeof value === "string" && CLOSED_TOKEN.test(value) ? value : null;
+}
+
+function playerResourceModules(data: Record<string, unknown> | null): Record<string, unknown> | null {
+  const resources = data?.player_resources;
+  if (!resources || typeof resources !== "object") return null;
+  const modules = (resources as Record<string, unknown>).modules;
+  return modules && typeof modules === "object" ? (modules as Record<string, unknown>) : null;
+}
+
+function playerResourceModulesSummary(data: Record<string, unknown> | null): string | undefined {
+  const modules = playerResourceModules(data);
+  if (!modules) return undefined;
+  const parts: string[] = [];
+  for (const name of PLAYER_RESOURCE_MODULES) {
+    const raw = modules[name];
+    if (!raw || typeof raw !== "object") continue;
+    const slice = raw as Record<string, unknown>;
+    if (slice.status === "not_requested") continue;
+    if (slice.status === "available") {
+      if (name === "ingot") {
+        if (slice.ingot_ownership_state === "unavailable") {
+          parts.push(`ingot:ok(${safeToken(slice.ingot_ownership_reason) ?? "unknown"})`);
+        } else if (slice.ingot_ownership_state === "absent") {
+          parts.push("ingot:ok(absent)");
+        } else {
+          parts.push("ingot:ok");
+        }
+      } else if (name === "glory") {
+        if (slice.editable === false) {
+          parts.push(`glory:ok(${safeToken(slice.edit_block_reason) ?? "blocked"})`);
+        } else {
+          parts.push("glory:ok");
+        }
+      } else if (name === "clans") {
+        if (slice.current_clan_state === "record_missing") {
+          parts.push("clans:ok(record_missing)");
+        } else if (slice.current_clan_state === "tenure_clock_unavailable") {
+          parts.push(`clans:ok(clock:${safeToken(slice.clock_reason) ?? "unknown"})`);
+        } else {
+          parts.push("clans:ok");
+        }
+      } else {
+        parts.push(`${name}:ok`);
+      }
+    } else if (slice.status === "unavailable") {
+      parts.push(`${name}:unavailable(${safeToken(slice.reason_code) ?? "unknown"})`);
+    } else {
+      parts.push(`${name}:invalid`);
+    }
+  }
+  return parts.length > 0 ? parts.join(",") : undefined;
+}
+
+function playerResourceUnavailableFailure(data: Record<string, unknown> | null): string | null {
+  const modules = playerResourceModules(data);
+  if (!modules) return null;
+  const pairs: string[] = [];
+  for (const name of PLAYER_RESOURCE_MODULES) {
+    const raw = modules[name];
+    if (!raw || typeof raw !== "object") continue;
+    const slice = raw as Record<string, unknown>;
+    if (slice.status === "unavailable") {
+      pairs.push(`${name}=${safeToken(slice.reason_code) ?? "unknown"}`);
+    }
+  }
+  return pairs.length > 0
+    ? `PLAYER_RESOURCE_MODULE_UNAVAILABLE: runtime.player_resources ${pairs.join(",")}`
+    : null;
+}
+
 function readTrace(method: string, elapsed: number, result: unknown) {
   const job = jobFrom(result);
   const data = (job?.result ?? result) as Record<string, unknown> | null;
@@ -56,8 +131,16 @@ function readTrace(method: string, elapsed: number, result: unknown) {
     nested("prestige", "categories"),
     nested("player_resources", "clans"),
   ].find(Array.isArray);
-  return { method, role: method.split(".")[0], elapsed_ms: elapsed, cache: "bridge",
-    rows: rows?.length, item: typeof data?.item_id === "number" ? data.item_id : undefined };
+  const modules = method === "runtime.player_resources" ? playerResourceModulesSummary(data) : undefined;
+  return {
+    method,
+    role: method.split(".")[0],
+    elapsed_ms: elapsed,
+    cache: "bridge",
+    rows: rows?.length,
+    item: typeof data?.item_id === "number" ? data.item_id : undefined,
+    modules,
+  };
 }
 
 function diagnosticJson(value: unknown): string {
@@ -129,7 +212,14 @@ function operationFailure(result: unknown, read: string | null): string | null {
     }
     return null;
   };
-  return inspect(result, 0);
+  const direct = inspect(result, 0);
+  if (direct) return direct;
+  if (read === "runtime.player_resources") {
+    const job = jobFrom(result);
+    const data = (job?.result ?? result) as Record<string, unknown> | null;
+    return playerResourceUnavailableFailure(data);
+  }
+  return null;
 }
 
 /** Add one bounded automatic support capture around a desktop transport. */
@@ -221,8 +311,14 @@ export function createDiagnosticInvoker(rawInvoke: Invoke, diagnosticTimeoutMs =
       await recordJobTransition(channel, result);
       const failure = operationFailure(result, read);
       if (failure) await report(channel, failure);
-      else if (traced && read) void write(line("accepted", channel, requestId, readTrace(read, Date.now() - started, result)));
-      else if (traced) await write(line("accepted", channel, requestId, result));
+      const partialModuleFailure =
+        read === "runtime.player_resources" &&
+        typeof failure === "string" &&
+        failure.startsWith("PLAYER_RESOURCE_MODULE_UNAVAILABLE:");
+      if (!failure || partialModuleFailure) {
+        if (traced && read) void write(line("accepted", channel, requestId, readTrace(read, Date.now() - started, result)));
+        else if (traced) await write(line("accepted", channel, requestId, result));
+      }
       return result;
     } catch (error) {
       const routineFailure = read ?? (["operations:snapshot","operations:current"].includes(channel) ? "job.observe" : null);

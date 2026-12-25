@@ -20,6 +20,7 @@ type Source = { index: LoadoutIndex; active: LoadoutDetail; current: LoadoutDeta
 type Import = {
   allowPrepare: boolean;
   allowPreparePreset: boolean;
+  allowPrepareEquip: boolean;
   file: File;
   target: ViewSnapshot;
   active: LoadoutDetail;
@@ -601,6 +602,7 @@ export function LoadoutPanel({ mode, save, effects }: Props) {
       slot: save.selected.save_slot + 1,
       allowPrepare: source.index.capabilities.includes("prepare_items"),
       allowPreparePreset: source.index.capabilities.includes("prepare_preset"),
+      allowPrepareEquip: source.index.capabilities.includes("prepare_equip"),
     });
   }
 

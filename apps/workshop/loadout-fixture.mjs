@@ -97,7 +97,7 @@ export function installLoadoutFixture({locale,scale}) {
           active:character,
           presets:structuredClone(presets),
           coverage:pkg.coverage,
-          capabilities:live?["inspect","export"]:["inspect","export","review","prepare_items","prepare_preset"],
+          capabilities:live?["inspect","export"]:["inspect","export","review","prepare_items","prepare_preset","prepare_equip"],
         }};
         case "runtime.loadout_detail":
         case "save.loadout_detail": {
@@ -114,10 +114,11 @@ export function installLoadoutFixture({locale,scale}) {
           const emptySlots = scenario === "preset_full"
             ? []
             : presets.filter(p => !p.occupied).map(p => p.index);
-          if (scenario === "preset_ready" || scenario === "preset_full") {
+          if (scenario === "preset_ready" || scenario === "preset_full" || scenario === "equip_ready") {
+            const isEquipReady = scenario === "equip_ready";
             const rows = records.map(({ref},i)=>({
               ref,
-              status:i===2?"storage_only":"equivalent_local_recipe",
+              status:!isEquipReady && i===2?"storage_only":"equivalent_local_recipe",
               eligible:null,
               exclusion:null,
               choices:[],
@@ -132,7 +133,7 @@ export function installLoadoutFixture({locale,scale}) {
               review_ref:reviewRef,
               expires_in_seconds:300,
               rows,
-              counts:{matched:rows.length-1,storage:1,missing:0,eligible:0,ambiguous:0},
+              counts:{matched:isEquipReady?rows.length:rows.length-1,storage:isEquipReady?0:1,missing:0,eligible:0,ambiguous:0},
               blocked:false,
               unsupported:[],
               unchanged:rows.map(r=>r.ref),
@@ -140,15 +141,15 @@ export function installLoadoutFixture({locale,scale}) {
               write_readiness:{
                 empty_preset_slots:emptySlots,
                 occupied_positions_count:records.length,
-                resolved_held_count:records.length-2,
-                resolved_storage_count:1,
+                resolved_held_count:isEquipReady?records.length-1:records.length-2,
+                resolved_storage_count:isEquipReady?0:1,
                 resolved_scroll_count:1,
                 already_locked_count:4,
                 to_lock_count:records.length-4,
                 preset_ready:ready,
                 preset_blockers:ready?[]:["no_empty_preset_slot"],
-                equip_ready:false,
-                equip_blockers:["unsupported_feature"],
+                equip_ready:isEquipReady,
+                equip_blockers:isEquipReady?[]:["items_in_storage"],
               },
             }};
           }
@@ -177,7 +178,7 @@ export function installLoadoutFixture({locale,scale}) {
               preset_ready:false,
               preset_blockers:resolved?["missing_items","ineligible_items"]:["ambiguous_matches","missing_items","ineligible_items"],
               equip_ready:false,
-              equip_blockers:["unsupported_feature"],
+              equip_blockers:resolved?["missing_items","ineligible_items","items_in_storage"]:["ambiguous_matches","missing_items","ineligible_items","items_in_storage"],
             }}};
         }
         case "save.prepare_loadout_items": {
@@ -220,6 +221,30 @@ export function installLoadoutFixture({locale,scale}) {
             }},
           };
         }
+        case "save.prepare_loadout_equip": {
+          if (params.source_sha256 !== sha || params.review_ref !== activeReviewRef || activeReviewSha !== sha) {
+            throw Error("LOADOUT_STALE");
+          }
+          activeReviewRef = null;
+          activeReviewSha = null;
+          const planId = "plan-equip-"+(++token);
+          plans.set(planId,{kind:"equip",params});
+          return {
+            plan_id:planId,
+            kind:"edit",
+            save_id,
+            source_sha256:sha,
+            expires_in_seconds:300,
+            preview:{loadout_equip:{
+              positions_written:22,
+              equipment_changed:3,
+              scrolls_changed:1,
+              hell_bindings_updated:1,
+              active_melee_clamped:true,
+              soul_cores_untouched:true,
+            }},
+          };
+        }
         case "save.discard": {
           plans.delete(params.plan_id);
           return {discarded:true};
@@ -235,6 +260,10 @@ export function installLoadoutFixture({locale,scale}) {
               level:200,
               utc_seconds:"1735000000",
             };
+            generation += 1;
+            return {operation_id:params.plan_id,save_id,commit_status:"committed",details:{},warning:null};
+          }
+          if (plan?.kind === "equip") {
             generation += 1;
             return {operation_id:params.plan_id,save_id,commit_status:"committed",details:{},warning:null};
           }
