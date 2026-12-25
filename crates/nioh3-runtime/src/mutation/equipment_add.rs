@@ -488,14 +488,14 @@ pub(super) fn resolve_enhanced_skill_plan(
     requested: Option<u16>,
     preview_record: &[u8],
 ) -> Result<EnhancedSkillPlan, RuntimeError> {
+    if preview_record.len() != 0xF0 {
+        return Err(rejected("Invalid equipment record"));
+    }
     if !is_pc3 {
         if requested.is_some() {
             return Err(rejected("Enhanced Martial Arts require PC 3.x"));
         }
         return Ok(EnhancedSkillPlan::StrictNative);
-    }
-    if preview_record.len() != 0xF0 {
-        return Err(rejected("Invalid equipment record"));
     }
     if let Some(skill) = requested {
         with_enhanced_skill(preview_record, skill)?;

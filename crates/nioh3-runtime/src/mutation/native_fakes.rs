@@ -845,6 +845,45 @@ impl DebugSession for FakeDebugSession {
                 }
             }
         }
+        if let Some((target_tid, remaining)) = self.owner.faults.resurrect_single_step_on_resume {
+            if remaining > 0 && self.is_owned_breakpoint(event) {
+                let should_resurrect = self
+                    .owner
+                    .threads
+                    .get(&target_tid)
+                    .is_some_and(|thread| thread.was_armed && thread.restored);
+                if should_resurrect {
+                    self.owner.faults.resurrect_single_step_on_resume =
+                        Some((target_tid, remaining - 1));
+                    let (entry, ack) = self
+                        .armed_breakpoints
+                        .unwrap_or((0x7FF7_64D4_0B80, 0x7FF7_64D4_0B87));
+                    if let Some(thread) = self.owner.threads.get_mut(&target_tid) {
+                        thread.current_debug[0] = entry;
+                        thread.current_debug[1] = ack;
+                        thread.current_debug[4] = 0xFFFF_0FF0;
+                        thread.current_debug[5] = 0x405;
+                        if let Some(context) = self.contexts.get_mut(&target_tid) {
+                            context.rip = entry;
+                            context.dr0 = thread.current_debug[0];
+                            context.dr1 = thread.current_debug[1];
+                            context.dr2 = thread.current_debug[2];
+                            context.dr3 = thread.current_debug[3];
+                            context.dr6 = thread.current_debug[4];
+                            context.dr7 = thread.current_debug[5];
+                        }
+                    }
+                    self.events.push_back(DebugEvent {
+                        code: 1,
+                        pid: self.pid,
+                        tid: target_tid,
+                        exception_code: Some(EXCEPTION_SINGLE_STEP),
+                        exception_address: Some(entry),
+                        ..DebugEvent::default()
+                    });
+                }
+            }
+        }
         Ok(())
     }
 
@@ -1094,6 +1133,12 @@ impl RuntimeOwnerSession for FakeDebugSession {
         self.armed_breakpoints
     }
 
+    fn pending_owned_barrier(&self) -> Option<DebugEvent> {
+        self.owner
+            .current_event
+            .filter(|event| self.is_owned_breakpoint(event))
+    }
+
     fn has_any_armed_history(&self) -> bool {
         self.owner.threads.values().any(|thread| thread.was_armed)
             || self.owner.retired.iter().any(|thread| thread.was_armed)
@@ -1269,6 +1314,10 @@ pub struct RuntimeOwnerFaults {
     /// `(tid, times)`: simulate `NtContinue` restoring `DR0/DR1/DR7 = 0x405`
     /// onto `tid` after `ContinueDebugEvent` for `times` post-resume cycles.
     pub resurrect_dr_on_resume: Option<(u32, u32)>,
+    /// `(tid, times)`: simulate `NtContinue` restoring `DR0/DR1/DR7 = 0x405`
+    /// and firing an owned `EXCEPTION_SINGLE_STEP` during the next barrier
+    /// drain after resuming an owned breakpoint barrier.
+    pub resurrect_single_step_on_resume: Option<(u32, u32)>,
     /// Fail `disarm_other_threads` on this specific thread.
     pub disarm_other_tid_fault: Option<u32>,
 }

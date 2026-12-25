@@ -394,7 +394,12 @@ impl Flight {
             return Err(error());
         }
         if event.is_create_process() || event.is_create_thread() {
-            if !enroll(s, &event, entry, entry + 7)? {
+            if self.entry.is_some() {
+                // Once `entry` is latched and non-dispatch threads have been
+                // disarmed, adopt newly created threads without arming them.
+                let handle = event.thread_handle.ok_or_else(error)?;
+                s.adopt_thread(event.tid, handle)?;
+            } else if !enroll(s, &event, entry, entry + 7)? {
                 return Err(error());
             }
         } else if event.is_exit_process() {
@@ -414,6 +419,14 @@ impl Flight {
             let mut c = s.context(tid)?;
             let which = c.dr6 & 0xe00f;
             if !s.is_owned_single_step(tid, &c) {
+                if let Some(instance) = s.resurrected_or_owned_single_step_instance(tid, &c) {
+                    self.held = Some(HeldEvent::LoopEvent(event, true));
+                    self.record_resurrected(tid, instance);
+                    c.dr6 &= !which;
+                    c.eflags |= 0x10000;
+                    s.set_context(tid, &c)?;
+                    s.clear_thread_debug_registers_now(tid)?;
+                }
                 return self.resume(s);
             }
             let Some(instance) = s.stopped_instance(tid) else {
@@ -591,11 +604,19 @@ impl Flight {
                 let (final_barrier, verification) =
                     match verify_post_resume_debug_registers(s, &mut diag, barrier) {
                         Ok(result) => result,
-                        Err(err) => {
+                        Err(failure) => {
+                            self.diagnostics.verification_passes = self
+                                .diagnostics
+                                .verification_passes
+                                .saturating_add(failure.verification.passes);
+                            for hit in failure.verification.resurrected {
+                                self.record_resurrected(hit.tid, hit.instance);
+                            }
+                            self.held = s.pending_owned_barrier().map(HeldEvent::CleanupBarrier);
                             self.refresh_accounting(s);
                             self.release_phase = ReleasePhase::PendingRestore;
-                            self.record_cleanup_error(&err.message());
-                            return Err(err);
+                            self.record_cleanup_error(&failure.error.message());
+                            return Err(failure.error);
                         }
                     };
                 self.diagnostics.verification_passes = self

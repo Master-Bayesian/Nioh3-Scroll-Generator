@@ -280,6 +280,12 @@ fn start_apc_waiter() -> Result<(u32, u64, u64, u64, u64), String> {
     use windows_sys::Win32::System::Threading::{GetCurrentThreadId, SleepEx};
 
     const WAIT_IO_COMPLETION: u32 = 0x0000_00C0;
+    let mut guard = APC_WAITER
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if guard.is_some() {
+        return Err("apc-waiter thread is already running".to_string());
+    }
     let shared = Box::new(ApcShared {
         entered: AtomicU32::new(0),
         release: AtomicU32::new(0),
@@ -303,13 +309,15 @@ fn start_apc_waiter() -> Result<(u32, u64, u64, u64, u64), String> {
             }
         }
     });
-    let tid = tid_rx
-        .recv_timeout(std::time::Duration::from_secs(5))
-        .map_err(|_| "apc-waiter thread did not report tid".to_string())?;
+    let tid = match tid_rx.recv_timeout(std::time::Duration::from_secs(5)) {
+        Ok(tid) => tid,
+        Err(_) => {
+            shared.exit.store(1, Ordering::SeqCst);
+            let _ = thread.join();
+            return Err("apc-waiter thread did not report tid".to_string());
+        }
+    };
     let handle = thread.as_raw_handle() as usize;
-    let mut guard = APC_WAITER
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
     *guard = Some(ApcWaiterRuntime {
         _thread: thread,
         handle,

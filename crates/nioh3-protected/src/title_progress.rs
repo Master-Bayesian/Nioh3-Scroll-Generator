@@ -656,6 +656,50 @@ mod live {
         }
         true
     }
+    pub(super) fn settle_report(
+        v: &mut Value,
+        report: &native::Report,
+        observe_fn: impl FnOnce(&Value) -> Result<String>,
+    ) {
+        let c = report.completion;
+        let code = match c {
+            Completion::Returned | Completion::Mixed => "TITLE_PROGRESS_READBACK_MISMATCH",
+            Completion::Blocked => "TITLE_PROGRESS_MODE_BLOCKED",
+            Completion::Stale => "TITLE_PROGRESS_STALE",
+            Completion::Cancelled => "TITLE_PROGRESS_CANCELLED",
+            Completion::IdleTimeout => "TITLE_PROGRESS_IDLE_TIMEOUT",
+            Completion::Unknown => "TITLE_PROGRESS_DISPATCH_UNCERTAIN",
+            Completion::Refused => "TITLE_PROGRESS_REFUSED",
+        };
+        evidence(v, report);
+        if report.cancelled && report.attempted {
+            v["primary_error"] = json!("TITLE_PROGRESS_CANCELLED")
+        } else if c != Completion::Returned {
+            v["primary_error"] = json!(code)
+        }
+        let ownership_released = report.released && report.thread_accounting.is_complete();
+        if !ownership_released {
+            v["cleanup_error"] = json!("TITLE_PROGRESS_OWNER_PENDING");
+            Phase::Uncertain.apply(v, Some("TITLE_PROGRESS_OWNER_PENDING"));
+        } else {
+            v["observed"] = json!(observe_fn(v).ok());
+            if report.cancelled && report.attempted {
+                Phase::Uncertain.apply(v, Some("TITLE_PROGRESS_CANCELLED"))
+            } else if !report.attempted && v["attempt"].is_null()
+                || v["observed"] == v["before"]
+                    && matches!(c, Completion::Blocked | Completion::Stale)
+            {
+                Phase::Rejected.apply(v, Some(code))
+            } else if v["observed"] == v["expected"]
+                && c == Completion::Returned
+                && report.acknowledged
+            {
+                Phase::Verified.apply(v, None)
+            } else {
+                Phase::Uncertain.apply(v, Some(code))
+            }
+        }
+    }
     pub fn execute(
         root: &Path,
         native_dir: &Path,
@@ -727,44 +771,7 @@ mod live {
             id: id.into(),
         });
         let mut v = lookup(root, p)?.ok_or_else(io)?;
-        let c = report.completion;
-        let code = match c {
-            Completion::Returned | Completion::Mixed => "TITLE_PROGRESS_READBACK_MISMATCH",
-            Completion::Blocked => "TITLE_PROGRESS_MODE_BLOCKED",
-            Completion::Stale => "TITLE_PROGRESS_STALE",
-            Completion::Cancelled => "TITLE_PROGRESS_CANCELLED",
-            Completion::IdleTimeout => "TITLE_PROGRESS_IDLE_TIMEOUT",
-            Completion::Unknown => "TITLE_PROGRESS_DISPATCH_UNCERTAIN",
-            Completion::Refused => "TITLE_PROGRESS_REFUSED",
-        };
-        evidence(&mut v, &report);
-        if report.cancelled && report.attempted {
-            v["primary_error"] = json!("TITLE_PROGRESS_CANCELLED")
-        } else if c != Completion::Returned {
-            v["primary_error"] = json!(code)
-        }
-        let ownership_released = report.released && report.thread_accounting.is_complete();
-        if !ownership_released {
-            v["cleanup_error"] = json!("TITLE_PROGRESS_OWNER_PENDING");
-            Phase::Uncertain.apply(&mut v, Some("TITLE_PROGRESS_OWNER_PENDING"));
-        } else {
-            v["observed"] = json!(observe(&v).ok());
-            if report.cancelled && report.attempted {
-                Phase::Uncertain.apply(&mut v, Some("TITLE_PROGRESS_CANCELLED"))
-            } else if !report.attempted && v["attempt"].is_null()
-                || v["observed"] == v["before"]
-                    && matches!(c, Completion::Blocked | Completion::Stale)
-            {
-                Phase::Rejected.apply(&mut v, Some(code))
-            } else if v["observed"] == v["expected"]
-                && c == Completion::Returned
-                && report.acknowledged
-            {
-                Phase::Verified.apply(&mut v, None)
-            } else {
-                Phase::Uncertain.apply(&mut v, Some(code))
-            }
-        }
+        settle_report(&mut v, &report, observe);
         save(root, &mut v)?;
         Ok(public(&v))
     }
@@ -984,5 +991,121 @@ mod tests {
         assert!(validate(&path, &bad_pair).is_err());
 
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn title_progress_incomplete_thread_accounting_forces_released_false_and_uncertain() {
+        use nioh3_runtime::mutation::{
+            title_dispatch::{Completion, DispatchDiagnosticSummary, Report},
+            win_session::ThreadRestoreAccounting,
+        };
+
+        let (root, p, mut v) = fixture("incomplete-accounting");
+        let path = root
+            .join(NS)
+            .join(format!("{}.json", receipts::operation_id(&p).unwrap()));
+        let expected = v["expected"].as_str().unwrap().to_string();
+        let attempt = json!({"tid": 1, "instance": 2, "stack": 3, "allocation": 4, "nonce": 5});
+        let mut marker = [0u8; 32];
+        marker[0] = 1;
+        marker[4] = 3;
+        marker[12] = 1;
+        marker[16] = 1;
+        marker[24] = 5;
+        v["attempt"] = attempt.clone();
+        Phase::Attempted.apply(&mut v, None);
+
+        // Even when report.released == true and completion == Returned, an
+        // unresolved thread in thread_accounting must force released = false,
+        // cleanup_error = TITLE_PROGRESS_OWNER_PENDING, and state = uncertain.
+        let incomplete_report = Report {
+            cancelled: false,
+            completion: Completion::Returned,
+            released: true,
+            acknowledged: true,
+            attempted: true,
+            marker: Some(marker),
+            thread_accounting: ThreadRestoreAccounting {
+                armed_tids: vec![(100, 1), (7576, 287)],
+                restored_tids: vec![(100, 1)],
+                exited_tids: Vec::new(),
+                unresolved_tids: vec![(7576, 287)],
+            },
+            diagnostics: DispatchDiagnosticSummary {
+                failure_stage: None,
+                failure_detail: None,
+                cleanup_detail: Some("readback mismatch".to_string()),
+                verification_passes: 3,
+                resurrected_tids: vec![(7576, 287)],
+            },
+        };
+        assert!(!incomplete_report.thread_accounting.is_complete());
+
+        let mut observe_called = false;
+        live::settle_report(&mut v, &incomplete_report, |_| {
+            observe_called = true;
+            Ok(expected.clone())
+        });
+        assert!(
+            !observe_called,
+            "observe_fn must not run when ownership is not cleanly released"
+        );
+        save(&root, &mut v).unwrap();
+        validate(&path, &v).unwrap();
+        assert_eq!(v["released"], false);
+        assert_eq!(v["state"], "uncertain");
+        assert_eq!(v["cleanup_error"], "TITLE_PROGRESS_OWNER_PENDING");
+        assert_eq!(v["error"], "TITLE_PROGRESS_OWNER_PENDING");
+        assert_eq!(
+            v["dispatch_diagnostics"]["unresolved_tids"],
+            json!(["7576:287"])
+        );
+        assert_eq!(
+            v["dispatch_diagnostics"]["resurrected_tids"],
+            json!(["7576:287"])
+        );
+        assert!(public(&v)["title_progress_edit"]
+            .get("dispatch_diagnostics")
+            .is_none());
+
+        // Control: complete thread_accounting + released == true settles Verified.
+        let (root_ok, p_ok, mut v_ok) = fixture("complete-accounting");
+        let path_ok = root_ok
+            .join(NS)
+            .join(format!("{}.json", receipts::operation_id(&p_ok).unwrap()));
+        v_ok["attempt"] = attempt;
+        Phase::Attempted.apply(&mut v_ok, None);
+        let complete_report = Report {
+            cancelled: false,
+            completion: Completion::Returned,
+            released: true,
+            acknowledged: true,
+            attempted: true,
+            marker: Some(marker),
+            thread_accounting: ThreadRestoreAccounting {
+                armed_tids: vec![(100, 1), (7576, 287)],
+                restored_tids: vec![(100, 1), (7576, 287)],
+                exited_tids: Vec::new(),
+                unresolved_tids: Vec::new(),
+            },
+            diagnostics: DispatchDiagnosticSummary {
+                failure_stage: None,
+                failure_detail: None,
+                cleanup_detail: None,
+                verification_passes: 2,
+                resurrected_tids: vec![(7576, 287)],
+            },
+        };
+        assert!(complete_report.thread_accounting.is_complete());
+        live::settle_report(&mut v_ok, &complete_report, |_| Ok(expected.clone()));
+        save(&root_ok, &mut v_ok).unwrap();
+        validate(&path_ok, &v_ok).unwrap();
+        assert_eq!(v_ok["released"], true);
+        assert_eq!(v_ok["state"], "verified");
+        assert!(v_ok["cleanup_error"].is_null());
+
+        std::fs::remove_dir_all(root).unwrap();
+        std::fs::remove_dir_all(root_ok).unwrap();
     }
 }

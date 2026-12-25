@@ -417,9 +417,25 @@ pub(crate) trait RuntimeOwnerSession: DebugSession {
         matching.next().is_none().then_some(id)
     }
 
+    fn stopped_armed_or_resurrected_instance(&self, tid: u32) -> Option<u64> {
+        let snapshot = self.runtime_owner_snapshot();
+        let mut matching = snapshot.threads.iter().filter(|t| {
+            t.tid == tid
+                && t.run_state == "stopped"
+                && t.was_armed
+                && matches!(
+                    t.cleanup_state,
+                    "armed" | "original_restored" | "restore_failed"
+                )
+        });
+        let id = matching.next()?.instance;
+        matching.next().is_none().then_some(id)
+    }
+
     /// Return the stopped instance if `tid` was armed by this session and its
     /// debug registers and RIP match our armed entry/ack breakpoints (whether
-    /// currently armed or resurrected via `NtContinue` after restore).
+    /// currently armed, resurrected via `NtContinue` after restore, or left
+    /// armed after a failed restore).
     fn resurrected_or_owned_single_step_instance(
         &self,
         tid: u32,
@@ -435,16 +451,12 @@ pub(crate) trait RuntimeOwnerSession: DebugSession {
         if !matches_hw {
             return None;
         }
-        let snapshot = self.runtime_owner_snapshot();
-        let mut matching = snapshot.threads.iter().filter(|t| {
-            t.tid == tid
-                && t.run_state == "stopped"
-                && t.was_armed
-                && matches!(t.cleanup_state, "armed" | "original_restored")
-        });
-        let id = matching.next()?.instance;
-        matching.next().is_none().then_some(id)
+        self.stopped_armed_or_resurrected_instance(tid)
     }
+
+    /// Return the currently pending debug event when the target is already
+    /// frozen at a debugger-owned breakpoint barrier.
+    fn pending_owned_barrier(&self) -> Option<DebugEvent>;
 
     /// True iff any owned or retired thread in this session was armed.
     fn has_any_armed_history(&self) -> bool;
@@ -474,7 +486,8 @@ pub(crate) trait RuntimeOwnerSession: DebugSession {
 
 /// Return true when `set_context` clears the owned hardware-breakpoint `DR6`
 /// status bits and sets `EFLAGS.RF` for the currently pending
-/// `EXCEPTION_SINGLE_STEP` on `tid`.
+/// `EXCEPTION_SINGLE_STEP` on `tid` (whether currently armed, resurrected via
+/// `NtContinue`, or left armed after `restore_failed`).
 pub(crate) fn clears_owned_single_step<S: RuntimeOwnerSession + ?Sized>(
     session: &S,
     pending_event: Option<&DebugEvent>,
@@ -487,18 +500,28 @@ pub(crate) fn clears_owned_single_step<S: RuntimeOwnerSession + ?Sized>(
             && event.is_exception()
             && event.exception_code == Some(EXCEPTION_SINGLE_STEP)
     });
-    pending_single_step
-        && session.stopped_instance(tid).is_some()
-        && session.armed_breakpoints().is_some_and(|(entry, ack)| {
-            context.dr0 == entry
-                && context.dr1 == ack
-                && context.dr7 & 0xffff_00ff == 5
-                && context.dr6 & 0xe00f == 0
-                && context.eflags & 0x10000 != 0
-                && (context.rip == entry
-                    || context.rip == ack
-                    || previous.is_some_and(|prev| session.is_owned_single_step(tid, prev)))
-        })
+    if !pending_single_step {
+        return false;
+    }
+    let Some((entry, ack)) = session.armed_breakpoints() else {
+        return false;
+    };
+    let hardware_cleared = context.dr0 == entry
+        && context.dr1 == ack
+        && context.dr7 & 0xffff_00ff == 5
+        && context.dr6 & 0xe00f == 0
+        && context.eflags & 0x10000 != 0;
+    if !hardware_cleared {
+        return false;
+    }
+    if let Some(prev) = previous {
+        return session.is_owned_single_step(tid, prev)
+            || session
+                .resurrected_or_owned_single_step_instance(tid, prev)
+                .is_some();
+    }
+    (context.rip == entry || context.rip == ack)
+        && session.stopped_armed_or_resurrected_instance(tid).is_some()
 }
 
 /// Rebase local `ntdll.dll` breakpoint export addresses into the target
@@ -965,13 +988,11 @@ mod windows_impl {
         ])
     }
 
-    fn write_debug_registers_verified(
+    fn write_debug_registers_verified_suspended(
         handle: HANDLE,
         expected: [u64; 6],
         verify_armed: bool,
     ) -> Result<[u64; 6], RuntimeError> {
-        let _suspend =
-            SuspendedThreadGuard::acquire(handle).map_err(|code| failed("SuspendThread", code))?;
         let mut storage = AlignedContext::new();
         let raw = storage.raw_ptr();
         unsafe {
@@ -1018,6 +1039,16 @@ mod windows_impl {
             });
         }
         Ok(actual)
+    }
+
+    fn write_debug_registers_verified(
+        handle: HANDLE,
+        expected: [u64; 6],
+        verify_armed: bool,
+    ) -> Result<[u64; 6], RuntimeError> {
+        let _suspend =
+            SuspendedThreadGuard::acquire(handle).map_err(|code| failed("SuspendThread", code))?;
+        write_debug_registers_verified_suspended(handle, expected, verify_armed)
     }
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2005,11 +2036,9 @@ mod windows_impl {
         ) -> Result<(), RuntimeError> {
             self.ensure_owner_thread("arm_thread")?;
             let handle = self.require_stopped_thread(tid)?;
-            let saved = {
-                let _suspend = SuspendedThreadGuard::acquire(handle)
-                    .map_err(|code| failed("SuspendThread", code))?;
-                read_debug_registers(handle)?
-            };
+            let _suspend = SuspendedThreadGuard::acquire(handle)
+                .map_err(|code| failed("SuspendThread", code))?;
+            let saved = read_debug_registers(handle)?;
             if saved[5] & 0xFF != 0 {
                 return Err(failed(
                     "a thread already has active hardware breakpoints",
@@ -2030,7 +2059,7 @@ mod windows_impl {
                 0,
                 (saved[5] & !0xFFFF_00FF) | 5,
             ];
-            write_debug_registers_verified(handle, armed, true)?;
+            write_debug_registers_verified_suspended(handle, armed, true)?;
             Ok(())
         }
 
@@ -2255,6 +2284,11 @@ mod windows_impl {
 
         fn armed_breakpoints(&self) -> Option<(u64, u64)> {
             self.armed_breakpoints
+        }
+
+        fn pending_owned_barrier(&self) -> Option<DebugEvent> {
+            self.pending_event
+                .filter(|event| self.is_process_frozen_barrier(event))
         }
 
         fn has_any_armed_history(&self) -> bool {
@@ -2513,20 +2547,53 @@ mod windows_impl {
                     detail: "Clearing thread debug registers requires a pending stopped event"
                         .to_string(),
                 })?;
-            let target = self
+            let observed = self
                 .threads
                 .iter()
                 .find(|thread| thread.tid == tid)
                 .and_then(|thread| {
-                    thread
-                        .saved_original_debug
-                        .or(thread.original_debug)
-                        .map(|saved| (thread.instance, saved))
+                    let saved = thread.saved_original_debug.or(thread.original_debug)?;
+                    let observation = Self::observe_recorded_handle(thread);
+                    let state = recorded_instance_state(thread.tid, observation);
+                    Some((thread.instance, saved, observation, state))
                 });
-            let Some((instance, saved)) = target else {
+            let Some((instance, saved, observation, state)) = observed else {
                 return Ok(());
             };
-            self.restore_live_thread(tid, instance, saved, pending.tid)
+            match state {
+                RecordedInstanceState::Stale => {
+                    self.retire_thread_named(tid, instance, "exited");
+                    Ok(())
+                }
+                RecordedInstanceState::Unobserved => {
+                    let (failed_api, last_error) = if observation.wait_observed {
+                        ("GetThreadId", observation.identity_last_error)
+                    } else {
+                        (
+                            "WaitForSingleObject(WAIT_FAILED)",
+                            observation.wait_last_error,
+                        )
+                    };
+                    if let Some(thread) = self
+                        .threads
+                        .iter_mut()
+                        .find(|thread| thread.tid == tid && thread.instance == instance)
+                    {
+                        thread.original_debug = Some(saved);
+                    }
+                    self.retain_unobserved_thread_at(tid, instance, failed_api, last_error);
+                    Err(RuntimeError::NativeDispatch {
+                        detail: format!(
+                            "Thread tid {tid} instance {instance} could not be identified while \
+                             clearing resurrected debug registers because {failed_api} failed; \
+                             last_error={last_error}; the owner is retained and unresolved"
+                        ),
+                    })
+                }
+                RecordedInstanceState::Live => {
+                    self.restore_live_thread(tid, instance, saved, pending.tid)
+                }
+            }
         }
     }
 
@@ -2778,6 +2845,17 @@ mod windows_impl {
                     error: thread.error,
                 })
                 .collect()
+        }
+
+        /// Invoke `clear_thread_debug_registers_now` directly in the
+        /// `test-observation` acceptance suite to verify handle observation
+        /// guards before `restore_live_thread`.
+        #[cfg(feature = "test-observation")]
+        pub fn clear_thread_debug_registers_for_observation_test(
+            &mut self,
+            tid: u32,
+        ) -> Result<(), RuntimeError> {
+            <Self as RuntimeOwnerSession>::clear_thread_debug_registers_now(self, tid)
         }
     }
 }

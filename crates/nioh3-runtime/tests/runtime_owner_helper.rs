@@ -334,6 +334,11 @@ fn apc_ntcontinue_dr7_resurrection_is_detected_and_cleared_before_detach(
         Some("apc-waiter"),
         "helper must start apc-waiter: {reply}"
     );
+    let duplicate_reply = helper.command("apc-waiter")?;
+    assert!(
+        duplicate_reply.trim().starts_with("error\t"),
+        "duplicate apc-waiter command must be rejected to prevent dropping live ApcShared: {duplicate_reply}"
+    );
     let apc_tid: u32 = fields
         .get(1)
         .and_then(|v| v.parse().ok())

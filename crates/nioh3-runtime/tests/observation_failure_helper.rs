@@ -544,3 +544,94 @@ fn a_stale_dr_readback_keeps_thread_unresolved_and_blocks_detach() -> Result<(),
     );
     Ok(())
 }
+
+/// Regression for LOW-2: `clear_thread_debug_registers_now` must observe the
+/// recorded thread handle before invoking `restore_live_thread`. When
+/// `WaitForSingleObject` returns `WAIT_FAILED`, it must fail closed, mark the
+/// thread `"unknown"` with untrusted handle (blocking subsequent `context`),
+/// retain `original_debug`, and block `detach()`.
+#[test]
+fn clear_thread_debug_registers_now_observes_handle_and_blocks_on_wait_failed(
+) -> Result<(), RuntimeError> {
+    let _test_guard = lock_observation_test();
+    ObservationFault::clear();
+    let mut helper = Helper::spawn()?;
+    let image = std::path::Path::new(env!("CARGO_BIN_EXE_runtime_mutation_helper"))
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let mut session = WindowsDebugSession::open(helper.pid, &image)?;
+    let (tid, barrier) = attach_and_arm(&mut session)?;
+    let handle = adopted_handle(&session, tid)?;
+
+    ObservationFault::make_unobservable(handle);
+    let clear_err = match session.clear_thread_debug_registers_for_observation_test(tid) {
+        Ok(()) => {
+            ObservationFault::clear();
+            return Err(RuntimeError::NativeDispatch {
+                detail: "clear_thread_debug_registers_now succeeded despite WAIT_FAILED"
+                    .to_string(),
+            });
+        }
+        Err(error) => error,
+    };
+    ObservationFault::clear();
+
+    assert!(
+        clear_err
+            .message()
+            .contains("WaitForSingleObject(WAIT_FAILED)"),
+        "clear_thread_debug_registers_now must report WAIT_FAILED: {clear_err}"
+    );
+    let snapshot = session.observed_threads();
+    let record = snapshot
+        .iter()
+        .find(|thread| thread.tid == tid)
+        .cloned()
+        .ok_or(RuntimeError::SessionNotOpen)?;
+    assert_eq!(record.cleanup_state, "unknown");
+    assert!(
+        record
+            .error
+            .as_deref()
+            .is_some_and(|detail| detail.contains("WaitForSingleObject(WAIT_FAILED)")),
+        "record error must retain WAIT_FAILED category: {:?}",
+        record.error
+    );
+
+    // Handle trust was revoked: direct context read through this handle must fail closed.
+    let ctx_err = match session.context(tid) {
+        Ok(_) => {
+            return Err(RuntimeError::NativeDispatch {
+                detail: "context() succeeded after handle lost trust".to_string(),
+            });
+        }
+        Err(error) => error,
+    };
+    assert!(
+        ctx_err.message().contains("handle is unverified"),
+        "context() must refuse untrusted handle: {ctx_err}"
+    );
+
+    // Continue barrier; detach must remain blocked while cleanup obligation is unresolved.
+    let resume = session.resume(&barrier, true);
+    let drained = serve_until_idle(&mut session);
+    let detach = session.detach();
+    let released = release_target(&mut session, &mut helper);
+    drop(session);
+
+    resume?;
+    drained?;
+    released?;
+    let detach_err = match detach {
+        Ok(()) => {
+            return Err(RuntimeError::NativeDispatch {
+                detail: "detach was allowed despite unobserved clear_thread_debug_registers_now"
+                    .to_string(),
+            });
+        }
+        Err(error) => error,
+    };
+    assert_eq!(detach_err.code(), "HOOK_RESTORE_UNVERIFIED");
+    Ok(())
+}

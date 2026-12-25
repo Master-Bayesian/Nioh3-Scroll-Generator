@@ -886,3 +886,348 @@ fn title_dispatch_cleanup_barrier_drains_large_attach_burst_after_early_enroll_r
     assert_eq!(report.thread_accounting.restored_tids.len(), 9);
     assert!(report.thread_accounting.unresolved_tids.is_empty());
 }
+
+#[test]
+fn title_dispatch_cleanup_barrier_handles_restore_failed_single_step_as_handled() {
+    // Trigger B of HIGH-1: disarm_other_threads fails on tid 2 -> tid 2 enters
+    // cleanup_state == "restore_failed" with DR0/DR1/DR7=0x405 still active.
+    // During cleanup_barrier(), tid 2 hits DR0 and DR1 before the owned
+    // breakpoint arrives; both must be resumed handled=true (DBG_CONTINUE),
+    // while a foreign single-step on tid 2 still resumes handled=false.
+    let (mut s, mut f, mut h) = fixture();
+    s.owner.faults.disarm_other_tid_fault = Some(2);
+    assert!(hit(&mut s, &mut f, &mut h, 1, false).is_err());
+    assert_eq!(
+        s.runtime_owner_snapshot()
+            .threads
+            .iter()
+            .find(|t| t.tid == 2)
+            .map(|t| t.cleanup_state),
+        Some("restore_failed")
+    );
+    s.owner.faults.disarm_other_tid_fault = None;
+
+    let entry = M + L.dispatch_rva;
+    let ack = entry + 7;
+    {
+        let c2 = s.contexts.get_mut(&2).unwrap();
+        c2.rip = entry;
+        c2.dr0 = entry;
+        c2.dr1 = ack;
+        c2.dr7 = 0x405;
+    }
+    let rf_entry_ss = DebugEvent {
+        code: 1,
+        pid: 42,
+        tid: 2,
+        exception_code: Some(EXCEPTION_SINGLE_STEP),
+        exception_address: Some(entry),
+        ..Default::default()
+    };
+    s.events.push_back(rf_entry_ss);
+
+    f.release(&mut s).unwrap();
+    assert!(!s.attached());
+    assert!(
+        s.owner.resumes.contains(&(rf_entry_ss, true)),
+        "restore_failed owned single-step must resume handled=true: {:?}",
+        s.owner.resumes
+    );
+    assert!(!s.owner.resumes.contains(&(rf_entry_ss, false)));
+    assert_eq!(s.contexts[&2].dr7 & 0xFF, 0);
+
+    // Negative control: a genuinely foreign single-step on a restore_failed thread
+    // (mismatched RIP) must still resume handled=false.
+    let (mut s, mut f, mut h) = fixture();
+    s.owner.faults.disarm_other_tid_fault = Some(2);
+    assert!(hit(&mut s, &mut f, &mut h, 1, false).is_err());
+    s.owner.faults.disarm_other_tid_fault = None;
+    {
+        let c2 = s.contexts.get_mut(&2).unwrap();
+        c2.rip = M + 0x9999;
+        c2.dr6 = 1;
+    }
+    let foreign_ss = DebugEvent {
+        code: 1,
+        pid: 42,
+        tid: 2,
+        exception_code: Some(EXCEPTION_SINGLE_STEP),
+        exception_address: Some(M + 0x9999),
+        ..Default::default()
+    };
+    s.events.push_back(foreign_ss);
+    f.release(&mut s).unwrap();
+    assert!(
+        s.owner.resumes.contains(&(foreign_ss, false)),
+        "foreign single-step on restore_failed thread must stay handled=false: {:?}",
+        s.owner.resumes
+    );
+}
+
+#[test]
+fn title_dispatch_step_handles_resurrected_single_step_on_disarmed_and_restore_failed_thread() {
+    let entry = M + L.dispatch_rva;
+    let ack = entry + 7;
+
+    // 1. Thread 1 latches DR0 -> disarm_other_threads(1) moves tid 2 to
+    //    "original_restored". Before tid 1 reaches DR1, tid 2 resurrects
+    //    DR0/DR1/DR7=0x405 and hits DR0 (then DR1). Flight::step() must handle
+    //    both with handled=true, re-clear tid 2's DRs, record (2, 2), and still
+    //    let tid 1 complete its DR1 acknowledgement cleanly.
+    let (mut s, mut f, mut h) = fixture();
+    hit(&mut s, &mut f, &mut h, 1, false).unwrap();
+    assert!(f.entry.is_some());
+    assert_eq!(
+        s.runtime_owner_snapshot()
+            .threads
+            .iter()
+            .find(|t| t.tid == 2)
+            .map(|t| t.cleanup_state),
+        Some("original_restored")
+    );
+
+    for (rip, label) in [(entry, "DR0"), (ack, "DR1")] {
+        {
+            let live = s.owner.threads.get_mut(&2).unwrap();
+            live.current_debug = [entry, ack, 0, 0, 0xFFFF_0FF0, 0x405];
+            let c2 = s.contexts.get_mut(&2).unwrap();
+            c2.rip = rip;
+            c2.dr0 = entry;
+            c2.dr1 = ack;
+            c2.dr6 = 0xFFFF_0FF0;
+            c2.dr7 = 0x405;
+        }
+        let ss = DebugEvent {
+            code: 1,
+            pid: 42,
+            tid: 2,
+            exception_code: Some(EXCEPTION_SINGLE_STEP),
+            exception_address: Some(rip),
+            ..Default::default()
+        };
+        s.events.push_back(ss);
+        let ev = s.wait(0).unwrap().unwrap();
+        let cancel = h.cancel.clone();
+        f.step(&mut s, &mut h, ev, &cancel).unwrap();
+        assert_eq!(
+            s.owner.resumes.last(),
+            Some(&(ss, true)),
+            "resurrected {label} single-step on disarmed tid 2 must resume handled=true"
+        );
+        assert_eq!(
+            s.contexts[&2].dr7 & 0xFF,
+            0,
+            "resurrected {label} must re-clear tid 2 debug registers immediately"
+        );
+        assert!(!f.acknowledged);
+    }
+
+    // Negative control: foreign single-step on tid 2 still resumes handled=false.
+    {
+        let c2 = s.contexts.get_mut(&2).unwrap();
+        c2.rip = M + 0xBEEF;
+        c2.dr6 = 1;
+    }
+    let foreign = DebugEvent {
+        code: 1,
+        pid: 42,
+        tid: 2,
+        exception_code: Some(EXCEPTION_SINGLE_STEP),
+        exception_address: Some(M + 0xBEEF),
+        ..Default::default()
+    };
+    s.events.push_back(foreign);
+    let ev = s.wait(0).unwrap().unwrap();
+    let cancel = h.cancel.clone();
+    f.step(&mut s, &mut h, ev, &cancel).unwrap();
+    assert_eq!(s.owner.resumes.last(), Some(&(foreign, false)));
+
+    // Thread 1 completes normally and report records tid 2 resurrection.
+    s.memory
+        .write(f.allocation.unwrap() + 0x800, &result(3, 3, 1, 1));
+    hit(&mut s, &mut f, &mut h, 1, true).unwrap();
+    assert!(f.acknowledged);
+    assert_eq!(f.completion, Completion::Returned);
+    f.release(&mut s).unwrap();
+    let report = f.report(true, &h.cancel);
+    assert!(report.released);
+    assert_eq!(report.diagnostics.resurrected_tids, vec![(2, 2)]);
+
+    // 2. If clear_thread_debug_registers_now fails during Flight::step() on a
+    //    resurrected single-step after set_context cleared DR6, cleanup must
+    //    still continue that pending single-step with handled=true (HIGH-1 + MEDIUM-2).
+    let (mut s, mut f, mut h) = fixture();
+    hit(&mut s, &mut f, &mut h, 1, false).unwrap();
+    {
+        let live = s.owner.threads.get_mut(&2).unwrap();
+        live.current_debug = [entry, ack, 0, 0, 0xFFFF_0FF0, 0x405];
+        let c2 = s.contexts.get_mut(&2).unwrap();
+        c2.rip = entry;
+        c2.dr0 = entry;
+        c2.dr1 = ack;
+        c2.dr6 = 0xFFFF_0FF0;
+        c2.dr7 = 0x405;
+    }
+    s.owner.faults.readback_mismatch_tid = Some(2);
+    let ss = DebugEvent {
+        code: 1,
+        pid: 42,
+        tid: 2,
+        exception_code: Some(EXCEPTION_SINGLE_STEP),
+        exception_address: Some(entry),
+        ..Default::default()
+    };
+    s.events.push_back(ss);
+    let ev = s.wait(0).unwrap().unwrap();
+    let cancel = h.cancel.clone();
+    let err = f.step(&mut s, &mut h, ev, &cancel).unwrap_err();
+    assert_eq!(err.code(), "HOOK_RESTORE_UNVERIFIED");
+    assert!(s.pending_owned_single_step_cleared);
+    assert_eq!(f.diagnostics.resurrected_tids, vec![(2, 2)]);
+    s.owner.faults.readback_mismatch_tid = None;
+    let mut diag = DispatchDiagnostics::default();
+    let barrier = cleanup_barrier(&mut s, &mut diag).unwrap();
+    assert!(
+        s.owner.resumes.contains(&(ss, true)),
+        "pending cleared resurrected single-step must resume handled=true: {:?}",
+        s.owner.resumes
+    );
+    assert!(!s.owner.resumes.contains(&(ss, false)));
+    s.restore_threads().unwrap();
+    s.resume(&barrier, true).unwrap();
+    s.detach().unwrap();
+}
+
+#[test]
+fn title_dispatch_records_resurrection_caught_during_verify_cleanup_barrier() {
+    // MEDIUM-1 through Flight::release(): single resurrection caught inside
+    // cleanup_barrier() during verification forces pass 2 and records (2, 2).
+    let (mut s, mut f, mut h) = fixture();
+    hit(&mut s, &mut f, &mut h, 1, false).unwrap();
+    s.memory
+        .write(f.allocation.unwrap() + 0x800, &result(3, 3, 1, 1));
+    hit(&mut s, &mut f, &mut h, 1, true).unwrap();
+    s.owner.faults.resurrect_single_step_on_resume = Some((2, 1));
+    f.release(&mut s).unwrap();
+    assert!(!s.attached());
+    let report = f.report(true, &h.cancel);
+    assert!(report.released);
+    assert!(report.thread_accounting.is_complete());
+    assert_eq!(report.diagnostics.verification_passes, 2);
+    assert_eq!(report.diagnostics.resurrected_tids, vec![(2, 2)]);
+
+    // Persistent resurrection inside cleanup_barrier() fails closed on pass 3,
+    // retains the frozen verify_barrier, and records verification_passes == 3
+    // and resurrected_tids == [(2, 2)].
+    let (mut s, mut f, mut h) = fixture();
+    hit(&mut s, &mut f, &mut h, 1, false).unwrap();
+    s.memory
+        .write(f.allocation.unwrap() + 0x800, &result(3, 3, 1, 1));
+    hit(&mut s, &mut f, &mut h, 1, true).unwrap();
+    s.owner.faults.resurrect_single_step_on_resume = Some((2, 99));
+    let err = f.release(&mut s).unwrap_err();
+    assert_eq!(err.code(), "HOOK_RESTORE_UNVERIFIED");
+    assert!(s.attached());
+    let pending = s.pending_owned_barrier().unwrap();
+    assert_eq!(f.held, Some(HeldEvent::CleanupBarrier(pending)));
+    let report = f.report(false, &h.cancel);
+    assert_eq!(report.diagnostics.verification_passes, 3);
+    assert_eq!(report.diagnostics.resurrected_tids, vec![(2, 2)]);
+}
+
+#[test]
+fn title_dispatch_release_retains_frozen_verify_barrier_across_retry_without_resuming_dirty_threads(
+) {
+    // LOW-1: when verify_post_resume_debug_registers fails on final_pass with
+    // tid 2 still dirty (DR7=0x405), Flight::release() must retain the frozen
+    // verify_barrier so retries restore tid 2 BEFORE resuming any threads.
+    let (mut s, mut f, mut h) = fixture();
+    hit(&mut s, &mut f, &mut h, 1, false).unwrap();
+    s.memory
+        .write(f.allocation.unwrap() + 0x800, &result(3, 3, 1, 1));
+    hit(&mut s, &mut f, &mut h, 1, true).unwrap();
+    s.owner.faults.resurrect_dr_on_resume = Some((2, 99));
+
+    let err = f.release(&mut s).unwrap_err();
+    assert_eq!(err.code(), "HOOK_RESTORE_UNVERIFIED");
+    assert_eq!(f.release_phase, ReleasePhase::PendingRestore);
+    let frozen_barrier = s.pending_owned_barrier().unwrap();
+    assert_eq!(
+        f.held,
+        Some(HeldEvent::CleanupBarrier(frozen_barrier)),
+        "Flight::release() must retain verify_barrier on failure"
+    );
+    assert_eq!(s.contexts[&2].dr7, 0x405);
+
+    // Stop further resurrections so retry can verify clean after restoring tid 2.
+    s.owner.faults.resurrect_dr_on_resume = None;
+
+    // If restore fails on retry, ZERO resumes may occur (dirty tid 2 stays frozen).
+    let resumes_before = s.owner.resumes.len();
+    s.owner.faults.restore_tid = Some(2);
+    assert!(f.release(&mut s).is_err());
+    assert_eq!(
+        s.owner.resumes.len(),
+        resumes_before,
+        "retry must restore at the already-frozen verify_barrier without resuming dirty threads"
+    );
+    assert_eq!(f.held, Some(HeldEvent::CleanupBarrier(frozen_barrier)));
+
+    // Clear restore fault: retry restores tid 2 directly at frozen_barrier,
+    // then resumes frozen_barrier for clean verification pass and detaches
+    // with exactly 2 resumes (frozen_barrier + final clean verify barrier).
+    s.owner.faults.restore_tid = None;
+    let restores_before = s.owner.restore_attempts.len();
+    f.release(&mut s).unwrap();
+    assert!(!s.attached());
+    assert_eq!(s.contexts[&2].dr7 & 0xFF, 0);
+    assert_eq!(s.owner.restore_attempts.len(), restores_before + 1);
+    assert_eq!(s.owner.restore_attempts.last(), Some(&(2, 2)));
+    let retry_resumes = &s.owner.resumes[resumes_before..];
+    assert_eq!(
+        retry_resumes.len(),
+        2,
+        "retry must not run an extra cleanup_barrier resume before restoring: {retry_resumes:?}"
+    );
+    assert_eq!(retry_resumes[0], (frozen_barrier, true));
+}
+
+#[test]
+fn title_dispatch_adopts_without_arming_new_threads_after_entry_latched() {
+    // LOW-3.2: after entry is latched (and non-dispatch threads disarmed),
+    // a newly arriving CREATE_THREAD event must be adopted without arming.
+    let (mut s, mut f, mut h) = fixture();
+    hit(&mut s, &mut f, &mut h, 1, false).unwrap();
+    assert!(f.entry.is_some());
+
+    s.contexts.insert(9, ThreadContext::default());
+    let late_create = DebugEvent {
+        code: 2,
+        pid: 42,
+        tid: 9,
+        thread_handle: Some(909),
+        ..Default::default()
+    };
+    s.events.push_back(late_create);
+    let ev = s.wait(0).unwrap().unwrap();
+    let cancel = h.cancel.clone();
+    f.step(&mut s, &mut h, ev, &cancel).unwrap();
+
+    assert_eq!(s.contexts[&9].dr0, 0);
+    assert_eq!(s.contexts[&9].dr1, 0);
+    assert_eq!(s.contexts[&9].dr7, 0);
+    let snap = s.runtime_owner_snapshot();
+    let late = snap.threads.iter().find(|t| t.tid == 9).unwrap();
+    assert!(!late.was_armed);
+    assert_eq!(late.cleanup_state, "not_armed");
+
+    s.memory
+        .write(f.allocation.unwrap() + 0x800, &result(3, 3, 1, 1));
+    hit(&mut s, &mut f, &mut h, 1, true).unwrap();
+    f.release(&mut s).unwrap();
+    let report = f.report(true, &h.cancel);
+    assert!(report.released);
+    assert!(report.thread_accounting.is_complete());
+    assert_eq!(report.thread_accounting.armed_tids, vec![(1, 1), (2, 2)]);
+    assert_eq!(report.thread_accounting.restored_tids, vec![(1, 1), (2, 2)]);
+}

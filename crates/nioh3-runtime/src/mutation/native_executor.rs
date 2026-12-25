@@ -1674,6 +1674,12 @@ pub(super) mod windows_transport {
         pub resurrected: Vec<ResurrectedThread>,
     }
 
+    #[derive(Debug)]
+    pub(in crate::mutation) struct PostResumeVerifyFailure {
+        pub error: RuntimeError,
+        pub verification: PostResumeVerification,
+    }
+
     /// How long the dispatch loop waits for the accepted idle window.
     ///
     /// This is real monotonic time before the redirect, matching the shipped
@@ -1857,6 +1863,15 @@ pub(super) mod windows_transport {
         session: &mut S,
         diagnostics: &mut DispatchDiagnostics,
     ) -> Result<DebugEvent, RuntimeError> {
+        let mut ignored_resurrections = Vec::new();
+        cleanup_barrier_with_resurrections(session, diagnostics, &mut ignored_resurrections)
+    }
+
+    fn cleanup_barrier_with_resurrections<S: RuntimeOwnerSession>(
+        session: &mut S,
+        diagnostics: &mut DispatchDiagnostics,
+        resurrected_hits: &mut Vec<ResurrectedThread>,
+    ) -> Result<DebugEvent, RuntimeError> {
         session.begin_cleanup_barrier()?;
         let mut events: u64 = 0;
         let mut timeouts: u32 = 0;
@@ -1909,18 +1924,27 @@ pub(super) mod windows_transport {
                 diagnostics.single_steps += 1;
                 let mut context = session.context(event.tid)?;
                 let currently_armed = session.is_owned_single_step(event.tid, &context);
-                let resurrected = !currently_armed
-                    && session
-                        .resurrected_or_owned_single_step_instance(event.tid, &context)
-                        .is_some();
-                let owned = currently_armed || resurrected;
+                let resurrected_instance = if currently_armed {
+                    None
+                } else {
+                    session.resurrected_or_owned_single_step_instance(event.tid, &context)
+                };
+                let owned = currently_armed || resurrected_instance.is_some();
                 if owned {
                     let which = context.dr6 & 0xe00f;
+                    let hit = resurrected_instance.map(|instance| ResurrectedThread {
+                        tid: event.tid,
+                        instance,
+                        dr0: context.dr0,
+                        dr1: context.dr1,
+                        dr7: context.dr7,
+                    });
                     context.dr6 &= !which;
                     context.eflags |= 0x10000;
                     session.set_context(event.tid, &context)?;
-                    if resurrected {
+                    if let Some(hit) = hit {
                         session.clear_thread_debug_registers_now(event.tid)?;
+                        resurrected_hits.push(hit);
                     }
                 } else {
                     diagnostics.other_exceptions += 1;
@@ -1945,7 +1969,7 @@ pub(super) mod windows_transport {
         session: &mut S,
         diagnostics: &mut DispatchDiagnostics,
         initial_barrier: DebugEvent,
-    ) -> Result<(DebugEvent, PostResumeVerification), RuntimeError> {
+    ) -> Result<(DebugEvent, PostResumeVerification), PostResumeVerifyFailure> {
         if !session.has_any_armed_history() {
             return Ok((
                 initial_barrier,
@@ -1957,9 +1981,34 @@ pub(super) mod windows_transport {
         }
         let mut current_barrier = initial_barrier;
         let mut all_resurrected = Vec::new();
+        let fail = |error: RuntimeError,
+                    passes: u32,
+                    mut all_resurrected: Vec<ResurrectedThread>,
+                    mut pass_resurrected: Vec<ResurrectedThread>,
+                    diagnostics: &mut DispatchDiagnostics| {
+            all_resurrected.append(&mut pass_resurrected);
+            diagnostics.post_restore_verify_passes = passes;
+            diagnostics.dr_resurrections = all_resurrected.len() as u64;
+            PostResumeVerifyFailure {
+                error,
+                verification: PostResumeVerification {
+                    passes,
+                    resurrected: all_resurrected,
+                },
+            }
+        };
         for pass in 1..=MAX_POST_RESUME_VERIFY_PASSES {
-            session.resume(&current_barrier, true)?;
+            diagnostics.post_restore_verify_passes = pass;
             let mut pass_resurrected = Vec::new();
+            if let Err(error) = session.resume(&current_barrier, true) {
+                return Err(fail(
+                    error,
+                    pass,
+                    all_resurrected,
+                    pass_resurrected,
+                    diagnostics,
+                ));
+            }
             let window = session.post_restore_quiesce_window();
             if !window.is_zero() {
                 let start = std::time::Instant::now();
@@ -1974,8 +2023,18 @@ pub(super) mod windows_transport {
                         .as_millis()
                         .clamp(1, u128::from(u32::MAX))
                         as u32;
-                    let Some(event) = session.wait(remaining_ms)? else {
-                        break;
+                    let event = match session.wait(remaining_ms) {
+                        Ok(Some(event)) => event,
+                        Ok(None) => break,
+                        Err(error) => {
+                            return Err(fail(
+                                error,
+                                pass,
+                                all_resurrected,
+                                pass_resurrected,
+                                diagnostics,
+                            ));
+                        }
                     };
                     pumped += 1;
                     if event.is_create_thread() || event.is_create_process() {
@@ -1985,44 +2044,115 @@ pub(super) mod windows_transport {
                             diagnostics.create_thread += 1;
                         }
                         if let Some(handle) = event.thread_handle {
-                            session.adopt_thread(event.tid, handle)?;
+                            if let Err(error) = session.adopt_thread(event.tid, handle) {
+                                return Err(fail(
+                                    error,
+                                    pass,
+                                    all_resurrected,
+                                    pass_resurrected,
+                                    diagnostics,
+                                ));
+                            }
                         }
-                        session.resume(&event, true)?;
+                        if let Err(error) = session.resume(&event, true) {
+                            return Err(fail(
+                                error,
+                                pass,
+                                all_resurrected,
+                                pass_resurrected,
+                                diagnostics,
+                            ));
+                        }
                         continue;
                     }
                     if event.is_exit_thread() {
                         diagnostics.exit_thread += 1;
-                        session.resume(&event, true)?;
+                        if let Err(error) = session.resume(&event, true) {
+                            return Err(fail(
+                                error,
+                                pass,
+                                all_resurrected,
+                                pass_resurrected,
+                                diagnostics,
+                            ));
+                        }
                         continue;
                     }
                     if event.is_exit_process() {
                         diagnostics.exit_process += 1;
-                        session.resume(&event, true)?;
-                        return Err(dispatch_error(
-                            "Process exited during post-restore verification",
+                        if let Err(error) = session.resume(&event, true) {
+                            return Err(fail(
+                                error,
+                                pass,
+                                all_resurrected,
+                                pass_resurrected,
+                                diagnostics,
+                            ));
+                        }
+                        return Err(fail(
+                            dispatch_error("Process exited during post-restore verification"),
+                            pass,
+                            all_resurrected,
+                            pass_resurrected,
+                            diagnostics,
                         ));
                     }
                     if !event.is_exception() {
                         if event.is_load_dll() {
                             diagnostics.load_dll += 1;
                         }
-                        session.resume(&event, true)?;
+                        if let Err(error) = session.resume(&event, true) {
+                            return Err(fail(
+                                error,
+                                pass,
+                                all_resurrected,
+                                pass_resurrected,
+                                diagnostics,
+                            ));
+                        }
                         continue;
                     }
                     let code = event.exception_code.unwrap_or_default();
                     if code == EXCEPTION_BREAKPOINT {
                         if session.is_owned_breakpoint(&event) {
                             diagnostics.breakpoint_exceptions += 1;
-                            session.resume(&event, true)?;
+                            if let Err(error) = session.resume(&event, true) {
+                                return Err(fail(
+                                    error,
+                                    pass,
+                                    all_resurrected,
+                                    pass_resurrected,
+                                    diagnostics,
+                                ));
+                            }
                         } else {
                             diagnostics.other_exceptions += 1;
-                            session.resume(&event, false)?;
+                            if let Err(error) = session.resume(&event, false) {
+                                return Err(fail(
+                                    error,
+                                    pass,
+                                    all_resurrected,
+                                    pass_resurrected,
+                                    diagnostics,
+                                ));
+                            }
                         }
                         continue;
                     }
                     if code == EXCEPTION_SINGLE_STEP {
                         diagnostics.single_steps += 1;
-                        let mut context = session.context(event.tid)?;
+                        let mut context = match session.context(event.tid) {
+                            Ok(context) => context,
+                            Err(error) => {
+                                return Err(fail(
+                                    error,
+                                    pass,
+                                    all_resurrected,
+                                    pass_resurrected,
+                                    diagnostics,
+                                ));
+                            }
+                        };
                         if let Some(instance) =
                             session.resurrected_or_owned_single_step_instance(event.tid, &context)
                         {
@@ -2036,25 +2166,83 @@ pub(super) mod windows_transport {
                             };
                             context.dr6 &= !which;
                             context.eflags |= 0x10000;
-                            session.set_context(event.tid, &context)?;
-                            session.clear_thread_debug_registers_now(event.tid)?;
+                            if let Err(error) = session.set_context(event.tid, &context) {
+                                return Err(fail(
+                                    error,
+                                    pass,
+                                    all_resurrected,
+                                    pass_resurrected,
+                                    diagnostics,
+                                ));
+                            }
+                            if let Err(error) = session.clear_thread_debug_registers_now(event.tid)
+                            {
+                                pass_resurrected.push(hit);
+                                return Err(fail(
+                                    error,
+                                    pass,
+                                    all_resurrected,
+                                    pass_resurrected,
+                                    diagnostics,
+                                ));
+                            }
                             pass_resurrected.push(hit);
-                            session.resume(&event, true)?;
+                            if let Err(error) = session.resume(&event, true) {
+                                return Err(fail(
+                                    error,
+                                    pass,
+                                    all_resurrected,
+                                    pass_resurrected,
+                                    diagnostics,
+                                ));
+                            }
                         } else {
                             diagnostics.other_exceptions += 1;
-                            session.resume(&event, false)?;
+                            if let Err(error) = session.resume(&event, false) {
+                                return Err(fail(
+                                    error,
+                                    pass,
+                                    all_resurrected,
+                                    pass_resurrected,
+                                    diagnostics,
+                                ));
+                            }
                         }
                         continue;
                     }
                     diagnostics.other_exceptions += 1;
-                    session.resume(&event, false)?;
+                    if let Err(error) = session.resume(&event, false) {
+                        return Err(fail(
+                            error,
+                            pass,
+                            all_resurrected,
+                            pass_resurrected,
+                            diagnostics,
+                        ));
+                    }
                 }
             }
-            let verify_barrier = cleanup_barrier(session, diagnostics)?;
+            let verify_barrier = match cleanup_barrier_with_resurrections(
+                session,
+                diagnostics,
+                &mut pass_resurrected,
+            ) {
+                Ok(barrier) => barrier,
+                Err(error) => {
+                    return Err(fail(
+                        error,
+                        pass,
+                        all_resurrected,
+                        pass_resurrected,
+                        diagnostics,
+                    ));
+                }
+            };
             let final_pass = pass == MAX_POST_RESUME_VERIFY_PASSES;
-            match session.verify_debug_registers_clean(final_pass)? {
-                PostResumeVerifyOutcome::Clean => {
+            match session.verify_debug_registers_clean(final_pass) {
+                Ok(PostResumeVerifyOutcome::Clean) => {
                     if pass_resurrected.is_empty() {
+                        diagnostics.dr_resurrections = all_resurrected.len() as u64;
                         return Ok((
                             verify_barrier,
                             PostResumeVerification {
@@ -2064,23 +2252,47 @@ pub(super) mod windows_transport {
                         ));
                     }
                     all_resurrected.append(&mut pass_resurrected);
+                    diagnostics.dr_resurrections = all_resurrected.len() as u64;
                     if final_pass {
-                        return Err(RuntimeError::HookRestoreUnverified {
-                            detail: "Resurrected hardware breakpoint fired during final post-resume verification pass".to_string(),
-                        });
+                        return Err(fail(
+                            RuntimeError::HookRestoreUnverified {
+                                detail: "Resurrected hardware breakpoint fired during final post-resume verification pass".to_string(),
+                            },
+                            pass,
+                            all_resurrected,
+                            Vec::new(),
+                            diagnostics,
+                        ));
                     }
                     current_barrier = verify_barrier;
                 }
-                PostResumeVerifyOutcome::Repaired(mut hit) => {
+                Ok(PostResumeVerifyOutcome::Repaired(mut hit)) => {
                     all_resurrected.append(&mut pass_resurrected);
                     all_resurrected.append(&mut hit);
+                    diagnostics.dr_resurrections = all_resurrected.len() as u64;
                     current_barrier = verify_barrier;
+                }
+                Err(error) => {
+                    return Err(fail(
+                        error,
+                        pass,
+                        all_resurrected,
+                        pass_resurrected,
+                        diagnostics,
+                    ));
                 }
             }
         }
-        Err(RuntimeError::HookRestoreUnverified {
-            detail: "Post-resume debug-register verification exhausted retry budget".to_string(),
-        })
+        Err(fail(
+            RuntimeError::HookRestoreUnverified {
+                detail: "Post-resume debug-register verification exhausted retry budget"
+                    .to_string(),
+            },
+            MAX_POST_RESUME_VERIFY_PASSES,
+            all_resurrected,
+            Vec::new(),
+            diagnostics,
+        ))
     }
 
     /// The real transport: one `WindowsDebug` session per accepted dispatch.
@@ -3367,8 +3579,12 @@ pub(super) mod windows_transport {
                                     cleanup_error.get_or_insert(error);
                                 }
                             }
-                            Err(error) => {
-                                cleanup_error.get_or_insert(error);
+                            Err(failure) => {
+                                diagnostics.post_restore_verify_passes =
+                                    failure.verification.passes;
+                                diagnostics.dr_resurrections =
+                                    failure.verification.resurrected.len() as u64;
+                                cleanup_error.get_or_insert(failure.error);
                             }
                         }
                     }
@@ -4138,6 +4354,10 @@ pub(super) mod windows_transport {
 
             fn armed_breakpoints(&self) -> Option<(u64, u64)> {
                 self.inner.armed_breakpoints()
+            }
+
+            fn pending_owned_barrier(&self) -> Option<DebugEvent> {
+                self.inner.pending_owned_barrier()
             }
 
             fn has_any_armed_history(&self) -> bool {
@@ -5047,6 +5267,192 @@ pub(super) mod windows_transport {
             assert_eq!(session.owner.detach_attempts, 0);
             assert!(session.owner.attached);
         }
+
+        /// Regression for HIGH-1: both `"original_restored"` (resurrected via
+        /// `NtContinue`) and `"restore_failed"` owned single-steps must set
+        /// `pending_owned_single_step_cleared = true` in `set_context` so a
+        /// subsequent failure in `clear_thread_debug_registers_now` still
+        /// continues the pending single-step with `handled = true`
+        /// (`DBG_CONTINUE`), never `DBG_EXCEPTION_NOT_HANDLED`.
+        #[test]
+        fn cleared_resurrected_and_restore_failed_single_step_resumes_handled_after_clear_failure()
+        {
+            use crate::mutation::win_session::clears_owned_single_step;
+
+            let layout = PC_V202_LIVE_ADD_CANDIDATE;
+            let entry = FIXTURE_BASE + layout.dispatch_rva;
+            let ack = entry + 7;
+
+            for cleanup_state in ["original_restored", "restore_failed"] {
+                let inventory = InventoryFixture::new_for_layout(
+                    crate::mutation::inventory::PC_V202_INVENTORY_LAYOUT_CANDIDATE,
+                    &[(4, 0x1234, 0xF00D)],
+                    0x3345,
+                    11,
+                );
+                let mut session = FakeDebugSession::new(&inventory);
+                session.attach().expect("attach");
+                session.contexts.insert(
+                    2,
+                    ThreadContext {
+                        rip: entry,
+                        rsp: 0x1000_0008,
+                        eflags: 0x202,
+                        ..ThreadContext::default()
+                    },
+                );
+                session.events.push_back(thread_event(1));
+                let create = session.wait(0).expect("wait create").expect("create event");
+                session
+                    .adopt_thread(2, create.thread_handle.expect("handle"))
+                    .expect("adopt");
+                session.arm_thread(2, entry, ack).expect("arm");
+                session.resume(&create, true).expect("resume create");
+
+                // Simulate a thread that was either restored then resurrected
+                // ("original_restored") or left armed after a restore failure
+                // ("restore_failed") with active DR0/DR1/DR7 = 0x405.
+                {
+                    let live = session.owner.threads.get_mut(&2).expect("tid 2");
+                    live.cleanup_state = cleanup_state;
+                    live.restored = cleanup_state == "original_restored";
+                    live.current_debug = [entry, ack, 0, 0, 0xFFFF_0FF0, 0x405];
+                }
+                {
+                    let ctx = session.contexts.get_mut(&2).expect("ctx 2");
+                    ctx.rip = entry;
+                    ctx.dr0 = entry;
+                    ctx.dr1 = ack;
+                    ctx.dr6 = 0xFFFF_0FF0;
+                    ctx.dr7 = 0x405;
+                }
+
+                let ss_event = step_event(2);
+                session.events.push_back(ss_event);
+                let delivered = session.wait(0).expect("wait ss").expect("ss event");
+                assert_eq!(delivered, ss_event);
+
+                let mut ctx = session.context(2).expect("context");
+                assert!(
+                    !session.is_owned_single_step(2, &ctx),
+                    "{cleanup_state} thread is not currently armed"
+                );
+                assert_eq!(
+                    session.resurrected_or_owned_single_step_instance(2, &ctx),
+                    Some(1),
+                    "{cleanup_state} thread must match resurrected_or_owned_single_step_instance"
+                );
+
+                // Negative control: foreign trap-flag single-step (BS = 0x4000)
+                // at entry must NOT be accepted by clears_owned_single_step.
+                let mut foreign_prev = ctx;
+                foreign_prev.dr6 = 0x4000;
+                let mut cleared_ctx = ctx;
+                cleared_ctx.dr6 &= !1;
+                cleared_ctx.eflags |= 0x10000;
+                assert!(
+                    !clears_owned_single_step(
+                        &session,
+                        Some(&ss_event),
+                        2,
+                        Some(&foreign_prev),
+                        &cleared_ctx,
+                    ),
+                    "foreign trap-flag single-step must not satisfy clears_owned_single_step"
+                );
+
+                // Real clearing path: set_context clears DR6 + sets EFLAGS.RF,
+                // then clear_thread_debug_registers_now fails with readback mismatch.
+                ctx.dr6 &= !1;
+                ctx.eflags |= 0x10000;
+                session.set_context(2, &ctx).expect("set_context");
+                assert!(
+                    session.pending_owned_single_step_cleared,
+                    "set_context must mark pending_owned_single_step_cleared for {cleanup_state}"
+                );
+
+                session.owner.faults.readback_mismatch_tid = Some(2);
+                let clear_err = session
+                    .clear_thread_debug_registers_now(2)
+                    .expect_err("injected readback mismatch must fail");
+                assert_eq!(clear_err.code(), "HOOK_RESTORE_UNVERIFIED");
+                assert_eq!(session.owner.current_event, Some(ss_event));
+                assert!(session.pending_owned_single_step_cleared);
+
+                // Recovery retry via cleanup_barrier -> begin_cleanup_barrier
+                // must resume the pending single-step with handled = true.
+                session.owner.faults.readback_mismatch_tid = None;
+                let mut diag = DispatchDiagnostics::default();
+                let barrier = cleanup_barrier(&mut session, &mut diag).expect("cleanup barrier");
+                assert!(
+                    session.owner.resumes.contains(&(ss_event, true)),
+                    "{cleanup_state} cleared single-step must resume handled=true: {:?}",
+                    session.owner.resumes
+                );
+                assert!(!session.owner.resumes.contains(&(ss_event, false)));
+                session.restore_threads().expect("restore");
+                session.resume(&barrier, true).expect("resume barrier");
+                session.detach().expect("detach");
+            }
+        }
+
+        /// Regression for MEDIUM-1: a resurrected `EXCEPTION_SINGLE_STEP`
+        /// caught and cleared inside `cleanup_barrier()` during
+        /// `verify_post_resume_debug_registers()` must propagate back to
+        /// `verify_post_resume_debug_registers()`, forcing an extra clean
+        /// verification pass, failing closed on `final_pass`, and recording
+        /// `dr_resurrections` accurately.
+        #[test]
+        fn verify_post_resume_propagates_resurrected_single_step_caught_inside_cleanup_barrier() {
+            // 1. Single resurrection caught inside cleanup_barrier on pass 1:
+            //    must run pass 2 clean verification and record dr_resurrections == 1.
+            let (outcome, receipt, session) = run_with_faults(
+                "dr7-ss-in-cleanup-barrier-repaired",
+                DispatchWindow::PRODUCT,
+                Script::BurstThenEntryThenAck(2),
+                false,
+                RuntimeOwnerFaults {
+                    resurrect_single_step_on_resume: Some((2, 1)),
+                    ..RuntimeOwnerFaults::default()
+                },
+            );
+            assert!(outcome.is_ok(), "{outcome:?}");
+            assert_eq!(receipt["released"], true);
+            assert_eq!(receipt["phase"], "completed");
+            assert_eq!(diagnostic(&receipt, "post_restore_verify_passes"), 2);
+            assert_eq!(diagnostic(&receipt, "dr_resurrections"), 1);
+            assert!(!session.owner.attached);
+            assert_eq!(session.owner.detach_attempts, 1);
+
+            // 2. Persistent resurrection firing inside cleanup_barrier on every
+            //    pass including final_pass (pass 3): must fail closed with
+            //    HookRestoreUnverified, keep debugger attached, and record all 3 hits.
+            let (outcome, receipt, session) = run_with_faults(
+                "dr7-ss-in-cleanup-barrier-final-pass",
+                DispatchWindow::PRODUCT,
+                Script::BurstThenEntryThenAck(2),
+                false,
+                RuntimeOwnerFaults {
+                    resurrect_single_step_on_resume: Some((2, 99)),
+                    ..RuntimeOwnerFaults::default()
+                },
+            );
+            let error = outcome.expect_err("final-pass resurrected single-step must fail closed");
+            assert!(
+                error.message().contains("cleanup is unresolved"),
+                "{error:?}"
+            );
+            assert_eq!(receipt["released"], false);
+            assert_eq!(receipt["phase"], "uncertain");
+            assert_eq!(diagnostic(&receipt, "post_restore_verify_passes"), 3);
+            assert_eq!(diagnostic(&receipt, "dr_resurrections"), 3);
+            assert!(session.owner.attached);
+            assert_eq!(session.owner.detach_attempts, 0);
+            assert!(
+                session.pending_owned_barrier().is_some(),
+                "verify_barrier must remain pending on final-pass failure"
+            );
+        }
     }
 }
 
@@ -5072,6 +5478,7 @@ pub fn verify_post_resume_for_helper(
         session,
         &mut diagnostics,
         initial_barrier,
-    )?;
+    )
+    .map_err(|failure| failure.error)?;
     Ok((barrier, verification.passes, verification.resurrected))
 }

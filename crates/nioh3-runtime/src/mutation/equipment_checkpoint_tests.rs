@@ -530,9 +530,11 @@ fn resolve_enhanced_skill_plan_covers_all_gear_and_version_cases() {
     assert!(resolve_enhanced_skill_plan(false, Some(0), &r5_melee).is_err());
     assert!(resolve_enhanced_skill_plan(false, Some(10350), &r5_melee).is_err());
 
-    // 6. Malformed record length.
+    // 6. Malformed record length (checked unconditionally for PC 2.x and PC 3.x).
     assert!(resolve_enhanced_skill_plan(true, None, &[0_u8; 0xE8]).is_err());
     assert!(resolve_enhanced_skill_plan(true, Some(0), &[0_u8; 0xE8]).is_err());
+    assert!(resolve_enhanced_skill_plan(false, None, &[0_u8; 0xE8]).is_err());
+    assert!(resolve_enhanced_skill_plan(false, Some(0), &[0_u8; 0xE8]).is_err());
 }
 
 #[test]
