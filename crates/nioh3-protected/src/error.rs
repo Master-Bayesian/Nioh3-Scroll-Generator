@@ -76,6 +76,9 @@ impl HostError {
         if let nioh3_save::SaveReadError::ShuraJadeGain(gain) = error {
             return Self::coded(gain.code(), gain.to_string());
         }
+        if let nioh3_save::SaveReadError::LoadoutWrite(loadout) = error {
+            return Self::coded(loadout.code(), loadout.code());
+        }
         Self::rejected(error.to_string())
     }
 

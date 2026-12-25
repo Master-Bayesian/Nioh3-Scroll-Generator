@@ -147,6 +147,8 @@ pub(crate) fn bonus_rows(a: &Archive) -> Result<Table<272>> {
 pub struct LoadoutTables {
     skills: BTreeMap<u16, [u8; 196]>,
     bonuses: BTreeMap<u16, [u8; 272]>,
+    skill_order: Vec<u16>,
+    prestige_order: Vec<u16>,
 }
 impl LoadoutTables {
     pub fn load(exe: &Path) -> Result<Self> {
@@ -163,6 +165,8 @@ impl LoadoutTables {
         let bonuses = bonus_rows(&a)?;
         skills.index(0x18)?;
         bonuses.index(0x80)?;
+        let skill_order = skills.records.iter().map(|r| word(r, 0x18)).collect();
+        let prestige_order = bonuses.records.iter().map(|r| word(r, 0x80)).collect();
         Ok(Self {
             skills: skills
                 .records
@@ -174,7 +178,17 @@ impl LoadoutTables {
                 .into_iter()
                 .map(|r| (word(&r, 0x80), r))
                 .collect(),
+            skill_order,
+            prestige_order,
         })
+    }
+    /// Pinned `archive_03.bin` ord `351` (`[P+0x130]`) traversal order for learned skills.
+    pub fn skill_order(&self) -> &[u16] {
+        &self.skill_order
+    }
+    /// Pinned `archive_03.bin` ord `782` (`[P+0x7E0]`) traversal order for prestige bonuses.
+    pub fn prestige_order(&self) -> &[u16] {
+        &self.prestige_order
     }
     /// Conditional reproduction only. Live configuration switches are unavailable.
     pub fn default_skill_count(&self, rows: &[[u16; 3]]) -> Option<u32> {
@@ -268,6 +282,8 @@ pub struct Resources {
     pub elite_control: Table<312>,
     pub optional_index: Table<4>,
     pub optional_multiplier: Table<32>,
+    pub prestige_bonuses: Table<272>,
+    pub system_params: Table<12>,
     pub scroll_math: ScrollMath,
     pub exact_tables_match: bool,
     parameter_digest: String,
@@ -754,6 +770,23 @@ impl Resources {
         )?;
         let (optional_multiplier, exact_options) = Self::read_options_checked(a)?;
         exact_tables_match &= exact_options;
+        let prestige_bonuses = Table::<272>::read(
+            a,
+            782,
+            36,
+            0,
+            "7ddf61f533393a22f74abcc2ab2239640d3f6394b033f84fbf838ec59f12d4ee",
+            &mut exact_tables_match,
+        )?;
+        prestige_bonuses.index(0x80)?;
+        let system_params = Table::<12>::read(
+            a,
+            228,
+            570,
+            0,
+            "110b33f9a13298b4d7f8c64efc18b4fc1894633bef3d086232904bb41cadf6b4",
+            &mut exact_tables_match,
+        )?;
         let mut bonus_curve = bonus_curve;
         bonus_curve
             .records
@@ -793,6 +826,8 @@ impl Resources {
             optional_keys,
             runtime_positions,
             optional_multiplier,
+            prestige_bonuses,
+            system_params,
             scroll_math,
             item,
             effect,
@@ -874,7 +909,102 @@ impl Resources {
                 .all(|(i, r)| (long(r, 64) & 0x0400_0000 != 0) == (147..=157).contains(&i)),
             "mission flags",
         )?;
+        check(
+            (0..8)
+                .map(|slot| out.soul_core_magic_threshold(slot))
+                .collect::<Vec<_>>()
+                == vec![
+                    Some(0),
+                    Some(0),
+                    Some(5),
+                    Some(7),
+                    Some(10),
+                    Some(15),
+                    Some(25),
+                    Some(40),
+                ],
+            "soul core magic thresholds",
+        )?;
         Ok(out)
+    }
+    /// Pinned `archive_03.bin` ord `351` (`[P+0x130]`) traversal order for learned skills.
+    pub fn skill_key_order(&self) -> Vec<u16> {
+        self.stone_table_130
+            .rows()
+            .iter()
+            .map(|r| word(r, 0x18))
+            .collect()
+    }
+    /// Pinned `archive_03.bin` ord `782` (`[P+0x7E0]`) traversal order for prestige bonuses.
+    pub fn prestige_key_order(&self) -> Vec<u16> {
+        self.prestige_bonuses
+            .rows()
+            .iter()
+            .map(|r| word(r, 0x80))
+            .collect()
+    }
+    /// Exact mirror of PC 3.0.2.0 `0x720E04`: Yang slots `0..=1` require Magic `0`,
+    /// Yin slots `2..=7` read const param `0xA865` from `[P+0x720]` (`archive_03` ord `228`).
+    pub fn soul_core_magic_threshold(&self, core_slot: usize) -> Option<u32> {
+        match core_slot {
+            0 | 1 => Some(0),
+            2..=7 => {
+                let target = core_slot as u32;
+                let row = self
+                    .system_params
+                    .rows()
+                    .iter()
+                    .find(|r| long(*r, 8) == 0xa865 && long(*r, 0) == target)?;
+                let value = float(row, 4);
+                (value.is_finite() && value >= 0.0).then_some(value as u32)
+            }
+            _ => None,
+        }
+    }
+    /// Exact mirror of PC 3.0.2.0 `0x316B1C`: checks that `item_id` is a valid
+    /// Soul Core item linked to the Soul Core subtype table (`ord 216`).
+    pub fn valid_soul_core(&self, item_id: u16) -> bool {
+        let Some(row) = self.core_items().find(|r| word(*r, 338) == item_id) else {
+            return false;
+        };
+        let yokai = word(row, 384);
+        self.subtype.rows().iter().any(|sub| word(sub, 12) == yokai)
+    }
+    /// Exact mirror of PC 3.0.2.0 `0x346A18` + `0x346A88` + `0x6B34C0` + `0x316B1C`
+    /// for all 30 loadout positions (`0..11` Samurai, `11..22` Ninja, `22..30` Soul Cores).
+    pub fn item_fits_slot_and_style(&self, item_id: u16, position: usize) -> bool {
+        if position >= 30 {
+            return false;
+        }
+        if matches!(position, 10 | 21) {
+            return self.item(item_id).is_ok_and(|row| row[0x182] == 0x12)
+                && nioh3_save::UserLayout::Pc30001
+                    .difficulty(item_id)
+                    .is_some();
+        }
+        if position >= 22 {
+            return self.valid_soul_core(item_id);
+        }
+        let Ok(item) = self.item(item_id) else {
+            return false;
+        };
+        // 0x6B34C0: style 0 (Samurai) requires bit 11 (0x800), style 1 (Ninja) requires bit 12 (0x1000).
+        let style_bit = if position < 11 { 0x800u32 } else { 0x1000u32 };
+        if long(item, 0xb0) & style_bit == 0 {
+            return false;
+        }
+        // 0x346A18 + 0x346A88 slot type mapping.
+        match position % 11 {
+            0 | 1 => item[0x182] == 1 && long(item, 0x58) != 0,
+            2 => item[0x182] == 2 && long(item, 0x5c) != 0,
+            3 => item[0x182] == 3 && long(item, 0x60) == 0xdf9,
+            4 => item[0x182] == 3 && long(item, 0x60) == 0x2b2f,
+            5 => item[0x182] == 3 && long(item, 0x60) == 0x7b7,
+            6 => item[0x182] == 3 && long(item, 0x60) == 0x403b,
+            7 => item[0x182] == 3 && long(item, 0x60) == 0x9a9,
+            8 | 9 => item[0x182] == 3 && long(item, 0x60) == 0x2d32,
+            _ => false,
+        }
     }
     pub fn item(&self, id: u16) -> Result<&[u8; 416]> {
         self.item
@@ -976,6 +1106,37 @@ mod tests {
             assert!(!r.painting_eligible(g, capacity));
         }
         assert!(!r.painting_eligible(6, 0));
+        assert_eq!(r.skill_key_order().len(), 1191);
+        assert_eq!(r.prestige_key_order().len(), 36);
+        assert!(r.valid_soul_core(48491));
+        assert!(!r.valid_soul_core(0xe604));
+        assert!(r.item_fits_slot_and_style(48491, 22));
+        assert!(r.item_fits_slot_and_style(0xe604, 10));
+        assert!(r.item_fits_slot_and_style(0xe604, 21));
+        assert!(!r.item_fits_slot_and_style(0xe604, 0));
+        // Verify style bit enforcement (0x800 Samurai vs 0x1000 Ninja).
+        let samurai_only = r
+            .item
+            .rows()
+            .iter()
+            .find(|row| {
+                row[0x182] == 1 && long(*row, 0x58) != 0 && long(*row, 0xb0) & 0x1800 == 0x800
+            })
+            .map(|row| word(row, 338))
+            .ok_or("samurai weapon")?;
+        let ninja_only = r
+            .item
+            .rows()
+            .iter()
+            .find(|row| {
+                row[0x182] == 1 && long(*row, 0x58) != 0 && long(*row, 0xb0) & 0x1800 == 0x1000
+            })
+            .map(|row| word(row, 338))
+            .ok_or("ninja weapon")?;
+        assert!(r.item_fits_slot_and_style(samurai_only, 0));
+        assert!(!r.item_fits_slot_and_style(samurai_only, 11));
+        assert!(r.item_fits_slot_and_style(ninja_only, 11));
+        assert!(!r.item_fits_slot_and_style(ninja_only, 0));
         Ok(())
     }
     #[test]

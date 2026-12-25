@@ -119,16 +119,16 @@ test("all loadout calls, re-review and failed polls log only closed metadata",as
   const canary = "LOADOUT_PRIVATE_CANARY_710";
   const logs:string[]=[];
   for (const method of ["save.loadout_index","runtime.loadout_index","save.loadout_detail","runtime.loadout_detail",
-    "save.loadout_review","save.prepare_loadout_items"]) {
+    "save.loadout_review","save.prepare_loadout_items","save.prepare_loadout_preset"]) {
     let fail = false;
     const invoke = createDiagnosticInvoker(async(channel,value)=>{
       if (channel==="review:log") return logs.push(String(value));
       if (fail && channel==="operations:execute") throw Error(canary);
-      return {job_id:canary,kind:method,state:fail?"failed":"completed",result:{name:canary},error:{code:canary,message:canary}};
+      return {job_id:canary,kind:method,state:fail?"failed":"completed",result:{name:canary,preset_name:canary},error:{code:canary,message:canary}};
     });
     const text = JSON.stringify(canaryPackage).replace('"styles":','"styles":'+" ".repeat(900000));
     assert.ok(Buffer.byteLength(text)<1<<20);
-    const params = {package:text,source_sha256:canary,choices:[] as string[],review_ref:canary};
+    const params = {package:text,source_sha256:canary,choices:[] as string[],review_ref:canary,preset_name:canary,save_id:canary};
     await invoke("operations:execute",{method,params});
     params.choices.push(canary);
     await invoke("operations:execute",{method,params});
@@ -137,7 +137,7 @@ test("all loadout calls, re-review and failed polls log only closed metadata",as
     await assert.rejects(()=>invoke("operations:execute",{method,params}));
     await invoke("operations:snapshot",{job_id:canary});
   }
-  assert.equal(logs.length,24);
+  assert.equal(logs.length,28);
   const observe = createDiagnosticInvoker(async (channel, value)=>{
     if (channel==="review:log") return logs.push(String(value));
     throw Error(canary);
@@ -145,8 +145,8 @@ test("all loadout calls, re-review and failed polls log only closed metadata",as
   await assert.rejects(()=>observe("operations:snapshot",{jobId:canary}));
   assert.match(logs.pop()!,/JOB_OBSERVE_FAILED/);
   for (const line of logs) {
-    assert.ok(line.startsWith("[loadout] ") && line.length<180);
-    assert.doesNotMatch(line,/CANARY|710427163|source_sha|choices|review_ref/);
+    assert.ok(line.startsWith("[loadout] ") && Buffer.byteLength(line)<=190, `line too long: ${line}`);
+    assert.doesNotMatch(line,/CANARY|710427163|source_sha|choices|review_ref|preset_name|part=/);
   }
 });
 

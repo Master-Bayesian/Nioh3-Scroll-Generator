@@ -42,5 +42,33 @@
       "Fence": false
     },
     "expected": "Invariant RecoveryBlocksWrite is violated"
+  },
+  {
+    "name": "drop-EmptyOnly",
+    "overrides": {
+      "EmptyOnly": false
+    },
+    "expected": "Invariant EmptySlotOnly is violated"
+  },
+  {
+    "name": "drop-LocalOnly",
+    "overrides": {
+      "LocalOnly": false
+    },
+    "expected": "Invariant VerifiedLocalOwnership is violated"
+  },
+  {
+    "name": "drop-TargetProfileOnly",
+    "overrides": {
+      "TargetProfileOnly": false
+    },
+    "expected": "Invariant NoForeignProfileLeak is violated"
+  },
+  {
+    "name": "drop-SingleTx",
+    "overrides": {
+      "SingleTx": false
+    },
+    "expected": "Invariant AtomicPresetCommit is violated"
   }
 ]

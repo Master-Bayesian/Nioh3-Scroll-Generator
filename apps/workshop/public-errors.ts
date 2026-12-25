@@ -10,6 +10,11 @@ export const loadoutMessages: Record<string,string> = {
   LOADOUT_FIELD: "配装包含无法核实的数值，请检查物品。",
   LOADOUT_AMBIGUOUS: "无法唯一匹配配装物品，请重新选择。",
   LOADOUT_CAPACITY: "物品空间不足，请减少选择或清理库存。",
+  LOADOUT_PRESET_OCCUPIED: "所选神社战斗准备栏位已有配装，请选择空栏位。",
+  LOADOUT_PRESET_NAME_INVALID: "预设名称无效：最多 32 个字符，且不能包含控制符或特殊扩展字符。",
+  LOADOUT_PRESET_FULL: "神社战斗准备的 20 个栏位已满，请先在游戏内删除一个空出位置。",
+  LOADOUT_MISSING_ITEMS: "仍有缺失或不可用的配装物品，请先补齐并在游戏内揭秘绘卷后再写入。",
+  LOADOUT_COVERAGE_INCOMPLETE: "当前存档库存未完整核实，为确保安全已阻止写入配装。",
 };
 export function loadoutError(error: unknown) {
   if (/SAVE_VIEW_STALE|SAVE_PLAN_EXPIRED|SAVE_PLAN_IDENTITY_MISMATCH/.test(String(error))) return loadoutMessages.LOADOUT_STALE;

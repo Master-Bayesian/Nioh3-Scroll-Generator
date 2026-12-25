@@ -70,11 +70,59 @@ export type LoadoutV1 = {
   };
 };
 
+export type LoadoutCapability = "inspect" | "export" | "review" | "prepare_items" | "prepare_preset";
+export type LoadoutPresetBlocker =
+  | "coverage_incomplete"
+  | "ambiguous_matches"
+  | "missing_items"
+  | "ineligible_items"
+  | "storehouse_capacity"
+  | "no_empty_preset_slot"
+  | "empty_loadout"
+  | "unsupported_feature";
+export type LoadoutEquipBlocker =
+  | "coverage_incomplete"
+  | "ambiguous_matches"
+  | "missing_items"
+  | "ineligible_items"
+  | "items_in_storage"
+  | "equip_incompatible"
+  | "unsupported_feature";
+export type LoadoutWriteReadiness = {
+  empty_preset_slots: number[];
+  occupied_positions_count: number;
+  resolved_held_count: number;
+  resolved_storage_count: number;
+  resolved_scroll_count: number;
+  already_locked_count: number;
+  to_lock_count: number;
+  preset_ready: boolean;
+  preset_blockers: LoadoutPresetBlocker[];
+  equip_ready: boolean;
+  equip_blockers: LoadoutEquipBlocker[];
+};
+export type LoadoutPresetPreview = {
+  preset_index: number;
+  preset_name: string;
+  positions_written: number;
+  distinct_items: number;
+  held_items: number;
+  storage_items: number;
+  scroll_items: number;
+  items_newly_locked: number;
+  items_already_locked: number;
+  profile_source: "target_save";
+};
+export type LoadoutPresetPlan = Omit<SavePlan, "kind" | "preview"> & {
+  kind: "edit";
+  preview: { loadout_preset: LoadoutPresetPreview };
+};
+
 type Header = { index: number; occupied: boolean; level: number; name: string | null; utc_seconds: string };
 export type LoadoutIndex = {
   snapshot_ref: string; build: "3.0.2.0"; active: Character; coverage: Coverage[];
   presets: [...Eight<Header>, ...Eight<Header>, Header, Header, Header, Header];
-  capabilities: ("inspect" | "export" | "review" | "prepare_items")[];
+  capabilities: LoadoutCapability[];
 } & ({ source_kind: "save"; source_sha256: string } | { source_kind: "runtime"; source_sha256: null });
 export type LoadoutDetail = Pick<LoadoutV1, "styles" | "cores" | "coverage"> & {
   selection: Selection;
@@ -88,6 +136,7 @@ export type LoadoutReview = {
   rows: { ref: LocalId; status: Binding; exclusion: LoadoutExclusion | null; eligible: Family | null; choices: string[]; audit: Audit }[];
   counts: { matched: number; missing: number; storage: number; ambiguous: number; eligible: number };
   blocked: boolean; unsupported: LocalId[]; unchanged: LocalId[]; eligible_families: Family[];
+  write_readiness: LoadoutWriteReadiness;
 };
 type Save = { save_id: string };
 type Target = Save & { source_sha256: string };
@@ -100,6 +149,12 @@ export type LoadoutParams = {
   // Keep original JSON text for duplicate-key and byte-limit checks in the worker.
   "save.loadout_review": Target & { package: string; scope: Family | "all"; choices: { ref: LocalId; choice_ref: string }[] };
   "save.prepare_loadout_items": Target & { review_ref: string; family: Family; selected_refs: LocalId[] };
+  "save.prepare_loadout_preset": Target & {
+    review_ref: string;
+    preset_index: number;
+    preset_name: string;
+    lock_referenced_items: true;
+  };
 };
 export type LoadoutMethod = keyof LoadoutParams;
 export type LoadoutRequest = {
@@ -117,4 +172,5 @@ export type LoadoutResults = {
   "runtime.loadout_detail": { loadout_detail: LoadoutDetail };
   "save.loadout_review": { loadout_review: LoadoutReview };
   "save.prepare_loadout_items": Preparation<"edit", "equipment"> | Preparation<"install_many", "scroll">;
+  "save.prepare_loadout_preset": LoadoutPresetPlan;
 };

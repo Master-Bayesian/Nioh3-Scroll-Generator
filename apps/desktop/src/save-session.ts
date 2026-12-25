@@ -197,6 +197,23 @@ export class SaveSession {
       ...draft, save_id: snapshot.save_id, source_sha256: snapshot.source_sha256,
     } }), view);
   }
+  async prepareLoadoutPreset(
+    view: ViewSnapshot,
+    request: Omit<import('../../../packages/contracts/loadout').LoadoutParams['save.prepare_loadout_preset'], 'save_id' | 'source_sha256'>,
+  ) {
+    if (this.state.plan) throw new Error('REVIEWED_PLAN_REQUIRED');
+    const draft = structuredClone(request);
+    const plan = await this.prepare(snapshot => this.gateway.execute({
+      method: 'save.prepare_loadout_preset',
+      params: { ...draft, save_id: snapshot.save_id, source_sha256: snapshot.source_sha256 },
+    }), view);
+    const preview = (plan.preview as { loadout_preset?: import('../../../packages/contracts/loadout').LoadoutPresetPreview }).loadout_preset;
+    if (plan.kind !== 'edit' || !preview || preview.preset_index !== draft.preset_index || preview.profile_source !== 'target_save') {
+      await this.discard();
+      throw new Error('SAVE_PLAN_IDENTITY_MISMATCH');
+    }
+    return plan as import('../../../packages/contracts/loadout').LoadoutPresetPlan;
+  }
   prepareEquipmentBatch(saveId: string, source: string, selection: import('../../../packages/contracts/equipment-batch').Selection) {
     const snapshot = this.snapshot();
     if (this.state.plan) throw new Error('REVIEWED_PLAN_REQUIRED');

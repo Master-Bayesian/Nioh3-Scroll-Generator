@@ -1287,3 +1287,46 @@ fn affix_schema_closed_and_bound() -> Result<(), String> {
     assert!(merge_editor_extension(&mut req, &mut res, raw).is_err());
     Ok(())
 }
+
+#[test]
+fn loadout_preset_module_a_schema_closed_and_module_b_deferred() -> Result<(), String> {
+    let mut c =
+        Contract::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/contracts"))?;
+    c.enable_pc30001()?;
+    assert_eq!(
+        c.digest(),
+        "e72032aba64cbeb56f679a3d4d03372965f99c6dda565bc3fae45b5a1dbacef7"
+    );
+    let hash = "a".repeat(64);
+    let save = "b".repeat(32);
+    let mut req = json!({
+        "protocol": 1,
+        "id": "preset-1",
+        "method": "save.prepare_loadout_preset",
+        "params": {
+            "save_id": save,
+            "source_sha256": hash,
+            "review_ref": hash,
+            "preset_index": 0,
+            "preset_name": "Shrine 1",
+            "lock_referenced_items": true
+        }
+    });
+    assert!(c.request_valid(&req));
+    req["params"]["lock_referenced_items"] = json!(false);
+    assert!(!c.request_valid(&req));
+    req["params"]["lock_referenced_items"] = json!(true);
+    req["params"]["preset_index"] = json!(20);
+    assert!(!c.request_valid(&req));
+    req["params"]["preset_index"] = json!(0);
+    req["params"]["preset_name"] = json!("x".repeat(33));
+    assert!(!c.request_valid(&req));
+    assert!(!c.request_valid(&json!({
+        "protocol": 1, "id": "b", "method": "save.prepare_loadout_equip",
+        "params": {"save_id": save, "source_sha256": hash, "review_ref": hash, "lock_equipped_items": true}
+    })));
+    assert!(!c.request_valid(&json!({
+        "protocol": 1, "id": "rt", "method": "runtime.prepare_loadout_preset", "params": {}
+    })));
+    Ok(())
+}

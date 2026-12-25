@@ -320,6 +320,10 @@ pub enum ProductPlanData {
     ShuraJade {
         edit: crate::shura_jade::Edit,
     },
+    /// Module A atomic Shrine Battle Preparation preset write + item locks.
+    LoadoutPresetWrite {
+        plan: crate::loadout::LoadoutPresetWritePlan,
+    },
 }
 
 /// The product operation a plan represents.
@@ -1648,6 +1652,21 @@ impl SaveTransactionHost {
         )
     }
 
+    /// Prepare an atomic Shrine Battle Preparation preset write (`PlanKind::Edit`).
+    pub fn plan_loadout_preset(
+        &self,
+        save_path: &Path,
+        expected_source_sha256: &str,
+        plan: crate::loadout::LoadoutPresetWritePlan,
+    ) -> Result<SavePlan, SaveReadError> {
+        self.plan_product(
+            PlanKind::Edit,
+            save_path,
+            expected_source_sha256,
+            ProductPlanData::LoadoutPresetWrite { plan },
+        )
+    }
+
     /// Prepare an in-place delete of occupied slots.
     pub fn plan_delete(
         &self,
@@ -2577,6 +2596,9 @@ impl SaveTransactionHost {
                         host.unlock_equipment(*options)?
                     }
                     ProductPlanData::ShuraJade { edit } => host.edit_shura_jade(*edit)?,
+                    ProductPlanData::LoadoutPresetWrite { plan } => {
+                        host.write_loadout_preset(plan)?
+                    }
                 };
                 let container = crate::crypto::encrypt_container(&planned.plaintext)?;
                 Ok(PreparedBytes {

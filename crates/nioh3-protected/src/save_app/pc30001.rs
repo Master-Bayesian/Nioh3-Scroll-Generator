@@ -541,6 +541,7 @@ impl SaveSource {
             | "loadout_detail"
             | "loadout_review"
             | "prepare_loadout_items"
+            | "prepare_loadout_preset"
             | "equipment_collection"
             | "equipment_batch_review"
             | "prepare_equipment_batch"

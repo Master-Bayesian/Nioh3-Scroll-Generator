@@ -2241,6 +2241,10 @@ fn loadout_closed_jobs_and_frozen_digest() -> Result<(), String> {
                 "save.prepare_loadout_items",
                 json!({"save_id":save,"source_sha256":hash,"family":"equipment","review_ref":hash,"selected_refs":["r01"]}),
             ),
+            (
+                "save.prepare_loadout_preset",
+                json!({"save_id":save,"source_sha256":hash,"review_ref":hash,"preset_index":0,"preset_name":"Preset 1","lock_referenced_items":true}),
+            ),
         ] {
             if !method.starts_with(role) {
                 continue;
@@ -2259,7 +2263,12 @@ fn loadout_closed_jobs_and_frozen_digest() -> Result<(), String> {
             {"ref":"r03","status":"missing","eligible":null,"exclusion":"equipment_equivalence_mismatch","choices":[],"audit":"unverified"},
             {"ref":"r04","status":"unverified_coverage","eligible":null,"exclusion":"unverified_coverage","choices":[],"audit":"unverified"},
             {"ref":"r05","status":"missing","eligible":null,"exclusion":"capacity_full","choices":[],"audit":"unverified"}
-        ],"counts":{"matched":0,"missing":4,"storage":0,"eligible":0,"ambiguous":0},"blocked":true,"unchanged":["r01","r02","r03","r04","r05"],"unsupported":["r01","r02","r03","r04","r05"],"eligible_families":[]}}});
+        ],"counts":{"matched":0,"missing":4,"storage":0,"eligible":0,"ambiguous":0},"blocked":true,"unchanged":["r01","r02","r03","r04","r05"],"unsupported":["r01","r02","r03","r04","r05"],"eligible_families":[],"write_readiness":{
+            "empty_preset_slots":[0,1,2],"occupied_positions_count":5,"resolved_held_count":0,
+            "resolved_storage_count":0,"resolved_scroll_count":0,"already_locked_count":0,
+            "to_lock_count":0,"preset_ready":false,"preset_blockers":["missing_items"],
+            "equip_ready":false,"equip_blockers":["unsupported_feature"]
+        }}}});
         assert!(schemas.response.is_valid(&reply));
         let mut bad_excl = reply.clone();
         bad_excl["result"]["loadout_review"]["rows"][0]["exclusion"] = json!("freeform_reason");
@@ -2274,6 +2283,43 @@ fn loadout_closed_jobs_and_frozen_digest() -> Result<(), String> {
         reply["result"]["loadout_review"]["account"] = json!(1);
         assert!(!schemas.response.is_valid(&reply));
 
+        // Module A preset prepare request/response bounds and Module B strict deferral.
+        let mut preset_req = json!({"protocol":1,"id":"p","method":"save.prepare_loadout_preset","params":{
+            "save_id":save,"source_sha256":hash,"review_ref":hash,"preset_index":3,
+            "preset_name":"Preset 4","lock_referenced_items":true
+        }});
+        assert!(schemas.request.is_valid(&preset_req));
+        preset_req["params"]["lock_referenced_items"] = json!(false);
+        assert!(!schemas.request.is_valid(&preset_req));
+        preset_req["params"]["lock_referenced_items"] = json!(true);
+        preset_req["params"]["preset_index"] = json!(20);
+        assert!(!schemas.request.is_valid(&preset_req));
+        preset_req["params"]["preset_index"] = json!(0);
+        preset_req["params"]["preset_name"] = json!("a".repeat(33));
+        assert!(!schemas.request.is_valid(&preset_req));
+        assert!(!schemas.request.is_valid(
+            &json!({"protocol":1,"id":"b","method":"save.prepare_loadout_equip","params":{
+                "save_id":save,"source_sha256":hash,"review_ref":hash,"lock_equipped_items":true
+            }})
+        ));
+        assert!(!schemas.request.is_valid(
+            &json!({"protocol":1,"id":"r","method":"runtime.prepare_loadout_preset","params":{}})
+        ));
+        let preset_plan = json!({"plan_id":"plan-1","save_id":save,"kind":"edit","source_sha256":hash,"expires_in_seconds":600,
+        "preview":{"loadout_preset":{
+            "preset_index":3,"preset_name":"Preset 4","positions_written":5,"distinct_items":5,
+            "held_items":3,"storage_items":1,"scroll_items":1,"items_newly_locked":4,
+            "items_already_locked":1,"profile_source":"target_save"
+        }}});
+        let preset_job = json!({"protocol":1,"id":"p","ok":true,"result":{
+            "job_id":"a".repeat(32),"kind":"save.prepare_loadout_preset","state":"completed","sequence":2,
+            "cancellable":false,"progress":null,"result":preset_plan,"error":null
+        }});
+        assert!(schemas.response.is_valid(&preset_job));
+        let mut swapped_preset = preset_job.clone();
+        swapped_preset["result"]["kind"] = json!("save.prepare_loadout_items");
+        assert!(!schemas.response.is_valid(&swapped_preset));
+
         // FB-07: shortcut_counts_unavailable is accepted in closed coverage arrays.
         let presets: Vec<_> = (0..20)
             .map(|index| json!({"index":index,"occupied":false,"level":0,"name":null,"utc_seconds":"0"}))
@@ -2283,9 +2329,17 @@ fn loadout_closed_jobs_and_frozen_digest() -> Result<(), String> {
             "source_sha256": if role == "save" { json!(hash) } else { Value::Null },
             "build":"3.0.2.0","active":{"level":1,"attributes":[1,1,1,1,1,1,1]},
             "presets":presets,"coverage":["opaque_configuration","shortcut_counts_unavailable"],
-            "capabilities":["inspect","export"]
+            "capabilities": if role == "save" {
+                json!(["inspect","export","review","prepare_items","prepare_preset"])
+            } else {
+                json!(["inspect","export"])
+            }
         }}});
         assert!(schemas.response.is_valid(&idx));
+        let mut bad_cap = idx.clone();
+        bad_cap["result"]["loadout_index"]["capabilities"] =
+            json!(["inspect", "export", "prepare_equip"]);
+        assert!(!schemas.response.is_valid(&bad_cap));
         idx["result"]["loadout_index"]["coverage"] = json!(["unknown_coverage_flag"]);
         assert!(!schemas.response.is_valid(&idx));
 

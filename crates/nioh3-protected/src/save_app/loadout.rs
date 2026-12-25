@@ -2,14 +2,22 @@
 //! target and reconstruct every selected addition before admitting one plan.
 use super::*;
 use crate::loadout::{
-    audit, decode_error, equivalent, fail, fits, invalid, ordinal, parse, project, recipe,
-    references, role, selection, stale, status, unsupported,
+    audit, decode_error, equivalent, fail, fits, invalid, ordinal, parse, preset_preview_json,
+    project, recipe, references, role, selection, stale, status, unsupported, write_error,
+    write_readiness_json,
 };
 use nioh3_domain::loadout::{
-    resolve, Bank, Binding, Coverage, Demand, Payload, ReadOnlySnapshot, Role as ItemRole, BUILD,
+    encode_preset_name_utf16, resolve, Bank, Binding, Coverage, Demand, EquipBlocker, Payload,
+    PresetBlocker, PresetIndex, ReadOnlySnapshot, Role as ItemRole, WriteError, WriteReadiness,
+    BUILD, MAX_RECORDS,
+};
+use nioh3_save::loadout::{
+    empty_preset_slots, prepare_loadout_preset, tag_ranges, LoadoutPresetWritePlan, LocalBank,
+    ResolvedLocalRef,
 };
 use nioh3_save::transform::SaveTransformHost;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 type Result<T> = std::result::Result<T, HostError>;
 pub(super) struct Review {
@@ -95,6 +103,7 @@ fn scroll_install_exclusion(error: nioh3_save::SaveReadError) -> CreateExclusion
         | SaveReadError::AllocationValue { .. }
         | SaveReadError::InvalidTransform { .. }
         | SaveReadError::ShuraJadeGain(_)
+        | SaveReadError::LoadoutWrite(_)
         | SaveReadError::TamperedRecord { .. }
         | SaveReadError::PlanTargetMismatch { .. }
         | SaveReadError::InjectedFault { .. }
@@ -407,7 +416,15 @@ impl Target<'_> {
             }
     }
 
-    fn review(&mut self, params: &Value, package: &Value) -> Result<Value> {
+    fn review_with_readiness(
+        &mut self,
+        params: &Value,
+        package: &Value,
+    ) -> Result<(
+        Value,
+        WriteReadiness,
+        [Option<ResolvedLocalRef>; MAX_RECORDS],
+    )> {
         let records = package["records"].as_array().ok_or_else(invalid)?;
         let pc = self.installed.equipment;
         for i in 0..30 {
@@ -561,15 +578,219 @@ impl Target<'_> {
                 "exclusion": exclusion, "eligible": create, "choices": choices
             }));
         }
-        Ok(json!({
+
+        let (readiness, resolved_positions) =
+            self.compute_write_readiness(package, records, &assigned, &ineligible)?;
+        let result = json!({
             "rows": rows,
             "counts": {
                 "matched": matched, "missing": missing, "storage": storage,
                 "ambiguous": ambiguous, "eligible": eligible
             },
             "blocked": ambiguous > 0 || (eligible == 0 && matched + storage + inactive != records.len()),
-            "unsupported": excluded, "unchanged": unchanged, "eligible_families": families
-        }))
+            "unsupported": excluded,
+            "unchanged": unchanged,
+            "eligible_families": families,
+            "write_readiness": write_readiness_json(&readiness),
+        });
+        Ok((result, readiness, resolved_positions))
+    }
+
+    fn review(&mut self, params: &Value, package: &Value) -> Result<Value> {
+        Ok(self.review_with_readiness(params, package)?.0)
+    }
+
+    fn compute_write_readiness(
+        &self,
+        package: &Value,
+        records: &[Value],
+        assigned: &[Demand],
+        ineligible: &[bool],
+    ) -> Result<(WriteReadiness, [Option<ResolvedLocalRef>; MAX_RECORDS])> {
+        let plain = self.inventory.decrypted().as_bytes();
+        let pc = self.installed.equipment;
+        let empty_slots = empty_preset_slots(plain).map_err(write_error)?;
+        let ranges = tag_ranges(plain).map_err(write_error)?;
+        let bank_start = |tag: u32, expected_bytes: usize| -> Option<usize> {
+            let r = ranges.get(&tag)?;
+            if r.len() != 4 + expected_bytes {
+                return None;
+            }
+            let cnt = u32::from_le_bytes(plain[r.start..r.start + 4].try_into().ok()?) as usize;
+            (cnt == expected_bytes).then_some(r.start + 4)
+        };
+        let held_start = bank_start(0x938a61dd, 2500 * 240);
+        let storage_start = bank_start(0xfe422a50, 4000 * 232);
+        let scroll_start = bank_start(0xd73a7c7f, 400 * 232);
+
+        let mut blockers: BTreeSet<PresetBlocker> = BTreeSet::new();
+        if self.view.coverage != Coverage::Complete {
+            blockers.insert(PresetBlocker::CoverageIncomplete);
+        }
+        if empty_slots.is_empty() {
+            blockers.insert(PresetBlocker::NoEmptyPresetSlot);
+        }
+
+        let mut occupied_positions_count = 0usize;
+        let mut distinct_resolved: BTreeMap<(LocalBank, usize), bool> = BTreeMap::new();
+        let mut seen_core_ids: BTreeSet<u64> = BTreeSet::new();
+        let mut seen_id_owners: BTreeMap<u64, (LocalBank, usize)> = BTreeMap::new();
+        let mut resolved_positions: [Option<ResolvedLocalRef>; MAX_RECORDS] = Default::default();
+        let magic = self.view.active.attributes[6];
+
+        for (pos, resolved_slot) in resolved_positions.iter_mut().enumerate() {
+            let id = references(package, pos);
+            if id.is_null() {
+                continue;
+            }
+            occupied_positions_count += 1;
+            let Some(rec_idx) = records.iter().position(|r| r["ref"] == *id) else {
+                blockers.insert(PresetBlocker::MissingItems);
+                continue;
+            };
+            match &assigned[rec_idx] {
+                Demand::Available(_) => {
+                    blockers.insert(PresetBlocker::AmbiguousMatches);
+                }
+                Demand::Exhausted => {
+                    blockers.insert(PresetBlocker::MissingItems);
+                }
+                Demand::Absent => {
+                    if ineligible[rec_idx] {
+                        blockers.insert(PresetBlocker::IneligibleItems);
+                    } else if self.view.coverage == Coverage::Complete {
+                        blockers.insert(PresetBlocker::MissingItems);
+                    } else {
+                        blockers.insert(PresetBlocker::CoverageIncomplete);
+                    }
+                }
+                Demand::Assigned(local_idx) => {
+                    let local = &self.view.inventory[*local_idx];
+                    let item_role = ItemRole::at(pos);
+                    let bank_ok = match (item_role, local.bank) {
+                        (ItemRole::Scroll, Bank::ScrollMain)
+                        | (ItemRole::Equipment | ItemRole::SoulCore, Bank::Held | Bank::Storage) => {
+                            true
+                        }
+                        (ItemRole::Scroll, Bank::Held | Bank::Storage)
+                        | (ItemRole::Equipment | ItemRole::SoulCore, Bank::ScrollMain) => false,
+                    };
+                    let magic_ok = if pos >= 22 {
+                        pc.r.soul_core_magic_threshold(pos - 22)
+                            .is_some_and(|req| magic >= req)
+                    } else {
+                        true
+                    };
+                    let slot_style_ok = pc.r.item_fits_slot_and_style(local.payload.id(), pos);
+                    let flag_ok = local.payload.preset_eligible(item_role);
+                    let id64 = local.payload.identity().0;
+                    let key = local.payload.key();
+                    let local_bank = LocalBank::from_bank(local.bank);
+                    let bank_slot = (local_bank, local.index);
+                    let core_unique_ok = if pos >= 22 {
+                        seen_core_ids.insert(id64)
+                    } else {
+                        true
+                    };
+                    let id_owner_ok = if id64 == 0 || key == 0 {
+                        false
+                    } else if let Some(&prev) = seen_id_owners.get(&id64) {
+                        prev == bank_slot
+                    } else {
+                        seen_id_owners.insert(id64, bank_slot);
+                        true
+                    };
+
+                    if !bank_ok
+                        || !flag_ok
+                        || !slot_style_ok
+                        || !magic_ok
+                        || !core_unique_ok
+                        || !id_owner_ok
+                    {
+                        blockers.insert(PresetBlocker::IneligibleItems);
+                        continue;
+                    }
+
+                    let raw_slice = match local.bank {
+                        Bank::Held => held_start.and_then(|base| {
+                            let start = base + local.index * 240;
+                            plain.get(start..start + 240)
+                        }),
+                        Bank::Storage => storage_start.and_then(|base| {
+                            let start = base + local.index * 232;
+                            plain.get(start..start + 232)
+                        }),
+                        Bank::ScrollMain => scroll_start.and_then(|base| {
+                            let start = base + local.index * 232;
+                            plain.get(start..start + 232)
+                        }),
+                    };
+                    let Some(raw) = raw_slice.filter(|raw| raw[..0xe8] == local.payload.0) else {
+                        blockers.insert(PresetBlocker::CoverageIncomplete);
+                        continue;
+                    };
+
+                    distinct_resolved.insert(bank_slot, local.payload.is_locked());
+                    *resolved_slot = Some(ResolvedLocalRef {
+                        bank: local_bank,
+                        slot_index: local.index,
+                        item_id: local.payload.id(),
+                        inventory_key: key,
+                        identity64: id64,
+                        expected_record_sha256: nioh3_save::sha256_hex(raw),
+                    });
+                }
+            }
+        }
+
+        if occupied_positions_count == 0 {
+            blockers.insert(PresetBlocker::EmptyLoadout);
+        }
+
+        let resolved_held_count = distinct_resolved
+            .keys()
+            .filter(|(bank, _)| *bank == LocalBank::Held)
+            .count();
+        let resolved_storage_count = distinct_resolved
+            .keys()
+            .filter(|(bank, _)| *bank == LocalBank::Storage)
+            .count();
+        let resolved_scroll_count = distinct_resolved
+            .keys()
+            .filter(|(bank, _)| *bank == LocalBank::ScrollMain)
+            .count();
+        let already_locked_count = distinct_resolved.values().filter(|&&locked| locked).count();
+        let to_lock_count = distinct_resolved.len().saturating_sub(already_locked_count);
+
+        let occupied_held = self
+            .view
+            .inventory
+            .iter()
+            .filter(|r| r.bank == Bank::Held)
+            .count();
+        if resolved_storage_count > HELD_EQUIPMENT_LIMIT.saturating_sub(occupied_held) {
+            blockers.insert(PresetBlocker::StorehouseCapacity);
+        }
+
+        let preset_blockers: Vec<PresetBlocker> = blockers.into_iter().collect();
+        let preset_ready = preset_blockers.is_empty();
+        Ok((
+            WriteReadiness {
+                empty_preset_slots: empty_slots,
+                occupied_positions_count,
+                resolved_held_count,
+                resolved_storage_count,
+                resolved_scroll_count,
+                already_locked_count,
+                to_lock_count,
+                preset_ready,
+                preset_blockers,
+                equip_ready: false,
+                equip_blockers: vec![EquipBlocker::UnsupportedFeature],
+            },
+            resolved_positions,
+        ))
     }
 }
 
@@ -641,6 +862,107 @@ impl SaveApplication {
             })
             .ok_or_else(stale)?;
         target.installed.check_write().map_err(|_| unsupported())?;
+        if op == "prepare_loadout_preset" {
+            let (fresh_review, readiness, resolved_positions) =
+                target.review_with_readiness(&review.params, &review.package)?;
+            if fresh_review != review.result {
+                return Err(stale());
+            }
+            if params["lock_referenced_items"] != Value::Bool(true) {
+                return Err(unsupported());
+            }
+            let preset_index = params["preset_index"]
+                .as_u64()
+                .and_then(|n| u8::try_from(n).ok())
+                .filter(|&i| PresetIndex::new(i).is_some())
+                .ok_or_else(|| write_error(WriteError::Reference))?;
+            let raw_name = params["preset_name"]
+                .as_str()
+                .ok_or_else(|| write_error(WriteError::PresetNameInvalid))?;
+            let (_, preset_name_utf16) = encode_preset_name_utf16(raw_name).map_err(write_error)?;
+
+            if readiness
+                .preset_blockers
+                .contains(&PresetBlocker::CoverageIncomplete)
+            {
+                return Err(write_error(WriteError::CoverageIncomplete));
+            }
+            if readiness
+                .preset_blockers
+                .contains(&PresetBlocker::AmbiguousMatches)
+            {
+                return Err(write_error(WriteError::Ambiguous));
+            }
+            if readiness
+                .preset_blockers
+                .contains(&PresetBlocker::NoEmptyPresetSlot)
+            {
+                return Err(write_error(WriteError::PresetFull));
+            }
+            if !readiness.empty_preset_slots.contains(&preset_index) {
+                return Err(write_error(WriteError::PresetOccupied));
+            }
+            if readiness
+                .preset_blockers
+                .contains(&PresetBlocker::EmptyLoadout)
+                || readiness
+                    .preset_blockers
+                    .contains(&PresetBlocker::MissingItems)
+                || readiness
+                    .preset_blockers
+                    .contains(&PresetBlocker::IneligibleItems)
+            {
+                return Err(write_error(WriteError::MissingItems));
+            }
+            if readiness
+                .preset_blockers
+                .contains(&PresetBlocker::StorehouseCapacity)
+            {
+                return Err(write_error(WriteError::Capacity));
+            }
+            if !readiness.preset_ready {
+                return Err(write_error(WriteError::Unsupported));
+            }
+
+            let plain = inventory.decrypted().as_bytes();
+            let utc_seconds = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_err(|_| write_error(WriteError::Layout))?
+                .as_secs();
+            let raw_plan = LoadoutPresetWritePlan {
+                expected_plaintext_sha256: nioh3_save::sha256_hex(plain),
+                preset_index,
+                preset_name_utf16,
+                utc_seconds,
+                positions: resolved_positions,
+                lock_referenced_items: true,
+                skill_order: Some(pc.r.skill_key_order()),
+                prestige_order: Some(pc.r.prestige_key_order()),
+                expected_preset_sha256: String::new(),
+                expected_output_plaintext_sha256: String::new(),
+            };
+            let (frozen_plan, preview) =
+                prepare_loadout_preset(plain, raw_plan).map_err(write_error)?;
+            let save_plan = host
+                .plan_loadout_preset(path, &hash, frozen_plan)
+                .map_err(|err| {
+                    if let nioh3_save::SaveReadError::LoadoutWrite(we) = err {
+                        write_error(we)
+                    } else {
+                        stale()
+                    }
+                })?;
+            return Ok(self.plan_payload(
+                &id,
+                &hash,
+                "edit",
+                save_plan,
+                preset_preview_json(&preview),
+            ));
+        }
+        if op != "prepare_loadout_items" {
+            return Err(unsupported());
+        }
         if target.review(&review.params, &review.package)? != review.result {
             return Err(stale());
         }

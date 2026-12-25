@@ -9,7 +9,7 @@ const publicKinds = new Set<string>([
   'runtime.shura_jade_edit', 'runtime.shura_jade_recover', 'save.shura_jade_snapshot', 'save.shura_jade_prepare',
   'save.equipment_affix_search', 'save.character', 'save.grace_search', 'save.scroll_completion_plan', 'runtime.scroll_completion_plan', 'save.prepare_character_edit', 'runtime.character_edit',
   'save.loadout_index', 'runtime.loadout_index', 'save.loadout_detail', 'runtime.loadout_detail',
-  'save.loadout_review', 'save.prepare_loadout_items',
+  'save.loadout_review', 'save.prepare_loadout_items', 'save.prepare_loadout_preset',
   'save.equipment_collection',
   'runtime.equipment_collection',
   'save.equipment_batch_review',

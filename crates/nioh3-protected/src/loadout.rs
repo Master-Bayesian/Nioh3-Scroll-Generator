@@ -30,6 +30,53 @@ pub fn decode_error(e: Error) -> HostError {
         Error::Ambiguous => "LOADOUT_AMBIGUOUS",
     })
 }
+pub fn write_error(e: WriteError) -> HostError {
+    fail(match e {
+        WriteError::Layout => "LOADOUT_LAYOUT",
+        WriteError::Reference => "LOADOUT_REFERENCE",
+        WriteError::Field => "LOADOUT_FIELD",
+        WriteError::Ambiguous => "LOADOUT_AMBIGUOUS",
+        WriteError::Capacity => "LOADOUT_CAPACITY",
+        WriteError::Unsupported => "LOADOUT_UNSUPPORTED",
+        WriteError::Stale => "LOADOUT_STALE",
+        WriteError::PresetOccupied => "LOADOUT_PRESET_OCCUPIED",
+        WriteError::PresetNameInvalid => "LOADOUT_PRESET_NAME_INVALID",
+        WriteError::PresetFull => "LOADOUT_PRESET_FULL",
+        WriteError::MissingItems => "LOADOUT_MISSING_ITEMS",
+        WriteError::CoverageIncomplete => "LOADOUT_COVERAGE_INCOMPLETE",
+    })
+}
+pub fn write_readiness_json(r: &WriteReadiness) -> Value {
+    json!({
+        "empty_preset_slots": r.empty_preset_slots,
+        "occupied_positions_count": r.occupied_positions_count,
+        "resolved_held_count": r.resolved_held_count,
+        "resolved_storage_count": r.resolved_storage_count,
+        "resolved_scroll_count": r.resolved_scroll_count,
+        "already_locked_count": r.already_locked_count,
+        "to_lock_count": r.to_lock_count,
+        "preset_ready": r.preset_ready,
+        "preset_blockers": r.preset_blockers.iter().map(|b| b.as_str()).collect::<Vec<_>>(),
+        "equip_ready": r.equip_ready,
+        "equip_blockers": r.equip_blockers.iter().map(|b| b.as_str()).collect::<Vec<_>>(),
+    })
+}
+pub fn preset_preview_json(p: &PresetWritePreview) -> Value {
+    json!({
+        "loadout_preset": {
+            "preset_index": p.preset_index,
+            "preset_name": p.preset_name,
+            "positions_written": p.positions_written,
+            "distinct_items": p.distinct_items,
+            "held_items": p.held_items,
+            "storage_items": p.storage_items,
+            "scroll_items": p.scroll_items,
+            "items_newly_locked": p.items_newly_locked,
+            "items_already_locked": p.items_already_locked,
+            "profile_source": p.profile_source,
+        }
+    })
+}
 pub fn selection(p: &Value) -> Result<SourceSelection> {
     match p["selection"]["kind"].as_str() {
         Some("preset") => p["selection"]["index"]
@@ -261,7 +308,7 @@ pub fn project(
             .collect::<Vec<_>>();
         let mut caps = vec!["inspect", "export"];
         if save {
-            caps.extend(["review", "prepare_items"])
+            caps.extend(["review", "prepare_items", "prepare_preset"])
         }
         return Ok(json!({"loadout_index":{
             "source_kind": if save {"save"} else {"runtime"}, "snapshot_ref": snapshot,

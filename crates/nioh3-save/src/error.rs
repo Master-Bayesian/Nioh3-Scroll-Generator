@@ -129,6 +129,7 @@ pub enum SaveReadError {
         message: String,
     },
     ShuraJadeGain(nioh3_domain::shura_jade::GainError),
+    LoadoutWrite(nioh3_domain::loadout::WriteError),
     /// A stored plan or receipt failed validation as untrusted input.
     TamperedRecord {
         kind: &'static str,
@@ -163,6 +164,7 @@ impl fmt::Display for SaveReadError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::ShuraJadeGain(error) => error.fmt(formatter),
+            Self::LoadoutWrite(error) => error.fmt(formatter),
             Self::SaveLength { expected, actual } => write!(
                 formatter,
                 "expected a {expected:#x}-byte decrypted user save, got {actual:#x}"

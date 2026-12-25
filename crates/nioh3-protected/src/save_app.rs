@@ -2670,9 +2670,11 @@ impl SaveApplication {
                 self.register(&path)
             }
             "discover" => Ok(self.discover()),
-            "loadout_index" | "loadout_detail" | "loadout_review" | "prepare_loadout_items" => {
-                self.loadout(operation, &params)
-            }
+            "loadout_index"
+            | "loadout_detail"
+            | "loadout_review"
+            | "prepare_loadout_items"
+            | "prepare_loadout_preset" => self.loadout(operation, &params),
             "inventory" => self.inventory(&param_str(&params, "save_id")?),
             "character" => self.character(&param_str(&params, "save_id")?),
             "equipment_collection" | "equipment_batch_review" | "prepare_equipment_batch" => {

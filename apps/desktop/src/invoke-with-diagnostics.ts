@@ -30,7 +30,7 @@ const TRACED_CHANNELS = new Set([
 ]);
 
 const loadoutMethods = new Set(["save.loadout_index","runtime.loadout_index","save.loadout_detail",
-  "runtime.loadout_detail","save.loadout_review","save.prepare_loadout_items"]);
+  "runtime.loadout_detail","save.loadout_review","save.prepare_loadout_items","save.prepare_loadout_preset"]);
 function loadoutMetadata(method:string, started:number, input:unknown, failed:boolean) {
   const params = (input as {params?:{package?:unknown;choices?:unknown;selected_refs?:unknown}} | null)?.params;
   const refs = params?.choices ?? params?.selected_refs;

@@ -497,6 +497,7 @@ fn dispatch(
                             | "save.loadout_detail"
                             | "save.loadout_review"
                             | "save.prepare_loadout_items"
+                            | "save.prepare_loadout_preset"
                     ) | (
                         Role::Runtime,
                         "runtime.loadout_index" | "runtime.loadout_detail"

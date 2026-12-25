@@ -366,6 +366,71 @@
         "method",
         "params"
       ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "protocol": {
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "method": {
+          "const": "save.prepare_loadout_preset"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "save_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "source_sha256": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{64}$",
+              "maxLength": 64
+            },
+            "review_ref": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{64}$",
+              "maxLength": 64
+            },
+            "preset_index": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 19
+            },
+            "preset_name": {
+              "type": "string",
+              "minLength": 0,
+              "maxLength": 32
+            },
+            "lock_referenced_items": {
+              "const": true
+            }
+          },
+          "required": [
+            "save_id",
+            "source_sha256",
+            "review_ref",
+            "preset_index",
+            "preset_name",
+            "lock_referenced_items"
+          ]
+        }
+      },
+      "required": [
+        "protocol",
+        "id",
+        "method",
+        "params"
+      ]
     }
   ],
   "definitions": {
@@ -498,11 +563,12 @@
                   "inspect",
                   "export",
                   "review",
-                  "prepare_items"
+                  "prepare_items",
+                  "prepare_preset"
                 ]
               },
               "minItems": 1,
-              "maxItems": 4
+              "maxItems": 5
             }
           },
           "required": [
@@ -1692,6 +1758,107 @@
               },
               "minItems": 0,
               "maxItems": 2
+            },
+            "write_readiness": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "empty_preset_slots": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 19
+                  },
+                  "minItems": 0,
+                  "maxItems": 20,
+                  "uniqueItems": true
+                },
+                "occupied_positions_count": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 30
+                },
+                "resolved_held_count": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 30
+                },
+                "resolved_storage_count": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 30
+                },
+                "resolved_scroll_count": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 2
+                },
+                "already_locked_count": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 30
+                },
+                "to_lock_count": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 30
+                },
+                "preset_ready": {
+                  "type": "boolean"
+                },
+                "preset_blockers": {
+                  "type": "array",
+                  "items": {
+                    "enum": [
+                      "coverage_incomplete",
+                      "ambiguous_matches",
+                      "missing_items",
+                      "ineligible_items",
+                      "storehouse_capacity",
+                      "no_empty_preset_slot",
+                      "empty_loadout",
+                      "unsupported_feature"
+                    ]
+                  },
+                  "minItems": 0,
+                  "maxItems": 8,
+                  "uniqueItems": true
+                },
+                "equip_ready": {
+                  "type": "boolean"
+                },
+                "equip_blockers": {
+                  "type": "array",
+                  "items": {
+                    "enum": [
+                      "coverage_incomplete",
+                      "ambiguous_matches",
+                      "missing_items",
+                      "ineligible_items",
+                      "items_in_storage",
+                      "equip_incompatible",
+                      "unsupported_feature"
+                    ]
+                  },
+                  "minItems": 0,
+                  "maxItems": 7,
+                  "uniqueItems": true
+                }
+              },
+              "required": [
+                "empty_preset_slots",
+                "occupied_positions_count",
+                "resolved_held_count",
+                "resolved_storage_count",
+                "resolved_scroll_count",
+                "already_locked_count",
+                "to_lock_count",
+                "preset_ready",
+                "preset_blockers",
+                "equip_ready",
+                "equip_blockers"
+              ]
             }
           },
           "required": [
@@ -1702,7 +1869,8 @@
             "blocked",
             "unsupported",
             "unchanged",
-            "eligible_families"
+            "eligible_families",
+            "write_readiness"
           ]
         }
       },
@@ -1865,6 +2033,118 @@
           ]
         }
       ]
+    },
+    "LoadoutPresetPlan": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "plan_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "save_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "kind": {
+          "const": "edit"
+        },
+        "source_sha256": {
+          "type": "string",
+          "pattern": "^[a-fA-F0-9]{64}$",
+          "maxLength": 64
+        },
+        "expires_in_seconds": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 600
+        },
+        "preview": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "loadout_preset": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "preset_index": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 19
+                },
+                "preset_name": {
+                  "type": "string",
+                  "minLength": 0,
+                  "maxLength": 32
+                },
+                "positions_written": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 30
+                },
+                "distinct_items": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 30
+                },
+                "held_items": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 30
+                },
+                "storage_items": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 30
+                },
+                "scroll_items": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 2
+                },
+                "items_newly_locked": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 30
+                },
+                "items_already_locked": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 30
+                },
+                "profile_source": {
+                  "const": "target_save"
+                }
+              },
+              "required": [
+                "preset_index",
+                "preset_name",
+                "positions_written",
+                "distinct_items",
+                "held_items",
+                "storage_items",
+                "scroll_items",
+                "items_newly_locked",
+                "items_already_locked",
+                "profile_source"
+              ]
+            }
+          },
+          "required": [
+            "loadout_preset"
+          ]
+        }
+      },
+      "required": [
+        "plan_id",
+        "save_id",
+        "kind",
+        "source_sha256",
+        "expires_in_seconds",
+        "preview"
+      ]
     }
   },
   "job_kinds": [
@@ -1873,7 +2153,8 @@
     "save.loadout_detail",
     "runtime.loadout_detail",
     "save.loadout_review",
-    "save.prepare_loadout_items"
+    "save.prepare_loadout_items",
+    "save.prepare_loadout_preset"
   ],
   "job_results": {
     "save.loadout_index": "LoadoutIndex",
@@ -1881,6 +2162,7 @@
     "save.loadout_detail": "LoadoutDetail",
     "runtime.loadout_detail": "LoadoutDetail",
     "save.loadout_review": "LoadoutReview",
-    "save.prepare_loadout_items": "LoadoutPlan"
+    "save.prepare_loadout_items": "LoadoutPlan",
+    "save.prepare_loadout_preset": "LoadoutPresetPlan"
   }
 }

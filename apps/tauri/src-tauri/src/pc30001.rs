@@ -190,6 +190,7 @@ pub fn allowed(channel: &str, value: &Value) -> bool {
                     | "runtime.loadout_detail"
                     | "save.loadout_review"
                     | "save.prepare_loadout_items"
+                    | "save.prepare_loadout_preset"
                     | "save.equipment_unlock_preview"
                     | "save.equipment_collection"
                     | "runtime.equipment_collection"

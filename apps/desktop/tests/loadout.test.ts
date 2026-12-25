@@ -15,6 +15,11 @@ const review:LoadoutReview = {
     {ref:"r02",status:"missing",exclusion:null,eligible:"scroll",choices:[],audit:"replayed"},
     {ref:"r03",status:"unsupported",exclusion:null,eligible:null,choices:[],audit:"unknown"},
   ],
+  write_readiness:{
+    empty_preset_slots:[0,1,2],occupied_positions_count:3,resolved_held_count:0,
+    resolved_storage_count:0,resolved_scroll_count:0,already_locked_count:0,to_lock_count:0,
+    preset_ready:false,preset_blockers:["missing_items"],equip_ready:false,equip_blockers:["unsupported_feature"],
+  },
 };
 const checking:State = {phase:"checking",generation:1};
 const reviewed = reduceLoadout(checking,{type:"review",generation:1,result:review,now:0});
@@ -145,6 +150,40 @@ test("SaveSession pins generation, discards without writing and recovers the ori
   await assert.rejects(session.commit(plan.plan_id),/UNCERTAIN_OPERATION/);
   assert.equal((await session.recoverReceipt()).commit_status,"committed");
   assert.deepEqual(calls.slice(-2),["save.commit","save.operation"]);
+});
+
+test("SaveSession.prepareLoadoutPreset pins generation, enforces edit kind and verifies preview echo",async()=>{
+  const calls:string[] = [];
+  const plan:SavePlan = {kind:"edit",plan_id:"preset-plan",save_id:target.save_id,source_sha256:target.source_sha256,
+    expires_in_seconds:60,preview:{loadout_preset:{
+      preset_index:4,preset_name:"Build 5",positions_written:5,distinct_items:5,
+      held_items:3,storage_items:1,scroll_items:1,items_newly_locked:4,
+      items_already_locked:1,profile_source:"target_save",
+    }}};
+  const session = new SaveSession({
+    prepareInstall:async()=>{throw Error("unexpected");},
+    execute:async(command)=>{
+      calls.push(command.method);
+      if (command.method === "save.inventory") return target;
+      if (command.method === "save.operations") return {operations:[]};
+      if (command.method === "save.prepare_loadout_preset") {
+        assert.equal(command.params.lock_referenced_items,true);
+        assert.equal(command.params.source_sha256,target.source_sha256);
+        return plan;
+      }
+      if (command.method === "save.discard") return {discarded:true};
+      throw Error("unexpected operation: "+command.method);
+    },
+  });
+  await session.select({save_id:target.save_id,path:"fixture",account_id:"test",save_slot:2});
+  const params = {review_ref:review.review_ref,preset_index:4,preset_name:"Build 5",lock_referenced_items:true as const};
+  await assert.rejects(session.prepareLoadoutPreset({...target,snapshot_id:"old"},params),/STALE/);
+  const prepared = await session.prepareLoadoutPreset(target,params);
+  assert.equal(prepared.kind,"edit");
+  assert.equal(prepared.preview.loadout_preset.preset_index,4);
+  await assert.rejects(session.prepareLoadoutPreset(target,params),/REVIEWED_PLAN_REQUIRED/);
+  await session.discard();
+  assert.deepEqual(calls,["save.inventory","save.operations","save.prepare_loadout_preset","save.discard"]);
 });
 
 const ALL_EXCLUSIONS: readonly LoadoutExclusion[] = [

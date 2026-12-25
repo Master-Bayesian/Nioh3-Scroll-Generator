@@ -2848,6 +2848,11 @@ R5 初版	R5 First clear	R5 初版
 配装包含无法核实的数值，请检查物品。	Unverified values in loadout. Check the items.	確認できない値があります。アイテムを確認してください。
 无法唯一匹配配装物品，请重新选择。	Match is ambiguous. Choose again.	一致する品を特定できません。選び直してください。
 物品空间不足，请减少选择或清理库存。	Insufficient space. Select fewer items or free up inventory space.	空きが不足しています。選択を減らすか所持品を整理してください。
+所选神社战斗准备栏位已有配装，请选择空栏位。	The selected Shrine preset slot is already occupied. Choose an empty slot.	選択した社の戦闘準備枠は使用中です。空き枠を選んでください。
+预设名称无效：最多 32 个字符，且不能包含控制符或特殊扩展字符。	Invalid preset name: use up to 32 standard characters with no control characters.	プリセット名が無効です。制御文字を含まない32文字以内で入力してください。
+神社战斗准备的 20 个栏位已满，请先在游戏内删除一个空出位置。	All 20 Shrine preset slots are full. Delete one in game to free a slot first.	社の戦闘準備の20枠がすべて埋まっています。先にゲーム内で1枠削除してください。
+仍有缺失或不可用的配装物品，请先补齐并在游戏内揭秘绘卷后再写入。	Required loadout items are still missing or ineligible. Create missing items and reveal any new scrolls in game first.	不足または利用できない装備構成アイテムがあります。不足品を追加し、未解読の絵巻はゲーム内で確認してから書き込んでください。
+当前存档库存未完整核实，为确保安全已阻止写入配装。	Inventory coverage is incomplete for this save; loadout write was blocked for safety.	セーブの所持品範囲を完全に確認できないため、安全のため書き込みを中止しました。
 配装操作未完成，请重新读取后再试。	Loadout operation incomplete. Reload and try again.	操作が完了しませんでした。再読み込みしてお試しください。
 存档 {slot}	Save slot {slot}	セーブ枠{slot}
 未命名	Unnamed	名前なし

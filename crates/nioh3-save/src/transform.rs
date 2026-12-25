@@ -301,6 +301,21 @@ impl SaveTransformHost {
         Ok(self.finish(edited, Vec::new(), checksum))
     }
 
+    /// Write a reviewed Shrine Battle Preparation preset into an empty `0x7D6AB068`
+    /// slot and lock all referenced Held/Storehouse/ScrollMain items in one transform.
+    pub fn write_loadout_preset(
+        &self,
+        plan: &crate::loadout::LoadoutPresetWritePlan,
+    ) -> Result<PlannedWrite, SaveReadError> {
+        let outcome = crate::loadout::apply_loadout_preset(&self.plaintext, plan)
+            .map_err(SaveReadError::LoadoutWrite)?;
+        Ok(self.finish(
+            outcome.plaintext,
+            vec![usize::from(plan.preset_index)],
+            outcome.checksum,
+        ))
+    }
+
     /// Clear occupied records in place without compacting the array.
     ///
     /// Mirrors `prepare_delete` / `delete_many`.

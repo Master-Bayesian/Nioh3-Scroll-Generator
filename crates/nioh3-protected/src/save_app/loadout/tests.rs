@@ -272,11 +272,18 @@ fn synthetic() -> std::result::Result<Vec<u8>, Box<dyn std::error::Error>> {
     for part in [
         field(0xad8691ab, &201u32.to_le_bytes()),
         field(0x7bf6f8b4, &9999u64.to_le_bytes()),
+        array(0xbbfb81a6, 200 * 232, &vec![0; 200 * 232]),
         field(0xf39d4f09, &[0; 4]),
         array(0x6b52db66, 2, &array(0x54b78304, 17, &[255; 68]).repeat(2)),
         array(0xab0e9943, 10, &field(0x36bfe4b6, &[255; 4]).repeat(10)),
         array(0xb9ed21b2, 2, &[shortcut(0), shortcut(1)].concat()),
-        array(0x607e11ff, 7, &[0; 28]),
+        array(
+            0x607e11ff,
+            7,
+            &[10u32, 10, 10, 10, 10, 10, 40]
+                .map(u32::to_le_bytes)
+                .concat(),
+        ),
         array(0x3520992b, 2, &[0; 8]),
         rows(
             0x9bb231a2,
@@ -320,6 +327,7 @@ fn synthetic() -> std::result::Result<Vec<u8>, Box<dyn std::error::Error>> {
         array(0x7083601d, 6, &[0; 12]),
         array(0xe6de8251, 27, &array(0x601f2285, 4, &[0; 8]).repeat(27)),
         field(0x5f81d21b, &1u32.to_le_bytes()),
+        array(0xfb0387e4, 20 * 0x2fb8, &vec![0; 20 * 0x2fb8]),
         array(0x7d6ab068, STRIDE * 20, &vec![0; STRIDE * 20]),
     ] {
         b[at..at + part.len()].copy_from_slice(&part);
@@ -592,7 +600,8 @@ fn loadout_review_prepare_commit_and_reimport(
             | ProductPlanData::Install { .. }
             | ProductPlanData::EquipmentBatch { .. }
             | ProductPlanData::EquipmentUnlock { .. }
-            | ProductPlanData::ShuraJade { .. } => return Err("unexpected plan".into()),
+            | ProductPlanData::ShuraJade { .. }
+            | ProductPlanData::LoadoutPresetWrite { .. } => return Err("unexpected plan".into()),
         };
         assert!(fs::read(&path)? == before);
         let receipt = app.commit(plan_id)?;
@@ -1194,6 +1203,438 @@ fn scroll_install_exclusion_maps_capacity_vs_non_capacity_errors(
         scroll_install_exclusion(full_err),
         CreateExclusion::CapacityFull
     );
+
+    fs::remove_dir_all(tmp)?;
+    Ok(())
+}
+
+#[test]
+fn loadout_golden_preset5_exact_32948_of_32976_parity(
+) -> std::result::Result<(), Box<dyn std::error::Error>> {
+    let (Some(save_path), Some(preset_path), Some(exe)) = (
+        std::env::var_os("LOADOUT_COPY"),
+        std::env::var_os("LOADOUT_PRESET"),
+        std::env::var_os("NIOH3_PC30001_EXECUTABLE"),
+    ) else {
+        return Ok(());
+    };
+    let plain = fs::read(&save_path)?;
+    let actual = fs::read(&preset_path)?;
+    assert_eq!(
+        nioh3_save::sha256_hex(&plain),
+        "2d2217d6a302389e9629b66f8e5cc2d21ffee2cbe24c066056b08e71788572a4"
+    );
+    assert_eq!(
+        nioh3_save::sha256_hex(&actual),
+        "b777ec82a799135a47d087ca7a84ea09589e6b3d9a25291134ed3d7ac0de1650"
+    );
+    let tables = nioh3_pc30001::resources::LoadoutTables::load(Path::new(&exe))?;
+    let pc = crate::pc30001::installed()?;
+    assert_eq!(pc.r.skill_key_order(), tables.skill_order());
+    assert_eq!(pc.r.prestige_key_order(), tables.prestige_order());
+    assert_eq!(tables.skill_order().len(), 1191);
+    assert_eq!(tables.prestige_order().len(), 36);
+
+    let ts = u64::from_le_bytes(actual[0x2ee8..0x2ef0].try_into()?);
+    let synth = nioh3_save::loadout::synthesize_active_preset_slot(
+        &plain,
+        "战斗准备 6",
+        ts,
+        Some(tables.skill_order()),
+        Some(tables.prestige_order()),
+    )?;
+
+    let diffs: Vec<usize> = (0..STRIDE).filter(|&i| synth[i] != actual[i]).collect();
+    let matched = STRIDE - diffs.len();
+    assert_eq!(
+        matched, 32_948,
+        "expected exact 32,948 / 32,976 byte parity; diffs={diffs:?}"
+    );
+    assert_eq!(diffs.len(), 28);
+
+    // Exact 16B uninitialized stack pad (0xE2 0xBD) in 8 empty equipment slots.
+    let expected_stack_pad: [usize; 16] = [
+        0x3136, 0x3137, 0x3306, 0x3307, 0x33ee, 0x33ef, 0x34d6, 0x34d7, 0x35be, 0x35bf, 0x36a6,
+        0x36a7, 0x3876, 0x3877, 0x3b2e, 0x3b2f,
+    ];
+    for pair in expected_stack_pad.as_chunks::<2>().0 {
+        assert_eq!([synth[pair[0]], synth[pair[1]]], [0x00, 0x00]);
+        assert_eq!([actual[pair[0]], actual[pair[1]]], [0xe2, 0xbd]);
+    }
+    // Exact 8B scroll Steam32 account ID (+0x14..+0x17 on both active scrolls).
+    let expected_scroll_steam32: [usize; 8] = [
+        0x38dc, 0x38dd, 0x38de, 0x38df, 0x43bc, 0x43bd, 0x43be, 0x43bf,
+    ];
+    // Exact 4B live clan benefit state delta (rows 2 & 3).
+    let expected_clan_delta: [(usize, u8, u8); 4] = [
+        (0x7d0c, 0x2a, 0x2f),
+        (0x7d10, 0x01, 0x00),
+        (0x7d14, 0x0e, 0x2f),
+        (0x7d18, 0x00, 0x01),
+    ];
+    for &(off, exp_synth, exp_actual) in &expected_clan_delta {
+        assert_eq!(synth[off], exp_synth);
+        assert_eq!(actual[off], exp_actual);
+    }
+
+    let mut expected_all = Vec::with_capacity(28);
+    expected_all.extend_from_slice(&expected_stack_pad);
+    expected_all.extend_from_slice(&expected_scroll_steam32);
+    expected_all.extend(expected_clan_delta.iter().map(|&(off, _, _)| off));
+    expected_all.sort_unstable();
+    assert_eq!(diffs, expected_all);
+    Ok(())
+}
+
+#[test]
+fn loadout_prepare_preset_end_to_end_and_guards(
+) -> std::result::Result<(), Box<dyn std::error::Error>> {
+    let Some(exe) = std::env::var_os("NIOH3_PC30001_EXECUTABLE") else {
+        return Ok(());
+    };
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let tmp = std::env::temp_dir().join(format!("loadout-preset-e2e-{}", new_snapshot_id()));
+    let path = tmp.join("123/SAVEDATA00/SAVEDATA.BIN");
+    fs::create_dir_all(path.parent().ok_or("directory")?)?;
+    let pc = crate::pc30001::installed()?;
+
+    // Pick a Samurai-only melee weapon, a Ninja-only melee weapon, and a Samurai-capable head armor.
+    let samurai_weapon =
+        pc.r.item
+            .rows()
+            .iter()
+            .find(|r| {
+                r[0x182] == 1
+                    && crate::pc30001::long(*r, 0x58) != 0
+                    && crate::pc30001::long(*r, 0xb0) & 0x1800 == 0x800
+            })
+            .map(|r| crate::pc30001::word(r, 338))
+            .ok_or("samurai weapon")?;
+    let ninja_weapon =
+        pc.r.item
+            .rows()
+            .iter()
+            .find(|r| {
+                r[0x182] == 1
+                    && crate::pc30001::long(*r, 0x58) != 0
+                    && crate::pc30001::long(*r, 0xb0) & 0x1800 == 0x1000
+            })
+            .map(|r| crate::pc30001::word(r, 338))
+            .ok_or("ninja weapon")?;
+    let samurai_head =
+        pc.r.item
+            .rows()
+            .iter()
+            .find(|r| {
+                r[0x182] == 3
+                    && crate::pc30001::long(*r, 0x60) == 0xdf9
+                    && crate::pc30001::long(*r, 0xb0) & 0x800 != 0
+            })
+            .map(|r| crate::pc30001::word(r, 338))
+            .ok_or("samurai head")?;
+
+    let mut plain = synthetic()?;
+    let layout = UserLayout::Pc30001;
+    // Held[0]: unlocked Samurai weapon
+    let h0 = layout.equipment(0).ok_or("h0")?;
+    plain[h0..h0 + 2].copy_from_slice(&samurai_weapon.to_le_bytes());
+    u32_at(&mut plain, h0 + 0x18, 0x0000_0080);
+    u32_at(&mut plain, h0 + 0x1c, 21);
+    u32_at(&mut plain, h0 + 0x28, 5001);
+    u32_at(&mut plain, h0 + 0xe8, 17);
+    u32_at(&mut plain, h0 + 0xec, 17);
+
+    // Held[1]: unlocked Ninja weapon
+    let h1 = layout.equipment(1).ok_or("h1")?;
+    plain[h1..h1 + 2].copy_from_slice(&ninja_weapon.to_le_bytes());
+    u32_at(&mut plain, h1 + 0x18, 0x0000_0080);
+    u32_at(&mut plain, h1 + 0x1c, 22);
+    u32_at(&mut plain, h1 + 0x28, 5002);
+    u32_at(&mut plain, h1 + 0xe8, 17);
+    u32_at(&mut plain, h1 + 0xec, 17);
+
+    // Held[2]: already-locked Soul Core 48491
+    let h2 = layout.equipment(2).ok_or("h2")?;
+    plain[h2..h2 + 2].copy_from_slice(&48491u16.to_le_bytes());
+    u32_at(&mut plain, h2 + 0x18, nioh3_save::layout::RECORD_LOCK_FLAG);
+    u32_at(&mut plain, h2 + 0x1c, 23);
+    u32_at(&mut plain, h2 + 0x28, 5003);
+    u32_at(&mut plain, h2 + 0xe8, 17);
+    u32_at(&mut plain, h2 + 0xec, 17);
+
+    // Storage[3]: unlocked Samurai Head armor
+    let st_base = layout.storehouse_equipment(&plain).ok_or("storage")?.start;
+    let st3 = st_base + 3 * 232;
+    plain[st3..st3 + 2].copy_from_slice(&samurai_head.to_le_bytes());
+    u32_at(&mut plain, st3 + 0x18, 0x0000_0080);
+    u32_at(&mut plain, st3 + 0x1c, 24);
+    u32_at(&mut plain, st3 + 0x28, 5004);
+
+    nioh3_save::patch_user_checksum(&mut plain)?;
+    fs::write(&path, nioh3_save::crypto::encrypt_container(&plain)?)?;
+
+    let mut app = SaveApplication::from_pc30001_with_contract(
+        tmp.join("state"),
+        &root.join("data"),
+        exe.clone().into(),
+        GameFileVersion(3, 0, 2, 0),
+        &root.join("packages/contracts"),
+        None,
+    )?;
+    let id = "e".repeat(32);
+    app.saves.insert(id.clone(), path.clone());
+    let c = contract()?;
+
+    // Verify capabilities emit prepare_preset and strictly omit prepare_equip.
+    let index = app.dispatch("loadout_index", json!({"save_id": id}))?;
+    check(&c, "save.loadout_index", &json!({"save_id": id}), &index);
+    assert_eq!(
+        index["loadout_index"]["capabilities"],
+        json!([
+            "inspect",
+            "export",
+            "review",
+            "prepare_items",
+            "prepare_preset"
+        ])
+    );
+    // Runtime stays strictly inspect + export.
+    let hash = sha256_file(&path)?;
+    let (_, inventory) = app.current_inventory(&id)?;
+    let mut view =
+        inspect(inventory.decrypted().as_bytes(), SourceSelection::Active).map_err(decode_error)?;
+    let rt_index = project(&view, &json!({}), &hash, None, pc, Path::new(&exe))?;
+    assert_eq!(
+        rt_index["loadout_index"]["capabilities"],
+        json!(["inspect", "export"])
+    );
+
+    // Build a valid LoadoutV1 referencing Held weapon (pos 0), Storage head (pos 3),
+    // ScrollMain scroll (pos 10), Ninja weapon (pos 11), and Yin 6 Soul Core (pos 29, Magic=40).
+    let find =
+        |bank: Bank, idx: usize| -> std::result::Result<Payload, Box<dyn std::error::Error>> {
+            Ok(view
+                .inventory
+                .iter()
+                .find(|r| r.bank == bank && r.index == idx)
+                .ok_or("item")?
+                .payload
+                .clone())
+        };
+    view.active.positions[0] = Some(find(Bank::Held, 0)?);
+    view.active.positions[3] = Some(find(Bank::Storage, 3)?);
+    view.active.positions[10] = Some(find(Bank::ScrollMain, 0)?);
+    view.active.positions[11] = Some(find(Bank::Held, 1)?);
+    view.active.positions[29] = Some(find(Bank::Held, 2)?);
+
+    let detail_params = json!({"save_id": id, "snapshot_ref": index["loadout_index"]["snapshot_ref"], "selection": {"kind": "active"}});
+    let projected = project(
+        &view,
+        &detail_params,
+        index["loadout_index"]["snapshot_ref"]
+            .as_str()
+            .ok_or("ref")?,
+        Some(&hash),
+        pc,
+        Path::new(&exe),
+    )?;
+    let pkg = &projected["loadout_detail"]["package"];
+
+    let review_req = json!({
+        "save_id": id,
+        "source_sha256": hash,
+        "scope": "all",
+        "choices": [],
+        "package": pkg.to_string(),
+    });
+    let reviewed = app.dispatch("loadout_review", review_req.clone())?;
+    check(&c, "save.loadout_review", &review_req, &reviewed);
+    let wr = &reviewed["loadout_review"]["write_readiness"];
+    assert_eq!(wr["preset_ready"], json!(true));
+    assert_eq!(wr["preset_blockers"], json!([]));
+    assert_eq!(wr["equip_ready"], json!(false));
+    assert_eq!(wr["equip_blockers"], json!(["unsupported_feature"]));
+    assert_eq!(wr["empty_preset_slots"].as_array().map(Vec::len), Some(20));
+    assert_eq!(wr["occupied_positions_count"], json!(5));
+    assert_eq!(wr["resolved_held_count"], json!(3));
+    assert_eq!(wr["resolved_storage_count"], json!(1));
+    assert_eq!(wr["resolved_scroll_count"], json!(1));
+    assert_eq!(wr["already_locked_count"], json!(1));
+    assert_eq!(wr["to_lock_count"], json!(4));
+
+    // Invalid preset name rejected with LOADOUT_PRESET_NAME_INVALID (never invalid_request).
+    let bad_name_req = json!({
+        "save_id": id,
+        "source_sha256": hash,
+        "review_ref": reviewed["loadout_review"]["review_ref"],
+        "preset_index": 2,
+        "preset_name": "bad\u{202e}bidi",
+        "lock_referenced_items": true,
+    });
+    assert_eq!(
+        app.dispatch("prepare_loadout_preset", bad_name_req),
+        Err(fail("LOADOUT_PRESET_NAME_INVALID"))
+    );
+
+    // Re-review and prepare into empty slot 2.
+    let reviewed = app.dispatch("loadout_review", review_req.clone())?;
+    let prep_req = json!({
+        "save_id": id,
+        "source_sha256": hash,
+        "review_ref": reviewed["loadout_review"]["review_ref"],
+        "preset_index": 2,
+        "preset_name": "  我的预设 3  ",
+        "lock_referenced_items": true,
+    });
+    let plan = app.dispatch("prepare_loadout_preset", prep_req.clone())?;
+    check(&c, "save.prepare_loadout_preset", &prep_req, &plan);
+    assert_eq!(plan["kind"], json!("edit"));
+    let preview = &plan["preview"]["loadout_preset"];
+    assert_eq!(preview["preset_index"], json!(2));
+    assert_eq!(preview["preset_name"], json!("我的预设 3"));
+    assert_eq!(preview["positions_written"], json!(5));
+    assert_eq!(preview["distinct_items"], json!(5));
+    assert_eq!(preview["held_items"], json!(3));
+    assert_eq!(preview["storage_items"], json!(1));
+    assert_eq!(preview["scroll_items"], json!(1));
+    assert_eq!(preview["items_newly_locked"], json!(4));
+    assert_eq!(preview["items_already_locked"], json!(1));
+    assert_eq!(preview["profile_source"], json!("target_save"));
+
+    // Single-use review_ref: second prepare must fail with LOADOUT_STALE.
+    assert_eq!(
+        app.dispatch("prepare_loadout_preset", prep_req),
+        Err(stale())
+    );
+
+    // Commit atomically and verify index/detail round-trip + occupied refusal.
+    let plan_id = plan["plan_id"].as_str().ok_or("plan_id")?;
+    let receipt = app.commit(plan_id)?;
+    assert_eq!(receipt["commit_status"], json!("committed"));
+
+    let after_hash = sha256_file(&path)?;
+    let after_index = app.dispatch("loadout_index", json!({"save_id": id}))?;
+    check(
+        &c,
+        "save.loadout_index",
+        &json!({"save_id": id}),
+        &after_index,
+    );
+    assert_eq!(
+        after_index["loadout_index"]["presets"][2]["occupied"],
+        json!(true)
+    );
+    assert_eq!(
+        after_index["loadout_index"]["presets"][2]["name"],
+        json!("我的预设 3")
+    );
+    let after_detail_req = json!({
+        "save_id": id,
+        "snapshot_ref": after_index["loadout_index"]["snapshot_ref"],
+        "selection": {"kind": "preset", "index": 2},
+    });
+    let after_detail = app.dispatch("loadout_detail", after_detail_req.clone())?;
+    check(&c, "save.loadout_detail", &after_detail_req, &after_detail);
+    assert_eq!(
+        after_detail["loadout_detail"]["bindings"]
+            .as_array()
+            .map(Vec::len),
+        Some(5)
+    );
+
+    // Re-review on updated save: slot 2 no longer empty, all 5 items now locked (to_lock_count == 0).
+    let mut after_review_req = review_req.clone();
+    after_review_req["source_sha256"] = json!(after_hash);
+    let after_reviewed = app.dispatch("loadout_review", after_review_req)?;
+    let after_wr = &after_reviewed["loadout_review"]["write_readiness"];
+    assert_eq!(after_wr["already_locked_count"], json!(5));
+    assert_eq!(after_wr["to_lock_count"], json!(0));
+    assert!(!after_wr["empty_preset_slots"]
+        .as_array()
+        .ok_or("empty slots")?
+        .contains(&json!(2)));
+
+    // Attempting to write into occupied slot 2 fails closed with LOADOUT_PRESET_OCCUPIED.
+    let occ_req = json!({
+        "save_id": id,
+        "source_sha256": after_hash,
+        "review_ref": after_reviewed["loadout_review"]["review_ref"],
+        "preset_index": 2,
+        "preset_name": "overwrite",
+        "lock_referenced_items": true,
+    });
+    assert_eq!(
+        app.dispatch("prepare_loadout_preset", occ_req),
+        Err(fail("LOADOUT_PRESET_OCCUPIED"))
+    );
+
+    // Style mismatch (Samurai-only weapon in Ninja slot 11) sets ineligible_items and blocks prepare.
+    let mut mismatch_view = view.clone();
+    mismatch_view.active.positions = Default::default();
+    mismatch_view.active.positions[11] = Some(find(Bank::Held, 0)?); // Samurai-only weapon in Ninja slot!
+    let mismatch_pkg = project(
+        &mismatch_view,
+        &detail_params,
+        index["loadout_index"]["snapshot_ref"]
+            .as_str()
+            .ok_or("ref")?,
+        Some(&hash),
+        pc,
+        Path::new(&exe),
+    )?["loadout_detail"]["package"]
+        .take();
+    let mismatch_review = app.dispatch(
+        "loadout_review",
+        json!({
+            "save_id": id,
+            "source_sha256": after_hash,
+            "scope": "all",
+            "choices": [],
+            "package": mismatch_pkg.to_string(),
+        }),
+    )?;
+    assert_eq!(
+        mismatch_review["loadout_review"]["write_readiness"]["preset_ready"],
+        json!(false)
+    );
+    assert_eq!(
+        mismatch_review["loadout_review"]["write_readiness"]["preset_blockers"],
+        json!(["ineligible_items"])
+    );
+    assert_eq!(
+        app.dispatch(
+            "prepare_loadout_preset",
+            json!({
+                "save_id": id,
+                "source_sha256": after_hash,
+                "review_ref": mismatch_review["loadout_review"]["review_ref"],
+                "preset_index": 4,
+                "preset_name": "bad_style",
+                "lock_referenced_items": true,
+            }),
+        ),
+        Err(fail("LOADOUT_MISSING_ITEMS"))
+    );
+
+    // Contract strictly rejects Module B and runtime write methods and lock_referenced_items: false.
+    assert!(!c.request_valid(&json!({
+        "protocol": 1, "id": "q", "method": "save.prepare_loadout_preset",
+        "params": {
+            "save_id": id, "source_sha256": after_hash, "review_ref": "a".repeat(64),
+            "preset_index": 0, "preset_name": "ok", "lock_referenced_items": false
+        }
+    })));
+    assert!(!c.request_valid(&json!({
+        "protocol": 1, "id": "q", "method": "save.prepare_loadout_equip",
+        "params": {
+            "save_id": id, "source_sha256": after_hash, "review_ref": "a".repeat(64),
+            "lock_equipped_items": true
+        }
+    })));
+    assert!(!c.request_valid(&json!({
+        "protocol": 1, "id": "q", "method": "runtime.prepare_loadout_preset",
+        "params": {}
+    })));
 
     fs::remove_dir_all(tmp)?;
     Ok(())

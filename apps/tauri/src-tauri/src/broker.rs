@@ -64,6 +64,7 @@ fn loadout_method(method: &str) -> bool {
             | "runtime.loadout_detail"
             | "save.loadout_review"
             | "save.prepare_loadout_items"
+            | "save.prepare_loadout_preset"
     )
 }
 fn loadout_summary(method: &str, value: &Value, trace: &ReadTrace, failed: bool) -> String {
@@ -73,7 +74,17 @@ fn loadout_summary(method: &str, value: &Value, trace: &ReadTrace, failed: bool)
     let count = value["choices"]
         .as_array()
         .or_else(|| value["selected_refs"].as_array())
-        .map_or(0, |r| r.len().min(30));
+        .map_or_else(
+            || {
+                value["preview"]["loadout_preset"]["positions_written"]
+                    .as_u64()
+                    .or_else(|| {
+                        value["result"]["preview"]["loadout_preset"]["positions_written"].as_u64()
+                    })
+                    .map_or(0, |n| (n as usize).min(30))
+            },
+            |r| r.len().min(30),
+        );
     let code = if failed || value["state"] == "failed" {
         " code=LOADOUT_FAILED"
     } else {
@@ -667,6 +678,7 @@ impl Broker {
                     "runtime.loadout_detail",
                     "save.loadout_review",
                     "save.prepare_loadout_items",
+                    "save.prepare_loadout_preset",
                     "save.equipment_collection",
                     "runtime.equipment_collection",
                     "save.equipment_batch_review",
@@ -1234,6 +1246,7 @@ fn require_public(job: &Value) -> Result<(), String> {
         "runtime.loadout_detail",
         "save.loadout_review",
         "save.prepare_loadout_items",
+        "save.prepare_loadout_preset",
         "save.equipment_collection",
         "runtime.equipment_collection",
         "save.equipment_batch_review",
@@ -1358,6 +1371,7 @@ fn loadout_private_documents_never_reach_support_copies() {
         "runtime.loadout_detail",
         "save.loadout_review",
         "save.prepare_loadout_items",
+        "save.prepare_loadout_preset",
     ] {
         for (category, repeat) in [
             ("worker-request", false),
@@ -1373,12 +1387,20 @@ fn loadout_private_documents_never_reach_support_copies() {
                 raw
             };
             let payload = json!({"package":package,"source_sha256":canary,"choices":if repeat {vec![canary]} else {vec![]},
-                "error":canary,"name":canary,"review_ref":canary});
+                "error":canary,"name":canary,"preset_name":canary,"review_ref":canary,"save_id":canary});
             broker.trace_worker(category, "save", method, &payload, &trace);
         }
     }
     let log = std::fs::read_to_string(data.join("logs/desktop.log")).unwrap();
     assert!(log.contains("LOADOUT_FAILED") && log.contains("count=1") && log.len() < 8192);
+    for line in log.lines() {
+        assert!(
+            line.len() <= 190,
+            "loadout log line exceeded 190B bound ({}B): {line}",
+            line.len()
+        );
+        assert!(!line.contains("part="), "unexpected chunked line: {line}");
+    }
     for text in [
         log,
         crate::storage::support_log_tail(&data, 128000),
@@ -1386,7 +1408,10 @@ fn loadout_private_documents_never_reach_support_copies() {
         crate::storage::first_failure(&data).unwrap_or_default(),
     ] {
         assert!(
-            !text.contains(canary) && !text.contains("710427163") && !text.contains("payload=")
+            !text.contains(canary)
+                && !text.contains("710427163")
+                && !text.contains("payload=")
+                && !text.contains("part=")
         );
     }
     std::fs::remove_dir_all(data).unwrap();
@@ -1401,6 +1426,7 @@ fn loadout_broker_limits_methods_and_results() {
         "runtime.loadout_detail",
         "save.loadout_review",
         "save.prepare_loadout_items",
+        "save.prepare_loadout_preset",
     ] {
         assert!(require_public(&json!({"kind":method})).is_ok());
         assert!(crate::pc30001::allowed(
@@ -1410,6 +1436,9 @@ fn loadout_broker_limits_methods_and_results() {
     }
     for method in [
         "runtime.prepare_loadout_items",
+        "runtime.prepare_loadout_preset",
+        "save.prepare_loadout_equip",
+        "runtime.prepare_loadout_equip",
         "runtime.loadout_review",
         "runtime.loadout_apply",
         "save.loadout_register",

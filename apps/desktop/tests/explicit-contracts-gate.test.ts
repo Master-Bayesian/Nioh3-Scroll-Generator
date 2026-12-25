@@ -502,9 +502,20 @@ test("loadout methods, worker errors, locale coverage and selection bounds stay 
   const extension = JSON.parse(readSource("packages/contracts/loadout-extension.json"));
   const jobs = readSource("apps/desktop/src/public-operation-jobs.ts");
   assert.deepEqual(extension.job_kinds, Object.keys(extension.job_results));
-  assert.equal(extension.job_kinds.length, 6);
+  assert.equal(extension.job_kinds.length, 7);
+  assert.ok(extension.job_kinds.includes("save.prepare_loadout_preset"));
+  assert.ok(!extension.job_kinds.includes("save.prepare_loadout_equip"));
   for (const method of extension.job_kinds) assert.ok(jobs.includes("'" + method + "'"), method);
+  const caps = extension.definitions.LoadoutIndex.properties.loadout_index.properties.capabilities;
+  assert.equal(caps.maxItems, 5);
+  assert.ok(caps.items.enum.includes("prepare_preset"));
+  assert.ok(!caps.items.enum.includes("prepare_equip"));
+  const presetReq = extension.requests.find((r:{properties:{method:{const:string}}}) =>
+    r.properties.method.const === "save.prepare_loadout_preset");
+  assert.deepEqual(presetReq.properties.params.properties.lock_referenced_items, { const: true });
+  assert.equal(presetReq.properties.params.properties.preset_name.maxLength, 32);
   const worker = ["loadout.rs", "save_app/loadout.rs"].map(path => readSource("crates/nioh3-protected/src/" + path)).join("\n");
+  assert.doesNotMatch(rustCode(worker), /\bHostError\s*::\s*(?:r#)?invalid_request\b/, "loadout business rules must never call HostError::invalid_request");
   const codes = new Set(worker.match(/LOADOUT_[A-Z_]+/g));
   const messages = readSource("apps/workshop/public-errors.ts");
   const locale = JSON.parse(readSource("apps/workshop/ui-locales.json")).ui;
