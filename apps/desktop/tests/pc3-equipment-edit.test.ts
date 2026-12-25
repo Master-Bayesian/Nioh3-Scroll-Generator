@@ -189,6 +189,8 @@ test("EQUIPMENT_EFFECT_ROLE_AMBIGUOUS and new finding labels exist in all three 
   for (const label of [
     "角色标记与词条定义不一致",
     "存在多条恩宠词条",
+    "未在神社变更过词条的魂核（洗词条次数为 0）最多只能带 1 条星号词条；双星魂核必须在神社变更过词条（次数 ≥ 1）。",
+    "魂核星号词条数量超出该稀有度上限（R2 最多 1 条，R3–R5 最多 2 条）。",
     "不在所选范围内（已保留原有词条）",
     "数值范围加载失败",
     "重试",

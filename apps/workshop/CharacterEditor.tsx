@@ -280,6 +280,8 @@ const FINDING_LABEL: Record<string, string> = {
   hell_on_ineligible_item: "该物品不能成为地狱武器",
   star_below_rarity: "星号词条需要更高稀有度",
   multiple_stars: "星号词条超过一条",
+  soul_core_two_stars_without_reroll: "未在神社变更过词条的魂核（洗词条次数为 0）最多只能带 1 条星号词条；双星魂核必须在神社变更过词条（次数 ≥ 1）。",
+  soul_core_stars_exceed_limit: "魂核星号词条数量超出该稀有度上限（R2 最多 1 条，R3–R5 最多 2 条）。",
   star_flag_mismatch: "星号标记与词条不一致",
   role_marker_mismatch: "角色标记与词条定义不一致",
   multiple_graces: "存在多条恩宠词条",
@@ -2692,7 +2694,8 @@ export function CharacterEditor({ showIds = false, onOpenShuraJade }: {
     }
     if (finding.code === "replaced_effect" && finding.original != null)
       return slot + "词条被替换过（槽位里还留着原词条「" + effectText(finding.original) + "」的标记），游戏自己生成不会这样";
-    return slot + (FINDING_LABEL[finding.code] ?? finding.code);
+    const label = FINDING_LABEL[finding.code];
+    return slot + (label ? localize(label) : finding.code);
   }
   function verdictCell(entry: CharacterEquipment, showDraft = false, compact = false) {
     if (showDraft && dirty && (rules?.category_limits || rules?.affix_context)) {

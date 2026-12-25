@@ -180,6 +180,10 @@ pub(crate) fn finding_json(finding: &Finding) -> Value {
         Finding::HellOnIneligibleItem => json!({ "code": "hell_on_ineligible_item" }),
         Finding::StarBelowRarity { slot } => json!({ "code": "star_below_rarity", "slot": slot }),
         Finding::MultipleStars => json!({ "code": "multiple_stars" }),
+        Finding::SoulCoreTwoStarsWithoutReroll => {
+            json!({ "code": "soul_core_two_stars_without_reroll" })
+        }
+        Finding::SoulCoreStarsExceedLimit => json!({ "code": "soul_core_stars_exceed_limit" }),
         Finding::StarFlagMismatch { slot } => json!({ "code": "star_flag_mismatch", "slot": slot }),
         Finding::RoleMarkerMismatch {
             slot,
@@ -357,6 +361,8 @@ pub(crate) fn penance_carry(
         | Finding::MissingHellEffect
         | Finding::HellOnIneligibleItem
         | Finding::StarBelowRarity { .. }
+        | Finding::SoulCoreTwoStarsWithoutReroll
+        | Finding::SoulCoreStarsExceedLimit
         | Finding::StarFlagMismatch { .. }
         | Finding::RoleMarkerMismatch { .. }
         | Finding::MultipleGraces { .. }
@@ -509,6 +515,8 @@ fn audit_with_policy(
             | Finding::MissingHellEffect
             | Finding::HellOnIneligibleItem
             | Finding::StarBelowRarity { .. }
+            | Finding::SoulCoreTwoStarsWithoutReroll
+            | Finding::SoulCoreStarsExceedLimit
             | Finding::StarFlagMismatch { .. }
             | Finding::RoleMarkerMismatch { .. }
             | Finding::MultipleGraces { .. }
@@ -731,6 +739,34 @@ pub(crate) fn new_equipment_for(
         }
         None => set_bonus_plus_eligible,
     };
+    let reroll_count = if let Some(equipment) = pc.filter(|_| item.soul_core()) {
+        let total_stars = effects
+            .iter()
+            .flatten()
+            .filter(|effect| effect.star)
+            .count();
+        let random_valid_stars = effects
+            .iter()
+            .enumerate()
+            .skip(2)
+            .filter(|(_, slot)| {
+                slot.as_ref().is_some_and(|effect| {
+                    effect.star
+                        && u16::try_from(effect.effect_id)
+                            .ok()
+                            .and_then(|id| equipment.r.effect(id).ok())
+                            .is_some_and(|row| row[0x20] & 8 != 0)
+                })
+            })
+            .count();
+        u16::from(
+            total_stars == random_valid_stars
+                && ((rarity >= 3 && random_valid_stars == 2)
+                    || (rarity == 2 && random_valid_stars == 1)),
+        )
+    } else {
+        0
+    };
     Ok(NewEquipment {
         item_id,
         level,
@@ -740,6 +776,7 @@ pub(crate) fn new_equipment_for(
         hell_skill,
         enhanced_skill,
         set_bonus_plus,
+        reroll_count,
         effects,
     })
 }

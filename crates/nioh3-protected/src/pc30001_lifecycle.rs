@@ -110,7 +110,7 @@ impl ValueLevelLane {
 enum SoulCoreStarTransition {
     BirthOrReroll,
     ShrineCoreReroll,
-    UnverifiedCounter,
+    MissingRerollCounter,
     Invalid,
 }
 
@@ -503,11 +503,20 @@ impl<'a> EquipmentState<'a> {
                         for &slot in &star_slots {
                             audit.findings.push(Finding::StarBelowRarity { slot });
                         }
+                    } else if valid {
+                        for &slot in &star_slots {
+                            let invalid_offer = self.occupied().any(|(i, s)| {
+                                i == slot && (innates.contains(&s.id) || !s.shrine_offer(2))
+                            });
+                            if invalid_offer {
+                                audit.findings.push(Finding::NotInPool { slot });
+                            }
+                        }
                     }
                     SoulCoreStarTransition::Invalid
                 }
                 _ => {
-                    audit.findings.push(Finding::MultipleStars);
+                    audit.findings.push(Finding::SoulCoreStarsExceedLimit);
                     SoulCoreStarTransition::Invalid
                 }
             };
@@ -517,10 +526,29 @@ impl<'a> EquipmentState<'a> {
             2 if valid && all_offers && word(self.record, 0x0C) > 0 => {
                 SoulCoreStarTransition::ShrineCoreReroll
             }
-            2 if valid && all_offers => SoulCoreStarTransition::UnverifiedCounter,
+            2 if valid && all_offers => {
+                audit.findings.push(Finding::SoulCoreTwoStarsWithoutReroll);
+                SoulCoreStarTransition::MissingRerollCounter
+            }
+            2 => {
+                if valid {
+                    for &slot in &star_slots {
+                        let invalid_offer = self.occupied().any(|(i, s)| {
+                            i == slot && (innates.contains(&s.id) || !s.shrine_offer(grade.get()))
+                        });
+                        if invalid_offer {
+                            audit.findings.push(Finding::NotInPool { slot });
+                        }
+                    }
+                    if word(self.record, 0x0C) == 0 {
+                        audit.findings.push(Finding::SoulCoreTwoStarsWithoutReroll);
+                    }
+                }
+                SoulCoreStarTransition::Invalid
+            }
             _ => {
-                if count >= 2 {
-                    audit.findings.push(Finding::MultipleStars);
+                if count >= 3 {
+                    audit.findings.push(Finding::SoulCoreStarsExceedLimit);
                 }
                 SoulCoreStarTransition::Invalid
             }
@@ -925,9 +953,6 @@ pub(super) fn adjudicate_detailed(
         return (audit, value_diags, Vec::new(), Purification::Ineligible);
     }
     let core_stars = (state.mode() == 9).then(|| state.core_stars(grade, &mut audit));
-    if core_stars == Some(SoulCoreStarTransition::UnverifiedCounter) {
-        audit.unverified.push(Finding::MultipleStars);
-    }
     let (fresh, append) = state.budgets(rarity);
     let count_route = state.count_route(origin, grade, fresh, append);
     if origin == BirthOrigin::Unknown {
@@ -1040,12 +1065,12 @@ pub(super) fn adjudicate_detailed(
                 core_stars,
                 Some(
                     SoulCoreStarTransition::ShrineCoreReroll
-                        | SoulCoreStarTransition::UnverifiedCounter
+                        | SoulCoreStarTransition::MissingRerollCounter
                 )
             ) && state.occupied().any(|(index, entry)| {
                 index == slot && entry.marked_star() && entry.shrine_offer(grade.get())
             });
-            if temperable[slot] || shrine_admits {
+            if temperable[slot] || shrine_admits || audit.findings.contains(&finding) {
                 continue;
             }
         }

@@ -278,6 +278,9 @@ pub struct NewEquipment {
     pub hell_skill: u16,
     pub enhanced_skill: Option<u16>,
     pub set_bonus_plus: bool,
+    /// Record `+0x0C` (u16): Soul Core reroll counter (`word(record, 0x0C)`).
+    /// Internal host-computed field; never exposed on frozen wire schemas.
+    pub reroll_count: u16,
     pub effects: [Option<NewEquipmentEffect>; EQUIPMENT_EFFECT_COUNT],
 }
 
@@ -324,7 +327,7 @@ pub fn build_equipment_record(
     put16(&mut record, 0x06, new.level);
     put16(&mut record, 0x08, new.level);
     put16(&mut record, 0x0A, new.plus);
-    put16(&mut record, 0x0C, 0);
+    put16(&mut record, 0x0C, new.reroll_count);
     record[0x0E] = 0;
     record[0x0F] = 0x40;
     put16(&mut record, 0x10, if new.hell { new.hell_skill } else { 0 });
@@ -2795,6 +2798,7 @@ mod free_slot_tests {
             hell_skill: 0,
             enhanced_skill: None,
             set_bonus_plus: false,
+            reroll_count: 0,
             effects: [
                 Some(random(0x3C09, 0x68F1, 42, 79, 0x03)),
                 Some(random(0xA7D0, 0x1589, 80, 65, 0x1F)),
@@ -2829,6 +2833,18 @@ mod free_slot_tests {
         let built_hell = build_equipment_record(&free, &item, 0xC86F, 0x26B007).unwrap();
         assert_eq!(equipment_fields(&built_hell).unwrap().hell_skill, 0x3435);
         assert_eq!(equipment_fields(&built_hell).unwrap().enhanced_skill, 0);
+    }
+
+    #[test]
+    fn a_new_record_writes_reroll_count_at_0x0c() {
+        let free = unhex(PURCHASE_FREE);
+        let mut item = purchased_item();
+        let built_zero = build_equipment_record(&free, &item, 0xC86F, 0x26B007).unwrap();
+        assert_eq!(u16::from_le_bytes([built_zero[0x0C], built_zero[0x0D]]), 0);
+
+        item.reroll_count = 1;
+        let built_one = build_equipment_record(&free, &item, 0xC86F, 0x26B007).unwrap();
+        assert_eq!(u16::from_le_bytes([built_one[0x0C], built_one[0x0D]]), 1);
     }
 
     #[test]

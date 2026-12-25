@@ -1943,3 +1943,238 @@ fn loadout_review_unpurified_soul_core_matches_preset_eligibility(
     fs::remove_dir_all(tmp)?;
     Ok(())
 }
+
+#[test]
+fn loadout_create_missing_two_star_soul_core_sets_reroll_count_and_audits_natural(
+) -> std::result::Result<(), Box<dyn std::error::Error>> {
+    let Some(exe) = std::env::var_os("NIOH3_PC30001_EXECUTABLE") else {
+        return Ok(());
+    };
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let tmp = std::env::temp_dir().join(format!("loadout-2star-core-{}", new_snapshot_id()));
+    let donor_path = tmp.join("123/SAVEDATA00/SAVEDATA.BIN");
+    let target_path = tmp.join("123/SAVEDATA01/SAVEDATA.BIN");
+    fs::create_dir_all(donor_path.parent().ok_or("dir")?)?;
+    fs::create_dir_all(target_path.parent().ok_or("dir")?)?;
+
+    let pc = crate::pc30001::installed()?;
+    let layout = UserLayout::Pc30001;
+    const CORE_ID: u16 = 0xD7A6;
+    const LEVEL: u16 = 189;
+    let tpl = pc.r.item(CORE_ID).map_err(HostError::rejected)?;
+    let innates = nioh3_pc30001::equipment_rules::innate(tpl);
+    let item = pc.rules().item(CORE_ID).ok_or("core rules item")?;
+
+    let mut used_groups = vec![
+        crate::pc30001::word(pc.r.effect(innates[0]).map_err(HostError::rejected)?, 2),
+        crate::pc30001::word(pc.r.effect(innates[1]).map_err(HostError::rejected)?, 2),
+    ];
+    let mut used_cats: Vec<u16> = used_groups
+        .iter()
+        .map(|&g| {
+            pc.r.group(g)
+                .map(|r| crate::pc30001::word(r, 36) & 63)
+                .map_err(HostError::rejected)
+        })
+        .collect::<Result<_>>()?;
+    let mut pick = |want_star: bool| -> Result<u16> {
+        for cand in pc.rules().random_pool(item, 5) {
+            let row = pc.r.effect(cand.effect_id).map_err(HostError::rejected)?;
+            let is_star = row[0x20] & 8 != 0;
+            if is_star != want_star || crate::pc30001::long(row, 0x1C) & 0x200 != 0 {
+                continue;
+            }
+            let g = crate::pc30001::word(row, 2);
+            let c = crate::pc30001::word(pc.r.group(g).map_err(HostError::rejected)?, 36) & 63;
+            if used_groups.contains(&g) || used_cats.contains(&c) {
+                continue;
+            }
+            used_groups.push(g);
+            used_cats.push(c);
+            return Ok(cand.effect_id);
+        }
+        Err(unsupported())
+    };
+    let star1 = pick(true)?;
+    let star2 = pick(true)?;
+    let plain1 = pick(false)?;
+
+    // Build a Shrine-rerolled 2-star R5 Soul Core (rc = 73) in donor Held[0].
+    let mut donor_plain = synthetic()?;
+    let h0 = layout.equipment(0).ok_or("h0")?;
+    let mut core = [0u8; 240];
+    core[..2].copy_from_slice(&CORE_ID.to_le_bytes());
+    core[2..4].copy_from_slice(&CORE_ID.to_le_bytes());
+    core[4..6].copy_from_slice(&1u16.to_le_bytes());
+    core[6..8].copy_from_slice(&LEVEL.to_le_bytes());
+    core[8..10].copy_from_slice(&LEVEL.to_le_bytes());
+    core[0x0C..0x0E].copy_from_slice(&73u16.to_le_bytes());
+    u32_at(&mut core, 0x18, 0x0000_0082);
+    u32_at(&mut core, 0x1C, 50);
+    u32_at(&mut core, 0x20, 0x1234_0001);
+    u32_at(&mut core, 0x28, 7050);
+    core[0x30] = 5;
+    for entry in core[0x34..0xDC].as_chunks_mut::<24>().0 {
+        entry[4..8].fill(0xFF);
+    }
+    let renorm_level = nioh3_pc30001::equipment_rules::Grade::new(5)
+        .map_err(HostError::rejected)?
+        .value_level(LEVEL);
+    for (idx, (eff_id, roll, fixed, star)) in [
+        (innates[0], 100u8, true, false),
+        (innates[1], 100u8, true, false),
+        (star1, 95u8, false, true),
+        (star2, 96u8, false, true),
+        (plain1, 97u8, false, false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let slot = &mut core[0x34 + 24 * idx..][..24];
+        let norm =
+            pc.r.normalize_slot(eff_id, roll, renorm_level, false, false)
+                .map_err(HostError::rejected)?;
+        slot[..2].copy_from_slice(&norm.group.to_le_bytes());
+        slot[4..8].copy_from_slice(&u32::from(eff_id).to_le_bytes());
+        slot[8..12].copy_from_slice(&(norm.value as u32).to_le_bytes());
+        slot[12] = roll;
+        slot[13] = (norm.category & 0x3F) | if fixed { 0x40 } else { 0 };
+        slot[14] = if star { 4 } else { 0 };
+    }
+    u32_at(&mut core, 0xE8, 17);
+    u32_at(&mut core, 0xEC, 17);
+    assert_eq!(pc.audit(&core, false)["verdict"], "natural");
+    donor_plain[h0..h0 + 240].copy_from_slice(&core);
+    nioh3_save::patch_user_checksum(&mut donor_plain)?;
+    fs::write(
+        &donor_path,
+        nioh3_save::crypto::encrypt_container(&donor_plain)?,
+    )?;
+
+    // Target save has an empty Held bank so Loadout must create the missing 2-star Soul Core.
+    let target_plain = synthetic()?;
+    fs::write(
+        &target_path,
+        nioh3_save::crypto::encrypt_container(&target_plain)?,
+    )?;
+
+    let mut app = SaveApplication::from_pc30001_with_contract(
+        tmp.join("state"),
+        &root.join("data"),
+        exe.clone().into(),
+        GameFileVersion(3, 0, 2, 0),
+        &root.join("packages/contracts"),
+        None,
+    )?;
+    let donor_id = "3".repeat(32);
+    let target_id = "4".repeat(32);
+    app.saves.insert(donor_id.clone(), donor_path.clone());
+    app.saves.insert(target_id.clone(), target_path.clone());
+
+    let donor_hash = sha256_file(&donor_path)?;
+    let idx = app.dispatch("loadout_index", json!({"save_id": donor_id}))?;
+    let snap = idx["loadout_index"]["snapshot_ref"]
+        .as_str()
+        .ok_or("snap")?;
+    let (_, donor_inv) = app.current_inventory(&donor_id)?;
+    let mut donor_view =
+        inspect(donor_inv.decrypted().as_bytes(), SourceSelection::Active).map_err(decode_error)?;
+    donor_view.active.positions = Default::default();
+    donor_view.active.positions[22] = Some(
+        donor_view
+            .inventory
+            .iter()
+            .find(|r| r.bank == Bank::Held && r.index == 0)
+            .ok_or("donor core")?
+            .payload
+            .clone(),
+    );
+    let pkg = project(
+        &donor_view,
+        &json!({"save_id": donor_id, "snapshot_ref": snap, "selection": {"kind": "active"}}),
+        snap,
+        Some(&donor_hash),
+        pc,
+        Path::new(&exe),
+    )?["loadout_detail"]["package"]
+        .take();
+
+    // Review on empty target -> missing & eligible for equipment creation.
+    let target_hash = sha256_file(&target_path)?;
+    let review = app.dispatch(
+        "loadout_review",
+        json!({
+            "save_id": target_id,
+            "source_sha256": target_hash,
+            "scope": "all",
+            "choices": [],
+            "package": pkg.to_string(),
+        }),
+    )?;
+    assert_eq!(review["loadout_review"]["counts"]["missing"], json!(1));
+    assert_eq!(review["loadout_review"]["counts"]["eligible"], json!(1));
+    assert_eq!(
+        review["loadout_review"]["rows"][0]["eligible"],
+        json!("equipment")
+    );
+
+    // Prepare & commit missing Soul Core creation via Loadout manual branch.
+    let plan = app.dispatch(
+        "prepare_loadout_items",
+        json!({
+            "save_id": target_id,
+            "source_sha256": target_hash,
+            "review_ref": review["loadout_review"]["review_ref"],
+            "selected_refs": ["r01"],
+            "family": "equipment",
+        }),
+    )?;
+    let plan_id = plan["plan_id"].as_str().ok_or("plan_id")?;
+    let receipt = app.commit(plan_id)?;
+    assert_eq!(receipt["commit_status"], "committed");
+
+    // Verify created Soul Core bytes: +0x0C == 1, equivalent() passes, and PC3 audit is natural!
+    let after_bytes = DecryptedSave::from_container(&fs::read(&target_path)?)?;
+    let created = equipment_record(after_bytes.as_bytes(), 0).map_err(HostError::from_save)?;
+    assert_eq!(crate::pc30001::word(created, 0x0C), 1);
+    let created_payload = Payload(created[..RECORD_BYTES].try_into()?);
+    assert!(equivalent(
+        &pkg["records"][0],
+        &recipe(&created_payload, ItemRole::SoulCore)?
+    ));
+    let created_audit = pc.audit(created, false);
+    assert_eq!(created_audit["verdict"], "natural", "{created_audit}");
+    assert_eq!(created_audit["natural"], true);
+    assert_eq!(created_audit["findings"], json!([]));
+    assert_eq!(created_audit["unverified"], json!([]));
+
+    // Re-reviewing target save now matches the newly created Soul Core as natural & preset-ready.
+    let target_hash_after = sha256_file(&target_path)?;
+    let rechecked = app.dispatch(
+        "loadout_review",
+        json!({
+            "save_id": target_id,
+            "source_sha256": target_hash_after,
+            "scope": "all",
+            "choices": [],
+            "package": pkg.to_string(),
+        }),
+    )?;
+    assert_eq!(rechecked["loadout_review"]["counts"]["matched"], json!(1));
+    assert_eq!(rechecked["loadout_review"]["counts"]["missing"], json!(0));
+    assert_eq!(
+        rechecked["loadout_review"]["rows"][0]["status"],
+        json!("equivalent_local_recipe")
+    );
+    assert_eq!(
+        rechecked["loadout_review"]["rows"][0]["audit"],
+        json!("natural")
+    );
+    assert_eq!(
+        rechecked["loadout_review"]["write_readiness"]["preset_ready"],
+        json!(true)
+    );
+
+    fs::remove_dir_all(tmp)?;
+    Ok(())
+}

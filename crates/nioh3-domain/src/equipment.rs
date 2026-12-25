@@ -266,6 +266,8 @@ pub enum Finding {
         slot: usize,
     },
     MultipleStars,
+    SoulCoreTwoStarsWithoutReroll,
+    SoulCoreStarsExceedLimit,
     StarFlagMismatch {
         slot: usize,
     },
@@ -963,7 +965,9 @@ impl<'a> EquipmentRules<'a> {
             | Finding::MultipleGraces { .. }
             | Finding::MultipleSkillSlots
             | Finding::HellOnIneligibleItem
-            | Finding::ValueNotNatural { .. } => true,
+            | Finding::ValueNotNatural { .. }
+            | Finding::SoulCoreTwoStarsWithoutReroll
+            | Finding::SoulCoreStarsExceedLimit => true,
             // Category capacity is enforced by fresh generation, ordinary blacksmith
             // tempering (0x20CBB0C), Stone of Penance (0x218ED9C), and soul-core replacement.
             // Only authored fixed rewards (0x400000) can declare template categories outside budgets.

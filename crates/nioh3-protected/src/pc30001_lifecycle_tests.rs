@@ -217,17 +217,25 @@ fn installed_appendix_c_lifecycle() -> Result<(), String> {
     for index in [5, 8, 20, 68, 69] {
         let mut dual = case(index).to_vec();
         dual[0x0C..0x0E].fill(0);
-        check_reason(
-            &audit_case(equipment, &dual, "unverified"),
-            "unverified",
-            "multiple_stars",
-        )?;
+        let audit = audit_case(equipment, &dual, "unnatural");
+        assert_eq!(audit["natural"], false);
+        assert_eq!(
+            audit["findings"],
+            serde_json::json!([{ "code": "soul_core_two_stars_without_reroll" }])
+        );
+        assert_eq!(audit["unverified"], serde_json::json!([]));
     }
     let mut forged_third_star = case(5).to_vec();
     forged_third_star[0x34 + 14] |= 4;
     let audit = audit_case(equipment, &forged_third_star, "unnatural");
-    check_reason(&audit, "findings", "multiple_stars")?;
+    check_reason(&audit, "findings", "soul_core_stars_exceed_limit")?;
     check_reason(&audit, "findings", "star_flag_mismatch")?;
+    assert!(
+        !audit["findings"]
+            .as_array()
+            .is_some_and(|list| list.iter().any(|f| f["code"] == "multiple_stars")),
+        "Soul Core cap violation must not emit equipment multiple_stars: {audit}"
+    );
 
     let mut triple = case(5).to_vec();
     let item = equipment
@@ -263,11 +271,14 @@ fn installed_appendix_c_lifecycle() -> Result<(), String> {
         .r
         .normalize_slot(third.effect_id, 100, level, false, false)?
         .apply(third_slot);
-    check_reason(
-        &audit_case(equipment, &triple, "unnatural"),
-        "findings",
-        "multiple_stars",
-    )?;
+    let triple_audit = audit_case(equipment, &triple, "unnatural");
+    check_reason(&triple_audit, "findings", "soul_core_stars_exceed_limit")?;
+    assert!(
+        !triple_audit["findings"]
+            .as_array()
+            .is_some_and(|list| list.iter().any(|f| f["code"] == "multiple_stars")),
+        "Soul Core 3-star violation must not emit equipment multiple_stars: {triple_audit}"
+    );
 
     let mut wrong_forged_value = case(1).to_vec();
     wrong_forged_value[0x3C] ^= 1;
@@ -1132,7 +1143,7 @@ fn soul_core_r0_r1_r2_star_legality_parity() -> Result<(), String> {
     assert_eq!(r2_ok["findings"], serde_json::json!([]));
     assert_eq!(r2_ok["unverified"], serde_json::json!([]));
 
-    // 4. R2 2-star with word(record, 0x0C) > 0 is rejected (MultipleStars; only slot[2] is temperable).
+    // 4. R2 2-star with word(record, 0x0C) > 0 is rejected (SoulCoreStarsExceedLimit; only slot[2] is temperable).
     let r2_two_stars = build_core(
         2,
         5,
@@ -1143,13 +1154,17 @@ fn soul_core_r0_r1_r2_star_legality_parity() -> Result<(), String> {
             (r2_star_b, 65, false, true),
         ],
     )?;
-    check_reason(
-        &audit_case(e, &r2_two_stars, "unnatural"),
-        "findings",
-        "multiple_stars",
-    )?;
+    let r2_two_audit = audit_case(e, &r2_two_stars, "unnatural");
+    check_reason(&r2_two_audit, "findings", "soul_core_stars_exceed_limit")?;
+    assert!(
+        !r2_two_audit["findings"]
+            .as_array()
+            .is_some_and(|list| list.iter().any(|f| f["code"] == "multiple_stars")),
+        "R2 2-star Soul Core must not emit equipment multiple_stars: {r2_two_audit}"
+    );
 
-    // 5. R3 2-star with word(record, 0x0C) == 0 stays UnverifiedCounter (unverified), preserving policy boundary.
+    // 5. R3 2-star with word(record, 0x0C) == 0 is strictly rejected as unnatural
+    //    with the singular root-cause finding `soul_core_two_stars_without_reroll`.
     let r3_two_stars_zero_rc = build_core(
         3,
         0,
@@ -1160,10 +1175,287 @@ fn soul_core_r0_r1_r2_star_legality_parity() -> Result<(), String> {
             (r2_star_b, 80, false, true),
         ],
     )?;
-    check_reason(
-        &audit_case(e, &r3_two_stars_zero_rc, "unverified"),
-        "unverified",
-        "multiple_stars",
+    let r3_zero_audit = audit_case(e, &r3_two_stars_zero_rc, "unnatural");
+    assert_eq!(r3_zero_audit["natural"], false);
+    assert_eq!(
+        r3_zero_audit["findings"],
+        serde_json::json!([{ "code": "soul_core_two_stars_without_reroll" }])
+    );
+    assert_eq!(r3_zero_audit["unverified"], serde_json::json!([]));
+    Ok(())
+}
+
+#[test]
+fn soul_core_two_star_strict_policy_contract_and_crafting_parity() -> Result<(), String> {
+    use serde_json::json;
+
+    let Some(exe) = crate::pc30001_test_input::game() else {
+        return Ok(());
+    };
+    let e = Box::leak(Box::new(Equipment::load(&exe)?));
+    let contracts_dir =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/contracts");
+    let base_contract = crate::Contract::load(&contracts_dir)?;
+    let mut pc3_contract = crate::Contract::load(&contracts_dir)?;
+    pc3_contract.enable_pc30001()?;
+    assert_eq!(
+        pc3_contract.digest(),
+        "e72032aba64cbeb56f679a3d4d03372965f99c6dda565bc3fae45b5a1dbacef7"
+    );
+
+    let validate_audit_contract = |audit: &Value| {
+        let wrap = |audit_payload: Value| {
+            json!({
+                "protocol": 1,
+                "id": "sc-audit",
+                "ok": true,
+                "result": {
+                    "equipment_add": {
+                        "operation_id": "cccccccc-cccc-cccc-cccc-cccccccccccc",
+                        "plan_digest": "a".repeat(64),
+                        "state": "dispatched_unverified",
+                        "process_id": 42,
+                        "slot_index": 7,
+                        "error": null,
+                        "preview": {
+                            "slot_index": 7, "item_id": 0xD7A6, "appearance_id": 0xD7A6,
+                            "quantity": 1, "level": 189, "level_before_forge": 189, "plus": 0,
+                            "familiarity": 0, "inventory_key": 1, "seed": 7, "rarity": 5,
+                            "effects": [], "audit": audit_payload
+                        }
+                    }
+                }
+            })
+        };
+        assert!(
+            pc3_contract.response_valid(&wrap(audit.clone())),
+            "PC3 contract rejected audit response: {audit}"
+        );
+        // Also validate the frozen base schema (strict additionalProperties: false on findings/unverified).
+        let base_audit = json!({
+            "natural": audit["natural"],
+            "verdict": audit["verdict"],
+            "findings": audit["findings"],
+            "unverified": audit["unverified"],
+        });
+        assert!(
+            base_contract.response_valid(&wrap(base_audit)),
+            "Frozen base protected-response.schema.json rejected audit findings: {audit}"
+        );
+    };
+
+    const CORE_ID: u16 = 0xD7A6;
+    const LEVEL_R5: u16 = 189;
+    const LEVEL_R2: u16 = 100;
+    let tpl = e.r.item(CORE_ID)?;
+    let innates = nioh3_pc30001::equipment_rules::innate(tpl);
+    let item = e.rules().item(CORE_ID).ok_or("core rules item")?;
+
+    let pick_distinct = |rarity: u8, want_star: bool, count: usize| -> Result<Vec<u16>, String> {
+        let mut used_groups = vec![
+            word(e.r.effect(innates[0])?, 2),
+            word(e.r.effect(innates[1])?, 2),
+        ];
+        let mut used_cats: Vec<u16> = used_groups
+            .iter()
+            .map(|&g| e.r.group(g).map(|r| word(r, 36) & 63))
+            .collect::<Result<_, _>>()?;
+        let mut picked = Vec::new();
+        for cand in e.rules().random_pool(item, rarity) {
+            let row = e.r.effect(cand.effect_id)?;
+            let is_star = row[0x20] & 8 != 0;
+            if is_star != want_star || long(row, 0x1C) & 0x200 != 0 {
+                continue;
+            }
+            let g = word(row, 2);
+            let c = word(e.r.group(g)?, 36) & 63;
+            if used_groups.contains(&g) || used_cats.contains(&c) {
+                continue;
+            }
+            used_groups.push(g);
+            used_cats.push(c);
+            picked.push(cand.effect_id);
+            if picked.len() == count {
+                return Ok(picked);
+            }
+        }
+        Err(format!(
+            "missing {count} soul core effects (rarity={rarity}, star={want_star})"
+        ))
+    };
+
+    let r5_stars = pick_distinct(5, true, 3)?;
+    let r5_plains = {
+        // Ensure plain effects don't collide with any picked r5_stars either.
+        let mut used_groups: Vec<u16> = [innates[0], innates[1]]
+            .into_iter()
+            .chain(r5_stars.iter().copied())
+            .map(|id| e.r.effect(id).map(|r| word(r, 2)))
+            .collect::<Result<_, _>>()?;
+        let mut used_cats: Vec<u16> = used_groups
+            .iter()
+            .map(|&g| e.r.group(g).map(|r| word(r, 36) & 63))
+            .collect::<Result<_, _>>()?;
+        let mut picked = Vec::new();
+        for cand in e.rules().random_pool(item, 5) {
+            let row = e.r.effect(cand.effect_id)?;
+            if row[0x20] & 8 != 0 || long(row, 0x1C) & 0x200 != 0 {
+                continue;
+            }
+            let g = word(row, 2);
+            let c = word(e.r.group(g)?, 36) & 63;
+            if used_groups.contains(&g) || used_cats.contains(&c) {
+                continue;
+            }
+            used_groups.push(g);
+            used_cats.push(c);
+            picked.push(cand.effect_id);
+            if picked.len() == 2 {
+                break;
+            }
+        }
+        assert_eq!(picked.len(), 2);
+        picked
+    };
+    let r2_stars = pick_distinct(2, true, 2)?;
+
+    let max_val = |effect_id: u16, rarity: u8, level: u16| -> Result<u32, String> {
+        let vals = e.values(effect_id, Some(CORE_ID), rarity, level, false)?;
+        let top = vals.last().ok_or("missing legal value")?;
+        Ok(top.value as u32)
+    };
+
+    let craft = |rarity: u8, level: u16, slots: &[(u16, bool)]| -> Result<Vec<u8>, String> {
+        let mut effects = Vec::new();
+        for (index, &(effect_id, star)) in slots.iter().enumerate() {
+            effects.push(json!({
+                "index": index,
+                "effect_id": effect_id,
+                "value": max_val(effect_id, rarity, level)?,
+                "star": star,
+            }));
+        }
+        let params = json!({
+            "item_id": CORE_ID,
+            "rarity": rarity,
+            "level": level,
+            "plus": 0,
+            "hell": false,
+            "effects": effects,
+        });
+        let new =
+            crate::equipment_rules::new_equipment_for(std::path::Path::new("."), &params, Some(e))
+                .map_err(|err| err.to_string())?;
+        nioh3_save::character::build_equipment_record(&[0u8; 240], &new, 0x101, 0x202)
+            .map_err(|err| err.to_string())
+    };
+
+    // 1. Crafted R5 2-star Soul Core -> +0x0C == 1 and audits natural (0 findings, 0 unverified).
+    let r5_two_star = craft(
+        5,
+        LEVEL_R5,
+        &[
+            (innates[0], false),
+            (innates[1], false),
+            (r5_stars[0], true),
+            (r5_stars[1], true),
+            (r5_plains[0], false),
+        ],
     )?;
+    assert_eq!(word(&r5_two_star, 0x0C), 1);
+    let r5_two_audit = audit_case(e, &r5_two_star, "natural");
+    assert_eq!(r5_two_audit["natural"], true);
+    assert_eq!(r5_two_audit["findings"], json!([]));
+    assert_eq!(r5_two_audit["unverified"], json!([]));
+    validate_audit_contract(&r5_two_audit);
+
+    // 2. External R5 2-star Soul Core with word(record, 0x0C) == 0 -> unnatural,
+    //    singular finding `soul_core_two_stars_without_reroll`, unverified == [], valid under frozen schema.
+    let mut external_zero_rc = r5_two_star.clone();
+    external_zero_rc[0x0C..0x0E].fill(0);
+    let zero_rc_audit = audit_case(e, &external_zero_rc, "unnatural");
+    assert_eq!(zero_rc_audit["natural"], false);
+    assert_eq!(
+        zero_rc_audit["findings"],
+        json!([{ "code": "soul_core_two_stars_without_reroll" }])
+    );
+    assert_eq!(zero_rc_audit["unverified"], json!([]));
+    validate_audit_contract(&zero_rc_audit);
+
+    // 3. R5 3-star Soul Core -> +0x0C == 0 (not a Shrine-legal state), unnatural with
+    //    `soul_core_stars_exceed_limit` (NOT `multiple_stars`), valid under frozen schema.
+    let r5_three_star = craft(
+        5,
+        LEVEL_R5,
+        &[
+            (innates[0], false),
+            (innates[1], false),
+            (r5_stars[0], true),
+            (r5_stars[1], true),
+            (r5_stars[2], true),
+        ],
+    )?;
+    assert_eq!(word(&r5_three_star, 0x0C), 0);
+    let r5_three_audit = audit_case(e, &r5_three_star, "unnatural");
+    check_reason(&r5_three_audit, "findings", "soul_core_stars_exceed_limit")?;
+    assert!(!r5_three_audit["findings"]
+        .as_array()
+        .is_some_and(|list| list.iter().any(|f| f["code"] == "multiple_stars")));
+    validate_audit_contract(&r5_three_audit);
+
+    // 4. R2 2-star Soul Core -> unnatural with `soul_core_stars_exceed_limit` (NOT `multiple_stars`).
+    let mut r2_two_star = craft(
+        2,
+        LEVEL_R2,
+        &[
+            (innates[0], false),
+            (innates[1], false),
+            (r2_stars[0], true),
+            (r2_stars[1], true),
+        ],
+    )?;
+    r2_two_star[0x0C..0x0E].copy_from_slice(&1u16.to_le_bytes());
+    let r2_two_audit = audit_case(e, &r2_two_star, "unnatural");
+    check_reason(&r2_two_audit, "findings", "soul_core_stars_exceed_limit")?;
+    assert!(!r2_two_audit["findings"]
+        .as_array()
+        .is_some_and(|list| list.iter().any(|f| f["code"] == "multiple_stars")));
+    validate_audit_contract(&r2_two_audit);
+
+    // 5. Crafted R2 1-star Soul Core -> +0x0C == 1 and audits natural.
+    let r2_one_star = craft(
+        2,
+        LEVEL_R2,
+        &[
+            (innates[0], false),
+            (innates[1], false),
+            (r2_stars[0], true),
+        ],
+    )?;
+    assert_eq!(word(&r2_one_star, 0x0C), 1);
+    let r2_one_audit = audit_case(e, &r2_one_star, "natural");
+    assert_eq!(r2_one_audit["natural"], true);
+    assert_eq!(r2_one_audit["findings"], json!([]));
+    assert_eq!(r2_one_audit["unverified"], json!([]));
+    validate_audit_contract(&r2_one_audit);
+
+    // 6. Crafted R5 1-star Soul Core -> +0x0C == 0 and audits natural.
+    let r5_one_star = craft(
+        5,
+        LEVEL_R5,
+        &[
+            (innates[0], false),
+            (innates[1], false),
+            (r5_stars[0], true),
+            (r5_plains[0], false),
+            (r5_plains[1], false),
+        ],
+    )?;
+    assert_eq!(word(&r5_one_star, 0x0C), 0);
+    let r5_one_audit = audit_case(e, &r5_one_star, "natural");
+    assert_eq!(r5_one_audit["natural"], true);
+    assert_eq!(r5_one_audit["findings"], json!([]));
+    assert_eq!(r5_one_audit["unverified"], json!([]));
+    validate_audit_contract(&r5_one_audit);
     Ok(())
 }

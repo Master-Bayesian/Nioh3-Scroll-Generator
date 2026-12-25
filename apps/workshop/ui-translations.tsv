@@ -863,6 +863,8 @@ Windows 拒绝把备份移入回收站，备份没有被删除。	Windows refuse
 该物品不能成为地狱武器	This item cannot become a Crucible weapon	このアイテムは地獄武器にならない
 星号词条需要更高稀有度	Star effects need a higher rarity	★効果にはより高いレア度が必要
 星号词条超过一条	More than one star effect	★効果が2つ以上
+未在神社变更过词条的魂核（洗词条次数为 0）最多只能带 1 条星号词条；双星魂核必须在神社变更过词条（次数 ≥ 1）。	An un-rerolled Soul Core (0 Shrine rerolls) can carry at most 1 star effect; a 2-star Soul Core requires at least 1 Shrine effect reroll.	社で特殊効果を変更していない魂代（変更回数0）に星マーク効果は1つまでです。2つ付くには社で1回以上変更している必要があります。
+魂核星号词条数量超出该稀有度上限（R2 最多 1 条，R3–R5 最多 2 条）。	Soul Core star effects exceed this rarity's maximum (up to 1 at R2, up to 2 at R3–R5).	魂代の星マーク効果数がこの希少度の上限を超えています（R2は最大1つ、R3〜R5は最大2つ）。
 星号标记与词条不一致	Star marker does not match the effect	★マークが効果と一致しない
 与另一条词条互斥	Conflicts with another effect	他の効果と排他
 同类词条超过自然生成上限	Too many effects in this category for a natural drop	同じカテゴリの特殊効果が自然生成の上限を超えています
