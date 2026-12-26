@@ -5376,9 +5376,9 @@
       "Enter compatibility mode",
       "互換モードに入る"
     ],
-    "请选择进入兼容模式并继续使用，或关闭工具。按 Esc、点击弹窗外或右上角关闭按钮也会关闭工具。": [
-      "Choose to enter compatibility mode and continue, or close the tool. Esc, clicking outside this dialog or its top-right close button also closes the tool.",
-      "互換モードに入って続行するか、ツールを終了してください。Esc キー、ダイアログの外側のクリック、右上の閉じるボタンでもツールを終了します。"
+    "请选择进入兼容模式，或点击“关闭工具”或右上角的 × 退出。按 Esc 或点击弹窗外不会关闭工具。": [
+      "Choose compatibility mode to continue. To quit, select Close tool or the × in the top-right corner. Esc and clicks outside the dialog keep the tool open.",
+      "続行するには互換モードに入ってください。終了するには「ツールを終了」または右上の × を押してください。Esc キーを押しても、ダイアログの外側をクリックしても終了しません。"
     ],
     "正在关闭工具，请等待当前操作安全结束。": [
       "Closing the tool. Wait for the current operation to finish safely.",

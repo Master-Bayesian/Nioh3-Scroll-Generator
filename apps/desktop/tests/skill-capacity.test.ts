@@ -361,10 +361,12 @@ async function openCapacity(
   await textVisible(page, translate("切换示意图", locale));
 }
 
+const capacityOutput = process.env.NIOH3_SKILL_CAPACITY_UI_OUTPUT || process.env.NIOH3_CI_TASK_OUTPUT;
+
 test("Workshop capacity flow exercises the desktop bridge, embedded maps and localized startup", {
-  skip: !process.env.NIOH3_SKILL_CAPACITY_UI_OUTPUT, timeout: 90000,
+  skip: !capacityOutput, timeout: 90000,
 }, async () => {
-  const output = process.env.NIOH3_SKILL_CAPACITY_UI_OUTPUT!;
+  const output = capacityOutput!;
   await mkdir(output, {recursive: true});
   const bundle = await build({
     entryPoints: ["apps/workshop/main.tsx"], write: false, outdir: output, bundle: true, format: "iife",

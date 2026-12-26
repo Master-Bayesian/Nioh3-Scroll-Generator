@@ -175,7 +175,7 @@ export function RuntimeCompatibility({hideMismatchBanner=false}:{hideMismatchBan
   {open&&<dialog ref={dialog} className="compatibility-dialog" aria-labelledby="compatibility-title" onCancel={event=>event.preventDefault()}>
    <header><h2 id="compatibility-title">游戏版本兼容提示</h2><button data-action="compatibility-close" aria-label="关闭工具" title="关闭工具" onClick={()=>void closeTool()} disabled={closing}>×</button></header>
    <div className="compatibility-body" aria-busy={busy||closing}>
-    {referenceMatched?<Notice tone="success" text="当前程序与已验证版本一致，无需兼容确认；返回原操作即可继续。"/>:<><p>请选择进入兼容模式并继续使用，或关闭工具。按 Esc、点击弹窗外或右上角关闭按钮也会关闭工具。</p><p>兼容模式只允许跳过下方列出的差异检查。未适配功能和必要安全检查仍会阻止操作。</p></>}
+    {referenceMatched?<Notice tone="success" text="当前程序与已验证版本一致，无需兼容确认；返回原操作即可继续。"/>:<><p>请选择进入兼容模式，或点击“关闭工具”或右上角的 × 退出。按 Esc 或点击弹窗外不会关闭工具。</p><p>兼容模式只允许跳过下方列出的差异检查。未适配功能和必要安全检查仍会阻止操作。</p></>}
     {report?.game_version&&<p><span>实际文件版本</span>：{technical(report.game_version)}</p>}
     {report?.executable&&technical(report.executable)}
     {report?.present===false&&<Notice tone="warning" text="尚未连接到游戏。请启动游戏或等待游戏重启完成，然后点击重新连接并准备。"/>}

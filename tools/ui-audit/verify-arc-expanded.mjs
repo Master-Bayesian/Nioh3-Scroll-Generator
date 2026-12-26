@@ -633,10 +633,18 @@ async function runExpanded(page, matrix, locale, theme) {
     const accent = ".side-popup.settings-menu .appearance-choice [data-choice='vermilion']";
     const style = ".side-popup.settings-menu .appearance-choice [data-choice='workshop']";
     await reachability(page, "settings-popup", [accent, style, ".side-popup.settings-menu [data-testid='font-scale-slider']", ".side-popup.settings-menu [data-action='open-about']"]);
-    for (const selector of [accent, style]) {
-      const choice = page.locator(selector);
-      check(`${locale}/${theme}/${matrix.label}: default appearance is selected (${selector})`, await choice.getAttribute("aria-pressed") === "true");
-      await choice.click();
+    const root = page.locator("html");
+    for (const kind of ["accent", "style"]) {
+      const value = await root.getAttribute("data-" + kind);
+      const current = page.locator(`.settings-menu .appearance-choice button[data-choice="${value}"]`);
+      const group = page.locator(".settings-menu .appearance-choice").filter({ has: page.locator(`button[data-choice="${value}"]`) });
+      check(`${locale}/${theme}/${matrix.label}: active ${kind} is marked`, await current.getAttribute("aria-pressed") === "true" && await group.locator('[aria-pressed="true"]').count() === 1);
+      const next = group.locator('button[aria-pressed="false"]').first();
+      const choice = await next.getAttribute("data-choice");
+      await next.click();
+      check(`${locale}/${theme}/${matrix.label}: ${kind} change applied`, await root.getAttribute("data-" + kind) === choice && await current.getAttribute("aria-pressed") === "false");
+      await current.click();
+      check(`${locale}/${theme}/${matrix.label}: ${kind} restored`, await root.getAttribute("data-" + kind) === value);
     }
     await page.locator(style).press("Escape");
     await page.locator(".side-popup.settings-menu").waitFor({ state: "hidden", timeout: 5000 });
