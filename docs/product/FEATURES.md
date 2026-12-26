@@ -1,6 +1,6 @@
 # Product feature catalog
 
-## [v0.8.28](releases/v0.8.28.md) (release candidate in preparation)
+## [v0.8.28](releases/v0.8.28.md) (published stable)
 
 - **Soul Core & Prepared Onmyo Direct Equip (`LOADOUT-PRESETS`, Module B Scope 2):** Keeps 22-slot gear/scroll equip (`equipment_and_scrolls`) as the default and adds an explicit opt-in checkbox for 30-slot equip (`equipment_scrolls_and_cores`) synchronizing equipped Soul Cores (`0xAB0E9943`), Prepared Onmyo (`0xBBFB81A6`), and Seen Items (`0xB4801375`) inside one atomic backed-up transaction (`prepare_equip_with_cores`, `equip_all_ready`, `equip_all_blockers`, `soul_cores_untouched: false` preview). Extended `Loadout.tla` (`37/37` positive + negative controls). Live-verified on PC `3.1.1.0` `SAVEDATA02` (`soul_cores_changed: 2`, `prepared_onmyo_written: 8`, `serials_consumed: 8`, `cores_match: true`, confirmed in game, backup restored).
 - **Service-First Loadout Import & 4-State Legality (`LOADOUT-PRESETS`):** Always serves binary-safe equipment, rerolled scrolls, and Soul Cores instead of silently refusing; explicitly reports `verified_native`, `verified_rules`, `unknown_legality`, or `illegal_modded` with 18 closed localized reasons across `zh-CN` / `en-US` / `ja-JP`.

@@ -1,8 +1,25 @@
 # Current release checkpoint — 2026-12-26
 
-[0.8.28](../product/releases/v0.8.28.md) is **prepared for release** (superseding [0.8.27](../product/releases/v0.8.27.md) once CI, signing, and publication complete).
+[0.8.28](../product/releases/v0.8.28.md) is the **published** stable release, superseding [0.8.27](../product/releases/v0.8.27.md). Tag immutability is project release policy verified at release time rather than a claim of server-side enforcement.
 
-## Pending release (`v0.8.28`)
+## Published release evidence (`v0.8.28`)
+
+- [GitHub Release](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/tag/v0.8.28) · [Outer single-file EXE](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/download/v0.8.28/Nioh3Studio-0.8.28-win-x64.exe) · [Stable update feed](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/latest/download/tauri-update.json)
+- Published at `2026-12-26T10:54:36Z` with release ID `498312101`, `draft=false` and `prerelease=false`. The immutable tag `v0.8.28` and ZIP source both resolve to `6279d24ebbb4e9963d400e5b2f0e05f8b5b48af9` with `dirty=false`.
+- [Signed build 51935341160](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/actions/runs/51935341160) succeeded on `main` (`37/38` steps succeeded, `1` failure-only retention step skipped, `extended_search=false`).
+- [Full Tests 51936053081](https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/actions/runs/51936053081) succeeded on `main` (`25/25` jobs passed, `124/124` reference tasks verified against `ci-final-evidence-a1`, `ci-complete` passed, zero failed jobs).
+- The read-only plan passed `39/39` checks. Public download verification passed `55/55` checks (Ed25519 signature, ZIP CRC, exact byte equality for all 6 assets, `releases/latest` and stable feed aligned at `0.8.28`).
+
+| Asset | Bytes | SHA-256 |
+| --- | ---: | --- |
+| `Nioh3Studio-0.8.28-win-x64.exe` | `16750360` | `57f355e89af7791a4193c87b3afee4f16e5a4a87404e80e14b5743b543f3acdc` |
+| `Nioh3Studio-0.8.28-win-x64.exe.sha256` | `98` | `b55881e24520df636d8b0cbdec1413b7e88a5c33d03d4b1f7daa5640511ece25` |
+| `Nioh3Studio-0.8.28-win-x64.sha256` | `98` | `c51e9f5c61651141a29266c264fe716813a57d2ed797150cb17bf0a6164b1293` |
+| `Nioh3Studio-0.8.28-win-x64.zip` | `16105184` | `43db56f78722a9e27bd523b7afb141aabb3b46b268e38ef392366b6c21514c15` |
+| `tauri-update.json` | `3459` | `b62f2d5ed34f1e7332f05ecd83de48f79144bdfebbf135ad51a662fcbd91d1b1` |
+| `test-inventory.json` | `2937` | `8181d7ef3ce909220d72d4546e550447b7c621883786f49a650af1f1320a7d17` |
+
+## Acceptance boundaries (`v0.8.28`)
 
 - Adds Soul Core & Prepared Onmyo direct equip (Loadout Module B Scope 2, 22-slot default with explicit 30-slot opt-in), service-first loadout import with 4-state legality (`18` closed localized reasons), framed offline share codes (`N3L1`/`N3I1`), PC `3.1.1.0` `ord 273` Set/Grace bonus aggregation, One-Click Eye Comfort beginner UX (first-install `TutorialProgress=4` in `ReShade.ini`, collapsed 21 advanced sliders, 3-locale guide), `TitleCall::AbsentDefeat` backend/UI/schema (`TitleProgress.tla` `8/8`), `Loadout.tla` (`37/37`), and confirmed Glory save-bound persistence.
 - Live PC `3.1.1.0` acceptance completed for Eye Comfort DX12 `46 ms` sync (5 shaders, zero shader packs), Scope 2 `SAVEDATA02` commit + in-game confirmation + exact backup restore (`9340173e...`), and title write `id=18316: 51->52` (on signed `v0.8.27` worker `b0132832...`).
