@@ -209,7 +209,7 @@ try{
   await dialog.isVisible()&&await accept.isDisabled()&&await page.evaluate(n=>window.testCase.windowCalls.length===n&&window.runtimeMounted,outsideCount));
  await close('compatibility-exit');
  await open();await page.evaluate(()=>{window.testCase.closeError='WINDOW_CLOSE_FAILED: fixture refusal';});
- await page.locator('[data-action=compatibility-exit]').click();await page.waitForFunction(()=>document.querySelector('.compatibility-dialog .notice')?.textContent.includes('WINDOW_CLOSE_FAILED'));
+ await page.locator('[data-action=compatibility-exit]').click();await page.waitForFunction(()=>{const text=document.querySelector('.compatibility-dialog .notice')?.textContent||'';return /操作没有完成，也没有返回原因|The operation did not finish and gave no reason|操作は完了せず、理由も返されませんでした/.test(text)&&!text.includes('WINDOW_CLOSE_FAILED')&&!text.includes('fixture refusal');});
  check('close failure stays modal with explicit retry',await dialog.isVisible()&&await page.locator('[data-action=compatibility-exit]').isEnabled()&&await accept.isDisabled());
  await page.locator('[data-action=compatibility-prepare]').click();await ready();
  check('close failure requires fresh unchecked consent',!await risk.isChecked()&&!await backed.isChecked());
