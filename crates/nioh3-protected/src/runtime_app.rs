@@ -1729,9 +1729,12 @@ mod imp {
         }
         fn player_resources_recover(&mut self, params: &Value) -> Result<Value, HostError> {
             // The serialized runtime job owns this transition. Until all
-            // retained owners retire, a missing receipt remains nonterminal.
+            // retained owners retire, fail retryably instead of publishing a
+            // completed job with a fieldless uncertain status result.
             if !self.safe_to_shutdown()? {
-                return crate::player_resources::status(&self.state_root, params);
+                return Err(HostError::rejected(
+                    "A previous runtime operation is still finishing; retry recovery shortly",
+                ));
             }
             crate::player_resources::recover(
                 &self.state_root,

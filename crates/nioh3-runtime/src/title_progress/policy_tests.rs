@@ -186,6 +186,40 @@ fn read_only_defeat_counter_only_refuses_its_own_group() {
 }
 
 #[test]
+fn read_only_unacquired_claim_flag_clamps_before_award_on_both_builds() {
+    for build in [PlayerBuild::Pc30002, PlayerBuild::Pc30101] {
+        let mut rows = group_for_build(build, 0, 805, 5);
+        let award = rows.iter_mut().find(|r| r.threshold == 10).unwrap();
+        award.acquisition = Acquisition::Unacquired;
+        let id = award.id;
+        let (mut m, index, claims) = map_fixture(build, 8, &[id], &[]);
+        for writable in [false, true] {
+            m.read_only = (!writable).then_some(index.claims[&id].address + 0x14);
+            let budget = DispatchBudget::new(&m, &m, &index, &claims, 10);
+            let evaluate = |rows: &[Title]| {
+                policy_for_build(build, rows, B)?
+                    .with_dispatch_limits(&budget)
+                    .map(|p| p.limit)
+            };
+            let full = policy_for_build(build, &rows, B).unwrap();
+            assert_eq!(evaluate(&rows), Ok(if writable { full.limit } else { 9 }));
+            let mut at_nine = rows.clone();
+            for row in &mut at_nine {
+                row.count = Some(9);
+            }
+            assert_eq!(
+                evaluate(&at_nine),
+                if writable {
+                    Ok(full.limit)
+                } else {
+                    Err(Reason::Eligibility)
+                }
+            );
+        }
+    }
+}
+
+#[test]
 fn mixed_masks_clamp_only_unclaimed_thresholds_and_refuse_overdue_awards() {
     fn masked(
         rows: &[Title],

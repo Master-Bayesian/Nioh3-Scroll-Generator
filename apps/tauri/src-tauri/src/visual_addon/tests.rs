@@ -1367,6 +1367,8 @@ async fn shutdown_cancels_queued_wait_download_and_late_picker_before_mutation()
     assert!(idle);
     assert!(ops.enter().is_err());
     assert!(ops.shutdown().await);
+    ops.reopen();
+    assert!(ops.enter().is_ok());
 }
 
 #[tokio::test]
@@ -1598,6 +1600,7 @@ fn loader_decodes_only_effective_keys_and_uses_first_scalar_and_all_disabled_ent
         ini.extend_from_slice(b"// AddonPath=mods\n/ ignored\n;DisabledAddons=RenoDX for Nioh 3 SDR\n#comment\nBare\nAddonPath\nAddonPath=\n");
         ini.extend_from_slice(format!("AddonPath={path}\\.\r\nAddonPath=mods\n").as_bytes());
         ini.extend_from_slice(b"DisabledAddons=Other,,Name,Other@x.addon\nDisabledAddons=RenoDX for Nioh 3 SDR@old.addon64\n");
+        ini.extend_from_slice(b"DisabledAddons=\xce\xd2\xb5\xc4@old.addon64\n");
         ini.extend_from_slice(
             b"DisabledAddons=renodx-nioh3-sdr.addon64,Name@RENODX-NIOH3-SDR.ADDON64\n",
         );
@@ -1606,6 +1609,13 @@ fn loader_decodes_only_effective_keys_and_uses_first_scalar_and_all_disabled_ent
         assert_eq!(result.conflict, None, "{result:?}");
         assert_eq!(result.addon_id, Some(directory_identity(&game).unwrap()));
         assert_eq!(fs::read(game.join("ReShade.ini")).unwrap(), ini);
+        let mut gbk_disabled = ini.clone();
+        gbk_disabled
+            .extend_from_slice(b"DisabledAddons=\xce\xd2\xb5\xc4@renodx-nioh3-sdr.addon64\n");
+        fs::write(game.join("ReShade.ini"), &gbk_disabled).unwrap();
+        let result = loader_with_override(&game, None);
+        assert_eq!(result.conflict, Some(LoaderConflict::Disabled));
+        assert_eq!(result.setting, Some(LoaderSetting::DisabledAddons));
         ini.extend_from_slice(
             b"DisabledAddons=Other,RenoDX for Nioh 3 SDR@renodx-nioh3-sdr.addon64\n",
         );
@@ -1630,11 +1640,6 @@ fn loader_reports_the_exact_undecodable_setting_and_honors_case() {
             &b"[ADDON]\nAddonPath=\xff"[..],
             LoaderSetting::AddonPath,
             "addon_path",
-        ),
-        (
-            &b"[ADDON]\nDisabledAddons=\xff"[..],
-            LoaderSetting::DisabledAddons,
-            "disabled_addons",
         ),
         (
             &b"\xff\xfe[\0A\0"[..],

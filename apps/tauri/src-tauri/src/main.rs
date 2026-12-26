@@ -871,6 +871,7 @@ fn main() {
                         if let Err(error) = result {
                             state.apply_update.store(false, Ordering::SeqCst);
                             state.closing.store(false, Ordering::SeqCst);
+                            visual_addon::reopen();
                             let _ = window.show();
                             app.dialog().message(error).blocking_show();
                             return;

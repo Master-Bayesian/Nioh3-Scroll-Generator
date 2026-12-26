@@ -876,12 +876,12 @@ impl Loader {
             return Ok(());
         }
         for item in global.disabled {
-            let name = std::str::from_utf8(&item).map_err(|_| DisabledAddons)?;
             // Enumeration skips any matching qualified filename. Without
-            // '@', registration checks the exact exported name only.
-            let disabled = match name.split_once('@') {
-                Some((_, file)) => file == ADDON,
-                None => name == "RenoDX for Nioh 3 SDR",
+            // '@', registration checks the exact exported name only. Compare
+            // raw bytes like ReShade 6.9.1 so unrelated GBK names do not block.
+            let disabled = match item.iter().position(|&b| b == b'@') {
+                Some(at) => &item[at + 1..] == ADDON.as_bytes(),
+                None => item.as_slice() == b"RenoDX for Nioh 3 SDR",
             };
             if disabled {
                 self.conflict = Some(LoaderConflict::Disabled);
@@ -1600,6 +1600,10 @@ impl VisualOperations {
         let idle = listener.wait_for(|state| state.active == 0).await;
         idle.is_ok()
     }
+
+    fn reopen(&self) {
+        self.activity.send_modify(|state| state.closing = false);
+    }
 }
 
 impl Operation {
@@ -1636,6 +1640,10 @@ fn operations() -> &'static VisualOperations {
 
 pub(crate) async fn shutdown() -> bool {
     operations().shutdown().await
+}
+
+pub(crate) fn reopen() {
+    operations().reopen();
 }
 
 pub(crate) async fn request(

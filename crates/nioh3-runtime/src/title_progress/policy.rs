@@ -259,7 +259,13 @@ impl<'a> TitleEditPolicy<'a> {
             }
             match row.acquisition {
                 Acquisition::Absent => insertions += 1,
-                Acquisition::Acquired | Acquisition::Unacquired => {
+                Acquisition::Unacquired => {
+                    let node = budget.indexes.claims.get(&row.id)?;
+                    node.check_claim_flag(budget.memory).ok()?;
+                    // The selected witness adds the acquisition byte after each path.
+                    existing += node.lookup_cost()? + 1;
+                }
+                Acquisition::Acquired => {
                     // The selected witness adds the acquisition byte after each path.
                     existing += budget.indexes.claims.get(&row.id)?.lookup_cost()? + 1;
                 }
@@ -493,6 +499,15 @@ pub(super) fn once(
             let claim_proof = claim_review
                 .witness(&cache, &plan)
                 .ok_or(ReviewError::GateUnverified)?;
+            for sibling in plan["siblings"].as_array().into_iter().flatten() {
+                if sibling["before"] == "unacquired" && sibling["after"] == "acquired" {
+                    let id = u32::try_from(sibling["id"].as_u64().ok_or(ReviewError::Stale)?)
+                        .map_err(|_| ReviewError::Stale)?;
+                    let node = indexes.claims.get(&id).ok_or(ReviewError::Stale)?;
+                    node.check_claim_flag(m)
+                        .map_err(|_| ReviewError::GateUnverified)?;
+                }
+            }
             let world_proof = world.as_ref().ok_or(ReviewError::GateUnverified)?;
             if kind == 2 {
                 let at = s.body + DEFEAT_MAP_OFFSET;

@@ -312,6 +312,10 @@ impl IndexedNode {
     fn check_defeat(self, m: &dyn ResourceWriteView) -> Result<(), RuntimeError> {
         m.check_private_data(checked_add(self.address, 0x18, "defeat count")?, 4)
     }
+
+    fn check_claim_flag(self, m: &dyn ResourceWriteView) -> Result<(), RuntimeError> {
+        m.check_private_data(checked_add(self.address, 0x14, "claim acquired flag")?, 1)
+    }
 }
 
 struct TitleIndexes {
