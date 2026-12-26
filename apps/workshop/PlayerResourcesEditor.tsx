@@ -1,6 +1,7 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { PlayerEdit } from "../../packages/contracts/player-editor";
 import { runtimeObserver } from "./save-workspace";
+import { retainedId } from "./title-progress-model";
 import { Notice } from "./Notice";
 import { localize } from "./presentation";
 import {
@@ -13,6 +14,9 @@ import {
   formatPlayerResourcesError,
   modulesForSection,
   normalizePlayerResourcesSnapshot,
+  playerReceiptDisposition,
+  playerResourceCause,
+  type PlayerReceiptTarget,
   resolveIngotOwnershipState,
   type NormalizedPlayerResources,
   type ResourceSection,
@@ -31,15 +35,29 @@ const titles: Record<Field, string> = {
   clan_rank: "武家阶级",
 };
 const key = "nioh3-player-resource-operation-v1";
+const isOperationId = (value: unknown): value is string =>
+  typeof value === "string" && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value);
 const reference = () => {
   try {
     const s = localStorage.getItem(key);
-    return s && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(s) ? s : null;
+    return isOperationId(s) ? s : null;
   } catch {
     return null;
   }
 };
-const settled = (r: Result) => r.state !== "uncertain";
+// The browser reference stays UUID-only. Retain the review in memory across route changes.
+let submitted: { id: string; target: PlayerReceiptTarget; cause: string | null } | null = null;
+
+type Discovery =
+  | { kind: "checking" | "failed" | "ready" | "prestige_blocked" }
+  | { kind: "pending"; id: string; missing: boolean };
+
+function playerResult(reply: unknown): Result {
+  if (!reply || typeof reply !== "object" || !("player_edit" in reply) || !reply.player_edit) {
+    throw Error("PLAYER_RESULT_EXPECTED");
+  }
+  return (reply as PlayerEdit).player_edit;
+}
 const clanName = (id: number) => catalog.clans.find(c => c.id === id)?.name ?? "未隶属武家";
 const rankName = (rank: number) => catalog.ranks.find(r => r.index === rank)?.name ?? "—";
 
@@ -59,16 +77,26 @@ export function PlayerResourcesEditor({
   section,
   onBusy,
   titleBlocked = false,
+  titleGeneration = 0,
+  isTitleCheckCurrent,
+  recheckTitle,
 }: {
   titleBlocked?: boolean;
+  titleGeneration?: number;
+  isTitleCheckCurrent?: (check: number) => boolean;
+  recheckTitle?: () => void;
   section: ResourceSection;
   onBusy?: (busy: boolean) => void;
 }) {
   const [snapshot, setSnapshot] = useState<NormalizedPlayerResources | null>(null);
   const [message, setMessage] = useState("");
-  const [pending, setPending] = useState<string | null>(reference);
-  const [prestigeBlocked, setBlocked] = useState(false);
-  const blocked = titleBlocked || prestigeBlocked;
+  const [writeNotice, setWriteNotice] = useState("");
+  const [discovery, setDiscovery] = useState<Discovery>(() => {
+    const id = reference();
+    return id ? { kind: "pending", id, missing: false } : { kind: "checking" };
+  });
+  const pending = discovery.kind === "pending" ? discovery.id : null;
+  const blocked = titleBlocked || discovery.kind !== "ready";
   const [review, setReview] = useState<Review | null>(null);
   const [busy, setBusy] = useState(false);
   const [draft, setDraft] = useState("");
@@ -77,25 +105,37 @@ export function PlayerResourcesEditor({
   const [targetRank, setTargetRank] = useState("0");
 
   const mounted = useRef(false);
-  const initialized = useRef(false);
+  const discoveryRef = useRef(discovery);
+  const fence = useRef({ titleBlocked, titleGeneration });
   const running = useRef(false);
   const readGeneration = useRef(0);
   const sectionRef = useRef<ResourceSection>(section);
-  const pendingRef = useRef<string | null>(pending);
   const pendingReadSection = useRef<ResourceSection | null>(null);
   const callbacks = useRef(onBusy);
   const heading = useRef<HTMLHeadingElement>(null);
   const clanSelection = useRef(0);
-  sectionRef.current = section;
-  pendingRef.current = pending;
-  callbacks.current = onBusy;
+  useLayoutEffect(() => {
+    callbacks.current = onBusy;
+  }, [onBusy]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
+    return () => { mounted.current = false; };
   }, []);
+
+  useLayoutEffect(() => {
+    sectionRef.current = section;
+    readGeneration.current++;
+    setSnapshot(null);
+    setReview(null);
+    setMessage("");
+    setWriteNotice("");
+  }, [section]);
+
+  useLayoutEffect(() => {
+    fence.current = { titleBlocked, titleGeneration };
+    setReview(null);
+  }, [titleBlocked, titleGeneration]);
 
   useEffect(() => {
     if (!review) return;
@@ -107,10 +147,10 @@ export function PlayerResourcesEditor({
     return () => document.removeEventListener("keydown", close);
   }, [review]);
 
-  function updatePending(next: string | null) {
-    pendingRef.current = next;
-    if (next) pendingReadSection.current = null;
-    setPending(next);
+  function transition(next: Discovery) {
+    discoveryRef.current = next;
+    if (next.kind === "pending") pendingReadSection.current = null;
+    setDiscovery(next);
   }
 
   async function run(task: () => Promise<void>) {
@@ -122,11 +162,13 @@ export function PlayerResourcesEditor({
       await task();
     } catch (error) {
       if (mounted.current) {
-        setMessage(formatPlayerResourcesError(error, Boolean(reference())));
+        const current = discoveryRef.current;
+        if (current.kind === "checking") transition({ kind: "failed" });
+        setMessage(formatPlayerResourcesError(error, current.kind === "pending"));
       }
     } finally {
       running.current = false;
-      if (mounted.current && initialized.current && !pendingRef.current && pendingReadSection.current) {
+      if (mounted.current && canRead() && pendingReadSection.current) {
         const next = pendingReadSection.current;
         pendingReadSection.current = null;
         void run(() => read(next));
@@ -137,18 +179,30 @@ export function PlayerResourcesEditor({
     }
   }
 
-  async function read(targetSection: ResourceSection = section) {
+  function canRead() {
+    return discoveryRef.current.kind === "ready" || discoveryRef.current.kind === "prestige_blocked";
+  }
+
+  async function read(targetSection: ResourceSection) {
     const gen = ++readGeneration.current;
-    const requested = modulesForSection(targetSection);
-    const reply = await window.operations.execute({
-      method: "runtime.player_resources",
-      params: { modules: requested },
-    });
-    if (!reply || !("player_resources" in reply)) throw Error("PLAYER_RESOURCES_EXPECTED");
-    if (!mounted.current || gen !== readGeneration.current) return;
-    const normalized = normalizePlayerResourcesSnapshot(reply.player_resources);
-    setSnapshot(normalized);
+    const current = () => mounted.current && gen === readGeneration.current && sectionRef.current === targetSection;
     setReview(null);
+    setSnapshot(null);
+    setMessage("");
+    let normalized: NormalizedPlayerResources;
+    try {
+      const reply = await window.operations.execute({
+        method: "runtime.player_resources",
+        params: { modules: modulesForSection(targetSection) },
+      });
+      if (!current()) return;
+      if (!reply || !("player_resources" in reply)) throw Error("PLAYER_RESOURCES_EXPECTED");
+      normalized = normalizePlayerResourcesSnapshot(reply.player_resources);
+    } catch (error) {
+      if (current()) setMessage(formatPlayerResourcesError(error, false));
+      return;
+    }
+    setSnapshot(normalized);
     if (targetSection === "ingot") {
       setDraft(normalized.modules.ingot.status === "available" ? normalized.modules.ingot.value : "");
     } else if (targetSection === "fragments") {
@@ -178,89 +232,92 @@ export function PlayerResourcesEditor({
     }
   }
 
-  function adopt(reply: unknown, id: string) {
-    if (!reply || typeof reply !== "object" || !("player_edit" in reply)) throw Error("PLAYER_RESULT_EXPECTED");
-    const result = (reply as PlayerEdit).player_edit;
-    if (result.operation_id !== id) throw Error("PLAYER_RECEIPT_MISMATCH");
-    if (settled(result)) {
-      try {
-        if (localStorage.getItem(key) === id) localStorage.removeItem(key);
-      } catch {
-        /* Status remains read-only. */
-      }
-    }
-    if (!mounted.current) return result;
+  function adopt(result: Result, id: string, source: "observation" | "edit" = "observation"): boolean {
+    if (!mounted.current) return false;
+    const intent = submitted?.id === id ? submitted : null;
+    const disposition = playerReceiptDisposition(result, id, intent?.target, source);
+    if (disposition === "mismatch") throw Error("PLAYER_RECEIPT_MISMATCH");
     setReview(null);
-    updatePending(settled(result) ? null : id);
-    if (result.state === "verified") {
-      setMessage("人物数据已写入并回读核对。请在游戏内确认效果，并正常存档。");
-    } else if (result.state === "uncertain") {
-      setMessage("操作结果尚未确认，请先核对上次操作，不要重复写入。");
-    } else if (result.state === "expired") {
-      setMessage("原游戏进程已结束。请重新读取当前角色并核对点数。");
-    } else if (result.state === "not_applied") {
-      setMessage("当前仍为修改前的数据，未重新执行写入。");
-    } else if (result.error && /\bPLAYER_RESOURCE_[A-Z0-9_]+\b/.test(result.error)) {
-      setMessage(formatPlayerResourcesError(result.error, false));
-    } else {
-      setMessage("本次未执行新的写入，请重新读取数据后核对。");
+    setSnapshot(null);
+    setMessage("");
+    if (disposition === "uncertain" || disposition === "missing") {
+      transition({ kind: "pending", id, missing: disposition === "missing" });
+      const cause = playerResourceCause(result.error) ?? intent?.cause;
+      if (cause) setWriteNotice(cause);
+      return false;
     }
-    return result;
+    try {
+      if (localStorage.getItem(key) === id) localStorage.removeItem(key);
+    } catch { /* A retained terminal reference can be checked again. */ }
+    if (intent) submitted = null;
+    transition({ kind: "checking" });
+    if (result.state === "verified") {
+      setWriteNotice("人物数据已写入并回读核对。请在游戏内确认效果，并正常存档。");
+    } else if (result.state === "expired") {
+      setWriteNotice("原游戏进程已结束。请重新读取当前角色并核对点数。");
+    } else if (disposition === "sealed") {
+      setWriteNotice(intent?.cause ?? "本次未执行新的写入，请重新读取数据后核对。");
+    } else if (result.state === "not_applied") {
+      setWriteNotice("当前仍为修改前的数据，未重新执行写入。");
+    } else {
+      setWriteNotice(playerResourceCause(result.error) ?? intent?.cause ?? "本次未执行新的写入，请重新读取数据后核对。");
+    }
+    return true;
   }
 
-  async function check(id: string, recover = false) {
-    const invoke = () =>
-      window.operations.execute({
+  // Resolving a retained UUID does not imply there are no other outstanding operations.
+  async function bootstrap(id: string | null = reference(), recover = false) {
+    setMessage("");
+    setReview(null);
+    setSnapshot(null);
+    if (id) {
+      if (discoveryRef.current.kind !== "pending") transition({ kind: "pending", id, missing: false });
+      const invoke = () => window.operations.execute({
         method: recover ? "runtime.player_recover" : "runtime.player_status",
         params: { operation_id: id },
       });
-    const reply = runtimeObserver ? await runtimeObserver.run(invoke) : await invoke();
-    const result = adopt(reply, id);
-    if (mounted.current && result && settled(result)) {
-      setSnapshot(null);
+      const reply = recover && runtimeObserver ? await runtimeObserver.run(invoke) : await invoke();
+      if (!adopt(playerResult(reply), id)) return;
     }
+    transition({ kind: "checking" });
+    const discovery = playerResult(await window.operations.execute({ method: "runtime.player_status", params: {} }));
+    if (!mounted.current) return;
+    if (discovery.state === "uncertain" && isOperationId(discovery.operation_id)) {
+      const found = discovery.operation_id;
+      transition({ kind: "pending", id: found, missing: false });
+      try {
+        if (!reference()) localStorage.setItem(key, found);
+      } catch { /* The durable record is also discoverable by the next mount. */ }
+      adopt(discovery, found);
+      return;
+    }
+    // Only an empty discovery may use the legacy empty-success response. It cannot settle an ID.
+    if (discovery.operation_id !== null || !["rejected", "verified"].includes(discovery.state) ||
+        discovery.field !== null || discovery.clan_id !== 0 || discovery.before !== null ||
+        discovery.after !== null || discovery.error !== null) throw Error("PLAYER_RESULT_EXPECTED");
+    const other = await window.operations.execute({ method: "runtime.prestige_status", params: {} });
+    if (!mounted.current) return;
+    if (!other || !("prestige_edit" in other) || !other.prestige_edit ||
+        !["verified", "rejected", "uncertain", "not_applied", "expired"].includes(other.prestige_edit.state)) {
+      throw Error("PRESTIGE_RESULT_EXPECTED");
+    }
+    transition({ kind: other.prestige_edit.state === "uncertain" ? "prestige_blocked" : "ready" });
+    pendingReadSection.current = null;
+    await read(sectionRef.current);
+  }
+
+  function reload() {
+    recheckTitle?.();
+    void run(() => discoveryRef.current.kind === "ready" && !reference()
+      ? read(sectionRef.current) : bootstrap());
   }
 
   useEffect(() => {
-    void run(async () => {
-      const id = reference();
-      const reply = await window.operations.execute({
-        method: "runtime.player_status",
-        params: id ? { operation_id: id } : {},
-      });
-      if (!reply || !("player_edit" in reply)) throw Error("PLAYER_RESULT_EXPECTED");
-      const found = reply.player_edit.operation_id;
-      if (found && reply.player_edit.state === "uncertain") {
-        // Set memory ownership before attempting the convenience browser reference.
-        if (mounted.current) updatePending(found);
-        try {
-          localStorage.setItem(key, found);
-        } catch {
-          /* Durable backend discovery survives storage loss. */
-        }
-        adopt(reply, found);
-        initialized.current = true;
-        return;
-      }
-      if (found) adopt(reply, found);
-      const other = await window.operations.execute({ method: "runtime.prestige_status", params: {} });
-      if (other && "prestige_edit" in other && other.prestige_edit.state === "uncertain") {
-        if (mounted.current) {
-          setBlocked(true);
-          setMessage("请先到恩惠点数分区核对上次操作。");
-        }
-      }
-      initialized.current = true;
-      await read(sectionRef.current);
-    });
+    void run(() => bootstrap());
   }, []);
 
   useEffect(() => {
-    setReview(null);
-    setMessage("");
-    readGeneration.current += 1;
-    if (!initialized.current || pending) return;
-    setSnapshot(null);
+    if (!canRead()) return;
     if (running.current) {
       pendingReadSection.current = section;
       return;
@@ -382,15 +439,31 @@ export function PlayerResourcesEditor({
   }
 
   async function write() {
-    if (!review || pending || blocked || running.current) return;
+    if (!review || !snapshot || blocked || running.current) return;
     const selected = review;
+    const generation = readGeneration.current;
+    const clearance = fence.current;
+    setReview(null);
+    setMessage("");
+    setWriteNotice("");
     await run(async () => {
       const id = crypto.randomUUID();
-      localStorage.setItem(key, id);
-      updatePending(id);
-      setReview(null);
-      const invoke = () =>
-        window.operations.execute({
+      let dispatched = false;
+      const invoke = async () => {
+        // The observer may have waited behind another job. Retain immediately before dispatch,
+        // after revalidating the exact clearance under which the review was confirmed.
+        if (!mounted.current || fence.current !== clearance || clearance.titleBlocked ||
+            (isTitleCheckCurrent && !isTitleCheckCurrent(clearance.titleGeneration)) ||
+            generation !== readGeneration.current || sectionRef.current !== section ||
+            discoveryRef.current.kind !== "ready" || retainedId(localStorage) || reference()) {
+          return null;
+        }
+        localStorage.setItem(key, id);
+        if (reference() !== id) throw Error("PLAYER_RECEIPT_IO");
+        submitted = { id, target: selected, cause: null };
+        transition({ kind: "pending", id, missing: false });
+        dispatched = true;
+        return window.operations.execute({
           method: "runtime.player_edit",
           params: {
             operation_id: id,
@@ -403,15 +476,25 @@ export function PlayerResourcesEditor({
             confirmed: true,
           },
         });
-      const reply = runtimeObserver ? await runtimeObserver.run(invoke) : await invoke();
-      const result = adopt(reply, id);
-      if (result?.state === "verified" && mounted.current) {
-        try {
-          await read(section);
-        } catch {
-          setSnapshot(null);
+      };
+      try {
+        const reply = runtimeObserver ? await runtimeObserver.run(invoke) : await invoke();
+        if (!mounted.current) return;
+        if (!dispatched) {
+          setWriteNotice("本次没有写入，请重新核对。");
+          recheckTitle?.();
+          await bootstrap();
+          return;
         }
+        if (!adopt(playerResult(reply), id, "edit")) return;
+      } catch (error) {
+        if (!dispatched || !mounted.current || submitted?.id !== id) throw error;
+        const cause = playerResourceCause(error);
+        submitted.cause = cause;
+        if (cause) setWriteNotice(cause);
+        return; // An exception is never proof of non-admission. Keep the UUID for explicit checks.
       }
+      await bootstrap(null);
     });
   }
 
@@ -427,10 +510,10 @@ export function PlayerResourcesEditor({
     clansMod?.status === "available" ? clansMod.clans.some(c => c.editable) : false;
 
   return (
-    <section className="player-resources" data-resource-section={section}>
+    <section className="player-resources" data-resource-section={section} data-discovery={discovery.kind}>
       <div className="character-toolbar">
         <h2>{section === "glory" ? "武功与武家" : titles[section]}</h2>
-        <button disabled={busy || Boolean(pending)} onClick={() => void run(() => read(section))}>
+        <button disabled={busy || Boolean(pending)} onClick={reload}>
           重新读取人物数据
         </button>
       </div>
@@ -446,22 +529,27 @@ export function PlayerResourcesEditor({
         text="写入后请在游戏内核对数值，并在神社正常存档。PC 3.0.2.0 已通过实机测试；PC 3.1.1.0 与 PC 2.0.2.0 写入后请自行核对保存与重载效果。"
       />
       {section === "glory" && <Notice text="武功余额属于账号共用数据；联网同步后的保留情况仍待验证。" />}
-      <Notice text={message} />
+      {discovery.kind === "prestige_blocked" && <Notice text="请先到恩惠点数分区核对上次操作。" />}
+      <Notice className="player-write-result" text={writeNotice} />
+      <Notice className="player-read-result" text={message} />
       {pending && (
         <section className="character-plan player-recovery">
           <h3>有待核对的人物操作</h3>
+          <p role="status">{discovery.kind === "pending" && discovery.missing
+            ? "尚未找到操作记录，请点击“恢复核对”确认结果，不要重复写入。"
+            : "操作结果尚未确认，请先核对上次操作，不要重复写入。"}</p>
           <p>重新读取操作记录或核对当前游戏，只会检查结果，不会重复写入。</p>
           <div className="character-actions">
-            <button disabled={busy} onClick={() => void run(() => check(pending))}>
+            <button disabled={busy} onClick={() => void run(() => bootstrap(pending))}>
               读取操作记录
             </button>
-            <button disabled={busy} onClick={() => void run(() => check(pending, true))}>
+            <button disabled={busy} onClick={() => void run(() => bootstrap(pending, true))}>
               恢复核对
             </button>
           </div>
         </section>
       )}
-      {review && (
+      {review && !blocked && (
         <section className="character-plan player-review">
           <h3 tabIndex={-1} ref={heading}>
             确认人物数据修改

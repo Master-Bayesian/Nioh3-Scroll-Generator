@@ -12403,6 +12403,202 @@
     "当前穿戴的装备与绘卷已与该配装一致，无需再次直接应用。": [
       "Active gear and scrolls already match this loadout; no changes to apply.",
       "現在の装備品と絵巻はこの装備構成と既に一致しているため、直接装備の変更はありません。"
+    ],
+    "ReShade.ini 的插件设置有冲突。请检查 [ADDON] 配置，恢复默认插件路径并启用 RenoDX，然后重新检测。": [
+      "The add-on settings in ReShade.ini conflict. Check [ADDON], restore the default add-on path, enable RenoDX, then check again.",
+      "ReShade.ini のアドオン設定が競合しています。[ADDON] を確認し、アドオンのパスを既定に戻して RenoDX を有効にしてから、再検出してください。"
+    ],
+    "本次存档写入在开始前被拒绝，存档未修改。请重新读取存档并核对操作。": [
+      "The save write was refused before it began. The save is unchanged. Reload the save and review the operation.",
+      "セーブへの書き込みは開始前に拒否されました。セーブは変更されていません。再読み込みして操作内容を確認してください。"
+    ],
+    "本次请求未发送到后台组件。请检查后台组件状态。": [
+      "This request was not sent to the background component. Check its status.",
+      "今回のリクエストはバックグラウンドコンポーネントに送信されていません。コンポーネントの状態を確認してください。"
+    ],
+    "无法与后台组件建立连接。请重启工作室，若仍失败请重新安装完整的程序包。": [
+      "Studio could not connect to the background component. Restart Studio. If the problem persists, reinstall the complete package.",
+      "バックグラウンドコンポーネントと接続できません。スタジオを再起動し、解決しない場合は完全なパッケージを再インストールしてください。"
+    ],
+    "后台组件在启动时意外退出，原因尚未确定。请重启工作室，若仍失败请导出反馈文件。": [
+      "The background component exited during startup for an unknown reason. Restart Studio. If it happens again, export a feedback file.",
+      "起動中にバックグラウンドコンポーネントが予期せず終了しました。原因は不明です。スタジオを再起動し、再発する場合はフィードバックファイルを書き出してください。"
+    ],
+    "程序包校验失败。请重新下载并安装完整的官方程序包。": [
+      "Package verification failed. Download the complete official package again and reinstall it.",
+      "パッケージの検証に失敗しました。公式の完全なパッケージを再ダウンロードしてインストールしてください。"
+    ],
+    "找不到所需的后台组件。请重新安装完整的程序包。": [
+      "A required background component is missing. Reinstall the complete package.",
+      "必要なバックグラウンドコンポーネントが見つかりません。完全なパッケージを再インストールしてください。"
+    ],
+    "后台组件与安装包记录不符。请重新安装完整的程序包。": [
+      "The background component does not match the package manifest. Reinstall the complete package.",
+      "バックグラウンドコンポーネントがパッケージの記録と一致しません。完全なパッケージを再インストールしてください。"
+    ],
+    "工作室与后台组件的通信协议不匹配。请重新安装同一版本的完整程序包。": [
+      "Studio and the background component use different protocols. Reinstall all components from the same release.",
+      "スタジオとバックグラウンドコンポーネントの通信規約が一致しません。同じバージョンの完全なパッケージを再インストールしてください。"
+    ],
+    "等待后台组件响应超时。涉及写入时，请先核对结果，不要重复写入。": [
+      "The background component timed out. If this involved a write, check the result before doing anything else. Do not repeat the write.",
+      "バックグラウンドコンポーネントの応答がタイムアウトしました。書き込みを伴う場合は先に結果を確認し、書き込みを繰り返さないでください。"
+    ],
+    "与后台组件的通信中断或响应无效。涉及写入时，请先核对结果，不要重复写入。": [
+      "Communication with the background component was interrupted or the response was invalid. Check any write result first. Do not repeat the write.",
+      "バックグラウンドコンポーネントとの通信が途切れたか、応答が無効です。書き込みを伴う場合は先に結果を確認し、書き込みを繰り返さないでください。"
+    ],
+    "尚未找到操作记录，请点击“恢复核对”确认结果，不要重复写入。": [
+      "No operation record was found yet. Select “Recover verification” to check the result. Do not repeat the write.",
+      "操作記録がまだ見つかりません。「復旧確認」で結果を確認してください。再度書き込まないでください。"
+    ],
+    "官方组件下载或校验失败，请重试或使用下方手动安装。": [
+      "Could not download or verify the official components. Retry or use manual installation below.",
+      "公式コンポーネントのダウンロードまたは検証に失敗しました。再試行するか、下の手動インストールを使用してください。"
+    ],
+    "ReShade 使用自定义插件目录。请将 AddonPath 指向游戏目录后重新检测。": [
+      "ReShade uses a custom add-on directory. Set AddonPath to the game directory and scan again.",
+      "ReShade はカスタムのアドオンフォルダーを使用しています。AddonPath をゲームフォルダーに設定して再検出してください。"
+    ],
+    "ReShade 已禁用插件。请检查 DisabledAddons，启用 RenoDX 后重新检测。": [
+      "ReShade has disabled an add-on. Check DisabledAddons, enable RenoDX, and scan again.",
+      "ReShade でアドオンが無効になっています。DisabledAddons を確認し、RenoDX を有効にして再検出してください。"
+    ],
+    "无法核实 ReShade.ini 的插件配置，请检查文件内容和读取权限后重新检测。": [
+      "Could not verify the add-on configuration in ReShade.ini. Check the file contents and read permissions, then scan again.",
+      "ReShade.ini のアドオン設定を確認できません。ファイルの内容と読み取り権限を確認して再検出してください。"
+    ],
+    "修复缺失组件": [
+      "Repair missing components",
+      "不足しているコンポーネントを修復"
+    ],
+    "安装护眼组件": [
+      "Install Eye Comfort components",
+      "目に優しいモードのコンポーネントをインストール"
+    ],
+    "系统显示器快照": [
+      "System display snapshot",
+      "システム全体のディスプレイ検出状況"
+    ],
+    "已查询 {queried}/{active}，HDR 开启 {enabled}，状态不明 {unknown}。": [
+      "Queried {queried}/{active} displays. HDR is on for {enabled}. Status is unknown for {unknown}.",
+      "{active} 台中 {queried} 台を照会しました。HDR オンは {enabled} 台、状態不明は {unknown} 台です。"
+    ],
+    "文件已提交，暂时无法核实最新状态，请重新检测。": [
+      "File changes were committed. The latest status could not be verified. Scan again.",
+      "ファイルの変更は確定しました。最新の状態を確認できないため、再検出してください。"
+    ],
+    "请重新检测后再操作。": [
+      "Scan again before continuing.",
+      "再検出してから操作してください。"
+    ],
+    "文件已提交，护眼设置仍需处理。请在下方检查设置。": [
+      "File changes were committed. Eye Comfort settings still need attention. Review the settings below.",
+      "ファイルの変更は確定しました。目に優しいモードの設定は未完了です。下の設定を確認してください。"
+    ],
+    "以下组件已被修改。请先另存修改并放回原文件，再重新检测。": [
+      "The following components were modified. Save your changes separately, restore the original files, and scan again.",
+      "以下のコンポーネントは変更されています。変更内容を別に保存し、元のファイルに戻して再検出してください。"
+    ],
+    "以下组件缺失，可从已校验的备份修复，也可还原并卸载。": [
+      "The following components are missing. Repair them from a verified backup or restore and uninstall.",
+      "以下のコンポーネントが見つかりません。検証済みのバックアップから修復するか、復元してアンインストールできます。"
+    ],
+    "从备份修复缺失组件，保留原卸载备份": [
+      "Repair missing components from backup and keep the original uninstall backup",
+      "バックアップから不足分を修復し、アンインストール用の元のバックアップを保持する"
+    ],
+    "游戏目录中的其他插件（.addon 和 .addon64）": [
+      "Other add-ons in the game directory (.addon and .addon64)",
+      "ゲームフォルダー内のその他のアドオン（.addon と .addon64）"
+    ],
+    "备份并替换现有的 RenoDX 文件": [
+      "Back up and replace the existing RenoDX file",
+      "既存の RenoDX ファイルをバックアップして置き換える"
+    ],
+    "正在修复缺失组件…": [
+      "Repairing missing components…",
+      "不足しているコンポーネントを修復中…"
+    ],
+    "一键安装会校验官方 ReShade 完整插件版和本项目 RenoDX SDR 插件的 SHA-256，不安装特效包。重装保留现有设置，仅在设置文件缺失时初始化为预设 1。": [
+      "One-click installation verifies the SHA-256 hashes of official ReShade with full add-on support and this project's RenoDX SDR add-on. No effect packs are installed. Reinstallation preserves your settings and initializes Preset 1 only if the settings file is missing.",
+      "ワンクリックインストールでは、公式の完全アドオン対応版 ReShade と本プロジェクトの RenoDX SDR アドオンの SHA-256 を検証します。エフェクトパックはインストールしません。再インストール時は既存の設定を保持し、設定ファイルがない場合のみプリセット 1 で初期化します。"
+    ],
+    "3. 依次导入 ReShade64.dll 和 renodx-nioh3-sdr.addon64，完成后点击「重新检测」。": [
+      "3. Import ReShade64.dll followed by renodx-nioh3-sdr.addon64, then click “Scan again”.",
+      "3. ReShade64.dll、renodx-nioh3-sdr.addon64 の順にインポートし、「再検出」を押してください。"
+    ],
+    "3. 已有完整插件版，只需导入 renodx-nioh3-sdr.addon64，完成后点击「重新检测」。": [
+      "3. ReShade with full add-on support is already installed. Import only renodx-nioh3-sdr.addon64, then click “Scan again”.",
+      "3. 完全アドオン対応版は導入済みです。renodx-nioh3-sdr.addon64 のみをインポートし、「再検出」を押してください。"
+    ],
+    "仅导入 RenoDX 插件": [
+      "Import RenoDX add-on only",
+      "RenoDX アドオンのみをインポート"
+    ],
+    "尚无护眼设置文件，当前显示预设 1。": [
+      "No Eye Comfort settings file exists yet. Preset 1 is shown.",
+      "目に優しいモードの設定ファイルはまだありません。プリセット 1 を表示しています。"
+    ],
+    "设置可提前保存，安装完成后生效。": [
+      "You can save settings now. They take effect after installation.",
+      "設定は事前に保存でき、インストール完了後に反映されます。"
+    ],
+    "护眼效果已关闭": [
+      "Eye Comfort effects are off",
+      "目に優しいモードの効果はオフです"
+    ],
+    "无法读取护眼设置。请检查文件权限或占用情况后重新检测。": [
+      "Could not read Eye Comfort settings. Check file permissions and whether the file is in use, then scan again.",
+      "目に優しいモードの設定を読み取れません。ファイルの権限や使用状況を確認して再検出してください。"
+    ],
+    "护眼设置文件过大。重置为预设 1 前会先备份原文件。": [
+      "The Eye Comfort settings file is too large. The original file will be backed up before resetting to Preset 1.",
+      "目に優しいモードの設定ファイルが大きすぎます。プリセット 1 にリセットする前に元のファイルをバックアップします。"
+    ],
+    "护眼设置文件无效。重置为预设 1 前会先备份原文件。": [
+      "The Eye Comfort settings file is invalid. The original file will be backed up before resetting to Preset 1.",
+      "目に優しいモードの設定ファイルが無効です。プリセット 1 にリセットする前に元のファイルをバックアップします。"
+    ],
+    "保留并保存当前设置": [
+      "Keep and save current settings",
+      "現在の設定を保持して保存"
+    ],
+    "无法核对写入回执与当前存档，请重新读取并检查配装。": [
+      "The write receipt could not be matched to the current save. Reload the save and review the loadout.",
+      "書き込み結果と現在のセーブデータの一致を確認できません。再読み込みして装備構成を確認してください。"
+    ],
+    "将卸下武士与忍者当前穿戴的全部装备和绘卷，清空 {count} 个栏位。物品仍保留在库存中。": [
+      "All Samurai and Ninja gear and scrolls will be unequipped, clearing {count} slots. The items will stay in your inventory.",
+      "侍と忍者の装備品と絵巻をすべて外し、{count} 枠を空にします。アイテムは所持品に残ります。"
+    ],
+    "配装中的空栏位会卸下对应的装备或绘卷，共清空 {count} 个栏位。": [
+      "Empty slots in the loadout will unequip the corresponding gear or scrolls, clearing {count} slots.",
+      "装備構成の空き枠に対応する装備品や絵巻を外し、合計 {count} 枠を空にします。"
+    ],
+    "共变更 {changed} 个栏位（装备 {equip}、绘卷 {scrolls}），其中清空 {cleared} 个。地狱武技绑定更新 {hell} 处。": [
+      "{changed} slots will change ({equip} gear, {scrolls} scrolls), including {cleared} cleared slots. There will be {hell} Crucible skill binding updates.",
+      "{changed} 枠（装備品 {equip}、絵巻 {scrolls}）を変更し、うち {cleared} 枠を空にします。地獄武技のバインドを {hell} か所更新します。"
+    ],
+    "将清空栏位": [
+      "Slots to clear",
+      "空にする枠"
+    ],
+    "应用后占用栏位": [
+      "Occupied slots after applying",
+      "適用後の使用枠"
+    ],
+    "备份并清空 {count} 个栏位": [
+      "Back up and clear {count} slots",
+      "バックアップして {count} 枠を空にする"
+    ],
+    "将清空 {count} 个栏位，魂核保持不变。": [
+      "{count} slots will be cleared. Soul Cores will stay unchanged.",
+      "{count} 枠を空にします。魂代は変更されません。"
+    ],
+    "刷新并重新检查配装": [
+      "Refresh and review loadout",
+      "再読み込みして装備構成を再確認"
     ]
   },
   "game": {

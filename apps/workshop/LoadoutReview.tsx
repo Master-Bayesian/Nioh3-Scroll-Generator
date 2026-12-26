@@ -2,15 +2,17 @@ import React, { useEffect, useReducer, useRef, useState } from "react";
 import type {
   Family, LoadoutDetail, LoadoutParams, LoadoutResults, LoadoutV1, LocalId,
 } from "../../packages/contracts/loadout";
-import { sameSnapshot, type ViewSnapshot } from "../desktop/src/save-session";
+import {
+  isSavePreIntentRefusal, matchesInstalledSave, sameSnapshot, saveReceiptFacts, type ViewSnapshot,
+} from "../desktop/src/save-session";
 import { itemCatalog, nameLabel } from "./equipment-facets";
 import { localize, localizeFormat } from "./presentation";
 import { loadoutError } from "./public-errors";
 import { saveSession, saveObserver } from "./save-workspace";
 import {
   audits, bindings, byteLimit, canPrepare, canPrepareEquip, canPreparePreset, coreLabel,
-  coverageText, directEquipCounts, eligible, equipBlockerText, equipPrepareParams,
-  exclusionReasonText, markerRepairedText, presetBlockerText, presetNameIssueText,
+  coverageText, directEquipCounts, eligible, equipBlockerText, equipPrepareParams, equipReviewBlockers,
+  exclusionReasonText, markerRepairedText, parseLoadoutPackage, presetBlockerText, presetNameIssueText,
   presetNameLimit, presetPrepareParams, reduceLoadout, reviewParams, reviewTotals,
   selectionLimit, slotLabels, validatePresetName, type State, type WriteMode,
 } from "./loadout-model";
@@ -135,7 +137,7 @@ export function LoadoutReview({
       if (!reply || !("loadout_review" in reply) || session.getSnapshot().inventory !== snapshot.inventory)
         throw Error("LOADOUT_STALE");
       // Only render a package accepted by the closed worker parser. Keep its original text for every review.
-      setPackage(JSON.parse(raw.current) as LoadoutV1);
+      if (!generation) setPackage(parseLoadoutPackage(raw.current));
       dispatch({
         type: "review",
         generation,
@@ -167,8 +169,9 @@ export function LoadoutReview({
   }, []);
 
   function choose(ref: LocalId, choice_ref: string) {
-    if (!reviewed || state.phase !== "reviewed" || expired || !choice_ref) return;
-    choices.current = [...choices.current.filter(c => c.ref !== ref), { ref, choice_ref }];
+    if (!reviewed || state.phase !== "reviewed" || expired) return;
+    const retained = choices.current.filter(c => c.ref !== ref);
+    choices.current = choice_ref ? [...retained, { ref, choice_ref }] : retained;
     recheck(reviewed.family, reviewed.mode === "items" ? reviewed.family : "all");
   }
 
@@ -191,26 +194,20 @@ export function LoadoutReview({
 
   function onModeTabKeyDown(e: React.KeyboardEvent<HTMLDivElement>) {
     if (!reviewed || busy || expired) return;
-    const enabledTabs: WriteMode[] = ["items"];
-    if (reviewed.allowPreset) enabledTabs.push("preset");
-    if (reviewed.allowEquip) enabledTabs.push("equip");
-    if (enabledTabs.length < 2) return;
-    const currentIdx = enabledTabs.indexOf(reviewed.mode);
-    let next: WriteMode | null = null;
-    if (e.key === "ArrowRight") {
-      next = enabledTabs[(currentIdx + 1) % enabledTabs.length];
-    } else if (e.key === "ArrowLeft") {
-      next = enabledTabs[(currentIdx - 1 + enabledTabs.length) % enabledTabs.length];
-    } else if (e.key === "Home") {
-      next = enabledTabs[0];
-    } else if (e.key === "End") {
-      next = enabledTabs[enabledTabs.length - 1];
+    const tabs = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]:enabled'));
+    const focused = tabs.findIndex(tab => tab === document.activeElement);
+    if (focused < 0 || tabs.length < 2) return;
+    let next: number;
+    switch (e.key) {
+      case "ArrowRight": next = (focused + 1) % tabs.length; break;
+      case "ArrowLeft": next = (focused + tabs.length - 1) % tabs.length; break;
+      case "Home": next = 0; break;
+      case "End": next = tabs.length - 1; break;
+      default: return;
     }
-    if (!next) return;
     e.preventDefault();
-    switchMode(next);
-    const tabId = next === "items" ? "#lo-tab-items" : next === "preset" ? "#lo-tab-preset" : "#lo-tab-equip";
-    dialog.current?.querySelector<HTMLButtonElement>(tabId)?.focus();
+    tabs[next].focus();
+    tabs[next].click();
   }
 
   function editPreset(update: { presetIndex?: number | null; presetName?: string }) {
@@ -320,7 +317,7 @@ export function LoadoutReview({
 
   async function prepareEquip() {
     const started = Date.now();
-    if (!canEquipCap || state.phase !== "reviewed" || !canPrepareEquip(state, started)) return;
+    if (!canEquipCap || !equipCounts || state.phase !== "reviewed" || !canPrepareEquip(state, started)) return;
     dispatch({ type: "prepare", now: started, kind: "equip" });
     try {
       let reviewRef = state.result.review_ref;
@@ -333,7 +330,7 @@ export function LoadoutReview({
         reviewRef = fresh.review_ref;
       }
       const request = equipPrepareParams(reviewRef);
-      const plan = await session.prepareLoadoutEquip(activeTarget, request);
+      const plan = await session.prepareLoadoutEquip(activeTarget, request, equipCounts);
       owner.current = plan.plan_id;
       if (!mounted.current) { await discard(); return; }
       const preview = plan.preview.loadout_equip;
@@ -372,41 +369,46 @@ export function LoadoutReview({
     try {
       const receipt = state.phase === "prepared" ? await session.commit(state.planId) : await session.recoverReceipt();
       if (session.getSnapshot().uncertainOperationId) { dispatch({ type: "uncertain" }); return; }
-      let refreshed = Boolean(session.getSnapshot().inventory);
-      if (!refreshed) {
-        try {
-          await session.refresh();
-          refreshed = Boolean(session.getSnapshot().inventory);
-        } catch (error) {
-          if (mounted.current) setProblem(loadoutError(error));
-        }
+      // Inventory may have been inspected while the outcome was still unknown.
+      // Read it again after settlement, before offering any continuation.
+      let refreshed: ViewSnapshot | null = null;
+      try {
+        refreshed = await session.refresh();
+      } catch (error) {
+        if (mounted.current) setProblem(loadoutError(error));
       }
       if (!mounted.current) return;
-      const message = receipt.commit_status === "committed_with_warning"
-        ? "已写入但有警告。请核对存档后再继续。"
-        : receipt.commit_status === "committed"
-          ? commitKind === "preset"
-            ? localizeFormat("已写入神社战斗准备 {slot}。请进入游戏在神社应用此预设。", { slot: presetSlot })
-            : commitKind === "equip"
-              ? "已直接应用装备与绘卷到当前穿戴。请重新载入存档确认效果。"
-              : "已添加物品。请在游戏内装备。"
-          : commitKind === "preset"
-            ? "未确认预设写入成功，请重新读取存档。"
-            : commitKind === "equip"
-              ? "未确认直接应用成功，请重新读取存档。"
-              : "未确认添加成功，请重新读取存档。";
-      const canChainAfterItems =
-        commitKind === "items" &&
-        receipt.commit_status === "committed" &&
-        refreshed &&
-        !session.getSnapshot().uncertainOperationId;
+      const facts = saveReceiptFacts(receipt);
+      const installed = matchesInstalledSave(receipt, refreshed);
+      let message: string;
+      if (facts.status !== "committed" && facts.status !== "committed_with_warning") {
+        message = commitKind === "preset"
+          ? "未确认预设写入成功，请重新读取存档。"
+          : commitKind === "equip"
+            ? "未确认直接应用成功，请重新读取存档。"
+            : "未确认添加成功，请重新读取存档。";
+      } else if (facts.hasWarning) {
+        message = "已写入但有警告。请核对存档后再继续。";
+      } else if (!installed) {
+        message = "无法核对写入回执与当前存档，请重新读取并检查配装。";
+      } else {
+        message = commitKind === "preset"
+          ? localizeFormat("已写入神社战斗准备 {slot}。请进入游戏在神社应用此预设。", { slot: presetSlot })
+          : commitKind === "equip"
+            ? "已直接应用装备与绘卷到当前穿戴。请重新载入存档确认效果。"
+            : "已添加物品。请在游戏内装备。";
+      }
+      const canChainAfterItems = commitKind === "items" && installed && !session.getSnapshot().uncertainOperationId;
       const canChainPreset = canChainAfterItems && canPresetCap;
       const canChainEquip = canChainAfterItems && canEquipCap;
       dispatch({ type: "done", generation: state.generation, message, canChainPreset, canChainEquip });
     } catch (error) {
       if (!mounted.current) return;
       if (session.getSnapshot().uncertainOperationId) { dispatch({ type: "uncertain" }); return; }
-      dispatch({ type: "failed", generation: state.generation, message: loadoutError(error) });
+      const message = !recovery && isSavePreIntentRefusal(error)
+        ? loadoutError("SAVE_PRE_INTENT_REFUSED")
+        : loadoutError(error);
+      dispatch({ type: "failed", generation: state.generation, message });
       if (!session.getSnapshot().inventory) {
         try { await session.refresh(); } catch (refreshError) {
           if (mounted.current) setProblem(loadoutError(refreshError));
@@ -423,13 +425,10 @@ export function LoadoutReview({
     choices.current = [];
     dispatch({ type: "chain", generation, allowPreset: canPresetCap, allowEquip: canEquipCap });
     try {
-      let snapshot = session.getSnapshot();
-      if (!snapshot.inventory) {
-        await session.refresh();
-        snapshot = session.getSnapshot();
-      }
-      if (!mounted.current || request !== current.current) return;
-      if (!snapshot.inventory || snapshot.inventory.save_id !== activeTarget.save_id || snapshot.uncertainOperationId || snapshot.plan) {
+      const snapshot = session.getSnapshot();
+      if (!snapshot.inventory || snapshot.inventory.save_id !== activeTarget.save_id || snapshot.uncertainOperationId ||
+          snapshot.plan || !snapshot.receipt || snapshot.receipt.operation_id !== owner.current ||
+          !matchesInstalledSave(snapshot.receipt, snapshot.inventory)) {
         throw Error("LOADOUT_STALE");
       }
       const freshTarget: ViewSnapshot = snapshot.inventory;
@@ -505,6 +504,11 @@ export function LoadoutReview({
         )}
       </span>
       <span className="lo-action">
+        {row && first && canChooseAmbiguous && choices.current.some(choice => choice.ref === row.ref) && (
+          <button type="button" data-clear-choice aria-describedby={labels} onClick={() => choose(row.ref, "")}>
+            清空选择
+          </button>
+        )}
         {row && !first ? "其他栏位已列出此物品" :
           row?.status === "ambiguous" ? <select aria-labelledby={labels} value=""
             disabled={!canChooseAmbiguous} onChange={e => choose(row.ref, e.target.value)}>
@@ -530,7 +534,9 @@ export function LoadoutReview({
 
   const result = reviewed?.result;
   const readiness = result?.write_readiness;
-  const equipCounts = pkg && result ? directEquipCounts(pkg, result.rows) : null;
+  const equipCounts = pkg && result ? directEquipCounts(pkg, result.rows, activeDetail) : null;
+  const equipIssues = readiness && equipCounts ? equipReviewBlockers(readiness.equip_blockers, equipCounts) : [];
+  const clearAll = equipCounts?.positions === 0 && equipCounts.cleared > 0;
   const totals = reviewed && reviewTotals(reviewed.result, reviewed);
   const nameCheck = reviewed ? validatePresetName(reviewed.preset.presetName) : null;
   const isPresetView = reviewed?.mode === "preset" && reviewed.allowPreset;
@@ -548,7 +554,7 @@ export function LoadoutReview({
       if (e.key !== "Tab") return;
       const nodes = Array.from(
         e.currentTarget.querySelectorAll<HTMLElement>("[tabindex='0'],button:enabled,select:enabled,input:enabled,summary"),
-      ).filter(node => node.getClientRects().length > 0);
+      ).filter(node => !node.matches(':disabled,[tabindex="-1"]') && node.getClientRects().length > 0);
       const index = nodes.indexOf(document.activeElement as HTMLElement);
       if (index < 0 || (e.shiftKey ? index === 0 : index === nodes.length - 1)) {
         e.preventDefault();
@@ -580,6 +586,7 @@ export function LoadoutReview({
               type="button"
               role="tab"
               id="lo-tab-items"
+              tabIndex={reviewed.mode === "items" ? 0 : -1}
               aria-selected={reviewed.mode === "items"}
               aria-controls="lo-panel-items"
               className={reviewed.mode === "items" ? "primary" : ""}
@@ -593,6 +600,7 @@ export function LoadoutReview({
                 type="button"
                 role="tab"
                 id="lo-tab-preset"
+                tabIndex={reviewed.mode === "preset" ? 0 : -1}
                 aria-selected={reviewed.mode === "preset"}
                 aria-controls="lo-panel-preset"
                 className={reviewed.mode === "preset" ? "primary" : ""}
@@ -607,6 +615,7 @@ export function LoadoutReview({
                 type="button"
                 role="tab"
                 id="lo-tab-equip"
+                tabIndex={reviewed.mode === "equip" ? 0 : -1}
                 aria-selected={reviewed.mode === "equip"}
                 aria-controls="lo-panel-equip"
                 className={reviewed.mode === "equip" ? "primary" : ""}
@@ -747,23 +756,23 @@ export function LoadoutReview({
             <h3 id="lo-style-cores">共用魂核</h3>
             {pkg.cores.map((c, i) => difference("cores", <span>{coreLabel(i)} {i < 2 ? i + 1 : i - 1}</span>, activeDetail.cores[i].ref, c.ref, i, false))}
           </div>
-        ) : isEquipView ? (
+        ) : isEquipView && equipCounts ? (
           <div id="lo-panel-equip" role="tabpanel" aria-labelledby="lo-tab-equip" className="lo-preset-panel">
             {!readiness.equip_ready && (
               <div className="lo-preset-blockers" role="alert">
                 <strong>当前尚无法直接应用到当前穿戴：</strong>
                 <ul>
-                  {readiness.equip_blockers.map(blocker => (
+                  {equipIssues.map(blocker => (
                     <li key={blocker} data-blocker={blocker}>{localize(equipBlockerText(blocker))}</li>
                   ))}
                 </ul>
                 <div className="lo-actions">
-                  {readiness.equip_blockers.includes("missing_items") && result.counts.eligible > 0 && canPrepareItems && (
+                  {equipIssues.includes("missing_items") && result.counts.eligible > 0 && canPrepareItems && (
                     <button type="button" disabled={busy || Boolean(expired)} onClick={() => switchMode("items")}>
                       前往“补齐缺失物品”
                     </button>
                   )}
-                  {readiness.equip_blockers.includes("items_in_storage") && reviewed.allowPreset && (
+                  {equipIssues.includes("items_in_storage") && reviewed.allowPreset && (
                     <button type="button" disabled={busy || Boolean(expired)} onClick={() => switchMode("preset")}>
                       改用“写入空神社预设”
                     </button>
@@ -772,14 +781,22 @@ export function LoadoutReview({
               </div>
             )}
 
+            {equipCounts.cleared > 0 && (
+              <div className="lo-preset-blockers" role="alert" data-equip-clear={clearAll ? "all" : "partial"}>
+                {clearAll
+                  ? localizeFormat("将卸下武士与忍者当前穿戴的全部装备和绘卷，清空 {count} 个栏位。物品仍保留在库存中。", { count: equipCounts.cleared })
+                  : localizeFormat("配装中的空栏位会卸下对应的装备或绘卷，共清空 {count} 个栏位。", { count: equipCounts.cleared })}
+              </div>
+            )}
             {state.phase === "prepared" && state.prepared.kind === "equip" && (
               <div className="lo-write-card lo-preview-card" role="status">
                 <strong>直接应用计划已就绪</strong>
-                <p>
+                <p data-equip-changes>
                   {localizeFormat(
-                    "将写入 {positions} 个栏位（装备变更 {equip}、绘卷变更 {scrolls}、地狱武技绑定更新 {hell}）。",
+                    "共变更 {changed} 个栏位（装备 {equip}、绘卷 {scrolls}），其中清空 {cleared} 个。地狱武技绑定更新 {hell} 处。",
                     {
-                      positions: state.prepared.preview.positions_written,
+                      changed: state.prepared.preview.equipment_changed + state.prepared.preview.scrolls_changed,
+                      cleared: equipCounts.cleared,
                       equip: state.prepared.preview.equipment_changed,
                       scrolls: state.prepared.preview.scrolls_changed,
                       hell: state.prepared.preview.hell_bindings_updated,
@@ -799,10 +816,13 @@ export function LoadoutReview({
 
             <div className="lo-write-card">
               <div className="lo-stats lo-write-stats">
-                <span>写入栏位 <b>{equipCounts?.positions ?? 0}</b></span>
-                <span>背包 <b>{equipCounts?.held ?? 0}</b></span>
-                <span>{localizeFormat("仓库{suffix}", { suffix: "" })} <b>{equipCounts?.storage ?? 0}</b></span>
-                <span>绘卷 <b>{equipCounts?.scroll ?? 0}</b></span>
+                {equipCounts.cleared > 0 && <span>将清空栏位 <b data-equip-cleared>{equipCounts.cleared}</b></span>}
+                {!clearAll && <>
+                  <span>应用后占用栏位 <b data-equip-occupied>{equipCounts.positions}</b></span>
+                  <span>背包 <b>{equipCounts.held}</b></span>
+                  <span>{localizeFormat("仓库{suffix}", { suffix: "" })} <b>{equipCounts.storage}</b></span>
+                  <span>绘卷 <b>{equipCounts.scroll}</b></span>
+                </>}
               </div>
               <p>
                 仅直接更新武士与忍者的当前装备、绘卷及地狱武技绑定，不移动仓库物品，也不修改锁定状态。
@@ -859,7 +879,9 @@ export function LoadoutReview({
             {state.prepared.kind === "preset"
               ? localizeFormat("备份并写入预设 {slot}", { slot: state.prepared.preview.preset_index + 1 })
               : state.prepared.kind === "equip"
-                ? "备份并直接应用装备"
+                ? clearAll
+                  ? localizeFormat("备份并清空 {count} 个栏位", { count: equipCounts.cleared })
+                  : "备份并直接应用装备"
                 : state.prepared.refs.length === 1
                   ? "备份并添加 1 件"
                   : localizeFormat("备份并添加 {n} 件", { n: state.prepared.refs.length })}
@@ -882,11 +904,15 @@ export function LoadoutReview({
         </> : isEquipView && state.phase === "reviewed" && readiness ? <>
           <span>
             {!readiness.equip_ready
-              ? "满足上方条件后即可直接应用。"
-              : localizeFormat("将直接应用当前存档已匹配的装备与绘卷（背包 {held}、绘卷 {scroll}），魂核保持不变。", {
-                  held: equipCounts?.held ?? 0,
-                  scroll: equipCounts?.scroll ?? 0,
-                })}
+              ? equipIssues.length === 1 && equipIssues[0] === "no_changes"
+                ? equipBlockerText("no_changes")
+                : "满足上方条件后即可直接应用。"
+              : clearAll
+                ? localizeFormat("将清空 {count} 个栏位，魂核保持不变。", { count: equipCounts.cleared })
+                : localizeFormat("将直接应用当前存档已匹配的装备与绘卷（背包 {held}、绘卷 {scroll}），魂核保持不变。", {
+                    held: equipCounts?.held ?? 0,
+                    scroll: equipCounts?.scroll ?? 0,
+                  })}
           </span>
           <button className="primary" disabled={!canPrepareEquip(state, now)} onClick={() => void prepareEquip()}>
             检查直接应用计划
@@ -897,7 +923,9 @@ export function LoadoutReview({
         </> : state.phase === "uncertain" ? <button onClick={() => void submit()}>核对上次写入结果</button>
           : state.phase === "done" && (state.canChainPreset || state.canChainEquip) ? (
             <button className="primary" disabled={busy} onClick={() => void chainRefresh()}>
-              {state.canChainPreset ? "刷新并继续写入预设" : "刷新并继续直接应用"}
+              {state.canChainPreset && state.canChainEquip
+                ? "刷新并重新检查配装"
+                : state.canChainPreset ? "刷新并继续写入预设" : "刷新并继续直接应用"}
             </button>
           ) : null}
       <button disabled={busy} onClick={() => void cancel()}>

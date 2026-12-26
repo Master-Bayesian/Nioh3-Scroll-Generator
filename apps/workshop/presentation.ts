@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import resources from "./ui-locales.json";
-import { parseScrollCompletionError, publicError } from "./public-errors";
+import { archiveCopy, isInterfaceText, parseScrollCompletionError } from "./public-errors";
 import { fillTemplateSlots, plainGameText as plainText, withoutTemplateArguments } from "./game-text";
 export type UiLocale = "zh-CN" | "en-US" | "ja-JP";
 function readStoredLocale(): UiLocale {
@@ -48,7 +48,7 @@ export function setUiLocale(value: UiLocale) {
   } catch {
     // Keep the in-memory locale when storage writes are blocked.
   }
-  document.documentElement.lang = value;
+  if (typeof document !== "undefined") document.documentElement.lang = value;
   listeners.forEach((fn) => fn());
 }
 // Generic names for a template's unfilled buff/ailment argument, per locale.
@@ -67,9 +67,12 @@ const maps = new Map<string, Record<string, string>>(),
  */
 export function localizeName(text: string): string | null {
   if (locale === "zh-CN" || !text) return text;
-  localize(text);
+  prepareTranslations(locale);
   const names = maps.get(locale);
-  return names?.[text.trim()] ?? names?.[text.replace(/\s+/g, " ").trim()] ?? null;
+  const exact = text.trim();
+  const normalized = text.replace(/\s+/g, " ").trim();
+  if (!names) return null;
+  return Object.hasOwn(names, exact) ? names[exact] : Object.hasOwn(names, normalized) ? names[normalized] : null;
 }
 export function localizeTerrainGroup(name: string): string {
   if (locale === "zh-CN") return name;
@@ -77,12 +80,7 @@ export function localizeTerrainGroup(name: string): string {
   const gameNames: Record<string, string> = resources.game[locale];
   return name.split(" + ").map(part => gameNames[part] ?? localize(part)).join(" + ");
 }
-export function localize(text: string): string {
-  text=text.replace(/\s+/g,' ');
-  const scrollErr = parseScrollCompletionError(text);
-  if (scrollErr) return localizeFormat(scrollErr.template, scrollErr.values);
-  text = publicError(text);
-  if (locale === "zh-CN" || !text) return plainGameText(text);
+function prepareTranslations(locale: Exclude<UiLocale, "zh-CN">) {
   if (!maps.has(locale)) {
     const entries = {
       ...resources.game[locale],
@@ -107,15 +105,40 @@ export function localize(text: string): string {
       ),
     );
   }
+}
+
+/** Whole filesystem values bypass whitespace, native template and substring substitutions. */
+export function isFileLiteral(text: string): boolean {
+  return /^(?:[a-z]:[\\/]|\\\\|\/|\.\.?[\\/])[^\r\n]+$/i.test(text) ||
+    /^[^<>:"/\\|?*\r\n]+\.(?:addon(?:32|64)?|dll|exe|ini|json|bin|zip|log|txt|xml|bak|cfg)$/i.test(text);
+}
+
+/** Plain presentation never guesses an RPC failure from UI or game text. */
+export function localize(text: string): string {
+  if (!text) return text;
+  const key = Object.hasOwn(resources.ui, text);
+  if (!key && isFileLiteral(text)) return text;
+  const archive = !key && text.includes("archive 03") && archiveCopy(text);
+  if (archive) return localizeFormat(archive.template, { member: archive.member });
+  if (!key && isInterfaceText(text)) return text;
+  // Retain the old direct prediction API, scoped to complete slot sentences.
+  if (/^(?:slot \d+: |empty scroll$|第 \d+ 槽位|这张绘卷没有有效词条)/i.test(text)) {
+    const scrollErr = parseScrollCompletionError(text);
+    if (scrollErr) return localizeFormat(scrollErr.template, scrollErr.values);
+  }
+  if (locale !== "zh-CN" && key) return localizeFormat(text, {});
+  text = text.replace(/\s+/g, " ");
+  if (locale === "zh-CN") return plainGameText(text);
+  prepareTranslations(locale);
   const entries = maps.get(locale)!;
   // A whole game name, its arguments filled as the Chinese UI shows it
   // ("缝影的持有上限"), has the game's own name in this locale.
   const filled = fillTemplateSlots(plainText(text), "增益效果", "异常状态").trim();
-  if (entries[filled]) return plainGameText(text.replace(text.trim(), entries[filled]));
+  if (Object.hasOwn(entries, filled)) return plainGameText(text.replace(text.trim(), entries[filled]));
   // Otherwise resolved arguments are Chinese game names; drop them for the
   // generic wording.
   text = withoutTemplateArguments(text);
-  if (entries[text.trim()])
+  if (Object.hasOwn(entries, text.trim()))
     return plainGameText(text.replace(text.trim(), entries[text.trim()]));
   const translated = text.replace(
     patterns.get(locale)!,

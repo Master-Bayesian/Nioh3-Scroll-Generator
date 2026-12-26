@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
+import { localize, setUiLocale } from "../../workshop/presentation";
+import { localizedElement } from "../../workshop/presentation-jsx";
+import { noticeContent } from "../../workshop/Notice";
+import { formatPlayerResourcesError } from "../../workshop/player-resources-model";
 import {
+  DEFAULT_ERROR_FALLBACK,
+  playerResourceMessages,
+  titleMutationError,
   errorText,
   isFailureText,
   isLiveAddLockError,
@@ -43,17 +50,11 @@ test("equipment backup refusals identify the source, copy, and safe recovery", (
 
 test("errorText never returns an empty status for a rejection", () => {
   assert.equal(errorText(new Error("推荐等级无法转换。")), "推荐等级无法转换。");
-  // Tauri command failures reject with a plain string.
-  assert.equal(
-    errorText("INVALID_REQUEST: displayed level out of range"),
-    "INVALID_REQUEST: displayed level out of range",
-  );
-  assert.equal(
-    errorText({ code: "OPERATION_FAILED", message: "profile missing" }),
-    "OPERATION_FAILED: profile missing",
-  );
-  assert.equal(errorText({ message: "no code" }), "no code");
-  assert.equal(errorText({ detail: 1 }), '{"detail":1}');
+  // Routing retains the discriminator only, never an unrecognized detail.
+  assert.equal(errorText("INVALID_REQUEST: displayed level out of range"), "INVALID_REQUEST");
+  assert.equal(errorText({ code: "OPERATION_FAILED", message: "profile missing" }), "OPERATION_FAILED");
+  assert.equal(errorText({ message: "no code" }), DEFAULT_ERROR_FALLBACK);
+  assert.equal(errorText({ detail: 1 }), DEFAULT_ERROR_FALLBACK);
   for (const empty of [undefined, null, "", "  ", new Error(""), {}])
     assert.ok(errorText(empty).length > 0, `fallback for ${String(empty)}`);
   assert.equal(errorText(undefined, "核对失败"), "核对失败");
@@ -144,7 +145,7 @@ test("an unexplained backend failure names its error code and the way to report 
   assert.ok(isFailureText("OPERATION_REJECTED: Unknown operation job"));
   assert.match(publicError("CATALOG_UNAVAILABLE"), /错误代码：CATALOG_UNAVAILABLE/);
   // Ordinary interface text without Chinese is never rewritten.
-  for (const plain of ["R4", "GitHub", "Lv.180", "10030565"]) assert.equal(publicError(plain), plain);
+  for (const plain of ["R4", "GitHub", "Lv.180", "10030565"]) assert.equal(localize(plain), plain);
 });
 
 test("an impossible condition set names the clashing effects and what to change", () => {
@@ -278,6 +279,8 @@ test("a stale live-add lock names the reset the player can press", () => {
   assert.match(text, /重置实时添加状态/);
   assert.doesNotMatch(text, /Another native executor/);
   assert.ok(!isLiveAddLockError("Previous native operation x is unresolved; recover it, never replay"));
+  assert.equal(noticeContent({ text: errorText(new Error(raw)) }).liveAddLock, true);
+  assert.equal(noticeContent({ text: "Another native executor is admitting an operation.ini" }).liveAddLock, false);
 });
 
 test("a save the game wrote after preview is a stale snapshot, not a failure to report", () => {
@@ -399,6 +402,9 @@ test("Report 11 Section 3 scopes generic errors by subject while preserving the 
   );
   // Equipment builder mismatch must never promise no write or immediate retry.
   const eqBuilder = publicError("Native builder output differs from reviewed record", "equipment");
+  const handoff = errorText(new Error("CANDIDATE_REJECTED: Native preview for PRIVATE was rejected after dispatch"));
+  assert.doesNotMatch(handoff, /PRIVATE/);
+  assert.equal(publicError(handoff, "equipment"), eqBuilder);
   assert.doesNotMatch(eqBuilder, /可以直接重试|没有添加/);
 });
 
@@ -578,4 +584,130 @@ test("missing-process regex preserves all UI copy keys including renodx-nioh3 gu
   ]) {
     assert.equal(publicError(raw), "请先启动游戏并进入角色存档。", `Expected missing-process guidance for: ${raw}`);
   }
+});
+
+test("unknown mixed-script failures never expose exceptions, quoted codes or identifiers", () => {
+  const privateText = "CANARY_STATE: 状态異常 0xDEADBEEF C:\\Users\\PRIVATE\\cache\nPLAYER_RESOURCE_OPEN_DENIED";
+  const fallback = publicError(undefined);
+  for (const input of [privateText, "Error: " + privateText, new Error(privateText),
+    { code: "CANARY_STATE", message: privateText }, JSON.stringify({ code: "CANARY_STATE", message: privateText }),
+    { code: "CANARY_STATE", message: "PLAYER_RESOURCE_OPEN_DENIED" },
+    "未知异常 busy 0xDEADBEEF", "前回 uncertain", "UPDATE_PRIVATE_CANARY", "CHECKPOINT_PRIVATE_CANARY",
+    { message: privateText }, { privateText }, ["查询失败", privateText], new Error("未知异常"),
+    "Error: GAME_X: C:/Users/示例/cache", "PLAYER_RESOURCE_AMBIGUOUS_PROCESS_OLD",
+    "VISUAL_NETWORK_FAILED_OLD", "PLAYER_RESOURCE_PROCESS_ABSENT.txt", "Error: 状态異常\n0xDEADBEEF"]) {
+    assert.equal(publicError(input), fallback);
+    assert.equal(errorText(input, ""), "");
+    assert.equal(errorText(input), DEFAULT_ERROR_FALLBACK);
+    for (const locale of ["zh-CN", "en-US", "ja-JP"] as const) {
+      setUiLocale(locale);
+      const player = formatPlayerResourcesError(input, false);
+      assert.equal(player, localize(playerResourceMessages.PLAYER_RESOURCE_UNSUPPORTED));
+      const result = noticeContent({ text: player });
+      assert.equal(result.display, player);
+      assert.equal(result.technical, "");
+      assert.doesNotMatch(result.display, /CANARY|PRIVATE|PLAYER_RESOURCE|DEADBEEF|Users|示例/);
+      if (locale === "en-US") assert.doesNotMatch(result.display, /[\u3400-\u9fff]/);
+    }
+  }
+  setUiLocale("zh-CN");
+  const immediate = noticeContent({ text: "Error: " + privateText, technical: privateText });
+  assert.equal(immediate.display, fallback);
+  assert.equal(immediate.technical, "");
+  for (const error of ["未知异常 0xDEADBEEF", "C:/Users/PRIVATE/错误.log", "拒否\nCANARY"]) {
+    assert.equal(noticeContent({ text: error, tone: "error" }).display, fallback);
+  }
+  assert.equal(noticeContent({ text: errorText(new Error("未知异常")) }).tone, "error");
+});
+
+test("outer typed codes outrank their details and never lose their operation context", () => {
+  for (const code of ["PLAYER_RESOURCE_VALUE_OUT_OF_RANGE", "PLAYER_RESOURCE_OPEN_DENIED",
+    "PLAYER_RESOURCE_LAYOUT_UNAVAILABLE", "PLAYER_RESOURCE_PROCESS_ABSENT", "PLAYER_RESOURCE_SNAPSHOT_STALE",
+    "PLAYER_RESOURCE_REFUSED", "VISUAL_LOADER_CONFLICT", "VISUAL_NETWORK_FAILED", "SAVE_PRE_INTENT_REFUSED",
+    "LOADOUT_ITEM_IN_STORAGE", "TITLE_PROGRESS_UNSUPPORTED", "REQUEST_REJECTED", "PACKAGE_VERIFICATION_FAILED"]) {
+    const expected = publicError(code);
+    assert.notEqual(expected, publicError(undefined), code);
+    for (const message of ["RESOURCE_MISMATCH", "UNSUPPORTED_GAME_VERSION", "empty scroll", "menu busy",
+      "other: PLAYER_RESOURCE_UNSUPPORTED", "C:/Users/示例/LOADOUT_STALE.txt"]) {
+      for (const input of [`Error: ${code}: ${message}`, new Error(`${code}: ${message}`),
+        { code, message }, JSON.stringify({ message, code })]) {
+        assert.equal(publicError(input), expected, code);
+        assert.equal(publicError(errorText(input)), expected, code);
+      }
+    }
+  }
+  assert.equal(publicError({ code: "PLAYER_RESOURCE_REFUSED" }), playerResourceMessages.PLAYER_RESOURCE_REFUSED);
+  assert.match(publicError("VISUAL_LOADER_CONFLICT"), /ReShade.ini.*\[ADDON\].*RenoDX/);
+  assert.match(publicError("SAVE_PRE_INTENT_REFUSED"), /开始前.*存档未修改/);
+  assert.match(titleMutationError("TITLE_PROGRESS_UNSUPPORTED"), /不支持修改/);
+  assert.match(publicError("TITLE_PROGRESS_UNSUPPORTED"), /3\.0\.2\.0.*3\.1\.1\.0/);
+});
+
+test("typed notices have explicit severity and translate only once in all three locales", () => {
+  const rows = JSON.parse(readFileSync(new URL("../../workshop/ui-locales.json", import.meta.url), "utf8")).ui;
+  const pending = "操作结果尚未确认，请先核对上次操作，不要重复写入。";
+  const title = publicError("TITLE_PROGRESS_UNSUPPORTED");
+  const denied = playerResourceMessages.PLAYER_RESOURCE_OPEN_DENIED;
+  for (const locale of ["zh-CN", "en-US", "ja-JP"] as const) {
+    setUiLocale(locale);
+    for (const [source, tone] of [[pending, "warning"], [denied, "error"], [title, "error"],
+      ["人物数据已写入并回读核对。请在游戏内确认效果，并正常存档。", "success"]] as const) {
+      const expected = locale === "zh-CN" ? source : rows[source][locale === "en-US" ? 0 : 1];
+      for (const text of [source, expected]) {
+        const notice = noticeContent({ text });
+        assert.equal(notice.tone, tone);
+        assert.equal(notice.display, expected);
+        assert.equal(notice.technical, "");
+        const props = localizedElement("p", { title: text, "aria-label": text }, text).props as Record<string, unknown>;
+        for (const key of ["children", "title", "aria-label"]) assert.equal(props[key], expected);
+      }
+      assert.equal(noticeContent({ text: expected, tone: "info" }).tone, "info");
+    }
+    const player = formatPlayerResourcesError(new Error("NETWORK_CANARY"), true);
+    assert.equal(noticeContent({ text: player }).display, localize(pending));
+    assert.equal(noticeContent({ text: "PLAYER_RESOURCE_OPEN_DENIED" }).display, localize(denied));
+    const alert = localizedElement("p", { role: "alert" }, "PLAYER_RESOURCE_OPEN_DENIED");
+    assert.equal((alert.props as {children: string}).children, localize(denied));
+    const archive = localize(publicError("PC30001_INVALID_DATA: archive 03 member 351 origin=catalog phase=archive_member"));
+    assert.match(archive, /archive 03.*351/);
+    assert.equal(noticeContent({ text: archive, tone: "error" }).display, archive);
+    if (locale === "en-US") assert.doesNotMatch(archive, /[\u3400-\u9fff]/);
+    if (locale === "ja-JP") {
+      assert.match(localize(denied), /拒否/);
+      assert.match(player, /前に前回/);
+      assert.doesNotMatch(localize(player) + localize(denied), /拒いいえ|先頭のに先頭の回/);
+    }
+    if (locale === "en-US") {
+      assert.match(player, /before another write/);
+      assert.match(localize(title), /Title progress.*3\.0\.2\.0.*3\.1\.1\.0/);
+    }
+  }
+  setUiLocale("zh-CN");
+});
+
+test("consent file identities keep exact spaces, directionality, titles and escaped text", () => {
+  const hash = "b".repeat(64);
+  for (const locale of ["zh-CN", "en-US", "ja-JP"] as const) {
+    setUiLocale(locale);
+    for (const file of ["前  否  VISUAL_NETWORK_FAILED.addon64", "MainMenu.ini", "LOADOUT_LAYOUT.txt",
+      "C:\\游戏  文件夹\\备份\\PLAYER_RESOURCE_REFUSED.dll", "\\\\server\\安装  前\\Nioh3.exe",
+      "renodx-nioh3-sdr.addon64", "前  {否}.addon64"]) {
+      assert.equal(localize(file), file);
+      assert.equal(noticeContent({ text: file }).display, file);
+      const rendered = localizedElement("code", { title: hash }, file).props as Record<string, any>;
+      assert.equal(rendered.children, file);
+      assert.equal(rendered.title, hash);
+      assert.equal(rendered.style.whiteSpace, "pre-wrap");
+      assert.equal(rendered.style.unicodeBidi, "isolate");
+      assert.equal(rendered.dangerouslySetInnerHTML, undefined);
+      assert.equal((localizedElement("p", { title: file }).props as { title: string }).title, file);
+    }
+    for (const ordinary of ["Busy Bee", "Occupied Shrine", "No changes. Open Nioh3.exe", "RENO_DX_SDR"]) {
+      assert.equal(localize(ordinary), ordinary);
+      assert.equal(noticeContent({ text: ordinary }).display, ordinary);
+    }
+    const untrusted = "<b>前  否</b>";
+    assert.equal((localizedElement("code", {}, untrusted).props as { children: string }).children, untrusted);
+  }
+  setUiLocale("zh-CN");
 });

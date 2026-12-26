@@ -1,3 +1,5 @@
+import { isDiagnosticCode, parseBackendError, startupMetadata } from "../desktop/src/invoke-with-diagnostics";
+import resources from "./ui-locales.json";
 import { data } from "./model";
 import type { Receipt } from "./title-progress-model";
 
@@ -20,13 +22,15 @@ export const loadoutMessages: Record<string,string> = {
   LOADOUT_EQUIP_NO_CHANGES: "当前穿戴的装备与绘卷已与该配装一致，无需再次直接应用。",
 };
 export function loadoutError(error: unknown) {
-  const text = String(error);
-  if (/SAVE_VIEW_STALE|SAVE_PLAN_EXPIRED|SAVE_PLAN_IDENTITY_MISMATCH/.test(text)) return loadoutMessages.LOADOUT_STALE;
-  if (/INVALID_LOADOUT_RESULT/.test(text)) return loadoutMessages.LOADOUT_LAYOUT;
-  if (/\bINVALID_LOADOUT_EXPORT\b/.test(text)) return "配装导出数据无效，请重新读取后再试。";
-  if (/\bEXPORTED_LOADOUT_NOT_FOUND\b/.test(text)) return "未找到最近导出的配装文件（可能已被移动或删除）。";
-  const code = text.match(/\bLOADOUT_[A-Z_]+\b/)?.[0];
-  return code && loadoutMessages[code] || "配装操作未完成，请重新读取后再试。";
+  const failure = backendFailure(error);
+  const { code } = failure;
+  if (["SAVE_VIEW_STALE", "SAVE_PLAN_EXPIRED", "SAVE_PLAN_IDENTITY_MISMATCH"].includes(code)) return loadoutMessages.LOADOUT_STALE;
+  if (code === "INVALID_LOADOUT_RESULT") return loadoutMessages.LOADOUT_LAYOUT;
+  if (code === "INVALID_LOADOUT_EXPORT") return "配装导出数据无效，请重新读取后再试。";
+  if (code === "EXPORTED_LOADOUT_NOT_FOUND") return "未找到最近导出的配装文件（可能已被移动或删除）。";
+  if (code === "SAVE_PRE_INTENT_REFUSED") return preIntent;
+  if (Object.hasOwn(loadoutMessages, code)) return loadoutMessages[code];
+  return startupMessage(failure, formatMember) ?? "配装操作未完成，请重新读取后再试。";
 }
 
 type TitleCode = NonNullable<Exclude<Receipt, {state:"none"|"not_admitted"}>["error"]>;
@@ -51,10 +55,6 @@ export const titleMutationMessages: Record<TitleCode,string> = {
   TITLE_PROGRESS_CANCELLED: "称号进度修改已取消，请核对游戏内进度。",
 };
 
-const titleMutationPatterns = Object.entries(titleMutationMessages).map(
-  ([code,label]): [RegExp,string] => [new RegExp("\\b" + code + "\\b"), label],
-);
-
 export const playerResourceMessages = {
   PLAYER_RESOURCE_UNSUPPORTED: "未能读取或修改人物数据。请确认已进入支持的 PC 2.0.2.0 / 3.0.2.0 / 3.1.1.0 游戏后重新读取。",
   PLAYER_RESOURCE_PROCESS_ABSENT: "未检测到正在运行的《仁王 3》游戏进程，请先启动游戏后重新读取。",
@@ -76,14 +76,11 @@ export const playerResourceMessages = {
   PLAYER_RESOURCE_REFUSED: "本次未执行新的写入，请重新读取数据后核对。",
 } as const;
 
-const playerResourcePatterns = Object.entries(playerResourceMessages).map(
-  ([code, label]): [RegExp, string] => [new RegExp("\\b" + code + "\\b"), label],
-);
-
 export function titleMutationError(error: unknown) {
-  const code = errorText(error).match(/\bTITLE_PROGRESS_[A-Z_]+\b/)?.[0];
-  return code && Object.hasOwn(titleMutationMessages,code)
-    ? titleMutationMessages[code as TitleCode] : titleMutationMessages.TITLE_PROGRESS_UNAVAILABLE;
+  const failure = backendFailure(error);
+  return Object.hasOwn(titleMutationMessages, failure.code)
+    ? titleMutationMessages[failure.code as TitleCode]
+    : startupMessage(failure, formatMember) ?? titleMutationMessages.TITLE_PROGRESS_UNAVAILABLE;
 }
 
 export type ErrorSubject = "scroll" | "equipment";
@@ -93,22 +90,21 @@ export interface ErrorNameContext {
   ruleName?: (key: number) => string | undefined;
 }
 
-const hasCjk =(text: string) => /[㐀-鿿]/.test(text);
-
 /** The message without the `Error:` prefix `String(error)` adds. */
 export function stripErrorPrefix(message: string): string {
   return message.replace(/^\s*(?:Uncaught\s+)?Error:\s*/, "");
 }
 
-/**
- * Whether a status value reports a failure. Interface texts are authored in
- * Chinese, so a value with no Chinese at all came from a backend failure.
- */
+/** Display copy has no implicit severity based on its language. */
 export function isFailureText(message: string): boolean {
   const text = message.trim();
   if (!text) return false;
-  const stripped = stripErrorPrefix(text);
-  return stripped !== text || !hasCjk(stripped) || publicError(stripped) !== stripped;
+  if (stripErrorPrefix(text) !== text) return true;
+  if (isInterfaceText(text)) return false;
+  if (/^(?:core:(?:catalog|handshake):\s*)?(?:early eof|unexpected end of file)$/i.test(text)) return true;
+  const failure = backendFailure(text);
+  return Boolean((failure.code && (text.includes(":") || isDiagnosticCode(failure.code) ||
+    typedMessage(failure, "scroll"))) || text.startsWith("{") || parseScrollCompletionError(text));
 }
 
 /** The display name of an effect the worker names as `0xNNNN`. */
@@ -225,10 +221,11 @@ export function isStaleSnapshotError(message: string): boolean {
 
 /** A live addition refused because another executor holds its admission lock. */
 const LIVE_ADD_LOCK = /Another native executor is admitting an operation/i;
+const liveAddLockMessage = "实时添加被上一次没有正常结束的操作锁住了（例如添加时程序被强制关闭）。请点下面的“重置实时添加状态”，然后重新操作一次。";
 
 /** Whether the player can clear the refusal with the live-add lock reset. */
 export function isLiveAddLockError(message: string): boolean {
-  return LIVE_ADD_LOCK.test(message);
+  return message === liveAddLockMessage || (!isInterfaceText(message) && LIVE_ADD_LOCK.test(message));
 }
 
 export type ScrollCompletionErrorDetail =
@@ -256,6 +253,7 @@ export function parseScrollCompletionError(message: string): {
   detail: ScrollCompletionErrorDetail;
 } | null {
   const cleaned = stripErrorPrefix(message).trim();
+  if (/\d{11}/.test(cleaned)) return null;
   const occupied = cleaned.match(/(?:^|:\s*)slot (\d+): occupied slot after empty slot$/i);
   if (occupied) {
     const slot = Number(occupied[1]);
@@ -360,84 +358,217 @@ export function parseScrollCompletionError(message: string): {
 
 export const unsupportedExecutable = "当前游戏程序版本不受支持。请检查游戏版本和工具支持范围。";
 const archiveFailure = "游戏数据表校验失败（archive 03，成员 {member}）。文件可能被修改或损坏。请检查模组和游戏目录，并在 Steam 验证游戏文件完整性。";
-const workerProcessFailure = "后台搜索进程未能启动或意外退出（可能被安全软件拦截或缓存损坏）。请将其加入安全软件白名单，或删除 %LOCALAPPDATA%\\Nioh3Studio\\onefile 缓存后重试（也可改用便携版 ZIP）。";
 const unknownResource = "无法加载游戏资源。请检查游戏目录，并在 Steam 验证游戏文件完整性。";
+const startFailed = "程序的后台组件没有正常启动。请完全关闭本程序后重新打开；仍不行请重新下载安装。";
+const pendingWrite = "操作结果尚未确认，请先核对上次操作，不要重复写入。";
+const preIntent = "本次存档写入在开始前被拒绝，存档未修改。请重新读取存档并核对操作。";
+const notSent = "本次请求未发送到后台组件。请检查后台组件状态。";
+const handshakeFailed = "无法与后台组件建立连接。请重启工作室，若仍失败请重新安装完整的程序包。";
+const unknownExit = "后台组件在启动时意外退出，原因尚未确定。请重启工作室，若仍失败请导出反馈文件。";
+const packageFailed = "程序包校验失败。请重新下载并安装完整的官方程序包。";
+const workerMissing = "找不到所需的后台组件。请重新安装完整的程序包。";
+const workerChanged = "后台组件与安装包记录不符。请重新安装完整的程序包。";
+const contractMismatch = "工作室与后台组件的通信协议不匹配。请重新安装同一版本的完整程序包。";
+const timeout = "等待后台组件响应超时。涉及写入时，请先核对结果，不要重复写入。";
+const transport = "与后台组件的通信中断或响应无效。涉及写入时，请先核对结果，不要重复写入。";
+const startupMessages: Record<string, string> = {
+  WORKER_NOT_SENT: notSent,
+  WORKER_RECONCILIATION_REQUIRED: pendingWrite,
+  WORKER_HANDSHAKE_FAILED: handshakeFailed,
+  HANDSHAKE_REQUIRED: handshakeFailed,
+  WORKER_EXIT_UNKNOWN: unknownExit,
+  WORKER_START_FAILED: startFailed,
+  WORKER_UNAVAILABLE: startFailed,
+  RUST_WORKER_CHANGED: workerChanged,
+  RUST_WORKER_MISSING: workerMissing,
+  RUST_PROTECTED_WORKER_MISSING: workerMissing,
+  CONTRACT_MISMATCH: contractMismatch,
+  PACKAGE_VERIFICATION_FAILED: packageFailed,
+  WORKER_TIMEOUT: timeout,
+  WORKER_PIPE_CLOSED: transport,
+  OFFLINE_WORKER_CLOSED: transport,
+  INVALID_WORKER_RESPONSE: transport,
+  INVALID_FRAME_SIZE: transport,
+  UNEXPECTED_RESPONSE_ID: transport,
+  READ_FAILED: transport,
+  GAME_EXECUTABLE_NOT_FOUND: "没有找到《仁王3》的游戏程序，无法确认版本。请点“选择游戏程序”，或在设置中手动选择 Nioh3.exe。",
+  GAME_EXECUTABLE_AMBIGUOUS: "找到了多个《仁王3》游戏程序。请在设置中选择要使用的 Nioh3.exe，重新打开工作室后生效。",
+  GAME_EXECUTABLE_UNREADABLE: "无法读取《仁王3》游戏程序的版本信息。请在设置中重新选择实际的 Nioh3.exe，并确认文件完整。",
+  GAME_EXECUTABLE_INVALID: "游戏程序路径记录无效，请在设置中重新选择实际的 Nioh3.exe。",
+};
 
-const unsupportedVersionSignal = /\b(?:GAME_VERSION_UNSUPPORTED|GAME_EXECUTABLE_UNSUPPORTED|UNSUPPORTED_GAME_VERSION|UNSUPPORTED_EXECUTABLE_VERSION|GAME_VERSION_MISMATCH|unsupported (?:Nioh 3 |game )?(?:executable )?version)\b/i;
-const explicitDataFailure = /\b(?:PC30001_INVALID_DATA|RESOURCE_MISMATCH)\b/i;
-const workerProcessSignal = /\b(?:unexpected end of file|early eof|WORKER_START_FAILED|WORKER_PIPE_CLOSED|WORKER_UNAVAILABLE|WORKER_TIMEOUT|OFFLINE_WORKER_CLOSED|RUST_(?:PROTECTED_)?WORKER_MISSING|READ_FAILED)\b/i;
+type BackendFailure = ReturnType<typeof parseBackendError>;
 
-export function startupProblems(problem: string, mismatch: boolean,
-  format = (message: string, values: Record<string, string>) => message.replace("{member}", values.member ?? "")) {
-  const member = /PC30001_INVALID_DATA:\s*archive 03 member (\d+)\b/i.exec(problem)?.[1];
-  const explicit = unsupportedVersionSignal.test(problem);
-  const resource = member ? format(archiveFailure, { member })
-    : !explicitDataFailure.test(problem) && workerProcessSignal.test(problem) ? format(workerProcessFailure, {})
-    : problem && !explicit ? format(unknownResource, {}) : "";
-  return { resource, unsupported: mismatch || explicit };
+// Unwrap only actual transport envelopes. A typed operation owns its detail,
+// even when that detail happens to quote another code or a legacy sentence.
+function backendFailure(input: unknown): BackendFailure {
+  let failure = parseBackendError(input);
+  for (let i = 0; i < 3; i++) {
+    const { code, detail } = failure;
+    if (!["OPERATION_FAILED", "OPERATION_REJECTED", "INVALID_REQUEST", "RESOURCE_MISMATCH", "COUNT_SOURCE_CHANGED"].includes(code)) break;
+    const nested = parseBackendError(detail);
+    if (!nested.code) break;
+    if (code === "RESOURCE_MISMATCH" && !["RESOURCE_MISMATCH", "PC30001_INVALID_DATA"].includes(nested.code)) break;
+    if (code === "COUNT_SOURCE_CHANGED" && nested.code !== "COMPATIBILITY_IDENTITY_CHANGED") break;
+    failure = nested;
+  }
+  return failure;
 }
 
-/** User-facing next steps; the broker keeps full technical errors in rolling logs. */
-export function publicError(
-  message: string,
-  subject: ErrorSubject = "scroll",
-  namesCtx?: ErrorNameContext,
-): string {
-  if (/PC30001_INVALID_DATA|RESOURCE_MISMATCH/.test(message) || unsupportedVersionSignal.test(message)) {
-    const issue = startupProblems(message, false);
-    return [issue.resource, issue.unsupported && unsupportedExecutable].filter(Boolean).join(" ");
+function startupMessage({ code, detail }: BackendFailure,
+  format: (message: string, values: Record<string, string>) => string): string | undefined {
+  const metadata = startupMetadata(detail);
+  if (code === "PC30001_INVALID_DATA") {
+    const member = metadata?.phase === "archive_member" ? metadata.member :
+      /^archive 03 member (\d{1,10})(?=\s|$)/.exec(detail)?.[1];
+    if (member && Number(member) <= 0xffffffff) return format(archiveFailure, { member });
   }
-  if (/\b(?:INVALID_|EXPORTED_)?LOADOUT_[A-Z_]+\b/.test(message)) return loadoutError(message);
+  if (["RESOURCE_MISMATCH", "PC30001_INVALID_DATA", "PC30001_SOURCE_MISSING", "PC30001_DATA_INCOMPLETE"].includes(code))
+    return format(unknownResource, {});
+  if (["GAME_VERSION_UNSUPPORTED", "GAME_VERSION_UNSUPPORTED_PLATFORM", "GAME_EXECUTABLE_UNSUPPORTED",
+    "UNSUPPORTED_GAME_VERSION", "UNSUPPORTED_EXECUTABLE_VERSION", "GAME_VERSION_MISMATCH"].includes(code) ||
+    (!code && /^unsupported (?:Nioh 3 |game )?(?:executable )?version\b/i.test(detail)))
+    return format(unsupportedExecutable, {});
+  if (["GAME_VERSION_UNAVAILABLE", "GAME_VERSION_UNREADABLE", "GAME_VERSION_MALFORMED", "FILE_VERSION_UNREADABLE"].includes(code))
+    return format(startupMessages.GAME_EXECUTABLE_UNREADABLE, {});
+  if (["GAME_EXECUTABLE_SELECTION_INVALID", "GAME_INSTALL_CONFIG_INVALID"].includes(code))
+    return format(startupMessages.GAME_EXECUTABLE_INVALID, {});
+  if (code.startsWith("WORKER_BACKEND_") && isDiagnosticCode(code)) return format(packageFailed, {});
+  if (Object.hasOwn(startupMessages, code)) return format(startupMessages[code], {});
+  if (!code && /^(?:core:(?:catalog|handshake):\s*)?(?:early eof|unexpected end of file)$/i.test(detail))
+    return format(transport, {});
+}
+
+const formatMember = (message: string, values: Record<string, string>) => message.replace("{member}", values.member ?? "");
+export function startupProblems(problem: string, mismatch: boolean, format = formatMember) {
+  const failure = backendFailure(problem);
+  let unsupported = mismatch;
+  const resource = !problem ? "" : startupMessage(failure, (key, values) => {
+    if (key !== unsupportedExecutable) return format(key, values);
+    unsupported = true;
+    return "";
+  }) ?? format(unknownResource, {});
+  return { resource, unsupported };
+}
+
+const visualMessages: Record<string, string> = {
+  GAME_RUNNING_CLOSE_REQUIRED: "安装、更新或还原护眼插件前，请关闭游戏。",
+  VISUAL_GAME_STATE_UNKNOWN: "无法检测游戏是否运行。",
+  VISUAL_GAME_DIR_REQUIRED: "请先选择游戏程序。",
+  VISUAL_RESHADE_STANDARD_UNSUPPORTED: "检测到标准版 ReShade（仅限有限插件功能），无法加载护眼插件。请使用一键启用，或下载 ReShade 完整插件版。",
+  VISUAL_NETWORK_FAILED: "下载官方组件失败，请检查网络连接后重试，或展开下方手动安装指引。",
+  VISUAL_RESHADE_DOWNLOAD_UNAVAILABLE: "无法从 ReShade 官网获取固定版本的完整插件安装包，请稍后重试或使用下方手动安装。",
+  VISUAL_RESHADE_ARCHIVE_INVALID: "ReShade 安装包校验失败或缺少 ReShade64.dll，未改动游戏目录。",
+  VISUAL_ADDON_RELEASE_UNAVAILABLE: "无法从项目 GitHub 发布页获取 RenoDX SDR 插件，请检查网络或使用下方本地导入。",
+  VISUAL_RESHADE_INVALID: "请导入支持完整插件功能的 ReShade DLL。",
+  VISUAL_RESHADE_REQUIRED: "请导入支持完整插件功能的 ReShade DLL。",
+  VISUAL_ADDON_INVALID: "请选择有效的 64 位 RenoDX SDR 插件。",
+  VISUAL_ADDON_REQUIRED: "请选择有效的 64 位 RenoDX SDR 插件。",
+  VISUAL_CONFIRM_DXGI: "请确认是否备份并替换现有 DXGI 插件。",
+  VISUAL_CONFIRM_ADDON: "请确认是否备份并替换无法识别的 RenoDX 文件。",
+  VISUAL_OTHER_ADDONS_CONSENT: "请逐项确认要备份的其他插件。",
+  VISUAL_FILES_CHANGED: "文件已在工作室外更改，请核对当前文件和备份。",
+  VISUAL_RECOVERY_REQUIRED: "上一次文件操作需要恢复，请关闭游戏后重试恢复。",
+  VISUAL_DOWNLOAD_INVALID: "请填写项目发布的 RenoDX 资产链接和 SHA-256。",
+  VISUAL_HASH_MISMATCH: "文件的 SHA-256 校验失败。",
+  VISUAL_FILE_INVALID: "所选文件无效或超过大小限制。",
+  VISUAL_SETTINGS_INVALID: "护眼设置文件无效，请重置为预设 1。",
+  VISUAL_REQUEST_INVALID: "无法完成护眼模式请求。",
+  VISUAL_IO_FAILED: "访问护眼模式文件失败，请检查文件权限和磁盘空间。",
+  VISUAL_LOADER_CONFLICT: "ReShade.ini 的插件设置有冲突。请检查 [ADDON] 配置，恢复默认插件路径并启用 RenoDX，然后重新检测。",
+};
+
+const titleReadMessages: Record<string, string> = {
+  TITLE_PROGRESS_UNSUPPORTED: "当前游戏版本不支持称号进度查看。称号进度仅支持已验证的 PC 3.0.2.0 / 3.1.1.0。",
+  TITLE_PROGRESS_REFUSED: "已拒绝读取称号进度，请重新读取角色数据后重试。",
+  TITLE_PROGRESS_STALE: "游戏进程或角色状态已变化，请重新读取称号进度。",
+  TITLE_PROGRESS_UNAVAILABLE: "暂时无法读取称号进度。可重新读取人物数据。",
+  TITLE_PROGRESS_SNAPSHOT_EXPECTED: "未收到有效的称号进度快照，请重新读取。",
+};
+
+const interfaceStrings = new Set(Object.values(resources.ui).flat());
+const archiveTemplates = [archiveFailure, ...((resources.ui as Record<string, string[]>)[archiveFailure] ?? [])]
+  .map(template => template.split("{member}"));
+
+/** Only a bounded member number can fill the startup archive template. */
+export function archiveCopy(text: string) {
+  for (const [before, after] of archiveTemplates) {
+    if (!text.startsWith(before) || !text.endsWith(after)) continue;
+    const member = text.slice(before.length, text.length - after.length);
+    if (/^\d{1,10}$/.test(member) && Number(member) <= 0xffffffff)
+      return { template: archiveFailure, member };
+  }
+}
+
+export function isInterfaceText(text: string): boolean {
+  return Object.hasOwn(resources.ui, text) || interfaceStrings.has(text) ||
+    (text.includes("archive 03") && Boolean(archiveCopy(text)));
+}
+
+function typedMessage(failure: BackendFailure, subject: ErrorSubject, names?: ErrorNameContext): string | undefined {
+  const { code, detail } = failure;
+  const startup = startupMessage(failure, formatMember);
+  if (startup) return startup;
+  if (code === "SAVE_PRE_INTENT_REFUSED") return preIntent;
+  if (code === "REQUEST_REJECTED") return visualMessages.VISUAL_REQUEST_INVALID;
+  for (const table of [playerResourceMessages, titleReadMessages, titleMutationMessages, visualMessages] as Record<string, string>[]) {
+    if (Object.hasOwn(table, code)) return table[code];
+  }
+  if (Object.hasOwn(loadoutMessages, code) || ["INVALID_LOADOUT_EXPORT", "INVALID_LOADOUT_RESULT", "EXPORTED_LOADOUT_NOT_FOUND"].includes(code))
+    return loadoutError(code);
+  // Legacy wrappers carry a structured refusal or a known English sentence.
+  // An arbitrary code must never delegate to the contents of its message.
+  if (!code || ["OPERATION_FAILED", "OPERATION_REJECTED", "INVALID_REQUEST", "QUERY_INFEASIBLE",
+    "CANDIDATE_REJECTED", "LIVE_ADD_REJECTED", "IO_ERROR"].includes(code)) {
+    if (isInterfaceText(detail)) return detail;
+    if (code === "INVALID_REQUEST" && /^search\.start\b/.test(detail))
+      return "筛选条件无法提交。请更新应用；若仍出现，请导出反馈文件发给开发者。";
+    return legacyMessage(detail, subject, names);
+  }
+  return legacyMessage(code, subject, names, true);
+}
+
+const reportableCodes = new Set(["OPERATION_FAILED", "OPERATION_REJECTED", "INVALID_REQUEST", "CATALOG_UNAVAILABLE"]);
+/** Return only authored copy, bounded template arguments, or a closed support code. */
+export function publicError(input: unknown, subject: ErrorSubject = "scroll", names?: ErrorNameContext): string {
+  if (typeof input === "string" && isInterfaceText(input)) return input;
+  const failure = backendFailure(input);
+  const mapped = typedMessage(failure, subject, names);
+  if (mapped) return mapped;
+  const code = reportableCodes.has(failure.code) ? `错误代码：${failure.code}。` : "";
+  return `操作没有完成。${code}${FAILURE_ADVICE}`;
+}
+
+function legacyMessage(message: string, subject: ErrorSubject, namesCtx?: ErrorNameContext, codeOnly = false): string | undefined {
   const scrollErr = parseScrollCompletionError(message);
   if (scrollErr) {
     return scrollErr.template.replace(/\{(\w+)\}/g, (_, key: string) => String(scrollErr.values[key] ?? ""));
   }
+  // A mixed-language exception is not UI copy. A terminal Windows error
+  // number is a supported legacy discriminator, independent of the OS locale.
+  if (/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(message) &&
+      !/^(?:No save was found under |Source save (?:changed|cannot be read)|Verified backup (?:changed|cannot be read)|Equipment save checkpoint )/i.test(message)) {
+    const os = /\(os error (2|5|32|112)\)$/i.exec(message);
+    if (!os) return;
+    message = os[0];
+  }
   const isEquipment = subject === "equipment";
-  if (message.includes("STAR_EFFECT_UNAVAILABLE"))
+  if (message === "STAR_EFFECT_UNAVAILABLE")
     return isEquipment
       ? "当前装备类型和稀有度无法生成星号词条。"
       : "当前绘卷类型和稀有度无法生成星号词条。";
-  if (message.includes("STAR_EFFECT_FILTER_UNSUPPORTED"))
+  if (message === "STAR_EFFECT_FILTER_UNSUPPORTED")
     return "当前搜索服务不支持星号词条筛选。";
-  if (message.includes("MASTERPIECE_GRACE_UNSUPPORTED"))
+  if (message === "MASTERPIECE_GRACE_UNSUPPORTED")
     return "当前绘卷类型、版本或稀有度不支持未完成的杰作恩宠预测筛选。";
-  if (message.includes("REVISION_PREDICTION_UNSUPPORTED"))
+  if (message === "REVISION_PREDICTION_UNSUPPORTED")
     return "添画预测词条筛选仅支持稀有度 5（R5）绘卷。";
-  if (hasCjk(message)) message = stripErrorPrefix(message);
   const infeasible = message.match(/no solution in the native generation structure: ([\s\S]*)$/);
-  if (infeasible) return infeasibleConditions(infeasible[1], subject, namesCtx);
+  if (infeasible && !/\d{11}/.test(infeasible[1])) return infeasibleConditions(infeasible[1], subject, namesCtx);
   const cases: [RegExp, string][] = [
     [/\bPRESTIGE_STATE_INVALID\b/, "当前角色的称号恩惠数据超出已验证范围，无法读取点数。"],
     [/\bPRESTIGE_CHARACTER_UNLOADED\b/, "游戏里还没有读档进入角色。请读档后再试。"],
     [/\bPRESTIGE_UNSUPPORTED\b/, "当前游戏程序与称号恩惠编辑器不兼容。支持已验证的 PC 2.0.2.0、3.0.2.0 和 3.1.1.0。"],
-    [/\bTITLE_PROGRESS_UNSUPPORTED\b/, "当前游戏版本不支持称号进度查看。称号进度仅支持已验证的 PC 3.0.2.0 / 3.1.1.0。"],
-    [/\bTITLE_PROGRESS_REFUSED\b/, "已拒绝读取称号进度，请重新读取角色数据后重试。"],
-    [/\bTITLE_PROGRESS_STALE\b/, "游戏进程或角色状态已变化，请重新读取称号进度。"],
-    [/\bTITLE_PROGRESS_UNAVAILABLE\b/, "暂时无法读取称号进度。可重新读取人物数据。"],
-    ...titleMutationPatterns,
-    ...playerResourcePatterns,
-    [/\bTITLE_PROGRESS_SNAPSHOT_EXPECTED\b/, "未收到有效的称号进度快照，请重新读取。"],
-    [/GAME_RUNNING_CLOSE_REQUIRED/, "安装、更新或还原护眼插件前，请关闭游戏。"],
-    [/VISUAL_GAME_STATE_UNKNOWN/, "无法检测游戏是否运行。"],
-    [/VISUAL_GAME_DIR_REQUIRED/, "请先选择游戏程序。"],
-    [/VISUAL_RESHADE_STANDARD_UNSUPPORTED/, "检测到标准版 ReShade（仅限有限插件功能），无法加载护眼插件。请使用一键启用，或下载 ReShade 完整插件版。"],
-    [/VISUAL_NETWORK_FAILED/, "下载官方组件失败，请检查网络连接后重试，或展开下方手动安装指引。"],
-    [/VISUAL_RESHADE_DOWNLOAD_UNAVAILABLE/, "无法从 ReShade 官网获取固定版本的完整插件安装包，请稍后重试或使用下方手动安装。"],
-    [/VISUAL_RESHADE_ARCHIVE_INVALID/, "ReShade 安装包校验失败或缺少 ReShade64.dll，未改动游戏目录。"],
-    [/VISUAL_ADDON_RELEASE_UNAVAILABLE/, "无法从项目 GitHub 发布页获取 RenoDX SDR 插件，请检查网络或使用下方本地导入。"],
-    [/VISUAL_RESHADE_(INVALID|REQUIRED)/, "请导入支持完整插件功能的 ReShade DLL。"],
-    [/VISUAL_ADDON_(INVALID|REQUIRED)/, "请选择有效的 64 位 RenoDX SDR 插件。"],
-    [/VISUAL_CONFIRM_DXGI/, "请确认是否备份并替换现有 DXGI 插件。"],
-    [/VISUAL_CONFIRM_ADDON/, "请确认是否备份并替换无法识别的 RenoDX 文件。"],
-    [/VISUAL_OTHER_ADDONS_CONSENT/, "请逐项确认要备份的其他插件。"],
-    [/VISUAL_FILES_CHANGED/, "文件已在工作室外更改，请核对当前文件和备份。"],
-    [/VISUAL_RECOVERY_REQUIRED/, "上一次文件操作需要恢复，请关闭游戏后重试恢复。"],
-    [/VISUAL_DOWNLOAD_INVALID/, "请填写项目发布的 RenoDX 资产链接和 SHA-256。"],
-    [/VISUAL_HASH_MISMATCH/, "文件的 SHA-256 校验失败。"],
-    [/VISUAL_FILE_INVALID/, "所选文件无效或超过大小限制。"],
-    [/VISUAL_SETTINGS_INVALID/, "护眼设置文件无效，请重置为预设 1。"],
-    [/VISUAL_REQUEST_INVALID/, "无法完成护眼模式请求。"],
-    [/VISUAL_IO_FAILED/, "访问护眼模式文件失败，请检查文件权限和磁盘空间。"],
     [/\bEQUIPMENT_RARITY_UNSUPPORTED\b/, "稀有度仅支持 0–5。"],
     [/\bEQUIPMENT_FAMILIARITY_UNSUPPORTED\b/, "爱用度必须在 0–21474836.47 之间。"],
     [/\bEQUIPMENT_LEVEL_UNSUPPORTED\b/, "装备等级必须在 1–65535 之间。"],
@@ -480,7 +611,7 @@ export function publicError(
     [/\bGRACE_MENU\b/, "无法确认普通词条候选，请保护所有词条后重试。"],
     [/\bGRACE_TARGET\b/, "目标恩宠无效。"],
     [/\bGRACE_MASK\b/, "保护设置无效。"],
-    [/CHECKPOINT_[A-Z_]+/, "无法创建装备备份。请检查当前角色的存档和备份目录后重新核对。"],
+    [/CHECKPOINT_REFUSED/, "无法创建装备备份。请检查当前角色的存档和备份目录后重新核对。"],
     [/EQUIPMENT_UNLOCK_BACKUP_SOURCE_REQUIRED/, "请在解锁窗口选择当前角色的存档，再重新核对。"],
     [/EQUIPMENT_BACKUP_SOURCE_REQUIRED/, "发现多个存档。读取添加状态并确认本次未执行后，点击“准备另一件装备”，在“目标存档”里选中当前角色的存档，再生成预览。"],
     [/No save was found under .*expected <account>\/SAVEDATAxx\/SAVEDATA\.BIN/i, "未找到可读的角色存档。请查看技术详情中的搜索目录，在游戏中创建存档或恢复目录访问后重试；也可以在“目标存档”旁点“手动定位”选择存档。"],
@@ -587,26 +718,9 @@ export function publicError(
       "Windows 拒绝把备份移入回收站，备份没有被删除。",
     ],
     [
-      /WORKER_TIMEOUT|WORKER_PIPE_CLOSED|OFFLINE_WORKER_CLOSED|RUST_(?:PROTECTED_)?WORKER_MISSING/,
-      "后台组件没有响应或意外退出。如果刚才在写入，请先核对结果再重试；请重启本工具，反复出现请导出反馈文件发给开发者。",
-    ],
-    [
       /UPDATE_(?:HASH_MISMATCH|SIGNATURE_INVALID|ARCHIVE_INVALID|MANIFEST_INVALID|ASSET_INVALID|ASSET_ORIGIN_INVALID|KEY_INVALID|TOO_LARGE|RESPONSE_TOO_LARGE|TOO_MANY_FILES)/,
       "更新文件没有通过校验，已停止更新，当前版本不受影响。请稍后重试，或到 GitHub 手动下载新版本。",
     ],
-    [
-      /GAME_EXECUTABLE_NOT_FOUND/,
-      "没有找到《仁王3》的游戏程序，无法确认版本。请点“选择游戏程序”，或在设置中手动选择 Nioh3.exe。",
-    ],
-    [
-      /GAME_EXECUTABLE_AMBIGUOUS/,
-      "找到了多个《仁王3》游戏程序。请在设置中选择要使用的 Nioh3.exe，重新打开工作室后生效。",
-    ],
-    [
-      /GAME_EXECUTABLE_UNREADABLE|GAME_VERSION_(?:UNREADABLE|MALFORMED)|FILE_VERSION_UNREADABLE/,
-      "无法读取《仁王3》游戏程序的版本信息。请在设置中重新选择实际的 Nioh3.exe，并确认文件完整。",
-    ],
-    [/GAME_EXECUTABLE_SELECTION_INVALID|GAME_INSTALL_CONFIG_INVALID/,"游戏程序路径记录无效，请在设置中重新选择实际的 Nioh3.exe。"],
     [/COMPATIBILITY_CONFIRMATION_REQUIRED/,"检测到旧版本或不同的游戏程序，请核对兼容提示和存档备份后继续。"],
     [/COMPATIBILITY_PLAN_EXPIRED|COMPATIBILITY_PLAN_MISMATCH/,"兼容计划已失效。请重新准备并验证备份，再核对新计划。"],
     [/COMPATIBILITY_BACKUP_REQUIRED|COMPATIBILITY_BACKUP_UNVERIFIED/,"存档备份尚未通过验证，无法确认兼容计划。请查看兼容提示，解决备份问题后重试。"],
@@ -697,10 +811,6 @@ export function publicError(
       "这个敌人没有地狱附身变体，请关闭开关或选择标有“可附身”的低手敌人。",
     ],
     [
-      /INVALID_REQUEST:\s*search\.start/i,
-      "筛选条件无法提交。请更新应用；若仍出现，请导出反馈文件发给开发者。",
-    ],
-    [
       /Saved defined record fields differ|Saved inventory serial set differs/i,
       isEquipment
         ? "存档与当前装备状态不一致。请先在神社保存，关闭菜单后重新核对添加。"
@@ -746,7 +856,7 @@ export function publicError(
     ],
     [
       LIVE_ADD_LOCK,
-      "实时添加被上一次没有正常结束的操作锁住了（例如添加时程序被强制关闭）。请点下面的“重置实时添加状态”，然后重新操作一次。",
+      liveAddLockMessage,
     ],
     [
       /uncertain|unresolved|already submitted/i,
@@ -860,41 +970,47 @@ export function publicError(
     [/os error 112\b|not enough space on the disk/i, "磁盘空间不足。请清理磁盘后再试。"],
     [/os error 2\b|No such file or directory/i, "找不到需要的文件。请点“重新检测”或重新选择存档后再试。"],
     [
-      /WORKER_BACKEND_|WORKER_UNAVAILABLE|HANDSHAKE_REQUIRED|CONTRACT_MISMATCH/,
-      "程序的后台组件没有正常启动。请完全关闭本程序后重新打开；仍不行请重新下载安装。",
-    ],
-    [
-      /UPDATE_[A-Z_]+/,
+      /UPDATE_(?:CHANNEL_MISMATCH|NOT_READY|ORIGIN_INVALID|PREVIOUS_HAS_USER_FILES|PREVIOUS_INVALID|PREVIOUS_MISMATCH|PROFILE_INVALID|RECEIPT_INVALID|RECEIPT_MISMATCH|STAGE_CHANGED|STAGE_EXISTS|STAGE_INVALID|STARTUP_PENDING|TARGET_INVALID|UNINSTALLER_MISMATCH|VERSION_MISMATCH)/,
       "更新没有完成，当前版本不受影响。请稍后再试，或到 GitHub 下载最新版本。",
     ],
   ];
-  for (const [pattern, text] of cases) if (pattern.test(message)) return text;
-  if (
-    (/^Error(?: invoking remote method|:)/.test(message) ||
-      /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+(?::|$)/.test(message) ||
-      // A structured `{ code, message }` failure serialized for display.
-      /^\{\s*"code"\s*:\s*"[A-Z][A-Z0-9_]*"/.test(message)) &&
-    !/[\u3400-\u9fff]/.test(message)
-  ) {
-    const code = message.match(/\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b/)?.[0];
-    return `操作没有完成。${code ? `错误代码：${code}。` : ""}${FAILURE_ADVICE}`;
+  for (const [pattern, text] of cases) {
+    const match = pattern.exec(message);
+    if (match && (!codeOnly || match[0] === message)) return text;
   }
-  return message;
+}
+
+/** Closed codes and exact translated keys also carry tone for legacy string callers. */
+export type FailureTone = "warning" | "error" | "success" | "info";
+const outcomeTones = new Map<string, FailureTone>();
+function registerTone(tone: FailureTone, ...messages: string[]) {
+  const ui = resources.ui as Record<string, string[]>;
+  for (const source of messages) {
+    outcomeTones.set(source, tone);
+    for (const translated of ui[source] ?? []) outcomeTones.set(translated, tone);
+  }
+}
+registerTone("error", ...Object.values(playerResourceMessages), ...Object.values(titleReadMessages),
+  ...Object.values(titleMutationMessages), ...Object.values(visualMessages), ...Object.values(startupMessages),
+  preIntent, packageFailed, unsupportedExecutable, unknownResource, liveAddLockMessage, ...Object.values(loadoutMessages));
+registerTone("warning", pendingWrite, playerResourceMessages.PLAYER_RESOURCE_REFUSED,
+  playerResourceMessages.PLAYER_RESOURCE_VALUE_OUT_OF_RANGE, "原游戏进程已结束。请重新读取当前角色并核对点数。",
+  "当前仍为修改前的数据，未重新执行写入。", titleMutationMessages.TITLE_PROGRESS_RECOVERY_REQUIRED,
+  titleMutationMessages.TITLE_PROGRESS_DISPATCH_UNCERTAIN);
+registerTone("info", playerResourceMessages.PLAYER_RESOURCE_NO_CHANGE);
+registerTone("success", "人物数据已写入并回读核对。请在游戏内确认效果，并正常存档。");
+
+export function outcomeTone(text: string): FailureTone | undefined {
+  return outcomeTones.get(text);
 }
 
 /** The next step every unexplained failure ends with. */
 export const FAILURE_ADVICE =
   "涉及写入时，请先核对结果再重试；反复出现请导出反馈文件发给开发者。";
 
-/**
- * A non-empty display text for any rejection value.
- *
- * Tauri commands reject with plain strings and the diagnostic invoker rethrows
- * them unchanged, so `(error as Error).message` is `undefined` for most
- * backend failures and a status line would silently go blank. Structured
- * `{ code, message }` payloads keep their code.
- */
+/** Normalize a rejection for callers that route by code before rendering it. */
 export const DEFAULT_ERROR_FALLBACK = "操作没有完成，也没有返回原因；请导出反馈文件发给开发者。";
+registerTone("error", DEFAULT_ERROR_FALLBACK);
 
 export function errorText(
   error: unknown,
@@ -904,24 +1020,22 @@ export function errorText(
   const isSubjectArg = fallbackOrSubject === "scroll" || fallbackOrSubject === "equipment";
   const resolvedSubject: ErrorSubject = subject ?? (isSubjectArg ? fallbackOrSubject : "scroll");
   const fallback = isSubjectArg ? DEFAULT_ERROR_FALLBACK : (fallbackOrSubject ?? DEFAULT_ERROR_FALLBACK);
-  let raw = "";
-  if (error instanceof Error && error.message.trim()) raw = error.message;
-  else if (typeof error === "string" && error.trim()) raw = error;
-  else if (error !== null && typeof error === "object") {
-    const value = error as Record<string, unknown>;
-    if (typeof value.message === "string" && value.message.trim())
-      raw = typeof value.code === "string" && value.code.trim()
-        ? `${value.code}: ${value.message}`
-        : value.message;
-    else {
-      try {
-        const text = JSON.stringify(error);
-        if (text && text !== "{}") raw = text;
-      } catch {
-        // Fall through to the fallback below.
-      }
-    }
-  }
-  if (!raw) return fallback;
-  return resolvedSubject === "equipment" ? publicError(raw, "equipment") : raw;
+  const failure = backendFailure(error);
+  const { code, detail } = failure;
+  if (!code && !detail) return fallback;
+  if (fallbackOrSubject === "") return isDiagnosticCode(code) ? code : "";
+  const mapped = typedMessage(failure, resolvedSubject);
+  if (resolvedSubject === "equipment") return mapped ?? publicError(error, resolvedSubject);
+  // Retain only the discriminator for code-aware callers. Do not pass quoted
+  // codes, arbitrary JSON, addresses, paths or exception text down the chain.
+  if (code && (isDiagnosticCode(code) || mapped) &&
+      !["OPERATION_FAILED", "OPERATION_REJECTED", "INVALID_REQUEST", "QUERY_INFEASIBLE",
+        "IO_ERROR", "LIVE_ADD_REJECTED", "CANDIDATE_REJECTED", "PC30001_INVALID_DATA"].includes(code)) return code;
+  // A caller may choose its subject later. Preserve the closed rejection
+  // without carrying native operation IDs or prematurely promising no write.
+  if (mapped && (!code || code === "CANDIDATE_REJECTED" || code === "OPERATION_FAILED") &&
+      /was rejected after dispatch|Native builder output differs|Native assembly differs/i.test(detail))
+    return "Error: CANDIDATE_REJECTED: Native builder output differs from reviewed record";
+  if (mapped) return mapped;
+  return reportableCodes.has(code) ? code : fallback;
 }

@@ -208,16 +208,16 @@ try {
   const logDeadline=Date.now()+15000;
   do {
     failureLog=(await Promise.all((await readdir(join(root,'profile/logs'))).map(name=>readFile(join(root,'profile/logs',name),'utf8').catch(()=>'')))).join('\n');
-    if(/\[automatic-failure\] operations:execute/.test(failureLog))break;
+    if(/\[automatic-failure\] channel=operations:execute/.test(failureLog))break;
     await new Promise(resolve=>setTimeout(resolve,200));
   }while(Date.now()<logDeadline);
-  assert.match(failureLog,/\[automatic-failure\] operations:execute/);
+  assert.match(failureLog,/\[automatic-failure\] channel=operations:execute/);
   assert.equal(readClipboardText(),clipboardSentinel,'A failure must not replace the player\'s clipboard');
   const feedback=await p.evaluate(()=>window.review.exportFeedback());
   const feedbackText=await readFile(feedback.path,'utf8');
-  assert.match(feedbackText,/\[automatic-failure\] operations:execute/);
-  assert.match(feedbackText,/\[worker-error\].*role=save method=save\.inventory/);
-  assert.match(feedbackText,/INVALID_REQUEST: save\.inventory/);
+  assert.match(feedbackText,/\[automatic-failure\] channel=operations:execute/);
+  assert.match(feedbackText,/\[worker-error\].*role=save method=save\.inventory.*error=INVALID_REQUEST/);
+  assert.match(feedbackText,/\[worker-error\].*INVALID_REQUEST/);
   assert.ok(feedbackText.includes('"version": "'+expectedVersion+'"'));
   assert.match(feedbackText,/"workers":/);
   assert.deepEqual(await readFile(fixture.path),deletedSave,'The rejected read request must not change the save');

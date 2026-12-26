@@ -265,14 +265,23 @@ export function presetPrepareParams(
   };
 }
 
-/** Count distinct refs across only the 22 Samurai/Ninja gear & scroll slots (excluding Soul Cores). */
-export function directEquipCounts(pkg: LoadoutV1, rows: LoadoutReview["rows"]) {
+/** Local refs are scoped to one package. Only occupancy transitions are
+ * certain until the worker compares the resolved items in the save. */
+export function directEquipCounts(pkg: LoadoutV1, rows: LoadoutReview["rows"], active: Pick<LoadoutDetail, "styles">) {
   const rowByRef = new Map(rows.map(row => [row.ref, row]));
   const kindByRef = new Map(pkg.records.map(record => [record.ref, record.kind]));
   const distinct = new Set<LocalId>();
   let positions = 0;
-  for (const style of pkg.styles) {
-    for (const slot of style.positions) {
+  let cleared = 0;
+  const equipment = { min: 0, max: 0 };
+  const scrolls = { min: 0, max: 0 };
+  for (const [i, style] of pkg.styles.entries()) {
+    for (const [j, slot] of style.positions.entries()) {
+      const before = active.styles[i].positions[j].ref;
+      const range = slot.code === 15 ? scrolls : equipment;
+      if (before || slot.ref) range.max++;
+      if (Boolean(before) !== Boolean(slot.ref)) range.min++;
+      if (before && !slot.ref) cleared++;
       if (slot.ref) {
         positions += 1;
         distinct.add(slot.ref);
@@ -292,7 +301,14 @@ export function directEquipCounts(pkg: LoadoutV1, rows: LoadoutReview["rows"]) {
       else held += 1;
     }
   }
-  return { positions, held, storage, scroll };
+  return { positions, held, storage, scroll, cleared, equipment, scrolls };
+}
+
+export function equipReviewBlockers(blockers: LoadoutEquipBlocker[], counts: ReturnType<typeof directEquipCounts>) {
+  if (counts.positions || counts.cleared || !blockers.includes("missing_items")) return blockers;
+  // A core-only package has no direct-equip targets. Do not prompt to add
+  // missing gear when the active styles are also empty.
+  return [...new Set(blockers.map(code => code === "missing_items" ? "no_changes" as const : code))];
 }
 
 /** Build Module B Scope 1 direct-equip prepare params. */
@@ -300,6 +316,103 @@ export function equipPrepareParams(
   reviewRef: string,
 ): Omit<LoadoutParams["save.prepare_loadout_equip"], "save_id" | "source_sha256"> {
   return { review_ref: reviewRef };
+}
+
+// Read the closed v1 shape without runtime code generation (WebView CSP).
+// This is a rendering guard. Only the worker can authorize a review or write.
+type PortableShape = {
+  type?: string; const?: unknown; enum?: unknown[];
+  properties?: Record<string, PortableShape | undefined>; required?: string[];
+  items?: PortableShape; minItems?: number; maxItems?: number;
+  minimum?: number; maximum?: number; pattern?: string; maxLength?: number;
+  anyOf?: PortableShape[]; oneOf?: PortableShape[];
+};
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function matchesPortableShape(value: unknown, shape: PortableShape): boolean {
+  if ("const" in shape) return value === shape.const;
+  if (shape.enum) return shape.enum.includes(value);
+  if (shape.anyOf) return shape.anyOf.some(option => matchesPortableShape(value, option));
+  if (shape.oneOf) return shape.oneOf.filter(option => matchesPortableShape(value, option)).length === 1;
+  switch (shape.type) {
+    case "object": {
+      const { properties, required } = shape;
+      return isObject(value) && !!properties && !!required &&
+        required.every(key => Object.hasOwn(value, key)) &&
+        Object.keys(value).every(key => {
+          const field = properties[key];
+          return Object.hasOwn(properties, key) && !!field && matchesPortableShape(value[key], field);
+        });
+    }
+    case "array": {
+      const { items, minItems, maxItems } = shape;
+      return Array.isArray(value) && !!items && minItems !== undefined && maxItems !== undefined &&
+        value.length >= minItems && value.length <= maxItems && value.every(item => matchesPortableShape(item, items));
+    }
+    case "integer":
+      return typeof value === "number" && Number.isSafeInteger(value) &&
+        shape.minimum !== undefined && value >= shape.minimum && shape.maximum !== undefined && value <= shape.maximum;
+    case "string":
+      return typeof value === "string" && shape.maxLength !== undefined && value.length <= shape.maxLength &&
+        !!shape.pattern && new RegExp(shape.pattern).test(value);
+    case "boolean": return typeof value === "boolean";
+    case "null": return value === null;
+    case undefined:
+    default: return false;
+  }
+}
+
+export function parseLoadoutPackage(text: string): LoadoutV1 {
+  if (new TextEncoder().encode(text).length > byteLimit) throw Error("LOADOUT_PACKAGE");
+  let value: unknown;
+  try { value = JSON.parse(text); } catch { throw Error("LOADOUT_PACKAGE"); }
+  if (!matchesPortableShape(value, schema)) throw Error("LOADOUT_PACKAGE");
+  const pkg = value as LoadoutV1;
+  const records = new Map(pkg.records.map(r => [r.ref, r.kind]));
+  const styles = schema.properties.styles.items.properties;
+  const codes = styles.positions.items.properties.code.enum;
+  // The schema's conditional fields and the ordered tuples used by the view.
+  if (records.size !== pkg.records.length ||
+      pkg.records.some(r => (r.kind === "scroll") !== ("revision" in r.fields)) ||
+      pkg.styles.some((style, i) => style.style !== styles.style.enum[i] ||
+        style.positions.some((p, j) => p.code !== codes[j] ||
+          (p.ref !== null && records.get(p.ref) !== (p.code === 15 ? "scroll" : "equipment")))) ||
+      pkg.cores.some((c, i) => c.slot !== i || c.polarity !== (i < 2 ? "yang" : "yin") ||
+        (c.ref !== null && records.get(c.ref) !== "soul_core"))) {
+    throw Error("LOADOUT_PACKAGE");
+  }
+  return pkg;
+}
+
+export type CachedDraft = { id: string; name: string; updatedAt: number } & (
+  | { rawJson: null; pkg: null }
+  | { rawJson: string; pkg: LoadoutV1 }
+);
+
+/** Rebuild the displayed package from the exact text sent for review. Never
+ * trust the cached parse, unwrap envelopes or reserialize duplicate keys. */
+export function readCachedDrafts(value: unknown): CachedDraft[] {
+  if (!Array.isArray(value)) return [];
+  const drafts: CachedDraft[] = [];
+  const ids = new Set<string>();
+  for (const entry of value) {
+    if (!isObject(entry)) continue;
+    const { id, name, updatedAt, rawJson } = entry;
+    if (typeof id !== "string" || !id || ids.has(id) || typeof name !== "string" ||
+        typeof updatedAt !== "number" || !Number.isFinite(updatedAt)) continue;
+    if (rawJson === null && entry.pkg === null) {
+      drafts.push({ id, name, updatedAt, rawJson, pkg: null });
+    } else if (typeof rawJson === "string") {
+      try {
+        drafts.push({ id, name, updatedAt, rawJson, pkg: parseLoadoutPackage(rawJson) });
+      } catch { continue; }
+    } else continue;
+    ids.add(id);
+  }
+  return drafts;
 }
 
 // Derive the serialized key allowlist from the closed portable schema, never the detail envelope.

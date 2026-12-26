@@ -1,5 +1,5 @@
-import { legacyTitleStatus, retainedId, titleStatus } from "./title-progress-model";
-import React, {useEffect, useState} from "react";
+import { legacyTitleStatus, retainedId, titleStatus, titleStorageKey } from "./title-progress-model";
+import React, {useLayoutEffect, useRef, useState} from "react";
 import { PrestigeEditor } from "./PrestigeEditor";
 import { ShuraJadeEditor } from "./ShuraJadeEditor";
 import {PlayerResourcesEditor,type ResourceSection} from "./PlayerResourcesEditor";
@@ -14,24 +14,37 @@ export function PlayerEditor({ onBusy, initialSection = "prestige", jadeMode = "
 }) {
   useUiLocale();
   const [section,setSection]=useState<"prestige"|"shura_jade"|ResourceSection>(initialSection),[busy,setBusy]=useState(false);
-  const [titleFence, setTitleFence] = useState<"checking" | "blocked" | "clear">("checking");
-  useEffect(() => {
-    if (section === "prestige") {
-      setTitleFence("checking");
-      return;
-    }
-    let active = true;
-    void titleStatus().then(receipt => {
-      if (active) setTitleFence(receipt.state === "none" && !retainedId(localStorage) ? "clear" : "blocked");
-    }).catch(error => {
-      if (!active) return;
-      try {
-        setTitleFence(legacyTitleStatus(error) &&
-          !retainedId(localStorage) ? "clear" : "blocked");
-      } catch { setTitleFence("blocked"); }
-    });
-    return () => { active = false; };
-  }, [section]);
+  const [retry, setRetry] = useState(0);
+  const generation = useRef(0);
+  const [validation, setValidation] = useState<{
+    section: typeof section; generation: number; state: "checking" | "blocked" | "clear";
+  }>({ section, generation: 0, state: "checking" });
+  const titleFence = validation.section === section ? validation.state : "checking";
+  const recheckTitle = () => {
+    ++generation.current; // Invalidate deferred callbacks even before React commits the next render.
+    setRetry(count => count + 1);
+  };
+  useLayoutEffect(() => {
+    const check = ++generation.current;
+    setValidation({ section, generation: check, state: "checking" });
+    if (section === "prestige") return;
+    const finish = (clear: boolean) => {
+      if (generation.current !== check) return;
+      let allowed = false;
+      try { allowed = clear && !retainedId(localStorage); } catch { /* Storage is unavailable. */ }
+      setValidation({ section, generation: check, state: allowed ? "clear" : "blocked" });
+    };
+    void titleStatus().then(receipt => finish(receipt.state === "none" && !receipt.operation_id),
+      error => finish(legacyTitleStatus(error)));
+    const changed = (event: StorageEvent) => {
+      if (event.key === null || event.key === titleStorageKey) recheckTitle();
+    };
+    window.addEventListener("storage", changed);
+    return () => {
+      generation.current++;
+      window.removeEventListener("storage", changed);
+    };
+  }, [section, retry]);
   const activity=(active:boolean)=>{setBusy(active);onBusy?.(active);};
   return <main className="player-editor" aria-label="人物编辑">
     <header className="player-editor-heading">
@@ -66,6 +79,8 @@ export function PlayerEditor({ onBusy, initialSection = "prestige", jadeMode = "
       :section==="shura_jade"?<div id="player-shura-jade-panel" role="tabpanel" aria-labelledby="player-shura-jade-tab">
         <ShuraJadeEditor initialMode={jadeMode} titleBlocked={titleFence !== "clear"} onBusy={activity} /></div>
       :<div id={"player-"+section+"-panel"} role="tabpanel" aria-labelledby={"player-"+section+"-tab"}>
-        <PlayerResourcesEditor titleBlocked={titleFence !== "clear"} section={section} onBusy={activity}/></div>}
+        <PlayerResourcesEditor titleBlocked={titleFence !== "clear"} titleGeneration={validation.generation}
+          isTitleCheckCurrent={check => check === generation.current}
+          recheckTitle={recheckTitle} section={section} onBusy={activity}/></div>}
   </main>;
 }

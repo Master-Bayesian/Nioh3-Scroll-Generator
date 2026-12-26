@@ -1,4 +1,4 @@
-// Scripted browser verification for unified Prestige Points editor & gated PC 3.00.02 title progress.
+// Scripted browser verification for unified Prestige Points editor & legacy and current dual-build title progress.
 // Runs without an installed game, native host, or save file.
 import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -20,6 +20,11 @@ const legacyCatalog = JSON.parse(
 const v3Catalog = JSON.parse(
   await readFile("crates/nioh3-runtime/src/title_progress_30002.json", "utf8"),
 );
+const currentCatalogs = {
+  "3.0.2.0": v3Catalog,
+  "3.1.1.0": JSON.parse(await readFile("crates/nioh3-runtime/src/title_progress_30101.json", "utf8")),
+};
+const translations = JSON.parse(await readFile("apps/workshop/ui-locales.json", "utf8")).ui;
 const titleLocales = JSON.parse(
   await readFile("apps/workshop/title-progress-locales.json", "utf8"),
 );
@@ -84,7 +89,7 @@ const syntheticPrestige = {
       category_id: id,
       rank: Math.min(25, 10 + i),
       fame: allRanks[Math.min(25, 10 + i)].fame,
-      earned: 600,
+      earned: 1674,
       spent: 1174,
       available: 500,
       editable: true,
@@ -131,9 +136,31 @@ try {
   });
 
   await page.addInitScript(
-    ({ prestige, titleProgress }) => {
+    ({ prestige, titleProgress, currentCatalogs, legacyCatalog }) => {
+      const query = new URLSearchParams(location.search);
+      const build = query.get("build");
+      const current = currentCatalogs[build];
+      const snapshot = titleProgress.title_progress;
+      if (current) {
+        localStorage.setItem("nioh3-ui-locale", query.get("locale"));
+        const fame = Number(query.get("fame"));
+        snapshot.ranks = [...legacyCatalog.ranks, ...current.ranks];
+        const band = snapshot.ranks.findLast(r => r.fame <= fame);
+        for (const category of prestige.prestige.categories) {
+          Object.assign(category, { fame, rank: band.level, earned: band.points, spent: 50, available: band.points - 50 });
+        }
+        for (const owner of [prestige.prestige, snapshot]) {
+          owner.process_id = build === "3.0.2.0" ? 30002 : 30101;
+          owner.owner_binding = String(owner.process_id).padStart(64, "c");
+          owner.snapshot_id = String(owner.process_id).padStart(64, owner === snapshot ? "b" : "a");
+        }
+        snapshot.titles = [...legacyCatalog.titles, ...current.titles].map(({ id, category_id, kind, key, threshold, fame }) => ({
+          id, category_id, kind, key, threshold, fame, count: id === 927 ? null : "0",
+          availability: id === 927 ? "absent" : "present", acquisition: "unacquired", editable: false,
+        }));
+      }
       window.__fixture = prestige.prestige; window.__calls = [];
-      window.__mode = "legacy";
+      window.__mode = current ? "current" : "legacy";
       window.__titleFail = false;
       window.__prestigeOutcome = "verified";
       window.nioh = {};
@@ -142,11 +169,11 @@ try {
         async execute(req) {
           window.__calls.push(req);
           if (req.method === "runtime.player_status") {
-            return { player_edit: { operation_id: null, state: "verified", field: null, clan_id: 0, before: null, after: null, error: null } };
+            return { player_edit: { operation_id: null, state: "rejected", field: null, clan_id: 0, before: null, after: null, error: null } };
           }
           if (req.method === "runtime.prestige_status") {
             const opId = req.params?.operation_id ?? null;
-            return { prestige_edit: { operation_id: opId, state: opId ? "uncertain" : "verified", category_id: opId ? 50152 : null, before: opId ? 500 : null, after: opId ? 520 : null, process_id: opId ? 4242 : null, process_birth: opId ? "133700000000000000" : null, error: null } };
+            return { prestige_edit: { operation_id: opId, state: opId ? "uncertain" : "rejected", category_id: opId ? 50152 : null, before: opId ? 500 : null, after: opId ? 520 : null, process_id: opId ? 4242 : null, process_birth: opId ? "133700000000000000" : null, error: null } };
           }
           if (req.method === "runtime.prestige_recover") {
             const opId = req.params?.operation_id ?? null;
@@ -162,7 +189,8 @@ try {
           }
           if (req.method === "runtime.title_progress_edit") {
             const p = req.params;
-            if (!p.confirmed || p.operation_id !== localStorage.getItem("nioh3-title-progress-operation-v1") ||
+            if (window.receipt || p.process_id !== snapshot.process_id || p.process_birth !== snapshot.process_birth ||
+                !p.confirmed || p.operation_id !== localStorage.getItem("nioh3-title-progress-operation-v1") ||
                 p.review_id !== window.plan.review_id || p.target !== window.plan.target ||
                 p.owner_binding !== prestige.prestige.owner_binding || p.prestige_snapshot_id !== prestige.prestige.snapshot_id ||
                 p.snapshot_id !== titleProgress.title_progress.snapshot_id || p.key !== window.plan.key || p.kind !== window.plan.kind)
@@ -179,6 +207,7 @@ try {
             }
             if (req.params.operation_id !== window.receipt.operation_id) throw Error("TITLE_PROGRESS_ID_CONFLICT");
             const result = {title_progress_edit:{...window.receipt,state:"recovered",outcome:"applied",error:null}};
+            window.recoveredReceipt = structuredClone(result.title_progress_edit);
             window.receipt = null;
             window.settled = true;
             prestige.prestige.snapshot_id = "e".repeat(64);
@@ -200,6 +229,17 @@ try {
             if (req.params.prestige_snapshot_id !== prestige.prestige.snapshot_id) throw Error("TITLE_PROGRESS_STALE");
             const titles = titleProgress.title_progress.titles.map(t => {
               const locked = {...t,read_only_reason:"writer_unavailable",max_target:null,max_delta:null};
+              if (current) {
+                if (t.id === 927) return { ...locked, read_only_reason: "absent_defeat_entry_unverified" };
+                const event = t.kind === 1 && t.key === 101;
+                const defeat = t.kind === 2 && [57764, 38347].includes(t.key);
+                if (!event && !defeat) return { ...locked, read_only_reason: "eligibility_unverified" };
+                const changed = window.settled && window.plan.kind === t.kind && window.plan.key === t.key;
+                const count = changed ? window.plan.target : "0";
+                if (Number(count) >= t.threshold) return { ...locked, count, acquisition: "acquired", read_only_reason: "already_at_cap" };
+                const max = Math.min(t.threshold, Number(count) + (event ? 1 : 3));
+                return { ...t, count, editable: true, read_only_reason: null, max_target: String(max), max_delta: String(max - Number(count)) };
+              }
               if (window.__mode === "disabled") return locked;
               if (t.kind === 1) return {...locked,read_only_reason:"event_kind_unsupported"};
               if (t.id === 927) return {...locked,read_only_reason:"absent_defeat_entry_unverified"};
@@ -219,6 +259,11 @@ try {
             if (selected) {
               if (window.holdPreview) await new Promise(resolve => { window.releasePreview = resolve; });
               const rows = titles.filter(t => t.kind === selected.kind && t.key === selected.key);
+              if (current && (selected.snapshot_id !== snapshot.snapshot_id || rows.length !== 1 ||
+                  !rows[0].editable || rows[0].count !== "0" || rows[0].availability !== "present" ||
+                  (selected.kind === 1 && rows[0].threshold !== 1) || selected.target !== rows[0].max_target)) {
+                throw Error("TITLE_PROGRESS_STALE");
+              }
               const category = prestige.prestige.categories.find(c => c.category_id === rows[0].category_id);
               const {fame,rank,earned,spent,available} = category;
               const before = {fame,rank,earned,spent,available};
@@ -230,10 +275,11 @@ try {
                 return {id:t.id,threshold:t.threshold,before:t.acquisition,after:gained?"acquired":t.acquisition,
                   nominal_fame:t.fame,credited_fame:credit};
               });
-              const added = score >= 1250 ? 100 : 0;
+              const band = snapshot.ranks.findLast(r => r.fame <= score);
+              const added = band.points - snapshot.ranks[rank].points;
               enhanced.preview = {kind:selected.kind,key:selected.key,category_id:category.category_id,current:rows[0].count,
-                target:selected.target,review_id:"d".repeat(64),siblings,before,
-                expected:{fame:score,rank:added?25:rank,earned:earned+added,spent,available:available+added},
+                target:selected.target,review_id:current ? [snapshot.process_id, selected.key, fame].join("").padStart(64, "d") : "d".repeat(64),siblings,before,
+                expected:{fame:score,rank:band.level,earned:earned+added,spent,available:available+added},
                 fame_delta:score-fame,earned_delta:added};
               window.plan = enhanced.preview;
             }
@@ -256,7 +302,7 @@ try {
         current: async () => ({ job: null, busy: false }),
       };
     },
-    { prestige: syntheticPrestige, titleProgress: syntheticTitleProgress },
+    { prestige: syntheticPrestige, titleProgress: syntheticTitleProgress, currentCatalogs, legacyCatalog },
   );
 
   const html = `<!doctype html><html lang="zh-CN" data-theme="light"><head><meta charset="utf-8"><style>${css}</style></head><body><div id="root"></div></body></html>`;
@@ -718,6 +764,139 @@ try {
   const afterSeal = await page.evaluate(()=>window.__calls);
   assert.equal(afterSeal.filter(c=>c.method==="runtime.title_progress_edit").length,1);
   checks.push("empty-status-after-remount-requires-serialized-no-write-proof");
+  const currentChecks = [];
+  async function revealTitle(category, id) {
+    await page.locator('[data-title-category="' + category + '"]').click();
+    const row = page.locator('[data-title-id="' + id + '"]');
+    const next = page.locator(".prestige-pager button:last-of-type");
+    while (!(await row.count())) {
+      assert.ok(await next.isEnabled(), "Missing title " + id);
+      const first = await page.locator("[data-title-id]").first().getAttribute("data-title-id");
+      await next.click();
+      await page.waitForFunction(previous =>
+        document.querySelector("[data-title-id]")?.getAttribute("data-title-id") !== previous, first);
+    }
+    return row;
+  }
+  const vectors = [
+    { id:27265, kind:1, key:101, category:60307, threshold:1, nominal:20, fame:100, target:"1", credit:20, rank:5 },
+    { id:27265, kind:1, key:101, category:60307, threshold:1, nominal:20, fame:1250, target:"1", credit:0, rank:25 },
+    { id:19133, kind:2, key:57764, category:60307, threshold:1, nominal:8, fame:100, target:"1", credit:8, rank:5 },
+    { id:52438, kind:2, key:38347, category:29207, threshold:20, nominal:24, fame:100, target:"3", credit:0, rank:4 },
+  ];
+  for (const build of Object.keys(currentCatalogs)) {
+    for (const locale of ["zh-CN", "en-US", "ja-JP"]) {
+      const copy = key => locale === "zh-CN" ? key : translations[key][locale === "en-US" ? 0 : 1];
+      for (const v of vectors) {
+        const params = new URLSearchParams({ build, locale, fame: String(v.fame) });
+        await page.goto("http://127.0.0.1:1/?" + params);
+        await page.addScriptTag({ content: js, type: "module" });
+        await page.locator("[data-title-id]").first().waitFor();
+        if (v.key === 38347) {
+          const missing = await revealTitle(29207, 927);
+          assert.equal(await missing.getAttribute("data-title-availability"), "absent");
+          assert.equal(await missing.locator(".prestige-progress-text").innerText(), copy("缺失"));
+          assert.equal(await missing.locator(".title-reason").innerText(), copy("尚无讨伐记录，请先在游戏中讨伐。"));
+          assert.equal(await missing.locator('[data-action="edit-title"]').count(), 0);
+        }
+        const row = await revealTitle(v.category, v.id);
+        assert.equal(await row.getAttribute("data-title-kind"), String(v.kind));
+        assert.equal(await row.getAttribute("data-title-availability"), "present");
+        assert.equal(await row.getAttribute("data-title-acquisition"), "unacquired");
+        const name = titleLocales.titles[String(v.id)][locale].name;
+        assert.equal(await row.locator(".prestige-title-info strong").textContent(), name);
+        const progress = row.locator(".prestige-progress-text");
+        assert.equal(await progress.textContent(), v.kind === 1 ? copy("条件未达成") : "0 / " + v.threshold);
+        if (v.kind === 1) assert.equal(await row.locator(".prestige-event-tag").innerText(), copy("事件条件"));
+        const increase = row.locator('[data-action="edit-title"]');
+        assert.equal(await increase.innerText(), copy("提高进度"));
+        await increase.click();
+        await shortcut.click();
+        assert.equal(await target.inputValue(), v.target);
+        await page.locator(".title-projection").waitFor();
+        const plan = await page.evaluate(() => window.plan);
+        const gained = v.threshold === 1;
+        const added = v.rank === 5 ? 50 : 0;
+        const startRank = v.fame === 1250 ? 25 : 4;
+        const earned = startRank === 25 ? 1500 : 200;
+        assert.deepEqual(plan, {
+          kind: v.kind, key: v.key, category_id: v.category, current: "0", target: v.target,
+          review_id: plan.review_id,
+          siblings: [{ id: v.id, threshold: v.threshold, before: "unacquired",
+            after: gained ? "acquired" : "unacquired", nominal_fame: v.nominal, credited_fame: v.credit }],
+          before: { fame: v.fame, rank: startRank, earned, spent: 50, available: earned - 50 },
+          expected: { fame: v.fame + v.credit, rank: v.rank, earned: earned + added, spent: 50, available: earned - 50 + added },
+          fame_delta: v.credit, earned_delta: added,
+        });
+        assert.match(plan.review_id, /^[0-9a-f]{64}$/);
+        const projection = await page.locator(".title-projection").innerText();
+        assert.ok(projection.includes(startRank + " → " + v.rank));
+        assert.ok(projection.includes(copy("名声 {nominal} · 实得 +{credit}")
+          .replace("{nominal}", String(v.nominal)).replace("{credit}", String(v.credit))));
+        if (!gained) {
+          assert.ok(projection.includes(copy("本次不会取得新称号。")));
+          assert.ok((await page.locator(".title-editor").innerText()).includes(
+            copy("按此增加后还差 {gap}，不会自动继续。").replace("{gap}", "17")));
+        }
+        if (v.fame === 1250) assert.ok(projection.includes(copy("已达名声上限")));
+        await review.click();
+        assert.equal(await confirm.innerText(), copy("确认提高进度"));
+        assert.equal(await consent.count(), gained ? 1 : 0);
+        if (gained) {
+          assert.ok(await confirm.isDisabled());
+          assert.equal(await consent.isChecked(), false);
+          assert.equal((await page.locator(".title-consent").innerText()).trim(), copy("我了解取得的称号和奖励无法撤销。"));
+          await consent.check();
+        }
+        assert.ok(await confirm.isEnabled());
+        if (v.fame === 1250) await screenshot("current-" + build + "-" + locale + "-capped-event");
+        await confirm.click();
+        await recovery.locator("button:enabled").waitFor();
+        const original = await page.evaluate(key => ({
+          id: localStorage.getItem(key), receipt: window.receipt,
+          preview: window.__calls.filter(c => c.params?.review).at(-1).params,
+          edits: window.__calls.filter(c => c.method === "runtime.title_progress_edit"),
+        }), titleKey);
+        assert.ok(original.id);
+        assert.equal(original.edits.length, 1);
+        const { process_id, process_birth, owner_binding, snapshot_id, prestige_snapshot_id } = original.receipt;
+        assert.equal(process_id, build === "3.0.2.0" ? 30002 : 30101);
+        const identity = { process_id, process_birth, owner_binding, snapshot_id, prestige_snapshot_id };
+        assert.deepEqual(original.preview, { edit_version: 1, prestige_snapshot_id,
+          review: { snapshot_id, kind: v.kind, key: v.key, target: v.target } });
+        assert.deepEqual(original.edits[0].params, { ...identity, kind: v.kind, key: v.key,
+          target: v.target, operation_id: original.id, review_id: plan.review_id, confirmed: true });
+        assert.deepEqual(original.receipt, { ...identity, operation_id: original.id, plan,
+          state: "uncertain", outcome: null, error: "TITLE_PROGRESS_DISPATCH_UNCERTAIN" });
+
+        await page.click("#player-ingot-tab");
+        await page.locator('.player-resource-card input:disabled').first().waitFor();
+        await page.click("#player-prestige-tab");
+        await recovery.locator("button:enabled").waitFor();
+        assert.equal(await page.evaluate(key => localStorage.getItem(key), titleKey), original.id);
+        await recovery.locator("button").click();
+        await recovery.waitFor({ state: "detached" });
+        await page.waitForFunction(({ key, id }) => window.recoveredReceipt && !localStorage.getItem(key) &&
+          document.activeElement?.getAttribute("data-title-id") === String(id), { key: titleKey, id: v.id });
+        assert.equal(await row.getAttribute("data-title-acquisition"), gained ? "acquired" : "unacquired");
+        assert.equal(await progress.textContent(), v.kind === 1 ? copy("条件达成") : v.target + " / " + v.threshold);
+        assert.equal(await page.locator('[data-testid="prestige-available"]').innerText(), new Intl.NumberFormat(locale).format(earned - 50 + added));
+        const done = await page.evaluate(key => ({ id: localStorage.getItem(key), calls: window.__calls,
+          receipt: window.recoveredReceipt }), titleKey);
+        assert.equal(done.id, null);
+        assert.deepEqual(done.receipt, { ...original.receipt, state: "recovered", outcome: "applied", error: null });
+        assert.deepEqual(done.calls.filter(c => /title_progress_(edit|recover)$/.test(c.method)),
+          [original.edits[0], { method: "runtime.title_progress_recover", params: { operation_id: original.id } }]);
+        assert.ok(done.calls.filter(c => c.method === "runtime.title_progress_status" &&
+          c.params.operation_id === original.id).length >= 2);
+        currentChecks.push({ build, locale, id: v.id, key: v.key, fame: v.fame, credit: v.credit,
+          consent: gained, target: v.target, edits: 1, recoveries: 1, calls: done.calls.length });
+      }
+    }
+  }
+  assert.equal(currentChecks.length, 24);
+  checks.push("both-current-catalogs-three-locales-zero-event-defeat-gap-missing-cap-lost-reply-remount");
+  await page.evaluate(() => window.setLocale("zh-CN"));
   await page.goto("http://127.0.0.1:1/?save");
   await page.addScriptTag({content:js,type:"module"});
   await page.getByText("存档模式仅供查看。").waitFor();
@@ -732,10 +911,12 @@ try {
     locales: ["zh-CN", "en-US", "ja-JP"],
     categories: CATEGORIES,
     checks,
-    ipcCallsCount: afterSeal.length,
+    boundary: "Synthetic Chromium fixtures only, no native dispatch or live game access",
+    currentChecks,
+    ipcCallsCount: afterSeal.length + currentChecks.reduce((sum, item) => sum + item.calls, 0),
     geometry, matrixCells:geometry.filter(cell=>cell.stage==="browse").length,
-    titleEdits:mutations.filter(c=>c.method==="runtime.title_progress_edit").length,
-    titleRecoveries:afterSeal.filter(c=>c.method==="runtime.title_progress_recover").length,
+    titleEdits:currentChecks.length+mutations.filter(c=>c.method==="runtime.title_progress_edit").length,
+    titleRecoveries:currentChecks.length+afterSeal.filter(c=>c.method==="runtime.title_progress_recover").length,
     projection:projectionText,
     forbiddenCalls: forbidden.length,
     consoleErrors: errors.length,

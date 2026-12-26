@@ -865,7 +865,9 @@ html .settings-menu .appearance-choice>span{flex-basis:100%;font-weight:600}
 html .settings-menu .appearance-choice>button{font-size:0.75rem;padding-inline:6px}
 html .search-page .finder input:focus{outline:none!important;box-shadow:none;border:0}
 html .search-page .finder:focus-within{outline:2px solid var(--a-accent-ring);outline-offset:-2px}
-html .search-page .rule-picker select{width:clamp(76px,6vw,96px);min-width:0}
+html .search-page .rule-picker select{width:auto;min-width:0;padding-inline:4px}
+html .search-page .rule-picker>span:not([title]){white-space:normal}
+html .search-page .module:has(.rule-tree) .back-top{position:static;align-self:center;flex:none;transform:none}
 html .search-page .search-actions:has(.stop-search){grid-template-columns:minmax(0,1fr) auto;align-items:center}
 html .search-page .search-actions .stop-search{background:rgb(166 25 53);color:rgb(255 255 255);border-color:rgb(166 25 53)}
 html .search-progress{display:grid;gap:3px;min-width:0;font-size:0.75rem;overflow-wrap:anywhere}

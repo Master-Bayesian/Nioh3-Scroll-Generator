@@ -4,13 +4,16 @@ import type {
   GloryEditBlockReason,
   IngotOwnershipReason,
   IngotOwnershipState,
+  PlayerEdit,
+  PlayerResourceClanRow,
   PlayerResourceModule,
   PlayerResourceModuleReason,
   PlayerResourceModules,
   PlayerResources,
 } from "../../packages/contracts/player-editor";
 import { localize, localizeFormat } from "./presentation";
-import { errorText, playerResourceMessages, publicError } from "./public-errors";
+import { errorText, playerResourceMessages } from "./public-errors";
+import catalog from "./player-clans.json";
 
 export type ResourceSection = "ingot" | "glory" | "fragments";
 
@@ -25,6 +28,11 @@ type OwnershipSlice = Pick<
   PlayerResources["player_resources"],
   "ingot_owned" | "ingot_ownership_state" | "ingot_ownership_reason"
 >;
+
+const KNOWN_INGOT_REASONS: ReadonlySet<string> = new Set<IngotOwnershipReason>([
+  "held_read_failed", "held_framing_mismatch", "held_unrecognized_item_flags",
+  "storage_read_failed", "storage_framing_mismatch", "storage_unrecognized_item_flags",
+]);
 
 const KNOWN_MODULE_REASONS: ReadonlySet<string> = new Set<PlayerResourceModuleReason>([
   "signature_mismatch",
@@ -102,13 +110,13 @@ export function resolveIngotOwnershipState(
 ): IngotOwnershipState {
   const raw = snapshot.ingot_ownership_state;
   if (raw === undefined) {
-    return snapshot.ingot_owned ? "owned" : "absent";
+    return snapshot.ingot_owned === true ? "owned" : snapshot.ingot_owned === false ? "absent" : "unavailable";
   }
   switch (raw as IngotOwnershipState) {
     case "owned":
-      return snapshot.ingot_owned ? "owned" : "unavailable";
+      return snapshot.ingot_owned === true ? "owned" : "unavailable";
     case "absent":
-      return "absent";
+      return snapshot.ingot_owned === false ? "absent" : "unavailable";
     case "unavailable":
       return "unavailable";
     default:
@@ -122,145 +130,141 @@ export function canEditIngot(
   return resolveIngotOwnershipState(snapshot) === "owned";
 }
 
-/**
- * Normalize both v0.8.26 modular `runtime.player_resources` responses and
- * legacy flat payloads into one fail-closed per-module structure.
- */
-export function normalizePlayerResourcesSnapshot(
-  raw: PlayerResources["player_resources"],
-): NormalizedPlayerResources {
-  const mods = raw.modules;
-  if (!mods) {
-    const ingotState = resolveIngotOwnershipState(raw);
-    const currentClanState: CurrentClanState =
-      raw.current_clan_id === 0
-        ? "unaffiliated"
-        : raw.clans.some(c => c.clan_id === raw.current_clan_id)
-          ? "synced"
-          : "record_missing";
-    return {
-      process_id: raw.process_id,
-      process_birth: raw.process_birth,
-      snapshot_id: raw.snapshot_id,
-      modules: {
-        ingot: {
-          status: "available",
-          snapshot_id: raw.snapshot_id,
-          value: raw.ingot,
-          max: raw.ingot_max,
-          ingot_owned: raw.ingot_owned,
-          ingot_ownership_state: ingotState,
-          ingot_ownership_reason: raw.ingot_ownership_reason ?? null,
-        },
-        fragments: {
-          status: "available",
-          snapshot_id: raw.snapshot_id,
-          value: raw.fragments,
-          max: raw.fragments_max,
-        },
-        glory: {
-          status: "available",
-          snapshot_id: raw.snapshot_id,
-          value: raw.glory,
-          max: raw.glory_max,
-          editable: raw.glory_editable,
-          edit_block_reason: raw.glory_editable ? null : "sequence_mismatch",
-        },
-        clans: {
-          status: "available",
-          snapshot_id: raw.snapshot_id,
-          current_clan_id: raw.current_clan_id,
-          current_clan_state: currentClanState,
-          clock_reason: null,
-          clans: raw.clans.map(c => ({
-            clan_id: c.clan_id,
-            rank: c.rank,
-            stored: c.stored,
-            tenure: c.tenure,
-            editable: true,
-            read_only_reason: null,
-          })),
-        },
-      },
-    };
+const unavailable = (reason?: unknown) =>
+  ({ status: "unavailable", reason_code: coerceModuleReason(reason) } as const);
+
+function decimal(value: unknown): value is string {
+  return typeof value === "string" && /^(0|[1-9][0-9]{0,19})$/.test(value) && BigInt(value) <= 0xffff_ffff_ffff_ffffn;
+}
+
+type Balance = { snapshot_id: string; value: string; max: string };
+
+function validBalance(balance: Balance) {
+  return decimal(balance.value) && decimal(balance.max) && BigInt(balance.value) <= BigInt(balance.max);
+}
+
+function ingotModule(balance: Balance, source: OwnershipSlice, legacy: boolean): PlayerResourceModules["ingot"] {
+  const state = resolveIngotOwnershipState(source);
+  const reason = source.ingot_ownership_reason;
+  if (!validBalance(balance) || (!legacy && source.ingot_ownership_state === undefined)) return unavailable();
+  if (state === "unavailable") {
+    if (source.ingot_owned !== false || source.ingot_ownership_state !== "unavailable" ||
+        !reason || !KNOWN_INGOT_REASONS.has(reason)) return unavailable();
+    return { ...balance, status: "available", ingot_owned: false,
+      ingot_ownership_state: "unavailable", ingot_ownership_reason: reason };
   }
+  if (reason !== null && !(legacy && reason === undefined)) return unavailable();
+  return state === "owned"
+    ? { ...balance, status: "available", ingot_owned: true, ingot_ownership_state: "owned", ingot_ownership_reason: null }
+    : { ...balance, status: "available", ingot_owned: false, ingot_ownership_state: "absent", ingot_ownership_reason: null };
+}
 
-  const ingot: PlayerResourceModules["ingot"] =
-    mods.ingot.status === "not_requested"
-      ? { status: "not_requested" }
-      : mods.ingot.status === "unavailable"
-        ? { status: "unavailable", reason_code: coerceModuleReason(mods.ingot.reason_code) }
-        : mods.ingot.status === "available"
-          ? {
-              status: "available",
-              snapshot_id: mods.ingot.snapshot_id,
-              value: mods.ingot.value,
-              max: mods.ingot.max,
-              ingot_owned: mods.ingot.ingot_owned,
-              ingot_ownership_state: resolveIngotOwnershipState(mods.ingot),
-              ingot_ownership_reason: mods.ingot.ingot_ownership_reason ?? null,
-            }
-          : { status: "unavailable", reason_code: "memory_read_failed" };
+function gloryModule(balance: Balance, editable: boolean, reason: unknown): PlayerResourceModules["glory"] {
+  if (!validBalance(balance)) return unavailable();
+  if (editable === true && reason === null) {
+    return { ...balance, status: "available", editable: true, edit_block_reason: null };
+  }
+  const block = coerceGloryBlockReason(reason);
+  return editable === false && block
+    ? { ...balance, status: "available", editable: false, edit_block_reason: block }
+    : unavailable();
+}
 
-  const fragments: PlayerResourceModules["fragments"] =
-    mods.fragments.status === "not_requested"
-      ? { status: "not_requested" }
-      : mods.fragments.status === "unavailable"
-        ? { status: "unavailable", reason_code: coerceModuleReason(mods.fragments.reason_code) }
-        : mods.fragments.status === "available"
-          ? {
-              status: "available",
-              snapshot_id: mods.fragments.snapshot_id,
-              value: mods.fragments.value,
-              max: mods.fragments.max,
-            }
-          : { status: "unavailable", reason_code: "memory_read_failed" };
+const validClan = (id: number) => catalog.clans.some(c => c.id === id);
 
-  const glory: PlayerResourceModules["glory"] =
-    mods.glory.status === "not_requested"
-      ? { status: "not_requested" }
-      : mods.glory.status === "unavailable"
-        ? { status: "unavailable", reason_code: coerceModuleReason(mods.glory.reason_code) }
-        : mods.glory.status === "available"
-          ? {
-              status: "available",
-              snapshot_id: mods.glory.snapshot_id,
-              value: mods.glory.value,
-              max: mods.glory.max,
-              editable: mods.glory.editable === true,
-              edit_block_reason: mods.glory.editable === true ? null : coerceGloryBlockReason(mods.glory.edit_block_reason),
-            }
-          : { status: "unavailable", reason_code: "memory_read_failed" };
+function clansModule(source: Extract<PlayerResourceModules["clans"], {status:"available"}>): PlayerResourceModules["clans"] {
+  const { current_clan_id: current, current_clan_state: state, snapshot_id } = source;
+  if (!KNOWN_CURRENT_CLAN_STATES.has(state) || !Array.isArray(source.clans) ||
+      (state === "unaffiliated" ? current !== 0 : !validClan(current))) return unavailable();
+  const ids = new Set<number>();
+  const clans: PlayerResourceClanRow[] = [];
+  for (const row of source.clans) {
+    if (!row || !validClan(row.clan_id) || ids.has(row.clan_id) || !decimal(row.stored)) return unavailable();
+    const { clan_id, stored } = row;
+    ids.add(clan_id);
+    if (clan_id === current && state === "tenure_clock_unavailable") {
+      if (row.editable !== false || row.rank !== null || row.tenure !== null ||
+          row.read_only_reason !== "tenure_clock_unavailable") return unavailable();
+      clans.push({ clan_id, stored, rank: null, tenure: null, editable: false,
+        read_only_reason: "tenure_clock_unavailable" });
+    } else {
+      if (row.editable !== true || row.read_only_reason !== null || !decimal(row.tenure) ||
+          (clan_id !== current && row.tenure !== "0")) return unavailable();
+      const total = BigInt(stored) + BigInt(row.tenure);
+      const expected = catalog.ranks.filter(rank => BigInt(rank.minimum) <= total).length - 1;
+      if (total > 0xffff_ffff_ffff_ffffn || row.rank !== expected) return unavailable();
+      clans.push({ clan_id, stored, rank: row.rank, tenure: row.tenure, editable: true, read_only_reason: null });
+    }
+  }
+  if (ids.has(current) !== (state === "synced" || state === "tenure_clock_unavailable")) return unavailable();
+  const base = { status: "available", snapshot_id, current_clan_id: current, clans } as const;
+  if (state === "tenure_clock_unavailable") {
+    const reason = coerceClockReason(source.clock_reason);
+    return reason ? { ...base, current_clan_state: state, clock_reason: reason } : unavailable();
+  }
+  return source.clock_reason === null ? { ...base, current_clan_state: state, clock_reason: null } : unavailable();
+}
 
-  const clans: PlayerResourceModules["clans"] =
-    mods.clans.status === "not_requested"
-      ? { status: "not_requested" }
-      : mods.clans.status === "unavailable"
-        ? { status: "unavailable", reason_code: coerceModuleReason(mods.clans.reason_code) }
-        : mods.clans.status === "available" && KNOWN_CURRENT_CLAN_STATES.has(mods.clans.current_clan_state)
-          ? {
-              status: "available",
-              snapshot_id: mods.clans.snapshot_id,
-              current_clan_id: mods.clans.current_clan_id,
-              current_clan_state: mods.clans.current_clan_state,
-              clock_reason: coerceClockReason(mods.clans.clock_reason),
-              clans: mods.clans.clans.map(c => ({
-                clan_id: c.clan_id,
-                rank: c.rank,
-                stored: c.stored,
-                tenure: c.tenure,
-                editable: c.editable === true && c.rank !== null && c.tenure !== null,
-                read_only_reason: c.read_only_reason === "tenure_clock_unavailable" ? "tenure_clock_unavailable" : null,
-              })),
-            }
-          : { status: "unavailable", reason_code: "memory_read_failed" };
+function inactive(mod: PlayerResourceModules[keyof PlayerResourceModules]) {
+  return mod?.status === "not_requested" ? { status: "not_requested" } as const
+    : unavailable(mod?.status === "unavailable" ? mod.reason_code : undefined);
+}
 
-  return {
-    process_id: raw.process_id,
-    process_birth: raw.process_birth,
-    snapshot_id: raw.snapshot_id,
-    modules: { ingot, fragments, glory, clans },
-  };
+/** Keep a malformed module local to its own card, including on legacy flat snapshots. */
+export function normalizePlayerResourcesSnapshot(raw: PlayerResources["player_resources"]): NormalizedPlayerResources {
+  const { process_id, process_birth, snapshot_id, modules: mods } = raw;
+  const base = { process_id, process_birth, snapshot_id };
+  if (!mods) {
+    const rows = Array.isArray(raw.clans) ? raw.clans : [];
+    const current = raw.current_clan_id;
+    const fragments = { snapshot_id, value: raw.fragments, max: raw.fragments_max };
+    return { ...base, modules: {
+      ingot: ingotModule({ snapshot_id, value: raw.ingot, max: raw.ingot_max }, raw, true),
+      fragments: validBalance(fragments) ? { status: "available", ...fragments } : unavailable(),
+      glory: gloryModule({ snapshot_id, value: raw.glory, max: raw.glory_max }, raw.glory_editable,
+        raw.glory_editable ? null : "sequence_mismatch"),
+      clans: !Array.isArray(raw.clans) ? unavailable() : clansModule({
+        status: "available", snapshot_id, current_clan_id: current,
+        current_clan_state: current === 0 ? "unaffiliated" : rows.some(c => c?.clan_id === current) ? "synced" : "record_missing",
+        clock_reason: null,
+        clans: rows.map((c): PlayerResourceClanRow => ({ ...c, editable: true, read_only_reason: null })),
+      }),
+    } };
+  }
+  const { ingot, fragments, glory, clans } = mods;
+  return { ...base, modules: {
+    ingot: ingot?.status === "available" ? ingotModule(ingot, ingot, false) : inactive(ingot),
+    fragments: fragments?.status === "available" && validBalance(fragments) ? fragments : inactive(fragments),
+    glory: glory?.status === "available" ? gloryModule(glory, glory.editable, glory.edit_block_reason) : inactive(glory),
+    clans: clans?.status === "available" ? clansModule(clans) : inactive(clans),
+  } };
+}
+
+type Receipt = PlayerEdit["player_edit"];
+export type PlayerReceiptTarget = { field: NonNullable<Receipt["field"]>; clan: number; before: string; after: string };
+export type PlayerReceiptDisposition = "mismatch" | "missing" | "uncertain" | "sealed" | "terminal";
+
+/** Null payloads are reserved for missing-by-ID observations and durable no-admission seals. */
+export function playerReceiptDisposition(
+  receipt: Receipt, id: string, expected?: PlayerReceiptTarget, source: "observation" | "edit" = "observation",
+): PlayerReceiptDisposition {
+  if (!receipt || !id || receipt.operation_id !== id) return "mismatch";
+  const { field, clan_id, before, after, state } = receipt;
+  if (field === null) {
+    if (source === "edit" || clan_id !== 0 || before !== null || after !== null || receipt.error !== null) return "mismatch";
+    return state === "uncertain" ? "missing" : state === "not_applied" ? "sealed" : "mismatch";
+  }
+  if (!decimal(before) || !decimal(after) || before === after ||
+      (receipt.error !== null && typeof receipt.error !== "string") ||
+      (field === "clan_rank" ? !validClan(clan_id) || !catalog.ranks[Number(before)] || !catalog.ranks[Number(after)]
+        : !["ingot", "fragments", "glory"].includes(field) || clan_id !== 0)) return "mismatch";
+  if (expected && (expected.field !== field || expected.clan !== clan_id ||
+      expected.before !== before || expected.after !== after)) return "mismatch";
+  switch (state) {
+    case "uncertain": return "uncertain";
+    case "verified": case "expired": case "rejected": case "not_applied": return "terminal";
+    default: return "mismatch";
+  }
 }
 
 /** Closed sanitized player-facing reason for degraded Silabar Ingot ownership checks. */
@@ -389,20 +393,14 @@ export function formatGloryEditBlockedMessage(reason: GloryEditBlockReason | nul
 const GENERIC_PLAYER_RESOURCES_ERROR =
   "未能读取或修改人物数据。请确认已进入支持的 PC 2.0.2.0 / 3.0.2.0 / 3.1.1.0 游戏后重新读取。";
 
+export function playerResourceCause(error: unknown): string | null {
+  const code = errorText(error, "").match(/\bPLAYER_RESOURCE_[A-Z0-9_]+\b/)?.[0];
+  return code && Object.hasOwn(playerResourceMessages, code)
+    ? playerResourceMessages[code as keyof typeof playerResourceMessages] : null;
+}
+
 export function formatPlayerResourcesError(error: unknown, hasPending: boolean): string {
-  if (hasPending) {
-    return localize("操作结果尚未确认，请先核对上次操作，不要重复写入。");
-  }
-  const raw = errorText(error, "");
-  const code = raw.match(/\bPLAYER_RESOURCE_[A-Z0-9_]+\b/)?.[0];
-  if (code && Object.hasOwn(playerResourceMessages, code)) {
-    return localize(playerResourceMessages[code as keyof typeof playerResourceMessages]);
-  }
-  if (raw) {
-    const mapped = publicError(raw);
-    if (mapped !== raw && !mapped.includes("错误代码：")) {
-      return localize(mapped);
-    }
-  }
-  return localize(GENERIC_PLAYER_RESOURCES_ERROR);
+  return localize(playerResourceCause(error) ?? (hasPending
+    ? "操作结果尚未确认，请先核对上次操作，不要重复写入。"
+    : GENERIC_PLAYER_RESOURCES_ERROR));
 }

@@ -235,7 +235,7 @@ const bridge = String.raw`
     expires_in_seconds: 300, kind, preview,
   });
   const receipt = (operation_id) => ({ operation_id, save_id: saveReference.save_id,
-    commit_status: 'committed', restore_status: 'not_needed', backup_id: 'arc-commit-backup', warning: null });
+    commit_status: 'committed', restore_status: 'not_needed', backup_id: 'arc-commit-backup', warning: null, details: {} });
   const rules = (item_id) => ({ item_id, known: true, hell_capable: false, soul_core: false,
     roles: ['random', 'random', 'random', 'random', 'random', 'random', 'random'],
     random_pool: [{ effect_id: 15, star: false, min: 1, max: 100, group: 1, masks: [0, 0] },
@@ -282,14 +282,14 @@ const bridge = String.raw`
       if (method === 'runtime.character_snapshot') return clone(character);
       if (method === 'save.discover') return { saves: [clone(saveReference)] };
       if (method === 'save.inventory') return clone(inventory());
-      if (method === 'save.operations') return { operations: state.compactUncertain ? [{ operation_id: 'arc-uncertain', save_id: saveReference.save_id, commit_status: 'unknown', restore_status: 'not_needed' }] : [] };
+      if (method === 'save.operations') return { operations: state.compactUncertain ? [{ operation_id: 'arc-uncertain', save_id: saveReference.save_id, commit_status: 'unknown', restore_status: 'not_needed', warning: null, details: {} }] : [] };
       if (method === 'save.character') return clone(character);
       if (method === 'save.backups') return { backups: clone(backups) };
       if (method === 'save.prepare_restore') return savePlan('restore', { backup_id: params.backup_id });
       if (method === 'save.prepare_character_edit') return savePlan('character-edit', { added: (params.add || []).map((request, index) => ({ slot_index: 1600 + index, after: { ...equipment(1600 + index), item_id: request.item_id, level: request.level, plus: request.plus, rarity: request.rarity }, seeded: !!request.seed })) });
       if (method === 'save.discard') return { discarded: true };
       if (method === 'save.commit') throw new Error('E2E_BOUNDARY: save.commit must not be called');
-      if (method === 'save.operation') return { operation_id: params.plan_id || 'arc-uncertain', save_id: saveReference.save_id, commit_status: 'not_committed', restore_status: 'not_needed' };
+      if (method === 'save.operation') return { operation_id: params.plan_id || 'arc-uncertain', save_id: saveReference.save_id, commit_status: 'not_committed', restore_status: 'not_needed', warning: null, details: {} };
       if (method === 'save.recycle_backups') return { backups: clone(backups) };
       if (method === 'runtime.equipment_rules') return clone(rules(params.item_id));
       if (method === 'runtime.effect_values') return { effect_id: params.effect_id, rarity: params.rarity, level: params.level, star: false, values: [{ value: 50, roll_min: 1, roll_max: 1, top_fraction: 1 }, { value: 100, roll_min: 2, roll_max: 2, top_fraction: 0.5 }] };

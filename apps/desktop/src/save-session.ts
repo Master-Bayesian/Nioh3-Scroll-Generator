@@ -23,6 +23,15 @@ function isSaveInventoryResult(value: unknown): value is SaveInventory {
     });
 }
 
+// The failed job, not a transport exception or a receipt lookup, is the
+// authority for legacy workers that predate the dedicated refusal code.
+class LegacyPlanRefusal extends Error {}
+
+export function isSavePreIntentRefusal(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return error instanceof LegacyPlanRefusal || message.startsWith('SAVE_PRE_INTENT_REFUSED: ');
+}
+
 export interface SaveGateway {
   execute(command: PublicOperation, operationId?: string): Promise<Result>;
   prepareInstall(params: Parameters<OperationsApi['prepareInstall']>[0]): Promise<Result>;
@@ -36,7 +45,19 @@ export function saveGateway(api: Pick<OperationsApi, 'execute' | 'prepareInstall
         await observer.inspectReceipt();
         return await observer.waitForResult() as Result;
       }
-      return await observer.run(() => api.execute(command), operationId) as Result;
+      try {
+        return await observer.run(() => api.execute(command), operationId) as Result;
+      } catch (error) {
+        const { phase, job, recovered, operationId: observed } = observer.getSnapshot();
+        if (command.method === 'save.commit' && observed === command.params.plan_id &&
+            phase === 'failed' && !recovered && job?.kind === 'save.commit' && job.error &&
+            (job.error.code === 'OPERATION_REJECTED' || job.error.code === 'OPERATION_FAILED') &&
+            (job.error.message === 'Save changed after preparation; no write attempted' ||
+             job.error.message === 'Plan expired; prepare a new plan')) {
+          throw new LegacyPlanRefusal(job.error.message);
+        }
+        throw error;
+      }
     },
     prepareInstall: async params => await observer.run(() => api.prepareInstall(params)) as Result,
     resign: async params => await observer.run(() => api.resignSave!(params)) as Result | null,
@@ -62,6 +83,41 @@ export function sameSnapshot(shown: ViewSnapshot, current: ViewSnapshot) {
   return shown.save_id === current.save_id &&
     shown.source_sha256 === current.source_sha256 &&
     shown.snapshot_id === current.snapshot_id;
+}
+
+/** The same facts apply to save.commit and save.operation. A settlement
+ * explanation is informational. Never expose raw ledger text in the UI. */
+export function saveReceiptFacts(receipt: OperationReceipt) {
+  const { commit_status: status, warning } = receipt;
+  const details = receipt.details && typeof receipt.details === 'object' ? receipt.details : {};
+  const unresolved = status === 'executing' || status === 'unknown';
+  const installed = details.installed_sha256;
+  const backup = details.backup_id;
+  return {
+    status,
+    unresolved,
+    hasWarning: status === 'committed_with_warning' || Boolean(warning?.trim()),
+    proven: !unresolved && details.resolution === 'proven',
+    coreOutcome: typeof details.core_outcome === 'string' ? details.core_outcome : null,
+    installedSha256: !unresolved && typeof installed === 'string' && /^[a-f0-9]{64}$/i.test(installed) ? installed : null,
+    backupId: !unresolved && typeof backup === 'string' && backup.trim() ? backup : null,
+  };
+}
+
+/** Only shortcut continuation requires proof of this exact installed generation.
+ * A mismatch must not turn a terminal receipt back into an uncertain write. */
+export function matchesInstalledSave(receipt: OperationReceipt, inventory: ViewSnapshot | null): boolean {
+  const facts = saveReceiptFacts(receipt);
+  return facts.status === 'committed' && !facts.hasWarning && facts.coreOutcome === 'committed' &&
+    facts.backupId !== null && facts.installedSha256 !== null && inventory !== null &&
+    receipt.save_id === inventory.save_id && facts.installedSha256.toLowerCase() === inventory.source_sha256.toLowerCase();
+}
+
+type ChangeRange = { min: number; max: number };
+export type ReviewedEquipCounts = { positions: number; equipment: ChangeRange; scrolls: ChangeRange };
+
+function inRange(count: number, range: ChangeRange) {
+  return Number.isSafeInteger(count) && count >= range.min && count <= range.max;
 }
 
 type Edit = ProtectedParams<'save.prepare_edit'>['edits'][number];
@@ -142,7 +198,8 @@ export class SaveSession {
   refresh() {
     return this.perform(async () => { await this.discardPlan(); this.update({ inventory: null }); return this.loadInventory(); });
   }
-  private async prepare(action: (snapshot: SaveInventory) => Promise<Result>, view?: ViewSnapshot) {
+  private async prepare(action: (snapshot: SaveInventory) => Promise<Result>, view?: ViewSnapshot,
+    matchesReview?: (plan: SavePlan) => boolean) {
     return this.perform(async () => {
       this.requireReviewedOutcome();
       const snapshot = this.snapshot();
@@ -150,6 +207,11 @@ export class SaveSession {
       await this.discardPlan();
       const result = await action(snapshot);
       if (!('plan_id' in result) || result.save_id !== snapshot.save_id || result.source_sha256 !== snapshot.source_sha256) {
+        throw new Error('SAVE_PLAN_IDENTITY_MISMATCH');
+      }
+      // Never expose a contradictory plan as committable, even during discard.
+      if (matchesReview && !matchesReview(result)) {
+        await this.gateway.execute({ method: 'save.discard', params: { plan_id: result.plan_id } });
         throw new Error('SAVE_PLAN_IDENTITY_MISMATCH');
       }
       this.update({ plan: structuredClone(result), planExpiresAt: this.clock() + result.expires_in_seconds * 1000, receipt: null });
@@ -224,27 +286,25 @@ export class SaveSession {
   async prepareLoadoutEquip(
     view: ViewSnapshot,
     request: Omit<import('../../../packages/contracts/loadout').LoadoutParams['save.prepare_loadout_equip'], 'save_id' | 'source_sha256'>,
+    reviewed: ReviewedEquipCounts,
   ) {
     if (this.state.plan) throw new Error('REVIEWED_PLAN_REQUIRED');
     const draft = structuredClone(request);
+    const expected = structuredClone(reviewed);
     const plan = await this.prepare(snapshot => this.gateway.execute({
       method: 'save.prepare_loadout_equip',
       params: { ...draft, save_id: snapshot.save_id, source_sha256: snapshot.source_sha256 },
-    }), view);
-    const preview = (plan.preview as { loadout_equip?: import('../../../packages/contracts/loadout').LoadoutEquipPreview }).loadout_equip;
-    if (
-      plan.kind !== 'edit' ||
-      !preview ||
-      typeof preview.positions_written !== 'number' ||
-      typeof preview.equipment_changed !== 'number' ||
-      typeof preview.scrolls_changed !== 'number' ||
-      typeof preview.hell_bindings_updated !== 'number' ||
-      typeof preview.active_melee_clamped !== 'boolean' ||
-      preview.soul_cores_untouched !== true
-    ) {
-      await this.discard();
-      throw new Error('SAVE_PLAN_IDENTITY_MISMATCH');
-    }
+    }), view, candidate => {
+      const preview = candidate.preview?.loadout_equip as import('../../../packages/contracts/loadout').LoadoutEquipPreview | undefined;
+      return candidate.kind === 'edit' && !!preview &&
+        preview.positions_written === expected.positions &&
+        inRange(preview.equipment_changed, expected.equipment) &&
+        inRange(preview.scrolls_changed, expected.scrolls) &&
+        preview.equipment_changed + preview.scrolls_changed > 0 &&
+        inRange(preview.hell_bindings_updated, { min: 0, max: 5888 }) &&
+        typeof preview.active_melee_clamped === 'boolean' &&
+        preview.soul_cores_untouched === true;
+    });
     return plan as import('../../../packages/contracts/loadout').LoadoutEquipPlan;
   }
   prepareEquipmentBatch(saveId: string, source: string, selection: import('../../../packages/contracts/equipment-batch').Selection) {
@@ -287,26 +347,24 @@ export class SaveSession {
       if (!this.state.planExpiresAt || this.clock() >= this.state.planExpiresAt) throw new Error('SAVE_PLAN_EXPIRED');
       // Once submitted, an interrupted transport must not make this plan reusable.
       this.update({ plan: null, planExpiresAt: null, inventory: null, uncertainOperationId: plan.plan_id});
+      let result: Result;
       try {
-        const result = await this.gateway.execute({ method: 'save.commit', params: { plan_id: plan.plan_id } }, plan.plan_id);
-        return this.acceptReceipt(result, plan.plan_id);
+        result = await this.gateway.execute({ method: 'save.commit', params: { plan_id: plan.plan_id } }, plan.plan_id);
       } catch (error) {
-        // These exact host refusals occur before its durable write ledger is
-        // created. They invalidate the reviewed plan, not the save's usability.
-        // Lost responses and all other errors keep the existing recovery fence.
-        const message = error instanceof Error ? error.message : String(error);
-        if (/^(?:(?:OPERATION_REJECTED|OPERATION_FAILED):\s*)?(?:Save changed after preparation; no write attempted|Plan expired; prepare a new plan)$/.test(message))
-          this.update({ uncertainOperationId: null, receipt: null});
+        // Only a proven refusal can release this provisional fence. The plan
+        // stays consumed and another inventory read is required before prepare.
+        if (isSavePreIntentRefusal(error)) this.update({ uncertainOperationId: null, receipt: null });
         throw error;
       }
+      return this.acceptReceipt(result, plan.plan_id);
     });
   }
   private acceptReceipt(result: Result, operationId: string) {
     if (!('operation_id' in result) || result.operation_id !== operationId || result.save_id !== this.state.selected?.save_id) {
       throw new Error('OPERATION_RECEIPT_MISMATCH');
     }
-    const uncertain = result.commit_status === 'unknown' || result.commit_status === 'executing';
-    this.update({ receipt: structuredClone(result), uncertainOperationId: uncertain ? operationId : null });
+    const { unresolved } = saveReceiptFacts(result);
+    this.update({ receipt: structuredClone(result), uncertainOperationId: unresolved ? operationId : null });
     return result;
   }
   recoverReceipt() {

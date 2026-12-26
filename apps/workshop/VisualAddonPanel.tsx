@@ -1,9 +1,9 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
 import type {
   HdrState, VisualAddonInspection, VisualAddonRequest, VisualAddonSettings,
 } from "../desktop/src/review-api";
 import { errorText, publicError } from "./public-errors";
-import { useUiLocale } from "./presentation";
+import { localizeFormat, useUiLocale } from "./presentation";
 import "./visual-addon.css";
 
 const bases = ["NeuTwo", "AgX", "ACES 1.3", "Gran Turismo", "Khronos PBR", "Uncharted 2"];
@@ -32,32 +32,238 @@ const sliders = [
   { label: "泛光强度", group: 4, index: 20 },
 ];
 
-type PanelOperation = "inspect" | "quick_install" | "manual_install" | "uninstall" | "recover" | "preset";
+type PanelOperation = "inspect" | "select" | "quick_install" | "manual_install" | "uninstall" | "recover" | "preset" | "save";
+type Failure = { kind: "failed"; code: string; message: string; suggestManualFallback: boolean };
+type PanelPhase = { kind: "loading" | "idle" } | { kind: "busy"; operation: PanelOperation } | Failure;
+type View = {
+  info: VisualAddonInspection | null;
+  phase: PanelPhase;
+  desired: VisualAddonSettings | null;
+  reattaching: boolean;
+};
 
-type PanelPhase =
-  | { kind: "loading" }
-  | { kind: "idle" }
-  | { kind: "busy"; operation: PanelOperation }
-  | { kind: "failed"; code: string; message: string; suggestManualFallback: boolean };
-
-const MANUAL_FALLBACK_CODES = new Set([
-  "VISUAL_NETWORK_FAILED",
-  "VISUAL_RESHADE_DOWNLOAD_UNAVAILABLE",
-  "VISUAL_RESHADE_ARCHIVE_INVALID",
-  "VISUAL_ADDON_RELEASE_UNAVAILABLE",
-  "VISUAL_HASH_MISMATCH",
-  "VISUAL_RESHADE_STANDARD_UNSUPPORTED",
+const SOURCE_ERRORS = new Set([
+  "VISUAL_NETWORK_FAILED", "VISUAL_RESHADE_DOWNLOAD_UNAVAILABLE", "VISUAL_RESHADE_ARCHIVE_INVALID",
+  "VISUAL_ADDON_RELEASE_UNAVAILABLE", "VISUAL_DOWNLOAD_INVALID", "VISUAL_FILE_INVALID",
+  "VISUAL_ADDON_INVALID", "VISUAL_RESHADE_INVALID", "VISUAL_RESHADE_STANDARD_UNSUPPORTED", "VISUAL_HASH_MISMATCH",
 ]);
 
-function classifyFailure(failure: unknown): { code: string; message: string; suggestManualFallback: boolean } {
-  const raw = errorText(failure);
-  const code = raw.match(/\b(?:VISUAL_[A-Z_]+|GAME_RUNNING_CLOSE_REQUIRED)\b/)?.[0] ?? "";
-  return {
-    code,
-    message: publicError(raw),
-    suggestManualFallback: MANUAL_FALLBACK_CODES.has(code),
+function classifyFailure(failure: unknown, downloading = false): Failure {
+  const raw = errorText(failure, "");
+  const code = raw.match(/\b(?:VISUAL_[A-Z_]+|GAME_RUNNING_CLOSE_REQUIRED)\b/)?.[0] ?? "VISUAL_REQUEST_INVALID";
+  const suggestManualFallback = downloading && SOURCE_ERRORS.has(code);
+  const message = suggestManualFallback &&
+    ["VISUAL_DOWNLOAD_INVALID", "VISUAL_FILE_INVALID", "VISUAL_ADDON_INVALID", "VISUAL_RESHADE_INVALID"].includes(code)
+    ? "官方组件下载或校验失败，请重试或使用下方手动安装。"
+    : publicError(code);
+  return { kind: "failed", code, message, suggestManualFallback };
+}
+
+function usableToken(info: VisualAddonInspection | null): string | null {
+  const token = info?.inspection_token;
+  return info?.game_dir && !info.inspection_pending && info.outcome !== "committed_inspection_pending" &&
+    typeof token === "string" && token.length > 0 && token === token.trim() &&
+    token !== "refresh_required" && token !== "unavailable" ? token : null;
+}
+
+function sameTarget(a: VisualAddonInspection | null, b: VisualAddonInspection | null) {
+  return !!usableToken(a) && usableToken(a) === usableToken(b) && a?.game_dir === b?.game_dir;
+}
+
+// This store belongs to the desktop route host, not to a mounted panel. An in-flight download
+// or coalesced slider queue has exactly one owner even if the player switches tabs.
+let view: View = { info: null, phase: { kind: "loading" }, desired: null, reattaching: false };
+const listeners = new Set<() => void>();
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+const currentView = () => view;
+function update(patch: Partial<View>) {
+  view = { ...view, ...patch };
+  listeners.forEach(notify => notify());
+}
+let generation = 0;
+let publication: { token: string; started: number; acknowledged: boolean } | null = null;
+let queued: VisualAddonSettings | null = null;
+
+function liveSync(info: VisualAddonInspection): VisualAddonInspection["live_sync"] {
+  if (!publication || publication.token !== usableToken(info) || !info.game_running ||
+      (info.live_sync === "pending" && (publication.acknowledged || Date.now() - publication.started > 10000))) {
+    publication = null;
+    return "idle";
+  }
+  if (info.live_sync === "acknowledged") publication.acknowledged = true;
+  return info.live_sync;
+}
+
+async function scan(): Promise<VisualAddonInspection> {
+  const info = await window.review.visualAddon({ action: "inspect" });
+  if (!info) throw Error("VISUAL_REQUEST_INVALID");
+  return { ...info, live_sync: liveSync(info) };
+}
+
+async function refresh(): Promise<VisualAddonInspection> {
+  const info = await scan();
+  // A second unavailable result is read-only. Never spin or replay the original mutation.
+  return usableToken(info) ? info : scan();
+}
+
+async function reconcile(result: VisualAddonInspection, base: VisualAddonInspection, settings: boolean): Promise<VisualAddonInspection> {
+  const info = settings ? { ...base, ...result, inspection_token: result.inspection_token } : result;
+  if (!usableToken(info) || info.game_dir !== base.game_dir) {
+    queued = null;
+    publication = null;
+    // A durable commit can precede a failed follow-up scan. Keep its receipt and controls,
+    // but never lend the old target's consent or authority to the next installation.
+    const pending = { ...base, ...result, inspection_token: "refresh_required", inspection_pending: true,
+      live_sync: "idle" as const };
+    try {
+      const fresh = await scan();
+      if (usableToken(fresh)) return fresh;
+      if (fresh.game_dir !== base.game_dir && !fresh.game_dir) return { ...fresh, inspection_pending: true };
+    } catch { /* Restore the durable receipt, not a failed operation. */ }
+    return pending;
+  }
+  if (settings) {
+    publication = { token: info.inspection_token!, started: Date.now(), acknowledged: false };
+  }
+  return { ...info, live_sync: liveSync(info) };
+}
+
+async function action(operation: PanelOperation, params: VisualAddonRequest, displayed: VisualAddonInspection | null,
+  downloading = false, preserveFailure = false) {
+  if (view.phase.kind === "busy") return;
+  const prior = view.phase;
+  generation++;
+  update({ phase: { kind: "busy", operation } });
+  let info = view.info;
+  let committed = false;
+  let phase: PanelPhase = { kind: "idle" };
+  try {
+    if (operation === "select") await window.review.gameInstallation("select");
+    if (params.action === "inspect") {
+      info = await refresh();
+      if (preserveFailure && prior.kind === "failed" && sameTarget(displayed, info)) phase = prior;
+    } else if (!info || !sameTarget(displayed, info)) {
+      info = await refresh();
+      phase = classifyFailure("VISUAL_FILES_CHANGED");
+    } else {
+      do {
+        const base: VisualAddonInspection = info;
+        const request = { ...params, inspection_token: usableToken(base)! };
+        queued = null;
+        try {
+          const result = await window.review.visualAddon(request);
+          if (!result) {
+            if (operation !== "manual_install") throw Error("VISUAL_REQUEST_INVALID");
+            info = await refresh(); // Native picker cancelled.
+            break;
+          }
+          committed = true;
+          info = await reconcile(result, base, operation === "save" || operation === "preset");
+          phase = { kind: "idle" };
+          if (info.game_dir !== base.game_dir || !usableToken(info)) queued = null;
+        } catch (error) {
+          phase = classifyFailure(error, downloading);
+          publication = null;
+          // Revert to the persisted revision. A newer queued value can proceed only when
+          // reinspection proves the failed save did not change that exact revision.
+          try { info = await refresh(); } catch { info = { ...base, inspection_token: "unavailable", live_sync: "idle" }; }
+          if (phase.code === "VISUAL_FILES_CHANGED" || !sameTarget(info, base)) queued = null;
+        }
+        if (!queued || !usableToken(info)) break;
+        params = { action: "save_settings", settings: queued };
+      } while (operation === "save");
+    }
+  } catch (error) {
+    if (!info?.inspection_pending) phase = classifyFailure(error);
+    info = info && { ...info, inspection_token: "unavailable", live_sync: "idle" };
+  } finally {
+    queued = null;
+    if (view.reattaching) {
+      try { info = await refresh(); }
+      catch (error) {
+        if (info && (committed || info.inspection_pending)) {
+          info = { ...info, inspection_token: "refresh_required", inspection_pending: true };
+        } else {
+          info = info && { ...info, inspection_token: "unavailable", live_sync: "idle" };
+          if (phase.kind !== "failed") phase = classifyFailure(error);
+        }
+      }
+    }
+    update({ info, phase, desired: null, reattaching: false });
+  }
+}
+
+function inspect(reattach = false) {
+  if (view.phase.kind === "busy") {
+    if (reattach) update({ reattaching: true });
+    return;
+  }
+  void action("inspect", { action: "inspect" }, view.info, false, reattach);
+}
+
+function save(next: VisualAddonSettings, displayed: VisualAddonInspection | null) {
+  if (view.reattaching || !sameTarget(displayed, view.info)) return;
+  if (view.phase.kind === "busy") {
+    if (view.phase.operation !== "save") return;
+    queued = next;
+    update({ desired: next });
+    return;
+  }
+  publication = null;
+  update({ desired: next });
+  void action("save", { action: "save_settings", settings: next }, displayed);
+}
+
+function watchInstallation() {
+  let disposed = false;
+  let pending = false;
+  const poll = async () => {
+    const token = usableToken(view.info);
+    if (pending || !token || view.phase.kind === "busy") return;
+    const ticket = generation;
+    pending = true;
+    try {
+      const status = await window.review.visualAddon({ action: "live_status", inspection_token: token });
+      if (disposed || ticket !== generation || !view.info) return;
+      if (!status || (status.game_dir !== undefined && status.game_dir !== view.info.game_dir) ||
+          (status.inspection_token !== undefined && status.inspection_token !== token)) {
+        inspect();
+        return;
+      }
+      const info = { ...view.info, game_running: status.game_running, live_sync: status.live_sync };
+      update({ info: { ...info, live_sync: liveSync(info) } });
+    } catch {
+      if (!disposed && ticket === generation) inspect();
+    } finally {
+      pending = false;
+    }
+  };
+  const timer = window.setInterval(() => void poll(), 1500);
+  const onFocus = () => inspect();
+  window.addEventListener("focus", onFocus);
+  const screenTarget = window.screen as (Screen & Partial<EventTarget>) | undefined;
+  screenTarget?.addEventListener?.("change", onFocus);
+  inspect(true);
+  return () => {
+    disposed = true;
+    window.clearInterval(timer);
+    window.removeEventListener("focus", onFocus);
+    screenTarget?.removeEventListener?.("change", onFocus);
   };
 }
+
+function literal(value: string, className?: string) {
+  return React.createElement("code", { className, dir: "ltr", translate: "no" }, value);
+}
+
+const loaderMessages = {
+  custom_path: "ReShade 使用自定义插件目录。请将 AddonPath 指向游戏目录后重新检测。",
+  disabled: "ReShade 已禁用插件。请检查 DisabledAddons，启用 RenoDX 后重新检测。",
+  invalid_config: "无法核实 ReShade.ini 的插件配置，请检查文件内容和读取权限后重新检测。",
+};
 
 function hdrStateLabel(state: HdrState | undefined): string {
   if (state === "enabled") return "已开启（请关闭）";
@@ -73,190 +279,100 @@ function hdrStateTone(state: HdrState | undefined): string {
 
 export function VisualAddonPanel() {
   useUiLocale();
-  const [info, setInfo] = useState<VisualAddonInspection | null>(null);
-  const [settings, setSettings] = useState<VisualAddonSettings | null>(null);
-  const [phase, setPhase] = useState<PanelPhase>({ kind: "loading" });
-  const [saving, setSaving] = useState(false);
+  const { info, phase, desired, reattaching } = useSyncExternalStore(subscribe, currentView);
+  const settings = desired ?? info?.settings;
   const [consent, setConsent] = useState<Record<string, string>>({});
   const [unknown, setUnknown] = useState<string>();
   const [unknownAddon, setUnknownAddon] = useState<string>();
+  const [repair, setRepair] = useState(false);
   const [manualOpen, setManualOpen] = useState(false);
   const [download, setDownload] = useState(false);
   const [url, setUrl] = useState("");
   const [sha256, setSha256] = useState("");
-  const queued = useRef<VisualAddonSettings | null>(null);
-  const writing = useRef(false);
-  const mounted = useRef(false);
-  const acting = useRef(false);
-  const statusRevision = useRef(0);
-  const request = window.review.visualAddon;
+  const [copied, setCopied] = useState(false);
 
-  async function action(operation: PanelOperation, params: VisualAddonRequest) {
-    acting.current = true;
-    statusRevision.current++;
-    setPhase({ kind: "busy", operation });
-    try {
-      const result = await request(params);
-      if (mounted.current) {
-        if (result) {
-          setInfo((previous) => ({ ...previous, ...result }));
-          if (result.settings) setSettings(result.settings);
-          setConsent({});
-          setUnknown(undefined);
-          setUnknownAddon(undefined);
-        }
-        setPhase({ kind: "idle" });
-      }
-    } catch (failure) {
-      if (mounted.current) {
-        const classified = classifyFailure(failure);
-        if (classified.suggestManualFallback) setManualOpen(true);
-        setPhase({ kind: "failed", ...classified });
-      }
-    } finally {
-      acting.current = false;
-    }
-  }
-
-  async function selectGameExecutable() {
-    acting.current = true;
-    statusRevision.current++;
-    setPhase({ kind: "busy", operation: "inspect" });
-    try {
-      await window.review.gameInstallation("select");
-      const result = await request({ action: "inspect" });
-      if (mounted.current) {
-        if (result) {
-          setInfo((previous) => ({ ...previous, ...result }));
-          if (result.settings) setSettings(result.settings);
-          setConsent({});
-          setUnknown(undefined);
-          setUnknownAddon(undefined);
-        }
-        setPhase({ kind: "idle" });
-      }
-    } catch (failure) {
-      if (mounted.current) {
-        const classified = classifyFailure(failure);
-        if (classified.suggestManualFallback) setManualOpen(true);
-        setPhase({ kind: "failed", ...classified });
-      }
-    } finally {
-      acting.current = false;
-    }
-  }
-
+  useEffect(watchInstallation, []);
+  useLayoutEffect(() => {
+    setConsent({});
+    setUnknown(undefined);
+    setUnknownAddon(undefined);
+    setRepair(false);
+  }, [info?.game_dir, info?.inspection_token]);
   useEffect(() => {
-    mounted.current = true;
-    void action("inspect", { action: "inspect" });
-    return () => { mounted.current = false; };
-    // The native bridge is stable for the lifetime of this panel.
-  }, []);
-
-  useEffect(() => {
-    if (!info?.game_dir) return;
-    let disposed = false;
-    let pending = false;
-    const timer = window.setInterval(() => {
-      if (pending || writing.current || acting.current) return;
-      pending = true;
-      const revision = statusRevision.current;
-      const isCurrent = () => !disposed && revision === statusRevision.current;
-      void request({ action: "live_status" }).then((status) => {
-        if (isCurrent() && status) setInfo((previous) => previous && {
-          ...previous, game_running: status.game_running, live_sync: status.live_sync,
-        });
-      }).catch(() => {
-        if (isCurrent()) setInfo((previous) => previous?.live_sync === "acknowledged"
-          ? { ...previous, live_sync: "pending" }
-          : previous);
-      }).finally(() => { pending = false; });
-    }, 700);
-    return () => { disposed = true; window.clearInterval(timer); };
-  }, [request, info?.game_dir]);
-
-  async function save(next: VisualAddonSettings) {
-    setSettings(next);
-    if (phase.kind === "failed") setPhase({ kind: "idle" });
-    queued.current = next;
-    if (writing.current) return;
-    writing.current = true;
-    statusRevision.current++;
-    setSaving(true);
-    try {
-      while (queued.current) {
-        const latest = queued.current;
-        queued.current = null;
-        try {
-          const result = await request({ action: "save_settings", settings: latest });
-          if (mounted.current && result) setInfo((previous) => previous && {
-            ...previous, settings_invalid: false, game_running: result.game_running ?? previous.game_running,
-            live_sync: result.live_sync,
-          });
-        } catch (failure) {
-          if (mounted.current) {
-            const classified = classifyFailure(failure);
-            setPhase({ kind: "failed", ...classified });
-          }
-        }
-      }
-    } finally {
-      writing.current = false;
-      if (mounted.current) setSaving(false);
-    }
-  }
+    if (phase.kind === "failed" && phase.suggestManualFallback) setManualOpen(true);
+  }, [phase]);
 
   const busy = phase.kind === "loading" || phase.kind === "busy";
+  const saving = phase.kind === "busy" && phase.operation === "save";
+  const authorized = !!usableToken(info);
   const others = info?.other_addons ?? [];
-  const allConsented = others.every((other) => consent[other.name] === other.sha256);
+  const missing = info?.managed_missing ?? [];
+  const modified = info?.managed_modified ?? [];
+  const loader = info?.loader_conflict;
+  const settingsStatus = info?.settings_status;
+  const settingsPending = info?.settings_pending || info?.outcome === "committed_settings_pending";
+  const invalid = !!info?.settings_invalid || settingsStatus === "invalid" || settingsStatus === "oversized" ||
+    settingsStatus === "unreadable";
   const dxgiStatus = info?.dxgi?.status;
   const requiresReshade = dxgiStatus !== "ReshadeAddon";
   const reshadeNeedsUpgrade = dxgiStatus === "ReshadeStandard" || dxgiStatus === "ReshadeUnknownFlavor";
-  const reshadeVersion =
-    info?.dxgi && "version" in info.dxgi ? info.dxgi.version ?? undefined : undefined;
+  const reshadeVersion = info?.dxgi && "version" in info.dxgi ? info.dxgi.version : null;
   const needsAddon = info?.addon?.status === "Missing";
-  const installedAddonSha = info?.addon?.status === "Installed" ? info.addon.sha256 : undefined;
-  const addonInstalled = installedAddonSha !== undefined;
-  const addonOutdated =
-    installedAddonSha !== undefined &&
-    !!info?.manifests?.renodx.sha256 &&
-    installedAddonSha.toLowerCase() !== info.manifests.renodx.sha256.toLowerCase();
-  const addonHash = info?.addon?.status === "Unrecognized" ? info.addon.sha256 : undefined;
+  const installedAddon = info?.addon?.status === "Installed" ? info.addon : null;
+  const addonInstalled = !!installedAddon;
+  const addonOutdated = !!installedAddon && !!info?.manifests?.renodx.sha256 &&
+    installedAddon.sha256.toLowerCase() !== info.manifests.renodx.sha256.toLowerCase();
+  const addonHash = info?.addon?.status === "Unrecognized" ? info.addon.sha256
+    : addonOutdated && !installedAddon?.managed ? installedAddon?.sha256 : undefined;
   const dxgiHash = info?.dxgi?.status === "UnknownNonReshade" ? info.dxgi.sha256 : undefined;
   const hasRealConflicts = !!(dxgiHash || addonHash || others.length > 0);
-  const fileDisabled = busy || saving || !info?.game_dir || info.game_running || info.pending_recovery;
-  const consentsSatisfied =
-    allConsented && (!dxgiHash || unknown === dxgiHash) && (!addonHash || unknownAddon === addonHash);
-  const canManualInstall = !fileDisabled && consentsSatisfied;
-  const isFullyReady = !requiresReshade && addonInstalled && !addonOutdated && others.length === 0;
-  const canQuickInstall = !fileDisabled && consentsSatisfied && !isFullyReady;
-  const canTune = !!info?.game_dir && !!settings;
+  const fileDisabled = busy || !authorized || info?.game_running || info?.pending_recovery || modified.length > 0;
+  const frozen = busy || !authorized || !!loader || !!info?.pending_recovery || modified.length > 0;
+  const consentsSatisfied = others.every(other => consent[other.name] === other.sha256) &&
+    (!dxgiHash || unknown === dxgiHash) && (!addonHash || unknownAddon === addonHash);
+  const canInstall = !fileDisabled && !loader && consentsSatisfied;
+  const componentsReady = !requiresReshade && addonInstalled && !addonOutdated && !hasRealConflicts &&
+    !loader && !missing.length && !modified.length;
+  const effectsOn = info?.settings?.groups.some(Boolean);
+  const active = authorized && componentsReady && effectsOn && settingsStatus === "valid" && !invalid && !info?.pending_recovery &&
+    !settingsPending && !saving;
+  const canQuickInstall = canInstall && !componentsReady && (!missing.length || repair);
+  const canTune = authorized && !!settings && !info?.pending_recovery && !reattaching;
+  const release = "https://github.com/Master-Bayesian/Nioh3-Scroll-Generator/releases/tag/" +
+    encodeURIComponent(info?.manifests?.renodx.tag ?? "renodx-1.3.0");
+  const primaryCtaLabel = missing.length ? "修复缺失组件"
+    : active ? "护眼模式已启用"
+    : componentsReady ? "已安装"
+    : addonOutdated && !requiresReshade && !hasRealConflicts ? "更新护眼模式组件"
+    : invalid || !effectsOn ? "安装护眼组件"
+    : reshadeNeedsUpgrade || hasRealConflicts ? "一键修复并启用护眼模式"
+    : "一键启用护眼模式";
 
-  const primaryCtaLabel = isFullyReady
-    ? "护眼模式已启用"
-    : addonOutdated && !requiresReshade && !hasRealConflicts
-      ? "更新护眼模式组件"
-      : reshadeNeedsUpgrade || hasRealConflicts
-        ? "一键修复并启用护眼模式"
-        : "一键启用护眼模式";
-
-  const hdrAnyEnabled = info?.hdr?.windows === "enabled" || info?.hdr?.game === "enabled";
-  const hdrBothDisabled = info?.hdr?.windows === "disabled" && info?.hdr?.game === "disabled";
+  const hdr = info?.hdr;
+  const windowsHdr = hdr?.windows === "enabled" || (hdr?.hdr_displays ?? 0) > 0 ? "enabled"
+    : hdr?.windows === "disabled" && hdr.active_displays > 0 && hdr.queried_displays === hdr.active_displays &&
+      hdr.indeterminate_displays === 0 ? "disabled" : "unknown";
+  const hdrAnyEnabled = windowsHdr === "enabled" || hdr?.game === "enabled";
+  const hdrBothDisabled = windowsHdr === "disabled" && hdr?.game === "disabled";
 
   function consentedOthers() {
-    return others.filter((file) => consent[file.name] === file.sha256);
+    return others.filter(file => consent[file.name] === file.sha256);
   }
 
   function quickInstall() {
+    if (!canQuickInstall) return;
+    const needsDownload = (requiresReshade && !missing.some(name => name.toLowerCase() === "dxgi.dll")) ||
+      ((!addonInstalled || addonOutdated) && !missing.some(name => name.toLowerCase() === "renodx-nioh3-sdr.addon64"));
     void action("quick_install", {
       action: "quick_install",
       confirm_replace_unknown_dxgi: unknown,
       confirm_replace_unknown_addon: unknownAddon,
       move_other_addons: consentedOthers(),
-    });
+    }, info, needsDownload);
   }
 
   function manualInstall(importAddon: boolean) {
+    if (!canInstall) return;
     void action("manual_install", {
       action: needsAddon ? "install" : "update",
       import_reshade: requiresReshade,
@@ -265,15 +381,19 @@ export function VisualAddonPanel() {
       confirm_replace_unknown_dxgi: unknown,
       confirm_replace_unknown_addon: unknownAddon,
       move_other_addons: consentedOthers(),
-    });
+    }, info);
   }
 
-  return <div className="visual-addon" data-panel-phase={phase.kind}>
+  function changeSettings(next: VisualAddonSettings) {
+    if (canTune && !invalid) save(next, info);
+  }
+
+  return <div className="visual-addon" data-panel-phase={phase.kind} data-settings-status={settingsStatus} aria-busy={busy}>
     <section>
       <h3>一键启用与状态</h3>
       <div
         className={`visual-addon-banner ${hdrAnyEnabled ? "is-warn" : hdrBothDisabled ? "is-ok" : "is-info"}`}
-        data-testid="visual-addon-hdr-banner"
+        data-testid="visual-addon-hdr-banner" role="status" aria-atomic="true"
       >
         {hdrAnyEnabled
           ? "检测到 HDR 已开启：护眼模式为原生 SDR 方案，启动游戏前请关闭 Windows HDR 与游戏内 HDR。"
@@ -283,14 +403,14 @@ export function VisualAddonPanel() {
       </div>
 
       {!info ? null : info.game_dir ? (
-        <code className="visual-addon-path">{info.game_dir}</code>
+        literal(info.game_dir, "visual-addon-path")
       ) : (
         <div className="visual-addon-missing-dir">
           <p>找不到游戏目录，请在设置中选择游戏程序。</p>
           <button
             type="button"
-            disabled={busy || saving}
-            onClick={() => void selectGameExecutable()}
+            disabled={busy}
+            onClick={() => void action("select", { action: "inspect" }, info)}
             data-action="select-game-exe"
           >
             选择游戏程序
@@ -300,7 +420,7 @@ export function VisualAddonPanel() {
 
       {info && (info.game_dir || info.hdr) && (
         <dl className="visual-addon-status">
-          {info.game_dir && <>
+          {info.game_dir && !info.inspection_pending && <>
             <dt>ReShade</dt>
             <dd>
               {dxgiStatus === "ReshadeAddon" ? (
@@ -330,20 +450,52 @@ export function VisualAddonPanel() {
           </>}
           {info.hdr && <>
             <dt>Windows HDR</dt>
-            <dd className={hdrStateTone(info.hdr.windows)}>{hdrStateLabel(info.hdr.windows)}</dd>
+            <dd className={hdrStateTone(windowsHdr)}>{hdrStateLabel(windowsHdr)}</dd>
+            <dt>系统显示器快照</dt>
+            <dd data-testid="hdr-coverage">{localizeFormat("已查询 {queried}/{active}，HDR 开启 {enabled}，状态不明 {unknown}。", {
+              queried: info.hdr.queried_displays, active: info.hdr.active_displays,
+              enabled: info.hdr.hdr_displays, unknown: info.hdr.indeterminate_displays,
+            })}</dd>
             <dt>游戏内 HDR</dt>
             <dd className={hdrStateTone(info.hdr.game)}>{hdrStateLabel(info.hdr.game)}</dd>
           </>}
         </dl>
       )}
 
-      {info?.game_running && <p className="visual-addon-warn-text">安装、更新或还原前，请关闭游戏。</p>}
+      {info?.game_running && !info.inspection_pending && <p className="visual-addon-warn-text">安装、更新或还原前，请关闭游戏。</p>}
+
+      {info?.inspection_pending && <p role="status" data-testid="inspection-pending">
+        文件已提交，暂时无法核实最新状态，请重新检测。
+      </p>}
+      {info?.game_dir && !authorized && !info.inspection_pending && <p role="status">请重新检测后再操作。</p>}
+      {info?.pending_recovery && <p role="status">上一次文件操作需要恢复，请关闭游戏后重试恢复。</p>}
+      {settingsPending && <p role="status" data-testid="settings-pending">
+        文件已提交，护眼设置仍需处理。请在下方检查设置。
+      </p>}
+      {info?.addon_path != null && <div>AddonPath {literal(info.addon_path, "visual-addon-path")}</div>}
+      {loader && <p className="visual-addon-warn-text" role="alert" data-loader-conflict={loader}>
+        {loaderMessages[loader]}
+      </p>}
+      {!!modified.length && <div role="alert" className="visual-addon-conflicts" data-testid="managed-modified">
+        <p>以下组件已被修改。请先另存修改并放回原文件，再重新检测。</p>
+        {modified.map(name => <div key={name}>{literal(name)}</div>)}
+      </div>}
+      {!!missing.length && <div className="visual-addon-conflicts" data-testid="managed-missing">
+        <p>以下组件缺失，可从已校验的备份修复，也可还原并卸载。</p>
+        {missing.map(name => <div key={name}>{literal(name)}</div>)}
+        <label className="visual-addon-check">
+          <input type="checkbox" disabled={frozen} checked={repair} onChange={event => setRepair(event.target.checked)} />
+          <span>从备份修复缺失组件，保留原卸载备份</span>
+        </label>
+      </div>}
 
       {info?.game_dir && hasRealConflicts && (
         <div className="visual-addon-conflicts" data-testid="visual-addon-conflicts">
+          {!!others.length && <p>游戏目录中的其他插件（.addon 和 .addon64）</p>}
           {dxgiHash && <label className="visual-addon-check">
             <input
               type="checkbox"
+              disabled={frozen}
               checked={unknown === dxgiHash}
               onChange={(event) => setUnknown(event.target.checked ? dxgiHash : undefined)}
             />
@@ -352,23 +504,25 @@ export function VisualAddonPanel() {
           {addonHash && <label className="visual-addon-check">
             <input
               type="checkbox"
+              disabled={frozen}
               checked={unknownAddon === addonHash}
               onChange={(event) => setUnknownAddon(event.target.checked ? addonHash : undefined)}
             />
-            <span>备份并替换无法识别的 RenoDX 文件 <code title={addonHash}>{addonHash.slice(0, 12)}</code></span>
+            <span>{installedAddon ? "备份并替换现有的 RenoDX 文件" : "备份并替换无法识别的 RenoDX 文件"} <code title={addonHash}>{addonHash.slice(0, 12)}</code></span>
           </label>}
           {others.map((file) => <label className="visual-addon-check" key={file.name}>
             <input
               type="checkbox"
+              disabled={frozen}
               checked={consent[file.name] === file.sha256}
               onChange={(event) => setConsent({ ...consent, [file.name]: event.target.checked ? file.sha256 : "" })}
             />
-            <span>备份并移走 <code title={file.sha256}>{file.name}</code></span>
+            <span>备份并移走 {literal(file.name)} <code title={file.sha256}>{file.sha256.slice(0, 12)}</code></span>
           </label>)}
         </div>
       )}
 
-      {info?.active_backup && <p className="visual-addon-muted">当前备份 <code>{info.active_backup}</code></p>}
+      {info?.active_backup && <p className="visual-addon-muted">当前备份 {literal(info.active_backup)}</p>}
 
       <div className="visual-addon-actions">
         <button
@@ -383,15 +537,15 @@ export function VisualAddonPanel() {
         <button
           type="button"
           disabled={fileDisabled || !info?.active_backup}
-          onClick={() => void action("uninstall", { action: "uninstall" })}
+          onClick={() => void action("uninstall", { action: "uninstall" }, info)}
           data-action="uninstall"
         >
           还原并卸载
         </button>
         <button
           type="button"
-          disabled={busy || saving}
-          onClick={() => void action("inspect", { action: "inspect" })}
+          disabled={busy}
+          onClick={() => inspect()}
           data-action="inspect"
         >
           重新检测
@@ -399,8 +553,8 @@ export function VisualAddonPanel() {
         {info?.pending_recovery && (
           <button
             type="button"
-            disabled={busy || saving || info.game_running}
-            onClick={() => void action("recover", { action: "recover" })}
+            disabled={busy || !authorized || info.game_running}
+            onClick={() => void action("recover", { action: "recover" }, info)}
             data-action="recover"
           >
             恢复未完成的安装
@@ -410,12 +564,12 @@ export function VisualAddonPanel() {
 
       {phase.kind === "busy" && phase.operation === "quick_install" && (
         <p className="visual-addon-busy" role="status" aria-busy="true">
-          正在下载并校验官方组件（仅核心插件，不含特效包）…
+          {missing.length ? "正在修复缺失组件…" : "正在下载并校验官方组件（仅核心插件，不含特效包）…"}
         </p>
       )}
 
       <p className="visual-addon-caption">
-        自动从官方来源下载 ReShade 完整插件版（仅提取核心 DLL，不安装任何特效包）与本项目 RenoDX SDR 插件，校验 SHA-256 并应用预设 1。
+        一键安装会校验官方 ReShade 完整插件版和本项目 RenoDX SDR 插件的 SHA-256，不安装特效包。重装保留现有设置，仅在设置文件缺失时初始化为预设 1。
       </p>
 
       {phase.kind === "failed" && (
@@ -436,29 +590,40 @@ export function VisualAddonPanel() {
           <ol className="visual-addon-manual-steps">
             <li>1. 前往 ReShade 官网下载带完整插件支持的版本（ReShade with full add-on support，不要下载标准版）。</li>
             <li>2. 若手动运行 ReShade 安装程序：选择 Nioh3.exe → 选择 DirectX 10/11/12 → 在效果包列表界面「全部不勾选」（护眼模式不需要任何特效包）。</li>
-            <li>3. 或直接使用下方按钮导入本地 ReShade64.dll 与 renodx-nioh3-sdr.addon64，完成后点击「重新检测」。</li>
+            <li>{requiresReshade
+              ? "3. 依次导入 ReShade64.dll 和 renodx-nioh3-sdr.addon64，完成后点击「重新检测」。"
+              : "3. 已有完整插件版，只需导入 renodx-nioh3-sdr.addon64，完成后点击「重新检测」。"}
+            </li>
           </ol>
           <div className="visual-addon-actions">
+            <a href={release} target="_blank" rel="noopener noreferrer" data-testid="addon-release">
+              RenoDX SDR · {info?.manifests?.renodx.tag ?? "renodx-1.3.0"}
+            </a>
+            <button type="button" onClick={() => {
+              void window.review.copyText(release).then(() => setCopied(true)).catch(() => setCopied(false));
+            }}>{copied ? "已复制。" : "复制"}</button>
             <button type="button" onClick={() => void window.review.openLink("reshade")}>ReShade 官网 · BSD-3-Clause</button>
-            <button type="button" disabled={!canManualInstall} onClick={() => manualInstall(true)}>导入本地 ReShade 与插件</button>
+            <button type="button" disabled={!canInstall} data-action="manual-install" onClick={() => manualInstall(true)}>
+              {requiresReshade ? "导入本地 ReShade 与插件" : "仅导入 RenoDX 插件"}
+            </button>
             {addonInstalled && (
               <button
                 type="button"
-                disabled={!canManualInstall}
+                disabled={!canInstall}
                 onClick={() => void action("manual_install", {
                   action: "update",
                   import_reshade: true,
                   import_addon: false,
                   confirm_replace_unknown_dxgi: unknown,
                   move_other_addons: consentedOthers(),
-                })}
+                }, info)}
               >
                 仅导入 ReShade DLL
               </button>
             )}
             <button
               type="button"
-              disabled={!canManualInstall}
+              disabled={!canInstall}
               aria-expanded={download}
               onClick={() => setDownload(!download)}
             >
@@ -470,7 +635,7 @@ export function VisualAddonPanel() {
             <label>发布资产 SHA-256<input value={sha256} onChange={(event) => setSha256(event.target.value)} /></label>
             <button
               type="button"
-              disabled={!canManualInstall || !url.trim() || !/^[0-9a-f]{64}$/i.test(sha256.trim())}
+              disabled={!canInstall || !url.trim() || !/^[0-9a-f]{64}$/i.test(sha256.trim())}
               onClick={() => manualInstall(false)}
             >
               下载并安装
@@ -482,21 +647,35 @@ export function VisualAddonPanel() {
 
     <section>
       <h3>预设与滑块</h3>
-      <p role="status">{saving ? "正在保存护眼设置…"
-        : info?.live_sync === "acknowledged" ? "游戏已接收最新设置"
-        : !info?.game_running ? "设置将于游戏启动时载入"
-        : info.live_sync === "saved_only" ? "设置已保存，实时同步失败。"
-        : info.live_sync === "pending" ? "正在等待游戏确认最新设置…"
-        : "游戏运行中，调整滑块后检测实时同步"}</p>
-      {info?.settings_invalid && <p className="visual-addon-error" role="alert">护眼设置文件无效，请重置为预设 1。</p>}
+      <p role="status" data-testid="settings-sync">
+        {saving ? "正在保存护眼设置…"
+          : !canTune || invalid || settingsPending ? null
+          : settingsStatus === "missing" ? "尚无护眼设置文件，当前显示预设 1。"
+          : !componentsReady ? (requiresReshade || !addonInstalled ? "设置可提前保存，安装完成后生效。" : null)
+          : !effectsOn ? "护眼效果已关闭"
+          : info?.live_sync === "acknowledged" ? "游戏已接收最新设置"
+          : !info?.game_running ? "设置将于游戏启动时载入"
+          : info.live_sync === "saved_only" ? "设置已保存，实时同步失败。"
+          : info.live_sync === "pending" ? "正在等待游戏确认最新设置…"
+          : "游戏运行中，调整滑块后检测实时同步"}
+      </p>
+      {invalid && <p className="visual-addon-error" role="alert">
+        {settingsStatus === "unreadable" ? "无法读取护眼设置。请检查文件权限或占用情况后重新检测。"
+          : settingsStatus === "oversized" ? "护眼设置文件过大。重置为预设 1 前会先备份原文件。"
+          : "护眼设置文件无效。重置为预设 1 前会先备份原文件。"}
+      </p>}
       {canTune && settings && <>
         <div className="visual-addon-actions">
-          <button type="button" disabled={busy || saving} onClick={() => void action("preset", { action: "apply_preset", preset: "one" })}>重置为预设 1</button>
-          <button type="button" disabled={busy || saving || info.settings_invalid} onClick={() => void action("preset", { action: "apply_preset", preset: "off" })}>关闭护眼效果</button>
+          <button type="button" data-action="preset-one" disabled={busy || settingsStatus === "unreadable"}
+            onClick={() => void action("preset", { action: "apply_preset", preset: "one" }, info)}>重置为预设 1</button>
+          <button type="button" data-action="preset-off" disabled={busy || invalid}
+            onClick={() => void action("preset", { action: "apply_preset", preset: "off" }, info)}>关闭护眼效果</button>
+          {settingsPending && settingsStatus === "valid" && <button type="button" disabled={busy}
+            onClick={() => changeSettings(settings)}>保留并保存当前设置</button>}
         </div>
-        <fieldset disabled={busy || info.settings_invalid}>
+        <fieldset disabled={(busy && !saving) || invalid}>
           <label>色调映射基础
-            <select value={settings.tone_map} onChange={(event) => void save({ ...settings, tone_map: Number(event.target.value) })}>
+            <select value={settings.tone_map} onChange={(event) => changeSettings({ ...settings, tone_map: Number(event.target.value) })}>
               {bases.map((base, index) => <option key={base} value={index}>{base}</option>)}
             </select>
           </label>
@@ -506,25 +685,25 @@ export function VisualAddonPanel() {
               <input type="checkbox" checked={settings.groups[index]} onChange={(event) => {
                 const flags = settings.groups.slice();
                 flags[index] = event.target.checked;
-                void save({ ...settings, groups: flags });
+                changeSettings({ ...settings, groups: flags });
               }} />
               <span>启用此组</span>
             </label>
             {index === 3 && <label>发光红色保护
-              <select value={settings.emissive_red} onChange={(event) => void save({ ...settings, emissive_red: Number(event.target.value) })}>
+              <select value={settings.emissive_red} onChange={(event) => changeSettings({ ...settings, emissive_red: Number(event.target.value) })}>
                 {["关闭", "强保护", "平衡保护", "只保护极亮红光"].map((mode, value) => <option key={mode} value={value}>{mode}</option>)}
               </select>
             </label>}
             {index === 5 && <label className="visual-addon-check">
-              <input type="checkbox" checked={settings.perceptual_grain} onChange={(event) => void save({ ...settings, perceptual_grain: event.target.checked })} />
+              <input type="checkbox" checked={settings.perceptual_grain} onChange={(event) => changeSettings({ ...settings, perceptual_grain: event.target.checked })} />
               <span>感知胶片颗粒</span>
             </label>}
             {sliders.filter((slider) => slider.group === index).map(({ label, index: sliderIndex, min = 0, max = 1 }) => <label className="visual-addon-slider" key={label}>
               <span>{label}</span>
-              <input type="range" min={min} max={max} step="0.001" value={settings.values[sliderIndex]} onChange={(event) => {
+              <input type="range" data-slider-index={sliderIndex} min={min} max={max} step={sliderIndex === 18 ? "any" : "0.001"} value={settings.values[sliderIndex]} onChange={(event) => {
                 const values = settings.values.slice();
                 values[sliderIndex] = Number(event.target.value);
-                void save({ ...settings, values });
+                changeSettings({ ...settings, values });
               }} />
               <output>{settings.values[sliderIndex].toFixed(2)}</output>
             </label>)}

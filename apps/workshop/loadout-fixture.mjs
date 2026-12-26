@@ -8,7 +8,7 @@ export function installLoadoutFixture({locale,scale}) {
   const save_id = "fixture", account_id = "fixture-account";
   const selected = {save_id,account_id,path:"fixture-only",save_slot:2,summary_unavailable:"fixture"};
   let generation = 0;
-  const currentSha = () => (generation === 0 ? "a" : generation === 1 ? "b" : "c").repeat(64);
+  const currentSha = () => (generation + 10).toString(16).toUpperCase().padStart(64,"0");
   const currentInventory = () => ({
     save_id,
     source_sha256: currentSha(),
@@ -31,7 +31,7 @@ export function installLoadoutFixture({locale,scale}) {
       : {plus:10,appearance_id:item_id,quantity:1,level_before_forge:200,familiarity:0,hell:false,hell_skill:0,enhanced_skill:0,set_bonus_plus:i===6})},
     effects:[
       {effect_id:15,value:12,group:0,roll:1,category:0,role:0,fixed:true,star:i===0,skill:false,familiarity:false},
-      i===8 ? {effect_id:21460,value:-1,group:0,roll:1,category:0,role:0,fixed:false,star:false,skill:false,familiarity:false} : null,
+      i===8 ? {effect_id:21460,value:1,group:0,roll:1,category:0,role:0,fixed:false,star:false,skill:false,familiarity:false} : null,
       null,null,null,null,null,
     ],
     coverage:[],audit:{status:"unverified",evidence_kind:"snapshot",reason_codes:["local_audit_required"]},
@@ -39,6 +39,54 @@ export function installLoadoutFixture({locale,scale}) {
   const pkg = {schema:"nioh3-loadout/v1",game:"Nioh3",build:"3.0.2.0",origin:"active",
     character,styles,cores,records,coverage:["unavailable_shortcuts"],
     configuration:{bindings:[],controls:[],skills:[],prestige:[],allocations:[],benefits:[]}};
+  let active = structuredClone(pkg);
+
+  // Rebuild portable ordinals after a move or removal. Gear comes from the
+  // request, but Soul Cores, shortcuts and the profile stay with the recipient.
+  function applyEquipment(before, requested) {
+    const after = structuredClone(before);
+    const refs = new Map();
+    after.records = [];
+    const add = (source, ref) => {
+      if (ref === null) return null;
+      const record = source.records.find(r => r.ref === ref);
+      const key = record.kind + ":" + ref;
+      if (!refs.has(key)) {
+        const ordinal = "r" + String(after.records.length + 1).padStart(2,"0");
+        refs.set(key,ordinal);
+        after.records.push({...structuredClone(record),ref:ordinal});
+      }
+      return refs.get(key);
+    };
+    after.styles.forEach((style,i)=>style.positions.forEach((slot,j)=>{
+      slot.ref = add(requested,requested.styles[i].positions[j].ref);
+    }));
+    after.cores.forEach(core=>{ core.ref = add(before,core.ref); });
+    return after;
+  }
+
+  // The fixture has distinct recipes, no Hell bindings and first-slot selectors.
+  function previewEquipment(before, after) {
+    const recipe = (source, ref) => {
+      if (ref === null) return null;
+      const {kind,item_id,fields,effects} = source.records.find(r=>r.ref===ref);
+      return JSON.stringify([kind,item_id,fields,effects]);
+    };
+    const preview = {positions_written:0,equipment_changed:0,scrolls_changed:0,
+      hell_bindings_updated:0,active_melee_clamped:false,soul_cores_untouched:true};
+    after.styles.forEach(({positions},i)=>{
+      if (!positions[0].ref && positions[1].ref) preview.active_melee_clamped = true;
+      positions.forEach(({ref,code},j)=>{
+        if (ref) preview.positions_written++;
+        if (recipe(before,before.styles[i].positions[j].ref) !== recipe(after,ref)) {
+          if (code===15) preview.scrolls_changed++;
+          else preview.equipment_changed++;
+        }
+      });
+    });
+    return preview;
+  }
+
   const presets = Array.from({length:20},(_,index)=>({
     index,
     occupied:index===5||index===19,
@@ -53,9 +101,20 @@ export function installLoadoutFixture({locale,scale}) {
   window.__exportMockPath = "C:\\Users\\PlayerOne\\Documents\\Nioh3\\Builds\\VeryLongLoadoutExportFolderNameForWrappingCheck\\2026-DLC2-Endgame\\nioh3-loadout-preset-6.json";
   window.__loadoutScenario = "items_missing";
   let token = 0;
-  let activeReviewRef = null;
-  let activeReviewSha = null;
+  let review = null;
   const plans = new Map();
+  const receipts = new Map();
+  function consumeReview(params) {
+    if (!review || params.save_id!==save_id || params.source_sha256!==currentSha() ||
+        params.source_sha256!==review.sha || params.review_ref!==review.ref) throw Error("LOADOUT_STALE");
+    const consumed = review;
+    review = null;
+    return consumed;
+  }
+  const full = () => ["preset_full","equip_full","items_to_equip"].includes(window.__loadoutScenario);
+  const headers = () => presets.map(({index,occupied,name,level,utc_seconds})=>({
+    index,occupied:full() || occupied,name,level,utc_seconds,
+  }));
   const canned = async () => ({});
   const methods = new Proxy({}, {get:()=>canned});
   window.nioh = methods;
@@ -91,116 +150,98 @@ export function installLoadoutFixture({locale,scale}) {
         case "runtime.loadout_index":
         case "save.loadout_index": return {loadout_index:{
           source_kind:live?"runtime":"save",
-          snapshot_ref:(live ? "f" : sha[0]).repeat(64),
+          snapshot_ref:live ? "f".repeat(64) : sha,
           source_sha256:live?null:sha,
           build:pkg.build,
           active:character,
-          presets:structuredClone(presets),
+          presets:headers(),
           coverage:pkg.coverage,
           capabilities:live?["inspect","export"]:["inspect","export","review","prepare_items","prepare_preset","prepare_equip"],
         }};
         case "runtime.loadout_detail":
         case "save.loadout_detail": {
+          if (!live && params.snapshot_ref!==sha) throw Error("LOADOUT_STALE");
           const preset = params.selection.kind==="preset";
           const header = preset ? presets[params.selection.index] : null;
-          const view = {...pkg,origin:preset?"shrine":"active",character:{...character,level:preset?(header?.level ?? 180):200}};
+          const source = preset ? header?.pkg ?? pkg : live ? pkg : active;
+          const view = {...source,origin:preset?"shrine":"active",character:{...character,level:preset?(header?.level ?? 180):200}};
+          if (!preset && !live) window.lastActiveDetail = structuredClone(view);
           return {loadout_detail:{selection:params.selection,summary:{character:view.character,default_branch_skills:live?null:17,prestige_cost:live?null:50},
-            styles,cores,coverage:view.coverage,package:view,
-            bindings:records.map(({ref},i)=>({ref,status:preset&&i===0?"storage_only":"same_source_identity",drift:preset&&i===1})),
-            audits:records.map(({ref})=>({ref,status:"natural"}))}};
+            styles:view.styles,cores:view.cores,coverage:view.coverage,package:view,
+            bindings:view.records.map(({ref},i)=>({ref,status:preset&&i===0?"storage_only":"same_source_identity",drift:preset&&i===1})),
+            audits:view.records.map(({ref})=>({ref,status:"natural"}))}};
         }
         case "save.loadout_review": {
-          const scenario = window.__loadoutScenario || "items_missing";
-          const emptySlots = scenario === "preset_full"
-            ? []
-            : presets.filter(p => !p.occupied).map(p => p.index);
-          if (scenario === "preset_ready" || scenario === "preset_full" || scenario === "equip_ready") {
-            const isEquipReady = scenario === "equip_ready";
-            const rows = records.map(({ref},i)=>({
-              ref,
-              status:!isEquipReady && i===2?"storage_only":"equivalent_local_recipe",
-              eligible:null,
-              exclusion:null,
-              choices:[],
-              audit:"natural",
-              markers_repaired:i===records.length-1,
-            }));
-            const ready = emptySlots.length > 0;
-            const reviewRef = String(++token).padStart(64,"0");
-            activeReviewRef = reviewRef;
-            activeReviewSha = sha;
-            return {loadout_review:{
-              review_ref:reviewRef,
-              expires_in_seconds:300,
-              rows,
-              counts:{matched:isEquipReady?rows.length:rows.length-1,storage:isEquipReady?0:1,missing:0,eligible:0,ambiguous:0},
-              blocked:false,
-              unsupported:[],
-              unchanged:rows.map(r=>r.ref),
-              eligible_families:[],
-              write_readiness:{
-                empty_preset_slots:emptySlots,
-                occupied_positions_count:records.length,
-                resolved_held_count:isEquipReady?records.length-1:records.length-2,
-                resolved_storage_count:isEquipReady?0:1,
-                resolved_scroll_count:1,
-                already_locked_count:4,
-                to_lock_count:records.length-4,
-                preset_ready:ready,
-                preset_blockers:ready?[]:["no_empty_preset_slot"],
-                equip_ready:isEquipReady,
-                equip_blockers:isEquipReady?[]:["items_in_storage"],
-              },
-            }};
-          }
-          const resolved = params.choices.length===1;
+          if (params.save_id!==save_id || params.source_sha256!==sha) throw Error("LOADOUT_STALE");
+          const requested = JSON.parse(params.package);
+          const {records} = requested;
+          const scenario = window.__loadoutScenario;
+          const mixed = scenario==="items_missing";
+          const missing = mixed || scenario==="items_to_preset" || scenario==="items_to_equip";
+          const ambiguous = mixed || scenario==="items_to_preset" || scenario==="equip_choice";
+          const storage = mixed || ["items_to_preset","preset_ready","preset_full"].includes(scenario);
           const rows = records.map(({ref,kind},i)=>{
-            const eligible = kind==="scroll"?"scroll":(i===0||i===records.length-2||i===records.length-1)?"equipment":null;
-            const status = eligible?"missing":i===1&&!resolved?"ambiguous":i===2?"storage_only":i===3?"unsupported":"equivalent_local_recipe";
+            const eligible = mixed && kind==="scroll" ? "scroll"
+              : (missing && i===0) || (mixed && i>=records.length-2) ? "equipment" : null;
+            const choice = params.choices.find(c=>c.ref===ref)?.choice_ref;
+            const status = eligible ? "missing"
+              : ambiguous && i===1 ? (!choice ? "ambiguous" : choice==="e".repeat(64) ? "storage_only" : "equivalent_local_recipe")
+              : storage && i===2 ? "storage_only" : mixed && i===3 ? "unsupported" : "equivalent_local_recipe";
             const other = eligible && params.scope!=="all" && params.scope!==eligible;
-            return {ref,status,eligible:other?null:eligible,exclusion:other?"other_family":i===3?"ineligible":null,choices:status==="ambiguous"?["d".repeat(64),"e".repeat(64)]:[],audit:i===records.length-1?"modded":eligible?"replayed":status==="ambiguous"||status==="unsupported"?"unverified":"natural",markers_repaired:i===records.length-1};
+            return {ref,status,eligible:other?null:eligible,exclusion:other?"other_family":status==="unsupported"?"ineligible":null,
+              choices:status==="ambiguous"?["d".repeat(64),"e".repeat(64)]:[],
+              audit:mixed&&i===records.length-1?"modded":eligible?"replayed":status==="ambiguous"||status==="unsupported"?"unverified":"natural",
+              markers_repaired:i===records.length-1};
           });
-          const matchedCount = rows.filter(r=>r.status==="equivalent_local_recipe").length;
-          const reviewRef = String(++token).padStart(64,"0");
-          activeReviewRef = reviewRef;
-          activeReviewSha = sha;
-          return {loadout_review:{review_ref:reviewRef,expires_in_seconds:300,rows,
-            counts:{matched:matchedCount,storage:1,missing:4,eligible:rows.filter(r=>r.eligible).length,ambiguous:resolved?0:1},
-            blocked:!resolved,unsupported:rows.filter(r=>r.exclusion).map(r=>r.ref),unchanged:rows.filter(r=>!r.eligible).map(r=>r.ref),eligible_families:["equipment","scroll"],
-            write_readiness:{
-              empty_preset_slots:emptySlots,
-              occupied_positions_count:records.length,
-              resolved_held_count:matchedCount,
-              resolved_storage_count:1,
-              resolved_scroll_count:0,
-              already_locked_count:2,
-              to_lock_count:Math.max(0,matchedCount-1),
-              preset_ready:false,
-              preset_blockers:resolved?["missing_items","ineligible_items"]:["ambiguous_matches","missing_items","ineligible_items"],
-              equip_ready:false,
-              equip_blockers:resolved?["missing_items","ineligible_items","items_in_storage"]:["ambiguous_matches","missing_items","ineligible_items","items_in_storage"],
-            }}};
+          const count = status => rows.filter(row=>row.status===status).length;
+          const counts = {matched:count("equivalent_local_recipe"),storage:count("storage_only"),missing:count("missing"),
+            eligible:rows.filter(row=>row.eligible).length,ambiguous:count("ambiguous")};
+          const emptySlots = headers().filter(p=>!p.occupied).map(p=>p.index);
+          const after = applyEquipment(active,requested);
+          const preview = previewEquipment(active,after);
+          const gearRefs = new Set(requested.styles.flatMap(style=>style.positions.map(p=>p.ref)).filter(Boolean));
+          const blockers = rows => [...new Set(rows.flatMap(row=>({
+            ambiguous:["ambiguous_matches"],missing:["missing_items"],unsupported:["ineligible_items"],
+          })[row.status] ?? []))];
+          const presetIssues = blockers(rows);
+          if (!emptySlots.length) presetIssues.push("no_empty_preset_slot");
+          const occupied = preview.positions_written + requested.cores.filter(c=>c.ref).length;
+          if (!occupied) presetIssues.push("empty_loadout");
+          const gearRows = rows.filter(row=>gearRefs.has(row.ref));
+          const equipIssues = blockers(gearRows);
+          if (gearRows.some(row=>row.status==="storage_only")) equipIssues.push("items_in_storage");
+          if (!equipIssues.length && !preview.equipment_changed && !preview.scrolls_changed)
+            equipIssues.push(preview.positions_written ? "no_changes" : "missing_items");
+          const resolvedScrolls = rows.filter((r,i)=>r.status==="equivalent_local_recipe" && records[i].kind==="scroll").length;
+          const locked = Math.min(4,counts.matched+counts.storage);
+          const readiness = {
+            empty_preset_slots:emptySlots,occupied_positions_count:occupied,
+            resolved_held_count:counts.matched-resolvedScrolls,resolved_storage_count:counts.storage,
+            resolved_scroll_count:resolvedScrolls,already_locked_count:locked,to_lock_count:counts.matched+counts.storage-locked,
+            preset_ready:presetIssues.length===0,preset_blockers:presetIssues,
+            equip_ready:equipIssues.length===0,equip_blockers:equipIssues,
+          };
+          review = {ref:String(++token).padStart(64,"0"),sha,requested,after,preview,readiness,rows};
+          return {loadout_review:{review_ref:review.ref,expires_in_seconds:300,rows,counts,
+            blocked:counts.ambiguous>0,unsupported:rows.filter(r=>r.exclusion).map(r=>r.ref),
+            unchanged:rows.filter(r=>!r.eligible).map(r=>r.ref),eligible_families:mixed?["equipment","scroll"]:missing?["equipment"]:[],
+            write_readiness:readiness}};
         }
         case "save.prepare_loadout_items": {
-          if (params.review_ref !== activeReviewRef || params.source_sha256 !== activeReviewSha) {
-            throw Error("LOADOUT_STALE");
-          }
-          activeReviewRef = null;
-          activeReviewSha = null;
+          const {rows} = consumeReview(params);
+          if (!params.selected_refs.length || params.selected_refs.some(ref=>!rows.some(row=>row.ref===ref && row.eligible===params.family)))
+            throw Error("LOADOUT_REFERENCE");
           const planId = "plan-items-"+(++token);
           plans.set(planId,{kind:"items",params});
           return {plan_id:planId,kind:params.family==="scroll"?"install_many":"edit",
             save_id,source_sha256:sha,expires_in_seconds:300,preview:{loadout:{family:params.family,selected_refs:params.selected_refs,count:params.selected_refs.length}}};
         }
         case "save.prepare_loadout_preset": {
-          if (params.lock_referenced_items !== true) throw Error("LOADOUT_UNSUPPORTED");
-          if (params.source_sha256 !== sha || params.review_ref !== activeReviewRef || activeReviewSha !== sha) {
-            throw Error("LOADOUT_STALE");
-          }
-          activeReviewRef = null;
-          activeReviewSha = null;
+          const {requested,readiness} = consumeReview(params);
+          if (!params.lock_referenced_items || !readiness.preset_ready || !readiness.empty_preset_slots.includes(params.preset_index))
+            throw Error("LOADOUT_UNSUPPORTED");
           const planId = "plan-preset-"+(++token);
-          plans.set(planId,{kind:"preset",params});
+          plans.set(planId,{kind:"preset",params,requested});
           return {
             plan_id:planId,
             kind:"edit",
@@ -210,40 +251,25 @@ export function installLoadoutFixture({locale,scale}) {
             preview:{loadout_preset:{
               preset_index:params.preset_index,
               preset_name:params.preset_name,
-              positions_written:records.length,
-              distinct_items:records.length,
-              held_items:records.length-2,
-              storage_items:1,
-              scroll_items:1,
-              items_newly_locked:records.length-4,
-              items_already_locked:4,
+              positions_written:readiness.occupied_positions_count,
+              distinct_items:requested.records.length,
+              held_items:readiness.resolved_held_count,
+              storage_items:readiness.resolved_storage_count,
+              scroll_items:readiness.resolved_scroll_count,
+              items_newly_locked:readiness.to_lock_count,
+              items_already_locked:readiness.already_locked_count,
               profile_source:"target_save",
             }},
           };
         }
         case "save.prepare_loadout_equip": {
-          if (params.source_sha256 !== sha || params.review_ref !== activeReviewRef || activeReviewSha !== sha) {
-            throw Error("LOADOUT_STALE");
-          }
-          activeReviewRef = null;
-          activeReviewSha = null;
+          const {after,preview,readiness} = consumeReview(params);
+          if (!readiness.equip_ready) throw Error("LOADOUT_UNSUPPORTED");
           const planId = "plan-equip-"+(++token);
-          plans.set(planId,{kind:"equip",params});
-          return {
-            plan_id:planId,
-            kind:"edit",
-            save_id,
-            source_sha256:sha,
-            expires_in_seconds:300,
-            preview:{loadout_equip:{
-              positions_written:22,
-              equipment_changed:3,
-              scrolls_changed:1,
-              hell_bindings_updated:1,
-              active_melee_clamped:true,
-              soul_cores_untouched:true,
-            }},
-          };
+          plans.set(planId,{kind:"equip",params,after});
+          const echo = window.__loadoutFault==="bad_echo"
+            ? {...preview,positions_written:preview.positions_written+1} : preview;
+          return {plan_id:planId,kind:"edit",save_id,source_sha256:sha,expires_in_seconds:300,preview:{loadout_equip:echo}};
         }
         case "save.discard": {
           plans.delete(params.plan_id);
@@ -251,31 +277,36 @@ export function installLoadoutFixture({locale,scale}) {
         }
         case "save.commit": {
           const plan = plans.get(params.plan_id);
-          if (plan?.kind === "preset") {
-            const idx = plan.params.preset_index;
-            presets[idx] = {
-              index:idx,
-              occupied:true,
-              name:plan.params.preset_name || null,
-              level:200,
-              utc_seconds:"1735000000",
-            };
-            generation += 1;
-            return {operation_id:params.plan_id,save_id,commit_status:"committed",details:{},warning:null};
+          if (!plan || plan.params.source_sha256!==sha) throw Error("LOADOUT_STALE");
+          plans.delete(params.plan_id);
+          if (window.__loadoutFault==="pre_intent")
+            return {failure:{code:"SAVE_PRE_INTENT_REFUSED",message:"Could not read the selected save"}};
+          if (plan.kind==="preset") {
+            const index = plan.params.preset_index;
+            presets[index] = {index,occupied:true,name:plan.params.preset_name || null,level:character.level,
+              utc_seconds:"1735000000",pkg:plan.requested};
+          } else if (plan.kind==="equip") {
+            active = plan.after;
+          } else if (plan.kind==="items") {
+            window.__loadoutScenario = window.__loadoutScenario==="items_to_equip" ? "equip_full" : "preset_ready";
           }
-          if (plan?.kind === "equip") {
-            generation += 1;
-            return {operation_id:params.plan_id,save_id,commit_status:"committed",details:{},warning:null};
+          generation++;
+          const receipt = {operation_id:params.plan_id,save_id,commit_status:"committed",
+            details:{installed_sha256:currentSha().toLowerCase(),reviewed_source_sha256:sha,
+              backup_id:"backup-"+generation,core_outcome:"committed"},
+            warning:window.__loadoutFault==="warning"?"Fixture recovery warning":null};
+          if (window.__loadoutFault==="drift") generation++;
+          receipts.set(params.plan_id,receipt);
+          if (plan.kind==="items") {
+            return {operation_id:params.plan_id,save_id,commit_status:"unknown",details:{core_outcome:"uncertain"},warning:null};
           }
-          return {operation_id:params.plan_id,save_id,commit_status:"unknown",details:{},warning:null};
+          return receipt;
         }
         case "save.operation": {
-          const plan = plans.get(params.plan_id);
-          if (plan?.kind === "items") {
-            generation += 1;
-            window.__loadoutScenario = "preset_ready";
-          }
-          return {operation_id:params.plan_id,save_id,commit_status:"committed",details:{},warning:null};
+          const receipt = receipts.get(params.plan_id);
+          if (!receipt) throw Error("Unknown operation ID");
+          // Receipt inspection only projects the existing installation.
+          return {...receipt,details:{...receipt.details,resolution:"proven",resolution_message:"Fixture output verified"}};
         }
         default: return {};
       }
@@ -284,10 +315,17 @@ export function installLoadoutFixture({locale,scale}) {
   window.operations.execute = async command => {
     const result = await execute(command);
     if (!command.method.includes("loadout") && !["save.commit","save.operation"].includes(command.method)) return result;
-    return {job_id:"job-"+calls.length,kind:command.method,state:"completed",sequence:1,
-      cancellable:false,error:null,progress:null,result};
+    return {job_id:"job-"+calls.length,kind:command.method,state:result.failure?"failed":"completed",sequence:1,
+      cancellable:false,error:result.failure ?? null,progress:null,result:result.failure?null:result};
   };
   window.importFixture = structuredClone(pkg);
-  window.importFixture.records[0].item_id = 202;
   window.importFixture.records[0].effects[0].value = 24;
+  const moved = structuredClone(window.importFixture);
+  moved.styles[1].positions[10].ref = moved.styles[0].positions[10].ref;
+  moved.styles[0].positions[10].ref = null;
+  window.equipFixture = applyEquipment(pkg,moved);
+  window.clearFixture = structuredClone(pkg);
+  for (const style of window.clearFixture.styles) for (const slot of style.positions) slot.ref = null;
+  for (const core of window.clearFixture.cores) core.ref = null;
+  window.clearFixture.records = [];
 }

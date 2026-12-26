@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { startupProblems, unsupportedExecutable } from "../../workshop/public-errors";
+import { publicError, startupProblems, unsupportedExecutable } from "../../workshop/public-errors";
 import resources from "../../workshop/ui-locales.json";
 
 for (const [locale, index] of [
@@ -31,27 +31,54 @@ for (const [locale, index] of [
       assert.ok(issue.resource && !issue.unsupported);
       assert.doesNotMatch(issue.resource, /version|版本|バージョン/i);
     }
-    const expectedWorkerMsg = format(
-      "后台搜索进程未能启动或意外退出（可能被安全软件拦截或缓存损坏）。请将其加入安全软件白名单，或删除 %LOCALAPPDATA%\\Nioh3Studio\\onefile 缓存后重试（也可改用便携版 ZIP）。",
-      {},
-    );
-    for (const error of [
-      "unexpected end of file",
-      "core:catalog: unexpected end of file",
-      "early eof",
-      "WORKER_START_FAILED: access denied",
-      "WORKER_PIPE_CLOSED",
-      "WORKER_UNAVAILABLE",
-      "WORKER_TIMEOUT",
-      "OFFLINE_WORKER_CLOSED",
-      "RUST_WORKER_MISSING",
-      "RUST_PROTECTED_WORKER_MISSING",
-      "READ_FAILED",
+    const messages = new Map<string, string>();
+    for (const [code, suffix] of [
+      ["WORKER_START_FAILED", "origin=host phase=spawn os_error=5"],
+      ["WORKER_HANDSHAKE_FAILED", "origin=offline_search phase=handshake"],
+      ["WORKER_EXIT_UNKNOWN", "origin=save phase=unknown_exit"],
+      ["RUST_WORKER_CHANGED", "origin=host phase=binary_identity"],
+      ["RUST_WORKER_MISSING", "origin=host phase=binary_identity"],
+      ["WORKER_BACKEND_MISSING", "origin=host phase=binary_identity"],
+      ["CONTRACT_MISMATCH", "origin=runtime phase=protocol"],
+      ["WORKER_TIMEOUT", "origin=runtime phase=timeout"],
+      ["WORKER_NOT_SENT", "request was not dispatched"],
+      ["WORKER_RECONCILIATION_REQUIRED", "outcome unknown; do not replay writes"],
+      ["INVALID_WORKER_RESPONSE", "origin=host phase=protocol"],
     ]) {
-      const issue = startupProblems(error, false, format);
-      assert.equal(issue.resource, expectedWorkerMsg);
+      const input = `${code}: ${suffix}`;
+      const issue = startupProblems(input, false, format);
+      assert.equal(issue.resource, format(publicError(code), {}), code);
       assert.equal(issue.unsupported, false);
-      assert.doesNotMatch(issue.resource, /Steam/i);
+      assert.doesNotMatch(issue.resource, /origin=|phase=|os_error|Steam|安全软件|security software|セキュリティ|[A-Z]+_[A-Z]+/i);
+      if (locale === "en-US") assert.doesNotMatch(issue.resource, /[\u3400-\u9fff]/);
+      messages.set(code, issue.resource);
+    }
+    assert.equal(new Set(messages.values()).size, messages.size);
+    assert.equal(startupProblems("WORKER_START_FAILED: origin=host phase=arguments", false, format).resource,
+      messages.get("WORKER_START_FAILED"));
+    for (const error of ["unexpected end of file", "core:catalog: unexpected end of file", "early eof",
+      "WORKER_PIPE_CLOSED", "OFFLINE_WORKER_CLOSED", "READ_FAILED", "INVALID_FRAME_SIZE", "UNEXPECTED_RESPONSE_ID"]) {
+      const issue = startupProblems(error, false, format);
+      assert.equal(issue.resource, messages.get("INVALID_WORKER_RESPONSE"), error);
+      assert.equal(issue.unsupported, false);
+      assert.doesNotMatch(issue.resource, /Steam|安全软件|缓存|security|cache|allowlist|セキュリティ|キャッシュ/i);
+    }
+    assert.equal(startupProblems("RUST_PROTECTED_WORKER_MISSING", false, format).resource, messages.get("RUST_WORKER_MISSING"));
+    for (const code of ["WORKER_BACKEND_MALFORMED", "WORKER_BACKEND_ROLE_MISSING", "WORKER_BACKEND_RESOURCE_MISSING",
+      "WORKER_BACKEND_ROOTS_DISAGREE", "PACKAGE_VERIFICATION_FAILED"])
+      assert.equal(startupProblems(code, false, format).resource, messages.get("WORKER_BACKEND_MISSING"));
+    for (const code of ["GAME_VERSION_UNSUPPORTED", "GAME_EXECUTABLE_UNSUPPORTED", "UNSUPPORTED_GAME_VERSION", "GAME_VERSION_MISMATCH"])
+      assert.deepEqual(startupProblems(code + ": origin=host phase=resource_context", false, format), { resource: "", unsupported: true });
+    for (const code of ["GAME_EXECUTABLE_NOT_FOUND", "GAME_EXECUTABLE_UNREADABLE", "GAME_EXECUTABLE_AMBIGUOUS",
+      "GAME_EXECUTABLE_INVALID", "GAME_VERSION_UNAVAILABLE", "GAME_VERSION_UNREADABLE", "GAME_VERSION_MALFORMED"]) {
+      const issue = startupProblems(code + ": origin=host phase=resource_context", false, format);
+      assert.equal(issue.resource, format(publicError(code), {}));
+      assert.equal(issue.unsupported, false);
+      assert.match(issue.resource, /Nioh3\.exe/i);
+    }
+    for (const origin of ["catalog", "host", "offline_search", "save", "runtime"]) {
+      const member = startupProblems(`PC30001_INVALID_DATA: archive 03 member 351 origin=${origin} phase=archive_member`, true, format);
+      assert.deepEqual(member, startupProblems(direct, true, format));
     }
     const expectedResourceMsg = format(
       "无法加载游戏资源。请检查游戏目录，并在 Steam 验证游戏文件完整性。",
@@ -68,3 +95,18 @@ for (const [locale, index] of [
     assert.deepEqual(startupProblems("", false, format), { resource: "", unsupported: false });
   });
 }
+
+test("transport guidance never promises that an uncertain operation did not run", () => {
+  assert.match(publicError("WORKER_NOT_SENT"), /请求未发送/);
+  assert.match(publicError("WORKER_RECONCILIATION_REQUIRED"), /核对上次操作.*不要重复写入/);
+  assert.match(publicError("WORKER_EXIT_UNKNOWN"), /原因尚未确定/);
+  assert.match(publicError("WORKER_HANDSHAKE_FAILED"), /建立连接/);
+  assert.doesNotMatch(publicError("WORKER_START_FAILED: Access is denied. (os error 5)"), /文件夹|杀毒|白名单/);
+  for (const code of ["WORKER_TIMEOUT", "WORKER_PIPE_CLOSED", "INVALID_WORKER_RESPONSE", "INVALID_FRAME_SIZE", "UNEXPECTED_RESPONSE_ID"]) {
+    const message = publicError(code + ": origin=runtime phase=protocol");
+    assert.match(message, /先核对结果.*不要重复写入/);
+    assert.doesNotMatch(message, /未发送|未写入|没有执行|直接重试/);
+  }
+  const invalid = startupProblems("PC30001_INVALID_DATA: archive 03 member 4294967296 origin=host phase=archive_member", false);
+  assert.doesNotMatch(invalid.resource, /4294967296/);
+});

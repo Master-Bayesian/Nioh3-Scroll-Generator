@@ -1,7 +1,14 @@
 import canaryPackage from "./loadout-canary.json";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createDiagnosticInvoker } from "../src/invoke-with-diagnostics";
+import { createDiagnosticInvoker, readTraceLine } from "../src/invoke-with-diagnostics";
+
+const storedPrefix = "2026-12-25T00:00:00.000Z [client] ";
+function assertStoredLine(line: string) {
+  assert.equal(Buffer.byteLength(storedPrefix), 34);
+  assert.ok(Buffer.byteLength(storedPrefix + line) <= 299, "oversized persisted client line");
+  assert.doesNotMatch(line, /[\r\n]|part=|trace truncated|7656\d{13}/);
+}
 
 test("request failures are logged without replacing the original error or the clipboard", async () => {
   const calls: Array<{ channel: string; value: unknown }> = [];
@@ -40,7 +47,7 @@ test("a failed job payload triggers one automatic capture", async () => {
   ]);
 });
 
-test("operation traces retain diagnostic fields including raw candidate data", async () => {
+test("operation traces retain method and job state without raw candidate data", async () => {
   const calls: Array<{ channel: string; value: unknown }> = [];
   const invoke = createDiagnosticInvoker(async (channel, value) => {
     calls.push({ channel, value });
@@ -56,9 +63,9 @@ test("operation traces retain diagnostic fields including raw candidate data", a
   const messages = calls.filter(({ channel }) => channel === "review:log").map(({ value }) => String(value));
   assert.equal(messages.length, 3);
   assert.match(messages[0], /runtime\.live_batch_execute/);
-  assert.match(messages[0], /batch-1/);
-  assert.match(messages.join("\n"), /secret/);
-  assert.match(messages.join("\n"), /private/);
+  assert.doesNotMatch(messages.join("\n"), /batch-1|secret|private|plan_digest|record_hex|job-1/);
+  assert.match(messages[1], /running/);
+  messages.forEach(assertStoredLine);
   assert.match(messages[1], /\[operation-job\]/);
   assert.match(messages[2], /accepted/);
 });
@@ -112,14 +119,15 @@ test("multibyte diagnostic messages respect the broker UTF-8 byte bound", async 
     return null;
   });
   await invoke("operations:execute", { text: "错".repeat(20_000) });
-  assert.ok(logs.every(value => Buffer.byteLength(value) <= 16_384));
+  assert.ok(logs.length);
+  logs.forEach(assertStoredLine);
 });
 
 test("all loadout calls, re-review and failed polls log only closed metadata",async()=>{
   const canary = "LOADOUT_PRIVATE_CANARY_710";
   const logs:string[]=[];
   for (const method of ["save.loadout_index","runtime.loadout_index","save.loadout_detail","runtime.loadout_detail",
-    "save.loadout_review","save.prepare_loadout_items","save.prepare_loadout_preset"]) {
+    "save.loadout_review","save.prepare_loadout_items","save.prepare_loadout_preset","save.prepare_loadout_equip"]) {
     let fail = false;
     const invoke = createDiagnosticInvoker(async(channel,value)=>{
       if (channel==="review:log") return logs.push(String(value));
@@ -137,7 +145,7 @@ test("all loadout calls, re-review and failed polls log only closed metadata",as
     await assert.rejects(()=>invoke("operations:execute",{method,params}));
     await invoke("operations:snapshot",{job_id:canary});
   }
-  assert.equal(logs.length,28);
+  assert.equal(logs.length,32);
   const observe = createDiagnosticInvoker(async (channel, value)=>{
     if (channel==="review:log") return logs.push(String(value));
     throw Error(canary);
@@ -446,7 +454,7 @@ test("runtime.player_resources logs closed modules summary, emits bounded partia
   const accepted = partialLogs.filter(line => line.startsWith("[operation] accepted "));
   assert.equal(autoFail.length, 1);
   assert.equal(accepted.length, 1);
-  assert.match(autoFail[0], /PLAYER_RESOURCE_MODULE_UNAVAILABLE: runtime\.player_resources clans=current_clan_mirror_mismatch/);
+  assert.match(autoFail[0], /runtime\.player_resources.*PLAYER_RESOURCE_MODULE_UNAVAILABLE.*clans:unavailable\(current_clan_mirror_mismatch\)/);
   const summary = JSON.parse(accepted[0].slice(accepted[0].indexOf("{")));
   assert.equal(summary.modules, "glory:ok,clans:unavailable(current_clan_mirror_mismatch)");
   for (const entry of partialLogs) {
@@ -534,5 +542,176 @@ test("runtime.player_resources logs closed modules summary, emits bounded partia
     Buffer.byteLength(worstAccepted) < 300,
     `accepted line too long (${Buffer.byteLength(worstAccepted)} B): ${worstAccepted}`,
   );
-  assert.ok(JSON.parse(worstAccepted.slice(worstAccepted.indexOf("{"))).modules.endsWith(".."));
+  worstLogs.forEach(assertStoredLine);
+  for (const line of worstLogs) {
+    const { modules, omitted = 0 } = JSON.parse(line.slice(line.indexOf("{")));
+    const tokens: string[] = modules.split(",");
+    assert.equal(tokens.length + omitted, 4);
+    for (const token of tokens)
+      assert.match(token, /^(?:ingot|fragments|glory|clans):unavailable\((?:state_changed_while_reading|current_clan_mirror_mismatch)\)$/);
+  }
+});
+
+test("persisted summaries fit large counters and omit only whole unavailable module tokens", () => {
+  const names = ["ingot", "fragments", "glory", "clans"];
+  const reason = "current_clan_mirror_mismatch";
+  const modules = Object.fromEntries(names.map(name => [name, { status: "unavailable", reason_code: reason }]));
+  for (const counter of [1_000_000_000, Number.MAX_SAFE_INTEGER]) {
+    const line = readTraceLine("operations:execute", counter, "runtime.player_resources", counter,
+      { player_resources: { modules, clans: [] } });
+    assertStoredLine(line);
+    const summary = JSON.parse(line.slice(line.indexOf("{")));
+    assert.ok(summary.omitted > 0 && summary.omitted < 4);
+    assert.equal(summary.elapsed_ms, counter);
+    assert.deepEqual(summary.modules.split(","),
+      names.slice(0, 4 - summary.omitted).map(name => `${name}:unavailable(${reason})`));
+  }
+});
+
+test("a read selects its privacy projection before a swapped write frame or nested receipt", async () => {
+  const secret = "WRONG_FRAME_CANARY";
+  let inspected = false;
+  const receipt = {
+    commit_status: "unknown", operation_id: secret, warning: secret,
+    get details() { inspected = true; return { hint: secret, test: "x".repeat(10_200) }; },
+  };
+  const swapped = { job_id: secret, kind: "runtime.player_edit", state: "completed", sequence: 2, result: receipt };
+  for (const response of [swapped, { job: swapped }, { result: receipt }, receipt,
+    { ...swapped, state: "failed", error: { code: secret, message: secret } },
+    { ...swapped, kind: "save.prepare_loadout_equip" }]) {
+    const logs: string[] = [];
+    const invoke = createDiagnosticInvoker(async (channel, value) => {
+      if (channel === "review:log") return logs.push(String(value));
+      return response;
+    });
+    assert.equal(await invoke("operations:execute", { method: "runtime.player_resources", params: {} }), response);
+    assert.equal(inspected, false);
+    assert.equal(logs.length, 1);
+    assert.match(logs[0], /automatic-failure.*runtime\.player_resources.*INVALID_WORKER_RESPONSE/);
+    assert.doesNotMatch(logs[0], /WRONG_FRAME|commit_status|details|operation_id|player_edit/);
+    logs.forEach(assertStoredLine);
+  }
+});
+
+test("player methods and polled jobs expose only closed metadata for each receipt outcome", async () => {
+  const marker = "PLAYER_PRIVATE_CANARY";
+  const account = "7656" + "8".repeat(13);
+  const privateText = `C:\\Users\\${marker}\\${account}\\file\n0xDEADBEEF`;
+  const params = { operation_id: marker, process_birth: account, snapshot_id: marker, value: "983528975", field: marker };
+  for (const method of ["runtime.player_edit", "runtime.player_recover", "runtime.player_status", "runtime.player_resources"]) {
+    const logs: string[] = [];
+    let response: unknown;
+    const invoke = createDiagnosticInvoker(async (channel, value) => {
+      if (channel === "review:log") return logs.push(String(value));
+      if (response instanceof Error) throw response;
+      return response;
+    });
+    for (const state of ["verified", "not_applied", "rejected", "uncertain", "expired"]) {
+      const result = { player_edit: { ...params, state, before: "3486443", after: "4833383",
+        error: state === "rejected" ? `PLAYER_RESOURCE_REFUSED: ${privateText}` : null } };
+      response = method === "runtime.player_resources"
+        ? { player_resources: { ...params, modules: { ingot: { status: "unavailable", reason_code: "private_canary" } } } }
+        : method === "runtime.player_status" ? result
+        : { job_id: account, kind: method, state: "completed", sequence: 7, result };
+      await invoke("operations:execute", { method, params });
+      if (method === "runtime.player_edit" || method === "runtime.player_recover") {
+        await invoke("operations:snapshot", { jobId: account, role: "runtime" });
+        response = { job: { job_id: marker, kind: method, sequence: account, state: "failed",
+          error: { code: "PLAYER_RESOURCE_OPEN_DENIED", message: privateText } } };
+        await invoke("operations:current", "runtime");
+        await invoke("operations:cancel", { jobId: account });
+      }
+    }
+    response = new Error(`WORKER_PIPE_CLOSED: ${privateText}`);
+    await assert.rejects(invoke("operations:execute", { method, params }));
+    assert.ok(logs.some(line => line.includes("WORKER_PIPE_CLOSED")));
+    if (method === "runtime.player_resources") assert.match(logs.join(" "), /ingot:unavailable\(unknown\)/);
+    else {
+      for (const token of ["verified", "rejected", "uncertain", "PLAYER_RESOURCE_REFUSED"])
+        assert.ok(logs.some(line => line.includes(method) && line.includes(token)), token);
+      if (method !== "runtime.player_status")
+        assert.ok(logs.some(line => line.includes("operations:current") && line.includes("PLAYER_RESOURCE_OPEN_DENIED")));
+    }
+    for (const line of logs) {
+      assertStoredLine(line);
+      assert.doesNotMatch(line, /canary|0xDEAD|Users|983528975|3486443|4833383|snapshot_id|process_birth|operation_id|job_id|before|after/i);
+    }
+  }
+});
+
+test("passive player discovery without a pending receipt is not a failed write", async () => {
+  const logs: string[] = [];
+  const invoke = createDiagnosticInvoker(async (channel, value) => {
+    if (channel === "review:log") return logs.push(String(value));
+    return { player_edit: { operation_id: null, state: "rejected", field: null,
+      clan_id: 0, before: null, after: null, error: null } };
+  });
+  await invoke("operations:execute", { method: "runtime.player_status", params: {} });
+  assert.ok(logs.some(line => /accepted.*"state":"none"/.test(line)));
+  assert.ok(!logs.some(line => line.includes("[automatic-failure]")));
+  logs.forEach(assertStoredLine);
+});
+
+test("visual, startup, methodless and loadout failures keep safe codes without paths or arbitrary tokens", async () => {
+  const logs: string[] = [];
+  const privatePath = "C:/Users/CANARY/" + "7656" + "9".repeat(13);
+  let failure: unknown;
+  const invoke = createDiagnosticInvoker(async (channel, value) => {
+    if (channel === "review:log") return logs.push(String(value));
+    if (failure) throw failure;
+    return { game_dir: privatePath, backup: privatePath };
+  });
+  await invoke("review:visual-addon", { action: "inspect", file: privatePath });
+  for (const [channel, input, reason, expected] of [
+    ["review:visual-addon", { action: "quick_install", path: privatePath }, new Error(`VISUAL_LOADER_CONFLICT: ${privatePath}`), "VISUAL_LOADER_CONFLICT"],
+    ["review:visual-addon", { action: privatePath }, { code: "VISUAL_UNKNOWN_CANARY" }, "REQUEST_REJECTED"],
+    ["core:catalog", null, `WORKER_START_FAILED: ${privatePath}`, "WORKER_START_FAILED"],
+    ["core:handshake", null, "WORKER_START_FAILED: origin=host phase=spawn os_error=5", "origin=host phase=spawn os_error=5"],
+    ["core:catalog", null, "PC30001_INVALID_DATA: archive 03 member 351 origin=catalog phase=archive_member", "phase=archive_member member=351"],
+    ["core:catalog", null, `WORKER_EXIT_UNKNOWN: origin=CANARY phase=unknown_exit ${privatePath}`, "WORKER_EXIT_UNKNOWN"],
+    ["core:restart", null, "PACKAGE_VERIFICATION_FAILED", "PACKAGE_VERIFICATION_FAILED"],
+    ["operations:execute", { method: "save.prepare_loadout_equip" }, { code: "LOADOUT_ITEM_IN_STORAGE", message: privatePath }, "LOADOUT_ITEM_IN_STORAGE"],
+    ["operations:execute", { method: "save.commit" }, "SAVE_PRE_INTENT_REFUSED: " + privatePath, "SAVE_PRE_INTENT_REFUSED"],
+    ["operations:execute", { method: "runtime.player_edit" }, "PLAYER_RESOURCE_PRIVATE_CANARY: secret", "OPERATION_FAILED"],
+  ] as const) {
+    failure = reason;
+    const before = logs.length;
+    await assert.rejects(invoke(channel, input), error => error === reason);
+    assert.ok(logs.slice(before).some(line => line.includes(expected)), expected);
+  }
+  assert.match(logs.join(" "), /action=inspect/);
+  for (const line of logs) {
+    assertStoredLine(line);
+    assert.doesNotMatch(line, /Users|CANARY|secret|game_dir|backup/);
+  }
+});
+
+test("a pending failure capture never consumes another signature or replays a write", async () => {
+  const logs: string[] = [];
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  let began!: () => void;
+  const started = new Promise<void>(resolve => { began = resolve; });
+  let requests = 0;
+  const invoke = createDiagnosticInvoker(async (channel, value) => {
+    if (channel === "review:log") {
+      logs.push(String(value));
+      if (logs.length === 1) { began(); return held; }
+      return;
+    }
+    requests++;
+    throw new Error(requests === 1 ? "WORKER_NOT_SENT" : "WORKER_RECONCILIATION_REQUIRED");
+  });
+  const first = assert.rejects(invoke("core:catalog"), /WORKER_NOT_SENT/);
+  await started;
+  try {
+    await assert.rejects(invoke("core:catalog"), /WORKER_RECONCILIATION_REQUIRED/);
+    assert.equal(logs.length, 2);
+    assert.match(logs[0], /WORKER_NOT_SENT/);
+    assert.match(logs[1], /WORKER_RECONCILIATION_REQUIRED/);
+  } finally { release(); }
+  await first;
+  await assert.rejects(invoke("core:catalog"), /WORKER_RECONCILIATION_REQUIRED/);
+  assert.equal(logs.length, 2);
+  assert.equal(requests, 3);
 });

@@ -18,6 +18,8 @@ export interface VisualAddonHdrStatus {
   windows: HdrState;
   game: HdrState;
   active_displays: number;
+  queried_displays: number;
+  indeterminate_displays: number;
   hdr_displays: number;
   config_path?: string | null;
 }
@@ -35,7 +37,17 @@ export interface VisualAddonManifests {
 }
 
 export interface VisualAddonInspection {
+  /** Live status and settings receipts can be partial. Only a full scan establishes the target. */
+  inspection_token?: string;
   game_dir?: string | null;
+  loader_conflict?: "custom_path" | "disabled" | "invalid_config" | null;
+  addon_path?: string | null;
+  managed_missing?: string[];
+  managed_modified?: string[];
+  settings_status?: "missing" | "valid" | "invalid" | "oversized" | "unreadable";
+  settings_pending?: boolean;
+  inspection_pending?: boolean;
+  outcome?: "committed" | "committed_settings_pending" | "committed_inspection_pending";
   game_running: boolean;
   dxgi?: DxgiStatus;
   addon?:
@@ -52,7 +64,7 @@ export interface VisualAddonInspection {
   manifests?: VisualAddonManifests;
 }
 
-export type VisualAddonRequest =
+export type VisualAddonRequest = { inspection_token?: string } & (
   | { action: "inspect" | "uninstall" | "recover" | "live_status" }
   | { action: "save_settings"; settings: VisualAddonSettings }
   | { action: "apply_preset"; preset: "one" | "off" }
@@ -72,4 +84,5 @@ export type VisualAddonRequest =
       confirm_replace_unknown_dxgi?: string;
       confirm_replace_unknown_addon?: string;
       move_other_addons: OtherAddon[];
-    };
+    }
+);

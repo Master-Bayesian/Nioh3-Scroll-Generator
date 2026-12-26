@@ -397,6 +397,245 @@ test("grace seeker additive extension, allowlists, candidate injection and local
     "grace-seeker.css must stay Light-only");
 });
 
+// These checks read the declared scopes, not incidental strings in comments,
+// fixtures or neighbouring unions. They stay independent of Cargo and tsc.
+const playerContract = readSource("packages/contracts/player-editor.ts");
+const resourceRuntime = readSource("crates/nioh3-runtime/src/player_resources.rs");
+const diagnostics = readSource("apps/desktop/src/invoke-with-diagnostics.ts");
+const quoted = (source: string) => [...source.matchAll(/"([^"]+)"/g)].map(match => match[1]);
+const compact = (source: string) => source.replace(/\/\/[^\r\n]*|\/\*[\s\S]*?\*\/|\s+/g, "");
+
+function sameMembers(label: string, expected: string[], actual: string[]) {
+  assert.ok(expected.length > 0 && new Set(expected).size === expected.length, label + " duplicate/empty baseline");
+  assert.deepEqual([...actual].sort(), [...expected].sort(), label + " drift");
+}
+
+function rustMethod(source: string, owner: string, method: string) {
+  const scope = capture(source, new RegExp(`^impl\\s+${owner}\\s*\\{([\\s\\S]*?)^\\}`, "gm"), owner);
+  return rustCode(rustFunctionBody(scope, method), true);
+}
+
+function tsEnum(source: string, type: string): string[] {
+  const body = capture(source, new RegExp(`\\btype\\s+${type}\\s*=\\s*([^;]+);`, "g"), type);
+  const union = compact(body).replace(/^\|/, "").split("|");
+  return union.map(entry => capture(entry, /^"([a-z_]+)"$/g, type + " literal"));
+}
+
+function assertVocabulary(type: string, values: string[], runtime: string, contract: string, model: string[]) {
+  const rust = quoted(rustMethod(runtime, type.replace(/^Loadout/, ""), "as_str"));
+  sameMembers(type + " Rust", values, rust);
+  sameMembers(type + " TS", values, tsEnum(contract, type));
+  sameMembers(type + " workshop", values, model);
+}
+
+function modelSet(source: string, name: string, type: string) {
+  return quoted(capture(source, new RegExp(
+    `\\bconst\\s+${name}\\b[^=]*=\\s*new Set<${type}>\\(\\[([^\\]]+)\\]\\)`, "g"), name));
+}
+
+function messageTable(source: string, name: string) {
+  const body = capture(source, new RegExp(`\\bconst\\s+${name}\\b[^=]*=\\s*\\{([^}]+)\\}`, "g"), name);
+  return Object.fromEntries([...body.matchAll(/^\s*(\w+)\s*:\s*"([^"]+)",/gm)].map(m => [m[1], m[2]]));
+}
+
+test("scoped vocabulary checks reject missing or extra Rust, schema, TS and model reasons", () => {
+  const type = "GloryEditBlockReason";
+  const expected = ["sequence_mismatch", "mirror_mismatch"];
+  const model = readSource("apps/workshop/player-resources-model.ts");
+  const members = modelSet(model, "KNOWN_GLORY_REASONS", type);
+  const extra = [...expected, "unexpected_reason"];
+  const missing = expected.slice(1);
+  for (const wrong of [extra, missing]) {
+    assert.throws(() => assertVocabulary(type, wrong, resourceRuntime, playerContract, members), /Rust drift/);
+    assert.throws(() => assertVocabulary(type, expected, resourceRuntime, playerContract, wrong), /workshop drift/);
+    const fault = playerContract.replace(/type GloryEditBlockReason = [^;]+;/, `type ${type} = ${wrong.map(v => JSON.stringify(v)).join(" | ")};`);
+    assert.throws(() => assertVocabulary(type, expected, resourceRuntime, fault, members), /TS drift/);
+  }
+  const rustFault = resourceRuntime.replace('Self::SequenceMismatch => "sequence_mismatch",',
+    'Self::SequenceMismatch => "sequence_mismatch", Self::Unexpected => "unexpected_reason",');
+  assert.throws(() => assertVocabulary(type, expected, rustFault, playerContract, members), /Rust drift/);
+});
+
+function assertPlayerPartitions(ext: Record<string, any>, contract: string) {
+  const direct = capture(contract, /\btype\s+PlayerEditorDirectResult\s*=\s*([^;]+);/g, "player direct results");
+  const jobs = capture(contract, /\binterface\s+PlayerEditorJobResults\s*\{([^}]+)\}/g, "player job results");
+  const entries = [...jobs.matchAll(/"([\w.]+)"\s*:\s*(\w+)\s*;/g)].map(m => [m[1], m[2]]);
+  sameMembers("player direct results", ext.direct_results, compact(direct).replace(/^\|/, "").split("|"));
+  sameMembers("player job kinds", ext.job_kinds, entries.map(([kind]) => kind));
+  assert.deepEqual(Object.fromEntries(entries), ext.job_results, "player job result mapping drift");
+  assert.deepEqual(ext.helper_definitions, ["PlayerResourceModuleReason"]);
+  const exposed = new Set<string>([...ext.direct_results, ...Object.values(ext.job_results) as string[]]);
+  assert.ok(!exposed.has("PlayerResourceModuleReason") && !ext.direct_results.includes("ShuraJadePlan"));
+  sameMembers("player definitions", Object.keys(ext.definitions), [...exposed, ...ext.helper_definitions]);
+  const requests = ext.requests.map((r: any) => r.properties.method.const) as string[];
+  sameMembers("player requests", requests, [...contract.matchAll(/\bmethod\s*:\s*"([\w.]+)"/g)].map(m => m[1]));
+  const directMethods = requests.filter(method => !ext.job_kinds.includes(method));
+  const worker = rustMethod(readSource("apps/tauri/src-tauri/src/worker.rs"), "Binding", "new");
+  const bound = [...worker.matchAll(/"((?:runtime|save)\.(?:player|prestige|shura_jade|title_progress)_\w+)"(?:\s+if [^=\r\n]+)?\s*=>\s*\{?\s*Direct\("(\w+)"\)/g)];
+  sameMembers("worker direct methods", directMethods, [...new Set(bound.map(m => m[1]))]);
+  const directKeys = (ext.direct_results as string[]).filter(name => name !== "SaveShuraJade")
+    .map(name => name === "LiveShuraJade" ? "shura_jade" : ext.definitions[name].required[0]);
+  sameMembers("worker direct discriminators", directKeys, bound.map(m => m[2]));
+  for (const [, method, key] of bound) {
+    const expected = method.split(".")[1].replace(/_status$/, "_edit").replace(/_snapshot$/, "");
+    assert.ok(key === expected || (method === "runtime.title_progress_snapshot" && key === "title_progress_review"),
+      method + " bound to " + key);
+  }
+  return entries;
+}
+
+test("partitioned results bind each request, worker kind and TS payload in both validators", () => {
+  const ext = JSON.parse(readSource("packages/contracts/player-editor-extension.json"));
+  const entries = assertPlayerPartitions(ext, playerContract);
+  const swapped = { ...ext.job_results, "runtime.player_edit": "PrestigeEdit" };
+  assert.throws(() => assertPlayerPartitions({ ...ext, job_results: swapped }, playerContract), /mapping drift/);
+  assert.throws(() => assertPlayerPartitions({ ...ext, direct_results: [...ext.direct_results, "ShuraJadePlan"] }, playerContract), /direct results drift/);
+  const jobs = readSource("apps/desktop/src/public-operation-jobs.ts");
+  const broker = readSource("apps/tauri/src-tauri/src/broker.rs");
+  const requirePublic = rustFunctionBody(broker, "require_public");
+  const publicList = requirePublic.split("const PUBLIC: &[&str] = &[")[1];
+  assert.ok(publicList, "missing PUBLIC list in broker::require_public");
+  const publicBody = publicList.split("];")[0];
+  const loadout = JSON.parse(readSource("packages/contracts/loadout-extension.json"));
+  const allowed = [...ext.job_kinds, ...loadout.job_kinds];
+  const scope = /^(?:save|runtime)\.(?:(?:player|prestige|shura_jade|title_progress)_\w+|(?:prepare_)?loadout_\w+)$/;
+  sameMembers("broker public jobs", allowed, quoted(publicBody).filter(m => scope.test(m)));
+  sameMembers("desktop public jobs", allowed, [...jobs.matchAll(/'([\w.]+)'/g)].map(m => m[1]).filter(m => scope.test(m)));
+  for (const file of [protectedContract, brokerSchemas]) {
+    const source = readSource(file);
+    const merge = compact(rustFunctionBody(source, "merge_editor_extension"));
+    assert.ok(merge.includes('.get("direct_results")') && merge.includes('.get("job_results")'), file);
+    assert.ok(merge.includes('direct.is_none()&&extension.get("job_results").is_none()'), file);
+    assert.ok(merge.includes('"kind":{"const":kind},"state":{"const":"completed"}') &&
+      merge.includes('"then":{"properties":{"result":reference}}'), file);
+    const guards = rustCode(rustFunctionBody(source, "bind_protected_jobs"), true);
+    const keys = new Map<string, string>();
+    for (const [, names, key] of guards.matchAll(/((?:"[\w.]+"\s*\|\s*)*"[\w.]+")\s*=>\s*\{?\s*"(\w+)"/g))
+      for (const name of quoted(names)) keys.set(name, key);
+    for (const [method, definition] of entries) {
+      if (definition === "ShuraJadePlan") {
+        assert.match(guards, /m == "save\.shura_jade_prepare"\s*=>\s*"plan_id"/);
+      } else {
+        const key = definition === "SaveShuraJade" ? "shura_jade" : ext.definitions[definition].required[0];
+        assert.equal(keys.get(method), key, file + " " + method);
+      }
+    }
+    assert.match(guards, /"state":\{"const":"completed"\}[\s\S]*"result":\{"type":"object"\},"error":\{"type":"null"\}/);
+    assert.match(guards, /"result":\{"type":"null"\}[\s\S]*"failed","cancelled"[\s\S]*"error":\{"type":"object"\}/);
+  }
+});
+
+function checkPlayerModules(ext: Record<string, any>, contract: string, model: string) {
+  const flat = ext.definitions.PlayerResources.properties.player_resources;
+  const modules = flat.properties.modules;
+  const names = quoted(rustMethod(resourceRuntime, "ResourceModule", "as_str"));
+  sameMembers("module names", names, tsEnum(contract, "PlayerResourceModule"));
+  sameMembers("module properties", names, Object.keys(modules.properties));
+  sameMembers("module required", names, modules.required);
+  const scope = ext.requests.find((r: any) => r.properties.method.const === "runtime.player_resources");
+  sameMembers("module request", names, scope.properties.params.properties.modules.items.enum);
+  const statuses = ["not_requested", "unavailable", "available"];
+  const variants = capture(contract, /type PlayerResourceModuleSlice<T>\s*=([\s\S]*?);\s*export type PlayerResourceClanRow/g, "module slice");
+  sameMembers("TS module statuses", statuses, quoted(variants));
+  assert.match(compact(variants), /\{status:"unavailable";reason_code:PlayerResourceModuleReason\}/);
+  assert.match(compact(variants), /\{status:"available";snapshot_id:string\}&T/);
+  const rustSlice = rustCode(rustFunctionBody(resourceRuntime, "json_with"), true);
+  assert.match(rustSlice, /NotRequested\s*=>\s*json!\(\{\s*"status":\s*"not_requested"/);
+  assert.match(rustSlice, /Unavailable\(reason\)[\s\S]*?"status":\s*"unavailable",\s*"reason_code":\s*reason\.as_str\(\)/);
+  const available: Record<string, any> = {};
+  for (const name of names) {
+    const branches = modules.properties[name].oneOf;
+    sameMembers(name + " statuses", statuses, branches.map((b: any) => b.properties.status.const));
+    const rust = rustMethod(resourceRuntime, name[0].toUpperCase() + name.slice(1) + "Snapshot", "json_module");
+    assert.match(rust, /"status":\s*"available"/);
+    const fields = [...rust.split('"clan_id"')[0].matchAll(/"(\w+)"\s*:/g)].map(m => m[1]);
+    for (const branch of branches) {
+      const status = branch.properties.status.const;
+      const expected = status === "available" ? fields : status === "unavailable" ? ["status", "reason_code"] : ["status"];
+      assert.equal(branch.additionalProperties, false, name);
+      sameMembers(name + " " + status + " fields", expected, Object.keys(branch.properties));
+      sameMembers(name + " " + status + " required", expected, branch.required);
+      if (status === "available") available[name] = branch;
+      if (status === "unavailable")
+        assert.equal(branch.properties.reason_code.$ref, "#/definitions/PlayerResourceModuleReason");
+    }
+  }
+
+  const { ingot, glory, clans } = available;
+  const clanRow = clans.properties.clans.items;
+  const values = (field: any) => field.enum.filter((v: unknown) => v !== null) as string[];
+  const groups: [string, string[], string][] = [
+    ["PlayerResourceModuleReason", ext.definitions.PlayerResourceModuleReason.enum, "KNOWN_MODULE_REASONS"],
+    ["GloryEditBlockReason", values(glory.properties.edit_block_reason), "KNOWN_GLORY_REASONS"],
+    ["CurrentClanState", values(clans.properties.current_clan_state), "KNOWN_CURRENT_CLAN_STATES"],
+    ["ClockUnavailableReason", values(clans.properties.clock_reason), "KNOWN_CLOCK_REASONS"],
+    ["IngotOwnershipReason", values(ingot.properties.ingot_ownership_reason), "KNOWN_INGOT_REASONS"],
+  ];
+  for (const [type, schema, set] of groups)
+    assertVocabulary(type, schema, resourceRuntime, contract, modelSet(model, set, type));
+  for (const [type, field] of [
+    ["IngotOwnershipState", ingot.properties.ingot_ownership_state],
+    ["ClanRowReadOnlyReason", clanRow.properties.read_only_reason],
+  ] as const) {
+    sameMembers(type + " Rust", values(field), quoted(rustMethod(resourceRuntime, type, "as_str")));
+    sameMembers(type + " TS", values(field), tsEnum(contract, type));
+  }
+  const reasonTokens = quoted(capture(diagnostics, /const knownReasons = new Set\(\[([\s\S]*?)\]\)/g, "diagnostic reasons"));
+  sameMembers("diagnostic reasons", [
+    ...groups.filter(([name]) => name !== "CurrentClanState").flatMap(([, group]) => group),
+    "absent", "record_missing", "blocked", "unknown",
+  ], reasonTokens);
+
+  // The flat legacy placeholder may have a null unavailable reason. An
+  // available scoped ingot with unknown ownership must carry the reason.
+  for (const [shape, unknownReason] of [[flat, ["string", "null"]], [ingot, "string"]] as const) {
+    const ownership = shape.oneOf.map(({ properties: p }: any) =>
+      [p.ingot_ownership_state.const, p.ingot_owned.const, p.ingot_ownership_reason.type]);
+    assert.deepEqual(ownership, [["owned", true, "null"], ["absent", false, "null"], ["unavailable", false, unknownReason]]);
+  }
+  assert.deepEqual(glory.oneOf.map(({ properties: p }: any) => [p.editable.const, p.edit_block_reason.type]),
+    [[true, "null"], [false, "string"]], "glory discriminants");
+  assert.deepEqual(clanRow.oneOf.map(({ properties: p }: any) =>
+    [p.editable.const, p.rank.type, p.tenure.type, p.read_only_reason.type ?? p.read_only_reason.const]),
+    [[true, "integer", "string", "null"], [false, "null", "null", "tenure_clock_unavailable"]]);
+  assert.deepEqual(clans.oneOf.map(({ properties: p }: any) =>
+    [p.current_clan_state.const ?? p.current_clan_state.enum, p.clock_reason.type,
+      p.current_clan_id.const ?? p.current_clan_id.minimum, (p.clans.items ?? p.clans.contains).properties.editable.const]),
+    [["unaffiliated", "null", 0, true], [["synced", "record_missing"], "null", 1, true],
+      ["tenure_clock_unavailable", "string", 1, false]]);
+  const shapes = compact(capture(contract, /export type PlayerResourceClanRow\s*=([\s\S]*?)export interface PlayerResources\b/g, "player discriminants"));
+  for (const shape of [
+    "editable:true;rank:number;tenure:string;read_only_reason:null",
+    "editable:false;rank:null;tenure:null;read_only_reason:ClanRowReadOnlyReason",
+    'ingot_owned:true;ingot_ownership_state:"owned";ingot_ownership_reason:null',
+    'ingot_owned:false;ingot_ownership_state:"absent";ingot_ownership_reason:null',
+    'ingot_owned:false;ingot_ownership_state:"unavailable";ingot_ownership_reason:Reason',
+    "editable:true;edit_block_reason:null", "editable:false;edit_block_reason:GloryEditBlockReason",
+    'current_clan_state:Exclude<CurrentClanState,"tenure_clock_unavailable">;clock_reason:null',
+    'current_clan_state:"tenure_clock_unavailable";clock_reason:ClockUnavailableReason',
+  ]) assert.ok(shapes.includes("{" + shape + "}"), "TS discriminant drift: " + shape);
+
+  const host = readSource("crates/nioh3-protected/src/player_resources.rs");
+  const states = capture(rustFunctionBody(host, "validate"), /record\["state"\]\.as_str\(\),\s*Some\(([^)]+)\)/g, "player receipt states");
+  const receipt = ext.definitions.PlayerEdit.properties.player_edit;
+  const tsEdit = capture(contract, /export interface PlayerEdit\s*\{([\s\S]*?)^\}/gm, "player receipt");
+  sameMembers("player receipt states Rust", receipt.properties.state.enum, quoted(states));
+  sameMembers("player receipt states TS", receipt.properties.state.enum, quoted(capture(tsEdit, /state:\s*([^;]+)/g, "player states")));
+  const fields = receipt.properties.field.anyOf[0].enum;
+  sameMembers("player field Rust", fields, quoted(rustMethod(resourceRuntime, "ResourceModule", "for_field")));
+  sameMembers("player field TS", fields, quoted(capture(tsEdit, /field:\s*([^;]+)/g, "player field")));
+  sameMembers("receipt keys", receipt.required, [...rustFunctionBody(host, "public").matchAll(/"(\w+)":r\[/g)].map(m => m[1]));
+}
+
+test("module discriminants, nullable reasons and resource receipts agree across the wire", () => {
+  const ext = JSON.parse(readSource("packages/contracts/player-editor-extension.json"));
+  const model = readSource("apps/workshop/player-resources-model.ts");
+  checkPlayerModules(ext, playerContract, model);
+  const glory = ext.definitions.PlayerResources.properties.player_resources.properties.modules.properties.glory;
+  glory.oneOf.find((b: any) => b.properties.status.const === "available").oneOf[0].properties.edit_block_reason.type = "string";
+  assert.throws(() => checkPlayerModules(ext, playerContract, model), /glory discriminants/);
+});
+
 test("title progress legacy and opt-in contracts, 4-namespace receipts, 477 3-locale entries and Light-only CSS stay aligned", () => {
   const reqRaw = readFileSync(repoFile("packages/contracts/protected-request.schema.json"));
   const resRaw = readFileSync(repoFile("packages/contracts/protected-response.schema.json"));
@@ -446,27 +685,48 @@ test("title progress legacy and opt-in contracts, 4-namespace receipts, 477 3-lo
   const errors = readSource("apps/workshop/public-errors.ts");
   const uiLocales = (JSON.parse(readSource("apps/workshop/ui-locales.json")) as { ui: Record<string, string[]> }).ui;
   const translations = new Set(readSource("apps/workshop/ui-translations.tsv").split(/\r?\n/));
-  for (const code of [
-    "TITLE_PROGRESS_UNSUPPORTED",
-    "TITLE_PROGRESS_REFUSED",
-    "TITLE_PROGRESS_STALE",
-    "TITLE_PROGRESS_UNAVAILABLE",
-    "TITLE_PROGRESS_SNAPSHOT_EXPECTED",
-  ]) {
-    const label = errors.split(`/\\b${code}\\b/, "`)[1]?.split(`"`)[0];
-    assert.ok(
-      label && uiLocales[label]?.length === 2 && translations.has([label, ...uiLocales[label]].join("\t")),
-      `locale parity missing for ${code}`,
-    );
+  const readLabels = messageTable(errors, "titleReadMessages");
+  sameMembers("title read codes", ["TITLE_PROGRESS_UNSUPPORTED", "TITLE_PROGRESS_REFUSED",
+    "TITLE_PROGRESS_STALE", "TITLE_PROGRESS_UNAVAILABLE", "TITLE_PROGRESS_SNAPSHOT_EXPECTED"], Object.keys(readLabels));
+  const mutation = messageTable(errors, "titleMutationMessages");
+  const reasons = messageTable(readSource("apps/workshop/title-progress-model.ts"), "lockReasons");
+  const codes = Object.keys(mutation);
+  assert.equal(codes.length, 18);
+  assert.equal(Object.keys(reasons).length, 11);
+  for (const [code, label] of [...Object.entries(readLabels), ...Object.entries(mutation), ...Object.entries(reasons)]) {
+    assert.ok(uiLocales[label]?.length === 2 && translations.has([label, ...uiLocales[label]].join("\t")), code);
   }
 
-  const messages = [...errors.matchAll(/^  (TITLE_PROGRESS_\w+): "([^"]+)"/gm)];
-  const reasons = [...readSource("apps/workshop/title-progress-model.ts").matchAll(/^  ([a-z_]+): "([^"]+)",$/gm)];
-  assert.equal(messages.length,18);
-  assert.equal(reasons.length,11);
-  for (const [,code,label] of [...messages,...reasons]) {
-    assert.ok(uiLocales[label]?.length === 2 && translations.has([label,...uiLocales[label]].join("\t")),code);
+  const titleRust = rustCode(readSource("crates/nioh3-protected/src/title_progress.rs").split("#[cfg(test)]")[0], true);
+  sameMembers("title producer codes", codes,
+    [...new Set([...titleRust.matchAll(/"(TITLE_PROGRESS_\w+)"/g)].map(m => m[1]))]);
+  const suffixes = capture(playerContract, /type TPError\s*=\s*`TITLE_PROGRESS_\$\{([^}]+)\}`/g, "TPError");
+  sameMembers("title TS errors", codes, quoted(suffixes).map(suffix => "TITLE_PROGRESS_" + suffix));
+  const title = JSON.parse(readSource("packages/contracts/player-editor-extension.json")).definitions.TitleProgressEdit;
+  const branches = title.properties.title_progress_edit.oneOf;
+  const states: string[] = [];
+  const outcomes: string[] = [];
+  for (const branch of branches) {
+    const { state, outcome, error } = branch.properties;
+    assert.equal(branch.additionalProperties, false);
+    sameMembers("title receipt required", Object.keys(branch.properties), branch.required);
+    for (const name of state.enum ?? [state.const]) {
+      states.push(name);
+      if (name === "none" || name === "not_admitted") {
+        assert.equal(error, undefined);
+        assert.equal(outcome?.const, name === "none" ? undefined : "not_applied");
+        continue;
+      }
+      if (name === "rejected" || name === "uncertain") sameMembers("title " + name + " codes", codes, error.enum);
+      else assert.deepEqual(error, { const: null });
+      for (const value of outcome.enum ?? [outcome.const]) outcomes.push(name + "/" + value);
+    }
   }
+  const tsReceipts = playerContract.slice(playerContract.indexOf("type TPReceipt ="));
+  sameMembers("title states", states, [...tsReceipts.matchAll(/\bstate:\s*([^;}]+)/g)].flatMap(m => quoted(m[1])));
+  const phases = rustMethod(titleRust, "Phase", "fields");
+  sameMembers("title outcomes", outcomes, [...phases.matchAll(/=>\s*\("\w+",\s*"(\w+)",\s*(?:None|Some\("(\w+)"\))\)/g)]
+    .map(m => m[1] + "/" + (m[2] ?? "null")));
 
   // Complete 477-title 3-locale table with unique names and zero Han in en-US.
   const titleLocales = JSON.parse(readSource("apps/workshop/title-progress-locales.json")) as {
@@ -517,12 +777,13 @@ test("loadout methods, worker errors, locale coverage and selection bounds stay 
   const equipReq = extension.requests.find((r:{properties:{method:{const:string}}}) =>
     r.properties.method.const === "save.prepare_loadout_equip");
   assert.ok(equipReq, "missing save.prepare_loadout_equip request schema");
-  const worker = ["loadout.rs", "save_app/loadout.rs"].map(path => readSource("crates/nioh3-protected/src/" + path)).join("\n");
+  const worker = ["loadout.rs", "save_app/loadout.rs"].map(path =>
+    readSource("crates/nioh3-protected/src/" + path).split(/#\[cfg\(test\)\]\s*mod tests\b/)[0]).join("\n");
   assert.doesNotMatch(rustCode(worker), /\bHostError\s*::\s*(?:r#)?invalid_request\b/, "loadout business rules must never call HostError::invalid_request");
-  const codes = new Set(worker.match(/LOADOUT_[A-Z_]+/g));
+  const codes = new Set([...rustCode(worker, true).matchAll(/"(LOADOUT_[A-Z_]+)"/g)].map(m => m[1]));
   const messages = readSource("apps/workshop/public-errors.ts");
   const locale = JSON.parse(readSource("apps/workshop/ui-locales.json")).ui;
-  const labels = new Map([...messages.matchAll(/(LOADOUT_[A-Z_]+): "([^"]+)"/g)].map(m => [m[1], m[2]]));
+  const labels = new Map(Object.entries(messageTable(messages, "loadoutMessages")));
   assert.deepEqual(new Set(labels.keys()), codes);
   for (const label of labels.values()) assert.equal(locale[label]?.filter(Boolean).length, 2, label);
   const request = extension.requests.find((r:{properties:{method:{const:string}}}) =>
@@ -533,8 +794,38 @@ test("loadout methods, worker errors, locale coverage and selection bounds stay 
   const blockerEnum = extension.definitions.LoadoutReview.properties.loadout_review.properties.write_readiness.properties.preset_blockers.items.enum as string[];
   const equipBlockerEnum = extension.definitions.LoadoutReview.properties.loadout_review.properties.write_readiness.properties.equip_blockers.items.enum as string[];
   const modelSrc = readSource("apps/workshop/loadout-model.ts");
-  for (const blocker of blockerEnum) assert.ok(modelSrc.includes(blocker + ":"), "missing preset blocker copy: " + blocker);
-  for (const blocker of equipBlockerEnum) assert.ok(modelSrc.includes(blocker + ":"), "missing equip blocker copy: " + blocker);
+  const contract = readSource("packages/contracts/loadout.ts");
+  const domain = readSource("crates/nioh3-domain/src/loadout.rs");
+  assertVocabulary("LoadoutPresetBlocker", blockerEnum, domain, contract, Object.keys(messageTable(modelSrc, "presetBlockers")));
+  assertVocabulary("LoadoutEquipBlocker", equipBlockerEnum, domain, contract, Object.keys(messageTable(modelSrc, "equipBlockers")));
+  const params = capture(contract, /type LoadoutParams\s*=\s*\{([\s\S]*?)^\};/gm, "loadout params");
+  const result = capture(contract, /type LoadoutResults\s*=\s*\{([\s\S]*?)^\};/gm, "loadout results");
+  sameMembers("loadout requests", extension.job_kinds, extension.requests.map((r: any) => r.properties.method.const));
+  sameMembers("loadout methods", extension.job_kinds, [...params.matchAll(/^\s*"([\w.]+)"\s*:/gm)].map(m => m[1]));
+  const pairs = [...result.matchAll(/^\s*"([\w.]+)"\s*:\s*(.+);/gm)].map(([, method, shape]) => {
+    const wrapper = /^\{\s*(\w+):\s*(\w+)\s*\}$/.exec(shape);
+    if (wrapper) {
+      assert.deepEqual(extension.definitions[wrapper[2]].required, [wrapper[1]]);
+      return [method, wrapper[2]];
+    }
+    if (shape.startsWith("Preparation<")) {
+      const variants = extension.definitions.LoadoutPlan.oneOf;
+      sameMembers("loadout preparation kinds", variants.map((v: any) =>
+        v.properties.kind.const + "/" + v.properties.preview.properties.loadout.properties.family.const),
+      [...shape.matchAll(/Preparation<"(\w+)",\s*"(\w+)">/g)].map(m => m[1] + "/" + m[2]));
+      return [method, "LoadoutPlan"];
+    }
+    return [method, shape];
+  });
+  assert.deepEqual(Object.fromEntries(pairs), extension.job_results, "loadout result mapping drift");
+  const source = extension.definitions.LoadoutIndex.properties.loadout_index;
+  assert.equal(source.if.properties.source_kind.const, "runtime");
+  assert.deepEqual(source.then.properties.source_sha256, { type: "null" });
+  assert.equal(source.then.properties.capabilities.items.not.const, "prepare_equip");
+  assert.deepEqual(source.else.properties.source_sha256, { type: "string" });
+  const index = compact(capture(contract, /type LoadoutIndex\s*=\s*([\s\S]*?)export type LoadoutDetail/g, "loadout index"));
+  assert.match(index, /source_kind:"save";source_sha256:string;capabilities:LoadoutCapability\[\]/);
+  assert.match(index, /source_kind:"runtime";source_sha256:null;capabilities:Exclude<LoadoutCapability,"prepare_equip">\[\]/);
   assert.doesNotMatch(readSource("apps/workshop/loadout.css"), /#[0-9a-fA-F]{3,8}\b/);
 });
 
@@ -544,7 +835,7 @@ test("the local AGENTS.md is untracked", async () => {
 
 test("FB-20261225-001: player resource module reasons, error codes, extension schema, TS contracts and 3-locale entries stay aligned", () => {
   const runtimeErrorSrc = readSource("crates/nioh3-runtime/src/error.rs");
-  const rustCodes = [...new Set([...runtimeErrorSrc.matchAll(/"(PLAYER_RESOURCE_[A-Z0-9_]+)"/g)].map(m => m[1]))].sort();
+  const rustCodes = quoted(rustMethod(runtimeErrorSrc, "PlayerResourceError", "code")).sort();
   assert.equal(rustCodes.length, 18, "Expected 18 closed PLAYER_RESOURCE_* codes in runtime error.rs");
 
   const publicErrorsSrc = readSource("apps/workshop/public-errors.ts");
@@ -552,51 +843,10 @@ test("FB-20261225-001: player resource module reasons, error codes, extension sc
   const tsMessages = [...messageBlock.matchAll(/^\s*(PLAYER_RESOURCE_[A-Z0-9_]+)\s*:\s*"([^"]+)",/gm)];
   assert.deepEqual(tsMessages.map(m => m[1]).sort(), rustCodes, "Workshop playerResourceMessages drifted from Rust PlayerResourceError::code()");
 
-  const ext = JSON.parse(readSource("packages/contracts/player-editor-extension.json")) as {
-    definitions: {
-      PlayerResourceModuleReason: { enum: string[] };
-      PlayerResources: {
-        properties: {
-          player_resources: {
-            properties: {
-              modules: {
-                properties: {
-                  glory: { oneOf: { properties?: { edit_block_reason?: { enum: (string | null)[] } } }[] };
-                  clans: {
-                    oneOf: {
-                      properties?: {
-                        current_clan_state?: { enum: string[] };
-                        clock_reason?: { enum: (string | null)[] };
-                      };
-                    }[];
-                  };
-                };
-              };
-            };
-          };
-        };
-      };
-    };
-  };
-
-  const schemaModuleReasons = [...ext.definitions.PlayerResourceModuleReason.enum].sort();
-  const gloryAvail = ext.definitions.PlayerResources.properties.player_resources.properties.modules.properties.glory.oneOf.find(
-    branch => branch.properties?.edit_block_reason,
-  );
-  const clansAvail = ext.definitions.PlayerResources.properties.player_resources.properties.modules.properties.clans.oneOf.find(
-    branch => branch.properties?.current_clan_state,
-  );
-  assert.ok(gloryAvail && clansAvail);
-  const schemaGloryReasons = gloryAvail.properties!.edit_block_reason!.enum.filter((v): v is string => typeof v === "string").sort();
-  const schemaClanStates = [...clansAvail.properties!.current_clan_state!.enum].sort();
-  const schemaClockReasons = clansAvail.properties!.clock_reason!.enum.filter((v): v is string => typeof v === "string").sort();
-
-  const modelSrc = readSource("apps/workshop/player-resources-model.ts");
-  const tsContractSrc = readSource("packages/contracts/player-editor.ts");
-  for (const reason of [...schemaModuleReasons, ...schemaGloryReasons, ...schemaClanStates, ...schemaClockReasons]) {
-    assert.ok(tsContractSrc.includes(`"${reason}"`), `packages/contracts/player-editor.ts missing ${reason}`);
-    assert.ok(modelSrc.includes(`"${reason}"`), `apps/workshop/player-resources-model.ts missing ${reason}`);
-  }
+  const clientCodes = quoted(capture(diagnostics, /const diagnosticCodes = new Set\(\[([\s\S]*?)\]\)/g, "diagnostic codes"));
+  const storage = rustFunctionBody(readSource("apps/tauri/src-tauri/src/storage.rs"), "safe_code");
+  for (const declared of [clientCodes, quoted(storage)])
+    sameMembers("player diagnostics", rustCodes, declared.filter(code => code.startsWith("PLAYER_RESOURCE_")));
 
   const tsvRows = readSource("apps/workshop/ui-translations.tsv").split(/\r?\n/).map(row => row.split("\t"));
   const generated = (JSON.parse(readSource("apps/workshop/ui-locales.json")) as { ui: Record<string, string[]> }).ui;

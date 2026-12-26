@@ -2,29 +2,55 @@ import { isCommitWarning } from "./operation-feedback";
 import React, { useEffect, useState } from "react";
 import { desktop } from "./desktop-bridge";
 import { GameInstallation } from "./GameInstallation";
+import { isFileLiteral, localize } from "./presentation";
+import { isDiagnosticCode, parseBackendError } from "../desktop/src/invoke-with-diagnostics";
 import {
   isFailureText,
+  isInterfaceText,
   isLiveAddLockError,
   isUserCorrectable,
   publicError,
-  stripErrorPrefix,
+  outcomeTone,
+  type FailureTone,
   type ErrorNameContext,
   type ErrorSubject,
 } from "./public-errors";
 
-export type NoticeTone = "info" | "success" | "warning" | "error";
+export type NoticeTone = FailureTone;
 
-/** Raw technical text, rendered without interface translation. */
-function Technical({ text }: { text: string }) {
-  return React.createElement("code", null, text);
+interface NoticeProps {
+  text: string;
+  tone?: NoticeTone;
+  className?: string;
+  installationRecovery?: boolean;
+  subject?: ErrorSubject;
+  technical?: string;
+  names?: ErrorNameContext;
 }
 
-/**
- * One status or failure message.
- *
- * A failure says what happened in plain words, keeps the technical text one
- * click away, and offers a feedback file the player can send as it is.
- */
+const literalStyle = { whiteSpace: "pre-wrap", unicodeBidi: "isolate", overflowWrap: "anywhere" } as const;
+
+/** Resolve once. Translated outcomes and literal file names never enter error matching. */
+export function noticeContent({ text, tone, subject, names, technical = "" }: NoticeProps) {
+  const copy = isInterfaceText(text);
+  const literal = !copy && tone !== "error" && isFileLiteral(text);
+  const backend = !copy && !literal && (tone === "error" || isFailureText(text));
+  const source = backend ? publicError(text, subject, names) : text;
+  const detail = technical || (backend ? text : "");
+  const { code } = parseBackendError(detail);
+  const safeCode = isDiagnosticCode(code) ? code : "";
+  const effective: NoticeTone = tone ?? outcomeTone(source) ??
+    (isCommitWarning(text) || (detail && isUserCorrectable(detail)) ? "warning" :
+      backend || technical ? "error" : "info");
+  return {
+    display: literal ? text : localize(source), literal, tone: effective, technical: safeCode,
+    liveAddLock: !literal && isLiveAddLockError(source),
+    gameInstall: /^(?:GAME_(?:EXECUTABLE|VERSION|INSTALL_CONFIG)_|COMPATIBILITY_RESOURCE_CONTEXT_CHANGED$)/.test(code),
+    compatibility: /^COMPATIBILITY_(?:CONFIRMATION_REQUIRED|PLAN_EXPIRED|PLAN_MISMATCH|BACKUP_REQUIRED|BACKUP_UNVERIFIED|AUDIT_FAILED|IDENTITY_CHANGED|FEATURE_UNSUPPORTED)$/.test(code),
+  };
+}
+
+/** One status or failure, with optional closed diagnostics and feedback export. */
 export function Notice({
   text,
   tone,
@@ -33,15 +59,7 @@ export function Notice({
   subject = "scroll",
   technical: providedTechnical = "",
   names,
-}: {
-  text: string;
-  tone?: NoticeTone;
-  className?: string;
-  installationRecovery?: boolean;
-  subject?: ErrorSubject;
-  technical?: string;
-  names?: ErrorNameContext;
-}) {
+}: NoticeProps) {
   const [feedback, setFeedback] = useState<"" | "busy" | "saved" | "failed">("");
   const [dismissed, setDismissed] = useState(false);
   const [lockReset, setLockReset] = useState<"" | "busy" | "cleared" | "held" | "failed">("");
@@ -53,20 +71,10 @@ export function Notice({
     setLockReset("");
   }, [text, providedTechnical]);
   if (!text.trim() || dismissed) return null;
-  const raw = stripErrorPrefix(text).trim();
-  const translated = publicError(raw, subject, names);
-  const display = translated;
-  const technical = providedTechnical || (translated !== raw ? raw : "");
-  const inspect = `${text}\n${technical}`;
-  const effective =
-    tone ??
-    (isCommitWarning(text) || isUserCorrectable(inspect)
-      ? "warning"
-      : (providedTechnical || isFailureText(text))
-        ? "error"
-        : "info");
-  const gameInstallError=desktop&&installationRecovery&&/GAME_(?:EXECUTABLE|VERSION|INSTALL_CONFIG)_|COMPATIBILITY_RESOURCE_CONTEXT_CHANGED/.test(inspect);
-  const compatibilityError=desktop&&/COMPATIBILITY_(?:CONFIRMATION_REQUIRED|PLAN_EXPIRED|PLAN_MISMATCH|BACKUP_REQUIRED|BACKUP_UNVERIFIED|AUDIT_FAILED|IDENTITY_CHANGED|FEATURE_UNSUPPORTED)/.test(inspect);
+  const notice = noticeContent({ text, tone, subject, technical: providedTechnical, names });
+  const { display, technical, tone: effective } = notice;
+  const gameInstallError = desktop && installationRecovery && notice.gameInstall;
+  const compatibilityError = desktop && notice.compatibility;
   async function resetLiveAddLock() {
     setLockReset("busy");
     try {
@@ -106,16 +114,16 @@ export function Notice({
           ×
         </button>
       )}
-      <p>{display}</p>
+      {React.createElement("p", notice.literal ? { dir: "auto", style: literalStyle } : null, display)}
       {effective === "error" && (
         <div className="notice-actions">
           {technical && (
             <details>
               <summary>技术详情</summary>
-              <Technical text={technical} />
+              <code>{technical}</code>
             </details>
           )}
-          {desktop && isLiveAddLockError(inspect) && (
+          {desktop && notice.liveAddLock && (
             <button
               type="button"
               disabled={lockReset === "busy"}

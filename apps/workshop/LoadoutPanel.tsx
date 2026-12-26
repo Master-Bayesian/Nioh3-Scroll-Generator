@@ -6,7 +6,8 @@ import { currentLocale, localizeFormat, loadoutDate, localize, useUiLocale } fro
 import { loadoutError } from "./public-errors";
 import { itemCatalog, nameLabel } from "./equipment-facets";
 import {
-  audits, bindings, byteLimit, coreLabel, coverageText, portableText, slotLabels, suggestedExportName,
+  audits, bindings, byteLimit, coreLabel, coverageText, parseLoadoutPackage, portableText,
+  readCachedDrafts, slotLabels, suggestedExportName, type CachedDraft,
 } from "./loadout-model";
 import { LoadoutReview } from "./LoadoutReview";
 import guardians from "./loadout-guardians.json";
@@ -29,14 +30,6 @@ type Import = {
 type ExportNotice = { kind: "native"; path: string } | { kind: "browser"; filename: string };
 type PanelModal = { kind: "none" } | { kind: "effects" } | { kind: "import" };
 type StyleIdx = 0 | 1;
-
-type CachedDraft = {
-  id: string;
-  name: string;
-  updatedAt: number;
-  rawJson: string | null;
-  pkg: LoadoutV1 | null;
-};
 
 type WorkingStats = { level: number; attributes: number[] };
 
@@ -127,24 +120,14 @@ function downloadText(text: string, filename: string) {
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 }
 
-function parseLoadoutPackage(rawText: string): LoadoutV1 {
-  if (new TextEncoder().encode(rawText).length > byteLimit) throw Error("LOADOUT_PACKAGE");
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(rawText);
-  } catch {
-    throw Error("LOADOUT_PACKAGE");
-  }
-  const obj = parsed as { schema?: string; package?: { schema?: string } } | null;
-  const pkg = obj?.schema === "nioh3-loadout/v1"
-    ? (obj as unknown as LoadoutV1)
-    : obj?.package?.schema === "nioh3-loadout/v1"
-      ? (obj.package as unknown as LoadoutV1)
-      : null;
-  if (!pkg || !Array.isArray(pkg.styles) || !Array.isArray(pkg.records) || !Array.isArray(pkg.cores)) {
-    throw Error("LOADOUT_PACKAGE");
-  }
-  return pkg;
+function effectIds(value: unknown): number[] {
+  return Array.isArray(value) ? value.filter(Number.isSafeInteger) : [];
+}
+
+function readPinnedEffects(): Record<string, number[]> {
+  const value = loadJsonStorage<unknown>(PINNED_STORAGE_KEY, {});
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  return Object.fromEntries(Object.entries(value).map(([key, ids]) => [key, effectIds(ids)]));
 }
 
 const GRACE_NAME_PATTERN = /恩宠|Grace|恩寵/;
@@ -299,7 +282,8 @@ export function LoadoutPanel({ mode, save, effects }: Props) {
   const [styleIdx, setStyleIdx] = useState<StyleIdx>(0);
 
   // Locally cached draft loadouts.
-  const [drafts, setDrafts] = useState<CachedDraft[]>(() => loadJsonStorage<CachedDraft[]>(DRAFTS_STORAGE_KEY, []));
+  const [drafts, setDrafts] = useState(() => readCachedDrafts(loadJsonStorage<unknown>(DRAFTS_STORAGE_KEY, [])));
+  const persistedDrafts = useRef(drafts);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameText, setRenameText] = useState("");
 
@@ -307,8 +291,8 @@ export function LoadoutPanel({ mode, save, effects }: Props) {
   const [attrEdits, setAttrEdits] = useState<Record<string, WorkingStats>>({});
 
   // Key affixes: per-loadout pinned list + global reusable preset list.
-  const [pinnedByKey, setPinnedByKey] = useState<Record<string, number[]>>(() => loadJsonStorage(PINNED_STORAGE_KEY, {}));
-  const [commonEffects, setCommonEffects] = useState<number[]>(() => loadJsonStorage(COMMON_STORAGE_KEY, []));
+  const [pinnedByKey, setPinnedByKey] = useState(readPinnedEffects);
+  const [commonEffects, setCommonEffects] = useState(() => effectIds(loadJsonStorage<unknown>(COMMON_STORAGE_KEY, [])));
   const [panelModal, setPanelModal] = useState<PanelModal>({ kind: "none" });
   const [dlgSearch, setDlgSearch] = useState("");
   const [dlgFilter, setDlgFilter] = useState<"all" | "selected" | "numeric" | "special">("all");
@@ -333,7 +317,12 @@ export function LoadoutPanel({ mode, save, effects }: Props) {
   const effectsDlgOpen = panelModal.kind === "effects" && !modalOpen;
   const importDlgOpen = panelModal.kind === "import" && !modalOpen;
 
-  useEffect(() => { saveJsonStorage(DRAFTS_STORAGE_KEY, drafts); }, [drafts]);
+  useEffect(() => {
+    // Opening the panel must not overwrite a malformed cache with a partial list.
+    if (persistedDrafts.current === drafts) return;
+    saveJsonStorage(DRAFTS_STORAGE_KEY, drafts);
+    persistedDrafts.current = drafts;
+  }, [drafts]);
   useEffect(() => { saveJsonStorage(PINNED_STORAGE_KEY, pinnedByKey); }, [pinnedByKey]);
   useEffect(() => { saveJsonStorage(COMMON_STORAGE_KEY, commonEffects); }, [commonEffects]);
 
@@ -486,7 +475,8 @@ export function LoadoutPanel({ mode, save, effects }: Props) {
   async function handleDraftFileChosen(chosen: File | undefined) {
     if (!chosen) return;
     try {
-      const text = await chosen.text();
+      if (chosen.size > byteLimit) throw Error("LOADOUT_PACKAGE");
+      const text = new TextDecoder("utf-8", { fatal: true }).decode(await chosen.arrayBuffer());
       importRawIntoDraft(text, chosen.name);
     } catch (error) {
       setImportErr(loadoutError(error));
@@ -1355,7 +1345,7 @@ export function LoadoutPanel({ mode, save, effects }: Props) {
             className="primary"
             onClick={() => {
               try {
-                importRawIntoDraft(pasteText.trim());
+                importRawIntoDraft(pasteText);
               } catch (error) {
                 setImportErr(loadoutError(error));
               }

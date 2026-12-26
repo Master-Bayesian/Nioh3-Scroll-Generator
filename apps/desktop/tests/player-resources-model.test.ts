@@ -5,6 +5,7 @@ import type {
   ClockUnavailableReason,
   GloryEditBlockReason,
   IngotOwnershipReason,
+  PlayerEdit,
   PlayerResourceModuleReason,
   PlayerResources,
 } from "../../../packages/contracts/player-editor";
@@ -21,9 +22,10 @@ import {
   modulesForSection,
   moduleUnavailableReasonText,
   normalizePlayerResourcesSnapshot,
+  playerReceiptDisposition,
   resolveIngotOwnershipState,
 } from "../../workshop/player-resources-model";
-import { playerResourceMessages } from "../../workshop/public-errors";
+import { playerResourceMessages, publicError } from "../../workshop/public-errors";
 import { setUiLocale } from "../../workshop/presentation";
 
 const ALL_INGOT_REASONS: readonly IngotOwnershipReason[] = [
@@ -174,6 +176,34 @@ test("FB-20261225-001: normalizePlayerResourcesSnapshot supports both modular v2
     assert.equal(fromModular.modules.clans.clans[1].editable, true);
   }
 
+  const { ingot, glory, clans } = modular.modules!;
+  assert.equal(glory.status, "available");
+  assert.equal(clans.status, "available");
+  if (glory.status !== "available" || clans.status !== "available") throw Error("Missing fixture modules");
+  const invalid: Array<["ingot" | "glory" | "clans", unknown]> = [
+    ["ingot", { status: "available", snapshot_id: flatLegacy.snapshot_id, value: "1234", max: "9999",
+      ingot_owned: false, ingot_ownership_state: "unavailable", ingot_ownership_reason: "CANARY_无效" }],
+    ["ingot", { ...ingot, status: "available", snapshot_id: flatLegacy.snapshot_id, value: "1234", max: "9999",
+      ingot_owned: true, ingot_ownership_state: "owned", ingot_ownership_reason: "held_read_failed" }],
+    ["glory", { ...glory, editable: true }],
+    ["glory", { ...glory, edit_block_reason: null }],
+    ["glory", { ...glory, edit_block_reason: "CANARY" }],
+    ["clans", { ...clans, clock_reason: null }],
+    ["clans", { ...clans, current_clan_id: 12, current_clan_state: "record_missing", clock_reason: null }],
+    ["clans", { ...clans, clans: [{ ...clans.clans[0], rank: 1, tenure: "0", editable: true }] }],
+    ["clans", { ...clans, clans: [clans.clans[0], { ...clans.clans[1], rank: 4 }] }],
+    ["clans", { ...clans, clans: [...clans.clans, clans.clans[1]] }],
+  ];
+  for (const [module, payload] of invalid) {
+    const probe = structuredClone(modular);
+    Object.assign(probe.modules!, { [module]: payload });
+    const actual = normalizePlayerResourcesSnapshot(probe);
+    assert.deepEqual(actual.modules[module], { status: "unavailable", reason_code: "memory_read_failed" });
+    assert.deepEqual(actual.modules[module === "glory" ? "clans" : "glory"],
+      fromModular.modules[module === "glory" ? "clans" : "glory"]);
+    assert.doesNotMatch(JSON.stringify(actual), /CANARY/);
+  }
+
   // Unknown module status / reason fails closed
   const bad = structuredClone(modular) as unknown as PlayerResources["player_resources"];
   (bad.modules as unknown as Record<string, unknown>).ingot = { status: "future_status" };
@@ -257,11 +287,55 @@ test("FB-04 & FB-20261225-001: all closed reason and error codes localize cleanl
       }
     }
 
-    // Pending operation takes precedence and unknown raw errors never leak raw codes/paths.
+    for (const locale of ["zh-CN", "en-US", "ja-JP"] as const) {
+      setUiLocale(locale);
+      const diagnostic = "Error: CANARY_STATE: 未知エラー 0xDEADBEEF\nC:\\private\\SAVEDATA";
+      for (const input of [diagnostic, new Error(diagnostic), { code: "CANARY_STATE", message: diagnostic }]) {
+        const message = formatPlayerResourcesError(input, false);
+        assert.equal(message, formatPlayerResourcesError("", false));
+        assert.doesNotMatch(publicError(message), /CANARY|DEADBEEF|private|SAVEDATA|未知エラー/);
+      }
+      for (const code of ["PLAYER_RESOURCE_SNAPSHOT_STALE", "PLAYER_RESOURCE_VALUE_OUT_OF_RANGE",
+        "PLAYER_RESOURCE_OPEN_DENIED", "PLAYER_RESOURCE_PROCESS_ABSENT", "PLAYER_RESOURCE_LAYOUT_UNAVAILABLE",
+        "PLAYER_RESOURCE_REFUSED"]) {
+        const cause = formatPlayerResourcesError({ code, message: diagnostic }, true);
+        assert.equal(cause, formatPlayerResourcesError(code, false));
+        assert.notEqual(cause, formatPlayerResourcesError("", true));
+        assert.doesNotMatch(cause, /CANARY|DEADBEEF|private|SAVEDATA/);
+      }
+    }
+
     setUiLocale("en-US");
     const pendingMsg = formatPlayerResourcesError(new Error("PLAYER_RESOURCE_PROCESS_ABSENT"), true);
     assert.doesNotMatch(pendingMsg, /[\u4e00-\u9fff]|PLAYER_RESOURCE_/);
     const unknownMsg = formatPlayerResourcesError(new Error("MYSTERY_INTERNAL_CODE: 0xdeadbeef"), false);
     assert.doesNotMatch(unknownMsg, /MYSTERY_INTERNAL_CODE|0xdeadbeef|[\u4e00-\u9fff]/);
   });
+});
+
+test("Player receipts distinguish absent, sealed, uncertain and mismatched targets", () => {
+  const id = "12345678-aaaa-4bbb-8ccc-123456789abc";
+  const expected = { field: "clan_rank", clan: 7, before: "5", after: "6" } as const;
+  const receipt: PlayerEdit["player_edit"] = {
+    operation_id: id, field: "clan_rank", clan_id: 7, before: "5", after: "6", error: null, state: "verified",
+  };
+  const classify = (patch: Partial<typeof receipt>) => playerReceiptDisposition({ ...receipt, ...patch }, id, expected);
+  for (const state of ["verified", "rejected", "expired", "not_applied"] as const) {
+    assert.equal(classify({ state }), "terminal");
+  }
+  assert.equal(classify({ state: "uncertain" }), "uncertain");
+  for (const patch of [{ operation_id: null }, { operation_id: id.replace("1234", "5678") },
+    { field: "glory", clan_id: 0 } as const, { clan_id: 3 }, { before: "2" }, { after: "9" }]) {
+    assert.equal(classify(patch), "mismatch");
+  }
+  const empty = { field: null, clan_id: 0, before: null, after: null, error: null };
+  assert.equal(classify({ ...empty, state: "uncertain" }), "missing");
+  assert.equal(classify({ ...empty, state: "not_applied" }), "sealed");
+  for (const state of ["uncertain", "not_applied"] as const) {
+    assert.equal(playerReceiptDisposition({ ...empty, operation_id: id, state }, id, expected, "edit"), "mismatch");
+  }
+  for (const state of ["verified", "rejected", "expired"] as const) {
+    assert.equal(classify({ ...empty, state }), "mismatch");
+  }
+  assert.equal(classify({ ...empty, state: "not_applied", error: "untrusted" }), "mismatch");
 });

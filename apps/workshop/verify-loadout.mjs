@@ -1,7 +1,8 @@
 import { strict as assert } from "node:assert";
 import { resolve, join } from "node:path";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
+import { Ajv } from "ajv";
 import { build } from "esbuild";
 import { chromium } from "playwright";
 import { installLoadoutFixture } from "./loadout-fixture.mjs";
@@ -67,11 +68,35 @@ async function measure(record,view) {
 }
 const calls = () => page.evaluate(()=>window.fixtureCalls.map(c=>c.method));
 const writes = methods => methods.filter(m=>/commit|execute|_edit$|_apply|_write|_add$/.test(m));
-const importFile = async (waitSelector = ".lo-diff select") => {
-  const text = await page.evaluate(()=>JSON.stringify(window.importFixture));
-  await page.locator("[data-loadout-review-file]").setInputFiles({name:"loadout.json",mimeType:"application/json",buffer:Buffer.from(text)});
+const schema = JSON.parse(await readFile(new URL("../../packages/contracts/loadout-package-v1.schema.json",import.meta.url),"utf8"));
+const validatePackage = new Ajv({strictTypes:false}).compile(schema);
+const locales = JSON.parse(await readFile(new URL("./ui-locales.json",import.meta.url),"utf8")).ui;
+function uiCopy(locale, key, values = {}) {
+  const template = locale==="zh-CN" ? key : locales[key]?.[locale==="en-US"?0:1];
+  assert.ok(template,"Missing translation for "+key);
+  return template.replace(/\{(\w+)\}/g,(_,name)=>String(values[name]));
+}
+const importFile = async (waitSelector = ".lo-diff select", fixture = "importFixture") => {
+  const pkg = await page.evaluate(name=>window[name],fixture);
+  assert.ok(validatePackage(pkg),JSON.stringify(validatePackage.errors));
+  await page.locator("[data-loadout-review-file]").setInputFiles({name:"loadout.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(pkg))});
   await page.locator(waitSelector).first().waitFor();
+  return pkg;
 };
+async function checkTabStops(dialog,mode) {
+  const active = dialog.locator("#lo-tab-"+mode);
+  assert.deepEqual(await dialog.locator('[role="tab"]').evaluateAll(tabs=>tabs.filter(t=>t.tabIndex===0).map(t=>t.id)),["lo-tab-"+mode]);
+  await dialog.locator(".lo-scroll").focus();
+  await page.keyboard.press("Tab");
+  assert.ok(await active.evaluate(tab=>tab===document.activeElement));
+  await page.keyboard.press("Tab");
+  assert.ok(await dialog.evaluate(d=>d.contains(document.activeElement) && !document.activeElement.closest('[role="tablist"]')));
+  await page.keyboard.press("Shift+Tab");
+  assert.ok(await active.evaluate(tab=>tab===document.activeElement));
+  await page.keyboard.press("Shift+Tab");
+  assert.ok(await dialog.locator(".lo-scroll").evaluate(node=>node===document.activeElement));
+}
+const changesKey = "共变更 {changed} 个栏位（装备 {equip}、绘卷 {scrolls}），其中清空 {cleared} 个。地狱武技绑定更新 {hell} 处。";
 const samplePresetName = {
   "zh-CN": "稻荷神配装 3",
   "en-US": "Inari Shrine 3",
@@ -181,6 +206,13 @@ try {
           assert.equal(await page.locator(".lo-panel").count(),0);
           await input.fill(value);
         }
+        if (runModuleAFlow) await page.evaluate(()=>{
+          const entry = {id:"recoverable",name:"Draft",updatedAt:1,pkg:{character:null},rawJson:" "+JSON.stringify(window.importFixture)+"\n"};
+          const malformed = {...window.importFixture,character:undefined};
+          localStorage.setItem("nioh3-workshop-cached-loadouts-v1",JSON.stringify([
+            null,{...entry,id:"broken",rawJson:JSON.stringify(malformed)},{...entry,id:"wrapped",rawJson:JSON.stringify({package:window.importFixture})},entry,
+          ]));
+        });
         await tabs.nth(2).click();
         await page.locator(".lo-level-banner").waitFor();
         // Verify PR #78 3-column workspace DOM structure
@@ -246,6 +278,8 @@ try {
           await shot(locale+"-preset");
         }
         if (runModuleAFlow) {
+          assert.equal(await page.locator('[data-loadout-source^="draft:"]').count(),1);
+          assert.match(await page.locator('[data-loadout-source="draft:recoverable"]').innerText(),/Lv\.200/);
           // 0a) Native Save-As cancelled -> zero false notice, zero alert
           await page.evaluate(()=>{ window.__exportLoadoutMode = "cancel"; });
           await page.locator("[data-loadout-export]").click();
@@ -404,7 +438,15 @@ try {
 
         if (runModuleAFlow) {
           // 1) Blocked preset & equip tabs while missing items exist (+ WAI-ARIA ArrowRight/ArrowLeft/Home/End across 3 tabs)
+          await page.evaluate(()=>{ window.__loadoutScenario = "items_to_preset"; });
           await importFile();
+          await checkTabStops(dialog,"items");
+          // Shift focus without selecting a tab. Arrow navigation follows the focused tab.
+          await dialog.locator("#lo-tab-preset").focus();
+          await page.keyboard.press("ArrowRight");
+          await dialog.locator("#lo-panel-equip").waitFor();
+          await page.keyboard.press("Home");
+          await dialog.locator("#lo-panel-items").waitFor();
           await dialog.locator("#lo-tab-items").focus();
           await page.keyboard.press("ArrowRight");
           await dialog.locator(".lo-preset-blockers").waitFor();
@@ -455,7 +497,8 @@ try {
             "LoadoutPanel fired background reload while modal was open: " + JSON.stringify(duringItemsModal),
           );
 
-          // 2) Seamless refresh chaining: Refresh & continue to preset write -> lands on preset-ready
+          assert.equal(await action.innerText(),uiCopy(locale,"刷新并重新检查配装"));
+          // 2) Both capabilities, with an available preset slot.
           const callsBeforeChain = (await calls()).length;
           await dialog.locator("footer button.primary").click();
           await dialog.locator("#lo-preset-slot").waitFor();
@@ -544,24 +587,109 @@ try {
           await dialog.waitFor({state:"detached"});
           await page.waitForFunction(()=>document.activeElement===document.querySelector("[data-loadout-review-trigger]"));
 
-          // 7) Module B Scope 1 Direct Equip — ready -> prepare -> preview -> commit -> confirmation
-          await page.evaluate(()=>{ window.__loadoutScenario = "equip_ready"; });
-          await importFile("#lo-tab-equip");
+          const closeReview = async () => {
+            await dialog.locator("footer button").last().click();
+            await dialog.waitFor({state:"detached"});
+            await page.waitForFunction(()=>document.activeElement===document.querySelector("[data-loadout-review-trigger]"));
+          };
+          const setScenario = async (scenario,fault=null) => page.evaluate(({scenario,fault})=>{
+            window.__loadoutScenario = scenario;
+            window.__loadoutFault = fault;
+          },{scenario,fault});
+          const prepareAndConfirm = async () => {
+            await action.click();
+            await dialog.locator("footer input[type=checkbox]").check();
+            await action.click();
+          };
+          // 7) A storage match can be cleared and replaced without reimporting the file.
+          await setScenario("equip_choice","bad_echo");
+          await importFile("#lo-tab-equip","equipFixture");
           await dialog.locator("#lo-tab-equip").click();
-          await dialog.locator("#lo-panel-equip").waitFor();
-          assert.equal(await dialog.locator("#lo-panel-equip .lo-preset-blockers").count(),0);
-          assert.ok(await dialog.locator("footer button.primary").isEnabled());
-          await dialog.locator("footer button.primary").click();
-          await dialog.locator(".lo-preview-card").waitFor();
-          assert.ok(await dialog.locator("footer button.primary").isDisabled());
-          if (locale === "en-US") {
-            assert.doesNotMatch(await dialog.innerText(), /[\u4e00-\u9fff]/);
+          await picker.selectOption({index:2});
+          await dialog.locator('[data-blocker="items_in_storage"]').waitFor();
+          assert.ok(await action.isDisabled());
+          await dialog.locator("[data-clear-choice]").click();
+          await dialog.locator('[data-blocker="ambiguous_matches"]').waitFor();
+          assert.deepEqual(await page.evaluate(()=>window.fixtureCalls.filter(c=>c.method==="save.loadout_review").at(-1).params.choices),[]);
+          await picker.selectOption({index:1});
+          await dialog.locator("#lo-panel-equip [data-clear-choice]").waitFor();
+          assert.equal(await dialog.locator("#lo-panel-equip [data-blocker]").count(),0);
+          assert.doesNotMatch(await dialog.innerText(),/[de]{64}/);
+          assert.ok(await action.isEnabled());
+          const badEchoStart = (await calls()).length;
+          await action.click();
+          await dialog.locator(".lo-scroll > p[role=alert]").waitFor();
+          assert.equal(await dialog.locator("footer input").count(),0);
+          assert.equal(await action.count(),0);
+          assert.deepEqual((await calls()).slice(badEchoStart).filter(m=>["save.prepare_loadout_equip","save.discard","save.commit"].includes(m)),
+            ["save.prepare_loadout_equip","save.discard"]);
+          await closeReview();
+
+          // 8) A refused write has no receipt. Warning and drift settlements must not offer chaining.
+          for (const fault of ["pre_intent","warning","drift"]) {
+            await setScenario("items_to_equip",fault);
+            const start = (await calls()).length;
+            await importFile("#lo-panel-items","equipFixture");
+            await prepareAndConfirm();
+            await dialog.locator(".lo-scroll > p[role=alert]").waitFor();
+            if (fault==="pre_intent") {
+              assert.equal(await dialog.locator("footer button").count(),1);
+              assert.equal(await dialog.locator(".lo-scroll > p[role=alert]").innerText(),
+                uiCopy(locale,"本次存档写入在开始前被拒绝，存档未修改。请重新读取存档并核对操作。"));
+            } else {
+              await dialog.locator("footer button").first().click();
+              const message = uiCopy(locale,fault==="warning" ? "已写入但有警告。请核对存档后再继续。" : "无法核对写入回执与当前存档，请重新读取并检查配装。");
+              await dialog.locator("[role=status]").filter({hasText:message}).waitFor();
+              assert.equal(await action.count(),0);
+            }
+            await closeReview();
+            const trace = (await calls()).slice(start);
+            assert.equal(trace.filter(m=>m==="save.commit").length,1);
+            assert.equal(trace.filter(m=>m==="save.operation").length,fault==="pre_intent"?0:1);
+            assert.ok(trace.includes("save.inventory"));
           }
+
+          // 9) With both capabilities and a full preset list, the same continuation lands on equip.
+          await setScenario("items_to_equip");
+          const beforeEquip = await page.evaluate(()=>window.lastActiveDetail);
+          const flowStart = (await calls()).length;
+          const requested = await importFile("#lo-panel-items","equipFixture");
+          await prepareAndConfirm();
+          await dialog.locator(".lo-scroll > p[role=alert]").waitFor();
+          await dialog.locator("footer button").first().click();
+          await action.waitFor();
+          assert.equal(await action.innerText(),uiCopy(locale,"刷新并重新检查配装"));
+          await action.click();
+          await dialog.locator("#lo-panel-equip").waitFor();
+          assert.equal(await dialog.locator("#lo-tab-equip").getAttribute("aria-selected"),"true");
+          assert.equal(await dialog.locator("#lo-panel-equip [data-blocker]").count(),0);
+          assert.equal(await dialog.locator("[data-equip-occupied]").innerText(),"17");
+          assert.equal(await dialog.locator("[data-equip-cleared]").innerText(),"1");
+          assert.equal(await dialog.locator('[data-equip-clear="partial"]').innerText(),
+            uiCopy(locale,"配装中的空栏位会卸下对应的装备或绘卷，共清空 {count} 个栏位。",{count:1}));
+          await action.click();
+          await dialog.locator(".lo-preview-card").waitFor();
+          await dialog.locator("footer input[type=checkbox]").check();
+          await dialog.locator("#lo-tab-equip").focus();
+          await page.keyboard.press("ArrowRight");
+          await dialog.locator("#lo-panel-items").waitFor();
+          await checkTabStops(dialog,"items");
+          await dialog.locator("#lo-tab-items").focus();
+          await page.keyboard.press("ArrowLeft");
+          await dialog.locator("#lo-panel-equip").waitFor();
+          await checkTabStops(dialog,"equip");
+          await action.click();
+          await dialog.locator(".lo-preview-card").waitFor();
+          assert.equal(await dialog.locator("[data-equip-changes]").innerText(),
+            uiCopy(locale,changesKey,{changed:3,equip:1,scrolls:2,cleared:1,hell:0}));
+          assert.ok(await action.isDisabled());
+          assert.ok(!(await dialog.locator("footer input").isChecked()));
+          if (locale === "en-US") assert.doesNotMatch(await dialog.innerText(), /[\u4e00-\u9fff]/);
           await measure(record,"equip_prepared");
           await shot(id+"-equip-prepared");
           await dialog.locator("footer input[type=checkbox]").check();
-          assert.ok(await dialog.locator("footer button.primary").isEnabled());
-          await dialog.locator("footer button.primary").click();
+          assert.ok(await action.isEnabled());
+          await action.click();
           const equipCommitCopy = {
             "zh-CN": "已直接应用装备与绘卷到当前穿戴。请重新载入存档确认效果。",
             "en-US": "Directly applied gear and scrolls to active equipment. Reload the save in game to confirm.",
@@ -570,14 +698,79 @@ try {
           await dialog.locator("[role=status]").filter({hasText:equipCommitCopy[locale]}).waitFor();
           await measure(record,"equip_committed");
           await shot(id+"-equip-committed");
-          await dialog.locator("footer button").last().click();
-          await dialog.waitFor({state:"detached"});
-          await page.waitForFunction(()=>document.activeElement===document.querySelector("[data-loadout-review-trigger]"));
+          await closeReview();
+          const installed = await page.evaluate(()=>window.lastActiveDetail);
+          assert.ok(validatePackage(installed),JSON.stringify(validatePackage.errors));
+          assert.deepEqual(installed.styles,requested.styles);
+          assert.deepEqual(installed.records,requested.records);
+          assert.deepEqual(installed.cores,beforeEquip.cores);
+          assert.equal(beforeEquip.records[0].effects[0].value,12);
+          assert.equal(installed.records[0].effects[0].value,24);
+          assert.match(await page.locator(".lo-equip-grid .lo-star-chip").first().innerText(),/24/);
+          assert.equal(await page.locator(".lo-equip-grid .lo-item-card").last().locator(".lo-item-empty").count(),1);
+          await styleButtons.nth(1).click();
+          assert.equal(await page.locator(".lo-equip-grid .lo-item-card").last().locator(".lo-item-empty").count(),0);
+          await styleButtons.nth(0).click();
+          const flow = (await calls()).slice(flowStart);
+          assert.equal(flow.filter(m=>m==="save.commit").length,2);
+          assert.equal(flow.filter(m=>m==="save.operation").length,1);
+          assert.equal(flow.filter(m=>m==="save.prepare_loadout_equip").length,2);
+          assert.equal(flow.filter(m=>m==="save.discard").length,1);
+          assert.equal(flow.filter(m=>m==="save.loadout_review").length,3);
+          assert.ok(flow.lastIndexOf("save.loadout_detail")>flow.lastIndexOf("save.commit"));
+
+          // 10) Null replaces occupied positions. Even an empty package preserves the recipient's cores.
+          await setScenario("equip_ready");
+          await importFile('[data-equip-clear="all"]',"clearFixture");
+          assert.equal(await dialog.locator("[data-equip-cleared]").innerText(),"17");
+          assert.equal(await dialog.locator("[data-equip-occupied]").count(),0);
+          assert.equal(await dialog.locator('[data-equip-clear="all"]').innerText(),
+            uiCopy(locale,"将卸下武士与忍者当前穿戴的全部装备和绘卷，清空 {count} 个栏位。物品仍保留在库存中。",{count:17}));
+          assert.match(await dialog.locator("footer").innerText(),/17/);
+          await action.click();
+          await dialog.locator(".lo-preview-card").waitFor();
+          assert.equal(await dialog.locator("[data-equip-changes]").innerText(),
+            uiCopy(locale,changesKey,{changed:17,equip:16,scrolls:1,cleared:17,hell:0}));
+          assert.equal(await action.innerText(),uiCopy(locale,"备份并清空 {count} 个栏位",{count:17}));
+          assert.ok(await action.isDisabled());
+          await measure(record,"equip_clear_all");
+          await shot(id+"-equip-clear-all");
+          await dialog.locator("footer input").check();
+          await action.click();
+          await dialog.locator("[role=status]").filter({hasText:equipCommitCopy[locale]}).waitFor();
+          await closeReview();
+          const cleared = await page.evaluate(()=>window.lastActiveDetail);
+          assert.ok(validatePackage(cleared),JSON.stringify(validatePackage.errors));
+          assert.ok(cleared.styles.every(s=>s.positions.every(p=>p.ref===null)));
+          const coreItems = pkg => pkg.cores.map(c=>pkg.records.find(r=>r.ref===c.ref)?.item_id ?? null);
+          assert.deepEqual(coreItems(cleared),coreItems(beforeEquip));
+          assert.equal(await page.locator(".lo-equip-grid .empty-slot").count(),11);
+          await importFile("#lo-tab-equip","clearFixture");
+          await dialog.locator("#lo-tab-equip").click();
+          await dialog.locator('[data-blocker="no_changes"]').waitFor();
+          assert.equal(await dialog.locator('[data-blocker="missing_items"]').count(),0);
+          assert.ok(await action.isDisabled());
+          await closeReview();
+
+          // 11) Recover display from raw cache text, preserve it across review, and reject invalid replacements.
+          await page.locator('[data-loadout-source="draft:recoverable"]').click();
+          await page.locator('[data-loadout-review-trigger="draft"]').click();
+          await dialog.locator("#lo-tab-equip").waitFor();
+          assert.ok(await page.evaluate(()=>window.fixtureCalls.filter(c=>c.method==="save.loadout_review").at(-1).params.package===
+            " "+JSON.stringify(window.importFixture)+"\n"));
+          await closeReview();
+          await page.locator(".lo-new-btn").click();
+          await page.locator(".lo-empty-wrap").waitFor();
+          await page.locator("[data-loadout-draft-file]").setInputFiles({name:"broken.json",mimeType:"application/json",
+            buffer:Buffer.from(JSON.stringify({schema:"nioh3-loadout/v1",styles:[],records:[],cores:[]}))});
+          await page.locator(".lo-empty-wrap [role=alert]").waitFor();
+          assert.equal(await page.locator('[data-loadout-review-trigger="draft"]').count(),0);
+          await page.locator('[data-loadout-source="active"]').click();
+          await page.locator('[data-loadout-review-trigger="direct"]').waitFor();
 
           record.moduleAFlowPassed = true;
           record.moduleBFlowPassed = true;
-          assert.equal((await calls()).filter(m=>m==="save.commit").length,3);
-          assert.equal((await calls()).filter(m=>m==="save.prepare_loadout_equip").length,1);
+          record.equipChanges = {occupied:17,changed:3,cleared:1,clearAll:17,activeDetailVerified:true};
         }
 
         await page.locator(".character-modes button").first().click();
@@ -615,7 +808,8 @@ try {
       }
     }
   }
-  assert.equal(report.screenshots.length,162);
+  assert.equal(report.cases.filter(c=>c.moduleBFlowPassed && c.equipChanges?.activeDetailVerified).length,6);
+  assert.equal(report.screenshots.length,168);
   report.passed = true;
 } catch (error) {
   report.errors.push(String(error));

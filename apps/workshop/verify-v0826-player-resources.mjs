@@ -1,7 +1,7 @@
 /**
  * v0.8.26 (FB-20261225-001) offline Chromium browser acceptance suite for
  * decoupled Player Resources UI across zh-CN, en-US, and ja-JP at 1280x720 and narrow 820x850.
- * Uses production Workshop bundle and synthetic read-only mock bridge; zero live game or save writes.
+ * Uses production Workshop bundle and stateful synthetic bridge; zero live game or save writes.
  */
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -24,6 +24,18 @@ const compiled = await build({
       import { setUiLocale } from './apps/workshop/presentation';
       window.__setLocale = setUiLocale;
       require('./apps/workshop/main');
+      const { runtimeObserver } = require('./apps/workshop/save-workspace');
+      window.__holdObserver = () => {
+        void runtimeObserver.start(() => new Promise(resolve => { window.__releaseObserver = () => resolve(null); }));
+      };
+      // A controlled host can switch a section before the previous read returns.
+      // The normal toolbar intentionally disables navigation during a request.
+      let resourceHost;
+      window.__showResource = section => {
+        resourceHost ??= require("react-dom/client").createRoot(document.body.appendChild(document.createElement("div")));
+        const { PlayerResourcesEditor } = require("./apps/workshop/PlayerResourcesEditor");
+        resourceHost.render(require("react").createElement(PlayerResourcesEditor, { section }));
+      };
       markUnavailable('');
     `,
     resolveDir: process.cwd(),
@@ -70,8 +82,24 @@ function installFixture({ locale, scenario }) {
     scenario,
     calls: [],
     edits: [],
+    balances: { ingot: "5000000", fragments: "9876", glory: "123456" },
+    receipts: {},
+    reads: [],
+    writes: 0,
+    failures: {},
   });
 
+  // Independent threshold vectors from the supported builds, including the 15,000 boundary.
+  const thresholds = [0, 1000, 3000, 6000, 10000, 15000, 21000, 30000, 42500, 60000];
+  const stored = { 3: 3000, 7: 15000 };
+  function clan(clan_id, tenure = 0) {
+    const total = stored[clan_id] + tenure;
+    const rank = thresholds.findLastIndex(minimum => total >= minimum);
+    return { clan_id, rank, stored: String(stored[clan_id]), tenure: String(tenure), editable: true, read_only_reason: null };
+  }
+  const empty = (operation_id, state) => ({
+    operation_id, state, field: null, clan_id: 0, before: null, after: null, error: null,
+  });
   function buildModules(requested) {
     const req = new Set(Array.isArray(requested) && requested.length ? requested : ["ingot", "fragments", "glory", "clans"]);
     const notReq = { status: "not_requested" };
@@ -79,7 +107,7 @@ function installFixture({ locale, scenario }) {
     const healthyIngot = {
       status: "available",
       snapshot_id: SNAP.ingot,
-      value: "5000000",
+      value: state.balances.ingot,
       max: "9999999999999",
       ingot_owned: true,
       ingot_ownership_state: "owned",
@@ -88,13 +116,13 @@ function installFixture({ locale, scenario }) {
     const healthyFragments = {
       status: "available",
       snapshot_id: SNAP.fragments,
-      value: "9876",
+      value: state.balances.fragments,
       max: "999999999",
     };
     const healthyGlory = {
       status: "available",
       snapshot_id: SNAP.glory,
-      value: "123456",
+      value: state.balances.glory,
       max: "2000000000",
       editable: true,
       edit_block_reason: null,
@@ -106,8 +134,8 @@ function installFixture({ locale, scenario }) {
       current_clan_state: "synced",
       clock_reason: null,
       clans: [
-        { clan_id: 7, rank: 4, stored: "15000", tenure: "5000", editable: true, read_only_reason: null },
-        { clan_id: 3, rank: 2, stored: "3000", tenure: "0", editable: true, read_only_reason: null },
+        clan(7, 5000),
+        clan(3),
       ],
     };
 
@@ -124,8 +152,8 @@ function installFixture({ locale, scenario }) {
         current_clan_state: "record_missing",
         clock_reason: null,
         clans: [
-          { clan_id: 3, rank: 2, stored: "3000", tenure: "0", editable: true, read_only_reason: null },
-          { clan_id: 7, rank: 4, stored: "15000", tenure: "0", editable: true, read_only_reason: null },
+          clan(3),
+          clan(7),
         ],
       };
     } else if (state.scenario === "clan_mirror_mismatch") {
@@ -142,7 +170,7 @@ function installFixture({ locale, scenario }) {
         clock_reason: "clock_pointer_invalid",
         clans: [
           { clan_id: 7, rank: null, stored: "15000", tenure: null, editable: false, read_only_reason: "tenure_clock_unavailable" },
-          { clan_id: 3, rank: 2, stored: "3000", tenure: "0", editable: true, read_only_reason: null },
+          clan(3),
         ],
       };
     } else if (state.scenario === "glory_desync_ingot_unavailable") {
@@ -153,7 +181,7 @@ function installFixture({ locale, scenario }) {
       glory = {
         status: "available",
         snapshot_id: SNAP.glory,
-        value: "123456",
+        value: state.balances.glory,
         max: "2000000000",
         editable: false,
         edit_block_reason: "mirror_mismatch",
@@ -200,6 +228,11 @@ function installFixture({ locale, scenario }) {
     execute: async (command) => {
       const { method, params = {} } = command;
       state.calls.push({ method, params: structuredClone(params) });
+      if (state.failures[method]) {
+        const error = state.failures[method];
+        delete state.failures[method];
+        throw Error(error);
+      }
       switch (method) {
         case "save.discover":
           return { saves: [] };
@@ -209,8 +242,10 @@ function installFixture({ locale, scenario }) {
           return { compatibility: { present: true, reference_match: true, warning: false, game_version: "3.1.1.0" } };
         case "runtime.menu_selection":
           return { menu_open: false };
+        case "runtime.shura_jade_status":
+          return { shura_jade_edit: { operation_id: null, state: "verified", before: null, after: null, error: null } };
         case "runtime.prestige_status":
-          return { prestige_edit: { operation_id: null, state: "verified", category_id: null, before: null, after: null, process_id: null, process_birth: null, error: null } };
+          return { prestige_edit: { operation_id: null, state: "rejected", category_id: null, before: null, after: null, process_id: null, process_birth: null, error: null } };
         case "runtime.prestige_snapshot":
           return {
             prestige: {
@@ -221,11 +256,12 @@ function installFixture({ locale, scenario }) {
               max_budget: 2000,
               experimental: true,
               categories: [50152, 19338, 41583, 29207, 60307, 1486, 18917, 50326, 41813].map(category_id => ({
-                category_id, rank: 10, fame: 100, earned: 100, spent: 50, available: 50, editable: true,
+                category_id, rank: 4, fame: 100, earned: 200, spent: 50, available: 150, editable: true,
               })),
             },
           };
         case "runtime.title_progress_status":
+          if (state.holdTitle) await new Promise(resolve => { state.releaseTitle = resolve; });
           return { title_progress_edit: { state: "none", operation_id: null } };
         case "runtime.title_progress_snapshot":
           return {
@@ -238,18 +274,37 @@ function installFixture({ locale, scenario }) {
               titles: [],
             },
           };
-        case "runtime.player_status":
-          return { player_edit: { operation_id: null, state: "verified", field: null, clan_id: 0, before: null, after: null, error: null } };
+        case "runtime.player_status": {
+          const id = params.operation_id;
+          const receipt = id ? state.receipts[id] ?? empty(id, "uncertain")
+            : Object.values(state.receipts).find(r => r.state === "uncertain") ?? empty(null, "rejected");
+          return { player_edit: structuredClone(receipt) };
+        }
+        case "runtime.player_recover": {
+          const id = params.operation_id;
+          const prior = state.receipts[id];
+          const receipt = prior ? { ...prior, state: prior.state === "uncertain" ? "not_applied" : prior.state }
+            : empty(id, "not_applied");
+          state.receipts[id] = receipt;
+          return { player_edit: structuredClone(receipt) };
+        }
         case "runtime.player_resources": {
+          if (state.holdReads) {
+            const fail = await new Promise(resolve => { state.releaseRead = resolve; });
+            if (fail) throw Error("PLAYER_RESOURCE_PROCESS_ABSENT");
+          }
           if (state.scenario === "character_unloaded") {
             throw new Error("PLAYER_RESOURCE_CHARACTER_UNLOADED: No character is loaded at 0x7ff700001234");
           }
           const modules = buildModules(params.modules);
+          const first = params.modules?.length === 1 ? modules[params.modules[0]] : null;
+          const snapshot_id = first?.status === "available" ? first.snapshot_id : SNAP.top;
+          state.reads.push(structuredClone({ snapshot_id, modules }));
           return {
             player_resources: {
               process_id: 4242,
               process_birth: "133800000000000000",
-              snapshot_id: SNAP.top,
+              snapshot_id,
               experimental: true,
               ingot_owned: modules.ingot.status === "available" ? modules.ingot.ingot_owned : false,
               ingot_ownership_state: modules.ingot.status === "available" ? modules.ingot.ingot_ownership_state : "unavailable",
@@ -273,29 +328,41 @@ function installFixture({ locale, scenario }) {
         }
         case "runtime.player_edit": {
           state.edits.push(structuredClone(params));
-          const job_id = "edit-" + state.edits.length;
-          const job = {
-            job_id,
-            kind: method,
-            state: "completed",
-            sequence: 2,
-            cancellable: false,
-            error: null,
-            progress: null,
-            result: {
-              player_edit: {
-                operation_id: params.operation_id,
-                state: "verified",
-                field: params.field,
-                clan_id: params.clan_id,
-                before: "0",
-                after: params.value,
-                error: null,
-              },
-            },
+          const { operation_id: id, field, clan_id, value } = params;
+          const module = field === "clan_rank" ? "clans" : field;
+          const scope = buildModules([module])[module];
+          const row = scope.clans?.find(c => c.clan_id === clan_id);
+          const before = row ? String(row.rank) : scope.value;
+          if (state.receipts[id] || !params.confirmed || !before || value === before ||
+              localStorage.getItem("nioh3-player-resource-operation-v1") !== id ||
+              scope.snapshot_id !== params.snapshot_id || params.process_id !== 4242 ||
+              params.process_birth !== "133800000000000000" ||
+              (module === "clans" ? !row?.editable : clan_id !== 0 || scope.editable === false)) {
+            throw Error("PLAYER_RESOURCE_REFUSED");
+          }
+          if (state.rejectEdit) throw Error(state.rejectEdit);
+          const complete = receipt => {
+            const job_id = "edit-" + state.edits.length;
+            const job = { job_id, kind: method, state: "completed", sequence: 2, cancellable: false,
+              error: null, progress: null, result: { player_edit: { ...receipt, ...state.patchReceipt } } };
+            jobs.set(job_id, job);
+            return job;
           };
-          jobs.set(job_id, job);
-          return job;
+          if (state.rejectAfterReceipt) {
+            const receipt = { operation_id: id, field, clan_id, before, after: value,
+              state: "rejected", error: "PLAYER_RESOURCE_OPEN_DENIED" };
+            state.receipts[id] = receipt;
+            return complete(receipt);
+          }
+          if (row) stored[clan_id] = Math.max(0, thresholds[Number(value)] - Number(row.tenure));
+          else state.balances[field] = value;
+          state.writes++;
+          SNAP[module] = (100 + state.writes).toString(16).padStart(64, "0");
+          SNAP.top = (200 + state.writes).toString(16).padStart(64, "0");
+          const receipt = { operation_id: id, field, clan_id, before, after: value, error: null, state: "verified" };
+          state.receipts[id] = receipt;
+          if (state.loseReply) throw Error("Synthetic lost reply");
+          return complete(receipt);
         }
         default:
           return {};
@@ -368,9 +435,24 @@ try {
     const gloryInput = page.locator('[data-resource-field="glory"] input');
     await gloryInput.fill("200000");
     await page.locator('[data-resource-field="glory"] button').click();
+    assert.match(await page.locator(".player-review").innerText(), /123456\s*→\s*200000/);
     await page.locator(".player-review button.primary").click();
     await page.waitForFunction(() => window.__v0826.edits.length === 1);
     const edit = await page.evaluate(() => window.__v0826.edits[0]);
+    await page.locator('[data-resource-field="glory"] dd').filter({ hasText: /^200000$/ }).waitFor();
+    assert.equal(await gloryInput.inputValue(), "200000");
+    const settled = await page.evaluate(() => {
+      const { receipts, reads, writes, edits } = window.__v0826;
+      return { receipt: receipts[edits[0].operation_id], reads, writes, attempts: edits.length };
+    });
+    assert.equal(settled.attempts, 1);
+    assert.equal(settled.writes, 1);
+    assert.deepEqual(settled.receipt, { operation_id: edit.operation_id, field: "glory", clan_id: 0,
+      before: "123456", after: "200000", state: "verified", error: null });
+    assert.equal(settled.reads[0].snapshot_id, settled.reads[0].modules.ingot.snapshot_id);
+    assert.notEqual(settled.reads.at(-1).modules.glory.snapshot_id, edit.snapshot_id);
+    assert.equal(settled.reads.at(-1).modules.clans.clans[0].rank, 5);
+    assert.equal(await page.locator('[data-resource-field="clan_rank"] select').last().inputValue(), "5");
     assert.equal(edit.field, "glory");
     assert.equal(edit.snapshot_id, "3".repeat(64), "Expected glory module snapshot_id");
 
@@ -383,7 +465,7 @@ try {
     );
     assert.deepEqual(resourceCalls[0], ["ingot"]);
     assert.deepEqual(resourceCalls[1], ["glory", "clans"]);
-    assert.deepEqual(resourceCalls.at(-1), ["fragments"]);
+    assert.deepEqual(resourceCalls, [["ingot"], ["glory", "clans"], ["glory", "clans"], ["fragments"]]);
     if (locale === "zh-CN") await shot(page, "s1-normal-fragments-zh-CN");
     record(`S1-${locale}: scoped module reads + module-scoped snapshot_id edit`);
     await page.close();
@@ -488,6 +570,194 @@ try {
     if (locale === "ja-JP") await shot(page, "s6-character-unloaded-ja-JP-1280x720");
     assert.equal(await notices.count() >= 2, true);
     record(`S6-${locale}: top-level character unloaded shows clean localized guidance with zero raw code or pointer leak`);
+    await page.close();
+  }
+
+  const operationKey = "nioh3-player-resource-operation-v1";
+  const toolbar = ".player-resources .character-toolbar button";
+  const reviewIngot = async page => {
+    await page.locator('[data-resource-field="ingot"] input').fill("5000001");
+    await page.locator('[data-resource-field="ingot"] button').click();
+    await page.locator(".player-review").waitFor();
+  };
+  const confirm = async page => page.locator(".player-review button.primary").click();
+  const counts = async page => page.evaluate(() => [window.__v0826.edits.length, window.__v0826.writes]);
+  const retained = async page => page.evaluate(key => localStorage.getItem(key), operationKey);
+  const start = async () => {
+    const page = await openPlayerEditor("zh-CN", "normal");
+    await page.waitForFunction(() => window.__v0826.calls.some(c => c.method === "runtime.prestige_snapshot"));
+    await page.locator("#player-ingot-tab:enabled").waitFor();
+    return page;
+  };
+
+  for (const method of ["runtime.player_status", "runtime.prestige_status"]) {
+    const page = await start();
+    await page.evaluate(m => { window.__v0826.failures[m] = "PLAYER_RESOURCE_PROCESS_ABSENT"; }, method);
+    await page.locator("#player-ingot-tab").click();
+    await page.locator('[data-discovery="failed"]').waitFor();
+    assert.equal(await page.locator(".player-resource-card").count(), 0);
+    await page.locator(toolbar).click();
+    await page.locator('[data-resource-field="ingot"]').waitFor();
+    await page.locator("#player-glory-tab").click();
+    await page.locator('[data-resource-field="glory"]').waitFor();
+    assert.equal(await page.locator(".player-read-result").count(), 0);
+    assert.deepEqual(await counts(page), [0, 0]);
+    record("Bootstrap retries " + method + " and restores section reads");
+    await page.close();
+  }
+
+  {
+    const page = await start();
+    await page.locator("#player-ingot-tab").click();
+    await reviewIngot(page);
+    const failRead = () => page.evaluate(() => {
+      window.__v0826.failures["runtime.player_resources"] = "PLAYER_RESOURCE_PROCESS_ABSENT";
+    });
+    await failRead();
+    await page.locator(toolbar).click();
+    await page.locator(".player-read-result").waitFor();
+    assert.equal(await page.locator(".player-review, .player-resource-card").count(), 0);
+    await page.locator(toolbar).click();
+    await reviewIngot(page);
+    assert.equal(await page.locator(".player-read-result").count(), 0);
+    await failRead();
+    await confirm(page);
+    await page.locator(".player-read-result").waitFor();
+    assert.match(await page.locator(".player-write-result").innerText(), /回读核对/);
+    assert.equal(await retained(page), null);
+    await page.locator(toolbar).click();
+    await page.locator('[data-resource-field="ingot"] dd').filter({ hasText: /^5000001$/ }).waitFor();
+    assert.deepEqual(await counts(page), [1, 1]);
+    record("Failed reload invalidates review, verified write survives its failed refresh");
+    await page.close();
+  }
+
+  for (const fail of [false, true]) {
+    const page = await start();
+    await page.evaluate(() => { window.__v0826.holdReads = true; window.__showResource("ingot"); });
+    await page.waitForFunction(() => !!window.__v0826.releaseRead);
+    await page.evaluate(() => window.__showResource("glory"));
+    await page.locator('[data-resource-section="glory"]').waitFor();
+    await page.evaluate(fail => {
+      window.__v0826.releaseRead(fail);
+      window.__v0826.releaseRead = null;
+    }, fail);
+    await page.waitForFunction(() => !!window.__v0826.releaseRead);
+    assert.equal(await page.locator(".player-read-result, .player-resource-card").count(), 0);
+    await page.evaluate(() => window.__v0826.releaseRead(false));
+    await page.locator('[data-resource-field="glory"] button:enabled').waitFor();
+    assert.deepEqual(await page.evaluate(() => window.__v0826.calls.filter(c =>
+      c.method === "runtime.player_resources").map(c => c.params.modules)), [["ingot"], ["glory", "clans"]]);
+    assert.equal(await page.locator('.player-read-result, [data-resource-field="ingot"]').count(), 0);
+    assert.deepEqual(await counts(page), [0, 0]);
+    record("Superseded " + (fail ? "failure" : "success") + " cannot populate the new section");
+    await page.close();
+  }
+
+  const admission = {
+    PLAYER_RESOURCE_SNAPSHOT_STALE: /角色状态已变化/,
+    PLAYER_RESOURCE_VALUE_OUT_OF_RANGE: /超过游戏支持的上限/,
+    PLAYER_RESOURCE_OPEN_DENIED: /系统拒绝访问游戏进程/,
+    PLAYER_RESOURCE_PROCESS_ABSENT: /未检测到正在运行/,
+    PLAYER_RESOURCE_LAYOUT_UNAVAILABLE: /人物数据布局未能通过校验/,
+    PLAYER_RESOURCE_REFUSED: /本次未执行新的写入/,
+  };
+  for (const mode of ["lost", "mismatch", "empty-edit", ...Object.keys(admission)]) {
+    const preflight = Object.hasOwn(admission, mode);
+    const page = await start();
+    await page.locator("#player-ingot-tab").click();
+    await reviewIngot(page);
+    await page.evaluate(mode => {
+      const state = window.__v0826;
+      if (mode === "lost") state.loseReply = true;
+      if (mode === "mismatch") state.patchReceipt = { after: "123" };
+      if (mode === "empty-edit") state.patchReceipt = { state: "not_applied", field: null, clan_id: 0,
+        before: null, after: null, error: null };
+      if (mode.startsWith("PLAYER_RESOURCE_")) state.rejectEdit = mode;
+    }, mode);
+    await confirm(page);
+    await page.locator(".player-recovery button:enabled").first().waitFor();
+    const id = await retained(page);
+    assert.ok(id);
+    await page.locator(".player-recovery button").first().click();
+    if (preflight) {
+      await page.locator(".player-recovery").filter({ hasText: "尚未找到操作记录" }).waitFor();
+      assert.match(await page.locator(".player-write-result").innerText(), admission[mode]);
+      assert.equal(await retained(page), id);
+      await page.locator(".player-recovery button").last().click();
+    }
+    await page.locator('[data-discovery="ready"] [data-resource-field="ingot"]').waitFor();
+    assert.equal(await retained(page), null);
+    assert.deepEqual(await counts(page), [1, preflight ? 0 : 1]);
+    const result = await page.evaluate(id => window.__v0826.receipts[id], id);
+    assert.equal(result.state, preflight ? "not_applied" : "verified");
+    assert.equal(result.operation_id, id);
+    record(mode + " keeps the original ID until an authoritative result, with no retry");
+    await page.close();
+  }
+
+  {
+    const page = await start();
+    await page.locator("#player-ingot-tab").click();
+    await reviewIngot(page);
+    await page.evaluate(() => { window.__v0826.rejectAfterReceipt = true; });
+    await confirm(page);
+    await page.locator(".player-write-result").filter({ hasText: admission.PLAYER_RESOURCE_OPEN_DENIED }).waitFor();
+    await page.locator('[data-resource-field="ingot"] button:enabled').waitFor();
+    assert.equal(await retained(page), null);
+    assert.deepEqual(await counts(page), [1, 0]);
+    record("Matched durable rejection clears only its own UUID and preserves the actionable cause");
+    await page.close();
+  }
+
+  {
+    const page = await start();
+    const [first, second] = await page.evaluate(key => {
+      const first = crypto.randomUUID(), second = crypto.randomUUID();
+      localStorage.setItem(key, first);
+      window.__v0826.receipts[first] = { operation_id: first, state: "not_applied", field: null,
+        clan_id: 0, before: null, after: null, error: null };
+      window.__v0826.receipts[second] = { operation_id: second, state: "uncertain", field: "glory",
+        clan_id: 0, before: "123456", after: "200000", error: null };
+      return [first, second];
+    }, operationKey);
+    await page.locator("#player-ingot-tab").click();
+    await page.locator(".player-recovery button:enabled").first().waitFor();
+    assert.equal(await retained(page), second);
+    assert.deepEqual(await page.evaluate(() => window.__v0826.calls.filter(c =>
+      c.method === "runtime.player_status").slice(-2).map(c => c.params)), [{ operation_id: first }, {}]);
+    assert.equal(await page.locator(".player-resource-card").count(), 0);
+    await page.locator(".player-recovery button").last().click();
+    await page.locator('[data-resource-field="ingot"]').waitFor();
+    assert.equal(await retained(page), null);
+    assert.deepEqual(await counts(page), [0, 0]);
+    record("Terminal retained X discovers uncertain Y before reading any resource");
+    await page.close();
+  }
+
+  {
+    const page = await start();
+    await page.locator("#player-glory-tab").click();
+    await page.locator('[data-resource-field="glory"] button:enabled').waitFor();
+    await page.evaluate(() => { window.__v0826.holdTitle = true; });
+    await page.locator("#player-ingot-tab").click();
+    await page.locator('[data-resource-field="ingot"] button:disabled').waitFor();
+    await page.waitForFunction(() => !!window.__v0826.releaseTitle);
+    await page.evaluate(() => { window.__v0826.holdTitle = false; window.__v0826.releaseTitle(); });
+    await reviewIngot(page);
+    await page.evaluate(() => window.__holdObserver());
+    await confirm(page);
+    await page.evaluate(() => {
+      const key = "nioh3-title-progress-operation-v1";
+      localStorage.setItem(key, crypto.randomUUID());
+      window.dispatchEvent(new StorageEvent("storage", { key }));
+    });
+    await page.locator(".player-editor > p[role=status]").waitFor();
+    await page.evaluate(() => window.__releaseObserver());
+    await page.locator(".player-write-result").filter({ hasText: "本次没有写入" }).waitFor();
+    assert.equal(await retained(page), null);
+    assert.deepEqual(await counts(page), [0, 0]);
+    record("New section waits for its own title check, lost clearance cancels queued dispatch");
     await page.close();
   }
 

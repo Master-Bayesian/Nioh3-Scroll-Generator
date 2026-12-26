@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { join, resolve } from 'node:path';
 import { build } from 'esbuild';
@@ -44,17 +44,9 @@ const server = createServer((request, response) => {
 await new Promise((ready) => server.listen(0, '127.0.0.1', ready));
 const origin = `http://127.0.0.1:${server.address().port}`;
 
-const PRESET_ONE = {
-  version: 1,
-  groups: [true, true, true, true, true, true],
-  tone_map: 0,
-  emissive_red: 2,
-  perceptual_grain: true,
-  values: [
-    0.85, 0.85, 0.25, 0.45, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.2, 0.1,
-    16.0, 0.5, 0.4, 0.0, 0.0, 0.25, 0.0, 0.5,
-  ],
-};
+const PRESET_ONE = JSON.parse(await readFile('packages/renodx-nioh3-sdr/preset-1.json', 'utf8'));
+assert.equal(PRESET_ONE.groups.length, 6);
+assert.equal(PRESET_ONE.values.length, 21);
 
 const MANIFESTS = {
   reshade: {
@@ -78,11 +70,26 @@ function mockDesktop({ locale, theme, presetOne, manifests }) {
   const digest = 'a'.repeat(64);
   const state = (window.__visualFixture = {
     calls: [],
+    violations: [],
+    revision: 1,
+    commits: [],
+    defer: null,
+    cancelPicker: false,
+    pendingSettings: false,
+    pendingInspection: false,
+    failInspections: 0,
     links: [],
     failNext: null,
     nextSaveSync: 'acknowledged',
     inspection: {
       game_dir: 'D:/SteamLibrary/steamapps/common/Nioh3',
+      inspection_token: 'inspection-1',
+      loader_conflict: null,
+      addon_path: null,
+      managed_missing: [],
+      managed_modified: [],
+      settings_pending: false,
+      settings_status: 'missing',
       game_running: false,
       dxgi: { status: 'Missing' },
       addon: { status: 'Missing' },
@@ -90,12 +97,14 @@ function mockDesktop({ locale, theme, presetOne, manifests }) {
       active_backup: null,
       pending_recovery: false,
       settings_invalid: false,
-      settings: undefined,
+      settings: structuredClone(presetOne),
       live_sync: 'idle',
       hdr: {
         windows: 'enabled',
         game: 'disabled',
         active_displays: 2,
+        queried_displays: 2,
+        indeterminate_displays: 0,
         hdr_displays: 1,
         config_path: 'C:/Users/fixture/AppData/Local/KoeiTecmo/NIOH3/config.xml',
       },
@@ -136,71 +145,119 @@ function mockDesktop({ locale, theme, presetOne, manifests }) {
       state.links.push(name);
     },
     windowAction: async () => null,
-    gameInstallation: async () => ({
+    gameInstallation: async action => {
+      if (action === 'select') {
+        state.inspection.game_dir = 'D:/Chosen/Nioh3';
+        state.inspection.inspection_token = 'inspection-' + ++state.revision;
+      }
+      return {
       executable: 'D:/SteamLibrary/steamapps/common/Nioh3/Nioh3.exe',
       file_version: '3.1.1.0',
       restart_required: false,
       source: 'automatic',
       identity_error: null,
       compatibility: { status: 'known', features: {} },
-    }),
+      };
+    },
     visualAddon: async (params) => {
       state.calls.push(structuredClone(params));
-      if (params.action === 'live_status') {
-        return {
-          game_running: state.inspection.game_running,
-          live_sync: state.inspection.live_sync,
-        };
+      const { action } = params;
+      const unexpected = reason => {
+        state.violations.push(reason);
+        throw Error(reason);
+      };
+      if (action === 'inspect') {
+        if (state.failInspections > 0) {
+          state.failInspections--;
+          throw Error('VISUAL_IO_FAILED');
+        }
+        return structuredClone(state.inspection);
       }
-      if (state.failNext && params.action !== 'inspect') {
+      if (!params.inspection_token || ['unavailable', 'refresh_required'].includes(params.inspection_token)) {
+        unexpected('Attempted an unbound ' + action);
+      }
+      if (action === state.defer) {
+        state.defer = null;
+        await new Promise(resolve => { state.release = () => { state.release = null; resolve(); }; });
+      }
+      const info = state.inspection;
+      if (params.inspection_token !== info.inspection_token) throw Error('VISUAL_FILES_CHANGED');
+      if (action === 'live_status') return { game_running: info.game_running, live_sync: info.live_sync };
+      if (state.failNext) {
         const code = state.failNext;
         state.failNext = null;
-        throw new Error(code);
+        throw Error(code);
       }
-      if (params.action === 'inspect') {
-        return structuredClone(state.inspection);
+      const settingsWrite = action === 'save_settings' || action === 'apply_preset';
+      if (!settingsWrite && info.game_running) unexpected('File mutation while running');
+      switch (action) {
+        case 'quick_install':
+        case 'install':
+        case 'update': {
+          if (info.loader_conflict || info.managed_modified.length || info.pending_recovery) unexpected('Blocked install');
+          if (JSON.stringify(params.move_other_addons) !== JSON.stringify(info.other_addons)) unexpected('Wrong inventory');
+          if (action !== 'quick_install' && state.cancelPicker) {
+            state.cancelPicker = false;
+            return null;
+          }
+          if (action === 'quick_install' || params.import_reshade) {
+            info.dxgi = { status: 'ReshadeAddon', sha256: manifests.reshade.dll_sha256, version: '6.9.1.2251' };
+          }
+          if (action === 'quick_install' || params.import_addon || params.download) {
+            info.addon = { status: 'Installed', sha256: manifests.renodx.sha256, managed: true };
+          }
+          info.other_addons = [];
+          info.active_backup ??= 'backup-20261225-001';
+          info.managed_missing = [];
+          if (action === 'quick_install') {
+            if (info.settings_status === 'missing' && !state.pendingSettings) {
+              info.settings = structuredClone(presetOne);
+              info.settings_status = 'valid';
+            }
+            info.settings_pending = info.settings_status !== 'valid';
+          }
+          break;
+        }
+        case 'uninstall':
+          if (!info.active_backup || info.managed_modified.length) unexpected('Invalid restore');
+          Object.assign(info, { dxgi: { status: 'Missing' }, addon: { status: 'Missing' }, active_backup: null,
+            managed_missing: [], settings_pending: false });
+          break;
+        case 'recover':
+          if (!info.pending_recovery) unexpected('No recovery due');
+          info.pending_recovery = false;
+          break;
+        case 'save_settings':
+        case 'apply_preset':
+          if (info.settings_status === 'unreadable' || (info.settings_invalid && params.preset !== 'one')) {
+            unexpected('Attempted destructive implicit reset');
+          }
+          if (action === 'save_settings') info.settings = structuredClone(params.settings);
+          else if (params.preset === 'off') info.settings.groups.fill(false);
+          else if (params.preset === 'one') info.settings = structuredClone(presetOne);
+          else unexpected('Unknown preset');
+          Object.assign(info, { settings_status: 'valid', settings_invalid: false, settings_pending: false,
+            live_sync: info.game_running ? state.nextSaveSync : 'saved_only' });
+          break;
+        default: unexpected('Unexpected visual action ' + action);
       }
-      if (params.action === 'quick_install') {
-        state.inspection = {
-          ...state.inspection,
-          dxgi: { status: 'ReshadeAddon', sha256: manifests.reshade.dll_sha256, version: '6.9.1.2251' },
-          addon: { status: 'Installed', sha256: manifests.renodx.sha256, managed: true },
-          other_addons: [],
-          active_backup: 'backup-20261225-001',
-          pending_recovery: false,
-          settings_invalid: false,
-          settings: structuredClone(presetOne),
-        };
-        return structuredClone(state.inspection);
+      state.commits.push({ action, game_dir: info.game_dir, token: params.inspection_token });
+      info.inspection_token = 'inspection-' + ++state.revision;
+      const receipt = {
+        active_backup: info.active_backup, pending_recovery: info.pending_recovery,
+        settings_pending: info.settings_pending, inspection_pending: state.pendingInspection,
+        outcome: state.pendingInspection ? 'committed_inspection_pending'
+          : info.settings_pending ? 'committed_settings_pending' : 'committed',
+      };
+      if (state.pendingInspection) {
+        state.pendingInspection = false;
+        return { ...receipt, game_running: true, inspection_token: 'refresh_required' };
       }
-      if (params.action === 'uninstall') {
-        state.inspection = {
-          ...state.inspection,
-          dxgi: { status: 'Missing' },
-          addon: { status: 'Missing' },
-          active_backup: null,
-          settings: undefined,
-        };
-        return structuredClone(state.inspection);
-      }
-      if (params.action === 'save_settings') {
-        state.inspection = {
-          ...state.inspection,
-          settings: structuredClone(params.settings),
-          settings_invalid: false,
-          live_sync: state.nextSaveSync,
-        };
-        return structuredClone(state.inspection);
-      }
-      if (params.action === 'apply_preset') {
-        state.inspection = {
-          ...state.inspection,
-          settings: structuredClone(presetOne),
-          settings_invalid: false,
-        };
-        return structuredClone(state.inspection);
-      }
-      return structuredClone(state.inspection);
+      const fields = settingsWrite ? {
+        inspection_token: info.inspection_token, game_running: info.game_running, live_sync: info.live_sync,
+        settings_status: info.settings_status, settings_invalid: false, settings: info.settings,
+      } : info;
+      return structuredClone({ ...fields, ...receipt });
     },
   };
   window.operations = {
@@ -258,6 +315,8 @@ const report = {
   viewport: { width: 1020, height: 640 },
   checks: [],
   screenshots: [],
+  boundary: "Synthetic browser bridge only. No native code, game or packaged installation was exercised.",
+  binaryFixtures: [],
   failures: [],
 };
 
@@ -324,7 +383,281 @@ async function capture(page, name) {
   report.screenshots.push(path);
 }
 
+async function assertSettings(page, expected, label) {
+  const actual = await page.locator('.visual-addon fieldset').evaluate(node => {
+    const selectors = node.querySelectorAll('select');
+    return {
+      groups: [...node.querySelectorAll('details')].map(el => el.querySelector('input[type=checkbox]').checked),
+      tone_map: Number(selectors[0].value), emissive_red: Number(selectors[1].value),
+      perceptual_grain: [...node.querySelectorAll('input[type=checkbox]')].at(-1).checked,
+      values: [...node.querySelectorAll('input[type=range]')].sort((a, b) =>
+        Number(a.dataset.sliderIndex) - Number(b.dataset.sliderIndex)).map(el => Number(el.value)),
+    };
+  });
+  assert.deepEqual({ version: 1, ...actual }, expected, label);
+  check(label + ' all groups and sliders', actual.groups.length + actual.values.length, 27);
+}
+
+async function assertContrast(page, theme) {
+  const ratio = await page.locator('[data-testid="visual-addon-hdr-banner"]').evaluate(el => {
+    const style = getComputedStyle(el);
+    const ctx = document.createElement('canvas').getContext('2d');
+    function luminance(color) {
+      ctx.fillStyle = color;
+      ctx.fillRect(0, 0, 1, 1);
+      const [r, g, b] = [...ctx.getImageData(0, 0, 1, 1).data].map(c => c / 255)
+        .map(c => c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    }
+    const bg = luminance(style.backgroundColor), fg = luminance(style.color);
+    return (Math.max(bg, fg) + 0.05) / (Math.min(bg, fg) + 0.05);
+  });
+  check(theme + ' HDR text contrast >= 4.5', ratio >= 4.5);
+}
+
+async function exerciseHardening(page, spec) {
+  const panel = page.locator('.visual-addon');
+  const button = action => panel.locator('[data-action="' + action + '"]');
+  const idle = () => page.locator('.visual-addon[data-panel-phase="idle"]').waitFor();
+  const failed = () => page.locator('.visual-addon[data-panel-phase="failed"]').waitFor();
+  const fixture = async (info = {}, state = {}) => {
+    await page.evaluate(({ info, state }) => {
+      const model = window.__visualFixture;
+      Object.assign(model, state);
+      Object.assign(model.inspection, { inspection_token: 'inspection-' + ++model.revision }, info);
+    }, { info, state });
+    await button('inspect').click();
+    await idle();
+  };
+  const run = async name => { await button(name).click(); await idle(); };
+  const release = async () => {
+    await page.waitForFunction(() => !!window.__visualFixture.release);
+    await page.evaluate(() => window.__visualFixture.release());
+  };
+  const edits = async action => page.evaluate(action => window.__visualFixture.calls.filter(c => c.action === action), action);
+  const slider = page.locator('.visual-addon-slider input[type="range"]').first();
+  const sync = page.locator('[data-testid="settings-sync"]');
+  const manual = page.locator('[data-testid="visual-addon-manual"]');
+  const openManual = async open => {
+    if (await manual.evaluate(el => el.open) !== open) await manual.locator('summary').click();
+  };
+  const clean = { dxgi: { status: 'Missing' }, addon: { status: 'Missing' }, active_backup: null,
+    game_running: false, live_sync: 'idle', settings: PRESET_ONE, settings_status: 'missing',
+    settings_invalid: false, settings_pending: false, loader_conflict: null, addon_path: null,
+    managed_missing: [], managed_modified: [], other_addons: [] };
+  const full = { status: 'ReshadeAddon', sha256: MANIFESTS.reshade.dll_sha256 };
+  const installed = { status: 'Installed', sha256: MANIFESTS.renodx.sha256, managed: true };
+
+  // The current slider is open from S5b. A failed save reverts, newer success retires the error.
+  await page.evaluate(() => { window.__visualFixture.failNext = 'VISUAL_IO_FAILED'; });
+  await slider.fill('0.71');
+  await failed();
+  assert.equal(await slider.inputValue(), '0.6');
+  assert.notEqual(await sync.innerText(), spec.ackText);
+  await page.evaluate(() => { Object.assign(window.__visualFixture, {
+    defer: 'save_settings', failNext: 'VISUAL_IO_FAILED', nextSaveSync: 'acknowledged',
+  }); });
+  await slider.fill('0.72');
+  await page.waitForFunction(() => !!window.__visualFixture.release);
+  await slider.fill('0.73');
+  await release();
+  await idle();
+  await page.getByText(spec.ackText).waitFor();
+  assert.equal(await slider.inputValue(), '0.73');
+  assert.equal(await panel.locator('[data-error-code]').count(), 0);
+  const saves = (await edits('save_settings')).length;
+  await page.evaluate(() => { window.__visualFixture.defer = 'save_settings'; });
+  await slider.fill('0.74');
+  await page.waitForFunction(() => !!window.__visualFixture.release);
+  await slider.fill('0.75');
+  await page.locator('nav.nav > button').first().click();
+  await panel.waitFor({ state: 'detached' });
+  await page.locator('nav.nav > button').last().click();
+  await panel.locator('[data-action="inspect"]:disabled').waitFor();
+  await release();
+  await idle();
+  const pendingSaves = (await edits('save_settings')).slice(saves);
+  assert.deepEqual(pendingSaves.map(p => p.settings.values[0]), [0.74, 0.75]);
+  assert.notEqual(pendingSaves[0].inspection_token, pendingSaves[1].inspection_token);
+  assert.equal(await slider.inputValue(), '0.75');
+  assert.equal(await sync.innerText(), spec.ackText);
+  check(spec.code + ' remounted save queue advances token exactly once per revision', true);
+  await page.evaluate(() => { Object.assign(window.__visualFixture.inspection, { game_running: false, live_sync: 'pending' }); });
+  await page.waitForFunction(() => !document.querySelector('[data-action="uninstall"]').disabled);
+  await page.evaluate(() => { window.__visualFixture.inspection.game_running = true; });
+  await page.waitForFunction(() => document.querySelector('[data-action="uninstall"]').disabled);
+  assert.doesNotMatch(await sync.innerText(), /等待|Waiting|待って/);
+  check(spec.code + ' rollback, newer revision, exit and restart', true);
+
+  const custom = structuredClone(PRESET_ONE);
+  custom.values[0] = 0.75;
+  await fixture({ game_running: false });
+  await run('uninstall');
+  await run('quick-install');
+  await assertSettings(page, custom, spec.code + ' reinstall preserves tuning');
+  await run('preset-off');
+  await assertSettings(page, { ...custom, groups: Array(6).fill(false) }, spec.code + ' Off preserves values');
+  assert.notEqual(await button('quick-install').innerText(), spec.enabledCta);
+  await run('preset-one');
+  await assertSettings(page, PRESET_ONE, spec.code + ' explicit reset');
+
+  for (const status of ['invalid', 'oversized', 'unreadable']) {
+    await fixture({ ...clean, settings_status: status, settings_invalid: true });
+    await run('quick-install');
+    assert.equal(await panel.getAttribute('data-settings-status'), status);
+    assert.ok(await panel.locator('[data-testid="settings-pending"]').isVisible());
+    assert.ok(await button('uninstall').isEnabled());
+    assert.ok(await button('preset-off').isDisabled());
+    assert.equal(await button('preset-one').isDisabled(), status === 'unreadable');
+    await assertCleanLayout(page, spec.code + '-' + status, spec.forbidCjk);
+    if (status !== 'unreadable') await run('preset-one');
+  }
+  await fixture(clean, { pendingSettings: true });
+  await run('quick-install');
+  await panel.locator('[data-testid="settings-pending"]').waitFor();
+  await run('preset-one');
+  assert.equal(await panel.locator('[data-testid="settings-pending"]').count(), 0);
+  await fixture(clean, { pendingSettings: false, pendingInspection: true });
+  await page.evaluate(() => { window.__visualFixture.failInspections = 1; });
+  await run('quick-install');
+  assert.ok(await panel.locator('[data-testid="inspection-pending"]').isVisible());
+  assert.ok(await button('quick-install').isDisabled());
+  assert.ok(await button('uninstall').isDisabled());
+  await run('inspect');
+  assert.ok(await button('uninstall').isEnabled());
+  check(spec.code + ' committed outcomes are recoverable', true);
+
+  const literal = '装备  VISUAL_FILES_CHANGED.addon';
+  const files = [{ name: literal, sha256: '9'.repeat(64) }, { name: 'second.addon64', sha256: '8'.repeat(64) }];
+  const path = 'D:/武功  VISUAL_FILES_CHANGED';
+  for (const conflict of ['custom_path', 'disabled', 'invalid_config']) {
+    await fixture({ ...clean, game_dir: path, other_addons: files, loader_conflict: conflict, addon_path: path + '/  mods' });
+    assert.ok(await panel.locator('[data-loader-conflict="' + conflict + '"]').isVisible());
+    assert.deepEqual(await panel.locator('code.visual-addon-path').allTextContents(), [path, path + '/  mods']);
+    const boxes = panel.locator('[data-testid="visual-addon-conflicts"] input');
+    assert.equal(await boxes.count(), 2);
+    assert.ok(await boxes.first().isDisabled());
+    assert.ok(await button('quick-install').isDisabled());
+    assert.equal(await panel.locator('[data-testid="visual-addon-conflicts"] code').first().textContent(), literal);
+  }
+  await fixture({ ...clean, other_addons: files }, { defer: 'quick_install' });
+  const consents = panel.locator('[data-testid="visual-addon-conflicts"] input');
+  await consents.first().check();
+  assert.ok(await button('quick-install').isDisabled());
+  await consents.last().check();
+  const before = (await edits('quick_install')).length;
+  await button('quick-install').click();
+  await page.waitForFunction(() => !!window.__visualFixture.release);
+  assert.ok(await consents.first().isDisabled());
+  assert.deepEqual((await edits('quick_install')).at(-1).move_other_addons, files);
+  await page.locator('nav.nav > button').first().click();
+  await panel.waitFor({ state: 'detached' });
+  await page.locator('nav.nav > button').last().click();
+  await panel.waitFor();
+  assert.ok(await button('quick-install').isDisabled());
+  await page.evaluate(() => {
+    const state = window.__visualFixture;
+    Object.assign(state.inspection, { game_dir: 'E:/Other', inspection_token: 'changed-target' });
+  });
+  await release();
+  await failed();
+  assert.equal(await panel.locator('code.visual-addon-path').first().textContent(), 'E:/Other');
+  assert.equal(await consents.first().isChecked(), false);
+  assert.equal((await edits('quick_install')).length, before + 1);
+  assert.ok(await page.evaluate(() => window.__visualFixture.commits.every(c => c.game_dir !== 'E:/Other')));
+  check(spec.code + ' literal conflict identity and route ownership', true);
+
+  for (const token of ['refresh_required', 'unavailable']) {
+    const count = (await edits('inspect')).length;
+    await fixture({ ...clean, inspection_token: token });
+    assert.ok((await edits('inspect')).length >= count + 2);
+    assert.ok(await button('quick-install').isDisabled());
+    assert.equal(await button('preset-one').count(), 0);
+  }
+  await fixture({ ...clean, game_dir: null, inspection_token: 'unavailable' });
+  await run('select-game-exe');
+  assert.equal(await panel.locator('code.visual-addon-path').first().textContent(), 'D:/Chosen/Nioh3');
+
+  const missing = { ...clean, dxgi: full, active_backup: 'original', managed_missing: ['renodx-nioh3-sdr.addon64'] };
+  await fixture(missing);
+  assert.ok(await button('quick-install').isDisabled());
+  assert.ok(await button('uninstall').isEnabled());
+  await panel.locator('[data-testid="managed-missing"] input').check();
+  await run('quick-install');
+  assert.equal(await page.evaluate(() => window.__visualFixture.inspection.active_backup), 'original');
+  await fixture({ managed_modified: ['dxgi.dll'] });
+  await panel.locator('[data-testid="managed-modified"]').waitFor();
+  assert.ok(await button('quick-install').isDisabled());
+  assert.ok(await button('uninstall').isDisabled());
+  await fixture({ managed_modified: [], pending_recovery: true });
+  await run('recover');
+  assert.equal(await button('recover').count(), 0);
+
+  const hdr = { active_displays: 2, queried_displays: 1, indeterminate_displays: 1, hdr_displays: 0,
+    windows: 'disabled', game: 'disabled' };
+  await fixture({ ...clean, hdr });
+  assert.ok(await panel.locator('.visual-addon-banner.is-info[role=status]').isVisible());
+  assert.match(
+    await panel.locator('[data-testid="hdr-coverage"]').innerText(),
+    spec.code === 'ja-JP' ? /2 台中 1 台/ : /1\/2/,
+  );
+  assert.ok(await button('quick-install').isEnabled());
+  await page.evaluate(() => {
+    window.__visualFixture.inspection.hdr.hdr_displays = 1;
+    window.dispatchEvent(new Event('focus'));
+  });
+  await panel.locator('.visual-addon-banner.is-warn').waitFor();
+  assert.ok(await button('quick-install').isEnabled());
+  await assertContrast(page, spec.code + ' light');
+  await button('quick-install').focus();
+  await page.keyboard.press('Tab');
+  assert.ok(await button('inspect').evaluate(el => document.activeElement === el &&
+    el.matches(':focus-visible') && getComputedStyle(el).outlineStyle !== 'none'));
+  await page.setViewportSize({ width: 820, height: 740 });
+  await assertCleanLayout(page, spec.code + '-narrow', spec.forbidCjk);
+  await page.setViewportSize({ width: 1020, height: 640 });
+
+  for (const code of ['VISUAL_DOWNLOAD_INVALID', 'VISUAL_FILE_INVALID', 'VISUAL_ADDON_INVALID',
+    'VISUAL_RESHADE_DOWNLOAD_UNAVAILABLE', 'VISUAL_RESHADE_ARCHIVE_INVALID', 'VISUAL_ADDON_RELEASE_UNAVAILABLE',
+    'VISUAL_RESHADE_INVALID', 'VISUAL_RESHADE_STANDARD_UNSUPPORTED', 'VISUAL_HASH_MISMATCH',
+    'VISUAL_RECOVERY_REQUIRED: VISUAL_FILES_CHANGED', 'VISUAL_LOADER_CONFLICT']) {
+    await openManual(false);
+    await fixture(clean, { failNext: code });
+    await button('quick-install').click();
+    await failed();
+    const outer = code.split(':')[0];
+    await panel.locator('[data-error-code="' + outer + '"]').waitFor();
+    const fallback = !['VISUAL_LOADER_CONFLICT', 'VISUAL_RECOVERY_REQUIRED'].includes(outer);
+    if (fallback) await panel.locator('details.visual-addon-manual[open]').waitFor();
+    assert.equal(await manual.evaluate(el => el.open), fallback);
+    if (code === 'VISUAL_HASH_MISMATCH') assert.match(await panel.locator('[data-error-code]').innerText(), /SHA-256/);
+  }
+  await fixture({ ...clean, dxgi: full }, { cancelPicker: true });
+  await openManual(true);
+  assert.match(await panel.locator('[data-testid="addon-release"]').getAttribute('href'), /releases\/tag\/renodx-1\.3\.0$/);
+  await run('manual-install');
+  assert.equal((await edits('install')).at(-1).import_reshade, false);
+  assert.ok(await button('quick-install').isEnabled());
+  await run('manual-install');
+  await run('manual-install');
+  assert.equal((await edits('update')).at(-1).import_addon, true);
+  await fixture({ ...clean, dxgi: full, addon: { ...installed, sha256: '0'.repeat(64) } });
+  await run('quick-install');
+  assert.equal((await button('quick-install').innerText()).trim(), spec.enabledCta);
+  check(spec.code + ' token, drift, recovery, partial HDR, source failures and picker sequence', true);
+}
+
 try {
+  // These checks validate fixture availability only. Native PE/SFX checks belong to the Rust suite.
+  for (const name of ['NIOH3_TEST_RENODX_ADDON', 'NIOH3_TEST_RESHADE_ADDON_EXE', 'NIOH3_TEST_RESHADE_STD_EXE']) {
+    const path = process.env[name];
+    const entry = { name, fixture: path === undefined ? 'skipped' : 'missing', nativeProbe: 'not_run' };
+    report.binaryFixtures.push(entry);
+    if (path === undefined) continue;
+    const file = await stat(path).catch(() => null);
+    assert.ok(file?.isFile() && file.size > 0, name + ' configured fixture missing or empty');
+    entry.fixture = 'present';
+  }
   browser = await chromium.launch({ headless: true });
 
   for (const spec of LOCALES) {
@@ -337,6 +670,8 @@ try {
     const primaryBtn = page.locator('[data-action="quick-install"]');
     check(`${spec.code} S1 CTA label`, (await primaryBtn.innerText()).trim(), spec.enableCta);
     check(`${spec.code} S1 CTA enabled`, await primaryBtn.isEnabled());
+    assert.equal(await page.locator('.visual-addon').getAttribute('data-settings-status'), 'missing');
+    assert.match(await page.locator('[data-testid="settings-sync"]').innerText(), /1/);
     await assertCleanLayout(page, `${spec.code}-S1-before`, spec.forbidCjk);
     await capture(page, `visual-addon-${spec.code}-s1-clean-hdr`);
 
@@ -348,7 +683,7 @@ try {
     check(`${spec.code} S1 quick_install called once`, s1QuickCalls.length, 1);
     check(`${spec.code} S1 CTA shows enabled`, (await primaryBtn.innerText()).trim(), spec.enabledCta);
     check(`${spec.code} S1 CTA disabled when ready`, await primaryBtn.isDisabled());
-    check(`${spec.code} S1 Preset 1 sliders visible`, (await page.locator('.visual-addon-slider').count()) > 0);
+    await assertSettings(page, PRESET_ONE, spec.code + ' canonical preset');
     await assertCleanLayout(page, `${spec.code}-S1-after`, spec.forbidCjk);
     await capture(page, `visual-addon-${spec.code}-s1-installed`);
 
@@ -368,7 +703,7 @@ try {
         ...window.__visualFixture.inspection,
         dxgi: { status: 'ReshadeStandard', sha256: '1'.repeat(64), version: '6.9.1.2253' },
         addon: { status: 'Missing' },
-        hdr: { windows: 'disabled', game: 'disabled', active_displays: 1, hdr_displays: 0, config_path: null },
+        hdr: { windows: 'disabled', game: 'disabled', active_displays: 1, queried_displays: 1, indeterminate_displays: 0, hdr_displays: 0, config_path: null },
       };
     });
     await page.locator('[data-action="inspect"]').click();
@@ -392,7 +727,6 @@ try {
         addon: { status: 'Missing' },
         other_addons: [{ name: 'other.addon64', sha256: '3'.repeat(64) }],
         active_backup: null,
-        settings: undefined,
       };
     });
     await page.locator('[data-action="inspect"]').click();
@@ -422,7 +756,6 @@ try {
         addon: { status: 'Missing' },
         other_addons: [],
         active_backup: null,
-        settings: undefined,
       };
       window.__visualFixture.failNext = 'VISUAL_NETWORK_FAILED';
     });
@@ -433,6 +766,7 @@ try {
     const alert = page.locator('[role="alert"][data-error-code="VISUAL_NETWORK_FAILED"]');
     check(`${spec.code} S4 error alert visible`, await alert.isVisible());
     const manualDetails = page.locator('[data-testid="visual-addon-manual"]');
+    await page.locator('[data-testid="visual-addon-manual"][open]').waitFor();
     check(`${spec.code} S4 manual details auto-expanded`, await manualDetails.evaluate((el) => el.open));
     const manualText = await manualDetails.innerText();
     check(`${spec.code} S4 no-effect-packs instruction visible`, manualText.includes(spec.noEffectsNeedle));
@@ -448,6 +782,7 @@ try {
         addon: { status: 'Installed', sha256: 'e'.repeat(64), managed: true },
         active_backup: 'backup-20261225-001',
         settings: structuredClone(presetOne),
+        settings_status: 'valid',
         live_sync: 'idle',
       };
       window.__visualFixture.nextSaveSync = 'acknowledged';
@@ -474,6 +809,8 @@ try {
     const links = await page.evaluate(() => window.__visualFixture.links);
     check(`${spec.code} S5b ruaavictor link opened`, links.includes('ruaavictor'));
 
+    await exerciseHardening(page, spec);
+    assert.deepEqual(await page.evaluate(() => window.__visualFixture.violations), []);
     await page.context().close();
     activePage = undefined;
   }
@@ -481,6 +818,7 @@ try {
   // Dark theme visual verification pass (zh-CN)
   const darkPage = await openPanel('zh-CN', 'dark');
   await assertCleanLayout(darkPage, 'zh-CN-dark', false);
+  await assertContrast(darkPage, 'zh-CN dark');
   await capture(darkPage, 'visual-addon-zh-CN-dark');
   await darkPage.context().close();
   activePage = undefined;

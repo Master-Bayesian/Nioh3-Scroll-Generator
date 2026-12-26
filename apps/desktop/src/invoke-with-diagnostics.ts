@@ -26,137 +26,219 @@ const TRACED_CHANNELS = new Set([
   "operations:execute",
   "operations:cancel",
   "review:prepare-cart",
+  "review:visual-addon",
   "review:update",
 ]);
 
-const loadoutMethods = new Set(["save.loadout_index","runtime.loadout_index","save.loadout_detail",
-  "runtime.loadout_detail","save.loadout_review","save.prepare_loadout_items","save.prepare_loadout_preset","save.prepare_loadout_equip"]);
-function loadoutMetadata(method:string, started:number, input:unknown, failed:boolean) {
-  const params = (input as {params?:{package?:unknown;choices?:unknown;selected_refs?:unknown}} | null)?.params;
-  const refs = params?.choices ?? params?.selected_refs;
-  return "[loadout] " + JSON.stringify({method,elapsed_ms:Date.now()-started,
-    bytes:typeof params?.package === "string" ? new TextEncoder().encode(params.package).length : 0,
-    count:Array.isArray(refs) ? Math.min(30,refs.length) : 0, code:failed ? "LOADOUT_FAILED" : undefined});
-}
-
+const loadoutMethods = new Set([
+  "save.loadout_index", "runtime.loadout_index", "save.loadout_detail", "runtime.loadout_detail",
+  "save.loadout_review", "save.prepare_loadout_items", "save.prepare_loadout_preset", "save.prepare_loadout_equip",
+]);
 const routine = /^(save|runtime|search)\.(equipment_affix_search|equipment_rules|equipment_selection|equipment_definitions|effect_values|character(?:_snapshot)?|inventory(?:_snapshot)?|backups|skill_capacity|catalog|equipment_(?:grace_)?seeds|title_progress_snapshot|prestige_snapshot|player_resources|shura_jade_snapshot)$/;
-const CLOSED_TOKEN = /^[a-z0-9_]{1,40}$/;
+const playerWrites = new Set(["runtime.player_edit", "runtime.player_recover", "runtime.player_status"]);
+const observation = new Set(["operations:snapshot", "operations:current", "operations:cancel"]);
+const otherMethods = /^(?:runtime\.(?:(?:title_progress|prestige|shura_jade)_(?:status|recover|edit)|(?:count|live_add|live_batch|equipment_add)_(?:prepare|execute|recover|cancel|status)|(?:start|stop)_override|status|scroll_edit_prepare|character_edit|menu_selection|compatibility|reset_live_add_lock|skill_capacity_markers|generate|search|capture_grace|apply_equipment_batch|equipment_batch_status|equipment_unlock_all)|save\.(?:commit|operation|operations|prepare_(?:edit|delete|restore|resign|install|install_many|equipment_batch|equipment_unlock_all|character_edit)|discover|register|audit_scrolls|discard|grace_search|recycle_backups|shura_jade_prepare)|(?:save|runtime)\.(?:equipment_collection|equipment_batch_review|equipment_unlock_preview|scroll_completion_predict|scroll_completion_plan)|catalog\.import_names)$/;
+const visualActions = new Set([
+  "inspect", "live_status", "quick_install", "install", "update", "uninstall", "recover", "save_settings", "apply_preset",
+]);
+const knownChannels = new Set([
+  ...TRACED_CHANNELS, ...observation, "operations:resign", "core:catalog", "core:snapshot", "core:current",
+  "core:handshake", "core:recommended-level", "core:feasibility", "pc30001:catalog", "review:game-installation",
+  "review:favorites", "review:auxiliary", "review:preview", "review:retain", "review:release", "support:ready",
+  "support:reset", "support:diagnostics", "support:export", "review:export-loadout", "review:reveal-exported-loadout",
+]);
+
+// Keep the vocabulary explicit. Shape checks alone also admit identifiers, paths
+// disguised as tokens and arbitrary strings supplied by a mismatched worker.
+const diagnosticCodes = new Set([
+  "AFFIX_BOUNDS", "AFFIX_BUSY", "AFFIX_PREVIEW", "AFFIX_QUERY_INVALID", "AFFIX_WORKER_FAILED", "BROKER_FAILED",
+  "CATALOG_UNAVAILABLE", "CONTRACT_MISMATCH", "CURSOR_STALE", "EXPORTED_LOADOUT_NOT_FOUND",
+  "FILE_VERSION_UNREADABLE", "FRAME_TOO_LARGE", "GAME_EXECUTABLE_AMBIGUOUS", "GAME_EXECUTABLE_INVALID",
+  "GAME_EXECUTABLE_NOT_FOUND", "GAME_EXECUTABLE_SELECTION_INVALID", "GAME_EXECUTABLE_UNREADABLE",
+  "GAME_EXECUTABLE_UNSUPPORTED", "GAME_INSTALL_CONFIG_INVALID", "GAME_INSTALL_INSPECTION_FAILED",
+  "GAME_RUNNING", "GAME_RUNNING_CLOSE_REQUIRED", "GAME_VERSION_MALFORMED", "GAME_VERSION_MISMATCH",
+  "GAME_VERSION_UNAVAILABLE", "GAME_VERSION_UNREADABLE", "GAME_VERSION_UNSUPPORTED",
+  "GAME_VERSION_UNSUPPORTED_PLATFORM", "HANDSHAKE_REQUIRED", "INVALID_BUDGET", "INVALID_FRAME_SIZE",
+  "INVALID_LOADOUT_EXPORT", "INVALID_LOADOUT_RESULT", "INVALID_REQUEST", "INVALID_ROLE",
+  "INVALID_TITLE_PROGRESS_RESULT", "INVALID_WORKER_RESPONSE", "JADE_BUDGET_UNDERFLOW",
+  "JADE_GAIN_DELTA_INVALID", "JADE_HELD_CAPACITY", "JADE_LEDGER_UNAVAILABLE", "JADE_NOTIFICATION_UNAVAILABLE",
+  "JADE_OVERFLOW", "JADE_READ_DENIED", "JADE_STACK_ABSENT", "JADE_STAT_UNAVAILABLE", "JOB_OBSERVE_FAILED",
+  "LOADOUT_AMBIGUOUS", "LOADOUT_CAPACITY", "LOADOUT_COVERAGE_INCOMPLETE", "LOADOUT_EQUIP_INCOMPATIBLE",
+  "LOADOUT_EQUIP_NO_CHANGES", "LOADOUT_EXPORT_FAILED", "LOADOUT_FAILED", "LOADOUT_FIELD",
+  "LOADOUT_ITEM_IN_STORAGE", "LOADOUT_LAYOUT", "LOADOUT_MISSING_ITEMS", "LOADOUT_PACKAGE",
+  "LOADOUT_PRESET_FULL", "LOADOUT_PRESET_NAME_INVALID", "LOADOUT_PRESET_OCCUPIED", "LOADOUT_REFERENCE",
+  "LOADOUT_REVEAL_FAILED", "LOADOUT_STALE", "LOADOUT_UNSUPPORTED", "OFFLINE_WORKER_CLOSED", "OPERATION_FAILED",
+  "OPERATION_REJECTED", "PACKAGE_VERIFICATION_FAILED", "PC30001_INVALID_DATA", "PC30001_SOURCE_MISSING",
+  "PLAYER_RESOURCE_AMBIGUOUS_PROCESS", "PLAYER_RESOURCE_CHARACTER_UNLOADED",
+  "PLAYER_RESOURCE_CLAN_CLOCK_UNAVAILABLE", "PLAYER_RESOURCE_CLAN_MIRROR_MISMATCH",
+  "PLAYER_RESOURCE_CLAN_RECORD_MISSING", "PLAYER_RESOURCE_CLAN_TENURE_BLOCKS_RANK",
+  "PLAYER_RESOURCE_GLORY_DESYNC", "PLAYER_RESOURCE_INGOT_ABSENT", "PLAYER_RESOURCE_INGOT_UNAVAILABLE",
+  "PLAYER_RESOURCE_LAYOUT_UNAVAILABLE", "PLAYER_RESOURCE_MODULE_UNAVAILABLE", "PLAYER_RESOURCE_NO_CHANGE",
+  "PLAYER_RESOURCE_OPEN_DENIED", "PLAYER_RESOURCE_PROCESS_ABSENT", "PLAYER_RESOURCE_REFUSED",
+  "PLAYER_RESOURCE_SNAPSHOT_STALE", "PLAYER_RESOURCE_UNSUPPORTED", "PLAYER_RESOURCE_VALUE_OUT_OF_RANGE",
+  "PLAYER_UNAVAILABLE", "PRESTIGE_CHARACTER_UNLOADED", "PRESTIGE_RECOVERY_REQUIRED", "PRESTIGE_REFUSED",
+  "PRESTIGE_STALE", "PRESTIGE_STATE_INVALID", "PRESTIGE_UNSUPPORTED", "PRIVATE_OPERATION_JOB", "READ_FAILED",
+  "REQUEST_REJECTED", "RESET_WORKER_BUSY", "RESOURCE_MISMATCH", "RUST_PROTECTED_WORKER_MISSING",
+  "RUST_WORKER_CHANGED", "RUST_WORKER_MISSING", "SAVE_COMMIT_UNCERTAIN", "SAVE_LOCKED", "SAVE_PLAN_EXPIRED",
+  "SAVE_PLAN_IDENTITY_MISMATCH", "SAVE_PLAN_MISMATCH", "SAVE_PRE_INTENT_REFUSED", "SAVE_UNREADABLE",
+  "SAVE_VIEW_STALE", "SEARCH_FAILED", "SOURCE_STALE", "TITLE_PROGRESS_CANCELLED",
+  "TITLE_PROGRESS_DISPATCH_UNCERTAIN", "TITLE_PROGRESS_GATE_UNVERIFIED", "TITLE_PROGRESS_IDLE_TIMEOUT",
+  "TITLE_PROGRESS_ID_CONFLICT", "TITLE_PROGRESS_MODE_BLOCKED", "TITLE_PROGRESS_NOT_INCREASING",
+  "TITLE_PROGRESS_OWNER_PENDING", "TITLE_PROGRESS_READBACK_MISMATCH", "TITLE_PROGRESS_READ_ONLY",
+  "TITLE_PROGRESS_RECEIPT_IO", "TITLE_PROGRESS_RECOVERY_REQUIRED", "TITLE_PROGRESS_REFUSED",
+  "TITLE_PROGRESS_REWARD_INVALID", "TITLE_PROGRESS_STALE", "TITLE_PROGRESS_TARGET_LIMIT",
+  "TITLE_PROGRESS_UNAVAILABLE", "TITLE_PROGRESS_UNSUPPORTED", "TOO_MANY_REQUESTS", "UNEXPECTED_RESPONSE_ID",
+  "UNSUPPORTED_EXECUTABLE_VERSION", "UNSUPPORTED_GAME_VERSION", "VISUAL_ADDON_INVALID",
+  "VISUAL_ADDON_RELEASE_UNAVAILABLE", "VISUAL_ADDON_REQUIRED", "VISUAL_CONFIRM_ADDON", "VISUAL_CONFIRM_DXGI",
+  "VISUAL_DOWNLOAD_INVALID", "VISUAL_FILES_CHANGED", "VISUAL_FILE_INVALID", "VISUAL_GAME_DIR_REQUIRED",
+  "VISUAL_GAME_STATE_UNKNOWN", "VISUAL_HASH_MISMATCH", "VISUAL_IO_FAILED", "VISUAL_LOADER_CONFLICT",
+  "VISUAL_NETWORK_FAILED", "VISUAL_OTHER_ADDONS_CONSENT", "VISUAL_RECOVERY_REQUIRED", "VISUAL_REQUEST_INVALID",
+  "VISUAL_RESHADE_ARCHIVE_INVALID", "VISUAL_RESHADE_DOWNLOAD_UNAVAILABLE", "VISUAL_RESHADE_INVALID",
+  "VISUAL_RESHADE_REQUIRED", "VISUAL_RESHADE_STANDARD_UNSUPPORTED", "VISUAL_SETTINGS_INVALID",
+  "WORKER_BACKEND_ESCAPES_PACKAGE", "WORKER_BACKEND_MALFORMED", "WORKER_BACKEND_MISSING",
+  "WORKER_BACKEND_RESOURCE_MISSING", "WORKER_BACKEND_ROLE_BINARY", "WORKER_BACKEND_ROLE_MISSING",
+  "WORKER_BACKEND_ROLE_NOT_PACKAGED", "WORKER_BACKEND_ROOTS_DISAGREE", "WORKER_BACKEND_SCHEMA_UNSUPPORTED",
+  "WORKER_BACKEND_UNREADABLE", "WORKER_BACKEND_UNSUPPORTED", "WORKER_ERROR", "WORKER_EXIT_UNKNOWN",
+  "WORKER_HANDSHAKE_FAILED", "WORKER_JOB_PENDING", "WORKER_NOT_SENT", "WORKER_PIPE_CLOSED",
+  "WORKER_RECONCILIATION_REQUIRED", "WORKER_START_FAILED", "WORKER_TIMEOUT", "WORKER_UNAVAILABLE",
+]);
+const knownReasons = new Set([
+  "signature_mismatch", "thresholds_mismatch", "wrapper_mismatch", "account_pointer_invalid",
+  "memory_read_failed", "value_out_of_range", "mirror_out_of_range", "glory_mirror_mismatch",
+  "unknown_current_clan", "current_clan_mirror_mismatch", "corrupted_clan_table", "contribution_overflow",
+  "state_changed_while_reading", "held_read_failed", "held_framing_mismatch", "held_unrecognized_item_flags",
+  "storage_read_failed", "storage_framing_mismatch", "storage_unrecognized_item_flags", "sequence_mismatch",
+  "mirror_mismatch", "record_missing", "clock_pointer_invalid", "clock_changed_while_reading",
+  "clock_frequency_invalid", "clock_arithmetic_out_of_bounds", "clock_platform_unsupported", "absent",
+  "blocked", "unknown",
+]);
+const knownStates = new Set([
+  "queued", "running", "cancel_requested", "cancelling", "completed", "failed", "cancelled",
+  "verified", "rejected", "uncertain", "expired", "partial", "rejected_before_dispatch", "not_applied",
+  "not_admitted", "pending", "none", "unknown", "committed", "committed_with_warning", "not_committed",
+  "dispatched_unverified", "prepared", "recovered", "released", "retained", "accepted", "unavailable", "ready",
+]);
 const PLAYER_RESOURCE_MODULES = ["ingot", "fragments", "glory", "clans"] as const;
 
-function safeToken(value: unknown): string | null {
-  return typeof value === "string" && CLOSED_TOKEN.test(value) ? value : null;
+type Data = Record<string, unknown>;
+type Fields = Record<string, string | number | boolean | undefined>;
+const object = (value: unknown): Data | null => value && typeof value === "object" ? value as Data : null;
+const counter = (value: unknown) =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+const known = (set: ReadonlySet<string>, value: unknown) =>
+  typeof value === "string" && set.has(value) ? value : undefined;
+function knownMethod(value: unknown) {
+  return typeof value === "string" && (routine.test(value) || playerWrites.has(value) ||
+    loadoutMethods.has(value) || otherMethods.test(value)) ? value : undefined;
 }
 
-function playerResourceModules(data: Record<string, unknown> | null): Record<string, unknown> | null {
-  const resources = data?.player_resources;
-  if (!resources || typeof resources !== "object") return null;
-  const modules = (resources as Record<string, unknown>).modules;
-  return modules && typeof modules === "object" ? (modules as Record<string, unknown>) : null;
+/** Extract the outer discriminator. The detail is untrusted, never a display or log field. */
+export function parseBackendError(error: unknown): { code: string; detail: string } {
+  const payload = object(error);
+  const text = typeof error === "string" ? error : payload?.message;
+  const raw = typeof text === "string" ? text.trim().replace(/^(?:(?:Uncaught\s+)?Error:\s*)+/, "") : "";
+  if (payload && "code" in payload) {
+    const code = payload.code;
+    if (typeof code !== "string" || !/^[A-Z][A-Z_0-9]{1,63}$/.test(code)) return { code: "", detail: "" };
+    return { code, detail: raw.startsWith(code + ":") ? raw.slice(code.length + 1).trim() : raw };
+  }
+  if (raw.startsWith("{")) {
+    try {
+      const parsed = object(JSON.parse(raw));
+      if (parsed && "code" in parsed) return parseBackendError(parsed);
+    } catch { /* A malformed envelope has no trustworthy discriminator. */ }
+    return { code: "", detail: "" };
+  }
+  const match = /^([A-Z][A-Z_0-9]{1,63})(?::\s*([\s\S]*))?$/.exec(raw);
+  return match ? { code: match[1], detail: match[2] ?? "" } : { code: "", detail: raw };
 }
 
-function playerResourceModulesSummary(data: Record<string, unknown> | null): string | undefined {
-  const modules = playerResourceModules(data);
-  if (!modules) return undefined;
+export function startupMetadata(detail: string) {
+  const match = /^(?:archive 03 member (\d{1,10}) )?origin=(host|catalog|offline_search|save|runtime) phase=(arguments|archive_member|resource_context|binary_identity|spawn|handshake|protocol|timeout|unknown_exit)(?: os_error=(\d{1,10}))?$/.exec(detail);
+  if (!match || Number(match[1]) > 0xffffffff || Number(match[4]) > 0xffffffff) return undefined;
+  return { origin: match[2], phase: match[3], member: match[1], os_error: match[4] };
+}
+
+export function isDiagnosticCode(code: string): boolean {
+  return diagnosticCodes.has(code);
+}
+
+function failureFields(error: unknown, fallback: string): Fields {
+  const { code, detail } = parseBackendError(error);
+  const safe = isDiagnosticCode(code) ? code : undefined;
+  return safe ? { code: safe, ...startupMetadata(detail) } : { code: fallback };
+}
+
+const encoder = new TextEncoder();
+const byteLength = (text: string) => encoder.encode(text).length;
+// RFC3339 milliseconds, a space, "[client]" and a trailing space. LF is excluded.
+const bodyLimit = 299 - 34;
+function clientLine(header: string, fields: Fields, modules: readonly string[] = []): string {
+  const parts = Object.entries(fields).filter(([, value]) => value !== undefined);
+  // Header and fields come only from fixed tags, enums, booleans and safe counters.
+  // Keep JSON summaries compatible with the broker. Its metadata projection is
+  // shorter than the JSON and accepts complete module tokens and an omitted count.
+  let count = modules.length;
+  let omitted = 0;
+  for (;;) {
+    const summary = Object.fromEntries(parts);
+    if (count) summary.modules = modules.slice(0, count).join(",");
+    if (omitted) summary.omitted = omitted;
+    const line = `${header} ${JSON.stringify(summary)}`;
+    if (byteLength(line) <= bodyLimit) return line;
+    if (count) count--;
+    else if (!parts.pop()) return "redacted";
+    omitted++;
+  }
+}
+
+// Origin, phase, OS error, member and action must reach the host as named tokens.
+function tokens(fields: Fields): string {
+  return Object.entries(fields).filter(([, value]) => value !== undefined)
+    .map(([key, value]) => `${key}=${value}`).join(" ");
+}
+
+function playerModules(data: Data | null, unavailableOnly = false): string[] {
+  const modules = object(object(data?.player_resources)?.modules);
   const parts: string[] = [];
   for (const name of PLAYER_RESOURCE_MODULES) {
-    const raw = modules[name];
-    if (!raw || typeof raw !== "object") continue;
-    const slice = raw as Record<string, unknown>;
-    if (slice.status === "not_requested") continue;
-    if (slice.status === "available") {
-      if (name === "ingot") {
-        if (slice.ingot_ownership_state === "unavailable") {
-          parts.push(`ingot:ok(${safeToken(slice.ingot_ownership_reason) ?? "unknown"})`);
-        } else if (slice.ingot_ownership_state === "absent") {
-          parts.push("ingot:ok(absent)");
-        } else {
-          parts.push("ingot:ok");
-        }
-      } else if (name === "glory") {
-        if (slice.editable === false) {
-          parts.push(`glory:ok(${safeToken(slice.edit_block_reason) ?? "blocked"})`);
-        } else {
-          parts.push("glory:ok");
-        }
-      } else if (name === "clans") {
-        if (slice.current_clan_state === "record_missing") {
-          parts.push("clans:ok(record_missing)");
-        } else if (slice.current_clan_state === "tenure_clock_unavailable") {
-          parts.push(`clans:ok(clock:${safeToken(slice.clock_reason) ?? "unknown"})`);
-        } else {
-          parts.push("clans:ok");
-        }
-      } else {
-        parts.push(`${name}:ok`);
-      }
-    } else if (slice.status === "unavailable") {
-      parts.push(`${name}:unavailable(${safeToken(slice.reason_code) ?? "unknown"})`);
-    } else {
-      parts.push(`${name}:invalid`);
-    }
-  }
-  if (parts.length === 0) return undefined;
-  const joined = parts.join(",");
-  return joined.length > 120 ? joined.slice(0, 118) + ".." : joined;
-}
-
-function playerResourceUnavailableFailure(data: Record<string, unknown> | null): string | null {
-  const modules = playerResourceModules(data);
-  if (!modules) return null;
-  const pairs: string[] = [];
-  for (const name of PLAYER_RESOURCE_MODULES) {
-    const raw = modules[name];
-    if (!raw || typeof raw !== "object") continue;
-    const slice = raw as Record<string, unknown>;
+    const slice = object(modules?.[name]);
+    if (!slice || slice.status === "not_requested") continue;
     if (slice.status === "unavailable") {
-      pairs.push(`${name}=${safeToken(slice.reason_code) ?? "unknown"}`);
+      parts.push(`${name}:unavailable(${known(knownReasons, slice.reason_code) ?? "unknown"})`);
+    } else if (!unavailableOnly && slice.status === "available") {
+      let reason: string | undefined;
+      if (name === "ingot" && slice.ingot_ownership_state === "unavailable")
+        reason = known(knownReasons, slice.ingot_ownership_reason) ?? "unknown";
+      if (name === "ingot" && slice.ingot_ownership_state === "absent") reason = "absent";
+      if (name === "glory" && slice.editable === false)
+        reason = known(knownReasons, slice.edit_block_reason) ?? "blocked";
+      if (name === "clans" && slice.current_clan_state === "record_missing") reason = "record_missing";
+      if (name === "clans" && slice.current_clan_state === "tenure_clock_unavailable")
+        reason = "clock:" + (known(knownReasons, slice.clock_reason) ?? "unknown");
+      parts.push(`${name}:ok` + (reason ? `(${reason})` : ""));
     }
   }
-  return pairs.length > 0
-    ? `PLAYER_RESOURCE_MODULE_UNAVAILABLE: runtime.player_resources ${pairs.join(",")}`
-    : null;
+  return parts;
 }
 
-function readTrace(method: string, elapsed: number, result: unknown) {
-  const job = jobFrom(result);
-  const data = (job?.result ?? result) as Record<string, unknown> | null;
-  const nested = (section: string, field: string) => {
-    const value = data?.[section];
-    return value && typeof value === "object"
-      ? (value as Record<string, unknown>)[field]
-      : undefined;
-  };
+function jobFrom(result: unknown): Data | null {
+  const value = object(result);
+  const job = object(value?.job) ?? value;
+  return job && typeof job.state === "string" && ("job_id" in job || "kind" in job) ? job : null;
+}
+
+/** Pure formatter, also exercised at the largest safe request/time counters. */
+export function readTraceLine(channel: string, id: number, method: string, elapsed: number, result: unknown) {
+  const data = object(jobFrom(result)?.result ?? result);
   const rows = [
     ...["slots", "values", "items", "equipment", "backups", "rows", "outcomes", "random_pool"].map(key => data?.[key]),
-    nested("title_progress_review", "titles"),
-    nested("title_progress", "titles"),
-    nested("prestige", "categories"),
-    nested("player_resources", "clans"),
+    object(data?.title_progress_review)?.titles, object(data?.title_progress)?.titles,
+    object(data?.prestige)?.categories, object(data?.player_resources)?.clans,
   ].find(Array.isArray);
-  const modules = method === "runtime.player_resources" ? playerResourceModulesSummary(data) : undefined;
-  return {
-    method,
-    role: method.split(".")[0],
-    elapsed_ms: elapsed,
-    cache: "bridge",
-    rows: rows?.length,
-    item: typeof data?.item_id === "number" ? data.item_id : undefined,
-    modules,
-  };
-}
-
-function diagnosticJson(value: unknown): string {
-  // Formatting must never prevent a submission or turn success into failure.
-  try {
-    const json = JSON.stringify(value ?? null);
-    const bytes = new TextEncoder().encode(json);
-    if (bytes.length <= 14_000) return json;
-    let end = 14_000;
-    while (end > 0 && (bytes[end] & 0xc0) === 0x80) end--;
-    return new TextDecoder().decode(bytes.slice(0, end)) + "...[trace truncated]";
-  } catch {
-    return "[diagnostic value could not be serialized]";
-  }
+  const header = `[operation] accepted request=${counter(id) ?? 0} channel=${known(knownChannels, channel) ?? "other"}`;
+  return clientLine(header, { method: knownMethod(method), elapsed_ms: counter(elapsed), rows: rows?.length },
+    method === "runtime.player_resources" ? playerModules(data) : []);
 }
 
 async function bestEffort(action: () => Promise<unknown>, timeoutMs: number): Promise<void> {
@@ -169,165 +251,194 @@ async function bestEffort(action: () => Promise<unknown>, timeoutMs: number): Pr
   } finally { clearTimeout(timer); }
 }
 
-function line(kind: string, channel: string, id: number, value?: unknown): string {
-  const summary = value === undefined ? "" : ` ${diagnosticJson(value)}`;
-  return `[operation] ${kind} request=${id} channel=${channel}${summary}`;
+function failedJob(job: Data, method: string | undefined): Fields {
+  const phase = object(job.progress)?.phase;
+  const failure = failureFields(job.error, method && routine.test(method) ? "READ_FAILED" : "OPERATION_FAILED");
+  return {
+    method, ...failure,
+    state: "failed", phase: failure.phase ?? (phase === "prepare" || phase === "scan" ? phase : "failed"),
+    sequence: counter(job.sequence),
+  };
 }
 
-function jobFrom(result: unknown): Record<string, unknown> | null {
-  if (!result || typeof result !== "object") return null;
-  const value = result as Record<string, unknown> & { job?: unknown };
-  if (typeof value.job_id === "string" && typeof value.state === "string") return value;
-  if (value.job && typeof value.job === "object") {
-    const job = value.job as Record<string, unknown>;
-    if (typeof job.job_id === "string" && typeof job.state === "string") return job;
+type Outcome =
+  | { kind: "accepted"; fields?: Fields }
+  | { kind: "failed"; fields: Fields }
+  | { kind: "partial"; fields: Fields; modules: string[] };
+
+function readOutcome(method: string, job: Data | null, reply: Data | null): Outcome {
+  // Select by request before considering the returned kind or nested business
+  // states. Even a well-formed, misrouted write receipt must stay out of a read.
+  if (job && job.kind !== method) return { kind: "failed", fields: { method, code: "INVALID_WORKER_RESPONSE" } };
+  if (job?.state === "failed") return { kind: "failed", fields: failedJob(job, method) };
+  if (method === "runtime.player_resources") {
+    if (job || !object(reply?.player_resources))
+      return { kind: "failed", fields: { method, code: "INVALID_WORKER_RESPONSE" } };
+    const modules = playerModules(reply, true);
+    if (modules.length)
+      return { kind: "partial", fields: { method, code: "PLAYER_RESOURCE_MODULE_UNAVAILABLE" }, modules };
   }
-  return null;
+  return { kind: "accepted" };
 }
 
-function readCode(error: unknown) {
-  const code = (error as {code?:unknown} | null)?.code;
-  return String(code ?? error).match(/^(?:Error: )?([A-Z][A-Z_0-9]{1,63})\b/)?.[1] ?? "READ_FAILED";
+function playerOutcome(method: string, job: Data | null, reply: Data | null): Outcome {
+  if (job && (job.kind !== method || method === "runtime.player_status"))
+    return { kind: "failed", fields: { method, code: "INVALID_WORKER_RESPONSE" } };
+  if (job?.state === "failed") return { kind: "failed", fields: failedJob(job, method) };
+  if (job && job.state !== "completed")
+    return { kind: "accepted", fields: { method, state: known(knownStates, job.state) ?? "unknown" } };
+  const receipt = object((job ? object(job.result) : reply)?.player_edit);
+  const state = known(knownStates, receipt?.state);
+  if (!state || !["verified", "rejected", "uncertain", "not_applied", "expired"].includes(state))
+    return { kind: "failed", fields: { method, code: "INVALID_WORKER_RESPONSE" } };
+  // A passive lookup with no pending operation returns missing(None, "rejected").
+  if (method === "runtime.player_status" && state === "rejected" &&
+      receipt?.operation_id === null && receipt.field === null && receipt.error === null)
+    return { kind: "accepted", fields: { method, state: "none" } };
+  if (state === "rejected" || state === "uncertain" || receipt?.error)
+    return { kind: "failed", fields: { method, state, ...failureFields(receipt?.error, "OPERATION_FAILED") } };
+  return { kind: "accepted", fields: { method, state } };
 }
 
-function operationFailure(result: unknown, read: string | null): string | null {
-  const seen = new Set<unknown>();
-  const inspect = (input: unknown, depth: number): string | null => {
-    if (!input || typeof input !== "object" || seen.has(input) || depth > 4) return null;
-    seen.add(input);
-    const value = input as Record<string, unknown>;
-    if (value.state === "failed") {
-      const kind = typeof value.kind === "string" && routine.test(value.kind) ? value.kind : read;
-      if (!kind) return diagnosticJson(value.error ?? "Operation failed");
-      const phase = (value.progress as {phase?: unknown} | null)?.phase;
-      return diagnosticJson({method:kind, code:readCode(value.error),
-        phase: phase === "prepare" || phase === "scan" ? phase : "failed",
-        sequence: Number.isSafeInteger(value.sequence) ? value.sequence : undefined});
+function operationOutcome(method: string | undefined, job: Data | null, reply: Data | null): Outcome {
+  if (method && routine.test(method)) return readOutcome(method, job, reply);
+  if (method && playerWrites.has(method)) return playerOutcome(method, job, reply);
+  if (job?.state === "failed") return { kind: "failed", fields: failedJob(job, method) };
+  // Legacy business failures may be nested. Project states and closed codes
+  // only, even when neither the request nor the poll identifies the operation.
+  const inspect = (value: Data | null, depth: number): Fields | undefined => {
+    if (!value || depth > 4) return;
+    if (value.state === "failed") return failedJob(value, method);
+    const state = known(knownStates, value.commit_status ?? value.state);
+    if (state && ["not_committed", "unknown", "committed_with_warning", "uncertain", "rejected_before_dispatch", "partial", "rejected"].includes(state)) {
+      return { method, state, ...failureFields(value.warning ?? value.error, "OPERATION_FAILED") };
     }
-    if (["not_committed", "unknown", "committed_with_warning"].includes(String(value.commit_status)))
-      return diagnosticJson({ operation_id: value.operation_id, commit_status: value.commit_status, warning: value.warning, details: value.details });
-    if (["uncertain", "rejected_before_dispatch", "partial"].includes(String(value.state)))
-      return diagnosticJson({ operation_id: value.operation_id, batch_id: value.batch_id, state: value.state, error: value.error, receipt: value.receipt });
-    for (const key of ["job", "result", "live_add", "live_batch"] as const) {
-      const failure = inspect(value[key], depth + 1);
+    for (const key of ["job", "result", "live_add", "live_batch"]) {
+      const failure = inspect(object(value[key]), depth + 1);
       if (failure) return failure;
     }
-    return null;
   };
-  const direct = inspect(result, 0);
-  if (direct) return direct;
-  if (read === "runtime.player_resources") {
-    const job = jobFrom(result);
-    const data = (job?.result ?? result) as Record<string, unknown> | null;
-    return playerResourceUnavailableFailure(data);
-  }
-  return null;
+  const failure = inspect(reply, 0);
+  return failure ? { kind: "failed", fields: failure } : { kind: "accepted" };
 }
 
-/** Add one bounded automatic support capture around a desktop transport. */
+function failureLine(header: string, fields: Fields, modules?: string[]) {
+  const { origin, phase, member, os_error, ...rest } = fields;
+  if (!origin) return clientLine(header, fields, modules);
+  return clientLine(header + " " + tokens({ origin, phase, member, os_error }), rest, modules);
+}
+
+function loadoutLine(method: string, elapsed: number, input: unknown, failure?: unknown) {
+  const params = object(object(input)?.params);
+  const refs = params?.choices ?? params?.selected_refs;
+  return failureLine("[loadout]", {
+    method, elapsed_ms: counter(elapsed),
+    bytes: typeof params?.package === "string" ? byteLength(params.package) : 0,
+    count: Array.isArray(refs) ? Math.min(30, refs.length) : 0,
+    ...(failure === undefined ? {} : failureFields(failure, "LOADOUT_FAILED")),
+  });
+}
+
+/** Add bounded, best-effort support capture around a desktop transport. */
 export function createDiagnosticInvoker(rawInvoke: Invoke, diagnosticTimeoutMs = 750): Invoke {
-  let reporting: Promise<void> | null = null;
-  let previousFailure = "";
-  let previousFailureAt = 0;
   let requestSequence = 0;
   const jobStates = new Map<string, string>();
-
+  const scheduled = new Map<string, number>();
   const write = (message: string) => bestEffort(
     () => rawInvoke("review:log", message), diagnosticTimeoutMs,
   );
 
-  const recordJobTransition = async (channel: string, result: unknown) => {
-    const job = jobFrom(result);
-    if (!job) return;
-    const jobId = String(job.job_id);
-    const state = String(job.state);
-    const signature = state;
-    if (jobStates.get(jobId) === signature) return;
-    jobStates.set(jobId, signature);
+  const recordJobTransition = (channel: string, job: Data, method: string | undefined) => {
+    if (typeof job.job_id !== "string") return;
+    const state = known(knownStates, job.state) ?? "unknown";
+    if (jobStates.get(job.job_id) === state) return;
+    jobStates.set(job.job_id, state);
     if (jobStates.size > 64) jobStates.delete(jobStates.keys().next().value!);
-    void write(`[operation-job] channel=${channel} ${diagnosticJson({ job_id: jobId.slice(0, 64), state, kind: job.kind, sequence: job.sequence })}`);
+    void write(clientLine(`[operation-job] channel=${channel}`, { kind: method, state, sequence: counter(job.sequence) }));
   };
 
-  const report = async (channel: string, failure: string) => {
-    if (REPORTING_CHANNELS.has(channel)) return;
-    const signature = `${channel}:${failure}`;
+  const report = (channel: string, failure: Fields, modules?: string[], deduplicate = true) => {
+    const line = failureLine(`[automatic-failure] channel=${channel}`, failure, modules);
     const now = Date.now();
-    if (signature === previousFailure && now - previousFailureAt < 10_000) return;
-    previousFailure = signature;
-    previousFailureAt = now;
-    if (reporting) return reporting;
-    // The failure is written to the rolling log only. The player's clipboard is
-    // theirs: a feedback file is exported when they ask for one.
-    reporting = write(`[automatic-failure] ${channel}: ${failure}`).finally(() => { reporting = null; });
-    return reporting;
+    // Independent writes: an in-flight A must neither consume B nor mark it as
+    // reported. Never use raw failure detail as a key for unknown rejections.
+    if (deduplicate) {
+      const previous = scheduled.get(line);
+      if (previous !== undefined && now - previous < 10_000) return;
+      scheduled.delete(line);
+      scheduled.set(line, now);
+      if (scheduled.size > 64) scheduled.delete(scheduled.keys().next().value!);
+    }
+    return write(line);
   };
 
   return async (channel: string, value: unknown = null) => {
-    const requestId = ++requestSequence;
-    const traced = TRACED_CHANNELS.has(channel) && !(channel === "review:update" && (value as { action?: unknown } | null)?.action === "status");
-    const method = (value as { method?: unknown } | null)?.method;
-    const read = channel==="operations:cancel" ? "job.cancel" :
-      typeof method === "string" && routine.test(method) ? method : null;
+    if (REPORTING_CHANNELS.has(channel)) return rawInvoke(channel, value);
+    const id = ++requestSequence;
+    const input = object(value);
+    const method = knownMethod(input?.method);
+    const safeChannel = known(knownChannels, channel) ?? "other";
+    const action = channel === "review:visual-addon" ? known(visualActions, input?.action) : undefined;
+    const traced = TRACED_CHANNELS.has(channel) && !(channel === "review:update" && input?.action === "status");
+    const header = (kind: string) => `[operation] ${kind} request=${id} channel=${safeChannel}` + (action ? ` action=${action}` : "");
     const started = Date.now();
-    if (typeof method === "string" && /\.(?:commit|recycle_backups|.*_execute|.*_recover|backup|restore|resign)$/.test(method)) invalidateSessionReads();
-    // Do not pass even a rejected document or a failed job to generic diagnostics.
+    const elapsed = () => counter(Date.now() - started) ?? 0;
+    if (typeof input?.method === "string" && /\.(?:commit|recycle_backups|.*_execute|.*_recover|backup|restore|resign)$/.test(input.method))
+      invalidateSessionReads();
+
     if (channel === "review:export-loadout" || channel === "review:reveal-exported-loadout") {
-      const content = (value as { content?: unknown } | null)?.content;
-      const bytes = typeof content === "string" ? new TextEncoder().encode(content).length : 0;
-      const logExport = (extra: Record<string, unknown>) =>
-        write("[loadout] " + JSON.stringify({ channel, elapsed_ms: Date.now() - started, bytes, ...extra }));
+      const bytes = typeof input?.content === "string" ? byteLength(input.content) : 0;
+      const logExport = (extra: Fields) =>
+        write(clientLine("[loadout]", { channel, elapsed_ms: elapsed(), bytes, ...extra }));
       try {
         const result = await rawInvoke(channel, value);
-        const res = result as { saved?: unknown; revealed?: unknown } | null;
-        await logExport(
-          channel === "review:export-loadout"
-            ? { saved: res?.saved === true }
-            : { revealed: res?.revealed === true },
-        );
+        await logExport(channel === "review:export-loadout"
+          ? { saved: object(result)?.saved === true } : { revealed: object(result)?.revealed === true });
         return result;
       } catch (error) {
-        await logExport({
-          code: channel === "review:export-loadout" ? "LOADOUT_EXPORT_FAILED" : "LOADOUT_REVEAL_FAILED",
-        });
+        await logExport({ code: channel === "review:export-loadout" ? "LOADOUT_EXPORT_FAILED" : "LOADOUT_REVEAL_FAILED" });
         throw error;
       }
     }
-    if (typeof method === "string" && loadoutMethods.has(method)) {
-      try {
-        const result = await rawInvoke(channel,value);
-        await write(loadoutMetadata(method,started,value,jobFrom(result)?.state === "failed"));
-        return result;
-      } catch (error) {
-        await write(loadoutMetadata(method,started,value,true));
-        throw error;
-      }
-    }
-    if (traced && !read) await write(line("start", channel, requestId, value));
+    const loadout = method && loadoutMethods.has(method) ? method : undefined;
+    const read = method && routine.test(method);
+    if (traced && !read && !loadout && !observation.has(channel))
+      await write(clientLine(header("start"), { method }));
+
+    let result: unknown;
     try {
-      const result = await rawInvoke(channel, value);
-      const job = jobFrom(result);
-      if (typeof job?.kind === "string" && loadoutMethods.has(job.kind)) {
-        await write(loadoutMetadata(job.kind,started,null,job.state === "failed"));
-        return result;
-      }
-      await recordJobTransition(channel, result);
-      const failure = operationFailure(result, read);
-      if (failure) await report(channel, failure);
-      const partialModuleFailure =
-        read === "runtime.player_resources" &&
-        typeof failure === "string" &&
-        failure.startsWith("PLAYER_RESOURCE_MODULE_UNAVAILABLE:");
-      if (!failure || partialModuleFailure) {
-        if (traced && read) void write(line("accepted", channel, requestId, readTrace(read, Date.now() - started, result)));
-        else if (traced) await write(line("accepted", channel, requestId, result));
-      }
-      return result;
+      result = await rawInvoke(channel, value);
     } catch (error) {
-      const routineFailure = read ?? (["operations:snapshot","operations:current"].includes(channel) ? "job.observe" : null);
-      const reason = routineFailure === "job.observe" ? "JOB_OBSERVE_FAILED" : routineFailure ? readCode(error) : String(error);
-      if (traced) await write(line("error", channel, requestId, { method: read, error: reason }));
-      await report(channel, routineFailure ? reason + ": " + routineFailure : reason);
+      try {
+        if (loadout) await write(loadoutLine(loadout, elapsed(), value, error ?? null));
+        else {
+          const fallback = observation.has(channel) ? "JOB_OBSERVE_FAILED" : read ? "READ_FAILED" :
+            channel === "review:visual-addon" ? "REQUEST_REJECTED" : "OPERATION_FAILED";
+          const failure: Fields = { method, ...failureFields(error, fallback) };
+          if (traced) await write(failureLine(header("error"), failure));
+          await report(safeChannel, failure, undefined, failure.code !== fallback);
+        }
+      } catch { /* Diagnostics must never replace the original rejection. */ }
       throw error;
     }
+    try {
+      const job = jobFrom(result);
+      const effective = method ?? knownMethod(job?.kind);
+      if (effective && loadoutMethods.has(effective)) {
+        await write(loadoutLine(effective, elapsed(), value, job?.state === "failed" ? job.error ?? null : undefined));
+        return result;
+      }
+      const outcome = operationOutcome(effective, job, object(result));
+      if (job && (!method || method === job.kind)) recordJobTransition(safeChannel, job, effective);
+      if (outcome.kind !== "accepted")
+        await report(safeChannel, outcome.fields, outcome.kind === "partial" ? outcome.modules : undefined);
+      if (outcome.kind !== "failed" && traced) {
+        if (read && method) void write(readTraceLine(channel, id, method, elapsed(), result));
+        else await write(clientLine(header("accepted"), {
+          method: effective, elapsed_ms: elapsed(), state: known(knownStates, job?.state), ...outcome.fields,
+        }));
+      }
+    } catch { /* An unexpected reply shape must not turn success into failure. */ }
+    return result;
   };
 }

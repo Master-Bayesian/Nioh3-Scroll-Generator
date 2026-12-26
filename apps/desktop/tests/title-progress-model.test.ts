@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { readFileSync } from "node:fs";
 import { publicCurrentJob, requirePublicJob } from "../src/public-operation-jobs";
 import type { PublicOperationJob } from "../src/operations-api";
 import { OperationController } from "../src/operation-controller";
@@ -207,10 +208,10 @@ test("Boundary 1: kind=1 event rows and kind=2 zero-count existing defeat rows f
     category_id: 50152,
     current: "0",
     target: "1",
-    before: { fame: 100, rank: 2, earned: 100, spent: 50, available: 50 },
-    expected: { fame: 140, rank: 3, earned: 150, spent: 50, available: 100 },
+    before: { fame: 100, rank: 4, earned: 200, spent: 50, available: 150 },
+    expected: { fame: 140, rank: 6, earned: 300, spent: 50, available: 250 },
     fame_delta: 40,
-    earned_delta: 50,
+    earned_delta: 100,
     siblings: [{ id: 101, threshold: 1, before: "unacquired", after: "acquired", nominal_fame: 40, credited_fame: 40 }],
   };
   const eventDraft = titleReducer(
@@ -248,8 +249,8 @@ test("Boundary 1: kind=1 event rows and kind=2 zero-count existing defeat rows f
     category_id: 19338,
     current: "0",
     target: "3",
-    before: { fame: 100, rank: 2, earned: 100, spent: 50, available: 50 },
-    expected: { fame: 100, rank: 2, earned: 100, spent: 50, available: 50 },
+    before: { fame: 100, rank: 4, earned: 200, spent: 50, available: 150 },
+    expected: { fame: 100, rank: 4, earned: 200, spent: 50, available: 150 },
     fame_delta: 0,
     earned_delta: 0,
     siblings: [{ id: 202, threshold: 10, before: "unacquired", after: "unacquired", nominal_fame: 30, credited_fame: 0 }],
@@ -275,3 +276,99 @@ test("Boundary 1: kind=1 event rows and kind=2 zero-count existing defeat rows f
   assert.equal(defeatReq.params.key, 901);
   assert.equal(defeatReq.params.target, "3");
 });
+
+type Catalog = {
+  ranks: Enhanced["ranks"];
+  titles: Pick<ActiveRow, "id" | "kind" | "key" | "category_id" | "threshold" | "fame">[];
+};
+function titleCatalog(suffix: string): Catalog {
+  return JSON.parse(readFileSync(new URL(
+    "../../../crates/nioh3-runtime/src/title_progress_" + suffix + ".json", import.meta.url), "utf8"));
+}
+
+for (const [version, suffix] of [["3.0.2.0", "30002"], ["3.1.1.0", "30101"]] as const) {
+  test("PC " + version + " catalog event, present zeroes, missing node and sealed review identity", () => {
+    const base = titleCatalog("catalog"), extra = titleCatalog(suffix);
+    const ranks = [...base.ranks, ...extra.ranks], defs = [...base.titles, ...extra.titles];
+    assert.equal(ranks.length, 26);
+    assert.equal(defs.length, 477);
+    const budget = (fame: number) => {
+      const band = ranks.filter(r => r.fame <= fame).at(-1)!;
+      return { fame, rank: band.level, earned: band.points, spent: 50, available: band.points - 50 };
+    };
+    assert.equal(budget(100).rank, 4);
+    const definition = (kind: 1 | 2, key: number) => {
+      const matches = defs.filter(t => t.kind === kind && t.key === key);
+      assert.equal(matches.length, 1);
+      const { id, category_id, threshold, fame } = matches[0];
+      return { id, category_id, threshold, fame, key };
+    };
+    const present = { count: "0", availability: "present", acquisition: "unacquired",
+      editable: true, read_only_reason: null } as const;
+    const event: ActiveRow = { ...definition(1, 101), ...present, kind: 1, max_target: "1", max_delta: "1" };
+    const defeat: ActiveRow = { ...definition(2, 57764), ...present, kind: 2, max_target: "1", max_delta: "1" };
+    const partial: ActiveRow = { ...definition(2, 38347), ...present, kind: 2, max_target: "3", max_delta: "3" };
+    const missing: Enhanced["titles"][number] = { ...definition(2, 12342), kind: 2, availability: "absent",
+      count: null, acquisition: "unacquired", editable: false, read_only_reason: "absent_defeat_entry_unverified",
+      max_target: null, max_delta: null };
+    const snapshot: Enhanced = { ...source, process_id: Number(suffix), ranks,
+      titles: [event, defeat, partial, missing], snapshot_id: suffix.padStart(64, "0") };
+    assert.deepEqual(snapshot.titles.map(t => [t.id, t.threshold, t.fame, t.editable]),
+      [[27265, 1, 20, true], [19133, 1, 8, true], [52438, 20, 24, true], [927, 50, 17, false]]);
+    assert.equal(missing.count, null);
+    assert.equal(missing.max_target, null);
+
+    for (const [active, fame, target, credit, afterRank] of [
+      [event, 100, "1", 20, 5], [event, 1250, "1", 0, 25],
+      [defeat, 100, "1", 8, 5], [partial, 100, "3", 0, 4],
+    ] as const) {
+      const gained = Number(target) >= active.threshold;
+      const before = budget(fame), expected = budget(fame + credit);
+      assert.equal(expected.rank, afterRank);
+      assert.deepEqual(shortcut(active, [active]), { target, gap: gained ? "0" : "17" });
+      assert.equal(validTarget(String(Number(target) + 1), active), false);
+      const projection: Projection = {
+        kind: active.kind, key: active.key, category_id: active.category_id,
+        current: "0", target, review_id: String(active.key).padStart(64, "d"),
+        siblings: [{ id: active.id, threshold: active.threshold, before: "unacquired",
+          after: gained ? "acquired" : "unacquired", nominal_fame: active.fame, credited_fame: credit }],
+        before, expected, fame_delta: credit, earned_delta: expected.earned - before.earned,
+      };
+      const selection = titleReducer(titleReducer(start, { type: "open", source: snapshot, row: active, generation: 1 }),
+        { type: "input", target, composing: false });
+      if (selection.kind !== "Draft") throw Error("Expected current draft");
+      const response = { ...snapshot, preview: projection };
+      assert.ok(matchesPreview(selection, response));
+      assert.ok(!matchesPreview(selection, { ...response, preview: { ...projection, key: missing.key } }));
+      assert.ok(!matchesPreview(selection, { ...response, titles: [missing] }));
+      assert.ok(!matchesPreview(selection, { ...response, preview: { ...projection, current: "1" } }));
+      const preview = titleReducer(selection, { type: "preview", selection });
+      const review = titleReducer(titleReducer(preview, { type: "reply", selection, response }), { type: "review" });
+      assert.equal(predictedAward(projection), gained);
+      assert.equal(canSubmit(review), !gained);
+      const ready = gained ? titleReducer(review, { type: "consent", checked: true }) : review;
+      if (!canSubmit(ready)) throw Error("Expected confirmed title review");
+      const request = editRequest(ready, id);
+      const { process_id, process_birth, owner_binding, snapshot_id, prestige_snapshot_id } = snapshot;
+      const identity = { process_id, process_birth, owner_binding, snapshot_id, prestige_snapshot_id };
+      assert.deepEqual(request, { method: "runtime.title_progress_edit", params: {
+        ...identity, kind: active.kind, key: active.key, target, operation_id: id,
+        review_id: projection.review_id, confirmed: true,
+      } });
+      const data = new Map<string, string>();
+      const storage = { getItem: (key: string) => data.get(key) ?? null,
+        setItem: (key: string, value: string) => data.set(key, value),
+        removeItem: (key: string) => data.delete(key) } as unknown as Storage;
+      retain(storage, id);
+      const lost: Receipt = { ...identity, operation_id: id, plan: projection, state: "uncertain",
+        outcome: null, error: "TITLE_PROGRESS_DISPATCH_UNCERTAIN" };
+      clearMatching(storage, lost);
+      const remount = titleReducer(start, { type: "check", id: retainedId(storage) });
+      assert.deepEqual(remount, { kind: "Checking", id });
+      const recovered = { ...lost, state: "recovered", outcome: "applied", error: null } as const;
+      assert.equal(titleReducer(remount, { type: "settle", receipt: recovered }).kind, "Settled");
+      clearMatching(storage, recovered);
+      assert.equal(retainedId(storage), null);
+    }
+  });
+}

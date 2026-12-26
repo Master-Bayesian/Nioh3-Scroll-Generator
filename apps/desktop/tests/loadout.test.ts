@@ -5,12 +5,12 @@ import type {
   LoadoutDetail, LoadoutEquipBlocker, LoadoutEquipPreview, LoadoutExclusion,
   LoadoutPresetBlocker, LoadoutPresetPreview, LoadoutReview, LocalId,
 } from "../../../packages/contracts/loadout";
-import type { SaveInventory, SavePlan } from "../../../packages/contracts/protected-responses";
-import { SaveSession } from "../src/save-session";
+import type { OperationReceipt, SaveInventory, SavePlan } from "../../../packages/contracts/protected-responses";
+import { isSavePreIntentRefusal, matchesInstalledSave, saveReceiptFacts, SaveSession } from "../src/save-session";
 import {
   canPrepare, canPrepareEquip, canPreparePreset, coverageText, defaultWriteMode,
-  directEquipCounts, equipBlockerText, equipBlockers, equipPrepareParams, exclusionReasonText,
-  exclusions, exportName, markerRepairedText, portableText, presetBlockerText, presetBlockers,
+  directEquipCounts, equipBlockerText, equipBlockers, equipPrepareParams, equipReviewBlockers, exclusionReasonText,
+  exclusions, exportName, markerRepairedText, parseLoadoutPackage, portableText, presetBlockerText, presetBlockers, readCachedDrafts,
   presetNameIssueText, presetNameLimit, presetNameUtf16Length, presetPrepareParams, reduceLoadout,
   reviewParams, reviewTotals, suggestedExportName, validatePresetName, type State,
 } from "../../workshop/loadout-model";
@@ -120,6 +120,147 @@ test("Live cannot import even when a save exists, duplicate keys survive for the
   assert.throws(()=>reviewParams("save",null,input,[]),/UNSUPPORTED/);
   assert.throws(()=>reviewParams("save",target,"界".repeat(350000),[]),/PACKAGE/);
   assert.equal(reviewParams("save",target,input,[]).package,input);
+});
+
+function emptyLoadout() {
+  return {
+    schema: "nioh3-loadout/v1", game: "Nioh3", build: "3.1.1.0", origin: "active", coverage: [],
+    character: { level: 1, attributes: [1, 2, 3, 4, 5, 6, 7] },
+    styles: ["samurai", "ninja"].map(style => ({
+      style, guardian_id: 0,
+      positions: [0, 1, 13, 4, 5, 6, 7, 8, 9, 10, 15].map(code => ({ code, ref: null })),
+      shortcuts: Array.from({ length: 16 }, () => ({ item_id: null, count: null })),
+    })),
+    cores: Array.from({ length: 8 }, (_, slot) => ({ slot, polarity: slot < 2 ? "yang" : "yin", ref: null })),
+    records: [],
+    configuration: { bindings: [], controls: [], skills: [], prestige: [], allocations: [], benefits: [] },
+  };
+}
+
+test("draft hydration isolates malformed entries and derives the displayed package from the original standalone text", () => {
+  const pkg = emptyLoadout();
+  const rawJson = "  " + JSON.stringify(pkg).replace('"level":1', '"level":2,"level":1') + "\n";
+  const draft = { id: "one", name: "Original", updatedAt: 1, rawJson, pkg: { character: null } };
+  const blank = { ...draft, id: "blank", rawJson: null, pkg: null };
+  const broken = [
+    null, { package: pkg }, { ...pkg, package: pkg }, { ...pkg, character: undefined },
+    { ...pkg, character: { level: 2, attributes: {} } }, { ...pkg, styles: [] },
+    { ...pkg, styles: [{ ...pkg.styles[0], positions: [null] }, pkg.styles[1]] },
+    { ...pkg, cores: [...pkg.cores.slice(0, 7), { slot: 7, polarity: "yin", ref: "r01" }] },
+    { ...pkg, records: [null] }, { ...pkg, coverage: [{}] }, { ...pkg, configuration: null },
+    { ...pkg, styles: [...pkg.styles].reverse() },
+  ];
+  for (const value of broken) assert.throws(() => parseLoadoutPackage(JSON.stringify(value)), /LOADOUT_PACKAGE/);
+  assert.throws(() => parseLoadoutPackage("{"), /LOADOUT_PACKAGE/);
+  assert.throws(() => parseLoadoutPackage(" ".repeat(1 << 20) + rawJson), /LOADOUT_PACKAGE/);
+  assert.deepEqual(readCachedDrafts({ drafts: [draft] }), []);
+  const restored = readCachedDrafts([
+    null, { ...draft, name: {} }, { ...draft, rawJson: null, pkg }, { ...draft, rawJson: "{" },
+    ...broken.map(value => ({ ...draft, rawJson: JSON.stringify(value), pkg })),
+    draft, { ...draft, name: "duplicate" }, blank,
+  ]);
+  assert.deepEqual(restored, [{ ...draft, pkg }, blank]);
+  assert.equal(reviewParams("save", target, restored[0].rawJson!, []).package, rawJson);
+});
+
+test("direct equip counts actual clears by style and bank, including a core-only target and an empty save", () => {
+  const requested = parseLoadoutPackage(JSON.stringify(emptyLoadout()));
+  const active = structuredClone(requested);
+  active.styles[0].positions[0].ref = "r01";
+  active.styles[1].positions[0].ref = "r01";
+  active.styles[1].positions[10].ref = "r02";
+  requested.cores[0].ref = "r01";
+  const clear = directEquipCounts(requested, [], active);
+  assert.deepEqual(clear, { positions: 0, cleared: 3, held: 0, storage: 0, scroll: 0,
+    equipment: { min: 2, max: 2 }, scrolls: { min: 1, max: 1 } });
+  const empty = directEquipCounts(requested, [], requested);
+  assert.deepEqual(equipReviewBlockers(["missing_items", "coverage_incomplete"], empty), ["no_changes", "coverage_incomplete"]);
+  assert.deepEqual(equipReviewBlockers(["no_changes"], empty), ["no_changes"]);
+  requested.styles[0].positions[0].ref = "r02";
+  requested.styles[1].positions[1].ref = "r03";
+  const mixed = directEquipCounts(requested, [], active);
+  assert.equal(mixed.positions, 2);
+  assert.equal(mixed.cleared, 2);
+  assert.deepEqual(mixed.equipment, { min: 2, max: 3 });
+  assert.deepEqual(mixed.scrolls, { min: 1, max: 1 });
+  assert.deepEqual(equipReviewBlockers(["missing_items"], mixed), ["missing_items"]);
+});
+
+test("only a pre-intent refusal releases the provisional fence, and it never reinstates the consumed plan", async () => {
+  for (const [reason, refused] of [
+    ["SAVE_PRE_INTENT_REFUSED: Could not read the selected save", true],
+    ["SAVE_PRE_INTENT_REFUSED: Could not create operation directory", true],
+    ["OPERATION_FAILED: SAVE_PRE_INTENT_REFUSED: wrapped transport detail", false],
+    ["SAVE_PRE_INTENT_REFUSED_EXTRA: not the code", false],
+    ["OPERATION_FAILED: Could not write intent temporary file", false],
+    ["Unknown operation ID", false],
+    ["lost reply", false],
+  ] as const) {
+    const calls: string[] = [];
+    const plan: SavePlan = { kind: "edit", plan_id: "intent", save_id: target.save_id,
+      source_sha256: target.source_sha256, expires_in_seconds: 60, preview: {} };
+    const session = new SaveSession({
+      prepareInstall: async () => { throw Error("unexpected"); },
+      execute: async (command, id) => {
+        calls.push(command.method);
+        if (command.method === "save.inventory") return target;
+        if (command.method === "save.operations") return { operations: [] };
+        if (command.method === "save.prepare_loadout_items") return plan;
+        assert.equal(id, plan.plan_id);
+        if (command.method === "save.commit") throw Error(reason);
+        if (command.method === "save.operation") throw Error("Unknown operation ID");
+        throw Error("unexpected");
+      },
+    });
+    await session.select({ save_id: target.save_id, account_id: "test", path: "fixture", save_slot: 0 });
+    const items = { review_ref: review.review_ref, family: "equipment" as const, selected_refs: ["r01" as const] };
+    await session.prepareLoadoutItems(target, items);
+    await assert.rejects(session.commit(plan.plan_id), (error: unknown) => isSavePreIntentRefusal(error) === refused);
+    assert.equal(session.getSnapshot().plan, null);
+    assert.equal(session.getSnapshot().receipt, null);
+    assert.equal(session.getSnapshot().inventory, null);
+    assert.equal(session.getSnapshot().uncertainOperationId, refused ? null : plan.plan_id);
+    await session.refresh();
+    if (refused) {
+      await assert.rejects(session.commit(plan.plan_id), /REVIEWED_PLAN_REQUIRED/);
+      await session.prepareLoadoutItems(target, { ...items, review_ref: "b".repeat(64) });
+      assert.equal(calls.includes("save.operation"), false);
+    } else {
+      await assert.rejects(session.recoverReceipt(), /Unknown operation ID/);
+      assert.equal(session.getSnapshot().uncertainOperationId, plan.plan_id);
+      await assert.rejects(session.prepareLoadoutItems(target, items), /UNCERTAIN_OPERATION/);
+    }
+    assert.equal(calls.filter(method => method === "save.commit").length, 1);
+  }
+});
+
+test("commit and settlement share terminal facts, but only a clean matching installation can continue", () => {
+  const details = { core_outcome: "committed", installed_sha256: target.source_sha256.toUpperCase(), backup_id: "backup" };
+  const direct: OperationReceipt = {
+    operation_id: "items", save_id: target.save_id, commit_status: "committed", warning: null, details,
+  };
+  const settled = { ...direct, details: { ...details, resolution: "proven", resolution_message: "Output verified" } };
+  assert.deepEqual(saveReceiptFacts(settled), { ...saveReceiptFacts(direct), proven: true });
+  assert.equal(saveReceiptFacts(settled).hasWarning, false);
+  for (const receipt of [direct, settled]) {
+    assert.equal(matchesInstalledSave(receipt, target), true);
+    assert.equal(matchesInstalledSave(receipt, null), false);
+    assert.equal(matchesInstalledSave(receipt, { ...target, save_id: "other" }), false);
+    assert.equal(matchesInstalledSave(receipt, { ...target, source_sha256: "d".repeat(64) }), false);
+    assert.equal(matchesInstalledSave({ ...receipt, warning: "Ledger update failed" }, target), false);
+    for (const change of [{ installed_sha256: undefined }, { installed_sha256: "partial" }, { backup_id: " " },
+      { core_outcome: undefined }, { core_outcome: "uncertain" }]) {
+      assert.equal(matchesInstalledSave({ ...receipt, details: { ...receipt.details, ...change } }, target), false);
+    }
+    for (const status of ["executing", "unknown", "not_committed", "committed_with_warning", "acknowledged"] as const) {
+      const other = { ...receipt, commit_status: status };
+      assert.equal(matchesInstalledSave(other, target), false);
+      if (status === "executing" || status === "unknown") {
+        assert.equal(saveReceiptFacts(other).installedSha256, null);
+        assert.equal(saveReceiptFacts(other).backupId, null);
+      }
+    }
+  }
 });
 
 test("SaveSession pins generation, discards without writing and recovers the original ID once",async()=>{
@@ -609,17 +750,22 @@ test("Module B Scope 1 is wired in Workshop UI, zero 氏族 remains, and export 
 
 test("Module B Scope 1: canPrepareEquip, equipBlockerText (3 locales), reduceLoadout equip lifecycle, and SaveSession.prepareLoadoutEquip", async () => {
   const equipPreviewFixture: LoadoutEquipPreview = {
-    positions_written: 22,
-    equipment_changed: 4,
+    positions_written: 3,
+    equipment_changed: 1,
     scrolls_changed: 1,
-    hell_bindings_updated: 1,
-    active_melee_clamped: true,
+    hell_bindings_updated: 0,
+    active_melee_clamped: false,
     soul_cores_untouched: true,
   };
   const equipReadyReview: LoadoutReview = {
     ...presetReadyReview,
+    counts: { ...presetReadyReview.counts, matched: 2, storage: 0 },
+    rows: presetReadyReview.rows.map(row => ({ ...row, status: "equivalent_local_recipe" as const })),
     write_readiness: {
       ...presetReadyReview.write_readiness,
+      empty_preset_slots: [],
+      occupied_positions_count: 3,
+      resolved_scroll_count: 1,
       resolved_storage_count: 0,
       preset_ready: false,
       preset_blockers: ["no_empty_preset_slot"],
@@ -628,7 +774,7 @@ test("Module B Scope 1: canPrepareEquip, equipBlockerText (3 locales), reduceLoa
     },
   };
 
-  // All 7 closed equip blockers have non-empty 3-locale copy and zero Han in en-US
+  // All 8 closed equip blockers have non-empty 3-locale copy and zero Han in en-US
   const allEquipBlockers: LoadoutEquipBlocker[] = [
     "coverage_incomplete",
     "ambiguous_matches",
@@ -670,8 +816,8 @@ test("Module B Scope 1: canPrepareEquip, equipBlockerText (3 locales), reduceLoa
   const heldRef = "r01" as LocalId;
   const samplePkg = {
     styles: [
-      { positions: [{ ref: heldRef }, { ref: scrollRef }] },
-      { positions: [{ ref: heldRef }, { ref: null }] },
+      { positions: [{ code: 0, ref: heldRef }, { code: 15, ref: scrollRef }] },
+      { positions: [{ code: 0, ref: heldRef }, { code: 15, ref: null }] },
     ],
     cores: [{ ref: coreRef }],
     records: [
@@ -685,11 +831,10 @@ test("Module B Scope 1: canPrepareEquip, equipBlockerText (3 locales), reduceLoa
     { ref: scrollRef, status: "same_source_identity" },
     { ref: coreRef, status: "storage_only" },
   ] as unknown as LoadoutReview["rows"];
-  assert.deepEqual(directEquipCounts(samplePkg, sampleRows), {
-    positions: 3,
-    held: 1,
-    storage: 0,
-    scroll: 1,
+  const counts = directEquipCounts(samplePkg, sampleRows, samplePkg);
+  assert.deepEqual(counts, {
+    positions: 3, held: 1, storage: 0, scroll: 1, cleared: 0,
+    equipment: { min: 0, max: 2 }, scrolls: { min: 0, max: 1 },
   });
 
   // Reducer lifecycle: review -> equip mode -> prepare -> tab switch invalidates -> re-prepare -> commit -> uncertain -> recover -> done
@@ -768,8 +913,27 @@ test("Module B Scope 1: canPrepareEquip, equipBlockerText (3 locales), reduceLoa
   assert.equal(landedEquip.phase, "reviewed");
   assert.equal(landedEquip.mode, "equip");
 
-  // SaveSession.prepareLoadoutEquip: accepts valid preview, discards and throws on malformed preview
-  let mode: "ok" | "bad_cores" = "ok";
+  // With both capabilities, the refreshed readiness decides where to land.
+  const both = reduceLoadout({ phase: "checking", generation: 1 },
+    { type: "review", generation: 1, result: review, now: 0, allowPreset: true, allowEquip: true });
+  const adding = reduceLoadout(reduceLoadout(both, { type: "prepare", kind: "items", now: 10 }),
+    { type: "prepared", planId: "items-both", expires: 1000 });
+  const sent = reduceLoadout(reduceLoadout(adding, { type: "acknowledge", value: true }), { type: "commit", now: 20 });
+  const finished = reduceLoadout(sent, { type: "done", generation: 1, message: "added", canChainPreset: true, canChainEquip: true });
+  assert.equal(finished.phase, "done");
+  assert.ok(finished.canChainPreset && finished.canChainEquip);
+  const checkingAgain = reduceLoadout(finished, { type: "chain", generation: 2, allowPreset: true, allowEquip: true });
+  const full = reduceLoadout(checkingAgain, { type: "review", generation: 2, result: equipReadyReview, now: 30 });
+  assert.equal(full.phase, "reviewed");
+  assert.equal(full.mode, "equip");
+  const available = reduceLoadout(checkingAgain, { type: "review", generation: 2, now: 30,
+    result: { ...equipReadyReview, write_readiness: { ...equipReadyReview.write_readiness,
+      empty_preset_slots: [3, 7, 19], preset_ready: true, preset_blockers: [] } } });
+  assert.equal(available.phase, "reviewed");
+  assert.equal(available.mode, "preset");
+
+  // Bad echoes must never become visible as a reusable plan, even while discarding.
+  let preview: unknown = equipPreviewFixture;
   let discards = 0;
   const session = new SaveSession({
     prepareInstall: async () => { throw Error("unexpected"); },
@@ -781,33 +945,52 @@ test("Module B Scope 1: canPrepareEquip, equipBlockerText (3 locales), reduceLoa
         assert.equal(command.params.save_id, target.save_id);
         assert.equal(command.params.source_sha256, target.source_sha256);
         return {
-          plan_id: "equip-plan-" + mode,
+          plan_id: "equip-plan-" + discards,
           kind: "edit",
           save_id: target.save_id,
           source_sha256: target.source_sha256,
           expires_in_seconds: 300,
-          preview: {
-            loadout_equip: mode === "ok"
-              ? equipPreviewFixture
-              : { ...equipPreviewFixture, soul_cores_untouched: false },
-          },
+          preview: { loadout_equip: preview },
         } as unknown as SavePlan;
       }
       throw Error("unexpected method: " + command.method);
     },
   });
   await session.select({ save_id: target.save_id, account_id: target.account_id, path: "p", save_slot: 0 });
-  const goodPlan = await session.prepareLoadoutEquip(target, { review_ref: "a".repeat(64) });
-  assert.equal(goodPlan.plan_id, "equip-plan-ok");
+  const request = { review_ref: "a".repeat(64) };
+  const goodPlan = await session.prepareLoadoutEquip(target, request, counts);
+  assert.equal(goodPlan.plan_id, "equip-plan-0");
   assert.equal(goodPlan.preview.loadout_equip.soul_cores_untouched, true);
   await session.discard();
-  mode = "bad_cores";
-  const discardsBefore = discards;
-  await assert.rejects(
-    () => session.prepareLoadoutEquip(target, { review_ref: "a".repeat(64) }),
-    /SAVE_PLAN_IDENTITY_MISMATCH/,
-  );
-  assert.equal(discards, discardsBefore + 1);
+  const empty = parseLoadoutPackage(JSON.stringify(emptyLoadout()));
+  const active = structuredClone(empty);
+  active.styles[0].positions[1].ref = "r01";
+  active.styles[0].positions[10].ref = "r02";
+  const clear = directEquipCounts(empty, [], active);
+  preview = { ...equipPreviewFixture, positions_written: 0 };
+  const clearPlan = await session.prepareLoadoutEquip(target, request, clear);
+  assert.equal(clearPlan.preview.loadout_equip.equipment_changed + clearPlan.preview.loadout_equip.scrolls_changed, clear.cleared);
+  await session.discard();
+
+  const exposed: string[] = [];
+  const unsubscribe = session.subscribe(() => {
+    const plan = session.getSnapshot().plan;
+    if (plan) exposed.push(plan.plan_id);
+  });
+  for (const change of [
+    { soul_cores_untouched: false }, { positions_written: 4 }, { equipment_changed: 1.5 },
+    { equipment_changed: 3 }, { scrolls_changed: 2 }, { equipment_changed: 0, scrolls_changed: 0 },
+    { hell_bindings_updated: -1 }, { hell_bindings_updated: 5889 },
+  ]) {
+    preview = { ...equipPreviewFixture, ...change };
+    const before = discards;
+    await assert.rejects(session.prepareLoadoutEquip(target, request, counts), /SAVE_PLAN_IDENTITY_MISMATCH/);
+    assert.equal(discards, before + 1);
+  }
+  preview = { ...equipPreviewFixture, positions_written: 0, scrolls_changed: 0 };
+  await assert.rejects(session.prepareLoadoutEquip(target, request, clear), /SAVE_PLAN_IDENTITY_MISMATCH/);
+  unsubscribe();
+  assert.deepEqual(exposed, []);
   assert.equal(session.getSnapshot().plan, null);
 });
 
