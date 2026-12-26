@@ -199,21 +199,53 @@ export async function verifyOwnedLaunch({
 export async function readyWorkerGraph(page, deadline) {
   const version = await page.evaluate(async () => {
     const hello = await window.nioh.handshake();
-    const {workers} = await window.support.diagnostics();
-    if (!workers.some(worker => worker.role === 'save'))
-      await window.operations.execute({method:'save.discover', params:{}});
-    if (!workers.some(worker => worker.role === 'runtime'))
-      await window.operations.execute({method:'runtime.status', params:{}});
     return hello.context.game_file_version;
   });
+  const settleDeadline = Math.min(deadline, Date.now() + 6000);
+  let settled = false;
+  while (Date.now() < settleDeadline) {
+    const diagnostics = await page.evaluate(() => window.support.diagnostics());
+    assert(!diagnostics.workers.some(worker => worker.connection === 'unavailable'), 'Worker startup failed');
+    if (diagnostics.workers.length === ROLES.length &&
+        diagnostics.workers.every(worker => worker.connection === 'ready' && worker.pendingRequests === 0)) {
+      settled = true;
+      break;
+    }
+    await pause(150);
+  }
+  if (!settled) {
+    await page.evaluate(async () => {
+      const waitJob = async (role, response) => {
+        let value = response;
+        for (let i = 0; value?.job_id && ['running', 'cancel_requested'].includes(value.state) && i < 100; i++) {
+          await new Promise(resolve => setTimeout(resolve, 100));
+          value = await window.operations.snapshot(role, value.job_id);
+        }
+        return value;
+      };
+      const {workers} = await window.support.diagnostics();
+      if (!workers.some(worker => worker.role === 'save'))
+        await waitJob('save', await window.operations.execute({method:'save.discover', params:{}}));
+      if (!workers.some(worker => worker.role === 'runtime'))
+        await waitJob('runtime', await window.operations.execute({method:'runtime.status', params:{}}));
+    });
+  }
   do {
     const diagnostics = await page.evaluate(() => window.support.diagnostics());
-    if (diagnostics.workers.length === ROLES.length &&
-        diagnostics.workers.every(worker => worker.connection === 'ready')) {
-      assert.equal(diagnostics.gameInstallation?.file_version, version, 'Installed and negotiated versions differ');
-      return diagnostics;
-    }
     assert(!diagnostics.workers.some(worker => worker.connection === 'unavailable'), 'Worker startup failed');
+    if (diagnostics.workers.length === ROLES.length &&
+        diagnostics.workers.every(worker => worker.connection === 'ready' && worker.pendingRequests === 0)) {
+      let saveBusy = true;
+      while (saveBusy && Date.now() < deadline) {
+        const current = await page.evaluate(() => window.operations.current('save'));
+        saveBusy = Boolean(current?.busy);
+        if (saveBusy) await pause(100);
+      }
+      await pause(200);
+      const finalDiagnostics = await page.evaluate(() => window.support.diagnostics());
+      assert.equal(finalDiagnostics.gameInstallation?.file_version, version, 'Installed and negotiated versions differ');
+      return finalDiagnostics;
+    }
     await pause(150);
   } while (Date.now() < deadline);
   throw new Error('Worker handshakes timed out');

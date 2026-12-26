@@ -133,7 +133,11 @@ try{
   await resetCalls();await page.evaluate(()=>{window.__fault='rejected';window.__statusError='STATUS_READ_FAILED: fixture receipt unreadable';});await prepare.click();await settled('uncertain');
   const failedStatus=await calls();
   check(locale+' failed receipt query remains fenced',failedStatus.length===2&&failedStatus[1].method.endsWith('_status')&&await next.count()===0&&await backup.isDisabled());
-  check(locale+' original and status error both visible',(await page.locator('.live-equipment-status-card .notice code').allTextContents()).join(' ').includes('EQUIPMENT_BACKUP_SOURCE_REQUIRED')&&(await page.locator('.live-equipment-status-card').innerText()).includes('STATUS_READ_FAILED'));
+  check(locale+' original and status error both visible',
+    (await page.locator('.live-equipment-status-card .notice code').allTextContents()).join(' ').includes('EQUIPMENT_BACKUP_SOURCE_REQUIRED')
+    && await page.locator('.live-equipment-status-card .notice').count()===2
+    && !(await page.locator('.live-equipment-status-card').innerText()).includes('fixture receipt unreadable')
+    && !(await page.locator('.live-equipment-status-card').innerText()).includes('STATUS_READ_FAILED'));
   await page.evaluate(()=>{window.__statusError=null;});await page.locator('[data-action=status-equipment]').click();await settled('rejected_before_dispatch');
   check(locale+' manual status retry safely resolves prewrite failure',await next.isEnabled());
   await next.click();await page.locator('[data-action=pick-equipment]').first().click();

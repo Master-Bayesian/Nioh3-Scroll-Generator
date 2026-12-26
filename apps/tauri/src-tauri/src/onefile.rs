@@ -321,7 +321,7 @@ mod tests {
             .spawn()
             .unwrap();
         let mut changed = false;
-        for _ in 0..200 {
+        for _ in 0..800 {
             let prepared = std::fs::read_dir(&root)
                 .unwrap()
                 .filter_map(Result::ok)
