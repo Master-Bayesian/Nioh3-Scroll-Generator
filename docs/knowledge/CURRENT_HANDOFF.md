@@ -1,6 +1,6 @@
-# Current release checkpoint — 2026-12-25
+# Current release checkpoint — 2026-12-26
 
-[0.8.26](../product/releases/v0.8.26.md) is the published stable release, superseding [0.8.25](../product/releases/v0.8.25.md).
+[0.8.26](../product/releases/v0.8.26.md) remains the **published** stable release, superseding [0.8.25](../product/releases/v0.8.25.md). **[0.8.27](../product/releases/v0.8.27.md)** is now in local RC1 hardening verification (not yet pushed, tagged, or published). Tag immutability is project release policy verified at release time rather than a claim of server-side enforcement.
 
 ## Published release evidence
 

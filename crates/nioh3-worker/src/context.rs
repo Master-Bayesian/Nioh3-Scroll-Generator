@@ -39,7 +39,7 @@ pub const SUPPORTED_GAME_PROFILE: &str = "pc-v2.00.02-v2.01";
 /// This value mirrors `nioh3_scroll_editor/version.py`, which the Python worker
 /// imports directly. A unit test re-reads that file so the two cannot drift
 /// silently; the value is never inferred or defaulted at runtime.
-pub const PRODUCT_VERSION: &str = "0.8.26";
+pub const PRODUCT_VERSION: &str = "0.8.27";
 
 /// Fail-closed context errors, mirroring `CoreErrorCode.RESOURCE_MISMATCH`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -880,7 +880,7 @@ mod tests {
             "\"game_file_version\":\"2.0.2.0\",",
             "\"game_profile\":\"pc-v2.00.02-v2.01\",",
             "\"policy_version\":\"operation-policy-v1\",",
-            "\"product_version\":\"0.8.26\",",
+            "\"product_version\":\"0.8.27\",",
             "\"resources_digest\":\"4d24196b669fd43970550133c251e90b723fe0a4a2c66e8e17dfd2e1c2c91262\",",
             "\"seed_accelerator_abi\":null,",
             "\"seed_accelerator_build_id\":null,",
@@ -888,18 +888,18 @@ mod tests {
             "\"versioned_resource_dir\":\"r4_finalizer/pc_v2_02/resource_v1\"}",
         );
         const V202_CONTEXT_DIGEST: &str =
-            "01044b6dda278547d653b73f1af082c9aaca256b390c5a5fd5a45d31b194e2ff";
+            "3df2e33792b269d2e0e04dffba5026d601090b0581907da560d722f4305de600";
         const LEGACY_CANONICAL: &str = concat!(
             "{\"algorithm_version\":\"scroll-generation-v0.7-native-completion-2\",",
             "\"game_profile\":\"pc-v2.00.02-v2.01\",",
             "\"policy_version\":\"operation-policy-v1\",",
-            "\"product_version\":\"0.8.26\",",
+            "\"product_version\":\"0.8.27\",",
             "\"resources_digest\":\"4d24196b669fd43970550133c251e90b723fe0a4a2c66e8e17dfd2e1c2c91262\",",
             "\"seed_accelerator_abi\":null,",
             "\"seed_accelerator_build_id\":null}",
         );
         const LEGACY_DIGEST: &str =
-            "a4e40930544bcd136a3647937881bc1fa4e101725d0fe4bd6a7328a9fd9d8497";
+            "d45c7d9f35827cf1a51648d7717b6d2651ad70d9bf99a6c08806263d6d0ab82e";
 
         let context = capture_resolved_context(
             SUPPORTED_GAME_PROFILE,

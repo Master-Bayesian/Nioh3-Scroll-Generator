@@ -11,7 +11,9 @@ PC 2.0.2.0, and any executable hash mismatch. In `v0.8.26`:
   `ord 478`, stride `0x198`, `flags@+0x40` bit 2), opening `155/161` scenes
   while preserving the native block on the `6` `bit 2 = 1` scenes.
 - Zero-count existing defeat rows (`kind == 2, count == 0`) are enabled (zero
-  heap allocation, zero rehash).
+  heap allocation and zero rehash for the existing counter cell itself; awarding
+  an absent sibling claim during evaluation may still allocate and rehash the
+  claim map).
 - Event rows (`kind == 1`, all `30` titles, `threshold == 1`) are enabled via
   native `event_write_fn` (`3.0.2.0`: `0x735AFC`; `3.1.1.0`: `0x73659C`, writing
   `byte[body + 0x1c30 + key] = 1` and evaluating `eval_owner + 0x10` RB-tree).
@@ -96,6 +98,9 @@ Controlled PC 3.0.2.0 live and reload verification confirmed:
   plus crossing `4D` (`9 -> 10`, kind `2`, key `61450`, title `17017` acquired,
   category `29207` fame `1178`, rank `23`, earned `1300`, available `126`), with
   `DR7: 0/329` after each live write and `DR7: 0/327` after Stage 3B reload.
+  These reload results are historical **PC 3.0.2.0** observations for cases
+  `4A`/`4B`/`4C`/`4D` (not live write acceptance for PC `3.1.1.0` or absent
+  award-claim allocation/rehash paths).
 
 - Packaged outer-EXE live WebView2 walkthrough & worker smoke on PC 3.0.2.0:
   33 screenshots across `zh-CN`, `en-US`, and `ja-JP` (native maximize/restore,
@@ -107,6 +112,9 @@ Controlled PC 3.0.2.0 live and reload verification confirmed:
   single-line diagnostic summaries on both host (`apps/tauri/src-tauri/src/broker.rs`)
   and client (`apps/desktop/src/invoke-with-diagnostics.ts`), keeping `desktop.log`
   strictly within line-length bounds with zero `part=` chunk splits.
+  This outer-EXE walkthrough is historical **PC 3.0.2.0** evidence; PC `3.1.1.0`
+  title live read/preview (`477` titles, `11` editable) is tracked separately in
+  `CURRENT_HANDOFF.md` and release records.
 
 ## Player experience parity
 
