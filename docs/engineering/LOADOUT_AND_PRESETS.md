@@ -6,8 +6,12 @@ and extended in v0.8.26 (Module B Scope 1) with save-mode Direct Active Equip fo
 equipment and scrolls (`save.prepare_loadout_equip`) on PC 3.0.2.0 and PC 3.1.1.0.
 The Workshop keeps Loadouts inside the Equipment & Items section (`3` section cards:
 Edit stays first, Add second, Loadouts third) with `7` global topbar buttons and zero new
-navigation items. Module B Scope 2 (Direct Soul Core overwrite, `0xAB0E9943` + `0xBBFB81A6`
-Prepared Onmyo) remains explicitly **Deferred** pending bounded live-probe verification.
+navigation items. Module B Scope 2 (opt-in 30-slot Direct Soul Core overwrite, `0xAB0E9943`
++ `0xBBFB81A6` Prepared Onmyo + `0xB4801375` seen items via `equip_scope: "equipment_scrolls_and_cores"`),
+service-first 4-state legality (`verified_native`, `verified_rules`, `unknown_legality`, `illegal_modded`),
+framed offline share codes (`N3L1-START:...:N3L1-END` and `N3I1-START:...:N3I1-END`), and
+PC 3.1.1.0 Set/Grace bonus aggregation (`ord 273`, localized via `archive_17.bin`) ship in v0.8.28.
+PC 3.1.1.0 live reload of a Scope 2 Yang/Yin swap (`SAVEDATA02`, slots `0 <-> 2`) was confirmed in-game.
 
 ## State and transitions
 
@@ -49,8 +53,8 @@ Prepared Onmyo) remains explicitly **Deferred** pending bounded live-probe verif
 | Version and range | Evidence | Interpretation and unknowns |
 | --- | --- | --- |
 | PC 3.0.2.0 full preset (`0x7D6AB068`, `20 × 0x80D0`) vs small martial-arts preset (`0xFB0387E4`, `20 × 0x2FB8`) | `01-loadout-write-static-re-proof.md` (PC `3.0.2.0` static RE proof), `save_app::loadout::tests::loadout_golden_preset5_exact_32948_of_32976_parity`, [E4](../knowledge/versions/pc-v3.00.02/runtime-and-live-evidence.md) | `0x240B958` writes strictly `0x7D6AB068` and never touches `0xFB0387E4`. Offline golden synthesis matches `32,948 / 32,976` bytes against live `preset5-full-80D0.bin` (remaining `28` bytes fully accounted for: `16` uninitialized empty-slot stack pad bytes, `8` scroll Steam32 account-ID bytes, `4` live clan-benefit delta bytes). **In-game Shrine activation / live load acceptance of a synthesized preset remains pending.** |
-| Public index, detail, review, item creation, Module A presets and Module B Scope 1 direct equip | [Protocol model](../../spec/loadout/README.md) (one positive configuration and 33 named negative controls), `explicit-contracts-gate.test.ts`, `loadout.test.ts`, `invoke-with-diagnostics.test.ts` | Closed wire schema and metadata-only logging (`<= 190` UTF-8 bytes/line, zero `part=` chunks, zero `preset_name`/account/path leakage). Incomplete inventory (`Coverage::Partial`) cannot establish absence and blocks preset writes (`LOADOUT_COVERAGE_INCOMPLETE`). |
-| Module B Scope 1 (Direct Active Equip: Equipment + Scrolls) | `03-boundary-elimination-re-spec.md` §2.1–2.3 (PC `3.0.2.0` & `3.1.1.0` `norm_eq = True` static RE proof for `equip_item`, `scroll_equip`, `hell_skill_bind`/`unbind`, `ord 1329`, active melee clamp), `nioh3-save` + `nioh3-protected` unit & real-save tests, `verify-loadout.mjs` | Ships in v0.8.26 with strict byte-diff containment (`0x6B52DB66`, `Held +0xE8/+0xEC`, `0xDE252889`/`0x74A03954`, `0xBAD30588`, checksum only). Storehouse items fail closed (`items_in_storage` / `LOADOUT_ITEM_IN_STORAGE`) and guide the player to Held or Shrine Preset. **Module B Scope 2 (Soul Cores `0xAB0E9943` + `0xBBFB81A6`) remains deferred pending 1 bounded live probe.** |
+| Public index, detail, review, item creation, Module A presets, Module B Scope 1 and Scope 2 direct equip | [Protocol model](../../spec/loadout/README.md) (one positive configuration and 36 named negative controls), `explicit-contracts-gate.test.ts`, `loadout.test.ts`, `invoke-with-diagnostics.test.ts` | Closed wire schema and metadata-only logging (`<= 190` UTF-8 bytes/line, zero `part=` chunks, zero `preset_name`/account/path leakage). Incomplete inventory (`Coverage::Partial`) cannot establish absence and blocks preset writes (`LOADOUT_COVERAGE_INCOMPLETE`). |
+| Module B Scope 1 & Scope 2 (Direct Active Equip: 22-slot default, 30-slot opt-in) | `03-boundary-elimination-re-spec.md` §2.1–2.3, `01-soul-core-direct-equip-spec.md`, `nioh3-save` + `nioh3-protected` unit & real-save tests, `verify-loadout.mjs`, PC `3.1.1.0` `SAVEDATA02` live reload | Ships with 22-slot default (`soul_cores_untouched: true`) and explicit checkbox opt-in for 30-slot Soul Core + Prepared Onmyo sync (`soul_cores_untouched: false`, `0xAB0E9943` + `0xBBFB81A6` + `0xB4801375`). Storehouse items fail closed (`items_in_storage` / `LOADOUT_ITEM_IN_STORAGE`) and guide the player to Held or Shrine Preset. |
 
 | Community scenario | Visible result | Verification |
 | --- | --- | --- |

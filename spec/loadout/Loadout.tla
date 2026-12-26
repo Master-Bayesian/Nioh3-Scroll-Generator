@@ -9,27 +9,31 @@ CONSTANTS
     AllowEquipReviewReuse, AllowEquipDiscardLeak, AllowEquipWrongKind,
     AllowEquipWithoutBackup, AllowEquipSplitTx, AllowEquipDoubleCommit,
     AllowEquipCoreClobber, AllowEquipOnmyoClobber, AllowEquipOtherSlot,
-    AllowEquipRestoreDrift, AllowEquipSwitchLeak, AllowEquipFalseRecovery
+    AllowEquipRestoreDrift, AllowEquipSwitchLeak, AllowEquipFalseRecovery,
+    AllowEquipAllCoreBlocked, AllowEquipAllWithoutOptIn, AllowEquipAllSerialLeak
 
 VARIABLES
     phase, source, reviewed, live, opaque, commits, touched, bypass,
     ambiguous, optedOut, selected, writeKind, slotOccupied, allLocalOwned,
     wroteOccupied, wroteUnowned, leakedForeignProfile, splitTx,
-    token, equipReason, tx
+    token, equipReason, equipScope, equipOptIn, tx
 
 choices == <<ambiguous, optedOut, selected, slotOccupied, allLocalOwned>>
 effects == <<touched, wroteOccupied, wroteUnowned, leakedForeignProfile, splitTx>>
 vars == <<phase, source, reviewed, live, opaque, commits, bypass,
-          choices, effects, writeKind, token, equipReason, tx>>
+          choices, effects, writeKind, token, equipReason, equipScope, equipOptIn, tx>>
 
 \* Abstract transaction for one owned plan. "changed" is the set of regions
 \* different from its preimage. "outcome" is hidden until receipt recovery.
 NoTx == [kind |-> "none", backups |-> 0, replacements |-> 0,
          changed |-> {}, outcome |-> "none"]
 EquipScope == {"activeGearAndScrolls", "heldWorn", "meleeClamp", "hellBindings", "checksum"}
-EquipChanges == EquipScope
+EquipCoreScope == {"soulCores", "preparedOnmyo", "coreSerials", "seenItems"}
+EquipAllScope == EquipScope \cup EquipCoreScope
+EquipChanges == (IF equipScope = "all" THEN EquipAllScope ELSE EquipScope)
     \cup (IF AllowEquipCoreClobber THEN {"soulCores"} ELSE {})
     \cup (IF AllowEquipOnmyoClobber THEN {"preparedOnmyo"} ELSE {})
+    \cup (IF AllowEquipAllSerialLeak THEN {"coreSerials", "seenItems"} ELSE {})
     \cup (IF AllowEquipOtherSlot THEN {"otherSlot"} ELSE {})
 
 Init ==
@@ -53,6 +57,8 @@ Init ==
     /\ splitTx = FALSE
     /\ token = "none"
     /\ equipReason = "none"
+    /\ equipScope = "none"
+    /\ equipOptIn = FALSE
     /\ tx = NoTx
 
 Read ==
@@ -60,7 +66,7 @@ Read ==
     /\ phase' = "view"
     /\ live' \in BOOLEAN
     /\ UNCHANGED <<source, reviewed, opaque, commits, bypass, choices, effects,
-                   writeKind, token, equipReason, tx>>
+                   writeKind, token, equipReason, equipScope, equipOptIn, tx>>
 
 Review ==
     /\ phase \in {"view", "recheck"}
@@ -75,7 +81,7 @@ Review ==
     /\ selected' \in BOOLEAN
     /\ slotOccupied' \in BOOLEAN
     /\ allLocalOwned' \in BOOLEAN
-    /\ UNCHANGED <<live, source, commits, bypass, effects, writeKind, equipReason, tx>>
+    /\ UNCHANGED <<live, source, commits, bypass, effects, writeKind, equipReason, equipScope, equipOptIn, tx>>
 
 Deselect ==
     /\ phase = "review"
@@ -84,7 +90,7 @@ Deselect ==
     /\ optedOut' = TRUE
     /\ UNCHANGED <<phase, source, reviewed, live, opaque, commits, bypass,
                    ambiguous, writeKind, slotOccupied, allLocalOwned,
-                   effects, token, equipReason, tx>>
+                   effects, token, equipReason, equipScope, equipOptIn, tx>>
 
 Recheck ==
     /\ phase = "review"
@@ -92,7 +98,7 @@ Recheck ==
     /\ (selected' = FALSE \/ selected' = selected \/ (~RespectSelection /\ selected' = TRUE))
     /\ UNCHANGED <<phase, source, reviewed, live, opaque, commits, bypass,
                    optedOut, writeKind, slotOccupied, allLocalOwned,
-                   effects, token, equipReason, tx>>
+                   effects, token, equipReason, equipScope, equipOptIn, tx>>
 
 \* A replacement review supersedes the prior token. Prepare takes that token
 \* before revalidating the generation and issuing a single owned plan.
@@ -110,14 +116,14 @@ Prepare ==
     /\ selected
     /\ (~ResolveChoices \/ ~ambiguous)
     /\ Stage("items")
-    /\ UNCHANGED <<equipReason, tx>>
+    /\ UNCHANGED <<equipReason, equipScope, equipOptIn, tx>>
 
 PreparePreset ==
     /\ (~ResolveChoices \/ ~ambiguous)
     /\ (~EmptyOnly \/ ~slotOccupied)
     /\ (~LocalOnly \/ allLocalOwned)
     /\ Stage("preset")
-    /\ UNCHANGED <<equipReason, tx>>
+    /\ UNCHANGED <<equipReason, equipScope, equipOptIn, tx>>
 
 \* A representative first blocker suffices because readiness requires an
 \* empty blocker set. Only active positions are relevant, unlike a preset.
@@ -125,6 +131,10 @@ EquipReasons ==
     IF ambiguous THEN {"ambiguous_matches"}
     ELSE {"ready", "items_in_storage", "coverage_incomplete", "missing_items",
           "ineligible_items", "equip_incompatible", "no_changes", "unsupported_feature"}
+
+EquipAllReasons ==
+    IF ambiguous THEN {"ambiguous_matches"}
+    ELSE EquipReasons \cup {"core_blocked"}
 
 Admitted(reason) ==
     CASE reason = "ready"               -> TRUE
@@ -136,23 +146,31 @@ Admitted(reason) ==
       [] reason = "equip_incompatible"  -> AllowEquipIncompatible
       [] reason = "no_changes"          -> AllowEquipNoOpCommit
       [] reason = "unsupported_feature" -> AllowEquipUnsupported
+      [] reason = "core_blocked"        -> AllowEquipAllCoreBlocked
       [] OTHER                          -> FALSE
 
 PrepareEquip ==
     /\ (~live \/ AllowEquipOnRuntime)
     /\ Stage("equip")
-    /\ equipReason' \in EquipReasons
-    /\ Admitted(equipReason')
+    /\ \E sc \in {"gear", "all"} :
+         /\ equipScope' = sc
+         /\ IF sc = "all"
+            THEN /\ equipOptIn' \in BOOLEAN
+                 /\ (equipOptIn' \/ AllowEquipAllWithoutOptIn)
+                 /\ equipReason' \in EquipAllReasons
+            ELSE /\ equipOptIn' = FALSE
+                 /\ equipReason' \in EquipReasons
+         /\ Admitted(equipReason')
     /\ tx' = [NoTx EXCEPT !.kind = IF AllowEquipWrongKind THEN "install" ELSE "edit"]
 
 RejectEquip ==
     /\ phase = "review" /\ token = "fresh" /\ ~live
-    /\ equipReason' \in EquipReasons
+    /\ equipReason' \in EquipAllReasons
     /\ ~Admitted(equipReason')
     /\ phase' = "refused"
     /\ token' = "spent"
     /\ UNCHANGED <<source, reviewed, live, opaque, commits, bypass, choices,
-                   effects, writeKind, tx>>
+                   effects, writeKind, equipScope, equipOptIn, tx>>
 
 \* Closing a review or changing mode invalidates the old plan. A retained
 \* on-screen review must obtain a new worker token before another prepare.
@@ -160,6 +178,8 @@ DropPlan(nextPhase, leak) ==
     /\ phase = "prepared"
     /\ phase' = nextPhase
     /\ writeKind' = IF writeKind = "equip" /\ leak THEN "equip" ELSE "none"
+    /\ equipScope' = "none"
+    /\ equipOptIn' = FALSE
     /\ tx' = NoTx
     /\ equipReason' = "none"
     /\ UNCHANGED <<source, reviewed, live, opaque, commits, bypass, choices, effects, token>>
@@ -193,7 +213,7 @@ Commit ==
     /\ wroteUnowned' = (wroteUnowned \/ (writeKind = "preset" /\ ~allLocalOwned))
     /\ leakedForeignProfile' = (leakedForeignProfile \/ (writeKind = "preset" /\ ~TargetProfileOnly))
     /\ splitTx' = (splitTx \/ (writeKind = "preset" /\ ~SingleTx))
-    /\ UNCHANGED <<source, reviewed, live, opaque, bypass, choices, writeKind, token, equipReason>>
+    /\ UNCHANGED <<source, reviewed, live, opaque, bypass, choices, writeKind, token, equipReason, equipScope, equipOptIn>>
 
 \* save.operation can keep waiting or reveal only this operation's outcome.
 Recover ==
@@ -201,7 +221,7 @@ Recover ==
     /\ phase' \in (IF writeKind = "equip" /\ AllowEquipFalseRecovery
                   THEN {tx.outcome, "unknown", "done"} ELSE {tx.outcome, "unknown"})
     /\ UNCHANGED <<source, reviewed, live, opaque, commits, bypass, choices,
-                   effects, writeKind, token, equipReason, tx>>
+                   effects, writeKind, token, equipReason, equipScope, equipOptIn, tx>>
 
 Refresh ==
     /\ (phase \in {"done", "refused", "restored", "view", "review", "recheck", "prepared"}
@@ -214,6 +234,8 @@ Refresh ==
     /\ token' = "none"
     /\ tx' = NoTx
     /\ equipReason' = "none"
+    /\ equipScope' = "none"
+    /\ equipOptIn' = FALSE
     /\ UNCHANGED <<reviewed, live, opaque, choices, effects>>
 
 Next ==
@@ -237,7 +259,7 @@ NoForeignProfileLeak   == ~leakedForeignProfile
 AtomicPresetCommit     == ~splitTx
 
 ReviewConsumedOnce     == (token = "fresh") <=> (phase = "review")
-DiscardClearsPlan      == phase \in {"view", "recheck"} => writeKind = "none" /\ tx = NoTx
+DiscardClearsPlan      == phase \in {"view", "recheck"} => writeKind = "none" /\ equipScope = "none" /\ ~equipOptIn /\ tx = NoTx
 EquipSaveOnly          == writeKind = "equip" => ~live
 EquipHeldOnly          == writeKind = "equip" => equipReason # "items_in_storage"
 EquipHasChanges        == writeKind = "equip" => equipReason # "no_changes"
@@ -247,9 +269,10 @@ EquipBackedUp          == tx.replacements > 0 => tx.backups = 1
 AtomicEquipCommit      == writeKind = "equip" =>
     IF tx.outcome \in {"done", "restored"} THEN tx.replacements = 1
     ELSE tx.replacements = 0 /\ tx.changed = {}
-EquipPreservesCores    == "soulCores" \notin tx.changed
-EquipPreservesOnmyo    == "preparedOnmyo" \notin tx.changed
-EquipScopeOnly         == tx.changed \subseteq EquipScope
+EquipPreservesCores    == equipScope # "all" => "soulCores" \notin tx.changed
+EquipPreservesOnmyo    == equipScope # "all" => "preparedOnmyo" \notin tx.changed
+EquipScopeOnly         == tx.changed \subseteq (IF equipScope = "all" THEN EquipAllScope ELSE EquipScope)
+EquipAllRequiresOptIn  == equipScope = "all" => equipOptIn
 EquipRestoreExact      == tx.outcome = "restored" => tx.changed = {}
 EquipReceiptMatches    == writeKind = "equip" /\ phase \in {"done", "restored", "refused"}
                           => phase = tx.outcome

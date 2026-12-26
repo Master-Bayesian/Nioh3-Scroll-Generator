@@ -1,7 +1,8 @@
 # Loadout review and save writes
 
 This finite model covers item additions, Shrine Battle Preparation presets
-(Module A) and direct active equipment and scroll changes (Module B Scope 1)
+(Module A), direct active equipment and scroll changes (Module B Scope 1),
+and opt-in 30-slot Soul Core + Prepared Onmyo direct equip (Module B Scope 2)
 on the supported PC 3.0.2.0 and 3.1.1.0 save paths. Runtime inspection and
 export never authorize a review or write. Only the detail's package is
 portable. Review tokens, choices, local identities and plans stay private.
@@ -35,8 +36,8 @@ portable. Review tokens, choices, local identities and plans stay private.
 ## Source map
 
 The tables use symbol names so edits to adjacent code do not move the references.
-The [model](Loadout.tla) has one positive configuration and 33 named negative
-controls, including 21 direct-equip faults.
+The [model](Loadout.tla) has one positive configuration and 36 named negative
+controls, including 24 direct-equip faults (21 Scope 1 and 3 Scope 2).
 
 | Name | File |
 | --- | --- |
@@ -103,7 +104,9 @@ to reach the second, independent capability check.
 | `AtomicEquipCommit` | `equip-split-tx` | Transaction `plan_loadout_equip`, `commit` | Session `commit` dispatches once |
 | `EquipPreservesCores` | `equip-core-clobber` | Codec `build_equip_output` | Session `prepareLoadoutEquip` checks the preview assertion |
 | `EquipPreservesOnmyo` | `equip-onmyo-clobber` | Codec `build_equip_output` | Reducer `equipPrepareParams` sends no Onmyo data |
-| `EquipScopeOnly` | `equip-other-slot` | Codec `build_equip_output` | Reducer `directEquipCounts`, Session `prepareLoadoutEquip` |
+| `EquipScopeOnly` | `equip-other-slot`, `equip-all-serial-leak` | Codec `build_equip_output` | Reducer `directEquipCounts`, Session `prepareLoadoutEquip` |
+| `EquipAllRequiresOptIn` | `equip-all-without-optin` | Worker `admit_equip`, Codec `equip_scope` | Dialog explicit 30-slot opt-in checkbox (`equipment_scrolls_and_cores`) |
+| `EquipReady` | `equip-incomplete`, `equip-missing`, `equip-ineligible`, `equip-incompatible`, `equip-unsupported`, `equip-all-core-blocked` | Worker `compute_write_readiness`, `loadout`, Codec `prepare_loadout_equip` | Reducer `canPrepareEquip`, Dialog `prepareEquip` |
 | `EquipRestoreExact` | `equip-restore-drift` | Transaction `recover_install`, `target_matches_checkpoint` | Session `acceptReceipt` observes settlement. Rust verifies the bytes. |
 | `EquipReceiptMatches` | `equip-false-recovery` | Host `operation`, `settle`, `project_core_authority` | Session `acceptReceipt`, `saveReceiptFacts`, Dialog `submit` |
 
@@ -111,7 +114,7 @@ to reach the second, independent capability check.
 
 Run `pwsh -NoProfile -File tools/check_models.ps1 -Model Loadout -Evidence <directory>`
 with Java on PATH or pass `-Java <java.exe>`. The correct model must terminate
-with no invariant violation. Each of the 33 faulty variants must exit 12 with
+with no invariant violation. Each of the 36 faulty variants must exit 12 with
 the exact named violation recorded in `model-controls.json`. A tool error is
 not a counterexample.
 

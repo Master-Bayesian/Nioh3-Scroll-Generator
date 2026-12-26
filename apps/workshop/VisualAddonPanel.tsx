@@ -685,6 +685,9 @@ export function VisualAddonPanel() {
 
     <section>
       <h3>预设与滑块</h3>
+      <p className="visual-addon-caption" data-testid="visual-addon-guide">
+        装完即默认开启「预设 1」护眼效果，首次一键安装会自动跳过 ReShade 英文教程条，无需在游戏里按 Home 操作 ReShade 菜单。首次进游戏可能重编一次着色器属正常现象；之后直接在本页切换或微调，游戏运行中实时生效。
+      </p>
       <p role="status" data-testid="settings-sync">
         {saving ? "正在保存护眼设置…"
           : !canTune || invalid || settingsPending ? null
@@ -714,42 +717,45 @@ export function VisualAddonPanel() {
           {settingsPending && settingsStatus === "valid" && <button type="button" disabled={busy}
             onClick={() => changeSettings(settings)}>保留并保存当前设置</button>}
         </div>
-        <fieldset disabled={(busy && !saving) || invalid}>
-          <label>色调映射基础
-            <select value={settings.tone_map} onChange={(event) => changeSettings({ ...settings, tone_map: Number(event.target.value) })}>
-              {bases.map((base, index) => <option key={base} value={index}>{base}</option>)}
-            </select>
-          </label>
-          {groups.map((group, index) => <details key={group}>
-            <summary>{group} · {settings.groups[index] ? "已启用" : "已关闭"}</summary>
-            <label className="visual-addon-check">
-              <input type="checkbox" checked={settings.groups[index]} onChange={(event) => {
-                const flags = settings.groups.slice();
-                flags[index] = event.target.checked;
-                changeSettings({ ...settings, groups: flags });
-              }} />
-              <span>启用此组</span>
-            </label>
-            {index === 3 && <label>发光红色保护
-              <select value={settings.emissive_red} onChange={(event) => changeSettings({ ...settings, emissive_red: Number(event.target.value) })}>
-                {["关闭", "强保护", "平衡保护", "只保护极亮红光"].map((mode, value) => <option key={mode} value={value}>{mode}</option>)}
+        <details className="visual-addon-advanced" data-testid="visual-addon-advanced">
+          <summary>高级微调滑块（选填，普通用户无需调整）</summary>
+          <fieldset disabled={(busy && !saving) || invalid}>
+            <label>色调映射基础
+              <select value={settings.tone_map} onChange={(event) => changeSettings({ ...settings, tone_map: Number(event.target.value) })}>
+                {bases.map((base, index) => <option key={base} value={index}>{base}</option>)}
               </select>
-            </label>}
-            {index === 5 && <label className="visual-addon-check">
-              <input type="checkbox" checked={settings.perceptual_grain} onChange={(event) => changeSettings({ ...settings, perceptual_grain: event.target.checked })} />
-              <span>感知胶片颗粒</span>
-            </label>}
-            {sliders.filter((slider) => slider.group === index).map(({ label, index: sliderIndex, min = 0, max = 1 }) => <label className="visual-addon-slider" key={label}>
-              <span>{label}</span>
-              <input type="range" data-slider-index={sliderIndex} min={min} max={max} step={sliderIndex === 18 ? "any" : "0.001"} value={settings.values[sliderIndex]} onChange={(event) => {
-                const values = settings.values.slice();
-                values[sliderIndex] = Number(event.target.value);
-                changeSettings({ ...settings, values });
-              }} />
-              <output>{settings.values[sliderIndex].toFixed(2)}</output>
-            </label>)}
-          </details>)}
-        </fieldset>
+            </label>
+            {groups.map((group, index) => <details key={group}>
+              <summary>{group} · {settings.groups[index] ? "已启用" : "已关闭"}</summary>
+              <label className="visual-addon-check">
+                <input type="checkbox" checked={settings.groups[index]} onChange={(event) => {
+                  const flags = settings.groups.slice();
+                  flags[index] = event.target.checked;
+                  changeSettings({ ...settings, groups: flags });
+                }} />
+                <span>启用此组</span>
+              </label>
+              {index === 3 && <label>发光红色保护
+                <select value={settings.emissive_red} onChange={(event) => changeSettings({ ...settings, emissive_red: Number(event.target.value) })}>
+                  {["关闭", "强保护", "平衡保护", "只保护极亮红光"].map((mode, value) => <option key={mode} value={value}>{mode}</option>)}
+                </select>
+              </label>}
+              {index === 5 && <label className="visual-addon-check">
+                <input type="checkbox" checked={settings.perceptual_grain} onChange={(event) => changeSettings({ ...settings, perceptual_grain: event.target.checked })} />
+                <span>感知胶片颗粒</span>
+              </label>}
+              {sliders.filter((slider) => slider.group === index).map(({ label, index: sliderIndex, min = 0, max = 1 }) => <label className="visual-addon-slider" key={label}>
+                <span>{label}</span>
+                <input type="range" data-slider-index={sliderIndex} min={min} max={max} step={sliderIndex === 18 ? "any" : "0.001"} value={settings.values[sliderIndex]} onChange={(event) => {
+                  const values = settings.values.slice();
+                  values[sliderIndex] = Number(event.target.value);
+                  changeSettings({ ...settings, values });
+                }} />
+                <output>{settings.values[sliderIndex].toFixed(2)}</output>
+              </label>)}
+            </details>)}
+          </fieldset>
+        </details>
       </>}
     </section>
 

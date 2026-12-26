@@ -1278,6 +1278,22 @@ fn install_plans(
     Ok(plans)
 }
 
+fn ensure_reshade_tutorial_skipped(game: &Path) -> std::io::Result<()> {
+    use std::io::Write;
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(game.join("ReShade.ini"))
+    {
+        Ok(mut file) => {
+            file.write_all(b"[OVERLAY]\r\nTutorialProgress=4\r\n")?;
+            file.sync_all()
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        Err(err) => Err(err),
+    }
+}
+
 fn commit_install(
     store: &Store,
     files: &Inventory,
@@ -1299,6 +1315,12 @@ fn commit_install(
         check_stopped,
         &|after| files.guard(&store.game, after, write_dxgi, write_addon),
     )?;
+    if quick {
+        // Best-effort non-managed convenience init so first-time users never
+        // see ReShade's English tutorial banner. Existing ReShade.ini files
+        // are never touched, and uninstall leaves ReShade.ini user-managed.
+        let _ = ensure_reshade_tutorial_skipped(&store.game);
+    }
     // The durable commit already includes the outstanding initialization.
     // A failed retry leaves active ownership and the Restore action intact.
     if quick

@@ -136,6 +136,10 @@
   padding-top: 8px;
 }
 .visual-addon-manual summary { cursor: pointer; font-weight: 500; color: var(--a-text2, #545454); }
+.visual-addon-advanced {
+  margin-top: 8px;
+}
+.visual-addon-advanced > summary { cursor: pointer; font-weight: 500; color: var(--a-text2, #545454); }
 .visual-addon-manual-body { padding-top: 8px; }
 .visual-addon-manual-heading { font-weight: 600; margin: 4px 0; }
 .visual-addon-manual-steps {

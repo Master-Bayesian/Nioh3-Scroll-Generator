@@ -9,7 +9,7 @@ EXTENDS Naturals, FiniteSets
   player admission. CleanShutdown checks physical ownership independently of the
   durable fence. ExactSettlement requires full sibling and budget image evidence.
 *)
-CONSTANTS RequireGuard, RequireFence, RequireOnce, RequireClean, RequireCancel, RequireSeal
+CONSTANTS RequireGuard, RequireFence, RequireOnce, RequireClean, RequireCancel, RequireSeal, RequireInsertProof
 Ids == {1,2}
 Pending == {"prepared","attempted","uncertain"}
 VARIABLES rec, active, owner, stopped, safe, crossedFence
@@ -17,7 +17,8 @@ v == <<rec,active,owner,stopped,safe,crossedFence>>
 Empty == [s |-> "none", confirmed |-> FALSE, fresh |-> FALSE,
           guard |-> FALSE, intent |-> FALSE, redirects |-> 0,
           writes |-> 0, image |-> "before", ack |-> FALSE,
-          cancel |-> "none", result |-> "none"]
+          cancel |-> "none", result |-> "none",
+          absent |-> FALSE, insertProof |-> FALSE, insertedNode |-> FALSE]
 Init == /\ rec = [i \in Ids |-> Empty]
         /\ active = 0 /\ owner = 0 /\ stopped = FALSE /\ safe = TRUE /\ crossedFence = FALSE
 Blocked == \E j \in Ids : rec[j].s \in Pending
@@ -29,11 +30,11 @@ Cancel(i) ==
   /\ active = i /\ rec[i].cancel = "none"
   /\ rec' = [rec EXCEPT ![i].cancel = IF rec[i].intent THEN "late" ELSE "early"]
   /\ UNCHANGED <<active,owner,stopped,safe,crossedFence>>
-Prepare(i,c,f) ==
+Prepare(i,c,f,ab) ==
   /\ rec[i].s = "none" /\ active = 0 /\ owner = 0
   /\ (~RequireFence \/ ~Blocked)
   /\ c /\ f
-  /\ rec' = [rec EXCEPT ![i].s = "prepared", ![i].confirmed = c, ![i].fresh = f]
+  /\ rec' = [rec EXCEPT ![i].s = "prepared", ![i].confirmed = c, ![i].fresh = f, ![i].absent = ab]
   /\ active' = i /\ owner' = i /\ stopped' = TRUE /\ safe' = FALSE
   /\ crossedFence' = (crossedFence \/ Blocked)
 Attempt(i) ==
@@ -41,24 +42,26 @@ Attempt(i) ==
   /\ (~RequireCancel \/ rec[i].cancel # "early")
   /\ rec' = [rec EXCEPT ![i].s = "attempted", ![i].intent = TRUE]
   /\ UNCHANGED <<active,owner,stopped,safe,crossedFence>>
-Redirect(i,g) ==
+Redirect(i,g,ip) ==
   /\ active = i /\ owner = i /\ rec[i].s = "attempted"
   /\ rec[i].redirects < 2 /\ (~RequireOnce \/ rec[i].redirects = 0)
-  /\ rec' = [rec EXCEPT ![i].redirects = @+1, ![i].guard = g]
+  /\ rec' = [rec EXCEPT ![i].redirects = @+1, ![i].guard = g, ![i].insertProof = (~rec[i].absent \/ ip)]
   /\ stopped' = FALSE /\ UNCHANGED <<active,owner,safe,crossedFence>>
 Write(i) ==
   /\ active = i /\ owner = i /\ rec[i].s = "attempted"
   /\ rec[i].redirects = 1 /\ ~stopped /\ rec[i].image = "before"
   /\ (~RequireGuard \/ rec[i].guard)
-  /\ rec' = [rec EXCEPT ![i].image = "partial", ![i].writes = @+1]
+  /\ (~RequireInsertProof \/ rec[i].insertProof)
+  /\ rec' = [rec EXCEPT ![i].image = "partial", ![i].writes = @+1, ![i].insertedNode = rec[i].absent]
   /\ UNCHANGED <<active,owner,stopped,safe,crossedFence>>
 Evaluate(i) ==
   /\ active = i /\ rec[i].image = "partial" /\ ~stopped
+  /\ (~rec[i].absent \/ rec[i].insertedNode)
   /\ rec' = [rec EXCEPT ![i].image = "full"]
   /\ UNCHANGED <<active,owner,stopped,safe,crossedFence>>
 Ack(i) ==
   /\ active = i /\ owner = i /\ ~stopped
-  /\ (rec[i].image = "full" \/ (~rec[i].guard /\ rec[i].image = "before"))
+  /\ (rec[i].image = "full" \/ ((~rec[i].guard \/ ~rec[i].insertProof) /\ rec[i].image = "before"))
   /\ rec' = [rec EXCEPT ![i].ack = TRUE]
   /\ stopped' = TRUE /\ UNCHANGED <<active,owner,safe,crossedFence>>
 Lose(i) ==
@@ -93,8 +96,8 @@ DirtyShutdown ==
   /\ ~RequireClean /\ owner # 0 /\ ~safe
   /\ safe' = TRUE /\ UNCHANGED <<rec,active,owner,stopped,crossedFence>>
 Next == DirtyShutdown \/ \E i \in Ids :
-  \/ \E c,f \in BOOLEAN : Prepare(i,c,f)
-  \/ Cancel(i) \/ Seal(i) \/ Attempt(i) \/ (\E g \in BOOLEAN : Redirect(i,g))
+  \/ \E c,f,ab \in BOOLEAN : Prepare(i,c,f,ab)
+  \/ Cancel(i) \/ Seal(i) \/ Attempt(i) \/ (\E g \in BOOLEAN : \E ip \in (IF rec[i].absent THEN BOOLEAN ELSE {TRUE}) : Redirect(i,g,ip))
   \/ Write(i) \/ Evaluate(i) \/ Ack(i) \/ Lose(i)
   \/ Quiesce(i) \/ Release(i) \/ Resolve(i) \/ Expire(i)
 Spec == Init /\ [][Next]_v
@@ -103,6 +106,7 @@ SealedBeforeAdmission == \A i \in Ids : rec[i].s = "not_admitted" => ~rec[i].con
 NoDuplicate == \A i \in Ids : rec[i].redirects <= 1 /\ rec[i].writes <= 1
 WriteAuthorized == \A i \in Ids : rec[i].writes > 0 =>
   (rec[i].intent /\ rec[i].confirmed /\ rec[i].fresh /\ rec[i].guard)
+InsertProofRequired == \A i \in Ids : (rec[i].absent /\ rec[i].writes > 0) => rec[i].insertProof
 NoBypass == ~crossedFence
 CleanShutdown == safe => (owner = 0 /\ ~stopped)
 ExactSettlement == \A i \in Ids :

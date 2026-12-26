@@ -809,10 +809,15 @@ fn quick_install_clean_standard_upgrade_conflicts_and_preset_one() {
     assert_eq!(
         files,
         vec![
+            "ReShade.ini".to_string(),
             "dxgi.dll".to_string(),
             "renodx-nioh3-sdr-studio.json".to_string(),
             "renodx-nioh3-sdr.addon64".to_string(),
         ]
+    );
+    assert_eq!(
+        clean.get("ReShade.ini").unwrap(),
+        b"[OVERLAY]\r\nTutorialProgress=4\r\n"
     );
     assert_eq!(
         settings::load(&clean.store.game).unwrap().unwrap(),
@@ -2923,4 +2928,52 @@ fn interrupted_staging_cleans_only_recorded_identities_not_matching_names() {
     assert!(fixture.get(&owned).is_none());
     assert_eq!(fixture.get(&external).unwrap(), b"staged");
     assert!(!fixture.store.pending().unwrap());
+}
+
+#[test]
+fn quick_install_creates_reshade_tutorial_skip_only_when_absent_and_uninstall_preserves_it() {
+    let fixture = Fixture::new();
+    let store = &fixture.store;
+    let game = &store.game;
+    let allow = || Ok(());
+    let reshade = pe_reshade_addon();
+    let addon = pe_with_addon_strings(
+        b"RenoDX for Nioh 3 SDR",
+        b"Nioh 3 Studio native SDR controls",
+    );
+    let ini = game.join("ReShade.ini");
+    assert!(!ini.exists());
+
+    // First quick install creates ReShade.ini with TutorialProgress=4.
+    let files = Inventory::read(game).unwrap();
+    let plans = plan_install(
+        game,
+        &InstallOptions::default(),
+        Some(reshade.clone()),
+        Some(addon.clone()),
+    )
+    .unwrap();
+    commit_install(store, &files, plans, true, &allow).unwrap();
+    assert_eq!(
+        fixture.get("ReShade.ini").unwrap(),
+        b"[OVERLAY]\r\nTutorialProgress=4\r\n"
+    );
+    let after = Inventory::read(game).unwrap();
+    assert_eq!(after.loader.conflict, None);
+
+    // Uninstall leaves ReShade.ini untouched (user-managed).
+    store.uninstall(&allow).unwrap();
+    assert_eq!(
+        fixture.get("ReShade.ini").unwrap(),
+        b"[OVERLAY]\r\nTutorialProgress=4\r\n"
+    );
+
+    // Existing ReShade.ini is preserved verbatim on subsequent quick installs.
+    let custom = b"[OVERLAY]\r\nTutorialProgress=2\r\nShowFPS=1\r\n";
+    fixture.put("ReShade.ini", custom);
+    let files2 = Inventory::read(game).unwrap();
+    let plans2 =
+        plan_install(game, &InstallOptions::default(), Some(reshade), Some(addon)).unwrap();
+    commit_install(store, &files2, plans2, true, &allow).unwrap();
+    assert_eq!(fixture.get("ReShade.ini").unwrap(), custom);
 }

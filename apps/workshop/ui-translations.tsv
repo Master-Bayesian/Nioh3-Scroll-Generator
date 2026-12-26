@@ -3222,3 +3222,5 @@ ReShade 已禁用插件。请检查 DisabledAddons，启用 RenoDX 后重新检�
 剪贴板不可用，请手动复制分享码	Clipboard unavailable. Copy the share code manually.	クリップボードを使用できません。共有コードを手動でコピーしてください。
 全选分享码	Select entire code	共有コードを全選択
 重试复制	Retry copy	コピーを再試行
+装完即默认开启「预设 1」护眼效果，首次一键安装会自动跳过 ReShade 英文教程条，无需在游戏里按 Home 操作 ReShade 菜单。首次进游戏可能重编一次着色器属正常现象；之后直接在本页切换或微调，游戏运行中实时生效。	Preset 1 Eye Comfort turns on automatically after install, and first-time quick install skips ReShade's tutorial banner so you do not need to press Home in game. A one-time shader recompile on the first launch is normal; switch presets or fine-tune right here for instant live updates.	インストール後は「プリセット 1」の目の保護が自動で有効になり、初回ワンクリック導入時に ReShade のチュートリアル表示も自動スキップされるため、ゲーム内で Home キーから操作する必要はありません。初回起動時のシェーダー再コンパイルは正常な動作です。切り替えや微調整はこの画面からリアルタイムで行えます。
+高级微调滑块（选填，普通用户无需调整）	Advanced fine-tuning sliders (optional)	詳細な微調整スライダー（任意・通常は調整不要）

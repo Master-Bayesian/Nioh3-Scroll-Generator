@@ -464,6 +464,10 @@ async function exerciseHardening(page, spec) {
   const openManual = async open => {
     if (await manual.evaluate(el => el.open) !== open) await manual.locator('summary').click();
   };
+  const advanced = page.locator('[data-testid="visual-addon-advanced"]');
+  const openAdvanced = async open => {
+    if (await advanced.evaluate(el => el.open) !== open) await advanced.locator(':scope > summary').click();
+  };
   const clean = { dxgi: { status: 'Missing' }, addon: { status: 'Missing' }, active_backup: null,
     game_running: false, live_sync: 'idle', settings: PRESET_ONE, settings_status: 'missing',
     settings_invalid: false, settings_reset_supported: true, settings_pending: false,
@@ -527,6 +531,7 @@ async function exerciseHardening(page, spec) {
   await assertSettings(page, PRESET_ONE, spec.code + ' explicit reset');
 
   // Defer a real timer tick, then change the UI while the old revision still owns the store.
+  await openAdvanced(true);
   if (!await slider.isVisible()) await panel.locator('fieldset details').first().locator('summary').click();
   for (const action of ['save_settings', 'apply_preset']) {
     const start = (await edits(action)).length;
@@ -891,6 +896,10 @@ try {
     }, PRESET_ONE);
     await page.locator('[data-action="inspect"]').click();
     await page.locator('.visual-addon[data-panel-phase="idle"]').waitFor();
+    check(`${spec.code} S5b beginner guide visible`, await page.locator('[data-testid="visual-addon-guide"]').isVisible());
+    const advancedDetails = page.locator('[data-testid="visual-addon-advanced"]');
+    check(`${spec.code} S5b advanced sliders collapsed by default`, await advancedDetails.evaluate((el) => el.open), false);
+    await advancedDetails.locator(':scope > summary').click();
     await page.locator('.visual-addon fieldset details').first().locator('summary').click();
     const firstSlider = page.locator('.visual-addon-slider input[type="range"]').first();
     await firstSlider.fill('0.75');

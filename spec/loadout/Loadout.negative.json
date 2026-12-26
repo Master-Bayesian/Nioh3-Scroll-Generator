@@ -91,5 +91,8 @@
   {"name":"equip-other-slot","overrides":{"AllowEquipOtherSlot":true},"expected":"Invariant EquipScopeOnly is violated"},
   {"name":"equip-restore-drift","overrides":{"AllowEquipRestoreDrift":true},"expected":"Invariant EquipRestoreExact is violated"},
   {"name":"equip-mode-leak","overrides":{"AllowEquipSwitchLeak":true},"expected":"Invariant DiscardClearsPlan is violated"},
-  {"name":"equip-false-recovery","overrides":{"AllowEquipFalseRecovery":true},"expected":"Invariant EquipReceiptMatches is violated"}
+  {"name":"equip-false-recovery","overrides":{"AllowEquipFalseRecovery":true},"expected":"Invariant EquipReceiptMatches is violated"},
+  {"name":"equip-all-core-blocked","overrides":{"AllowEquipAllCoreBlocked":true},"expected":"Invariant EquipReady is violated"},
+  {"name":"equip-all-without-optin","overrides":{"AllowEquipAllWithoutOptIn":true},"expected":"Invariant EquipAllRequiresOptIn is violated"},
+  {"name":"equip-all-serial-leak","overrides":{"AllowEquipAllSerialLeak":true},"expected":"Invariant EquipScopeOnly is violated"}
 ]
