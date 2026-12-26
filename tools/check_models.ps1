@@ -9,9 +9,9 @@ param(
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 # The release tag can point to a replacement JAR. Pin the ID and digest of
-# the official v1.8.0 asset published on 2026-12-24 (4,515,175 bytes).
-$asset = 'https://api.github.com/repos/tlaplus/tlaplus/releases/assets/936560269?download=1'
-$sha256 = '9B36E67CD0E1200C7C9CB7CB33EE3B23ACE9DF55D15E90A9A939F04A5A771EA1'
+# the official v1.8.0 asset published on 2026-12-26 (4,515,203 bytes).
+$asset = 'https://api.github.com/repos/tlaplus/tlaplus/releases/assets/948880769?download=1'
+$sha256 = 'CB415CA1D408C5201E7C039921969700E7829451EBC53605B3E500B866E7B04D'
 $root = if ($env:NIOH3_BUILD_ROOT) { $env:NIOH3_BUILD_ROOT } elseif ($env:RUNNER_TEMP) { Join-Path $env:RUNNER_TEMP 'nioh3-quality' } else { 'D:/Nioh3_v080_deliverables' }
 $cache = Join-Path $root 'tools/tla'
 if (-not $Evidence) { $Evidence = Join-Path $root 'deliverables/quality-controls' }
